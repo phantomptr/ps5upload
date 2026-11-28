@@ -4,7 +4,8 @@ import { useFpkgConversion } from "./fpkgConversion";
 import { useFsBulkOpStore } from "./fsBulkOp";
 import { retryInstallReverify } from "./pkgLibrary";
 import { useTransferStore } from "./transfer";
-import { useUploadQueueStore } from "./uploadQueue";
+import { isInstallWork, useUploadQueueStore } from "./uploadQueue";
+import { askInstall } from "./installAsk";
 import { isTerminal, type Task } from "./tasks";
 import { invoke } from "../lib/invokeLogged";
 import { trStatic } from "../lib/trStatic";
@@ -68,6 +69,14 @@ export function taskCapabilities(task: Task): TaskCapabilities {
     (candidate) => candidate.id === control.itemId,
   );
   if (!item) return none;
+  if (isInstallWork(item)) {
+    // An install's row (the task its install registered): Cancel stops it through the queue,
+    // as the queue row's Stop does. Retry stays on the queue row, which says what it repeats.
+    return {
+      ...none,
+      canCancel: (item.status === "running" && !item.stopping) || item.status === "pending",
+    };
+  }
   return {
     ...none,
     canCancel: item.status === "running" || item.status === "pending",
@@ -124,6 +133,20 @@ export async function commandTask(task: Task, command: TaskCommand): Promise<boo
         });
         return false;
       }
+    }
+    const item = useUploadQueueStore.getState().items.find((it) => it.id === control.itemId);
+    if (item && isInstallWork(item) && item.status === "running") {
+      // The same question the queue row asks before stopping an install.
+      const ok = await askInstall({
+        title: trStatic("queue_stop_install_title", "Stop this install?"),
+        message: trStatic(
+          "queue_stop_install_body",
+          "ps5upload stops sending the package and removes it from the queue. If the PS5 still lists the download, delete it in the PS5's Downloads.",
+        ),
+        confirmLabel: trStatic("queue_stop_install_ok", "Stop install"),
+        destructive: true,
+      });
+      if (!ok) return false;
     }
     useUploadQueueStore.getState().cancelItem(control.itemId);
     return true;

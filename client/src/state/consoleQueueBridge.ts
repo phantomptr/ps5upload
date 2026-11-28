@@ -103,6 +103,21 @@ export function reportInstallJob(host: string, job: string): void {
   jobWatchers.get(hostOf(host))?.(job);
 }
 
+/** The queue item whose install each console is running now. The install code names it on the
+ *  task it registers, so the task list and Activity can stop that install through the queue
+ *  (#992: a stream install's row had no Cancel anywhere, on a phone the only place to look). */
+const runningInstallItems = new Map<string, string>();
+
+export function setRunningInstallItem(host: string, itemId: string | null): void {
+  const key = hostOf(host);
+  if (itemId) runningInstallItems.set(key, itemId);
+  else runningInstallItems.delete(key);
+}
+
+export function runningInstallItem(host: string): string | undefined {
+  return runningInstallItems.get(hostOf(host));
+}
+
 /** What an engine install job is doing now: still installing, finished, or gone (the engine
  *  restarted and forgot it, so whether the console finished is unknown), or not known yet. */
 export type InstallJobState =
