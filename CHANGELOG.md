@@ -13,6 +13,8 @@ What's new in ps5upload, written for humans.
 - A room's details no longer fail to open when the game's name has "::" in it.
 - Room passwords: guesses sent all at once from one place are counted one by one, so the lockout after too many wrong ones holds.
 - **Remote Play on Linux at 1080p:** on some PCs the picture fell back to a slow way of drawing that dropped half the frames and made the sound stutter, while 720p was smooth (#996). The app now tries a faster way to read each frame first. Not yet tried on an affected PC: if 1080p still stutters, please send a bug report; it now says how many frames arrived and how many were shown.
+- **Faster copies and installs from an NFS share (#992):** reading a NAS over NFS went one small piece at a time with a needless wait on each, about 1.5 MB/s however fast the network was. It now reads many pieces at once at the largest size the NAS allows. On a phone, its Wi-Fi still sets the top speed.
+- A running install from the queue can be stopped from Activity on every screen, the phone too (⋯ on its row). It asks first, as the queue does.
 - Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 
 ## 13.0.0
