@@ -65,6 +65,15 @@ export function VisibilityPicker({
           </label>
         );
       })}
+      {value !== "private" && (
+        <p className="text-xs text-[var(--color-muted)]" data-testid="room-friends-how">
+          {tr(
+            "room_friends_how",
+            undefined,
+            "How friends work: when you let someone in from your invite, their device keeps a secret pass from this PS5Upload. Only a device with that pass shows as \"Played with you before\"; a name alone never does, and anyone else has to ask you.",
+          )}
+        </p>
+      )}
     </fieldset>
   );
 }

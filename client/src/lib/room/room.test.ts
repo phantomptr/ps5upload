@@ -6,7 +6,7 @@ import { knockNoText } from "./knockText";
 import { cleanName, looksLikeCode, looksLikeLink, nameKey, playerNameProblem, roomNameProblem } from "./names";
 import { carriesStream, readPreview, streamParts } from "./preview";
 import { nearRegion, readRegion, regionEstMs, regionFromTimeZone } from "./regions";
-import { approvalFor, DEFAULT_ROOM, peopleIn, readRoom, readRoomAsk, readRoomPlayer, refusalOf, sizeChoices, visibilityDefaults } from "./room";
+import { approvalFor, askTrust, DEFAULT_ROOM, peopleIn, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, refusalOf, savedIsOwn, sizeChoices, visibilityDefaults } from "./room";
 import {
   cardAction,
   DEFAULT_QUERY,
@@ -220,12 +220,81 @@ describe("room state", () => {
       rttHint: 70,
       group: null,
       own: false,
+      friend: null,
+      likeFriend: null,
     });
     // From the host's own device: "It's me" (Player 1).
     expect(readRoomAsk({ came: "invite", own: true }).own).toBe(true);
     // Another controller of a PS5 already in: `players` counts that PS5's players, `group` is an id.
     expect(readRoomAsk({ came: "group", group: 17, players: ["Alex", "Sam"] })).toMatchObject({ source: "group", group: 2 });
     expect(readRoomAsk({ came: "invite", group: 17 }).group).toBeNull();
+  });
+  it("an ask is a friend's only with the engine's proof; a name alone is pointed out", () => {
+    // "friends" and "again" are only words: without `friend` from the engine nothing is proven.
+    expect(askTrust(readRoomAsk({ came: "friends", name: "Sam" }))).toEqual({ kind: "new" });
+    expect(askTrust(readRoomAsk({ came: "rooms" }))).toEqual({ kind: "new" });
+    expect(askTrust(readRoomAsk({ came: "nearby" }))).toEqual({ kind: "new" });
+    // The engine checked their friend pass: when and what they last played.
+    const proven = readRoomAsk({ came: "again", friend: { since_unix: 100, last_unix: 200, game: "ASTRO BOT" } });
+    expect(askTrust(proven)).toEqual({ kind: "friend", proof: { sinceUnix: 100, lastUnix: 200, game: "ASTRO BOT" } });
+    expect(askTrust(readRoomAsk({ came: "invite", friend: {} }))?.kind).toBe("friend");
+    // `friend: true` or a string is not the engine's proof.
+    expect(askTrust(readRoomAsk({ came: "friends", friend: true }))).toEqual({ kind: "new" });
+    expect(askTrust(readRoomAsk({ came: "friends", friend: "yes" }))).toEqual({ kind: "new" });
+    // A friend's name without the pass.
+    expect(askTrust(readRoomAsk({ came: "friends", like_friend: "Sam" }))).toEqual({ kind: "impostor", name: "Sam" });
+    // An invite the host handed out, their own device, another controller of a PS5 already in.
+    expect(askTrust(readRoomAsk({ came: "invite" }))).toBeNull();
+    expect(askTrust(readRoomAsk({ came: "nearby", own: true }))).toBeNull();
+    expect(askTrust(readRoomAsk({ came: "group", players: ["A", "B"] }))).toBeNull();
+    expect(askTrust(null)).toBeNull();
+    expect(readRoomPlayer({ came: "again", friend: { last_unix: 5 } }).friend).toEqual({ sinceUnix: null, lastUnix: 5, game: null });
+    expect(readRoomPlayer({ came: "friends" }).friend).toBeNull();
+  });
+  it("the last room's settings, as the engine keeps them", () => {
+    expect(readSavedRoom(undefined)).toBeNull();
+    const s = readSavedRoom({
+      name: "Couch chaos",
+      name_default: "Sam's room",
+      player: null,
+      player_default: "Sunny Otter",
+      visibility: "friends",
+      size: 3,
+      password: true,
+      approval: { friends: false, password: true, household: false },
+      chat: "quick",
+      voice: null,
+      start_muted: null,
+      watchers: 0,
+      lang: "de",
+      region: "hidden",
+      nearby: false,
+      public_ok: true,
+    })!;
+    expect(s).toMatchObject({
+      name: "Couch chaos",
+      nameDefault: "Sam's room",
+      player: null,
+      playerDefault: "Sunny Otter",
+      visibility: "friends",
+      size: 3,
+      password: true,
+      approval: { friends: false, password: true },
+      chat: "quick",
+      voice: null,
+      startMuted: null,
+      watchers: 0,
+      lang: "de",
+      region: null,
+      nearby: false,
+      publicOk: true,
+    });
+    expect(savedIsOwn(s)).toBe(true);
+    // Nothing set yet: the defaults, a region the engine picks.
+    const fresh = readSavedRoom({ player_default: "Sunny Otter" })!;
+    expect(fresh).toMatchObject({ visibility: "private", size: 4, password: false, region: undefined, nearby: true });
+    expect(savedIsOwn(fresh)).toBe(false);
+    expect(savedIsOwn(null)).toBe(false);
   });
   it("defaults by visibility, size choices, approval needs a password", () => {
     expect(visibilityDefaults("public")).toEqual({ chat: "quick", voice: "ptt", startMuted: true });

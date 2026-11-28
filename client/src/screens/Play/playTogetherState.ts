@@ -8,7 +8,8 @@ import type { MeshJoin } from "../../api/mesh";
 import type { GuestState } from "../../lib/joinProtocol";
 import { getEngineUrl } from "../../state/engine";
 import { readTier, slowEnough, tierOfMs, type Tier } from "../../join/routeTier";
-import { engineBody, readRoom, readRoomAsk, readRoomPlayer, roomApi, DEFAULT_ROOM, type RoomAsk, type RoomBody, type RoomInfo, type RoomPlayer } from "../../lib/room/room";
+import { engineBody, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, roomApi, DEFAULT_ROOM, type RoomAsk, type RoomBody, type RoomInfo, type RoomPlayer, type SavedRoom } from "../../lib/room/room";
+import { useRoomDraft } from "../../state/roomDraft";
 
 export interface JoinGuest {
   id: number;
@@ -237,6 +238,8 @@ export interface JoinHostState {
   ws: string | null;
   /** The Play Room this party is (13.0.0): Private with the defaults from an older engine. */
   room: RoomInfo;
+  /** What the next room opens with (kept by the engine); null from an engine before 13.0.2. */
+  roomSaved: SavedRoom | null;
 }
 
 export const EMPTY_JOIN: JoinHostState = {
@@ -252,6 +255,7 @@ export const EMPTY_JOIN: JoinHostState = {
   reason: null,
   ws: null,
   room: DEFAULT_ROOM,
+  roomSaved: null,
 };
 
 const STATES: ReadonlySet<string> = new Set(["asking", "picking_user", "playing", "reconnecting", "left"]);
@@ -487,6 +491,7 @@ export function readJoinState(v: unknown): JoinHostState {
     reason: typeof o.reason === "string" && o.reason ? o.reason : null,
     ws: typeof o.ws === "string" && /^wss?:\/\//.test(o.ws) ? o.ws : invite ? socketOf(invite.url) : null,
     room: readRoom(o.room),
+    roomSaved: readSavedRoom(o.room_saved),
   };
 }
 
@@ -871,6 +876,9 @@ export const joinApi = {
     const r = await whole("/api/join/open", addr, room ? { room: engineBody(room) } : {});
     if (r.state && pendingRoom === room) {
       pendingRoom = null;
+      // The room is open with these choices and the engine keeps them: the form starts from what
+      // is kept next time (and a typed password is not held here any longer).
+      useRoomDraft.getState().clear();
       // Chat and voice modes have their own route (join_comms).
       if (room && (room.chat || room.voice || room.start_muted !== undefined)) {
         await roomApi.comms(addr, { chat: room.chat, voice: room.voice, start_muted: room.start_muted });

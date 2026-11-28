@@ -6,7 +6,8 @@ import { Button } from "../../components";
 import { useTr } from "../../state/lang";
 import { InternetHint } from "./NetworkChoice";
 import { joinApi, setPendingRoom } from "./playTogetherState";
-import { CreateRoomFields, createBody } from "./PlayRoom/CreateRoom";
+import { CreateRoomFields, createBody, draftProblem } from "./PlayRoom/CreateRoom";
+import type { SavedRoom } from "../../lib/room/room";
 import { PlayAppTip } from "./PlayRoom/PlayAppTip";
 import { defaultRoomName } from "../../lib/room/nameText";
 import { useRoomDraft } from "../../state/roomDraft";
@@ -26,13 +27,16 @@ export function PlayTogetherStart({ host, ...rest }: Omit<PlayTogetherStartViewP
   const [invites, setInvites] = useState<"anywhere" | "wifi" | null | undefined>(undefined);
   // Room size as saved (max_players + 1: a 12.6 file with 3 friends is a 4-player room).
   const [savedSize, setSavedSize] = useState(4);
+  // The last room's settings, as the engine keeps them: the form starts from these.
+  const [saved, setSaved] = useState<SavedRoom | null>(null);
   useEffect(() => {
     if (!host) return;
     let alive = true;
     void joinApi.read(host).then((s) => {
       if (!alive || !s) return;
       setInvites(s.settings.invites);
-      setSavedSize(s.room.known ? s.room.size : Math.max(2, Math.min(4, s.settings.maxPlayers + 1)));
+      setSavedSize(s.roomSaved?.size ?? (s.room.known ? s.room.size : Math.max(2, Math.min(4, s.settings.maxPlayers + 1))));
+      setSaved(s.roomSaved);
     });
     return () => {
       alive = false;
@@ -40,7 +44,7 @@ export function PlayTogetherStart({ host, ...rest }: Omit<PlayTogetherStartViewP
   }, [host]);
   return (
     <div className="space-y-3">
-      <PlayTogetherStartView {...rest} invites={host ? invites : undefined} savedSize={savedSize} />
+      <PlayTogetherStartView {...rest} invites={host ? invites : undefined} savedSize={savedSize} saved={host ? saved : null} />
       {/* A friend with a PS5 joins with PS5Upload Play (once per device, dismiss for good). */}
       <PlayAppTip />
       {/* PS5Upload Play on this PS5: install, update, open or remove it from here. */}
@@ -85,6 +89,8 @@ export interface PlayTogetherStartViewProps {
   invites: "anywhere" | "wifi" | null | undefined;
   /** Room size as saved (2–4). */
   savedSize?: number;
+  /** The last room's settings (the engine keeps them); null: not known. */
+  saved?: SavedRoom | null;
 }
 
 export function PlayTogetherStartView({
@@ -96,14 +102,12 @@ export function PlayTogetherStartView({
   playAs,
   invites,
   savedSize = 4,
+  saved = null,
 }: PlayTogetherStartViewProps) {
   const tr = useTr();
   const navigate = useNavigate();
   const me = useMeshStore((s) => s.me?.name) || "PS5Upload";
-  const draftBad = useRoomDraft((s) => {
-    const pw = s.draft.password ?? "";
-    return pw.length > 0 && pw.length < 4;
-  });
+  const draftBad = useRoomDraft((s) => draftProblem(s.draft));
   return (
     <section
       aria-labelledby="pt-start-title"
@@ -134,7 +138,7 @@ export function PlayTogetherStartView({
         {playAs}
       </div>
 
-      <CreateRoomFields invites={invites} savedSize={savedSize} defaultName={defaultRoomName(tr, me)} />
+      <CreateRoomFields invites={invites} savedSize={savedSize} defaultName={defaultRoomName(tr, me)} saved={saved} />
 
       {/* One link for friends anywhere (the same Wi-Fi included): nothing to choose here. */}
       {invites === "anywhere" && (
@@ -163,7 +167,7 @@ export function PlayTogetherStartView({
         leftIcon={<Play size={14} />}
         onClick={() => {
           // The room opens with these choices once the stream is up (joinApi.open).
-          setPendingRoom(createBody(useRoomDraft.getState().draft));
+          setPendingRoom(createBody(useRoomDraft.getState().draft, saved));
           onStart();
         }}
         disabled={!canStart || draftBad}
