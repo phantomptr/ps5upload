@@ -7096,6 +7096,8 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "rp_pad_deadzone_right": "दायाँ स्टिक",
 "rp_pad_deadzone_now_in": "अभी {n}% बाहर: ज़ोन के अंदर, PS5 इसे बीच में देखता है।",
 "rp_pad_deadzone_now_out": "अभी {n}% बाहर: ज़ोन से आगे, PS5 इसे हिलता हुआ देखता है।",
+"rp_pad_details": "रिपोर्ट के लिए: लेआउट {layout}, {buttons} बटन, {axes} अक्ष: {values}",
+"rp_pad_rest_end": "अक्ष {axes} पूरी तरह एक छोर पर टिका रहता है, इसलिए इसे दाएँ स्टिक के रूप में नहीं चलाया जाता। इस कंट्रोलर को ठीक करने के लिए बटन मैप करें।",
 "rp_pads_hint": "Backbone, Razer Kishi, GameSir या Scuf Nomad जैसे फ़ोन कंट्रोलर किसी भी कंट्रोलर की तरह काम करते हैं: कनेक्ट करें, एक बटन दबाएँ, और खेलें।",
 "rp_pad_progress": "{total} में से {n}",
 "rp_pad_gone": "कंट्रोलर चला गया। उस पर कोई बटन दबाएँ।",

@@ -7319,6 +7319,8 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_pad_deadzone_right": "Prawa gałka",
 "rp_pad_deadzone_now_in": "Teraz {n}% od środka: w strefie, PS5 widzi ją na środku.",
 "rp_pad_deadzone_now_out": "Teraz {n}% od środka: poza strefą, PS5 widzi ruch.",
+"rp_pad_details": "Do zgłoszenia: układ {layout}, przyciski: {buttons}, osie: {axes}: {values}",
+"rp_pad_rest_end": "Oś {axes} spoczywa w skrajnym położeniu, więc nie działa jako prawa gałka. Zmapuj przyciski, aby poprawnie ustawić ten kontroler.",
 "rp_pads_hint": "Kontrolery do telefonu, takie jak Backbone, Razer Kishi, GameSir czy Scuf Nomad, działają jak każdy kontroler: podłącz, naciśnij przycisk i graj.",
 "rp_pad_progress": "{n} z {total}",
 "rp_pad_gone": "Kontroler zniknął. Naciśnij na nim przycisk.",

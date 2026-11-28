@@ -7090,6 +7090,8 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_pad_deadzone_right": "Rechter Stick",
 "rp_pad_deadzone_now_in": "Gerade {n} % draußen: innerhalb der Zone, die PS5 sieht ihn in der Mitte.",
 "rp_pad_deadzone_now_out": "Gerade {n} % draußen: außerhalb der Zone, die PS5 sieht ihn sich bewegen.",
+"rp_pad_details": "Für eine Meldung: Belegung {layout}, {buttons} Tasten, {axes} Achsen: {values}",
+"rp_pad_rest_end": "Achse {axes} ruht ganz am Anschlag und wird deshalb nicht als rechter Stick gespielt. Belege die Tasten, um diesen Controller richtig einzustellen.",
 "rp_pads_hint": "Handy-Controller wie Backbone, Razer Kishi, GameSir oder Scuf Nomad funktionieren wie jeder Controller: verbinden, eine Taste drücken, und es geht los.",
 "rp_pad_progress": "{n} von {total}",
 "rp_pad_gone": "Der Controller ist weg. Drücke eine Taste darauf.",

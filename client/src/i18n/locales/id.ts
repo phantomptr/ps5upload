@@ -7091,6 +7091,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_pad_deadzone_right": "Stik kanan",
 "rp_pad_deadzone_now_in": "Sekarang {n}% dari tengah: di dalam zona, PS5 melihatnya di tengah.",
 "rp_pad_deadzone_now_out": "Sekarang {n}% dari tengah: di luar zona, PS5 melihatnya bergerak.",
+"rp_pad_details": "Untuk laporan: tata letak {layout}, {buttons} tombol, {axes} sumbu: {values}",
+"rp_pad_rest_end": "Sumbu {axes} diam di ujung, jadi tidak dimainkan sebagai stik kanan. Petakan tombolnya agar kontroler ini benar.",
 "rp_pads_hint": "Kontroler ponsel seperti Backbone, Razer Kishi, GameSir, atau Scuf Nomad bekerja seperti kontroler lain: sambungkan, tekan tombol, dan langsung main.",
 "rp_pad_progress": "{n} dari {total}",
 "rp_pad_gone": "Kontroler terputus. Tekan salah satu tombolnya.",

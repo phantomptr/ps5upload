@@ -24,6 +24,7 @@ import {
 import { isWeak8BitDo, padName } from "../../lib/padMappings";
 import { EightBitDoHint } from "./PadHint";
 import { gamepadsOf } from "../../lib/nativePad";
+import { padReport, type PadReport } from "../../lib/padFrom";
 import { setPadForwardReason } from "../../lib/androidPadBridge";
 import {
   axisValue,
@@ -207,6 +208,7 @@ export function ControllerSetup() {
                         )}
                       </span>
                     )}
+                    <PadDetails index={p.index} />
                   </div>
                 </div>
                 {mode.kind === "idle" && (
@@ -389,6 +391,49 @@ function ExtraButton({ pad, onCancel, onDone }: { pad: PadInfo; onCancel: () => 
         </Button>
       </div>
     </div>
+  );
+}
+
+/** What the controller at `index` reports right now, for a bug report: its layout, how many
+ *  buttons and axes, and each axis as the browser gives it. A stick that will not stop turning
+ *  shows here as an axis away from 0 with the sticks let go. Also says when an axis is being
+ *  ignored for resting all the way over (lib/remotePlayStream.ts stickAxisAtRest). */
+function PadDetails({ index }: { index: number }) {
+  const tr = useTr();
+  const read = (): PadReport | null => {
+    const g = typeof navigator === "undefined" ? null : padAt(index);
+    return g?.connected ? padReport(g, padKind(g)) : null;
+  };
+  const [rep, setRep] = useState(read);
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const next = read();
+      setRep((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+    }, 200);
+    return () => window.clearInterval(t);
+    // `read` only depends on `index`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
+  if (!rep) return null;
+  return (
+    <>
+      <span className="block break-words tabular-nums" data-testid="rp-pad-details">
+        {tr(
+          "rp_pad_details",
+          { layout: rep.layout, buttons: rep.buttons, axes: rep.axes, values: rep.values },
+          `For a report: layout ${rep.layout}, ${rep.buttons} buttons, ${rep.axes} axes: ${rep.values}`,
+        )}
+      </span>
+      {rep.restEnd && (
+        <span className="block font-medium" data-testid="rp-pad-rest-end">
+          {tr(
+            "rp_pad_rest_end",
+            { axes: rep.restEnd },
+            `Axis ${rep.restEnd} rests all the way over, so it is not played as the right stick. Map the buttons to set this controller right.`,
+          )}
+        </span>
+      )}
+    </>
   );
 }
 

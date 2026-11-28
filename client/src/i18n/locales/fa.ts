@@ -7360,6 +7360,8 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "rp_pad_deadzone_right": "استیک راست",
 "rp_pad_deadzone_now_in": "اکنون {n}% از مرکز: داخل ناحیه، PS5 آن را در مرکز می‌بیند.",
 "rp_pad_deadzone_now_out": "اکنون {n}% از مرکز: بیرون از ناحیه، PS5 حرکتش را می‌بیند.",
+"rp_pad_details": "برای گزارش: چیدمان {layout}، {buttons} دکمه، {axes} محور: {values}",
+"rp_pad_rest_end": "محور {axes} در انتهای مسیر می‌ماند، پس به‌عنوان استیک راست استفاده نمی‌شود. دکمه‌ها را نگاشت کنید تا این کنترلر درست شود.",
 "rp_pads_hint": "دسته‌های گوشی مانند Backbone، Razer Kishi، GameSir یا Scuf Nomad مثل هر دستهٔ دیگری کار می‌کنند: وصلش کنید، دکمه‌ای را فشار دهید و بازی کنید.",
 "rp_pad_progress": "{n} از {total}",
 "rp_pad_gone": "دسته قطع شد. یکی از دکمه‌هایش را فشار دهید.",

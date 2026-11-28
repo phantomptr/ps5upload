@@ -297,14 +297,16 @@ export function sourceValue(g: Gamepad, src: PadSource, analog = false): number 
 }
 
 /** A controller the browser lays out the standard way, or one it does not recognize: then the
- *  standard order is the best guess (most controllers follow it), until it is mapped. */
+ *  standard order is the best guess (most controllers follow it), until it is mapped. A guess is
+ *  known as one ([`isGuessedProfile`]): its right stick is checked for an axis that is no stick
+ *  ([`stickAxisAtRest`]). */
 export function guessProfile(g: Gamepad): PadProfile {
   if (g.mapping === "standard") return STANDARD_PROFILE;
   const known = hatGuesses.get(g.id);
   if (known) return known;
   // Only a hat at rest reads outside -1..1: one seen once is that pad's for this run.
   const hat = g.axes.findIndex((v) => Math.abs(v) > 1.05);
-  if (hat < 0) return STANDARD_PROFILE;
+  if (hat < 0) return GUESSED_PROFILE;
   const prof: PadProfile = {
     ...STANDARD_PROFILE,
     buttons: [
@@ -315,12 +317,116 @@ export function guessProfile(g: Gamepad): PadProfile {
       [PadButton.LEFT, { h: hat, at: HAT_LEFT }],
     ],
   };
+  guessed.add(prof);
   hatGuesses.set(g.id, prof);
   return prof;
 }
 
+/** The standard order as a guess, for a controller the browser did not lay out. */
+const GUESSED_PROFILE: PadProfile = { ...STANDARD_PROFILE };
+
+/** The profiles that are guesses. Kept beside them, not in them: a mapping saved from one is the
+ *  player's own and no guess. */
+const guessed = new WeakSet<PadProfile>([GUESSED_PROFILE]);
+
+/** `prof` is the standard order taken as a guess, not a layout anything vouches for. */
+export function isGuessedProfile(prof: PadProfile): boolean {
+  return guessed.has(prof);
+}
+
 /** The usual layout plus a hat d-pad, per controller seen with one. */
 const hatGuesses = new Map<string, PadProfile>();
+
+/** An axis this far out is at its end. */
+const AXIS_END = 0.98;
+/** Held at an end this long without ever having come back to the middle: it rests there. */
+export const AXIS_END_REST_MS = 2000;
+/** Within this of the middle, for this long, after moving: a stick let go. */
+const AXIS_MIDDLE = 0.3;
+export const AXIS_MIDDLE_MS = 300;
+/** Not read for this long (the stream was not on show): what it was doing before does not count. */
+const AXIS_READ_GAP_MS = 500;
+
+interface AxisRest {
+  /** When it was last read. */
+  seenAt: number;
+  /** Since when it has been at an end without a break. */
+  endAt: number | null;
+  /** Since when it has been in the middle, after moving. */
+  middleAt: number | null;
+  moved: boolean;
+  /** It came back to the middle by itself: a stick, for as long as it is connected. */
+  stick: boolean;
+  /** It rests at an end: read as centered. */
+  rests: boolean;
+}
+
+/** What is known of each guessed axis, by controller (index and id) and axis. */
+const axisRests = new Map<string, AxisRest>();
+
+const restKey = (g: Gamepad, a: number) => `${g.index}|${g.id}|${a}`;
+
+/**
+ * An axis of a guessed layout that is taken for a stick: `v` while it behaves like one, 0 once it
+ * shows it rests at an end. A stick rests in the middle; an analog trigger reported as an axis
+ * rests at -1 (or 1). Guessed in the standard order, a controller whose third or fourth axis is a
+ * trigger (or some other device the browser lists as a controller, with an axis parked at an end)
+ * would hold the right stick all the way over for good: the camera turns and never stops, and
+ * with several controllers the one pushed furthest wins, so the real one cannot stop it. So an
+ * axis that stays at an end for [`AXIS_END_REST_MS`] before it has ever come back to the middle
+ * and stayed is read as centered, until it does come back to the middle and stay (a stick let
+ * go). One that has done that once is a stick from then on, however long it is held over.
+ */
+export function stickAxisAtRest(g: Gamepad, a: number, v: number, now: number): number {
+  const key = restKey(g, a);
+  let s = axisRests.get(key);
+  if (!s) {
+    s = { seenAt: now, endAt: null, middleAt: null, moved: false, stick: false, rests: false };
+    axisRests.set(key, s);
+  }
+  if (now - s.seenAt > AXIS_READ_GAP_MS) {
+    s.endAt = null;
+    s.middleAt = null;
+  }
+  s.seenAt = now;
+  const mag = Math.abs(v);
+  if (mag >= AXIS_END) {
+    s.moved = true;
+    s.middleAt = null;
+    if (!s.stick) {
+      s.endAt ??= now;
+      if (now - s.endAt >= AXIS_END_REST_MS) s.rests = true;
+    }
+  } else {
+    s.endAt = null;
+    if (mag >= AXIS_MIDDLE) {
+      s.moved = true;
+      s.middleAt = null;
+    } else if (s.moved) {
+      s.middleAt ??= now;
+      if (now - s.middleAt >= AXIS_MIDDLE_MS) {
+        // Out of a rest at an end it gets another look; otherwise it has shown it is a stick.
+        if (s.rests) s.rests = false;
+        else s.stick = true;
+        s.moved = false;
+        s.middleAt = null;
+      }
+    }
+  }
+  return s.rests ? 0 : v;
+}
+
+/** The axes of `g` read as centered for resting at an end (see [`stickAxisAtRest`]). */
+export function axesAtRestEnd(g: Gamepad): number[] {
+  const out: number[] = [];
+  for (let a = 0; a < (g.axes?.length ?? 0); a++) if (axisRests.get(restKey(g, a))?.rests) out.push(a);
+  return out;
+}
+
+/** For tests: forget what every axis showed. */
+export function resetAxisRests(): void {
+  axisRests.clear();
+}
 
 /** A controller's own stick dead zones, 0-1 of the way out (0: the usual small one). For a worn
  *  stick that drifts: one resting at 80% plays as centered with 0.85. */
@@ -353,14 +459,21 @@ export function padFromGamepads(
   pads: ReadonlyArray<Gamepad | null>,
   profileOf: (g: Gamepad) => PadProfile = guessProfile,
   deadzonesOf: (g: Gamepad) => StickDeadzones | null = () => null,
+  now: number = globalThis.performance?.now?.() ?? Date.now(),
 ): PadState {
   const p = { ...IDLE_PAD };
   const axis = (v: number) => (Math.abs(v) < USUAL_STICK_DEADZONE ? 0 : clampAxis(v * 32767));
   // Several pads: the stick pushed furthest wins, so a resting pad does not cancel another.
   const pick = (cur: number, v: number) => (Math.abs(v) > Math.abs(cur) ? v : cur);
-  const stick = (g: Gamepad, ax: PadAxis | null, ay: PadAxis | null, dz: number): [number, number] => {
-    const x = ax ? axisValue(g, ax) : 0;
-    const y = ay ? axisValue(g, ay) : 0;
+  // `checked`: a guessed layout's right stick, whose axes may be no stick at all (stickAxisAtRest).
+  const read = (g: Gamepad, ax: PadAxis | null, checked: boolean) => {
+    if (!ax) return 0;
+    const v = axisValue(g, ax);
+    return checked && !ax.hat ? stickAxisAtRest(g, ax.a, v, now) : v;
+  };
+  const stick = (g: Gamepad, ax: PadAxis | null, ay: PadAxis | null, dz: number, checked = false): [number, number] => {
+    const x = read(g, ax, checked);
+    const y = read(g, ay, checked);
     if (!(dz > 0)) return [axis(x), axis(y)];
     const [dx, dy] = stickDeadzone(x, y, Math.min(Math.max(dz, USUAL_STICK_DEADZONE), MAX_STICK_DEADZONE));
     return [clampAxis(dx * 32767), clampAxis(dy * 32767)];
@@ -373,7 +486,7 @@ export function padFromGamepads(
     if (prof.l2) p.l2 = Math.max(p.l2, Math.round(sourceValue(g, prof.l2, true) * 255));
     if (prof.r2) p.r2 = Math.max(p.r2, Math.round(sourceValue(g, prof.r2, true) * 255));
     const [lx, ly] = stick(g, prof.lx, prof.ly, dz?.left ?? 0);
-    const [rx, ry] = stick(g, prof.rx, prof.ry, dz?.right ?? 0);
+    const [rx, ry] = stick(g, prof.rx, prof.ry, dz?.right ?? 0, isGuessedProfile(prof));
     p.lx = pick(p.lx, lx);
     p.ly = pick(p.ly, ly);
     p.rx = pick(p.rx, rx);

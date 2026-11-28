@@ -7098,6 +7098,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_pad_deadzone_right": "Joystick droit",
 "rp_pad_deadzone_now_in": "Actuellement à {n} % : dans la zone, la PS5 le voit au centre.",
 "rp_pad_deadzone_now_out": "Actuellement à {n} % : hors de la zone, la PS5 le voit bouger.",
+"rp_pad_details": "Pour un rapport : disposition {layout}, {buttons} boutons, {axes} axes : {values}",
+"rp_pad_rest_end": "L'axe {axes} repose en butée, il n'est donc pas joué comme stick droit. Configurez les boutons pour régler cette manette.",
 "rp_pads_hint": "Les manettes pour téléphone comme Backbone, Razer Kishi, GameSir ou Scuf Nomad fonctionnent comme n'importe quelle manette : connectez-la, appuyez sur un bouton, et c'est parti.",
 "rp_pad_progress": "{n} sur {total}",
 "rp_pad_gone": "La manette a disparu. Appuyez sur un de ses boutons.",

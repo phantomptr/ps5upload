@@ -7082,6 +7082,8 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "rp_pad_deadzone_right": "العصا اليمنى",
 "rp_pad_deadzone_now_in": "الآن {n}% بعيدًا عن المركز: داخل المنطقة، يراها PS5 في المنتصف.",
 "rp_pad_deadzone_now_out": "الآن {n}% بعيدًا عن المركز: خارج المنطقة، يراها PS5 تتحرك.",
+"rp_pad_details": "للتقرير: التخطيط {layout}، {buttons} زرًا، {axes} محاور: {values}",
+"rp_pad_rest_end": "المحور {axes} يستقر عند أقصى طرفه، لذلك لا يُستخدم كعصا يمنى. عيّن الأزرار لضبط هذه اليد بشكل صحيح.",
 "rp_pads_hint": "تعمل أيادي التحكم الخاصة بالهاتف مثل Backbone أو Razer Kishi أو GameSir أو Scuf Nomad مثل أي يد تحكم: وصّلها واضغط زرًا وابدأ اللعب.",
 "rp_pad_progress": "{n} من {total}",
 "rp_pad_gone": "اختفت يد التحكم. اضغط زرًا فيها.",
