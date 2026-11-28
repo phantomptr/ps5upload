@@ -128,7 +128,9 @@ static int parse_allow(const char *list, tn_settings *s) {
 static void push_allow_locked(void);
 
 static void load_settings(void) {
-    char path[320], buf[1024];
+    /* As large as save_settings writes (a full allow list and a long address pass 1 KiB, and a
+     * cut file read as an empty allow list: every device blocked). */
+    char path[320], buf[2048 + 64];
     if (g_loaded) return;
     g_loaded = 1;
     memset(&g_set, 0, sizeof g_set);

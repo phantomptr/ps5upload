@@ -87,10 +87,11 @@ static void *job_main(void *arg) {
     j->err = rc;
     j->state = rc == 0 ? ST_DONE : (rc == XE_CANCELLED || j->pr.cancel) ? ST_CANCELLED : ST_FAILED;
     j->ended = time(NULL);
-    pthread_mutex_unlock(&g_mu);
+    /* Logged before the lock goes: once ended, the slot may be handed to the next job. */
     smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
              state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "", j->failed,
              (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects);
+    pthread_mutex_unlock(&g_mu);
     return NULL;
 }
 

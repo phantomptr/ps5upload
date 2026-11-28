@@ -74,6 +74,8 @@ typedef struct sce_datetime {
  * sys_time_unix_to_sce returns 0 on success, -1 on a NULL out or an
  * epoch it cannot represent. */
 int64_t sys_time_sce_to_unix(const sce_datetime_t *dt);
+/* Days in a month of a year (leap years counted); 0 for a month outside 1-12. */
+int sys_time_days_in_month(int year, int month);
 int sys_time_unix_to_sce(int64_t unix_seconds, sce_datetime_t *out);
 
 /* Read the PS5's current system date/time (UTC). On success writes

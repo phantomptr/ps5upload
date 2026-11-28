@@ -3434,7 +3434,7 @@ static void s_save_text(const webui_req_t *r, const uint8_t *pre, size_t pre_len
     wf_text_pre_t pc;
     int create = 0, rc;
     if (total > WF_TEXT_MAX + XFER_TEXT_HEAD) {
-        drain_then(fd, total - pre_len);
+        drain_then(fd, total > pre_len ? total - pre_len : 0);
         send_error(fd, 413, "too_large", 9);
         return;
     }
@@ -3444,7 +3444,7 @@ static void s_save_text(const webui_req_t *r, const uint8_t *pre, size_t pre_len
         both = g_up.state == UP_RECEIVING && g_dl.state == DL_SENDING;
         pthread_mutex_unlock(&g_xfer_mu);
         if (both || pthread_mutex_trylock(&g_text_mu) != 0) {
-            drain_then(fd, total - pre_len);
+            drain_then(fd, total > pre_len ? total - pre_len : 0);
             send_error(fd, 409, "busy", 4);
             return;
         }

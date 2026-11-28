@@ -4194,7 +4194,7 @@ static int handle_time_set(runtime_state_t *state, const char *request_body, uin
     int ok_sec  = json_read_int_field(request_body, (size_t)body_len, "sec",   &second);
     if (!ok_year || !ok_mon || !ok_day || !ok_hr || !ok_min || !ok_sec ||
         year < 1970 || year > 2200 || month < 1 || month > 12 ||
-        day < 1 || day > 31 || hour < 0 || hour > 23 ||
+        day < 1 || day > sys_time_days_in_month((int)year, (int)month) || hour < 0 || hour > 23 ||
         minute < 0 || minute > 59 || second < 0 || second > 59) {
         const char *err = "{\"ok\":false,\"err_code\":3758104577}"; /* SYS_TIME_ERR_NULL_ARG */
         return mgmt_reply(MGMT_FRAME_TIME_SET_ACK, err, (uint64_t)strlen(err));
@@ -4470,7 +4470,9 @@ static int handle_time_state_set(runtime_state_t *state, const char *request_bod
      * we don't have the exact upper bound for every firmware so
      * accept any non-negative int. A wrong value is easily reset
      * via Settings → Date and Time. */
-    if (has_tz       && tz_idx    < 0)                        has_tz       = 0;
+    /* Not above what fits the registry's int with room to spare: a huge number must not wrap
+     * into a negative or another zone. */
+    if (has_tz       && (tz_idx < 0 || tz_idx > 1023))           has_tz       = 0;
 
     /* Issue each write. Each populates its own rc + err_code. */
     int rc_tz = 1, rc_date = 1, rc_time = 1, rc_summer = 1, rc_auto = 1;
@@ -4627,7 +4629,8 @@ static int handle_smp_meta_control(runtime_state_t *state, const char *request_b
      * atomic. So we run them whether or not start was issued. */
     if (do_run_now) (void)smp_meta_run_now();
     int poll = smp_meta_get_poll_seconds();
-    if (do_set_poll) poll = smp_meta_set_poll_seconds((int)interval);
+    /* Bounded before the cast: 2^32+30 must not arrive as 30. */
+    if (do_set_poll) poll = smp_meta_set_poll_seconds(interval > 86400 ? 86400 : interval < 0 ? 0 : (int)interval);
 
     char body[160];
     int n;
