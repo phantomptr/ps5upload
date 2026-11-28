@@ -14,7 +14,8 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, OnceLock};
 
 use ps5upload_fpkg::sample::{self, VerifyMode, VerifySummary};
 use ps5upload_fpkg::source::SourceTree;
@@ -267,89 +268,328 @@ fn copy_file(
     Ok(())
 }
 
-/// SHA-256 of `len` bytes at `offset` of `path` in `tree`. `read` is told each chunk's size, so
-/// a large file moves the bar while it is read rather than only when it ends (#669).
-fn hash_source(
-    tree: &mut dyn SourceTree,
-    path: &str,
-    offset: u64,
-    len: u64,
-    cancel: &AtomicBool,
-    read: &mut dyn FnMut(u64),
-) -> Result<[u8; 32], String> {
-    let mut h = Sha256::new();
-    let mut at = 0u64;
-    while at < len {
-        if ps5upload_fpkg::workshop::checkpoint(cancel) {
-            return Err("cancelled".into());
-        }
-        let want = CHUNK.min(len - at) as usize;
-        let bytes = tree
-            .read_range(path, offset + at, want)
-            .map_err(|e| format!("{path}: {e}"))?;
-        if bytes.is_empty() {
-            return Err(format!("{path}: the source ended at byte {}", offset + at));
-        }
-        let bytes = &bytes[..bytes.len().min(want)];
-        h.update(bytes);
-        at += bytes.len() as u64;
-        read(bytes.len() as u64);
-    }
-    Ok(h.finalize().into())
+/// The most files of a written folder read back at once. A few readers keep a fast drive busy
+/// without a hard disk seeking between many files; the hashing of one file is one thread's
+/// work whatever this says.
+pub const WRITTEN_READERS: usize = 4;
+
+/// What a read-back holds against the source: files on this computer (where the file of a
+/// listed path is), or a tree.
+enum Back<'a> {
+    Files(&'a (dyn Fn(&str) -> PathBuf + Sync)),
+    Tree(&'a mut dyn SourceTree),
 }
 
-/// SHA-256 of `len` bytes at `offset` of a written file. `read` is told each chunk's size.
-fn hash_written(
-    file: &Path,
-    offset: u64,
-    len: u64,
-    cancel: &AtomicBool,
-    read: &mut dyn FnMut(u64),
-) -> Result<[u8; 32], String> {
-    let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; CHUNK.min(len.max(1)) as usize];
-    let mut left = len;
-    while left > 0 {
-        if ps5upload_fpkg::workshop::checkpoint(cancel) {
-            return Err("cancelled".into());
-        }
-        let n = buf.len().min(left as usize);
-        f.read_exact(&mut buf[..n])
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        h.update(&buf[..n]);
-        left -= n as u64;
-        read(n as u64);
-    }
-    Ok(h.finalize().into())
+/// Why a read-back did not pass.
+#[derive(Debug)]
+enum Stopped {
+    Cancelled,
+    /// A side could not be read: the reader's own words.
+    Read(String),
+    /// This piece (its number in the list) hashes differently on the two sides.
+    Differs(usize),
 }
 
-/// Progress through one piece of the read-back: the piece is read twice (from the source, then
-/// from what was written), so each side moves the bar half as far, and `done` only reaches
-/// the end of the piece once both are read. Without this a large file showed nothing until it
-/// ended, and the speed fell to nothing while the disk was busy (#669).
-struct BothSides<'a> {
-    base: u64,
+impl Stopped {
+    /// The failure's text; `differs` words a piece that does not match.
+    fn text(self, differs: impl FnOnce(usize) -> String) -> String {
+        match self {
+            Self::Cancelled => "cancelled".into(),
+            Self::Read(why) => why,
+            Self::Differs(k) => differs(k),
+        }
+    }
+}
+
+/// One side's SHA-256 of a piece, or why it could not be read.
+type Hashed = Result<[u8; 32], String>;
+
+/// One read of a tree on its way to the thread that hashes it.
+enum Part {
+    Bytes(Vec<u8>),
+    /// The piece was read to its end.
+    End,
+    /// The piece could not be read.
+    Failed(String),
+    /// The piece was given up (cancelled, or an earlier piece already failed).
+    Dropped,
+}
+
+/// The two sides of a read-back (0: the source, 1: what was written), read at the same time.
+struct Compare<'a> {
+    /// (index in `listed`, offset, length), in the order both sides read them.
+    pieces: &'a [(usize, u64, u64)],
+    listed: &'a [(String, u64)],
+    cancel: &'a AtomicBool,
+    /// No piece after this one is worth reading: this one failed or differs. The answer is
+    /// always the first bad piece of the list, so the pieces before it are still read.
+    limit: AtomicUsize,
+    cancelled: AtomicBool,
+    /// Each side's SHA-256 of each piece, or why it could not be read.
+    hashes: [Vec<OnceLock<Hashed>>; 2],
+}
+
+impl Compare<'_> {
+    /// Whether piece `k` still has to be read.
+    fn wanted(&self, k: usize) -> bool {
+        k <= self.limit.load(Ordering::Relaxed) && !self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// The check before every read of piece `k`: waits while the job is paused, and says
+    /// whether to go on.
+    fn go_on(&self, k: usize) -> bool {
+        if ps5upload_fpkg::workshop::checkpoint(self.cancel) {
+            self.cancelled.store(true, Ordering::Relaxed);
+            return false;
+        }
+        self.wanted(k)
+    }
+
+    /// Records one side's result for piece `k`; a bad piece stops the reading after it.
+    fn set(&self, side: usize, k: usize, hash: Hashed) {
+        let mine = self.hashes[side][k].get_or_init(|| hash);
+        let other = self.hashes[1 - side][k].get();
+        if mine.is_err() || other.is_some_and(|o| o != mine) {
+            self.limit.fetch_min(k, Ordering::Relaxed);
+        }
+    }
+
+    /// Reads every piece out of `tree`, in order, handing the bytes to [`Self::hash_parts`].
+    fn read_tree(&self, tree: &mut dyn SourceTree, out: mpsc::SyncSender<(usize, Part)>) {
+        for (k, &(i, offset, len)) in self.pieces.iter().enumerate() {
+            if !self.wanted(k) {
+                break;
+            }
+            let path = &self.listed[i].0;
+            let mut at = 0u64;
+            let end = loop {
+                if at >= len {
+                    break Part::End;
+                }
+                if !self.go_on(k) {
+                    break Part::Dropped;
+                }
+                let want = CHUNK.min(len - at) as usize;
+                match tree.read_range(path, offset + at, want) {
+                    Err(e) => break Part::Failed(format!("{path}: {e}")),
+                    Ok(bytes) if bytes.is_empty() => {
+                        break Part::Failed(format!(
+                            "{path}: the source ended at byte {}",
+                            offset + at
+                        ))
+                    }
+                    Ok(mut bytes) => {
+                        bytes.truncate(want);
+                        at += bytes.len() as u64;
+                        if out.send((k, Part::Bytes(bytes))).is_err() {
+                            return;
+                        }
+                    }
+                }
+            };
+            if matches!(end, Part::Failed(_)) {
+                self.limit.fetch_min(k, Ordering::Relaxed);
+            }
+            if out.send((k, end)).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Hashes what [`Self::read_tree`] read, so a tree is decoded and hashed at the same time.
+    /// `read` is told each chunk's size once it is hashed.
+    fn hash_parts(
+        &self,
+        side: usize,
+        parts: mpsc::Receiver<(usize, Part)>,
+        read: mpsc::Sender<u64>,
+    ) {
+        let mut h = Sha256::new();
+        for (k, part) in parts {
+            match part {
+                Part::Bytes(bytes) => {
+                    h.update(&bytes);
+                    let _ = read.send(bytes.len() as u64);
+                }
+                Part::End => self.set(side, k, Ok(h.finalize_reset().into())),
+                Part::Failed(why) => {
+                    h = Sha256::new();
+                    self.set(side, k, Err(why));
+                }
+                Part::Dropped => h = Sha256::new(),
+            }
+        }
+    }
+
+    /// Starts the two threads of a tree's side: [`Self::read_tree`] and [`Self::hash_parts`].
+    fn spawn_tree<'scope>(
+        &'scope self,
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        lane: ps5upload_fpkg::workshop::Lane,
+        side: usize,
+        tree: &'scope mut dyn SourceTree,
+        read: mpsc::Sender<u64>,
+    ) {
+        // One chunk waiting, one being read and one being hashed: three at most.
+        let (parts_in, parts) = mpsc::sync_channel(1);
+        scope.spawn(move || {
+            lane.enter();
+            self.read_tree(tree, parts_in);
+        });
+        scope.spawn(move || {
+            lane.enter();
+            self.hash_parts(side, parts, read);
+        });
+    }
+
+    /// One reader of the written files: takes the next piece nobody has, until none is left.
+    fn read_files(
+        &self,
+        side: usize,
+        file_of: &(dyn Fn(&str) -> PathBuf + Sync),
+        next: &AtomicUsize,
+        read: mpsc::Sender<u64>,
+    ) {
+        let mut buf = Vec::new();
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&(i, offset, len)) = self.pieces.get(k) else {
+                break;
+            };
+            if !self.wanted(k) {
+                break;
+            }
+            let file = file_of(&self.listed[i].0);
+            if let Some(hash) = self.hash_file(k, &file, offset, len, &mut buf, &read) {
+                self.set(side, k, hash);
+            }
+        }
+    }
+
+    /// SHA-256 of `len` bytes at `offset` of a written file, or `None` when piece `k` was given
+    /// up on the way. `read` is told each chunk's size.
+    fn hash_file(
+        &self,
+        k: usize,
+        file: &Path,
+        offset: u64,
+        len: u64,
+        buf: &mut Vec<u8>,
+        read: &mpsc::Sender<u64>,
+    ) -> Option<Hashed> {
+        let mut f = match std::fs::File::open(file) {
+            Ok(f) => f,
+            Err(e) => return Some(Err(format!("{}: {e}", file.display()))),
+        };
+        if let Err(e) = f.seek(SeekFrom::Start(offset)) {
+            return Some(Err(e.to_string()));
+        }
+        let mut h = Sha256::new();
+        buf.resize(CHUNK.min(len.max(1)) as usize, 0);
+        let mut left = len;
+        while left > 0 {
+            if !self.go_on(k) {
+                return None;
+            }
+            let n = buf.len().min(left as usize);
+            if let Err(e) = f.read_exact(&mut buf[..n]) {
+                return Some(Err(format!("{}: {e}", file.display())));
+            }
+            h.update(&buf[..n]);
+            left -= n as u64;
+            let _ = read.send(n as u64);
+        }
+        Some(Ok(h.finalize().into()))
+    }
+
+    /// What the two sides add up to: the first piece of the list that failed or differs, the
+    /// source's failure before the written side's, as reading them one after the other found.
+    fn outcome(&self) -> Result<(), Stopped> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Stopped::Cancelled);
+        }
+        for k in 0..self.pieces.len() {
+            match (self.hashes[0][k].get(), self.hashes[1][k].get()) {
+                (Some(Err(why)), _) | (Some(Ok(_)), Some(Err(why))) => {
+                    return Err(Stopped::Read(why.clone()))
+                }
+                (Some(Ok(a)), Some(Ok(b))) if a == b => {}
+                (Some(Ok(_)), Some(Ok(_))) => return Err(Stopped::Differs(k)),
+                // Never a pass: a piece nobody hashed is a piece nobody checked.
+                (None, _) | (_, None) => {
+                    return Err(Stopped::Read(format!(
+                        "{} was not read back",
+                        self.listed[self.pieces[k].0].0
+                    )))
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Compares `pieces` of the files in `listed` between `source` and `back`, by SHA-256. The two
+/// sides are read at the same time (#991: one after the other, a read-back took several times
+/// as long as the write before it): the source front to back on one thread and hashed on
+/// another, written files by up to [`WRITTEN_READERS`] readers, a written tree like the
+/// source. A few chunks of [`CHUNK`] are held at once, whatever the files' sizes.
+///
+/// `progress(done, total)` moves as the bytes are hashed, each side half of its bytes (the
+/// piece is read twice), so a large file moves the bar while it is read rather than only when
+/// it ends (#669); it never goes back, and reaches `total` only when everything matched.
+fn compare(
+    pieces: &[(usize, u64, u64)],
+    listed: &[(String, u64)],
     total: u64,
-    read: u64,
-    progress: &'a mut dyn FnMut(u64, u64),
-}
-
-impl<'a> BothSides<'a> {
-    fn new(base: u64, total: u64, progress: &'a mut dyn FnMut(u64, u64)) -> Self {
-        Self {
-            base,
-            total,
-            read: 0,
-            progress,
+    source: &mut dyn SourceTree,
+    back: Back<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), Stopped> {
+    let slots = || pieces.iter().map(|_| OnceLock::new()).collect::<Vec<_>>();
+    let c = Compare {
+        pieces,
+        listed,
+        cancel,
+        limit: AtomicUsize::new(usize::MAX),
+        cancelled: AtomicBool::new(false),
+        hashes: [slots(), slots()],
+    };
+    let c = &c;
+    let lane = ps5upload_fpkg::workshop::Lane::current();
+    let next = AtomicUsize::new(0);
+    let next = &next;
+    progress(0, total);
+    std::thread::scope(|scope| {
+        let (read, reads) = mpsc::channel::<u64>();
+        c.spawn_tree(scope, lane, 0, source, read.clone());
+        match back {
+            Back::Tree(tree) => c.spawn_tree(scope, lane, 1, tree, read.clone()),
+            Back::Files(file_of) => {
+                let readers = WRITTEN_READERS
+                    .min(ps5upload_fpkg::workshop::workshop_threads())
+                    .min(pieces.len())
+                    .max(1);
+                for _ in 0..readers {
+                    let read = read.clone();
+                    scope.spawn(move || {
+                        lane.enter();
+                        c.read_files(1, file_of, next, read);
+                    });
+                }
+            }
         }
-    }
-
-    fn read(&mut self, n: u64) {
-        self.read += n;
-        (self.progress)(self.base + self.read / 2, self.total);
-    }
+        // The readers hold the other ends: this ends when the last of them has.
+        drop(read);
+        let mut both = 0u64;
+        for n in reads {
+            both += n;
+            progress((both / 2).min(total), total);
+        }
+    });
+    c.outcome()?;
+    progress(total, total);
+    Ok(())
 }
 
 /// Reads the written folder back: every file at its size and every empty folder present, then
@@ -399,30 +639,29 @@ fn verify(
     // In the source's own order (`listed` is it), front to back in each file: an archive read
     // in place then decodes once, not once per file read out of its order.
     pieces.sort_unstable_by_key(|&(i, at, _)| (i, at));
-    let total = summary.checked_bytes;
-    let mut done = 0u64;
-    progress(0, total);
-    for (i, at, len) in pieces {
-        let path = &listed[i].0;
-        let (want, got) = {
-            let mut sides = BothSides::new(done, total, &mut *progress);
-            let want = hash_source(fresh, path, at, len, cancel, &mut |n| sides.read(n))?;
-            let got = hash_written(&written.join(path), at, len, cancel, &mut |n| sides.read(n))?;
-            (want, got)
-        };
-        if want != got {
+    compare(
+        &pieces,
+        listed,
+        summary.checked_bytes,
+        fresh,
+        Back::Files(&|path| written.join(path)),
+        cancel,
+        progress,
+    )
+    .map_err(|stopped| {
+        stopped.text(|k| {
+            let (i, at, len) = pieces[k];
             let range = if len != listed[i].1 {
                 format!(" (bytes {at}..{})", at + len)
             } else {
                 String::new()
             };
-            return Err(format!(
-                "{path} differs between the folder and the source{range}"
-            ));
-        }
-        done += len;
-        progress(done, total);
-    }
+            format!(
+                "{} differs between the folder and the source{range}",
+                listed[i].0
+            )
+        })
+    })?;
     Ok(summary)
 }
 
@@ -798,26 +1037,28 @@ pub fn verify_trees(
             .collect()
     };
     pieces.sort_unstable_by_key(|&(n, _, at, _)| (n, at));
-    let total = summary.checked_bytes;
-    let mut done = 0u64;
-    progress(0, total);
-    for (_, i, at, len) in pieces {
-        let path = &listed[i].0;
-        let (a, b) = {
-            let mut sides = BothSides::new(done, total, &mut *progress);
-            let a = hash_source(want, path, at, len, cancel, &mut |n| sides.read(n))?;
-            let b = hash_source(got, path, at, len, cancel, &mut |n| sides.read(n))?;
-            (a, b)
-        };
-        if a != b {
-            return Err(format!(
-                "{path} (bytes {at}..{}) reads back differently from the source",
+    let pieces: Vec<(usize, u64, u64)> = (pieces.into_iter())
+        .map(|(_, i, at, len)| (i, at, len))
+        .collect();
+    compare(
+        &pieces,
+        &listed,
+        summary.checked_bytes,
+        want,
+        Back::Tree(got),
+        cancel,
+        progress,
+    )
+    .map_err(|stopped| {
+        stopped.text(|k| {
+            let (i, at, len) = pieces[k];
+            format!(
+                "{} (bytes {at}..{}) reads back differently from the source",
+                listed[i].0,
                 at + len
-            ));
-        }
-        done += len;
-        progress(done, total);
-    }
+            )
+        })
+    })?;
     Ok(describe(&summary))
 }
 
@@ -861,17 +1102,21 @@ pub fn extract_file(
         stage("verify", 0, size);
         tree.release();
         let mut fresh = reopen()?;
-        let (want, got) = {
-            let mut report = |d: u64, t: u64| stage("verify", d, t);
-            let mut sides = BothSides::new(0, size, &mut report);
-            let want = hash_source(&mut *fresh, path, 0, size, cancel, &mut |n| sides.read(n))?;
-            let got = hash_written(&partial, 0, size, cancel, &mut |n| sides.read(n))?;
-            (want, got)
-        };
-        if want != got {
-            return Err(format!("{path} differs between the copy and the image"));
-        }
-        stage("verify", size, size);
+        // An empty file has nothing to hash.
+        let pieces: Vec<(usize, u64, u64)> =
+            (size > 0).then_some((0, 0, size)).into_iter().collect();
+        compare(
+            &pieces,
+            &[(path.to_string(), size)],
+            size,
+            &mut *fresh,
+            Back::Files(&|_| partial.clone()),
+            cancel,
+            &mut |d, t| stage("verify", d, t),
+        )
+        .map_err(|stopped| {
+            stopped.text(|_| format!("{path} differs between the copy and the image"))
+        })?;
         if target.exists() {
             return Err(format!(
                 "{} appeared while it was written",
@@ -1518,15 +1763,223 @@ mod tests {
         assert!(between >= 6, "{dones:?}");
     }
 
+    /// Forty files of 1000 bytes, each byte its file's number; reading one of `fails` fails,
+    /// and after `cancel.1` reads the job is cancelled.
+    struct Numbered {
+        files: Vec<SourceFile>,
+        fails: Vec<usize>,
+        cancel: Option<(Arc<AtomicBool>, usize)>,
+        reads: usize,
+    }
+
+    const NUMBERED: usize = 40;
+
+    fn numbered_name(n: usize) -> String {
+        format!("d/{n:03}.bin")
+    }
+
+    fn numbered(fails: &[usize]) -> Numbered {
+        Numbered {
+            files: (0..NUMBERED)
+                .map(|n| SourceFile {
+                    path: numbered_name(n),
+                    size: 1000,
+                })
+                .collect(),
+            fails: fails.to_vec(),
+            cancel: None,
+            reads: 0,
+        }
+    }
+
+    impl SourceTree for Numbered {
+        fn files(&self) -> &[SourceFile] {
+            &self.files
+        }
+        fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+            let n: usize = path[2..5].parse().unwrap();
+            self.reads += 1;
+            if let Some((cancel, after)) = &self.cancel {
+                if self.reads > *after {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            }
+            if self.fails.contains(&n) {
+                return Err(ps5upload_fpkg::Error::Format("unreadable".into()));
+            }
+            Ok(vec![n as u8; 1000])
+        }
+        fn describe(&self) -> String {
+            "numbered".into()
+        }
+    }
+
+    /// The folder [`Numbered`] is written as, the files in `damaged` with one byte changed.
+    fn numbered_folder(tag: &str, damaged: &[usize]) -> (PathBuf, Vec<(String, u64)>) {
+        let root = scratch(tag);
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        for n in 0..NUMBERED {
+            let mut bytes = vec![n as u8; 1000];
+            if damaged.contains(&n) {
+                bytes[999] ^= 1;
+            }
+            std::fs::write(root.join(numbered_name(n)), bytes).unwrap();
+        }
+        let listed = (0..NUMBERED).map(|n| (numbered_name(n), 1000)).collect();
+        (root, listed)
+    }
+
+    fn verify_numbered(
+        root: &Path,
+        listed: &[(String, u64)],
+        source: &mut Numbered,
+        cancel: &AtomicBool,
+    ) -> (Result<VerifySummary, String>, Vec<u64>) {
+        let mut dones = Vec::new();
+        let result = verify(
+            root,
+            listed,
+            &[],
+            source,
+            VerifyMode::Full,
+            cancel,
+            &mut |d, t| {
+                assert_eq!(t, NUMBERED as u64 * 1000);
+                dones.push(d);
+            },
+        );
+        (result, dones)
+    }
+
+    /// #991: both sides are read at once, by several readers, and the answer is still the one
+    /// reading them in order gave: the first bad file of the list, every time, and the bar
+    /// never goes back nor reaches the end of a read-back that failed.
     #[test]
-    fn each_side_of_a_piece_moves_the_bar_half_as_far() {
-        let mut seen = Vec::new();
-        let mut report = |d: u64, t: u64| seen.push((d, t));
-        let mut sides = BothSides::new(100, 1000, &mut report);
-        sides.read(50);
-        sides.read(50);
-        sides.read(100);
-        assert_eq!(seen, [(125, 1000), (150, 1000), (200, 1000)]);
+    fn a_read_back_by_several_readers_names_the_first_bad_file() {
+        let (root, listed) = numbered_folder("verify-first-bad", &[7, 8, 31]);
+        for _ in 0..25 {
+            // A file the source cannot give, after the first damaged one: not the answer.
+            let (result, dones) = verify_numbered(
+                &root,
+                &listed,
+                &mut numbered(&[20]),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                "d/007.bin differs between the folder and the source"
+            );
+            assert!(dones.windows(2).all(|w| w[0] <= w[1]), "{dones:?}");
+            assert!(dones.last().is_some_and(|&d| d < NUMBERED as u64 * 1000));
+            // Before it: the answer, and the source's failure before the folder's difference.
+            for fails in [&[3][..], &[3, 7], &[7]] {
+                let e = verify_numbered(
+                    &root,
+                    &listed,
+                    &mut numbered(fails),
+                    &AtomicBool::new(false),
+                )
+                .0
+                .unwrap_err();
+                let first = fails[0];
+                assert!(
+                    e.starts_with(&format!("d/{first:03}.bin: ")) && e.contains("unreadable"),
+                    "{e}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every file is hashed on both sides: a clean folder passes with the bar at its end, and
+    /// one changed byte in any file fails it.
+    #[test]
+    fn a_read_back_by_several_readers_checks_every_file() {
+        let (root, listed) = numbered_folder("verify-every", &[]);
+        let (result, dones) =
+            verify_numbered(&root, &listed, &mut numbered(&[]), &AtomicBool::new(false));
+        assert_eq!(result.unwrap().checked_bytes, NUMBERED as u64 * 1000);
+        assert_eq!(dones.first(), Some(&0));
+        assert_eq!(dones.last(), Some(&(NUMBERED as u64 * 1000)));
+        assert!(dones.windows(2).all(|w| w[0] <= w[1]), "{dones:?}");
+        for n in 0..NUMBERED {
+            let file = root.join(numbered_name(n));
+            let good = std::fs::read(&file).unwrap();
+            let mut bad = good.clone();
+            bad[n] ^= 0x80;
+            std::fs::write(&file, &bad).unwrap();
+            let e = verify_numbered(&root, &listed, &mut numbered(&[]), &AtomicBool::new(false))
+                .0
+                .unwrap_err();
+            assert_eq!(
+                e,
+                format!("d/{n:03}.bin differs between the folder and the source")
+            );
+            std::fs::write(&file, &good).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A cancel while both sides read ends the read-back as cancelled, never as passed.
+    #[test]
+    fn a_cancel_stops_a_read_back_by_several_readers() {
+        let (root, listed) = numbered_folder("verify-cancel", &[]);
+        for after in [0, 1, 10, NUMBERED - 2] {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let mut source = numbered(&[]);
+            source.cancel = Some((cancel.clone(), after));
+            let (result, dones) = verify_numbered(&root, &listed, &mut source, &cancel);
+            assert_eq!(result.unwrap_err(), "cancelled");
+            assert!(dones.last().is_some_and(|&d| d < NUMBERED as u64 * 1000));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two trees are compared the same way: the first file that differs, in the source's order.
+    #[test]
+    fn trees_read_at_the_same_time_name_the_first_bad_file() {
+        struct Changed(Numbered, Vec<usize>);
+        impl SourceTree for Changed {
+            fn files(&self) -> &[SourceFile] {
+                self.0.files()
+            }
+            fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+                let n: usize = path[2..5].parse().unwrap();
+                let mut bytes = self.0.read(path)?;
+                if self.1.contains(&n) {
+                    bytes[0] ^= 1;
+                }
+                Ok(bytes)
+            }
+            fn describe(&self) -> String {
+                "changed".into()
+            }
+        }
+        for _ in 0..25 {
+            let e = verify_trees(
+                &mut Changed(numbered(&[]), vec![12, 5, 30]),
+                &mut numbered(&[]),
+                VerifyMode::Full,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .unwrap_err();
+            assert_eq!(
+                e,
+                "d/005.bin (bytes 0..1000) reads back differently from the source"
+            );
+        }
+        let mut dones = Vec::new();
+        verify_trees(
+            &mut numbered(&[]),
+            &mut numbered(&[]),
+            VerifyMode::Full,
+            &AtomicBool::new(false),
+            &mut |d, _| dones.push(d),
+        )
+        .unwrap();
+        assert_eq!(dones.last(), Some(&(NUMBERED as u64 * 1000)));
+        assert!(dones.windows(2).all(|w| w[0] <= w[1]), "{dones:?}");
     }
 
     struct Listed(Vec<SourceFile>, Vec<String>);
