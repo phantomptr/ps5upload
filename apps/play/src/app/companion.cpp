@@ -81,6 +81,8 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         jstr(d, d.get(a, "came") >= 0 ? d.get(a, "came") : d.get(a, "via"), x.via, sizeof x.via);
         jstr(d, d.get(a, "tag"), x.tag, sizeof x.tag);
         x.own = d.boolean(d.get(a, "own"));
+        x.friend_ok = d.type(d.get(a, "friend")) == json::Type::object;
+        jstr(d, d.get(a, "like_friend"), x.like_friend, sizeof x.like_friend);
         const int pw = d.get(a, "password_ok");
         x.password_ok = d.type(pw) == json::Type::boolean ? (d.boolean(pw) ? 1 : 0) : -1;
         const int rh = d.get(a, "rtt_hint");

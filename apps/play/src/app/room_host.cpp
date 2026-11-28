@@ -989,6 +989,23 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                         std::snprintf(title, sizeof title, tr(S::ask_own), who);
                     else if (a.group_size > 1)
                         std::snprintf(title, sizeof title, tr(S::ask_group), who, a.group_size);
+                    else if (a.friend_ok || a.like_friend[0] || !std::strcmp(a.via, "friends"))
+                    {
+                        // Who it is, as far as it was checked: "played with you before" only for
+                        // a friend pass PS5Upload verified; a friend's name without it is said so;
+                        // "Friends" alone is a word anyone's app can say, so that ask is new here.
+                        char named[80];
+                        if (a.tag[0])
+                            std::snprintf(named, sizeof named, "%s · %s", who, a.tag);
+                        else
+                            std::snprintf(named, sizeof named, "%s", who);
+                        if (a.friend_ok)
+                            std::snprintf(title, sizeof title, tr(S::ask_friend), named);
+                        else if (a.like_friend[0])
+                            std::snprintf(title, sizeof title, tr(S::ask_not_friend), named, a.like_friend);
+                        else
+                            std::snprintf(title, sizeof title, tr(S::ask_new), named);
+                    }
                     else if (a.via[0] || a.tag[0])
                         std::snprintf(title, sizeof title, tr(S::ask_from), who, a.tag[0] ? a.tag : "-", src_text(a.via));
                     else
