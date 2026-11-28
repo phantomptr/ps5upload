@@ -861,24 +861,32 @@ export function parseStun(text: string): string[] | null {
   return list.every(ok) ? list : null;
 }
 
-/** "Create a Play Room"'s choices, for the next open (state/roomDraft hands them over). */
-let pendingRoom: RoomBody | null = null;
-export function setPendingRoom(room: RoomBody | null): void {
-  pendingRoom = room && Object.keys(room).length ? room : null;
+/** "Create a Play Room"'s choices, for the next open of that console's room (state/roomDraft
+ *  hands them over). Kept with the console they were made for: another console's room never
+ *  opens with them (they hold a password, and may say Public). */
+let pendingRoom: { addr: string; room: RoomBody } | null = null;
+export function setPendingRoom(addr: string | null, room: RoomBody | null): void {
+  pendingRoom = addr && room && Object.keys(room).length ? { addr, room } : null;
+}
+/** The start those choices were for failed or was left: a later one carries nothing of it. */
+export function clearPendingRoom(): void {
+  pendingRoom = null;
 }
 
 export const joinApi = {
   read,
-  /** Opens the room; the first open after "Create a Play Room" carries what the host picked
-   *  (`room`; an engine before rooms ignores it). Kept for a retry until an open answers. */
+  /** Opens the room; the first open after "Create a Play Room" on this console carries what the
+   *  host picked (`room`; an engine before rooms ignores it). Kept for a retry until an open
+   *  answers. */
   open: async (addr: string) => {
-    const room = pendingRoom;
+    const pending = pendingRoom?.addr === addr ? pendingRoom : null;
+    const room = pending?.room ?? null;
     const r = await whole("/api/join/open", addr, room ? { room: engineBody(room) } : {});
-    if (r.state && pendingRoom === room) {
+    if (r.state && pending && pendingRoom === pending) {
       pendingRoom = null;
       // The room is open with these choices and the engine keeps them: the form starts from what
       // is kept next time (and a typed password is not held here any longer).
-      useRoomDraft.getState().clear();
+      useRoomDraft.getState().clear(addr);
       // Chat and voice modes have their own route (join_comms).
       if (room && (room.chat || room.voice || room.start_muted !== undefined)) {
         await roomApi.comms(addr, { chat: room.chat, voice: room.voice, start_muted: room.start_muted });

@@ -20,7 +20,8 @@ import {
   serverIntervalMinutes,
   serverMinutesSupported,
   toggleChosen,
-  toggleUser,
+  toggleUserChoice,
+  userChosen,
   useServerBackupStore,
 } from "../../state/serverSaveBackup";
 import { useTr } from "../../state/lang";
@@ -247,8 +248,8 @@ export default function ServerBackupCard({
                     <Checkbox
                       key={o.id}
                       label={o.name ?? tr("saves_user_other", { id: userHex(o.id) }, "Other user ({id})")}
-                      checked={isChosen(settings.users, o.id >>> 0)}
-                      onChange={(on) => void set({ users: toggleUser(settings.users, o.id >>> 0, on, userIds) })}
+                      checked={userChosen(settings, o.id >>> 0)}
+                      onChange={(on) => void set(toggleUserChoice(settings, o.id >>> 0, on, userIds))}
                     />
                   ))}
                 </fieldset>

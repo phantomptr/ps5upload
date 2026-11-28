@@ -11239,6 +11239,17 @@
               "array",
               "null"
             ]
+          },
+          "users_skip": {
+            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"

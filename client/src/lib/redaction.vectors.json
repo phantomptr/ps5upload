@@ -160,5 +160,59 @@
     "redact": true,
     "in": "{\"name\":\"my \\\"Pro\\\"\",\"serial\":\"AJ123456789012\"}",
     "out": "{\"name\":\"my \\\"Pro\\\"\",\"serial\":\"<serial>\"}"
+  },
+  {
+    "name": "any secret-named JSON field, by the engine's rule",
+    "redact": false,
+    "in": "{\"api_key\":\"A1\",\"X-Api-Key\":\"B2\",\"invite\":\"C3\",\"sessionToken\":\"D4\",\"keyboard\":\"us\",\"token_count\":\"7\"}",
+    "out": "{\"api_key\":\"<removed>\",\"X-Api-Key\":\"<removed>\",\"invite\":\"<removed>\",\"sessionToken\":\"<removed>\",\"keyboard\":\"us\",\"token_count\":\"7\"}"
+  },
+  {
+    "name": "escaped JSON: any secret-named field",
+    "redact": false,
+    "in": "\"s\": \"{\\\"client_secret\\\":\\\"T\\\",\\\"host\\\":\\\"h\\\"}\"",
+    "out": "\"s\": \"{\\\"client_secret\\\":\\\"<removed>\\\",\\\"host\\\":\\\"h\\\"}\""
+  },
+  {
+    "name": "invite and token values in a query",
+    "redact": false,
+    "in": "GET /join?invite=abc123&name=Sam&token=zzz HTTP/1.1",
+    "out": "GET /join?invite=<removed>&name=Sam&token=<removed> HTTP/1.1"
+  },
+  {
+    "name": "name=value: a secret name after another value, and names that only look like one",
+    "redact": false,
+    "in": "x=token=T keyboard=us api_key=K a==b",
+    "out": "x=token=<removed> keyboard=us api_key=<removed> a==b"
+  },
+  {
+    "name": "a URL's user and password go even with redaction off",
+    "redact": false,
+    "in": "open smb://alice:hunter2@nas.local/share and https://example.com/@sam?m=a@b, mail me@x.org",
+    "out": "open smb://<removed>@nas.local/share and https://example.com/@sam?m=a@b, mail me@x.org"
+  },
+  {
+    "name": "a URL's sign-in before an address",
+    "redact": true,
+    "in": "{\"url\":\"ftp://bob:pw@192.0.2.7:21/x\"}",
+    "out": "{\"url\":\"ftp://<removed>@<ip-1>:21/x\"}"
+  },
+  {
+    "name": "IPv6 without brackets",
+    "redact": true,
+    "in": "peer fe80::1c2:3ff%en0 then addr:2001:db8::1, again fe80::1c2:3ff: refused, and 192.0.2.9",
+    "out": "peer <ip-1>%en0 then addr:<ip-2>, again <ip-1>: refused, and <ip-3>"
+  },
+  {
+    "name": "times, source positions and code paths are not IPv6",
+    "redact": true,
+    "in": "at 10:56:04 main.c:12:34 std::string a::bz 1:2:3:4:5:6:7:8:9 ::ffff:192.0.2.1",
+    "out": "at 10:56:04 main.c:12:34 std::string a::bz 1:2:3:4:5:6:7:8:9 ::ffff:<ip-1>"
+  },
+  {
+    "name": "redaction off leaves IPv6 addresses",
+    "redact": false,
+    "in": "peer fe80::1 up",
+    "out": "peer fe80::1 up"
   }
 ]

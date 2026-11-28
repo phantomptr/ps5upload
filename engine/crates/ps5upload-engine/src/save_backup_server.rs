@@ -96,6 +96,11 @@ pub struct ServerSettings {
     /// The console users to back up; empty: every user.
     #[serde(default)]
     pub users: Vec<u32>,
+    /// Console users left out of the backup, whatever `users` says. Leaving one user out of
+    /// "every user" is said here, so the other consoles' users (not known where the choice is
+    /// made) stay in. A settings file from before it reads as none.
+    #[serde(default)]
+    pub users_skip: Vec<u32>,
     /// A drive in the PS5 itself (`/data` internal, `/mnt/ext<N>` M.2, `/mnt/usb<N>` USB) that
     /// also gets a copy of each backup this makes, in `ps5upload/save-backups` (#885); "" for
     /// none. The copy is made
@@ -169,6 +174,7 @@ impl Default for ServerSettings {
             keep: local::DEFAULT_KEEP,
             hosts: Vec::new(),
             users: Vec::new(),
+            users_skip: Vec::new(),
             console_drive: String::new(),
             console_keep: 0,
             layout: Layout::ByGame,
@@ -290,6 +296,8 @@ pub fn pending_due(tried_ms: Option<u64>, now_ms: u64) -> bool {
 pub struct Pick<'a> {
     /// Only these users; empty: all.
     pub users: &'a [u32],
+    /// Never these users.
+    pub users_skip: &'a [u32],
     /// Only this game (a game that was closed).
     pub title: Option<&'a str>,
     /// Leave a save written in the last few minutes for later (it may still be being written).
@@ -326,9 +334,9 @@ pub fn due_saves<'a>(
                 && e.mtime > 0
                 && (changed_since(host, e, done)
                     || pick.drive_done.is_some_and(|d| changed_since(host, e, d)))
-                && (pick.users.is_empty()
-                    || emulator_saves::is_emulator_save(e)
-                    || pick.users.contains(&(e.user_id as u32)))
+                && (emulator_saves::is_emulator_save(e)
+                    || ((pick.users.is_empty() || pick.users.contains(&(e.user_id as u32)))
+                        && !pick.users_skip.contains(&(e.user_id as u32))))
                 && pick
                     .title
                     .is_none_or(|t| apps.iter().any(|a| a.eq_ignore_ascii_case(t)))
@@ -1327,6 +1335,8 @@ pub struct Patch {
     pub keep: Option<u32>,
     pub hosts: Option<Vec<String>>,
     pub users: Option<Vec<u32>>,
+    /// Console users left out of the backup (with `users` empty: everyone but these).
+    pub users_skip: Option<Vec<u32>>,
     /// The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,
     /// `/mnt/usb<N>`); "" for none (#885).
     pub console_drive: Option<String>,
@@ -1398,6 +1408,11 @@ pub async fn put_settings(Json(p): Json<Patch>) -> Response {
         u.sort_unstable();
         u.dedup();
         next.users = u;
+    }
+    if let Some(mut u) = p.users_skip {
+        u.sort_unstable();
+        u.dedup();
+        next.users_skip = u;
     }
     if let Some(d) = p.console_drive {
         let d = d.trim().trim_end_matches('/').to_string();
@@ -1645,6 +1660,7 @@ mod tests {
         let paths = |v: Vec<&SaveEntry>| v.into_iter().map(|e| e.path.clone()).collect::<Vec<_>>();
         let all = Pick {
             users: &[],
+            users_skip: &[],
             title: None,
             settle: false,
             running: &none,
@@ -1667,6 +1683,25 @@ mod tests {
         let user = Pick { users: &[2], ..all };
         assert_eq!(
             paths(due_saves("h", &saves, &Done::new(), 2000, &user)),
+            ["/u2/A"]
+        );
+        // Every user but one: the rest stay in, whichever console they are on.
+        let skip = Pick {
+            users_skip: &[1],
+            ..all
+        };
+        assert_eq!(
+            paths(due_saves("h", &saves, &Done::new(), 2000, &skip)),
+            ["/u2/A"]
+        );
+        // Left out wins over picked.
+        let both = Pick {
+            users: &[1, 2],
+            users_skip: &[1],
+            ..all
+        };
+        assert_eq!(
+            paths(due_saves("h", &saves, &Done::new(), 2000, &both)),
             ["/u2/A"]
         );
         let title = Pick {
@@ -1710,6 +1745,7 @@ mod tests {
         let ids = |v: Vec<&SaveEntry>| v.iter().map(|e| e.title_id.clone()).collect::<Vec<_>>();
         let all = Pick {
             users: &[],
+            users_skip: &[],
             title: None,
             settle: false,
             running: &none,
@@ -1775,6 +1811,7 @@ mod tests {
         let none = BTreeSet::new();
         let pick = Pick {
             users: &[1],
+            users_skip: &[],
             title: Some(emulator_saves::EGLANTINE_APP),
             settle: false,
             running: &none,
@@ -1825,6 +1862,7 @@ mod tests {
         let ids = |v: Vec<&SaveEntry>| v.iter().map(|e| e.title_id.clone()).collect::<Vec<_>>();
         let all = Pick {
             users: &[],
+            users_skip: &[],
             title: None,
             settle: false,
             running: &none,

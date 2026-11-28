@@ -32,8 +32,18 @@ import { pkgInstalledInventory } from "../api/ps5";
 import {
   installReverifyDelaysMs,
   retryInstallReverify,
+  unverifiedInstallEnd,
 } from "./pkgLibrary";
 import { useTaskStore } from "./tasks";
+
+describe("an install that ended unconfirmed", () => {
+  it("is never shown as done: checked later when it can be, else unverified", () => {
+    expect(unverifiedInstallEnd(1_000, true)).toBe("awaiting");
+    // The job was lost, or the console fetched nothing: no later check either.
+    expect(unverifiedInstallEnd(0, true)).toBe("unverified");
+    expect(unverifiedInstallEnd(1_000, false)).toBe("unverified");
+  });
+});
 
 /* The re-verify must be cheap and must not give up early. A 100 GiB install on
  * a slow internal drive is the case this exists for: the engine's grace window

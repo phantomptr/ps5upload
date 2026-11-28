@@ -85,7 +85,7 @@ import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
-import { friendsIn, useJoinHost } from "./playTogetherState";
+import { clearPendingRoom, friendsIn, useJoinHost } from "./playTogetherState";
 import { okToStartPlay } from "./JoinAFriend";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { log } from "../../state/logs";
@@ -535,6 +535,11 @@ export function StreamPanel({
   // stream offered (show it, or stop it and play this one).
   const streaming = !!stream && phase !== null && phase !== "ended";
   const running = streaming && !!profile && target?.host === profile.host;
+  // "Create a Play Room" was left before its stream came up (the form is gone, nothing is
+  // starting): its choices are not for a room opened later.
+  useEffect(() => {
+    if (!running && !startHeld && !togetherOpen) clearPendingRoom();
+  }, [running, startHeld, togetherOpen]);
   // The last stream's error belongs to the console it streamed (`target` stays after it ends):
   // another console's page showed it too, with no name, beside that page's own blocker list.
   const errorHere = streamErrorFor(error, target?.host ?? null, profile?.host ?? null);
