@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **From another full review of the code:**
+  - Room passwords: a knock waiting its turn can't wait for ever, whatever happens to the one before it.
+  - The Rooms list shows at once from the rooms service while the app's engine is slow to answer (it could sit empty for half a minute).
+  - Instant replay keeps to its memory limit when the PS5 stops sending keyframes (a long session could run out of memory).
+  - Setting the PS5's clock refuses dates that don't exist (31 February became 3 March).
+  - A saved server that could not be written to disk is not kept until the next restart and then lost.
+  - The web UI notices a newer engine by its own build, so a cached page reloads too.
+  - Sync and preview of a folder upload name their PS5 like every other upload, never "the default one".
+  - A long game search in Chinese, Japanese, Korean or Cyrillic keeps its filter on the rooms service.
 - **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
 - **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
 - Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).

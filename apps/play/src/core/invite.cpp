@@ -42,6 +42,18 @@ void put_name(char *out, std::size_t cap, const char *in) noexcept
         }
         out[w++] = in[i];
     }
+    // Not cut in the middle of a character: a lead byte whose continuation bytes didn't fit
+    // (or never came) goes too.
+    std::size_t b = w;
+    while (b > 0 && (static_cast<unsigned char>(out[b - 1]) & 0xC0) == 0x80)
+        --b;
+    if (b > 0)
+    {
+        const unsigned char lead = static_cast<unsigned char>(out[b - 1]);
+        const std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (need > 1 && w - (b - 1) < need)
+            w = b - 1;
+    }
     out[w] = 0;
 }
 
