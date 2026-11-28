@@ -2002,6 +2002,9 @@ static void *play_job(void *arg) {
             snprintf(path, sizeof path, "%s/%s", res.location, PLAY_APP_TITLE_ID);
             k = (size_t)snprintf(req, sizeof req, "{\"src_path\":\"");
             k += webui_json_escape(req + k, sizeof req - k, path, strlen(path));
+            /* The escape returns the length it wanted: a path that didn't fit must not be
+             * closed past the buffer. */
+            if (k + 3 > sizeof req) k = sizeof req - 3;
             memcpy(req + k, "\"}", 3);
             st = play_call(AVA1_METHOD_APP_REGISTER, req, k + 2, out, &t, &tl);
             if (st != AVA1_STATUS_OK) {
