@@ -479,7 +479,7 @@ int companion(int argc, char **argv)
             break;
         net::sleep_ms(50);
     }
-    c.stop();
+    c.stop_and_wait(); // "app closed" goes out before the process ends
     return 0;
 }
 

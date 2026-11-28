@@ -18,6 +18,7 @@
 #include "helper.hpp"
 #include "guest.hpp"
 #include "rooms_net.hpp"
+#include "stay.hpp"
 #include "waiting_room.hpp"
 
 #include <atomic>
@@ -147,6 +148,7 @@ class App
     void start_join(const char *code) noexcept;
     void start_host() noexcept;
     void stop_host() noexcept;
+    void host_pump() noexcept;
     void leave_game() noexcept;
     void save() noexcept;
     void apply_language() noexcept;
@@ -178,8 +180,7 @@ class App
     };
     static void *helper_main(void *self) noexcept;
     HelperState helper_state() noexcept;
-    pthread_t helper_thread_{};
-    std::atomic<bool> helper_run_{false};
+    Worker helper_work_; // its thread is never waited for (an HTTP ask takes up to 1.5 s)
     pthread_mutex_t helper_lock_;
     HelperState helper_;
     HelperState helper_view_; // this frame's copy (the main thread's)
@@ -379,8 +380,11 @@ class App
             remove_pw,
             forget_all,  // Settings: every remembered computer, pairing and friend pass
             forget_host, // the pick screen's triangle: one remembered computer
+            unblock,     // the blocked list: let someone ask again
         } act = close_room;
-        int player = 0;
+        long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
+        char tag[8] = {};    // unblock: the blocked device's tag
+        char who[64] = {};   // unblock: the name shown
         char host_addr[64] = {}; // forget_host
         std::uint16_t host_port = 0;
         char title[600] = {};
@@ -391,6 +395,7 @@ class App
     int menu_player_ = 0;
     long long menu_guest_ = 0;
     bool menu_blocked_ = false; // the menu lists the blocked people
+    char menu_tag_[8] = {};     // the blocked row the cursor is on, by its tag ("" = by position)
     int host_tab_ = 0;          // 0 My room, 1 Remote Play, 2 This PS5
     Row::Kind host_sel_kind_ = Row::pair;
     long long host_sel_id_ = -1;
@@ -398,6 +403,9 @@ class App
     // in game
     bool ov_open_ = false;
     int ov_sel_ = 0;
+    stay::Cursor ov_cur_; // who (or which row after the people) the cursor is on, kept as the list changes
+    // keep: put the cursor back on what it was on first. True: that person is gone.
+    bool ov_sync(const rooms::RoomState &rs, bool keep) noexcept;
     static constexpr int kOvReady = -1;     // the Room menu's "I'm ready" row (a ready check)
     std::uint64_t ov_leave_until_ = 0;      // "Leave room" pressed once: ✕ again before this leaves
     std::uint32_t ready_rev_seen_ = 0;      // the last ready check asked

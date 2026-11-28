@@ -14,6 +14,7 @@
 #include "log.hpp"
 #include "platform.hpp"
 #include "route_ui.hpp"
+#include "stay.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -113,7 +114,7 @@ void App::open_confirm_remove(const CompanionDoc::Guest &g) noexcept
 {
     confirm_ = Confirm{};
     confirm_.act = Confirm::remove;
-    confirm_.player = g.player;
+    confirm_.guest = g.id; // the person, not the seat: someone else may sit there by the time ✕ is pressed
     confirm_.from_rooms = g.from_rooms;
     confirm_.block_room = g.from_rooms; // checked by default for people from Rooms
     std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::rm_title), g.name[0] ? g.name : tr(S::host_friend));
@@ -491,6 +492,7 @@ void App::input_host(std::uint32_t p) noexcept
         if (cross)
         {
             menu_blocked_ = true;
+            menu_tag_[0] = 0;
             platform::blip(platform::Blip::choose);
             go(Screen::menu);
         }
@@ -616,17 +618,35 @@ void App::input_menu(std::uint32_t p) noexcept
     const int n = menu_blocked_ ? d.room.n_blocked : menu_items(d, *mg, items, 8);
     if (!n)
         return back();
+    // the blocked row kept by its tag: the list changes under the cursor
+    if (const int at = menu_blocked_ ? stay::blocked_at(d.room, menu_tag_) : -1; at >= 0)
+        sel_ = at;
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
         sel_ = (sel_ + 1) % n, platform::blip(platform::Blip::move);
     sel_ = clampi(sel_, 0, n - 1);
+    if (menu_blocked_)
+        std::snprintf(menu_tag_, sizeof menu_tag_, "%s", d.room.blocked[sel_].tag);
     if (!(p & pad::kCross))
         return;
     auto ok = [](bool sent) { platform::blip(sent ? platform::Blip::choose : platform::Blip::bad); };
     if (menu_blocked_)
     {
-        ok(host_->unblock(d.room.blocked[sel_].tag));
+        // letting someone back in is loosening: the owner only, and said in words first
+        if (!owner_here(d))
+            return host_action_denied(d);
+        const auto &b = d.room.blocked[sel_];
+        confirm_ = Confirm{};
+        confirm_.act = Confirm::unblock;
+        std::snprintf(confirm_.tag, sizeof confirm_.tag, "%s", b.tag);
+        if (b.name[0] && b.tag[0])
+            std::snprintf(confirm_.who, sizeof confirm_.who, "%s · %s", b.name, b.tag);
+        else
+            std::snprintf(confirm_.who, sizeof confirm_.who, "%s", b.name[0] ? b.name : b.tag);
+        std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::unblock_q), confirm_.who);
+        platform::blip(platform::Blip::choose);
+        go(Screen::confirm);
         return;
     }
     const CompanionDoc::Guest *g = mg;
@@ -667,12 +687,14 @@ void App::draw_menu(Canvas &c) noexcept
         char t[96];
         std::snprintf(t, sizeof t, tr(S::room_blocked), d.room.n_blocked);
         draw_frame(c, t);
+        const int kept = stay::blocked_at(d.room, menu_tag_);
+        const int at = kept >= 0 ? kept : sel_;
         for (int i = 0; i < d.room.n_blocked && i < 8; ++i)
         {
             char r[160], who[64];
             std::snprintf(who, sizeof who, "%s · %s", d.room.blocked[i].name, d.room.blocked[i].tag);
             std::snprintf(r, sizeof r, tr(S::room_unblock), who);
-            draw_row(c, kLeft, 230 + i * 100, 1100, 86, sel_ == i, r, nullptr);
+            draw_row(c, kLeft, 230 + i * 100, 1100, 86, at == i, r, nullptr);
         }
     }
     else
@@ -739,7 +761,23 @@ void App::input_confirm(std::uint32_t p) noexcept
     {
     case Confirm::close_room: sent = host_->close_together(); break;
     case Confirm::remove:
-        sent = host_->kick_block(confirm_.player, confirm_.block_always ? "always" : confirm_.block_room ? "room" : nullptr);
+    {
+        // the person asked about, looked up now: if they left, whoever took the seat stays
+        const int seat = stay::seat_of(host_view().doc, confirm_.guest);
+        if (!seat)
+        {
+            platform::blip(platform::Blip::bad);
+            back();
+            std::snprintf(note_, sizeof note_, "%s", tr(S::rm_gone));
+            note_until_ = net::now_us() + 4000000;
+            return;
+        }
+        sent = host_->kick_block(seat, confirm_.block_always ? "always" : confirm_.block_room ? "room" : nullptr);
+        break;
+    }
+    case Confirm::unblock:
+        // still blocked (someone else here, or PS5Upload, may have let them back in already)
+        sent = stay::blocked_at(host_view().doc.room, confirm_.tag) >= 0 && host_->unblock(confirm_.tag);
         break;
     case Confirm::make_public:
         settings_.public_ok = true;
@@ -777,6 +815,7 @@ void App::draw_confirm(Canvas &c) noexcept
     y += c.text_wrap(Font::title, kLeft, y, 1500, confirm_.title, col::text) + 50;
     const bool remove = confirm_.act == Confirm::remove;
     S go_label = S::room_close, cancel_label = S::keep_open;
+    char unblock[160] = {};
     if (remove)
     {
         draw_row(c, kLeft, y, 1100, 90, confirm_.sel == 0, tr(S::rm_block_room), nullptr, confirm_.block_room ? "✓" : "–");
@@ -791,8 +830,13 @@ void App::draw_confirm(Canvas &c) noexcept
         go_label = S::remove_pw_go, cancel_label = S::cancel;
     else if (confirm_.act == Confirm::forget_all || confirm_.act == Confirm::forget_host)
         go_label = S::hint_forget, cancel_label = S::cancel;
+    else if (confirm_.act == Confirm::unblock)
+    {
+        std::snprintf(unblock, sizeof unblock, tr(S::room_unblock), confirm_.who);
+        cancel_label = S::cancel;
+    }
     const int go_row = remove ? 2 : 0;
-    draw_row(c, kLeft, y, 800, 96, confirm_.sel == go_row, tr(go_label), nullptr);
+    draw_row(c, kLeft, y, 800, 96, confirm_.sel == go_row, unblock[0] ? unblock : tr(go_label), nullptr);
     draw_row(c, kLeft, y + 112, 800, 96, confirm_.sel == go_row + 1, tr(cancel_label), nullptr);
     const int g[] = {G_CROSS, G_CIRCLE};
     const S l[] = {S::hint_choose, S::hint_back};

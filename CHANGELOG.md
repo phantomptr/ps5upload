@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- PS5Upload Play, hosting: "Remove" removes the person you chose. If they left while the question was open and someone else took their seat, nobody is removed or blocked and the TV says they aren't in the room any more.
+- PS5Upload Play, hosting: Unblock acts on the person the cursor was on even when the blocked list changes, asks first, and is for the stream's user or the console's owner only, like the other actions that open a room up.
+- PS5Upload Play, Room menu in a game: tell the host (△), volume (←/→) and mute (□) go to the person highlighted, also right after someone joins or leaves. The cursor no longer ends up on nothing when the list gets shorter.
+- PS5Upload Play no longer stalls for several seconds when you leave the host screen, press "Try again" or go Home while it is still connecting to a computer that doesn't answer.
+- PS5Upload Play: empty or oversized video pictures from a host are dropped and the picture starts again at the next full frame, instead of the video decoder being rebuilt again and again. Changing the video format no longer leaves memory behind.
+- PS5Upload Play: a room's name, a host's name, a game's title and the names of people asking, playing or blocked can no longer make the app draw its own words (as chat lines already couldn't).
+- PS5Upload Play gives the microphone back while the app is in the background, and takes it again when you return.
+- Minion › Settings › Tailscale: a device that is turned away later ("tried to reach this PS5") now shows up without reloading the page, and Create (refresh) reads Tailscale again.
+- Minion: after the helper restarts (the "reload" banner), Fan, Devices and Cheats stop asking the PS5 every few seconds.
 - **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
 - **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
 - Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).

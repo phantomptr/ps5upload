@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proto.hpp"
 
+#include "chat.hpp"
 #include "json.hpp"
 
 #include <cstdio>
@@ -31,6 +32,16 @@ void copy(char *dst, std::size_t cap, const json::Doc &d, int i) noexcept
 {
     if (!d.str(i, dst, cap))
         dst[0] = 0;
+}
+
+// A name another computer chose, as it is drawn (chat::clean_from: none of the characters the
+// canvas reads as the app's own translated words, no control or direction marks).
+void copy_shown(char *dst, std::size_t cap, const json::Doc &d, int i) noexcept
+{
+    char raw[320];
+    if (!d.str(i, raw, sizeof raw))
+        raw[0] = 0;
+    chat::clean_from(raw, dst, cap);
 }
 } // namespace
 
@@ -203,7 +214,7 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.player = static_cast<int>(d.integer(d.get(v, "player")));
         const int r = d.get(v, "rtt_ms");
         ev.rtt_ms = d.type(r) == json::Type::number ? static_cast<int>(d.integer(r)) : -1;
-        copy(ev.host, sizeof ev.host, d, d.get(v, "host"));
+        copy_shown(ev.host, sizeof ev.host, d, d.get(v, "host"));
         copy(ev.state, sizeof ev.state, d, d.get(v, "state"));
         copy(ev.plays_as, sizeof ev.plays_as, d, d.get(v, "plays_as"));
         copy(ev.host_user, sizeof ev.host_user, d, d.get(v, "host_user"));
@@ -327,7 +338,7 @@ bool parse_found(const char *text, std::size_t len, Found &f) noexcept
     if (port < 1 || port > 65535)
         return false;
     f.port = static_cast<std::uint16_t>(port);
-    copy(f.name, sizeof f.name, d, d.get(0, "name"));
+    copy_shown(f.name, sizeof f.name, d, d.get(0, "name"));
     copy(f.version, sizeof f.version, d, d.get(0, "version"));
     copy(f.id, sizeof f.id, d, d.get(0, "id"));
     const double t = d.num(d.get(0, "together"), 0);
