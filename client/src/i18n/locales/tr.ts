@@ -7089,6 +7089,8 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_pad_deadzone_right": "Sağ çubuk",
 "rp_pad_deadzone_now_in": "Şu an %{n} dışarıda: bölgenin içinde, PS5 onu ortada görüyor.",
 "rp_pad_deadzone_now_out": "Şu an %{n} dışarıda: bölgenin dışında, PS5 onun hareket ettiğini görüyor.",
+"rp_pad_details": "Rapor için: düzen {layout}, {buttons} tuş, {axes} eksen: {values}",
+"rp_pad_rest_end": "{axes}. eksen en uçta duruyor, bu yüzden sağ çubuk olarak oynatılmıyor. Bu kumandayı düzeltmek için tuşları eşleyin.",
 "rp_pads_hint": "Backbone, Razer Kishi, GameSir veya Scuf Nomad gibi telefon kumandaları her kumanda gibi çalışır: bağlayın, bir tuşa basın ve oynayın.",
 "rp_pad_progress": "{n} / {total}",
 "rp_pad_gone": "Kumanda kayboldu. Üzerindeki bir tuşa basın.",

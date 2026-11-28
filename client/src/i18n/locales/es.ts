@@ -7036,6 +7036,8 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_pad_deadzone_right": "Stick derecho",
 "rp_pad_deadzone_now_in": "Ahora al {n}%: dentro de la zona, la PS5 lo ve centrado.",
 "rp_pad_deadzone_now_out": "Ahora al {n}%: fuera de la zona, la PS5 lo ve moverse.",
+"rp_pad_details": "Para un informe: distribución {layout}, {buttons} botones, {axes} ejes: {values}",
+"rp_pad_rest_end": "El eje {axes} descansa en un extremo, así que no se usa como stick derecho. Asigna los botones para dejar bien este mando.",
 "rp_pads_hint": "Los mandos para móvil como Backbone, Razer Kishi, GameSir o Scuf Nomad funcionan como cualquier mando: conéctalo, pulsa un botón y a jugar.",
 "rp_pad_progress": "{n} de {total}",
 "rp_pad_gone": "El mando se ha desconectado. Pulsa un botón en él.",

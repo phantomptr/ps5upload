@@ -7036,6 +7036,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_pad_deadzone_right": "右類比搖桿",
 "rp_pad_deadzone_now_in": "目前偏離 {n}%：在死區內，PS5 視為置中。",
 "rp_pad_deadzone_now_out": "目前偏離 {n}%：超出死區，PS5 視為在移動。",
+"rp_pad_details": "用於回報：配置 {layout}，{buttons} 個按鈕，{axes} 個軸：{values}",
+"rp_pad_rest_end": "軸 {axes} 靜止時停在盡頭，因此不當作右搖桿使用。請對應按鈕，把這個控制器設定正確。",
 "rp_pads_hint": "Backbone、Razer Kishi、GameSir 或 Scuf Nomad 等手機控制器和一般控制器一樣：連接後按一個按鈕即可遊玩。",
 "rp_pad_progress": "{n}/{total}",
 "rp_pad_gone": "控制器已中斷。請按一下它上面的按鈕。",

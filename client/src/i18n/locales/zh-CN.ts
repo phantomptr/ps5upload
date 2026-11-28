@@ -7042,6 +7042,8 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_pad_deadzone_right": "右摇杆",
 "rp_pad_deadzone_now_in": "当前偏离 {n}%：在死区内，PS5 视为居中。",
 "rp_pad_deadzone_now_out": "当前偏离 {n}%：超出死区，PS5 视为在移动。",
+"rp_pad_details": "用于报告：布局 {layout}，{buttons} 个按钮，{axes} 个轴：{values}",
+"rp_pad_rest_end": "轴 {axes} 静止时停在尽头，因此不作为右摇杆使用。请映射按钮来把这个手柄设置正确。",
 "rp_pads_hint": "Backbone、Razer Kishi、GameSir 或 Scuf Nomad 等手机手柄和普通手柄一样：连接后按一个按钮即可游玩。",
 "rp_pad_progress": "{n}/{total}",
 "rp_pad_gone": "手柄已断开。请按一下它上面的按钮。",

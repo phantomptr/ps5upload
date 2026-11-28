@@ -273,7 +273,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             description: "What Remote Play sends the PS5's controller, for the running session \
                           (or the last one, `running` false): each controller's last state \
                           (`page` is the app's, with `from` saying which controllers it reads, \
-                          their mapping and reader, and the inputs in use; `phone N`, `guest`, \
+                          their mapping, reader, how many axes and buttons each reports and any \
+                          axis left out for resting at an end, and the inputs in use; `phone N`, `guest`, \
                           `automation`), buttons by name, `l2`/`r2` 0-255 and sticks, the \
                           trigger peaks since the session started, and `triggers_analog` (false: \
                           only 0 or 255 ever came, the triggers act as buttons). `sent` is all \

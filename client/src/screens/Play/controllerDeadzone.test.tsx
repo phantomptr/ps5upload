@@ -52,4 +52,14 @@ describe("Controllers: stick dead zones", () => {
     expect(out).toContain('data-testid="rp-pad-deadzone"');
     expect(out).not.toContain("rp-pad-deadzone-status");
   }, 20_000);
+
+  it("shows what each controller reports, for a bug report", async () => {
+    installWindowStub();
+    stubPad();
+    const { ControllerSetup } = await import("./ControllerSetup");
+    const out = renderToStaticMarkup(<ControllerSetup />);
+    expect(out).toContain('data-testid="rp-pad-details"');
+    expect(out).toContain("layout standard, 17 buttons, 4 axes: 0.00 0.00 0.05 -0.83");
+    expect(out).not.toContain("rp-pad-rest-end");
+  }, 20_000);
 });

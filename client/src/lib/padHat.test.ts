@@ -59,7 +59,8 @@ describe("a hat d-pad", () => {
 
   it("leaves a standard pad and one with no hat alone", () => {
     expect(guessProfile(pad(REST, { mapping: "standard" }))).toBe(STANDARD_PROFILE);
-    expect(guessProfile(pad(0, { id: "no hat" }))).toBe(STANDARD_PROFILE);
+    // The standard order still, as a guess (lib/padRestEnd.test.ts).
+    expect(guessProfile(pad(0, { id: "no hat" }))).toEqual(STANDARD_PROFILE);
   });
 });
 

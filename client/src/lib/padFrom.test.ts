@@ -9,8 +9,8 @@ describe("what feeds the pad, for the engine's controller check", () => {
   it("names each controller's reader and layout", () => {
     const pads = describePads([null, pad("DualSense (app)"), pad("Xbox", "")], () => "standard");
     expect(pads).toEqual([
-      { id: "DualSense (app)", mapping: "standard", profile: "standard", reader: "native" },
-      { id: "Xbox", mapping: "none", profile: "standard", reader: "browser" },
+      { id: "DualSense (app)", mapping: "standard", profile: "standard", reader: "native", axes: 0, buttons: 0 },
+      { id: "Xbox", mapping: "none", profile: "standard", reader: "browser", axes: 0, buttons: 0 },
     ]);
   });
 

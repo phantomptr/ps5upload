@@ -7101,6 +7101,8 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "rp_pad_deadzone_right": "右スティック",
 "rp_pad_deadzone_now_in": "現在 {n}% 外側：ゾーン内なので、PS5 には中央に見えます。",
 "rp_pad_deadzone_now_out": "現在 {n}% 外側：ゾーン外なので、PS5 には動いて見えます。",
+"rp_pad_details": "報告用：配置 {layout}、ボタン {buttons} 個、軸 {axes} 本：{values}",
+"rp_pad_rest_end": "軸 {axes} は端で止まったままのため、右スティックとしては使われません。ボタンを割り当てて、このコントローラーを正しく設定してください。",
 "rp_pads_hint": "Backbone、Razer Kishi、GameSir、Scuf Nomad などのスマホ用コントローラーも普通のコントローラーと同じです。接続してボタンを押せば操作できます。",
 "rp_pad_progress": "{n} / {total}",
 "rp_pad_gone": "コントローラーが見えなくなりました。コントローラーのボタンを押してください。",

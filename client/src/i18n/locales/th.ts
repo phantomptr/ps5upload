@@ -7089,6 +7089,8 @@ library_compressed_hint: "อิมเมจที่บีบอัดต้อ
 "rp_pad_deadzone_right": "สติกขวา",
 "rp_pad_deadzone_now_in": "ตอนนี้ออกไป {n}%: อยู่ในโซน PS5 เห็นว่าอยู่ตรงกลาง",
 "rp_pad_deadzone_now_out": "ตอนนี้ออกไป {n}%: เลยโซนแล้ว PS5 เห็นว่ากำลังขยับ",
+"rp_pad_details": "สำหรับรายงาน: รูปแบบ {layout}, {buttons} ปุ่ม, {axes} แกน: {values}",
+"rp_pad_rest_end": "แกน {axes} ค้างอยู่ที่สุดขอบ จึงไม่ถูกใช้เป็นสติกขวา ให้กำหนดปุ่มเพื่อตั้งค่าคอนโทรลเลอร์นี้ให้ถูกต้อง",
 "rp_pads_hint": "คอนโทรลเลอร์สำหรับมือถืออย่าง Backbone, Razer Kishi, GameSir หรือ Scuf Nomad ใช้งานได้เหมือนคอนโทรลเลอร์ทั่วไป: เชื่อมต่อ กดปุ่ม แล้วเล่นได้เลย",
 "rp_pad_progress": "{n} จาก {total}",
 "rp_pad_gone": "คอนโทรลเลอร์หายไป กดปุ่มบนคอนโทรลเลอร์",

@@ -7036,6 +7036,8 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_pad_deadzone_right": "Levetta destra",
 "rp_pad_deadzone_now_in": "Ora al {n}%: dentro la zona, la PS5 la vede al centro.",
 "rp_pad_deadzone_now_out": "Ora al {n}%: fuori dalla zona, la PS5 la vede muoversi.",
+"rp_pad_details": "Per una segnalazione: disposizione {layout}, {buttons} tasti, {axes} assi: {values}",
+"rp_pad_rest_end": "L'asse {axes} resta a fine corsa, quindi non viene usato come levetta destra. Mappa i tasti per sistemare questo controller.",
 "rp_pads_hint": "I controller per telefono come Backbone, Razer Kishi, GameSir o Scuf Nomad funzionano come qualsiasi controller: collegalo, premi un tasto e si gioca.",
 "rp_pad_progress": "{n} di {total}",
 "rp_pad_gone": "Il controller è scomparso. Premi un suo tasto.",

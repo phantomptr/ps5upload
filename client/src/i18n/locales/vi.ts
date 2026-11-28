@@ -7084,6 +7084,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_pad_deadzone_right": "Cần phải",
 "rp_pad_deadzone_now_in": "Hiện lệch {n}%: trong vùng, PS5 thấy cần ở giữa.",
 "rp_pad_deadzone_now_out": "Hiện lệch {n}%: ngoài vùng, PS5 thấy cần di chuyển.",
+"rp_pad_details": "Để báo lỗi: bố cục {layout}, {buttons} nút, {axes} trục: {values}",
+"rp_pad_rest_end": "Trục {axes} nằm yên ở hết biên nên không được dùng làm cần phải. Hãy gán nút để tay cầm này hoạt động đúng.",
 "rp_pads_hint": "Tay cầm cho điện thoại như Backbone, Razer Kishi, GameSir hay Scuf Nomad hoạt động như mọi tay cầm khác: kết nối, nhấn một nút là chơi được.",
 "rp_pad_progress": "{n}/{total}",
 "rp_pad_gone": "Tay cầm đã mất kết nối. Hãy nhấn một nút trên nó.",

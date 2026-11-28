@@ -7374,6 +7374,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_pad_deadzone_right": "Jobb kar",
 "rp_pad_deadzone_now_in": "Most {n}%-ra áll ki: a zónán belül, a PS5 középen látja.",
 "rp_pad_deadzone_now_out": "Most {n}%-ra áll ki: a zónán kívül, a PS5 mozgást lát.",
+"rp_pad_details": "Hibajelentéshez: kiosztás {layout}, {buttons} gomb, {axes} tengely: {values}",
+"rp_pad_rest_end": "A(z) {axes}. tengely végállásban pihen, ezért nem számít jobb karnak. Oszd ki a gombokat, hogy ez a kontroller jól működjön.",
 "rp_pads_hint": "A telefonos kontrollerek, mint a Backbone, Razer Kishi, GameSir vagy Scuf Nomad, bármely kontrollerként működnek: csatlakoztasd, nyomj meg egy gombot, és már játszik is.",
 "rp_pad_progress": "{n} / {total}",
 "rp_pad_gone": "A kontroller eltűnt. Nyomd meg az egyik gombját.",

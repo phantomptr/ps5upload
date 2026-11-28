@@ -7097,6 +7097,8 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_pad_deadzone_right": "Analógico direito",
 "rp_pad_deadzone_now_in": "Agora em {n}%: dentro da zona, o PS5 o vê centralizado.",
 "rp_pad_deadzone_now_out": "Agora em {n}%: fora da zona, o PS5 o vê se mexer.",
+"rp_pad_details": "Para um relato: layout {layout}, {buttons} botões, {axes} eixos: {values}",
+"rp_pad_rest_end": "O eixo {axes} fica parado no fim do curso, então não é usado como analógico direito. Mapeie os botões para acertar este controle.",
 "rp_pads_hint": "Controles para celular como Backbone, Razer Kishi, GameSir ou Scuf Nomad funcionam como qualquer controle: conecte, pressione um botão e pronto.",
 "rp_pad_progress": "{n} de {total}",
 "rp_pad_gone": "O controle sumiu. Pressione um botão nele.",

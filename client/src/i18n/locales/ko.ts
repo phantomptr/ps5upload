@@ -7099,6 +7099,8 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_pad_deadzone_right": "오른쪽 스틱",
 "rp_pad_deadzone_now_in": "지금 {n}% 밖: 데드존 안이라 PS5에는 가운데로 보입니다.",
 "rp_pad_deadzone_now_out": "지금 {n}% 밖: 데드존 밖이라 PS5에는 움직이는 것으로 보입니다.",
+"rp_pad_details": "신고용: 배치 {layout}, 버튼 {buttons}개, 축 {axes}개: {values}",
+"rp_pad_rest_end": "축 {axes}이(가) 끝에 머물러 있어 오른쪽 스틱으로 쓰이지 않습니다. 버튼을 지정해 이 컨트롤러를 바로잡으세요.",
 "rp_pads_hint": "Backbone, Razer Kishi, GameSir, Scuf Nomad 같은 휴대폰용 컨트롤러도 일반 컨트롤러처럼 작동합니다. 연결하고 버튼을 누르면 바로 플레이됩니다.",
 "rp_pad_progress": "{n} / {total}",
 "rp_pad_gone": "컨트롤러가 사라졌습니다. 컨트롤러의 버튼을 누르세요.",

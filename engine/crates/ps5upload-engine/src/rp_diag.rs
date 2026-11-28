@@ -234,8 +234,8 @@ fn short(v: Option<&Value>, max: usize) -> Option<String> {
 }
 
 /// What the page says feeds its controller: `{inputs: [...], pads: [{id, mapping, profile,
-/// reader}]}` (lib/remotePlayStream.ts `padFrom`), sent only when it changes. Only those fields
-/// are kept, short; nothing is logged.
+/// reader, axes, buttons, rest_end}]}` (lib/remotePlayStream.ts `padFrom`), sent only when it
+/// changes. Only those fields are kept, short; nothing is logged.
 pub(crate) fn page_from(session: u64, host: &str, v: &Value) {
     if let Ok(mut g) = PADS.lock() {
         page_from_in(&mut g, session, host, v);
@@ -268,11 +268,19 @@ fn page_from_in(g: &mut PadDiag, session: u64, host: &str, v: &Value) {
             a.iter()
                 .take(4)
                 .map(|p| {
+                    // How many axes and buttons it reports (a count, capped), and the axes read
+                    // as centered for resting at an end ("2,3": digits and commas only).
+                    let count = |k: &str| p.get(k).and_then(Value::as_u64).map(|n| n.min(255));
+                    let rest_end = short(p.get("rest_end"), 24)
+                        .filter(|s| s.chars().all(|c| c.is_ascii_digit() || c == ','));
                     json!({
                         "id": short(p.get("id"), 96),
                         "mapping": short(p.get("mapping"), 16),
                         "profile": short(p.get("profile"), 16),
                         "reader": short(p.get("reader"), 16),
+                        "axes": count("axes"),
+                        "buttons": count("buttons"),
+                        "rest_end": rest_end,
                     })
                 })
                 .collect()
@@ -667,7 +675,10 @@ mod tests {
             &json!({
                 "inputs": ["controller", "keys", "secret"],
                 "pads": [{"id": "DualSense (app)", "mapping": "standard", "profile": "standard",
-                          "reader": "native", "extra": "x"}],
+                          "reader": "native", "extra": "x"},
+                         {"id": "Controller", "mapping": "none", "profile": "guess",
+                          "reader": "browser", "axes": 6, "buttons": 9000, "rest_end": "2,5"},
+                         {"id": "Odd", "axes": "six", "rest_end": "2; drop"}],
                 "other": 1,
             }),
         );
@@ -676,6 +687,13 @@ mod tests {
         let from = &v["sources"][0]["from"];
         assert_eq!(from["inputs"], json!(["controller", "keys"]));
         assert_eq!(from["pads"][0]["reader"], "native");
+        // How many axes and buttons, and the axes read as centered for resting at an end.
+        assert_eq!(from["pads"][1]["mapping"], "none");
+        assert_eq!(from["pads"][1]["axes"], 6);
+        assert_eq!(from["pads"][1]["buttons"], 255);
+        assert_eq!(from["pads"][1]["rest_end"], "2,5");
+        assert_eq!(from["pads"][2]["axes"], Value::Null);
+        assert_eq!(from["pads"][2]["rest_end"], Value::Null);
         assert!(from["pads"][0].get("extra").is_none());
         assert!(from.get("other").is_none());
     }
