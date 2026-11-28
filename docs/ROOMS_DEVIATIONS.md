@@ -341,3 +341,78 @@ those don't spell out, or where they read something two ways.
 - **GET /api/support** lives in `engine/.../support_api.rs` (this branch), routed in `lib.rs`, public
   like the guest pages. It reads `client/src/data/{supporters,support}.json`; the Dockerfile copies
   them.
+
+## Friends, the host's name and kept settings (13.0.2)
+
+### How a friend is known
+
+- **The only proof is a friend pass.** After the host lets someone in from an invite or from the
+  home network (never from the public Rooms list, and never a "friends" knock over the hub), the
+  engine hands their device 32 random bytes (`joined.friend`) and keeps only the SHA-256
+  (`play_together_friends.json`, 0600). The app, the guest page and PS5Upload Play keep it; the
+  page and the app ask for it with `remember: true` since 13.0.2 (`lib/room/played.ts`, keyed by
+  the host's lobby id, its engine's certificate or its address at home).
+- **Who can knock on a Friends room.** The lobby id is handed to everyone who was let in
+  (`joined.lobby`, the room push), and it is the card's id for a Public room. Knowing it lets a
+  device see "Sam's room is open" (`/rooms/status`) and knock. A knock that says `via: "friends"`
+  proves nothing: the gate asks the host (or refuses: locked, full, wrong password), and such a
+  guest is treated as a stranger for the host's identity (never Player 1, PS & Create blocked).
+- **Getting in without the host's answer** (`approval.friends`) needs `Entry::Again`, which is made
+  only from a pass the engine verified, for a room that was already open. A room the engine opened
+  for a Play again ask always asks (13.0.2; it used to let the pass straight in).
+- **What the host sees** (`pending[]` and `guests[]` of `GET /api/join`, and the app status):
+  `friend: {since_unix, last_unix, game} | null` is set only from a verified pass for this
+  console (`again`, or the identity-only `pass`, below); `like_friend: "<name>" | null` when there
+  is no proof and the name reads the same as a friend's of this console (`join_names::compare_key`,
+  look-alike letters too), for asks from Rooms, Friends or Nearby. Every surface draws the same
+  three marks from them: "Played with you before" (with the date and game when known), "Not the
+  <name> you played with", "New here". `came: "friends"` is never shown as a fact about the asker.
+- **`hello.pass`** (new): a friend pass shown only to say who this is, beside an invite, a code or
+  a nearby ask. Never a way in and never a reason to refuse; an unknown one is ignored. `again`
+  beside an invite or code is read the same way (PS5Upload Play sends that). No second pass is
+  issued to a device that showed one.
+- **Rooms knock with a pass**: from "Your friends' rooms" a device that holds the host's pass
+  knocks `via: "again"` and seals the pass to the room key (`lib/room/knock.ts` `knockPlan`); when
+  the host no longer knows it (`why: "friend"`), the pass is dropped and the knock goes again as a
+  plain `friends` ask, once.
+- Not done: PS5Upload Play's own "Your friends' rooms" knock goes through the home's PS5Upload
+  bridge as `friends` without the pass (its "Play again" row shows the pass), so that ask reads
+  "New here".
+
+### The host's name and the default room name
+
+- The room's default name is "<host>'s room" and guests see the host under the same name. `host`
+  was the device name (`mesh_api::device_name`): the name set under Settings, else the computer's
+  (`scutil ComputerName` on macOS, `COMPUTERNAME` on Windows, `/etc/hostname` on Linux), "Android
+  device" or "iPhone or iPad" on a phone, "Docker" in a container. PS5Upload Play and Minion host
+  through that computer's engine, so they showed the same.
+- Now `RoomCfg.player` ("Your name", `POST /api/join/room {player}`, kept in `play_together.json`)
+  comes first; else the owner in a device name that says one ("Sam's MacBook Pro" → "Sam"); else a
+  friendly two-word name made from the install's room secret, so it is the same every time on that
+  install ("Sunny Otter"). A machine name is never shown. The app's Create form fills "Your name"
+  with the name the person last joined a friend with on that device, when the engine has none.
+- The game is not put in the name: every place that shows a room's name shows its game beside it
+  (the card, the preview, "Sam's room is open", Minion), and a name that changed with each game
+  would go through the hub's name rules and limits again every time.
+
+### What stays, and where
+
+| Setting | Kept | Where |
+|---|---|---|
+| Room name, your name, who can see it, approvals, chat, voice, new players start muted, watching, language, region, show on this network, what people see before joining, Public confirmed | yes | `play_together.json` `room` (the engine's data folder) |
+| Room size, Block PS & Create, Friends may get Player 1 | yes | `play_together.json` |
+| Password | yes (a hash) | `play_room_secret.json` (0600) |
+| Blocked "on this computer", friends (passes), recent players | yes | their own files (0600) |
+| Lock, the picked game, "not back in this room" blocks, mutes, the ready check | this room only | memory |
+| "Guests play as" (profiles) | until the engine restarts | memory (as documented in join.rs) |
+
+One set for every console of that engine; it survives closing the room, a restart and an update,
+and is the same from the app, the web UI, PS5Upload Play and Minion, which all host through that
+engine. Another computer or phone running its own PS5Upload has its own set.
+
+`GET /api/join` now carries `room_saved` (open or closed): `{name, name_default, player,
+player_default, visibility, size, password, approval, chat, voice, start_muted, watchers, lang,
+region, nearby, preview_shows, public_ok, blocked}` (`chat`, `voice`, `start_muted` null: by who
+can see the room). "Create a Play Room" starts from it and sends only what the host changed
+(`createBody`); before 13.0.2 the form always showed a new Private room while the engine opened
+the last one, a kept password included. `POST /api/join/room` works with the room closed.
