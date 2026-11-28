@@ -17,6 +17,21 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
+
+/* A walk (find, grep -r, du) holds the shell's lock for as long as it runs, and every other
+ * shell call waits behind it: over a big drive that was minutes with the helper looking dead.
+ * Each walk stops after this long and says so. */
+#define SHELL_WALK_BUDGET_S 30
+static time_t shell_walk_start(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+static int shell_walk_over(time_t start) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec - start >= SHELL_WALK_BUDGET_S;
+}
 #include <unistd.h>
 #include <fts.h>
 #include <pthread.h>
@@ -1393,7 +1408,8 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             }
             /* -R: walk via fts. */
             char *paths[2] = { (char *)argv[i], NULL };
-            FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+            /* FTS_XDEV: never into a drive, image or save mounted below this folder. */
+            FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
             if (!fts) {
                 len = shell_appendf(&out, &cap, len,
                                      "chmod: %s: fts_open: %s\n",
@@ -1893,8 +1909,11 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             }
             /* Recursive directory remove via FTS post-order. */
             char *paths[2] = { (char *)p, NULL };
+            /* FTS_XDEV: a save, image or drive mounted below this folder is not walked into
+             * (its files are not this folder's to delete; the mount point's rmdir then fails,
+             * which says so). The clean-up and file-job deletes already stop at a mount. */
             FTS *fts = fts_open(paths,
-                                 FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+                                 FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
             if (!fts) {
                 len = shell_appendf(&out, &cap, len,
                                      "rm: %s: fts_open: %s\n", p,
@@ -1973,8 +1992,13 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
         }
         int count = 0;
         int truncated = 0;
+        time_t walk0 = shell_walk_start();
         FTSENT *ent;
         while ((ent = fts_read(fts_h)) != NULL) {
+            if (shell_walk_over(walk0)) {
+                truncated = 2;
+                break;
+            }
             if (ent->fts_info == FTS_DP) continue;
             if (ent->fts_info == FTS_DNR || ent->fts_info == FTS_ERR) continue;
             if (type_filter) {
@@ -1997,7 +2021,11 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             }
         }
         fts_close(fts_h);
-        if (truncated) {
+        if (truncated == 2) {
+            len = shell_appendf(&out, &cap, len,
+                                 "(... find stopped after %d s; search a smaller folder)\n",
+                                 SHELL_WALK_BUDGET_S);
+        } else if (truncated) {
             len = shell_appendf(&out, &cap, len,
                                  "(... find result capped at 10000 entries; "
                                  "narrow with -name or -type)\n");
@@ -2077,8 +2105,15 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             }
             const char *next_path = NULL;
             FTSENT *ent = NULL;
+            time_t walk0 = shell_walk_start();
             while (1) {
                 if (fts_h) {
+                    if (shell_walk_over(walk0)) {
+                        len = shell_appendf(&out, &cap, len,
+                                             "(... grep stopped after %d s; search a smaller folder)\n",
+                                             SHELL_WALK_BUDGET_S);
+                        break;
+                    }
                     ent = fts_read(fts_h);
                     if (!ent) break;
                     if (ent->fts_info != FTS_F) continue;
@@ -2174,8 +2209,15 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
                 continue;
             }
             unsigned long long total_bytes = 0;
+            time_t walk0 = shell_walk_start();
             FTSENT *ent;
             while ((ent = fts_read(fts_h)) != NULL) {
+                if (shell_walk_over(walk0)) {
+                    len = shell_appendf(&out, &cap, len,
+                                         "du: %s: stopped after %d s; the size below is only what was counted\n",
+                                         argv[i], SHELL_WALK_BUDGET_S);
+                    break;
+                }
                 if (ent->fts_info == FTS_DP) continue;
                 if (ent->fts_info == FTS_DNR || ent->fts_info == FTS_ERR) continue;
                 if (ent->fts_info == FTS_F) {

@@ -12,6 +12,9 @@ const PLAY_APP_NAME = "PS5Upload Play";
 /** How often the card reads the state while nothing runs, and while an install runs. */
 const IDLE_POLL_MS = 15_000;
 const INSTALL_POLL_MS = 1_000;
+/** This many reads in a row without an answer: the helper is gone (restarted, or the console is
+ *  off), and "Installing… 40%" is no longer something the card knows. */
+export const LOST_AFTER_FAILS = 3;
 
 /** /api/play-app (payload/src/webui_api.c r_play_app). */
 export interface PlayAppState {
@@ -106,11 +109,16 @@ export function PlayAppCard() {
   const busy = state ? playAppView(state).busy : false;
   // Whether the last answer showed an install running (or one was just started here).
   const watching = useRef(false);
+  // Reads in a row that got no answer; `lost` once they are too many (until one answers again).
+  const fails = useRef(0);
+  const [lost, setLost] = useState(false);
 
   const load = useCallback(
     () =>
       call<unknown>("/api/play-app").then(
         (r) => {
+          fails.current = 0;
+          setLost(false);
           if (!isPlayState(r)) return;
           // An install that ended while the card watched says how it went.
           if (watching.current && r.install.state === "done")
@@ -124,7 +132,12 @@ export function PlayAppCard() {
           watching.current = playAppView(r).busy;
           setState(r);
         },
-        () => {},
+        () => {
+          // The helper restarted in the middle of an install (or the console went away): the last
+          // answer would say "installing" for ever. After a few reads without one, say so.
+          fails.current += 1;
+          if (fails.current >= LOST_AFTER_FAILS) setLost(true);
+        },
       ),
     [],
   );
@@ -171,6 +184,7 @@ export function PlayAppCard() {
   return (
     <PlayAppCardView
       state={state}
+      lost={lost}
       message={message}
       asking={asking}
       pending={pending}
@@ -190,6 +204,8 @@ export function PlayAppCard() {
 
 export interface PlayAppCardViewProps {
   state: PlayAppState;
+  /** The console stopped answering: what `state` says about a running install is not known now. */
+  lost?: boolean;
   message: { tone: "error" | "info"; text: string } | null;
   /** The "installed from another app" question is open. */
   asking: boolean;
@@ -209,6 +225,7 @@ export interface PlayAppCardViewProps {
 /** The card without state (tests render it directly). */
 export function PlayAppCardView({
   state,
+  lost,
   message,
   asking,
   pending,
@@ -224,7 +241,8 @@ export function PlayAppCardView({
   const view = playAppView(state);
   const pct = state.install.total > 0 ? Math.floor((state.install.done / state.install.total) * 100) : 0;
   let line: string;
-  if (view.busy) line = t("cw_play_installing", { pct });
+  if (view.busy && lost) line = t("cw_home_err_offline");
+  else if (view.busy) line = t("cw_play_installing", { pct });
   else if (state.installed && view.action === "update")
     line = t("cw_play_update_ready", { version: displayVersion(state.staged!.version), installed: displayVersion(state.installed.version) });
   else if (state.installed)
@@ -239,7 +257,9 @@ export function PlayAppCardView({
       <Play className="cw-game-icon" aria-hidden />
       <div className="cw-game-text">
         <div className="cw-game-title">{PLAY_APP_NAME}</div>
-        <div className="cw-dim">{line}</div>
+        <div className="cw-dim" data-play-lost={view.busy && lost ? "" : undefined}>
+          {line}
+        </div>
         {state.store_busy && view.action ? <div className="cw-dim">{t("cw_play_store_busy")}</div> : null}
         {state.running && view.action && !view.busy ? <div className="cw-dim">{t("cw_play_closes_first")}</div> : null}
         {/* What it is, while it is not here yet: one press installs, opening it pairs by itself. */}

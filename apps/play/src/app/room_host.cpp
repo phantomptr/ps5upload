@@ -747,6 +747,24 @@ void App::input_confirm(std::uint32_t p) noexcept
         sent = host_->room_set("visibility", "\"public\"");
         break;
     case Confirm::remove_pw: sent = host_->room_set("password", "\"\""); break;
+    case Confirm::forget_all:
+        for (auto &h : settings_.hosts)
+            h = Host{};
+        save();
+        friends_.forget_all();
+        save_friends();
+        std::snprintf(note_, sizeof note_, "%s", tr(S::set_forgot));
+        note_until_ = net::now_us() + 3000000;
+        sent = true;
+        break;
+    case Confirm::forget_host:
+        if (const Host *h = settings_.find(confirm_.host_addr, confirm_.host_port))
+        {
+            settings_.forget(h);
+            save();
+            sent = true;
+        }
+        break;
     }
     platform::blip(sent ? platform::Blip::choose : platform::Blip::bad);
     back();
@@ -771,6 +789,8 @@ void App::draw_confirm(Canvas &c) noexcept
         go_label = S::make_public, cancel_label = S::cancel;
     else if (confirm_.act == Confirm::remove_pw)
         go_label = S::remove_pw_go, cancel_label = S::cancel;
+    else if (confirm_.act == Confirm::forget_all || confirm_.act == Confirm::forget_host)
+        go_label = S::hint_forget, cancel_label = S::cancel;
     const int go_row = remove ? 2 : 0;
     draw_row(c, kLeft, y, 800, 96, confirm_.sel == go_row, tr(go_label), nullptr);
     draw_row(c, kLeft, y + 112, 800, 96, confirm_.sel == go_row + 1, tr(cancel_label), nullptr);

@@ -125,72 +125,15 @@ pub(crate) struct Redactor {
     ips: Vec<String>,
 }
 
-const SECRET_KEYS: &[&str] = &[
-    "pairing_key",
-    "psk",
-    "token",
-    "access_token",
-    "refresh_token",
-    "rp_key",
-    "regist_key",
-    "account_id",
-    "psn_account_id",
-    "secret",
-    "password",
-    "wake_credential",
-    "wake_regist_key",
-    "wake_rp_key",
-    "pin",
-    "morning",
-    "passcode",
-    "credential",
-    "launch_token",
-    "stream_key",
-    "pad_token",
-];
-
-use super::redact_json::{replace_escaped_json_values, replace_json_values};
+// Which names hold a secret is the engine's rule (`is_secret_name`), not a list of our own
+// fields: a list missed `api_key`, `invite`, `X-Api-Key` and whatever a library's error quotes.
+use super::redact_json::{
+    is_secret_name, is_serial_name, replace_bare_ipv6, replace_escaped_json_values,
+    replace_json_values, replace_kv_values, replace_url_userinfo,
+};
 
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// `key=value` (key not inside a longer word): the value, up to whitespace, `&` or `"`, goes.
-fn replace_kv_values(s: &str, keys: &[&str], with: &str) -> String {
-    let b = s.as_bytes();
-    let lower = s.to_ascii_lowercase();
-    let mut out = String::with_capacity(s.len());
-    let mut cursor = 0;
-    let mut i = 0;
-    'scan: while i < b.len() {
-        // A key starts with an ASCII letter, so `i` is a char boundary whenever it can match.
-        if b[i].is_ascii_alphabetic() && (i == 0 || !is_word(b[i - 1])) {
-            for k in keys {
-                let pat = format!("{k}=");
-                if lower[i..].starts_with(&pat) {
-                    let vstart = i + pat.len();
-                    let mut vend = vstart;
-                    while vend < b.len()
-                        && !b[vend].is_ascii_whitespace()
-                        && b[vend] != b'&'
-                        && b[vend] != b'"'
-                    {
-                        vend += 1;
-                    }
-                    if vend > vstart {
-                        out.push_str(&s[cursor..vstart]);
-                        out.push_str(with);
-                        cursor = vend;
-                        i = vend;
-                        continue 'scan;
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    out.push_str(&s[cursor..]);
-    out
 }
 
 /// A pairing PIN after the word `PIN` (not inside a longer word): `Remote Play PIN: 14928144`,
@@ -418,16 +361,18 @@ impl Redactor {
 
     pub(crate) fn text(&mut self, s: &str) -> String {
         let out = replace_pins(s);
-        let out = replace_json_values(&out, SECRET_KEYS, "<removed>");
-        let out = replace_escaped_json_values(&out, SECRET_KEYS, "<removed>");
-        let out = replace_kv_values(&out, SECRET_KEYS, "<removed>");
+        let out = replace_url_userinfo(&out, "<removed>");
+        let out = replace_json_values(&out, is_secret_name, "<removed>");
+        let out = replace_escaped_json_values(&out, is_secret_name, "<removed>");
+        let out = replace_kv_values(&out, is_secret_name, "<removed>");
         if !self.redact {
             return out;
         }
-        let out = replace_json_values(&out, &["serial"], "<serial>");
+        let out = replace_json_values(&out, is_serial_name, "<serial>");
         let out = replace_home_dirs(&out);
         let out = replace_macs(&out);
         let out = self.replace_ipv6(&out);
+        let out = replace_bare_ipv6(&out, |addr| self.ip(addr));
         self.replace_ipv4(&out)
     }
 }
@@ -473,6 +418,15 @@ pub async fn bug_report_build(
             .unwrap_or_default(),
         reports: super::crash_reports::reports_dir(&app).unwrap_or_default(),
     };
+    // The destination is one the person chose (a save dialog, or the app's own Downloads).
+    super::save_dest::resolve_save_dest_for(
+        &app,
+        &args.dest,
+        args.dest_filename
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("ps5upload-bugreport.zip"),
+    )?;
     let now = now_ms();
     tokio::task::spawn_blocking(move || assemble_zip(&args, &dirs, now))
         .await

@@ -175,6 +175,8 @@
   "lang_auto": "이 PS5와 같게",
   "set_forget": "기억한 컴퓨터 지우기",
   "set_forgot": "지웠어요.",
+  "forget_all_q": "이 PS5가 기억한 컴퓨터를 모두 지울까요? 페어링과 다시 플레이도 함께 사라져요.",
+  "forget_one_q": "%s 을(를) 지울까요? 페어링도 함께 사라져요.",
   "set_about": "정보",
   "about_version": "버전 %s",
   "about_music": "음악: PS5Upload Play를 위해 만든 오리지널 곡이에요.",

@@ -10129,6 +10129,18 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "cw_room_notice_safety": "Cuídate: no compartas datos personales, contraseñas ni información de tu cuenta con gente que no conoces, y sal de cualquier sala que te haga sentir incómodo. El chat y la voz van solo entre las personas de la sala y no se guardan.",
 "cw_thanks_voluntary": "El apoyo es voluntario: una donación es un regalo que no compra nada, no desbloquea nada, no crea ninguna obligación y no es reembolsable.",
 "cw_usbnet_risk": "Experimental: no se ha probado con todos los adaptadores ni con todas las PS5 y puede que no funcione. Úsalo bajo tu propia responsabilidad. Si algo sale mal, desactívalo aquí y desconecta el adaptador.",
+"play_setup_signin_restart_title": "Reinicia la PS5 ahora",
+"play_setup_signin_restart_body": "El inicio de sesión sin conexión de {user} ya está en la PS5, pero la PS5 solo lo usa después de reiniciar. Reinicia la PS5, ejecuta tu jailbreak y vuelve a enviar el ayudante: este paso se marca cuando la consola vuelva. Hasta entonces, Activar Remote Play sigue en gris en la PS5 y el emparejamiento se rechaza (80108b03).",
+"play_setup_signin_not_kept_title": "La PS5 no conservó el inicio de sesión",
+"play_setup_signin_not_kept_body": "La PS5 se ha reiniciado y ya no conserva el inicio de sesión de {user}. Ejecuta el inicio de sesión una vez más con {user} conectado en la PS5 y reinicia de nuevo. Si después sigue igual, esta app todavía no puede iniciar la sesión de este usuario en esta PS5: guarda un informe en la página Informe de error; incluye las lecturas de abajo.",
+"play_setup_user_gone_title": "{user} ya no está en la PS5",
+"play_setup_user_gone_body": "Esta app ejecutó el inicio de sesión sin conexión para {user} y, desde que la PS5 se reinició, ese usuario ya no está en ella. Los pasos de abajo leen ahora al usuario que tiene la sesión iniciada en la PS5. Crear de nuevo a {user} y repetir los pasos probablemente acabe igual.",
+"play_setup_user_gone_other_slot": "{user} era la cuenta {slot}, no la primera cuenta de la PS5, y la herramienta de inicio de sesión también escribe en la cuenta 1. Juega con el primer usuario de la PS5: inicia sesión con él en la PS5, haz los pasos 3 y 4 para él y reinicia.",
+"play_setup_user_gone_first_slot": "Antes de volver a intentarlo, guarda un informe en la página Informe de error: incluye lo que la PS5 guardaba de cada usuario, que es lo que necesitamos para ver el motivo.",
+"play_setup_user_gone_ok": "Vale, configurar el usuario que hay",
+"profile.np.slot_warn": "{user} es la cuenta {slot}, no la primera cuenta de esta PS5. La herramienta de inicio de sesión también escribe sus ajustes en la cuenta 1 ({first}), y en una PS5 donde se probó, {user} ya no estaba tras el reinicio. Más seguro: juega con el primer usuario de la PS5 y configura ese. Antes se guarda una copia de los ajustes de las dos cuentas, así que Deshacer el inicio de sesión los restaura.",
+"profile.np.sent_verified": "np-fake-signin se ejecutó y sus datos de inicio de sesión están en la PS5 (comprobado al leerlos). Reinicia la PS5 ahora: la PS5 solo los usa después de reiniciar. Luego ejecuta tu jailbreak y vuelve a enviar el ayudante.",
+"profile.np.sent_unverified": "np-fake-signin se envió, pero sus datos de inicio de sesión no aparecieron en la PS5 ({facts}). Puede que se haya detenido: mira su mensaje en la pantalla de la PS5, comprueba que {user} es el usuario con la sesión iniciada allí e inténtalo una vez más. Si sigue igual, guarda un informe en la página Informe de error.",
 };
 
 export default es;

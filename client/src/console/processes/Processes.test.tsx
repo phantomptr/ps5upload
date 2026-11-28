@@ -4,7 +4,7 @@ import { ApiError } from "../api";
 import type { Proc } from "../games/model";
 import { SECTIONS } from "../sections";
 import { t } from "../strings";
-import { canStop, isForeground, ProcessesView, stopErrorText, visibleProcs, type ProcessesViewProps } from "./Processes";
+import { canStop, isForeground, ProcessesView, stopErrorText, stopRequest, visibleProcs, type ProcessesViewProps } from "./Processes";
 import { systemViewOf } from "../system/SystemSection";
 
 const proc = (over: Partial<Proc>): Proc => ({
@@ -82,6 +82,11 @@ describe("Processes section", () => {
     expect(html({ ask: PROCS[2] })).toContain(t("cw_procs_confirm_payload_body"));
   });
 
+  it("sends what the dialog showed with the pid, so a reused pid is never stopped instead", () => {
+    expect(stopRequest(PROCS[1])).toEqual({ pid: 120, comm: "eboot.bin", title_id: "PPSA01650", room_ok: true });
+    // a payload has no title id: said as such, not left out (the helper checks it too)
+    expect(stopRequest(PROCS[2])).toEqual({ pid: 130, comm: "kstuff.elf", title_id: "", room_ok: true });
+  });
   it("explains a refused stop", () => {
     expect(stopErrorText(new ApiError(404, "not_running"))).toBe(t("cw_procs_err_gone"));
     expect(stopErrorText(new ApiError(403, "system"))).toBe(t("cw_procs_err_protected"));

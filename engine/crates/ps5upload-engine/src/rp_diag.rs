@@ -392,6 +392,69 @@ fn readiness_json(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Value 
         "login_rc": hex(r.login_rc),
         "registry_readable": r.registry_err == 0,
         "registry_err": format!("0x{:08x}", r.registry_err),
+        // When the console booted (its own clock): a restart between two lines shows here.
+        "boot_time_sec": r.boot_time_sec,
+        // Every user in the registry, raw: slot, user id, account id set, type "np", login_flag,
+        // user_status, NP_sub_account, online id set. A user gone after a restart, or one the
+        // console does not treat as signed in, is told apart by these (#971, #990).
+        "slots": r.slots.as_ref().map(|slots| {
+            slots
+                .iter()
+                .map(|s| {
+                    json!({
+                        "slot": s.slot,
+                        "uid": format!("0x{:08x}", s.uid as u32),
+                        "account_id_set": s.acct != 0,
+                        "type_np": s.np != 0,
+                        "login_flag": format!("0x{:x}", s.lf as u32),
+                        "user_status": s.us,
+                        "np_sub_account": s.sf,
+                        "online_id_set": s.oid != 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        }),
+    })
+}
+
+/// The sign-in state last logged, by console and user: logged again only when it changes.
+static NP_STATES: LazyLock<Mutex<BTreeMap<String, Value>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// The console answered what it holds of a user's PlayStation Network sign-in (the offline
+/// sign-in's files and settings): logged when it says something new, so a bug report shows what
+/// Play's sign-in step was reading and which part was missing (#971, #990). Never the online id.
+pub(crate) fn np_state_seen(addr: &str, s: &ps5upload_core::profile::NpState) {
+    let v = np_state_json(s);
+    let key = format!("{}|{}", host_key(addr), s.uid);
+    let changed = match NP_STATES.lock() {
+        Ok(mut g) => {
+            let changed = g.get(&key) != Some(&v);
+            if changed {
+                g.insert(key, v.clone());
+            }
+            changed
+        }
+        Err(_) => false,
+    };
+    if changed {
+        crate::log_at!(Info, "rp", "sign-in state: {addr}: {v}");
+    }
+}
+
+fn np_state_json(s: &ps5upload_core::profile::NpState) -> Value {
+    json!({
+        "slot": s.slot,
+        "uid": format!("0x{:08x}", s.uid),
+        "online_id_set": !s.online_id.trim().is_empty(),
+        "auth_dat": s.auth_dat,
+        "config_dat": s.config_dat,
+        "np_sub_account": s.sub_account,
+        "login_flag": s.login_flag.map(|f| format!("0x{:x}", f as u32)),
+        "offline_adult": s.offline_adult,
+        "template_birth_date": s.dob == "1983-04-12",
+        "backup_kept": s.backup,
+        "backup_slot": s.backup_slot,
     })
 }
 
@@ -699,6 +762,54 @@ mod tests {
         let v = readiness_json(&r);
         assert_eq!(v["fg_rc"], Value::Null);
         assert_eq!(v["login_count"], Value::Null);
+        assert_eq!(v["slots"], Value::Null);
+        assert_eq!(v["boot_time_sec"], Value::Null);
+    }
+
+    #[test]
+    fn every_registry_user_and_the_boot_time_are_kept_without_names_or_ids() {
+        // #971: the console's first user in slot 1 with no account, a new user in slot 2 the
+        // offline sign-in was run for. What the helper answers, as it sends it.
+        let r: ps5upload_core::remoteplay::RemotePlayReadiness = serde_json::from_str(
+            r#"{"fw_magic":325058560,"has_per_user":1,"foreground_uid":334293733,
+                "account_uid":334293733,"account_via":"foreground","user_slot":2,
+                "account_id_b64":"eFY0EgAAAAA=","account_id_raw":305419896,"account_type":"np",
+                "service_enabled":1,"user_enabled":1,"symbols_ok":1,"registry_err":0,"fg_rc":0,
+                "login_rc":0,"login_count":1,"signed_in_slot":2,"boot_time_sec":1795882000,
+                "slots":[{"slot":1,"uid":334293724,"acct":0,"np":0,"lf":0,"us":0,"sf":-1,"oid":0},
+                         {"slot":2,"uid":334293733,"acct":1,"np":1,"lf":4098,"us":0,"sf":2,"oid":1}]}"#,
+        )
+        .unwrap();
+        let v = readiness_json(&r);
+        assert_eq!(v["boot_time_sec"], 1795882000u64);
+        assert_eq!(v["slots"][0]["uid"], "0x13eceadc");
+        assert_eq!(v["slots"][0]["account_id_set"], false);
+        assert_eq!(v["slots"][1]["slot"], 2);
+        assert_eq!(v["slots"][1]["type_np"], true);
+        assert_eq!(v["slots"][1]["login_flag"], "0x1002");
+        assert_eq!(v["slots"][1]["np_sub_account"], 2);
+        assert_eq!(v["slots"][1]["online_id_set"], true);
+        let text = v.to_string();
+        assert!(!text.contains("eFY0"), "{text}");
+        assert!(!text.contains("305419896"), "{text}");
+    }
+
+    #[test]
+    fn a_sign_in_state_is_logged_as_what_is_there_never_the_online_id() {
+        let s: ps5upload_core::profile::NpState = serde_json::from_value(json!({
+            "ok": true, "slot": 2, "uid": 334293733u32, "backup": true, "backup_slot": 2,
+            "online_id": "User1", "dob": "1983-04-12", "auth_dat": true, "config_dat": false,
+            "sub_account": 2, "offline_adult": 0, "age": 38, "login_flag": 4098,
+        }))
+        .unwrap();
+        let v = np_state_json(&s);
+        assert_eq!(v["online_id_set"], true);
+        assert_eq!(v["auth_dat"], true);
+        assert_eq!(v["config_dat"], false);
+        assert_eq!(v["login_flag"], "0x1002");
+        assert_eq!(v["uid"], "0x13eceae5");
+        assert_eq!(v["template_birth_date"], true);
+        assert!(!v.to_string().contains("User1"));
     }
 
     #[test]

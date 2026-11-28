@@ -90,14 +90,39 @@ bool App::own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port) noexce
 void App::start_join_how(const char *code, const JoinExtras &x, const route::Candidate *handed,
                          int n_handed) noexcept
 {
-    std::snprintf(code_, sizeof code_, "%s", code);
+    // The last join's thread may still be inside a dial (4 s, and 4 more for the upgrade). It is
+    // told to stop and this join starts once it has (easy_frame): the screen never waits for it,
+    // and the one Guest is never set up for a new join under a thread still using it.
+    guest_->leave();
+    if (guest_->running())
+    {
+        JoinWait w; // built aside: `code`, `x` and `handed` may be the last wait's own
+        w.on = true;
+        std::snprintf(w.code, sizeof w.code, "%s", code);
+        w.x = x;
+        w.handed = handed != nullptr;
+        w.n = n_handed < route::Selector::kMax ? n_handed : route::Selector::kMax;
+        for (int i = 0; i < w.n; ++i)
+            w.ways[i] = handed[i];
+        w.since = net::now_us();
+        join_wait_ = w;
+        last_phase_ = -1;
+        dirty_ = true;
+        if (screen_ != Screen::joining)
+            go(Screen::joining);
+        log("app: the last join is still stopping; this one starts when it has");
+        return;
+    }
+    join_wait_.on = false;
+    char code_copy[8];
+    std::snprintf(code_copy, sizeof code_copy, "%s", code);
+    std::snprintf(code_, sizeof code_, "%s", code_copy);
     // Only through this home's PS5Upload: start()'s address is that PS5Upload, not the host's
     // computer, so it is not remembered as one, and discovery has nothing to add.
     const bool bridge_only = n_handed > 0 && handed[0].way == route::Way::bridge;
     if (!bridge_only)
         remember_current();
-    guest_->leave();
-    guest_->join();
+    guest_->join(); // its thread has ended (not running): returns at once
     guest_->set_extras(x);
     last_extras_ = x;
     friend_saved_ = link_saved_ = false;
@@ -119,8 +144,15 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
         // Every address discovery found for this engine is a way to it (docs/ROUTES.md): the best
         // is checked at connect, the rest kept as backups. The picked address keeps its path.
         route::Candidate found[kMax];
+        // A join that carries a friend pass, an invite's key, a resume token or a room's
+        // password goes only to the engine it was made for: discovery's answers are plain UDP
+        // that anything on the network can send, so one is taken as a way only by the engine id
+        // remembered with the pass, never by its name alone. Without an id the join keeps to the
+        // address it was handed.
+        const bool carries = x.again[0] || x.invite[0] || x.bridge_invite[0] || x.resume[0] || x.password[0];
         pthread_mutex_lock(&disc_lock_);
-        const int nf = route_candidates(found_, n_found_, engine_name_, "", handed ? nullptr : addr_, port_, found, kMax);
+        const int nf = route_candidates(found_, n_found_, engine_name_, join_id_, handed ? nullptr : addr_, port_, found,
+                                        kMax, carries);
         pthread_mutex_unlock(&disc_lock_);
         for (int i = 0; i < nf && n_ways < kMax; ++i)
         {
@@ -224,6 +256,7 @@ void App::join_invite(const invite::Invite &inv) noexcept
     std::snprintf(target_.fp, sizeof target_.fp, "%s", inv.fp);
     std::snprintf(target_.key, sizeof target_.key, "%s", inv.room[0] ? inv.key : "");
     std::snprintf(engine_name_, sizeof engine_name_, "%s", inv.name);
+    join_id_[0] = 0;
     std::snprintf(target_.name, sizeof target_.name, "%s", inv.name);
     depth_ = 0;
     screen_ = Screen::home;
@@ -271,6 +304,7 @@ void App::join_again(const Friend &f) noexcept
         port_ = own_port;
     }
     std::snprintf(engine_name_, sizeof engine_name_, "%s", f.name);
+    std::snprintf(join_id_, sizeof join_id_, "%s", f.id); // the pass is this engine's
     target_ = JoinTarget{};
     std::snprintf(target_.addr, sizeof target_.addr, "%s", f.addr);
     target_.port = f.port;
@@ -372,6 +406,7 @@ bool App::easy_choose(const EasyRow &r) noexcept
         std::snprintf(addr_, sizeof addr_, "%s", r.addr);
         port_ = r.port;
         std::snprintf(engine_name_, sizeof engine_name_, "%s", r.name);
+        join_id_[0] = 0;
         target_ = JoinTarget{};
         std::snprintf(target_.addr, sizeof target_.addr, "%s", r.addr);
         target_.port = r.port;
@@ -392,6 +427,7 @@ bool App::easy_choose(const EasyRow &r) noexcept
         std::snprintf(addr_, sizeof addr_, "%s", resume_.addr);
         port_ = resume_.port;
         std::snprintf(engine_name_, sizeof engine_name_, "%s", resume_.name);
+        join_id_[0] = 0;
         target_ = JoinTarget{};
         std::snprintf(target_.addr, sizeof target_.addr, "%s", resume_.addr);
         target_.port = resume_.port;
@@ -423,12 +459,28 @@ void App::easy_frame(std::uint64_t now) noexcept
 {
     if (!fake_.on)
     {
-        // Discovery while the home screen (or the pick screen) is up.
-        const bool want_disc = screen_ == Screen::home || screen_ == Screen::pick;
-        if (want_disc && !disc_run_.load())
-            start_discovery();
-        else if (!want_disc && disc_run_.load())
-            disc_run_ = false;
+        // A pairing token the companion's thread handed over: kept here, on the main thread.
+        take_tokens();
+        // A join that waited for the last one's thread to end.
+        if (join_wait_.on && !guest_->running())
+        {
+            const JoinWait w = join_wait_;
+            join_wait_.on = false;
+            start_join_how(w.code, w.x, w.handed ? w.ways : nullptr, w.n);
+        }
+        // Discovery while the home screen (or the pick screen) is up. Its thread reads the
+        // remembered computers from this list, never the settings themselves.
+        {
+            const Host *recent[Settings::kHosts];
+            const int nr = settings_.recent(recent, Settings::kHosts);
+            pthread_mutex_lock(&disc_lock_);
+            n_disc_hosts_ = nr;
+            for (int i = 0; i < nr; ++i)
+                std::snprintf(disc_hosts_[i], sizeof disc_hosts_[i], "%s", recent[i]->addr);
+            pthread_mutex_unlock(&disc_lock_);
+        }
+        disc_.want(screen_ == Screen::home || screen_ == Screen::pick);
+        disc_.pump(discovery_main, this); // starts or reaps; never waits for a look in progress
         // The waiting room while the home screen is up (and nothing is being played).
         const bool busy = streaming_ || guest_->running();
         room_.set_busy(busy);

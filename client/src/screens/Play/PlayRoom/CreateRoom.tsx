@@ -4,7 +4,7 @@ import { Button, Checkbox, Input, Toggle } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { nameProblem } from "../../../lib/room/names";
 import { nameProblemText } from "../../../lib/room/nameText";
-import { ownRegion } from "../../../lib/room/regions";
+import { ownRegion, type Region } from "../../../lib/room/regions";
 import { approvalFor, savedIsOwn, visibilityDefaults, type Approval, type RoomBody, type SavedRoom, type Visibility } from "../../../lib/room/room";
 import { confirmPublic, publicConfirmed, useRoomDraft, type RoomDraft } from "../../../state/roomDraft";
 import { lastName } from "../../../join/guestName";
@@ -110,11 +110,12 @@ export function CreateRoomFields({
     if (v === "public" && !(await publicGate(tr, () => notice.ask("public"), confirm, saved?.publicOk))) return;
     // A new visibility brings its own chat/voice defaults unless the host picked them (here, or
     // in a room before: the engine keeps those).
+    // The language and region shown are not put here: only what the host picks is (a value
+    // written on each press stayed over a newer one of the engine's). A first listed room gets
+    // this device's when it opens (createBody).
     const d = visibilityDefaults(v);
     set({
       visibility: v,
-      region: v === "private" ? draft.region : regionValue,
-      lang: langValue,
       ...(draft.voice === undefined && !saved?.voice ? { voice: d.voice } : {}),
       ...(draft.chat === undefined && !saved?.chat ? { chat: d.chat } : {}),
       ...(draft.start_muted === undefined && saved?.startMuted == null ? { start_muted: d.startMuted } : {}),
@@ -273,10 +274,16 @@ export function ApprovalFields({
 
 /** What Create sends: only what the host changed (the engine keeps the rest from the last
  *  room, `saved`), the password only when long enough. A name or "Your name" emptied goes back to
- *  its default when one was kept; "Remove password" sends an empty one. */
-export function createBody(d: RoomDraft, saved: SavedRoom | null = null): RoomBody {
+ *  its default when one was kept; "Remove password" sends an empty one. A room the host just
+ *  made visible to others (Friends or Public) gets this device's language and region (`own`,
+ *  what the form shows) where neither the host nor the engine has one. */
+export function createBody(d: RoomDraft, saved: SavedRoom | null = null, own: { lang: string; region: Region | null } | null = null): RoomBody {
   const { password_remove: removePw, ...body } = d;
   const out: RoomBody = { ...body, ...(d.visibility === "public" ? { public_ok: true } : {}) };
+  if (own && d.visibility && d.visibility !== "private") {
+    if (d.lang === undefined && !saved?.lang) out.lang = own.lang;
+    if (d.region === undefined && saved?.region === undefined) out.region = own.region;
+  }
   const text = (key: "name" | "player", kept: string | null | undefined) => {
     const v = out[key];
     if (v === undefined) return;

@@ -11239,6 +11239,17 @@
               "array",
               "null"
             ]
+          },
+          "users_skip": {
+            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -13028,6 +13039,57 @@
         ],
         "type": "object"
       },
+      "ReadinessSlot": {
+        "description": "One user in the console's registry, as the helper read it. An int the registry would not\ngive reads -1.",
+        "properties": {
+          "acct": {
+            "description": "An account id is set (0 or 1).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lf": {
+            "description": "`login_flag`.",
+            "type": "integer"
+          },
+          "np": {
+            "description": "The account type reads \"np\" (0 or 1).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oid": {
+            "description": "An online id is set (0 or 1).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sf": {
+            "description": "`NP_sub_account`, which the offline sign-in sets.",
+            "type": "integer"
+          },
+          "slot": {
+            "description": "The registry slot, 1 to 16. The offline sign-in also writes onto slot 1 whatever slot\nthe user is in.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uid": {
+            "type": "integer"
+          },
+          "us": {
+            "description": "`user_status`.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "uid",
+          "acct",
+          "np",
+          "lf",
+          "us",
+          "sf",
+          "oid"
+        ],
+        "type": "object"
+      },
       "ReadyBody": {
         "properties": {
           "addr": {
@@ -13155,6 +13217,14 @@
             "description": "How `account_uid` was chosen: `foreground`, `login-list`, `none`.",
             "type": "string"
           },
+          "boot_time_sec": {
+            "description": "When the console booted, seconds on its own clock; 0 when it could not be read. The\noffline sign-in only takes effect after a restart, so Play's setup compares this with the\nvalue from when the sign-in ran (#971). Absent from an older helper.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "fg_rc": {
             "description": "What `sceUserServiceGetForegroundUser` returned (0 = answered). None from an older\nhelper, which does not send it (nor the three below).",
             "minimum": 0,
@@ -13203,6 +13273,16 @@
             "description": "The registry slot of the signed-in user (foreground first), account or not; -1 when the\nregistry has no slot for that user.",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "slots": {
+            "description": "Every user the console's registry knows, as raw facts (no names, no account ids): what a\nbug report needs to say why a user is not treated as signed in, or is gone after a\nrestart (#971, #990). Absent from an older helper.",
+            "items": {
+              "$ref": "#/components/schemas/ReadinessSlot"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },

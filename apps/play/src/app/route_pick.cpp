@@ -11,10 +11,12 @@ namespace play
 {
 namespace
 {
-bool same_engine(const net::Answer &a, const char *name, const char *id) noexcept
+bool same_engine(const net::Answer &a, const char *name, const char *id, bool id_only) noexcept
 {
     if (id && id[0] && a.info.id[0])
         return !std::strcmp(a.info.id, id);
+    if (id_only)
+        return false; // a name is anyone's to say
     return name && name[0] && !std::strcmp(a.info.name, name);
 }
 
@@ -31,12 +33,13 @@ constexpr std::uint32_t kBridgeVersion = 13000000;
 } // namespace
 
 int route_candidates(const net::Answer *found, int n_found, const char *picked_name, const char *picked_id,
-                     const char *picked_addr, std::uint16_t picked_port, route::Candidate *out, int cap) noexcept
+                     const char *picked_addr, std::uint16_t picked_port, route::Candidate *out, int cap,
+                     bool id_only) noexcept
 {
     int n = 0;
     for (int i = 0; i < n_found && n < cap; ++i)
     {
-        if (!same_engine(found[i], picked_name, picked_id))
+        if (!same_engine(found[i], picked_name, picked_id, id_only))
             continue;
         route::Candidate c;
         net::ip_text(found[i].ip_be, c.addr);

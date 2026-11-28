@@ -128,7 +128,7 @@ void sounds(bool) noexcept {}
 void power_tick() noexcept {}
 const char *user_name() noexcept { return "Tester"; }
 long read_file(const char *, void *, std::size_t) noexcept { return -1; }
-bool write_file(const char *, const void *, std::size_t) noexcept { return true; }
+bool write_file(const char *, const void *, std::size_t, unsigned) noexcept { return true; }
 const char *data_dir() noexcept { return "/tmp"; }
 const std::uint8_t *asset(const char *name, std::size_t *len) noexcept
 {

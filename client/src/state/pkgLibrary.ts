@@ -2370,6 +2370,14 @@ export interface PkgExpectedIdentity {
 }
 
 
+/** Where an install's row goes when it ended unconfirmed: `awaiting` while it can still be
+ *  checked in the background (the console fetched something, and there is a title or size to
+ *  look for), else `unverified`, as the re-check itself ends when it can't look. It used to end
+ *  `done` here (the job lost, or nothing served), which read as an install that worked. */
+export function unverifiedInstallEnd(servedBytes: number, probeViable: boolean): "awaiting" | "unverified" {
+  return servedBytes > 0 && probeViable ? "awaiting" : "unverified";
+}
+
 /**
  * Public install entrypoint. In addition to running the safety-gated install
  * cascade, mirror its lifecycle into the unified Tasks surface so a long PKG
@@ -2487,7 +2495,8 @@ export async function runPkgInstall(
       // check against, keep looking in the background: a large update can outlive the engine's
       // wait, and a late success runs the same finishing work a normal one does.
       const packageTypeSeen = terminal.package_type ?? packageType ?? "";
-      if (terminal.metrics.served_bytes > 0 && installReverifyProbeViable(contentId, expected)) {
+      const next = unverifiedInstallEnd(terminal.metrics.served_bytes, installReverifyProbeViable(contentId, expected));
+      if (next === "awaiting") {
         useTaskStore.getState().updateTask(taskId, {
           status: "awaiting",
           detail: result.errMessage,
@@ -2511,7 +2520,7 @@ export async function runPkgInstall(
           autoRemove: deleteStaging,
         });
       } else {
-        useTaskStore.getState().finishTask(taskId, "done", {
+        useTaskStore.getState().finishTask(taskId, next, {
           progress: latestProgress,
           detail: result.errMessage,
         });

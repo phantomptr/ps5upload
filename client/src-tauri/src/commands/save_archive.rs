@@ -54,6 +54,13 @@ fn one_folder(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// What `save_archive_zip` may zip: one folder of one of our scratch dirs.
+fn zip_source(src_dir: &str, inner_root: &str) -> Result<(), String> {
+    scratch_dir(src_dir)?;
+    one_folder(inner_root)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn save_archive_make_temp(prefix: String) -> Result<String, String> {
     // spawn_blocking keeps FS work off the main thread, like the rest of this file.
@@ -101,6 +108,9 @@ pub struct SaveArchiveZipReq {
 /// Returns the path the zip was written to: the picked one on desktop, the Downloads file an
 /// Android `content://` (or empty) destination was redirected to.
 pub async fn save_archive_zip(req: SaveArchiveZipReq) -> Result<String, String> {
+    // As finalize and cleanup: only `<one of our scratch dirs>/<one folder>` is zipped, never
+    // some other folder of this computer.
+    zip_source(&req.src_dir, &req.inner_root)?;
     // Android save dialogs return content:// URIs std::fs can't create; redirect
     // those to a real path under Downloads (desktop paths pass through), using
     // the renderer's filename so distinct backups stay distinct.
@@ -196,6 +206,20 @@ mod tests {
         assert!(scratch_dir(tmp.to_str().unwrap()).is_err());
         assert!(scratch_dir(tmp.join("other").to_str().unwrap()).is_err());
         assert!(scratch_dir("/ps5upload-save-x").is_err());
+    }
+
+    #[test]
+    fn a_zip_is_made_only_from_one_folder_of_a_scratch_dir() {
+        let tmp = std::env::temp_dir();
+        let ours = tmp.join("ps5upload-save-CUSA12345-1-2-3");
+        let ours = ours.to_str().unwrap();
+        assert!(zip_source(ours, "CUSA12345").is_ok());
+        // Some other folder of this computer, or a name that leaves the scratch dir.
+        assert!(zip_source("/Users/me", "Documents").is_err());
+        assert!(zip_source(tmp.join("other").to_str().unwrap(), "CUSA12345").is_err());
+        assert!(zip_source(ours, "../..").is_err());
+        assert!(zip_source(ours, "/etc").is_err());
+        assert!(zip_source(ours, "").is_err());
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {

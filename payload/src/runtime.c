@@ -5294,7 +5294,8 @@ static int handle_user_list(runtime_state_t *state) {
         char name[64];
         name[0] = '\0';
         int rc_name = sceUserServiceGetUserName(ids[i], name, sizeof(name));
-        if (n >= (int)sizeof(body) - 100) break;
+        /* Room for one whole entry (an escaped name is up to 127 bytes) and the closing. */
+        if (n >= (int)sizeof(body) - 256) break;
         if (wrote_one) {
             body[n++] = ',';
         }

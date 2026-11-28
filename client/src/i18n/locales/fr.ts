@@ -10191,6 +10191,18 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "cw_room_notice_safety": "Restez prudent : ne partagez pas d'informations personnelles, de mots de passe ou d'informations de compte avec des inconnus, et quittez toute salle où vous êtes mal à l'aise. Le chat et la voix ne circulent qu'entre les personnes de la salle et ne sont pas enregistrés.",
 "cw_thanks_voluntary": "Le soutien est volontaire : un don est un cadeau qui n'achète rien, ne débloque rien, ne crée aucune obligation et n'est pas remboursable.",
 "cw_usbnet_risk": "Expérimental : il n'a pas été essayé avec tous les adaptateurs ni toutes les PS5 et peut ne pas fonctionner. Utilisez-le à vos risques et périls. En cas de problème, désactivez-le ici et débranchez l'adaptateur.",
+"play_setup_signin_restart_title": "Redémarre la PS5 maintenant",
+"play_setup_signin_restart_body": "La connexion hors ligne de {user} est sur la PS5, mais la PS5 ne l'utilise qu'après un redémarrage. Redémarre la PS5, lance ton jailbreak et renvoie l'assistant : cette étape se coche quand la console est de retour. D'ici là, « Activer la Lecture à distance » reste grisé sur la PS5 et l'appairage est refusé (80108b03).",
+"play_setup_signin_not_kept_title": "La PS5 n'a pas gardé la connexion",
+"play_setup_signin_not_kept_body": "La PS5 a redémarré et elle n'a plus la connexion de {user}. Relance la connexion une fois avec {user} connecté sur la PS5, puis redémarre de nouveau. Si c'est pareil ensuite, cette application ne peut pas encore connecter cet utilisateur sur cette PS5 : enregistre un rapport depuis la page Rapport de bug, il contient les relevés ci-dessous.",
+"play_setup_user_gone_title": "{user} n'est plus sur la PS5",
+"play_setup_user_gone_body": "Cette application a lancé la connexion hors ligne pour {user}, et depuis le redémarrage de la PS5 cet utilisateur n'y est plus. Les étapes ci-dessous lisent maintenant l'utilisateur connecté sur la PS5. Recréer {user} et refaire les étapes finira probablement de la même façon.",
+"play_setup_user_gone_other_slot": "{user} était le compte {slot}, pas le premier compte de la PS5, et l'outil de connexion écrit aussi dans le compte 1. Joue plutôt avec le premier utilisateur de la PS5 : connecte-le sur la PS5, fais les étapes 3 et 4 pour lui, puis redémarre.",
+"play_setup_user_gone_first_slot": "Avant de réessayer, enregistre un rapport depuis la page Rapport de bug : il contient ce que la PS5 gardait pour chaque utilisateur, et c'est ce qu'il nous faut pour comprendre.",
+"play_setup_user_gone_ok": "OK, configurer l'utilisateur présent",
+"profile.np.slot_warn": "{user} est le compte {slot}, pas le premier compte de cette PS5. L'outil de connexion écrit aussi ses réglages dans le compte 1 ({first}), et sur une PS5 où cela a été essayé, {user} avait disparu après le redémarrage. Plus sûr : jouez avec le premier utilisateur de la PS5 et configurez plutôt celui-là. Une copie des réglages des deux comptes est gardée avant, donc Annuler la connexion les remet en place.",
+"profile.np.sent_verified": "np-fake-signin s'est exécuté et ses données de connexion sont sur la PS5 (relues). Redémarrez la PS5 maintenant : la PS5 ne les utilise qu'après un redémarrage. Lancez ensuite votre jailbreak et renvoyez l'assistant.",
+"profile.np.sent_unverified": "np-fake-signin a été envoyé, mais ses données de connexion ne sont pas apparues sur la PS5 ({facts}). Il s'est peut-être arrêté : regardez son message sur l'écran de la PS5, vérifiez que {user} est bien l'utilisateur connecté et réessayez une fois. Si c'est pareil, enregistrez un rapport depuis la page Rapport de bug.",
 };
 
 export default fr;

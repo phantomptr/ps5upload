@@ -316,6 +316,7 @@ int fsj_op_ffpfsc_unpack(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
     if (!may_write_here(dst) || !may_write_here(part)) {
         ava1_op_message(c, "fs_unpack_path_not_allowed");
         status = AVA1_ERR_PATH;
+        part[0] = 0; /* nothing of ours to remove */
         goto done;
     }
     if (lstat(dst, &st) == 0) {
@@ -327,6 +328,7 @@ int fsj_op_ffpfsc_unpack(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
     if (statvfs(dir, &sv) == 0 && statvfs_avail_bytes(&sv) < L.raw + UNP_MARGIN) {
         ava1_op_message(c, "fs_unpack_no_space: needs %llu bytes, %llu free", (unsigned long long)(L.raw + UNP_MARGIN),
                         (unsigned long long)statvfs_avail_bytes(&sv));
+        part[0] = 0; /* nothing of ours to remove */
         goto done;
     }
     out = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);

@@ -175,6 +175,8 @@
   "lang_auto": "Giống PS5 này",
   "set_forget": "Quên các máy tính đã nhớ",
   "set_forgot": "Đã quên.",
+  "forget_all_q": "Quên mọi máy tính PS5 này đã nhớ? Ghép đôi và Chơi lại cũng mất theo.",
+  "forget_one_q": "Quên %s? Ghép đôi của nó cũng mất theo.",
   "set_about": "Giới thiệu",
   "about_version": "Phiên bản %s",
   "about_music": "Nhạc: một bản nhạc gốc làm riêng cho PS5Upload Play.",

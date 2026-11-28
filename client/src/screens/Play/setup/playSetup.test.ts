@@ -107,6 +107,23 @@ describe("Play setup", () => {
     expect(setupProgress(s)).toEqual({ done: 9, total: 9 });
   });
 
+  it("keeps the sign-in step open until the PS5 has restarted (#971)", () => {
+    // What the report showed: np-fake-signin ran, its files and settings read back at once, the
+    // service and the user's permission read as on, and every pairing was refused (80108b03)
+    // because the console had not restarted. The step is the one to do; nothing after it opens.
+    let s = setupStates({ ...base, signInWaitsRestart: true });
+    expect([s.account, s.signin, s.service, s.pair]).toEqual(["ok", "todo", "wait", "wait"]);
+    expect(nextStep(s)).toBe("signin");
+    // The same when the account's sign-in state can't be read and the service reads as on.
+    s = setupStates({ ...base, np: null, signInWaitsRestart: true });
+    expect([s.signin, s.pair]).toEqual(["todo", "wait"]);
+    // Restarted: judged on what the console holds, as before.
+    s = setupStates({ ...base, signInWaitsRestart: false });
+    expect([s.signin, s.service, s.pair]).toEqual(["ok", "ok", "todo"]);
+    // Keys kept from before still count while the restart is pending.
+    expect(playReady(setupStates({ ...base, paired: true, signInWaitsRestart: true }))).toBe(true);
+  });
+
   it("counts a signed-in user without an account ID as signed in (#864)", () => {
     // In front, no account ID: signed in, and the account ID is the step to do.
     let s = setupStates({ ...base, readiness: NO_ID, np: null });

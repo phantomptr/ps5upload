@@ -100,15 +100,21 @@ pub async fn crash_reports_zip(app: AppHandle, dest: String) -> Result<usize, St
         }
         // Android save dialogs return content:// URIs std::fs can't create; redirect
         // those to a real path under Downloads (desktop paths pass through).
-        let dest_path = super::save_dest::resolve_save_dest(&dest, "ps5upload-crash-reports.zip")?;
+        let dest_path =
+            super::save_dest::resolve_save_dest_for(&app, &dest, "ps5upload-crash-reports.zip")?;
         zip_reports(&files, &dest_path)
     })
     .await
     .map_err(|e| format!("crash_reports_zip: {e}"))?
 }
 
-/// `files` as a zip at `dest`, committed only once it is whole.
+/// `files` as a zip at `dest`, committed only once it is whole. Each report's text goes through
+/// the bug report's redaction first (bug_report.rs `Redactor`): this zip is made with one click
+/// to be posted for help, and a panic report (crash_hook.rs) quotes whatever the panic said, a
+/// home folder, an address or a key among it. There is no switch here, so addresses and names
+/// go as well as secrets; one redactor for the zip, so an address reads the same in every file.
 fn zip_reports(files: &[PathBuf], dest: &Path) -> Result<usize, String> {
+    let mut red = super::bug_report::Redactor::new(true);
     let (replacing, f) = super::save_text_file::ReplacingFile::create(dest)
         .map_err(|e| format!("create {}: {e}", dest.display()))?;
     let mut zw = zip::ZipWriter::new(f);
@@ -121,9 +127,11 @@ fn zip_reports(files: &[PathBuf], dest: &Path) -> Result<usize, String> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("report-{n}.txt"));
         let data = std::fs::read(p).map_err(|e| format!("read {p:?}: {e}"))?;
+        let text = red.text(&String::from_utf8_lossy(&data));
         zw.start_file(name, opts)
             .map_err(|e| format!("zip start_file: {e}"))?;
-        zw.write_all(&data).map_err(|e| format!("zip write: {e}"))?;
+        zw.write_all(text.as_bytes())
+            .map_err(|e| format!("zip write: {e}"))?;
         n += 1;
     }
     zw.finish().map_err(|e| format!("zip finish: {e}"))?;
@@ -176,6 +184,41 @@ mod tests {
         assert!(!left
             .iter()
             .any(|p| p.ends_with("ps5upload-report-1-1.json")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reports_are_redacted_before_they_are_zipped() {
+        use std::io::Read;
+        let dir = scratch("redact");
+        let dest = dir.join("reports.zip");
+        let panic = dir.join("ps5upload-report-1-1-0.txt");
+        std::fs::write(
+            &panic,
+            "panicked at /Users/alice/src/main.rs:1:2: connect 192.168.1.50 failed, token=SECRET1 smb://bob:hunter2@nas/x\n",
+        )
+        .unwrap();
+        let json = dir.join("ps5upload-report-2-1.json");
+        std::fs::write(&json, r#"{"pairing_key":"SECRET2","host":"192.168.1.50"}"#).unwrap();
+        assert_eq!(zip_reports(&[panic, json], &dest).unwrap(), 2);
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        let mut all = String::new();
+        for i in 0..zip.len() {
+            zip.by_index(i).unwrap().read_to_string(&mut all).unwrap();
+        }
+        for leaked in [
+            "alice",
+            "192.168.1.50",
+            "SECRET1",
+            "SECRET2",
+            "hunter2",
+            "bob",
+        ] {
+            assert!(!all.contains(leaked), "{leaked} in {all}");
+        }
+        // The same address reads the same in both files.
+        assert_eq!(all.matches("<ip-1>").count(), 2, "{all}");
+        assert!(all.contains("panicked at ~/src/main.rs:1:2"), "{all}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

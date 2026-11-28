@@ -47,6 +47,82 @@ pub fn resolve_save_dest(requested: &str, fallback_name: &str) -> Result<PathBuf
     }
 }
 
+/// Where the app itself may put a file without a dialog (pickSaveDest.ts): Downloads on the
+/// desktop and Android, the app's Documents folder on iPhone.
+fn own_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    use tauri::Manager;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(d) = app.path().download_dir() {
+        dirs.push(d);
+    }
+    if let Ok(d) = app.path().document_dir() {
+        dirs.push(d);
+    }
+    #[cfg(target_os = "android")]
+    dirs.push(PathBuf::from(super::local_fs::android_downloads_dir()));
+    #[cfg(target_os = "ios")]
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(home).join("Documents"));
+    }
+    dirs
+}
+
+/// Whether `path` sits in one of `dirs` (compared after resolving links, so `..` and a link
+/// pointing elsewhere don't pass).
+pub(crate) fn inside_any(path: &std::path::Path, dirs: &[PathBuf]) -> bool {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let Some(parent) = path.parent().and_then(|p| std::fs::canonicalize(p).ok()) else {
+        return false;
+    };
+    dirs.iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .any(|d| parent.starts_with(&d))
+}
+
+/// [`resolve_save_dest`], and only for a place the person chose: a path they picked in a save
+/// dialog of this run (the dialog records it), or one of the folders the app itself saves to
+/// without asking. The page hands the path over, and the page shows names that come from PS5s,
+/// shares and other players: a page tricked into asking must not be able to write anywhere.
+pub fn resolve_save_dest_for(
+    app: &tauri::AppHandle,
+    requested: &str,
+    fallback_name: &str,
+) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let dest = resolve_save_dest(requested, fallback_name)?;
+    if app.asset_protocol_scope().is_allowed(&dest) || inside_any(&dest, &own_dirs(app)) {
+        return Ok(dest);
+    }
+    Err(format!(
+        "{} was not chosen in a save dialog: pick where to save again",
+        dest.display()
+    ))
+}
+
+/// A file to read into the page: one the person picked in an open dialog of this run. Phones
+/// pick in the app's own browser (no dialog to record it), so there the check is the caller's
+/// (a size limit and the kind of file).
+pub fn check_picked_to_read(app: &tauri::AppHandle, path: &std::path::Path) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if !app.asset_protocol_scope().is_allowed(path) {
+            return Err(format!(
+                "{} was not chosen in an open dialog: pick the file again",
+                path.display()
+            ));
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, path);
+    Ok(())
+}
+
 /// Reduce an arbitrary name to a safe single filename leaf (no path components,
 /// no traversal) for joining under the Downloads dir.
 #[cfg(target_os = "android")]
@@ -73,6 +149,29 @@ mod tests {
         // An empty dest is the one thing we reject on desktop (no path to
         // redirect to, unlike Android's Downloads fallback).
         assert!(resolve_save_dest("", "fallback.zip").is_err());
+    }
+
+    #[test]
+    fn only_inside_the_named_folders() {
+        let base = std::env::temp_dir().join(format!("ps5u-save-dest-{}", std::process::id()));
+        let ok = base.join("downloads");
+        let other = base.join("other");
+        std::fs::create_dir_all(&ok).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let dirs = vec![ok.clone()];
+        assert!(inside_any(&ok.join("a.json"), &dirs));
+        assert!(!inside_any(&other.join("a.json"), &dirs));
+        assert!(!inside_any(
+            &ok.join("..").join("other").join("a.json"),
+            &dirs
+        ));
+        assert!(!inside_any(&base.join("missing").join("a.json"), &dirs));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, ok.join("link")).unwrap();
+            assert!(!inside_any(&ok.join("link").join("a.json"), &dirs));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(target_os = "android")]

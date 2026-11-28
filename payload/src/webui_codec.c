@@ -1130,6 +1130,8 @@ static int each_process(const char *json, size_t n, int (*fn)(const char *el, si
 
 struct kill_find {
     uint64_t pid;
+    const char *comm; /* what the page saw at this pid (NULL: it did not say) */
+    const char *tid;
     const char *why;
 };
 
@@ -1139,6 +1141,17 @@ static int kill_find_fn(const char *el, size_t len, void *ctx) {
     char kind[16];
     int self = 0;
     if (webui_json_u64(el, len, "pid", &pid) != 1 || pid != k->pid) return 0;
+    /* The pid is another process now (the one the person chose ended, the number was used again):
+     * theirs is gone, and this one is not stopped in its place. */
+    if (k->comm || k->tid) {
+        char comm[64], tid[32];
+        if (webui_json_str(el, len, "comm", comm, sizeof comm) != 1) comm[0] = '\0';
+        if (webui_json_str(el, len, "title_id", tid, sizeof tid) != 1) tid[0] = '\0';
+        if ((k->comm && strcmp(comm, k->comm) != 0) || (k->tid && strcmp(tid, k->tid) != 0)) {
+            k->why = "not_running";
+            return 1;
+        }
+    }
     if (webui_json_bool(el, len, "is_self", &self) == 1 && self) k->why = "helper";
     else if (webui_json_str(el, len, "kind", kind, sizeof kind) != 1 ||
              (strcmp(kind, "app") != 0 && strcmp(kind, "payload") != 0))
@@ -1148,9 +1161,16 @@ static int kill_find_fn(const char *el, size_t len, void *ctx) {
 }
 
 const char *webui_proc_kill_refusal(const char *json, size_t n, uint64_t pid) {
+    return webui_proc_kill_refusal_seen(json, n, pid, NULL, NULL);
+}
+
+const char *webui_proc_kill_refusal_seen(const char *json, size_t n, uint64_t pid, const char *comm,
+                                         const char *title_id) {
     struct kill_find k;
     if (pid <= 1) return "system";
     k.pid = pid;
+    k.comm = comm;
+    k.tid = title_id;
     k.why = "not_running";
     if (each_process(json, n, kill_find_fn, &k) != 1) return "not_running";
     return k.why;

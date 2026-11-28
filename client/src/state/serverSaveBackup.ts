@@ -44,6 +44,42 @@ export function toggleUser(chosen: readonly number[], id: number, on: boolean, s
   return others.length === 0 && shown.every((x) => next.includes(x)) ? [] : next;
 }
 
+type UserChoice = Pick<ServerBackupSettings, "users" | "users_skip">;
+
+/** Whether the console user `id` is backed up: picked (or every user is), and not left out. */
+export function userChosen(s: UserChoice, id: number): boolean {
+  return isChosen(s.users, id) && !(s.users_skip ?? []).includes(id);
+}
+
+/**
+ * Ticks or unticks the user `id` of the console shown (`shown`: its users); what to save.
+ * From "every user", unticking one puts it on the left-out list (`users_skip`) and nothing else
+ * changes. It used to write the shown console's other users as the picked list, and every other
+ * console's users (not known here) silently stopped being backed up. A picked list saved before
+ * stays a picked list, changed by `id` only. The shown console never ends up with nobody
+ * ticked. An engine without the left-out list gets the picked list, as {@link toggleUser}.
+ */
+export function toggleUserChoice(s: UserChoice, id: number, on: boolean, shown: readonly number[]): UserChoice {
+  if (!Array.isArray(s.users_skip)) return { users: toggleUser(s.users, id, on, shown) };
+  const same = { users: [...s.users], users_skip: [...s.users_skip] };
+  let users = s.users;
+  let skip = s.users_skip.filter((x) => x !== id);
+  if (on) {
+    if (users.length > 0 && !users.includes(id)) users = [...users, id];
+  } else if (users.length === 0) {
+    skip = [...skip, id];
+  } else {
+    users = users.filter((x) => x !== id);
+    // An emptied list would read as "every user".
+    if (users.length === 0) return same;
+  }
+  const next = { users, users_skip: skip };
+  if (!shown.some((x) => userChosen(next, x))) return same;
+  // A list that names every user of the shown console and nobody else is "every user".
+  if (users.length > 0 && users.every((x) => shown.includes(x)) && shown.every((x) => users.includes(x))) next.users = [];
+  return next;
+}
+
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 168;
 

@@ -175,6 +175,8 @@
   "lang_auto": "Wie diese PS5",
   "set_forget": "Gemerkte Computer vergessen",
   "set_forgot": "Vergessen.",
+  "forget_all_q": "Alle Computer vergessen, die diese PS5 kennt? Kopplung und „Nochmal spielen“ gehen mit.",
+  "forget_one_q": "%s vergessen? Die Kopplung geht mit.",
   "set_about": "Über",
   "about_version": "Version %s",
   "about_music": "Musik: ein eigenes Stück, gemacht für PS5Upload Play.",

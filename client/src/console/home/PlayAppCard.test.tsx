@@ -86,6 +86,18 @@ describe("PlayAppCardView", () => {
     expect(html).toContain(t("cw_play_installing", { pct: 25 }));
     expect(html).not.toContain("data-action=");
   });
+  it("says the console stopped answering instead of a progress that no longer moves", () => {
+    const state = st({ staged: { version: "13.001.000" }, install: { state: "copying", done: 50, total: 200 } });
+    const html = render({ state, lost: true });
+    expect(html).toContain(t("cw_home_err_offline"));
+    expect(html).toContain("data-play-lost");
+    expect(html).not.toContain(t("cw_play_installing", { pct: 25 }));
+    expect(html).not.toContain("data-action=");
+    // nothing running: what the card last read still stands
+    const idleHtml = render({ lost: true });
+    expect(idleHtml).not.toContain("data-play-lost");
+    expect(idleHtml).toContain('data-action="play-app-open"');
+  });
   it("holds Install while another app is installing it", () => {
     const html = render({ state: st({ installed: null, store_busy: true }) });
     expect(html).toContain(t("cw_play_store_busy"));

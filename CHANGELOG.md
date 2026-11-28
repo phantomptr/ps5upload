@@ -6,6 +6,35 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
+- **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
+- Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).
+- **Set up Play: the offline sign-in step waits for the restart (#971, #990).** The sign-in only works after the PS5 restarts, but the step ticked seconds after it ran and the list moved on to "Allow" and "Pair", which the PS5 then refused (80108b03) with Enable Remote Play still greyed out. The step now stays open and says "Restart the PS5 now" until the console has restarted.
+- After pressing Sign in, the app reads back what the sign-in left on the PS5. If nothing appeared, it says so instead of "ran".
+- If the user you set up is gone from the PS5 after the restart, Set up Play now says so and what to do, instead of quietly starting over on another user. Signing in a user that is not the PS5's first one shows a warning first: on the console this was reported from, that user was gone after every restart. Not yet tried on a PS5 by us.
+- After a restart where the PS5 did not keep the sign-in, the step says so and shows what the PS5 holds. A bug report now carries these readings for every user on the console (no names or account IDs). The restart check and these readings need the helper from this version: send it again from Connection.
+- **Faster check after unpacking a game to a folder (#991):** Workshop's read-back ("Full verification" most of all) read the source and then the new folder, one file after the other, so it took several times as long as the unpacking before it. It now reads both at the same time, several files of the folder at once. In our tests the check went from about 710 MB/s to 2,000 MB/s on a fast drive and now takes about as long as the unpacking did. Every byte is still compared. On one slow hard disk that holds both the source and the folder the gain is smaller: the disk sets the speed there.
+- **PS5Upload Play no longer freezes when you leave a screen and come straight back.** Going from the home screen or "Which computer" and back within a few seconds could hang the app for good. Leaving the rooms list, looking again for computers, or starting a new join while the last one was still connecting could also stall the screen for several seconds. None of these wait any more.
+- PS5Upload Play asks before it forgets: "Forget remembered computers" in Settings and △ on a remembered computer now say what goes (pairing and Play again) and wait for a yes.
+- PS5Upload Play keeps its secrets to itself on the PS5: the files with pairing, Play again passes and the "back to game" token can be read by the app only (they were readable by other apps on the console).
+- Play again and invites go only to the computer they were made for: a device on your network that answers with the same name is no longer tried.
+- A room password typed for one room is never sent to another room joined later.
+- Two controllers on one PS5: when a player signs out and someone else signs in, the new player's controller no longer moves the first player's character.
+- Room chat in PS5Upload Play: a line or a name can no longer carry hidden characters that made the app draw its own words or flip the text.
+- Minion: the queue, Processes and the USB adapter switch no longer flash back to the old state right after Cancel, Clear, Stop or a switch.
+- Minion: if the helper restarts while PS5Upload Play is installing, the card says the console stopped answering instead of showing "Installing" for ever.
+- Minion › Processes: Stop only stops the process you chose. If it ended while the question was open, you are told it had already stopped (the console could reuse its number for another process).
+- Play Room: what you set on "Create a Play Room" for one PS5 (name, password, Public) is used for that PS5's room only. After a stream that didn't start, the next room, on that PS5 or another, no longer opened with those settings. The form keeps what you typed per PS5, starts from that PS5's own last room, and no longer puts an older language or region over a newer one.
+- Play Room settings: leaving the name field without typing no longer writes an old name over a newer one, and "Your name" is checked there as it is when you create a room. In Settings › Play Room, a switch the engine refuses goes back to what it was.
+- Report a problem: the crash report zip made with one click now has keys, passwords, addresses and your user folder's name taken out, as the full bug report has.
+- Bug reports and logs hide more: any field named like a key, token, password or invite (not only the ones PS5Upload knew by name), the user and password in an address like `smb://user:password@nas`, invite and token values in links, and IPv6 addresses written without brackets.
+- Games: Stop on a move pressed in its first moment is no longer lost (the copy ran to the end and the original was removed). An error that only has the word "cancelled" in a folder's name shows as the failure it is.
+- Save backups to a network share: unticking one user while "every user" was on no longer stops backing up the users of your other PS5s. Only that user is left out.
+- An install that could not be confirmed (the job was lost, or the PS5 fetched nothing) shows in Activity as unconfirmed, not as done.
+- Saves: making a backup zip only reads the temporary folder the app made for it.
+
+## 13.0.2
+
 - **Play Rooms: who is a friend is checked, not claimed.** When you let someone in from your invite, their device keeps a secret pass from your PS5Upload. Only a device that shows that pass is marked "Played with you before" on its ask (with when and which game, when known). Everyone else who finds your room by themselves is marked "New here", and someone using a friend's name without the pass is marked "Not the <name> you played with". The marks show wherever you answer an ask: the app, the web UI, over the picture and in PS5Upload Play. Friends joining from a browser or the app get a pass now too (it was PS5Upload Play only).
 - A friend's pass no longer lets them straight into a room that was closed: when Play again opens your room for them, you are always asked.
 - **Your name in rooms.** A room's default name used your computer's name ("DESKTOP-4F2A1C's room", "Android device's room"). It now uses your name: set "Your name" where you create a room. Until you do, PS5Upload uses the owner's name when your computer's name has one, or else a friendly name that stays the same on that install. Guests see you under that name too.

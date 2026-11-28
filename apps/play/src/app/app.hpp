@@ -10,6 +10,7 @@
 #include "../core/settings.hpp"
 #include "../core/textkb.hpp"
 #include "../core/voice.hpp"
+#include "../core/worker.hpp"
 #include "../net/net.hpp"
 #include "../ui/canvas.hpp"
 #include "../ui/strings.hpp"
@@ -151,7 +152,19 @@ class App
     void apply_language() noexcept;
     int language_ = 0; // the language in use (ui::i18n index)
     void remember_current() noexcept;
+    // The companion's thread hands a pairing token over here; the main thread keeps it
+    // (take_tokens): the settings and their file are the main thread's only.
     static void on_token(const char *addr, std::uint16_t port, const char *token, void *ctx) noexcept;
+    struct TokenNote
+    {
+        char addr[64] = {};
+        std::uint16_t port = 0;
+        char token[80] = {};
+    };
+    pthread_mutex_t token_lock_;
+    TokenNote tokens_[4];
+    int n_tokens_ = 0;
+    void take_tokens() noexcept;
 
     // This console's helper (Remote Play readiness and PIN), watched while the host screen is up.
     struct HelperState
@@ -221,7 +234,8 @@ class App
     static int draw_bars(ui::Canvas &c, int x, int y, int bars, bool hollow) noexcept;
     // Joining a card from the Join list: the notice, a password, then the knock.
     void choose_card(const rooms::Card &k) noexcept;
-    void join_card(const rooms::Card &k) noexcept;
+    // `password`: what was typed for this card just now ("" = none); never an earlier room's.
+    void join_card(const rooms::Card &k, const char *password = "") noexcept;
     // The keyboard for a purpose; done_keyboard() acts on what was typed.
     enum class Kb : std::uint8_t
     {
@@ -363,8 +377,12 @@ class App
             remove,
             make_public,
             remove_pw,
+            forget_all,  // Settings: every remembered computer, pairing and friend pass
+            forget_host, // the pick screen's triangle: one remembered computer
         } act = close_room;
         int player = 0;
+        char host_addr[64] = {}; // forget_host
+        std::uint16_t host_port = 0;
         char title[600] = {};
         bool from_rooms = false;
         bool block_room = false, block_always = false;
@@ -452,10 +470,13 @@ class App
     // repeat for held directions
     std::uint32_t rep_bits_ = 0;
     std::uint64_t rep_next_ = 0;
-    // discovery
-    pthread_t disc_thread_{};
-    std::atomic<bool> disc_run_{false};
+    // discovery (its thread is never waited for: core/worker.hpp)
+    Worker disc_;
     pthread_mutex_t disc_lock_;
+    // the remembered computers' addresses, for the discovery thread (under disc_lock_; the
+    // settings themselves are the main thread's only)
+    char disc_hosts_[Settings::kHosts][64] = {};
+    int n_disc_hosts_ = 0;
     net::Answer found_[8];
     int n_found_ = 0;
     bool disc_done_once_ = false;
@@ -515,6 +536,21 @@ class App
     route::Candidate last_ways_[route::Selector::kMax]; // a handed join's ways, for Try again
     int n_last_ways_ = 0;
     JoinTarget target_;
+    // The engine id of the computer being joined, when known (a picked or remembered one): the
+    // ways discovery adds are matched by it. "" = not known.
+    char join_id_[72] = {};
+    // A join asked for while the last one's thread is still stopping (inside a dial): started
+    // when that thread has ended (easy_frame), so the screen never waits for it.
+    struct JoinWait
+    {
+        bool on = false;
+        char code[8] = {};
+        JoinExtras x;
+        route::Candidate ways[route::Selector::kMax];
+        int n = 0;
+        bool handed = false;
+        std::uint64_t since = 0;
+    } join_wait_;
     bool friend_saved_ = false;
     bool link_saved_ = false;
     invite::Invite invite_;

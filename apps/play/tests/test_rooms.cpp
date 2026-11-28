@@ -4,8 +4,10 @@
 // sealed knock. make -C apps/play test.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
+#include "../src/app/route_pick.hpp"
 #include "../src/core/chat.hpp"
 #include "../src/core/chord.hpp"
+#include "../src/core/files.hpp"
 #include "../src/core/invite.hpp"
 #include "../src/core/notice.hpp"
 #include "../src/core/proto.hpp"
@@ -14,12 +16,16 @@
 #include "../src/core/settings.hpp"
 #include "../src/core/textkb.hpp"
 #include "../src/core/voice.hpp"
+#include "../src/core/worker.hpp"
+#include "../src/net/net.hpp"
 #include "../src/net/seal.hpp"
 
 #include <bearssl.h>
 
 #include <cstdio>
 #include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -665,8 +671,206 @@ void test_seal()
 }
 } // namespace
 
+// A line's text and its sender's name can't carry the canvas's private-use references (the app's
+// own translated words, drawn from U+E000..U+F8FF) or direction marks.
+void test_chat_display_safe()
+{
+    char out[256];
+    // U+E000 + 4 hex digits is how a translated run is referred to (ui/i18n.hpp)
+    CHECK(chat::clean_text("hi \xee\x80\x80" "0001 there", out, sizeof out, false) && !std::strcmp(out, "hi 0001 there"));
+    CHECK(chat::clean_text("a\xef\xa3\xbf" "b", out, sizeof out, false) && !std::strcmp(out, "ab")); // U+F8FF
+    CHECK(chat::clean_text("a\xf3\xb0\x80\x80" "b", out, sizeof out, false) && !std::strcmp(out, "ab")); // U+F0000
+    CHECK(chat::clean_text("x\xd8\x9c" "y", out, sizeof out, false) && !std::strcmp(out, "xy")); // U+061C
+    CHECK(chat::clean_text("caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac", out, sizeof out, false) &&
+          !std::strcmp(out, "caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac")); // ordinary letters stay
+    CHECK(chat::clean_from("  Mia \xe2\x80\xae\xee\x80\x80" "0002  Lee ", out, sizeof out) && !std::strcmp(out, "Mia 0002 Lee"));
+    CHECK(!chat::clean_from("\xee\x80\x80\xe2\x80\x8b", out, sizeof out) && !out[0]);
+    char small[5];
+    CHECK(chat::clean_from("ab\xe6\x97\xa5\xe6\x9c\xac", small, sizeof small) == 2 && !std::strcmp(small, "ab")); // whole characters
+    chat::Incoming in;
+    const char *a = "{\"chat\":{\"from\":\"\\u202eEvil\\ue000\\u200b\",\"text\":\"ok\\ue123 then\"}}";
+    CHECK(chat::parse(a, std::strlen(a), in) && !std::strcmp(in.from, "Evil") && !std::strcmp(in.text, "ok then"));
+    static chat::Log log;
+    const char *h = "{\"chat_history\":[{\"from\":\"A\\ue000b\",\"id\":1,\"text\":\"x\\uf8ffy\"}]}";
+    CHECK(chat::parse_history(h, std::strlen(h), log, 1) == 1);
+    CHECK(log.size() == 1 && !std::strcmp(log.at(0).from, "Ab") && !std::strcmp(log.at(0).text, "xy"));
+}
+
+// A join that carries a pass, a key or a token takes a discovery answer only by engine id.
+void test_route_candidates_by_id()
+{
+    net::Answer found[3] = {};
+    // the host's own computer
+    net::resolve("192.168.1.20", &found[0].ip_be);
+    std::snprintf(found[0].info.name, sizeof found[0].info.name, "%s", "Den PC");
+    std::snprintf(found[0].info.id, sizeof found[0].info.id, "%s", "id-real");
+    found[0].info.port = 19113;
+    // another device answering with the same name (and its own id, or none)
+    net::resolve("192.168.1.66", &found[1].ip_be);
+    std::snprintf(found[1].info.name, sizeof found[1].info.name, "%s", "Den PC");
+    std::snprintf(found[1].info.id, sizeof found[1].info.id, "%s", "id-other");
+    found[1].info.port = 19113;
+    net::resolve("192.168.1.67", &found[2].ip_be);
+    std::snprintf(found[2].info.name, sizeof found[2].info.name, "%s", "Den PC");
+    found[2].info.port = 19113;
+    route::Candidate out[8];
+    // as before for a join with nothing to keep: by name when no id is known
+    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8) == 3);
+    // an id known: answers with another id are not it; one without an id still goes by name
+    int n = route_candidates(found, 3, "Den PC", "id-real", nullptr, 0, out, 8);
+    CHECK(n == 2 && !std::strcmp(out[0].addr, "192.168.1.20") && !std::strcmp(out[1].addr, "192.168.1.67"));
+    // carrying a secret: only the engine with the remembered id
+    n = route_candidates(found, 3, "Den PC", "id-real", nullptr, 0, out, 8, true);
+    CHECK(n == 1 && !std::strcmp(out[0].addr, "192.168.1.20"));
+    // carrying a secret and no id remembered: nothing found is added, the handed address stays
+    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8, true) == 0);
+    n = route_candidates(found, 3, "Den PC", "", "10.0.0.9", 19113, out, 8, true);
+    CHECK(n == 1 && !std::strcmp(out[0].addr, "10.0.0.9"));
+}
+
+// The app's files: private by mode, a temp of each write's own, nothing left behind.
+void test_files()
+{
+    char dir[] = "/tmp/play-files-XXXXXX";
+    CHECK(mkdtemp(dir) != nullptr);
+    char path[96], other[128];
+    std::snprintf(path, sizeof path, "%s/settings.txt", dir);
+    const mode_t old = umask(0);
+    CHECK(files::write_atomic(path, "token=abc\n", 10, files::kPrivate));
+    struct stat st;
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 10);
+    // written again: replaced whole, still private
+    CHECK(files::write_atomic(path, "t=1\n", 4, files::kPrivate));
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 4);
+    // a file an older version left open to everyone is closed
+    std::snprintf(other, sizeof other, "%s/friends.txt", dir);
+    CHECK(files::write_atomic(other, "x", 1, files::kShared));
+    CHECK(stat(other, &st) == 0 && (st.st_mode & 0777) == 0644);
+    files::set_mode(other, files::kPrivate);
+    CHECK(stat(other, &st) == 0 && (st.st_mode & 0777) == 0600);
+    umask(old);
+    // the old shared temp name is not used: a link left there is not written through
+    char trap[128], victim[128];
+    std::snprintf(trap, sizeof trap, "%s.new", path);
+    std::snprintf(victim, sizeof victim, "%s/victim", dir);
+    CHECK(files::write_atomic(victim, "keep", 4, files::kPrivate));
+    CHECK(symlink(victim, trap) == 0);
+    CHECK(files::write_atomic(path, "t=2\n", 4, files::kPrivate));
+    char buf[8] = {};
+    FILE *f = std::fopen(victim, "r");
+    CHECK(f && std::fread(buf, 1, 4, f) == 4 && !std::memcmp(buf, "keep", 4));
+    if (f)
+        std::fclose(f);
+    // a folder that is not there: false, and no temp left
+    std::snprintf(other, sizeof other, "%s/none/x.txt", dir);
+    CHECK(!files::write_atomic(other, "x", 1, files::kPrivate));
+    files::set_mode(other, files::kPrivate); // a missing file: nothing
+    unlink(trap);
+    unlink(victim);
+    unlink(path);
+    std::snprintf(other, sizeof other, "%s/friends.txt", dir);
+    unlink(other);
+    CHECK(rmdir(dir) == 0); // empty: no temp file was left
+}
+
+// A background thread the owner never waits for (core/worker.hpp): the freeze was a thread that
+// missed its stop (off and on again between two of its checks) and a join that never came back.
+struct SlowWork
+{
+    Worker w;
+    std::atomic<int> alive{0}, most{0}, rounds{0}, started{0};
+    static void *main(void *self)
+    {
+        auto *s = static_cast<SlowWork *>(self);
+        const int a = s->alive.fetch_add(1) + 1;
+        if (a > s->most.load())
+            s->most.store(a);
+        s->started.fetch_add(1);
+        while (s->w.keep())
+        {
+            // a round that can't be cut short (a look, a dial), then a wait a kick ends early
+            net::sleep_ms(60);
+            s->rounds.fetch_add(1);
+            for (int i = 0; i < 20 && s->w.keep() && !s->w.take_kick(); ++i)
+                net::sleep_ms(10);
+        }
+        s->alive.fetch_sub(1);
+        s->w.finished();
+        return nullptr;
+    }
+};
+
+// Pumps (as each frame does) until the work has done a round after `from`; false after 3 s.
+bool worker_works(SlowWork &s, int from)
+{
+    for (int i = 0; i < 600 && s.rounds.load() <= from; ++i)
+    {
+        s.w.pump(SlowWork::main, &s);
+        net::sleep_ms(5);
+    }
+    return s.rounds.load() > from;
+}
+
+void test_worker()
+{
+    static SlowWork s;
+    s.w.want(true);
+    CHECK(s.w.pump(SlowWork::main, &s) && s.w.busy());
+    // off and on again at once, many times, as leaving a screen and coming straight back does:
+    // nothing here waits for the round in progress (the old code joined a thread that had not
+    // seen its stop, for ever)
+    const std::uint64_t t0 = net::now_us();
+    for (int i = 0; i < 200; ++i)
+    {
+        s.w.want(false);
+        s.w.pump(SlowWork::main, &s);
+        s.w.want(true);
+        s.w.pump(SlowWork::main, &s);
+    }
+    const std::uint64_t took = net::now_us() - t0;
+    CHECK(took < 60000); // not even one 60 ms round was waited for
+    // whether the thread saw a stop or not, the work goes on, with one thread
+    CHECK(worker_works(s, s.rounds.load()) && s.most.load() == 1);
+    // off for good: it ends by itself and is reaped without a wait
+    s.w.want(false);
+    for (int i = 0; i < 600 && s.w.busy(); ++i)
+        net::sleep_ms(5);
+    CHECK(!s.w.busy() && s.alive.load() == 0);
+    const int started = s.started.load();
+    s.w.pump(SlowWork::main, &s); // reaps; not wanted: none started
+    net::sleep_ms(30);
+    CHECK(s.started.load() == started && s.alive.load() == 0);
+    // wanted again after it ended: a new one
+    s.w.want(true);
+    CHECK(worker_works(s, s.rounds.load()) && s.started.load() == started + 1 && s.most.load() == 1);
+    // on and off while the thread comes and goes, a pump each time: never two at once
+    for (int i = 0; i < 400; ++i)
+    {
+        s.w.want(i % 3 != 0);
+        s.w.pump(SlowWork::main, &s);
+        net::sleep_ms(1);
+    }
+    s.w.want(true);
+    CHECK(worker_works(s, s.rounds.load()) && s.most.load() == 1);
+    // a kick ends the 200 ms wait early: rounds come one after the other while kicked
+    const int r0 = s.rounds.load();
+    const std::uint64_t k0 = net::now_us();
+    while (s.rounds.load() < r0 + 4 && net::now_us() - k0 < 3000000)
+    {
+        s.w.kick();
+        net::sleep_ms(5);
+    }
+    CHECK(s.rounds.load() >= r0 + 4 && net::now_us() - k0 < 900000); // 4 unkicked rounds take over 1 s
+    s.w.stop_and_wait();
+    CHECK(!s.w.busy() && s.alive.load() == 0 && s.most.load() == 1);
+}
+
 int main()
 {
+    test_chat_display_safe();
+    test_route_candidates_by_id();
+    test_files();
+    test_worker();
     test_list_sort_filter();
     test_status_preview_push();
     test_names();

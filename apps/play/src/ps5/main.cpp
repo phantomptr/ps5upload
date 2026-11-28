@@ -3,6 +3,7 @@
 #include "../app/app.hpp"
 #include "../app/log.hpp"
 #include "../app/platform.hpp"
+#include "../core/files.hpp"
 #include "../net/net.hpp"
 #include "../ui/canvas.hpp"
 #include "display.hpp"
@@ -285,17 +286,9 @@ long read_file(const char *path, void *buf, std::size_t cap) noexcept
     close(fd);
     return n;
 }
-bool write_file(const char *path, const void *data, std::size_t len) noexcept
+bool write_file(const char *path, const void *data, std::size_t len, unsigned mode) noexcept
 {
-    char tmp[200];
-    std::snprintf(tmp, sizeof tmp, "%s.new", path);
-    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0)
-        return false;
-    const bool ok = write(fd, data, len) == static_cast<long>(len);
-    fsync(fd);
-    close(fd);
-    return ok && rename(tmp, path) == 0;
+    return files::write_atomic(path, data, len, mode);
 }
 const char *data_dir() noexcept
 {
@@ -353,10 +346,18 @@ int main()
 {
     // Open to the PS5Upload helper (another user): it removes this folder when the app is
     // uninstalled with its data. With 0755 it could not (Permission denied on the Pro); a secret
-    // in it stays the app's own by its file mode (room.txt is 0600).
+    // in it stays the app's own by its file mode: every file with a token, a pass or a key is
+    // 0600 (write_file's default; room.txt too), and the ones an older version wrote 0644 are
+    // closed here.
     mkdir(kDir, 0777);
     chmod(kDir, 0777);
     char path[160];
+    static const char *const kPrivateFiles[] = {"settings.txt", "friends.txt", "resume.txt", "app_id", "room.txt"};
+    for (const char *name : kPrivateFiles)
+    {
+        std::snprintf(path, sizeof path, "%s/%s", kDir, name);
+        play::files::set_mode(path, play::files::kPrivate);
+    }
     std::snprintf(path, sizeof path, "%s/log.txt", kDir);
     log_open(path);
     log("==== PS5Upload Play %s (pid %d)", PLAY_VERSION, getpid());

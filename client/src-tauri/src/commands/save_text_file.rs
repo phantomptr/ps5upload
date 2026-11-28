@@ -123,6 +123,7 @@ fn write_replacing(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 /// existing file there as it was (`ReplacingFile`).
 #[tauri::command]
 pub async fn save_text_file(
+    app: tauri::AppHandle,
     path: String,
     contents: String,
     // The filename the renderer offered in the save dialog (e.g.
@@ -142,7 +143,7 @@ pub async fn save_text_file(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("ps5upload-export.txt");
-        let dest_buf = super::save_dest::resolve_save_dest(&path, fallback)?;
+        let dest_buf = super::save_dest::resolve_save_dest_for(&app, &path, fallback)?;
         write_replacing(dest_buf.as_path(), contents.as_bytes())
     })
     .await
@@ -155,10 +156,19 @@ pub async fn save_text_file(
 /// renderer. Backs the settings-bundle *import*, the read mirror of
 /// `save_text_file`.
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<String, String> {
+pub async fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
     if path.is_empty() {
         return Err("read_text_file: empty source path".into());
     }
+    // Only what this is for: a settings backup or a playlist the person picked (.json).
+    let picked = Path::new(&path);
+    if !picked
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        return Err("read_text_file: only .json files can be imported".into());
+    }
+    super::save_dest::check_picked_to_read(&app, picked)?;
     tokio::task::spawn_blocking(move || {
         let src = Path::new(&path);
         let meta = std::fs::metadata(src).map_err(|e| format!("stat {}: {e}", src.display()))?;
@@ -183,7 +193,10 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
 /// Returns where the file landed (on Android a `content://` request is
 /// redirected into Downloads, as for `save_text_file`).
 #[tauri::command]
-pub async fn save_binary_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn save_binary_file(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
     let header = |k: &str| -> String {
         request
             .headers()
@@ -201,7 +214,7 @@ pub async fn save_binary_file(request: tauri::ipc::Request<'_>) -> Result<String
         } else {
             name.as_str()
         };
-        let dest = super::save_dest::resolve_save_dest(&path, fallback)?;
+        let dest = super::save_dest::resolve_save_dest_for(&app, &path, fallback)?;
         write_replacing(&dest, &bytes)?;
         Ok(dest.display().to_string())
     })

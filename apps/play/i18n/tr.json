@@ -175,6 +175,8 @@
   "lang_auto": "Bu PS5 ile aynı",
   "set_forget": "Hatırlanan bilgisayarları unut",
   "set_forgot": "Unutuldu.",
+  "forget_all_q": "Bu PS5'in hatırladığı tüm bilgisayarlar unutulsun mu? Eşleştirme ve Tekrar oyna da gider.",
+  "forget_one_q": "%s unutulsun mu? Eşleştirmesi de gider.",
   "set_about": "Hakkında",
   "about_version": "Sürüm %s",
   "about_music": "Müzik: PS5Upload Play için yapılmış özgün bir parça.",
