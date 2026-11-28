@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
 #include "../src/app/route_pick.hpp"
+#include "../src/app/stay.hpp"
 #include "../src/core/chat.hpp"
 #include "../src/core/chord.hpp"
 #include "../src/core/files.hpp"
@@ -24,6 +25,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -865,8 +869,205 @@ void test_worker()
     CHECK(!s.w.busy() && s.alive.load() == 0 && s.most.load() == 1);
 }
 
+// The host's TV acts on the person chosen, not on the row or seat they were in (stay.hpp).
+void test_stay()
+{
+    // Remove: Sam (id 7) sat in seat 2 when the question came up. Sam left and Lee (id 9) took
+    // the seat before ✕: nobody is removed.
+    CompanionDoc d;
+    const char *a = R"({"doc":{"paired":true,"together":{"open":true,"guests":[{"id":7,"player":2,"name":"Sam"},)"
+                    R"({"id":8,"player":3,"name":"Mia"}],"room":{"name":"Couch","blocked":[{"name":"Rex","tag":"AA11"},)"
+                    R"({"name":"Kim","tag":"BB22"},{"name":"Old"}]}}}})";
+    CHECK(parse_companion_doc(a, std::strlen(a), d));
+    CHECK(stay::seat_of(d, 7) == 2 && stay::seat_of(d, 8) == 3 && stay::seat_of(d, 9) == 0);
+    const char *b = R"({"doc":{"paired":true,"together":{"open":true,"guests":[{"id":9,"player":2,"name":"Lee"},)"
+                    R"({"id":8,"player":2,"name":"Mia"}],"room":{"name":"Couch","blocked":[{"name":"Kim","tag":"BB22"}]}}}})";
+    CompanionDoc e;
+    CHECK(parse_companion_doc(b, std::strlen(b), e));
+    CHECK(stay::seat_of(e, 7) == 0);  // gone: seat 2 is Lee's now
+    CHECK(stay::seat_of(e, 9) == 2);
+    // moved to another seat meanwhile: still them, in the seat they hold now
+    CompanionDoc m = d;
+    m.guests[0].player = 4;
+    CHECK(stay::seat_of(m, 7) == 4);
+    // Unblock: by tag, wherever the row is now; never "the row that was second"
+    CHECK(stay::blocked_at(d.room, "BB22") == 1 && stay::blocked_at(e.room, "BB22") == 0);
+    CHECK(stay::blocked_at(e.room, "AA11") == -1 && stay::blocked_at(d.room, "") == -1 &&
+          stay::blocked_at(d.room, nullptr) == -1 && stay::blocked_at(d.room, "aa11") == -1);
+
+    // The Room menu: 21 rows, then one per person, then Rules and Leave.
+    constexpr int base = 21;
+    const int three[] = {4, 6, 9};
+    bool lost = false;
+    stay::Cursor c = stay::mark(base + 1, base, three, 3, 1); // on person 6
+    CHECK(c.kind == stay::Cursor::item && c.id == 6);
+    // someone above left: the cursor follows person 6 up a row
+    const int two[] = {6, 9};
+    CHECK(stay::resolve(c, base + 1, base, two, 2, 2, 1, &lost) == base && !lost);
+    // someone joined above: it follows down
+    const int four[] = {2, 4, 6, 9};
+    CHECK(stay::resolve(c, base + 1, base, four, 4, 2, 1, &lost) == base + 2 && !lost);
+    // person 6 left: the row is somebody else's, and the caller is told
+    const int other[] = {4, 9};
+    CHECK(stay::resolve(c, base + 1, base, other, 2, 2, 1, &lost) == base + 1 && lost);
+    // the same number from the other list is not the same person
+    CHECK(stay::resolve(c, base + 1, base, three, 3, 2, 0, &lost) == base + 1 && lost);
+    // everyone left while the cursor was on the last person: never past the last row (Leave)
+    c = stay::mark(base + 2, base, three, 3, 1);
+    CHECK(stay::resolve(c, base + 2, base, nullptr, 0, 2, 1, &lost) == base + 1 && lost);
+    // on Leave (the second row after the people): stays on Leave as the list shrinks and grows
+    c = stay::mark(base + 3 + 1, base, three, 3, 1);
+    CHECK(c.kind == stay::Cursor::after && c.tail == 1);
+    CHECK(stay::resolve(c, base + 4, base, two, 2, 2, 1, &lost) == base + 3 && !lost);
+    CHECK(stay::resolve(c, base + 4, base, four, 4, 2, 1, &lost) == base + 5 && !lost);
+    CHECK(stay::resolve(c, base + 4, base, nullptr, 0, 2, 1, &lost) == base + 1 && !lost);
+    // a row above the people (the quick grid, the mic rows, "I'm ready" at -1) is left alone
+    c = stay::mark(3, base, three, 3, 1);
+    CHECK(c.kind == stay::Cursor::fixed && stay::resolve(c, 3, base, two, 2, 2, 1, &lost) == 3 && !lost);
+    CHECK(stay::resolve(stay::Cursor{}, -1, base, two, 2, 2, 1, &lost) == -1 && !lost);
+    // nothing kept and a cursor past the end (the list shrank before anything was marked): clamped
+    CHECK(stay::resolve(stay::Cursor{}, base + 9, base, two, 2, 2, 1, &lost) == base + 3 && !lost);
+}
+
+// Names other people chose never draw the app's own words: U+E000 / U+E002 + 4 hex digits is how
+// the canvas refers to a translated run (ui/i18n.hpp). Cleaned where they are read.
+void test_names_shown()
+{
+#define RUN0 "\xee\x80\x80" "0001"
+#define RUN2 "\xee\x80\x82" "0003"
+    static rooms::List l;
+    const char *list = R"({"rooms":[{"room":"r1","name":")" RUN0 R"( Couch","host":"Al)" RUN2 R"(ex","tag":"AB12",)"
+                       R"("game":{"title":")" RUN0 RUN0 R"(Kart","id":"PPSA00001"},"slots":[1,4],"proto":2}],"next":0})";
+    CHECK(rooms::parse_list(list, std::strlen(list), l) && l.n == 1);
+    CHECK(!std::strcmp(l.cards[0].name, "0001 Couch") && !std::strcmp(l.cards[0].host, "Al0003ex") &&
+          !std::strcmp(l.cards[0].game_title, "00010001Kart"));
+    CHECK(!std::strstr(l.cards[0].name, "\xee\x80") && !std::strstr(l.cards[0].host, "\xee\x80") &&
+          !std::strstr(l.cards[0].game_title, "\xee\x80"));
+    CompanionDoc d;
+    const char *doc = R"({"doc":{"paired":true,"together":{"open":true,"pending":[{"id":5,"name":")" RUN0 R"(","like_friend":"Sa)" RUN0 R"(m"}],)"
+                      R"("guests":[{"id":7,"player":2,"name":"  S)" RUN2 "\xe2\x80\xae" R"(am "}],)"
+                      R"("room":{"name":")" RUN0 R"(Den","game":{"title":"Kart)" RUN0 R"("},"blocked":[{"name":")" RUN2 R"(Rex","tag":"AA11"}]}}}})";
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d) && d.n_asks == 1 && d.n_guests == 1 && d.room.n_blocked == 1);
+    CHECK(!std::strcmp(d.asks[0].name, "0001") && !std::strcmp(d.asks[0].like_friend, "Sa0001m"));
+    CHECK(!std::strcmp(d.guests[0].name, "S0003am"));
+    CHECK(!std::strcmp(d.room.name, "0001Den") && !std::strcmp(d.room.game, "Kart0001") &&
+          !std::strcmp(d.room.blocked[0].name, "0003Rex") && !std::strcmp(d.room.blocked[0].tag, "AA11"));
+    // the room push a guest gets: the room's name, the players, the people
+    rooms::RoomState st;
+    const char *push = R"({"room":{"name":")" RUN0 R"(Den","players":[{"name":"M)" RUN0 R"(ia","id":8}]},)"
+                       R"("people":[{"sid":2,"name":")" RUN2 R"(Lee"}]})";
+    CHECK(rooms::parse_room_push(push, std::strlen(push), st));
+    CHECK(!std::strcmp(st.name, "0001Den") && st.n_players == 1 && !std::strcmp(st.players[0].name, "M0001ia"));
+    if (st.n_people == 1)
+        CHECK(!std::strcmp(st.people[0].name, "0003Lee"));
+    // a computer found nearby and the host's name in the answer to a join
+    proto::Found f;
+    const char *found = R"({"ps5upload":1,"name":"Den)" RUN0 R"( PC","port":19113})";
+    if (proto::parse_found(found, std::strlen(found), f))
+        CHECK(!std::strcmp(f.name, "Den0001 PC"));
+#undef RUN0
+#undef RUN2
+}
+
+// Leaving the host screen never waits for the channel's thread, even inside a dial or an upgrade
+// that is not answered; and a start for another computer is a new session the old thread never
+// writes into.
+int silent_listener(std::uint16_t *port) noexcept
+{
+    // accepts connections in its backlog and never says a word: an upgrade to it waits 4 s
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(fd, 8) != 0)
+        return -1;
+    socklen_t len = sizeof a;
+    getsockname(fd, reinterpret_cast<sockaddr *>(&a), &len);
+    *port = ntohs(a.sin_port);
+    return fd;
+}
+
+std::atomic<int> g_tokens{0};
+void count_token(const char *, std::uint16_t, const char *, void *) noexcept
+{
+    g_tokens.fetch_add(1);
+}
+
+void test_companion_never_waits()
+{
+    std::uint16_t port = 0;
+    const int quiet = silent_listener(&port);
+    CHECK(quiet >= 0);
+    static std::uint8_t buf[64 * 1024];
+    {
+        Companion c(buf, sizeof buf);
+        CHECK(!c.running() && !c.busy());
+        std::uint64_t t0 = net::now_us();
+        CHECK(c.start("127.0.0.1", port, "tok", "13.0.4", count_token, nullptr) && c.running() && c.busy());
+        CHECK(c.view().phase == CompanionView::connecting);
+        net::sleep_ms(150); // inside the upgrade's wait by now
+        CHECK(!c.pair()); // no socket up: intents say so
+        // ○ on the host screen: returns at once (the old code joined here, up to 8 s)
+        t0 = net::now_us();
+        c.stop();
+        CHECK(net::now_us() - t0 < 20000 && !c.running());
+        // the thread leaves by itself, well inside the upgrade's 4 s, and a pump reaps it
+        for (int i = 0; i < 200 && c.busy(); ++i)
+        {
+            c.pump();
+            net::sleep_ms(5);
+        }
+        const std::uint64_t left = net::now_us() - t0;
+        CHECK(!c.busy() && left < 1000000);
+        c.pump(); // not wanted: none started
+        CHECK(!c.busy());
+
+        // "Try again" and a pick of another computer while the last thread is still in its
+        // upgrade: start() returns at once, the view is the new session's from that moment, and
+        // what the old thread still learns never lands in it.
+        CHECK(c.start("127.0.0.1", port, "tok", "13.0.4", count_token, nullptr));
+        net::sleep_ms(150);
+        // a port nothing listens on: the new session is refused quickly, three times -> "failed"
+        std::uint16_t dead = 0;
+        const int gone = silent_listener(&dead);
+        close(gone);
+        t0 = net::now_us();
+        CHECK(c.start("127.0.0.1", dead, "", "13.0.4", count_token, nullptr));
+        CHECK(net::now_us() - t0 < 20000);
+        CHECK(c.view().phase == CompanionView::connecting && c.view().doc.rev == 0);
+        bool swapped = false;
+        for (int i = 0; i < 400 && !swapped; ++i)
+        {
+            c.pump();
+            const CompanionView v = c.view();
+            swapped = v.phase == CompanionView::retrying || v.phase == CompanionView::failed;
+            net::sleep_ms(5);
+        }
+        // the old thread (4 s left in its upgrade) made way within the cancel slice, not 4 s
+        CHECK(swapped && net::now_us() - t0 < 1500000);
+        CHECK(!c.pair() && g_tokens.load() == 0);
+        // off and on in a burst, a pump each time, as a held ○/✕ would: never a wait
+        t0 = net::now_us();
+        for (int i = 0; i < 50; ++i)
+        {
+            c.stop();
+            c.pump();
+            c.start("127.0.0.1", port, "tok", "13.0.4", count_token, nullptr);
+            c.pump();
+        }
+        CHECK(net::now_us() - t0 < 500000);
+        c.stop();
+        // leaving scope: the destructor waits for the thread (tests and a tidy exit only), so it
+        // never runs on a freed channel
+    }
+    close(quiet);
+}
+
 int main()
 {
+    test_stay();
+    test_names_shown();
+    test_companion_never_waits();
     test_chat_display_safe();
     test_route_candidates_by_id();
     test_files();

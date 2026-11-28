@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { call } from "../api";
 import { onNavAction } from "../nav";
 import { t } from "../strings";
-import { pollWhileVisible } from "../ui/visiblePoll";
+import { pollWhileSignedIn } from "../ui/tokenPoll";
 import {
   activeChoice,
   degrees,
@@ -184,7 +184,8 @@ export function Fan({ switcher }: { switcher?: ReactNode } = {}) {
       });
   }, []);
 
-  useEffect(() => pollWhileVisible(read, FAN_POLL_MS), [read]);
+  // Ends at a 401 (the token is gone until the page reloads): no read every 2 s into "expired".
+  useEffect(() => pollWhileSignedIn(read, FAN_POLL_MS), [read]);
   useEffect(
     () =>
       onNavAction((a) => {

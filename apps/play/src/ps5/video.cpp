@@ -22,6 +22,7 @@ namespace
 {
 constexpr unsigned kFrames = 16, kAuSlots = 8, kQueue = 16; // a burst after a network stall fits
 constexpr std::size_t kAuMax = 4u << 20;
+constexpr std::size_t kAuMin = 4; // a start code and one byte: anything shorter is not a picture
 
 // ---- the decoder ----------------------------------------------------------------------------
 Mem queue_mem;
@@ -81,7 +82,12 @@ bool open_decoder(Decoder &d, std::uint32_t codec) noexcept
     }
     if (m.cpu_memory_size > cpu_block_len)
     {
-        // One flexible block reused by every decoder.
+        // One flexible block reused by every decoder. A codec that needs more gets a bigger
+        // one; the old block goes back first (no decoder uses it: close_decoder ran above).
+        if (cpu_block)
+            sceKernelMunmap(cpu_block, cpu_block_len);
+        cpu_block = nullptr;
+        cpu_block_len = 0;
         void *addr = big_alloc(m.cpu_memory_size);
         if (!addr)
             return false;
@@ -361,6 +367,17 @@ void access_unit(const std::uint8_t *d, std::size_t n) noexcept
         pthread_mutex_unlock(&q_lock);
         return;
     }
+    if (n < kAuMin)
+    {
+        // Nothing a decoder can read (not even a start code). Handed on, it fails to decode, and
+        // five failures in a row rebuild the decoder (tens of MiB freed and allocated): a broken
+        // or unfriendly host could keep that going. Dropped here; decoding starts again cleanly
+        // at the next keyframe.
+        ++st.dropped;
+        waiting_key = true;
+        pthread_mutex_unlock(&q_lock);
+        return;
+    }
     const bool key = proto::is_keyframe(d, n, hevc);
     if (waiting_key && !key)
     {
@@ -393,7 +410,10 @@ void access_unit(const std::uint8_t *d, std::size_t n) noexcept
     }
     if (at + n > kAuMax)
     {
+        // Too big to queue: the pictures after it would be built on one that was never decoded,
+        // so wait for a keyframe (the app asks the host for one) instead of decoding into errors.
         ++st.dropped;
+        waiting_key = true;
         pthread_mutex_unlock(&q_lock);
         return;
     }

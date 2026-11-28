@@ -10,6 +10,7 @@
 #include "../core/notice.hpp"
 #include "log.hpp"
 #include "platform.hpp"
+#include "stay.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -115,10 +116,32 @@ void App::voice_tick(const GuestView &v) noexcept
     platform::voice_duck(settings_.duck);
 }
 
+bool App::ov_sync(const rooms::RoomState &rs, bool keep) noexcept
+{
+    Other people[8];
+    int ids[8];
+    const int np = others(rs, people, 8);
+    for (int i = 0; i < np; ++i)
+        ids[i] = people[i].id;
+    // the engine's `people` and the room push's players number people differently
+    const int source = rs.n_people ? 1 : 0;
+    bool lost = false;
+    if (keep)
+    {
+        const int at = stay::resolve(ov_cur_, ov_sel_, r_people, ids, np, 2, source, &lost);
+        if (at != ov_sel_)
+            ov_sel_ = at, dirty_ = true;
+    }
+    ov_cur_ = stay::mark(ov_sel_, r_people, ids, np, source);
+    return lost;
+}
+
 void App::overlay_frame(std::uint64_t now) noexcept
 {
     (void)now;
     const GuestView v = guest_view();
+    if (ov_open_)
+        ov_sync(v.room, true); // someone came or went: the cursor stays on who it was on
     if (v.chat_rev != ov_chat_rev_)
     {
         ov_chat_rev_ = v.chat_rev;
@@ -207,6 +230,9 @@ void App::input_overlay(std::uint32_t p) noexcept
     const int np = others(rs, people, 8);
     const int n = r_people + np + 2; // + Rules, Leave
     const int r_rules = r_people + np, r_leave = r_rules + 1;
+    // The row is found again by who it was on, in the list as it is now. When that person is
+    // gone the cursor lands on another row: this press does nothing to whoever is there.
+    const bool lost = ov_sync(rs, true);
     if (p & (pad::kCircle | pad::kOptions))
     {
         ov_open_ = false;
@@ -254,6 +280,7 @@ void App::input_overlay(std::uint32_t p) noexcept
     }
     if (p & (kUp | kDown | kLeftB | kRight))
         platform::blip(platform::Blip::move);
+    ov_sync(rs, false); // what the cursor is on now
     const bool cross = p & pad::kCross, left = p & kLeftB, right = p & kRight;
     if (ov_sel_ < kQuickCells)
     {
@@ -357,7 +384,7 @@ void App::input_overlay(std::uint32_t p) noexcept
             log("app: leave from the Room menu");
             leave_game();
         }
-        else if (ov_sel_ >= r_people && ov_sel_ < r_rules)
+        else if (!lost && ov_sel_ >= r_people && ov_sel_ < r_rules)
         {
             // a person: ←/→ volume (10 % steps, 0-200), □ mute (for you only), △ tell the host
             const int id = people[ov_sel_ - r_people].id;

@@ -4,7 +4,7 @@ import { buttonWorks } from "../help/hints";
 import { useAppCover, useAppName } from "../home/Home";
 import { DEFAULT_INPUT_MAP, onNavAction } from "../nav";
 import { t } from "../strings";
-import { pollWhileVisible } from "../ui/visiblePoll";
+import { pollWhileSignedIn } from "../ui/tokenPoll";
 import { createFinder, FINDER_CLOSED, savedText, type Finder, type FinderState } from "./finder";
 import { FindCheats } from "./FindCheats";
 import {
@@ -320,7 +320,8 @@ export function Cheats() {
   useEffect(() => {
     const c = createCheatsController(setState);
     ctl.current = c;
-    const stop = pollWhileVisible(() => c.loadStatus(), CHEATS_POLL_MS);
+    // (until a 401: the token is gone and every read would 401 again until the page reloads)
+    const stop = pollWhileSignedIn(() => c.loadStatus(), CHEATS_POLL_MS);
     const onVisible = () => {
       if (!document.hidden) void c.loadList();
     };

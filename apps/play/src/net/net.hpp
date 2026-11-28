@@ -31,8 +31,11 @@ class WsClient
     WsClient(std::uint8_t *buf, std::size_t cap) noexcept;
     ~WsClient();
     // Connects and upgrades (timeout for each step). status: the HTTP status when it was not 101.
+    // cancel: asked about every 100 ms while it waits; true gives up at once (error "cancelled"),
+    // so a thread told to stop is not kept in a dial to a computer that does not answer.
+    using CancelFn = bool (*)(void *arg);
     bool open(const char *addr, std::uint16_t port, const char *path, unsigned timeout_ms,
-              int *status = nullptr) noexcept;
+              int *status = nullptr, CancelFn cancel = nullptr, void *cancel_arg = nullptr) noexcept;
     void close() noexcept;
     bool is_open() const noexcept
     {
