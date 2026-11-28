@@ -9,6 +9,8 @@ import { joinAppLink } from "../lib/joinProtocol";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
 import type { RoomCard } from "../lib/room/rooms";
+import { choosePageLang } from "../join/pageLangChoice";
+import { LANGUAGE_LIST } from "../lib/languageNames";
 import { useTr } from "../state/lang";
 
 /** A PS5's own browser: it can't play from a web page; PS5Upload Play can. */
@@ -45,9 +47,25 @@ export function RoomsPage() {
       <div className="mx-auto max-w-2xl space-y-4">
         <header className="space-y-1">
           {/* The way back to the site: this page is reached from its menu ("Find a room"). */}
-          <a href="../" className="text-xs text-white/60 underline" data-testid="rooms-home">
-            PS5Upload
-          </a>
+          <div className="flex items-center justify-between gap-3">
+            <a href="../" className="text-xs text-white/60 underline" data-testid="rooms-home">
+              PS5Upload
+            </a>
+            {/* Every language the apps have; the site's own choice is used when one was made there. */}
+            <select
+              className="rounded-lg border border-white/15 bg-black px-2 py-1 text-xs text-white"
+              aria-label="Language"
+              value={typeof document === "undefined" ? "en" : document.documentElement.lang || "en"}
+              onChange={(e) => choosePageLang(e.target.value)}
+              data-testid="rooms-lang"
+            >
+              {LANGUAGE_LIST.map((l) => (
+                <option key={l.code} value={l.code} lang={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <LayoutGrid size={20} aria-hidden />
             {tr("rooms_title", undefined, "Rooms")}

@@ -167,6 +167,18 @@ code {
   background: var(--card-2);
   text-decoration: none;
 }
+/* Find a room: the one link that leaves for something to do right now, so it stands out. */
+.nav a.nav-cta,
+.btn.rooms-cta {
+  border: 1px solid var(--accent, #5b8cff);
+  color: var(--accent, #5b8cff);
+  font-weight: 600;
+}
+.nav a.nav-cta:hover,
+.btn.rooms-cta:hover {
+  background: var(--accent, #5b8cff);
+  color: #fff;
+}
 .top-actions {
   display: flex;
   gap: 6px;
