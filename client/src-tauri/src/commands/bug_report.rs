@@ -473,6 +473,15 @@ pub async fn bug_report_build(
             .unwrap_or_default(),
         reports: super::crash_reports::reports_dir(&app).unwrap_or_default(),
     };
+    // The destination is one the person chose (a save dialog, or the app's own Downloads).
+    super::save_dest::resolve_save_dest_for(
+        &app,
+        &args.dest,
+        args.dest_filename
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("ps5upload-bugreport.zip"),
+    )?;
     let now = now_ms();
     tokio::task::spawn_blocking(move || assemble_zip(&args, &dirs, now))
         .await

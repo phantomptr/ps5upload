@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
 - **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
 - Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).
 - **Play Rooms: who is a friend is checked, not claimed.** When you let someone in from your invite, their device keeps a secret pass from your PS5Upload. Only a device that shows that pass is marked "Played with you before" on its ask (with when and which game, when known). Everyone else who finds your room by themselves is marked "New here", and someone using a friend's name without the pass is marked "Not the <name> you played with". The marks show wherever you answer an ask: the app, the web UI, over the picture and in PS5Upload Play. Friends joining from a browser or the app get a pass now too (it was PS5Upload Play only).

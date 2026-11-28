@@ -100,7 +100,8 @@ pub async fn crash_reports_zip(app: AppHandle, dest: String) -> Result<usize, St
         }
         // Android save dialogs return content:// URIs std::fs can't create; redirect
         // those to a real path under Downloads (desktop paths pass through).
-        let dest_path = super::save_dest::resolve_save_dest(&dest, "ps5upload-crash-reports.zip")?;
+        let dest_path =
+            super::save_dest::resolve_save_dest_for(&app, &dest, "ps5upload-crash-reports.zip")?;
         zip_reports(&files, &dest_path)
     })
     .await
