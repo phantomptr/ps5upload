@@ -8,7 +8,7 @@ vi.mock("../api", async (importOriginal) => {
 
 import { call } from "../api";
 import { t } from "../strings";
-import { addToQueue, cancelQueued, itemFor, linePosition, moveToTop, parseQueue, setPaused, type Queue, type QueueItem } from "./queue";
+import { addToQueue, cancelQueued, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
 import { itemLine, QueueView } from "./QueueList";
 import { sheetActions, smbSheetActions } from "../files/Files";
 
@@ -115,5 +115,40 @@ describe("the console's queue (#982)", () => {
     await moveToTop(9);
     await setPaused(true);
     expect(mockCall.mock.calls.map((c) => c[0])).toEqual(["/api/queue/add", "/api/queue/cancel", "/api/queue/top", "/api/queue/pause"]);
+  });
+
+  it("a read that answers late never puts the old queue back after Cancel", async () => {
+    // the page hidden: no timers, only the reads this test asks for
+    vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
+    const answers: Array<(v: unknown) => void> = [];
+    mockCall.mockImplementation(((path: string) =>
+      path === "/api/queue" ? new Promise((res) => answers.push(res)) : Promise.resolve({})) as never);
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+    const running = { items: [{ id: 1, kind: "copy", state: "running", src: "smb://nas/A" }] };
+    let changes = 0;
+    const stop = watchQueue(() => changes++);
+    try {
+      answers[0](running);
+      await flush();
+      expect(queueNow().items.map((i) => i.id)).toEqual([1]);
+      queueChanged(); // the poll's read, still on its way...
+      await cancelQueued(1); // ...when Cancel reads again
+      expect(answers).toHaveLength(3);
+      answers[2]({ items: [] }); // the read after Cancel answers first
+      await flush();
+      expect(queueNow().items).toHaveLength(0);
+      const seen = changes;
+      answers[1](running); // the older read answers last: dropped
+      await flush();
+      expect(queueNow().items).toHaveLength(0);
+      expect(changes).toBe(seen);
+      queueChanged(); // the next read is shown as usual
+      answers[3](running);
+      await flush();
+      expect(queueNow().items.map((i) => i.id)).toEqual([1]);
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
   });
 });

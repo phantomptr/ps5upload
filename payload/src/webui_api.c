@@ -2202,18 +2202,28 @@ static void r_apps_icon(const char *b, size_t n, uint8_t *out, int fd) {
     send_error(fd, 409, err, strlen(err));
 }
 
-/* {pid}: PROCESS_KILL (SIGKILL), as the PC app's Processes screen sends it, for a game or a payload only
- * (webui_proc_kill_refusal: never the helper, never a system process, never a pid the list does not
- * show). 409 kill_failed with the errno text when the kernel says no. */
+/* {pid, comm?, title_id?}: PROCESS_KILL (SIGKILL), as the PC app's Processes screen sends it, for a game
+ * or a payload only (webui_proc_kill_refusal: never the helper, never a system process, never a pid the
+ * list does not show). `comm` and `title_id` are what the page showed at that pid when the person chose
+ * it: when given, the pid must still be that process (404 not_running otherwise: theirs ended while the
+ * question was open and the number went to another). A page that sends only {pid} is served as before.
+ * 409 kill_failed with the errno text when the kernel says no. */
 static void r_proc_kill(const char *b, size_t n, uint8_t *out, int fd) {
-    char req[48], reason[API_CAUSE_MAX];
+    char req[48], reason[API_CAUSE_MAX], comm[64], tid[32];
     const uint8_t *t;
     size_t ol, tl;
     uint64_t pid;
-    int ok = 0, k, st;
+    int ok = 0, k, st, has_comm, has_tid;
     const char *why;
     if (webui_json_u64(b, n, "pid", &pid) != 1 || pid > 0x7fffffffu) {
         send_bad(fd, "bad_pid");
+        return;
+    }
+    has_comm = webui_json_str(b, n, "comm", comm, sizeof comm);
+    has_tid = webui_json_str(b, n, "title_id", tid, sizeof tid);
+    if (has_comm < 0 || has_tid < 0) {
+        /* said, but not a name the list could hold: it can not be the process shown */
+        send_error(fd, 404, "not_running", 11);
         return;
     }
     if (room_refuses(b, n, fd)) return;
@@ -2222,7 +2232,7 @@ static void r_proc_kill(const char *b, size_t n, uint8_t *out, int fd) {
         send_status_error(fd, st, out, ol);
         return;
     }
-    why = webui_proc_kill_refusal((const char *)t, tl, pid);
+    why = webui_proc_kill_refusal_seen((const char *)t, tl, pid, has_comm == 1 ? comm : NULL, has_tid == 1 ? tid : NULL);
     if (why) {
         send_error(fd, strcmp(why, "not_running") == 0 ? 404 : 403, why, strlen(why));
         return;

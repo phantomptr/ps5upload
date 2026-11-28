@@ -26,6 +26,16 @@ What's new in ps5upload, written for humans.
   - A file list that sends two files to the same place on the PS5 is refused instead of quietly sending one.
   - An install resumed after the app restarts is dropped if its package file was replaced meanwhile.
   - A cancelled read from an NFS share can't confuse the next one.
+- **PS5Upload Play no longer freezes when you leave a screen and come straight back.** Going from the home screen or "Which computer" and back within a few seconds could hang the app for good. Leaving the rooms list, looking again for computers, or starting a new join while the last one was still connecting could also stall the screen for several seconds. None of these wait any more.
+- PS5Upload Play asks before it forgets: "Forget remembered computers" in Settings and △ on a remembered computer now say what goes (pairing and Play again) and wait for a yes.
+- PS5Upload Play keeps its secrets to itself on the PS5: the files with pairing, Play again passes and the "back to game" token can be read by the app only (they were readable by other apps on the console).
+- Play again and invites go only to the computer they were made for: a device on your network that answers with the same name is no longer tried.
+- A room password typed for one room is never sent to another room joined later.
+- Two controllers on one PS5: when a player signs out and someone else signs in, the new player's controller no longer moves the first player's character.
+- Room chat in PS5Upload Play: a line or a name can no longer carry hidden characters that made the app draw its own words or flip the text.
+- Minion: the queue, Processes and the USB adapter switch no longer flash back to the old state right after Cancel, Clear, Stop or a switch.
+- Minion: if the helper restarts while PS5Upload Play is installing, the card says the console stopped answering instead of showing "Installing" for ever.
+- Minion › Processes: Stop only stops the process you chose. If it ended while the question was open, you are told it had already stopped (the console could reuse its number for another process).
 - **Rooms list keeps itself fresh:** on the website and in the apps, the list of rooms now has a clear **Refresh** button and says when it was last updated ("Updated just now", "Updated 2 min ago"). It also refreshes on its own about once a minute while you look at it, and when you come back to it.
 - **The website's Rooms page on your Home Screen:** add it from your phone's browser menu and it opens like an app, named Rooms, with the PS5Upload icon. The page has the PS5Upload logo at the top, and a link to it shared in a chat shows a proper preview.
 - **Docker / self-hosted web UI on your Home Screen:** added to a phone's Home Screen it opens in its own window, with a **Reload** button in the top bar on phones too. After you update the Docker image, a window that was left open reloads itself to the new version (not while a transfer or stream is running). Behind a reverse proxy with a path prefix, the Home Screen icon and name are found too.

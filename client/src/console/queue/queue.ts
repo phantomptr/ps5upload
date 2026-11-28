@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { ApiError, call } from "../api";
+import { latestOnly } from "../ui/latest";
 import { pollWhileVisible } from "../ui/visiblePoll";
 
 export type QueueKind = "copy" | "install";
@@ -151,11 +152,19 @@ function emit(): void {
   listeners.forEach((fn) => fn());
 }
 
+// A poll's read can still be on its way when Cancel, Clear or Pause makes the page read again; its
+// answer (the queue before the change) must not land on top of the newer one.
+const order = latestOnly();
+
 async function read(): Promise<void> {
+  const n = order.start();
   try {
-    current = await fetchQueue();
-    loaded = true;
-    emit();
+    const q = await fetchQueue();
+    if (order.take(n)) {
+      current = q;
+      loaded = true;
+      emit();
+    }
   } catch {
     // An older helper (404) or a passing failure: the queue reads as it was.
   }
@@ -185,21 +194,28 @@ export function queueChanged(): void {
   if (listeners.size) void read();
 }
 
+/** Hear every change of the queue while something shows it (the first listener starts the reads);
+ *  returns the stop. `queueNow()` is the queue as last read. */
+export function watchQueue(fn: () => void): () => void {
+  listeners.add(fn);
+  if (listeners.size === 1) void read();
+  return () => {
+    listeners.delete(fn);
+    if (!listeners.size) {
+      stopPoll?.();
+      stopPoll = null;
+    }
+  };
+}
+
+export function queueNow(): Queue {
+  return current;
+}
+
 /** The queue as React state, kept fresh while any component shows it. */
 export function useQueue(): { queue: Queue; loaded: boolean } {
   const [, setTick] = useState(0);
-  useEffect(() => {
-    const fn = () => setTick((n) => n + 1);
-    listeners.add(fn);
-    if (listeners.size === 1) void read();
-    return () => {
-      listeners.delete(fn);
-      if (!listeners.size) {
-        stopPoll?.();
-        stopPoll = null;
-      }
-    };
-  }, []);
+  useEffect(() => watchQueue(() => setTick((n) => n + 1)), []);
   return { queue: current, loaded };
 }
 

@@ -226,6 +226,13 @@ const char *webui_app_refusal(const char *tid, int destructive);
  * offers one. */
 const char *webui_proc_kill_refusal(const char *json, size_t n, uint64_t pid);
 
+/* The same, for a page that says what it saw at `pid` when the person chose it: its `comm` and its
+ * `title_id` (either NULL: not said, not checked; "" is a value: no title id). A pid whose process
+ * is not that one any more (theirs ended while the question was open and the number was used again)
+ * is "not_running": the process they meant is gone, and another is never stopped in its place. */
+const char *webui_proc_kill_refusal_seen(const char *json, size_t n, uint64_t pid, const char *comm,
+                                         const char *title_id);
+
 /* From a PROCESS_LIST reply: 1 when a game ("app") process with title id `tid` runs (when
  * `other` is set: a game with any OTHER title id), 0 when none, -1 when the reply does not parse. */
 int webui_proc_game_running(const char *json, size_t n, const char *tid, int other);
