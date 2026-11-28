@@ -63,6 +63,8 @@ export interface HubOptions {
   random?: () => number;
   /** Tries on 429 before giving up quietly (as "unreachable"). */
   tries?: number;
+  /** Gives up on one ask after this long (default 8 s): a silent address never leaves "loading". */
+  timeoutMs?: number;
 }
 
 /** How long to wait after a 429: Retry-After (or retry_s), at least 1 s, plus up to 30 % jitter. */
@@ -80,11 +82,16 @@ export async function hubGet(url: string, o: HubOptions = {}): Promise<{ status:
   const tries = o.tries ?? 3;
   for (let i = 0; i < tries; i++) {
     let r: Response;
+    // AbortSignal.timeout is iOS 16+; the apps run on iOS 15.
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    const t = ac ? setTimeout(() => ac.abort(), o.timeoutMs ?? 8000) : 0;
     try {
-      r = await f(url, { credentials: "omit" });
+      r = await f(url, { credentials: "omit", ...(ac ? { signal: ac.signal } : {}) });
     } catch {
+      clearTimeout(t);
       return null;
     }
+    clearTimeout(t);
     let json: unknown;
     try {
       json = await r.json();
@@ -104,6 +111,9 @@ export interface RoomsSource {
   base: string;
   /** The engine proxy: paths go as `?path=`-free suffixes: /api/join/rooms, /api/join/rooms/status… */
   viaEngine: boolean;
+  /** Asked when this source can't be reached (the engine down, or the engine can't reach the hub
+   *  while this device can): the hub itself. */
+  fallback?: RoomsSource;
 }
 
 /** The hub's HTTP origin from its WebSocket address (`wss://hub.example/ws` → https://hub.example). */
@@ -121,10 +131,16 @@ function path(src: RoomsSource, p: "" | "/status" | `/${string}/preview`): strin
   return src.viaEngine ? `${src.base}/api/join/rooms${p}` : `${src.base}/rooms${p}`;
 }
 
+/** No answer, or the engine's "can't reach the hub" (502 `hub`): worth asking the fallback. */
+function unreached(r: { status: number; json: unknown } | null): boolean {
+  return !r || (r.status === 502 && (r.json as { error?: unknown } | null)?.error === "hub");
+}
+
 /** The public list, or why there is none. */
 export async function fetchRooms(src: RoomsSource, q: RoomQuery, o: HubOptions = {}): Promise<RoomList | HubMiss> {
   const qs = queryString(q);
   const r = await hubGet(`${path(src, "")}${qs ? `?${qs}` : ""}`, o);
+  if (src.fallback && unreached(r)) return fetchRooms(src.fallback, q, o);
   if (!r) return "unreachable";
   if (r.status === 404) return "old_hub";
   if (r.status !== 200) return "unreachable";
@@ -137,6 +153,7 @@ export async function fetchStatus(src: RoomsSource, ids: string[], o: HubOptions
   const list = ids.filter((id) => /^[A-Za-z0-9_-]{16,32}$/.test(id)).slice(0, 16);
   if (!list.length) return { everyS: 60, rooms: {} };
   const r = await hubGet(`${path(src, "/status")}?r=${list.join(",")}`, o);
+  if (src.fallback && unreached(r)) return fetchStatus(src.fallback, ids, o);
   if (!r) return "unreachable";
   if (r.status === 404) return "old_hub";
   if (r.status !== 200) return "unreachable";

@@ -21,18 +21,32 @@ import { DEFAULT_HUB_HOST, ownJoinWs } from "../playTogetherState";
 import { useRoomNotice } from "./RoomNotice";
 
 /** Where the Rooms list comes from in the apps: the engine's proxy (GET /api/join/rooms, one
- *  place for a custom hub), else, from an engine before it, the hub itself. */
+ *  place for a custom hub), with the hub itself to fall back on when the engine can't reach it;
+ *  from an engine before the proxy (404/405), the hub itself. The engine is asked again a few times
+ *  while it doesn't answer (just started, or the app just came back to the front): one missed
+ *  answer used to pin the list to a source for as long as the screen stayed open. */
 export function useRoomsSource(): { source: RoomsSource | null; hub: string } {
   const [src, setSrc] = useState<{ source: RoomsSource | null; hub: string }>({ source: null, hub: DEFAULT_HUB_HOST });
   useEffect(() => {
     let alive = true;
     const engine = getEngineUrl();
-    void hubGet(`${engine}/api/join/rooms?free=1`, { tries: 1 }).then((r) => {
+    const direct: RoomsSource = { base: `https://${DEFAULT_HUB_HOST}`, viaEngine: false };
+    const probe = async (left: number): Promise<void> => {
+      const r = await hubGet(`${engine}/api/join/rooms?free=1`, { tries: 1 });
       if (!alive) return;
-      const hub = typeof (r?.json as { hub?: unknown } | null)?.hub === "string" ? ((r!.json as { hub: string }).hub as string) : DEFAULT_HUB_HOST;
-      const viaEngine = !!r && r.status !== 404 && r.status !== 405;
-      setSrc({ source: viaEngine ? { base: engine, viaEngine: true } : { base: `https://${DEFAULT_HUB_HOST}`, viaEngine: false }, hub });
-    });
+      if (!r && left > 0) {
+        await new Promise((res) => setTimeout(res, 1500));
+        if (alive) return probe(left - 1);
+        return;
+      }
+      const named = (r?.json as { hub?: unknown } | null)?.hub;
+      const hub = typeof named === "string" && named ? named : DEFAULT_HUB_HOST;
+      const old = !!r && (r.status === 404 || r.status === 405);
+      // The hub itself only stands in for the default hub: a custom hub stays the engine's call.
+      const fallback = hub === DEFAULT_HUB_HOST ? direct : undefined;
+      setSrc({ source: old ? direct : { base: engine, viaEngine: true, fallback }, hub });
+    };
+    void probe(3);
     return () => {
       alive = false;
     };
@@ -83,6 +97,7 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
         ensureNotice={() => notice.ask("rooms")}
         onJoin={(c, k) => void onJoin(c, k)}
         onCode={onCode}
+        codeChip={false}
         onCreate={onCreate}
         cover={(c) => (c.game?.id && console_ ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
         groups={

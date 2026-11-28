@@ -958,6 +958,34 @@ pub(crate) fn hub_http(ws_url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
+/// The hub's `host[:port]` from its WebSocket address (`wss://hub.example/ws` → `hub.example`), as
+/// the apps' join links name it. The address in the settings, not the loopback a built-in hub dials.
+pub(crate) fn hub_host(ws_url: &str) -> Option<String> {
+    let rest = ws_url
+        .strip_prefix("wss://")
+        .or_else(|| ws_url.strip_prefix("ws://"))?;
+    let host = rest.split('/').next()?;
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// A list answer tagged with the hub it came from (`"hub"`), so a room picked from it is joined on
+/// that hub and not the default one (a custom hub's list, the default hub's knock).
+fn tag_list(path: &str, body: String) -> String {
+    if !(path == "/rooms" || path.starts_with("/rooms?")) {
+        return body;
+    }
+    let Some(host) = hub_host(&settings().hub_url) else {
+        return body;
+    };
+    match serde_json::from_str::<serde_json::Value>(&body) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("hub".into(), serde_json::Value::String(host));
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => body,
+    }
+}
+
 /// The hub said "slow down" until then: asks wait it out here instead of going out.
 static HUB_WAIT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Answers kept a few seconds by query (the hub caches too; this spares the trip).
@@ -1082,7 +1110,7 @@ async fn hub_proxy(path: Option<String>) -> Response {
         .and_then(|m| m.get(&path).cloned());
     if let Some((at, code, body)) = cached {
         if now.saturating_duration_since(at) < HUB_CACHE_FOR {
-            return hub_answer(code, body, None);
+            return hub_answer(code, tag_list(&path, body), None);
         }
     }
     let url = format!("{base}{path}");
@@ -1124,11 +1152,20 @@ async fn hub_proxy(path: Option<String>) -> Response {
                 if m.len() > 128 {
                     m.clear();
                 }
-                m.insert(path, (now, code, body.clone()));
+                m.insert(path.clone(), (now, code, body.clone()));
             }
-            hub_answer(code, body, None)
+            hub_answer(code, tag_list(&path, body), None)
         }
-        _ => bad(StatusCode::BAD_GATEWAY, "hub"),
+        Ok(Err(e)) => {
+            // Why the hub didn't answer (DNS, refused, TLS, timeout): the app only says "can't
+            // reach", so the reason lives in the log and the bug report.
+            crate::log_warn!("rooms: hub {base} unreachable: {e}");
+            bad(StatusCode::BAD_GATEWAY, "hub")
+        }
+        Err(e) => {
+            crate::log_warn!("rooms: hub ask failed: {e}");
+            bad(StatusCode::BAD_GATEWAY, "hub")
+        }
     }
 }
 
@@ -1261,4 +1298,23 @@ pub(crate) fn spawn_marker(key: String, console: String) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod hub_host_tests {
+    use super::hub_host;
+
+    #[test]
+    fn host_of_hub_addresses() {
+        assert_eq!(
+            hub_host("wss://hub.phantomptr.com/ws").as_deref(),
+            Some("hub.phantomptr.com")
+        );
+        assert_eq!(
+            hub_host("ws://192.168.1.5:19113/hub/ws").as_deref(),
+            Some("192.168.1.5:19113")
+        );
+        assert_eq!(hub_host("https://hub.example/ws"), None);
+        assert_eq!(hub_host("wss:///ws"), None);
+    }
 }

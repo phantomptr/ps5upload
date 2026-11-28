@@ -75,6 +75,7 @@ export function RoomsBrowserCore({
   defaultName,
   onJoin,
   onCode,
+  codeChip = true,
   onCreate,
   ensureNotice,
   knockForm = true,
@@ -90,6 +91,8 @@ export function RoomsBrowserCore({
   defaultName: string;
   onJoin: (card: RoomCard, k: KnockInput) => void;
   onCode?: () => void;
+  /** The "Join with a code/link" chip beside Sort (the website). The apps have it as a Play tab already. */
+  codeChip?: boolean;
   onCreate?: () => void;
   /** The responsibility notice before anything from Rooms on this device. */
   ensureNotice: () => Promise<boolean>;
@@ -194,10 +197,10 @@ export function RoomsBrowserCore({
             </option>
           ))}
         </select>
-        <button type="button" className={chip(false)} onClick={() => void load(q, false)} aria-label={tr("rooms_refresh", undefined, "Refresh")} data-testid={`${testId}-refresh`}>
+        <button type="button" className={chip(false)} onClick={() => set({})} aria-label={tr("rooms_refresh", undefined, "Refresh")} data-testid={`${testId}-refresh`}>
           <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
         </button>
-        {onCode && (
+        {onCode && codeChip && (
           <button type="button" className={chip(false)} onClick={onCode} data-testid={`${testId}-code`}>
             {tr("rooms_code_link", undefined, "Join with a code/link")}
           </button>
@@ -250,7 +253,7 @@ export function RoomsBrowserCore({
         <div className="space-y-2" data-testid={`${testId}-miss`} data-why={list}>
           <p className={`text-sm ${muted}`}>{hubMissText(tr, list)}</p>
           {list === "unreachable" && (
-            <button type="button" className={chip(false)} onClick={() => void load(q, false)}>
+            <button type="button" className={chip(false)} onClick={() => set({})}>
               {tr("join_retry", undefined, "Try again")}
             </button>
           )}

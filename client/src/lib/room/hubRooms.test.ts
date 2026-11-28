@@ -52,6 +52,32 @@ describe("hub rooms client", () => {
     expect(urls).toEqual([`http://127.0.0.1:19113/api/join/rooms/status?r=${"B".repeat(22)}`]);
   });
 
+  it("falls back to the hub itself when the engine can't reach it, or doesn't answer", async () => {
+    const asked: string[] = [];
+    const hub = { base: "https://hub.example", viaEngine: false };
+    const src = { base: "http://127.0.0.1:19113", viaEngine: true, fallback: hub };
+    const fetchImpl = (engine: () => Response | Promise<Response>) => async (u: RequestInfo | URL) => {
+      asked.push(String(u));
+      return String(u).startsWith("http://127.0.0.1") ? engine() : res(200, { rooms: [], proto: { latest: 2, min: 2 } });
+    };
+    expect(typeof (await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: fetchImpl(() => res(502, { error: "hub" })) }))).toBe("object");
+    expect(asked).toEqual(["http://127.0.0.1:19113/api/join/rooms?free=1&proto=2", "https://hub.example/rooms?free=1&proto=2"]);
+    asked.length = 0;
+    const down = fetchImpl(() => Promise.reject(new TypeError("Load failed")));
+    expect(typeof (await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: down }))).toBe("object");
+    expect(asked).toHaveLength(2);
+    // Any other engine answer is the engine's to give (no second ask).
+    asked.length = 0;
+    expect(await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: fetchImpl(() => res(403, { error: "host_not_local" })) })).toBe("unreachable");
+    expect(asked).toHaveLength(1);
+  });
+
+  it("gives up on a silent address", async () => {
+    const never = (_u: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+    expect(await hubGet("http://10.9.9.9/rooms", { fetchImpl: never, timeoutMs: 20 })).toBeNull();
+  });
+
   it("reads the friends lookup", () => {
     const s = readStatus({ every_s: 300, rooms: { ["C".repeat(22)]: { listed: false, locked: true, slots: [2, 4], pw: true, proto: 2, pk: "x" }, bad: {} } });
     expect(s.everyS).toBe(300);
