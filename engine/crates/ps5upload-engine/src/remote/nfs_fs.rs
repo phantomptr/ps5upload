@@ -459,7 +459,13 @@ impl Rpc {
             version,
             uid,
             gid,
-            next_xid: 0x5053_0000,
+            // A different start each connection: a server that remembers recent calls by
+            // (address, port, xid) must not answer a new call with an old reply.
+            next_xid: {
+                let mut b = [0u8; 2];
+                let _ = getrandom::fill(&mut b);
+                0x5053_0000 | u32::from(u16::from_be_bytes(b) & 0x7FFF)
+            },
         })
     }
 
@@ -1405,7 +1411,14 @@ impl RemoteFile for NfsFile {
             return Ok(Vec::new());
         }
         let len = len.min(self.size - offset);
-        self.inner.read_at(&self.handle, offset, len).await
+        // On its own task, as the writer's calls are: a read dropped half way (a cancelled
+        // transfer, a parallel read that lost a race) must not leave half a reply on the shared
+        // connection for the next call to misread.
+        let inner = Arc::clone(&self.inner);
+        let handle = self.handle.clone();
+        tokio::spawn(async move { inner.read_at(&handle, offset, len).await })
+            .await
+            .map_err(|e| RemoteError::Io(format!("NFS: {e}")))?
     }
 }
 

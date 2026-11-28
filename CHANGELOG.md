@@ -15,6 +15,13 @@ What's new in ps5upload, written for humans.
 - **Faster copies and installs from an NFS share (#992):** reading a NAS over NFS went one small piece at a time with a needless wait on each, about 1.5 MB/s however fast the network was. It now reads many pieces at once at the largest size the NAS allows. On a phone, its Wi-Fi still sets the top speed.
 - A running install from the queue can be stopped from Activity on every screen, the phone too (⋯ on its row). It asks first, as the queue does.
 - The website's Rooms page links back to the site and, when no rooms are open, to the download so you can host one.
+- **Safer and tighter (from a full review of the code):**
+  - PS5Upload Play no longer trusts oversized lengths or odd names from a rooms service or an invite link.
+  - Minion's queue file can't be torn by two saves at once (items could go missing after a restart).
+  - Moving a folder from the PS5 to a server stops, and keeps the PS5 copy, when two files differ only in capital letters and the server would keep just one.
+  - A file list that sends two files to the same place on the PS5 is refused instead of quietly sending one.
+  - An install resumed after the app restarts is dropped if its package file was replaced meanwhile.
+  - A cancelled read from an NFS share can't confuse the next one.
 - Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 - Play Together: when a friend's controller does nothing on the PS5 (reported on "Who's using this controller?" on a PS5 on 4.03), the log and the bug report now say whether their presses reached your computer and whether the PS5 took or refused them. A refused press no longer makes the app set up their controller again and again.
 
