@@ -112,6 +112,7 @@ App::App(const char *version, ui::Image bg, ui::Image logo) noexcept : version_{
 {
     pthread_mutex_init(&disc_lock_, nullptr);
     pthread_mutex_init(&helper_lock_, nullptr);
+    pthread_mutex_init(&token_lock_, nullptr);
     std::size_t cap = 0;
     std::uint8_t *b = platform::message_buffer(0, &cap);
     static Guest guest(platform::sinks(), b, cap);
@@ -204,16 +205,44 @@ void App::save() noexcept
 void App::on_token(const char *addr, std::uint16_t port, const char *token, void *ctx) noexcept
 {
     auto *app = static_cast<App *>(ctx);
-    // Called on the companion's thread; the settings are only written from here and the main
-    // thread's save() reads them: a token is a short copy, and saving again is harmless.
-    // kept by the engine's id when known (an address change is no re-pair); a Tailscale forward
-    // on this console is never remembered as the computer's address
-    Host *h = app->host_id_[0] ? app->settings_.remember_id(app->host_id_, app->host_addr_[0] ? app->host_addr_ : addr,
-                                                           app->host_addr_[0] ? app->host_port_ : port, nullptr)
-                               : app->settings_.remember(addr, port, nullptr);
-    if (h)
-        std::snprintf(h->token, sizeof h->token, "%s", token);
-    app->save();
+    // Called on the companion's thread: only handed over. The settings and settings.txt are the
+    // main thread's (take_tokens), so nothing is changed or saved from two threads at once.
+    pthread_mutex_lock(&app->token_lock_);
+    if (app->n_tokens_ == 4)
+    {
+        // the oldest makes room (the newest token is the one the engine takes)
+        for (int i = 1; i < 4; ++i)
+            app->tokens_[i - 1] = app->tokens_[i];
+        --app->n_tokens_;
+    }
+    TokenNote &t = app->tokens_[app->n_tokens_++];
+    std::snprintf(t.addr, sizeof t.addr, "%s", addr);
+    t.port = port;
+    std::snprintf(t.token, sizeof t.token, "%s", token);
+    pthread_mutex_unlock(&app->token_lock_);
+}
+
+void App::take_tokens() noexcept
+{
+    TokenNote got[4];
+    pthread_mutex_lock(&token_lock_);
+    const int n = n_tokens_;
+    for (int i = 0; i < n; ++i)
+        got[i] = tokens_[i];
+    n_tokens_ = 0;
+    pthread_mutex_unlock(&token_lock_);
+    for (int i = 0; i < n; ++i)
+    {
+        // kept by the engine's id when known (an address change is no re-pair); a Tailscale
+        // forward on this console is never remembered as the computer's address
+        Host *h = host_id_[0] ? settings_.remember_id(host_id_, host_addr_[0] ? host_addr_ : got[i].addr,
+                                                     host_addr_[0] ? host_port_ : got[i].port, nullptr)
+                              : settings_.remember(got[i].addr, got[i].port, nullptr);
+        if (h)
+            std::snprintf(h->token, sizeof h->token, "%s", got[i].token);
+    }
+    if (n)
+        save();
 }
 
 // ---- navigation -----------------------------------------------------------------------------
@@ -246,28 +275,27 @@ void App::back() noexcept
 
 void App::start_discovery() noexcept
 {
-    if (disc_run_.exchange(true))
-        return;
-    if (disc_thread_)
-        pthread_join(disc_thread_, nullptr);
-    if (pthread_create(&disc_thread_, nullptr, discovery_main, this) != 0)
-    {
-        disc_thread_ = {};
-        disc_run_ = false;
-    }
+    // Never waits for a round in progress (a look takes 1.5 s and more): a thread that was told
+    // to stop and has not noticed yet simply carries on; one that ended is replaced (Worker).
+    disc_.want(true);
+    disc_.pump(discovery_main, this);
 }
 
 void *App::discovery_main(void *self) noexcept
 {
     auto *app = static_cast<App *>(self);
-    while (app->disc_run_.load())
+    while (app->disc_.keep())
     {
         std::uint32_t uni[Settings::kHosts];
         int nu = 0;
-        const Host *recent[Settings::kHosts];
-        const int nr = app->settings_.recent(recent, Settings::kHosts);
+        // the remembered computers, as the main thread last listed them (easy_frame)
+        char hosts[Settings::kHosts][64];
+        pthread_mutex_lock(&app->disc_lock_);
+        const int nr = app->n_disc_hosts_;
+        std::memcpy(hosts, app->disc_hosts_, sizeof hosts);
+        pthread_mutex_unlock(&app->disc_lock_);
         for (int i = 0; i < nr; ++i)
-            if (net::resolve(recent[i]->addr, &uni[nu]))
+            if (net::resolve(hosts[i], &uni[nu]))
                 ++nu;
         // The helper (when it runs) knows the engines in its mesh, Tailscale ones too.
         helper::Engine eng[8];
@@ -310,9 +338,11 @@ void *App::discovery_main(void *self) noexcept
                 net::ip_text(a[i].ip_be, ip);
                 app->refresh_support(ip, a[i].info.port);
             }
-        for (int i = 0; i < 30 && app->disc_run_.load(); ++i)
+        // 3 s to the next look; "look again" (the pick screen's square) cuts it short
+        for (int i = 0; i < 30 && app->disc_.keep() && !app->disc_.take_kick(); ++i)
             net::sleep_ms(100);
     }
+    app->disc_.finished();
     return nullptr;
 }
 
@@ -332,7 +362,7 @@ void App::refresh_support(const char *addr, std::uint16_t port) noexcept
     const long ol = platform::read_file(path, old, sizeof old - 1);
     if (ol > 0 && !std::strncmp(old, body, sizeof old - 1))
         return;
-    if (platform::write_file(path, body, len))
+    if (platform::write_file(path, body, len, 0644)) // names shown on Thanks: nothing private
         log("app: the supporter list from PS5Upload at %s kept", addr);
 }
 
@@ -459,12 +489,23 @@ App::HelperState App::helper_state() noexcept
 void App::leave_game() noexcept
 {
     platform::stream_pad(nullptr);
+    join_wait_.on = false;
     guest_->leave();
 }
 
 GuestView App::guest_view() noexcept
 {
-    return fake_.on ? fake_.guest : guest_->view();
+    if (fake_.on)
+        return fake_.guest;
+    if (join_wait_.on)
+    {
+        // the last join is still stopping; this one starts when it has: "Connecting"
+        GuestView v;
+        v.phase = GuestView::connecting;
+        v.phase_since_us = join_wait_.since;
+        return v;
+    }
+    return guest_->view();
 }
 
 CompanionView App::host_view() noexcept
@@ -565,6 +606,7 @@ void App::input_home(std::uint32_t p) noexcept
         case 2: go(Screen::settings); break;
         case 3: go(Screen::thanks); break;
         default:
+            take_tokens();
             save();
             platform::exit_app();
         }
@@ -585,19 +627,24 @@ void App::input_pick(std::uint32_t p) noexcept
         sel_ = (sel_ + 1) % n, platform::blip(platform::Blip::move);
     sel_ = clampi(sel_, 0, n - 1);
     const PickItem &it = items[sel_];
-    if ((p & pad::kTriangle) && it.kind == PickItem::used)
+    if ((p & pad::kTriangle) && it.kind == PickItem::used && it.host)
     {
-        settings_.forget(it.host);
-        save();
-        platform::blip(platform::Blip::back);
+        // said in words first: its pairing goes with it
+        confirm_ = Confirm{};
+        confirm_.act = Confirm::forget_host;
+        std::snprintf(confirm_.host_addr, sizeof confirm_.host_addr, "%s", it.host->addr);
+        confirm_.host_port = it.host->port;
+        confirm_.sel = 1; // Cancel first
+        std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::forget_one_q),
+                      it.host->name[0] ? it.host->name : it.host->addr);
+        platform::blip(platform::Blip::choose);
+        go(Screen::confirm);
         return;
     }
     if (p & pad::kSquare)
     {
-        // look again now
-        disc_run_ = false;
-        if (disc_thread_)
-            pthread_join(disc_thread_, nullptr), disc_thread_ = {};
+        // look again now (the thread's wait is cut short; nothing here waits for it)
+        disc_.kick();
         start_discovery();
         return;
     }
@@ -614,6 +661,7 @@ void App::input_pick(std::uint32_t p) noexcept
     port_ = it.port;
     std::snprintf(engine_name_, sizeof engine_name_, "%s", it.kind == PickItem::found ? it.name : (it.host ? it.host->name : ""));
     std::snprintf(host_id_, sizeof host_id_, "%s", it.id);
+    std::snprintf(join_id_, sizeof join_id_, "%s", it.id);
     std::snprintf(host_addr_, sizeof host_addr_, "%s", it.addr);
     host_port_ = it.port;
     // As Play again remembers it (the engine, not the helper's forward below).
@@ -638,7 +686,7 @@ void App::input_pick(std::uint32_t p) noexcept
         std::snprintf(addr_, sizeof addr_, "%s", "127.0.0.1");
         port_ = local;
     }
-    disc_run_ = false;
+    disc_.want(false);
     if (for_host_)
     {
         start_host();
@@ -748,6 +796,7 @@ void App::input_address(std::uint32_t p) noexcept
             std::snprintf(addr_, sizeof addr_, "%s", a);
             port_ = port;
             engine_name_[0] = 0;
+            join_id_[0] = 0;
             target_ = JoinTarget{};
             std::snprintf(target_.addr, sizeof target_.addr, "%s", a);
             target_.port = port;
@@ -821,6 +870,7 @@ void App::input_joining(std::uint32_t p) noexcept
     }
     if (p & pad::kCircle)
     {
+        join_wait_.on = false;
         if (!over)
             guest_->leave();
         // back to how they chose to join
@@ -883,14 +933,15 @@ void App::input_settings(std::uint32_t p) noexcept
     case 5:
         if (cross)
         {
-            for (auto &h : settings_.hosts)
-                h = Host{};
-            friends_.forget_all();
-            save_friends();
-            std::snprintf(note_, sizeof note_, "%s", tr(S::set_forgot));
-            note_until_ = net::now_us() + 3000000;
+            // said in words first: every computer, pairing and Play again pass goes
+            confirm_ = Confirm{};
+            confirm_.act = Confirm::forget_all;
+            confirm_.sel = 1; // Cancel first
+            std::snprintf(confirm_.title, sizeof confirm_.title, "%s", tr(S::forget_all_q));
+            platform::blip(platform::Blip::choose);
+            go(Screen::confirm);
         }
-        break;
+        return;
     case 6:
         if (cross)
             go(Screen::thanks);
@@ -986,6 +1037,7 @@ void App::command(const char *line) noexcept
         std::snprintf(addr_, sizeof addr_, "%s", a);
         port_ = static_cast<std::uint16_t>(port);
         engine_name_[0] = 0;
+        join_id_[0] = 0;
         target_ = JoinTarget{};
         std::snprintf(target_.addr, sizeof target_.addr, "%s", a);
         target_.port = port_;
@@ -1166,7 +1218,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         if (want && !rooms_net_->running())
             rooms_net_->start();
         else if (!want && rooms_net_->running())
-            rooms_net_->stop();
+            rooms_net_->stop(); // says so only: a request in progress is not waited for
+        rooms_net_->pump();
         if (want)
             rooms_net_->set_friends(lob, names, nl);
         if (rooms_net_->rev() != rv_rev_)

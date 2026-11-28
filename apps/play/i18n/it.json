@@ -175,6 +175,8 @@
   "lang_auto": "Come questa PS5",
   "set_forget": "Dimentica i computer ricordati",
   "set_forgot": "Dimenticati.",
+  "forget_all_q": "Dimenticare tutti i computer ricordati da questa PS5? Si perdono anche l'abbinamento e Gioca ancora.",
+  "forget_one_q": "Dimenticare %s? Si perde anche il suo abbinamento.",
   "set_about": "Informazioni",
   "about_version": "Versione %s",
   "about_music": "Musica: un brano originale creato per PS5Upload Play.",

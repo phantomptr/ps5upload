@@ -12,8 +12,14 @@ namespace play
 // same name when an answer has no id: the helper's mesh says no id), each as a way: a Tailscale
 // one through the helper's forward, the rest dialled directly. The picked address itself too
 // (a remembered or typed one), unless it is the helper's forward on 127.0.0.1. Returns how many.
+// `id_only`: for a join that carries a friend pass, an invite's key, a resume token or a
+// password. A discovery answer is plain UDP that any device on the network can send with any
+// name, so such a join takes an answer only when its engine id is the one kept with the secret;
+// with no id known (or none in the answer) nothing found is added and the join keeps to the
+// address it was handed.
 int route_candidates(const net::Answer *found, int n_found, const char *picked_name, const char *picked_id,
-                     const char *picked_addr, std::uint16_t picked_port, route::Candidate *out, int cap) noexcept;
+                     const char *picked_addr, std::uint16_t picked_port, route::Candidate *out, int cap,
+                     bool id_only = false) noexcept;
 
 // An internet invite (room + the host engine's certificate) joined through this home's PS5Upload
 // at bridge_addr:bridge_port (engine /api/join/bridge). For the easy-join flow, which knows the

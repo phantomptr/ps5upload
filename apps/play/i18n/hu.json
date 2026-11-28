@@ -175,6 +175,8 @@
   "lang_auto": "Ugyanaz, mint a PS5-ön",
   "set_forget": "Megjegyzett gépek elfelejtése",
   "set_forgot": "Elfelejtve.",
+  "forget_all_q": "Elfelejted az összes gépet, amire ez a PS5 emlékszik? A párosítás és az Újra játék is törlődik.",
+  "forget_one_q": "Elfelejted: %s? A párosítása is törlődik.",
   "set_about": "Névjegy",
   "about_version": "Verzió: %s",
   "about_music": "Zene: a PS5Upload Playhez készült eredeti darab.",

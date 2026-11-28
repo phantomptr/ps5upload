@@ -13,10 +13,15 @@ namespace play::chat
 {
 namespace
 {
+// Not drawn, or drawn as something else: controls, zero-width and bidi marks, and the private-use
+// characters. The canvas reads U+E000..U+F8FF as "draw this pre-rendered run of the app's own
+// translated words" (ui/i18n.hpp), so one typed by a person would put the app's words in their
+// line; the other private-use planes go with it.
 bool format_char(std::uint32_t c) noexcept
 {
-    return c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || (c >= 0x200b && c <= 0x200f) ||
-           (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || c == 0xfffd;
+    return c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || c == 0x00ad || c == 0x061c ||
+           (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) ||
+           c == 0xfeff || c == 0xfffd || (c >= 0xe000 && c <= 0xf8ff) || c >= 0xf0000;
 }
 
 bool code_char(char c) noexcept
@@ -83,7 +88,52 @@ bool word_char(char c) noexcept
 {
     return c != ' ';
 }
+
+// The sender's name of a line, as it is drawn: read from the message, then clean_from().
+void read_from(const json::Doc &d, int at, char *out, std::size_t cap) noexcept
+{
+    char raw[4 * 40 + 8];
+    if (!d.str(at, raw, sizeof raw))
+        raw[0] = 0;
+    clean_from(raw, out, cap);
+}
 } // namespace
+
+std::size_t clean_from(const char *in, char *out, std::size_t cap) noexcept
+{
+    if (!cap)
+        return 0;
+    out[0] = 0;
+    if (!in)
+        return 0;
+    const std::size_t len = std::strlen(in);
+    std::size_t i = 0, o = 0;
+    bool space = false;
+    while (i < len)
+    {
+        const std::size_t at = i;
+        const std::uint32_t c = json::utf8_next(in, len, &i);
+        if (i <= at)
+            break;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+        {
+            space = o > 0;
+            continue;
+        }
+        if (format_char(c))
+            continue;
+        const std::size_t n = i - at;
+        if (o + n + (space ? 1 : 0) + 1 > cap)
+            break; // whole characters only
+        if (space)
+            out[o++] = ' ';
+        space = false;
+        std::memcpy(out + o, in + at, n);
+        o += n;
+    }
+    out[o] = 0;
+    return o;
+}
 
 bool looks_like_link(const char *w, std::size_t n) noexcept
 {
@@ -241,8 +291,7 @@ bool parse(const char *t, std::size_t len, Incoming &in) noexcept
         return false;
     if (!d.str(d.get(c, "error"), in.error, sizeof in.error))
         in.error[0] = 0;
-    if (!d.str(d.get(c, "from"), in.from, sizeof in.from))
-        in.from[0] = 0;
+    read_from(d, d.get(c, "from"), in.from, sizeof in.from);
     in.system = d.boolean(d.get(c, "system"));
     if (d.type(d.get(c, "id")) == json::Type::number)
         in.id = d.integer(d.get(c, "id"));
@@ -342,8 +391,7 @@ int parse_history(const char *t, std::size_t len, Log &log, std::uint64_t now) n
     {
         const int c = d.item(h, i);
         Incoming in;
-        if (!d.str(d.get(c, "from"), in.from, sizeof in.from))
-            in.from[0] = 0;
+        read_from(d, d.get(c, "from"), in.from, sizeof in.from);
         if (d.type(d.get(c, "id")) == json::Type::number)
             in.id = d.integer(d.get(c, "id"));
         const int q = d.get(c, "quick");

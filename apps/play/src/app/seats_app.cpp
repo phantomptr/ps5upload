@@ -137,6 +137,11 @@ void App::seats_frame(std::uint64_t now) noexcept
                 continue;
             }
         }
+        // The controller goes to this player's seat by who is signed in, each frame: someone who
+        // signed out and back in while their place is kept (60 s) plays on, in whichever slot
+        // their controller has now; another user in the old slot is never this seat's.
+        if (sv.phase == GuestView::joined)
+            platform::attach_pad(user, seat_[i]);
         // its own leave chord, or a controller off for longer than its place is kept
         if (platform::pad_leave(user) || seats_.expired(user, now))
         {

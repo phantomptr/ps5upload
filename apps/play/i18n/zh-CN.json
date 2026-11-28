@@ -175,6 +175,8 @@
   "lang_auto": "与这台 PS5 相同",
   "set_forget": "忘记记住的电脑",
   "set_forgot": "已忘记。",
+  "forget_all_q": "忘记这台 PS5 记住的所有电脑？配对和再玩一次也会一并清除。",
+  "forget_one_q": "忘记 %s？它的配对也会一并清除。",
   "set_about": "关于",
   "about_version": "版本 %s",
   "about_music": "音乐：为 PS5Upload Play 创作的原创曲目。",

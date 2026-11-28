@@ -753,7 +753,7 @@ int rooms_cmd(int argc, char **argv)
         }
         net::sleep_ms(50);
     }
-    r.stop();
+    r.stop_and_wait();
     const auto v = r.view();
     static const char *st[] = {"idle", "loading", "ok", "unreachable", "off"};
     static const char *ds[] = {"none", "loading", "ok", "old_host", "no_direct", "no_answer", "gone", "failed"};

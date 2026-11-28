@@ -107,10 +107,25 @@ void refresh_users() noexcept
             log("pad: user %#x signed out", static_cast<unsigned>(e.user));
             if (e.handle >= 0)
                 scePadClose(e.handle);
+            // The place is someone else's next: nothing of this player's stays in it. The seat
+            // they had lives 60 s more on the host; a new user in this slot must not drive it,
+            // so the seat's guest is let go here (the last word to it: nothing pressed).
+            if (Guest *g = e.guest.load())
+                g->send_pad(proto::PadState{});
             pthread_mutex_lock(&lock);
             e.user = -1;
             e.handle = -1;
             e.connected = e.cross = false;
+            e.front = true;
+            e.name[0] = 0;
+            e.guest.store(nullptr);
+            e.chords = Chords{};
+            e.last = proto::PadState{};
+            e.last_send = 0;
+            e.neutral_sent = false;
+            e.leave = false;
+            e.want_rumble.store(0);
+            e.want_light.store(0);
             pthread_mutex_unlock(&lock);
         }
     }

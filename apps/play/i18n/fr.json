@@ -175,6 +175,8 @@
   "lang_auto": "Comme cette PS5",
   "set_forget": "Oublier les ordinateurs mémorisés",
   "set_forgot": "Oublié.",
+  "forget_all_q": "Oublier tous les ordinateurs mémorisés par cette PS5 ? L'association et Rejouer partent avec.",
+  "forget_one_q": "Oublier %s ? Son association part avec.",
   "set_about": "À propos",
   "about_version": "Version %s",
   "about_music": "Musique : un morceau original créé pour PS5Upload Play.",

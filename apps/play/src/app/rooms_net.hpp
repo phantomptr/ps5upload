@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../core/rooms.hpp"
+#include "../core/worker.hpp"
 #include "../net/hub.hpp"
 
 #include <atomic>
@@ -52,11 +53,20 @@ class RoomsNet
     };
 
     void init(const char *hub_ws_url) noexcept;
-    void start() noexcept; // while the Join list is up
+    // While the Join list is up. None of these waits for a request in progress (a hub request
+    // may take 6 s): stop() only says so, and the thread ends by itself; pump() (each frame)
+    // reaps it and starts one again when the list is wanted.
+    void start() noexcept;
     void stop() noexcept;
+    void pump() noexcept;
     bool running() const noexcept
     {
-        return run_.load();
+        return work_.wanted();
+    }
+    // Tests: stop, and wait for the thread.
+    void stop_and_wait() noexcept
+    {
+        work_.stop_and_wait();
     }
     // The first page again with this sort and filter (the hub sorts and filters too).
     void refresh(rooms::Sort s, const rooms::Filter &f) noexcept;
@@ -88,9 +98,8 @@ class RoomsNet
     net::HubLink http_;
     char base_[128] = {};
     char body_[48 * 1024];
-    pthread_t thread_{};
+    Worker work_;
     pthread_mutex_t lock_ = PTHREAD_MUTEX_INITIALIZER;
-    std::atomic<bool> run_{false};
     std::atomic<std::uint32_t> rev_{0};
     View v_;
     // asks (under lock_)
