@@ -41,6 +41,10 @@ What's new in ps5upload, written for humans.
 - Files: dragging rows in from another tab or the other pane no longer moves this folder's items of the same name, and the drop highlight clears when a drag is let go elsewhere.
 - Remote Play: the delay numbers are right again straight after a reconnect.
 
+## 13.0.1
+
+- The self-hosted web UI (Docker) image is back: 13.0.0's web UI image didn't build, so `docker pull` still gave 12.6.46. Nothing else changes from 13.0.0.
+
 ## 13.0.0
 
 **Help us test**
