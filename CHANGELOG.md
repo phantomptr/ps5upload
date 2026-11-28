@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.2
 
 - **Play Rooms: who is a friend is checked, not claimed.** When you let someone in from your invite, their device keeps a secret pass from your PS5Upload. Only a device that shows that pass is marked "Played with you before" on its ask (with when and which game, when known). Everyone else who finds your room by themselves is marked "New here", and someone using a friend's name without the pass is marked "Not the <name> you played with". The marks show wherever you answer an ask: the app, the web UI, over the picture and in PS5Upload Play. Friends joining from a browser or the app get a pass now too (it was PS5Upload Play only).
 - A friend's pass no longer lets them straight into a room that was closed: when Play again opens your room for them, you are always asked.
