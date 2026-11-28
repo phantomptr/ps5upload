@@ -4,12 +4,37 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#000000" />
-    <!-- People's rooms: never in a search engine. -->
+    <meta name="color-scheme" content="dark" />
+    <!-- People's rooms: never in a search engine. A shared link still shows its card (below). -->
     <meta name="robots" content="noindex, nofollow" />
     <meta name="referrer" content="no-referrer" />
+    <title>PS5Upload Rooms</title>
+    <meta name="description" content="Open Play Rooms you can ask to join from a phone, a computer or a PS5. The host decides who plays." />
+    <link rel="canonical" href="https://ps5upload.phantomptr.com/rooms/" />
+    <meta property="og:title" content="PS5Upload Rooms" />
+    <meta property="og:description" content="Open Play Rooms you can ask to join from a phone, a computer or a PS5. The host decides who plays." />
+    <meta property="og:image" content="https://ps5upload.phantomptr.com/rooms/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="PS5Upload" />
+    <meta property="og:url" content="https://ps5upload.phantomptr.com/rooms/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PS5Upload" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PS5Upload Rooms" />
+    <meta name="twitter:description" content="Open Play Rooms you can ask to join from a phone, a computer or a PS5. The host decides who plays." />
+    <meta name="twitter:image" content="https://ps5upload.phantomptr.com/rooms/og.png" />
+    <!-- A phone's Home Screen: its own name and window (site/rooms/manifest.webmanifest, the icons
+         in site/app-icon/, the card by scripts/release/brand-assets.py). There the page has no
+         browser bar: the list refreshes itself and has a Refresh button (RoomsBrowserCore). -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Rooms" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="application-name" content="PS5Upload Rooms" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="../app-icon/apple-touch-icon.png" />
-    <link rel="icon" href="data:," />
-    <title>PS5Upload · Rooms</title>
+    <link rel="icon" type="image/png" href="../assets/favicon.png" />
   </head>
   <body style="margin: 0; background: #000">
     <div id="root"></div>

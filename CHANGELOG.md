@@ -22,6 +22,9 @@ What's new in ps5upload, written for humans.
   - A file list that sends two files to the same place on the PS5 is refused instead of quietly sending one.
   - An install resumed after the app restarts is dropped if its package file was replaced meanwhile.
   - A cancelled read from an NFS share can't confuse the next one.
+- **Rooms list keeps itself fresh:** on the website and in the apps, the list of rooms now has a clear **Refresh** button and says when it was last updated ("Updated just now", "Updated 2 min ago"). It also refreshes on its own about once a minute while you look at it, and when you come back to it.
+- **The website's Rooms page on your Home Screen:** add it from your phone's browser menu and it opens like an app, named Rooms, with the PS5Upload icon. The page has the PS5Upload logo at the top, and a link to it shared in a chat shows a proper preview.
+- **Docker / self-hosted web UI on your Home Screen:** added to a phone's Home Screen it opens in its own window, with a **Reload** button in the top bar on phones too. After you update the Docker image, a window that was left open reloads itself to the new version (not while a transfer or stream is running). Behind a reverse proxy with a path prefix, the Home Screen icon and name are found too.
 - Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 - Play Together: when a friend's controller does nothing on the PS5 (reported on "Who's using this controller?" on a PS5 on 4.03), the log and the bug report now say whether their presses reached your computer and whether the PS5 took or refused them. A refused press no longer makes the app set up their controller again and again.
 

@@ -13,8 +13,16 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <link rel="icon" type="image/png" href="/logo-square.png" />
-    <!-- A phone's Home Screen (the web UI served by the engine): the name and the icon (engine
-         app_icon.rs; the desktop app never asks for them). -->
+    <!-- A phone's Home Screen (the web UI served by the engine): its own window, the name and the
+         icon (engine app_icon.rs; the desktop app never asks for them). The engine puts its
+         prefix before /app-icon/ (web_pages.rs page_shell). The bar colour follows the theme
+         (state/theme.ts); this is the dark default's, and an iPhone's bar stays black with white
+         figures, readable over every theme. No service worker: plain http on a home
+         network has none, and the page is asked for again each time it opens (webui.rs). -->
+    <meta name="theme-color" content="#1e1e20" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="PS5Upload" />
     <link rel="apple-touch-icon" href="/app-icon/apple-touch-icon.png" />
     <link rel="manifest" href="/app-icon/app.webmanifest" />

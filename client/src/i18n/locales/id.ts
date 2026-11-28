@@ -10026,6 +10026,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "rooms_search_game": "Cari game…",
 "rooms_sort": "Urutkan",
 "rooms_refresh": "Muat ulang",
+"rooms_updated_now": "Baru saja diperbarui",
+"rooms_updated_min": "Diperbarui {n} mnt lalu",
 "rooms_no_password": "Tanpa kata sandi",
 "rooms_compatible": "Cocok dengan versi saya",
 "rooms_near_me": "Dekat saya",

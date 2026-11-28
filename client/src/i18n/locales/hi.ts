@@ -10031,6 +10031,8 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "rooms_search_game": "गेम खोजें…",
 "rooms_sort": "क्रम",
 "rooms_refresh": "रीफ़्रेश करें",
+"rooms_updated_now": "अभी अपडेट किया गया",
+"rooms_updated_min": "{n} मिनट पहले अपडेट किया गया",
 "rooms_no_password": "बिना पासवर्ड",
 "rooms_compatible": "मेरे वर्ज़न के साथ चलता है",
 "rooms_near_me": "मेरे पास",

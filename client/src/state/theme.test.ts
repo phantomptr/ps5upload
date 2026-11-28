@@ -1,6 +1,30 @@
+// @ts-expect-error -- the app tsconfig has no node types; Vitest runs this under Node.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { isDarkTheme, nextTheme, normalizeTheme, parsePair } from "./theme";
+import { isDarkTheme, nextTheme, normalizeTheme, parsePair, THEME_WINDOW_COLOR } from "./theme";
+
+describe("THEME_WINDOW_COLOR (a phone's status bar, the Home Screen splash)", () => {
+  const css: string = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+  const base = (from: string) => css.slice(css.indexOf(from)).match(/--atmosphere-base:\s*(#[0-9a-f]{6})/i)?.[1];
+
+  it("is each theme's window colour in index.css", () => {
+    expect(THEME_WINDOW_COLOR.dark).toBe(base("\n:root {"));
+    expect(THEME_WINDOW_COLOR.light).toBe(base('\n:root:is([data-theme="light"], [data-theme="peach"]) {'));
+    expect(THEME_WINDOW_COLOR.peach).toBe(base('\n:root[data-theme="peach"] {'));
+    expect(THEME_WINDOW_COLOR.oled).toBe(base('\n:root[data-theme="oled"] {'));
+  });
+
+  it("is what the page and its Home Screen manifest start with", () => {
+    const html: string = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    expect(html).toContain(`<meta name="theme-color" content="${THEME_WINDOW_COLOR.dark}" />`);
+    const manifest = JSON.parse(
+      readFileSync(new URL("../../../engine/crates/ps5upload-engine/src/app_icon/app.webmanifest", import.meta.url), "utf8"),
+    ) as { theme_color: string; background_color: string };
+    expect(manifest.theme_color).toBe(THEME_WINDOW_COLOR.dark);
+    expect(manifest.background_color).toBe(THEME_WINDOW_COLOR.dark);
+  });
+});
 
 describe("nextTheme (the sun/moon toggle)", () => {
   it("flips between plain light and dark by default", () => {

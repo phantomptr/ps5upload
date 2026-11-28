@@ -9982,6 +9982,8 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "rooms_search_game": "搜尋遊戲…",
 "rooms_sort": "排序",
 "rooms_refresh": "重新整理",
+"rooms_updated_now": "剛剛更新",
+"rooms_updated_min": "{n} 分鐘前更新",
 "rooms_no_password": "無密碼",
 "rooms_compatible": "相容我的版本",
 "rooms_near_me": "離我近",

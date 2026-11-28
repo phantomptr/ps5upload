@@ -10019,6 +10019,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "rooms_search_game": "Tìm trò chơi…",
 "rooms_sort": "Sắp xếp",
 "rooms_refresh": "Làm mới",
+"rooms_updated_now": "Vừa cập nhật",
+"rooms_updated_min": "Cập nhật {n} phút trước",
 "rooms_no_password": "Không mật khẩu",
 "rooms_compatible": "Hợp với phiên bản của tôi",
 "rooms_near_me": "Gần tôi",

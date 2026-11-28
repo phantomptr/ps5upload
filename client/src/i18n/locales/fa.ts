@@ -10295,6 +10295,8 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "rooms_search_game": "جستجوی بازی…",
 "rooms_sort": "مرتب‌سازی",
 "rooms_refresh": "تازه‌سازی",
+"rooms_updated_now": "همین حالا به‌روز شد",
+"rooms_updated_min": "{n} دقیقه پیش به‌روز شد",
 "rooms_no_password": "بدون رمز",
 "rooms_compatible": "سازگار با نسخهٔ من",
 "rooms_near_me": "نزدیک من",

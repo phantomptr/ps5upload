@@ -10036,6 +10036,8 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "rooms_search_game": "ゲームを検索…",
 "rooms_sort": "並べ替え",
 "rooms_refresh": "更新",
+"rooms_updated_now": "たった今更新",
+"rooms_updated_min": "{n} 分前に更新",
 "rooms_no_password": "パスワードなし",
 "rooms_compatible": "自分のバージョンで使える",
 "rooms_near_me": "近く",

@@ -10032,6 +10032,8 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "rooms_search_game": "Buscar um jogo…",
 "rooms_sort": "Ordenar",
 "rooms_refresh": "Atualizar",
+"rooms_updated_now": "Atualizado agora",
+"rooms_updated_min": "Atualizado há {n} min",
 "rooms_no_password": "Sem senha",
 "rooms_compatible": "Funciona com minha versão",
 "rooms_near_me": "Perto de mim",

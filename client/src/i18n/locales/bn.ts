@@ -10017,6 +10017,8 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "rooms_search_game": "গেম খুঁজুন…",
 "rooms_sort": "সাজান",
 "rooms_refresh": "রিফ্রেশ",
+"rooms_updated_now": "এইমাত্র আপডেট হয়েছে",
+"rooms_updated_min": "{n} মিনিট আগে আপডেট হয়েছে",
 "rooms_no_password": "পাসওয়ার্ড নেই",
 "rooms_compatible": "আমার ভার্সনে চলে",
 "rooms_near_me": "আমার কাছাকাছি",

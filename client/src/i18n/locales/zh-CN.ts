@@ -9988,6 +9988,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "rooms_search_game": "搜索游戏…",
 "rooms_sort": "排序",
 "rooms_refresh": "刷新",
+"rooms_updated_now": "刚刚更新",
+"rooms_updated_min": "{n} 分钟前更新",
 "rooms_no_password": "无密码",
 "rooms_compatible": "兼容我的版本",
 "rooms_near_me": "离我近",
