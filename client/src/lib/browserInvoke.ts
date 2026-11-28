@@ -1002,6 +1002,18 @@ export async function browserInvoke<T>(
     case "fpkg_delete": {
       return postJson<T>("/api/fpkg/delete", { path: args["path"] });
     }
+    case "fpkg_finish": {
+      return postJson<T>("/api/fpkg/finish", {
+        path: args["path"],
+        full_verify: args["fullVerify"] ?? false,
+      });
+    }
+    case "fpkg_unchecked": {
+      const dir = args["outputDir"];
+      return getJson<T>(
+        typeof dir === "string" && dir.trim() ? `/api/fpkg/unchecked?dir=${uenc(dir)}` : "/api/fpkg/unchecked",
+      );
+    }
     case "fpkg_zstd_runtime":
       return postJson<T>("/api/fpkg/zstd-runtime", { source: args["source"] });
     case "ps5_smp_emulator":

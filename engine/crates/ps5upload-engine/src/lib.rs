@@ -14063,6 +14063,8 @@ fn build_app_and_mcp(
         .route("/api/fpkg/inspect", post(fpkg_api::fpkg_inspect_handler))
         .route("/api/fpkg/build", post(fpkg_api::fpkg_build_handler))
         .route("/api/fpkg/delete", post(fpkg_api::fpkg_delete_handler))
+        .route("/api/fpkg/finish", post(fpkg_api::fpkg_finish_handler))
+        .route("/api/fpkg/unchecked", get(fpkg_api::fpkg_unchecked_handler))
         .route("/api/fpkg/ampr-emu", post(ampr_emu_api::ampr_emu_handler))
         .route(
             "/api/fpkg/zstd-runtime",

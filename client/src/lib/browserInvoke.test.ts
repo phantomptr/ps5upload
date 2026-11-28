@@ -372,6 +372,17 @@ describe("engine-backed commands the web UI depends on (#300)", () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ source: "/g", output_dir: "/out" });
   });
 
+  it("lists and finishes a package that was written but never checked (#1002)", async () => {
+    const calls = captureFetch({ packages: [] });
+    await browserInvoke("fpkg_unchecked", { outputDir: "D:\\out dir" });
+    expect(calls[0].url).toBe(`${B}/api/fpkg/unchecked?dir=${encodeURIComponent("D:\\out dir")}`);
+    await browserInvoke("fpkg_unchecked", {});
+    expect(calls[1].url).toBe(`${B}/api/fpkg/unchecked`);
+    await browserInvoke("fpkg_finish", { path: "/out/a.pkg.partial", fullVerify: true });
+    expect(calls[2].url).toBe(`${B}/api/fpkg/finish`);
+    expect(JSON.parse(String(calls[2].init.body))).toEqual({ path: "/out/a.pkg.partial", full_verify: true });
+  });
+
   it("sends a Convert build's language to the engine", async () => {
     const calls = captureFetch({ job_id: "j" });
     await browserInvoke("fpkg_build", { source: "/g", language: "de-DE" });

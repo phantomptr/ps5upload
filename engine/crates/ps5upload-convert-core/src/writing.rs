@@ -241,21 +241,17 @@ impl Writing {
         if ps5upload_fpkg::finish::is_kept(&path) && path.symlink_metadata().is_ok() {
             return None;
         }
-        let mut active = active_partials().lock().unwrap_or_else(|e| e.into_inner());
-        if active.contains(&path) {
+        // A package written to its end whose build stopped during the read-back (#1002) is no
+        // leftover either: it only needs checking ([`Writing::claim_written`]), and clearing it
+        // here threw away hours of writing.
+        if is_unchecked_package(&path) {
             return None;
         }
-        // Another process (the `convert` command, a second engine) writing it refuses this one
-        // too, and its file is not cleared from under it.
-        let lock = ClaimLock::take(&path).ok()?;
-        // Claimed from here, and the list let go before the leftover is cleared: removing an
-        // unfinished folder build or a pack spool takes minutes, and every other build's end
-        // and every sweep of leftovers waited behind it.
-        active.insert(path.clone());
-        drop(active);
+        let w = Self::take(path)?;
+        let path = &w.path;
         // Only ever our own leftovers (a `.partial` output or an `.lz4spool`) at an absolute
         // path with no `..`, whatever path a caller hands in; anything else is never touched.
-        if let Some(leftover) = clearable_leftover(&path) {
+        if let Some(leftover) = clearable_leftover(path) {
             // A leftover with a checkpoint is what the build goes on from (`image_build`).
             let checkpointed = crate::image_build::checkpoint_path(&leftover).is_file();
             if leftover.is_dir() {
@@ -272,8 +268,41 @@ impl Writing {
                 let _ = std::fs::remove_file(&leftover);
             }
         }
+        Some(w)
+    }
+
+    /// Claims a written, unchecked package for the job that checks and names it: as
+    /// [`Writing::claim`] refuses a second writer and is seen by other processes, but the file is
+    /// left exactly as it is. `None` when a build or another check holds it.
+    pub fn claim_written(path: PathBuf) -> Option<Writing> {
+        Self::take(path)
+    }
+
+    /// The claim alone: nothing on disk is looked at or cleared.
+    fn take(path: PathBuf) -> Option<Writing> {
+        let mut active = active_partials().lock().unwrap_or_else(|e| e.into_inner());
+        if active.contains(&path) {
+            return None;
+        }
+        // Another process (the `convert` command, a second engine) writing it refuses this one
+        // too, and its file is not cleared from under it.
+        let lock = ClaimLock::take(&path).ok()?;
+        // Claimed from here, and the list let go before the leftover is cleared: removing an
+        // unfinished folder build or a pack spool takes minutes, and every other build's end
+        // and every sweep of leftovers waited behind it.
+        active.insert(path.clone());
+        drop(active);
         Some(Writing { path, _lock: lock })
     }
+}
+
+/// Whether `path` is a package a build wrote to its end and never checked: named
+/// `<name>.pkg.partial`, a file, and whole by [`ps5upload_fpkg::verify::written_in_full`]. Such a
+/// file is kept by every sweep and every later build until the user checks or deletes it.
+pub fn is_unchecked_package(path: &Path) -> bool {
+    ps5upload_fpkg::build::final_name_of(path).is_some()
+        && path.is_file()
+        && ps5upload_fpkg::verify::written_in_full(path)
 }
 
 impl Drop for Writing {

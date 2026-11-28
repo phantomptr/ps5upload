@@ -18,6 +18,7 @@ import { MemoryRouter } from "react-router";
 import { MakeCard } from "./MakeCard";
 import { OptionsCard } from "./OptionsCard";
 import { pendingJournals, SwapJournalsView } from "./SwapJournals";
+import { uncheckedToList, UncheckedPackagesView } from "./UncheckedPackages";
 import type { ConvertBuild, ConvertItem } from "../../state/convertQueue";
 import { QueueCard } from "./QueueCard";
 
@@ -674,6 +675,51 @@ describe("unfinished swaps", () => {
   it("leaves out the swap the result card already shows", () => {
     expect(pendingJournals([j("installed")], "PPSA30528")).toEqual([]);
     expect(pendingJournals([j("installed")], null)).toHaveLength(1);
+  });
+});
+
+describe("UncheckedPackagesView (#1002)", () => {
+  const noop = () => {};
+  const view = (confirming: string | null = null) =>
+    renderToStaticMarkup(
+      <UncheckedPackagesView
+        packages={[{ path: "D:\\fpkgs\\Game.pkg.partial", bytes: 210 * 1024 ** 3 }]}
+        busy={null}
+        confirming={confirming}
+        error={null}
+        onFinish={noop}
+        onAskDelete={noop}
+        onDelete={noop}
+      />,
+    );
+
+  it("offers the check first, and says nothing has to be converted again", () => {
+    const out = view();
+    expect(out).toContain("Game.pkg.partial");
+    expect(out).toContain("210");
+    expect(out).toContain("Check and finish");
+    expect(out).toContain("Nothing has to be converted again");
+    expect(out).toContain("Delete it");
+    expect(out).not.toContain("Yes, delete it");
+  });
+
+  it("asks before deleting hours of work", () => {
+    const out = view("D:\\fpkgs\\Game.pkg.partial");
+    expect(out).toContain("Yes, delete it");
+    expect(out).toContain("Keep it");
+  });
+
+  it("lists the failed run's own package once, first", () => {
+    const found = [
+      { path: "/out/b.pkg.partial", name: "b.pkg.partial", bytes: 2, modified_ms: 2 },
+      { path: "/out/a.pkg.partial", name: "a.pkg.partial", bytes: 1, modified_ms: 1 },
+    ];
+    expect(uncheckedToList(found, { path: "/out/a.pkg.partial", bytes: 1 }).map((u) => u.path)).toEqual([
+      "/out/a.pkg.partial",
+      "/out/b.pkg.partial",
+    ]);
+    expect(uncheckedToList(found, { path: "/elsewhere/c.pkg.partial", bytes: 3 })).toHaveLength(3);
+    expect(uncheckedToList([], undefined)).toEqual([]);
   });
 });
 
