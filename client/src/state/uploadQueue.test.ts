@@ -86,6 +86,7 @@ import { runPkgInstall, pkgLibraryStore } from "./pkgLibrary";
 import {
   registerInstallExecutor,
   registerInstallJobResolver,
+  runningInstallItem,
   type InstallResult,
 } from "./consoleQueueBridge";
 import { pkgQueue } from "./consoleQueueBridge";
@@ -1546,6 +1547,21 @@ describe("install items", () => {
     await waitFor(
       () => useUploadQueueStore.getState().items.find((i) => i.id === q.id)?.status === "done",
     );
+  });
+
+  // #992: the task an install registers names the queue item running it, so its row in Activity
+  // and the task list can stop it. Only while it runs: a later install outside the queue gets none.
+  it("names the running install's item for its task while it runs, and not after", async () => {
+    const q = useUploadQueueStore.getState().enqueueInstall({
+      host,
+      request: { via: "stream", source: "/games/named.pkg" },
+      displayName: "N",
+    });
+    await waitFor(() => calls.length === 1);
+    expect(runningInstallItem(host)).toBe(q.id);
+    gate.get("/games/named.pkg")!({ ok: true });
+    await q.done;
+    await waitFor(() => runningInstallItem(host) === undefined);
   });
 
   it("sizes an install from the caller's size, and leaves an unknown one unknown", async () => {

@@ -10,7 +10,7 @@ const owners = vi.hoisted(() => ({
     requestCancel: vi.fn(),
   },
   queue: {
-    items: [] as Array<{ id: string; status: string }>,
+    items: [] as Array<{ id: string; status: string; sourceKind?: string; stopping?: boolean }>,
     cancelItem: vi.fn(),
     retryItem: vi.fn(() => true),
     startHost: vi.fn(async () => {}),
@@ -27,7 +27,11 @@ const invoke = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("../lib/invokeLogged", () => ({ invoke }));
 vi.mock("./uploadQueue", () => ({
   useUploadQueueStore: { getState: () => owners.queue },
+  isInstallWork: (it: { sourceKind?: string; uploadDone?: boolean }) =>
+    it.sourceKind === "install" || (it.sourceKind === "pkg" && it.uploadDone === true),
 }));
+const askInstall = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("./installAsk", () => ({ askInstall }));
 
 import { commandTask, taskCapabilities } from "./taskControls";
 import type { Task } from "./tasks";
@@ -45,6 +49,37 @@ describe("real task controls", () => {
     owners.queue.cancelItem.mockClear();
     owners.queue.retryItem.mockReset().mockReturnValue(true);
     owners.queue.startHost.mockClear();
+    askInstall.mockReset().mockResolvedValue(true);
+  });
+
+  // #992: a stream install's row (Activity, the task list) had no Cancel, so on a phone it could
+  // only be stopped on the PS5. Its task now names the queue item running it.
+  it("offers Cancel on a running install row and stops it through the queue after asking", async () => {
+    owners.queue.items = [{ id: "inst", status: "running", sourceKind: "install" }];
+    const current = task({ owner: "upload-queue", host: "ps5", itemId: "inst" });
+    expect(taskCapabilities(current)).toMatchObject({ canCancel: true, canRetry: false });
+    expect(await commandTask(current, "cancel")).toBe(true);
+    expect(askInstall).toHaveBeenCalledTimes(1);
+    expect(owners.queue.cancelItem).toHaveBeenCalledWith("inst");
+  });
+
+  it("leaves the install running when the stop is not confirmed", async () => {
+    owners.queue.items = [{ id: "inst", status: "running", sourceKind: "install" }];
+    askInstall.mockResolvedValue(false);
+    const current = task({ owner: "upload-queue", host: "ps5", itemId: "inst" });
+    expect(await commandTask(current, "cancel")).toBe(false);
+    expect(owners.queue.cancelItem).not.toHaveBeenCalled();
+  });
+
+  it("offers no second Cancel while an install is stopping, and no Retry when it failed", () => {
+    owners.queue.items = [{ id: "inst", status: "running", sourceKind: "install", stopping: true }];
+    const current = task({ owner: "upload-queue", host: "ps5", itemId: "inst" });
+    expect(taskCapabilities(current).canCancel).toBe(false);
+    owners.queue.items = [{ id: "inst", status: "failed", sourceKind: "install" }];
+    expect(taskCapabilities(task(current.control, "failed"))).toMatchObject({
+      canCancel: false,
+      canRetry: false,
+    });
   });
 
   it("never advertises controls for an unowned facade task", () => {

@@ -111,6 +111,7 @@ function releaseArchiveCopy(id: string) {
 import {
   getInstallExecutor,
   resolveInstallJob,
+  setRunningInstallItem,
   watchInstallJob,
   registerInstallEnqueuer,
   registerPkgQueueApi,
@@ -1419,6 +1420,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       set((s) => ({ items: patchItem(s.items, item.id, { installJobId: job }) }));
       scheduleSave();
     });
+    // The task the install registers carries this item, so its Cancel stops the install here.
+    setRunningInstallItem(h, item.id);
     const running = exec(item.install, h, {
       // Progress keeps flowing even after Stop: the install is still going.
       // Fresh numbers retire a status note: "waiting for the PS5" is no
@@ -1443,6 +1446,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       r = await running;
     } finally {
       unwatch();
+      setRunningInstallItem(h, null);
       if (installInFlight.get(h) === tracked) installInFlight.delete(h);
     }
     audit("pkg_install", item.displayName, { context: h, failed: !r.ok });

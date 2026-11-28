@@ -76,7 +76,7 @@ import {
   useLinkInstallPrefs,
   type LinkInstallMode,
 } from "./linkInstallPrefs";
-import { useTaskStore } from "./tasks";
+import { useTaskStore, type TaskControlRef } from "./tasks";
 import { useToastStore } from "./toasts";
 import { parsePS5Firmware } from "../lib/ps5Firmware";
 import { reachFailText, waitingNote } from "../lib/streamReach";
@@ -87,6 +87,7 @@ import {
   registerInstallExecutor,
   registerInstallJobResolver,
   reportInstallJob,
+  runningInstallItem,
   type InstallHooks,
   type InstallRequest,
   type InstallResult,
@@ -2127,6 +2128,13 @@ export function retryInstallReverify(task: {
   return true;
 }
 
+/** How an install task is stopped: through the console queue item running it, when one is. An
+ *  install started outside the queue has no handle here and stays without Cancel. */
+function queueInstallControl(host: string): TaskControlRef | undefined {
+  const itemId = runningInstallItem(host);
+  return itemId ? { owner: "upload-queue", host: hostOf(host), itemId } : undefined;
+}
+
 /** Post to the ONE install endpoint and poll its status to a terminal phase,
  *  feeding live samples to the caller. The engine owns everything in between —
  *  the destructive-reinstall guard, installer-daemon bring-up, stream/loopback
@@ -2394,6 +2402,7 @@ export async function runPkgInstall(
     consoleId: host,
     payload: { localPs5Path, contentId, packageType, deleteStaging, expected },
     status: "running",
+    control: queueInstallControl(host),
   });
   let latestProgress:
     { current: number; total: number; unit: "bytes" } | undefined;
@@ -3647,6 +3656,7 @@ const makePkgLibraryStore = () =>
           consoleId: host,
           payload: { remote: true, direct: true },
           status: "running",
+          control: queueInstallControl(host),
         });
         try {
           const terminal = await driveUnifiedInstall(host, { url: trimmed }, {
@@ -3733,6 +3743,7 @@ const makePkgLibraryStore = () =>
               ? { remotePath: displayPath(serverPath, (id) => useConnectionsStore.getState().nameOf(id)) }
               : { localPcPath },
         status: "queued",
+        control: queueInstallControl(host),
       });
       opts?.onTask?.(taskId);
       let taskFinished = false;
