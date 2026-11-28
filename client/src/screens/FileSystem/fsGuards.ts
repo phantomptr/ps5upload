@@ -15,6 +15,31 @@ export function listingIsCurrent(probed: FsPlace, now: FsPlace): boolean {
   return (probed.host ?? "") === (now.host ?? "") && probed.path === now.path;
 }
 
+/** What a drag of rows carries: the folder they are in, and their names. */
+export function fsDragPayload(from: FsPlace, names: string[]): string {
+  return JSON.stringify({ host: from.host ?? "", path: from.path, names });
+}
+
+/**
+ * The names a dropped drag moves, or null when it isn't this pane's own drag. A drop joins the
+ * names with the folder on screen, so a drag from another tab, window or pane (another console
+ * or folder) would move this folder's items of the same names.
+ */
+export function fsDragNames(raw: string, now: FsPlace): string[] | null {
+  let p: unknown;
+  try {
+    p = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const { host, path, names } = p as { host?: unknown; path?: unknown; names?: unknown };
+  if (typeof path !== "string" || typeof host !== "string") return null;
+  if (!listingIsCurrent({ host, path }, now)) return null;
+  if (!Array.isArray(names) || !names.every((n) => typeof n === "string")) return null;
+  return names as string[];
+}
+
 /** What an extract reports about entries that did not come out. */
 export interface ExtractLeftovers {
   skipped: number;
