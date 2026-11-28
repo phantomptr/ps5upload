@@ -148,7 +148,7 @@ impl Bucket {
 /// Is this a character nobody sees (or one that turns text around)? Zero-width spaces and marks,
 /// bidi overrides and isolates, word joiners, the BOM, the soft hyphen. The zero-width joiner
 /// (U+200D) is kept: emoji sequences need it.
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

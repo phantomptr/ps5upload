@@ -3735,7 +3735,8 @@ fn clean_name(n: Option<&str>) -> String {
     let n: String = n
         .unwrap_or("")
         .chars()
-        .filter(|c| !c.is_control())
+        // No hidden direction marks either: a name must read as it is typed (not as the host's).
+        .filter(|c| !c.is_control() && !crate::join_chat::invisible(*c))
         .take(32)
         .collect();
     n.trim().to_string()
