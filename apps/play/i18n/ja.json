@@ -175,6 +175,8 @@
   "lang_auto": "この PS5 と同じ",
   "set_forget": "記憶したコンピューターを忘れる",
   "set_forgot": "忘れました。",
+  "forget_all_q": "このPS5が記憶しているコンピューターをすべて忘れますか？ペアリングと「もう一度遊ぶ」も消えます。",
+  "forget_one_q": "%s を忘れますか？ペアリングも消えます。",
   "set_about": "情報",
   "about_version": "バージョン %s",
   "about_music": "音楽：PS5Upload Play のために作られたオリジナル曲です。",

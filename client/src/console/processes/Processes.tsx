@@ -7,6 +7,7 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { latestOnly } from "../ui/latest";
 import { pollWhileVisible } from "../ui/visiblePoll";
 
 /** The list is read this often while Processes is open and the page shows (the PC app's is 3 s). */
@@ -35,6 +36,16 @@ export function visibleProcs(procs: Proc[], showSystem: boolean): Proc[] {
   return procs
     .filter((p) => showSystem || p.kind !== "system" || p.isSelf)
     .sort((a, b) => rank(a) - rank(b) || (b.memoryMib ?? 0) - (a.memoryMib ?? 0) || a.pid - b.pid);
+}
+
+/**
+ * What Stop sends: the pid with what the dialog showed there. A pid is only a number: when the
+ * process ends while the question is open, the console can give it to another one. The helper stops
+ * it only while it is still this `comm` and `title_id` (and says "It had already stopped" when not);
+ * an older helper reads the pid alone.
+ */
+export function stopRequest(p: Proc): { pid: number; comm: string; title_id: string; room_ok: true } {
+  return { pid: p.pid, comm: p.comm, title_id: p.titleId, room_ok: true };
 }
 
 /** A failed stop as one line. */
@@ -210,17 +221,21 @@ export function Processes({ ctx, switcher }: { ctx: SectionContext; switcher?: R
     return () => clearTimeout(id);
   }, [message]);
 
+  // The poll's read can be on its way when Stop or Refresh reads again: its older list must not
+  // land on top of the newer one (the stopped process back in it).
+  const order = useRef(latestOnly()).current;
   const load = useCallback(async () => {
+    const n = order.start();
     try {
       const r = parseProcesses(await call<unknown>("/api/proc/list"));
-      if (!live.current) return;
+      if (!live.current || !order.take(n)) return;
       setProcs(r.procs);
       setTruncated(r.truncated);
       setLoadError(null);
     } catch (e) {
-      if (live.current) setLoadError(errorText(e));
+      if (live.current && order.take(n)) setLoadError(errorText(e));
     }
-  }, []);
+  }, [order]);
 
   useEffect(() => pollWhileVisible(load, PROCS_POLL_MS), [load]);
   useEffect(
@@ -241,7 +256,7 @@ export function Processes({ ctx, switcher }: { ctx: SectionContext; switcher?: R
     setBusy(true);
     setAskError(null);
     try {
-      await call("/api/proc/kill", { pid: ask.pid, room_ok: true });
+      await call("/api/proc/kill", stopRequest(ask));
       setMessage({ tone: "info", text: t("cw_procs_stopped", { name: ask.comm || ask.name }) });
       setAsk(null);
       if (ask.kind === "app") refreshStatus();

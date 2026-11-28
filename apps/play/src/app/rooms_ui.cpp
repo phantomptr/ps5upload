@@ -572,7 +572,7 @@ void App::choose_card(const rooms::Card &k) noexcept
     join_card(k);
 }
 
-void App::join_card(const rooms::Card &k) noexcept
+void App::join_card(const rooms::Card &k, const char *password) noexcept
 {
     platform::blip(platform::Blip::choose);
     join_card_ = k;
@@ -585,7 +585,9 @@ void App::join_card(const rooms::Card &k) noexcept
     }
     JoinExtras x = default_extras();
     std::snprintf(x.device, sizeof x.device, "%s", device_);
-    std::snprintf(x.password, sizeof x.password, "%s", kb_for_ == Kb::password ? kb_.text() : "");
+    // only what was typed for this card (done_keyboard): the keyboard's last text may be an
+    // earlier room's password, and it would be sealed to this room's key
+    std::snprintf(x.password, sizeof x.password, "%s", password ? password : "");
     std::snprintf(x.pk, sizeof x.pk, "%s", k.pk);
     for_host_ = false;
     if (k.group == rooms::Group::nearby)
@@ -594,6 +596,7 @@ void App::join_card(const rooms::Card &k) noexcept
         std::snprintf(addr_, sizeof addr_, "%s", k.addr);
         port_ = k.port;
         std::snprintf(engine_name_, sizeof engine_name_, "%s", k.host);
+        join_id_[0] = 0;
         target_ = JoinTarget{};
         std::snprintf(target_.addr, sizeof target_.addr, "%s", k.addr);
         target_.port = k.port;
@@ -624,6 +627,7 @@ void App::join_card(const rooms::Card &k) noexcept
     std::snprintf(addr_, sizeof addr_, "%s", own);
     port_ = own_port;
     std::snprintf(engine_name_, sizeof engine_name_, "%s", k.host);
+    join_id_[0] = 0;
     target_ = JoinTarget{};
     std::snprintf(target_.name, sizeof target_.name, "%s", k.host);
     x.remember = true;
@@ -1128,14 +1132,16 @@ void App::done_keyboard() noexcept
     {
         if (!*t)
             return;
+        // Used once, for the room it was typed for, and gone from the keyboard after.
+        char pw[260];
+        std::snprintf(pw, sizeof pw, "%s", t);
+        kb_.reset("", 1, true);
         const GuestView gv = guest_view();
         if (gv.phase == GuestView::password && guest_->running())
-        {
-            // the engine's challenge is waiting: sealed and sent now
-            guest_->send_password(t);
-            return;
-        }
-        join_card(pending_card_);
+            guest_->send_password(pw); // the engine's challenge is waiting: sealed and sent now
+        else
+            join_card(pending_card_, pw);
+        std::memset(pw, 0, sizeof pw);
         return;
     }
     case Kb::name:
@@ -1177,6 +1183,7 @@ void App::done_keyboard() noexcept
             std::snprintf(note_, sizeof note_, "%s", tr(S::pw_short));
             note_until_ = net::now_us() + 4000000;
             platform::blip(platform::Blip::bad);
+            kb_.reset("", 1, true);
             return;
         }
         char js[300];
@@ -1184,6 +1191,7 @@ void App::done_keyboard() noexcept
         w.str(t);
         if (w.ok())
             host_->room_set("password", js);
+        kb_.reset("", 1, true);
         return;
     }
     }

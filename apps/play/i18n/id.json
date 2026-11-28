@@ -175,6 +175,8 @@
   "lang_auto": "Sama seperti PS5 ini",
   "set_forget": "Lupakan komputer yang diingat",
   "set_forgot": "Dilupakan.",
+  "forget_all_q": "Lupakan semua komputer yang diingat PS5 ini? Pemasangan dan Main lagi ikut hilang.",
+  "forget_one_q": "Lupakan %s? Pemasangannya ikut hilang.",
   "set_about": "Tentang",
   "about_version": "Versi %s",
   "about_music": "Musik: karya orisinal yang dibuat untuk PS5Upload Play.",

@@ -32,26 +32,18 @@ void RoomsNet::init(const char *hub_ws_url) noexcept
 
 void RoomsNet::start() noexcept
 {
-    if (run_.exchange(true))
-        return;
-    if (thread_)
-        pthread_join(thread_, nullptr);
-    if (pthread_create(&thread_, nullptr, entry, this) != 0)
-    {
-        thread_ = {};
-        run_ = false;
-    }
+    work_.want(true);
+    work_.pump(entry, this);
 }
 
 void RoomsNet::stop() noexcept
 {
-    if (!run_.exchange(false))
-        return;
-    if (thread_)
-    {
-        pthread_join(thread_, nullptr);
-        thread_ = {};
-    }
+    work_.want(false); // the thread sees it after its request; nobody waits for that
+}
+
+void RoomsNet::pump() noexcept
+{
+    work_.pump(entry, this);
 }
 
 void RoomsNet::refresh(rooms::Sort s, const rooms::Filter &f) noexcept
@@ -129,7 +121,9 @@ RoomsNet::View RoomsNet::view() noexcept
 
 void *RoomsNet::entry(void *self) noexcept
 {
-    static_cast<RoomsNet *>(self)->main();
+    auto *r = static_cast<RoomsNet *>(self);
+    r->main();
+    r->work_.finished();
     return nullptr;
 }
 
@@ -275,7 +269,7 @@ void RoomsNet::fetch_details() noexcept
         bool no_socket = false;
         if (probe.open(c.addr, c.port, 2000, m, &no_socket))
         {
-            for (int i = 0; i < 5 && run_.load(); ++i)
+            for (int i = 0; i < 5 && work_.keep(); ++i)
             {
                 probe.check(m, net::now_us());
                 probe.poll(m, 200);
@@ -319,7 +313,7 @@ void RoomsNet::fetch_details() noexcept
 
 void RoomsNet::main() noexcept
 {
-    while (run_.load())
+    while (work_.keep())
     {
         pthread_mutex_lock(&lock_);
         const bool list = want_list_, more = want_more_, detail = want_detail_;

@@ -16,6 +16,11 @@ constexpr std::uint64_t kFadeUs = 6000000; // the overlay's lines fade after 6 s
 // kTextMax characters, spaces collapsed; in a Public room anything that looks like an invite
 // code is taken out. Returns its length (0: nothing to send).
 std::size_t clean_text(const char *in, char *out, std::size_t cap, bool strip_codes) noexcept;
+// A sender's name as it is drawn beside a line: the characters clean_text() takes out are taken
+// out here too (controls, zero-width and bidi marks, private-use characters: the canvas draws
+// U+E000..U+F8FF as the app's own translated words), spaces collapsed, whole characters only.
+// Returns the length.
+std::size_t clean_from(const char *in, char *out, std::size_t cap) noexcept;
 // For showing: a link is never a link here, and is spelled with "·" for its dots so it reads as
 // plain text (www·example·com). `hide_rude` masks the local list of rude words.
 std::size_t for_display(const char *in, char *out, std::size_t cap, bool hide_rude) noexcept;

@@ -175,6 +175,8 @@
   "lang_auto": "Jak na tej PS5",
   "set_forget": "Zapomnij zapamiętane komputery",
   "set_forgot": "Zapomniano.",
+  "forget_all_q": "Zapomnieć wszystkie komputery zapamiętane przez to PS5? Znikną też parowanie i Zagraj ponownie.",
+  "forget_one_q": "Zapomnieć %s? Zniknie też jego parowanie.",
   "set_about": "Informacje",
   "about_version": "Wersja %s",
   "about_music": "Muzyka: oryginalny utwór stworzony dla PS5Upload Play.",

@@ -874,6 +874,18 @@ static void proc_guards(void) {
     CHECK(strcmp(webui_proc_kill_refusal(j, n, 999), "not_running") == 0);
     CHECK(strcmp(webui_proc_kill_refusal("{\"procs\":[{\"pid\":120", strlen("{\"procs\":[{\"pid\":120"), 120), "not_running") == 0);
     CHECK(strcmp(webui_proc_kill_refusal("nope", 4, 120), "not_running") == 0);
+    /* the page says what it saw at the pid: still that process, or theirs is gone */
+    CHECK(webui_proc_kill_refusal_seen(j, n, 120, "eboot.bin", "PPSA01650") == NULL);
+    CHECK(webui_proc_kill_refusal_seen(j, n, 120, "eboot.bin", NULL) == NULL);
+    CHECK(webui_proc_kill_refusal_seen(j, n, 120, NULL, "PPSA01650") == NULL);
+    CHECK(webui_proc_kill_refusal_seen(j, n, 130, "kstuff.elf", "") == NULL);
+    CHECK(webui_proc_kill_refusal_seen(j, n, 120, NULL, NULL) == NULL); /* an older page: {pid} only */
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 120, "eboot.bin", "CUSA07842"), "not_running") == 0); /* another game there now */
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 130, "etaHEN.elf", ""), "not_running") == 0); /* another payload there now */
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 130, "kstuff.elf", "PPSA01650"), "not_running") == 0);
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 999, "eboot.bin", "PPSA01650"), "not_running") == 0);
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 140, "ps5upload.elf", ""), "helper") == 0);
+    CHECK(strcmp(webui_proc_kill_refusal_seen(j, n, 88, "SceShellUI", "NPXS40087"), "system") == 0);
 
     CHECK(webui_proc_game_running(j, n, "PPSA01650", 0) == 1);
     CHECK(webui_proc_game_running(j, n, "PPSA01650", 1) == 0); /* no OTHER game */

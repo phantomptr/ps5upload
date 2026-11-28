@@ -191,6 +191,8 @@
   "lang_auto": "Same as this PS5",
   "set_forget": "Forget remembered computers",
   "set_forgot": "Forgotten.",
+  "forget_all_q": "Forget every computer this PS5 remembers? Pairing and Play again go with them.",
+  "forget_one_q": "Forget %s? Its pairing goes with it.",
   "set_about": "About",
   "about_version": "Version %s",
   "about_music": "Music: an original piece made for PS5Upload Play.",

@@ -199,6 +199,8 @@ namespace play::ui
     X(lang_auto, "Same as this PS5")                                                                            \
     X(set_forget, "Forget remembered computers")                                                                \
     X(set_forgot, "Forgotten.")                                                                                 \
+    X(forget_all_q, "Forget every computer this PS5 remembers? Pairing and Play again go with them.") \
+    X(forget_one_q, "Forget %s? Its pairing goes with it.") \
     X(set_about, "About")                                                                                       \
     X(about_version, "Version %s")                                                                              \
     X(about_music, "Music: an original piece made for PS5Upload Play.")                                         \

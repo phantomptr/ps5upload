@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { linkLong } from "../../lib/linkSpeed";
 import { ApiError, call } from "../api";
 import { t } from "../strings";
+import { latestOnly } from "../ui/latest";
 import { pollWhileVisible } from "../ui/visiblePoll";
 
 /** What the helper's /api/usbnet answers (payload/include/usbnet.h), the part this page shows. */
@@ -108,15 +109,21 @@ export function UsbNetSection() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // A status read that was on its way when the switch was pressed (or a read behind a newer one)
+  // must not put the old state back.
+  const order = useRef(latestOnly()).current;
+
   const read = useCallback(async () => {
+    const n = order.start();
     try {
-      setSt(await call<ConsoleUsbNet>("/api/usbnet", { op: "status" }));
+      const next = await call<ConsoleUsbNet>("/api/usbnet", { op: "status" });
+      if (order.take(n)) setSt(next);
       setMissing(false);
     } catch (e) {
       // An older helper has no /api/usbnet (404): no section. Any other failed read keeps what it shows.
       if (e instanceof ApiError && e.status === 404) setMissing(true);
     }
-  }, []);
+  }, [order]);
 
   useEffect(() => {
     void read();
@@ -130,8 +137,10 @@ export function UsbNetSection() {
     if (!st) return;
     setBusy(true);
     setErr(null);
+    const n = order.start();
     try {
-      setSt(await call<ConsoleUsbNet>("/api/usbnet", { op: st.enabled ? "disable" : "enable" }));
+      const next = await call<ConsoleUsbNet>("/api/usbnet", { op: st.enabled ? "disable" : "enable" });
+      if (order.take(n)) setSt(next);
     } catch {
       setErr(t("cw_usbnet_err_change"));
     } finally {

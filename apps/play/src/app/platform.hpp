@@ -104,7 +104,10 @@ void power_tick() noexcept;
 const char *user_name() noexcept;
 // Reads a file (up to cap bytes); returns its length or -1.
 long read_file(const char *path, void *buf, std::size_t cap) noexcept;
-bool write_file(const char *path, const void *data, std::size_t len) noexcept;
+// Written whole or not at all (core/files.hpp). `mode`: the app's user only by default (settings,
+// remembered hosts and the resume token hold tokens, passes and keys); 0644 for a file with
+// nothing private that others may read.
+bool write_file(const char *path, const void *data, std::size_t len, unsigned mode = 0600) noexcept;
 const char *data_dir() noexcept; // where settings and the log live
 // A file of the app's own (assets/<name>), read once and kept; null when missing.
 const std::uint8_t *asset(const char *name, std::size_t *len) noexcept;

@@ -175,6 +175,8 @@
   "lang_auto": "Igual a este PS5",
   "set_forget": "Esquecer computadores lembrados",
   "set_forgot": "Esquecidos.",
+  "forget_all_q": "Esquecer todos os computadores que este PS5 lembra? O pareamento e o Jogar de novo vão junto.",
+  "forget_one_q": "Esquecer %s? O pareamento dele vai junto.",
   "set_about": "Sobre",
   "about_version": "Versão %s",
   "about_music": "Música: uma peça original feita para o PS5Upload Play.",
