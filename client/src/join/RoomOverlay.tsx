@@ -5,7 +5,7 @@ import { PingBars } from "../components/PingBars";
 import { RoomChatBox } from "../components/RoomChatBox";
 import { quickText, unread, hideRude } from "../lib/room/chat";
 import { RoomVoice, micAvailability } from "../lib/room/roomVoice";
-import { DEFAULT_PTT_KEY, voiceForTier } from "../lib/room/voice";
+import { DEFAULT_PTT_KEY, releasePttOnLeave, voiceForTier } from "../lib/room/voice";
 import { useTr } from "../state/lang";
 import { readTier } from "./routeTier";
 import { commsRefusedText, useRoomLink, type RoomLink } from "./roomLink";
@@ -79,9 +79,12 @@ export function RoomOverlay({
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    // No key-up arrives once the window is left: let go, or the mic stays open.
+    const undoLeave = releasePttOnLeave(() => voice.hold(false));
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      undoLeave();
     };
   }, [voice, micState]);
   const [now, setNow] = useState(0);
@@ -158,6 +161,7 @@ export function RoomOverlay({
             }}
             onPointerUp={() => voice.hold(false)}
             onPointerLeave={() => voice.hold(false)}
+            onPointerCancel={() => voice.hold(false)}
             data-testid="room-strip-ptt"
           >
             {tr("room_hold_to_talk", undefined, "Hold to talk")}

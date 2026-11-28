@@ -27,6 +27,15 @@ What's new in ps5upload, written for humans.
 - **Docker / self-hosted web UI on your Home Screen:** added to a phone's Home Screen it opens in its own window, with a **Reload** button in the top bar on phones too. After you update the Docker image, a window that was left open reloads itself to the new version (not while a transfer or stream is running). Behind a reverse proxy with a path prefix, the Home Screen icon and name are found too.
 - Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 - Play Together: when a friend's controller does nothing on the PS5 (reported on "Who's using this controller?" on a PS5 on 4.03), the log and the bug report now say whether their presses reached your computer and whether the PS5 took or refused them. A refused press no longer makes the app set up their controller again and again.
+- Play Room voice: closing the room panel while the browser still asks for the microphone no longer leaves the mic on with nothing showing it. Push-to-talk lets go when you switch to another window or tab, and holding ` to talk no longer presses Create on the PS5.
+- Play Room: Remove takes out only the person you asked about. If they left and someone else took their seat while the question was up, nobody is removed.
+- Upload queue: cancelling a row you started by itself no longer starts the rest of the queue.
+- Updates: "Check now" with an update already downloaded keeps it (and "installs when you quit") when the check fails or finds nothing newer. A later pre-release of the same version (rc2 after rc1) is offered.
+- Convert: a queued Convert & install for another console is checked against that console's firmware, not the one on screen. A password entered for a .rar while the queue was stopping now runs.
+- Add a PS5: an address that couldn't be added stays in the box to fix or try again, and an old scan's results no longer show up after you reopen the sheet.
+- Games: Send, Convert and Check copies act only on the selected games you can see; a filter or search no longer leaves hidden ones in the selection.
+- Files: dragging rows in from another tab or the other pane no longer moves this folder's items of the same name, and the drop highlight clears when a drag is let go elsewhere.
+- Remote Play: the delay numbers are right again straight after a reconnect.
 
 ## 13.0.0
 

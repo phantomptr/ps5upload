@@ -2101,6 +2101,8 @@ export class RemotePlayStream {
     const wait = RECONNECT_WAITS_MS[Math.min(this.reconnectTry++, RECONNECT_WAITS_MS.length - 1)];
     this.reconnectTimer = window.setTimeout(() => {
       this.resetMedia();
+      // A new connection, maybe a restarted engine with a new clock: measure it afresh.
+      this.clock.reset();
       this.connect(true);
     }, wait);
   }
@@ -2141,6 +2143,7 @@ export class RemotePlayStream {
     if (this.ended || this.ws) return;
     this.moved = false;
     this.resetMedia();
+    this.clock.reset();
     this.setPhase("starting");
     this.connect(true);
   }

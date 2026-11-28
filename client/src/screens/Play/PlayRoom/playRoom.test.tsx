@@ -9,7 +9,7 @@ import { RoomChatBox } from "../../../components/RoomChatBox";
 import { PingBars } from "../../../components/PingBars";
 import { KnockForm } from "../../../components/RoomsBrowserCore";
 import { readJoinState } from "../playTogetherState";
-import { playerActions } from "./PlayerMenu";
+import { playerActions, stillThatPlayer } from "./PlayerMenu";
 import { closeQuestion, listedText, RoomHeader } from "./RoomHeader";
 import { ApprovalFields, createBody } from "./CreateRoom";
 import { refusalText } from "./useRoomActions";
@@ -110,6 +110,16 @@ describe("Play Room screens", () => {
     expect(playerActions(friend, { ...o, pictureHere: true }).some((a) => a.kind === "give1")).toBe(false);
     expect(playerActions({ ...friend, player: 1, streamSeat: true }, o).some((a) => a.kind === "take1")).toBe(true);
     expect(playerActions({ ...g, status: "left" as const }, o)).toEqual([]);
+  });
+
+  it("Remove acts only on the person it asked about, not whoever has the seat by then", () => {
+    const asked = { id: 7, player: 2 };
+    expect(stillThatPlayer(asked, { id: 7, player: 2, status: "playing" })).toBe(true);
+    // They left and someone else took Player 2 while the question was up.
+    expect(stillThatPlayer(asked, { id: 9, player: 2, status: "playing" })).toBe(false);
+    expect(stillThatPlayer(asked, { id: 7, player: 3, status: "playing" })).toBe(false);
+    expect(stillThatPlayer(asked, { id: 7, player: 2, status: "left" })).toBe(false);
+    expect(stillThatPlayer(asked, null)).toBe(false);
   });
 
   it("create sends only what was set, the password only when long enough", () => {

@@ -24,6 +24,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
 
 import { jobCancel, startTransferRar } from "../api/ps5";
 import { useTransferStore } from "./transfer";
+import { useUploadStore } from "./upload";
 
 const mockedCancel = vi.mocked(jobCancel);
 const mockedStartRar = vi.mocked(startTransferRar);
@@ -75,6 +76,28 @@ describe("one-shot upload — cancel while the start request is in flight", () =
     await vi.advanceTimersByTimeAsync(10);
 
     expect(mockedCancel).toHaveBeenCalledWith("late-job");
+  });
+
+  it("sends the .rar password as it was when Upload was pressed, and again on a retry", async () => {
+    useUploadStore.setState({ rarPassword: "first" });
+    mockedStartRar.mockRejectedValueOnce(new Error("engine busy"));
+    const run = useTransferStore.getState().start({
+      sourceKind: "archive",
+      srcPath: "/src/game.rar",
+      dest: "/data/game",
+      addr: ADDR,
+    });
+    // The draft changes while the start is still looking things up (another console's pick).
+    useUploadStore.setState({ rarPassword: null });
+    await vi.advanceTimersByTimeAsync(10);
+    await run;
+    expect(mockedStartRar.mock.calls[0][3]).toBe("first");
+
+    expect(useTransferStore.getState().retry(ADDR)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mockedStartRar).toHaveBeenCalledTimes(2);
+    expect(mockedStartRar.mock.calls[1][3]).toBe("first");
+    useTransferStore.getState().cancel(ADDR);
   });
 
   it("does not cancel when no one asked it to", async () => {

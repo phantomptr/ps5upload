@@ -2630,6 +2630,20 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     return resumed;
   };
 
+  /** The scope `h`'s run keeps once row `id` is taken out of it (plus `alsoIds`), or undefined
+   *  for a full run. */
+  const scopeWithout = (h: string, id: string, alsoIds: string[] = []) => {
+    const scope = runScope.get(h);
+    if (!scope) return undefined;
+    return {
+      installsOnly: scope.installs,
+      onlyIds: [...[...scope.ids].filter((x) => x !== id), ...alsoIds],
+    };
+  };
+  /** A limited run that takes nothing (startHost would read it as a full run). */
+  const scopeIsEmpty = (again: { installsOnly?: boolean; onlyIds?: string[] } | undefined) =>
+    !!again && !again.installsOnly && (again.onlyIds?.length ?? 0) === 0;
+
   /** After a console's loop was stopped to take one row out of it (Cancel, Pause, Send now):
    *  waits for the engine to let go of the stopped job (it ends at its next shard boundary),
    *  then runs the console again. Starting at once put a second transfer on the console beside
@@ -2663,6 +2677,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       }
       if (stoppingHosts.get(h) === pending) stoppingHosts.delete(h);
       if (hostGen.get(h) !== stoppedGen) return;
+      // A limited run with nothing left in it: the other rows wait for their own Start.
+      if (scopeIsEmpty(pending.again)) return;
       if (nextPendingForHost(get().items, h)) void get().startHost(h, pending.again);
     })();
   };
@@ -3080,8 +3096,12 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           set((s) => ({ items: removeItem(s.items, id) }));
           scheduleSave();
           // Stopping the loop held the console's other waiting items: let them go on.
+          // In the scope the run had: a row started alone doesn't start the rest.
           const h = hostOf(item.addr);
-          if (!job && nextPendingForHost(get().items, h)) void get().startHost(h);
+          const again = scopeWithout(h, id);
+          if (!job && !scopeIsEmpty(again) && nextPendingForHost(get().items, h)) {
+            void get().startHost(h, again);
+          }
         })();
         return;
       }
@@ -3109,9 +3129,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       scheduleSave();
       void discardUploadLeftovers(item, () => get().items);
       // Cancelling a row sent now ends that Send now: the row it paused goes back in line.
-      settleSendNow(h);
+      const resumed = settleSendNow(h);
       // Even with nothing waiting: a Resume while the cancelled job ends must wait for it.
-      if (wasRunning) restartAfterStop(h, item.addr, cancelledJob);
+      // The run goes on in the scope it had: a row started alone doesn't start the rest.
+      if (wasRunning) restartAfterStop(h, item.addr, cancelledJob, scopeWithout(h, id, resumed));
     },
 
     pauseItem(id) {

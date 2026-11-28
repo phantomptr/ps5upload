@@ -106,6 +106,8 @@ import {
 } from "./fsBrowse";
 import {
   archiveFullyExtracted,
+  fsDragNames,
+  fsDragPayload,
   listingIsCurrent,
   planPaste,
   type FsPlace,
@@ -438,7 +440,7 @@ const DRIVES_FRESH_MS = 30_000;
 /** The same for a dialog that says whether something fits on a drive. */
 const DIALOG_FRESH_MS = 5_000;
 
-/** The in-app drag of rows to move them (the row names, as JSON). */
+/** The in-app drag of rows to move them (their folder and names: fsGuards.fsDragPayload). */
 const FS_DRAG_MIME = "application/x-ps5upload-fs-move";
 
 function crumbs(p: string): { label: string; path: string }[] {
@@ -2114,7 +2116,7 @@ export default function FileSystemScreen() {
       ev.preventDefault();
       return;
     }
-    ev.dataTransfer.setData(FS_DRAG_MIME, JSON.stringify(names));
+    ev.dataTransfer.setData(FS_DRAG_MIME, fsDragPayload({ host: hostOf(host), path }, names));
     ev.dataTransfer.effectAllowed = "move";
   };
   const dropProps = (dest: string) => ({
@@ -2130,12 +2132,9 @@ export default function FileSystemScreen() {
       setDropTarget(null);
       if (!raw) return;
       ev.preventDefault();
-      let names: string[];
-      try {
-        names = JSON.parse(raw) as string[];
-      } catch {
-        return;
-      }
+      // Only this pane's own drag: one from another tab or pane names another folder's rows.
+      const names = fsDragNames(raw, { host: hostOf(host), path });
+      if (!names) return;
       const byName = new Map((entries ?? []).map((x) => [x.name, x]));
       const items = names
         .map((n) => byName.get(n))
@@ -5131,6 +5130,8 @@ export default function FileSystemScreen() {
                     draggable={!phone && (canDragOut || dragMoveWorks)}
                     {...(isDir ? dropProps(joinPath(path, e.name)) : {})}
                     onDragStart={dragStart(e, isSelected)}
+                    // A drag let go outside any folder gets no drop or leave: clear the highlight.
+                    onDragEnd={() => setDropTarget(null)}
                     onDoubleClick={(ev) => {
                       if ((ev.target as HTMLElement).closest("input,button"))
                         return;
