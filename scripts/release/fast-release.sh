@@ -161,8 +161,8 @@ if has '^client/'; then
   # Rebuilds the pages; when they were stale the rebuilt ones are committed below and checked again.
   timeout 900 node scripts/check-embedded-pages.mjs >/dev/null 2>&1 || true
 fi
-if [ -n "$(git status --porcelain -- engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad)" ]; then
-  git add engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad
+if [ -n "$(git status --porcelain -- engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms)" ]; then
+  git add engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms
   git commit -q -m "Rebuild the embedded guest and pad pages"
   check embedded-pages-again node scripts/check-embedded-pages.mjs
 fi
