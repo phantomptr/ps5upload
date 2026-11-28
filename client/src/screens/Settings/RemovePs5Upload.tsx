@@ -172,7 +172,30 @@ export async function removePs5UploadFlow(
   if (!ok) return { kind: "cancelled" };
   if (deps.busy(target)) return refusedAnswer({ state: "refused", reason: "busy", error: "", paths: [] }, tr);
 
+  // Asked again now that the answer is in: the question can stay open for a long time, and the
+  // helper has to delete the copies itself, so the real removal cannot run before them. A refusal
+  // here still leaves everything in place.
+  try {
+    const again = await deps.uninstall(target, keepBackups, true);
+    if (again.state === "refused") return refusedAnswer(again, tr);
+  } catch (e) {
+    return fail(e);
+  }
+
   // 2. The copies loaders start at boot, while the helper still runs (it deletes the others).
+  const gone: string[] = [];
+  // Said after any failure from here on: what is already deleted, and what to do.
+  const withGone = (out: { kind: "refused"; message: string }) =>
+    gone.length
+      ? {
+          ...out,
+          message: `${out.message} ${tr(
+            "remove_ps5u_copies_gone",
+            { paths: gone.join(", ") },
+            "Already deleted: {paths}. The helper is still running and the rest of PS5Upload is still on this PS5. Run the removal again to finish. Until then, the deleted copies no longer start the helper at boot.",
+          )}`,
+        }
+      : out;
   if (copies.some((c) => c.place === "payload-manager")) {
     await deps.disableAtBoot(target).catch((e) => {
       log.info("connection", `remove: Payload Manager's boot list not changed on ${target}: ${String(e)}`);
@@ -185,15 +208,16 @@ export async function removePs5UploadFlow(
       } else {
         await deps.fsDelete(target, c.path);
       }
+      gone.push(c.path);
     } catch (e) {
-      return {
+      return withGone({
         kind: "refused",
         message: tr(
           "remove_ps5u_copy_failed",
           { path: c.path, error: e instanceof Error ? e.message : String(e) },
           "Couldn't delete the copy of the helper at {path}: {error}. PS5Upload itself was not removed; try again.",
         ),
-      };
+      });
     }
   }
 
@@ -202,10 +226,10 @@ export async function removePs5UploadFlow(
   try {
     r = await deps.uninstall(target, keepBackups, false);
   } catch (e) {
-    return fail(e);
+    return withGone(fail(e));
   }
-  if (r.state === "refused") return refusedAnswer(r, tr);
-  if (r.state !== "removed") return fail(new Error("unexpected answer"));
+  if (r.state === "refused") return withGone({ kind: "refused", message: refusedMessage(r, tr) });
+  if (r.state !== "removed") return withGone(fail(new Error("unexpected answer")));
   deps.onRemoved(target);
   return { kind: "removed", result: r, copies: copies.length };
 }

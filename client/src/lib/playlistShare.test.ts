@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { PayloadInfo } from "../api/ps5";
 import type { Playlist } from "./playlistOps";
-import { buildPlaylistExport, importedPlaylists, parsePlaylistExport, repoHostOf } from "./playlistShare";
+import {
+  buildPlaylistExport,
+  importedPlaylists,
+  parsePlaylistExport,
+  repoHostOf,
+  withOwnTargetsOnly,
+} from "./playlistShare";
 
 const info = (p: Partial<PayloadInfo>): PayloadInfo =>
   ({ id: "", display_name: "", role: "", description: "", repo_owner: "", repo_name: "", homepage: "", ...p }) as PayloadInfo;
@@ -57,6 +63,26 @@ describe("playlist export", () => {
     expect(doc.playlists).toHaveLength(1);
     expect(doc.playlists[0].steps).toEqual([{ path: "/a.elf", sleepMs: 0 }]);
     expect(doc.customRepos).toEqual([]);
+  });
+
+  it("keeps a step's own address only when it is one of the user's consoles", () => {
+    const theirs = {
+      ...boot,
+      steps: [
+        { path: "/a.elf", sleepMs: 0, ip: "203.0.113.9", port: 4444 },
+        { path: "/b.elf", sleepMs: 0, ip: " 192.168.1.50 ", port: 9021 },
+        { path: "/c.elf", sleepMs: 0, port: 9021 },
+      ],
+    };
+    const { playlists, dropped } = withOwnTargetsOnly([theirs], ["192.168.1.50:9113", ""]);
+    expect(dropped).toBe(1);
+    expect(playlists[0].steps).toEqual([
+      { path: "/a.elf", sleepMs: 0 },
+      { path: "/b.elf", sleepMs: 0, ip: " 192.168.1.50 ", port: 9021 },
+      { path: "/c.elf", sleepMs: 0, port: 9021 },
+    ]);
+    // No consoles here: every address goes.
+    expect(withOwnTargetsOnly([theirs], []).dropped).toBe(2);
   });
 
   it("imports alongside what is here: new ids, names that do not repeat", () => {

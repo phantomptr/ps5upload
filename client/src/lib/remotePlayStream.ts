@@ -1510,6 +1510,7 @@ export class RemotePlayStream {
    *  The session and everyone else's stream go on; back on needs no restart (the engine sends
    *  the headers again and the next keyframe). */
   setPictureHere(on: boolean): void {
+    if (this.ended) return;
     if (on === this.pictureOn) return;
     this.pictureAsked = on;
     this.applyPicture(on);
@@ -1522,6 +1523,9 @@ export class RemotePlayStream {
   }
 
   private applyPicture(on: boolean): void {
+    // Over: nothing is opened again (a new AudioContext and the draw loop would outlive the
+    // stream, with nothing left to close them).
+    if (this.ended) return;
     if (on === this.pictureOn) return;
     this.pictureOn = on;
     if (on) {

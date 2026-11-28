@@ -157,8 +157,8 @@ async function probeSizeNow(
   return size;
 }
 
-/** Opus frames decoded to samples (for the AAC encoder), in order. */
-async function decodeOpus(frames: ReplayFrame[], channels: number, rate: number, t0: number): Promise<AudioData[]> {
+/** Opus frames decoded to samples (for the AAC encoder), in order. Exported for its test. */
+export async function decodeOpus(frames: ReplayFrame[], channels: number, rate: number, t0: number): Promise<AudioData[]> {
   const out: AudioData[] = [];
   let failed: unknown = null;
   const dec = new AudioDecoder({
@@ -167,17 +167,23 @@ async function decodeOpus(frames: ReplayFrame[], channels: number, rate: number,
       failed = e;
     },
   });
-  dec.configure({ codec: "opus", sampleRate: rate, numberOfChannels: channels });
-  for (const f of frames) {
-    dec.decode(new EncodedAudioChunk({ type: "key", timestamp: f.tUs - t0, data: f.data }));
-  }
-  await dec.flush();
-  dec.close();
-  if (failed) {
+  try {
+    dec.configure({ codec: "opus", sampleRate: rate, numberOfChannels: channels });
+    for (const f of frames) {
+      dec.decode(new EncodedAudioChunk({ type: "key", timestamp: f.tUs - t0, data: f.data }));
+    }
+    await dec.flush();
+    if (failed) throw failed;
+    return out;
+  } catch (e) {
+    // flush() rejects (or decode throws) on a bad frame: what was decoded so far is let go.
     for (const d of out) d.close();
-    throw failed;
+    out.length = 0;
+    throw failed ?? e;
+  } finally {
+    // An errored decoder is already closed, and closing it again throws.
+    if (dec.state !== "closed") dec.close();
   }
-  return out;
 }
 
 /** What the stream knows about its video (its decoder's codec string), when it is playing. */
@@ -234,11 +240,19 @@ async function writeMp4(r: Replay, hint: ReplayHint, made: { output: Output | nu
     );
   }
   if (aacSrc && a) {
-    for (const d of await decodeOpus(audioFrames, a.channels, a.rate, t0)) {
-      const s = new AudioSample(d);
-      await aacSrc.add(s);
-      s.close();
-      d.close();
+    const decoded = await decodeOpus(audioFrames, a.channels, a.rate, t0);
+    try {
+      for (const d of decoded) {
+        const s = new AudioSample(d);
+        try {
+          await aacSrc.add(s);
+        } finally {
+          s.close();
+        }
+      }
+    } finally {
+      // Every decoded frame goes, also the ones after a failed add (close twice is fine).
+      for (const d of decoded) d.close();
     }
   } else if (opusSrc && a) {
     for (let i = 0; i < audioFrames.length; i++) {

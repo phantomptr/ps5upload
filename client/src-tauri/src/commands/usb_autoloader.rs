@@ -52,6 +52,10 @@ pub struct UsbDrive {
     free_bytes: u64,
     /// Total bytes (capacity), or 0 when unknown.
     total_bytes: u64,
+    /// The OS says this is a drive built into the computer, not a stick or an external disk
+    /// (macOS only for now). Listed last and marked, so a second internal SSD is not taken for
+    /// the stick. False when the OS did not say.
+    internal: bool,
 }
 
 /// Enumerate currently-mounted removable drives. Tauri command —
@@ -115,13 +119,59 @@ fn enumerate_drives() -> Vec<UsbDrive> {
         }
         let (free, total) = statvfs_or_zero(&p);
         out.push(UsbDrive {
+            internal: mac_volume_is_internal(&p),
             path: p.to_string_lossy().to_string(),
             label: name,
             free_bytes: free,
             total_bytes: total,
         });
     }
+    // Sticks and external disks first (a stable sort: each group keeps its order).
+    out.sort_by_key(|d| d.internal);
     out
+}
+
+/// Whether macOS says the volume at `mount` is on a drive built into the computer. `diskutil`
+/// is asked by its full path with the mount as one argument (no shell). False when it does not
+/// answer (a network share, a disk image it does not know): only a clear "internal" is marked.
+#[cfg(target_os = "macos")]
+fn mac_volume_is_internal(mount: &Path) -> bool {
+    let out = std::process::Command::new("/usr/sbin/diskutil")
+        .args(["info", "-plist"])
+        .arg(mount)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match out {
+        Ok(out) if out.status.success() => {
+            internal_from_diskutil(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => false,
+    }
+}
+
+/// A top-level true/false value of `diskutil info -plist`.
+#[cfg(any(target_os = "macos", test))]
+fn plist_bool(plist: &str, key: &str) -> Option<bool> {
+    let rest = plist
+        .split_once(&format!("<key>{key}</key>"))?
+        .1
+        .trim_start();
+    if rest.starts_with("<true/>") {
+        Some(true)
+    } else if rest.starts_with("<false/>") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Internal only when the answer says so and does not also call it removable or external.
+#[cfg(any(target_os = "macos", test))]
+fn internal_from_diskutil(plist: &str) -> bool {
+    plist_bool(plist, "Internal") == Some(true)
+        && plist_bool(plist, "RemovableMediaOrExternalDevice") != Some(true)
+        && plist_bool(plist, "Ejectable") != Some(true)
 }
 
 #[cfg(target_os = "linux")]
@@ -189,6 +239,7 @@ fn enumerate_drives() -> Vec<UsbDrive> {
                 label: name,
                 free_bytes: free,
                 total_bytes: total,
+                internal: false,
             });
         }
     }
@@ -318,6 +369,7 @@ fn enumerate_drives() -> Vec<UsbDrive> {
                         label,
                         free_bytes: free,
                         total_bytes: total,
+                        internal: false,
                     });
                 }
             }
@@ -715,6 +767,30 @@ pub async fn usb_autoloader_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_built_in_drive_is_told_from_a_stick() {
+        let answer = |internal: &str, external: &str, ejectable: &str| {
+            format!(
+                "<plist version=\"1.0\">\n<dict>\n\t<key>Ejectable</key>\n\t<{ejectable}/>\n\t<key>Internal</key>\n\t<{internal}/>\n\t<key>RemovableMedia</key>\n\t<false/>\n\t<key>RemovableMediaOrExternalDevice</key>\n\t<{external}/>\n</dict>\n</plist>"
+            )
+        };
+        assert!(internal_from_diskutil(&answer("true", "false", "false")));
+        assert!(!internal_from_diskutil(&answer("false", "true", "true")));
+        // An SD card in a built-in reader: internal bus, but it comes out.
+        assert!(!internal_from_diskutil(&answer("true", "true", "true")));
+        assert!(!internal_from_diskutil(&answer("true", "false", "true")));
+        // No answer (a network share): not marked.
+        assert!(!internal_from_diskutil(""));
+        assert!(!internal_from_diskutil(
+            "<key>Internal</key><string>yes</string>"
+        ));
+        assert_eq!(
+            plist_bool(&answer("true", "false", "false"), "RemovableMedia"),
+            Some(false)
+        );
+        assert_eq!(plist_bool("", "Internal"), None);
+    }
 
     struct Temp(PathBuf);
     impl Temp {

@@ -7,6 +7,7 @@
 // steps resolve with no remapping.
 
 import type { PayloadInfo } from "../api/ps5";
+import { hostOf } from "./addr";
 import type { AutoLoaderConfig, Playlist, PlaylistStep } from "./playlistOps";
 
 export const PLAYLIST_EXPORT_FORMAT = "ps5upload-playlists";
@@ -130,6 +131,30 @@ export function parsePlaylistExport(text: string): PlaylistExport {
         displayName: str(r.displayName),
       })),
   };
+}
+
+/** A file from someone else names THEIR consoles: a step's own address is kept only when it is one
+ *  of this user's consoles (`ownHosts`). Any other address goes, with the step's port, so the step
+ *  is sent to the console the playlist is run on and never to a host and port the file chose.
+ *  `dropped` counts the steps changed. */
+export function withOwnTargetsOnly(
+  playlists: Playlist[],
+  ownHosts: readonly string[],
+): { playlists: Playlist[]; dropped: number } {
+  const key = (h: string) => hostOf(h.trim()).toLowerCase();
+  const own = new Set(ownHosts.map(key).filter(Boolean));
+  let dropped = 0;
+  const out = playlists.map((p) => ({
+    ...p,
+    steps: p.steps.map((step) => {
+      const ip = step.ip?.trim();
+      if (!ip || own.has(key(ip))) return step;
+      dropped++;
+      const { ip: _ip, port: _port, ...rest } = step;
+      return rest;
+    }),
+  }));
+  return { playlists: out, dropped };
 }
 
 /** The imported playlists with fresh ids (so nothing here is replaced) and names that do not

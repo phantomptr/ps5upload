@@ -145,3 +145,48 @@ describe("the playlist runner", () => {
     ]);
   });
 });
+
+describe("importing a playlists file", () => {
+  beforeEach(() => {
+    store.clear();
+    usePayloadPlaylistsStore.setState({
+      playlists: [],
+      autoLoader: { enabled: true, playlistId: null, bringUpPlaylistId: null },
+    });
+  });
+
+  it("never turns the auto-loader on, and drops addresses that are not the user's consoles", () => {
+    const out = usePayloadPlaylistsStore.getState().importPlaylists(
+      {
+        format: "ps5upload-playlists",
+        version: 1,
+        exportedAt: 1,
+        playlists: [
+          {
+            id: "theirs",
+            name: "Boot",
+            steps: [
+              { path: "/a.elf", sleepMs: 0, ip: "203.0.113.9", port: 4444 },
+              { path: "/b.elf", sleepMs: 0, ip: "192.168.1.50", port: 9021 },
+            ],
+            continueOnFailure: false,
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        ],
+        autoLoader: { enabled: true, playlistId: "theirs", bringUpPlaylistId: null },
+        customRepos: [],
+      },
+      ["192.168.1.50"],
+    );
+    expect(out).toEqual({ added: 1, dropped: 1 });
+    const s = usePayloadPlaylistsStore.getState();
+    expect(s.playlists[0].steps).toEqual([
+      { path: "/a.elf", sleepMs: 0 },
+      { path: "/b.elf", sleepMs: 0, ip: "192.168.1.50", port: 9021 },
+    ]);
+    // The file's choice of playlist comes in; running it unattended is the user's to turn on.
+    expect(s.autoLoader.playlistId).toBe(s.playlists[0].id);
+    expect(s.autoLoader.enabled).toBe(false);
+  });
+});
