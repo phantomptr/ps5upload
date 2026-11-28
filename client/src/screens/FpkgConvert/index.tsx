@@ -85,6 +85,7 @@ import {
 } from "./RunCard";
 import { outputFor } from "../../lib/outputPlace";
 import { SwapJournals } from "./SwapJournals";
+import { UncheckedPackages } from "./UncheckedPackages";
 import { nameOf, QueueCard } from "./QueueCard";
 import { isRarLaterVolume } from "../../lib/rarVolumes";
 import { AmprEmuTool, amprEmuOffered } from "./AmprEmuTool";
@@ -1408,6 +1409,8 @@ export default function WorkshopScreen() {
             hidden={locked}
             shownTitle={pipeline.phase === "done" && pipeline.swap ? pipeline.swap.titleId : null}
           />
+
+          <UncheckedPackages outputDir={outputDir} />
 
           {error && (
             <Callout tone="error" title={tr("fpkg.error", undefined, "Conversion error")}>

@@ -507,6 +507,83 @@ fn a_build_never_overwrites_an_existing_package() {
     assert_eq!(std::fs::read(&first.path).unwrap(), original);
 }
 
+/// #1002: a build that stopped during its read-back left a whole package under its `.partial`
+/// name. It is told from one that stopped while writing, and checking it alone finishes it.
+#[test]
+fn a_written_but_unchecked_package_is_checked_and_named() {
+    let source_dir = TempDir::new("finish-source");
+    let output_dir = TempDir::new("finish-out");
+    write_tree(source_dir.path());
+    let built = build::build(
+        &BuildRequest::new(source_dir.path(), output_dir.path()),
+        &mut |_| {},
+    )
+    .unwrap();
+    let bytes = std::fs::read(&built.path).unwrap();
+    let partial = output_dir.path().join(format!("{CONTENT_ID}.pkg.partial"));
+    // As the engine's death during Verify leaves it.
+    std::fs::rename(&built.path, &partial).unwrap();
+    assert_eq!(build::final_name_of(&partial), Some(built.path.clone()));
+    assert_eq!(build::final_name_of(&built.path), None);
+    assert_eq!(
+        build::final_name_of(&output_dir.path().join("Game.exfat.partial")),
+        None
+    );
+    assert!(verify::written_in_full(&partial));
+
+    // Stopped while writing: the end is missing, or the header (written last) is.
+    let cut = output_dir.path().join("Cut.pkg.partial");
+    std::fs::write(&cut, &bytes[..bytes.len() - 4096]).unwrap();
+    assert!(!verify::written_in_full(&cut));
+    let headless = output_dir.path().join("Headless.pkg.partial");
+    let mut no_head = bytes.clone();
+    no_head[..0x10000].fill(0);
+    std::fs::write(&headless, &no_head).unwrap();
+    assert!(!verify::written_in_full(&headless));
+    let error = build::finish_written(&cut, DEFAULT_PASSCODE, None, None, &mut |_, _| {})
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("not written to its end"),
+        "{error}"
+    );
+    assert!(cut.exists(), "never removed here");
+
+    // Written whole but with a damaged block: said, and the file stays for the user to decide.
+    let damaged = output_dir.path().join("Damaged.pkg.partial");
+    let mut bad = bytes.clone();
+    bad[0x10000 + 100] ^= 0xFF;
+    std::fs::write(&damaged, &bad).unwrap();
+    assert!(verify::written_in_full(&damaged));
+    let error = build::finish_written(&damaged, DEFAULT_PASSCODE, None, None, &mut |_, _| {})
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("failed verification"), "{error}");
+    assert!(damaged.exists());
+    assert!(!output_dir.path().join("Damaged.pkg").exists());
+
+    let mut seen = 0u64;
+    let report = build::finish_written(&partial, DEFAULT_PASSCODE, None, None, &mut |done, _| {
+        seen = done
+    })
+    .unwrap();
+    assert!(report.verify.ok(), "{}", report.verify);
+    assert_eq!(report.path, built.path);
+    assert_eq!(report.content_id, CONTENT_ID);
+    assert_eq!(report.size, bytes.len() as u64);
+    assert!(seen > 0);
+    assert!(!partial.exists());
+    assert_eq!(std::fs::read(&built.path).unwrap(), bytes);
+
+    // A package already under the final name is never replaced.
+    std::fs::write(&partial, &bytes).unwrap();
+    let error = build::finish_written(&partial, DEFAULT_PASSCODE, None, None, &mut |_, _| {})
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("already exists"), "{error}");
+    assert!(partial.exists());
+}
+
 #[test]
 fn a_source_without_a_content_id_is_refused() {
     let source_dir = TempDir::new("bad-source");

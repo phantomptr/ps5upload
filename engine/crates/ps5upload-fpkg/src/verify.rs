@@ -543,6 +543,28 @@ fn flt_holds(flt: &[u8], count: usize, hash: u64, ino: u64) -> bool {
     })
 }
 
+/// Whether the file at `path` is a package written to its end: its header block is in place (a
+/// streamed build writes it after the last data block), the file is as long as the header says,
+/// and the install metadata closes it. Reads a few hundred kilobytes; says nothing about whether
+/// the blocks are sound, which is what a read-back checks.
+///
+/// What tells a build that stopped during its read-back (hours of writing kept, #1002) from one
+/// that stopped while writing.
+pub fn written_in_full(path: &Path) -> bool {
+    let probe = || -> Result<bool> {
+        let mut file = PkgFile::open(path)?;
+        if file.len() < BLOCK {
+            return Ok(false);
+        }
+        let fih = fih::parse(&file.read_at(0, BLOCK as usize)?)?;
+        if cut_short(&fih, file.len()).is_some() || fih.cnt_offset >= file.len() {
+            return Ok(false);
+        }
+        Ok(si::read(&mut file)?.is_some())
+    };
+    probe().unwrap_or(false)
+}
+
 /// Verify a package without holding it: every block is read and decrypted on demand, and
 /// the data blocks are swept once against `imagedigs` instead of being kept. A 155 GB
 /// package verifies in a few hundred megabytes this way, which is what the engine needs,

@@ -481,6 +481,8 @@ pub fn run() {
             commands::game_inspect_files,
             commands::fpkg_build,
             commands::fpkg_delete,
+            commands::fpkg_finish,
+            commands::fpkg_unchecked,
             commands::fpkg_ampr_emu,
             commands::fpkg_zstd_runtime,
             commands::ps5_smp_emulator,
