@@ -4221,18 +4221,17 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
     // never a stranger from the public Rooms list (or one playing beside one), whom the host let
     // in for this game only. The pass's id stays on the guest: a remove or block takes it back.
     let key = host_key(&console);
-    let stranger = with_party(&key, |p| {
+    // (stranger, already holds a pass for this console's room: the one they showed)
+    let (stranger, holds) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id)
-            .is_none_or(|g| g.meta.stranger())
+            .map_or((true, false), |g| {
+                (g.meta.stranger(), g.meta.friend.is_some())
+            })
     })
-    .unwrap_or(true);
-    let friend = (hello.remember
-        && !by_again
-        && meta.friend.is_none()
-        && hello.resume.is_none()
-        && !stranger)
+    .unwrap_or((true, false));
+    let friend = (hello.remember && !by_again && !holds && hello.resume.is_none() && !stranger)
         .then(|| crate::join_friends::issue(&console, &name, inbox))
         .flatten()
         .map(|(fid, pass)| {
@@ -4875,9 +4874,11 @@ async fn ask<S: GuestSocket>(
     };
     let household = household_ps5(client, ip);
     let away = host_device_away(&console);
-    // A pass is for one console's room: no proof in another's.
+    // A pass is for one console's room: no proof in another's, and it is not this guest's pass
+    // here (a remove takes back only a pass of this room; a new one may be given).
     if meta.proof.as_ref().is_some_and(|p| p.console != key) {
         meta.proof = None;
+        meta.friend = None;
     }
     // No proof, and a name that reads like a friend's, from a way in where anyone can type a
     // name (Rooms, Friends, Nearby): the host is told. Not for an invite (the host handed it to
