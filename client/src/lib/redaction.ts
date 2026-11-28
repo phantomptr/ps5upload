@@ -9,38 +9,42 @@ export interface Redactor {
   text(s: string): string;
 }
 
-const SECRET_KEYS = [
-  "pairing_key",
-  "psk",
+const SECRET_NAMES = new Set(["key", "pass", "pwd", "auth", "sig", "streamid", "invite", "pin", "morning", "psk"]);
+const SECRET_ENDS = [
+  "_key",
+  "-key",
+  "apikey",
   "token",
-  "access_token",
-  "refresh_token",
-  "rp_key",
-  "regist_key",
-  "account_id",
-  "psn_account_id",
-  "secret",
   "password",
-  "wake_credential",
-  "wake_regist_key",
-  "wake_rp_key",
-  "pin",
-  "morning",
+  "passwd",
   "passcode",
+  "secret",
   "credential",
-  "launch_token",
-  "stream_key",
-  "pad_token",
-].join("|");
-// `"key": "` up to where the value starts. The value's end is found by reading it (below), not by
-// the pattern: "everything up to the next quote" stopped at a quote the value escapes (`\"`) and
-// left the rest of a secret in the report. The desktop builder reads values the same way
-// (client/src-tauri/src/commands/redact_json.rs).
+  "signature",
+  "authorization",
+  "account_id",
+  "_pin",
+];
+
+/** This name holds a secret (`stream_key`, `X-Api-Key`, `access_token`, `password`, `invite`…).
+ *  The engine's rule, name for name (ps5upload-core secret_text.rs `is_secret_name`), and the
+ *  desktop builder's (redact_json.rs): a list of our own fields missed `api_key`, `invite` and
+ *  whatever a library's error quotes. */
+export function isSecretName(name: string): boolean {
+  const n = name.toLowerCase();
+  return SECRET_NAMES.has(n) || SECRET_ENDS.some((end) => n.endsWith(end));
+}
+
+// `"name": "` up to where the value starts, for any name (letters, digits, `_`, `-`). The value's
+// end is found by reading it (below), not by the pattern: "everything up to the next quote"
+// stopped at a quote the value escapes (`\"`) and left the rest of a secret in the report. The
+// desktop builder reads values the same way (client/src-tauri/src/commands/redact_json.rs).
 const WS = "[ \\t\\n\\f\\r]*";
-const SECRET_JSON_OPEN = new RegExp(`"(?:${SECRET_KEYS})"${WS}:${WS}"`, "gi");
+const NAME = "[A-Za-z0-9_-]+";
+const JSON_OPEN = new RegExp(`"(${NAME})"${WS}:${WS}"`, "g");
 // The same, inside JSON stored as a string (localStorage values): `\"key\":\"value\"`.
-const SECRET_JSON_ESCAPED_OPEN = new RegExp(`\\\\"(?:${SECRET_KEYS})\\\\"${WS}:${WS}\\\\"`, "gi");
-const SERIAL_JSON_OPEN = new RegExp(`"serial"${WS}:${WS}"`, "gi");
+const JSON_ESCAPED_OPEN = new RegExp(`\\\\"(${NAME})\\\\"${WS}:${WS}\\\\"`, "g");
+const isSerialName = (name: string) => name.toLowerCase() === "serial";
 
 /** Where a JSON string value that starts at `from` ends: its first quote that no backslash
  *  escapes (`\"` stays inside, `\\"` ends it). A value cut short ends at the line's end. */
@@ -86,10 +90,11 @@ function escapedValueEnd(s: string, from: number): number {
   return s.length;
 }
 
-/** Every value that follows a match of `open` becomes `to`. */
+/** Every value that follows a match of `open` whose name `keys` accepts becomes `to`. */
 function replaceJsonValues(
   s: string,
   open: RegExp,
+  keys: (name: string) => boolean,
   to: string,
   valueEnd: (s: string, from: number) => number,
 ): string {
@@ -97,6 +102,11 @@ function replaceJsonValues(
   let out = "";
   let cursor = 0;
   for (let m = open.exec(s); m; m = open.exec(s)) {
+    if (!keys(m[1])) {
+      // Not this field: the next one may start at this one's value (`"a":"token":"x"`).
+      open.lastIndex = m.index + 1;
+      continue;
+    }
     const start = m.index + m[0].length;
     const end = Math.min(valueEnd(s, start), s.length);
     out += s.slice(cursor, start) + to;
@@ -106,7 +116,112 @@ function replaceJsonValues(
   return out + s.slice(cursor);
 }
 
-const SECRET_KV = new RegExp(`\\b((?:${SECRET_KEYS})=)([^\\s&"]+)`, "gi");
+const code = (ch: string) => ch.charCodeAt(0);
+const isDigit = (c: number) => c >= code("0") && c <= code("9");
+const isAlpha = (c: number) => (c >= code("A") && c <= code("Z")) || (c >= code("a") && c <= code("z"));
+const isHex = (c: number) => isDigit(c) || (c >= code("A") && c <= code("F")) || (c >= code("a") && c <= code("f"));
+const isWord = (c: number) => isDigit(c) || isAlpha(c) || c === code("_");
+const isNameChar = (c: number) => isWord(c) || c === code("-");
+const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+
+/** `name=value` with a secret name (`token=…`, `?invite=…&api_key=…`): the value, up to
+ *  whitespace, `&` or `"`, becomes `to`. */
+function replaceKvValues(s: string, to: string): string {
+  let out = "";
+  let cursor = 0;
+  let i = s.indexOf("=");
+  while (i !== -1) {
+    let start = i;
+    while (start > cursor && isNameChar(s.charCodeAt(start - 1))) start -= 1;
+    const vstart = i + 1;
+    let vend = vstart;
+    while (vend < s.length) {
+      const c = s.charCodeAt(vend);
+      if (isSpace(c) || c === code("&") || c === code('"')) break;
+      vend += 1;
+    }
+    if (vend > vstart && isSecretName(s.slice(start, i))) {
+      out += s.slice(cursor, vstart) + to;
+      cursor = vend;
+      i = s.indexOf("=", vend);
+    } else {
+      i = s.indexOf("=", i + 1);
+    }
+  }
+  return out + s.slice(cursor);
+}
+
+/** `scheme://user:password@host`: what stands before the `@` becomes `to`. The address part of
+ *  a URL ends at `/`, `?`, `#`, whitespace, a quote, `<`, `>` or a backtick. */
+function replaceUrlUserinfo(s: string, to: string): string {
+  let out = "";
+  let cursor = 0;
+  let from = 0;
+  for (let at = s.indexOf("://", from); at !== -1; at = s.indexOf("://", from)) {
+    const start = at + 3;
+    let end = start;
+    let sign = -1;
+    while (end < s.length && !isSpace(s.charCodeAt(end)) && !"/?#\"'<>`".includes(s[end])) {
+      if (s[end] === "@") sign = end;
+      end += 1;
+    }
+    if (sign > start) {
+      out += s.slice(cursor, start) + to;
+      cursor = sign;
+    }
+    from = end;
+  }
+  return out + s.slice(cursor);
+}
+
+/** An IPv6 address as text: eight groups of one to four hex digits, or fewer around one `::`. */
+function isIpv6(c: string): boolean {
+  const groups = (side: string): number => {
+    if (side === "") return 0;
+    const g = side.split(":");
+    return g.every((x) => /^[0-9a-fA-F]{1,4}$/.test(x)) ? g.length : -1;
+  };
+  const at = c.indexOf("::");
+  if (at === -1) return groups(c) === 8;
+  const right = c.slice(at + 2);
+  if (right.includes("::")) return false;
+  const l = groups(c.slice(0, at));
+  const r = groups(right);
+  return l >= 0 && r >= 0 && l + r >= 1 && l + r <= 7;
+}
+
+/** An IPv6 address with no brackets around it (`fe80::1c2:3ff`, `2001:db8::1`), not inside a
+ *  longer word, becomes what `name` gives for it. One colon before or after the address is the
+ *  text's own (`addr:fe80::1`, `fe80::1: refused`); clock times and MAC addresses have too few
+ *  groups to be one. */
+function replaceBareIpv6(s: string, name: (addr: string) => string): string {
+  const inRun = (c: number) => isHex(c) || c === code(":");
+  let out = "";
+  let cursor = 0;
+  let i = 0;
+  while (i < s.length) {
+    if (!inRun(s.charCodeAt(i))) {
+      i += 1;
+      continue;
+    }
+    let start = i;
+    while (i < s.length && inRun(s.charCodeAt(i))) i += 1;
+    let end = i;
+    if (end - start >= 2 && s[start] === ":" && s[start + 1] !== ":") start += 1;
+    if (end - start >= 2 && s[end - 1] === ":" && s[end - 2] !== ":") end -= 1;
+    // Not the start of a dotted IPv4 tail (`::ffff:192.0.2.1`): that part is an IPv4 address.
+    const bounded =
+      (start === 0 || !isWord(s.charCodeAt(start - 1))) &&
+      (end === s.length ||
+        !(isWord(s.charCodeAt(end)) || (s[end] === "." && end + 1 < s.length && isDigit(s.charCodeAt(end + 1)))));
+    if (bounded && isIpv6(s.slice(start, end))) {
+      out += s.slice(cursor, start) + name(s.slice(start, end));
+      cursor = end;
+    }
+  }
+  return out + s.slice(cursor);
+}
+
 // A pairing PIN after the word PIN, in any spelling a log has used: "Remote Play PIN: 14928144",
 // "pin":"14928144", "pin": 14928144. Helpers before 11.5 wrote it to stderr.log.
 const PIN = /(^|[^A-Za-z0-9_])(pin)([:="\\ \t]{1,8})(\d{4,})/gi;
@@ -133,17 +248,18 @@ export function createRedactor(opts: { redact: boolean }): Redactor {
   return {
     text(s: string): string {
       let out = s.replace(PIN, "$1$2$3<removed>");
-      out = replaceJsonValues(out, SECRET_JSON_OPEN, "<removed>", plainValueEnd);
-      out = replaceJsonValues(out, SECRET_JSON_ESCAPED_OPEN, "<removed>", escapedValueEnd);
-      out = out.replace(SECRET_KV, "$1<removed>");
+      out = replaceUrlUserinfo(out, "<removed>");
+      out = replaceJsonValues(out, JSON_OPEN, isSecretName, "<removed>", plainValueEnd);
+      out = replaceJsonValues(out, JSON_ESCAPED_OPEN, isSecretName, "<removed>", escapedValueEnd);
+      out = replaceKvValues(out, "<removed>");
       if (!opts.redact) return out;
-      out = replaceJsonValues(out, SERIAL_JSON_OPEN, "<serial>", plainValueEnd)
+      out = replaceJsonValues(out, JSON_OPEN, isSerialName, "<serial>", plainValueEnd)
         .replace(HOME_WIN, "~")
         .replace(HOME_POSIX, "~")
         .replace(MAC, "<mac>")
-        .replace(IPV6_BRACKETED, (_m, a: string) => `[${ip(a)}]`)
-        .replace(IPV4, (_m, pre: string, a: string) => `${pre}${ip(a)}`);
-      return out;
+        .replace(IPV6_BRACKETED, (_m, a: string) => `[${ip(a)}]`);
+      out = replaceBareIpv6(out, ip);
+      return out.replace(IPV4, (_m, pre: string, a: string) => `${pre}${ip(a)}`);
     },
   };
 }

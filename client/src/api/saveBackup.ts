@@ -130,6 +130,9 @@ export interface ServerBackupSettings {
   hosts: string[];
   /** Console users to back up; empty: every user. */
   users: number[];
+  /** Console users left out, whatever `users` says: "every user but these" without a list of
+   *  everyone else on every console. An engine before 13.0.3 leaves it out. */
+  users_skip?: number[];
   /** A drive in the PS5 itself (`/data` internal, `/mnt/ext0` M.2, `/mnt/usb0` USB) that also
    *  gets a copy of each backup (#885); "" for none. An engine before 12.6.16 leaves it out. */
   console_drive?: string;

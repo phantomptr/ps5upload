@@ -12,23 +12,44 @@ import type { RoomBody } from "../lib/room/room";
 export type RoomDraft = RoomBody & { password_remove?: boolean };
 
 interface RoomDraftState {
-  /** Only what the host changed (the engine fills the rest from its saved room). */
+  /** The console (its address) the form is for; "" before one is picked. */
+  host: string;
+  /** The shown console's draft: only what the host changed (the engine fills the rest from its
+   *  saved room). */
   draft: RoomDraft;
+  /** Each console's own draft: what was typed for one PS5 never opens another's room. */
+  drafts: Record<string, RoomDraft>;
+  /** The form now shows this console: `draft` is its own. */
+  use: (host: string) => void;
   set: (patch: RoomDraft) => void;
   /** The draft for the open, once; cleared after. */
   take: () => RoomDraft | null;
-  clear: () => void;
+  /** Forgets a console's draft (the shown one when none is named). */
+  clear: (host?: string) => void;
 }
 
 export const useRoomDraft = create<RoomDraftState>((set, get) => ({
+  host: "",
   draft: {},
-  set: (patch) => set((s) => ({ draft: { ...s.draft, ...patch } })),
+  drafts: {},
+  use: (host) => set((s) => (s.host === host ? s : { host, draft: s.drafts[host] ?? {} })),
+  set: (patch) =>
+    set((s) => {
+      const draft = { ...s.draft, ...patch };
+      return { draft, drafts: { ...s.drafts, [s.host]: draft } };
+    }),
   take: () => {
     const d = get().draft;
-    set({ draft: {} });
+    get().clear();
     return Object.keys(d).length ? d : null;
   },
-  clear: () => set({ draft: {} }),
+  clear: (host) =>
+    set((s) => {
+      const key = host ?? s.host;
+      const drafts = { ...s.drafts };
+      delete drafts[key];
+      return key === s.host ? { draft: {}, drafts } : { drafts };
+    }),
 }));
 
 /** The first time a room goes Public on this device, one confirm (design 5.1); never again. */

@@ -87,6 +87,14 @@ export function moveRetryDest(m: LibraryMoveState | null): string | null {
 const running = (m: LibraryMoveState | null) =>
   m?.phase === "copying" || m?.phase === "deleting";
 
+/** A stopped copy's answer: the engine's `cancelled` (its 409 for `/api/ps5/fs/copy`), or the
+ *  helper's own `fs_copy_cancelled`. The whole message, not a word in it: a failure that names a
+ *  path with "cancelled" in it is a failure. */
+export function isCopyCancelled(msg: string): boolean {
+  const m = msg.trim();
+  return m === "cancelled" || m === "fs_copy_cancelled";
+}
+
 /** What the run needs from the app. Injected so it is testable without a console. */
 export interface LibraryMoveDeps {
   copy: (addr: string, from: string, to: string, opId: number) => Promise<void>;
@@ -94,6 +102,7 @@ export interface LibraryMoveDeps {
     addr: string,
     opId: number,
   ) => Promise<{ bytes_copied: number; total_bytes: number }>;
+  /** `false`: the console had no such copy to stop (not started there yet, or over). */
   opCancel: (addr: string, opId: number) => Promise<unknown>;
   /** Removes the source after a good copy (with its own retries). */
   deleteSource: (
@@ -203,13 +212,19 @@ export async function runLibraryMove(
     }
   })();
   const stopWatcher = (async () => {
+    let warned = false;
     while (!copyDone) {
       if (now()?.stopRequested) {
-        // Best effort: the helper's copy checks the flag between buffers.
-        await deps
-          .opCancel(addr, opId)
-          .catch((e) => console.warn("fsOpCancel (library move) failed:", e));
-        return;
+        // The helper's copy checks the flag between buffers. A Stop pressed before the console
+        // knows the copy finds nothing to stop (`false`): one try was then lost, the copy ran
+        // to its end and the source was removed. So it is asked again until it takes or the
+        // copy ends.
+        const took = await deps.opCancel(addr, opId).catch((e) => {
+          if (!warned) console.warn("fsOpCancel (library move) failed (will retry):", e);
+          warned = true;
+          return false;
+        });
+        if (took !== false) return;
       }
       await deps.sleep(200);
     }
@@ -228,7 +243,7 @@ export async function runLibraryMove(
     const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
     // The helper answers a stopped copy with "cancelled": the user's Stop, not a failure.
     end(
-      msg.includes("cancelled")
+      isCopyCancelled(msg)
         ? { phase: "cancelled", error: null }
         : { phase: "copy-failed", error: msg },
     );

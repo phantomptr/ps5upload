@@ -1316,6 +1316,7 @@ pub(crate) fn plan_share_host(
     let mut copies = copies;
     let pick = Pick {
         users: &p.s.users,
+        users_skip: &p.s.users_skip,
         title,
         settle,
         running: &running,

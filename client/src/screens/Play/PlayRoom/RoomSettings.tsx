@@ -3,6 +3,8 @@ import { Settings2 } from "lucide-react";
 
 import { Button, Input, Toggle } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
+import { nameProblem } from "../../../lib/room/names";
+import { nameProblemText } from "../../../lib/room/nameText";
 import { historyApi, peopleIn, sizeChoices, type RecentPlayer, type RoomInfo, type Visibility } from "../../../lib/room/room";
 import { useTr } from "../../../state/lang";
 import type { JoinHostState } from "../playTogetherState";
@@ -87,28 +89,28 @@ export function RoomSettings({
             </p>
           )}
           {state.roomSaved && (
-            <Input
+            <NameField
               label={tr("room_your_name", undefined, "Your name")}
-              defaultValue={state.roomSaved.player ?? ""}
+              saved={state.roomSaved.player ?? ""}
               placeholder={state.roomSaved.playerDefault}
               maxLength={24}
               hint={tr("room_your_name_hint", undefined, "What people in your room see you as.")}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                if (v !== (state.roomSaved?.player ?? "")) set({ player: v });
+              // As on "Create a Play Room": an empty one goes back to the default.
+              emptyOk
+              problem={(v) => {
+                const issue = nameProblem(v, 1, 24);
+                return issue ? nameProblemText(tr, issue, false) : null;
               }}
-              data-testid="room-settings-player-name"
+              onSave={(v) => actions.update({ player: v })}
+              testId="room-settings-player-name"
             />
           )}
-          <Input
+          <NameField
             label={tr("room_name", undefined, "Name")}
-            defaultValue={room.name}
+            saved={room.name}
             maxLength={40}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              if (v && v !== room.name) set({ name: v });
-            }}
-            data-testid="room-settings-name"
+            onSave={(v) => actions.update({ name: v })}
+            testId="room-settings-name"
           />
           <ChoiceRow
             label={tr("room_size", undefined, "Size")}
@@ -185,6 +187,68 @@ export function RoomSettings({
       )}
       {dialog}
     </section>
+  );
+}
+
+/** What leaving a name field saves: the typed text, trimmed. Null (nothing): the field was not
+ *  typed in, says what is saved already, can't be used, or is empty where a name is needed. */
+export function nameToSave(typed: string | null, saved: string, opts: { emptyOk?: boolean; bad?: boolean } = {}): string | null {
+  if (typed === null || opts.bad) return null;
+  const v = typed.trim();
+  return v === saved || (!v && !opts.emptyOk) ? null : v;
+}
+
+/**
+ * A name saved when its field is left, and only when it was typed in. The field shows the
+ * engine's name until then: left as it was shown, it used to write the name it first showed
+ * over a newer one of the engine's (changed from another window, or by the engine itself).
+ */
+function NameField({
+  label,
+  saved,
+  placeholder,
+  maxLength,
+  hint,
+  emptyOk,
+  problem,
+  onSave,
+  testId,
+}: {
+  label: string;
+  saved: string;
+  placeholder?: string;
+  maxLength: number;
+  hint?: string;
+  emptyOk?: boolean;
+  /** Why this text can't be the name, in words; null when it can. */
+  problem?: (v: string) => string | null;
+  onSave: (v: string) => Promise<unknown>;
+  testId: string;
+}) {
+  // What is being typed; null: nothing, the field shows what is saved.
+  const [typed, setTyped] = useState<string | null>(null);
+  const issue = typed?.trim() ? (problem?.(typed) ?? null) : null;
+  return (
+    <Input
+      label={label}
+      value={typed ?? saved}
+      placeholder={placeholder}
+      maxLength={maxLength}
+      hint={hint}
+      error={issue ?? undefined}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => {
+        const v = nameToSave(typed, saved, { emptyOk, bad: !!issue });
+        if (v === null) {
+          // One that can't be used stays, with why, to be fixed.
+          if (!issue) setTyped(null);
+          return;
+        }
+        // Shown as typed until the engine has it (or refuses: then its own name shows again).
+        void onSave(v).finally(() => setTyped(null));
+      }}
+      data-testid={testId}
+    />
   );
 }
 

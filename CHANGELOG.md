@@ -40,6 +40,14 @@ What's new in ps5upload, written for humans.
 - Games: Send, Convert and Check copies act only on the selected games you can see; a filter or search no longer leaves hidden ones in the selection.
 - Files: dragging rows in from another tab or the other pane no longer moves this folder's items of the same name, and the drop highlight clears when a drag is let go elsewhere.
 - Remote Play: the delay numbers are right again straight after a reconnect.
+- Play Room: what you set on "Create a Play Room" for one PS5 (name, password, Public) is used for that PS5's room only. After a stream that didn't start, the next room, on that PS5 or another, no longer opened with those settings. The form keeps what you typed per PS5, starts from that PS5's own last room, and no longer puts an older language or region over a newer one.
+- Play Room settings: leaving the name field without typing no longer writes an old name over a newer one, and "Your name" is checked there as it is when you create a room. In Settings › Play Room, a switch the engine refuses goes back to what it was.
+- Report a problem: the crash report zip made with one click now has keys, passwords, addresses and your user folder's name taken out, as the full bug report has.
+- Bug reports and logs hide more: any field named like a key, token, password or invite (not only the ones PS5Upload knew by name), the user and password in an address like `smb://user:password@nas`, invite and token values in links, and IPv6 addresses written without brackets.
+- Games: Stop on a move pressed in its first moment is no longer lost (the copy ran to the end and the original was removed). An error that only has the word "cancelled" in a folder's name shows as the failure it is.
+- Save backups to a network share: unticking one user while "every user" was on no longer stops backing up the users of your other PS5s. Only that user is left out.
+- An install that could not be confirmed (the job was lost, or the PS5 fetched nothing) shows in Activity as unconfirmed, not as done.
+- Saves: making a backup zip only reads the temporary folder the app made for it.
 
 ## 13.0.1
 

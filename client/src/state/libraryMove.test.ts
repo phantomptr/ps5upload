@@ -105,6 +105,42 @@ describe("runLibraryMove", () => {
     expect(c.calls).not.toContain("delete");
   });
 
+  it("a stop the console did not know the copy for yet is asked again until it takes", async () => {
+    const c = console_();
+    let asked = 0;
+    c.deps.opCancel = async () => {
+      asked += 1;
+      c.calls.push("cancel");
+      // Twice too early (no such copy on the console yet), once refused outright, then taken.
+      if (asked === 3) throw new Error("engine unreachable");
+      return asked >= 4;
+    };
+    const p = run(c);
+    await settle(() => state()?.phase === "copying");
+    stopLibraryMove(KEY);
+    await settle(() => asked >= 4);
+    expect(asked).toBe(4);
+    // Taken: no more asking.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toBe(4);
+    c.finishCopy(new Error("cancelled"));
+    await p;
+    expect(state()?.phase).toBe("cancelled");
+    expect(c.calls).not.toContain("delete");
+  });
+
+  it("an error that only has the word cancelled in it is a failed copy", async () => {
+    const c = console_();
+    const p = run(c);
+    c.finishCopy(new Error("fs_copy_open_failed: /data/homebrew/cancelled-run/eboot.bin"));
+    await p;
+    expect(state()).toMatchObject({
+      phase: "copy-failed",
+      error: "fs_copy_open_failed: /data/homebrew/cancelled-run/eboot.bin",
+    });
+    expect(c.calls).not.toContain("delete");
+  });
+
   it("says so when the copy landed but the source could not be removed", async () => {
     const c = console_();
     c.deps.deleteSource = async () => ({
