@@ -54,7 +54,7 @@ export function RoomsPage() {
             {/* Every language the apps have; the site's own choice is used when one was made there. */}
             <select
               className="rounded-lg border border-white/15 bg-black px-2 py-1 text-xs text-white"
-              aria-label="Language"
+              aria-label={tr("cw_settings_language", undefined, "Language")}
               value={typeof document === "undefined" ? "en" : document.documentElement.lang || "en"}
               onChange={(e) => choosePageLang(e.target.value)}
               data-testid="rooms-lang"

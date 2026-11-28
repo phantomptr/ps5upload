@@ -275,8 +275,12 @@ pub fn client_ip(c: &Config, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
     if !c.trusted_proxies.iter().any(|p| p.contains(peer)) {
         return peer;
     }
+    // The last line of the header (a proxy may add its own line instead of extending the
+    // client's), and its last entry.
     headers
-        .get(c.client_ip_header.as_str())
+        .get_all(c.client_ip_header.as_str())
+        .iter()
+        .next_back()
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.rsplit(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok())

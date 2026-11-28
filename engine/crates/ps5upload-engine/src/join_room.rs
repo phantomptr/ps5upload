@@ -705,6 +705,8 @@ pub(crate) enum PwCheck {
 }
 
 static PW_TRIES_ALL: Mutex<Option<PwTries>> = Mutex::new(None);
+/// Signalled when a password check ends (the next one for that guesser may start).
+static PW_CHECKED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn prune(q: &mut VecDeque<Instant>, now: Instant) {
     while q
@@ -765,16 +767,25 @@ pub(crate) fn check_password(
     }
     let key = who.limit_key();
     let mut g = PW_TRIES_ALL.lock().unwrap_or_else(|e| e.into_inner());
-    let t = g.get_or_insert_with(PwTries::default);
-    if let Some(s) = t.wait(&key, now) {
-        return PwCheck::LockedOut(s);
-    }
     let Some(pw) = given.filter(|p| !p.is_empty()) else {
-        return PwCheck::Missing;
+        let t = g.get_or_insert_with(PwTries::default);
+        return match t.wait(&key, now) {
+            Some(s) => PwCheck::LockedOut(s),
+            None => PwCheck::Missing,
+        };
     };
-    // This key's guess is checked already: wait for its answer (it may be the one that locks).
-    if !t.checking.insert(key.clone()) {
-        return PwCheck::LockedOut(1);
+    // One check at a time per guesser: the next waits its turn (a household knocking together
+    // from one address all get in), and sees the lockout if the one before it was the last
+    // wrong guess allowed.
+    loop {
+        let t = g.get_or_insert_with(PwTries::default);
+        if let Some(s) = t.wait(&key, now) {
+            return PwCheck::LockedOut(s);
+        }
+        if t.checking.insert(key.clone()) {
+            break;
+        }
+        g = PW_CHECKED.wait(g).unwrap_or_else(|e| e.into_inner());
     }
     // Off the locks: PBKDF2 takes a while, and the room's secrets are read with the parties
     // locked (every view says whether a password is set), so the hash is checked on a copy.
@@ -784,6 +795,7 @@ pub(crate) fn check_password(
     let mut g = PW_TRIES_ALL.lock().unwrap_or_else(|e| e.into_inner());
     let t = g.get_or_insert_with(PwTries::default);
     t.checking.remove(&key);
+    PW_CHECKED.notify_all();
     if ok {
         PwCheck::Ok
     } else {

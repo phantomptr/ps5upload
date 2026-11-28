@@ -280,6 +280,12 @@ void cq_saved(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
+void cq_unsaved(void) {
+    pthread_mutex_lock(&g_mu);
+    g_dirty = 1;
+    pthread_mutex_unlock(&g_mu);
+}
+
 static const char *state_name(uint8_t s) {
     switch (s) {
     case CQ_PENDING: return "pending";
