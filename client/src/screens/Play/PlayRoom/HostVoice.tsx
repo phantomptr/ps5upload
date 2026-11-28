@@ -5,7 +5,7 @@ import { Button } from "../../../components";
 import { commsRefusedText, useRoomLink } from "../../../join/roomLink";
 import { hostRoom } from "../../../lib/room/hostRoom";
 import { RoomVoice } from "../../../lib/room/roomVoice";
-import { DEFAULT_PTT_KEY } from "../../../lib/room/voice";
+import { DEFAULT_PTT_KEY, releasePttOnLeave, setPttKeyInUse } from "../../../lib/room/voice";
 import { useTr } from "../../../state/lang";
 
 /**
@@ -36,11 +36,22 @@ export function HostVoice({ ensureNotice, voiceMode }: { ensureNotice: () => Pro
     const up = (e: KeyboardEvent) => e.code === DEFAULT_PTT_KEY && voice.hold(false);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    // No key-up arrives once the window is left: let go, or the mic stays open.
+    const undoLeave = releasePttOnLeave(() => voice.hold(false));
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      undoLeave();
     };
   }, [voice, mic]);
+  // While push-to-talk is on, its key is the voice's: the stream's keyboard controller leaves it
+  // alone (the backquote is Create there).
+  const pttOn = voiceMode !== "off" && mic === "live" && (voice.talk.room === "ptt" || voice.talk.how === "ptt");
+  useEffect(() => {
+    if (!pttOn) return;
+    setPttKeyInUse(DEFAULT_PTT_KEY);
+    return () => setPttKeyInUse(null);
+  }, [pttOn]);
   const [stats, setStats] = useState({ inKbps: 0, outKbps: 0 });
   useEffect(() => {
     const t = setInterval(() => setStats(voice.meter.read()), 1000);
@@ -69,6 +80,7 @@ export function HostVoice({ ensureNotice, voiceMode }: { ensureNotice: () => Pro
             onPointerDown={() => voice.hold(true)}
             onPointerUp={() => voice.hold(false)}
             onPointerLeave={() => voice.hold(false)}
+            onPointerCancel={() => voice.hold(false)}
             data-testid="room-host-ptt"
           >
             {tr("room_hold_to_talk", undefined, "Hold to talk")}

@@ -61,6 +61,16 @@ describe("ClockSync", () => {
     expect(c.offsetMs).toBe(5000);
   });
 
+  it("starts over after a reset (a new connection, maybe a restarted engine)", () => {
+    const c = new ClockSync();
+    c.push(1000, (1000 + 5000) * 1000, 1002);
+    c.reset();
+    expect(c.offsetMs).toBeNull();
+    // The quick old sample no longer outdoes the new engine's clock.
+    c.push(3000, (3000 + 70) * 1000, 3040);
+    expect(c.offsetMs).toBe(50);
+  });
+
   it("ignores a pong from an engine that sends no clock", () => {
     const c = new ClockSync();
     c.push(1000, undefined, 1002);
