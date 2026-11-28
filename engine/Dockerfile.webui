@@ -75,6 +75,8 @@ COPY AUTOMATION.md API.md MCP.md ./
 COPY payload/ ./payload/
 # The built-in Play Together hub serves the website's Share page (src/builtin_hub.rs).
 COPY site/share/index.html ./site/share/index.html
+# The Support & Thanks API embeds the same lists as the desktop Thanks page (src/support_api.rs).
+COPY client/src/data/supporters.json client/src/data/support.json ./client/src/data/
 WORKDIR /build/engine
 
 # Populate the webui/ embed directory from the frontend build output.
