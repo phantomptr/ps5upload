@@ -34,6 +34,9 @@ What's new in ps5upload, written for humans.
 - PS5Upload Play gives the microphone back while the app is in the background, and takes it again when you return.
 - Minion › Settings › Tailscale: a device that is turned away later ("tried to reach this PS5") now shows up without reloading the page, and Create (refresh) reads Tailscale again.
 - Minion: after the helper restarts (the "reload" banner), Fan, Devices and Cheats stop asking the PS5 every few seconds.
+
+## 13.0.3
+
 - **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
 - **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
 - Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).
