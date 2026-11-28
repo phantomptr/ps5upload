@@ -20,12 +20,69 @@ import {
   streamRefusal,
   ps5SendMbps,
   flowLogText,
+  nextPlaneMode,
+  pageLogText,
+  StallMeter,
+  writtenRowsText,
 } from "./remotePlayStream";
 
 describe("flowLogText (#972)", () => {
   it("says what the PS5 sent and what was skipped for a slow page", () => {
     expect(flowLogText(60, 0)).toBe("PS5 sent 60 frames/s, skipped for a slow page 0");
     expect(flowLogText(null, null)).toBe("PS5 frames ?/s, page skips ?");
+  });
+});
+
+describe("nextPlaneMode (#996)", () => {
+  const none = new Set<"visible" | "coded" | "padded">();
+  it("tries the coded frame first when it is larger than the picture, then padded rows", () => {
+    expect(nextPlaneMode("visible", true, 1920, none)).toBe("coded");
+    expect(nextPlaneMode("coded", true, 1920, new Set(["coded"]))).toBe("padded");
+    expect(nextPlaneMode("padded", true, 1920, new Set(["coded", "padded"]))).toBeNull();
+  });
+  it("goes to padded rows when coded and visible are the same (1080p as WebKitGTK reported it)", () => {
+    expect(nextPlaneMode("visible", false, 1920, none)).toBe("padded");
+    expect(nextPlaneMode("padded", false, 1920, new Set(["padded"]))).toBeNull();
+  });
+  it("gives up where padding would change nothing", () => {
+    expect(nextPlaneMode("visible", false, 1280, none)).toBeNull();
+  });
+});
+
+describe("page diagnostics (#996)", () => {
+  it("counts a timer firing late as a stall, not one on time or a paused one", () => {
+    const m = new StallMeter();
+    m.tick(0);
+    m.tick(50);
+    m.tick(105);
+    expect(m.stalls).toBe(0);
+    m.tick(105 + 50 + 180);
+    expect(m.stalls).toBe(1);
+    expect(m.longestMs).toBe(180);
+    m.pause();
+    m.tick(10_000);
+    expect(m.stalls).toBe(1);
+    m.tick(10_000 + 50 + 70);
+    expect(m.stalls).toBe(2);
+    expect(m.totalMs).toBe(250);
+    expect(m.longestMs).toBe(180);
+  });
+  it("says where frames were lost on the page and how busy it was", () => {
+    const m = new StallMeter();
+    expect(pageLogText({ received: 1115, decoded: 613, behindSkips: 4, behindFrames: 480, stalls: m })).toBe(
+      "page got 1115 frames, decoded 613; decoder behind 4 times (480 frames skipped to a keyframe); page held up over 50 ms: never",
+    );
+    m.tick(0);
+    m.tick(1250);
+    expect(pageLogText({ received: 1, decoded: 1, behindSkips: 0, behindFrames: 0, stalls: m })).toContain(
+      "page held up over 50 ms: 1 times, longest 1200 ms, 1.2 s in all",
+    );
+  });
+  it("names a short copy's rows", () => {
+    expect(writtenRowsText({ luma: 1013, chroma: 506, lumaRows: 1080, chromaRows: 540 })).toBe(
+      "luma rows 1013 of 1080, chroma rows 506 of 540",
+    );
+    expect(writtenRowsText(undefined)).toBe("rows written unknown");
   });
 });
 

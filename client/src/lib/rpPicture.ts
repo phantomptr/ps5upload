@@ -148,6 +148,10 @@ export interface Planes {
   vis: { x: number; y: number; w: number; h: number };
   /** Whether the copy wrote the planes' last rows (PlaneReader's end marks were overwritten). */
   complete: boolean;
+  /** For a copy that is not complete: how many rows of the luma plane and of the last chroma
+   *  plane it wrote, as far as the marks tell (a count under the marked tail reads as the
+   *  tail's start). Absent for a complete copy. */
+  written?: { luma: number; chroma: number; lumaRows: number; chromaRows: number };
   data: Uint8Array;
   layout: ReadonlyArray<{ offset: number; stride: number }>;
   colorSpace: { matrix?: string | null; fullRange?: boolean | null } | null;
@@ -158,22 +162,47 @@ export function isPlaneFormat(f: string | null | undefined): f is PlaneFormat {
   return f === "NV12" || f === "I420";
 }
 
-/** A tightly packed layout for a `w`×`h` frame's planes (Y, then UV or U and V), and the bytes
- *  it takes: what copyTo is asked to write, so the upload knows every row's place. */
+/** A layout for a `w`×`h` frame's planes (Y, then UV or U and V), and the bytes it takes: what
+ *  copyTo is asked to write, so the upload knows every row's place. Tightly packed, or with each
+ *  row's stride rounded up to `align` bytes (PlaneReader's "padded" mode). */
 export function planeLayout(
   format: PlaneFormat,
   w: number,
   h: number,
+  align = 1,
 ): { layout: Array<{ offset: number; stride: number }>; size: number } {
+  const up = (n: number) => Math.ceil(n / align) * align;
   const cw = Math.ceil(w / 2);
   const ch = Math.ceil(h / 2);
-  const y = w * h;
-  if (format === "NV12") return { layout: [{ offset: 0, stride: w }, { offset: y, stride: cw * 2 }], size: y + cw * 2 * ch };
+  const ys = up(w);
+  const y = ys * h;
+  if (format === "NV12") {
+    const cs = up(cw * 2);
+    return { layout: [{ offset: 0, stride: ys }, { offset: y, stride: cs }], size: y + cs * ch };
+  }
+  const cs = up(cw);
   return {
-    layout: [{ offset: 0, stride: w }, { offset: y, stride: cw }, { offset: y + cw * ch, stride: cw }],
-    size: y + 2 * cw * ch,
+    layout: [{ offset: 0, stride: ys }, { offset: y, stride: cs }, { offset: y + cs * ch, stride: cs }],
+    size: y + 2 * cs * ch,
   };
 }
+
+/** The row alignment PlaneReader's "padded" mode asks for: what a GPU decoder's own surfaces
+ *  commonly use (a 1920-wide frame sits in 2048-byte rows). On one Linux PC a 1080p copy left
+ *  its bottom 67 rows unwritten, 1080 × (1 − 1920/2048) of them, as if the copy counted rows in
+ *  the decoder's stride but wrote them in ours; 720p (1280, already a multiple) copied whole. */
+export const PADDED_STRIDE_ALIGN = 256;
+
+/** Whether a "padded" copy of a `w`-wide frame would ask for other strides than the packed one. */
+export function paddingChangesStride(w: number): boolean {
+  return w % PADDED_STRIDE_ALIGN !== 0;
+}
+
+/** Rows above the last that PlaneReader also marks (their first bytes), to tell how far a copy
+ *  that stops short got: enough for the 67 rows seen, and a few more. */
+const MARKED_TAIL_ROWS = 128;
+/** Bytes marked at the start of each of those rows. */
+const TAIL_MARK_BYTES = 16;
 
 /** The byte a copy must overwrite at `i` of a row PlaneReader marks: a sequence no decoded
  *  row matches. */
@@ -190,10 +219,13 @@ function endMark(i: number): number {
  *  came back with its bottom ~67 rows never written, a green band under the picture (all-zero
  *  YUV). `mode` "coded" copies the decoder's whole coded frame (1920×1088 for 1080p H.264) and
  *  leaves the visible part to the drawing, for a copy-out that only goes wrong on a visible
- *  rect smaller than the coded one. */
+ *  rect smaller than the coded one. `mode` "padded" copies the visible rect into rows of
+ *  PADDED_STRIDE_ALIGN bytes, for a copy-out that counts rows in the decoder's own stride.
+ *  The first bytes of the rows above the last ones are marked too, so a short copy says how
+ *  many rows it wrote (`written`), for the log. */
 export class PlaneReader {
   private buf = new Uint8Array(0);
-  mode: "visible" | "coded" = "visible";
+  mode: "visible" | "coded" | "padded" = "visible";
 
   /** Whether the coded frame is larger than the visible one, so "coded" would copy otherwise. */
   static codedDiffers(frame: VideoFrame): boolean {
@@ -211,10 +243,12 @@ export class PlaneReader {
     const w = coded ? frame.codedWidth : visible.w;
     const h = coded ? frame.codedHeight : visible.h;
     const vis = coded ? visible : { x: 0, y: 0, w, h };
-    const { layout, size } = planeLayout(format, w, h);
+    const { layout, size } = planeLayout(format, w, h, this.mode === "padded" ? PADDED_STRIDE_ALIGN : 1);
     if (this.buf.byteLength < size) this.buf = new Uint8Array(size);
     const rows = endRows(format, w, h, layout);
     for (const row of rows) for (let i = 0; i < row.len; i++) this.buf[row.at + i] = endMark(i);
+    const tails = tailRows(format, w, h, layout);
+    for (const t of tails) for (let r = t.from; r < t.rows - 1; r++) this.markTail(t, r);
     const rect = coded ? { x: 0, y: 0, width: w, height: h } : { x: visible.x, y: visible.y, width: w, height: h };
     await frame.copyTo(this.buf, { rect, layout });
     const complete = rows.every((row) => {
@@ -222,9 +256,57 @@ export class PlaneReader {
       return false;
     });
     const planes: Planes = { format, w, h, vis, complete, data: this.buf, layout, colorSpace: frame.colorSpace };
+    if (!complete) {
+      const [luma, chroma] = tails.map((t, k) => this.rowsWritten(t, rows[k]));
+      planes.written = { luma, chroma, lumaRows: tails[0].rows, chromaRows: tails[1].rows };
+    }
     if (coded && complete) repeatChromaEdges(planes);
     return planes;
   }
+
+  private markTail(t: TailRows, r: number): void {
+    const at = t.offset + r * t.stride;
+    for (let i = 0; i < t.len; i++) this.buf[at + i] = endMark(i + r);
+  }
+
+  /** Rows the copy wrote in one plane: one past the lowest marked row it overwrote. */
+  private rowsWritten(t: TailRows, last: { at: number; len: number }): number {
+    for (let i = 0; i < last.len; i++) if (this.buf[last.at + i] !== endMark(i)) return t.rows;
+    for (let r = t.rows - 2; r >= t.from; r--) {
+      const at = t.offset + r * t.stride;
+      for (let i = 0; i < t.len; i++) if (this.buf[at + i] !== endMark(i + r)) return r + 1;
+    }
+    return t.from;
+  }
+}
+
+/** The rows above the last that PlaneReader marks in the luma plane and the last chroma plane. */
+interface TailRows {
+  offset: number;
+  stride: number;
+  /** The plane's rows, the first marked one, and the bytes marked in each. */
+  rows: number;
+  from: number;
+  len: number;
+}
+
+function tailRows(
+  format: PlaneFormat,
+  w: number,
+  h: number,
+  layout: ReadonlyArray<{ offset: number; stride: number }>,
+): [TailRows, TailRows] {
+  const ch = Math.ceil(h / 2);
+  const cw = Math.ceil(w / 2);
+  const last = layout[layout.length - 1];
+  const tail = (offset: number, stride: number, rows: number, rowLen: number): TailRows => ({
+    offset,
+    stride,
+    rows,
+    from: Math.max(0, rows - 1 - MARKED_TAIL_ROWS),
+    len: Math.min(rowLen, TAIL_MARK_BYTES),
+  });
+  return [tail(layout[0].offset, layout[0].stride, h, w), tail(last.offset, last.stride, ch, format === "NV12" ? cw * 2 : cw)];
 }
 
 /** A coded copy's chroma next to the picture, made the picture's own edge. The colour pass reads

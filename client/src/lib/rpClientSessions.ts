@@ -46,13 +46,41 @@ export interface RpClientSession {
   /** The sound's path: "worker", "page", "scheduled" (no worklet), "mse", "wasm" (the WebAssembly decoder), "none". */
   audio_path: string | null;
   frames_decoded: number | null;
+  /** Video frames that reached the page (null: not counted, an older session). */
+  frames_received?: number | null;
+  /** Times the decoder was so far behind that the page skipped to the next keyframe, and the
+   *  frames those skips cost. */
+  behind_skips?: number | null;
+  behind_frames?: number | null;
+  /** How the last frame reached WebGL: "frame", "nv12-planes", "nv12-planes-padded", … */
+  picture_input?: string | null;
+  /** Times the page's main thread was held up longer than `over_ms` (its sound passes through
+   *  there), the longest, and all of them together. */
+  page_stalls?: { over_ms: number; count: number; longest_ms: number; total_ms: number } | null;
   events: (RpDecoderEvent & { t: number })[];
   fallbacks: string[];
   end_reason: string | null;
 }
 
 export interface RpClientSessionHandle {
-  set(fields: Partial<Pick<RpClientSession, "codec_asked" | "video_path" | "draw_path" | "hdr" | "audio_path" | "frames_decoded">>): void;
+  set(
+    fields: Partial<
+      Pick<
+        RpClientSession,
+        | "codec_asked"
+        | "video_path"
+        | "draw_path"
+        | "hdr"
+        | "audio_path"
+        | "frames_decoded"
+        | "frames_received"
+        | "behind_skips"
+        | "behind_frames"
+        | "picture_input"
+        | "page_stalls"
+      >
+    >,
+  ): void;
   /** False once the session holds MAX_EVENTS: the event is dropped, and the caller neither logs
    *  nor sends it (a decoder failing on every frame would otherwise flood both). */
   event(ev: RpDecoderEvent): boolean;
@@ -105,7 +133,7 @@ export function beginRpClientSession(codecAsked: string | null, now = Date.now()
 
 /** The kept sessions, oldest first (copies). */
 export function rpClientSessions(): RpClientSession[] {
-  return ring.map((s) => ({ ...s, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
+  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
 }
 
 /** For tests. */
