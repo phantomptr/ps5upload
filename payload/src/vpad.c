@@ -867,7 +867,7 @@ int vpad_state_json(const char *body, size_t n, long long now_ms, char *out, siz
 
 int vpad_states_json(const char *body, size_t n, long long now_ms, char *out, size_t cap) {
     state_req_t q[VPAD_MAX_BATCH];
-    char fails[VPAD_MAX_BATCH * 48 + 1];
+    char fails[VPAD_MAX_BATCH * 72 + 1];
     const char *arr, *el;
     size_t alen, el_len, pos = 0, fl = 0;
     int count = 0, k, applied = 0, stale = 0;
@@ -886,11 +886,18 @@ int vpad_states_json(const char *body, size_t n, long long now_ms, char *out, si
         int one, code, w;
         const char *err = apply_locked(&q[i], now_ms, &one, &code);
         if (err) {
-            w = snprintf(fails + fl, sizeof fails - fl, "%s{\"slot\":%d,\"err\":\"%s\"}", fl ? "," : "", q[i].slot, err);
+            /* vpad_failed carries the console's errno, as vpad.state's refusal does: the engine's
+             * log and bug report say why a friend's presses do nothing. */
+            if (code)
+                w = snprintf(fails + fl, sizeof fails - fl, "%s{\"slot\":%d,\"err\":\"%s\",\"code\":%d}", fl ? "," : "",
+                             q[i].slot, err, code);
+            else
+                w = snprintf(fails + fl, sizeof fails - fl, "%s{\"slot\":%d,\"err\":\"%s\"}", fl ? "," : "", q[i].slot,
+                             err);
             if (w > 0 && (size_t)w < sizeof fails - fl)
                 fl += (size_t)w;
             else
-                fails[fl] = '\0'; /* cannot happen (48 bytes each), but never a cut entry */
+                fails[fl] = '\0'; /* cannot happen (72 bytes each at most), but never a cut entry */
         } else if (one) {
             applied++;
         } else {

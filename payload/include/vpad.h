@@ -36,7 +36,8 @@
  *               the last applied one is ignored ("applied":false). A state is also a heartbeat.
  *               err vpad_not_open, vpad_not_owner, vpad_failed (+code), bad_request.
  *   vpad.states {"items":[<vpad.state bodies>, at most VPAD_MAX_BATCH]}
- *               -> {"ok":true,"applied":N,"stale":M,"failed":[{"slot":S,"err":"<token>"}..]}
+ *               -> {"ok":true,"applied":N,"stale":M,"failed":[{"slot":S,"err":"<token>"[,"code":-errno]}..]}
+ *               (code with vpad_failed: the console's answer to the insert, as vpad.state's)
  *   vpad.hb     {"slot":S,"token":T[,"live":true]}
  *               -> {"ok":true,"neutral":B,"has_user":B|null,"user":U,"made_for":M,"seen_ms":N}
  *               keeps the pad (the 90 s timer). "live":true also says the guest is still there with
