@@ -10,7 +10,6 @@
 
 import { getEngineUrl } from "../state/engine";
 import { recordAppEvent } from "./appJournal";
-import { APP_VERSION } from "./room/version";
 import { safeGetItem, safeSetItem } from "./safeStorage";
 
 const KEY = "ps5upload.webui-reloaded-for";
@@ -32,9 +31,6 @@ interface Deps {
   now: () => number;
   get: (k: string) => string | null;
   set: (k: string, v: string) => void;
-  /** This page's own build. Without it, the engine's first answer stands in: wrong when the
-   *  engine was updated before that first answer (a cached page, or the engine down at first). */
-  page?: string;
 }
 
 async function engineVersion(): Promise<string | null> {
@@ -63,7 +59,9 @@ export function staleWatch(deps: Deps): () => Promise<void> {
     asked = deps.now();
     try {
       const now = await deps.version();
-      first ??= deps.page ?? now;
+      // The engine's first answer, not this page's own build: a page may be pointed at an engine
+      // of another version on purpose (Settings › Engine URL), and must not reload for that.
+      first ??= now;
       const step = staleStep({ first, now, reloadedFor: deps.get(KEY), busy: deps.busy() });
       // Under running work: ask again at the next look, however soon.
       if (step === "wait") asked = -Infinity;
@@ -82,7 +80,6 @@ export function staleWatch(deps: Deps): () => Promise<void> {
 export function startWebUiStaleWatch(busy: () => boolean): () => void {
   const step = staleWatch({
     version: engineVersion,
-    page: APP_VERSION,
     busy,
     reload: () => window.location.reload(),
     now: () => Date.now(),

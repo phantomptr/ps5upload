@@ -12,7 +12,6 @@ What's new in ps5upload, written for humans.
   - Instant replay keeps to its memory limit when the PS5 stops sending keyframes (a long session could run out of memory).
   - Setting the PS5's clock refuses dates that don't exist (31 February became 3 March).
   - A saved server that could not be written to disk is not kept until the next restart and then lost.
-  - The web UI notices a newer engine by its own build, so a cached page reloads too.
   - Sync and preview of a folder upload name their PS5 like every other upload, never "the default one".
   - A long game search in Chinese, Japanese, Korean or Cyrillic keeps its filter on the rooms service.
 - **Remove PS5Upload from this PS5:** the helper is asked once more, after you confirm and before anything is deleted, whether it can go ahead. If the removal still stops after the boot copies of the helper were deleted, the message now names the copies that are already gone and says to run the removal again. Before, it only said it couldn't remove.
