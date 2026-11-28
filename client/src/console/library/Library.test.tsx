@@ -222,7 +222,6 @@ const base = (over: Partial<LibraryViewProps> = {}): LibraryViewProps => ({
   ...over,
 });
 const html = (over: Partial<LibraryViewProps> = {}) => renderToStaticMarkup(<LibraryView {...base(over)} />);
-
 describe("Library section", () => {
   it("is a view of Games, which opens on it to scan or when asked", () => {
     const ids = SECTIONS.map((s) => s.id);
@@ -231,6 +230,14 @@ describe("Library section", () => {
     expect(gamesViewOf({ scan: "1" })).toBe("library");
     expect(gamesViewOf({ view: "library" })).toBe("library");
     expect(gamesViewOf(null)).toBe("installed");
+  });
+
+  it("offers Network shares, to add, edit or remove one in Files (#994)", () => {
+    const h = html({ onShares: vi.fn() });
+    expect(h).toContain('data-action="lib-shares"');
+    expect(h).toContain(t("cw_files_smb_title"));
+    // Without Files (an older page layout) there is nowhere to send it.
+    expect(html({ onShares: null })).not.toContain('data-action="lib-shares"');
   });
 
   it("shows one card per game with its platform and format", () => {

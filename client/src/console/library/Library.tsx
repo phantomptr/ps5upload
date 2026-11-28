@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, Download, FolderOpen, Gamepad2, HousePlus, Layers, RefreshCw, Search, Square, Wrench, X } from "lucide-react";
+import { Check, Copy, Download, FolderOpen, Gamepad2, HousePlus, Layers, Network, RefreshCw, Search, Square, Wrench, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError, call } from "../api";
 import { errorText, isDrive, volumeLabel, type Message, type Volume } from "../home/Home";
@@ -123,6 +123,8 @@ export interface FolderSize {
 export interface LibraryViewProps {
   /** Games' Installed / On Drives & Shares switch, under the title. */
   switcher?: ReactNode;
+  /** Opens Files at its Network shares section (add, edit, remove: #994); hidden without Files. */
+  onShares?: (() => void) | null;
   sources: LibSource[];
   scans: ReadonlyMap<string, LibScan | null>;
   loaded: boolean;
@@ -443,6 +445,12 @@ export function LibraryView(p: LibraryViewProps) {
             <span>{t("cw_lib_scan")}</span>
           </button>
         )}
+        {p.onShares ? (
+          <button type="button" className="cw-focusable cw-button" data-action="lib-shares" onClick={p.onShares}>
+            <Network aria-hidden />
+            <span>{t("cw_files_smb_title")}</span>
+          </button>
+        ) : null}
       </div>
       <p className="cw-dim">{p.sources.length > 1 ? t("cw_lib_sources", { n: p.sources.length - 1 }) : t("cw_lib_no_shares")}</p>
       {p.task && !open ? <p className="cw-dim" role="status">{p.task.text}</p> : null}
@@ -718,6 +726,7 @@ export function Library({
     <div ref={root}>
       <LibraryView
         switcher={switcher}
+        onShares={ctx?.canOpen("files") ? () => ctx.openSection("files", { view: "shares" }) : null}
         sources={lib.sources}
         scans={lib.scans}
         loaded={lib.loaded}
