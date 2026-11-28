@@ -515,6 +515,17 @@ export function RunCard(props: RunCardProps) {
               {tr("fpkg.kept", { path: p.packagePath }, "The package was built and kept: {path}")}
             </div>
           )}
+          {/* The run ended after its package was written in full (#1002): nothing is lost, and
+              the card above this one offers its check. */}
+          {p.unchecked && (
+            <div className="text-sm text-[var(--color-good)]" data-testid="run-unchecked">
+              {tr(
+                "fpkg.unchecked.kept",
+                { path: p.unchecked.path },
+                "The package itself was written in full and is kept: {path}. Check it with the button above. Nothing has to be converted again.",
+              )}
+            </div>
+          )}
           {/* Install and mount take a kept .pkg only, never what a failed image build left. */}
           {mountablePackage(p.packagePath) && installChoice(true)}
           <div className="flex flex-wrap gap-2">

@@ -18,7 +18,7 @@ import {
   type ImageUploadPlan,
 } from "../lib/imageUpload";
 import { resolveUploadDest } from "../lib/uploadDest";
-import type { BuildExtras, ImageDestination } from "../api/fpkg";
+import type { BuildExtras, ImageDestination, UncheckedPackage } from "../api/fpkg";
 import { useUploadQueueStore } from "./uploadQueue";
 
 import {
@@ -43,7 +43,7 @@ import { fetchRemote } from "../lib/materialize";
 import { isRemotePath, parseRemotePath } from "../lib/remotePath";
 import { finishSwap, runSwap, type SwapJournal } from "../lib/dumpSwap";
 import { consoleSwapDeps } from "../lib/dumpSwapConsole";
-import { readWithRetries } from "../lib/pollRead";
+import { isJobUnknownError, readWithRetries } from "../lib/pollRead";
 import { trStatic } from "../lib/trStatic";
 
 export type PipelineStage =
@@ -109,6 +109,10 @@ export type Pipeline =
       freedArchive?: boolean;
       /** Found running, not started by this window (see `attachRunning`). */
       attached?: boolean;
+      /** Where a package build writes (the default folder when absent). */
+      outputDir?: string;
+      /** The written package this run only checks and names (`finishWritten`). */
+      checking?: string;
       /** The engine job is paused (#631): it waits, and so does the queue behind it. */
       paused?: boolean;
       /** When the current pause began; null or absent while not paused. */
@@ -159,6 +163,11 @@ export type Pipeline =
       titleId: string | null;
       /** Stopped by the user: not a fault. */
       cancelled?: boolean;
+      /** The package this run wrote in full before it ended, still under its `.pkg.partial`
+       *  name: it only needs its check (`finishWritten`), nothing has to be built again. */
+      unchecked?: { path: string; bytes: number };
+      /** Where the run wrote (the default folder when absent). */
+      outputDir?: string;
       /** The archive this run unpacked with its space freed is gone, and nothing was made of
        *  its game: where the unpacked files were kept. */
       archiveGone?: ArchiveGone;
@@ -268,6 +277,15 @@ export interface ConversionState {
   uploadImage: (plan: ImageUploadPlan) => void;
   /** Install the kept package again: after a failed install, or Install again on a result. */
   retryInstall: (host: string, method?: InstallMethod) => Promise<void>;
+  /** Check a package that was written in full but never checked, and give it its name: the
+   *  failed run's own (then installed as that run was to be), or `path` from the output
+   *  folder. Nothing is built again and the file is never deleted by this. */
+  finishWritten: (
+    path?: string,
+    opts?: { method?: InstallMethod; fullVerify?: boolean; outputDir?: string },
+  ) => Promise<void>;
+  /** Delete such a package: the user's choice, to build it again or to free its space. */
+  deleteUnchecked: (path: string) => Promise<void>;
   cancel: () => Promise<void>;
   /** Hold the running engine job where it is (#631); the queue waits behind it. */
   pause: () => Promise<void>;
@@ -285,8 +303,13 @@ export interface ConversionState {
 
 /** How often a build job is polled (ms). */
 export const POLL_MS = 500;
-/** Consecutive failed polls before the run is declared lost. */
+/** Consecutive failed polls before the run is declared lost, at the least. */
 const MAX_POLL_FAILURES = 5;
+/** How long the engine may give no answer at all before the run is declared lost. Five failed
+ *  reads took under three seconds, and ended a seven-hour build at its last step (#1002). */
+export const LOST_AFTER_MS = 3 * 60_000;
+/** The wait before asking again after a read that failed. */
+const WAIT_AFTER_MISS_MS = 2_000;
 const BUILD_STAGES: readonly PipelineStage[] = ["check", "pack", "plan", "compress", "write", "verify"];
 
 type Running = Extract<Pipeline, { phase: "running" }>;
@@ -402,7 +425,13 @@ function enterStage(stage: PipelineStage, done = 0, total = 0) {
   });
 }
 
-function fail(stage: PipelineStage, message: string, packagePath: string | null, gone?: ArchiveGone) {
+function fail(
+  stage: PipelineStage,
+  message: string,
+  packagePath: string | null,
+  gone?: ArchiveGone,
+  unchecked?: UncheckedPackage,
+) {
   const p = running();
   if (!p) return;
   // A game unpacked from an archive that was deleted on the way, with nothing made of it yet:
@@ -441,6 +470,7 @@ function fail(stage: PipelineStage, message: string, packagePath: string | null,
       titleId: p.titleId,
       cancelled,
       ...(archiveGone ? { archiveGone } : {}),
+      ...(unchecked ? { unchecked: { path: unchecked.path, bytes: unchecked.bytes }, outputDir: p.outputDir } : {}),
     },
   });
   // The user asked for this: the card says so, and it is not an error to report.
@@ -721,34 +751,69 @@ function packageBytesOf(p: Running): number {
 }
 
 /** `install`: how to install the package once it is built, or null to stop at the package. */
-function poll(jobId: string, install: InstallMethod | null, failures = 0) {
+function poll(
+  jobId: string,
+  install: InstallMethod | null,
+  /** Status reads that failed in a row, and when the first of them did. */
+  failures = 0,
+  lostSinceMs: number | null = null,
+) {
   setTimeout(async () => {
     const p = running();
     if (!p || p.jobId !== jobId) return;
     let snapshot;
     try {
       snapshot = await jobStatus(jobId);
-    } catch {
-      if (failures + 1 >= MAX_POLL_FAILURES) {
-        // Giving up on watching must not leave the build running unseen: stop it, and say
-        // so honestly when even the stop could not reach the engine.
-        let stopped = true;
+    } catch (e) {
+      if (running()?.jobId !== jobId) return;
+      const stage = running()!.stage;
+      // The engine answers, and does not know the job: it stopped and was started again, and
+      // the job went with it. Asking again cannot change that, and there is nothing to stop.
+      // What a build had written in full by then is still on disk (#1002).
+      if (isJobUnknownError(e)) {
+        const unchecked = await findUnchecked(p, stage);
+        if (running()?.jobId !== jobId) return;
+        fail(
+          stage,
+          trStatic("fpkg_engine_restarted", "The engine stopped during this step and was started again, so the conversion ended."),
+          null,
+          undefined,
+          unchecked,
+        );
+        return;
+      }
+      // No answer. One failed read is not a job that failed, and neither are a few seconds
+      // of them: the engine may be busy or starting again while the job goes on. The run is
+      // only given up on after LOST_AFTER_MS without a single answer.
+      const since = lostSinceMs ?? Date.now();
+      if (failures + 1 < MAX_POLL_FAILURES || Date.now() - since < LOST_AFTER_MS) {
+        poll(jobId, install, failures + 1, since);
+        return;
+      }
+      // Giving up on watching must not leave the build running unseen: stop it, and say so
+      // honestly when even the stop could not reach the engine. Never during the read-back,
+      // though: stopping there deletes a package that is already written in full.
+      let stopped = false;
+      if (stage !== "verify") {
         try {
           await jobCancel(jobId);
+          stopped = true;
         } catch {
           stopped = false;
         }
-        if (running()?.jobId !== jobId) return;
-        fail(
-          p.stage,
-          stopped
-            ? trStatic("fpkg_engine_stopped", "The engine stopped responding, so the conversion was stopped.")
-            : trStatic("fpkg_engine_lost", "The engine stopped responding. The conversion may still be running there. Check Tasks before starting it again."),
-          null,
-        );
-      } else {
-        poll(jobId, install, failures + 1);
       }
+      if (running()?.jobId !== jobId) return;
+      const unchecked = stopped ? undefined : await findUnchecked(p, stage);
+      if (running()?.jobId !== jobId) return;
+      fail(
+        stage,
+        stopped
+          ? trStatic("fpkg_engine_stopped", "The engine stopped responding, so the conversion was stopped.")
+          : trStatic("fpkg_engine_lost", "The engine stopped responding. The conversion may still be running there. Check Tasks before starting it again."),
+        null,
+        undefined,
+        unchecked,
+      );
       return;
     }
     if (running()?.jobId !== jobId) return;
@@ -802,8 +867,30 @@ function poll(jobId: string, install: InstallMethod | null, failures = 0) {
       }
       return;
     }
-    fail(p.stage, snapshot.error ?? "The build failed.", null);
-  }, POLL_MS);
+    // A read-back that could not run leaves the written package in place: offered for its check.
+    const stage = running()!.stage;
+    const error = snapshot.error ?? "The build failed.";
+    const unchecked = isCancelMessage(error) ? undefined : await findUnchecked(p, stage);
+    if (running()?.jobId !== jobId) return;
+    fail(stage, error, null, undefined, unchecked);
+  }, failures > 0 ? WAIT_AFTER_MISS_MS : POLL_MS);
+}
+
+/** The package this run wrote in full and never checked, when its build ended during (or right
+ *  after) the write: found in the run's output folder, written since the run began. Only a
+ *  package build leaves one. */
+async function findUnchecked(p: Running, stage: PipelineStage): Promise<UncheckedPackage | undefined> {
+  if (p.mode !== "convert" && p.mode !== "convert-install") return undefined;
+  if (stage !== "verify" && stage !== "write") return undefined;
+  // A check that failed names the package it was run on.
+  if (p.checking) return (await fpkg.unchecked(p.outputDir).catch(() => [])).find((u) => u.path === p.checking);
+  try {
+    // A minute of slack: the file's time is the disk's, the run's is this page's.
+    const found = (await fpkg.unchecked(p.outputDir)).filter((u) => u.modified_ms >= p.startedMs - 60_000);
+    return found[0];
+  } catch {
+    return undefined;
+  }
 }
 
 
@@ -1285,6 +1372,7 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
       return;
     }
     beginRun(install ? "convert-install" : "convert", req.source, host, "check");
+    update({ outputDir: req.outputDir });
     try {
       const { job_id } = await fpkg.build({ ...req, fullVerify });
       follow(job_id, "build");
@@ -1445,6 +1533,38 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
     beginRun("install", p.source, host, "send");
     update({ packagePath: path, titleId: p.titleId });
     await runInstall(path, host, method);
+  },
+
+  finishWritten: async (given, opts = {}) => {
+    const p = get().pipeline;
+    if (p.phase === "running") return;
+    // The failed run's own package and plan (install it afterwards, on the console it was
+    // for), or one found in the output folder after the app was closed: checked, then kept.
+    const own = p.phase === "failed" && p.unchecked && (!given || given === p.unchecked.path) ? p : null;
+    const path = given ?? own?.unchecked?.path;
+    if (!path) return;
+    const install = own?.mode === "convert-install" && own.host ? (opts.method ?? "stream") : null;
+    deleteAfterInstall = false;
+    beginRun(install ? "convert-install" : "convert", own?.source ?? path, install ? own!.host : null, "verify");
+    update({ checking: path, outputDir: own?.outputDir ?? opts.outputDir });
+    try {
+      const { job_id } = await fpkg.finishWritten(path, opts.fullVerify ?? useConvertPrefs.getState().fullVerify);
+      follow(job_id, "build");
+      poll(job_id, install);
+    } catch (error) {
+      // Refused before any job: the file is as it was, and is offered again.
+      const unchecked = (await fpkg.unchecked(running()?.outputDir).catch(() => [])).find((u) => u.path === path);
+      fail("verify", error instanceof Error ? error.message : String(error), null, undefined, unchecked);
+    }
+  },
+
+  deleteUnchecked: async (path) => {
+    await fpkg.deletePackage(path);
+    const p = get().pipeline;
+    if (p.phase === "failed" && p.unchecked?.path === path) {
+      const { unchecked: _gone, ...rest } = p;
+      set({ pipeline: rest });
+    }
   },
 
   cancel: async () => {

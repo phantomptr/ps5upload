@@ -290,6 +290,14 @@ export interface ArchiveFreeCheck {
   saves?: number;
 }
 
+/** A package written to its end under its `.pkg.partial` name, never checked. */
+export interface UncheckedPackage {
+  path: string;
+  name: string;
+  bytes: number;
+  modified_ms: number;
+}
+
 export const fpkg = {
   /** With `update`, the PS4 game `source` with that update merged in, or why they don't go
    *  together. */
@@ -348,6 +356,14 @@ export const fpkg = {
   /** Delete a package this engine built (the Convert screen's Delete package); the engine
    *  refuses any other file. */
   deletePackage: (path: string) => invoke<{ ok: boolean }>("fpkg_delete", { path }),
+  /** Packages in `outputDir` (the default one when absent) that a build wrote in full but
+   *  never checked: the build, or the engine, stopped during Verify (#1002). Newest first. */
+  unchecked: (outputDir?: string) =>
+    invoke<{ packages: UncheckedPackage[] }>("fpkg_unchecked", { outputDir }).then((r) => r.packages ?? []),
+  /** Checks such a package and gives it its name, as a job with the one stage `verify`; its
+   *  end is a build's (the package's path). The file is never deleted by it. */
+  finishWritten: (path: string, fullVerify?: boolean) =>
+    invoke<{ job_id: string }>("fpkg_finish", { path, fullVerify: fullVerify ?? false }),
   /** Workshop jobs the engine is running now, whoever started them. */
   runningJobs: () => invoke<WorkshopRun[]>("workshop_jobs", {}),
   /** Write a game folder as one .exfat image for ShadowMountPlus. Starts a job; the image

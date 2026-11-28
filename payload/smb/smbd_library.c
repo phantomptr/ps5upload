@@ -43,6 +43,8 @@ typedef struct {
     sj_buf_t items;
     unsigned nitems;
     unsigned entries;
+    unsigned deep;     /* folders passed over for being below depth_max */
+    unsigned pkg_bad;  /* .pkg files left out: their header did not read */
     time_t deadline;
     uint64_t icon_bytes;
     const char *stopped; /* why the walk ended early, or NULL */
@@ -249,6 +251,7 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     pkg_info_t *p = calloc(1, sizeof *p);
     rd_t r;
     char icon[96] = "";
+    const char *why;
     if (!p) return;
     r.fs = s->fs;
     r.chunk = chunk_of(s->fs);
@@ -256,7 +259,7 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
         free(p);
         return;
     }
-    if (pkg_info_read(rd_exact, &r, size, p) == NULL) {
+    if ((why = pkg_info_read(rd_exact, &r, size, p)) == NULL) {
         if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
             uint8_t *png = malloc(p->icon_len);
             if (png && rd_exact(&r, p->icon_off, png, p->icon_len) == 0) keep_icon(s, png, p->icon_len, icon, sizeof icon);
@@ -266,6 +269,8 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
         put_item(s, "pkg", path, name, p, size, icon, 0, NULL, 0);
     } else {
         s->fs->ops->close(s->fs, r.fh); /* not a package (a split part, something else named .pkg) */
+        /* said in the log (the first few: a folder of split parts is not worth a line each) */
+        if (s->pkg_bad++ < 20) smbd_log("library: %s: not listed (%s)", path, why);
     }
     free(p);
 }
@@ -619,7 +624,10 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         if (e->kind == XK_DIR) {
             if (skip_folder(e->name) || strcmp(e->name, "sce_sys") == 0) continue;
             if (s->skip && strcmp(full, s->skip) == 0) continue;
-            if (depth + 1 > s->lim.depth_max) continue;
+            if (depth + 1 > s->lim.depth_max) {
+                if (!s->deep++) smbd_log("library: %s: too deep, not looked into (and any other this deep)", full);
+                continue;
+            }
             walk(s, full, depth + 1);
         } else if (e->kind == XK_FILE) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
@@ -708,6 +716,10 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     }
     pr->scanning = 0;
     free_cache(s);
+    /* Folders left unread for their depth: the walk went on, but the result is not whole. */
+    if (s->deep && !s->stopped) s->stopped = "depth";
+    if (s->deep || s->pkg_bad)
+        smbd_log("library: %s: %u folders too deep, %u packages not read", source, s->deep, s->pkg_bad);
     if (s->img_read + s->img_cached + s->img_unread)
         smbd_log("library: %s: %u images, %u read, %u from the last scan, %u not read", source,
                  s->img_read + s->img_cached + s->img_unread, s->img_read, s->img_cached, s->img_unread);

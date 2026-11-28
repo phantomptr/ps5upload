@@ -6,6 +6,20 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
+- **Minion, games on drives and shares (#1001):**
+  - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.
+  - A game, its update and its add-ons are each listed under "What's here" as Game, Update or Add-on with their version. An update kept in a "backport" folder is shown as an update (with a Backport tag), not as a second copy of the game.
+  - Search also finds a game by the folder one of its packages is in.
+  - Files: a `.pkg` on a network share has **Install**. It goes to the queue, which copies it to the PS5 and installs it, the same as Install in Games.
+- **A conversion that stops at Verify no longer loses the package (#1002).** A game that took seven hours to convert ended at its last step with "The engine stopped responding", and the written package was left as a `.pkg.partial` that the next conversion would have deleted. Now:
+  - A package that was written in full is kept, also by later conversions into the same folder. Convert shows it with **Check and finish**: only the check runs again, then the package gets its name (and is installed, if that was the plan). It is also found after the app was closed. Deleting it is your choice, with a button of its own.
+  - A few seconds without an answer from the engine no longer ends a conversion. The app keeps asking for three minutes, and during Verify it never stops the job, because stopping there deleted the package.
+  - When the engine did stop and was started again, the message says so, instead of saying the conversion "was stopped".
+  - If you have such a `.pkg.partial` from an older version: don't start another conversion into that folder with the old version (it removes the file). Update first, then open Convert.
+
+## 13.0.4
+
 - **From another full review of the code:**
   - Room passwords: a knock waiting its turn can't wait for ever, whatever happens to the one before it.
   - The Rooms list shows at once from the rooms service while the app's engine is slow to answer (it could sit empty for half a minute).

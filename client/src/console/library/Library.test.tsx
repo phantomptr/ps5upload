@@ -152,6 +152,9 @@ describe("library grouping (#526)", () => {
   it("reads each part's role and format, and a base title id from a content id", () => {
     expect(roleOf({ type: "game", name: "Game BACKPORT", path: "", backport: false })).toBe("backport");
     expect(roleOf({ type: "patch", name: "x", path: "", backport: false })).toBe("update");
+    expect(roleOf({ type: "patch", name: "x.pkg", path: "Game/backport/x.pkg", backport: false })).toBe("update");
+    expect(roleOf({ type: "dlc", name: "dlc backport.pkg", path: "", backport: false })).toBe("dlc");
+    expect(roleOf({ type: "game", name: "x", path: "", backport: true })).toBe("backport");
     expect(formatOf({ kind: "pkg", name: "a.pkg", fake: true })).toBe("fpkg");
     expect(formatOf({ kind: "image", name: "a.FFPKG", fake: false })).toBe("ffpkg");
     expect(formatOf({ kind: "image", name: "a.ffpfsc", fake: false })).toBe("ffpfs");
@@ -184,6 +187,52 @@ describe("library grouping (#526)", () => {
       // an older helper never said: no "not read" claim, the id all the same
       ["PPSA33333", "", 1],
     ]);
+  });
+
+  it("#1001: a game, its update and its add-on share a title id and are each listed, as what they are", () => {
+    const dir = "Games/Consoles/Sony/PS5/PKGs/PPSA36543-Game";
+    const same = { title: "Nested Game", title_id: "PPSA36543", content_id: "UP8103-PPSA36543_00-NESTEDGAME000000", fake: true };
+    const scan: LibScan = {
+      scanned: 1,
+      complete: true,
+      stopped: null,
+      items: [
+        item({ ...same, path: `${dir}/base.pkg`, name: "base.pkg", version: "01.000.000", size: 9e9 }),
+        item({ ...same, path: `${dir}/update.pkg`, name: "update.pkg", type: "patch", version: "01.007.000", size: 1e9 }),
+        // an update kept in the game's "backport" folder is still an update, not a second copy of the game
+        item({ ...same, path: `${dir}/backport (5.xx to 10.xx)/update.pkg`, name: "update.pkg", type: "patch", version: "02.000.000", size: 2e9 }),
+        item({ ...same, path: `${dir}/dlc/addon.pkg`, name: "addon.pkg", title: "Nested Game Add-On", type: "dlc", size: 5e6 }),
+        // a whole game named as a backport is a backported copy, as before
+        item({ ...same, path: `${dir}/Nested Game backport.pkg`, name: "Nested Game backport.pkg", version: "01.000.000", size: 8e9 }),
+      ],
+    };
+    const sources = [{ id: "nas", name: "NAS" }];
+    const g = groupEntries(entriesOf(sources, new Map([["nas", scan]])));
+    expect(g.length).toBe(1);
+    expect(g[0].parts.map((p) => `${p.role}:${p.entry.version}:${p.backport}`)).toEqual([
+      "base:01.000.000:false",
+      "update:02.000.000:true",
+      "update:01.007.000:false",
+      "backport:01.000.000:true",
+      "dlc::false",
+    ]);
+    expect([g[0].updates, g[0].dlc, g[0].backports, g[0].hasBase]).toEqual([2, 1, 2, true]);
+    // the game's size is its own, not an update's that happens to sit in a backport folder
+    expect(g[0].size).toBe(9e9);
+    const h = renderToStaticMarkup(<LibraryView {...base({ sources, scans: new Map([["nas", scan]]), open: "ps5:PPSA36543" })} />);
+    expect(h).toContain(t("cw_lib_parts", { n: 5 }).replace("'", "&#x27;"));
+    expect(h.match(/data-role="update"/g)?.length).toBe(2);
+    expect(h).toContain(`data-role="update">${t("cw_pkg_kind_patch")}</span><span class="cw-tag">${t("cw_lib_role_backport")}</span>`);
+    expect(h).toContain(`data-role="base">${t("cw_pkg_kind_game")}<`);
+    expect(h).toContain(`data-role="dlc">${t("cw_pkg_kind_dlc")}<`);
+    expect(h).toContain("v02.000.000");
+    expect(h).toContain("backport (5.xx to 10.xx)/update.pkg");
+    // every one of them can be installed from where it is
+    expect(h.split(t("cw_lib_install") + "</span>").length - 1).toBe(5);
+    // and each is found by its file's folder
+    expect(filterGroups(g, "5.xx to 10").length).toBe(1);
+    // only that folder: a folder higher up ("Games/Consoles/Sony") would match every game on the share
+    expect(filterGroups(g, "sony").length).toBe(0);
   });
 
   it("finds a game by title, title id or a part's file name", () => {
@@ -276,6 +325,10 @@ describe("Library section", () => {
     expect(html({ scans: new Map() })).toContain(t("cw_lib_never"));
     const partial = { ...(parseScan(SCAN_JSON) as LibScan), complete: false, stopped: "items" };
     expect(html({ scans: new Map([["3fa2c1d0", partial]]) })).toContain(t("cw_lib_partial", { name: "NAS" }));
+    // #1001: folders too deep to look into are said too, where the scan used to call itself complete
+    const deep = parseScan(JSON.stringify({ ...JSON.parse(SCAN_JSON), complete: false, stopped: "depth" })) as LibScan;
+    expect(deep.stopped).toBe("depth");
+    expect(html({ scans: new Map([["3fa2c1d0", deep]]) })).toContain(t("cw_lib_partial", { name: "NAS" }));
   });
 
   it("opens a full-screen detail with every part, its size, firmware, SDK and install state", () => {

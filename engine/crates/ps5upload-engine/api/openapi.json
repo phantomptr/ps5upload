@@ -4800,6 +4800,29 @@
         ],
         "type": "object"
       },
+      "FinishReq": {
+        "properties": {
+          "full_verify": {
+            "description": "Read every block back; a sample of them otherwise (as a build's own check).",
+            "type": "boolean"
+          },
+          "passcode": {
+            "description": "The package's passcode, when it was built with one of its own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The `<name>.pkg.partial` to check and name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "FirstCopy": {
         "description": "Whether a PS5 save on one side only can be copied to the other user, who has none of the game\nyet: once, when the user asks (never by itself). `why`: the words when it can't.",
         "properties": {
@@ -17883,6 +17906,32 @@
         ],
         "type": "object"
       },
+      "Unchecked": {
+        "description": "One package a build wrote to its end and never checked.",
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "modified_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "bytes",
+          "modified_ms"
+        ],
+        "type": "object"
+      },
       "UninstallPlan": {
         "allOf": [
           {
@@ -25692,7 +25741,7 @@
     },
     "/api/fpkg/delete": {
       "post": {
-        "description": "POST /api/fpkg/delete — remove a package this engine built (the Convert screen's Delete\npackage). Anything else is refused.",
+        "description": "POST /api/fpkg/delete — remove a package this engine built (the Convert screen's Delete\npackage), or one `/api/fpkg/unchecked` lists that nothing is using. Anything else is refused.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -25732,7 +25781,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Remove a package this engine built (the Convert screen's Delete package)",
+        "summary": "Remove a package this engine built (the Convert screen's Delete package), or one `/api/fpkg/unchecked` lists that nothing is using",
         "tags": [
           "workshop"
         ],
@@ -25974,6 +26023,62 @@
         }
       }
     },
+    "/api/fpkg/finish": {
+      "post": {
+        "description": "POST /api/fpkg/finish — the last step of a build on its own, as a job: reads back a package\nthat was written to its end but never checked, and gives it its name (`.partial` dropped).\nReturns `{ job_id }`; the job has the one stage `verify` and ends with the package's path as\na build does. The file is never removed, whatever the check finds.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCreated"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The last step of a build on its own, as a job: reads back a package that was written to its end but never checked, and gives it its name (`.partial` dropped)",
+        "tags": [
+          "workshop"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "long_running": {
+            "cancel": "/api/jobs/{id}/cancel",
+            "id_field": "job_id",
+            "status": "/api/jobs/{id}"
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
     "/api/fpkg/inspect": {
       "post": {
         "requestBody": {
@@ -26021,6 +26126,61 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/fpkg/unchecked": {
+      "get": {
+        "description": "GET /api/fpkg/unchecked?dir= — packages in the output folder that a build wrote to their end\nbut never checked, because the build (or the engine) stopped during its read-back (#1002).\nEach still has its `.pkg.partial` name; `/api/fpkg/finish` checks and names one, and\n`/api/fpkg/delete` removes one. `{\"packages\":[{\"path\",\"name\",\"bytes\",\"modified_ms\"}]}`.",
+        "parameters": [
+          {
+            "description": "The folder to look in; `~/Downloads/fpkgs` by default.",
+            "in": "query",
+            "name": "dir",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "packages": {
+                      "items": {
+                        "$ref": "#/components/schemas/Unchecked"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Packages in the output folder that a build wrote to their end but never checked, because the build (or the engine) stopped during its read-back (#1002)",
+        "tags": [
+          "workshop"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
         }
       }
     },

@@ -2535,6 +2535,31 @@ pub async fn fpkg_delete(path: String) -> Result<JsonValue, String> {
     post_json(&url, &serde_json::json!({ "path": path })).await
 }
 
+/// Check a package that was written in full but never checked, and give it its name, as an
+/// engine job. POST /api/fpkg/finish.
+#[tauri::command]
+pub async fn fpkg_finish(path: String, full_verify: Option<bool>) -> Result<JsonValue, String> {
+    let base = engine::url();
+    let url = format!("{base}/api/fpkg/finish");
+    post_json(
+        &url,
+        &serde_json::json!({ "path": path, "full_verify": full_verify.unwrap_or(false) }),
+    )
+    .await
+}
+
+/// Packages in the output folder that were written in full but never checked.
+/// GET /api/fpkg/unchecked.
+#[tauri::command]
+pub async fn fpkg_unchecked(output_dir: Option<String>) -> Result<JsonValue, String> {
+    let base = engine::url();
+    let url = match output_dir.filter(|d| !d.trim().is_empty()) {
+        Some(dir) => format!("{base}/api/fpkg/unchecked?dir={}", urlencoding(&dir)),
+        None => format!("{base}/api/fpkg/unchecked"),
+    };
+    get_json(&url).await
+}
+
 /// Rebuild a libSceAmpr game folder's `ampr_emu.index` where it is (this computer or a
 /// `ps5://` folder); runs as an engine job. POST /api/fpkg/ampr-index.
 #[tauri::command]

@@ -462,9 +462,22 @@ export function sheetActions(names: string[], entries: Entry[], pinned: boolean 
   return out;
 }
 
-/** On a network share only Copy works: into the clipboard (to paste on the console) or Copy to… a console folder. */
-export function smbSheetActions(): SheetAction[] {
-  return ["clipcopy", "copy", "queue"];
+/**
+ * On a network share only Copy works: into the clipboard (to paste on the console) or Copy to… a
+ * console folder. A package there can also be installed (#1001): the console's queue brings it
+ * over and installs it, the same way Games installs one it found on a share.
+ */
+export function smbSheetActions(names: string[] = [], entries: Entry[] = []): SheetAction[] {
+  const e = names.length === 1 ? entries.find((x) => x.name === names[0]) : undefined;
+  const out: SheetAction[] = ["clipcopy", "copy", "queue"];
+  if (e && e.kind === "file" && isPkg(e.name)) out.unshift("install");
+  return out;
+}
+
+/** The queue key Games gives a share's package ("<share id>:<path in the share>"), so its page shows an install started in Files. */
+export function shareQueueKey(path: string): string | undefined {
+  const s = smbParts(path);
+  return s && s.rel ? `${s.id}:${s.rel}` : undefined;
 }
 
 /** `names` as bulk rename items, in the order the list shows them (numbering follows it). */
@@ -750,7 +763,7 @@ function askView(p: FilesViewProps) {
       return (
         <ActionsSheet
           title={namesTitle(a.names)}
-          actions={isSmbPath(path) ? smbSheetActions() : sheetActions(a.names, p.dir.entries, pinnedOf(a.names[0]), !!p.remote)}
+          actions={isSmbPath(path) ? smbSheetActions(a.names, p.dir.entries) : sheetActions(a.names, p.dir.entries, pinnedOf(a.names[0]), !!p.remote)}
           busy={p.busy != null}
           note={busyText(p.busy)}
           onClose={p.onDismiss}
@@ -780,6 +793,8 @@ function askView(p: FilesViewProps) {
               case "unpack":
                 return p.onAsk({ kind: "unpack", name });
               case "install":
+                // On a share the package is not read here (no preview): it goes to the queue, which copies and installs it.
+                if (isSmbPath(path)) return p.onQueueInstall?.(joinPath(path, name), name);
                 return p.onAsk({ kind: "pkg", name });
               case "queue":
                 // From a share: a copy into a console folder, picked first. A package here: its install.
@@ -2482,7 +2497,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
         onPicked={onPicked}
         onQueueInstall={(pkg, name) => {
           setAsk(null);
-          addToQueue({ kind: "install", src: pkg, name }).then(
+          addToQueue({ kind: "install", src: pkg, name, key: shareQueueKey(pkg) }).then(
             () => setMessage({ tone: "info", text: t("cw_queue_added", { name }) }),
             (e: unknown) => setMessage({ tone: "error", text: queueErrorText(e) }),
           );
