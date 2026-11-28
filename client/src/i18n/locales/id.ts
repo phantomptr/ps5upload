@@ -10037,6 +10037,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "rooms_none_match": "Tidak ada ruang yang cocok.",
 "rooms_none": "Belum ada ruang publik saat ini.",
 "rooms_got_invite": "Dapat undangan? Gabung dengan kode/tautan",
+"rooms_host_own": "Mau jadi host? Dapatkan PS5Upload",
 "rooms_hide_host": "Sembunyikan host ini",
 "rooms_more": "Ruang lainnya",
 "rooms_ask_title": "Minta bergabung ke {room}",

@@ -10047,6 +10047,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "rooms_none_match": "条件に合うルームはありません。",
 "rooms_none": "現在、公開ルームはありません。",
 "rooms_got_invite": "招待を受け取った？ コード/リンクで参加",
+"rooms_host_own": "ホストしたい？ PS5Upload を入手",
 "rooms_hide_host": "このホストを非表示",
 "rooms_more": "ほかのルーム",
 "rooms_ask_title": "{room}に参加をリクエスト",

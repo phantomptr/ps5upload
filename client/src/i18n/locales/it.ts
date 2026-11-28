@@ -9982,6 +9982,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "rooms_none_match": "Nessuna stanza corrisponde.",
 "rooms_none": "Nessuna stanza pubblica al momento.",
 "rooms_got_invite": "Hai un invito? Entra con un codice/link",
+"rooms_host_own": "Vuoi ospitare? Scarica PS5Upload",
 "rooms_hide_host": "Nascondi questo host",
 "rooms_more": "Altre stanze",
 "rooms_ask_title": "Chiedi di entrare in {room}",

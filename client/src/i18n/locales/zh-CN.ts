@@ -9999,6 +9999,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "rooms_none_match": "没有符合条件的房间。",
 "rooms_none": "目前没有公开房间。",
 "rooms_got_invite": "收到邀请了？用代码/链接加入",
+"rooms_host_own": "想当房主？下载 PS5Upload",
 "rooms_hide_host": "隐藏这个房主",
 "rooms_more": "更多房间",
 "rooms_ask_title": "申请加入 {room}",

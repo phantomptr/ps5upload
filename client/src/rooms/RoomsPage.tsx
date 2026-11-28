@@ -44,11 +44,16 @@ export function RoomsPage() {
     <div className="min-h-[100dvh] bg-black px-4 py-6 text-white" data-join-ui="">
       <div className="mx-auto max-w-2xl space-y-4">
         <header className="space-y-1">
+          {/* The way back to the site: this page is reached from its menu ("Find a room"). */}
+          <a href="../" className="text-xs text-white/60 underline" data-testid="rooms-home">
+            PS5Upload
+          </a>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <LayoutGrid size={20} aria-hidden />
             {tr("rooms_title", undefined, "Rooms")}
           </h1>
-          <p className="text-sm text-white/60">{tr("rooms_page_intro", undefined, "Open Play Rooms you can ask to join. The host decides who plays.")}</p>
+          {/* The first-visit box below says the same in its own words: one of them at a time. */}
+          {!first && <p className="text-sm text-white/60">{tr("rooms_page_intro", undefined, "Open Play Rooms you can ask to join. The host decides who plays.")}</p>}
         </header>
         {first && (
           <div className="flex items-start gap-3 rounded-lg bg-white/10 p-3 text-sm" data-testid="rooms-first-run">
@@ -87,6 +92,11 @@ export function RoomsPage() {
             knockForm={false}
             ensureNotice={notice.ask}
             onJoin={(c) => setPick(c)}
+            emptyExtra={
+              <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
+                {tr("rooms_host_own", undefined, "Want to host? Get PS5Upload")}
+              </a>
+            }
           />
         )}
         <button type="button" className="text-xs text-white/60 underline" onClick={notice.show} data-testid="room-rules">

@@ -76,6 +76,7 @@ export function RoomsBrowserCore({
   onJoin,
   onCode,
   codeChip = true,
+  emptyExtra,
   onCreate,
   ensureNotice,
   knockForm = true,
@@ -94,6 +95,8 @@ export function RoomsBrowserCore({
   /** The "Join with a code/link" chip beside Sort (the website). The apps have it as a Play tab already. */
   codeChip?: boolean;
   onCreate?: () => void;
+  /** Something to do when the list is empty, beside Create and the invite (the website: get the app). */
+  emptyExtra?: ReactNode;
   /** The responsibility notice before anything from Rooms on this device. */
   ensureNotice: () => Promise<boolean>;
   /** Ask for the name and password here (the apps); false: the caller does (the website hands
@@ -282,6 +285,7 @@ export function RoomsBrowserCore({
                     {tr("rooms_got_invite", undefined, "Got an invite? Join with a code/link")}
                   </button>
                 )}
+                {emptyExtra}
               </div>
             </>
           )}

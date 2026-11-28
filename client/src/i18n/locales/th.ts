@@ -10035,6 +10035,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "rooms_none_match": "ไม่มีห้องที่ตรงกัน",
 "rooms_none": "ตอนนี้ไม่มีห้องสาธารณะ",
 "rooms_got_invite": "ได้รับคำเชิญไหม? เข้าร่วมด้วยรหัส/ลิงก์",
+"rooms_host_own": "อยากเป็นโฮสต์? ดาวน์โหลด PS5Upload",
 "rooms_hide_host": "ซ่อนโฮสต์นี้",
 "rooms_more": "ห้องอื่น ๆ",
 "rooms_ask_title": "ขอเข้าร่วม {room}",

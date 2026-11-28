@@ -10043,6 +10043,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "rooms_none_match": "Nenhuma sala corresponde.",
 "rooms_none": "Nenhuma sala pública agora.",
 "rooms_got_invite": "Recebeu um convite? Entre com código/link",
+"rooms_host_own": "Quer hospedar? Baixe o PS5Upload",
 "rooms_hide_host": "Ocultar este anfitrião",
 "rooms_more": "Mais salas",
 "rooms_ask_title": "Pedir para entrar em {room}",

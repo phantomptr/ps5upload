@@ -10306,6 +10306,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "rooms_none_match": "اتاقی مطابق نیست.",
 "rooms_none": "فعلاً اتاق عمومی‌ای نیست.",
 "rooms_got_invite": "دعوت دارید؟ با کد/پیوند بپیوندید",
+"rooms_host_own": "می‌خواهید میزبان باشید؟ PS5Upload را بگیرید",
 "rooms_hide_host": "پنهان کردن این میزبان",
 "rooms_more": "اتاق‌های بیشتر",
 "rooms_ask_title": "درخواست پیوستن به {room}",

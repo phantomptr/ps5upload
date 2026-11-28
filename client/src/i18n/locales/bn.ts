@@ -10028,6 +10028,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "rooms_none_match": "কোনো রুম মেলেনি।",
 "rooms_none": "এখন কোনো পাবলিক রুম নেই।",
 "rooms_got_invite": "আমন্ত্রণ পেয়েছেন? কোড/লিংক দিয়ে যোগ দিন",
+"rooms_host_own": "হোস্ট করতে চান? PS5Upload নিন",
 "rooms_hide_host": "এই হোস্টকে লুকান",
 "rooms_more": "আরও রুম",
 "rooms_ask_title": "{room}-এ যোগ দিতে চান",

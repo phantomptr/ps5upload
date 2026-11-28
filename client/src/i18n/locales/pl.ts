@@ -10265,6 +10265,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "rooms_none_match": "Brak pasujących pokojów.",
 "rooms_none": "Teraz nie ma pokojów publicznych.",
 "rooms_got_invite": "Masz zaproszenie? Dołącz kodem/linkiem",
+"rooms_host_own": "Chcesz hostować? Pobierz PS5Upload",
 "rooms_hide_host": "Ukryj tego gospodarza",
 "rooms_more": "Więcej pokojów",
 "rooms_ask_title": "Poproś o dołączenie do: {room}",

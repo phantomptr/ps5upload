@@ -10045,6 +10045,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "rooms_none_match": "조건에 맞는 룸이 없어요.",
 "rooms_none": "지금은 공개 룸이 없어요.",
 "rooms_got_invite": "초대를 받았나요? 코드/링크로 참여",
+"rooms_host_own": "직접 호스트하려면? PS5Upload 받기",
 "rooms_hide_host": "이 호스트 숨기기",
 "rooms_more": "룸 더 보기",
 "rooms_ask_title": "{room}에 참여 요청",

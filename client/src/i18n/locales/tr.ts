@@ -10035,6 +10035,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "rooms_none_match": "Eşleşen oda yok.",
 "rooms_none": "Şu anda herkese açık oda yok.",
 "rooms_got_invite": "Davet mi aldın? Kod/bağlantı ile katıl",
+"rooms_host_own": "Ev sahibi olmak ister misin? PS5Upload'ı indir",
 "rooms_hide_host": "Bu ev sahibini gizle",
 "rooms_more": "Daha fazla oda",
 "rooms_ask_title": "Katılma isteği: {room}",

@@ -10042,6 +10042,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "rooms_none_match": "कोई रूम मेल नहीं खाता।",
 "rooms_none": "अभी कोई पब्लिक रूम नहीं है।",
 "rooms_got_invite": "आमंत्रण मिला है? कोड/लिंक से जुड़ें",
+"rooms_host_own": "होस्ट करना चाहते हैं? PS5Upload पाएँ",
 "rooms_hide_host": "इस होस्ट को छिपाएँ",
 "rooms_more": "और रूम",
 "rooms_ask_title": "{room} में जुड़ने के लिए पूछें",

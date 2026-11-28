@@ -10030,6 +10030,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "rooms_none_match": "Không có phòng nào phù hợp.",
 "rooms_none": "Hiện không có phòng công khai nào.",
 "rooms_got_invite": "Có lời mời? Tham gia bằng mã/liên kết",
+"rooms_host_own": "Muốn làm chủ phòng? Tải PS5Upload",
 "rooms_hide_host": "Ẩn chủ phòng này",
 "rooms_more": "Thêm phòng",
 "rooms_ask_title": "Xin tham gia {room}",

@@ -10320,6 +10320,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "rooms_none_match": "Nincs egyező szoba.",
 "rooms_none": "Most nincs nyilvános szoba.",
 "rooms_got_invite": "Kaptál meghívót? Csatlakozz kóddal/linkkel",
+"rooms_host_own": "Te lennél a házigazda? Szerezd be a PS5Uploadot",
 "rooms_hide_host": "Házigazda elrejtése",
 "rooms_more": "További szobák",
 "rooms_ask_title": "Csatlakozási kérés: {room}",

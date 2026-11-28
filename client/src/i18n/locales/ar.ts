@@ -10028,6 +10028,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "rooms_none_match": "لا توجد غرف مطابقة.",
 "rooms_none": "لا توجد غرف عامة الآن.",
 "rooms_got_invite": "لديك دعوة؟ انضم برمز/رابط",
+"rooms_host_own": "تريد الاستضافة؟ احصل على PS5Upload",
 "rooms_hide_host": "إخفاء هذا المضيف",
 "rooms_more": "غرف أخرى",
 "rooms_ask_title": "اطلب الانضمام إلى {room}",

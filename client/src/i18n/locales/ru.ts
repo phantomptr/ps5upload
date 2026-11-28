@@ -9982,6 +9982,7 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "rooms_none_match": "Подходящих комнат нет.",
 "rooms_none": "Сейчас нет публичных комнат.",
 "rooms_got_invite": "Есть приглашение? Войдите по коду/ссылке",
+"rooms_host_own": "Хотите создать свою комнату? Скачайте PS5Upload",
 "rooms_hide_host": "Скрыть этого хоста",
 "rooms_more": "Ещё комнаты",
 "rooms_ask_title": "Попроситься в {room}",

@@ -9993,6 +9993,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "rooms_none_match": "沒有符合條件的房間。",
 "rooms_none": "目前沒有公開房間。",
 "rooms_got_invite": "收到邀請了？用代碼/連結加入",
+"rooms_host_own": "想當房主？下載 PS5Upload",
 "rooms_hide_host": "隱藏這個房主",
 "rooms_more": "更多房間",
 "rooms_ask_title": "申請加入 {room}",

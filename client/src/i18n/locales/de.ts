@@ -10042,6 +10042,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "rooms_none_match": "Keine passenden Räume.",
 "rooms_none": "Gerade keine öffentlichen Räume.",
 "rooms_got_invite": "Eine Einladung bekommen? Mit Code/Link beitreten",
+"rooms_host_own": "Selbst hosten? Hol dir PS5Upload",
 "rooms_hide_host": "Diesen Host ausblenden",
 "rooms_more": "Mehr Räume",
 "rooms_ask_title": "Beitritt zu {room} anfragen",
