@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - The self-hosted web UI (Docker) image is back: 13.0.0's web UI image didn't build, so `docker pull` still gave 12.6.46. Nothing else changes from 13.0.0.
+- Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 
 ## 13.0.0
 
