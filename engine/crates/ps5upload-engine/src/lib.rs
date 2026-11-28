@@ -9836,6 +9836,7 @@ async fn profile_np_state_handler(Json(req): Json<ProfileNpReq>) -> impl IntoRes
         return missing_console_addr();
     };
     let (slot, uid) = (req.slot, req.uid);
+    let seen_addr = addr.clone();
     let r = tokio::task::spawn_blocking(move || {
         ps5upload_core::profile::profile_np_state(&addr, slot, uid)
     })
@@ -9843,7 +9844,11 @@ async fn profile_np_state_handler(Json(req): Json<ProfileNpReq>) -> impl IntoRes
     .map_err(anyhow::Error::from)
     .and_then(|r| r);
     match r {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => {
+            // What Play's sign-in step reads, in the log when it changes (#971, #990).
+            rp_diag::np_state_seen(&seen_addr, &v);
+            (StatusCode::OK, Json(v)).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }

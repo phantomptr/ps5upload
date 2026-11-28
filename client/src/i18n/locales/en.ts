@@ -10780,6 +10780,18 @@ tv_stay: "Stay",
 "cw_room_notice_safety": "Stay safe: don't share personal details, passwords or account information with people you don't know, and leave any room that makes you uncomfortable. Chat and voice go only between the people in the room and aren't saved.",
 "cw_thanks_voluntary": "Support is voluntary: a donation is a gift that buys nothing, unlocks nothing, creates no obligation and isn't refundable.",
 "cw_usbnet_risk": "Experimental: it hasn't been tried with every adapter or PS5 and may not work. Use it at your own risk. If something goes wrong, turn it off here and unplug the adapter.",
+"play_setup_signin_restart_title": "Restart the PS5 now",
+"play_setup_signin_restart_body": "The offline sign-in for {user} is on the PS5, but the PS5 only uses it after a restart. Restart the PS5, run your jailbreak and send the helper again: this step ticks once the console is back. Until then Enable Remote Play stays greyed out on the PS5 and pairing is refused (80108b03).",
+"play_setup_signin_not_kept_title": "The PS5 did not keep the sign-in",
+"play_setup_signin_not_kept_body": "The PS5 has restarted, and it no longer holds the sign-in for {user}. Run the sign-in once more with {user} signed in on the PS5, then restart again. If it is the same after that, this app cannot sign this user in on this PS5 yet: save a report on the Bug Report page, it carries the readings below.",
+"play_setup_user_gone_title": "{user} is no longer on the PS5",
+"play_setup_user_gone_body": "This app ran the offline sign-in for {user}, and since the PS5 restarted, that user is gone from it. The steps below now read the user that is signed in on the PS5. Creating {user} again and repeating the steps is likely to end the same way.",
+"play_setup_user_gone_other_slot": "{user} was account {slot}, not the PS5's first account, and the sign-in tool also writes onto account 1. Play as the PS5's first user instead: sign in to it on the PS5, then do steps 3 and 4 for it and restart.",
+"play_setup_user_gone_first_slot": "Please save a report on the Bug Report page before trying again: it carries what the PS5 held for each user, which is what we need to see why.",
+"play_setup_user_gone_ok": "OK, set up the user that is there",
+"profile.np.slot_warn": "{user} is account {slot}, not this PS5's first account. The sign-in tool also writes its settings onto account 1 ({first}), and on a PS5 where this was tried, {user} was gone after the restart. Safer: play as the PS5's first user and set that one up instead. A copy of both accounts' settings is kept first, so Undo sign-in puts them back.",
+"profile.np.sent_verified": "np-fake-signin ran, and its sign-in data is on the PS5 (read back). Restart the PS5 now: the PS5 only uses it after a restart. Then run your jailbreak and send the helper again.",
+"profile.np.sent_unverified": "np-fake-signin was sent, but its sign-in data did not appear on the PS5 ({facts}). It may have stopped: look for its message on the PS5's screen, make sure {user} is the user signed in there, and try once more. If it is the same again, save a report on the Bug Report page.",
 };
 
 export default en;

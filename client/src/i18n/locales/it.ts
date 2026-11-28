@@ -10129,6 +10129,18 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "cw_room_notice_safety": "Stai al sicuro: non condividere dati personali, password o informazioni dell'account con persone che non conosci, ed esci da qualsiasi stanza che ti mette a disagio. Chat e voce passano solo tra le persone nella stanza e non vengono salvate.",
 "cw_thanks_voluntary": "Il supporto è volontario: una donazione è un regalo che non acquista nulla, non sblocca nulla, non crea alcun obbligo e non è rimborsabile.",
 "cw_usbnet_risk": "Sperimentale: non è stato provato con ogni adattatore o PS5 e potrebbe non funzionare. Usalo a tuo rischio. Se qualcosa va storto, disattivalo qui e scollega l'adattatore.",
+"play_setup_signin_restart_title": "Riavvia la PS5 adesso",
+"play_setup_signin_restart_body": "L'accesso offline di {user} è sulla PS5, ma la PS5 lo usa solo dopo un riavvio. Riavvia la PS5, esegui il tuo jailbreak e invia di nuovo l'helper: questo passaggio si spunta quando la console torna. Fino ad allora Abilita Riproduzione remota resta in grigio sulla PS5 e l'abbinamento viene rifiutato (80108b03).",
+"play_setup_signin_not_kept_title": "La PS5 non ha mantenuto l'accesso",
+"play_setup_signin_not_kept_body": "La PS5 si è riavviata e non ha più l'accesso di {user}. Esegui l'accesso ancora una volta con {user} connesso sulla PS5, poi riavvia di nuovo. Se dopo è uguale, questa app non riesce ancora a far accedere questo utente su questa PS5: salva una segnalazione dalla pagina Segnalazione bug, contiene le letture qui sotto.",
+"play_setup_user_gone_title": "{user} non è più sulla PS5",
+"play_setup_user_gone_body": "Questa app ha eseguito l'accesso offline per {user} e, da quando la PS5 si è riavviata, quell'utente non c'è più. I passaggi qui sotto leggono ora l'utente connesso sulla PS5. Ricreare {user} e ripetere i passaggi finirà probabilmente allo stesso modo.",
+"play_setup_user_gone_other_slot": "{user} era l'account {slot}, non il primo account della PS5, e lo strumento di accesso scrive anche sull'account 1. Gioca invece con il primo utente della PS5: accedi con lui sulla PS5, poi esegui i passaggi 3 e 4 per lui e riavvia.",
+"play_setup_user_gone_first_slot": "Prima di riprovare, salva una segnalazione dalla pagina Segnalazione bug: contiene ciò che la PS5 conservava per ogni utente, ed è quello che ci serve per capire il motivo.",
+"play_setup_user_gone_ok": "OK, configura l'utente presente",
+"profile.np.slot_warn": "{user} è l'account {slot}, non il primo account di questa PS5. Lo strumento di accesso scrive le sue impostazioni anche sull'account 1 ({first}), e su una PS5 dove è stato provato, {user} era sparito dopo il riavvio. Più sicuro: gioca con il primo utente della PS5 e configura quello. Prima viene salvata una copia delle impostazioni di entrambi gli account, quindi Annulla accesso le ripristina.",
+"profile.np.sent_verified": "np-fake-signin è stato eseguito e i suoi dati di accesso sono sulla PS5 (riletti). Riavvia la PS5 adesso: la PS5 li usa solo dopo un riavvio. Poi esegui il tuo jailbreak e invia di nuovo l'helper.",
+"profile.np.sent_unverified": "np-fake-signin è stato inviato, ma i suoi dati di accesso non sono comparsi sulla PS5 ({facts}). Potrebbe essersi fermato: guarda il suo messaggio sullo schermo della PS5, controlla che {user} sia l'utente connesso e riprova una volta. Se è uguale, salva una segnalazione dalla pagina Segnalazione bug.",
 };
 
 export default it;

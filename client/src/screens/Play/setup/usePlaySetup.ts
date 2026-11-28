@@ -16,10 +16,12 @@ import { mgmtAddr, transferAddr } from "../../../lib/addr";
 import { blockerCtx, detectBlockers } from "../../../lib/rpBlockers";
 import { useDocumentVisible } from "../../../lib/visibility";
 import { useConnectionStore } from "../../../state/connection";
+import { log } from "../../../state/logs";
 import { usePlaySetupMarks } from "../../../state/playSetup";
 import { useRosterStore } from "../../../state/roster";
 import { npBackupTarget } from "../../Accounts/npSignIn";
-import { nextStep, playReady, setupProgress, setupStates } from "./playSetup";
+import { clearSignInMark, signInFacts, signInMark, signInPhase } from "../../Accounts/signInMark";
+import { SETUP_ORDER, nextStep, playReady, setupProgress, setupStates } from "./playSetup";
 
 /** How often the console is asked again while setting up. */
 const POLL_MS = 5000;
@@ -86,13 +88,44 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
     return () => window.clearInterval(t);
   }, [poll, visible, connected, host, refresh]);
 
-  const states = setupStates({ connected, readiness, np, paired, restOk, played, blockers });
+  // The offline sign-in this app last ran here, and what became of it (signInMark.ts). Read from
+  // this device's storage on each render: the sign-in section writes it, then asks for a refresh.
+  const signIn = connected ? signInPhase(signInMark(host), readiness, info) : ({ kind: "none" } as const);
+  const target = npBackupTarget(info);
+  const signInWaitsRestart =
+    signIn.kind === "restart" && (!target || target.uid >>> 0 === signIn.mark.uid >>> 0);
+  const states = setupStates({ connected, readiness, np, paired, restOk, played, blockers, signInWaitsRestart });
+
+  // The console is back from its restart with that user signed in: the run is over.
+  const signInOver = signIn.kind === "back" && states.signin === "ok";
+  useEffect(() => {
+    if (signInOver) clearSignInMark(host);
+  }, [signInOver, host]);
+
+  // What the steps read, in the app's log when it changes: a bug report then says which step
+  // was open and why, not only what the console answered (#971, #990).
+  const stepsLine = SETUP_ORDER.map((k) => `${k}=${states[k]}`).join(" ");
+  const signInLine =
+    signIn.kind === "none"
+      ? "none"
+      : `${signIn.kind} uid=0x${(signIn.mark.uid >>> 0).toString(16)} slot=${signIn.mark.slot} boot=${signIn.mark.bootSec ?? "?"}`;
+  const logged = useRef("");
+  useEffect(() => {
+    if (!poll || !host || !connected || !readiness) return;
+    const line = `${stepsLine} | last sign-in run: ${signInLine} | ${signInFacts(np, readiness)}`;
+    if (logged.current === line) return;
+    logged.current = line;
+    log.info("play-setup", line);
+  }, [poll, host, connected, readiness, np, stepsLine, signInLine]);
+
   return {
     host,
     connected,
     readiness,
     readError,
     info,
+    np,
+    signIn,
     states,
     next: nextStep(states),
     progress: setupProgress(states),

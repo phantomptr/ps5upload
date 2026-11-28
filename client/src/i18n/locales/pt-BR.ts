@@ -10190,6 +10190,18 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "cw_room_notice_safety": "Proteja-se: não compartilhe dados pessoais, senhas ou informações da conta com pessoas que você não conhece, e saia de qualquer sala que te deixe desconfortável. Chat e voz só passam entre as pessoas da sala e não são salvos.",
 "cw_thanks_voluntary": "O apoio é voluntário: uma doação é um presente que não compra nada, não desbloqueia nada, não cria nenhuma obrigação e não é reembolsável.",
 "cw_usbnet_risk": "Experimental: não foi testado com todos os adaptadores ou PS5s e pode não funcionar. Use por sua conta e risco. Se algo der errado, desative aqui e desconecte o adaptador.",
+"play_setup_signin_restart_title": "Reinicie o PS5 agora",
+"play_setup_signin_restart_body": "O login offline de {user} está no PS5, mas o PS5 só o usa depois de reiniciar. Reinicie o PS5, rode seu jailbreak e envie o auxiliar de novo: este passo se marca quando o console voltar. Até lá, Ativar Remote Play continua cinza no PS5 e o pareamento é recusado (80108b03).",
+"play_setup_signin_not_kept_title": "O PS5 não manteve o login",
+"play_setup_signin_not_kept_body": "O PS5 reiniciou e não tem mais o login de {user}. Faça o login mais uma vez com {user} conectado no PS5 e reinicie de novo. Se continuar igual, este app ainda não consegue conectar este usuário neste PS5: salve um relatório na página Relatório de bug; ele traz as leituras abaixo.",
+"play_setup_user_gone_title": "{user} não está mais no PS5",
+"play_setup_user_gone_body": "Este app fez o login offline de {user} e, desde que o PS5 reiniciou, esse usuário não está mais nele. Os passos abaixo agora leem o usuário conectado no PS5. Criar {user} de novo e repetir os passos provavelmente termina do mesmo jeito.",
+"play_setup_user_gone_other_slot": "{user} era a conta {slot}, não a primeira conta do PS5, e a ferramenta de login também grava na conta 1. Jogue com o primeiro usuário do PS5: entre com ele no PS5, faça os passos 3 e 4 para ele e reinicie.",
+"play_setup_user_gone_first_slot": "Antes de tentar de novo, salve um relatório na página Relatório de bug: ele traz o que o PS5 guardava de cada usuário, que é o que precisamos para ver o motivo.",
+"play_setup_user_gone_ok": "OK, configurar o usuário que está lá",
+"profile.np.slot_warn": "{user} é a conta {slot}, não a primeira conta deste PS5. A ferramenta de login também grava suas configurações na conta 1 ({first}), e em um PS5 onde isso foi tentado, {user} sumiu depois de reiniciar. Mais seguro: jogue com o primeiro usuário do PS5 e configure esse. Antes, uma cópia das configurações das duas contas é guardada, então Desfazer login as devolve.",
+"profile.np.sent_verified": "O np-fake-signin rodou e os dados de login dele estão no PS5 (lidos de volta). Reinicie o PS5 agora: o PS5 só os usa depois de reiniciar. Depois rode seu jailbreak e envie o auxiliar de novo.",
+"profile.np.sent_unverified": "O np-fake-signin foi enviado, mas os dados de login dele não apareceram no PS5 ({facts}). Ele pode ter parado: veja a mensagem dele na tela do PS5, confira se {user} é o usuário conectado lá e tente mais uma vez. Se continuar igual, salve um relatório na página Relatório de bug.",
 };
 
 export default pt_BR;

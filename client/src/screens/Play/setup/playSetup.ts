@@ -3,6 +3,7 @@
 // tests agree on every state.
 
 import type { NpState, RemotePlayReadiness } from "../../../api/ps5";
+import { npSignedIn } from "../../Accounts/signInMark";
 
 export type SetupKey =
   | "connect"
@@ -48,6 +49,9 @@ export interface SetupInput {
   /** Payloads on the console that block Remote Play's picture (lib/rpBlockers.ts), or null
    *  while unread. */
   blockers?: readonly string[] | null;
+  /** The offline sign-in was run for this user and the console has not restarted since
+   *  (Accounts/signInMark.ts): its files are there, but the PS5 does not use them yet. */
+  signInWaitsRestart?: boolean;
 }
 
 export function setupStates(i: SetupInput): Record<SetupKey, SetupState> {
@@ -65,8 +69,15 @@ export function setupStates(i: SetupInput): Record<SetupKey, SetupState> {
   // (Turn on, a PIN for the PS Remote Play app) or anything else can set without the account
   // being signed in. Ticking this step on it skipped the sign-in, the console's own switch
   // stayed greyed out and pairing was refused with 80108b03 (#971).
-  const npSigned = !!(i.np && i.np.online_id.trim() && i.np.auth_dat);
-  const signin = after(account, r ? (i.np ? npSigned : r.service_enabled !== 0) : undefined);
+  //
+  // And only after a restart: np-fake-signin writes both at once, the PS5 uses them from the
+  // next boot. Ticked seconds after the run, this step sent people on to "Allow" and "Pair"
+  // with the console's switch still greyed out, and every pairing was refused (80108b03, #971).
+  const npSigned = npSignedIn(i.np) && !i.signInWaitsRestart;
+  const signin = after(
+    account,
+    r ? (i.np ? npSigned : r.service_enabled !== 0 && !i.signInWaitsRestart) : undefined,
+  );
   const userOn = r && r.has_per_user !== 0 ? r.user_enabled !== 0 : true;
   const service = after(signin, r ? r.service_enabled !== 0 && userOn : undefined);
   // Only for starting Play while the PS5 is in rest mode: someone who turns the console on

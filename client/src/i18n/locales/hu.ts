@@ -10467,6 +10467,18 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "cw_room_notice_safety": "Vigyázz magadra: ne adj meg személyes adatokat, jelszavakat vagy fiókadatokat olyanoknak, akiket nem ismersz, és lépj ki minden szobából, ahol kényelmetlenül érzed magad. A csevegés és a hang csak a szobában lévők között megy, és nem tárolódik.",
 "cw_thanks_voluntary": "A támogatás önkéntes: az adomány ajándék, amivel semmit nem vásárolsz, semmit nem old fel, semmilyen kötelezettséget nem keletkeztet, és nem visszatéríthető.",
 "cw_usbnet_risk": "Kísérleti: nem próbálták ki minden adapterrel és minden PS5-tel, és lehet, hogy nem működik. Csak saját felelősségedre használd. Ha valami elromlik, kapcsold ki itt, és húzd ki az adaptert.",
+"play_setup_signin_restart_title": "Indítsd újra most a PS5-öt",
+"play_setup_signin_restart_body": "{user} offline bejelentkezése a PS5-ön van, de a PS5 csak újraindítás után használja. Indítsd újra a PS5-öt, futtasd a jailbreaket, és küldd el újra a segédet: ez a lépés kipipálódik, amikor a konzol visszatér. Addig a Remote Play engedélyezése szürke marad a PS5-ön, és a párosítást elutasítja (80108b03).",
+"play_setup_signin_not_kept_title": "A PS5 nem tartotta meg a bejelentkezést",
+"play_setup_signin_not_kept_body": "A PS5 újraindult, és már nincs meg rajta {user} bejelentkezése. Futtasd még egyszer a bejelentkezést úgy, hogy {user} be van jelentkezve a PS5-ön, majd indítsd újra megint. Ha utána is ugyanez a helyzet, ez az alkalmazás még nem tudja bejelentkeztetni ezt a felhasználót ezen a PS5-ön: ments hibajelentést a Hibajelentés oldalon, benne vannak az alábbi leolvasások.",
+"play_setup_user_gone_title": "{user} már nincs a PS5-ön",
+"play_setup_user_gone_body": "Ez az alkalmazás lefuttatta az offline bejelentkezést {user} számára, és a PS5 újraindítása óta ez a felhasználó eltűnt róla. Az alábbi lépések most a PS5-ön bejelentkezett felhasználót olvassák. Ha újra létrehozod {user} felhasználót és megismétled a lépéseket, valószínűleg ugyanígy végződik.",
+"play_setup_user_gone_other_slot": "{user} a(z) {slot}. fiók volt, nem a PS5 első fiókja, a bejelentkeztető eszköz pedig az 1. fiókba is ír. Játssz inkább a PS5 első felhasználójával: jelentkezz be vele a PS5-ön, végezd el neki a 3. és 4. lépést, majd indítsd újra.",
+"play_setup_user_gone_first_slot": "Mielőtt újra próbálod, ments hibajelentést a Hibajelentés oldalon: benne van, mit tárolt a PS5 az egyes felhasználókról, és erre van szükségünk az ok megtalálásához.",
+"play_setup_user_gone_ok": "Rendben, a meglévő felhasználó beállítása",
+"profile.np.slot_warn": "{user} a(z) {slot}. fiók, nem ennek a PS5-nek az első fiókja. A bejelentkeztető eszköz a beállításait az 1. fiókba ({first}) is beírja, és egy PS5-ön, ahol ezt kipróbálták, {user} eltűnt az újraindítás után. Biztonságosabb: játssz a PS5 első felhasználójával, és inkább őt állítsd be. Előbb mindkét fiók beállításairól másolat készül, így a Bejelentkezés visszavonása visszateszi őket.",
+"profile.np.sent_verified": "Az np-fake-signin lefutott, és a bejelentkezési adatai a PS5-ön vannak (visszaolvasva). Indítsd újra most a PS5-öt: a PS5 csak újraindítás után használja őket. Utána futtasd a jailbreaket, és küldd el újra a segédet.",
+"profile.np.sent_unverified": "Az np-fake-signin el lett küldve, de a bejelentkezési adatai nem jelentek meg a PS5-ön ({facts}). Lehet, hogy leállt: nézd meg az üzenetét a PS5 képernyőjén, ellenőrizd, hogy ott {user} van bejelentkezve, és próbáld meg még egyszer. Ha ugyanaz történik, ments hibajelentést a Hibajelentés oldalon.",
 };
 
 export default hu;

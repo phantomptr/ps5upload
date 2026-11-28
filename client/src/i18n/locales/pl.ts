@@ -10412,6 +10412,18 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "cw_room_notice_safety": "Dbaj o bezpieczeństwo: nie podawaj danych osobowych, haseł ani informacji o koncie osobom, których nie znasz, i wyjdź z każdego pokoju, w którym czujesz się niekomfortowo. Czat i głos trafiają tylko do osób w pokoju i nie są zapisywane.",
 "cw_thanks_voluntary": "Wsparcie jest dobrowolne: darowizna to prezent, który niczego nie kupuje, niczego nie odblokowuje, nie tworzy żadnych zobowiązań i nie podlega zwrotowi.",
 "cw_usbnet_risk": "Eksperymentalne: nie sprawdzono tego z każdą kartą sieciową ani każdą PS5 i może nie działać. Korzystasz z tego na własne ryzyko. Jeśli coś pójdzie nie tak, wyłącz to tutaj i odłącz kartę.",
+"play_setup_signin_restart_title": "Uruchom teraz PS5 ponownie",
+"play_setup_signin_restart_body": "Logowanie offline dla {user} jest na PS5, ale PS5 używa go dopiero po ponownym uruchomieniu. Uruchom PS5 ponownie, wykonaj jailbreak i wyślij pomocnika jeszcze raz: ten krok odhaczy się, gdy konsola wróci. Do tego czasu opcja Włącz Grę zdalną pozostaje na PS5 wyszarzona, a parowanie jest odrzucane (80108b03).",
+"play_setup_signin_not_kept_title": "PS5 nie zachowała logowania",
+"play_setup_signin_not_kept_body": "PS5 uruchomiła się ponownie i nie ma już logowania dla {user}. Uruchom logowanie jeszcze raz, gdy {user} jest zalogowany na PS5, a potem znów uruchom konsolę ponownie. Jeśli potem będzie tak samo, ta aplikacja nie potrafi jeszcze zalogować tego użytkownika na tej PS5: zapisz raport na stronie Raport błędu, zawiera odczyty poniżej.",
+"play_setup_user_gone_title": "{user} nie ma już na PS5",
+"play_setup_user_gone_body": "Ta aplikacja uruchomiła logowanie offline dla {user}, a od ponownego uruchomienia PS5 tego użytkownika już na niej nie ma. Kroki poniżej odczytują teraz użytkownika zalogowanego na PS5. Utworzenie {user} od nowa i powtórzenie kroków najpewniej skończy się tak samo.",
+"play_setup_user_gone_other_slot": "{user} był kontem {slot}, a nie pierwszym kontem PS5, a narzędzie logowania zapisuje także w koncie 1. Graj jako pierwszy użytkownik PS5: zaloguj go na PS5, wykonaj dla niego kroki 3 i 4 i uruchom konsolę ponownie.",
+"play_setup_user_gone_first_slot": "Zanim spróbujesz ponownie, zapisz raport na stronie Raport błędu: zawiera to, co PS5 przechowywała dla każdego użytkownika, a tego potrzebujemy, żeby zobaczyć przyczynę.",
+"play_setup_user_gone_ok": "OK, skonfiguruj obecnego użytkownika",
+"profile.np.slot_warn": "{user} to konto {slot}, a nie pierwsze konto tej PS5. Narzędzie logowania zapisuje swoje ustawienia także w koncie 1 ({first}), a na PS5, na której tego próbowano, {user} zniknął po ponownym uruchomieniu. Bezpieczniej: graj jako pierwszy użytkownik PS5 i skonfiguruj właśnie jego. Najpierw zapisywana jest kopia ustawień obu kont, więc Cofnij logowanie je przywraca.",
+"profile.np.sent_verified": "np-fake-signin uruchomił się, a jego dane logowania są na PS5 (odczytane z powrotem). Uruchom teraz PS5 ponownie: PS5 używa ich dopiero po ponownym uruchomieniu. Potem wykonaj jailbreak i wyślij pomocnika jeszcze raz.",
+"profile.np.sent_unverified": "np-fake-signin został wysłany, ale jego dane logowania nie pojawiły się na PS5 ({facts}). Mógł się zatrzymać: sprawdź jego komunikat na ekranie PS5, upewnij się, że zalogowany tam użytkownik to {user}, i spróbuj jeszcze raz. Jeśli będzie tak samo, zapisz raport na stronie Raport błędu.",
 };
 
 export default pl;

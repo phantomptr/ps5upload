@@ -11,6 +11,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -339,6 +342,70 @@ static int rp_enable_locked(int user_scope, char *out, size_t out_size) {
 
 static void rp_json_escape(const char *src, char *dst, size_t dst_cap);
 
+/* Every user the registry knows, as raw facts, closing the readiness object: "slots":[...]}.
+ *
+ * Read-only. For a bug report: which slot each user is in and what the console holds for it,
+ * never a name or an account id. A user set up for Play that is gone after a restart, or one the
+ * console will not treat as signed in, shows here as its slot's values (#971, #990).
+ *
+ *   slot  registry slot (1..16)      uid   the user's id
+ *   acct  an account id is set       np    the account type reads "np"
+ *   lf    login_flag                 us    user_status
+ *   sf    NP_sub_account (the offline sign-in sets it)
+ *   oid   an online id is set
+ * An int the registry would not give reads -1.
+ *
+ * Callers hold the answer in 1 KiB, so slots stop being added before the whole answer would pass
+ * RP_READINESS_MAX; the object is always closed. Kept last, so the readers that take the first
+ * match of a key (app_api.c) meet the top-level values first. */
+#define RP_READINESS_MAX 1000u
+static int rp_append_slots(char *out, size_t out_size, size_t len) {
+    size_t cap = out_size < RP_READINESS_MAX ? out_size : RP_READINESS_MAX;
+    static const char open_list[] = ",\"slots\":[";
+    size_t open_len = sizeof(open_list) - 1;
+    if (len + open_len + 3 > cap) {
+        /* No room for the list at all: close the object as it was. */
+        if (len + 2 > out_size) return -1;
+        out[len] = '}';
+        out[len + 1] = '\0';
+        return (int)len + 1;
+    }
+    memcpy(out + len, open_list, open_len);
+    len += open_len;
+    int first = 1;
+    for (uint32_t i = 1; i <= 16; i++) {
+        int reg_uid = 0;
+        if (sys_registry_get_int(rp_key_user_id(i), &reg_uid, NULL) != 0 || reg_uid <= 0) {
+            continue;
+        }
+        uint32_t off = (i - 1) * 65536u;
+        int lf = -1, us = -1, sf = -1;
+        if (sys_registry_get_int(125831168u + off, &lf, NULL) != 0) lf = -1;
+        if (sys_registry_get_int(125832960u + off, &us, NULL) != 0) us = -1;
+        if (sys_registry_get_int(125874185u + off, &sf, NULL) != 0) sf = -1;
+        char type[24] = "";
+        (void)sys_registry_get_str(rp_key_account_type(i), type, sizeof(type), NULL);
+        char online[18] = "";
+        (void)sys_registry_get_str(125874188u + off, online, 17, NULL);
+        char one[160];
+        int m = snprintf(one, sizeof(one),
+                         "%s{\"slot\":%u,\"uid\":%d,\"acct\":%d,\"np\":%d,\"lf\":%d,"
+                         "\"us\":%d,\"sf\":%d,\"oid\":%d}",
+                         first ? "" : ",", (unsigned)i, reg_uid,
+                         rp_slot_has_account((int)i), strcmp(type, "np") == 0 ? 1 : 0,
+                         lf, us, sf, online[0] ? 1 : 0);
+        if (m <= 0 || (size_t)m >= sizeof(one)) continue;
+        if (len + (size_t)m + 3 > cap) break; /* room for "]}" and the NUL */
+        memcpy(out + len, one, (size_t)m);
+        len += (size_t)m;
+        first = 0;
+    }
+    out[len++] = ']';
+    out[len++] = '}';
+    out[len] = '\0';
+    return (int)len;
+}
+
 /* Read-only snapshot of everything that decides whether Remote Play can
  * work on this console, right now.
  *
@@ -427,7 +494,20 @@ static int rp_readiness_json_locked(char *out, size_t out_size) {
 
     rp_json_escape(acct_type, acct_type_esc, sizeof(acct_type_esc));
 
-    return snprintf(out, out_size,
+    /* When the console booted, on its own clock (0 = unknown). Play's setup compares it with
+     * the value from when the offline sign-in ran: that sign-in only takes effect after a
+     * restart, and a step that ticked before one sent people on to a pairing the console
+     * refuses (80108b03, #971). */
+    unsigned long long boot_sec = 0;
+    {
+        struct timeval bt;
+        size_t bt_len = sizeof(bt);
+        if (sysctlbyname("kern.boottime", &bt, &bt_len, NULL, 0) == 0 && bt.tv_sec > 0) {
+            boot_sec = (unsigned long long)bt.tv_sec;
+        }
+    }
+
+    int n = snprintf(out, out_size,
                     "{\"fw_magic\":%u,\"has_per_user\":%d,"
                     "\"foreground_uid\":%d,\"account_uid\":%d,"
                     "\"account_via\":\"%s\",\"user_slot\":%d,"
@@ -435,12 +515,14 @@ static int rp_readiness_json_locked(char *out, size_t out_size) {
                     "\"account_type\":\"%s\",\"service_enabled\":%d,"
                     "\"user_enabled\":%d,\"symbols_ok\":%d,\"registry_err\":%u,"
                     "\"fg_rc\":%u,\"login_rc\":%u,\"login_count\":%d,"
-                    "\"signed_in_slot\":%d}",
+                    "\"signed_in_slot\":%d,\"boot_time_sec\":%llu",
                     fw, has_per_user, fg_uid, uid, acct_via, slot, acct_b64,
                     (unsigned long long)acct_raw, acct_type_esc,
                     svc ? 1 : 0, usr ? 1 : 0, g_resolved ? 1 : 0, svc_ec,
                     (unsigned)fg_rc, (unsigned)login_rc,
-                    login_rc == 0 ? login_count : -1, signed_in_slot);
+                    login_rc == 0 ? login_count : -1, signed_in_slot, boot_sec);
+    if (n < 0 || (size_t)n >= out_size) return n;
+    return rp_append_slots(out, out_size, (size_t)n);
 }
 
 static void rp_json_escape(const char *src, char *dst, size_t dst_cap) {
