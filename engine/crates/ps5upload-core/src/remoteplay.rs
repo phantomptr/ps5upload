@@ -250,6 +250,46 @@ pub struct RemotePlayReadiness {
     /// registry has no slot for that user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_in_slot: Option<i32>,
+    /// When the console booted, seconds on its own clock; 0 when it could not be read. The
+    /// offline sign-in only takes effect after a restart, so Play's setup compares this with the
+    /// value from when the sign-in ran (#971). Absent from an older helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_time_sec: Option<u64>,
+    /// Every user the console's registry knows, as raw facts (no names, no account ids): what a
+    /// bug report needs to say why a user is not treated as signed in, or is gone after a
+    /// restart (#971, #990). Absent from an older helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<Vec<ReadinessSlot>>,
+}
+
+/// One user in the console's registry, as the helper read it. An int the registry would not
+/// give reads -1.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct ReadinessSlot {
+    /// The registry slot, 1 to 16. The offline sign-in also writes onto slot 1 whatever slot
+    /// the user is in.
+    #[serde(default)]
+    pub slot: u32,
+    #[serde(default)]
+    pub uid: i64,
+    /// An account id is set (0 or 1).
+    #[serde(default)]
+    pub acct: u8,
+    /// The account type reads "np" (0 or 1).
+    #[serde(default)]
+    pub np: u8,
+    /// `login_flag`.
+    #[serde(default)]
+    pub lf: i64,
+    /// `user_status`.
+    #[serde(default)]
+    pub us: i64,
+    /// `NP_sub_account`, which the offline sign-in sets.
+    #[serde(default)]
+    pub sf: i64,
+    /// An online id is set (0 or 1).
+    #[serde(default)]
+    pub oid: u8,
 }
 
 impl RemotePlayReadiness {
@@ -337,6 +377,8 @@ mod firmware_tests {
             login_rc: None,
             login_count: None,
             signed_in_slot: None,
+            boot_time_sec: None,
+            slots: None,
         }
     }
 

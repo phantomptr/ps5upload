@@ -10177,6 +10177,18 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "cw_room_notice_safety": "Giữ an toàn: đừng chia sẻ thông tin cá nhân, mật khẩu hay thông tin tài khoản với người bạn không quen, và rời khỏi bất kỳ phòng nào khiến bạn thấy không thoải mái. Trò chuyện và giọng nói chỉ đi giữa những người trong phòng và không được lưu lại.",
 "cw_thanks_voluntary": "Ủng hộ là tự nguyện: khoản quyên góp là một món quà không mua gì, không mở khóa gì, không tạo ra nghĩa vụ nào và không được hoàn tiền.",
 "cw_usbnet_risk": "Thử nghiệm: tính năng này chưa được thử với mọi bộ chuyển đổi hay mọi máy PS5 và có thể không hoạt động. Bạn tự chịu rủi ro khi dùng. Nếu có sự cố, hãy tắt nó tại đây và rút bộ chuyển đổi ra.",
+"play_setup_signin_restart_title": "Hãy khởi động lại PS5 ngay",
+"play_setup_signin_restart_body": "Đăng nhập ngoại tuyến cho {user} đã có trên PS5, nhưng PS5 chỉ dùng nó sau khi khởi động lại. Hãy khởi động lại PS5, chạy jailbreak rồi gửi lại trình trợ giúp: bước này sẽ được đánh dấu khi máy quay lại. Cho đến lúc đó, mục Bật Remote Play trên PS5 vẫn bị mờ và việc ghép nối bị từ chối (80108b03).",
+"play_setup_signin_not_kept_title": "PS5 đã không giữ lần đăng nhập",
+"play_setup_signin_not_kept_body": "PS5 đã khởi động lại và không còn giữ đăng nhập cho {user}. Hãy chạy đăng nhập thêm một lần khi {user} đang đăng nhập trên PS5, rồi khởi động lại lần nữa. Nếu sau đó vẫn vậy thì ứng dụng này chưa thể đăng nhập người dùng này trên PS5 này: hãy lưu một báo lỗi ở trang Báo lỗi, trong đó có các số liệu bên dưới.",
+"play_setup_user_gone_title": "{user} không còn trên PS5",
+"play_setup_user_gone_body": "Ứng dụng này đã chạy đăng nhập ngoại tuyến cho {user}, và từ khi PS5 khởi động lại, người dùng đó không còn trên máy. Các bước bên dưới hiện đọc người dùng đang đăng nhập trên PS5. Tạo lại {user} và lặp lại các bước nhiều khả năng sẽ kết thúc y như cũ.",
+"play_setup_user_gone_other_slot": "{user} là tài khoản {slot}, không phải tài khoản đầu tiên của PS5, và công cụ đăng nhập còn ghi vào tài khoản 1. Hãy chơi bằng người dùng đầu tiên của PS5: đăng nhập người dùng đó trên PS5, làm bước 3 và 4 cho người dùng đó rồi khởi động lại.",
+"play_setup_user_gone_first_slot": "Trước khi thử lại, vui lòng lưu một báo lỗi ở trang Báo lỗi: trong đó có những gì PS5 giữ cho từng người dùng, là thứ chúng tôi cần để tìm nguyên nhân.",
+"play_setup_user_gone_ok": "OK, thiết lập người dùng đang có",
+"profile.np.slot_warn": "{user} là tài khoản {slot}, không phải tài khoản đầu tiên của PS5 này. Công cụ đăng nhập còn ghi cài đặt của nó vào tài khoản 1 ({first}), và trên một PS5 đã thử cách này, {user} đã biến mất sau khi khởi động lại. An toàn hơn: chơi bằng người dùng đầu tiên của PS5 và thiết lập người dùng đó. Bản sao cài đặt của cả hai tài khoản được giữ lại trước, nên Hoàn tác đăng nhập sẽ đưa chúng trở lại.",
+"profile.np.sent_verified": "np-fake-signin đã chạy và dữ liệu đăng nhập của nó đã có trên PS5 (đã đọc lại). Hãy khởi động lại PS5 ngay: PS5 chỉ dùng nó sau khi khởi động lại. Sau đó chạy jailbreak và gửi lại trình trợ giúp.",
+"profile.np.sent_unverified": "np-fake-signin đã được gửi, nhưng dữ liệu đăng nhập của nó không xuất hiện trên PS5 ({facts}). Có thể nó đã dừng: hãy xem thông báo của nó trên màn hình PS5, bảo đảm {user} là người dùng đang đăng nhập ở đó rồi thử thêm một lần. Nếu vẫn vậy, hãy lưu một báo lỗi ở trang Báo lỗi.",
 };
 
 export default vi;

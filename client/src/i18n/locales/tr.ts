@@ -10182,6 +10182,18 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "cw_room_notice_safety": "Güvende kal: tanımadığın kişilerle kişisel bilgilerini, şifrelerini veya hesap bilgilerini paylaşma ve seni rahatsız eden her odadan çık. Sohbet ve ses yalnızca odadaki kişiler arasında iletilir ve kaydedilmez.",
 "cw_thanks_voluntary": "Destek gönüllüdür: bağış, hiçbir şey satın almayan, hiçbir şeyin kilidini açmayan, hiçbir yükümlülük doğurmayan ve iade edilmeyen bir hediyedir.",
 "cw_usbnet_risk": "Deneysel: her adaptörle veya her PS5'te denenmedi ve çalışmayabilir. Kendi sorumluluğunda kullan. Bir sorun çıkarsa buradan kapat ve adaptörü çıkar.",
+"play_setup_signin_restart_title": "PS5'i şimdi yeniden başlat",
+"play_setup_signin_restart_body": "{user} için çevrimdışı oturum açma PS5'te duruyor, ama PS5 onu ancak yeniden başlatıldıktan sonra kullanır. PS5'i yeniden başlat, jailbreak'ini çalıştır ve yardımcıyı yeniden gönder: konsol geri gelince bu adım işaretlenir. O zamana kadar PS5'te Uzaktan Oynamayı Etkinleştir gri kalır ve eşleştirme reddedilir (80108b03).",
+"play_setup_signin_not_kept_title": "PS5 oturum açmayı tutmadı",
+"play_setup_signin_not_kept_body": "PS5 yeniden başladı ve {user} için oturum açma artık onda yok. {user} PS5'te oturum açmışken oturum açmayı bir kez daha çalıştır, sonra yine yeniden başlat. Bundan sonra da aynıysa, bu uygulama bu kullanıcıyı bu PS5'te henüz oturum açtıramıyor: Hata bildirimi sayfasından bir bildirim kaydet; aşağıdaki okumaları içerir.",
+"play_setup_user_gone_title": "{user} artık PS5'te yok",
+"play_setup_user_gone_body": "Bu uygulama {user} için çevrimdışı oturum açmayı çalıştırdı ve PS5 yeniden başladığından beri o kullanıcı artık konsolda yok. Aşağıdaki adımlar şimdi PS5'te oturum açmış olan kullanıcıyı okuyor. {user} kullanıcısını yeniden oluşturup adımları tekrarlamak büyük olasılıkla aynı şekilde biter.",
+"play_setup_user_gone_other_slot": "{user}, PS5'in ilk hesabı değil, hesap {slot} idi ve oturum açma aracı hesap 1'e de yazıyor. Bunun yerine PS5'in ilk kullanıcısıyla oyna: PS5'te onunla oturum aç, sonra onun için 3. ve 4. adımları yap ve yeniden başlat.",
+"play_setup_user_gone_first_slot": "Yeniden denemeden önce lütfen Hata bildirimi sayfasından bir bildirim kaydet: PS5'in her kullanıcı için tuttuklarını içerir; nedenini görmek için buna ihtiyacımız var.",
+"play_setup_user_gone_ok": "Tamam, oradaki kullanıcıyı ayarla",
+"profile.np.slot_warn": "{user}, bu PS5'in ilk hesabı değil, hesap {slot}. Oturum açma aracı ayarlarını hesap 1'e ({first}) de yazar ve bunun denendiği bir PS5'te {user} yeniden başlatmadan sonra yok olmuştu. Daha güvenlisi: PS5'in ilk kullanıcısıyla oynayın ve onu ayarlayın. Önce iki hesabın ayarlarının bir kopyası saklanır, bu yüzden Girişi geri al onları geri koyar.",
+"profile.np.sent_verified": "np-fake-signin çalıştı ve oturum açma verileri PS5'te (geri okundu). PS5'i şimdi yeniden başlatın: PS5 bunları ancak yeniden başlatıldıktan sonra kullanır. Sonra jailbreak'inizi çalıştırıp yardımcıyı yeniden gönderin.",
+"profile.np.sent_unverified": "np-fake-signin gönderildi, ama oturum açma verileri PS5'te görünmedi ({facts}). Durmuş olabilir: PS5 ekranındaki mesajına bakın, orada oturum açmış kullanıcının {user} olduğundan emin olun ve bir kez daha deneyin. Yine aynıysa Hata bildirimi sayfasından bir bildirim kaydedin.",
 };
 
 export default tr;

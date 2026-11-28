@@ -240,6 +240,19 @@ static void test_rp_summary(void) {
     CHECK(app_api_rp_summary("nope", 4, out, sizeof out) == -1);
     CHECK(app_api_rp_summary(READY_RAW, strlen(READY_RAW), out, 64) == -1);
     CHECK(app_api_rp_flags(off, strlen(off), &svc, &usr, &per) == 0 && !svc && !usr && per);
+    /* The helper's answer since it also lists every registry user (remoteplay.c, #971): the list
+     * comes last and its keys are its own, so the summary reads the same top-level values. */
+    const char *with_slots =
+        "{\"fw_magic\":1,\"has_per_user\":1,\"foreground_uid\":7,\"account_uid\":0,\"account_via\":\"none\","
+        "\"user_slot\":-1,\"account_id_b64\":\"\",\"account_id_raw\":0,\"account_type\":\"\","
+        "\"service_enabled\":1,\"user_enabled\":0,\"symbols_ok\":1,\"registry_err\":0,\"fg_rc\":0,\"login_rc\":0,"
+        "\"login_count\":1,\"signed_in_slot\":1,\"boot_time_sec\":1795882000,\"slots\":["
+        "{\"slot\":1,\"uid\":7,\"acct\":0,\"np\":0,\"lf\":0,\"us\":0,\"sf\":-1,\"oid\":0},"
+        "{\"slot\":2,\"uid\":9,\"acct\":1,\"np\":1,\"lf\":4098,\"us\":0,\"sf\":2,\"oid\":1}]}";
+    CHECK(app_api_rp_summary(with_slots, strlen(with_slots), out, sizeof out) > 0);
+    CHECK(has(out, "{\"ready\":false,\"service_on\":true,\"user_on\":false,\"needs_user_permission\":true,"
+                   "\"signed_in\":true,\"psn_activated\":false,\"readiness\":{\"fw_magic\":1"));
+    CHECK(has(out, "\"oid\":1}]}}"));
 }
 
 static void test_routes(void) {

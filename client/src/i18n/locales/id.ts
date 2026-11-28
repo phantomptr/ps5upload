@@ -10184,6 +10184,18 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "cw_room_notice_safety": "Jaga keamanan: jangan bagikan data pribadi, kata sandi, atau informasi akun kepada orang yang tidak kamu kenal, dan tinggalkan ruangan mana pun yang membuatmu tidak nyaman. Obrolan dan suara hanya berjalan di antara orang-orang di dalam ruangan dan tidak disimpan.",
 "cw_thanks_voluntary": "Dukungan bersifat sukarela: donasi adalah hadiah yang tidak membeli apa pun, tidak membuka apa pun, tidak menimbulkan kewajiban apa pun, dan tidak dapat dikembalikan.",
 "cw_usbnet_risk": "Eksperimental: belum dicoba dengan semua adaptor atau PS5 dan mungkin tidak berfungsi. Gunakan atas risikomu sendiri. Jika terjadi masalah, matikan di sini dan cabut adaptornya.",
+"play_setup_signin_restart_title": "Mulai ulang PS5 sekarang",
+"play_setup_signin_restart_body": "Masuk offline untuk {user} sudah ada di PS5, tetapi PS5 baru memakainya setelah dimulai ulang. Mulai ulang PS5, jalankan jailbreak, lalu kirim helper lagi: langkah ini tercentang saat konsol kembali. Sampai saat itu, Aktifkan Remote Play tetap abu-abu di PS5 dan pemasangan ditolak (80108b03).",
+"play_setup_signin_not_kept_title": "PS5 tidak menyimpan masuk tersebut",
+"play_setup_signin_not_kept_body": "PS5 sudah dimulai ulang dan tidak lagi menyimpan masuk untuk {user}. Jalankan masuk sekali lagi saat {user} masuk di PS5, lalu mulai ulang lagi. Jika setelah itu tetap sama, aplikasi ini belum bisa memasukkan pengguna ini di PS5 ini: simpan laporan di halaman Laporan bug, isinya termasuk pembacaan di bawah.",
+"play_setup_user_gone_title": "{user} sudah tidak ada di PS5",
+"play_setup_user_gone_body": "Aplikasi ini menjalankan masuk offline untuk {user}, dan sejak PS5 dimulai ulang, pengguna itu sudah tidak ada di sana. Langkah-langkah di bawah kini membaca pengguna yang sedang masuk di PS5. Membuat {user} lagi dan mengulangi langkahnya kemungkinan besar berakhir sama.",
+"play_setup_user_gone_other_slot": "{user} adalah akun {slot}, bukan akun pertama PS5, dan alat masuk juga menulis ke akun 1. Bermainlah sebagai pengguna pertama PS5: masuk dengannya di PS5, lalu lakukan langkah 3 dan 4 untuknya dan mulai ulang.",
+"play_setup_user_gone_first_slot": "Sebelum mencoba lagi, simpan laporan di halaman Laporan bug: isinya apa yang disimpan PS5 untuk tiap pengguna, dan itu yang kami perlukan untuk melihat penyebabnya.",
+"play_setup_user_gone_ok": "Oke, siapkan pengguna yang ada",
+"profile.np.slot_warn": "{user} adalah akun {slot}, bukan akun pertama PS5 ini. Alat masuk juga menulis pengaturannya ke akun 1 ({first}), dan di PS5 tempat ini pernah dicoba, {user} hilang setelah mulai ulang. Lebih aman: bermain sebagai pengguna pertama PS5 dan siapkan pengguna itu. Salinan pengaturan kedua akun disimpan lebih dulu, jadi Batalkan masuk mengembalikannya.",
+"profile.np.sent_verified": "np-fake-signin sudah berjalan, dan data masuknya ada di PS5 (sudah dibaca kembali). Mulai ulang PS5 sekarang: PS5 baru memakainya setelah dimulai ulang. Lalu jalankan jailbreak dan kirim helper lagi.",
+"profile.np.sent_unverified": "np-fake-signin sudah dikirim, tetapi data masuknya tidak muncul di PS5 ({facts}). Mungkin ia berhenti: lihat pesannya di layar PS5, pastikan {user} adalah pengguna yang masuk di sana, lalu coba sekali lagi. Jika tetap sama, simpan laporan di halaman Laporan bug.",
 };
 
 export default id;

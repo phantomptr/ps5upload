@@ -10146,6 +10146,18 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "cw_room_notice_safety": "注意安全：不要把个人信息、密码或账号信息告诉不认识的人，遇到让你不舒服的房间就离开。聊天和语音只在房间里的人之间传递，不会被保存。",
 "cw_thanks_voluntary": "支持完全自愿：捐赠是一份赠礼，它不购买任何东西，不解锁任何内容，不产生任何义务，也不可退款。",
 "cw_usbnet_risk": "实验性：尚未在所有适配器或 PS5 上测试过，可能无法使用。使用风险由你自行承担。如果出现问题，请在这里将其关闭并拔下适配器。",
+"play_setup_signin_restart_title": "现在请重启 PS5",
+"play_setup_signin_restart_body": "{user} 的离线登录已经写入 PS5，但 PS5 要重启之后才会使用它。请重启 PS5，重新越狱并重新发送助手：主机回来后这一步会自动打勾。在此之前，PS5 上的“启用远程游玩”仍是灰色的，配对会被拒绝（80108b03）。",
+"play_setup_signin_not_kept_title": "PS5 没有保留这次登录",
+"play_setup_signin_not_kept_body": "PS5 已经重启，但它不再保留 {user} 的登录。请在 PS5 上登录 {user} 后再运行一次登录，然后再重启一次。如果之后还是这样，说明本应用目前还无法在这台 PS5 上让这个用户登录：请在错误报告页面保存一份报告，里面带有下面这些读数。",
+"play_setup_user_gone_title": "{user} 已经不在 PS5 上了",
+"play_setup_user_gone_body": "本应用为 {user} 运行过离线登录，而 PS5 重启之后，这个用户已经不在主机上了。下面的步骤现在读取的是 PS5 上当前登录的用户。重新创建 {user} 并重复这些步骤，很可能还是同样的结果。",
+"play_setup_user_gone_other_slot": "{user} 是账户 {slot}，不是这台 PS5 的第一个账户，而登录工具还会写入账户 1。请改用 PS5 的第一个用户来畅玩：在 PS5 上登录它，然后为它完成第 3 步和第 4 步，再重启。",
+"play_setup_user_gone_first_slot": "再次尝试之前，请先在错误报告页面保存一份报告：里面有 PS5 为每个用户保存的内容，我们需要它来找出原因。",
+"play_setup_user_gone_ok": "好的，设置现在的这个用户",
+"profile.np.slot_warn": "{user} 是账户 {slot}，不是这台 PS5 的第一个账户。登录工具还会把它的设置写入账户 1（{first}），在一台这样试过的 PS5 上，{user} 在重启后消失了。更稳妥的做法：用 PS5 的第一个用户来畅玩，并改为设置那个用户。应用会先保存这两个账户设置的副本，所以“撤销登录”可以把它们放回去。",
+"profile.np.sent_verified": "np-fake-signin 已运行，它的登录数据已在 PS5 上（已读回确认）。现在请重启 PS5：PS5 要重启之后才会使用它。然后重新越狱并重新发送助手。",
+"profile.np.sent_unverified": "np-fake-signin 已发送，但它的登录数据没有出现在 PS5 上（{facts}）。它可能中途停止了：请看 PS5 屏幕上它的提示，确认 PS5 上当前登录的用户是 {user}，然后再试一次。如果还是一样，请在错误报告页面保存一份报告。",
 };
 
 export default zh_CN;

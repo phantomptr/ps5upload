@@ -16,6 +16,7 @@ import { payloadCardLink } from "../../Payloads/payloadTabs";
 import { NpSignInSection } from "../../Accounts/NpSignInSection";
 import { keptAccountId, keptIdLost, sameAccountId } from "../../Accounts/accountIdMemory";
 import { npBackupTarget } from "../../Accounts/npSignIn";
+import { clearSignInMark, npSignedIn, signInFacts } from "../../Accounts/signInMark";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
@@ -189,6 +190,38 @@ export default function PlaySetupScreen() {
       act:
         s.connected && addr ? (
           <div className="space-y-2">
+            {/* The sign-in ran and was read back, and the console has not restarted since: the
+                PS5 does not use it yet, so this step stays open and says what to do (#971). */}
+            {s.signIn.kind === "restart" && (
+              <Callout
+                tone="warn"
+                title={tr("play_setup_signin_restart_title", undefined, "Restart the PS5 now")}
+              >
+                <p data-testid="play-setup-signin-restart-now">
+                  {tr(
+                    "play_setup_signin_restart_body",
+                    { user: s.signIn.mark.name },
+                    `The offline sign-in for ${s.signIn.mark.name} is on the PS5, but the PS5 only uses it after a restart. Restart the PS5, run your jailbreak and send the helper again: this step ticks once the console is back. Until then Enable Remote Play stays greyed out on the PS5 and pairing is refused (80108b03).`,
+                  )}
+                </p>
+              </Callout>
+            )}
+            {/* Back from the restart with the user there, and the sign-in is not: said, with
+                what the console holds (#990). */}
+            {s.signIn.kind === "back" && s.np && !npSignedIn(s.np) && (
+              <Callout
+                tone="warn"
+                title={tr("play_setup_signin_not_kept_title", undefined, "The PS5 did not keep the sign-in")}
+              >
+                <p data-testid="play-setup-signin-not-kept">
+                  {tr(
+                    "play_setup_signin_not_kept_body",
+                    { user: s.signIn.mark.name },
+                    `The PS5 has restarted, and it no longer holds the sign-in for ${s.signIn.mark.name}. Run the sign-in once more with ${s.signIn.mark.name} signed in on the PS5, then restart again. If it is the same after that, this app cannot sign this user in on this PS5 yet: save a report on the Bug Report page, it carries the readings below.`,
+                  )}
+                </p>
+              </Callout>
+            )}
             <p className="text-xs" data-testid="play-setup-signin-restart">
               {tr(
                 "play_setup_signin_after_restart",
@@ -196,7 +229,14 @@ export default function PlaySetupScreen() {
                 "After the restart, check step 3 again: if the account ID is gone, it offers to put the same one back. Run the sign-in again only if this step is still open after that.",
               )}
             </p>
-            <NpSignInSection addr={addr} info={s.info} />
+            <NpSignInSection addr={addr} info={s.info} onChanged={() => void s.refresh()} />
+            <p className="break-all font-mono text-xs" data-testid="play-setup-signin-facts">
+              {tr(
+                "play_setup_user_seen",
+                { facts: signInFacts(s.np, r) },
+                `What the PS5 said: ${signInFacts(s.np, r)}`,
+              )}
+            </p>
           </div>
         ) : undefined,
     },
@@ -427,6 +467,52 @@ export default function PlaySetupScreen() {
                 data-testid="play-setup-stock-pin"
               >
                 {tr("play_setup_pair_with_pin", undefined, "Pair with the PIN shown on the PS5")}
+              </Button>
+            </div>
+          </Callout>
+        )}
+        {/* The user the offline sign-in was run for is not on the PS5 any more: the steps below
+            now read another user, which looked like the app forgetting everything (#971). */}
+        {s.signIn.kind === "gone" && (
+          <Callout
+            tone="warn"
+            title={tr(
+              "play_setup_user_gone_title",
+              { user: s.signIn.mark.name },
+              `${s.signIn.mark.name} is no longer on the PS5`,
+            )}
+          >
+            <div className="space-y-2" data-testid="play-setup-user-gone">
+              <p>
+                {tr(
+                  "play_setup_user_gone_body",
+                  { user: s.signIn.mark.name },
+                  `This app ran the offline sign-in for ${s.signIn.mark.name}, and since the PS5 restarted, that user is gone from it. The steps below now read the user that is signed in on the PS5. Creating ${s.signIn.mark.name} again and repeating the steps is likely to end the same way.`,
+                )}
+              </p>
+              <p>
+                {s.signIn.mark.slot > 1
+                  ? tr(
+                      "play_setup_user_gone_other_slot",
+                      { user: s.signIn.mark.name, slot: s.signIn.mark.slot },
+                      `${s.signIn.mark.name} was account ${s.signIn.mark.slot}, not the PS5's first account, and the sign-in tool also writes onto account 1. Play as the PS5's first user instead: sign in to it on the PS5, then do steps 3 and 4 for it and restart.`,
+                    )
+                  : tr(
+                      "play_setup_user_gone_first_slot",
+                      undefined,
+                      "Please save a report on the Bug Report page before trying again: it carries what the PS5 held for each user, which is what we need to see why.",
+                    )}
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  clearSignInMark(s.host);
+                  void s.refresh();
+                }}
+                data-testid="play-setup-user-gone-ok"
+              >
+                {tr("play_setup_user_gone_ok", undefined, "OK, set up the user that is there")}
               </Button>
             </div>
           </Callout>

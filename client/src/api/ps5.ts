@@ -6151,6 +6151,31 @@ export interface RemotePlayReadiness {
   login_count?: number;
   /** The registry slot of the signed-in user, account ID or not; -1 when there is none. */
   signed_in_slot?: number;
+  /** When the console booted, seconds on its own clock; 0 when unread. Compared for change
+   *  only: the offline sign-in takes effect after a restart (#971). A newer helper sends it. */
+  boot_time_sec?: number;
+  /** Every user the console's registry knows, raw (no names, no account IDs). A newer helper
+   *  sends it. */
+  slots?: ReadinessSlot[];
+}
+
+/** One user in the console's registry as the helper read it; an int it could not read is -1. */
+export interface ReadinessSlot {
+  /** Registry slot, 1 to 16. */
+  slot: number;
+  uid: number;
+  /** An account ID is set (0 or 1). */
+  acct: number;
+  /** The account type reads "np" (0 or 1). */
+  np: number;
+  /** login_flag. */
+  lf: number;
+  /** user_status. */
+  us: number;
+  /** NP_sub_account, which the offline sign-in sets. */
+  sf: number;
+  /** An online ID is set (0 or 1). */
+  oid: number;
 }
 
 /** ── Console health check ──────────────────────────────────────────

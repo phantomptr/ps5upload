@@ -10140,6 +10140,18 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "cw_room_notice_safety": "注意安全：不要把個人資料、密碼或帳號資訊告訴不認識的人，遇到讓你不舒服的房間就離開。聊天和語音只在房間裡的人之間傳遞，不會被儲存。",
 "cw_thanks_voluntary": "支持完全出於自願：捐款是一份贈禮，它不購買任何東西，不解鎖任何內容，不產生任何義務，也無法退款。",
 "cw_usbnet_risk": "實驗性：尚未在所有轉接器或 PS5 上測試過，可能無法使用。使用風險由你自行承擔。如果出現問題，請在這裡將其關閉並拔下轉接器。",
+"play_setup_signin_restart_title": "現在請重新啟動 PS5",
+"play_setup_signin_restart_body": "{user} 的離線登入已經寫入 PS5，但 PS5 要重新啟動之後才會使用它。請重新啟動 PS5，重新越獄並重新傳送助手：主機回來後這一步會自動打勾。在此之前，PS5 上的「啟用遙控遊玩」仍是灰色的，配對會被拒絕（80108b03）。",
+"play_setup_signin_not_kept_title": "PS5 沒有保留這次登入",
+"play_setup_signin_not_kept_body": "PS5 已經重新啟動，但它不再保留 {user} 的登入。請在 PS5 上登入 {user} 後再執行一次登入，然後再重新啟動一次。如果之後還是這樣，表示本應用程式目前還無法在這台 PS5 上讓這個使用者登入：請在錯誤回報頁面儲存一份回報，裡面帶有下面這些讀數。",
+"play_setup_user_gone_title": "{user} 已經不在 PS5 上了",
+"play_setup_user_gone_body": "本應用程式為 {user} 執行過離線登入，而 PS5 重新啟動之後，這個使用者已經不在主機上了。下面的步驟現在讀取的是 PS5 上目前登入的使用者。重新建立 {user} 並重複這些步驟，很可能還是同樣的結果。",
+"play_setup_user_gone_other_slot": "{user} 是帳戶 {slot}，不是這台 PS5 的第一個帳戶，而登入工具還會寫入帳戶 1。請改用 PS5 的第一個使用者來遊玩：在 PS5 上登入它，然後為它完成第 3 步和第 4 步，再重新啟動。",
+"play_setup_user_gone_first_slot": "再次嘗試之前，請先在錯誤回報頁面儲存一份回報：裡面有 PS5 為每個使用者保存的內容，我們需要它來找出原因。",
+"play_setup_user_gone_ok": "好，設定現在的這個使用者",
+"profile.np.slot_warn": "{user} 是帳戶 {slot}，不是這台 PS5 的第一個帳戶。登入工具還會把它的設定寫入帳戶 1（{first}），在一台這樣試過的 PS5 上，{user} 在重新啟動後消失了。更穩妥的做法：用 PS5 的第一個使用者來遊玩，並改為設定那個使用者。應用程式會先保存這兩個帳戶設定的副本，所以「復原登入」可以把它們放回去。",
+"profile.np.sent_verified": "np-fake-signin 已執行，它的登入資料已在 PS5 上（已讀回確認）。現在請重新啟動 PS5：PS5 要重新啟動之後才會使用它。然後重新越獄並重新傳送助手。",
+"profile.np.sent_unverified": "np-fake-signin 已傳送，但它的登入資料沒有出現在 PS5 上（{facts}）。它可能中途停止了：請看 PS5 螢幕上它的提示，確認 PS5 上目前登入的使用者是 {user}，然後再試一次。如果還是一樣，請在錯誤回報頁面儲存一份回報。",
 };
 
 export default zh_TW;
