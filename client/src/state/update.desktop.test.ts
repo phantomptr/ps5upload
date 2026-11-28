@@ -353,6 +353,26 @@ describe("desktop updates", () => {
     if (phase.kind === "available") expect(phase.result.latest_version).toBe("10.3.0");
   });
 
+  it("a check that fails or says up to date leaves a downloaded update in place, also while it runs", async () => {
+    const api = await import("../api/ps5");
+    const { useUpdateStore } = await import("./update");
+    const have = { kind: "downloaded" as const, result: result("10.2.0"), download: download() };
+    useUpdateStore.setState({ phase: have });
+    let answer: (e: Error) => void = () => {};
+    vi.mocked(api.updateCheck).mockImplementationOnce(
+      () => new Promise((_, reject) => (answer = reject)),
+    );
+    const check = useUpdateStore.getState().checkNow();
+    // Still "downloaded" during the check, so quitting now still installs it.
+    expect(useUpdateStore.getState().phase).toBe(have);
+    answer(new Error("offline"));
+    await check;
+    expect(useUpdateStore.getState().phase).toBe(have);
+    vi.mocked(api.updateCheck).mockResolvedValueOnce({ ...result("10.1.0"), available: false });
+    await useUpdateStore.getState().checkNow();
+    expect(useUpdateStore.getState().phase).toBe(have);
+  });
+
   it("removing old downloads asks the app and counts again", async () => {
     const api = await import("../api/ps5");
     vi.mocked(api.updateRemoveOldDownloads).mockResolvedValue(2);

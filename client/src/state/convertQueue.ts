@@ -407,6 +407,9 @@ export const useConvertQueue = create<ConvertQueueState>((set, get) => {
     },
     start: async () => {
       set({ armed: false, stoppedByClose: false });
+      // Asked to go on while a stop was still waiting for the current build: the stop is off,
+      // or the row just put back (a password retry) would wait with nothing to start it.
+      if (get().running) stopRequested = false;
       if (get().running || !runner) return;
       const r0 = runner;
       stopRequested = false;

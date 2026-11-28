@@ -81,7 +81,12 @@ vi.mock("../api/remote", () => ({
   },
 }));
 // The console of the moment: what the connection bar says when the install starts.
-const conn = { host: "10.0.0.2", payloadStatus: "up" };
+const conn = {
+  host: "10.0.0.2",
+  payloadStatus: "up",
+  ps5Kernel: null as string | null,
+  runtimeByHost: {} as Record<string, { ps5Kernel: string | null }>,
+};
 vi.mock("./connection", () => ({ useConnectionStore: { getState: () => conn } }));
 // The roster the recorded install target is checked against.
 const roster = { profiles: [] as { id: string; name: string; host: string }[] };
@@ -371,6 +376,26 @@ describe("fpkg pipeline", () => {
     await tick();
     expect(installStream).toHaveBeenCalledWith("/out/a.pkg", "10.0.0.2", expect.anything());
     expect(useFpkgConversion.getState().pipeline).toMatchObject({ phase: "done", host: "10.0.0.2" });
+  });
+
+  it("checks the package size against the firmware of the console the run is for, not the one on screen", async () => {
+    conn.ps5Kernel = "FreeBSD 11.0 r218215/releases/09.60: Jul 18 2023";
+    conn.runtimeByHost = { "10.0.0.9": { ps5Kernel: "FreeBSD 11.0 r218215/releases/13.60: Jul 18 2026" } };
+    try {
+      await useFpkgConversion.getState().start(req, { install: true, host: "10.0.0.9" });
+      expect(build).toHaveBeenLastCalledWith(expect.objectContaining({ consoleFirmware: "13.60" }));
+      useFpkgConversion.setState({ pipeline: { phase: "idle" } });
+      // A console whose firmware is not known yet sends none, never the on-screen one's.
+      await useFpkgConversion.getState().start(req, { install: true, host: "10.0.0.7" });
+      expect(build.mock.calls[build.mock.calls.length - 1][0]).not.toHaveProperty("consoleFirmware");
+      useFpkgConversion.setState({ pipeline: { phase: "idle" } });
+      // No console named: the one on screen.
+      await useFpkgConversion.getState().start(req, { install: false, host: null });
+      expect(build).toHaveBeenLastCalledWith(expect.objectContaining({ consoleFirmware: "9.60" }));
+    } finally {
+      conn.ps5Kernel = null;
+      conn.runtimeByHost = {};
+    }
   });
 
   it("stops with the package kept when the chosen console left the roster during the build", async () => {

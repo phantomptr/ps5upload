@@ -112,6 +112,22 @@ describe("the Convert queue", () => {
     expect(builds).toHaveLength(2);
   });
 
+  it("a password retry while a stop is waiting for the current build still runs", async () => {
+    useConvertQueue.getState().add({ source: "/g/A.rar", compression: "balanced", then: "keep", host: null });
+    add("/g/B", "keep");
+    void useConvertQueue.getState().start();
+    await flush();
+    builds[0].resolve({ ok: false, message: "This archive is password-protected. Enter its password and start again." });
+    await flush();
+    expect(builds).toHaveLength(2); // B is building
+    useConvertQueue.getState().stop();
+    useConvertQueue.getState().retryWithPassword(useConvertQueue.getState().items[0].id, "pw");
+    builds[1].resolve({ ok: true, packagePath: "/out/B.pkg" });
+    await flush();
+    expect(builds).toHaveLength(3);
+    expect(useConvertQueue.getState().items[0]).toMatchObject({ status: "running", password: "pw" });
+  });
+
   it("marks a cancelled build as cancelled, not failed, and goes on unless held", async () => {
     add("/g/A", "keep");
     add("/g/B", "keep");

@@ -395,25 +395,71 @@ fn preferred_asset_keys() -> Vec<String> {
 /// Without that, a user on `2.2.0-rc1` would never see `2.2.0` GA as
 /// "available", which silently strands them on the rc.
 ///
+/// Two pre-releases of the same numeric are ordered by their suffix:
+/// text by text and number by number (`rc2` < `rc10`, `beta` < `rc`).
+/// A leading `v` (`v2.2.0`, as in a tag name) is ignored.
+///
 /// Build metadata after `+` is ignored entirely (semver rule).
 /// Returns true iff `latest` is strictly greater than `current`.
 pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
-    /// Returns (numeric_parts, has_prerelease). `2.2.0-rc1` →
-    /// (`[2,2,0]`, true). `2.2.0+sha.abc` → (`[2,2,0]`, false).
-    /// `2.2.0-rc1+sha.abc` → (`[2,2,0]`, true).
-    fn parts(s: &str) -> (Vec<u64>, bool) {
+    use std::cmp::Ordering;
+
+    /// One run of a pre-release suffix: digits as a number, anything else as text.
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Tok {
+        // Declared first so a number sorts before text, as semver has it.
+        Num(u64),
+        Text(String),
+    }
+    /// `rc10` → [Text("rc"), Num(10)]; `beta.2` → [Text("beta"), Num(2)]. Separators dropped.
+    fn pre_tokens(pre: &str) -> Vec<Tok> {
+        let mut out = Vec::new();
+        let mut run = String::new();
+        let mut run_digits = false;
+        let mut flush = |run: &mut String, digits: bool| {
+            if run.is_empty() {
+                return;
+            }
+            out.push(if digits {
+                Tok::Num(run.parse::<u64>().unwrap_or(u64::MAX))
+            } else {
+                Tok::Text(run.to_ascii_lowercase())
+            });
+            run.clear();
+        };
+        for ch in pre.chars() {
+            if ch == '.' || ch == '-' || ch == '_' {
+                flush(&mut run, run_digits);
+                continue;
+            }
+            let d = ch.is_ascii_digit();
+            if d != run_digits {
+                flush(&mut run, run_digits);
+                run_digits = d;
+            }
+            run.push(ch);
+        }
+        flush(&mut run, run_digits);
+        out
+    }
+    /// Returns (numeric_parts, pre-release suffix if any). `2.2.0-rc1` →
+    /// (`[2,2,0]`, Some("rc1")). `2.2.0+sha.abc` → (`[2,2,0]`, None).
+    /// `v2.2.0-rc1+sha.abc` → (`[2,2,0]`, Some("rc1")).
+    fn parts(s: &str) -> (Vec<u64>, Option<&str>) {
+        let s = s.trim();
+        let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
         // Strip build-metadata first (`+...`), THEN check for `-`
         // pre-release. Order matters: `2.2.0+rc1` is build-metadata
         // (no pre-release) while `2.2.0-rc1` is a pre-release.
         let no_build = s.split('+').next().unwrap_or(s);
         let mut split = no_build.splitn(2, '-');
         let core = split.next().unwrap_or("");
-        let has_pre = split.next().is_some();
+        let pre = split.next();
         let nums: Vec<u64> = core
             .split('.')
             .map(|p| p.parse::<u64>().unwrap_or(0))
             .collect();
-        (nums, has_pre)
+        (nums, pre)
     }
     let (c, c_pre) = parts(current);
     let (l, l_pre) = parts(latest);
@@ -432,9 +478,12 @@ pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
     //   current GA, latest GA   → equal, return false
     //   current GA, latest pre  → latest is OLDER (pre < GA), return false
     //   current pre, latest GA  → latest is NEWER, return true
-    //   current pre, latest pre → equal-ish (we don't compare suffix
-    //                              text), return false
-    c_pre && !l_pre
+    //   current pre, latest pre → by suffix (rc1 < rc2 < rc10)
+    match (c_pre, l_pre) {
+        (Some(_), None) => true,
+        (Some(cp), Some(lp)) => pre_tokens(lp).cmp(&pre_tokens(cp)) == Ordering::Greater,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -485,11 +534,32 @@ mod is_newer_tests {
         // The Bug U fix: someone on the release candidate must see
         // the GA as available.
         assert!(is_newer("2.2.0-rc1", "2.2.0"));
-        // Two pre-release versions with the same numeric triple are
-        // treated as equal — we don't compare suffix text. Use `!`
-        // form rather than `== false` to satisfy `clippy::bool_comparison`.
-        assert!(!is_newer("2.2.0-rc1", "2.2.0-rc2"));
         assert!(is_newer("2.2.0-beta", "2.2.0"));
+    }
+
+    #[test]
+    fn a_later_pre_release_of_the_same_version_is_newer() {
+        assert!(is_newer("2.2.0-rc1", "2.2.0-rc2"));
+        assert!(!is_newer("2.2.0-rc2", "2.2.0-rc1"));
+        assert!(!is_newer("2.2.0-rc1", "2.2.0-rc1"));
+        // By number, not by text.
+        assert!(is_newer("2.2.0-rc9", "2.2.0-rc10"));
+        assert!(!is_newer("2.2.0-rc10", "2.2.0-rc9"));
+        assert!(is_newer("2.2.0-rc.1", "2.2.0-rc.2"));
+        assert!(is_newer("2.2.0-beta3", "2.2.0-rc1"));
+        assert!(is_newer("2.2.0-rc", "2.2.0-rc1"));
+        // The numeric version still decides first.
+        assert!(!is_newer("2.2.1-rc1", "2.2.0-rc5"));
+    }
+
+    #[test]
+    fn a_leading_v_is_ignored() {
+        // "v13.0.2" used to read as 0.0.2, so the update was never offered.
+        assert!(is_newer("13.0.1", "v13.0.2"));
+        assert!(is_newer("v13.0.1", "13.0.2"));
+        assert!(!is_newer("13.0.2", "v13.0.2"));
+        assert!(!is_newer("13.0.2", "v13.0.1"));
+        assert!(is_newer("13.0.2-rc1", "v13.0.2"));
     }
 
     #[test]
