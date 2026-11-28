@@ -12,7 +12,12 @@
 //! * `{"hello": {"again": "<pass>"}}` asks the host again (join.rs `Entry::Again`): Play Together
 //!   open on that console → a normal ask; closed while the console is being played → join.rs opens
 //!   it, asks, and closes it again when the host says no. One ask per pass every [`AGAIN_GAP`].
-//!   A pass never seats anyone by itself: the host lets them in every time.
+//!   A pass is the only proof that someone played here before: the host's ask shows "Played with
+//!   you before" for it and for nothing else ([`Proof`]). It seats someone without the host's
+//!   answer only in a room that is open with "People you've played with get in without asking"
+//!   on (join_room.rs `gate`); a room opened for the ask always asks.
+//! * A hello that comes with an invite may carry the pass too (`"again"` beside `"invite"` or
+//!   `"code"`): the invite is the way in, the pass only says who it is ([`identify`]).
 //!
 //! **Host routes** (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits): `GET
 //! /api/join/friends` (`{friends: [{id, name, console, made_unix, last_unix, can_invite}]}`, never
@@ -67,6 +72,11 @@ struct Friend {
     inbox_room: Option<String>,
     #[serde(default)]
     inbox_hub: Option<String>,
+    /// When they last played here (a game ended), and the game the room showed then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    played_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    game: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -245,6 +255,40 @@ pub(crate) struct Known {
     pub id: String,
     pub console: String,
     pub name: String,
+    /// What the host's ask shows beside "Played with you before".
+    pub proof: Proof,
+}
+
+/// What a valid pass proves, as the host's ask shows it: the console it is for, when the host
+/// first let them in, when they last played and what the room showed then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Proof {
+    pub console: String,
+    pub since_unix: u64,
+    pub last_unix: u64,
+    pub game: Option<String>,
+}
+
+impl Proof {
+    pub(crate) fn json(&self) -> Value {
+        json!({"since_unix": self.since_unix, "last_unix": self.last_unix, "game": self.game})
+    }
+}
+
+impl Friend {
+    fn known(&self) -> Known {
+        Known {
+            id: self.id.clone(),
+            console: self.console.clone(),
+            name: self.name.clone(),
+            proof: Proof {
+                console: self.console.clone(),
+                since_unix: self.made_unix,
+                last_unix: self.played_unix.unwrap_or(self.made_unix),
+                game: self.game.clone(),
+            },
+        }
+    }
 }
 
 /// Why an "again" ask was not let through.
@@ -264,6 +308,50 @@ pub(crate) fn again(
     now: Instant,
 ) -> Result<Known, AgainErr> {
     with_store(|s| s.again(pass, inbox, now, unix_now()))
+}
+
+/// Who holds `pass`, without counting an ask (a hello that came with an invite and says who it
+/// is). None: not a pass this engine knows.
+pub(crate) fn identify(pass: &str) -> Option<Known> {
+    let t = unix_now();
+    with_store(|s| {
+        s.prune(t);
+        s.find(pass).map(|i| s.friends[i].known())
+    })
+}
+
+/// The name of a friend of `console` that reads the same as `name` (look-alike letters too):
+/// someone asking under it without that friend's pass is "Not the Sam you played with".
+pub(crate) fn named_like(console: &str, name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        return None;
+    }
+    let key = crate::join_names::compare_key(name);
+    if key.is_empty() {
+        return None;
+    }
+    let console = host_key(console);
+    with_store(|s| {
+        s.friends
+            .iter()
+            .find(|f| f.console == console && crate::join_names::compare_key(&f.name) == key)
+            .map(|f| f.name.clone())
+    })
+}
+
+/// The friend holding pass `id` played until now, and what the room showed.
+pub(crate) fn played(id: &str, game: Option<&str>) {
+    let t = unix_now();
+    with_store(|s| {
+        if let Some(f) = s.friends.iter_mut().find(|f| f.id == id) {
+            f.played_unix = Some(t);
+            f.last_unix = t;
+            if let Some(g) = game.map(str::trim).filter(|g| !g.is_empty()) {
+                f.game = Some(g.chars().take(64).collect());
+            }
+            s.save();
+        }
+    });
 }
 
 impl Store {
@@ -307,6 +395,8 @@ impl Store {
             last_unix: now,
             inbox_room,
             inbox_hub,
+            played_unix: None,
+            game: None,
         });
         self.save();
     }
@@ -336,11 +426,7 @@ impl Store {
             f.inbox_room = Some(r);
             f.inbox_hub = Some(h);
         }
-        let k = Known {
-            id: f.id.clone(),
-            console: f.console.clone(),
-            name: f.name.clone(),
-        };
+        let k = f.known();
         self.save();
         Ok(k)
     }

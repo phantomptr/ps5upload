@@ -138,7 +138,8 @@ pub(crate) use crate::join_comms::VoiceMode;
 /// Who gets in without the host answering. The host always decides otherwise ("Ask me").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Approval {
-    /// People you've played with (a friend pass) get in without asking. On (scenario audit).
+    /// People you've played with get in without asking. On (scenario audit). Only a friend pass
+    /// the engine verified counts (join.rs `Entry::Again`), and only for a room already open.
     #[serde(default = "yes")]
     pub friends: bool,
     /// The password lets people in without asking (only with a password).
@@ -198,6 +199,11 @@ pub(crate) struct RoomCfg {
     /// None: "<host>'s room" (made from the host's name when shown).
     #[serde(default)]
     pub name: Option<String>,
+    /// The host's own name in rooms ("Your name"), as guests and the card show it. None: the
+    /// owner's name when the computer's name has one ("Sam's MacBook" is Sam), else this
+    /// install's friendly name ([`host_player`]); never a raw machine name.
+    #[serde(default)]
+    pub player: Option<String>,
     #[serde(default)]
     pub visibility: Visibility,
     #[serde(default)]
@@ -237,6 +243,7 @@ impl Default for RoomCfg {
     fn default() -> Self {
         RoomCfg {
             name: None,
+            player: None,
             visibility: Visibility::Private,
             approval: Approval::default(),
             chat: None,
@@ -311,6 +318,7 @@ impl RoomCfg {
         if let Some(n) = f::<String>(o, "name").and_then(|n| room_name(&n).ok()) {
             c.name = Some(n);
         }
+        c.player = f::<String>(o, "player").and_then(|n| player_name(&n).ok());
         if let Some(v) = f(o, "visibility") {
             c.visibility = v;
         }
@@ -347,6 +355,93 @@ pub(crate) fn default_name(host: &str) -> String {
     let host = crate::join_names::effective(host.trim());
     let head: String = host.chars().take(24).collect();
     format!("{}'s room", head.trim_end())
+}
+
+/// The host's own name as typed ("Your name"): 1–24 characters, the hub's name rules.
+pub(crate) fn player_name(raw: &str) -> Result<String, ps5upload_hub::names::NameError> {
+    ps5upload_hub::names::clean_name(raw, 1, crate::join_names::NAME_MAX, &[])
+}
+
+/// The host's name in rooms: the one they typed; else the owner's name when the computer's name
+/// has one ("Sam's MacBook Pro" → "Sam"); else this install's friendly name (two words, the same
+/// every time: made from `seed`, which the install keeps). A machine name ("DESKTOP-4F2A1C",
+/// "localhost", "Android device", "Docker") is never shown as a person's.
+pub(crate) fn host_player(cfg: &RoomCfg, device: &str, seed: &str) -> String {
+    cfg.player
+        .clone()
+        .or_else(|| owner_of(device))
+        .unwrap_or_else(|| friendly_name(seed))
+}
+
+/// The host's name for this engine's rooms now ([`host_player`] with the computer's name and
+/// this install's seed). The views ask every second: the computer's name (a file read, and on
+/// macOS a program run) is looked up only when the host typed no name, and then once a minute.
+pub(crate) fn host_player_now(cfg: &RoomCfg) -> String {
+    if let Some(p) = &cfg.player {
+        return p.clone();
+    }
+    static DEVICE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    const FOR: Duration = Duration::from_secs(60);
+    let now = Instant::now();
+    let mut g = DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+    let device = match g.as_ref() {
+        Some((at, d)) if now.saturating_duration_since(*at) < FOR => d.clone(),
+        _ => {
+            let d = crate::mesh_api::device_name();
+            *g = Some((now, d.clone()));
+            d
+        }
+    };
+    drop(g);
+    host_player(cfg, &device, &name_seed())
+}
+
+/// What this install's friendly name is made from: its room secret (kept in the data folder, so
+/// the name stays the same across restarts and updates).
+fn name_seed() -> String {
+    with_secrets(|s| s.lobby_secret.clone()).unwrap_or_default()
+}
+
+/// "Sam" from "Sam's MacBook Pro" / "Sam’s iPhone": the owner in a device name that says one.
+/// None for anything else (a model, a host name, a name with digits or no letters).
+fn owner_of(device: &str) -> Option<String> {
+    let d = device.trim();
+    let at = d.find("'s ").or_else(|| d.find("’s "))?;
+    let who = d[..at].trim();
+    let n = who.chars().count();
+    if !(2..=20).contains(&n)
+        || !who.chars().any(char::is_alphabetic)
+        || who
+            .chars()
+            .any(|c| c.is_ascii_digit() || c == '-' || c == '_' || c == '.')
+    {
+        return None;
+    }
+    player_name(who).ok()
+}
+
+const NAME_FIRST: [&str; 32] = [
+    "Sunny", "Brave", "Calm", "Clever", "Cosy", "Eager", "Gentle", "Happy", "Jolly", "Kind",
+    "Lively", "Lucky", "Merry", "Mighty", "Nimble", "Plucky", "Proud", "Quick", "Quiet", "Swift",
+    "Witty", "Bright", "Bold", "Cheery", "Daring", "Fuzzy", "Golden", "Humble", "Keen", "Mellow",
+    "Noble", "Snowy",
+];
+const NAME_SECOND: [&str; 32] = [
+    "Otter", "Panda", "Fox", "Koala", "Falcon", "Dolphin", "Badger", "Heron", "Lynx", "Robin",
+    "Tiger", "Whale", "Wombat", "Owl", "Puffin", "Raven", "Seal", "Sparrow", "Turtle", "Walrus",
+    "Yak", "Zebra", "Bison", "Crane", "Gecko", "Hare", "Ibis", "Lemur", "Moose", "Newt", "Penguin",
+    "Quokka",
+];
+
+/// A friendly two-word name from `seed` ("Sunny Otter"): the same seed, the same name.
+pub(crate) fn friendly_name(seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(format!("ps5upload room name v1:{seed}").as_bytes());
+    format!(
+        "{} {}",
+        NAME_FIRST[usize::from(h[0]) % NAME_FIRST.len()],
+        NAME_SECOND[usize::from(h[1]) % NAME_SECOND.len()]
+    )
 }
 
 /// A room name the host typed, cleaned (3–32 characters, the hub's own name rules).
@@ -1469,6 +1564,103 @@ mod tests {
         assert_eq!(
             gate(&r, &asker(Via::Nearby)),
             Gate::Refuse(Refusal::NotListed)
+        );
+    }
+
+    /// "Can't people spoof their way in?": the only thing that gets someone in without the
+    /// host's answer through "people you've played with" is a valid friend pass (`friend`, which
+    /// join.rs sets from nothing else). Saying "friends", being on the network or coming from the
+    /// list never does.
+    #[test]
+    fn only_a_friend_pass_gets_in_without_asking() {
+        let r = RoomNow {
+            visibility: Visibility::Public,
+            ..room()
+        };
+        assert!(r.approval.friends);
+        for via in [
+            Via::Friends,
+            Via::Nearby,
+            Via::Rooms,
+            Via::Invite,
+            Via::Group,
+        ] {
+            assert_eq!(gate(&r, &asker(via)), Gate::Ask, "{via:?} without a pass");
+        }
+        let pass = |via| Asker {
+            friend: true,
+            ..asker(via)
+        };
+        assert_eq!(gate(&r, &pass(Via::Again)), Gate::LetIn);
+        // The host wants to be asked: a pass asks too.
+        let ask_me = RoomNow {
+            approval: Approval {
+                friends: false,
+                ..Approval::default()
+            },
+            ..r
+        };
+        assert_eq!(gate(&ask_me, &pass(Via::Again)), Gate::Ask);
+        // Blocked, locked or full: a pass changes nothing.
+        let blocked = Asker {
+            blocked: true,
+            ..pass(Via::Again)
+        };
+        assert_eq!(gate(&r, &blocked), Gate::Refuse(Refusal::No));
+        let locked = RoomNow { locked: true, ..r };
+        assert_eq!(
+            gate(&locked, &pass(Via::Again)),
+            Gate::Refuse(Refusal::Locked)
+        );
+    }
+
+    /// The host's name in rooms is a person's: the one they typed, the owner in the computer's
+    /// name, or this install's friendly name. Never the machine's.
+    #[test]
+    fn the_hosts_name_is_never_a_machine_name() {
+        let typed = RoomCfg {
+            player: Some("Alex".into()),
+            ..RoomCfg::default()
+        };
+        assert_eq!(host_player(&typed, "DESKTOP-4F2A1C", "seed"), "Alex");
+        let none = RoomCfg::default();
+        assert_eq!(host_player(&none, "Sam's MacBook Pro", "seed"), "Sam");
+        assert_eq!(host_player(&none, "Sam\u{2019}s iPhone", "seed"), "Sam");
+        let nick = friendly_name("seed");
+        for machine in [
+            "DESKTOP-4F2A1C",
+            "MacBook-Pro-3",
+            "localhost",
+            "Android device",
+            "iPhone or iPad",
+            "Docker",
+            "macOS computer",
+            "raspberrypi",
+            "PC-7's backup disk",
+            "",
+        ] {
+            assert_eq!(host_player(&none, machine, "seed"), nick, "{machine}");
+        }
+        // The same install, the same name; another install, most likely another.
+        assert_eq!(friendly_name("seed"), nick);
+        assert_ne!(friendly_name("seed"), friendly_name("another seed"));
+        // Every friendly name passes the name rules, as a player and as "<name>'s room".
+        for a in NAME_FIRST {
+            for b in NAME_SECOND {
+                let n = format!("{a} {b}");
+                assert_eq!(player_name(&n).as_deref(), Ok(n.as_str()));
+                let room = default_name(&n);
+                assert_eq!(room_name(&room).as_deref(), Ok(room.as_str()));
+            }
+        }
+        assert_eq!(none.name_for(&nick), format!("{nick}'s room"));
+        // Kept with the room's settings, and a broken one is dropped.
+        let s = typed.stored().unwrap();
+        assert_eq!(s, json!({"player": "Alex"}));
+        assert_eq!(RoomCfg::from_stored(Some(&s)), typed);
+        assert_eq!(
+            RoomCfg::from_stored(Some(&json!({"player": "www.example.com"}))),
+            RoomCfg::default()
         );
     }
 

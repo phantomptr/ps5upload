@@ -35,6 +35,8 @@
 //!   for the console it was for, also with Play Together closed while that console is being played
 //!   (opened for the ask, closed again unless the host lets them in); refused `"friend"` (a pass
 //!   this engine doesn't know), `"slow_down"` (asked again within 20 s) or `"not_playing"`.
+//!   `"pass": pass` (13.0.2) only says who this is, beside an invite, a code or a nearby ask: the
+//!   host's ask then shows "Played with you before" (`friend` in the views); never a way in.
 //!   `"inbox": {"room", "hub"}` names the guest app's waiting room on the hub (for the host's
 //!   "Send invite to <friend>'s PS5").
 //! * guest → engine: binary pad frames ([`parse_pad`]), `{"ping": t}` (answered `{"pong": t}`),
@@ -1290,6 +1292,16 @@ pub(crate) struct Meta {
     /// The id of the friend pass they hold here (join_friends.rs): the one they came with (Play
     /// again) or the one they were given once let in. A remove or block takes it back.
     pub friend: Option<String>,
+    /// They showed a valid friend pass in this hello (join_friends.rs): the only proof that they
+    /// played here before, and what the host's ask shows with it ("Played with you before").
+    /// Never set from a name, a device tag or a word in the hello.
+    pub proof: Option<crate::join_friends::Proof>,
+    /// No proof, and their name reads the same as a friend's of this console (that friend's
+    /// name): the ask says "Not the Sam you played with".
+    pub like_friend: Option<String>,
+    /// Play Together was closed and opened for this ask (Play again): the host answers it,
+    /// whatever "People you've played with get in without asking" says.
+    pub opened_for_ask: bool,
 }
 
 impl Meta {
@@ -1300,6 +1312,14 @@ impl Meta {
     /// the host's profile, PS & Create blocked.
     fn stranger(&self) -> bool {
         self.via().stranger() || self.group_stranger
+    }
+    /// The proof for `console`'s room (a pass is for one console), as the views show it: null
+    /// without one.
+    fn proof_json(&self, console: &str) -> serde_json::Value {
+        match &self.proof {
+            Some(p) if p.console == host_key(console) => p.json(),
+            _ => serde_json::Value::Null,
+        }
     }
 }
 
@@ -1559,6 +1579,9 @@ pub(crate) enum Effect {
         tag: Option<String>,
         came: &'static str,
         played_s: u64,
+        /// Their friend pass's id and the game the room showed (join_friends.rs `played`).
+        friend: Option<String>,
+        game: Option<String>,
     },
 }
 
@@ -1921,6 +1944,7 @@ impl Party {
     fn leave(&mut self, id: u64, why: &'static str, now: Instant) -> Vec<Effect> {
         let mut fx = Vec::new();
         self.room.ready_gone(id, now);
+        let game = self.room.game.as_ref().map(|x| x.title.clone());
         let Some(g) = self.guest_mut(id) else {
             return fx;
         };
@@ -1964,6 +1988,8 @@ impl Party {
             tag: g.meta.tag.clone(),
             came: g.meta.via().word(),
             played_s: played.as_secs(),
+            friend: g.meta.friend.clone(),
+            game,
         });
         let s = &g.stats;
         let n = s.rtt_n.load(Ordering::Relaxed);
@@ -2442,6 +2468,10 @@ impl Party {
                     "came": g.meta.via().word(),
                     "tag": g.meta.tag,
                     "from_rooms": g.meta.stranger(),
+                    // Proven by a friend pass in their hello ({since_unix, last_unix, game}), else
+                    // null; and the friend whose name theirs reads like, without that proof.
+                    "friend": g.meta.proof_json(&self.console),
+                    "like_friend": g.meta.like_friend,
                     "proto": g.meta.proto,
                     "caps": g.meta.caps,
                     // Many controllers: the first player's id for everyone from one PS5.
@@ -2473,6 +2503,11 @@ impl Party {
                 "password_ok": a.meta.password_ok,
                 "rtt_hint": a.meta.rtt_hint,
                 "from_rooms": a.meta.stranger(),
+                // "Played with you before": only a valid friend pass in the hello makes it
+                // ({since_unix, last_unix, game}); null for everyone else, whatever they say.
+                "friend": a.meta.proof_json(&self.console),
+                // No pass, and the name reads like a friend's: "Not the Sam you played with".
+                "like_friend": a.meta.like_friend,
                 // Another controller of a PS5 already in: its group, and everyone from that PS5
                 // (the host's "Let all from that PS5 in" is `allow: "group"`).
                 "group": a.meta.group,
@@ -2765,7 +2800,12 @@ fn apply(console: &str, fx: Vec<Effect>) {
                 tag,
                 came,
                 played_s,
+                friend,
+                game,
             } => {
+                if let Some(f) = friend {
+                    crate::join_friends::played(&f, game.as_deref());
+                }
                 let at = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -3659,6 +3699,11 @@ struct Hello {
     /// A friend pass: asks to play again (join_friends.rs), also with Play Together closed.
     #[serde(default)]
     again: Option<String>,
+    /// A friend pass shown only to say who this is (13.0.2): beside an invite, a code or a
+    /// nearby ask. Never a way in and never a reason to refuse; the host's ask then says
+    /// "Played with you before".
+    #[serde(default)]
+    pass: Option<String>,
     /// The guest app's waiting room on the hub, `{"room", "hub"}` (join_friends.rs).
     #[serde(default)]
     inbox: Option<serde_json::Value>,
@@ -3898,6 +3943,9 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         own: socket.net().is_none() && own_device(&client, ip),
         me: false,
         friend: None,
+        proof: None,
+        like_friend: None,
+        opened_for_ask: false,
     };
     // Many controllers: this socket carries no picture or sound (the first player's does).
     let media = hello.media != Some(false);
@@ -3987,6 +4035,20 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         .again
         .as_deref()
         .filter(|p| !p.is_empty() && admit.is_none());
+    // A pass shown to say who this is (`pass`, or `again` beside an invite or a code, which is
+    // then the way in): the host is asked as for anyone coming that way, and the ask says they
+    // played here before. Not counted as an ask, never a refusal, and no second pass is made.
+    let with_invite = hello.invite.as_deref().is_some_and(|k| !k.is_empty())
+        || hello.code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let shown = hello
+        .pass
+        .as_deref()
+        .or(again.filter(|_| with_invite))
+        .filter(|p| !p.is_empty() && admit.is_none() && hello.group.is_none());
+    if let Some(k) = shown.and_then(crate::join_friends::identify) {
+        meta.friend = Some(k.id);
+        meta.proof = Some(k.proof);
+    }
     let mut name = name;
     let mut again_refused = None;
     // Many controllers: another player of a PS5 already in, proven by that player's token.
@@ -4012,6 +4074,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                     name = k.name;
                 }
                 meta.friend = Some(k.id);
+                meta.proof = Some(k.proof);
                 Some(Entry::Again(k.console))
             }
             Err(crate::join_friends::AgainErr::SlowDown) => {
@@ -4056,6 +4119,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                     );
                 }
                 meta.via = Some(crate::join_room::Via::Again);
+                meta.opened_for_ask = opened;
                 let r = ask(
                     &mut socket,
                     Entry::Again(console.clone()),
@@ -4164,7 +4228,11 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
             .is_none_or(|g| g.meta.stranger())
     })
     .unwrap_or(true);
-    let friend = (hello.remember && !by_again && hello.resume.is_none() && !stranger)
+    let friend = (hello.remember
+        && !by_again
+        && meta.friend.is_none()
+        && hello.resume.is_none()
+        && !stranger)
         .then(|| crate::join_friends::issue(&console, &name, inbox))
         .flatten()
         .map(|(fid, pass)| {
@@ -4664,7 +4732,9 @@ async fn ask<S: GuestSocket>(
     if matches!(entry, Entry::Code(_)) && !code_tries_left(ip, now) {
         return Some(Admit::Refused("slow_down"));
     }
-    let friend = matches!(entry, Entry::Again(_));
+    // Gets in without the host's answer only with a valid pass (Entry::Again is made from nothing
+    // else) for a room that was already open: one opened for this ask always asks.
+    let friend = matches!(entry, Entry::Again(_)) && !meta.opened_for_ask;
     let found = with_parties(|m| {
         if let Entry::Group(console, _) = &entry {
             return m
@@ -4805,6 +4875,24 @@ async fn ask<S: GuestSocket>(
     };
     let household = household_ps5(client, ip);
     let away = host_device_away(&console);
+    // A pass is for one console's room: no proof in another's.
+    if meta.proof.as_ref().is_some_and(|p| p.console != key) {
+        meta.proof = None;
+    }
+    // No proof, and a name that reads like a friend's, from a way in where anyone can type a
+    // name (Rooms, Friends, Nearby): the host is told. Not for an invite (the host handed it to
+    // someone), the host's own device, or another controller of a PS5 already in.
+    if meta.proof.is_none()
+        && !meta.own
+        && matches!(
+            via,
+            crate::join_room::Via::Rooms
+                | crate::join_room::Via::Friends
+                | crate::join_room::Via::Nearby
+        )
+    {
+        meta.like_friend = crate::join_friends::named_like(&console, &name);
+    }
     let id = next_id();
     let (tx, rx) = oneshot::channel();
     let queued = with_party(&key, |p| {
@@ -5869,6 +5957,7 @@ fn state_json(console: &str) -> serde_json::Value {
                 .into();
             // Play Rooms chat and voice under `room` (join_comms.rs); last, it adds to what is there.
             crate::join_comms::extend_state(&c, &mut v);
+            v["room_saved"] = room_api::saved_view(&settings());
             v
         }
         None => serde_json::json!({
@@ -5880,6 +5969,8 @@ fn state_json(console: &str) -> serde_json::Value {
             "guests": [],
             "pending": [],
             "settings": settings_view(&settings()),
+            // What the next room opens with (kept): "Create a Play Room" shows it.
+            "room_saved": room_api::saved_view(&settings()),
             "max_guests": MAX_GUESTS,
             "guest_profiles": seat_profiles(console),
         }),
@@ -5964,6 +6055,8 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                     "password_ok": a.meta.password_ok,
                     "rtt_hint": a.meta.rtt_hint,
                     "from_rooms": a.meta.stranger(),
+                    "friend": a.meta.proof_json(&p.console),
+                    "like_friend": a.meta.like_friend,
                     "group": a.meta.group,
                     "players": p.ask_players(a),
                     "own": a.meta.own,
@@ -5994,6 +6087,8 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                     "came": g.meta.via().word(),
                     "tag": g.meta.tag,
                     "from_rooms": g.meta.stranger(),
+                    "friend": g.meta.proof_json(&p.console),
+                    "like_friend": g.meta.like_friend,
                     "group": p.group_of(g),
                     "own": g.meta.own,
                 })
@@ -6215,7 +6310,8 @@ pub(crate) async fn open_party(addr: &str) -> Result<(), OpenErr> {
             }
         }
     }
-    let host_name = crate::mesh_api::device_name();
+    // The host's name in rooms: theirs, never the machine's (join_room.rs `host_player`).
+    let host_name = crate::join_room::host_player_now(&settings().room);
     let created = with_parties(|m| {
         if m.contains_key(&key) {
             return false;
@@ -12529,13 +12625,27 @@ mod tests {
         sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(sam);
 
-        // Without asking for one: none.
+        // The first ask the host sees, once it is there.
+        let first_ask = || async {
+            for _ in 0..200 {
+                let s = host_state(console).await;
+                if let Some(a) = s["pending"].as_array().and_then(|a| a.first()) {
+                    return a.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no ask in time");
+        };
+
+        // Without asking for one: none. And nothing says Kim played here before.
         let mut kim = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Kim"}}),
         )
         .await;
         assert_eq!(next(&mut kim).await["stage"], "asking");
+        let a = first_ask().await;
+        assert!(a["friend"].is_null(), "no pass, no proof: {a}");
         allow_next(console, true).await;
         let j = next(&mut kim).await;
         assert_eq!(j["stage"], "joined", "{j}");
@@ -12543,17 +12653,64 @@ mod tests {
         kim.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(kim);
 
-        // The host closes Play Together; Sam asks again with the pass and no name: it opens for
-        // the ask and, people you've played with getting in without asking (Play Rooms' default,
-        // scenario audit), lets them straight in by Sam's name.
-        close_party(console);
-        assert_eq!(open_playing_count(), 0);
+        // Sam comes back with a new invite and shows the pass with it: the invite asks the host
+        // as always, the ask says Sam played here before, and no second pass is made.
+        let mut sam = guest(
+            &url,
+            serde_json::json!({"hello": {"invite": key, "name": "Sam", "remember": true, "again": pass}}),
+        )
+        .await;
+        assert_eq!(next(&mut sam).await["stage"], "asking");
+        let a = first_ask().await;
+        assert_eq!(a["came"], "invite", "{a}");
+        assert!(a["friend"]["since_unix"].as_u64().is_some(), "{a}");
+        allow_next(console, true).await;
+        let j = next(&mut sam).await;
+        assert_eq!(j["stage"], "joined", "{j}");
+        assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
+        sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
+        drop(sam);
+        // Somebody else's made-up pass beside the invite proves nothing.
+        let mut eve = guest(
+            &url,
+            serde_json::json!({"hello": {"invite": key, "name": "Sam", "pass": "B".repeat(43)}}),
+        )
+        .await;
+        assert_eq!(next(&mut eve).await["stage"], "asking");
+        let a = first_ask().await;
+        assert!(a["friend"].is_null(), "{a}");
+        allow_next(console, false).await;
+        assert_eq!(next(&mut eve).await["why"], "denied");
+        drop(eve);
+
+        // The room is open and people you've played with get in without asking (Play Rooms'
+        // default): Sam's pass, with no name, lets them straight in by Sam's name.
+        tokio::time::sleep(crate::join_friends::AGAIN_GAP).await;
         let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
         let j = next(&mut sam).await;
         let s = host_state(console).await;
         assert_eq!(s["guests"][0]["name"], "Sam", "{s}");
+        assert!(s["guests"][0]["friend"].is_object(), "{s}");
         assert_eq!(j["stage"], "joined", "{j}");
         assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
+        sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
+        drop(sam);
+
+        // The host closes Play Together; Sam asks again: it opens for the ask, and the host is
+        // asked whatever the switch says (nobody walks into a room that was closed). The ask
+        // says who it is.
+        close_party(console);
+        assert_eq!(open_playing_count(), 0);
+        tokio::time::sleep(crate::join_friends::AGAIN_GAP).await;
+        let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
+        assert_eq!(next(&mut sam).await["stage"], "asking");
+        let a = first_ask().await;
+        assert_eq!(a["came"], "again", "{a}");
+        assert_eq!(a["name"], "Sam", "{a}");
+        assert!(a["friend"].is_object(), "{a}");
+        allow_next(console, true).await;
+        let j = next(&mut sam).await;
+        assert_eq!(j["stage"], "joined", "{j}");
         sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(sam);
 
