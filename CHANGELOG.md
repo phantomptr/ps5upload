@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.5
 
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares (#1001):**
