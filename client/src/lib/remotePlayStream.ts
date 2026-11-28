@@ -9,7 +9,7 @@
 
 import { isPasscode } from "./passcode";
 import { friendsRecentlyConfirmed } from "./friendsGuard";
-import { DEFAULT_PICTURE, PicturePass, PlaneReader, chromaBlank, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
+import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
 import { linuxCompositingOff } from "./linuxGraphics";
 import { decoderStarting, linuxSoftwareVideo, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
@@ -609,6 +609,73 @@ export function flowLogText(consoleFps: number | null, pageSkips: number | null)
   return `${sent}, ${skips}`;
 }
 
+/** How PlaneReader copies a frame out (rpPicture.ts). */
+export type PlaneMode = "visible" | "coded" | "padded";
+
+/** After a few copies in a row stopped short of the last rows: the next way to copy, or null to
+ *  draw frames as they are. The whole coded frame first when it is larger than the picture, then
+ *  rows padded to PADDED_STRIDE_ALIGN when that changes the strides (#996: a 1080p copy came back
+ *  1080 × (1 − 1920/2048) rows short and the WebGL frame path behind it was too slow for 60 fps,
+ *  where 720p, whose rows are already a multiple, copied whole). Each mode once. */
+export function nextPlaneMode(mode: PlaneMode, codedDiffers: boolean, w: number, tried: ReadonlySet<PlaneMode>): PlaneMode | null {
+  if (mode === "visible" && codedDiffers && !tried.has("coded")) return "coded";
+  if (mode !== "padded" && paddingChangesStride(w) && !tried.has("padded")) return "padded";
+  return null;
+}
+
+/** A short copy's rows, for the log: "luma rows 1013 of 1080, chroma rows 506 of 540". */
+export function writtenRowsText(w: { luma: number; chroma: number; lumaRows: number; chromaRows: number } | undefined): string {
+  if (!w) return "rows written unknown";
+  return `luma rows ${w.luma} of ${w.lumaRows}, chroma rows ${w.chroma} of ${w.chromaRows}`;
+}
+
+/** How long the page's main thread was held up, measured by how late a short timer fires. The
+ *  socket's sound goes through the main thread on its way to the worker and the worklet, so a
+ *  page busy for longer than the sound buffer is a gap in the sound, and a decoder whose output
+ *  waits there falls behind (#996). */
+export class StallMeter {
+  static readonly EVERY_MS = 50;
+  /** Later than this past its time: a stall. */
+  static readonly STALL_MS = 50;
+  stalls = 0;
+  longestMs = 0;
+  totalMs = 0;
+  private last: number | null = null;
+
+  /** The timer fired at `now` (ms). */
+  tick(now: number): void {
+    if (this.last !== null) {
+      const late = now - this.last - StallMeter.EVERY_MS;
+      if (late > StallMeter.STALL_MS) {
+        this.stalls++;
+        this.totalMs += late;
+        if (late > this.longestMs) this.longestMs = late;
+      }
+    }
+    this.last = now;
+  }
+
+  /** The timer did not run on purpose (a hidden page): the next tick is not compared. */
+  pause(): void {
+    this.last = null;
+  }
+}
+
+/** The page's own side of a low frame rate, for the log: frames that reached it, the times its
+ *  decoder was so far behind that it skipped to the next keyframe (and the frames that cost),
+ *  and how often the page was held up. */
+export function pageLogText(p: { received: number; decoded: number; behindSkips: number; behindFrames: number; stalls: StallMeter }): string {
+  const s = p.stalls;
+  const busy =
+    s.stalls === 0
+      ? `page held up over ${StallMeter.STALL_MS} ms: never`
+      : `page held up over ${StallMeter.STALL_MS} ms: ${s.stalls} times, longest ${Math.round(s.longestMs)} ms, ${(s.totalMs / 1000).toFixed(1)} s in all`;
+  return (
+    `page got ${p.received} frames, decoded ${p.decoded}; decoder behind ${p.behindSkips} times (${p.behindFrames} frames skipped to a keyframe); ` +
+    busy
+  );
+}
+
 /** Whether the engine's stats say no sound reaches this device, and why. Engines before 11.5
  *  don't report it (no audio_frames_total), and then nothing is said. */
 export function soundMissingFrom(
@@ -1006,6 +1073,15 @@ export class RemotePlayStream {
   private rafWin: Window = window;
   private ticking = false;
   private decoded = 0;
+  /** Video frames that reached this page, and its decoder's skips to a keyframe for being
+   *  behind (each one, and the frames it cost): next to `decoded`, where a low rate is lost. */
+  private received = 0;
+  private behindSkips = 0;
+  private behindFrames = 0;
+  private behind = false;
+  /** How often the page's main thread was held up (StallMeter), and its timer. */
+  private stalls = new StallMeter();
+  private stallTimer = 0;
   private bytes = 0;
   private decodeMs = 0;
   private codec = "";
@@ -1195,6 +1271,8 @@ export class RemotePlayStream {
    *  under a Linux app's 1080p picture): a few and the reader copies the whole coded frame, a
    *  few more and frames go as frames. */
   private planesShort = 0;
+  /** The copy modes tried after a short copy (nextPlaneMode), each once per picture start. */
+  private planesTried = new Set<PlaneMode>();
   /** How the last frame reached WebGL, for the log: "frame" (texImage2D) or "<format>-planes". */
   private input = "";
 
@@ -1486,6 +1564,7 @@ export class RemotePlayStream {
   private reopenPicture(): void {
     this.planes = isTauriEnv() && isLinuxDesktop() ? new PlaneReader() : null;
     this.planesShort = 0;
+    this.planesTried.clear();
     this.openSound();
     this.ticking = true;
     this.schedule();
@@ -1577,6 +1656,11 @@ export class RemotePlayStream {
     this.watchHidden();
     let lastDecoded = 0;
     let lastBytes = 0;
+    // A hidden page's timers are slowed on purpose: not a stall.
+    this.stallTimer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") this.stalls.pause();
+      else this.stalls.tick(performance.now());
+    }, StallMeter.EVERY_MS);
     this.statsTimer = window.setInterval(() => {
       this.o.onStats({
         soundBlocked: this.soundBlocked(),
@@ -2098,6 +2182,7 @@ export class RemotePlayStream {
     return (
       `${stagesLogText(stages)}; round trip to the engine ${ms(this.rttMs)}, engine to PS5 ${ms(this.consoleRttMs)}; ` +
       `input ≈ ${ms(input)} + the game; ${flowLogText(this.consoleFps, this.pageSkips)}; ` +
+      `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, stalls: this.stalls })}; ` +
       `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}` +
       this.mseLogText()
     );
@@ -2285,7 +2370,14 @@ export class RemotePlayStream {
       if (!this.mseAudio && !this.mseSound && !(this.wasmAudio && !this.soundUnavailable)) {
         this.diag.set({ audio_path: this.soundUnavailable ? "none" : this.audioHealth.path });
       }
-      this.diag.set({ frames_decoded: this.decoded });
+      this.diag.set({
+        frames_decoded: this.decoded,
+        frames_received: this.received,
+        behind_skips: this.behindSkips,
+        behind_frames: this.behindFrames,
+        picture_input: this.input || null,
+        page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
+      });
       this.diag.end(this.endReason ?? (this.stopping ? "stopped" : this.engineEnded ? "ended" : "closed"));
     }
     this.stopMse();
@@ -2298,6 +2390,7 @@ export class RemotePlayStream {
       // That window is gone.
     }
     window.clearInterval(this.statsTimer);
+    window.clearInterval(this.stallTimer);
     window.clearTimeout(this.reconnectTimer);
     window.clearTimeout(this.glLostTimer);
     if (this.decoded) {
@@ -2503,16 +2596,25 @@ export class RemotePlayStream {
       return;
     }
     this.bytes += payload.length;
+    this.received++;
     // No WebCodecs, and the media player not started yet (see `openVideo`): nothing takes frames.
     if (typeof EncodedVideoChunk === "undefined") return;
     const key = isKeyframe(payload, this.hevc);
     // Behind: old pictures are no use to someone playing. Skip to a keyframe.
     const backlog = this.o.lowLatency ? VIDEO_BACKLOG_LOW_LATENCY : VIDEO_BACKLOG;
     if (!key && this.video && this.video.decodeQueueSize > backlog) {
+      if (this.sawKey) {
+        this.behindSkips++;
+        this.behind = true;
+      }
       this.sawKey = false;
       this.ws?.send(JSON.stringify({ keyframe: true }));
     }
-    if (!this.sawKey && !key) return;
+    if (!this.sawKey && !key) {
+      if (this.behind) this.behindFrames++;
+      return;
+    }
+    this.behind = false;
     this.sawKey = true;
     let data = payload;
     if (!this.hevc && !this.annexB) {
@@ -2738,13 +2840,18 @@ export class RemotePlayStream {
         if (!planes.complete) {
           if (++this.planesShort >= 3) {
             this.planesShort = 0;
-            const what = `${planes.format} ${planes.w}x${planes.h} (coded ${frame.codedWidth}x${frame.codedHeight})`;
-            if (reader.mode === "visible" && PlaneReader.codedDiffers(frame)) {
-              log.warn("remote-play", `picture: copying the frame's ${what} planes left the last rows empty: copying the whole coded frame`);
-              reader.mode = "coded";
+            const what = `${planes.format} ${planes.w}x${planes.h} (coded ${frame.codedWidth}x${frame.codedHeight}, ${reader.mode} copy, row strides ${planes.layout.map((l) => l.stride).join("/")})`;
+            const rows = writtenRowsText(planes.written);
+            const next = nextPlaneMode(reader.mode, PlaneReader.codedDiffers(frame), planes.w, this.planesTried);
+            if (next) {
+              const how = next === "coded" ? "copying the whole coded frame" : `copying into ${PADDED_STRIDE_ALIGN}-byte rows`;
+              log.warn("remote-play", `picture: copying the frame's ${what} planes left the last rows empty (${rows}): ${how}`);
+              this.planesTried.add(next);
+              reader.mode = next;
               frame.close();
             } else {
-              log.warn("remote-play", `picture: copying the frame's ${what} planes left the last rows empty: drawing frames as they are`);
+              log.warn("remote-play", `picture: copying the frame's ${what} planes left the last rows empty (${rows}): drawing frames as they are`);
+              this.diag?.fallback(`plane copy short at ${planes.w}x${planes.h} (${rows}): frames drawn as they are`);
               this.planes = null;
               this.drawFrame(frame);
             }
@@ -2765,7 +2872,7 @@ export class RemotePlayStream {
           this.glFailed(String(e));
           return;
         }
-        this.input = `${planes.format.toLowerCase()}-planes${reader.mode === "coded" ? "-coded" : ""}`;
+        this.input = `${planes.format.toLowerCase()}-planes${reader.mode === "visible" ? "" : `-${reader.mode}`}`;
         this.checkSlow(t0, tools);
         this.drawn(fw, fh, out, fw / band);
         frame.close();
