@@ -5,7 +5,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! Please attach the zip from **Bug Report** (in the app's sidebar), made right after it failed. Please don't attach game files or links to them.
+        We can only look into reports that have **the bug report zip, a screenshot, or log lines**, plus your **PS5Upload version**. A report without them is closed automatically with a note on what to add, and reopens by itself once you add it. Make the zip right after it failed. Please don't attach game files or links to them.
+
+        **How to get the bug report zip** (it has the logs and your setup, and nothing private: no keys or passwords):
+        1. Open PS5Upload on the computer or phone where the problem happened, right after it happened.
+        2. Open **Bug Report** (in the sidebar; on a phone, in the menu) and save the zip.
+        3. Drag the zip into the **Bug report zip or screenshots** box below.
+
+        If the app won't open, or the problem is on the PS5's own screen, attach a screenshot or a phone photo that shows the error instead (Windows `Win+Shift+S`, macOS `Shift+Cmd+4`).
   - type: dropdown
     id: task
     attributes:
@@ -25,6 +32,14 @@ body:
     attributes:
       label: What happened?
       description: The error message or code exactly as shown (e.g. 0x80B2116F), and where it stopped (percent, step).
+    validations:
+      required: true
+  - type: textarea
+    id: report-zip
+    attributes:
+      label: Bug report zip or screenshots
+      description: "Required. Drag the zip from the app's Bug Report page here (the app can't attach it for you). No zip? Drop screenshots or a phone photo of the error, or paste the lines around the error from Activity & Logs."
+      placeholder: "Drag the zip or the screenshots here"
     validations:
       required: true
   - type: input
@@ -56,7 +71,7 @@ body:
     id: version
     attributes:
       label: PS5Upload version
-      placeholder: "e.g. 12.0.0 (Help › About)"
+      placeholder: "e.g. 13.0.4 (Help › About)"
     validations:
       required: true
   - type: dropdown

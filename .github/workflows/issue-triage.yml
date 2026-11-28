@@ -1,0 +1,96 @@
+# Closes a new bug report that has too little to investigate, and reopens it when its author
+# adds what was missing.
+#
+# Enough = a description, the PS5Upload version, and evidence (the Bug Report zip, a screenshot
+# or photo, or pasted log lines). The rule lives in scripts/issue-evidence.mjs, with tests.
+#
+# - A new issue that is not enough: comment with what is missing and how to get it, label
+#   `needs-info`, close. Only at `opened`: issues that were open before this existed are left alone.
+# - A closed `needs-info` issue whose author edits it or comments: checked again; when it is
+#   enough it reopens and loses the label. (GitHub does not let an author reopen an issue
+#   someone else closed, so this does it for them.)
+# - Never touched: feature requests, translations, pull requests, issues from the owner,
+#   members and collaborators, and anything a maintainer reopened by hand.
+#
+# The issue text comes from a stranger. It is only ever read as data by the script below: it is
+# never put into a shell command, and this workflow has no secrets beyond the issue-scoped token.
+name: issue-triage
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: ${{ !github.event.issue.pull_request && github.event.sender.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts/issue-evidence.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { pathToFileURL } = require("node:url");
+            const path = require("node:path");
+            const ev = await import(
+              pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, "scripts/issue-evidence.mjs")).href
+            );
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            const opened = context.eventName === "issues" && context.payload.action === "opened";
+
+            // The live issue, not the event's copy: a second event may have changed it.
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number });
+            const author = issue.user?.login;
+            const trusted = ["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.author_association);
+            if (!author || trusted) return core.info("author is a maintainer: nothing to do");
+
+            const labels = issue.labels.map((l) => (typeof l === "string" ? l : l.name ?? ""));
+            const waiting = issue.state === "closed" && labels.includes(ev.NEEDS_INFO);
+            if (!opened && !waiting) return core.info("not new and not waiting for information");
+            // Only the author completes their own report.
+            if (!opened && context.payload.sender?.login !== author) return core.info("not the author");
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const authorComments = comments.filter((c) => c.user?.login === author).map((c) => c.body ?? "");
+            const verdict = ev.assess({ body: issue.body, labels, authorComments });
+            core.info(`check=${verdict.check} enough=${verdict.enough} missing=${verdict.missing.join(",")}`);
+            if (!verdict.check) return;
+
+            if (opened && !verdict.enough) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body: ev.askComment(verdict.missing),
+              });
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: [ev.NEEDS_INFO] });
+              await github.rest.issues.update({
+                owner, repo, issue_number, state: "closed", state_reason: "not_planned",
+              });
+              return;
+            }
+            if (waiting && verdict.enough) {
+              await github.rest.issues.update({ owner, repo, issue_number, state: "open" });
+              await github.rest.issues
+                .removeLabel({ owner, repo, issue_number, name: ev.NEEDS_INFO })
+                .catch(() => {});
+              if (!comments.some((c) => (c.body ?? "").includes(ev.THANKS_MARK))) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number, body: ev.thanksComment(),
+                });
+              }
+            }
