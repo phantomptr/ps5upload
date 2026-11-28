@@ -12,6 +12,39 @@ namespace play::invite
 {
 namespace
 {
+// A name from a link or a hand-off as it may be shown: no control bytes, and none of the
+// invisible direction marks (U+200E/F, U+202A-E, U+2066-9) that make one name read as another.
+void put_name(char *out, std::size_t cap, const char *in) noexcept
+{
+    std::size_t w = 0;
+    for (std::size_t i = 0; in[i] && w + 1 < cap; ++i)
+    {
+        const unsigned char c = static_cast<unsigned char>(in[i]);
+        if (c < 0x20 || c == 0x7F)
+            continue;
+        if (c == 0xE2 && static_cast<unsigned char>(in[i + 1]) == 0x80)
+        {
+            const unsigned char d = static_cast<unsigned char>(in[i + 2]);
+            if (d == 0x8E || d == 0x8F || (d >= 0xAA && d <= 0xAE))
+            {
+                i += 2;
+                continue;
+            }
+        }
+        if (c == 0xE2 && static_cast<unsigned char>(in[i + 1]) == 0x81)
+        {
+            const unsigned char d = static_cast<unsigned char>(in[i + 2]);
+            if (d >= 0xA6 && d <= 0xA9)
+            {
+                i += 2;
+                continue;
+            }
+        }
+        out[w++] = in[i];
+    }
+    out[w] = 0;
+}
+
 bool key_ok(const char *k, std::size_t n) noexcept
 {
     if (n < 8 || n > 128)
@@ -314,7 +347,7 @@ bool add_link(const char *link, Invite &inv) noexcept
                       frag_get(u.frag, "via", t, sizeof t) && !std::strcmp(t, "friends") ? "friends" : "rooms");
         inv.internet = true;
         if (frag_get(u.frag, "n", v, sizeof v))
-            std::snprintf(inv.name, sizeof inv.name, "%s", v);
+            put_name(inv.name, sizeof inv.name, v);
         return true;
     }
     if (frag_get(u.frag, "room", v, sizeof v))
@@ -342,7 +375,7 @@ bool add_link(const char *link, Invite &inv) noexcept
         add_route(link, inv);
     }
     if (!inv.name[0] && frag_get(u.frag, "n", v, sizeof v))
-        std::snprintf(inv.name, sizeof inv.name, "%s", v);
+        put_name(inv.name, sizeof inv.name, v);
     return true;
 }
 
@@ -372,12 +405,7 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     char name[64];
     if (d.str(d.get(o, "name"), name, sizeof name) && name[0])
     {
-        // printable only
-        std::size_t w = 0;
-        for (std::size_t i = 0; name[i] && w + 1 < sizeof inv.name; ++i)
-            if (static_cast<unsigned char>(name[i]) >= 0x20)
-                inv.name[w++] = name[i];
-        inv.name[w] = 0;
+        put_name(inv.name, sizeof inv.name, name);
     }
     char t[40];
     if (d.str(d.get(o, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))

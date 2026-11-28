@@ -486,6 +486,12 @@ void test_invite_links()
     invite::Invite inv;
     CHECK(invite::add_link("http://192.168.1.20:19113/join#i=abcdefgh123&n=Desk%20PC&fp=AA", inv));
     CHECK(!std::strcmp(inv.key, "abcdefgh123") && !std::strcmp(inv.name, "Desk PC") && !inv.internet);
+    {
+        // a name from a link: no control bytes, no hidden direction marks
+        invite::Invite n2;
+        CHECK(invite::add_link("http://192.168.1.20:19113/join#i=abcdefgh123&n=Sa%0A%1Bm%E2%80%AE%E2%81%A6!&fp=AA", n2));
+        CHECK(!std::strcmp(n2.name, "Sam!"));
+    }
     CHECK(inv.n_routes == 1 && !std::strcmp(inv.routes[0].addr, "192.168.1.20") && inv.routes[0].port == 19113 &&
           !inv.routes[0].tailnet && !std::strcmp(inv.routes[0].path, "/api/join/ws"));
     // Under a prefix, and the default port.
