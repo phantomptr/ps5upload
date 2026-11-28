@@ -1658,6 +1658,11 @@ export class RemotePlayStream {
     let lastBytes = 0;
     // A hidden page's timers are slowed on purpose: not a stall.
     this.stallTimer = window.setInterval(() => {
+      // The page is gone (a window torn down under a stream that was never stopped): no meter.
+      if (typeof document === "undefined") {
+        clearInterval(this.stallTimer);
+        return;
+      }
       if (document.visibilityState === "hidden") this.stalls.pause();
       else this.stalls.tick(performance.now());
     }, StallMeter.EVERY_MS);

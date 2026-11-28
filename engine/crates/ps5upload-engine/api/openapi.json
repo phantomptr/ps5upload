@@ -14073,6 +14073,13 @@
               "null"
             ]
           },
+          "player": {
+            "description": "The host's own name in rooms; \"\" goes back to the default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "preview": {
             "anyOf": [
               {
