@@ -10,7 +10,7 @@ import { call } from "../api";
 import { t } from "../strings";
 import { addToQueue, cancelQueued, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
 import { itemLine, QueueView } from "./QueueList";
-import { sheetActions, smbSheetActions } from "../files/Files";
+import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
 
 const mockCall = vi.mocked(call);
 
@@ -104,6 +104,19 @@ describe("the console's queue (#982)", () => {
     expect(sheetActions(["g.pkg"], [pkg] as never, null)).toContain("queue");
     expect(sheetActions(["a.txt"], [{ ...pkg, name: "a.txt" }] as never, null)).not.toContain("queue");
     expect(smbSheetActions()).toContain("queue");
+  });
+
+  it("#1001: Files offers Install for a package on a share, and for nothing else there", () => {
+    const pkg = { name: "update.pkg", kind: "file" as const, size: 10, mtime: 0 };
+    const entries = [pkg, { ...pkg, name: "notes.txt" }, { ...pkg, name: "folder.pkg", kind: "dir" as const }] as never;
+    expect(smbSheetActions(["update.pkg"], entries)).toEqual(["install", "clipcopy", "copy", "queue"]);
+    expect(smbSheetActions(["notes.txt"], entries)).toEqual(["clipcopy", "copy", "queue"]);
+    expect(smbSheetActions(["folder.pkg"], entries)).not.toContain("install");
+    // a selection of several is copied, never installed in one press
+    expect(smbSheetActions(["update.pkg", "notes.txt"], entries)).not.toContain("install");
+    // the queue item carries the key Games gives that package, so its page shows this install
+    expect(shareQueueKey("smb://3fa2c1d0/Games/PS5/backport (5.xx to 10.xx)/update.pkg")).toBe("3fa2c1d0:Games/PS5/backport (5.xx to 10.xx)/update.pkg");
+    expect(shareQueueKey("/data/update.pkg")).toBeUndefined();
   });
 
   it("calls the helper's routes", async () => {
