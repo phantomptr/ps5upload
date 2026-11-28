@@ -10034,6 +10034,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "rooms_search_game": "게임 검색…",
 "rooms_sort": "정렬",
 "rooms_refresh": "새로고침",
+"rooms_updated_now": "방금 업데이트됨",
+"rooms_updated_min": "{n}분 전 업데이트됨",
 "rooms_no_password": "비밀번호 없음",
 "rooms_compatible": "내 버전과 호환",
 "rooms_near_me": "내 주변",

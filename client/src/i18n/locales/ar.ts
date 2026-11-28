@@ -10017,6 +10017,8 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "rooms_search_game": "ابحث عن لعبة…",
 "rooms_sort": "ترتيب",
 "rooms_refresh": "تحديث",
+"rooms_updated_now": "تم التحديث الآن",
+"rooms_updated_min": "تم التحديث منذ {n} دقيقة",
 "rooms_no_password": "بلا كلمة مرور",
 "rooms_compatible": "تعمل مع إصداري",
 "rooms_near_me": "قريبة مني",

@@ -10254,6 +10254,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "rooms_search_game": "Szukaj gry…",
 "rooms_sort": "Sortuj",
 "rooms_refresh": "Odśwież",
+"rooms_updated_now": "Zaktualizowano przed chwilą",
+"rooms_updated_min": "Zaktualizowano {n} min temu",
 "rooms_no_password": "Bez hasła",
 "rooms_compatible": "Działa z moją wersją",
 "rooms_near_me": "Blisko mnie",

@@ -10309,6 +10309,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "rooms_search_game": "Játék keresése…",
 "rooms_sort": "Rendezés",
 "rooms_refresh": "Frissítés",
+"rooms_updated_now": "Most frissítve",
+"rooms_updated_min": "{n} perce frissítve",
 "rooms_no_password": "Jelszó nélkül",
 "rooms_compatible": "Működik a verziómmal",
 "rooms_near_me": "A közelemben",

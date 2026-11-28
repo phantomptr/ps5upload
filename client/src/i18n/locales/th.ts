@@ -10024,6 +10024,8 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "rooms_search_game": "ค้นหาเกม…",
 "rooms_sort": "เรียง",
 "rooms_refresh": "รีเฟรช",
+"rooms_updated_now": "อัปเดตเมื่อสักครู่",
+"rooms_updated_min": "อัปเดตเมื่อ {n} นาทีที่แล้ว",
 "rooms_no_password": "ไม่มีรหัสผ่าน",
 "rooms_compatible": "ใช้ได้กับเวอร์ชันของฉัน",
 "rooms_near_me": "ใกล้ฉัน",

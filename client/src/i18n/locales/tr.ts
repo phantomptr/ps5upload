@@ -10024,6 +10024,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "rooms_search_game": "Oyun ara…",
 "rooms_sort": "Sırala",
 "rooms_refresh": "Yenile",
+"rooms_updated_now": "Az önce güncellendi",
+"rooms_updated_min": "{n} dk önce güncellendi",
 "rooms_no_password": "Şifresiz",
 "rooms_compatible": "Sürümümle çalışanlar",
 "rooms_near_me": "Yakınımdakiler",

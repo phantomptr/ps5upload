@@ -142,15 +142,20 @@ async fn gzipped(print: u64, body: &Bytes) -> Option<Bytes> {
 /// would resolve under the route: they become absolute here, and the page is told its prefix for
 /// its API calls and its router (client `lib/basePath.ts`). `prefix` is `""` or a checked path
 /// (`host_guard::normalize_base`), so it needs no escaping. A build with a prefix baked in has no
-/// relative paths, and only gets the tag.
+/// relative paths, and only gets the tag. The Home Screen icons and manifest are this engine's own
+/// routes, not files of the bundle (`/app-icon/`, app_icon.rs): they get the prefix too, or a
+/// phone behind a reverse proxy asks the proxy's root for them.
 #[cfg(any(feature = "webui", test))]
 pub(crate) fn page_shell(html: &[u8], prefix: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(html);
-    let text = text.replace("=\"./", &format!("=\"{prefix}/")).replacen(
-        "<head>",
-        &format!("<head><meta name=\"ps5upload-base\" content=\"{prefix}\">"),
-        1,
-    );
+    let text = text
+        .replace("=\"./", &format!("=\"{prefix}/"))
+        .replace("=\"/app-icon/", &format!("=\"{prefix}/app-icon/"))
+        .replacen(
+            "<head>",
+            &format!("<head><meta name=\"ps5upload-base\" content=\"{prefix}\">"),
+            1,
+        );
     text.into_bytes()
 }
 
@@ -329,6 +334,13 @@ mod tests {
         assert!(below.contains(r#"content="/ps5""#));
         assert!(below.contains(r#"src="/ps5/assets/app-1.js""#));
         assert!(below.contains(r#"href="/ps5/logo.png""#));
+        // The Home Screen manifest and icon are routes of this engine: under its prefix too.
+        let home = br#"<head><link rel="manifest" href="/app-icon/app.webmanifest"><link rel="apple-touch-icon" href="/app-icon/apple-touch-icon.png"></head>"#;
+        let at_root = String::from_utf8(page_shell(home, "")).unwrap();
+        assert!(at_root.contains(r#"href="/app-icon/app.webmanifest""#));
+        let below = String::from_utf8(page_shell(home, "/ps5")).unwrap();
+        assert!(below.contains(r#"href="/ps5/app-icon/app.webmanifest""#));
+        assert!(below.contains(r#"href="/ps5/app-icon/apple-touch-icon.png""#));
         // Baked into the build: left alone.
         let baked = page_shell(
             br#"<head><script src="/old/assets/a.js"></script></head>"#,

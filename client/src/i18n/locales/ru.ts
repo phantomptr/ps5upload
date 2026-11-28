@@ -9971,6 +9971,8 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "rooms_search_game": "Найти игру…",
 "rooms_sort": "Сортировка",
 "rooms_refresh": "Обновить",
+"rooms_updated_now": "Обновлено только что",
+"rooms_updated_min": "Обновлено {n} мин назад",
 "rooms_no_password": "Без пароля",
 "rooms_compatible": "Подходит к моей версии",
 "rooms_near_me": "Рядом со мной",

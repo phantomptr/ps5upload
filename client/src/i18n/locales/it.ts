@@ -9971,6 +9971,8 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "rooms_search_game": "Cerca un gioco…",
 "rooms_sort": "Ordina",
 "rooms_refresh": "Aggiorna",
+"rooms_updated_now": "Aggiornato adesso",
+"rooms_updated_min": "Aggiornato {n} min fa",
 "rooms_no_password": "Senza password",
 "rooms_compatible": "Compatibili con la mia versione",
 "rooms_near_me": "Vicino a me",
