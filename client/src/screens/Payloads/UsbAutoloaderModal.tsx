@@ -215,7 +215,17 @@ export default function UsbAutoloaderModal({
                         }}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium">{d.label}</div>
+                        <div className="font-medium">
+                          {d.label}
+                          {d.internal && (
+                            <span
+                              className="ms-2 rounded border border-[var(--color-warn)] px-1 text-[10px] font-normal text-[var(--color-warn)]"
+                              data-testid="usb-drive-internal"
+                            >
+                              {tr("cw_home_vol_internal", undefined, "Internal storage")}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-[var(--color-muted)]">
                           {d.path}
                         </div>

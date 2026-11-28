@@ -91,6 +91,61 @@ impl Agent {
     fn add_refuses_existing(self) -> bool {
         self == Agent::ClaudeCode
     }
+
+    /// Puts an entry back as the agent's own config held it (`entry` is that entry's JSON): a
+    /// program with its arguments, or an address with its headers.
+    fn restore_args(self, entry: &str) -> Option<Vec<String>> {
+        match self {
+            Agent::ClaudeCode => Some(strings(&[
+                "mcp",
+                "add-json",
+                "--scope",
+                "user",
+                SERVER_NAME,
+                entry,
+            ])),
+            Agent::Codex | Agent::OpenCode => None,
+        }
+    }
+
+    /// The file the agent keeps its user-wide servers in, for the one that needs its entry put
+    /// back after a failed move.
+    fn config_files(self) -> Vec<PathBuf> {
+        match self {
+            Agent::ClaudeCode => std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .into_iter()
+                .chain(home_dir())
+                .map(|dir| dir.join(".claude.json"))
+                .collect(),
+            Agent::Codex | Agent::OpenCode => Vec::new(),
+        }
+    }
+}
+
+/// This server's entry in an agent's config file, whole, as JSON. Nothing else in the file
+/// leaves here.
+fn entry_in_config(config: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_json::from_str(config).ok()?;
+    let entry = &doc["mcpServers"][SERVER_NAME];
+    entry.is_object().then(|| entry.to_string())
+}
+
+/// The entry the agent has now, whole, when its config file can be read.
+fn saved_entry(agent: Agent) -> Option<String> {
+    agent
+        .config_files()
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .find_map(|text| entry_in_config(&text))
+}
+
+/// How to put back the entry a move took out: the whole entry when it was read, else its
+/// address. `None` when neither is known.
+fn put_back_args(agent: Agent, entry: Option<&str>, url: Option<&str>) -> Option<Vec<String>> {
+    entry
+        .and_then(|e| agent.restore_args(e))
+        .or_else(|| url.map(|u| agent.add_args(u)))
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -476,21 +531,34 @@ pub async fn agent_mcp_add(agent: String) -> Result<AgentMcpStatus, String> {
 
 /// Saves `url` as the agent's `ps5upload` entry. An agent that refuses a name it has (Claude
 /// Code) has its entry removed first; when the add then fails, the entry it had is put back, so
-/// a failed move never leaves the agent without one.
+/// a failed move never leaves the agent without one. The whole entry is read before it goes: one
+/// that runs a program (the stdio bridge) has no address to add again.
 fn add_with(agent: Agent, url: &str, path: &OsString) -> Result<(), String> {
+    add_keeping(agent, url, path, || saved_entry(agent))
+}
+
+/// `add_with`, the read of the agent's whole entry passed in (tests have no agent config).
+fn add_keeping(
+    agent: Agent,
+    url: &str,
+    path: &OsString,
+    entry: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
     let before = status_of(agent, path);
     if !before.found {
         return Err("cli_not_found".to_string());
     }
     let replacing = agent.add_refuses_existing() && before.configured;
+    let mut put_back = None;
     if replacing {
+        put_back = put_back_args(agent, entry().as_deref(), before.saved_url.as_deref());
         if let Some(args) = agent.remove_args() {
             change(agent, &args, path)?;
         }
     }
     change(agent, &agent.add_args(url), path).inspect_err(|_| {
-        if let (true, Some(old)) = (replacing, before.saved_url.as_deref()) {
-            let _ = change(agent, &agent.add_args(old), path);
+        if let Some(args) = &put_back {
+            let _ = change(agent, args, path);
         }
     })
 }
@@ -639,6 +707,29 @@ mod tests {
     }
 
     #[test]
+    fn only_our_entry_is_read_from_an_agents_config() {
+        let config = r#"{"oauth":"secret","mcpServers":{"other":{"command":"x","env":{"K":"s"}},
+            "ps5upload":{"type":"stdio","command":"/e","args":["mcp-bridge"]}}}"#;
+        let entry = entry_in_config(config).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&entry).unwrap(),
+            serde_json::json!({"type":"stdio","command":"/e","args":["mcp-bridge"]})
+        );
+        assert!(!entry.contains("secret") && !entry.contains("other"));
+        assert_eq!(entry_in_config(r#"{"mcpServers":{}}"#), None);
+        assert_eq!(entry_in_config("not json"), None);
+        // The whole entry when it was read, else the address, else nothing to put back.
+        let args = put_back_args(Agent::ClaudeCode, Some(&entry), Some(URL)).unwrap();
+        assert_eq!(args[..2], ["mcp", "add-json"]);
+        assert_eq!(args.last(), Some(&entry));
+        assert_eq!(
+            put_back_args(Agent::ClaudeCode, None, Some(URL)),
+            Some(Agent::ClaudeCode.add_args(URL))
+        );
+        assert_eq!(put_back_args(Agent::ClaudeCode, None, None), None);
+    }
+
+    #[test]
     fn the_shell_path_comes_after_the_marker() {
         let sep = if cfg!(windows) { ";" } else { ":" };
         let out = format!("welcome text\n{SHELL_PATH_MARK}\n/a/bin{sep}/b/bin\n");
@@ -743,7 +834,7 @@ exit 2"#
             let path = std::env::join_paths([&dir]).unwrap();
             let mut tries = 0;
             let e = loop {
-                match add_with(Agent::ClaudeCode, "http://new.lan:2/mcp", &path) {
+                match add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, || None) {
                     Err(e) if e.contains("Text file busy") && tries < 50 => {
                         tries += 1;
                         std::thread::sleep(Duration::from_millis(20));
@@ -757,6 +848,51 @@ exit 2"#
             let now = status_of(Agent::ClaudeCode, &path);
             assert!(now.configured);
             assert_eq!(now.saved_url.as_deref(), Some("http://old.lan:1/mcp"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        /// An entry that runs a program has no address: it was lost for good when the add
+        /// failed. The whole entry, read from the agent's config before the remove, goes back.
+        #[test]
+        fn a_failed_move_puts_a_program_entry_back() {
+            let dir = scratch("move-stdio");
+            let d = dir.display();
+            let entry =
+                r#"{"type":"stdio","command":"/opt/ps5upload engine","args":["mcp-bridge"]}"#;
+            let body = format!(
+                r#"case "$1 $2" in
+  "mcp get")
+    if [ -f "{d}/gone" ] && [ ! -f "{d}/restored" ]; then exit 1; fi
+    echo "  Type: stdio"; exit 0 ;;
+  "mcp remove") : > "{d}/gone"; exit 0 ;;
+  "mcp add") echo "cannot reach the new address" >&2; exit 1 ;;
+  "mcp add-json")
+    if [ "$3 $4 $5" = "--scope user ps5upload" ]; then printf '%s' "$6" > "{d}/restored"; exit 0; fi
+    exit 1 ;;
+esac
+exit 2"#
+            );
+            script(&dir, "claude", &body);
+            let path = std::env::join_paths([&dir]).unwrap();
+            let mut tries = 0;
+            let e = loop {
+                let read = || Some(entry.to_string());
+                match add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, read) {
+                    Err(e) if e.contains("Text file busy") && tries < 50 => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    other => break other.unwrap_err(),
+                }
+            };
+            assert_eq!(e, "cannot reach the new address");
+            assert_eq!(
+                std::fs::read_to_string(dir.join("restored")).unwrap(),
+                entry
+            );
+            let now = status_of(Agent::ClaudeCode, &path);
+            assert!(now.configured);
+            assert_eq!(now.saved_url, None);
             let _ = std::fs::remove_dir_all(&dir);
         }
 

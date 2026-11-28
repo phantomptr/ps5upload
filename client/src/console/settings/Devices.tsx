@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, call } from "../api";
 import { t } from "../strings";
-import { pollWhileVisible } from "../ui/visiblePoll";
+import { pollWhileSignedIn } from "../ui/tokenPoll";
 
 /** One device in the helper's /api/mesh answer (the device list every PS5Upload app sees). */
 export interface ConsoleDevice {
@@ -82,8 +82,9 @@ export function useConsoleMesh(): {
       if (e instanceof ApiError && e.status === 404) setMesh(null);
     }
   }, []);
-  // A read at a time: one can take up to the call's timeout, far past the interval.
-  useEffect(() => pollWhileVisible(read, DEVICES_POLL_MS), [read]);
+  // A read at a time: one can take up to the call's timeout, far past the interval. Ends at a 401
+  // (the token is gone until the page reloads).
+  useEffect(() => pollWhileSignedIn(read, DEVICES_POLL_MS), [read]);
   const run = async (op: "allow" | "decline" | "remove", id: string) => {
     setBusy(true);
     setErr(null);

@@ -74,8 +74,32 @@ std::uint64_t rng() noexcept
     return rng_state;
 }
 
+// Waits for `events` on fd until `until_us`, in slices of 100 ms with `cancel` asked between
+// them. 1 ready, 0 out of time, -1 an error, -2 called off.
+int wait_fd(int fd, short events, std::uint64_t until_us, WsClient::CancelFn cancel, void *arg) noexcept
+{
+    for (;;)
+    {
+        if (cancel && cancel(arg))
+            return -2;
+        const std::uint64_t now = now_us();
+        if (now >= until_us)
+            return 0;
+        std::uint64_t ms = (until_us - now) / 1000 + 1;
+        if (cancel && ms > 100)
+            ms = 100;
+        pollfd p{fd, events, 0};
+        const int rc = poll(&p, 1, static_cast<int>(ms));
+        if (rc > 0)
+            return 1;
+        if (rc < 0 && errno != EINTR)
+            return -1;
+    }
+}
+
 // Connects with a time limit; returns the socket or -1.
-int dial(std::uint32_t ip_be, std::uint16_t port, unsigned timeout_ms, const char **err) noexcept
+int dial(std::uint32_t ip_be, std::uint16_t port, unsigned timeout_ms, const char **err,
+         WsClient::CancelFn cancel = nullptr, void *cancel_arg = nullptr) noexcept
 {
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
@@ -102,13 +126,12 @@ int dial(std::uint32_t ip_be, std::uint16_t port, unsigned timeout_ms, const cha
     }
     if (rc != 0)
     {
-        pollfd p{fd, POLLOUT, 0};
-        rc = poll(&p, 1, static_cast<int>(timeout_ms));
+        rc = wait_fd(fd, POLLOUT, now_us() + timeout_ms * 1000ull, cancel, cancel_arg);
         int soerr = 0;
         socklen_t sl = sizeof soerr;
         if (rc <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) != 0 || soerr != 0)
         {
-            *err = rc == 0 ? "timeout" : soerr == ECONNREFUSED ? "refused" : "connect";
+            *err = rc == -2 ? "cancelled" : rc == 0 ? "timeout" : soerr == ECONNREFUSED ? "refused" : "connect";
             ::close(fd);
             return -1;
         }
@@ -232,7 +255,7 @@ WsClient::~WsClient()
 }
 
 bool WsClient::open(const char *addr, std::uint16_t port, const char *path, unsigned timeout_ms,
-                    int *status) noexcept
+                    int *status, CancelFn cancel, void *cancel_arg) noexcept
 {
     close();
     if (status)
@@ -243,7 +266,7 @@ bool WsClient::open(const char *addr, std::uint16_t port, const char *path, unsi
         err_ = "address";
         return false;
     }
-    const int fd = dial(ip, port, timeout_ms, &err_);
+    const int fd = dial(ip, port, timeout_ms, &err_, cancel, cancel_arg);
     if (fd < 0)
         return false;
     char host[96], key[32];
@@ -266,11 +289,9 @@ bool WsClient::open(const char *addr, std::uint16_t port, const char *path, unsi
     const std::uint64_t until = now_us() + timeout_ms * 1000ull;
     while (!end)
     {
-        pollfd p{fd, POLLIN, 0};
-        const std::uint64_t now = now_us();
-        if (now >= until || poll(&p, 1, static_cast<int>((until - now) / 1000 + 1)) <= 0)
+        if (const int w = wait_fd(fd, POLLIN, until, cancel, cancel_arg); w <= 0)
         {
-            err_ = "timeout";
+            err_ = w == -2 ? "cancelled" : "timeout";
             ::close(fd);
             return false;
         }

@@ -2,7 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import { t } from "../strings";
-import { blockedLines, tailnetError, tailnetLine, TailscaleSection } from "./Tailscale";
+import {
+  blockedLines,
+  TAILNET_IDLE_POLL_MS,
+  TAILNET_POLL_MS,
+  tailnetError,
+  tailnetLine,
+  tailnetPollMs,
+  TailscaleSection,
+} from "./Tailscale";
 
 describe("console page › Tailscale › turned away", () => {
   it("names each device the list turned away, only while it lists devices", () => {
@@ -24,6 +32,20 @@ describe("console page › Tailscale › turned away", () => {
     expect(blockedLines({ enabled: true, state: "running", allow_mode: "listed" })).toEqual([]);
     expect(en.cw_tn_allow).toBe("Allow");
     expect(en.cw_tn_ignore).toBe("Ignore");
+  });
+});
+
+describe("console page › Tailscale › re-reading", () => {
+  it("keeps a slow look while connected, so a device turned away later shows without a reload", () => {
+    expect(tailnetPollMs({ enabled: true, state: "running" })).toBe(TAILNET_IDLE_POLL_MS);
+    expect(TAILNET_IDLE_POLL_MS).toBeGreaterThanOrEqual(5000);
+    expect(TAILNET_IDLE_POLL_MS).toBeLessThanOrEqual(10000);
+    // signing in and connecting move on their own: the quick one
+    expect(tailnetPollMs({ enabled: true, state: "needs-login" })).toBe(TAILNET_POLL_MS);
+    expect(tailnetPollMs({ enabled: true, state: "starting" })).toBe(TAILNET_POLL_MS);
+    // off, or not read yet: nothing to watch
+    expect(tailnetPollMs({ enabled: false, state: "off" })).toBeNull();
+    expect(tailnetPollMs(null)).toBeNull();
   });
 });
 

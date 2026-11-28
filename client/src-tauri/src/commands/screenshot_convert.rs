@@ -48,6 +48,10 @@
 ///
 /// Runs the (CPU-bound) decode+tonemap on a blocking thread so the async
 /// runtime/UI isn't stalled. Returns `dst_path` on success.
+///
+/// The page hands both paths over, so both are checked here: the PNG is written only into one of
+/// the app's scratch folders (thumbnails, Preview) or a place the person picked (Convert's
+/// folder), and the source is deleted only when it is a `.jxr` in one of those same places.
 #[cfg(not(any(
     target_os = "android",
     target_os = "ios",
@@ -55,6 +59,7 @@
 )))]
 #[tauri::command]
 pub async fn screenshot_convert(
+    app: tauri::AppHandle,
     src_path: String,
     dst_path: String,
     delete_source: bool,
@@ -63,17 +68,98 @@ pub async fn screenshot_convert(
     mode: Option<String>,
 ) -> Result<String, String> {
     let mode = mode.unwrap_or_else(|| "sdr".to_string());
+    let picked = |path: &str| super::save_dest::resolve_save_dest_for(&app, path, "").is_ok();
+    if !in_scratch_dir(std::path::Path::new(&dst_path)) && !picked(&dst_path) {
+        return Err(format!(
+            "{dst_path} is not in a folder picked for the converted PNG: pick the folder again"
+        ));
+    }
+    let delete_source = delete_source
+        && src_path != dst_path
+        && may_delete_source(std::path::Path::new(&src_path), picked(&src_path));
     tokio::task::spawn_blocking(move || {
         convert_in_child(&src_path, &dst_path, &mode)?;
         // Only remove the original after the PNG is safely written, and
         // never if it somehow resolves to the same path as the output.
-        if delete_source && src_path != dst_path {
+        if delete_source {
             let _ = std::fs::remove_file(&src_path);
         }
         Ok(dst_path)
     })
     .await
     .map_err(|e| format!("convert task: {e}"))?
+}
+
+/// Whether `path` is a file directly in one of the app's scratch folders
+/// (`save_archive_make_temp`: thumbnails and Preview download and convert there).
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_os = "windows", target_arch = "aarch64")
+)))]
+fn in_scratch_dir(path: &std::path::Path) -> bool {
+    path.parent()
+        .and_then(|dir| dir.to_str())
+        .is_some_and(|dir| super::save_archive::scratch_dir(dir).is_ok())
+}
+
+/// Whether the source may be deleted after a conversion: only the `.jxr` the app itself just
+/// downloaded, which sits in a scratch folder or (`picked`) in the folder the person picked for
+/// the PNG. Any other file the page names stays.
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_os = "windows", target_arch = "aarch64")
+)))]
+fn may_delete_source(src: &std::path::Path, picked: bool) -> bool {
+    let jxr = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"));
+    jxr && (in_scratch_dir(src) || picked)
+}
+
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_os = "windows", target_arch = "aarch64")
+)))]
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn only_a_downloaded_jxr_is_deleted() {
+        let tmp = std::env::temp_dir();
+        let scratch = tmp.join("ps5upload-save-ss-thumb-1-2-3");
+        assert!(in_scratch_dir(&scratch.join("shot.png")));
+        assert!(may_delete_source(&scratch.join("shot.jxr"), false));
+        assert!(may_delete_source(&scratch.join("shot.JXR"), false));
+        // Not a capture, whatever folder it is in.
+        assert!(!may_delete_source(&scratch.join("notes.txt"), false));
+        assert!(!may_delete_source(
+            Path::new("/home/u/.ssh/id_ed25519"),
+            true
+        ));
+        // A .jxr somewhere the person did not pick.
+        assert!(!may_delete_source(
+            Path::new("/home/u/Pictures/a.jxr"),
+            false
+        ));
+        assert!(may_delete_source(Path::new("/home/u/Pictures/a.jxr"), true));
+        // Not a scratch folder: the temp root itself, another folder there, a way out of one.
+        assert!(!in_scratch_dir(&tmp.join("a.jxr")));
+        assert!(!in_scratch_dir(&tmp.join("other").join("a.jxr")));
+        assert!(!in_scratch_dir(
+            &scratch
+                .join("..")
+                .join("ps5upload-save-x")
+                .join("..")
+                .join("a.jxr")
+        ));
+        assert!(!in_scratch_dir(&scratch.join("sub").join("a.jxr")));
+    }
 }
 
 /// The argument that runs this executable as a one-shot decoder (see `child_mode`).

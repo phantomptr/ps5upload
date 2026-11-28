@@ -631,6 +631,13 @@ pub fn clean_leftovers() {
             if ours {
                 let _ = std::fs::remove_file(e.path());
             }
+            // The private script folders: only a real folder (never through a link), only the
+            // one file this module puts there, and the folder only once it is empty.
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if is_dir && is_old_script_dir(name, std::process::id()) {
+                let _ = std::fs::remove_file(e.path().join(SCRIPT_FILE));
+                let _ = std::fs::remove_dir(e.path());
+            }
         }
     }
 }
@@ -740,11 +747,77 @@ pub(crate) fn without_appimage_env(cmd: &mut std::process::Command, appimage: bo
     }
 }
 
+/// The script inside one of this module's private script folders.
+const SCRIPT_FILE: &str = "update.sh";
+
+/// `script` as a new file in a new folder of its own under `temp`, the folder open to this user
+/// only (0700). The shared temp folder is writable by everyone: a script at a name others can
+/// guess could be put there first (or as a link) and would then be run, or written through.
+/// Neither the folder nor the file is ever one that was already there.
+fn write_private_script(temp: &Path, pid: u32, script: &str) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let mut last = String::new();
+    for attempt in 0..16u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = temp.join(format!("ps5upload-update-{pid}-{nanos:x}{attempt:x}"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        // Not recursive: fails when anything (a folder, a file, a link) has the name.
+        match builder.create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last = format!("create {}: {e}", dir.display());
+                continue;
+            }
+            Err(e) => return Err(format!("create {}: {e}", dir.display())),
+        }
+        let path = dir.join(SCRIPT_FILE);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o700);
+        }
+        return opts
+            .open(&path)
+            .and_then(|mut f| f.write_all(script.as_bytes()))
+            .map(|()| path.clone())
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_dir(&dir);
+                format!("write {}: {e}", path.display())
+            });
+    }
+    Err(last)
+}
+
+/// Whether `name` is a private script folder an earlier run (`not_pid`: not this one) made.
+fn is_old_script_dir(name: &str, not_pid: u32) -> bool {
+    let Some((pid, rest)) = name
+        .strip_prefix("ps5upload-update-")
+        .and_then(|r| r.split_once('-'))
+    else {
+        return false;
+    };
+    !pid.is_empty()
+        && pid.chars().all(|c| c.is_ascii_digit())
+        && pid != not_pid.to_string()
+        && !rest.is_empty()
+        && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// Start `script` (a shell script) detached from this process, so it outlives the app.
 /// Returns its PID.
 fn spawn_detached(script: &str) -> Result<u32, String> {
-    let path = std::env::temp_dir().join(format!("ps5upload-update-{}.sh", std::process::id()));
-    std::fs::write(&path, script).map_err(|e| format!("write {}: {e}", path.display()))?;
+    let path = write_private_script(&std::env::temp_dir(), std::process::id(), script)?;
     let mut cmd = std::process::Command::new("/bin/sh");
     cmd.arg(&path);
     without_appimage_env(&mut cmd, std::env::var_os("APPIMAGE").is_some());
@@ -1397,6 +1470,48 @@ mod tests {
 
     /// A licence agreement in the installer waits for an answer. On a Mac the updater can't give
     /// one, so every update failed from 11.1.0 on ("could not open the .dmg").
+    /// The update script went to a name anyone could guess in the shared temp folder, with a
+    /// plain write: a file or link put there first was written through and run.
+    #[test]
+    fn the_update_script_gets_a_folder_and_file_of_its_own() {
+        let temp =
+            crate::test_tmp::temp_path(format!("ps5upload-private-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let a = write_private_script(&temp, 4242, "echo a\n").unwrap();
+        let b = write_private_script(&temp, 4242, "echo b\n").unwrap();
+        assert_ne!(a, b, "never a file that was there");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "echo a\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "echo b\n");
+        for path in [&a, &b] {
+            let dir = path.parent().unwrap();
+            assert_eq!(path.file_name().unwrap(), SCRIPT_FILE);
+            assert_eq!(dir.parent().unwrap(), temp);
+            let name = dir.file_name().unwrap().to_str().unwrap();
+            assert!(is_old_script_dir(name, 1), "{name}");
+            assert!(!is_old_script_dir(name, 4242), "this run's own stays");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o700, "open to this user only");
+            }
+        }
+        // The old single-file names and anything else are not taken for a script folder.
+        for name in [
+            "ps5upload-update-12.sh",
+            "ps5upload-update-12",
+            "ps5upload-update--ab",
+            "ps5upload-update-12-",
+            "ps5upload-update-12-zz",
+            "ps5upload-update-x-ab",
+            "other-12-ab",
+        ] {
+            assert!(!is_old_script_dir(name, 1), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
     #[test]
     fn no_installer_shows_a_licence_agreement() {
         for config in [

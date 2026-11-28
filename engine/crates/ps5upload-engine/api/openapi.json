@@ -58986,7 +58986,7 @@
             ],
             "in": "body",
             "name": "addr",
-            "required": false
+            "required": true
           },
           "response_schema": "literal"
         }
@@ -59065,7 +59065,7 @@
             ],
             "in": "body",
             "name": "addr",
-            "required": false
+            "required": true
           },
           "long_running": {
             "cancel": "/api/jobs/{id}/cancel",

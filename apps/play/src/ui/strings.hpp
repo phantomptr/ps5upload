@@ -438,6 +438,7 @@ namespace play::ui
     X(rm_block_room, "Don't let them back in this room") \
     X(rm_block_always, "Block on this computer") \
     X(rm_go, "Remove") \
+    X(rm_gone, "They aren't in the room any more.") \
     X(set_vis, "Who can see it") \
     X(set_password, "Password") \
     X(pw_none, "None") \
@@ -460,6 +461,7 @@ namespace play::ui
     X(room_locked, "Locked: no one new can ask") \
     X(room_blocked, "Blocked (%d)") \
     X(room_unblock, "Unblock %s") \
+    X(unblock_q, "Unblock %s? They can ask to join again.") \
     X(room_close, "Close room") \
     X(close_q, "Close your room? %s leave the game.") \
     X(close_q_empty, "Close your room?") \

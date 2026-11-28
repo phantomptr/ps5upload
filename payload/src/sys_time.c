@@ -44,11 +44,19 @@ static void resolve_once(void) {
  * We use timegm rather than mktime because the PS5 stores the system
  * clock in UTC; mktime would apply the (uninitialised) local TZ on a
  * FreeBSD-flavour libc and silently give the wrong epoch. */
+int sys_time_days_in_month(int year, int month) {
+    static const int days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (month < 1 || month > 12) return 0;
+    if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) return 29;
+    return days[month - 1];
+}
+
 int64_t sys_time_sce_to_unix(const sce_datetime_t *dt) {
     if (!dt) return -1;
     if (dt->year < 1970 || dt->year > 2200) return -1;
     if (dt->month < 1 || dt->month > 12) return -1;
-    if (dt->day < 1 || dt->day > 31) return -1;
+    /* Feb 31 is not a date: timegm would quietly make it Mar 3. */
+    if (dt->day < 1 || dt->day > sys_time_days_in_month(dt->year, dt->month)) return -1;
     if (dt->hour > 23) return -1;
     if (dt->minute > 59) return -1;
     if (dt->second > 59) return -1;

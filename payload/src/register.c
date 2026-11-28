@@ -27,6 +27,7 @@
 #include <sys/uio.h>
 #include <sys/sysctl.h>
 
+#include "json_escape.h"
 #include "authid.h"
 #include "config.h"
 #include "register.h"
@@ -1206,17 +1207,9 @@ int list_registered_titles_json(char *out_json,
         /* Minimal JSON escape for src (paths can contain spaces, not
          * much else -- but backslash/quote protection is cheap). */
         char src_esc[REG_MAX_PATH * 2 + 2];
-        size_t sei = 0;
-        for (const char *sp = src; *sp && sei + 2 < sizeof(src_esc); sp++) {
-            unsigned char c = (unsigned char)*sp;
-            if (c == '\\' || c == '"') {
-                src_esc[sei++] = '\\';
-                src_esc[sei++] = (char)c;
-            } else if (c >= 0x20) {
-                src_esc[sei++] = (char)c;
-            }
-        }
-        src_esc[sei] = '\0';
+        /* The shared escape: it also replaces bytes that aren't UTF-8 (one such byte in a path
+         * made the app refuse the whole list). */
+        json_escape_into(src, src_esc, sizeof(src_esc));
 
         /* Resolve the human-readable title name from the game's
          * param.json/param.sfo (mount.lnk gave us its source path). Without
@@ -1236,17 +1229,7 @@ int list_registered_titles_json(char *out_json,
         /* Same minimal JSON escape as src — game titles can contain quotes
          * or backslashes (e.g. "Marvel's Spider-Man"). */
         char name_esc[sizeof(title_name) * 2 + 2];
-        size_t nei = 0;
-        for (const char *np = name_src; *np && nei + 2 < sizeof(name_esc); np++) {
-            unsigned char c = (unsigned char)*np;
-            if (c == '\\' || c == '"') {
-                name_esc[nei++] = '\\';
-                name_esc[nei++] = (char)c;
-            } else if (c >= 0x20) {
-                name_esc[nei++] = (char)c;
-            }
-        }
-        name_esc[nei] = '\0';
+        json_escape_into(name_src, name_esc, sizeof(name_esc));
 
         n = snprintf(out_json + off, out_cap - off,
                      "%s{\"title_id\":\"%s\",\"title_name\":\"%s\","

@@ -47,17 +47,27 @@ static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;
 static void save(void) {
     char *buf;
     int n;
+    static time_t failed_at; /* the last save that could not be written; under g_save_mu */
     if (!cq_dirty()) return;
     buf = malloc(FILE_MAX);
     if (!buf) return;
     pthread_mutex_lock(&g_save_mu);
+    /* A full drive fails every save: once every 30 s then, not on every tick. */
+    if (failed_at && time(NULL) - failed_at < 30) {
+        pthread_mutex_unlock(&g_save_mu);
+        free(buf);
+        return;
+    }
     /* Marked saved before the copy is taken: a change made while this one is written marks it
      * again and is saved next (marked after, that change was lost until something else changed). */
     cq_saved();
     n = cq_serialize(buf, FILE_MAX);
     if (n < 0 || atomic_file_write(CQ_FILE, CQ_FILE ".tmp", buf, (size_t)n, 0644) != 0) {
         cq_unsaved();
-        fprintf(stderr, "queue: could not save %s\n", CQ_FILE);
+        failed_at = time(NULL);
+        fprintf(stderr, "queue: could not save %s (trying again in 30 s)\n", CQ_FILE);
+    } else {
+        failed_at = 0;
     }
     pthread_mutex_unlock(&g_save_mu);
     free(buf);

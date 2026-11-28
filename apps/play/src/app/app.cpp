@@ -387,42 +387,47 @@ void App::start_host() noexcept
 {
     remember_current();
     const Host *h = host_id_[0] ? settings_.find_id(host_id_) : settings_.find(addr_, port_);
-    host_->stop();
+    // Nothing here waits: a channel still busy with the last computer (inside a dial) ends by
+    // itself, and the new one starts when it has (Companion::pump, each frame).
     // a one-time grant from the helper pairs without a code (used only when no token is kept)
     host_->set_hello(h && h->token[0] ? "" : host_grant_, app_id_);
     host_grant_[0] = 0;
     host_->start(addr_, port_, h ? h->token : "", version_, on_token, this);
-    if (!helper_run_.exchange(true))
+    if (!helper_work_.wanted())
     {
         pthread_mutex_lock(&helper_lock_);
         helper_ = HelperState{};
         pthread_mutex_unlock(&helper_lock_);
-        if (pthread_create(&helper_thread_, nullptr, helper_main, this) != 0)
-        {
-            helper_thread_ = {};
-            helper_run_ = false;
-        }
+        helper_work_.want(true);
+        helper_work_.kick(); // a watch that had not noticed its stop yet asks again now
+        helper_work_.pump(helper_main, this);
     }
     log("app: host channel to %s:%u (%s)", addr_, static_cast<unsigned>(port_), h && h->token[0] ? "paired" : "not paired");
 }
 
 void App::stop_host() noexcept
 {
-    if (host_->running())
-        host_->stop();
-    if (helper_run_.exchange(false) && helper_thread_)
-    {
-        pthread_join(helper_thread_, nullptr);
-        helper_thread_ = {};
-    }
+    // Only flags: the channel's thread may be in a dial and the helper watch in an HTTP ask, and
+    // this is the screen's thread (○, Home, Try again). Both end by themselves (the channel says
+    // "app closed" on its way out) and are reaped in host_pump().
+    host_->stop();
+    helper_work_.want(false);
+}
+
+void App::host_pump() noexcept
+{
+    host_->pump();
+    helper_work_.pump(helper_main, this);
 }
 
 void *App::helper_main(void *self) noexcept
 {
     auto *app = static_cast<App *>(self);
     std::uint64_t next_rp = 0;
-    while (app->helper_run_.load())
+    while (app->helper_work_.keep())
     {
+        if (app->helper_work_.take_kick())
+            next_rp = 0; // the host screen opened again: ask now
         const std::uint64_t now = net::now_us();
         pthread_mutex_lock(&app->helper_lock_);
         const bool waiting = !std::strcmp(app->helper_.pin.state, "waiting");
@@ -456,9 +461,10 @@ void *App::helper_main(void *self) noexcept
                 pthread_mutex_unlock(&app->helper_lock_);
             }
         }
-        for (int i = 0; i < 10 && app->helper_run_.load(); ++i)
+        for (int i = 0; i < 10 && app->helper_work_.keep(); ++i)
             net::sleep_ms(100);
     }
+    app->helper_work_.finished();
     return nullptr;
 }
 
@@ -1075,6 +1081,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         on_input(in.pressed, in.held, now);
     beat(Beat::main, 3);
     easy_frame(now);
+    host_pump(); // ends and starts the host channel's and the helper watch's threads; never waits
     beat(Beat::main, 4);
 
     // The guest's progress moves the screens.

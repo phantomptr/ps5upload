@@ -802,6 +802,8 @@ pub(crate) enum PwCheck {
 static PW_TRIES_ALL: Mutex<Option<PwTries>> = Mutex::new(None);
 /// Signalled when a password check ends (the next one for that guesser may start).
 static PW_CHECKED: std::sync::Condvar = std::sync::Condvar::new();
+/// How long a knock waits for its guesser's turn at most.
+const PW_TURN_WAIT: Duration = Duration::from_secs(5);
 
 fn prune(q: &mut VecDeque<Instant>, now: Instant) {
     while q
@@ -872,6 +874,7 @@ pub(crate) fn check_password(
     // One check at a time per guesser: the next waits its turn (a household knocking together
     // from one address all get in), and sees the lockout if the one before it was the last
     // wrong guess allowed.
+    let now_waited = Instant::now();
     loop {
         let t = g.get_or_insert_with(PwTries::default);
         if let Some(s) = t.wait(&key, now) {
@@ -880,17 +883,40 @@ pub(crate) fn check_password(
         if t.checking.insert(key.clone()) {
             break;
         }
-        g = PW_CHECKED.wait(g).unwrap_or_else(|e| e.into_inner());
+        // Never for ever: a check takes well under a second, so a turn that hasn't come in
+        // PW_TURN_WAIT is answered "try again in a moment" and no thread stays parked.
+        if now_waited.elapsed() >= PW_TURN_WAIT {
+            return PwCheck::LockedOut(1);
+        }
+        g = PW_CHECKED
+            .wait_timeout(g, PW_TURN_WAIT)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
     }
     // Off the locks: PBKDF2 takes a while, and the room's secrets are read with the parties
     // locked (every view says whether a password is set), so the hash is checked on a copy.
     drop(g);
+    // The turn is given back whatever happens below (a panic too), or everyone behind this
+    // guesser would wait for a turn that never ends.
+    struct Turn<'a>(&'a str);
+    impl Drop for Turn<'_> {
+        fn drop(&mut self) {
+            if let Some(t) = PW_TRIES_ALL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                t.checking.remove(self.0);
+            }
+            PW_CHECKED.notify_all();
+        }
+    }
+    let turn = Turn(&key);
     let hash = with_secrets(|s| s.pw.clone()).flatten();
     let ok = hash.is_some_and(|h| room_seal::password_ok(&h, pw));
+    drop(turn);
     let mut g = PW_TRIES_ALL.lock().unwrap_or_else(|e| e.into_inner());
     let t = g.get_or_insert_with(PwTries::default);
-    t.checking.remove(&key);
-    PW_CHECKED.notify_all();
     if ok {
         PwCheck::Ok
     } else {

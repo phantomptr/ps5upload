@@ -3,6 +3,7 @@
 // (Play Together, asks, guests, switches, Remote Play) and sends what the person chooses.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../core/worker.hpp"
 #include "../net/net.hpp"
 
 #include <atomic>
@@ -148,12 +149,26 @@ class Companion
     // on_token: a new pairing token for addr:port ("" when it stopped working): keep it.
     using TokenFn = void (*)(const char *addr, std::uint16_t port, const char *token, void *ctx);
     Companion(std::uint8_t *msg_buf, std::size_t msg_cap) noexcept;
+    ~Companion();
+    // The owner's thread never waits for the channel's (core/worker.hpp): start() and stop() only
+    // say what is wanted, and pump() - called often, each frame - ends and starts the thread.
+    // A start() is a new session: a thread still busy with the last one (another computer, an
+    // older token) ends itself and never shows or sends anything for the new one.
     bool start(const char *addr, std::uint16_t port, const char *token, const char *version, TokenFn fn,
                void *ctx) noexcept;
+    // Leaves within about 100 ms even from a dial; the thread says "app closed" itself on its way out.
     void stop() noexcept;
+    void pump() noexcept;
+    // For tests and a tidy exit only: stop() and wait for the thread.
+    void stop_and_wait() noexcept;
     bool running() const noexcept
     {
-        return running_.load();
+        return work_.wanted();
+    }
+    // A thread is still on its way out (or in): for tests.
+    bool busy() const noexcept
+    {
+        return work_.busy();
     }
     CompanionView view() noexcept;
     // For the next start(): a one-time grant from the helper (pairs without a code), and this
@@ -182,24 +197,49 @@ class Companion
     bool app_state(bool foreground) noexcept;
 
   private:
+    // What one start() asked for. `next_` is the owner's (under lock_); the thread works on its
+    // own copy (`cur_`), so a start() for another computer changes nothing under a running thread.
+    struct Session
+    {
+        char addr[64] = {};
+        std::uint16_t port = 0;
+        char token[80] = {};
+        char grant[72] = {};
+        char app_id[40] = {};
+        char version[24] = {};
+        TokenFn token_fn = nullptr;
+        void *ctx = nullptr;
+    };
     static void *entry(void *self) noexcept;
+    static bool cancelled(void *self) noexcept;
     void run() noexcept;
     void handle(const char *t, std::size_t n) noexcept;
     bool intent(const char *body) noexcept;
+    bool send_intent(const char *body) noexcept;
+    bool send_app_state(bool foreground, const char *version) noexcept;
+    // The thread's: wanted, and still the session it was started for.
+    bool live() const noexcept
+    {
+        return work_.keep() && gen_.load() == my_gen_;
+    }
+    // The thread's, before it writes view_: takes lock_ (the caller always unlocks); false when a
+    // newer session owns the view.
+    bool lock_mine() noexcept
+    {
+        pthread_mutex_lock(&lock_);
+        return gen_.load() == my_gen_;
+    }
 
     net::WsClient ws_;
-    pthread_t thread_{};
+    Worker work_;
     pthread_mutex_t lock_;
-    std::atomic<bool> running_{false}, stop_{false};
     CompanionView view_;
-    char addr_[64] = {};
-    std::uint16_t port_ = 0;
-    char token_[80] = {};
-    char grant_[72] = {};
-    char app_id_[40] = {};
-    char version_[24] = {};
-    TokenFn token_fn_ = nullptr;
-    void *ctx_ = nullptr;
+    Session next_;                        // under lock_
+    Session cur_;                         // the thread's only
+    std::uint32_t my_gen_ = 0;            // the thread's only: the session it runs
+    std::atomic<std::uint32_t> gen_{0};   // bumps on every start()
+    std::atomic<std::uint32_t> open_gen_{0}; // the session whose socket is up (0 none)
+    char version_[24] = {};               // the owner's (app_state)
     std::atomic<std::uint32_t> req_{1};
 };
 

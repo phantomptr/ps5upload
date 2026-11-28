@@ -35,6 +35,9 @@ export function useRoomsSource(): { source: RoomsSource | null; hub: string } {
       const r = await hubGet(`${engine}/api/join/rooms?free=1`, { tries: 1 });
       if (!alive) return;
       if (!r && left > 0) {
+        // Meanwhile the list comes from the hub itself: nobody waits half a minute on an
+        // engine that is silent. The engine takes over when it answers.
+        setSrc((s) => (s.source ? s : { source: direct, hub: s.hub }));
         await new Promise((res) => setTimeout(res, 1500));
         if (alive) return probe(left - 1);
         return;

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, call } from "../api";
+import { onNavAction } from "../nav";
 import { t } from "../strings";
 import { encodeQr, qrPath } from "../ui/qr";
-import { pollWhileVisible } from "../ui/visiblePoll";
+import { pollWhileSignedIn } from "../ui/tokenPoll";
 
 /** What the helper's /api/tailnet answers (the node's status, as the app's Connection panel reads it). */
 export interface ConsoleTailnet {
@@ -43,6 +44,14 @@ export function allowLine(s: ConsoleTailnet): string | null {
 
 /** Re-read while it is on: sign-in and connecting move on their own. */
 export const TAILNET_POLL_MS = 3000;
+/** Once it is connected, a slow look: a device the list turns away later shows up without a reload. */
+export const TAILNET_IDLE_POLL_MS = 8000;
+
+/** How often to read the status again; null while Tailscale is off (nothing moves). */
+export function tailnetPollMs(s: Pick<ConsoleTailnet, "enabled" | "state"> | null): number | null {
+  if (!s?.enabled) return null;
+  return s.state === "running" ? TAILNET_IDLE_POLL_MS : TAILNET_POLL_MS;
+}
 
 /** One line for where it stands; null when there is nothing to say beyond the switch. */
 export function tailnetLine(s: ConsoleTailnet): string | null {
@@ -108,10 +117,20 @@ export function TailscaleSection() {
   useEffect(() => {
     void read();
   }, [read]);
+  const pollMs = tailnetPollMs(st);
   useEffect(() => {
-    if (!st?.enabled || st.state === "running") return;
-    return pollWhileVisible(read, TAILNET_POLL_MS);
-  }, [st?.enabled, st?.state, read]);
+    if (pollMs === null) return;
+    return pollWhileSignedIn(read, pollMs);
+  }, [pollMs, read]);
+  // Create (refresh) reads it again, as the rest of Settings does.
+  useEffect(
+    () =>
+      onNavAction((a) => {
+        if (a === "refresh") void read();
+        return false;
+      }),
+    [read],
+  );
 
   const run = async (op: "enable" | "disable" | "logout" | "renew" | "allow_add" | "blocked_ignore", ip?: string) => {
     setBusy(true);

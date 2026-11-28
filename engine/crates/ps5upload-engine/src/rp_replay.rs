@@ -111,6 +111,14 @@ impl Replay {
         while self.bytes > MAX_BYTES && self.keys.len() > 1 {
             self.drop_to_next_key();
         }
+        // One keyframe and everything after it past the cap (the console stopped sending
+        // keyframes): nothing can be cut back to, so the buffer starts again at the next one.
+        // A single keyframe that is itself over the cap stays (it is all there is).
+        if self.bytes > MAX_BYTES && self.frames.len() > 1 {
+            self.frames.clear();
+            self.keys.clear();
+            self.bytes = 0;
+        }
     }
 
     /// Drops the first keyframe and what follows it, up to the next keyframe.
@@ -225,6 +233,12 @@ mod tests {
         let mut one = Replay::new(60);
         one.push(KIND_VIDEO, 0, true, Bytes::from(vec![0u8; MAX_BYTES + 1]));
         assert_eq!(one.frames().count(), 1);
+        // One keyframe and frames after it past the cap: started again, never held without end.
+        let mut run = Replay::new(60);
+        run.push(KIND_VIDEO, 0, true, Bytes::from(vec![0u8; MAX_BYTES / 2]));
+        run.push(KIND_VIDEO, 1, false, Bytes::from(vec![0u8; MAX_BYTES / 2]));
+        run.push(KIND_VIDEO, 2, false, Bytes::from(vec![0u8; 16]));
+        assert!(run.bytes() <= MAX_BYTES, "{}", run.bytes());
     }
 
     #[test]

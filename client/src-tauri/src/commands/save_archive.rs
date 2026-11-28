@@ -23,7 +23,7 @@ use std::path::{Component, Path};
 /// `src_dir` as a scratch dir `save_archive_make_temp` made: under the system temp root, named
 /// `ps5upload-save-…`, with no `.`/`..` in it (`Path::starts_with` compares components as
 /// written, so `<tmp>/../../home/ps5upload-save-x` would otherwise count as under the temp root).
-fn scratch_dir(src_dir: &str) -> Result<&Path, String> {
+pub(crate) fn scratch_dir(src_dir: &str) -> Result<&Path, String> {
     let p = Path::new(src_dir);
     let tmp = std::env::temp_dir();
     let ours = p

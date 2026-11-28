@@ -153,6 +153,7 @@ void *capture_main(void *) noexcept
     std::uint16_t seq = 0;
     voice::Gate gate;
     std::uint8_t out[voice::kMaxOpus];
+    std::uint64_t away_since = 0, closed_at = 0;
     for (;;)
     {
         beat(Beat::voice, 0);
@@ -162,7 +163,21 @@ void *capture_main(void *) noexcept
         std::memcpy(mode, room_mode, sizeof mode);
         pthread_mutex_unlock(&lock);
         a.room = mode;
-        const bool want = a.mic_on && guest.load() && enc;
+        // The port is held only while the app is in front (nothing is sent from the background
+        // anyway: voice::may_send): another app or the system gets the microphone to itself.
+        // A second of grace each way, so the PS menu flicking past does not close and open it.
+        const std::uint64_t now_us = net::now_us();
+        if (a.in_front)
+            away_since = 0;
+        else if (!away_since)
+            away_since = now_us;
+        const bool away = away_since && now_us - away_since >= 1000000;
+        const bool want = a.mic_on && guest.load() && enc && !away;
+        if (want && handle < 0 && closed_at && now_us - closed_at < 1000000)
+        {
+            sceKernelUsleep(50000);
+            continue;
+        }
         if (want && handle < 0)
         {
             if (mic::init() < 0)
@@ -186,6 +201,7 @@ void *capture_main(void *) noexcept
         {
             mic::close(handle);
             handle = -1;
+            closed_at = now_us;
             port_open = false;
             sending = false;
             silent_state = -1;

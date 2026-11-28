@@ -59,6 +59,8 @@ export function staleWatch(deps: Deps): () => Promise<void> {
     asked = deps.now();
     try {
       const now = await deps.version();
+      // The engine's first answer, not this page's own build: a page may be pointed at an engine
+      // of another version on purpose (Settings › Engine URL), and must not reload for that.
       first ??= now;
       const step = staleStep({ first, now, reloadedFor: deps.get(KEY), busy: deps.busy() });
       // Under running work: ask again at the next look, however soon.

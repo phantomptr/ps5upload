@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rooms.hpp"
 
+#include "chat.hpp"
 #include "json.hpp"
 
 #include <cstdio>
@@ -18,6 +19,17 @@ void copy(char *dst, std::size_t cap, const json::Doc &d, int i) noexcept
 {
     if (!d.str(i, dst, cap))
         dst[0] = 0;
+}
+
+// Words somebody else chose (a room's name, a host, a game's title, a player), as they are
+// drawn: the canvas reads U+E000..U+F8FF as the app's own translated words (ui/i18n.hpp), so
+// those go, with control and direction marks (chat::clean_from, as chat lines' names are).
+void copy_shown(char *dst, std::size_t cap, const json::Doc &d, int i) noexcept
+{
+    char raw[320];
+    if (!d.str(i, raw, sizeof raw))
+        raw[0] = 0;
+    chat::clean_from(raw, dst, cap);
 }
 
 int num_or(const json::Doc &d, int i, int fallback) noexcept
@@ -68,11 +80,11 @@ int cmp_ci(const char *a, const char *b) noexcept
 void read_card(const json::Doc &d, int r, Card &c) noexcept
 {
     copy(c.room, sizeof c.room, d, d.get(r, "room"));
-    copy(c.name, sizeof c.name, d, d.get(r, "name"));
-    copy(c.host, sizeof c.host, d, d.get(r, "host"));
+    copy_shown(c.name, sizeof c.name, d, d.get(r, "name"));
+    copy_shown(c.host, sizeof c.host, d, d.get(r, "host"));
     copy(c.tag, sizeof c.tag, d, d.get(r, "tag"));
     const int g = d.get(r, "game");
-    copy(c.game_title, sizeof c.game_title, d, d.get(g, "title"));
+    copy_shown(c.game_title, sizeof c.game_title, d, d.get(g, "title"));
     copy(c.game_id, sizeof c.game_id, d, d.get(g, "id"));
     c.proto = num_or(d, d.get(r, "proto"), 1);
     copy(c.ver, sizeof c.ver, d, d.get(r, "ver"));
@@ -198,7 +210,7 @@ int parse_status(const char *text, std::size_t len, Card *cards, int n, int *eve
         const int g = d.get(r, "game");
         if (d.type(g) == json::Type::object)
         {
-            copy(c.game_title, sizeof c.game_title, d, d.get(g, "title"));
+            copy_shown(c.game_title, sizeof c.game_title, d, d.get(g, "title"));
             copy(c.game_id, sizeof c.game_id, d, d.get(g, "id"));
         }
         c.pw = d.boolean(d.get(r, "pw"));
@@ -414,12 +426,12 @@ bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
     p.cap_ready = has_cap(d, caps, "ready");
     p.cap_group = has_cap(d, caps, "group");
     const int h = d.get(r, "host");
-    copy(p.host, sizeof p.host, d, d.get(h, "name"));
+    copy_shown(p.host, sizeof p.host, d, d.get(h, "name"));
     copy(p.tag, sizeof p.tag, d, d.get(h, "tag"));
     copy(p.ver, sizeof p.ver, d, d.get(h, "ver"));
     p.playing_min = num_or(d, d.get(h, "playing_for_min"), -1);
     const int rm = d.get(r, "room");
-    copy(p.room_name, sizeof p.room_name, d, d.get(rm, "name"));
+    copy_shown(p.room_name, sizeof p.room_name, d, d.get(rm, "name"));
     copy(p.vis, sizeof p.vis, d, d.get(rm, "visibility"));
     copy(p.approval, sizeof p.approval, d, d.get(rm, "approval"));
     copy(p.chat, sizeof p.chat, d, d.get(rm, "chat"));
@@ -430,7 +442,7 @@ bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
     p.pw = d.boolean(d.get(rm, "pw"));
     const int g = d.get(r, "game");
     copy(p.game_id, sizeof p.game_id, d, d.get(g, "id"));
-    copy(p.game_title, sizeof p.game_title, d, d.get(g, "title"));
+    copy_shown(p.game_title, sizeof p.game_title, d, d.get(g, "title"));
     copy(p.game_players, sizeof p.game_players, d, d.get(g, "players"));
     const int s = d.get(r, "stream");
     copy(p.res, sizeof p.res, d, d.get(s, "res"));
@@ -446,7 +458,7 @@ bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
     {
         const int x = d.item(pl, i);
         auto &o = p.players[p.n_players++];
-        copy(o.name, sizeof o.name, d, d.get(x, "name"));
+        copy_shown(o.name, sizeof o.name, d, d.get(x, "name"));
         o.seat = num_or(d, d.get(x, "seat"), 0);
         copy(o.kind, sizeof o.kind, d, d.get(x, "kind"));
         copy(o.tier, sizeof o.tier, d, d.get(x, "tier"));
@@ -485,7 +497,7 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
         any = true;
         st.known = true;
         if (d.type(d.get(r, "name")) == json::Type::string)
-            copy(st.name, sizeof st.name, d, d.get(r, "name"));
+            copy_shown(st.name, sizeof st.name, d, d.get(r, "name"));
         st.size = num_or(d, d.get(r, "size"), st.size);
         const int pl = d.get(r, "players");
         if (d.type(pl) == json::Type::array)
@@ -502,7 +514,7 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
                 auto &o = st.players[st.n_players++];
                 o = RoomState::Player{};
                 o.id = num_or(d, d.get(x, "id"), -1);
-                copy(o.name, sizeof o.name, d, d.get(x, "name"));
+                copy_shown(o.name, sizeof o.name, d, d.get(x, "name"));
                 o.seat = num_or(d, d.get(x, "seat"), num_or(d, d.get(x, "player"), 0));
                 o.you = d.boolean(d.get(x, "you"));
                 o.muted = d.boolean(d.get(x, "muted"));
@@ -628,7 +640,7 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
                 auto &o = st.people[st.n_people++];
                 o = RoomState::Person{};
                 o.sid = num_or(d, d.get(x, "sid"), -1);
-                copy(o.name, sizeof o.name, d, d.get(x, "name"));
+                copy_shown(o.name, sizeof o.name, d, d.get(x, "name"));
                 o.player = num_or(d, d.get(x, "player"), 0);
                 o.host = d.boolean(d.get(x, "host"));
                 o.muted = d.boolean(d.get(x, "muted"));

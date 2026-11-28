@@ -504,6 +504,22 @@ describe("the picture on this device", () => {
     await flush();
   });
 
+  it("on again after the stream ended opens nothing", async () => {
+    const heard: boolean[] = [];
+    const { s, ws } = await started({ ...options(), onPictureHere: (on) => heard.push(on) });
+    s.setPictureHere(false);
+    expect(ctxs).toHaveLength(1);
+    s.stop();
+    ws.close();
+    await flush();
+    heard.length = 0;
+    s.setPictureHere(true);
+    expect(ctxs).toHaveLength(1);
+    expect(internals(s).ticking).toBe(false);
+    expect(s.pictureHere).toBe(false);
+    expect(heard).toEqual([]);
+  });
+
   it("starts off when asked, with no sound made, and says so in the start message", async () => {
     const { s, ws } = await started({ ...options(), pictureHere: false });
     expect(ctxs).toHaveLength(0);

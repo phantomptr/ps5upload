@@ -374,11 +374,26 @@ pub(crate) async fn download_verified(
                 return Err(e.into_message());
             }
         };
+        // A cancel is still a cancel while the file is being checked (a big one takes seconds),
+        // and one that came in as the transfer ended waits here as a permit: the file goes, as
+        // it does for a cancel during the transfer. It was answered `true`, so it must not end
+        // with the update downloaded and kept.
         let actual = {
-            let part = part.to_path_buf();
-            on_disk(move || sha256_file(&part))
-                .await
-                .map_err(FetchError::into_message)?
+            let file = part.to_path_buf();
+            let checked = tokio::select! {
+                biased;
+                _ = cancel.notified() => Err(FetchError::Cancelled),
+                sum = on_disk(move || sha256_file(&file)) => sum,
+            };
+            match checked {
+                Ok(sum) => sum,
+                Err(e) => {
+                    if e == FetchError::Cancelled {
+                        remove_quietly(part).await;
+                    }
+                    return Err(e.into_message());
+                }
+            }
         };
         if !expected.is_some_and(|want| !want.eq_ignore_ascii_case(&actual)) {
             return Ok(Verified {
@@ -696,6 +711,32 @@ mod tests {
         assert!(err.contains("update_cancelled"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(4), "at once");
         assert!(!part.exists(), "nothing left behind");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_while_the_file_is_checked_deletes_it() {
+        static FILE: &[u8] = b"all of it arrived";
+        let (url, _) = serve(FILE, Box::new(|_, file| whole(file)));
+        let part = scratch("cancel-check");
+        let cancel = Notify::new();
+        // Cancelled as the last byte is reported: the transfer no longer looks, the check must.
+        let mut at_the_end = |got: u64, total: u64| {
+            if total > 0 && got == total {
+                cancel.notify_one();
+            }
+        };
+        let out = download_verified(
+            &client().unwrap(),
+            &url,
+            &part,
+            1 << 20,
+            Some(&sha_of(FILE)),
+            &cancel,
+            &mut at_the_end,
+        )
+        .await;
+        assert!(out.err().unwrap().contains("update_cancelled"));
+        assert!(!part.exists(), "a cancelled download is not kept");
     }
 
     #[tokio::test]
