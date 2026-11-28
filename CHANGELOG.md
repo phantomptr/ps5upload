@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.4
 
 - **From another full review of the code:**
   - Room passwords: a knock waiting its turn can't wait for ever, whatever happens to the one before it.
