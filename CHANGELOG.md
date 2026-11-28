@@ -7,6 +7,11 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - The self-hosted web UI (Docker) image is back: 13.0.0's web UI image didn't build, so `docker pull` still gave 12.6.46. Nothing else changes from 13.0.0.
+- **Rooms list on phones:** the Rooms tab could say "Can't reach the rooms list" while the rooms service was fine, until you left the screen. The app now asks again, and asks the rooms service directly when the app's engine can't reach it.
+- "Join with a code/link" showed twice on the Rooms tab; it's the Play tab now. Refresh and Try again start from the first page of rooms.
+- With your own rooms service set in Settings, a room picked from its list is joined there (it went to the default one). Game searches in other alphabets keep their filter.
+- A room's details no longer fail to open when the game's name has "::" in it.
+- Room passwords: guesses sent all at once from one place are counted one by one, so the lockout after too many wrong ones holds.
 - Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
 
 ## 13.0.0
