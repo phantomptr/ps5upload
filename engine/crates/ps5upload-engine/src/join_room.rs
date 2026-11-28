@@ -683,6 +683,9 @@ pub(crate) struct PwTries {
     by: HashMap<String, (VecDeque<Instant>, Option<Instant>)>,
     room: VecDeque<Instant>,
     paused_until: Option<Instant>,
+    /// Keys with a check running: one at a time each, so parallel guesses can't all pass the
+    /// lockout before the first wrong one is counted.
+    checking: std::collections::HashSet<String>,
     /// The host has been told about many wrong passwords (cleared by a new password).
     pub warned: bool,
 }
@@ -769,18 +772,23 @@ pub(crate) fn check_password(
     let Some(pw) = given.filter(|p| !p.is_empty()) else {
         return PwCheck::Missing;
     };
+    // This key's guess is checked already: wait for its answer (it may be the one that locks).
+    if !t.checking.insert(key.clone()) {
+        return PwCheck::LockedOut(1);
+    }
     // Off the locks: PBKDF2 takes a while, and the room's secrets are read with the parties
     // locked (every view says whether a password is set), so the hash is checked on a copy.
     drop(g);
     let hash = with_secrets(|s| s.pw.clone()).flatten();
-    if hash.is_some_and(|h| room_seal::password_ok(&h, pw)) {
-        return PwCheck::Ok;
+    let ok = hash.is_some_and(|h| room_seal::password_ok(&h, pw));
+    let mut g = PW_TRIES_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let t = g.get_or_insert_with(PwTries::default);
+    t.checking.remove(&key);
+    if ok {
+        PwCheck::Ok
+    } else {
+        t.wrong(&key, now)
     }
-    PW_TRIES_ALL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(PwTries::default)
-        .wrong(&key, now)
 }
 
 /// Many wrong passwords lately (the host is asked "Change it?").

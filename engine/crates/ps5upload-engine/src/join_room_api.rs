@@ -1001,9 +1001,10 @@ pub struct RoomsQuery {
 }
 
 fn lobby_ids_ok(s: &str) -> bool {
-    s.len() <= 16 * 23
+    // 16-32 like the apps (`hubRooms.ts`): today's hub hands out 22, another hub may not.
+    s.len() <= 16 * 33
         && s.split(',').all(|id| {
-            id.len() == 22
+            (16..=32).contains(&id.len())
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -1039,7 +1040,7 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
                     | "near"
                     | "me"
                     | "page"
-            ) && kv.len() <= 80
+            ) && kv.len() <= 300 // a 32-character search, percent-encoded (CJK: 9 bytes each)
         })
         .collect();
     Some(if keep.is_empty() {
