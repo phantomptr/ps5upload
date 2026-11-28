@@ -52,6 +52,7 @@ import { log } from "../../state/logs";
 import { physicalPointInRect } from "./dropZone";
 import { formatAgo } from "../../lib/formatDate";
 import { useRosterStore } from "../../state/roster";
+import { useConnectionStore } from "../../state/connection";
 import { BringUpPlaylistSelect } from "../Settings/ConsoleBringUp";
 
 /**
@@ -105,10 +106,22 @@ export function PlaylistsPanel({ host, port }: { host: string; port: number }) {
     const doc = parsePlaylistExport(text);
     // The file's custom repos are not added: the app doesn't download payloads, so a repo step
     // runs from a copy saved here, or asks for the file.
-    const added = usePayloadPlaylistsStore.getState().importPlaylists(doc);
+    // A step's own address is kept only when it is one of this user's consoles.
+    const ownHosts = [
+      useConnectionStore.getState().host,
+      ...useRosterStore.getState().profiles.map((p) => p.host),
+    ];
+    const { added, dropped } = usePayloadPlaylistsStore.getState().importPlaylists(doc, ownHosts);
+    const imported = tr("playlists_imported_only", { count: added }, `Imported ${added} playlist(s)`);
     setShareMsg({
       ok: true,
-      text: tr("playlists_imported_only", { count: added }, `Imported ${added} playlist(s)`),
+      text: dropped
+        ? `${imported} ${tr(
+            "playlists_imported_addresses_dropped",
+            { count: dropped },
+            `${dropped} step(s) named an address that is not one of your consoles. Those addresses were left out: the steps go to the console you run the playlist on.`,
+          )}`
+        : imported,
     });
   };
   const importPlaylists = async () => {

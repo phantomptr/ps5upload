@@ -15,6 +15,16 @@ What's new in ps5upload, written for humans.
   - The web UI notices a newer engine by its own build, so a cached page reloads too.
   - Sync and preview of a folder upload name their PS5 like every other upload, never "the default one".
   - A long game search in Chinese, Japanese, Korean or Cyrillic keeps its filter on the rooms service.
+- **Remove PS5Upload from this PS5:** the helper is asked once more, after you confirm and before anything is deleted, whether it can go ahead. If the removal still stops after the boot copies of the helper were deleted, the message now names the copies that are already gone and says to run the removal again. Before, it only said it couldn't remove.
+- **Imported playlists:** a playlists file from someone else can no longer turn the auto-loader on, and a step's own address is kept only when it is one of your consoles. Any other address is left out (the import says how many), so the step goes to the console you run the playlist on.
+- Hardware: after switching consoles, the SMP metadata card shows the new console's numbers and sweep interval, and a new interval is always sent (it was skipped when it matched the one last sent to the other console).
+- MCP & API: moving a coding agent's entry to this engine puts the old entry back when the move fails, also when that entry ran a program and had no address.
+- Captures: converting a screenshot writes the PNG only into the folder you picked (or the app's own scratch folder), and only the downloaded `.jxr` is deleted afterwards.
+- Updates: Cancel during the last step of a download (checking the file) now cancels: the file is deleted instead of kept.
+- Updates on Mac and Linux: the script that installs an update is written into a new folder only your user can open, never to a file name others could prepare in the shared temp folder.
+- iPhone and iPad: a capture saved to Photos goes through a temp file of its own, so two saves with one name no longer remove each other's file.
+- USB autoloader on Mac: sticks and external disks are listed first, and a drive built into the Mac is marked "Internal storage".
+- Remote Play: turning the picture back on after the stream ended no longer starts sound and drawing again, and a failed replay export lets go of its decoder.
 - **Saving and importing files:** the app only writes an export (settings, logs, a bug report, a screenshot) to a place you picked in the save dialog or to its own Downloads folder, and only imports a `.json` file you picked. Before, it wrote wherever the page asked.
 - **Shell on the PS5:** `rm -r` and `chmod -R` no longer go into a save, image or drive mounted inside the folder (deleting a folder could empty a mounted save). `find`, `grep -r` and `du` stop after 30 seconds and say so, instead of holding up every other request to the PS5 for as long as they ran.
 - Unpacking a compressed image no longer removes someone else's `.part` file when it stops before it starts (no room, or a place it may not write).

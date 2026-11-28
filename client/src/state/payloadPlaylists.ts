@@ -24,7 +24,7 @@ import { useConnectionsStore } from "./connections";
 import { payloadSendRefusalText } from "../lib/payloadSendRefusal";
 import { log } from "./logs";
 import { trStatic } from "../lib/trStatic";
-import { importedPlaylists, type PlaylistExport } from "../lib/playlistShare";
+import { importedPlaylists, withOwnTargetsOnly, type PlaylistExport } from "../lib/playlistShare";
 import {
   appendStep,
   consolePathOf,
@@ -129,7 +129,10 @@ interface PlaylistState {
   setAutoLoader: (patch: Partial<AutoLoaderConfig>) => void;
   /** Add an exported set's playlists beside these (new ids, names kept apart). Its auto-loader
    *  choice is taken only when none is set here. Returns how many playlists were added. */
-  importPlaylists: (doc: PlaylistExport) => number;
+  /** Adds the file's playlists. `ownHosts` are this user's consoles: a step address that is not
+   *  one of them is left out, and the file never turns the auto-loader on. Answers how many
+   *  playlists came in and how many steps lost an address. */
+  importPlaylists: (doc: PlaylistExport, ownHosts: readonly string[]) => { added: number; dropped: number };
 }
 
 const SAVE_DEBOUNCE_MS = 300;
@@ -510,9 +513,10 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
       scheduleSave();
     },
 
-    importPlaylists(doc) {
+    importPlaylists(doc, ownHosts) {
       const s = get();
-      const { playlists, idMap } = importedPlaylists(s.playlists, doc.playlists, newId, Date.now());
+      const mine = withOwnTargetsOnly(doc.playlists, ownHosts);
+      const { playlists, idMap } = importedPlaylists(s.playlists, mine.playlists, newId, Date.now());
       const here = s.autoLoader;
       const there = doc.autoLoader;
       const adopt = !!there && here.playlistId === null && here.bringUpPlaylistId === null;
@@ -520,7 +524,9 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
         playlists: s.playlists.concat(playlists),
         autoLoader: adopt
           ? {
-              enabled: there.enabled,
+              // Never on because a file said so (and not left on to run the file's playlist
+              // unattended): the user turns it on after looking at what came in.
+              enabled: false,
               playlistId: there.playlistId ? (idMap.get(there.playlistId) ?? null) : null,
               bringUpPlaylistId: there.bringUpPlaylistId ? (idMap.get(there.bringUpPlaylistId) ?? null) : null,
               // Each console's choice is this device's (its consoles, its playlist ids).
@@ -529,7 +535,7 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
           : here,
       });
       scheduleSave();
-      return playlists.length;
+      return { added: playlists.length, dropped: mine.dropped };
     },
   };
 });

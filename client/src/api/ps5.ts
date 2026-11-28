@@ -2746,6 +2746,8 @@ export interface UsbDrive {
   label: string;
   free_bytes: number;
   total_bytes: number;
+  /** A drive built into the computer (macOS says so): listed last and marked. */
+  internal?: boolean;
 }
 
 export interface AutoloaderInstallResult {

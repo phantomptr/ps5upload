@@ -884,7 +884,13 @@ export default function HardwareScreen() {
             guard={temps?.fan_guard ?? ""}
           />
 
-          <SmpMetaCard host={host ?? ""} payloadUp={payloadStatus === "up"} />
+          <SmpMetaCard
+            // Keyed on host like its siblings: without it a console switch
+            // kept the previous console's stats, slider and last-sent poll.
+            key={`smpmeta-${host ?? ""}`}
+            host={host ?? ""}
+            payloadUp={payloadStatus === "up"}
+          />
 
           <SystemTimeCard
             // Keyed on host so a console switch clears the previous
@@ -1710,6 +1716,14 @@ function SmpMetaCard({
   // While the slider is held, a refresh must not move it under the finger.
   const pollDragging = useRef(false);
   const guard = useStaleHostGuard();
+  /* What this console's poll interval is known to be: prevents redundant
+   * set_poll RPCs when the user clicks the slider track at the current
+   * thumb position. The payload clamps + is idempotent, but pegging
+   * busy=true on every click disables the rest of the panel for one
+   * round-trip and spams trace logs. Set from what `refresh` READS, not
+   * only from what was last sent, so a value changed elsewhere can never
+   * make applyPoll skip a real change. */
+  const lastAppliedPoll = useRef<number | null>(null);
 
   const canTalk = payloadUp && !!host.trim();
 
@@ -1721,6 +1735,7 @@ function SmpMetaCard({
       if (probe.isStale()) return;
       setStats(s);
       setError(null);
+      lastAppliedPoll.current = s.poll_seconds > 0 ? s.poll_seconds : null;
       if (s.poll_seconds > 0 && !pollDragging.current) setPollDraft(s.poll_seconds);
     } catch (e) {
       if (probe.isStale()) return;
@@ -1783,13 +1798,6 @@ function SmpMetaCard({
       setBusy(false);
     }
   }, [canTalk, busy, guard, refresh]);
-
-  /* Last-applied tracker prevents redundant set_poll RPCs when the
-   * user clicks the slider track at the current thumb position. The
-   * payload clamps + is idempotent, but pegging busy=true on every
-   * click disables the rest of the panel for one round-trip and
-   * spams trace logs. */
-  const lastAppliedPoll = useRef<number | null>(null);
 
   const applyPoll = useCallback(
     async (seconds: number) => {

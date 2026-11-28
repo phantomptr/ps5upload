@@ -59,6 +59,8 @@ describe("Remove PS5Upload from this PS5", () => {
     expect(out.kind).toBe("removed");
     expect(calls).toEqual([
       "uninstall keep=true check=true",
+      // Asked again after the question, before anything is deleted.
+      "uninstall keep=true check=true",
       "disableAtBoot",
       "pmDelete ps5upload.elf",
       `fsDelete ${AUTO.path}`,
@@ -105,12 +107,62 @@ describe("Remove PS5Upload from this PS5", () => {
     const fsDelete = vi.fn(async () => {
       throw new Error("permission denied");
     });
-    const { d } = deps({ fsDelete });
+    const { d, calls } = deps({ fsDelete });
     const out = await removePs5UploadFlow(HOST, true, d, tr);
     expect(out.kind).toBe("refused");
     if (out.kind === "refused") expect(out.message).toContain(AUTO.path);
-    expect(d.uninstall).toHaveBeenCalledTimes(1); // the check only
+    expect(d.uninstall).toHaveBeenCalledTimes(2); // the two checks only
+    expect(calls.filter((c) => c.startsWith("uninstall")).every((c) => c.endsWith("check=true"))).toBe(true);
     expect(d.onRemoved).not.toHaveBeenCalled();
+    // The Payload Manager copy went before the autoloader one failed: said by name.
+    if (out.kind === "refused") expect(out.message).toContain(`Already deleted: ${PM.path}.`);
+  });
+
+  it("deletes nothing when the helper refuses after the question was answered", async () => {
+    let asked = 0;
+    const uninstall = vi.fn(async (_h: string, _k: boolean, check: boolean): Promise<HelperUninstallResult> => {
+      if (check && ++asked === 2) return { state: "refused", reason: "console_installing", error: "", paths: [] };
+      return check ? { state: "ready" } : REMOVED;
+    });
+    const { d } = deps({ uninstall });
+    const out = await removePs5UploadFlow(HOST, true, d, tr);
+    expect(out.kind).toBe("refused");
+    if (out.kind === "refused") {
+      expect(out.message).toMatch(/installing a package/);
+      expect(out.message).not.toContain("Already deleted");
+    }
+    expect(d.confirm).toHaveBeenCalled();
+    expect(d.disableAtBoot).not.toHaveBeenCalled();
+    expect(d.pmDelete).not.toHaveBeenCalled();
+    expect(d.fsDelete).not.toHaveBeenCalled();
+    expect(uninstall).toHaveBeenCalledTimes(2);
+  });
+
+  it("says which copies are already gone when the removal itself is refused or fails", async () => {
+    const refused = vi.fn(async (_h: string, _k: boolean, check: boolean): Promise<HelperUninstallResult> =>
+      check ? { state: "ready" } : { state: "refused", reason: "console_busy", error: "", paths: [] },
+    );
+    let { d } = deps({ uninstall: refused });
+    let out = await removePs5UploadFlow(HOST, true, d, tr);
+    expect(out.kind).toBe("refused");
+    if (out.kind === "refused") {
+      expect(out.message).toMatch(/PS5 is busy/);
+      expect(out.message).toContain(`Already deleted: ${PM.path}, ${AUTO.path}.`);
+      expect(out.message).toContain("Run the removal again");
+    }
+    expect(d.onRemoved).not.toHaveBeenCalled();
+
+    const threw = vi.fn(async (_h: string, _k: boolean, check: boolean): Promise<HelperUninstallResult> => {
+      if (!check) throw new Error("connection reset");
+      return { state: "ready" };
+    });
+    ({ d } = deps({ uninstall: threw }));
+    out = await removePs5UploadFlow(HOST, true, d, tr);
+    expect(out.kind).toBe("refused");
+    if (out.kind === "refused") {
+      expect(out.message).toContain("connection reset");
+      expect(out.message).toContain(`Already deleted: ${PM.path}, ${AUTO.path}.`);
+    }
   });
 
   it("falls back to deleting a Payload Manager copy directly when Payload Manager refuses", async () => {

@@ -41,6 +41,34 @@ fn save(_name: &str, _mime: &str, _bytes: &[u8]) -> Result<String, String> {
     Err("unsupported".into())
 }
 
+/// The name of the temp file a capture is written to before Photos copies it (iOS): the last
+/// part of the name the page gave (so `../x` stays in the folder) behind a prefix no other save
+/// has (two saves with one name each keep their own file). The extension stays, Photos reads it.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn temp_file_name(name: &str, unique: &str) -> String {
+    let last = std::path::Path::new(name.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && !n.contains(['/', '\\']))
+        .unwrap_or("capture");
+    format!("{unique}-{last}")
+}
+
+/// A prefix for `temp_file_name` that no other save in this or another run has.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn unique_prefix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{nanos:x}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 #[cfg(target_os = "android")]
 fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
     android::save(name, mime, bytes)
@@ -318,8 +346,17 @@ mod ios {
         // Photos copies from a file: write one where the system cleans up after us.
         let dir = std::env::temp_dir().join("ps5upload-photos");
         std::fs::create_dir_all(&dir).map_err(|e| format!("temp dir: {e}"))?;
-        let path = dir.join(name);
-        std::fs::write(&path, bytes).map_err(|e| format!("temp file: {e}"))?;
+        let path = dir.join(super::temp_file_name(name, &super::unique_prefix()));
+        // A new file only: never written over (or through a link at) one that is there.
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, bytes));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("temp file: {e}"));
+        }
         let result = add(&path.display().to_string(), mime.starts_with("video/"));
         let _ = std::fs::remove_file(&path);
         result.map(|()| "Photos".into())
@@ -375,5 +412,31 @@ mod ios {
         // A long clip takes a while to copy in.
         rx.recv_timeout(Duration::from_secs(600))
             .map_err(|_| "Photos did not answer".to_string())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_temp_file_stays_in_its_folder_and_is_its_own() {
+        assert_eq!(temp_file_name("shot.png", "u1"), "u1-shot.png");
+        assert_eq!(temp_file_name("../../Documents/x.mp4", "u1"), "u1-x.mp4");
+        assert_eq!(temp_file_name("/etc/passwd", "u1"), "u1-passwd");
+        for odd in ["..", "/", "", "  ", "a/.."] {
+            let n = temp_file_name(odd, "u1");
+            assert_eq!(n, "u1-capture", "{odd:?}");
+        }
+        // Nothing in a made name leaves the folder it is joined to.
+        for name in ["..\\x.png", "a/b/../c.png", "x.png"] {
+            let n = temp_file_name(name, "u");
+            assert!(!n.contains('/') && !n.contains('\\') && n != "..", "{n}");
+        }
+        // Two saves of one name get two files.
+        assert_ne!(
+            temp_file_name("shot.png", &unique_prefix()),
+            temp_file_name("shot.png", &unique_prefix())
+        );
     }
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { avcCodecFromHeader, isHevcHeader, orderAudio, parseReplay } from "./rpReplay";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { avcCodecFromHeader, decodeOpus, isHevcHeader, orderAudio, parseReplay } from "./rpReplay";
 
 /** A snapshot in the engine's wire form (rp_replay.rs `encode`). */
 function snapshot(recs: Array<{ kind: number; t: number; data: number[]; key?: boolean }>): ArrayBuffer {
@@ -66,5 +66,64 @@ describe("instant replay snapshot", () => {
     expect(isHevcHeader(new Uint8Array(SPS))).toBe(false);
     expect(avcCodecFromHeader(new Uint8Array(SPS))).toBe("avc1.42001f");
     expect(avcCodecFromHeader(new Uint8Array(VPS))).toBe("");
+  });
+});
+
+describe("decoding the replay's sound", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A decoder that gives one sample per frame and fails as told. */
+  function fakeDecoder(fail: "flush" | "decode" | "error" | null) {
+    const made: { closed: number; samples: { close: ReturnType<typeof vi.fn> }[] } = { closed: 0, samples: [] };
+    class FakeDecoder {
+      state = "configured";
+      constructor(private init: { output: (d: unknown) => void; error: (e: unknown) => void }) {}
+      configure() {}
+      decode() {
+        if (fail === "decode" && made.samples.length === 1) throw new Error("bad frame");
+        const sample = { close: vi.fn() };
+        made.samples.push(sample);
+        this.init.output(sample);
+      }
+      async flush() {
+        if (fail === "flush") throw new Error("flush failed");
+        if (fail === "error") {
+          // The codec's own error: the decoder is closed by then, and closing it again throws.
+          this.state = "closed";
+          this.init.error(new Error("codec error"));
+        }
+      }
+      close() {
+        if (this.state === "closed") throw new Error("already closed");
+        this.state = "closed";
+        made.closed++;
+      }
+    }
+    vi.stubGlobal("AudioDecoder", FakeDecoder);
+    vi.stubGlobal("EncodedAudioChunk", class {});
+    return made;
+  }
+  const frames = [1, 2].map((n) => ({ kind: 4 as const, tUs: n * 10_000, key: false, data: new Uint8Array([n]) }));
+
+  it("hands back the samples and closes the decoder", async () => {
+    const made = fakeDecoder(null);
+    const out = await decodeOpus(frames, 2, 48_000, 0);
+    expect(out).toHaveLength(2);
+    expect(made.closed).toBe(1);
+    expect(made.samples.every((s) => s.close.mock.calls.length === 0)).toBe(true);
+  });
+
+  it.each(["flush", "decode"] as const)("lets go of the decoder and the samples when %s fails", async (fail) => {
+    const made = fakeDecoder(fail);
+    await expect(decodeOpus(frames, 2, 48_000, 0)).rejects.toThrow(fail === "flush" ? "flush failed" : "bad frame");
+    expect(made.closed).toBe(1);
+    expect(made.samples.length).toBeGreaterThan(0);
+    expect(made.samples.every((s) => s.close.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("reports the codec's own error, with a decoder that is already closed", async () => {
+    const made = fakeDecoder("error");
+    await expect(decodeOpus(frames, 2, 48_000, 0)).rejects.toThrow("codec error");
+    expect(made.samples.every((s) => s.close.mock.calls.length === 1)).toBe(true);
   });
 });
