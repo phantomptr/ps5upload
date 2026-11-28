@@ -362,7 +362,7 @@ mod persist {
                 id: s.id.clone(),
                 parts: s.parts.clone(),
                 part_sizes: s.part_sizes.clone(),
-                part_mtimes: s.parts.iter().map(|p| mtime_unix(p)).collect(),
+                part_mtimes: first_mtimes(&s.id, &s.parts),
                 total_size: s.total_size,
                 content_id: s.content_id.clone(),
                 title: s.title.clone(),
@@ -391,6 +391,26 @@ mod persist {
 
     /// The saved sessions still worth serving: not past the session age limit, every part
     /// still present at its recorded size.
+    /// Each part's modified time as it was when this session was FIRST saved (kept for the
+    /// engine's life): read again at every save, a part replaced meanwhile would simply record
+    /// its new time and pass the check it is there for.
+    fn first_mtimes(id: &str, parts: &[PathBuf]) -> Vec<u64> {
+        static FIRST: Mutex<Option<HashMap<String, Vec<u64>>>> = Mutex::new(None);
+        let mut g = FIRST.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        if m.len() > 4096 {
+            m.clear();
+        }
+        match m.get(id) {
+            Some(t) if t.len() == parts.len() => t.clone(),
+            _ => {
+                let t: Vec<u64> = parts.iter().map(|p| mtime_unix(p)).collect();
+                m.insert(id.to_string(), t.clone());
+                t
+            }
+        }
+    }
+
     /// A file's modified time in seconds (0: unknown, which is never held against it).
     fn mtime_unix(p: &std::path::Path) -> u64 {
         std::fs::metadata(p)

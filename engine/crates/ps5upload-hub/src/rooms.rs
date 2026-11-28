@@ -1554,7 +1554,9 @@ pub fn parse_list_query(q: &str) -> ListQuery {
     };
     for kv in q.split('&').take(16) {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        if v.len() > 96 {
+        // Measured as sent (percent-encoded: a 32-character search in Chinese is about 290
+        // bytes); each value is cut to its own length once decoded.
+        if v.len() > 400 {
             continue;
         }
         let v = pct_decode(v);

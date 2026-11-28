@@ -12741,8 +12741,13 @@ async fn transfer_dir_diff_preview_handler(
     State(state): State<AppState>,
     Json(req): Json<TransferDirReconcileReq>,
 ) -> impl IntoResponse {
-    let addr = req.addr.unwrap_or_else(|| state.default_ps5_addr.clone());
-    let mgmt = console_addr(&addr);
+    // Named, as for every other upload route (and through the same resolver, so a console's
+    // name or id works here as it does there): never "whichever console is the default".
+    let _ = &state;
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
+        return missing_console_addr().into_response();
+    };
+    let mgmt = addr.clone();
     let src_path = std::path::PathBuf::from(&req.src_dir);
     let dest_root = req.dest_root.clone();
     let excludes = req.excludes.clone();
@@ -12825,7 +12830,10 @@ async fn transfer_dir_reconcile_handler(
     State(state): State<AppState>,
     Json(req): Json<TransferDirReconcileReq>,
 ) -> impl IntoResponse {
-    let addr = req.addr.unwrap_or_else(|| state.default_ps5_addr.clone());
+    let _ = &state;
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
+        return missing_console_addr().into_response();
+    };
     let skip = match req.mode.as_deref().unwrap_or("fast") {
         "fast" => "fast",
         "safe" => "safe",

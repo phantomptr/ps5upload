@@ -583,7 +583,7 @@ pub fn zip_plan_preview_with_progress(
     if let Some(pair) = files.windows(2).find(|w| w[0].0 == w[1].0) {
         bail!("{}: two zip entries name the same file", pair[0].0);
     }
-    let total = files.iter().map(|(_, s)| *s).sum();
+    let total = files.iter().fold(0u64, |a, (_, s)| a.saturating_add(*s));
     Ok((total, files))
 }
 
@@ -685,7 +685,7 @@ pub fn inspect_7z_with_progress(
             continue;
         }
         file_count += 1;
-        total_uncompressed += e.size();
+        total_uncompressed = total_uncompressed.saturating_add(e.size());
         if let Some(rel) = sanitize_7z_entry(e.name()) {
             names.push(&rel);
         } else {
@@ -754,7 +754,7 @@ pub fn sevenz_plan_preview_with_progress(
         if !excludes.is_empty() && crate::excludes::is_excluded_strings(Path::new(&rel), excludes) {
             continue;
         }
-        total += e.size();
+        total = total.saturating_add(e.size());
         files.push((rel, e.size()));
         seen += 1;
         if seen.is_multiple_of(1000) {
