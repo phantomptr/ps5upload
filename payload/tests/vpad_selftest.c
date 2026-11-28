@@ -346,6 +346,9 @@ static void test_state_and_seq(void) {
     /* the device refuses an insert: the seq is not used up */
     f_insert_err = -EIO;
     CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":2}", 70) > 0 && HAS("\"err\":\"vpad_failed\",\"code\":-"));
+    /* …and in a batch, the item says its errno too */
+    CHECK(vstates("{\"items\":[{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":2}]}", 70) > 0 &&
+          HAS("\"failed\":[{\"slot\":2,\"err\":\"vpad_failed\",\"code\":-5}]"));
     f_insert_err = 0;
     CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":2}", 70) > 0 && HAS("\"applied\":true"));
     /* a bad motion block is dropped (held still), the rest of the state still goes */

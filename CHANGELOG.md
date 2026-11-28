@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - The self-hosted web UI (Docker) image is back: 13.0.0's web UI image didn't build, so `docker pull` still gave 12.6.46. Nothing else changes from 13.0.0.
+- Play Together: when a friend's controller does nothing on the PS5 (reported on "Who's using this controller?" on a PS5 on 4.03), the log and the bug report now say whether their presses reached your computer and whether the PS5 took or refused them. A refused press no longer makes the app set up their controller again and again.
 
 ## 13.0.0
 

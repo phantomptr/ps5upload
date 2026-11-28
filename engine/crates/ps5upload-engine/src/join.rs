@@ -166,6 +166,40 @@ const MOTION_ABSURD: f32 = 1e5;
 
 // ── Guest pad frames ─────────────────────────────────────────────────────────────────────────────
 
+/// One guest's input as far as this engine can follow it, for a bug report. A friend whose presses
+/// do nothing on the TV ("Who's using this controller?" on a PS5 on 4.03) is either sending
+/// nothing pressed (`pressed` 0: their page or app holds the input back), held back here
+/// (`x_held`: ✕ with no move first), refused by the console (`refused`, `err`), or taken by it
+/// (`taken`) and still not acted on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PadTrace {
+    /// Pad states from the guest with a button down (the left stick pushed far counts as the
+    /// d-pad).
+    pressed: u64,
+    /// The buttons (libScePad's bits) of the last such state.
+    last_buttons: u32,
+    /// ✕ presses held back while the TV may offer the host's user.
+    x_held: u64,
+    /// States the helper put on the pad, and those the console refused, with the last refusal's
+    /// errno ([`link::Event::Io`]).
+    taken: u64,
+    refused: u64,
+    err: Option<i32>,
+}
+
+impl PadTrace {
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "pressed": self.pressed,
+            "last_buttons": format!("{:#x}", self.last_buttons),
+            "x_held": self.x_held,
+            "taken": self.taken,
+            "refused": self.refused,
+            "err": self.err,
+        })
+    }
+}
+
 /// A guest's binary pad frame: `[0x01][u32 LE seq][u32 LE buttons][u8 lx ly rx ry l2 r2]
 /// [u8 ntouch][ntouch × (u8 id, u16 LE x, u16 LE y)]` and optionally `[0x02][6 × f32 LE: gyro
 /// x y z, accel x y z]`. None when malformed (more than two fingers, a short or long frame,
@@ -1194,6 +1228,9 @@ pub(crate) struct Guest {
     /// limits how fast a guest's page sends pad states.
     ps_log: LogGate,
     cross_log: LogGate,
+    /// For a bug report on "nothing moves on the TV": what of the guest's input reached this
+    /// engine and what the console did with it ([`PadTrace`]).
+    trace: PadTrace,
     /// The PS5 ended the host's stream while they picked a user on the TV: most likely they picked
     /// the host's own ([`Party::blame_pick`]). Their page says so from then on.
     took_host: bool,
@@ -1772,6 +1809,7 @@ impl Party {
             cross_open: false,
             ps_log: LogGate::default(),
             cross_log: LogGate::default(),
+            trace: PadTrace::default(),
             took_host: false,
             plays_as: None,
             seat: None,
@@ -1946,7 +1984,7 @@ impl Party {
             )
         });
         fx.push(Effect::Log(format!(
-            "join: Player {} left ({why}) after {}s: rtt avg {} ms, max {} ms; {} pictures skipped to a keyframe{}; {} pad frames; {}{udp}",
+            "join: Player {} left ({why}) after {}s: rtt avg {} ms, max {} ms; {} pictures skipped to a keyframe{}; {} pad frames ({} with a button down, {} ✕ held back; the console took {} states, refused {}{}); {}{udp}",
             g.player,
             now.duration_since(g.joined_at).as_secs(),
             avg.map(|a| a.to_string()).unwrap_or_else(|| "?".into()),
@@ -1958,6 +1996,14 @@ impl Party {
                 )
             }),
             s.pad_frames.load(Ordering::Relaxed),
+            g.trace.pressed,
+            g.trace.x_held,
+            g.trace.taken,
+            g.trace.refused,
+            g.trace
+                .err
+                .map(|e| format!(", last errno {e}"))
+                .unwrap_or_default(),
             s.page_line(),
         )));
         fx
@@ -2041,6 +2087,10 @@ impl Party {
     fn saw_input(&mut self, id: u64, buttons: u32, now: Instant) -> Option<String> {
         let block = self.settings.block_system_buttons;
         let g = self.guests.iter_mut().find(|g| g.id == id && g.active())?;
+        if buttons != 0 {
+            g.trace.pressed += 1;
+            g.trace.last_buttons = buttons;
+        }
         let ps = buttons & vpad::button::PS != 0;
         let new_ps = ps && !g.ps_down;
         g.ps_down = ps;
@@ -2105,6 +2155,7 @@ impl Party {
             ));
         }
         if new_press {
+            g.trace.x_held += 1;
             return g.cross_log.pass(now).map(|skipped| {
                 format!(
                     "join: Player {player}'s ✕ held back: no move since the TV offered a user (the host's own comes first){}",
@@ -2509,6 +2560,8 @@ impl Party {
                     // Seated in a chosen profile (never its name or id), or why not.
                     "seated": g.plays_as.is_some(),
                     "seat_note": g.seat_note,
+                    // What of their input got here, and what the console did with it.
+                    "pad": g.trace.json(),
                 })
             })
             .collect();
@@ -3034,6 +3087,43 @@ fn on_link_event(console: &str, ev: link::Event) {
                     ))]
                 }
                 _ => Vec::new(),
+            }
+        }
+        link::Event::Io {
+            slot,
+            taken,
+            refused,
+            err,
+        } => {
+            let Some(g) = p
+                .guests
+                .iter_mut()
+                .find(|g| g.active() && g.player == slot)
+            else {
+                return Vec::new();
+            };
+            let first_refusal = refused > 0 && g.trace.refused == 0;
+            let first_taken = taken > 0 && g.trace.taken == 0 && refused == 0;
+            g.trace.taken = taken;
+            g.trace.refused = refused;
+            if err.is_some() {
+                g.trace.err = err;
+            }
+            let errno = err.map(|e| format!(" (errno {e})")).unwrap_or_default();
+            if first_refusal {
+                vec![Effect::Log(format!(
+                    "join: the PS5 refused Player {slot}'s controller input{errno}: their presses do nothing on the TV ({taken} states taken, {refused} refused)"
+                ))]
+            } else if first_taken {
+                vec![Effect::Log(format!(
+                    "join: the PS5 took Player {slot}'s first controller input"
+                ))]
+            } else if refused > 0 {
+                vec![Effect::Log(format!(
+                    "join: Player {slot}'s controller input: {taken} states taken, {refused} refused by the PS5{errno}"
+                ))]
+            } else {
+                Vec::new()
             }
         }
         link::Event::Lost { slot } => {
@@ -7011,7 +7101,21 @@ pub(crate) mod link {
         /// The helper read who sits in Player `slot`'s pad (13.0 helpers, `vpad.hb`): a user other
         /// than the one it was made for (a pick), once per change.
         Owner { slot: u8, user: Option<u32> },
+        /// What the console did with Player `slot`'s states so far: put on the pad (`taken`) or
+        /// refused (`refused`, `err` the last refusal's errno when the helper said it). Told on
+        /// the first state taken, on every refusal at most every [`IO_TELL_EVERY`], and that
+        /// often while the counts change.
+        Io {
+            slot: u8,
+            taken: u64,
+            refused: u64,
+            err: Option<i32>,
+        },
     }
+
+    /// How often [`Event::Io`] is told at most while the counts change (the first state taken
+    /// and the first refusal are told at once).
+    pub(crate) const IO_TELL_EVERY: Duration = Duration::from_secs(10);
 
     pub(crate) type EventFn = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -7138,6 +7242,12 @@ pub(crate) mod link {
         owner_seen: Option<bool>,
         out_due: Instant,
         out_fast_until: Instant,
+        /// States the console took and refused (the last refusal's errno), and when they were
+        /// last told ([`Event::Io`]) and as what.
+        taken: u64,
+        refused: u64,
+        err: Option<i32>,
+        io_told: Option<(Instant, u64, u64)>,
     }
 
     impl Slot {
@@ -7164,7 +7274,34 @@ pub(crate) mod link {
                 owner_seen: None,
                 out_due: now,
                 out_fast_until: now,
+                taken: 0,
+                refused: 0,
+                err: None,
+                io_told: None,
             }
+        }
+
+        /// [`Event::Io`] when due: the first state taken, the first refusal, else at most every
+        /// [`IO_TELL_EVERY`] while the counts change.
+        fn io_due(&mut self, slot: u8, now: Instant) -> Option<Event> {
+            let due = match self.io_told {
+                None => true,
+                Some((_, _, 0)) if self.refused > 0 => true,
+                Some((at, t, r)) => {
+                    (t, r) != (self.taken, self.refused)
+                        && now.saturating_duration_since(at) >= IO_TELL_EVERY
+                }
+            };
+            if !due {
+                return None;
+            }
+            self.io_told = Some((now, self.taken, self.refused));
+            Some(Event::Io {
+                slot,
+                taken: self.taken,
+                refused: self.refused,
+                err: self.err,
+            })
         }
 
         /// What an open of this pad answers.
@@ -7467,7 +7604,12 @@ pub(crate) mod link {
                         self.ok();
                         for it in items {
                             let err = a.failed.iter().find(|f| f.slot == it.slot);
-                            self.sent(it, err.map(|f| f.err.as_str()), now);
+                            self.sent(
+                                it,
+                                err.map(|f| f.err.as_str()),
+                                err.and_then(|f| f.code),
+                                now,
+                            );
                         }
                     }
                     Ok(Some(a)) if a.err.as_deref() == Some(ERR_BAD_REQUEST) => {
@@ -7480,11 +7622,16 @@ pub(crate) mod link {
                             return;
                         }
                     }
-                    Ok(Some(a)) if items.len() == 1 && slot_refusal(a.err.as_deref()) => {
-                        // one state (`vpad.state`) refused for its pad alone
+                    Ok(Some(a))
+                        if items.len() == 1
+                            && (slot_refusal(a.err.as_deref())
+                                || a.err.as_deref() == Some(vpad::ERR_FAILED)) =>
+                    {
+                        // one state (`vpad.state`) refused for its pad alone (the console's
+                        // insert failing is about that pad too, not the helper)
                         self.ok();
                         if let Some(it) = items.into_iter().next() {
-                            self.sent(it, a.err.as_deref(), now);
+                            self.sent(it, a.err.as_deref(), a.code, now);
                         }
                     }
                     Ok(Some(_)) | Ok(None) => {
@@ -7581,8 +7728,10 @@ pub(crate) mod link {
         }
 
         /// The helper's answer for one state: `err` its refusal of that item (None: taken).
-        fn sent(&mut self, it: StateItem, err: Option<&str>, now: Instant) {
-            let Some(s) = self.slots.get_mut(&it.slot) else {
+        /// `code`: the errno of a `vpad_failed` refusal, when the helper said it.
+        fn sent(&mut self, it: StateItem, err: Option<&str>, code: Option<i32>, now: Instant) {
+            let slot = it.slot;
+            let Some(s) = self.slots.get_mut(&slot) else {
                 return;
             };
             match err {
@@ -7590,6 +7739,20 @@ pub(crate) mod link {
                     s.seq = it.seq;
                     s.io.commit(it.state, now);
                     s.last_call = now;
+                    s.taken += 1;
+                }
+                Some(vpad::ERR_FAILED) => {
+                    // The pad is there but the console would not take this state (its insert
+                    // failed). Opening it again only resumes the same pad and fails the same way
+                    // (each refusal was a reopen before, and nothing said why): counted and told
+                    // instead, and let go like an unreadable one (the guest's next change goes).
+                    s.seq = it.seq;
+                    s.io.commit(it.state, now);
+                    s.last_call = now;
+                    s.refused += 1;
+                    if code.is_some() {
+                        s.err = code;
+                    }
                 }
                 Some(e) if e == ERR_BAD_REQUEST => {
                     // a state it cannot read is let go (the guest's next change goes) rather
@@ -7603,6 +7766,9 @@ pub(crate) mod link {
                     s.opened = false;
                     s.bind_again();
                 }
+            }
+            if let Some(ev) = s.io_due(slot, now) {
+                (self.events)(ev);
             }
         }
 
@@ -7618,19 +7784,20 @@ pub(crate) mod link {
                     match self.port.states(&self.host, std::slice::from_ref(&it)) {
                         Ok(Some(a)) if a.ok => {
                             let err = a.failed.iter().find(|f| f.slot == it.slot);
+                            let code = err.and_then(|f| f.code);
                             let err = err.map(|f| f.err.clone());
-                            self.sent(it, err.as_deref(), now);
+                            self.sent(it, err.as_deref(), code, now);
                         }
                         Ok(Some(a)) if a.err.as_deref() == Some(ERR_BAD_REQUEST) => {
                             if tries == 1 && it.state.motion.is_some() {
                                 it.state.motion = None;
                                 continue;
                             }
-                            self.sent(it, Some(ERR_BAD_REQUEST), now);
+                            self.sent(it, Some(ERR_BAD_REQUEST), None, now);
                         }
                         Ok(Some(a)) => {
                             let err = a.err.unwrap_or_else(|| "refused".into());
-                            self.sent(it, Some(&err), now);
+                            self.sent(it, Some(&err), a.code, now);
                         }
                         Ok(None) | Err(_) => return false,
                     }
@@ -9776,6 +9943,8 @@ mod tests {
         busy: Mutex<Vec<u8>>,
         /// states answer this slot as not open
         not_open: Mutex<Option<u8>>,
+        /// the console refuses this slot's states (its insert fails with this errno)
+        insert_fails: Mutex<Option<(u8, i32)>>,
         /// states refuse a whole batch holding this slot (an item it cannot read)
         unreadable: Mutex<Option<u8>>,
         /// opens are refused with this (the helper says no, for a pad it had)
@@ -9936,6 +10105,18 @@ mod tests {
                     failed.push(SlotFailure {
                         slot: it.slot,
                         err: "vpad_not_open".into(),
+                        code: None,
+                    });
+                } else if let Some((_, code)) = self
+                    .insert_fails
+                    .lock()
+                    .unwrap()
+                    .filter(|(s, _)| *s == it.slot)
+                {
+                    failed.push(SlotFailure {
+                        slot: it.slot,
+                        err: vpad::ERR_FAILED.into(),
+                        code: Some(code),
                     });
                 } else {
                     self.states.lock().unwrap().push(it.clone());
@@ -10345,6 +10526,79 @@ mod tests {
         // the new pad gets the latest state, its seq from 1 again
         let last = f.states().last().unwrap().clone();
         assert_eq!((last.state.buttons, last.seq), (0x40, 1));
+    }
+
+    /// A console that will not take a pad's states (reported on 4.03: nothing a friend presses
+    /// moves "Who's using this controller?"): the pad is not opened again for each refusal (that
+    /// only resumed the same pad, with nothing said), the refusals are counted with the errno and
+    /// told, and a state the console takes again counts as taken.
+    #[test]
+    fn a_state_the_console_refuses_is_counted_not_reopened() {
+        let f = Arc::new(FakeHelper::default());
+        let (mut st, ev) = link_with(&f);
+        let t = Instant::now();
+        open_slot_t(&mut st, 2, "a", t);
+        let opens = |f: &FakeHelper| f.log().iter().filter(|l| l.starts_with("open")).count();
+        let before = opens(&f);
+        *f.insert_fails.lock().unwrap() = Some((2, -22));
+        for (i, b) in [0x10u32, 0, 0x4000].into_iter().enumerate() {
+            let at = t + Duration::from_millis(100 * i as u64);
+            st.on_cmd(
+                Cmd::State {
+                    slot: 2,
+                    token: "a".into(),
+                    state: st_(b),
+                },
+                at,
+            );
+            st.tick(at);
+        }
+        let at = t + Duration::from_secs(1);
+        st.tick(at);
+        assert_eq!(opens(&f), before, "no reopen for a refused state");
+        assert_eq!(reopens(&ev), 0);
+        let io: Vec<(u64, u64, Option<i32>)> = ev
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Io {
+                    taken,
+                    refused,
+                    err,
+                    ..
+                } => Some((*taken, *refused, *err)),
+                _ => None,
+            })
+            .collect();
+        // the first refusal is told at once, then no more than every IO_TELL_EVERY
+        assert_eq!(io, vec![(0, 1, Some(-22))]);
+        // the console takes them again: the next state counts, told once the gap has passed
+        *f.insert_fails.lock().unwrap() = None;
+        let later = t + link::IO_TELL_EVERY + Duration::from_secs(1);
+        st.on_cmd(
+            Cmd::State {
+                slot: 2,
+                token: "a".into(),
+                state: st_(0x20),
+            },
+            later,
+        );
+        st.tick(later);
+        assert_eq!(f.states().last().unwrap().state.buttons, 0x20);
+        let last = match ev.lock().unwrap().last() {
+            Some(Event::Io {
+                taken,
+                refused,
+                err,
+                ..
+            }) => Some((*taken, *refused, *err)),
+            _ => None,
+        };
+        assert!(
+            matches!(last, Some((1, refused, Some(-22))) if refused >= 2),
+            "{last:?}"
+        );
     }
 
     // ── "Guests play as" (the host's chosen profile per player) ──
