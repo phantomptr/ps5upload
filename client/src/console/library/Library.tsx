@@ -186,7 +186,8 @@ function PartRow({ g, part, first, p, onCopyPick }: { g: GameGroup; part: Part; 
     <li className="cw-libpart">
       <div className="cw-libpart-text">
         <span className="cw-libpart-tags">
-          <span className={`cw-tag${part.role === "base" ? " is-on" : ""}`}>{roleText(part.role)}</span>
+          <span className={`cw-tag${part.role === "base" ? " is-on" : ""}`} data-role={part.role}>{roleText(part.role)}</span>
+          {part.backport && part.role !== "backport" ? <span className="cw-tag">{t("cw_lib_role_backport")}</span> : null}
           <span className="cw-tag">{formatText(part.format)}</span>
           {part.role === "dlc" && e.title && e.title !== g.title ? <span className="cw-libpart-name">{e.title}</span> : null}
         </span>

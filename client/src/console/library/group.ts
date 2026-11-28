@@ -19,6 +19,8 @@ export interface Part {
   entry: Entry;
   role: Role;
   format: Format;
+  /** A backported copy, or an update or add-on kept as one (its role stays what the package is). */
+  backport: boolean;
 }
 
 export interface GameGroup {
@@ -67,10 +69,21 @@ export function formatOf(e: Pick<Entry, "kind" | "name" | "fake">): Format {
   return "image";
 }
 
+/** Named or filed as a backport ("Game backport.pkg", "backport (5.xx to 10.xx)/x.pkg"), or holding fakelib/. */
+export function isBackport(e: Pick<Entry, "name" | "path" | "backport">): boolean {
+  return e.backport || BACKPORT.test(e.name) || BACKPORT.test(e.path);
+}
+
+/**
+ * An update or an add-on is that wherever it is kept (#1001): an update package in a game's
+ * "backport" folder was called a backported copy of the game, so it counted as the game itself
+ * (its size, "has the game") and never said it was an update. Only a whole game is a backport.
+ */
 export function roleOf(e: Pick<Entry, "type" | "name" | "path" | "backport">): Role {
-  if (e.backport || BACKPORT.test(e.name) || BACKPORT.test(e.path)) return "backport";
+  if (e.backport) return "backport";
   if (e.type === "patch") return "update";
   if (e.type === "dlc") return "dlc";
+  if (isBackport(e)) return "backport";
   if (e.type === "app") return "app";
   if (e.type === "game") return "base";
   return "other";
@@ -172,7 +185,7 @@ export function groupEntries(entries: Entry[]): GameGroup[] {
   for (const e of entries) {
     const k = groupKey(e);
     const list = by.get(k);
-    const part: Part = { entry: e, role: roleOf(e), format: formatOf(e) };
+    const part: Part = { entry: e, role: roleOf(e), format: formatOf(e), backport: isBackport(e) };
     if (list) list.push(part);
     else by.set(k, [part]);
   }
@@ -208,7 +221,7 @@ export function groupEntries(entries: Entry[]): GameGroup[] {
       hasBase: parts.some((p) => p.role === "base" || p.role === "backport"),
       updates: parts.filter((p) => p.role === "update").length,
       dlc: parts.filter((p) => p.role === "dlc").length,
-      backports: parts.filter((p) => p.role === "backport").length,
+      backports: parts.filter((p) => p.backport).length,
       fake: parts.some((p) => p.entry.fake),
       titleUnread: unreadCause(parts),
     });
@@ -252,7 +265,10 @@ export function gameSize(parts: Part[], counted: ReadonlyMap<string, { bytes: nu
 export function filterGroups(list: GameGroup[], query: string): GameGroup[] {
   const q = query.trim().toLowerCase();
   if (!q) return list;
-  return list.filter((g) => `${g.title} ${g.titleId} ${g.parts.map((p) => p.entry.name).join(" ")}`.toLowerCase().includes(q));
+  // by the folder a part is kept in too: an update is often named only by it ("backport (5.xx to 10.xx)/update.pkg").
+  // Only that one folder, not the whole path: "ps5" must not match every game under "Games/PS5".
+  const folder = (path: string) => path.split("/").slice(-2, -1)[0] ?? "";
+  return list.filter((g) => `${g.title} ${g.titleId} ${g.parts.map((p) => `${p.entry.name} ${folder(p.entry.path)}`).join(" ")}`.toLowerCase().includes(q));
 }
 
 /** The newest update among the parts (its version), "" when there is none. */
