@@ -18,6 +18,8 @@ What's new in ps5upload, written for humans.
   - When the engine did stop and was started again, the message says so, instead of saying the conversion "was stopped".
   - If you have such a `.pkg.partial` from an older version: don't start another conversion into that folder with the old version (it removes the file). Update first, then open Convert.
 
+## 13.0.4
+
 - **From another full review of the code:**
   - Room passwords: a knock waiting its turn can't wait for ever, whatever happens to the one before it.
   - The Rooms list shows at once from the rooms service while the app's engine is slow to answer (it could sit empty for half a minute).
