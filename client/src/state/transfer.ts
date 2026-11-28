@@ -197,6 +197,9 @@ export interface StartArgs {
    *  safely on the console); it surfaces as `registerWarning` on the
    *  done phase instead. */
   registerAfterUpload?: boolean;
+  /** .rar-only: the archive's password. Left out, `start` takes the Upload screen's at the
+   *  moment of the call. Memory only: never saved or logged. */
+  rarPassword?: string | null;
 }
 
 /** Stable idle reference — returned by `phaseForHost`/selectors when a console
@@ -312,7 +315,14 @@ export const useTransferStore = create<TransferState>((set) => {
   return {
     phasesByHost: {},
 
-    async start(startArgs) {
+    async start(args) {
+      // The .rar password as it is NOW, before any await: read later it could be another
+      // console's draft (the user switched) or gone, and a retry had none at all.
+      const startArgs: StartArgs = {
+        ...args,
+        rarPassword:
+          args.rarPassword !== undefined ? args.rarPassword : useUploadStore.getState().rarPassword,
+      };
       const {
         sourceKind,
         srcPath,
@@ -324,6 +334,7 @@ export const useTransferStore = create<TransferState>((set) => {
         mountAfterUpload = false,
         mountReadOnly = true,
         registerAfterUpload = false,
+        rarPassword = null,
       } = startArgs;
       // Per-console key: everything below (gen, poll timer, phase write) is
       // scoped to this host so a concurrent one-shot on another console runs
@@ -453,14 +464,13 @@ export const useTransferStore = create<TransferState>((set) => {
           // .zip → host deflate; .7z → host LZMA2; .rar → host UnRAR extract.
           const fmt = archiveFormat(srcPath);
           if (fmt === "rar") {
-            // RAR carries an optional password (held in the upload store for
-            // the current pick; never persisted).
-            const pw = useUploadStore.getState().rarPassword;
+            // RAR carries an optional password (taken when start was called; never
+            // persisted).
             jobId = await startTransferRar(
               srcPath,
               dest,
               addr,
-              pw,
+              rarPassword,
               txId,
               excludes,
               bandwidthCap,
@@ -787,7 +797,9 @@ export const useTransferStore = create<TransferState>((set) => {
           // evicted here as well — otherwise a re-upload of the same
           // source "resumes" against a committed tx.
           if (txId) {
-            void resumeTxidForget(host, srcPath, dest);
+            void resumeTxidForget(host, srcPath, dest).catch((e) => {
+              log.warn("upload", "resumeTxidForget failed", e);
+            });
           }
           // Persist this host's measured throughput so the next upload
           // to the same PS5 can render a sharper ETA in the pre-flight

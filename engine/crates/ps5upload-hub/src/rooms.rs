@@ -1192,6 +1192,12 @@ pub fn has_address(text: &str) -> bool {
     }
     text.split(|c: char| !(c.is_ascii_hexdigit() || c == ':' || c == '.'))
         .filter(|t| t.matches(':').count() >= 2)
+        // A real address has a digit and a few hex digits; "X :: Y" or "Fate::Extella" in a
+        // title is not one (a bare "::" parses as the unspecified address).
+        .filter(|t| {
+            t.bytes().any(|b| b.is_ascii_digit())
+                && t.bytes().filter(u8::is_ascii_hexdigit).count() >= 4
+        })
         .any(|t| t.parse::<std::net::Ipv6Addr>().is_ok())
 }
 
@@ -2338,6 +2344,8 @@ mod tests {
         assert!(has_address(r#"{"x":"at 10.0.0.7:9000"}"#));
         assert!(has_address(r#"{"x":"2001:db8::1"}"#));
         assert!(has_address(r#"{"x":"fe80::1%eth0"}"#));
+        assert!(!has_address(r#"{"game":"Saga :: Part Two"}"#));
+        assert!(!has_address(r#"{"game":"Fate::Extella"}"#));
         assert!(!has_address(
             r#"{"ver":"13.0.0","res":"1080p","t":"12:30"}"#
         ));

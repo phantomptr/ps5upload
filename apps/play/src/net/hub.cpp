@@ -525,11 +525,16 @@ int HubLink::get(const char *url, char *out, std::size_t cap, unsigned timeout_m
             if (!nl || sz == 0)
                 break;
             r = static_cast<std::size_t>(nl - out) + 2;
-            if (r + sz > blen)
+            // Compared without adding: a huge chunk size must not wrap past the check.
+            if (r > blen || sz > blen - r)
                 break;
             std::memmove(out + w, out + r, sz);
             w += sz;
-            r += sz + 2;
+            r += sz;
+            // The chunk's own line end; a body cut here ends the reading.
+            if (blen - r < 2)
+                break;
+            r += 2;
         }
         blen = w;
         out[blen] = 0;

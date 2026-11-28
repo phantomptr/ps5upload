@@ -232,6 +232,31 @@ export function pttKeyOk(code: string, mapped: ReadonlySet<string>): boolean {
 
 export const DEFAULT_PTT_KEY = "Backquote";
 
+let pttKeyHeldForVoice: string | null = null;
+/** The key this page's room voice takes for push-to-talk right now (mic on, push-to-talk), or
+ *  null. While set, that key is the voice's alone: the stream must not also send it to the PS5
+ *  as a controller button (the backquote is Create there). */
+export function setPttKeyInUse(code: string | null): void {
+  pttKeyHeldForVoice = code;
+}
+export function pttKeyInUse(): string | null {
+  return pttKeyHeldForVoice;
+}
+
+/** Lets go of push-to-talk when the page can no longer see the key or finger come up: the
+ *  window lost focus, or the page was hidden. Returns the undo. */
+export function releasePttOnLeave(release: () => void): () => void {
+  const hidden = () => {
+    if (document.visibilityState === "hidden") release();
+  };
+  window.addEventListener("blur", release);
+  document.addEventListener("visibilitychange", hidden);
+  return () => {
+    window.removeEventListener("blur", release);
+    document.removeEventListener("visibilitychange", hidden);
+  };
+}
+
 /** Per-person volume, 0–200 %, as a gain. */
 export function personGain(pct: number, muted: boolean): number {
   if (muted) return 0;

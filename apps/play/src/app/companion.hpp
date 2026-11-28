@@ -45,6 +45,11 @@ struct CompanionDoc
         int rtt_hint = -1;
         int group_size = 0;
         bool own = false; // the host's own device: "It's me" (`decide` allow "me") gives Player 1
+        // Who it is, as far as PS5Upload checked: their device showed the friend pass it was given
+        // (`friend` is an object only then), or it showed none and their name reads like this
+        // friend's (`like_friend`). A name or a word in the ask never sets `friend_ok`.
+        bool friend_ok = false;
+        char like_friend[48] = {};
     } asks[4];
     int n_asks = 0;
     struct Guest

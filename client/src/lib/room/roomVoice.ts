@@ -56,6 +56,9 @@ export class RoomVoice {
   private decoder: OpusDec | null = null;
   private loading: Promise<void> | null = null;
   private tick: ReturnType<typeof setInterval> | null = null;
+  /** Bumped by every start and stop: a start that waited (the permission prompt) and finds it
+   *  changed was stopped meanwhile, and must not go live. */
+  private run = 0;
   readonly meter = new VoiceMeter();
   talk: TalkState = { mic: false, how: "ptt", held: false, room: "open", hostMuted: false, paused: false };
 
@@ -125,15 +128,24 @@ export class RoomVoice {
       return;
     }
     this.set("starting");
+    const run = ++this.run;
+    let media: MediaStream;
     try {
-      this.media = await navigator.mediaDevices.getUserMedia({
+      media = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 }, sampleRate: { ideal: VOICE_RATE } },
       });
     } catch (e) {
+      if (run !== this.run) return;
       const name = (e as { name?: string })?.name ?? "";
       this.set(name === "NotAllowedError" || name === "SecurityError" ? "denied" : "error");
       return;
     }
+    // Stopped or closed while the prompt was up: the mic is let go, nothing goes live.
+    if (run !== this.run) {
+      media.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    this.media = media;
     try {
       const ctx = this.audio();
       const enc = new AudioEncoder({
@@ -158,16 +170,20 @@ export class RoomVoice {
       sink.connect(ctx.destination);
       this.proc = proc;
       await ctx.resume();
+      // Stopped meanwhile: stop() already let the mic go.
+      if (run !== this.run) return;
       this.talk = { ...this.talk, mic: true };
       this.wire.mic("on");
       this.set("live");
     } catch {
+      if (run !== this.run) return;
       this.release();
       this.set("error");
     }
   }
 
   stop(): void {
+    this.run++;
     if (this.talk.mic) this.wire.mic("off");
     this.talk = { ...this.talk, mic: false, held: false };
     this.release();

@@ -74,6 +74,9 @@ export interface JoinClientOptions {
   readStats?: () => Record<string, unknown> | null;
   /** More for the hello (Play Rooms: `device`, `proto`, `caps`, a LAN `knock`). */
   helloExtra?: Record<string, unknown>;
+  /** The host gave this device a friend pass (`joined.friend`): proof, next time, that it played
+   *  there before. */
+  onFriendPass?: (pass: string) => void;
   /** Play Rooms messages (design 10.2). */
   onRoom?: (room: GuestRoom) => void;
   onChat?: (m: EngineChatLine) => void;
@@ -282,6 +285,7 @@ export class JoinClient {
           // The sound on the track too: the engine said so and the answer brought it.
           this.o.onCodec?.(m.hevc, media, !!media && m.audio && !!media.audio);
         }
+        if (m.friend) this.o.onFriendPass?.(m.friend);
         this.setStage({ kind: "joined", player: m.player, hevc: m.hevc });
         this.sendPad(true);
         return;

@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Checkbox, Input, Toggle } from "../../../components";
+import { Button, Checkbox, Input, Toggle } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { nameProblem } from "../../../lib/room/names";
 import { nameProblemText } from "../../../lib/room/nameText";
 import { ownRegion } from "../../../lib/room/regions";
-import { approvalFor, visibilityDefaults, type Approval, type RoomBody, type Visibility } from "../../../lib/room/room";
-import { confirmPublic, publicConfirmed, useRoomDraft } from "../../../state/roomDraft";
+import { approvalFor, savedIsOwn, visibilityDefaults, type Approval, type RoomBody, type SavedRoom, type Visibility } from "../../../lib/room/room";
+import { confirmPublic, publicConfirmed, useRoomDraft, type RoomDraft } from "../../../state/roomDraft";
+import { lastName } from "../../../join/guestName";
+import { defaultRoomName } from "../../../lib/room/nameText";
 import { useLangStore, useTr } from "../../../state/lang";
 import { ChoiceRow, chatChoices, LanguageSelect, RegionSelect, VisibilityPicker, voiceChoices } from "./roomControls";
 import { RulesLink, useRoomNotice } from "./RoomNotice";
@@ -19,9 +21,11 @@ export async function publicGate(
   tr: Tr,
   ask: () => Promise<boolean>,
   confirm: ReturnType<typeof useConfirm>["confirm"],
+  /** The engine remembers that this host confirmed Public before (on any device or window). */
+  confirmedBefore = false,
 ): Promise<boolean> {
   if (!(await ask())) return false;
-  if (publicConfirmed()) return true;
+  if (confirmedBefore || publicConfirmed()) return true;
   const ok = await confirm({
     title: tr("room_public_title", undefined, "Make your room public?"),
     message: tr(
@@ -36,21 +40,27 @@ export async function publicGate(
 }
 
 /**
- * "Create a Play Room" (design 7.1): the room's name, size, who can see it, a password, and
- * more under a fold. Nothing is sent until the room opens (POST /api/join/open `room`); an empty
- * name lets the engine call it "<host>'s room".
+ * "Create a Play Room" (design 7.1): your name, the room's name, size, who can see it, a
+ * password, and more under a fold. It starts from the last room's settings, which the engine
+ * keeps (`saved`: name, size, who can see it, a password, approvals, chat, voice, language,
+ * region, watching), so one press opens the same room again. Only what the host changes here is
+ * sent, when the room opens (POST /api/join/open `room`); an empty name lets the engine call it
+ * "<your name>'s room".
  */
 export function CreateRoomFields({
   invites,
   savedSize,
   defaultName,
+  saved = null,
 }: {
   /** Invites work: "wifi" keeps Public off (it needs the internet). */
   invites: "anywhere" | "wifi" | null | undefined;
   /** Room size from the saved settings (max_players + 1). */
   savedSize: number;
-  /** "<host>'s room", the name the engine gives an empty one. */
+  /** "<host>'s room", the name the engine gives an empty one (an engine that says no default). */
   defaultName: string;
+  /** What the engine keeps for the next room; null: not read yet, or an engine before 13.0.2. */
+  saved?: SavedRoom | null;
 }) {
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
@@ -59,14 +69,36 @@ export function CreateRoomFields({
   const notice = useRoomNotice();
   const { confirm, dialog } = useConfirm();
   const [more, setMore] = useState(false);
-  const visibility: Visibility = draft.visibility ?? "private";
+  // Nothing kept as the host's name yet: the name they last joined a friend with on this
+  // device, shown in the field (and sent with the room) so it is theirs to change.
+  const noName = !!saved && !saved.player;
+  useEffect(() => {
+    if (!noName || useRoomDraft.getState().draft.player !== undefined) return;
+    const mine = lastName();
+    // Not the join page's stand-in for an untyped name (a kind of device, not a person).
+    if (mine && !["iPhone", "iPad", "Android"].includes(mine) && !nameProblem(mine, 1, 24)) set({ player: mine });
+  }, [noName, set]);
+  const visibility: Visibility = draft.visibility ?? saved?.visibility ?? "private";
   const defs = visibilityDefaults(visibility);
-  const name = draft.name ?? "";
+  const player = draft.player ?? saved?.player ?? "";
+  const playerIssue = player.trim() ? nameProblem(player, 1, 24) : null;
+  const name = draft.name ?? saved?.name ?? "";
   const nameIssue = name.trim() ? nameProblem(name, 3, 32) : null;
+  // The name an empty field gets: "<your name>'s room", as the engine makes it.
+  const who = player.trim() && !playerIssue ? player.trim() : (saved?.playerDefault ?? "");
+  const namePlaceholder = who ? defaultRoomName(tr, who) : saved?.nameDefault || defaultName;
   const pw = draft.password ?? "";
   const pwShort = pw.length > 0 && pw.length < 4;
-  const size = draft.size ?? savedSize;
-  const approval = approvalFor(draft.approval ?? { friends: true, password: false }, pw.length >= 4);
+  // A password kept from the last room stays unless a new one is typed or it is removed here.
+  const pwKept = !!saved?.password && !draft.password_remove && pw.length === 0;
+  const hasPw = pw.length >= 4 || pwKept;
+  const size = draft.size ?? saved?.size ?? savedSize;
+  const approval = approvalFor(draft.approval ?? saved?.approval ?? { friends: true, password: false }, hasPw);
+  // A room that was listed before keeps its language and region; a first one starts from this
+  // device's.
+  const listedBefore = !!saved && saved.visibility !== "private";
+  const langValue = draft.lang !== undefined ? draft.lang : listedBefore ? saved.lang : (saved?.lang ?? lang);
+  const regionValue = draft.region !== undefined ? draft.region : saved?.region !== undefined ? saved.region : ownRegion();
   const publicWhy =
     invites === "wifi"
       ? tr("room_public_needs_anywhere", undefined, "Needs Invites work: Anywhere (Settings › Play Room)")
@@ -75,26 +107,44 @@ export function CreateRoomFields({
         : null;
 
   const pick = async (v: Visibility) => {
-    if (v === "public" && !(await publicGate(tr, () => notice.ask("public"), confirm))) return;
-    // A new visibility brings its own chat/voice defaults unless the host picked them.
+    if (v === "public" && !(await publicGate(tr, () => notice.ask("public"), confirm, saved?.publicOk))) return;
+    // A new visibility brings its own chat/voice defaults unless the host picked them (here, or
+    // in a room before: the engine keeps those).
     const d = visibilityDefaults(v);
     set({
       visibility: v,
-      region: v === "private" ? draft.region : (draft.region ?? ownRegion()),
-      lang: draft.lang ?? lang,
-      ...(draft.voice === undefined ? { voice: d.voice } : {}),
-      ...(draft.chat === undefined ? { chat: d.chat } : {}),
-      ...(draft.start_muted === undefined ? { start_muted: d.startMuted } : {}),
+      region: v === "private" ? draft.region : regionValue,
+      lang: langValue,
+      ...(draft.voice === undefined && !saved?.voice ? { voice: d.voice } : {}),
+      ...(draft.chat === undefined && !saved?.chat ? { chat: d.chat } : {}),
+      ...(draft.start_muted === undefined && saved?.startMuted == null ? { start_muted: d.startMuted } : {}),
     });
   };
 
   return (
     <div className="space-y-3" data-testid="room-create">
+      {savedIsOwn(saved) && (
+        <p className="text-xs text-[var(--color-muted)]" data-testid="room-saved-note">
+          {tr("room_saved_note", undefined, "Your last room's settings are filled in. Change what you like, or just start: the same room opens again.")}
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
+        {saved && (
+          <Input
+            label={tr("room_your_name", undefined, "Your name")}
+            value={player}
+            placeholder={saved.playerDefault}
+            maxLength={24}
+            onChange={(e) => set({ player: e.target.value })}
+            hint={tr("room_your_name_hint", undefined, "What people in your room see you as.")}
+            error={playerIssue ? nameProblemText(tr, playerIssue, false) : undefined}
+            data-testid="room-player-name"
+          />
+        )}
         <Input
           label={tr("room_name", undefined, "Name")}
           value={name}
-          placeholder={defaultName}
+          placeholder={namePlaceholder}
           maxLength={40}
           onChange={(e) => set({ name: e.target.value })}
           error={nameIssue ? nameProblemText(tr, nameIssue, true) : undefined}
@@ -120,10 +170,19 @@ export function CreateRoomFields({
         maxLength={64}
         placeholder={tr("room_password_optional", undefined, "optional")}
         onChange={(e) => set({ password: e.target.value })}
-        hint={tr("room_password_hint", undefined, "Needs 4 or more characters. People you invite never need it.")}
+        hint={
+          pwKept
+            ? tr("room_password_kept", undefined, "Your room still has the password from last time. Type a new one to change it.")
+            : tr("room_password_hint", undefined, "Needs 4 or more characters. People you invite never need it.")
+        }
         error={pwShort ? tr("room_password_short", undefined, "Use 4 or more characters.") : undefined}
         data-testid="room-password"
       />
+      {pwKept && (
+        <Button size="sm" variant="ghost" onClick={() => set({ password_remove: true })} data-testid="room-password-remove">
+          {tr("room_password_remove", undefined, "Remove password")}
+        </Button>
+      )}
       <button
         type="button"
         className="text-sm font-medium text-[var(--color-accent)]"
@@ -138,23 +197,23 @@ export function CreateRoomFields({
         <div className="space-y-3 rounded-lg bg-[var(--color-surface)] p-3" data-testid="room-more-body">
           <ApprovalFields
             approval={approval}
-            hasPassword={pw.length >= 4}
+            hasPassword={hasPw}
             onChange={(a) => set({ approval: a })}
           />
-          <ChoiceRow label={tr("room_chat", undefined, "Chat")} value={draft.chat ?? defs.chat} choices={chatChoices(tr)} onPick={(c) => set({ chat: c })} testId="room-chat-mode" />
-          <ChoiceRow label={tr("room_voice", undefined, "Voice")} value={draft.voice ?? defs.voice} choices={voiceChoices(tr)} onPick={(v) => set({ voice: v })} testId="room-voice-mode" />
+          <ChoiceRow label={tr("room_chat", undefined, "Chat")} value={draft.chat ?? saved?.chat ?? defs.chat} choices={chatChoices(tr)} onPick={(c) => set({ chat: c })} testId="room-chat-mode" />
+          <ChoiceRow label={tr("room_voice", undefined, "Voice")} value={draft.voice ?? saved?.voice ?? defs.voice} choices={voiceChoices(tr)} onPick={(v) => set({ voice: v })} testId="room-voice-mode" />
           <Toggle
-            checked={draft.start_muted ?? defs.startMuted}
+            checked={draft.start_muted ?? saved?.startMuted ?? defs.startMuted}
             onChange={(on) => set({ start_muted: on })}
             label={tr("room_start_muted", undefined, "New players start muted")}
           />
           <div className="flex flex-wrap gap-3">
-            <LanguageSelect value={draft.lang === undefined ? lang : draft.lang} onChange={(l) => set({ lang: l })} />
-            <RegionSelect value={draft.region === undefined ? ownRegion() : draft.region} onChange={(r) => set({ region: r })} />
+            <LanguageSelect value={langValue} onChange={(l) => set({ lang: l })} />
+            <RegionSelect value={regionValue} onChange={(r) => set({ region: r })} />
           </div>
           <ChoiceRow
             label={tr("room_watching", undefined, "Watching")}
-            value={draft.watchers ?? 2}
+            value={draft.watchers ?? (saved ? (saved.watchers > 0 ? 2 : 0) : 2)}
             choices={[
               { value: 0, label: tr("room_watching_off", undefined, "Off") },
               { value: 2, label: tr("room_watching_2", undefined, "Up to 2") },
@@ -163,7 +222,7 @@ export function CreateRoomFields({
             testId="room-watching"
           />
           <Toggle
-            checked={draft.nearby ?? true}
+            checked={draft.nearby ?? saved?.nearby ?? true}
             onChange={(on) => set({ nearby: on })}
             label={tr("room_nearby", undefined, "Show on this network")}
             hint={tr("room_nearby_hint", undefined, "PS5s and phones on your Wi-Fi can ask without a code.")}
@@ -212,12 +271,33 @@ export function ApprovalFields({
   );
 }
 
-/** What Create sends: only what the host set, the password only when long enough. */
-export function createBody(d: RoomBody): RoomBody {
-  const out: RoomBody = { ...d, ...(d.visibility === "public" ? { public_ok: true } : {}) };
-  if (!out.name?.trim()) delete out.name;
-  else out.name = out.name.trim();
-  if (!out.password || out.password.length < 4) delete out.password;
-  if (out.approval) out.approval = approvalFor(out.approval, !!out.password);
+/** What Create sends: only what the host changed (the engine keeps the rest from the last
+ *  room, `saved`), the password only when long enough. A name or "Your name" emptied goes back to
+ *  its default when one was kept; "Remove password" sends an empty one. */
+export function createBody(d: RoomDraft, saved: SavedRoom | null = null): RoomBody {
+  const { password_remove: removePw, ...body } = d;
+  const out: RoomBody = { ...body, ...(d.visibility === "public" ? { public_ok: true } : {}) };
+  const text = (key: "name" | "player", kept: string | null | undefined) => {
+    const v = out[key];
+    if (v === undefined) return;
+    const t = v.trim();
+    if (t === (kept ?? "")) delete out[key];
+    else out[key] = t;
+  };
+  text("name", saved?.name);
+  text("player", saved?.player);
+  if (!out.password || out.password.length < 4) {
+    delete out.password;
+    if (removePw && saved?.password) out.password = "";
+  }
+  if (out.approval) out.approval = approvalFor(out.approval, out.password ? true : !!saved?.password && !removePw);
   return out;
+}
+
+/** The draft can't open a room as it is (a name or password to fix first). */
+export function draftProblem(d: RoomDraft): boolean {
+  const pw = d.password ?? "";
+  if (pw.length > 0 && pw.length < 4) return true;
+  if (d.name?.trim() && nameProblem(d.name, 3, 32)) return true;
+  return !!d.player?.trim() && !!nameProblem(d.player, 1, 24);
 }

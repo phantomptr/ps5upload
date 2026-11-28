@@ -225,6 +225,17 @@ void test_status_preview_push()
     CHECK(parse_companion_doc(hd, std::strlen(hd), doc) && doc.n_asks == 1 && doc.asks[0].own && doc.n_guests == 2);
     CHECK(doc.room.ready_left_s == 12 && doc.room.ready_asked == 2 && doc.room.ready_n == 1 && !doc.room.ready_all &&
           !doc.guests[0].ready && doc.guests[1].ready);
+    // Who asks, as far as PS5Upload checked: only its `friend` object is proof (never a word).
+    CompanionDoc who;
+    const char *wd = R"({"doc":{"paired":true,"together":{"open":true,"pending":[)"
+                     R"({"id":1,"name":"Sam","came":"again","friend":{"since_unix":1,"last_unix":2,"game":"ASTRO BOT"}},)"
+                     R"({"id":2,"name":"Sam","came":"friends","friend":null,"like_friend":"Sam"},)"
+                     R"({"id":3,"name":"Jo","came":"friends","friend":true},{"id":4,"name":"Lee","came":"rooms"}]}}})";
+    CHECK(parse_companion_doc(wd, std::strlen(wd), who) && who.n_asks == 4);
+    CHECK(who.asks[0].friend_ok && !who.asks[0].like_friend[0]);
+    CHECK(!who.asks[1].friend_ok && !std::strcmp(who.asks[1].like_friend, "Sam"));
+    CHECK(!who.asks[2].friend_ok && !who.asks[2].like_friend[0]);
+    CHECK(!who.asks[3].friend_ok);
     CompanionDoc none;
     const char *nd = R"({"doc":{"paired":true,"together":{"open":true,"room":{"name":"Couch","ready":null}}}})";
     CHECK(parse_companion_doc(nd, std::strlen(nd), none) && none.room.known && none.room.ready_left_s == -1);

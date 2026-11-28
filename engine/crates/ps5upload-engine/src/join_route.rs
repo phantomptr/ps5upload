@@ -395,10 +395,9 @@ async fn session(mut s: WebSocket) {
             let mut sent = 0;
             while sent < n {
                 let k = PIECE.min(n - sent);
-                if s.send(Message::Binary(piece[..k].to_vec().into()))
-                    .await
-                    .is_err()
-                {
+                // A guest that asks for a burst and never reads it must not hold the slot.
+                let put = s.send(Message::Binary(piece[..k].to_vec().into()));
+                if !matches!(tokio::time::timeout(IDLE, put).await, Ok(Ok(()))) {
                     return;
                 }
                 sent += k;

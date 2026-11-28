@@ -15,6 +15,9 @@ outlines, so nothing here needs the font installed. This writes:
         engine serves (/app-icon/*) and the website's /join and /pad: apple-touch-icon.png
         (180, opaque), icon-192.png, icon-512.png, icon-maskable-512.png. Only these:
         python3 scripts/release/brand-assets.py --home-icons
+  site/rooms/og.png                    the picture a shared link to the website's Rooms page shows
+        (1200x630): the white lockup over three room rows, on the page's black. Only this:
+        python3 scripts/release/brand-assets.py --rooms-card
   logo.png                             the README logo (light); branding/png/ has the dark one
   branding/png/                        lockups, icon and mark at full size, the GitHub social
                                        preview and the Discord server icon and banner
@@ -93,7 +96,37 @@ def home_icons() -> None:
             shutil.copyfile(f, d / f.name)
 
 
+ROOM_ROWS = """<svg xmlns="http://www.w3.org/2000/svg" width="720" height="150" viewBox="0 0 720 150">
+  <g fill="#fff">
+    <rect x="0" y="0" width="720" height="38" rx="19" opacity="0.22"/>
+    <rect x="0" y="56" width="720" height="38" rx="19" opacity="0.14"/>
+    <rect x="0" y="112" width="720" height="38" rx="19" opacity="0.08"/>
+    <circle cx="26" cy="19" r="8"/><circle cx="26" cy="75" r="8" opacity="0.7"/><circle cx="26" cy="131" r="8" opacity="0.45"/>
+  </g>
+</svg>"""
+
+
+def rooms_card() -> None:
+    """The Rooms page's link preview: no words (the page's title carries them), so it needs no font."""
+    size = (1200, 630)
+    card = Image.new("RGBA", size, (0, 0, 0, 255))
+    with tempfile.TemporaryDirectory() as tmp:
+        wide = Image.open(render(B / "lockup-horizontal-white.svg", Path(tmp) / "wide.png", h=600)).convert("RGBA")
+        rows = Image.open(render(ROOM_ROWS, Path(tmp) / "rows.png", w=720)).convert("RGBA")
+    k = size[0] * 0.6 / wide.width
+    fitted = wide.resize((round(wide.width * k), round(wide.height * k)), Image.LANCZOS)
+    top = (size[1] - fitted.height - 60 - rows.height) // 2
+    card.alpha_composite(fitted, ((size[0] - fitted.width) // 2, top))
+    card.alpha_composite(rows, ((size[0] - rows.width) // 2, top + fitted.height + 60))
+    out = ROOT / "site/rooms/og.png"
+    card.convert("RGB").save(out, optimize=True)
+
+
 def main() -> None:
+    if "--rooms-card" in sys.argv:
+        rooms_card()
+        print("rooms card written")
+        return
     if "--home-icons" in sys.argv:
         home_icons()
         print("home screen icons written")
@@ -147,6 +180,7 @@ def main() -> None:
     for tmp in ("_mark.png", "_wide.png"):
         (PNG / tmp).unlink()
     home_icons()
+    rooms_card()
     print("brand assets written")
 
 

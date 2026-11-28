@@ -49,6 +49,48 @@ fn a_pass_asks_a_few_times_per_gap_and_unknown_ones_are_refused() {
     );
 }
 
+/// "How do we know they are friends?": only the pass says so. A name, typed by anyone, never
+/// does, and a name like a friend's is pointed out.
+#[test]
+fn a_pass_is_the_only_proof_and_a_name_alone_is_not() {
+    let console = "10.99.0.7";
+    let (id, pass) = issue(console, "Proofy Sam", None).unwrap();
+    let k = identify(&pass).unwrap();
+    assert_eq!(k.id, id);
+    assert_eq!(k.proof.console, host_key(console));
+    assert_eq!(k.proof.game, None);
+    assert_eq!(k.proof.since_unix, k.proof.last_unix);
+    assert!(identify("not-a-pass").is_none());
+    assert!(identify("").is_none());
+    // The same name, in any case or with look-alike letters, is only a name.
+    assert_eq!(
+        named_like(console, "proofy sam").as_deref(),
+        Some("Proofy Sam")
+    );
+    assert_eq!(
+        named_like(console, "Proofy S\u{0430}m").as_deref(),
+        Some("Proofy Sam")
+    );
+    assert_eq!(named_like(console, "Proofy Sam (2)"), None);
+    assert_eq!(named_like(console, " "), None);
+    assert_eq!(named_like("10.99.0.8", "Proofy Sam"), None);
+    // They played: the ask can say what and when.
+    played(&id, Some(" Astro Bot "));
+    let k = identify(&pass).unwrap();
+    assert_eq!(k.proof.game.as_deref(), Some("Astro Bot"));
+    assert!(k.proof.last_unix >= k.proof.since_unix);
+    assert_eq!(
+        k.proof.json()["game"],
+        serde_json::json!("Astro Bot"),
+        "{}",
+        k.proof.json()
+    );
+    // Removed or blocked: the pass is nobody's, and the name is free again.
+    assert!(revoke(&id));
+    assert!(identify(&pass).is_none());
+    assert_eq!(named_like(console, "Proofy Sam"), None);
+}
+
 #[test]
 fn passes_are_kept_as_hashes_in_a_private_file_and_forgotten_when_unused() {
     let d = temp_dir("file");

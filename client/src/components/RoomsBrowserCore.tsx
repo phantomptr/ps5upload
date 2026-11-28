@@ -22,7 +22,9 @@ import {
   type RoomQuery,
   type RoomSort,
 } from "../lib/room/rooms";
+import { minutesSince, refreshDelayMs } from "../lib/room/refresh";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
+import { useDocumentVisible } from "../lib/visibility";
 import { useTr } from "../state/lang";
 import { RoomCardView, cardActionText } from "./RoomCardView";
 import { RoomDetails } from "./RoomDetails";
@@ -75,6 +77,8 @@ export function RoomsBrowserCore({
   defaultName,
   onJoin,
   onCode,
+  codeChip = true,
+  emptyExtra,
   onCreate,
   ensureNotice,
   knockForm = true,
@@ -90,7 +94,11 @@ export function RoomsBrowserCore({
   defaultName: string;
   onJoin: (card: RoomCard, k: KnockInput) => void;
   onCode?: () => void;
+  /** The "Join with a code/link" chip beside Sort (the website). The apps have it as a Play tab already. */
+  codeChip?: boolean;
   onCreate?: () => void;
+  /** Something to do when the list is empty, beside Create and the invite (the website: get the app). */
+  emptyExtra?: ReactNode;
   /** The responsibility notice before anything from Rooms on this device. */
   ensureNotice: () => Promise<boolean>;
   /** Ask for the name and password here (the apps); false: the caller does (the website hands
@@ -110,16 +118,28 @@ export function RoomsBrowserCore({
   const seq = useRef(0);
   const played = useMemo(() => playedHosts(), []);
 
+  // Tries in a row that got no list, when the last try ended and when a list was last read: the
+  // quiet refresh waits on the first two, "Updated … ago" counts from the third.
+  const [fails, setFails] = useState(0);
+  const [tried, setTried] = useState(0);
+  const [readAt, setReadAt] = useState(0);
   const load = useCallback(
-    async (query: RoomQuery, more: boolean) => {
+    async (query: RoomQuery, more: boolean, quiet = false) => {
       if (!source) return;
       const n = ++seq.current;
       setBusy(true);
       const r = await fetchRooms(source, query);
       if (n !== seq.current) return;
       setBusy(false);
-      setList(r);
-      if (typeof r === "object") setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : r.rooms));
+      setTried(Date.now());
+      setFails((f) => (typeof r === "object" ? 0 : f + 1));
+      // A quiet refresh that couldn't reach the hub keeps the list on show: "Updated … ago" says
+      // how old it is, and the next try comes later.
+      setList((old) => (quiet && r === "unreachable" && old && typeof old === "object" ? old : r));
+      if (typeof r === "object") {
+        setReadAt(Date.now());
+        setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : r.rooms));
+      }
     },
     [source],
   );
@@ -127,6 +147,41 @@ export function RoomsBrowserCore({
     void load(q, q.page > 0);
   }, [q, load]);
   const set = (p: Partial<RoomQuery>) => setQ((old) => ({ ...old, ...p, page: 0 }));
+
+  // Refresh by hand: the icon turns long enough to be seen even when the answer is instant.
+  const [spin, setSpin] = useState(false);
+  const refresh = () => {
+    setSpin(true);
+    setTimeout(() => setSpin(false), 700);
+    set({});
+  };
+  // …and on its own while the list is on show (lib/room/refresh.ts): never while the page is
+  // hidden, sooner when it is looked at again, later after a try that failed. Not past the first
+  // page: a refresh would take the rooms a person paged to from under them.
+  const visible = useDocumentVisible();
+  const back = useRef(false);
+  useEffect(() => {
+    if (!visible) {
+      back.current = true;
+      return;
+    }
+    if (!source || busy || !tried || q.page > 0) return;
+    const wait = Math.max(0, tried + refreshDelayMs(fails, back.current) - Date.now());
+    const t = setTimeout(() => {
+      back.current = false;
+      void load(q, false, true);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [visible, source, busy, tried, fails, q, load]);
+  // "Updated 2 min ago": the clock it is read against moves while the page is on show.
+  const [clock, setClock] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    setClock(Date.now());
+    const t = setInterval(() => setClock(Date.now()), 20_000);
+    return () => clearInterval(t);
+  }, [visible, readAt]);
+  const ago = readAt && clock ? minutesSince(readAt, clock) : null;
 
   // The time measurements are judged against: when this list was read.
   const [now, setNow] = useState(0);
@@ -194,10 +249,7 @@ export function RoomsBrowserCore({
             </option>
           ))}
         </select>
-        <button type="button" className={chip(false)} onClick={() => void load(q, false)} aria-label={tr("rooms_refresh", undefined, "Refresh")} data-testid={`${testId}-refresh`}>
-          <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
-        </button>
-        {onCode && (
+        {onCode && codeChip && (
           <button type="button" className={chip(false)} onClick={onCode} data-testid={`${testId}-code`}>
             {tr("rooms_code_link", undefined, "Join with a code/link")}
           </button>
@@ -244,13 +296,36 @@ export function RoomsBrowserCore({
 
       {groups}
 
-      <h3 className="text-sm font-semibold">{tr("rooms_public", undefined, "Public rooms")}</h3>
+      {/* Refresh where the list is: a button with its name, big enough for a thumb, and how old
+          the list is. A page saved to a phone's Home Screen has no browser reload. */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">{tr("rooms_public", undefined, "Public rooms")}</h3>
+          {ago != null && (
+            <p className={`text-xs ${muted}`} data-testid={`${testId}-updated`}>
+              {ago === 0 ? tr("rooms_updated_now", undefined, "Updated just now") : tr("rooms_updated_min", { n: ago }, `Updated ${ago} min ago`)}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium ${
+            dark ? "bg-white/10 active:bg-white/20" : "border border-[var(--color-border)] hover:bg-[var(--color-surface)]"
+          }`}
+          onClick={refresh}
+          aria-busy={busy}
+          data-testid={`${testId}-refresh`}
+        >
+          <RefreshCw size={16} className={busy || spin ? "animate-spin" : ""} aria-hidden />
+          {tr("rooms_refresh", undefined, "Refresh")}
+        </button>
+      </div>
       {list === null && <p className={`text-sm ${muted}`}>{tr("rooms_loading", undefined, "Looking for rooms…")}</p>}
       {typeof list === "string" && (
         <div className="space-y-2" data-testid={`${testId}-miss`} data-why={list}>
           <p className={`text-sm ${muted}`}>{hubMissText(tr, list)}</p>
           {list === "unreachable" && (
-            <button type="button" className={chip(false)} onClick={() => void load(q, false)}>
+            <button type="button" className={chip(false)} onClick={refresh}>
               {tr("join_retry", undefined, "Try again")}
             </button>
           )}
@@ -279,6 +354,7 @@ export function RoomsBrowserCore({
                     {tr("rooms_got_invite", undefined, "Got an invite? Join with a code/link")}
                   </button>
                 )}
+                {emptyExtra}
               </div>
             </>
           )}

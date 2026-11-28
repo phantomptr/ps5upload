@@ -35,6 +35,8 @@
 //!   for the console it was for, also with Play Together closed while that console is being played
 //!   (opened for the ask, closed again unless the host lets them in); refused `"friend"` (a pass
 //!   this engine doesn't know), `"slow_down"` (asked again within 20 s) or `"not_playing"`.
+//!   `"pass": pass` (13.0.2) only says who this is, beside an invite, a code or a nearby ask: the
+//!   host's ask then shows "Played with you before" (`friend` in the views); never a way in.
 //!   `"inbox": {"room", "hub"}` names the guest app's waiting room on the hub (for the host's
 //!   "Send invite to <friend>'s PS5").
 //! * guest → engine: binary pad frames ([`parse_pad`]), `{"ping": t}` (answered `{"pong": t}`),
@@ -165,6 +167,40 @@ const ACCEL_MAX: f32 = 16.0;
 const MOTION_ABSURD: f32 = 1e5;
 
 // ── Guest pad frames ─────────────────────────────────────────────────────────────────────────────
+
+/// One guest's input as far as this engine can follow it, for a bug report. A friend whose presses
+/// do nothing on the TV ("Who's using this controller?" on a PS5 on 4.03) is either sending
+/// nothing pressed (`pressed` 0: their page or app holds the input back), held back here
+/// (`x_held`: ✕ with no move first), refused by the console (`refused`, `err`), or taken by it
+/// (`taken`) and still not acted on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PadTrace {
+    /// Pad states from the guest with a button down (the left stick pushed far counts as the
+    /// d-pad).
+    pressed: u64,
+    /// The buttons (libScePad's bits) of the last such state.
+    last_buttons: u32,
+    /// ✕ presses held back while the TV may offer the host's user.
+    x_held: u64,
+    /// States the helper put on the pad, and those the console refused, with the last refusal's
+    /// errno ([`link::Event::Io`]).
+    taken: u64,
+    refused: u64,
+    err: Option<i32>,
+}
+
+impl PadTrace {
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "pressed": self.pressed,
+            "last_buttons": format!("{:#x}", self.last_buttons),
+            "x_held": self.x_held,
+            "taken": self.taken,
+            "refused": self.refused,
+            "err": self.err,
+        })
+    }
+}
 
 /// A guest's binary pad frame: `[0x01][u32 LE seq][u32 LE buttons][u8 lx ly rx ry l2 r2]
 /// [u8 ntouch][ntouch × (u8 id, u16 LE x, u16 LE y)]` and optionally `[0x02][6 × f32 LE: gyro
@@ -1194,6 +1230,9 @@ pub(crate) struct Guest {
     /// limits how fast a guest's page sends pad states.
     ps_log: LogGate,
     cross_log: LogGate,
+    /// For a bug report on "nothing moves on the TV": what of the guest's input reached this
+    /// engine and what the console did with it ([`PadTrace`]).
+    trace: PadTrace,
     /// The PS5 ended the host's stream while they picked a user on the TV: most likely they picked
     /// the host's own ([`Party::blame_pick`]). Their page says so from then on.
     took_host: bool,
@@ -1253,6 +1292,16 @@ pub(crate) struct Meta {
     /// The id of the friend pass they hold here (join_friends.rs): the one they came with (Play
     /// again) or the one they were given once let in. A remove or block takes it back.
     pub friend: Option<String>,
+    /// They showed a valid friend pass in this hello (join_friends.rs): the only proof that they
+    /// played here before, and what the host's ask shows with it ("Played with you before").
+    /// Never set from a name, a device tag or a word in the hello.
+    pub proof: Option<crate::join_friends::Proof>,
+    /// No proof, and their name reads the same as a friend's of this console (that friend's
+    /// name): the ask says "Not the Sam you played with".
+    pub like_friend: Option<String>,
+    /// Play Together was closed and opened for this ask (Play again): the host answers it,
+    /// whatever "People you've played with get in without asking" says.
+    pub opened_for_ask: bool,
 }
 
 impl Meta {
@@ -1263,6 +1312,14 @@ impl Meta {
     /// the host's profile, PS & Create blocked.
     fn stranger(&self) -> bool {
         self.via().stranger() || self.group_stranger
+    }
+    /// The proof for `console`'s room (a pass is for one console), as the views show it: null
+    /// without one.
+    fn proof_json(&self, console: &str) -> serde_json::Value {
+        match &self.proof {
+            Some(p) if p.console == host_key(console) => p.json(),
+            _ => serde_json::Value::Null,
+        }
     }
 }
 
@@ -1522,6 +1579,9 @@ pub(crate) enum Effect {
         tag: Option<String>,
         came: &'static str,
         played_s: u64,
+        /// Their friend pass's id and the game the room showed (join_friends.rs `played`).
+        friend: Option<String>,
+        game: Option<String>,
     },
 }
 
@@ -1772,6 +1832,7 @@ impl Party {
             cross_open: false,
             ps_log: LogGate::default(),
             cross_log: LogGate::default(),
+            trace: PadTrace::default(),
             took_host: false,
             plays_as: None,
             seat: None,
@@ -1883,6 +1944,7 @@ impl Party {
     fn leave(&mut self, id: u64, why: &'static str, now: Instant) -> Vec<Effect> {
         let mut fx = Vec::new();
         self.room.ready_gone(id, now);
+        let game = self.room.game.as_ref().map(|x| x.title.clone());
         let Some(g) = self.guest_mut(id) else {
             return fx;
         };
@@ -1926,6 +1988,8 @@ impl Party {
             tag: g.meta.tag.clone(),
             came: g.meta.via().word(),
             played_s: played.as_secs(),
+            friend: g.meta.friend.clone(),
+            game,
         });
         let s = &g.stats;
         let n = s.rtt_n.load(Ordering::Relaxed);
@@ -1946,7 +2010,7 @@ impl Party {
             )
         });
         fx.push(Effect::Log(format!(
-            "join: Player {} left ({why}) after {}s: rtt avg {} ms, max {} ms; {} pictures skipped to a keyframe{}; {} pad frames; {}{udp}",
+            "join: Player {} left ({why}) after {}s: rtt avg {} ms, max {} ms; {} pictures skipped to a keyframe{}; {} pad frames ({} with a button down, {} ✕ held back; the console took {} states, refused {}{}); {}{udp}",
             g.player,
             now.duration_since(g.joined_at).as_secs(),
             avg.map(|a| a.to_string()).unwrap_or_else(|| "?".into()),
@@ -1958,6 +2022,14 @@ impl Party {
                 )
             }),
             s.pad_frames.load(Ordering::Relaxed),
+            g.trace.pressed,
+            g.trace.x_held,
+            g.trace.taken,
+            g.trace.refused,
+            g.trace
+                .err
+                .map(|e| format!(", last errno {e}"))
+                .unwrap_or_default(),
             s.page_line(),
         )));
         fx
@@ -2041,6 +2113,10 @@ impl Party {
     fn saw_input(&mut self, id: u64, buttons: u32, now: Instant) -> Option<String> {
         let block = self.settings.block_system_buttons;
         let g = self.guests.iter_mut().find(|g| g.id == id && g.active())?;
+        if buttons != 0 {
+            g.trace.pressed += 1;
+            g.trace.last_buttons = buttons;
+        }
         let ps = buttons & vpad::button::PS != 0;
         let new_ps = ps && !g.ps_down;
         g.ps_down = ps;
@@ -2105,6 +2181,7 @@ impl Party {
             ));
         }
         if new_press {
+            g.trace.x_held += 1;
             return g.cross_log.pass(now).map(|skipped| {
                 format!(
                     "join: Player {player}'s ✕ held back: no move since the TV offered a user (the host's own comes first){}",
@@ -2391,6 +2468,10 @@ impl Party {
                     "came": g.meta.via().word(),
                     "tag": g.meta.tag,
                     "from_rooms": g.meta.stranger(),
+                    // Proven by a friend pass in their hello ({since_unix, last_unix, game}), else
+                    // null; and the friend whose name theirs reads like, without that proof.
+                    "friend": g.meta.proof_json(&self.console),
+                    "like_friend": g.meta.like_friend,
                     "proto": g.meta.proto,
                     "caps": g.meta.caps,
                     // Many controllers: the first player's id for everyone from one PS5.
@@ -2422,6 +2503,11 @@ impl Party {
                 "password_ok": a.meta.password_ok,
                 "rtt_hint": a.meta.rtt_hint,
                 "from_rooms": a.meta.stranger(),
+                // "Played with you before": only a valid friend pass in the hello makes it
+                // ({since_unix, last_unix, game}); null for everyone else, whatever they say.
+                "friend": a.meta.proof_json(&self.console),
+                // No pass, and the name reads like a friend's: "Not the Sam you played with".
+                "like_friend": a.meta.like_friend,
                 // Another controller of a PS5 already in: its group, and everyone from that PS5
                 // (the host's "Let all from that PS5 in" is `allow: "group"`).
                 "group": a.meta.group,
@@ -2509,6 +2595,8 @@ impl Party {
                     // Seated in a chosen profile (never its name or id), or why not.
                     "seated": g.plays_as.is_some(),
                     "seat_note": g.seat_note,
+                    // What of their input got here, and what the console did with it.
+                    "pad": g.trace.json(),
                 })
             })
             .collect();
@@ -2712,7 +2800,12 @@ fn apply(console: &str, fx: Vec<Effect>) {
                 tag,
                 came,
                 played_s,
+                friend,
+                game,
             } => {
+                if let Some(f) = friend {
+                    crate::join_friends::played(&f, game.as_deref());
+                }
                 let at = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -3034,6 +3127,43 @@ fn on_link_event(console: &str, ev: link::Event) {
                     ))]
                 }
                 _ => Vec::new(),
+            }
+        }
+        link::Event::Io {
+            slot,
+            taken,
+            refused,
+            err,
+        } => {
+            let Some(g) = p
+                .guests
+                .iter_mut()
+                .find(|g| g.active() && g.player == slot)
+            else {
+                return Vec::new();
+            };
+            let first_refusal = refused > 0 && g.trace.refused == 0;
+            let first_taken = taken > 0 && g.trace.taken == 0 && refused == 0;
+            g.trace.taken = taken;
+            g.trace.refused = refused;
+            if err.is_some() {
+                g.trace.err = err;
+            }
+            let errno = err.map(|e| format!(" (errno {e})")).unwrap_or_default();
+            if first_refusal {
+                vec![Effect::Log(format!(
+                    "join: the PS5 refused Player {slot}'s controller input{errno}: their presses do nothing on the TV ({taken} states taken, {refused} refused)"
+                ))]
+            } else if first_taken {
+                vec![Effect::Log(format!(
+                    "join: the PS5 took Player {slot}'s first controller input"
+                ))]
+            } else if refused > 0 {
+                vec![Effect::Log(format!(
+                    "join: Player {slot}'s controller input: {taken} states taken, {refused} refused by the PS5{errno}"
+                ))]
+            } else {
+                Vec::new()
             }
         }
         link::Event::Lost { slot } => {
@@ -3569,6 +3699,11 @@ struct Hello {
     /// A friend pass: asks to play again (join_friends.rs), also with Play Together closed.
     #[serde(default)]
     again: Option<String>,
+    /// A friend pass shown only to say who this is (13.0.2): beside an invite, a code or a
+    /// nearby ask. Never a way in and never a reason to refuse; the host's ask then says
+    /// "Played with you before".
+    #[serde(default)]
+    pass: Option<String>,
     /// The guest app's waiting room on the hub, `{"room", "hub"}` (join_friends.rs).
     #[serde(default)]
     inbox: Option<serde_json::Value>,
@@ -3645,7 +3780,8 @@ fn clean_name(n: Option<&str>) -> String {
     let n: String = n
         .unwrap_or("")
         .chars()
-        .filter(|c| !c.is_control())
+        // No hidden direction marks either: a name must read as it is typed (not as the host's).
+        .filter(|c| !c.is_control() && !crate::join_chat::invisible(*c))
         .take(32)
         .collect();
     n.trim().to_string()
@@ -3807,6 +3943,9 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         own: socket.net().is_none() && own_device(&client, ip),
         me: false,
         friend: None,
+        proof: None,
+        like_friend: None,
+        opened_for_ask: false,
     };
     // Many controllers: this socket carries no picture or sound (the first player's does).
     let media = hello.media != Some(false);
@@ -3896,6 +4035,20 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         .again
         .as_deref()
         .filter(|p| !p.is_empty() && admit.is_none());
+    // A pass shown to say who this is (`pass`, or `again` beside an invite or a code, which is
+    // then the way in): the host is asked as for anyone coming that way, and the ask says they
+    // played here before. Not counted as an ask, never a refusal, and no second pass is made.
+    let with_invite = hello.invite.as_deref().is_some_and(|k| !k.is_empty())
+        || hello.code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let shown = hello
+        .pass
+        .as_deref()
+        .or(again.filter(|_| with_invite))
+        .filter(|p| !p.is_empty() && admit.is_none() && hello.group.is_none());
+    if let Some(k) = shown.and_then(crate::join_friends::identify) {
+        meta.friend = Some(k.id);
+        meta.proof = Some(k.proof);
+    }
     let mut name = name;
     let mut again_refused = None;
     // Many controllers: another player of a PS5 already in, proven by that player's token.
@@ -3921,6 +4074,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                     name = k.name;
                 }
                 meta.friend = Some(k.id);
+                meta.proof = Some(k.proof);
                 Some(Entry::Again(k.console))
             }
             Err(crate::join_friends::AgainErr::SlowDown) => {
@@ -3965,6 +4119,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                     );
                 }
                 meta.via = Some(crate::join_room::Via::Again);
+                meta.opened_for_ask = opened;
                 let r = ask(
                     &mut socket,
                     Entry::Again(console.clone()),
@@ -4066,14 +4221,17 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
     // never a stranger from the public Rooms list (or one playing beside one), whom the host let
     // in for this game only. The pass's id stays on the guest: a remove or block takes it back.
     let key = host_key(&console);
-    let stranger = with_party(&key, |p| {
+    // (stranger, already holds a pass for this console's room: the one they showed)
+    let (stranger, holds) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id)
-            .is_none_or(|g| g.meta.stranger())
+            .map_or((true, false), |g| {
+                (g.meta.stranger(), g.meta.friend.is_some())
+            })
     })
-    .unwrap_or(true);
-    let friend = (hello.remember && !by_again && hello.resume.is_none() && !stranger)
+    .unwrap_or((true, false));
+    let friend = (hello.remember && !by_again && !holds && hello.resume.is_none() && !stranger)
         .then(|| crate::join_friends::issue(&console, &name, inbox))
         .flatten()
         .map(|(fid, pass)| {
@@ -4573,7 +4731,9 @@ async fn ask<S: GuestSocket>(
     if matches!(entry, Entry::Code(_)) && !code_tries_left(ip, now) {
         return Some(Admit::Refused("slow_down"));
     }
-    let friend = matches!(entry, Entry::Again(_));
+    // Gets in without the host's answer only with a valid pass (Entry::Again is made from nothing
+    // else) for a room that was already open: one opened for this ask always asks.
+    let friend = matches!(entry, Entry::Again(_)) && !meta.opened_for_ask;
     let found = with_parties(|m| {
         if let Entry::Group(console, _) = &entry {
             return m
@@ -4714,6 +4874,26 @@ async fn ask<S: GuestSocket>(
     };
     let household = household_ps5(client, ip);
     let away = host_device_away(&console);
+    // A pass is for one console's room: no proof in another's, and it is not this guest's pass
+    // here (a remove takes back only a pass of this room; a new one may be given).
+    if meta.proof.as_ref().is_some_and(|p| p.console != key) {
+        meta.proof = None;
+        meta.friend = None;
+    }
+    // No proof, and a name that reads like a friend's, from a way in where anyone can type a
+    // name (Rooms, Friends, Nearby): the host is told. Not for an invite (the host handed it to
+    // someone), the host's own device, or another controller of a PS5 already in.
+    if meta.proof.is_none()
+        && !meta.own
+        && matches!(
+            via,
+            crate::join_room::Via::Rooms
+                | crate::join_room::Via::Friends
+                | crate::join_room::Via::Nearby
+        )
+    {
+        meta.like_friend = crate::join_friends::named_like(&console, &name);
+    }
     let id = next_id();
     let (tx, rx) = oneshot::channel();
     let queued = with_party(&key, |p| {
@@ -5778,6 +5958,7 @@ fn state_json(console: &str) -> serde_json::Value {
                 .into();
             // Play Rooms chat and voice under `room` (join_comms.rs); last, it adds to what is there.
             crate::join_comms::extend_state(&c, &mut v);
+            v["room_saved"] = room_api::saved_view(&settings());
             v
         }
         None => serde_json::json!({
@@ -5789,6 +5970,8 @@ fn state_json(console: &str) -> serde_json::Value {
             "guests": [],
             "pending": [],
             "settings": settings_view(&settings()),
+            // What the next room opens with (kept): "Create a Play Room" shows it.
+            "room_saved": room_api::saved_view(&settings()),
             "max_guests": MAX_GUESTS,
             "guest_profiles": seat_profiles(console),
         }),
@@ -5873,6 +6056,8 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                     "password_ok": a.meta.password_ok,
                     "rtt_hint": a.meta.rtt_hint,
                     "from_rooms": a.meta.stranger(),
+                    "friend": a.meta.proof_json(&p.console),
+                    "like_friend": a.meta.like_friend,
                     "group": a.meta.group,
                     "players": p.ask_players(a),
                     "own": a.meta.own,
@@ -5903,6 +6088,8 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                     "came": g.meta.via().word(),
                     "tag": g.meta.tag,
                     "from_rooms": g.meta.stranger(),
+                    "friend": g.meta.proof_json(&p.console),
+                    "like_friend": g.meta.like_friend,
                     "group": p.group_of(g),
                     "own": g.meta.own,
                 })
@@ -6124,7 +6311,8 @@ pub(crate) async fn open_party(addr: &str) -> Result<(), OpenErr> {
             }
         }
     }
-    let host_name = crate::mesh_api::device_name();
+    // The host's name in rooms: theirs, never the machine's (join_room.rs `host_player`).
+    let host_name = crate::join_room::host_player_now(&settings().room);
     let created = with_parties(|m| {
         if m.contains_key(&key) {
             return false;
@@ -7011,7 +7199,21 @@ pub(crate) mod link {
         /// The helper read who sits in Player `slot`'s pad (13.0 helpers, `vpad.hb`): a user other
         /// than the one it was made for (a pick), once per change.
         Owner { slot: u8, user: Option<u32> },
+        /// What the console did with Player `slot`'s states so far: put on the pad (`taken`) or
+        /// refused (`refused`, `err` the last refusal's errno when the helper said it). Told on
+        /// the first state taken, on every refusal at most every [`IO_TELL_EVERY`], and that
+        /// often while the counts change.
+        Io {
+            slot: u8,
+            taken: u64,
+            refused: u64,
+            err: Option<i32>,
+        },
     }
+
+    /// How often [`Event::Io`] is told at most while the counts change (the first state taken
+    /// and the first refusal are told at once).
+    pub(crate) const IO_TELL_EVERY: Duration = Duration::from_secs(10);
 
     pub(crate) type EventFn = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -7138,6 +7340,12 @@ pub(crate) mod link {
         owner_seen: Option<bool>,
         out_due: Instant,
         out_fast_until: Instant,
+        /// States the console took and refused (the last refusal's errno), and when they were
+        /// last told ([`Event::Io`]) and as what.
+        taken: u64,
+        refused: u64,
+        err: Option<i32>,
+        io_told: Option<(Instant, u64, u64)>,
     }
 
     impl Slot {
@@ -7164,7 +7372,34 @@ pub(crate) mod link {
                 owner_seen: None,
                 out_due: now,
                 out_fast_until: now,
+                taken: 0,
+                refused: 0,
+                err: None,
+                io_told: None,
             }
+        }
+
+        /// [`Event::Io`] when due: the first state taken, the first refusal, else at most every
+        /// [`IO_TELL_EVERY`] while the counts change.
+        fn io_due(&mut self, slot: u8, now: Instant) -> Option<Event> {
+            let due = match self.io_told {
+                None => true,
+                Some((_, _, 0)) if self.refused > 0 => true,
+                Some((at, t, r)) => {
+                    (t, r) != (self.taken, self.refused)
+                        && now.saturating_duration_since(at) >= IO_TELL_EVERY
+                }
+            };
+            if !due {
+                return None;
+            }
+            self.io_told = Some((now, self.taken, self.refused));
+            Some(Event::Io {
+                slot,
+                taken: self.taken,
+                refused: self.refused,
+                err: self.err,
+            })
         }
 
         /// What an open of this pad answers.
@@ -7467,7 +7702,12 @@ pub(crate) mod link {
                         self.ok();
                         for it in items {
                             let err = a.failed.iter().find(|f| f.slot == it.slot);
-                            self.sent(it, err.map(|f| f.err.as_str()), now);
+                            self.sent(
+                                it,
+                                err.map(|f| f.err.as_str()),
+                                err.and_then(|f| f.code),
+                                now,
+                            );
                         }
                     }
                     Ok(Some(a)) if a.err.as_deref() == Some(ERR_BAD_REQUEST) => {
@@ -7480,11 +7720,16 @@ pub(crate) mod link {
                             return;
                         }
                     }
-                    Ok(Some(a)) if items.len() == 1 && slot_refusal(a.err.as_deref()) => {
-                        // one state (`vpad.state`) refused for its pad alone
+                    Ok(Some(a))
+                        if items.len() == 1
+                            && (slot_refusal(a.err.as_deref())
+                                || a.err.as_deref() == Some(vpad::ERR_FAILED)) =>
+                    {
+                        // one state (`vpad.state`) refused for its pad alone (the console's
+                        // insert failing is about that pad too, not the helper)
                         self.ok();
                         if let Some(it) = items.into_iter().next() {
-                            self.sent(it, a.err.as_deref(), now);
+                            self.sent(it, a.err.as_deref(), a.code, now);
                         }
                     }
                     Ok(Some(_)) | Ok(None) => {
@@ -7581,8 +7826,10 @@ pub(crate) mod link {
         }
 
         /// The helper's answer for one state: `err` its refusal of that item (None: taken).
-        fn sent(&mut self, it: StateItem, err: Option<&str>, now: Instant) {
-            let Some(s) = self.slots.get_mut(&it.slot) else {
+        /// `code`: the errno of a `vpad_failed` refusal, when the helper said it.
+        fn sent(&mut self, it: StateItem, err: Option<&str>, code: Option<i32>, now: Instant) {
+            let slot = it.slot;
+            let Some(s) = self.slots.get_mut(&slot) else {
                 return;
             };
             match err {
@@ -7590,6 +7837,20 @@ pub(crate) mod link {
                     s.seq = it.seq;
                     s.io.commit(it.state, now);
                     s.last_call = now;
+                    s.taken += 1;
+                }
+                Some(vpad::ERR_FAILED) => {
+                    // The pad is there but the console would not take this state (its insert
+                    // failed). Opening it again only resumes the same pad and fails the same way
+                    // (each refusal was a reopen before, and nothing said why): counted and told
+                    // instead, and let go like an unreadable one (the guest's next change goes).
+                    s.seq = it.seq;
+                    s.io.commit(it.state, now);
+                    s.last_call = now;
+                    s.refused += 1;
+                    if code.is_some() {
+                        s.err = code;
+                    }
                 }
                 Some(e) if e == ERR_BAD_REQUEST => {
                     // a state it cannot read is let go (the guest's next change goes) rather
@@ -7603,6 +7864,9 @@ pub(crate) mod link {
                     s.opened = false;
                     s.bind_again();
                 }
+            }
+            if let Some(ev) = s.io_due(slot, now) {
+                (self.events)(ev);
             }
         }
 
@@ -7618,19 +7882,20 @@ pub(crate) mod link {
                     match self.port.states(&self.host, std::slice::from_ref(&it)) {
                         Ok(Some(a)) if a.ok => {
                             let err = a.failed.iter().find(|f| f.slot == it.slot);
+                            let code = err.and_then(|f| f.code);
                             let err = err.map(|f| f.err.clone());
-                            self.sent(it, err.as_deref(), now);
+                            self.sent(it, err.as_deref(), code, now);
                         }
                         Ok(Some(a)) if a.err.as_deref() == Some(ERR_BAD_REQUEST) => {
                             if tries == 1 && it.state.motion.is_some() {
                                 it.state.motion = None;
                                 continue;
                             }
-                            self.sent(it, Some(ERR_BAD_REQUEST), now);
+                            self.sent(it, Some(ERR_BAD_REQUEST), None, now);
                         }
                         Ok(Some(a)) => {
                             let err = a.err.unwrap_or_else(|| "refused".into());
-                            self.sent(it, Some(&err), now);
+                            self.sent(it, Some(&err), a.code, now);
                         }
                         Ok(None) | Err(_) => return false,
                     }
@@ -9776,6 +10041,8 @@ mod tests {
         busy: Mutex<Vec<u8>>,
         /// states answer this slot as not open
         not_open: Mutex<Option<u8>>,
+        /// the console refuses this slot's states (its insert fails with this errno)
+        insert_fails: Mutex<Option<(u8, i32)>>,
         /// states refuse a whole batch holding this slot (an item it cannot read)
         unreadable: Mutex<Option<u8>>,
         /// opens are refused with this (the helper says no, for a pad it had)
@@ -9936,6 +10203,18 @@ mod tests {
                     failed.push(SlotFailure {
                         slot: it.slot,
                         err: "vpad_not_open".into(),
+                        code: None,
+                    });
+                } else if let Some((_, code)) = self
+                    .insert_fails
+                    .lock()
+                    .unwrap()
+                    .filter(|(s, _)| *s == it.slot)
+                {
+                    failed.push(SlotFailure {
+                        slot: it.slot,
+                        err: vpad::ERR_FAILED.into(),
+                        code: Some(code),
                     });
                 } else {
                     self.states.lock().unwrap().push(it.clone());
@@ -10345,6 +10624,79 @@ mod tests {
         // the new pad gets the latest state, its seq from 1 again
         let last = f.states().last().unwrap().clone();
         assert_eq!((last.state.buttons, last.seq), (0x40, 1));
+    }
+
+    /// A console that will not take a pad's states (reported on 4.03: nothing a friend presses
+    /// moves "Who's using this controller?"): the pad is not opened again for each refusal (that
+    /// only resumed the same pad, with nothing said), the refusals are counted with the errno and
+    /// told, and a state the console takes again counts as taken.
+    #[test]
+    fn a_state_the_console_refuses_is_counted_not_reopened() {
+        let f = Arc::new(FakeHelper::default());
+        let (mut st, ev) = link_with(&f);
+        let t = Instant::now();
+        open_slot_t(&mut st, 2, "a", t);
+        let opens = |f: &FakeHelper| f.log().iter().filter(|l| l.starts_with("open")).count();
+        let before = opens(&f);
+        *f.insert_fails.lock().unwrap() = Some((2, -22));
+        for (i, b) in [0x10u32, 0, 0x4000].into_iter().enumerate() {
+            let at = t + Duration::from_millis(100 * i as u64);
+            st.on_cmd(
+                Cmd::State {
+                    slot: 2,
+                    token: "a".into(),
+                    state: st_(b),
+                },
+                at,
+            );
+            st.tick(at);
+        }
+        let at = t + Duration::from_secs(1);
+        st.tick(at);
+        assert_eq!(opens(&f), before, "no reopen for a refused state");
+        assert_eq!(reopens(&ev), 0);
+        let io: Vec<(u64, u64, Option<i32>)> = ev
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Io {
+                    taken,
+                    refused,
+                    err,
+                    ..
+                } => Some((*taken, *refused, *err)),
+                _ => None,
+            })
+            .collect();
+        // the first refusal is told at once, then no more than every IO_TELL_EVERY
+        assert_eq!(io, vec![(0, 1, Some(-22))]);
+        // the console takes them again: the next state counts, told once the gap has passed
+        *f.insert_fails.lock().unwrap() = None;
+        let later = t + link::IO_TELL_EVERY + Duration::from_secs(1);
+        st.on_cmd(
+            Cmd::State {
+                slot: 2,
+                token: "a".into(),
+                state: st_(0x20),
+            },
+            later,
+        );
+        st.tick(later);
+        assert_eq!(f.states().last().unwrap().state.buttons, 0x20);
+        let last = match ev.lock().unwrap().last() {
+            Some(Event::Io {
+                taken,
+                refused,
+                err,
+                ..
+            }) => Some((*taken, *refused, *err)),
+            _ => None,
+        };
+        assert!(
+            matches!(last, Some((1, refused, Some(-22))) if refused >= 2),
+            "{last:?}"
+        );
     }
 
     // ── "Guests play as" (the host's chosen profile per player) ──
@@ -12274,13 +12626,27 @@ mod tests {
         sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(sam);
 
-        // Without asking for one: none.
+        // The first ask the host sees, once it is there.
+        let first_ask = || async {
+            for _ in 0..200 {
+                let s = host_state(console).await;
+                if let Some(a) = s["pending"].as_array().and_then(|a| a.first()) {
+                    return a.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no ask in time");
+        };
+
+        // Without asking for one: none. And nothing says Kim played here before.
         let mut kim = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Kim"}}),
         )
         .await;
         assert_eq!(next(&mut kim).await["stage"], "asking");
+        let a = first_ask().await;
+        assert!(a["friend"].is_null(), "no pass, no proof: {a}");
         allow_next(console, true).await;
         let j = next(&mut kim).await;
         assert_eq!(j["stage"], "joined", "{j}");
@@ -12288,17 +12654,64 @@ mod tests {
         kim.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(kim);
 
-        // The host closes Play Together; Sam asks again with the pass and no name: it opens for
-        // the ask and, people you've played with getting in without asking (Play Rooms' default,
-        // scenario audit), lets them straight in by Sam's name.
-        close_party(console);
-        assert_eq!(open_playing_count(), 0);
+        // Sam comes back with a new invite and shows the pass with it: the invite asks the host
+        // as always, the ask says Sam played here before, and no second pass is made.
+        let mut sam = guest(
+            &url,
+            serde_json::json!({"hello": {"invite": key, "name": "Sam", "remember": true, "again": pass}}),
+        )
+        .await;
+        assert_eq!(next(&mut sam).await["stage"], "asking");
+        let a = first_ask().await;
+        assert_eq!(a["came"], "invite", "{a}");
+        assert!(a["friend"]["since_unix"].as_u64().is_some(), "{a}");
+        allow_next(console, true).await;
+        let j = next(&mut sam).await;
+        assert_eq!(j["stage"], "joined", "{j}");
+        assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
+        sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
+        drop(sam);
+        // Somebody else's made-up pass beside the invite proves nothing.
+        let mut eve = guest(
+            &url,
+            serde_json::json!({"hello": {"invite": key, "name": "Sam", "pass": "B".repeat(43)}}),
+        )
+        .await;
+        assert_eq!(next(&mut eve).await["stage"], "asking");
+        let a = first_ask().await;
+        assert!(a["friend"].is_null(), "{a}");
+        allow_next(console, false).await;
+        assert_eq!(next(&mut eve).await["why"], "denied");
+        drop(eve);
+
+        // The room is open and people you've played with get in without asking (Play Rooms'
+        // default): Sam's pass, with no name, lets them straight in by Sam's name.
+        tokio::time::sleep(crate::join_friends::AGAIN_GAP).await;
         let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
         let j = next(&mut sam).await;
         let s = host_state(console).await;
         assert_eq!(s["guests"][0]["name"], "Sam", "{s}");
+        assert!(s["guests"][0]["friend"].is_object(), "{s}");
         assert_eq!(j["stage"], "joined", "{j}");
         assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
+        sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
+        drop(sam);
+
+        // The host closes Play Together; Sam asks again: it opens for the ask, and the host is
+        // asked whatever the switch says (nobody walks into a room that was closed). The ask
+        // says who it is.
+        close_party(console);
+        assert_eq!(open_playing_count(), 0);
+        tokio::time::sleep(crate::join_friends::AGAIN_GAP).await;
+        let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
+        assert_eq!(next(&mut sam).await["stage"], "asking");
+        let a = first_ask().await;
+        assert_eq!(a["came"], "again", "{a}");
+        assert_eq!(a["name"], "Sam", "{a}");
+        assert!(a["friend"].is_object(), "{a}");
+        allow_next(console, true).await;
+        let j = next(&mut sam).await;
+        assert_eq!(j["stage"], "joined", "{j}");
         sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(sam);
 

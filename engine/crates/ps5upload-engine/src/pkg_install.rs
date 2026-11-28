@@ -306,6 +306,10 @@ mod persist {
         id: String,
         parts: Vec<PathBuf>,
         part_sizes: Vec<u64>,
+        /// Each part's modified time when saved (empty: saved by an older version). A part
+        /// replaced by another file of the same size must not be served under the old session.
+        #[serde(default)]
+        part_mtimes: Vec<u64>,
         total_size: u64,
         content_id: String,
         title: String,
@@ -358,6 +362,7 @@ mod persist {
                 id: s.id.clone(),
                 parts: s.parts.clone(),
                 part_sizes: s.part_sizes.clone(),
+                part_mtimes: s.parts.iter().map(|p| mtime_unix(p)).collect(),
                 total_size: s.total_size,
                 content_id: s.content_id.clone(),
                 title: s.title.clone(),
@@ -386,6 +391,15 @@ mod persist {
 
     /// The saved sessions still worth serving: not past the session age limit, every part
     /// still present at its recorded size.
+    /// A file's modified time in seconds (0: unknown, which is never held against it).
+    fn mtime_unix(p: &std::path::Path) -> u64 {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs())
+    }
+
     pub(super) fn load() -> HashMap<String, InstallSession> {
         path().map(|p| load_from(&p)).unwrap_or_default()
     }
@@ -405,6 +419,11 @@ mod persist {
                     && s.parts.iter().zip(&s.part_sizes).all(|(p, &size)| {
                         std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == size)
                     })
+                    && (s.part_mtimes.len() != s.parts.len()
+                        || s.parts
+                            .iter()
+                            .zip(&s.part_mtimes)
+                            .all(|(p, &t)| t == 0 || mtime_unix(p) == t))
             })
             .map(|s| {
                 let session = InstallSession {

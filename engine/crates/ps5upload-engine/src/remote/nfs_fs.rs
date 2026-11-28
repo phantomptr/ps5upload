@@ -50,6 +50,10 @@ const CONNECT: Duration = Duration::from_secs(10);
 const MAX_RECORD: usize = 64 << 20;
 /// The most entries a folder listing takes: a server that never ends one isn't waited for.
 const MAX_LISTED: usize = 2_000_000;
+/// Bytes of READ calls a read keeps in flight on the connection.
+const READ_IN_FLIGHT: u64 = 4 << 20;
+/// Most READ calls one round of a read prepares; the rest of a long read follows in the next.
+const MAX_READS_PER_ROUND: usize = 256;
 
 fn status_text(s: u32) -> String {
     match s {
@@ -301,7 +305,7 @@ async fn dial(host: &str, port: u16) -> Result<TcpStream, RemoteError> {
     }
     .map_err(|e| RemoteError::Io(e.to_string()))?;
     bind_low(|a| socket.bind(a), addr.is_ipv4());
-    tokio::time::timeout(CONNECT, socket.connect(addr))
+    let stream = tokio::time::timeout(CONNECT, socket.connect(addr))
         .await
         .map_err(|_| {
             RemoteError::Unreachable(format!(
@@ -309,7 +313,11 @@ async fn dial(host: &str, port: u16) -> Result<TcpStream, RemoteError> {
                 CONNECT.as_secs()
             ))
         })?
-        .map_err(|e| RemoteError::Unreachable(format!("{host}:{port}: {e}")))
+        .map_err(|e| RemoteError::Unreachable(format!("{host}:{port}: {e}")))?;
+    // Calls are small and each waits for its reply: with Nagle's algorithm on, a call could sit
+    // in the send buffer until the server's delayed ACK (40 ms or more), every call (#992).
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
 }
 
 /// One RPC program over UDP: servers whose portmapper or mount service only speaks UDP. Each
@@ -451,11 +459,18 @@ impl Rpc {
             version,
             uid,
             gid,
-            next_xid: 0x5053_0000,
+            // A different start each connection: a server that remembers recent calls by
+            // (address, port, xid) must not answer a new call with an old reply.
+            next_xid: {
+                let mut b = [0u8; 2];
+                let _ = getrandom::fill(&mut b);
+                0x5053_0000 | u32::from(u16::from_be_bytes(b) & 0x7FFF)
+            },
         })
     }
 
-    async fn call(&mut self, proc: u32, args: &Xdr) -> Result<Vec<u8>, RemoteError> {
+    /// The call as one record, marked as the last fragment, ready to send in a single write.
+    fn record(&mut self, proc: u32, args: &Xdr) -> (u32, Vec<u8>) {
         let xid = self.next_xid;
         self.next_xid = self.next_xid.wrapping_add(1);
         let m = call_message(
@@ -467,13 +482,17 @@ impl Rpc {
             args,
         );
         let mark = 0x8000_0000u32 | m.0.len() as u32;
+        let mut out = Vec::with_capacity(4 + m.0.len());
+        out.extend_from_slice(&mark.to_be_bytes());
+        out.extend_from_slice(&m.0);
+        (xid, out)
+    }
+
+    async fn call(&mut self, proc: u32, args: &Xdr) -> Result<Vec<u8>, RemoteError> {
+        let (xid, record) = self.record(proc, args);
         let io = |e: std::io::Error| RemoteError::Io(format!("NFS: {e}"));
         let exchange = async {
-            self.stream
-                .write_all(&mark.to_be_bytes())
-                .await
-                .map_err(io)?;
-            self.stream.write_all(&m.0).await.map_err(io)?;
+            self.stream.write_all(&record).await.map_err(io)?;
             loop {
                 let record = self.read_record().await?;
                 if let Some(results) = parse_reply(&record, xid)
@@ -486,6 +505,58 @@ impl Rpc {
         tokio::time::timeout(STEP, exchange)
             .await
             .map_err(|_| RemoteError::Io("NFS: no answer after 30 s".to_string()))?
+    }
+
+    /// The calls sent back to back with up to `window` awaiting a reply at once, the results
+    /// in the order of `args`. Replies are matched to calls by xid, so a server that answers out
+    /// of order (several threads) is fine. One call at a time paid a full round trip for each,
+    /// which over Wi-Fi capped a read at a few MB/s (#992).
+    async fn call_pipelined(
+        &mut self,
+        proc: u32,
+        args: &[Xdr],
+        window: usize,
+    ) -> Result<Vec<Vec<u8>>, RemoteError> {
+        let window = window.max(1);
+        let mut results: Vec<Option<Vec<u8>>> = vec![None; args.len()];
+        let mut waiting: HashMap<u32, usize> = HashMap::new();
+        let (mut next, mut done) = (0usize, 0usize);
+        let io = |e: std::io::Error| RemoteError::Io(format!("NFS: {e}"));
+        while done < args.len() {
+            // Fill the window in one write.
+            let mut batch = Vec::new();
+            while next < args.len() && waiting.len() < window {
+                let (xid, record) = self.record(proc, &args[next]);
+                waiting.insert(xid, next);
+                batch.extend_from_slice(&record);
+                next += 1;
+            }
+            if !batch.is_empty() {
+                tokio::time::timeout(STEP, self.stream.write_all(&batch))
+                    .await
+                    .map_err(|_| RemoteError::Io("NFS: no answer after 30 s".to_string()))?
+                    .map_err(io)?;
+            }
+            let record = tokio::time::timeout(STEP, self.read_record())
+                .await
+                .map_err(|_| RemoteError::Io("NFS: no answer after 30 s".to_string()))??;
+            let Some(head) = record.get(..4) else {
+                continue;
+            };
+            let xid = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+            let Some(slot) = waiting.get(&xid).copied() else {
+                // A late reply to an earlier call: not ours.
+                continue;
+            };
+            if let Some(r) = parse_reply(&record, xid)
+                .map_err(|e| unavailable_in_context(e, self.program, self.port, ""))?
+            {
+                waiting.remove(&xid);
+                results[slot] = Some(r);
+                done += 1;
+            }
+        }
+        Ok(results.into_iter().map(Option::unwrap_or_default).collect())
     }
 
     async fn read_record(&mut self) -> Result<Vec<u8>, RemoteError> {
@@ -873,6 +944,9 @@ impl Inner {
             .await
             .roots
             .insert(export.to_string(), handle.clone());
+        // The server's read and write sizes, for any export: only a connection with its share
+        // set asked before, and one browsing the exports read 64 KiB per call (#992).
+        self.read_limits(&handle).await;
         Ok(handle)
     }
 
@@ -998,8 +1072,18 @@ impl Inner {
         }
         // As much as the server takes per request, up to 1 MiB.
         let pick = |max: u32, pref: u32| (if max != 0 { max } else { pref }).clamp(4096, 1 << 20);
-        *self.read_size.lock().await = pick(rtmax, rtpref);
-        *self.write_size.lock().await = pick(wtmax, wtpref);
+        let (read, write) = (pick(rtmax, rtpref), pick(wtmax, wtpref));
+        *self.read_size.lock().await = read;
+        *self.write_size.lock().await = write;
+        crate::engine_log::record(
+            "info",
+            format!(
+                "nfs: {}: reads of {} KiB, writes of {} KiB (server max {rtmax}/{wtmax})",
+                self.host,
+                read / 1024,
+                write / 1024
+            ),
+        );
     }
 
     async fn getattr(&self, handle: &[u8]) -> Result<Attr, RemoteError> {
@@ -1172,32 +1256,62 @@ impl Inner {
         listed
     }
 
+    /// READ calls pipelined on the NFS connection, with one reconnect when the server dropped
+    /// it (a READ gives the same answer twice).
+    async fn nfs_reads(&self, args: &[Xdr], window: usize) -> Result<Vec<Vec<u8>>, RemoteError> {
+        let mut s = self.state.lock().await;
+        match s.nfs.call_pipelined(READ, args, window).await {
+            Err(RemoteError::Io(_)) => {
+                s.nfs = Rpc::open(&self.host, self.port, NFS, 3, self.uid, self.gid).await?;
+                s.nfs.call_pipelined(READ, args, window).await
+            }
+            other => other,
+        }
+    }
+
     async fn read_at(&self, handle: &[u8], offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
-        let chunk = u64::from(*self.read_size.lock().await);
+        let chunk = u64::from(*self.read_size.lock().await).max(1);
+        // Calls in flight at once: about READ_IN_FLIGHT bytes, whatever the server's read size.
+        let window = (READ_IN_FLIGHT / chunk).clamp(2, 64) as usize;
         let mut out = Vec::with_capacity(len as usize);
         while (out.len() as u64) < len {
-            let at = offset + out.len() as u64;
-            let want = (len - out.len() as u64).min(chunk) as u32;
-            let args = Xdr::default().opaque(handle).u64(at).u32(want);
-            let reply = self.nfs_call(READ, args).await?;
-            let mut i = In::new(&reply);
-            let status = i.u32();
-            if status != 0 {
-                return Err(status_error("reading a file", status));
+            // The rest of the range as chunk-sized READs, sent together.
+            let mut asks = Vec::new();
+            let mut args = Vec::new();
+            let mut at = offset + out.len() as u64;
+            let end = offset + len;
+            while at < end && asks.len() < MAX_READS_PER_ROUND {
+                let want = (end - at).min(chunk) as u32;
+                asks.push(want);
+                args.push(Xdr::default().opaque(handle).u64(at).u32(want));
+                at += u64::from(want);
             }
-            post_op_attr(&mut i);
-            i.u32(); // count
-            let eof = i.u32() != 0;
-            let data = i.opaque(MAX_RECORD);
-            if i.bad {
-                return Err(RemoteError::Io("NFS: malformed read reply".to_string()));
-            }
-            let empty = data.is_empty();
-            // No more than was asked for, whatever the server sent: the copy writes what it
-            // is given, and a longer answer made a longer file.
-            out.extend_from_slice(&data[..data.len().min(want as usize)]);
-            if eof || empty {
-                break;
+            let replies = self.nfs_reads(&args, window).await?;
+            for (reply, want) in replies.iter().zip(asks) {
+                let mut i = In::new(reply);
+                let status = i.u32();
+                if status != 0 {
+                    return Err(status_error("reading a file", status));
+                }
+                post_op_attr(&mut i);
+                i.u32(); // count
+                let eof = i.u32() != 0;
+                let data = i.opaque(MAX_RECORD);
+                if i.bad {
+                    return Err(RemoteError::Io("NFS: malformed read reply".to_string()));
+                }
+                // No more than was asked for, whatever the server sent: the copy writes what it
+                // is given, and a longer answer made a longer file.
+                let got = data.len().min(want as usize);
+                out.extend_from_slice(&data[..got]);
+                if eof || got == 0 {
+                    return Ok(out);
+                }
+                if got < want as usize {
+                    // A short answer (allowed without EOF): the replies after it start past a
+                    // hole, so ask again from here.
+                    break;
+                }
             }
         }
         Ok(out)
@@ -1275,8 +1389,7 @@ impl NfsFs {
             .entries(if start.is_empty() { "/" } else { start })
             .await?;
         if !fs.inner.root.is_empty() {
-            let handle = fs.inner.mount(&fs.inner.root).await?;
-            fs.inner.read_limits(&handle).await;
+            fs.inner.mount(&fs.inner.root).await?;
         }
         Ok(fs)
     }
@@ -1298,7 +1411,14 @@ impl RemoteFile for NfsFile {
             return Ok(Vec::new());
         }
         let len = len.min(self.size - offset);
-        self.inner.read_at(&self.handle, offset, len).await
+        // On its own task, as the writer's calls are: a read dropped half way (a cancelled
+        // transfer, a parallel read that lost a race) must not leave half a reply on the shared
+        // connection for the next call to misread.
+        let inner = Arc::clone(&self.inner);
+        let handle = self.handle.clone();
+        tokio::spawn(async move { inner.read_at(&handle, offset, len).await })
+            .await
+            .map_err(|e| RemoteError::Io(format!("NFS: {e}")))?
     }
 }
 
@@ -2145,5 +2265,175 @@ mod tests {
         assert!(matches!(status_error("x", 13), RemoteError::Auth(_)));
         assert!(matches!(status_error("x", 17), RemoteError::Exists(_)));
         assert!(matches!(status_error("x", 28), RemoteError::Io(m) if m.contains("disk is full")));
+    }
+
+    /// A server that answers each call after a delay of its own, several at once and out of
+    /// order, like a NAS over Wi-Fi: one 128 KiB read size (FSINFO), one short answer.
+    #[derive(Clone)]
+    struct SlowFile {
+        data: Arc<Vec<u8>>,
+        waiting: Arc<std::sync::atomic::AtomicUsize>,
+        most_waiting: Arc<std::sync::atomic::AtomicUsize>,
+        read_sizes: Arc<std::sync::Mutex<BTreeSet<u32>>>,
+        short_once: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl SlowFile {
+        fn answer(&self, program: u32, proc: u32, args: &[u8]) -> (u32, Vec<u8>) {
+            let file_attr = |x: Xdr| {
+                x.u32(1) // a regular file
+                    .fixed(&[0; 16])
+                    .u64(self.data.len() as u64)
+                    .fixed(&[0; 56])
+            };
+            match (program, proc) {
+                (MOUNT, MNT) => (0, Xdr::default().u32(0).opaque(b"root").u32(0).0),
+                (NFS, FSINFO) => (
+                    0,
+                    Xdr::default()
+                        .u32(0)
+                        .u32(0) // no attributes
+                        .u32(128 * 1024) // rtmax
+                        .u32(64 * 1024)
+                        .u32(4096)
+                        .u32(128 * 1024)
+                        .u32(64 * 1024)
+                        .0,
+                ),
+                (NFS, LOOKUP) => (0, file_attr(Xdr::default().u32(0).opaque(b"file").u32(1)).0),
+                (NFS, GETATTR) => (0, file_attr(Xdr::default().u32(0)).0),
+                // An empty folder: no entries, the end.
+                (NFS, READDIRPLUS) => (
+                    0,
+                    Xdr::default().u32(0).u32(0).fixed(&[0; 8]).u32(0).u32(1).0,
+                ),
+                (NFS, READ) => {
+                    let mut i = In::new(args);
+                    i.opaque(64);
+                    let (at, want) = (i.u64() as usize, i.u32() as usize);
+                    self.read_sizes.lock().unwrap().insert(want as u32);
+                    let mut end = (at + want).min(self.data.len());
+                    if at == 3 * 128 * 1024
+                        && self
+                            .short_once
+                            .swap(false, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        end = at + 1000;
+                    }
+                    let eof = end == self.data.len();
+                    let r = Xdr::default()
+                        .u32(0)
+                        .u32(0)
+                        .u32((end - at) as u32)
+                        .u32(u32::from(eof))
+                        .opaque(&self.data[at..end]);
+                    (0, r.0)
+                }
+                _ => (0, Xdr::default().u32(NOT_SUPPORTED).0),
+            }
+        }
+
+        async fn tcp(self) -> u16 {
+            use std::sync::atomic::Ordering::SeqCst;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                while let Ok((s, _)) = listener.accept().await {
+                    let (mut rx, mut tx) = s.into_split();
+                    let (send, mut sent) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+                    tokio::spawn(async move {
+                        while let Some(r) = sent.recv().await {
+                            let mark = 0x8000_0000u32 | r.len() as u32;
+                            let mut out = mark.to_be_bytes().to_vec();
+                            out.extend_from_slice(&r);
+                            if tx.write_all(&out).await.is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        let mut head = [0u8; 4];
+                        while rx.read_exact(&mut head).await.is_ok() {
+                            let n = (u32::from_be_bytes(head) & 0x7FFF_FFFF) as usize;
+                            let mut call = vec![0u8; n];
+                            if rx.read_exact(&mut call).await.is_err() {
+                                return;
+                            }
+                            let now = me.waiting.fetch_add(1, SeqCst) + 1;
+                            me.most_waiting.fetch_max(now, SeqCst);
+                            let (me, send) = (me.clone(), send.clone());
+                            tokio::spawn(async move {
+                                let mut i = In::new(&call);
+                                let xid = i.u32();
+                                i.u32();
+                                i.u32();
+                                let (program, _v, proc) = (i.u32(), i.u32(), i.u32());
+                                i.u32();
+                                i.opaque(400);
+                                i.u32();
+                                i.opaque(400);
+                                // Odd calls take longer: their replies overtake.
+                                let ms = if xid % 2 == 1 { 30 } else { 10 };
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                let (accept, results) = me.answer(program, proc, &call[i.at..]);
+                                let mut r = Xdr::default()
+                                    .u32(xid)
+                                    .u32(1)
+                                    .u32(0)
+                                    .u32(0)
+                                    .u32(0)
+                                    .u32(accept);
+                                r.0.extend_from_slice(&results);
+                                me.waiting.fetch_sub(1, SeqCst);
+                                let _ = send.send(r.0);
+                            });
+                        }
+                    });
+                }
+            });
+            port
+        }
+    }
+
+    /// #992: a read was one call at a time, 64 KiB each, so every 64 KiB paid a full round trip
+    /// (1.5 MB/s from a NAS over a phone's Wi-Fi). Calls now go out together at the server's read
+    /// size, replies are matched in any order, and a short answer is asked again, not skipped.
+    #[tokio::test]
+    async fn a_read_keeps_many_calls_in_flight_at_the_servers_size() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let data: Vec<u8> = (0..(5 * 1024 * 1024 + 123))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let server = SlowFile {
+            data: Arc::new(data.clone()),
+            waiting: Arc::default(),
+            most_waiting: Arc::default(),
+            read_sizes: Arc::default(),
+            short_once: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let port = server.clone().tcp().await;
+        let fs = NfsFs::connect_via(&nfs_conn(port), closed_port().await)
+            .await
+            .unwrap();
+        let f = fs.open("/big.bin").await.unwrap();
+        assert_eq!(f.size(), data.len() as u64);
+        let started = std::time::Instant::now();
+        let all = f.read_at(0, f.size()).await.unwrap();
+        let took = started.elapsed();
+        assert!(all == data, "the bytes read back differ");
+        assert!(
+            !server.short_once.load(SeqCst),
+            "the short answer was never given"
+        );
+        let sizes = server.read_sizes.lock().unwrap().clone();
+        assert_eq!(sizes.iter().max(), Some(&(128 * 1024)), "{sizes:?}");
+        let most = server.most_waiting.load(SeqCst);
+        assert!(most >= 8, "only {most} calls were in flight at once");
+        // One at a time this is 41 calls of 10-30 ms each, about 800 ms.
+        assert!(took < Duration::from_millis(600), "took {took:?}");
+        // A read in the middle still returns exactly what was asked for.
+        let middle = f.read_at(300_000, 9).await.unwrap();
+        assert_eq!(middle, data[300_000..300_009]);
     }
 }

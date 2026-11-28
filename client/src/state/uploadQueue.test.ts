@@ -86,6 +86,7 @@ import { runPkgInstall, pkgLibraryStore } from "./pkgLibrary";
 import {
   registerInstallExecutor,
   registerInstallJobResolver,
+  runningInstallItem,
   type InstallResult,
 } from "./consoleQueueBridge";
 import { pkgQueue } from "./consoleQueueBridge";
@@ -786,6 +787,48 @@ describe("cancelItem (per-item cancel)", () => {
     finish = true;
     await vi.advanceTimersByTimeAsync(5_000);
     expect(byId("A1").status).toBe("done");
+    expect(byId("A2").status).toBe("pending");
+  });
+
+  it("cancelling a row started alone does not start the rows that were waiting", async () => {
+    addItem("192.168.1.10:9113", "A1");
+    addItem("192.168.1.10:9113", "A2");
+    mockedJobStatus.mockImplementation(async (jobId: string) => {
+      const cancelled = vi.mocked(jobCancel).mock.calls.some((c) => c[0] === jobId);
+      return { status: cancelled ? "failed" : "running" } as Awaited<ReturnType<typeof jobStatus>>;
+    });
+    vi.mocked(jobCancel).mockClear();
+
+    void useUploadQueueStore.getState().startHost("192.168.1.10", { onlyIds: [byId("A1").id] });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(byId("A1").status).toBe("running");
+    useUploadQueueStore.getState().cancelItem(byId("A1").id);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(mockedStartFile).toHaveBeenCalledTimes(1);
+    expect(byId("A2").status).toBe("pending");
+    expect(useUploadQueueStore.getState().runningHosts).toEqual({});
+  });
+
+  it("cancelling one row of a limited run goes on with the rest of that run only", async () => {
+    addItem("192.168.1.10:9113", "A1");
+    addItem("192.168.1.10:9113", "A2");
+    addItem("192.168.1.10:9113", "A3");
+    mockedJobStatus.mockImplementation(async (jobId: string) => {
+      const cancelled = vi.mocked(jobCancel).mock.calls.some((c) => c[0] === jobId);
+      return { status: cancelled ? "failed" : "running" } as Awaited<ReturnType<typeof jobStatus>>;
+    });
+    vi.mocked(jobCancel).mockClear();
+    mockedStartFile.mockReset().mockResolvedValueOnce("job-a1").mockResolvedValue("job-next");
+
+    void useUploadQueueStore
+      .getState()
+      .startHost("192.168.1.10", { onlyIds: [byId("A1").id, byId("A3").id] });
+    await vi.advanceTimersByTimeAsync(50);
+    useUploadQueueStore.getState().cancelItem(byId("A1").id);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(byId("A3").status).toBe("running");
     expect(byId("A2").status).toBe("pending");
   });
 
@@ -1546,6 +1589,21 @@ describe("install items", () => {
     await waitFor(
       () => useUploadQueueStore.getState().items.find((i) => i.id === q.id)?.status === "done",
     );
+  });
+
+  // #992: the task an install registers names the queue item running it, so its row in Activity
+  // and the task list can stop it. Only while it runs: a later install outside the queue gets none.
+  it("names the running install's item for its task while it runs, and not after", async () => {
+    const q = useUploadQueueStore.getState().enqueueInstall({
+      host,
+      request: { via: "stream", source: "/games/named.pkg" },
+      displayName: "N",
+    });
+    await waitFor(() => calls.length === 1);
+    expect(runningInstallItem(host)).toBe(q.id);
+    gate.get("/games/named.pkg")!({ ok: true });
+    await q.done;
+    await waitFor(() => runningInstallItem(host) === undefined);
   });
 
   it("sizes an install from the caller's size, and leaves an unknown one unknown", async () => {

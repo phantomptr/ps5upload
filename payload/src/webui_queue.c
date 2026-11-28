@@ -40,15 +40,26 @@ static void sleep_ms(unsigned ms) {
     }
 }
 
+/* One save at a time: the page's threads (add, cancel, move to top, clear) and the runner all
+ * save, and they share one temp file. Two at once could rename a mix of both into place. */
+static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;
+
 static void save(void) {
     char *buf;
     int n;
     if (!cq_dirty()) return;
     buf = malloc(FILE_MAX);
     if (!buf) return;
+    pthread_mutex_lock(&g_save_mu);
+    /* Marked saved before the copy is taken: a change made while this one is written marks it
+     * again and is saved next (marked after, that change was lost until something else changed). */
+    cq_saved();
     n = cq_serialize(buf, FILE_MAX);
-    if (n >= 0 && atomic_file_write(CQ_FILE, CQ_FILE ".tmp", buf, (size_t)n, 0644) == 0) cq_saved();
-    else fprintf(stderr, "queue: could not save %s\n", CQ_FILE);
+    if (n < 0 || atomic_file_write(CQ_FILE, CQ_FILE ".tmp", buf, (size_t)n, 0644) != 0) {
+        cq_unsaved();
+        fprintf(stderr, "queue: could not save %s\n", CQ_FILE);
+    }
+    pthread_mutex_unlock(&g_save_mu);
     free(buf);
 }
 

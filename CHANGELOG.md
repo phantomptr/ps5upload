@@ -6,6 +6,43 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play Rooms: who is a friend is checked, not claimed.** When you let someone in from your invite, their device keeps a secret pass from your PS5Upload. Only a device that shows that pass is marked "Played with you before" on its ask (with when and which game, when known). Everyone else who finds your room by themselves is marked "New here", and someone using a friend's name without the pass is marked "Not the <name> you played with". The marks show wherever you answer an ask: the app, the web UI, over the picture and in PS5Upload Play. Friends joining from a browser or the app get a pass now too (it was PS5Upload Play only).
+- A friend's pass no longer lets them straight into a room that was closed: when Play again opens your room for them, you are always asked.
+- **Your name in rooms.** A room's default name used your computer's name ("DESKTOP-4F2A1C's room", "Android device's room"). It now uses your name: set "Your name" where you create a room. Until you do, PS5Upload uses the owner's name when your computer's name has one, or else a friendly name that stays the same on that install. Guests see you under that name too.
+- **Room settings stay.** "Create a Play Room" now opens with your last room's settings filled in (name, size, who can see it, password, approvals, chat, voice and the rest), so one press opens the same room again. Before, the form always showed a new private room while your last settings, a saved password included, were used anyway. A saved password is now shown as saved and can be removed there. Lock, mutes and "not back in this room" still end with the room.
+- **Rooms list on phones:** the Rooms tab could say "Can't reach the rooms list" while the rooms service was fine, until you left the screen. The app now asks again, and asks the rooms service directly when the app's engine can't reach it.
+- "Join with a code/link" showed twice on the Rooms tab; it's the Play tab now. Refresh and Try again start from the first page of rooms.
+- With your own rooms service set in Settings, a room picked from its list is joined there (it went to the default one). Game searches in other alphabets keep their filter.
+- A room's details no longer fail to open when the game's name has "::" in it.
+- Room passwords: guesses sent all at once from one place are counted one by one, so the lockout after too many wrong ones holds.
+- **Remote Play on Linux at 1080p:** on some PCs the picture fell back to a slow way of drawing that dropped half the frames and made the sound stutter, while 720p was smooth (#996). The app now tries a faster way to read each frame first. Not yet tried on an affected PC: if 1080p still stutters, please send a bug report; it now says how many frames arrived and how many were shown.
+- **Faster copies and installs from an NFS share (#992):** reading a NAS over NFS went one small piece at a time with a needless wait on each, about 1.5 MB/s however fast the network was. It now reads many pieces at once at the largest size the NAS allows. On a phone, its Wi-Fi still sets the top speed.
+- A running install from the queue can be stopped from Activity on every screen, the phone too (⋯ on its row). It asks first, as the queue does.
+- The website's Rooms page links back to the site and, when no rooms are open, to the download so you can host one.
+- **Safer and tighter (from a full review of the code):**
+  - PS5Upload Play no longer trusts oversized lengths or odd names from a rooms service or an invite link.
+  - Minion's queue file can't be torn by two saves at once (items could go missing after a restart).
+  - Moving a folder from the PS5 to a server stops, and keeps the PS5 copy, when two files differ only in capital letters and the server would keep just one.
+  - A file list that sends two files to the same place on the PS5 is refused instead of quietly sending one.
+  - An install resumed after the app restarts is dropped if its package file was replaced meanwhile.
+  - A cancelled read from an NFS share can't confuse the next one.
+- **Rooms list keeps itself fresh:** on the website and in the apps, the list of rooms now has a clear **Refresh** button and says when it was last updated ("Updated just now", "Updated 2 min ago"). It also refreshes on its own about once a minute while you look at it, and when you come back to it.
+- **The website's Rooms page on your Home Screen:** add it from your phone's browser menu and it opens like an app, named Rooms, with the PS5Upload icon. The page has the PS5Upload logo at the top, and a link to it shared in a chat shows a proper preview.
+- **Docker / self-hosted web UI on your Home Screen:** added to a phone's Home Screen it opens in its own window, with a **Reload** button in the top bar on phones too. After you update the Docker image, a window that was left open reloads itself to the new version (not while a transfer or stream is running). Behind a reverse proxy with a path prefix, the Home Screen icon and name are found too.
+- Minion: Games › Library has a **Network shares** button that opens Files at your saved shares, where you add one, or press ⋯ (△) on a share to edit or remove it (#994).
+- Play Together: when a friend's controller does nothing on the PS5 (reported on "Who's using this controller?" on a PS5 on 4.03), the log and the bug report now say whether their presses reached your computer and whether the PS5 took or refused them. A refused press no longer makes the app set up their controller again and again.
+- Play Room voice: closing the room panel while the browser still asks for the microphone no longer leaves the mic on with nothing showing it. Push-to-talk lets go when you switch to another window or tab, and holding ` to talk no longer presses Create on the PS5.
+- Play Room: Remove takes out only the person you asked about. If they left and someone else took their seat while the question was up, nobody is removed.
+- Upload queue: cancelling a row you started by itself no longer starts the rest of the queue.
+- Updates: "Check now" with an update already downloaded keeps it (and "installs when you quit") when the check fails or finds nothing newer. A later pre-release of the same version (rc2 after rc1) is offered.
+- Convert: a queued Convert & install for another console is checked against that console's firmware, not the one on screen. A password entered for a .rar while the queue was stopping now runs.
+- Add a PS5: an address that couldn't be added stays in the box to fix or try again, and an old scan's results no longer show up after you reopen the sheet.
+- Games: Send, Convert and Check copies act only on the selected games you can see; a filter or search no longer leaves hidden ones in the selection.
+- Files: dragging rows in from another tab or the other pane no longer moves this folder's items of the same name, and the drop highlight clears when a drag is let go elsewhere.
+- Remote Play: the delay numbers are right again straight after a reconnect.
+
+## 13.0.1
+
 - The self-hosted web UI (Docker) image is back: 13.0.0's web UI image didn't build, so `docker pull` still gave 12.6.46. Nothing else changes from 13.0.0.
 
 ## 13.0.0

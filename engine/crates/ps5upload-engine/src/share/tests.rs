@@ -933,18 +933,24 @@ async fn two_engines_share_a_homebrew_folder_and_a_save_over_webrtc() {
     );
     // Both sides: done, in the history.
     until_request(&id, "done").await;
-    let (_, all) = body(list().await).await;
-    let h = all["history"].as_array().unwrap();
-    assert!(
-        h.iter()
-            .any(|e| e["dir"] == "sent" && e["name"] == "Alex" && e["state"] == "done"),
-        "{all}"
-    );
-    assert!(
-        h.iter()
-            .any(|e| e["dir"] == "received" && e["name"] == "Sam" && e["state"] == "done"),
-        "{all}"
-    );
+    // The receiving side writes its history entry a moment after the request reads "done": both
+    // entries are waited for (a busy CI runner read the list in between).
+    let has = |all: &serde_json::Value, dir: &str, name: &str| {
+        all["history"].as_array().is_some_and(|h| {
+            h.iter()
+                .any(|e| e["dir"] == dir && e["name"] == name && e["state"] == "done")
+        })
+    };
+    let mut all = body(list().await).await.1;
+    for _ in 0..100 {
+        if has(&all, "sent", "Alex") && has(&all, "received", "Sam") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        all = body(list().await).await.1;
+    }
+    assert!(has(&all, "sent", "Alex"), "{all}");
+    assert!(has(&all, "received", "Sam"), "{all}");
     assert!(view["dest"]
         .as_str()
         .is_some_and(|d| Path::new(d).join("share.json").exists()));

@@ -2,9 +2,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PadButton } from "../lib/remotePlayStream";
 import { rpInput } from "../state/remotePlay";
-import { GUEST_KEYMAP, JoinSession, devicePad, guestHeld, isPadKey, pageStats, withRoute } from "./session";
+import { GUEST_KEYMAP, JoinSession, devicePad, guestHeld, isPadKey, pageStats, roomHello, withRoute } from "./session";
+import { keepPass } from "../lib/room/played";
+import { installWindowStub } from "../test-utils/storage";
 import { RttMeter } from "./routeTier";
 import { PictureStats } from "../pad/watchPlayer";
+
+describe("the guest's hello (friend passes)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("asks for a friend pass and shows the one this device holds for the host, never another host's", () => {
+    installWindowStub();
+    const pass = "p".repeat(43);
+    keepPass(["lobby:x"], pass);
+    expect(roomHello(null, ["lobby:x"])).toMatchObject({ remember: true, pass });
+    const other = roomHello(null, ["lobby:y"]);
+    expect(other.remember).toBe(true);
+    expect("pass" in other).toBe(false);
+    expect("pass" in roomHello()).toBe(false);
+  });
+});
 
 describe("withRoute (apps/play/docs/ROUTES.md)", () => {
   it("adds the way and its tier to a report, and nothing to none", () => {

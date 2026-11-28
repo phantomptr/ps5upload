@@ -274,6 +274,8 @@ export interface RoomPlayer {
   muted: { voice: boolean; chat: boolean };
   /** Came from the public Rooms list: never Player 1, PS & Create always off. */
   fromRooms: boolean;
+  /** Proven to have played here before (their device showed its friend pass). */
+  friend: FriendProof | null;
   /** Talking now (the engine's speaking flags). */
   speaking: boolean;
   /** Said ready in the running ready check. */
@@ -282,6 +284,21 @@ export interface RoomPlayer {
   joinedAt: number | null;
   /** What they play with (ClientInfo kind: "ps5", "web", "app", "phone"). */
   client: string | null;
+}
+
+/** What a friend pass proves (the engine's `friend`): when the host first let them in, when they
+ *  last played and what the room showed then. Only the engine makes it, and only from a valid
+ *  pass in the hello: never from a name or a tag. */
+export interface FriendProof {
+  sinceUnix: number | null;
+  lastUnix: number | null;
+  game: string | null;
+}
+
+export function readFriendProof(v: unknown): FriendProof | null {
+  const o = obj(v);
+  if (!o) return null;
+  return { sinceUnix: num(o.since_unix), lastUnix: num(o.last_unix), game: str(o.game) };
 }
 
 export function readRoomPlayer(g: Record<string, unknown>): RoomPlayer {
@@ -294,6 +311,7 @@ export function readRoomPlayer(g: Record<string, unknown>): RoomPlayer {
     tag: str(g.tag),
     muted: { voice: m?.voice === true || g.muted === true, chat: m?.chat === true },
     fromRooms: g.from_rooms === true || source === "rooms",
+    friend: readFriendProof(g.friend),
     speaking: g.speaking === true || obj(g.voice)?.speaking === true,
     ready: g.ready === true,
     joinedAt: num(g.joined_at_ms) ?? (num(g.joined_at) != null ? num(g.joined_at)! * 1000 : null),
@@ -314,6 +332,24 @@ export interface RoomAsk {
   /** From the host's own device (this computer, or a PS5 whose PS5Upload Play is paired here):
    *  "It's me" lets it in as Player 1. */
   own: boolean;
+  /** "Played with you before": their device showed the friend pass this computer gave it. Null:
+   *  nothing proves it, whatever name they typed. */
+  friend: FriendProof | null;
+  /** No pass, and their name reads like this friend's: "Not the Sam you played with". */
+  likeFriend: string | null;
+}
+
+/** How far an ask can be trusted to be someone the host played with (the chip on the ask). */
+export type AskTrust = { kind: "friend"; proof: FriendProof } | { kind: "impostor"; name: string } | { kind: "new" } | null;
+
+/** The chip an ask gets: proven (a friend pass), a name like a friend's without the pass, new
+ *  here (Rooms, Friends, Nearby: anyone can ask there), or nothing (an invite the host handed
+ *  out, the host's own device, another controller of a PS5 already in). */
+export function askTrust(a: RoomAsk | null | undefined): AskTrust {
+  if (!a || a.own || (a.group && a.group > 1)) return null;
+  if (a.friend) return { kind: "friend", proof: a.friend };
+  if (a.likeFriend) return { kind: "impostor", name: a.likeFriend };
+  return a.source === "rooms" || a.source === "friends" || a.source === "nearby" ? { kind: "new" } : null;
 }
 
 export function readRoomAsk(a: Record<string, unknown>): RoomAsk {
@@ -326,13 +362,72 @@ export function readRoomAsk(a: Record<string, unknown>): RoomAsk {
     // asking); `group` is the first player's id, not a count.
     group: Array.isArray(a.players) && a.players.length > 1 ? a.players.length : null,
     own: a.own === true,
+    friend: readFriendProof(a.friend),
+    likeFriend: str(a.like_friend),
   };
+}
+
+/** The settings the next room opens with (`room_saved` of GET /api/join): what the engine keeps
+ *  across closing the room, restarts and updates. Null from an engine before 13.0.2. */
+export interface SavedRoom {
+  /** The host's own room name, or null (then `nameDefault`). */
+  name: string | null;
+  nameDefault: string;
+  /** The host's own name in rooms, or null (then `playerDefault`). */
+  player: string | null;
+  playerDefault: string;
+  visibility: Visibility;
+  size: number;
+  /** A password is set (never the password). */
+  password: boolean;
+  approval: Approval;
+  /** Null: follows who can see the room. */
+  chat: ChatMode | null;
+  voice: VoiceMode | null;
+  startMuted: boolean | null;
+  watchers: number;
+  lang: string | null;
+  /** A region, null (hidden), or undefined (the engine picks from the time zone). */
+  region: Region | null | undefined;
+  nearby: boolean;
+  publicOk: boolean;
+}
+
+export function readSavedRoom(v: unknown): SavedRoom | null {
+  const o = obj(v);
+  if (!o) return null;
+  const ap = obj(o.approval);
+  return {
+    name: str(o.name),
+    nameDefault: str(o.name_default) ?? "",
+    player: str(o.player),
+    playerDefault: str(o.player_default) ?? "",
+    visibility: readVisibility(o.visibility) ?? "private",
+    size: Math.max(2, Math.min(4, num(o.size) ?? 4)),
+    password: o.password === true,
+    approval: { friends: ap?.friends !== false, password: ap?.password === true, household: ap?.household === true },
+    chat: readChatMode(o.chat),
+    voice: readVoiceMode(o.voice),
+    startMuted: typeof o.start_muted === "boolean" ? o.start_muted : null,
+    watchers: Math.max(0, Math.min(2, num(o.watchers) ?? 2)),
+    lang: str(o.lang),
+    region: o.region === "hidden" ? null : (readRegion(o.region) ?? undefined),
+    nearby: o.nearby !== false,
+    publicOk: o.public_ok === true,
+  };
+}
+
+/** Something of the host's own is kept for the next room (so "Create" says it is filled in). */
+export function savedIsOwn(s: SavedRoom | null): boolean {
+  return !!s && (!!s.name || !!s.player || s.visibility !== "private" || s.password || s.size !== 4);
 }
 
 /** A room as the engine takes it (POST /api/join/room and /api/join/open `room`). The password
  *  goes only to this computer's engine; "" removes it. */
 export interface RoomBody {
   name?: string;
+  /** The host's own name in rooms ("" goes back to the default). */
+  player?: string;
   visibility?: Visibility;
   size?: number;
   password?: string;

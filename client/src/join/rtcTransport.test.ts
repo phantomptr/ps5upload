@@ -705,7 +705,7 @@ describe("Play Rooms knocks over the hub", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  function knocker(secret: { pw?: string } | null, pk: string | null) {
+  function knocker(secret: { pw?: string; pass?: string } | null, pk: string | null, stale?: { hello: Record<string, unknown>; secret: { pw?: string } | null; drop: () => void }) {
     const lobby: InternetInvite = { room: ROOM, key: "", fp: "", hub: "127.0.0.1:8787" };
     const c = new JoinClient({
       url: "ws://127.0.0.1:8787/ws",
@@ -717,7 +717,7 @@ describe("Play Rooms knocks over the hub", () => {
       WebSocketImpl: rtcTransport(lobby, {
         WebSocketImpl: FakeHub as unknown as typeof WebSocket,
         PeerConnection: FakePC as unknown as typeof RTCPeerConnection,
-        knock: { hello: { knock: { via: "rooms", name: "Jo", device: "D", client: "web", ver: "13.0.0" } }, secret, pk },
+        knock: { hello: { knock: { via: "rooms", name: "Jo", device: "D", client: "web", ver: "13.0.0" } }, secret, pk, ...(stale ? { stale } : {}) },
       }),
       now: () => Date.now(),
       raf: () => 0,
@@ -748,6 +748,29 @@ describe("Play Rooms knocks over the hub", () => {
     hub.say({ t: "signal", from: "host", data: { knock: "ok" } });
     await vi.advanceTimersByTimeAsync(0);
     expect(hub.signals("offer")).toHaveLength(1);
+  });
+
+  it("a friend pass the host no longer knows is dropped and the knock goes again as a plain ask, once", async () => {
+    let dropped = 0;
+    const plain = { knock: { via: "friends", name: "Jo" } };
+    knocker({ pass: "p".repeat(43) }, null, { hello: plain, secret: null, drop: () => dropped++ });
+    await vi.advanceTimersByTimeAsync(0);
+    const hub = FakeHub.all[0];
+    hub.open();
+    hub.say({ t: "joined", gid: "G1" });
+    await vi.advanceTimersByTimeAsync(0);
+    hub.say({ t: "signal", from: "host", data: { knock: "no", why: "friend" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dropped).toBe(1);
+    expect(hub.sent[hub.sent.length - 1]).toEqual({ t: "signal", to: "host", data: plain });
+    expect(stages.some((s) => s.kind === "refused")).toBe(false);
+    // The plain ask is the host's to answer; a second "friend" is a no like any other.
+    hub.say({ t: "signal", from: "host", data: { knock: "wait" } });
+    expect(stages[stages.length - 1]).toEqual({ kind: "asking" });
+    hub.say({ t: "signal", from: "host", data: { knock: "no", why: "friend" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dropped).toBe(1);
+    expect(stages[stages.length - 1].kind).toBe("refused");
   });
 
   it("a no ends it with the room's reason; a wrong password says how many tries are left", async () => {

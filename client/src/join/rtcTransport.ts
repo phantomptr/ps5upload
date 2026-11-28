@@ -15,7 +15,7 @@
 
 import { NET_CLOSE, netFailure, type InternetInvite, type NetWhy, type TrackMedia } from "../lib/joinProtocol";
 import { selectedPath, type NetPath } from "./netPath";
-import { readKnockReply, seal, type KnockSecret } from "../lib/room/knock";
+import { readKnockReply, seal, type KnockPlan } from "../lib/room/knock";
 
 /** What an internet invite link's fragment carries:
  *  `#room=<id>&k=<invite key>&fp=<SHA-256, upper-case hex with colons>&hub=<host[:port]>`. */
@@ -198,7 +198,7 @@ export interface RtcTransportOptions {
    *  then the offer goes as for an invite. A secret (password, friend pass) is sealed to the room
    *  key over the host's challenge. The host's answers reach the session as its own stages
    *  (`asking`, `refused`). */
-  knock?: { hello: Record<string, unknown>; secret: KnockSecret | null; pk: string | null };
+  knock?: KnockPlan;
 }
 
 /** The video codecs the track may use, H.264 first (H.265 only where this browser has it: the
@@ -350,6 +350,8 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
     private ownEarly: Record<string, unknown>[] = [];
     /** Play Rooms: knocking (no offer until the host says ok), this page's gid in the lobby. */
     private knocking = false;
+    /** The friend pass was refused as unknown: the plain ask (`knock.stale`) is running. */
+    private knockStale = false;
     private gid = "";
     /** The seat the host's engine holds for a let-in knock: the hello resumes it. */
     private knockToken: string | null = null;
@@ -470,10 +472,20 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
     private async onKnock(d: Record<string, unknown>): Promise<void> {
       const r = readKnockReply(d);
       if (!r || !o.knock) return;
+      // The host no longer knows this device's friend pass (forgotten, or taken back): the pass
+      // is dropped and the knock goes again as a plain ask, once.
+      if (r.kind === "no" && d.why === "friend" && o.knock.stale && !this.knockStale) {
+        this.knockStale = true;
+        o.knock.stale.drop();
+        log("knock: the friend pass is not known there any more; asking without it");
+        this.signal(o.knock.stale.hello);
+        return;
+      }
+      const secret = this.knockStale ? (o.knock.stale?.secret ?? null) : o.knock.secret;
       switch (r.kind) {
         case "challenge": {
           const pk = r.pk ?? o.knock.pk;
-          const blob = pk && o.knock.secret ? await seal(pk, this.gid, r.c, o.knock.secret) : null;
+          const blob = pk && secret ? await seal(pk, this.gid, r.c, secret) : null;
           // No key or no secret to seal: the host's check says no (a wrong password).
           this.signal(blob ? { knock: "sealed", blob } : { knock: "sealed", blob: "" });
           return;

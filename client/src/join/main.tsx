@@ -17,6 +17,7 @@ import { freshTarget, saveInvite, saveTarget } from "./ps5Handoff";
 import { Ps5Page } from "./Ps5Page";
 import { installArrowNav } from "../lib/tvNav";
 import { parseRoomFragment } from "./roomFragment";
+import { friendKeys } from "../lib/room/played";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
@@ -57,6 +58,7 @@ if (handoff) {
       host={host}
       transport={transport}
       lanUrl={lan ? lanTarget(lan, { key: net.key }) : null}
+      hostKeys={friendKeys({ fp: net.fp })}
     />,
   );
 } else {
@@ -87,6 +89,14 @@ if (handoff) {
           { room: page, log },
         );
   root.render(
-    <JoinFlow url={url} invite={invite} host={host} path={hostPath(location.hostname)} transport={transport} internet={false} />,
+    <JoinFlow
+      url={url}
+      invite={invite}
+      host={host}
+      path={hostPath(location.hostname)}
+      transport={transport}
+      internet={false}
+      hostKeys={friendKeys({ ws: url, fp: fpOf(hash.get("fp")) })}
+    />,
   );
 }

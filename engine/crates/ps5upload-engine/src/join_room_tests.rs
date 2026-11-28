@@ -41,6 +41,103 @@ fn fresh_settings() {
     jr::test_clear_blocks();
 }
 
+/// "Room settings should stay": what the host set is there for the next room (and shown before
+/// it opens, `room_saved`), with the room closed too; a lock is one room's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_settings_stay_for_the_next_room() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh_settings();
+    let console = "10.77.0.147";
+    let f = Arc::new(FakeHelper::default());
+    set_helper(console, f.clone());
+    set_live(console, 1);
+
+    // Nothing set yet: the defaults, and a default name that is a person's, not a machine's.
+    let s = host_state(console).await;
+    assert_eq!(s["open"], false);
+    let saved = &s["room_saved"];
+    assert_eq!(saved["visibility"], "private", "{s}");
+    assert_eq!(saved["size"], 4);
+    assert_eq!(saved["password"], false);
+    assert!(saved["name"].is_null() && saved["player"].is_null(), "{s}");
+    let nick = saved["player_default"].as_str().unwrap().to_string();
+    assert_eq!(nick, jr::host_player_now(&jr::RoomCfg::default()));
+    assert_eq!(saved["name_default"], format!("{nick}'s room"));
+
+    // Set with the room closed (the host's name refused when it breaks the rules).
+    let (code, v) = set_room(console, serde_json::json!({"player": "www.example.com"})).await;
+    assert_eq!(
+        (code, v["error"].as_str(), v["field"].as_str()),
+        (StatusCode::CONFLICT, Some("name"), Some("player")),
+        "{v}"
+    );
+    let (code, v) = set_room(
+        console,
+        serde_json::json!({"name": "Couch chaos", "player": "Alex", "visibility": "friends",
+            "size": 3, "password": "hunter22", "approval": {"friends": false}, "chat": "quick",
+            "watchers": 0, "nearby": false}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let saved = &v["room_saved"];
+    assert_eq!(
+        (
+            &saved["name"],
+            &saved["player"],
+            &saved["visibility"],
+            &saved["size"],
+            &saved["password"],
+            &saved["approval"]["friends"],
+            &saved["chat"],
+            &saved["voice"],
+            &saved["watchers"],
+            &saved["nearby"],
+        ),
+        (
+            &"Couch chaos".into(),
+            &"Alex".into(),
+            &"friends".into(),
+            &3.into(),
+            &true.into(),
+            &false.into(),
+            &"quick".into(),
+            &serde_json::Value::Null,
+            &0.into(),
+            &false.into(),
+        ),
+        "{v}"
+    );
+
+    // The room opens as it was left, with nothing sent.
+    let s = open_room(console).await;
+    let r = &s["room"];
+    assert_eq!(r["name"], "Couch chaos", "{s}");
+    assert_eq!((&r["player"], &r["player_custom"]), (&"Alex".into(), &true.into()));
+    assert_eq!((&r["visibility"], &r["size"], &r["password"]), (&"friends".into(), &3.into(), &true.into()));
+    assert_eq!(r["approval"]["friends"], false);
+    assert_eq!(s["room_saved"]["name"], "Couch chaos");
+    // Locked, closed and opened again: the lock was that room's; the rest stays.
+    let (_, v) = set_room(console, serde_json::json!({"lock": true})).await;
+    assert_eq!(v["room"]["lock"], true);
+    close_party(console);
+    let s = open_room(console).await;
+    assert_eq!(s["room"]["lock"], false, "{s}");
+    assert_eq!(s["room"]["name"], "Couch chaos");
+    assert_eq!(s["room"]["password"], true);
+
+    // The host's name changes at once, and "" goes back to the default (the room's name with it
+    // once that is cleared too).
+    let (_, v) = set_room(console, serde_json::json!({"player": "Robin"})).await;
+    assert_eq!(v["room"]["player"], "Robin");
+    let (_, v) = set_room(console, serde_json::json!({"player": "", "name": ""})).await;
+    assert_eq!(v["room"]["player"], nick.as_str(), "{v}");
+    assert_eq!(v["room"]["player_custom"], false);
+    assert_eq!(v["room"]["name"], format!("{nick}'s room"));
+    close_party(console);
+    fresh_settings();
+    let _ = f;
+}
+
 /// The room's settings, size, lock, unique names and the refusal words, over the guest socket.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn room_settings_size_lock_and_names() {

@@ -55,7 +55,7 @@ export function RoomSettings({
   const set = (b: Parameters<RoomActions["update"]>[0]) => void actions.update(b);
   const pick = async (v: Visibility) => {
     if (v === room.visibility) return;
-    if (v === "public" && !(await publicGate(tr, askNotice, confirm))) return;
+    if (v === "public" && !(await publicGate(tr, askNotice, confirm, state.roomSaved?.publicOk))) return;
     await actions.update(v === "public" ? { visibility: v, public_ok: true } : { visibility: v });
   };
   if (!room.known) {
@@ -85,6 +85,20 @@ export function RoomSettings({
             <p className="text-xs text-[var(--color-warn)]" data-testid="room-many-wrong">
               {tr("room_many_wrong", undefined, "Many wrong passwords. Change it?")}
             </p>
+          )}
+          {state.roomSaved && (
+            <Input
+              label={tr("room_your_name", undefined, "Your name")}
+              defaultValue={state.roomSaved.player ?? ""}
+              placeholder={state.roomSaved.playerDefault}
+              maxLength={24}
+              hint={tr("room_your_name_hint", undefined, "What people in your room see you as.")}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v !== (state.roomSaved?.player ?? "")) set({ player: v });
+              }}
+              data-testid="room-settings-player-name"
+            />
           )}
           <Input
             label={tr("room_name", undefined, "Name")}

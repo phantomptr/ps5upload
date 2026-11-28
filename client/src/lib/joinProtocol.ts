@@ -120,7 +120,7 @@ export type ServerMessage =
   /** A resume held until the host plays again (`{"stage":"waiting","why":"host_stopped"}`). */
   | { kind: "waiting" }
   /** `track`: the pictures come on the internet connection's video track (join/rtcTransport). */
-  | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean }
+  | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string }
   | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null }
   | { kind: "status"; status: JoinStatus }
   | { kind: "feedback"; rumble: [number, number] | null; light: [number, number, number] | null }
@@ -319,7 +319,9 @@ export function readServerMessage(text: string): ServerMessage | null {
   if (v.stage === "asking") return { kind: "asking" };
   if (v.stage === "waiting") return { kind: "waiting" };
   if (v.stage === "joined" && typeof v.player === "number" && typeof v.token === "string") {
-    return { kind: "joined", player: v.player, token: v.token, hevc: v.hevc === true, track: v.track === true, audio: v.audio === true };
+    // `friend`: a friend pass for this device (the hello asked with `remember`), kept for next time.
+    const friend = typeof v.friend === "string" && /^[A-Za-z0-9_-]{20,128}$/.test(v.friend) ? v.friend : null;
+    return { kind: "joined", player: v.player, token: v.token, hevc: v.hevc === true, track: v.track === true, audio: v.audio === true, ...(friend ? { friend } : {}) };
   }
   if (v.stage === "refused") {
     const why = String(v.why ?? "");

@@ -1,6 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { archiveFullyExtracted, listingIsCurrent, planPaste } from "./fsGuards";
+import { archiveFullyExtracted, fsDragNames, fsDragPayload, listingIsCurrent, planPaste } from "./fsGuards";
+
+describe("a drag of rows", () => {
+  const here = { host: "172.16.0.10", path: "/data/a" };
+
+  it("moves its names when dropped in the pane it came from", () => {
+    expect(fsDragNames(fsDragPayload(here, ["x.pkg", "saves"]), here)).toEqual(["x.pkg", "saves"]);
+  });
+
+  it("is ignored when it came from another console or another folder", () => {
+    const raw = fsDragPayload(here, ["x.pkg"]);
+    expect(fsDragNames(raw, { host: "172.16.0.11", path: "/data/a" })).toBeNull();
+    expect(fsDragNames(raw, { host: "172.16.0.10", path: "/data/b" })).toBeNull();
+  });
+
+  it("is ignored when it is not ours (the old names-only shape, or junk)", () => {
+    expect(fsDragNames(JSON.stringify(["x.pkg"]), here)).toBeNull();
+    expect(fsDragNames("not json", here)).toBeNull();
+    expect(fsDragNames(JSON.stringify({ host: here.host, path: here.path, names: [1] }), here)).toBeNull();
+  });
+});
 
 describe("listingIsCurrent", () => {
   const now = { host: "172.16.0.10", path: "/data/b" };

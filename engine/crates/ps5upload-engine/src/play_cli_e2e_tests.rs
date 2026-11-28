@@ -729,6 +729,8 @@ async fn play_cli_rooms_end_to_end() {
         (200, Some("sort=players")),
         "{v}"
     );
+    // The list names its hub, so a room picked from it is joined there (a custom hub too).
+    assert!(v["hub"].as_str().is_some_and(|h| !h.is_empty() && !h.contains('/')), "{v}");
     let (code, v) = http(
         port,
         "GET",

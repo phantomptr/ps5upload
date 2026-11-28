@@ -1,6 +1,6 @@
 import { writeClipboard } from "../../lib/clipboard";
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Gamepad2, RefreshCw, Share2, Smartphone, Users, X } from "lucide-react";
+import { BadgeCheck, Check, Copy, Gamepad2, RefreshCw, Share2, Smartphone, TriangleAlert, UserPlus, Users, X } from "lucide-react";
 
 import { Button, Callout, Toggle } from "../../components";
 import { SendHelperButton } from "../../components/SendHelperButton";
@@ -34,7 +34,7 @@ import { clock } from "../../lib/clockText";
 import { tierLabel } from "../../join/routeTier";
 import { PingBars } from "../../components/PingBars";
 import { RoomChatBox, type ChatBoxLine } from "../../components/RoomChatBox";
-import { peopleIn, roomApi } from "../../lib/room/room";
+import { askTrust, peopleIn, roomApi } from "../../lib/room/room";
 import { useLangStore } from "../../state/lang";
 import { PlayerMenu } from "./PlayRoom/PlayerMenu";
 import { PlayAppPairing } from "./PlayAppPairing";
@@ -253,10 +253,21 @@ function PlayerCard({
               </span>
             )}
           </div>
-          {guest.room.source && guest.room.source !== "invite" && (
-            <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-source" data-source={guest.room.source}>
-              {viaText(tr, guest.room.source)}
+          {/* "Played with you before" only with the engine's proof (their friend pass); "Friends"
+              and "played before" as mere words of their app are not repeated here. */}
+          {guest.room.friend ? (
+            <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-friend">
+              {tr("room_ask_friend", undefined, "Played with you before")}
             </p>
+          ) : (
+            guest.room.source &&
+            guest.room.source !== "invite" &&
+            guest.room.source !== "friends" &&
+            guest.room.source !== "again" && (
+              <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-source" data-source={guest.room.source}>
+                {viaText(tr, guest.room.source)}
+              </p>
+            )
           )}
           {onSeat && (
             <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-stream-seat">
@@ -1040,6 +1051,60 @@ export function hostChatLines(state: JoinHostState): ChatBoxLine[] {
   return state.room.chatLog.map((l) => ({ n: l.n, from: l.from, mine: l.host, quick: l.quick, text: l.text, times: l.x }));
 }
 
+/**
+ * Who is asking, as far as it can be known. "Played with you before" shows only when their
+ * device proved it with the friend pass this computer gave it (the engine checks; a name, a tag
+ * or a word in the ask never counts), with when they last played and what. A name like a
+ * friend's without that proof is pointed out; anyone else who found the room by themselves
+ * (Rooms, Friends, Nearby) is "New here". An invite the host handed out, the host's own device
+ * and another controller of a PS5 already in get no note.
+ */
+export function AskTrustChip({ ask, onDark = false }: { ask: JoinAsk; onDark?: boolean }) {
+  const tr = useTr();
+  const t = askTrust(ask.room);
+  if (!t) return null;
+  const base = "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium";
+  if (t.kind === "friend") {
+    const when = t.proof.lastUnix ? new Date(t.proof.lastUnix * 1000).toLocaleDateString() : null;
+    const more = [when, t.proof.game].filter(Boolean).join(" · ");
+    return (
+      <span
+        className={`${base} ${onDark ? "bg-emerald-400/20 text-emerald-200" : "bg-[var(--color-good-soft)] text-[var(--color-good)]"}`}
+        title={tr("room_ask_friend_hint", undefined, "Their device showed the pass your PS5Upload gave it the last time you let them in. A name alone never gets this mark.")}
+        data-testid="pt-ask-friend"
+      >
+        <BadgeCheck size={12} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">
+          {tr("room_ask_friend", undefined, "Played with you before")}
+          {more ? ` · ${more}` : ""}
+        </span>
+      </span>
+    );
+  }
+  if (t.kind === "impostor") {
+    return (
+      <span
+        className={`${base} ${onDark ? "bg-amber-400/20 text-amber-200" : "bg-[var(--color-warn-soft)] text-[var(--color-warn)]"}`}
+        title={tr("room_ask_new_hint", undefined, "Nothing shows this device played with you before. Anyone can type any name.")}
+        data-testid="pt-ask-not-friend"
+      >
+        <TriangleAlert size={12} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{tr("room_ask_not_friend", { name: t.name }, `Not the ${t.name} you played with`)}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`${base} ${onDark ? "bg-white/15 text-white/85" : "bg-[var(--color-surface)] text-[var(--color-muted)]"}`}
+      title={tr("room_ask_new_hint", undefined, "Nothing shows this device played with you before. Anyone can type any name.")}
+      data-testid="pt-ask-new"
+    >
+      <UserPlus size={12} className="shrink-0" aria-hidden />
+      {tr("room_ask_new", undefined, "New here")}
+    </span>
+  );
+}
+
 /** "Jo · 9C11 · from Rooms · password ✓ · about 70 ms" (design 5). */
 function AskFacts({ ask }: { ask: JoinAsk }) {
   const tr = useTr();
@@ -1048,7 +1113,12 @@ function AskFacts({ ask }: { ask: JoinAsk }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]" data-testid="pt-ask-facts">
       {r.tag && <span className="font-mono">{r.tag}</span>}
-      {r.source && r.source !== "invite" && <span data-testid="pt-ask-source">{viaText(tr, r.source)}</span>}
+      <AskTrustChip ask={ask} />
+      {/* "Friends" and "played before" are words anyone's app can say: the mark above is what
+          was checked, so only the other ways in are named here. */}
+      {r.source && r.source !== "invite" && r.source !== "friends" && r.source !== "again" && (
+        <span data-testid="pt-ask-source">{viaText(tr, r.source)}</span>
+      )}
       {r.passwordOk === true && <span data-testid="pt-ask-password">{tr("room_password_ok", undefined, "password ✓")}</span>}
       {r.group && r.group > 1 && <span>{tr("room_group_n", { n: r.group }, `${r.group} players`)}</span>}
       {r.rttHint != null && <PingBars compact estimate tier={null} ms={r.rttHint} testId="pt-ask-ping" />}
@@ -1079,7 +1149,7 @@ export function JoinAsks({
       // may be nearly as wide, so its two buttons stay inside the picture (German wrapped them
       // out of it).
       className={`pointer-events-auto absolute left-1/2 top-28 z-40 flex w-max max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 flex-wrap items-center gap-2 bg-black/85 px-4 py-2 text-sm text-white shadow-lg phone:top-2 phone:max-w-[calc(100%-1rem)] phone:justify-center phone:gap-x-2 phone:gap-y-1 phone:rounded-2xl phone:px-3 phone:py-1.5 phone:text-xs ${
-        seatNext || nextProfile || a.codecWarning ? "rounded-2xl" : "rounded-full"
+        seatNext || nextProfile || a.codecWarning || askTrust(a.room) ? "rounded-2xl" : "rounded-full"
       }`}
       data-testid="pt-ask"
       onClick={(e) => e.stopPropagation()}
@@ -1092,6 +1162,12 @@ export function JoinAsks({
           ? tr("pt_asks_ps5", { name: friendName(tr, a.name) }, `${friendName(tr, a.name)} wants to play with you on a PS5`)
           : tr("pt_asks", { name: friendName(tr, a.name) }, `${friendName(tr, a.name)} wants to play with you`)}
       </span>
+      {askTrust(a.room) && (
+        // Who it is, as far as it was checked, before the host presses Let in.
+        <span className="order-last flex w-full" data-testid="pt-ask-overlay-trust">
+          <AskTrustChip ask={a} onDark />
+        </span>
+      )}
       {a.codecWarning && (
         <span className="order-last w-full text-xs text-amber-200" data-testid="pt-ask-overlay-codec">
           {codecWarningText(tr, a.codecWarning)}

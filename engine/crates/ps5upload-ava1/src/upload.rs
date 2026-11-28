@@ -1654,6 +1654,13 @@ fn upload_list_group_in(
 ) -> Result<TransferResult> {
     // Exactly manifest::walk's order (depth-first preorder: component comparison).
     files.sort_by(|a, b| a.0.split('/').cmp(b.0.split('/')));
+    // Two sources for one place on the PS5: only one could arrive, and the job would say both did.
+    if let Some(w) = files.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Err(anyhow!(
+            "two files in this list go to the same place on the PS5 ({}): send them separately or rename one",
+            w[0].0
+        ));
+    }
     let mut all: Vec<Entry> = Vec::new();
     let mut dirs = std::collections::BTreeSet::new();
     for (rel, _) in &files {

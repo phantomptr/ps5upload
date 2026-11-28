@@ -3,10 +3,15 @@
 //!
 //! Host routes (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, like the rest of
 //! `/api/join`):
-//! * `POST /api/join/room {addr, name?, visibility?, size?, password? ("" removes), approval?,
-//!   chat?, voice?, start_muted?, watchers?, lang?, region?, nearby?, preview?, lock?, game?,
-//!   public_ok?}` → the room (`room` of `GET /api/join`); 409 `size_below_players` (with `in`),
-//!   `public_needs_anywhere`, `password_short`, `password_long`, `name` (with `why`), 400 `bad`.
+//! * `POST /api/join/room {addr, name?, player?, visibility?, size?, password? ("" removes),
+//!   approval?, chat?, voice?, start_muted?, watchers?, lang?, region?, nearby?, preview?, lock?,
+//!   game?, public_ok?}` → the room (`room` of `GET /api/join`); 409 `size_below_players` (with
+//!   `in`), `public_needs_anywhere`, `password_short`, `password_long`, `name` (with `why`; also
+//!   for `player`, with `field: "player"`), 400 `bad`. `player` is the host's own name in rooms
+//!   ("" goes back to the default). Works with the room closed too (`addr` then only names the
+//!   console): everything but `lock` and `game` is kept for the next room.
+//! * `GET /api/join` carries `room_saved` (open or closed): the settings the next room opens
+//!   with ([`saved_view`]), so "Create a Play Room" shows them as they are.
 //! * `POST /api/join/kick {addr, player, block?: "room" | "always"}` → `{ok}`.
 //! * `POST /api/join/unblock {addr?, tag}` → `{ok}`.
 //! * Mutes and the chat/voice modes: join_comms.rs (`/api/join/mute`, `/api/join/comms`); the
@@ -133,6 +138,9 @@ pub struct RoomBody {
     addr: String,
     #[serde(default)]
     name: Option<String>,
+    /// The host's own name in rooms; "" goes back to the default.
+    #[serde(default)]
+    player: Option<String>,
     #[serde(default)]
     visibility: Option<Visibility>,
     #[serde(default)]
@@ -219,6 +227,18 @@ fn apply_room_checked(b: &RoomBody) -> Result<(), Response> {
                 conflict(
                     "name",
                     serde_json::json!({"why": format!("{e:?}").to_lowercase()}),
+                )
+            })?)
+        };
+    }
+    if let Some(n) = &b.player {
+        room.player = if n.trim().is_empty() {
+            None
+        } else {
+            Some(jr::player_name(n).map_err(|e| {
+                conflict(
+                    "name",
+                    serde_json::json!({"why": format!("{e:?}").to_lowercase(), "field": "player"}),
                 )
             })?)
         };
@@ -310,9 +330,13 @@ fn apply_room_checked(b: &RoomBody) -> Result<(), Response> {
     save_invites(&s);
     SETTINGS_REV.fetch_add(1, Ordering::Relaxed);
     let key = host_key(&b.addr);
+    let host_name = b.player.is_some().then(|| jr::host_player_now(&s.room));
     with_parties(|m| {
         for (k, p) in m.iter_mut() {
             p.settings = s.clone();
+            if let Some(h) = &host_name {
+                p.host_name = h.clone();
+            }
             if *k == key {
                 if let Some(l) = b.lock {
                     p.room.locked = l;
@@ -383,6 +407,9 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
     serde_json::json!({
         "name": cfg.name_for(&p.host_name),
         "name_custom": cfg.name.is_some(),
+        // The host's own name as guests see it, and whether the host typed it.
+        "player": crate::join_names::effective(&p.host_name),
+        "player_custom": cfg.player.is_some(),
         "visibility": cfg.visibility.word(),
         "size": p.settings.max_players.clamp(1, MAX_GUESTS) + 1,
         "password": jr::has_password(),
@@ -411,6 +438,38 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
         // The ready check (or null), and the host's PS5 link (engine to console).
         "ready": p.room.ready_json(now),
         "host_link": host_link(&p.console),
+    })
+}
+
+/// The settings the next room opens with (`room_saved` of `GET /api/join`, open or closed): what
+/// the engine keeps across closing the room, restarts and updates, one set for every console.
+/// `name` and `player` are the host's own (null: the default, given beside them); the password is
+/// only "set or not". Lock, the picked game, room-only blocks and mutes are a room's own and
+/// start fresh each time.
+pub(crate) fn saved_view(s: &Settings) -> serde_json::Value {
+    let cfg = &s.room;
+    let player = jr::host_player_now(cfg);
+    serde_json::json!({
+        "name": cfg.name,
+        "name_default": jr::default_name(&player),
+        "player": cfg.player,
+        "player_default": player,
+        "visibility": cfg.visibility.word(),
+        "size": s.max_players.clamp(1, MAX_GUESTS) + 1,
+        "password": jr::has_password(),
+        "approval": cfg.approval,
+        // The host's own choices (null: by who can see the room, as a new room has them).
+        "chat": cfg.chat,
+        "voice": cfg.voice,
+        "start_muted": cfg.start_muted,
+        "watchers": cfg.watchers,
+        "lang": cfg.lang,
+        "region": cfg.region,
+        "nearby": cfg.nearby,
+        "preview_shows": cfg.preview,
+        "public_ok": cfg.public_ok,
+        // Blocked on this computer (kept); a room's own blocks end with the room.
+        "blocked": jr::blocked_always_list().iter().map(Block::json).collect::<Vec<_>>(),
     })
 }
 
@@ -958,6 +1017,34 @@ pub(crate) fn hub_http(ws_url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
+/// The hub's `host[:port]` from its WebSocket address (`wss://hub.example/ws` → `hub.example`), as
+/// the apps' join links name it. The address in the settings, not the loopback a built-in hub dials.
+pub(crate) fn hub_host(ws_url: &str) -> Option<String> {
+    let rest = ws_url
+        .strip_prefix("wss://")
+        .or_else(|| ws_url.strip_prefix("ws://"))?;
+    let host = rest.split('/').next()?;
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// A list answer tagged with the hub it came from (`"hub"`), so a room picked from it is joined on
+/// that hub and not the default one (a custom hub's list, the default hub's knock).
+fn tag_list(path: &str, body: String) -> String {
+    if !(path == "/rooms" || path.starts_with("/rooms?")) {
+        return body;
+    }
+    let Some(host) = hub_host(&settings().hub_url) else {
+        return body;
+    };
+    match serde_json::from_str::<serde_json::Value>(&body) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("hub".into(), serde_json::Value::String(host));
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => body,
+    }
+}
+
 /// The hub said "slow down" until then: asks wait it out here instead of going out.
 static HUB_WAIT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Answers kept a few seconds by query (the hub caches too; this spares the trip).
@@ -973,9 +1060,10 @@ pub struct RoomsQuery {
 }
 
 fn lobby_ids_ok(s: &str) -> bool {
-    s.len() <= 16 * 23
+    // 16-32 like the apps (`hubRooms.ts`): today's hub hands out 22, another hub may not.
+    s.len() <= 16 * 33
         && s.split(',').all(|id| {
-            id.len() == 22
+            (16..=32).contains(&id.len())
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -1011,7 +1099,7 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
                     | "near"
                     | "me"
                     | "page"
-            ) && kv.len() <= 80
+            ) && kv.len() <= 300 // a 32-character search, percent-encoded (CJK: 9 bytes each)
         })
         .collect();
     Some(if keep.is_empty() {
@@ -1082,7 +1170,7 @@ async fn hub_proxy(path: Option<String>) -> Response {
         .and_then(|m| m.get(&path).cloned());
     if let Some((at, code, body)) = cached {
         if now.saturating_duration_since(at) < HUB_CACHE_FOR {
-            return hub_answer(code, body, None);
+            return hub_answer(code, tag_list(&path, body), None);
         }
     }
     let url = format!("{base}{path}");
@@ -1124,11 +1212,20 @@ async fn hub_proxy(path: Option<String>) -> Response {
                 if m.len() > 128 {
                     m.clear();
                 }
-                m.insert(path, (now, code, body.clone()));
+                m.insert(path.clone(), (now, code, body.clone()));
             }
-            hub_answer(code, body, None)
+            hub_answer(code, tag_list(&path, body), None)
         }
-        _ => bad(StatusCode::BAD_GATEWAY, "hub"),
+        Ok(Err(e)) => {
+            // Why the hub didn't answer (DNS, refused, TLS, timeout): the app only says "can't
+            // reach", so the reason lives in the log and the bug report.
+            crate::log_warn!("rooms: hub {base} unreachable: {e}");
+            bad(StatusCode::BAD_GATEWAY, "hub")
+        }
+        Err(e) => {
+            crate::log_warn!("rooms: hub ask failed: {e}");
+            bad(StatusCode::BAD_GATEWAY, "hub")
+        }
     }
 }
 
@@ -1261,4 +1358,23 @@ pub(crate) fn spawn_marker(key: String, console: String) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod hub_host_tests {
+    use super::hub_host;
+
+    #[test]
+    fn host_of_hub_addresses() {
+        assert_eq!(
+            hub_host("wss://hub.phantomptr.com/ws").as_deref(),
+            Some("hub.phantomptr.com")
+        );
+        assert_eq!(
+            hub_host("ws://192.168.1.5:19113/hub/ws").as_deref(),
+            Some("192.168.1.5:19113")
+        );
+        assert_eq!(hub_host("https://hub.example/ws"), None);
+        assert_eq!(hub_host("wss:///ws"), None);
+    }
 }

@@ -110,6 +110,8 @@ void cq_wait(uint32_t id, const char *why, uint64_t at_ms);
 /* Whether anything changed since the last cq_saved() (the caller writes the file then). */
 int cq_dirty(void);
 void cq_saved(void);
+/* The write after cq_saved() failed: there is still something to save. */
+void cq_unsaved(void);
 
 /* The queue as JSON (header comment); its length, or -1 when it does not fit. */
 int cq_json(char *out, size_t cap, int64_t now);

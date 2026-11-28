@@ -14,8 +14,8 @@ import { OpenOnWifi, useHubDown } from "./OpenOnWifi";
 import { PlayOnPs5 } from "./Ps5Page";
 import { sidewaysNow } from "../lib/pageFill";
 import { fetchStatus } from "../lib/room/hubRooms";
-import { knockHello } from "../lib/room/knock";
-import { deviceId } from "../lib/room/played";
+import { knockPlan } from "../lib/room/knock";
+import { deviceId, dropPass, friendKeys, passFor } from "../lib/room/played";
 import { APP_VERSION } from "../lib/room/version";
 import { rtcTransport } from "./rtcTransport";
 import { RoomOverlay } from "./RoomOverlay";
@@ -63,6 +63,7 @@ export function JoinFlow({
   path = null,
   internet,
   room = null,
+  hostKeys,
 }: {
   url: string;
   invite: string | null;
@@ -78,6 +79,9 @@ export function JoinFlow({
   internet?: boolean;
   /** Play Rooms: a room to knock on (from the website's Rooms page), no invite. */
   room?: RoomFragment | null;
+  /** What the host is known by before joining (lib/room/played `friendKeys`), for its friend
+   *  pass. A room is known by its lobby. */
+  hostKeys?: string[];
 }) {
   const tr = useTr();
   const hubDown = useHubDown(transport && internet !== false ? url : null, lanUrl);
@@ -115,17 +119,24 @@ export function JoinFlow({
     if (!clean) return;
     // A room from Rooms: the responsibility notice first, once per device (design 7B).
     if (room && room.via === "rooms" && !(await notice.ask())) return;
+    const keys = room ? friendKeys({ lobby: room.lobby }) : (hostKeys ?? []);
     const t = room
       ? rtcTransport(
           { room: room.lobby, key: "", fp: "", hub: room.hub },
           {
             video: true,
             log: (m) => console.info(`[join] ${m}`),
-            knock: {
-              hello: knockHello({ via: room.via, name: clean, device: deviceId(), client: "web", ver: APP_VERSION }),
-              secret: room.pw && pw ? { pw } : null,
+            knock: knockPlan({
+              via: room.via,
+              name: clean,
+              device: deviceId(),
+              client: "web",
+              ver: APP_VERSION,
+              password: room.pw && pw ? pw : null,
+              pass: passFor(keys),
               pk,
-            },
+              dropPass,
+            }),
           },
         )
       : transport;
@@ -136,6 +147,7 @@ export function JoinFlow({
       host,
       transport: t,
       path,
+      friendKeys: keys,
       ...(room ? { internet: true, ...(room.tag ? { hostTag: room.tag } : {}) } : internet === undefined ? {} : { internet }),
     });
     setSession(s);

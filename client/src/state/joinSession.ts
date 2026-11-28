@@ -12,8 +12,8 @@ import { urlPath } from "../join/netPath";
 import { joinTries, raceTransport } from "../join/pathRace";
 import { holdWhileJoined, JoinSession } from "../join/session";
 import { hubSocketUrl, rtcTransport, type JoinSocket } from "../join/rtcTransport";
-import { knockHello } from "../lib/room/knock";
-import { deviceId } from "../lib/room/played";
+import { knockPlan } from "../lib/room/knock";
+import { deviceId, dropPass, friendKeys, passFor } from "../lib/room/played";
 import { APP_VERSION } from "../lib/room/version";
 import { getEngineUrl } from "./engine";
 import { useJoinPresence } from "./joinPresence";
@@ -55,16 +55,27 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
     // over WebRTC as an internet invite does (no fingerprint to pin: the answer's own is taken).
     const room = link.room ?? null;
     const net = room ? { room: room.lobby, key: "", fp: "", hub: room.hub } : (link.net ?? null);
+    // What the host is known by before joining, for the friend pass it gave this device.
+    const keys = room
+      ? friendKeys({ lobby: room.lobby })
+      : friendKeys({ fp: net?.fp ?? link.fp ?? null, ws: net ? null : joinSocketUrl(link) });
     const transport = room
       ? rtc
         ? rtcTransport(net!, {
             video: true,
             log,
-            knock: {
-              hello: knockHello({ via: room.via, name, device: deviceId(), client: "app", ver: APP_VERSION }),
-              secret: room.password || room.pass ? { ...(room.password ? { pw: room.password } : {}), ...(room.pass ? { pass: room.pass } : {}) } : null,
+            knock: knockPlan({
+              via: room.via,
+              name,
+              device: deviceId(),
+              client: "app",
+              ver: APP_VERSION,
+              password: room.password,
+              // The friend pass this device holds for the host (lib/room/played), or the link's.
+              pass: room.pass ?? passFor(keys),
               pk: room.pk,
-            },
+              dropPass,
+            }),
           })
         : null
       : rtc
@@ -94,6 +105,7 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
       name,
       host: link.name,
       ...(link.room?.tag ? { hostTag: link.room.tag } : {}),
+      friendKeys: keys,
       keysLive: () => useJoinPresence.getState().onScreen,
     });
     set({ session: s, link });

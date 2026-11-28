@@ -1,17 +1,22 @@
-// Play Rooms: what the host picked on "Create a Play Room" before the room exists. Sent once with
-// the open (POST /api/join/open `room`), then the engine keeps the room's settings itself
-// (play_together.json `room`). The password is never kept here past the open, and never saved.
+// Play Rooms: what the host changed on "Create a Play Room" before the room exists. The form
+// starts from what the engine keeps (`room_saved` of GET /api/join: the last room's settings),
+// and only the changes are here. Sent once with the open (POST /api/join/open `room`), then the
+// engine keeps them (play_together.json `room`). The password is never kept here past the open,
+// and never saved.
 
 import { create } from "zustand";
 
 import type { RoomBody } from "../lib/room/room";
 
+/** A draft: a room body, and "Remove password" (a kept password goes when the room opens). */
+export type RoomDraft = RoomBody & { password_remove?: boolean };
+
 interface RoomDraftState {
   /** Only what the host changed (the engine fills the rest from its saved room). */
-  draft: RoomBody;
-  set: (patch: RoomBody) => void;
+  draft: RoomDraft;
+  set: (patch: RoomDraft) => void;
   /** The draft for the open, once; cleared after. */
-  take: () => RoomBody | null;
+  take: () => RoomDraft | null;
   clear: () => void;
 }
 

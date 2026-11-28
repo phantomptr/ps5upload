@@ -424,7 +424,9 @@ app's own pages, and a built-in hub's own origin); the answer then carries
   (listed or not), never addresses:
   `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`.
   `every_s` is how often to ask again (300 in cut-back mode). The room id is the capability: the
-  host hands its lobby id only to friends (with their friend pass); ids are unguessable.
+  host hands its lobby id to the people it let in (and a Public card shows it); ids are
+  unguessable. Knowing an id only shows that the room is open and lets a device knock: who is a
+  friend is the host engine's to check (its friend pass, sealed in the knock), never the hub's.
 - `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card);
   503 `{"why":"off"}` (previews off or cut-back mode: "Details need a direct connection");
   504 `{"why":"no_answer"}` (the host did not answer in 3 s; shared for 10 s); 502 (the answer was

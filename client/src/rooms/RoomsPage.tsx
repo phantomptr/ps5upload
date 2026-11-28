@@ -9,6 +9,8 @@ import { joinAppLink } from "../lib/joinProtocol";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
 import type { RoomCard } from "../lib/room/rooms";
+import { choosePageLang } from "../join/pageLangChoice";
+import { LANGUAGE_LIST } from "../lib/languageNames";
 import { useTr } from "../state/lang";
 
 /** A PS5's own browser: it can't play from a web page; PS5Upload Play can. */
@@ -41,14 +43,41 @@ export function RoomsPage() {
     }
   });
   return (
-    <div className="min-h-[100dvh] bg-black px-4 py-6 text-white" data-join-ui="">
+    // Clear of a notch and the home bar: saved to a Home Screen the page runs edge to edge.
+    <div
+      className="min-h-[100dvh] bg-black pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] text-white"
+      data-join-ui=""
+    >
       <div className="mx-auto max-w-2xl space-y-4">
-        <header className="space-y-1">
+        <header className="space-y-2">
+          {/* The logo and the name: whose page this is, and the way back to the site (it is
+              reached from its menu, "Find a room", or from a shared link). */}
+          <div className="flex items-center justify-between gap-3">
+            <a href="../" className="flex min-h-11 shrink-0 items-center gap-2.5 text-base font-semibold tracking-[-0.02em]" data-testid="rooms-home">
+              <img src="../assets/logo.png" alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg" />
+              <span className="whitespace-nowrap">PS5Upload</span>
+            </a>
+            {/* Every language the apps have; the site's own choice is used when one was made there. */}
+            <select
+              className="min-h-11 min-w-0 max-w-[11rem] shrink rounded-lg border border-white/15 bg-black px-2 text-sm text-white"
+              aria-label={tr("room_language", undefined, "Language")}
+              value={typeof document === "undefined" ? "en" : document.documentElement.lang || "en"}
+              onChange={(e) => choosePageLang(e.target.value)}
+              data-testid="rooms-lang"
+            >
+              {LANGUAGE_LIST.map((l) => (
+                <option key={l.code} value={l.code} lang={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <LayoutGrid size={20} aria-hidden />
             {tr("rooms_title", undefined, "Rooms")}
           </h1>
-          <p className="text-sm text-white/60">{tr("rooms_page_intro", undefined, "Open Play Rooms you can ask to join. The host decides who plays.")}</p>
+          {/* The first-visit box below says the same in its own words: one of them at a time. */}
+          {!first && <p className="text-sm text-white/60">{tr("rooms_page_intro", undefined, "Open Play Rooms you can ask to join. The host decides who plays.")}</p>}
         </header>
         {first && (
           <div className="flex items-start gap-3 rounded-lg bg-white/10 p-3 text-sm" data-testid="rooms-first-run">
@@ -87,6 +116,11 @@ export function RoomsPage() {
             knockForm={false}
             ensureNotice={notice.ask}
             onJoin={(c) => setPick(c)}
+            emptyExtra={
+              <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
+                {tr("rooms_host_own", undefined, "Want to host? Get PS5Upload")}
+              </a>
+            }
           />
         )}
         <button type="button" className="text-xs text-white/60 underline" onClick={notice.show} data-testid="room-rules">

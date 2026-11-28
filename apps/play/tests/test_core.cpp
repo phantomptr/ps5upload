@@ -150,6 +150,32 @@ void test_ws_frames()
     CHECK(r3.feed(tb, sizeof tb, &used) == ws::Reader::Got::too_big);
     CHECK(r3.feed(tb + used, sizeof tb - used, &used) == ws::Reader::Got::message);
     CHECK(r3.size() == 1 && r3.data()[0] == 'k');
+    // a continuation whose length would wrap the size check: never copied past the buffer
+    {
+        std::uint8_t guard[16];
+        std::memset(guard, 0xAA, sizeof guard);
+        ws::Reader r5(guard, 4); // the reader owns 4 bytes; the rest must stay untouched
+        std::uint8_t wrap[2 + 1 + 10 + 8];
+        std::size_t n = 0;
+        wrap[n++] = 0x01; // text, not final
+        wrap[n++] = 1;
+        wrap[n++] = 'a';
+        wrap[n++] = 0x80; // continuation, final
+        wrap[n++] = 127;
+        for (int k = 0; k < 8; ++k)
+            wrap[n++] = 0xFF; // 2^64 - 1: 1 + this wraps to 0
+        for (int k = 0; k < 8; ++k)
+            wrap[n++] = 0x55;
+        std::size_t u = 0, at = 0;
+        while (at < n && r5.feed(wrap + at, n - at, &u) != ws::Reader::Got::bad && u > 0)
+            at += u;
+        for (std::size_t k = 4; k < sizeof guard; ++k)
+            CHECK(guard[k] == 0xAA);
+        // and the top bit set is refused outright
+        std::uint8_t top[10] = {0x82, 127, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+        ws::Reader r6(guard, 4);
+        CHECK(r6.feed(top, sizeof top, &u) == ws::Reader::Got::bad);
+    }
     // a masked server frame is a protocol error
     const std::uint8_t masked[] = {0x81, 0x81, 0, 0, 0, 0, 'z'};
     ws::Reader r4(tiny, sizeof tiny);
@@ -460,6 +486,12 @@ void test_invite_links()
     invite::Invite inv;
     CHECK(invite::add_link("http://192.168.1.20:19113/join#i=abcdefgh123&n=Desk%20PC&fp=AA", inv));
     CHECK(!std::strcmp(inv.key, "abcdefgh123") && !std::strcmp(inv.name, "Desk PC") && !inv.internet);
+    {
+        // a name from a link: no control bytes, no hidden direction marks
+        invite::Invite n2;
+        CHECK(invite::add_link("http://192.168.1.20:19113/join#i=abcdefgh123&n=Sa%0A%1Bm%E2%80%AE%E2%81%A6!&fp=AA", n2));
+        CHECK(!std::strcmp(n2.name, "Sam!"));
+    }
     CHECK(inv.n_routes == 1 && !std::strcmp(inv.routes[0].addr, "192.168.1.20") && inv.routes[0].port == 19113 &&
           !inv.routes[0].tailnet && !std::strcmp(inv.routes[0].path, "/api/join/ws"));
     // Under a prefix, and the default port.

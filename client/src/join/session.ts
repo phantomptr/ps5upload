@@ -30,7 +30,7 @@ import type { JoinTransport } from "./rtcTransport";
 import { TrackPlayer } from "./trackPlayer";
 import { classify, RttMeter, type Tier } from "./routeTier";
 import { RoomLink } from "./roomLink";
-import { deviceId, rememberPlayed } from "../lib/room/played";
+import { deviceId, friendKeys, keepPass, passFor, rememberPlayed } from "../lib/room/played";
 import { ROOM_CAPS, ROOM_PROTO } from "../lib/room/rooms";
 
 export interface JoinSnapshot {
@@ -79,14 +79,20 @@ export interface JoinSessionOptions {
   knock?: { via: string; sealed?: string } | null;
   /** The host's device tag when the room card gave it. */
   hostTag?: string;
+  /** What the host is known by before this join (lib/room/played `friendKeys`: its lobby, its
+   *  engine's certificate, its address at home): the friend pass it gave this device is kept
+   *  under them, and shown in the hello so the host sees "Played with you before". */
+  friendKeys?: string[];
 }
 
 /** What a 13.0 guest adds to its hello (design 10.2, 10.5): its device id (the tag hosts see),
  *  the room protocol and what it can do. Older engines ignore all of it. */
-export function roomHello(knock: JoinSessionOptions["knock"] = null): Record<string, unknown> {
+export function roomHello(knock: JoinSessionOptions["knock"] = null, keys: readonly string[] = []): Record<string, unknown> {
   let device: string | null = null;
+  let pass: string | null = null;
   try {
     device = deviceId();
+    pass = passFor(keys);
   } catch {
     // No storage or no crypto here: no tag, the host sees the name only.
   }
@@ -94,6 +100,10 @@ export function roomHello(knock: JoinSessionOptions["knock"] = null): Record<str
     ...(device ? { device } : {}),
     proto: ROOM_PROTO,
     caps: [...ROOM_CAPS],
+    // Friend passes (13.0.2): ask for one once the host lets this device in, and show the one it
+    // holds for this host. It only says who this is; the host is asked as for anyone.
+    remember: true,
+    ...(pass ? { pass } : {}),
     ...(knock ? { knock } : {}),
   };
 }
@@ -194,6 +204,9 @@ export class JoinSession {
   /** The room as this guest sees it (Play Rooms: seats, pings, chat, voice). */
   readonly room = new RoomLink();
   private notedPlayed = false;
+  private notedLobby = false;
+  /** The friend pass the host gave in this session, if any. */
+  private pass: string | null = null;
 
   constructor(readonly opts: JoinSessionOptions) {
     this.snap = {
@@ -214,9 +227,26 @@ export class JoinSession {
       invite: opts.invite,
       code: opts.code ?? null,
       name: opts.name,
-      helloExtra: roomHello(opts.knock ?? null),
+      helloExtra: roomHello(opts.knock ?? null, opts.friendKeys ?? []),
+      onFriendPass: (pass) => {
+        try {
+          keepPass(opts.friendKeys ?? [], pass);
+        } catch {
+          // No storage here: the host sees a new player next time.
+        }
+        this.pass = pass;
+      },
       onRoom: (r) => {
         this.room.onRoom(r);
+        // The pass also under the room's lobby (how "Your friends' rooms" finds this host).
+        if (r.lobby && !this.notedLobby && this.snap.stage.kind === "joined") {
+          this.notedLobby = true;
+          try {
+            keepPass([...(opts.friendKeys ?? []), ...friendKeys({ lobby: r.lobby })], this.pass);
+          } catch {
+            // No storage here.
+          }
+        }
         // Played with this host: their lobby id for "Alex's room is open", the round trip for
         // "last time" (this device only, lib/room/played).
         if (!this.notedPlayed && r.lobby && this.snap.stage.kind === "joined") {

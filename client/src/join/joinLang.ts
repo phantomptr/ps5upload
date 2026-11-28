@@ -4,6 +4,7 @@
 // friend's browser language chooses (or the app's saved choice, on a device that has it).
 
 import packed from "virtual:join-strings";
+import { chosenLang } from "./pageLangChoice";
 import { unpack } from "./unpackStrings";
 
 type Vars = Record<string, string | number>;
@@ -12,12 +13,8 @@ const RTL = new Set(["ar", "fa"]);
 
 function pickLang(): string {
   const have = Object.keys(packed.l);
-  try {
-    const saved = localStorage.getItem("ps5upload.lang");
-    if (saved && have.includes(saved)) return saved;
-  } catch {
-    // No storage: the browser's language.
-  }
+  const chosen = chosenLang(have);
+  if (chosen) return chosen;
   const wanted = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
   for (const w of wanted) {
     if (!w) continue;

@@ -51,6 +51,7 @@ import {
   type StreamError,
   type StreamStats,
 } from "../../lib/remotePlayStream";
+import { pttKeyInUse } from "../../lib/room/voice";
 import {
   fetchRunningSession,
   rpInput,
@@ -1065,6 +1066,11 @@ export function StreamPanel({
           rpInput.held.delete("Escape");
           stream?.sendPad();
         }, ESC_TAP_MS);
+        return;
+      }
+      // The room voice's push-to-talk key is not a controller button while it is held to talk.
+      if (e.code === pttKeyInUse()) {
+        if (rpInput.held.delete(e.code)) stream?.sendPad();
         return;
       }
       if (kbm.onKey(e, down)) return;

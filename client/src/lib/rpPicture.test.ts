@@ -6,6 +6,8 @@ import {
   cropRect,
   isPlaneFormat,
   needsPass,
+  PADDED_STRIDE_ALIGN,
+  paddingChangesStride,
   PlaneReader,
   planeLayout,
   rcasStops,
@@ -125,6 +127,29 @@ describe("YUV planes", () => {
       ],
       size: 15 + 6 * 2,
     });
+  });
+
+  it("pads each plane's rows to the asked alignment", () => {
+    expect(planeLayout("NV12", 1920, 1080, 256)).toEqual({
+      layout: [
+        { offset: 0, stride: 2048 },
+        { offset: 2048 * 1080, stride: 2048 },
+      ],
+      size: 2048 * 1080 + 2048 * 540,
+    });
+    expect(planeLayout("I420", 1920, 1080, 256)).toEqual({
+      layout: [
+        { offset: 0, stride: 2048 },
+        { offset: 2048 * 1080, stride: 1024 },
+        { offset: 2048 * 1080 + 1024 * 540, stride: 1024 },
+      ],
+      size: 2048 * 1080 + 2 * 1024 * 540,
+    });
+    // Already a multiple: the same as packed.
+    expect(planeLayout("NV12", 1280, 720, 256)).toEqual(planeLayout("NV12", 1280, 720));
+    expect(paddingChangesStride(1920)).toBe(true);
+    expect(paddingChangesStride(1280)).toBe(false);
+    expect(PADDED_STRIDE_ALIGN).toBe(256);
   });
 
   it("reads only NV12 and I420 as planes", () => {
@@ -315,6 +340,52 @@ describe("PlaneReader end marks (green band under a 1080p picture)", () => {
         }
       }
     }
+  });
+  it("a short copy says how many rows of each plane it wrote", async () => {
+    const short = fakeFrame("NV12", 1920, 1080, 1080, 68);
+    const p = (await new PlaneReader().read(short.frame))!;
+    expect(p.complete).toBe(false);
+    expect(p.written).toEqual({ luma: 1012, chroma: 506, lumaRows: 1080, chromaRows: 540 });
+    const whole = fakeFrame("I420", 1920, 1080, 1080, 0);
+    expect((await new PlaneReader().read(whole.frame))!.written).toBeUndefined();
+  });
+  it("a copy short by more rows than are marked says the marked tail's start", async () => {
+    const p = (await new PlaneReader().read(fakeFrame("NV12", 1920, 1080, 1080, 400).frame))!;
+    expect(p.complete).toBe(false);
+    expect(p.written).toEqual({ luma: 1080 - 1 - 128, chroma: 540 - 1 - 128, lumaRows: 1080, chromaRows: 540 });
+  });
+  // #996: a copy-out that counts the rows to write as the plane's packed size over the decoder's
+  // own stride (2048 for a 1920-wide surface) stops 1080 × (1 − 1920/2048) rows short of a packed
+  // layout; asked for 2048-byte rows, it writes them all.
+  it("padded mode asks for rows of PADDED_STRIDE_ALIGN bytes and completes such a copy", async () => {
+    const surfaceStride = 2048;
+    const frame = {
+      format: "NV12",
+      codedWidth: 1920,
+      codedHeight: 1080,
+      visibleRect: { x: 0, y: 0, width: 1920, height: 1080 },
+      colorSpace: null,
+      async copyTo(buf: Uint8Array, o: { rect: { width: number; height: number }; layout: Array<{ offset: number; stride: number }> }) {
+        const planes = [
+          { rw: 1920, rh: 1080 },
+          { rw: 1920, rh: 540 },
+        ];
+        planes.forEach((pl, i) => {
+          const l = o.layout[i];
+          const rows = Math.min(pl.rh, Math.floor((l.stride * pl.rh) / surfaceStride));
+          for (let r = 0; r < rows; r++) buf.fill(100, l.offset + r * l.stride, l.offset + r * l.stride + pl.rw);
+        });
+      },
+    } as unknown as VideoFrame;
+    const r = new PlaneReader();
+    const packed = (await r.read(frame))!;
+    expect(packed.complete).toBe(false);
+    expect(packed.written?.luma).toBe(1012);
+    r.mode = "padded";
+    const padded = (await r.read(frame))!;
+    expect(padded.complete).toBe(true);
+    expect(padded.layout.map((l) => l.stride)).toEqual([2048, 2048]);
+    expect(padded).toMatchObject({ w: 1920, h: 1080, vis: { x: 0, y: 0, w: 1920, h: 1080 } });
   });
   it("visible mode asks for the visible rect", async () => {
     const { frame, calls } = fakeFrame("I420", 1280, 720, 720, 0);

@@ -40,7 +40,10 @@ import { pageCss } from "./vite.pageCss";
 // 900 (886.7 measured, was 994.5): the strings go packed (the keys once, not once per language:
 // vite.pagePlugins.ts packStrings), words of code the bundle dropped stay out (stillNamed), and
 // the shared stylesheet's rules for classes the page never names go (pruneCss).
-const RAW_BUDGET = 900 * 1024;
+// 904 (901.1 measured, was 898.9): friend passes on the page (13.0.2): the pass a host gives is
+// kept on the device, shown in the hello and in a knock from "Your friends' rooms", so the host
+// sees "Played with you before" for a browser guest too; about 2.8 KiB, no new words.
+const RAW_BUDGET = 904 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */

@@ -179,6 +179,7 @@ import {
 } from "../lib/statusSchedule";
 import { onStatusRecheck } from "../lib/statusRecheck";
 import { useConfirm } from "../components/ConfirmDialog";
+import { startWebUiStaleWatch } from "../lib/webUiStale";
 import { FriendsGuardHost } from "./FriendsGuard";
 
 // The Convert queue builds through the Convert pipeline wherever the user is in the app.
@@ -1761,6 +1762,8 @@ export default function AppShell() {
     const stopRosterShare = startRosterShare();
     // Copies staged from this browser go when the upload they were for has.
     const stopStagedRelease = isTauriEnv() ? () => {} : startStagedRelease();
+    // The web UI left open across an engine update (a Home Screen window lives for days).
+    const stopStaleWatch = isTauriEnv() ? () => {} : startWebUiStaleWatch(reloadWouldInterrupt);
     // ...and the settings (lib/sharedPrefs, /api/settings). The sidebar follows a change made
     // elsewhere at once; every store re-reads the rest.
     const stopSharedPrefs = startSharedPrefs(
@@ -1794,6 +1797,7 @@ export default function AppShell() {
       window.clearInterval(pruneTimer);
       stopRosterShare();
       stopStagedRelease();
+      stopStaleWatch();
       stopSharedPrefs();
       stopMeshShare();
       stopSaveBackupSync();
@@ -1863,7 +1867,10 @@ export default function AppShell() {
               second line). */}
           <span className="shrink-0 whitespace-nowrap text-base font-semibold tracking-[-0.02em]">PS5Upload</span>
           {/* The bell on a phone too: its panel is a full-width sheet there. */}
-          <div className="ms-auto">
+          <div className="ms-auto flex items-center gap-2">
+            {/* The web UI saved to a phone's Home Screen has no browser bar, so no reload: this
+                is it. The apps have theirs in More. */}
+            {!isTauriEnv() && <ReloadButton />}
             <NotificationInbox align="right" placement="below" variant="orb" />
           </div>
         </div>
@@ -1961,21 +1968,22 @@ export default function AppShell() {
 }
 
 
-/** The right end of the desktop top bar: search (the command palette),
- *  notifications and the theme switch, as white round buttons. */
-function TopBarActions() {
+/** A reload now would take something from the person: running work's progress, or a stream. */
+function reloadWouldInterrupt(): boolean {
+  return (
+    useTaskStore.getState().tasks.some((t) => t.status === "running") ||
+    useRemotePlayStore.getState().stream != null
+  );
+}
+
+/** Reload the app, as a round top-bar button (the desktop row, and a phone's bar in the web UI). */
+function ReloadButton() {
   const tr = useTr();
-  const theme = useThemeStore((s) => s.theme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
-  const searchLabel = tr("topbar_search_label", undefined, "Search screens and commands");
   const { confirm: confirmReload, dialog: reloadDialog } = useConfirm();
   // A reload restarts the app (lib/preventAccidentalReload.ts): the progress of running work
   // disappears and a Remote Play stream or Play Together session ends. Ask only when it would.
   const reloadPage = async () => {
-    const busy =
-      useTaskStore.getState().tasks.some((t) => t.status === "running") ||
-      useRemotePlayStore.getState().stream != null;
-    if (busy) {
+    if (reloadWouldInterrupt()) {
       const ok = await confirmReload({
         title: tr("topbar_reload_confirm_title", undefined, "Reload while work is running?"),
         message: tr(
@@ -1990,6 +1998,30 @@ function TopBarActions() {
     }
     window.location.reload();
   };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void reloadPage()}
+        aria-label={tr("topbar_reload_page", undefined, "Reload page")}
+        title={tr("topbar_reload_page", undefined, "Reload page")}
+        className="icon-orb-button"
+        data-testid="reload-page"
+      >
+        <RotateCw size={18} aria-hidden />
+      </button>
+      {reloadDialog}
+    </>
+  );
+}
+
+/** The right end of the desktop top bar: search (the command palette),
+ *  notifications and the theme switch, as white round buttons. */
+function TopBarActions() {
+  const tr = useTr();
+  const theme = useThemeStore((s) => s.theme);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const searchLabel = tr("topbar_search_label", undefined, "Search screens and commands");
   // With several consoles the tab strip shares this row. Between 1024 and
   // 1280 the full search field left it room for less than one tab (the pill
   // on show was cut mid-name), so there the field is the round button it
@@ -2016,16 +2048,7 @@ function TopBarActions() {
           {typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"}
         </kbd>
       </button>
-      <button
-        type="button"
-        onClick={() => void reloadPage()}
-        aria-label={tr("topbar_reload_page", undefined, "Reload page")}
-        title={tr("topbar_reload_page", undefined, "Reload page")}
-        className="icon-orb-button"
-      >
-        <RotateCw size={18} aria-hidden />
-      </button>
-      {reloadDialog}
+      <ReloadButton />
       <UpdateCheckButton variant="orb" />
       <NotificationInbox align="right" placement="below" variant="orb" />
       <button

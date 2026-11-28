@@ -45,6 +45,15 @@ export function normalizeTheme(value: unknown): Theme | null {
   }
 }
 
+/** Each theme's window colour (`--atmosphere-base` in index.css; theme.test.ts keeps the two the
+ *  same): what a phone paints its status bar with when the web UI is on its Home Screen. */
+export const THEME_WINDOW_COLOR: Record<Theme, string> = {
+  dark: "#1e1e20",
+  light: "#f5f5f7",
+  peach: "#fbf4ee",
+  oled: "#000000",
+};
+
 export function isDarkTheme(theme: Theme): theme is DarkTheme {
   return theme === "dark" || theme === "oled";
 }
@@ -93,6 +102,10 @@ function applyTheme(theme: Theme) {
     delete document.documentElement.dataset.theme;
   } else {
     document.documentElement.dataset.theme = theme;
+  }
+  // The browser's own bars follow the theme (index.html has the dark default).
+  if (typeof document.querySelector === "function") {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_WINDOW_COLOR[theme]);
   }
 }
 

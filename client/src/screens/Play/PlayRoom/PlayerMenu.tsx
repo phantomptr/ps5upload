@@ -1,6 +1,9 @@
+import { useLayoutEffect, useRef } from "react";
+
 import { OverflowMenu } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { useTr } from "../../../state/lang";
+import { pushNotification } from "../../../state/notifications";
 import type { JoinGuest } from "../playTogetherState";
 import type { RoomActions } from "./useRoomActions";
 
@@ -36,6 +39,15 @@ export function playerActions(
   return out;
 }
 
+/** Whether the person asked about is still the one on that seat. The engine removes by seat
+ *  number, and a seat can change hands while a question is on screen. Pure, for tests. */
+export function stillThatPlayer(
+  asked: Pick<JoinGuest, "id" | "player">,
+  now: Pick<JoinGuest, "id" | "player" | "status"> | null,
+): boolean {
+  return !!now && now.id === asked.id && now.player === asked.player && now.status !== "left";
+}
+
 function label(tr: Tr, a: PlayerAction): string {
   switch (a.kind) {
     case "move":
@@ -67,6 +79,11 @@ export function PlayerMenu({
 }) {
   const tr = useTr();
   const { choose, dialog } = useConfirm();
+  // Who is on this row now: read again once a question has been answered.
+  const latest = useRef(guest);
+  useLayoutEffect(() => {
+    latest.current = guest;
+  });
   const list = playerActions(guest, options);
   if (!list.length) return null;
   const run = async (a: PlayerAction) => {
@@ -92,7 +109,14 @@ export function PlayerMenu({
           destructive: true,
           choices: guest.room.fromRooms ? [room, plain, always] : [plain, room, always],
         });
-        if (pick) await actions.kick(guest.player, pick === "none" ? null : (pick as "room" | "always"));
+        if (!pick) return;
+        // They left while the question was up and someone else has the seat now: nobody is
+        // removed in their place.
+        if (!stillThatPlayer(guest, latest.current)) {
+          pushNotification("warning", tr("room_err_no_player", undefined, "That player isn't in the room any more."));
+          return;
+        }
+        await actions.kick(guest.player, pick === "none" ? null : (pick as "room" | "always"));
         return;
       }
     }

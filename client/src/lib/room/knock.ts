@@ -75,6 +75,44 @@ export function knockHello(o: { via: Via; name: string; device: string; client: 
   return { knock: { via: o.via, name: o.name, device: o.device, client: o.client, ver: o.ver, proto: ROOM_PROTO, caps: [...ROOM_CAPS] } };
 }
 
+/** A knock on a room's lobby: the first signal, what it seals, and (a knock that shows a friend
+ *  pass) what to send instead when the host no longer knows the pass. */
+export interface KnockPlan {
+  hello: Record<string, unknown>;
+  secret: KnockSecret | null;
+  pk: string | null;
+  stale?: { hello: Record<string, unknown>; secret: KnockSecret | null; drop: () => void };
+}
+
+/** The knock for a room card. With a friend pass for the host (a room from "Your friends'
+ *  rooms", or Play again) it goes as Play again: the pass, sealed, is the proof the host sees
+ *  ("Played with you before") and needs no password. Without one it is a plain ask. */
+export function knockPlan(o: {
+  via: Via;
+  name: string;
+  device: string;
+  client: string;
+  ver: string;
+  password: string | null;
+  pass: string | null;
+  pk: string | null;
+  /** The host said the pass is not theirs any more. */
+  dropPass?: (pass: string) => void;
+}): KnockPlan {
+  const who = { name: o.name, device: o.device, client: o.client, ver: o.ver };
+  const pw: KnockSecret | null = o.password ? { pw: o.password } : null;
+  const plain = (via: Via): KnockPlan => ({ hello: knockHello({ via, ...who }), secret: pw, pk: o.pk });
+  if (!o.pass || (o.via !== "friends" && o.via !== "again")) return plain(o.via === "again" ? "friends" : o.via);
+  const pass = o.pass;
+  const back = plain("friends");
+  return {
+    hello: knockHello({ via: "again", ...who }),
+    secret: { pass },
+    pk: o.pk,
+    stale: { hello: back.hello, secret: back.secret, drop: () => o.dropPass?.(pass) },
+  };
+}
+
 /** What a knock carries to the host engine only. */
 export interface KnockSecret {
   pw?: string;

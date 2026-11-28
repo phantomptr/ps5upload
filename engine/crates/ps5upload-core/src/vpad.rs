@@ -335,6 +335,9 @@ pub struct SlotFailure {
     pub slot: u8,
     #[serde(default)]
     pub err: String,
+    /// `vpad_failed`'s errno from the console's insert (a helper from 13.0.2 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
 }
 
 /// The answer to `vpad.state`, `vpad.states`, `vpad.hb` and `vpad.close`.
@@ -370,6 +373,9 @@ pub struct Ack {
     pub made_for: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub err: Option<String>,
+    /// With `err` `vpad_failed`: the errno the console answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
 }
 
 /// `vpad.states` counts what it applied, `vpad.state` says true or false.
@@ -399,6 +405,10 @@ pub struct Output {
 
 /// The refusal `err` for a slot another token owns.
 pub const ERR_BUSY: &str = "vpad_busy";
+
+/// The refusal `err` for a state the console would not put on a pad that is there (its insert
+/// failed): the pad itself is fine, so it is no reason to open it again.
+pub const ERR_FAILED: &str = "vpad_failed";
 
 /// A refusal that is an answer all the same (the call's error cause is a JSON body or a bare
 /// error token such as `vpad_busy`).
@@ -891,6 +901,18 @@ mod tests {
         .unwrap();
         assert_eq!(a.failed[0].slot, 3);
         assert_eq!(a.failed[0].err, "vpad_not_open");
+        assert_eq!(a.failed[0].code, None);
+        // a console that refused the insert says its errno (13.0.2 helpers)
+        let a: Ack = serde_json::from_str(
+            r#"{"ok":true,"applied":0,"stale":0,"failed":[{"slot":2,"err":"vpad_failed","code":-22}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (a.failed[0].err.as_str(), a.failed[0].code),
+            (ERR_FAILED, Some(-22))
+        );
+        let a: Ack = serde_json::from_str(r#"{"ok":false,"err":"vpad_failed","code":-5}"#).unwrap();
+        assert_eq!((a.err.as_deref(), a.code), (Some(ERR_FAILED), Some(-5)));
         let a: Ack = serde_json::from_str(r#"{"ok":true,"neutral":true}"#).unwrap();
         assert_eq!(a.neutral, Some(true));
         // vpad.state answers a bool

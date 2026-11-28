@@ -444,6 +444,17 @@ pub(crate) fn finish_move(
     if let Some(first) = r.skipped.first() {
         bail!("{first} is a link, which can't be copied to the server: {KEPT}.");
     }
+    // Two PS5 files whose names differ only in case are one file on many servers (a Windows or
+    // macOS share): the second replaced the first there, and with equal sizes every check below
+    // would pass. The source stays.
+    let mut seen = std::collections::HashMap::new();
+    for (_, rel, _) in &r.files {
+        if let Some(other) = seen.insert(rel.to_lowercase(), rel) {
+            if other != rel {
+                bail!("{other} and {rel} differ only in capital letters, and the server may keep just one of them: {KEPT}.");
+            }
+        }
+    }
     for (_, rel, size) in &r.files {
         let target = format!("{}/{rel}", r.dest_dir);
         match rt.block_on(fs.stat(&target)) {

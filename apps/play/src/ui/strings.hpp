@@ -529,6 +529,9 @@ namespace play::ui
     X(pick_friends, "Friends' games") \
     X(hint_its_me, "It's me") \
     X(ask_own, "%s · your own device") \
+    X(ask_friend, "%s · played with you before") \
+    X(ask_not_friend, "%s · not the %s you played with") \
+    X(ask_new, "%s · new here") \
     X(ready_check, "Ready check") \
     X(ready_running, "Ready? %d ready · %d s") \
     X(ready_all, "Everyone's ready") \

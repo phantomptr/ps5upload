@@ -1259,7 +1259,10 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
     const then = install ? method : null;
     if (get().pipeline.phase === "running") return;
     // The engine checks the package's size against what this console's firmware opens.
-    const consoleFirmware = parsePS5Firmware(useConnectionStore.getState().ps5Kernel) ?? undefined;
+    // The console this run is FOR (a queued row names its own), not the one on screen.
+    const conn = useConnectionStore.getState();
+    const kernel = host ? (conn.runtimeByHost[hostOf(host)]?.ps5Kernel ?? null) : conn.ps5Kernel;
+    const consoleFirmware = parsePS5Firmware(kernel) ?? undefined;
     const req = consoleFirmware && !startReq.consoleFirmware ? { ...startReq, consoleFirmware } : startReq;
     const fullVerify = ownVerify ?? useConvertPrefs.getState().fullVerify;
     deleteAfterInstall = install && !!deleteAfter;

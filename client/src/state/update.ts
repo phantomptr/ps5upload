@@ -473,7 +473,10 @@ export const useUpdateStore = create<UpdateStore>((set, get) => {
     const prior = get().phase;
     // Don't stomp an active download with a check result.
     if (prior.kind === "downloading") return;
-    set({ phase: { kind: "checking" } });
+    // A downloaded update stays "downloaded" while the check runs: "checking" would switch off
+    // install-on-quit, and a failed or "up to date" answer would then forget the download.
+    const held = prior.kind === "downloaded" ? prior : null;
+    if (!held) set({ phase: { kind: "checking" } });
     // The channel this check answers for: changed meanwhile, its answer is dropped (the
     // channel change started its own check).
     const channel = get().channel;
@@ -484,12 +487,8 @@ export const useUpdateStore = create<UpdateStore>((set, get) => {
       // "Check for updates" with an update already downloaded, and the answer is that same
       // version: the download stands. Going back to "available" forgot it (Download again, and
       // "installs when you quit" was off until then).
-      if (
-        prior.kind === "downloaded" &&
-        result.available &&
-        result.latest_version === prior.result.latest_version
-      ) {
-        set({ phase: prior, lastCheckedMs: Date.now() });
+      if (held && (!result.available || result.latest_version === held.result.latest_version)) {
+        if (get().phase === held) set({ lastCheckedMs: Date.now() });
         return;
       }
       set({
@@ -510,6 +509,11 @@ export const useUpdateStore = create<UpdateStore>((set, get) => {
       }
     } catch (e) {
       if (get().channel !== channel) return;
+      // The downloaded update is still there and still installs: a failed check changes nothing.
+      if (held) {
+        if (get().phase === held) set({ lastCheckedMs: Date.now() });
+        return;
+      }
       // Stamped, so the automatic check waits before trying again; `ensureChecked` makes that
       // wait CHECK_RETRY_MS for a failure, not the day a real answer is good for.
       set({
