@@ -10,7 +10,8 @@
 #   enough it reopens and loses the label. (GitHub does not let an author reopen an issue
 #   someone else closed, so this does it for them.)
 # - Never touched: feature requests, translations, pull requests, issues from the owner,
-#   members and collaborators, and anything a maintainer reopened by hand.
+#   members and collaborators, and anything a maintainer handled by hand: an issue reopened by
+#   hand, closed as done, or closed again after it reopened here stays as the maintainer left it.
 #
 # The issue text comes from a stranger. It is only ever read as data by the script below: it is
 # never put into a shell command, and this workflow has no secrets beyond the issue-scoped token.
@@ -55,42 +56,31 @@ jobs:
 
             // The live issue, not the event's copy: a second event may have changed it.
             const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number });
-            const author = issue.user?.login;
-            const trusted = ["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.author_association);
-            if (!author || trusted) return core.info("author is a maintainer: nothing to do");
-
-            const labels = issue.labels.map((l) => (typeof l === "string" ? l : l.name ?? ""));
-            const waiting = issue.state === "closed" && labels.includes(ev.NEEDS_INFO);
-            if (!opened && !waiting) return core.info("not new and not waiting for information");
-            // Only the author completes their own report.
-            if (!opened && context.payload.sender?.login !== author) return core.info("not the author");
-
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100,
             });
-            const authorComments = comments.filter((c) => c.user?.login === author).map((c) => c.body ?? "");
-            const verdict = ev.assess({ body: issue.body, labels, authorComments });
-            core.info(`check=${verdict.check} enough=${verdict.enough} missing=${verdict.missing.join(",")}`);
-            if (!verdict.check) return;
+            // The rule (who, when, what counts) is decide() in the script, with tests.
+            const plan = ev.decide({ opened, sender: context.payload.sender?.login, issue, comments });
+            core.info(`do=${plan.do} why=${plan.why} missing=${plan.missing.join(",")}`);
 
-            if (opened && !verdict.enough) {
+            if (plan.do === "close") {
               await github.rest.issues.createComment({
-                owner, repo, issue_number, body: ev.askComment(verdict.missing),
+                owner, repo, issue_number, body: ev.askComment(plan.missing),
               });
               await github.rest.issues.addLabels({ owner, repo, issue_number, labels: [ev.NEEDS_INFO] });
               await github.rest.issues.update({
                 owner, repo, issue_number, state: "closed", state_reason: "not_planned",
               });
-              return;
             }
-            if (waiting && verdict.enough) {
+            if (plan.do === "reopen") {
               await github.rest.issues.update({ owner, repo, issue_number, state: "open" });
+              // A label already gone is fine; any other failure fails the run where it can be seen.
               await github.rest.issues
                 .removeLabel({ owner, repo, issue_number, name: ev.NEEDS_INFO })
-                .catch(() => {});
-              if (!comments.some((c) => (c.body ?? "").includes(ev.THANKS_MARK))) {
-                await github.rest.issues.createComment({
-                  owner, repo, issue_number, body: ev.thanksComment(),
+                .catch((e) => {
+                  if (e.status !== 404) throw e;
                 });
-              }
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body: ev.thanksComment(),
+              });
             }

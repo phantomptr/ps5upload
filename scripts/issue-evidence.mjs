@@ -19,68 +19,105 @@ export const ASK_MARK = "<!-- ps5upload-triage:ask -->";
 export const THANKS_MARK = "<!-- ps5upload-triage:thanks -->";
 
 const MAX_TEXT = 200_000;
+const MAX_COMMENTS = 50;
 
 /** Headings of the feature and translation forms: an issue made from them is not a bug. */
 const NOT_A_BUG_HEADINGS = [/^### What would you like to do\?/m, /^### What it says now/m];
 
+/**
+ * `s` without every `open … close` span (the shortest ones), each replaced by `keep`. One pass:
+ * a pattern like /<!--[\s\S]*?-->/ rescans the rest of the text from every unclosed opener, which
+ * on a body made of openers takes minutes and would stall the workflow.
+ */
+function cut(s, open, close, keep = "") {
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const a = s.indexOf(open, i);
+    if (a < 0) break;
+    const b = s.indexOf(close, a + open.length);
+    if (b < 0) break;
+    out += s.slice(i, a) + keep;
+    i = b + close.length;
+  }
+  return out + s.slice(i);
+}
+
 function stripComments(s) {
-  return s.replace(/<!--[\s\S]*?-->/g, "");
+  return cut(s, "<!--", "-->");
+}
+
+/** One piece of text from the issue: a string, bounded, without hidden comments. */
+function clean(s) {
+  return stripComments(String(s ?? "").slice(0, MAX_TEXT));
 }
 
 /** The text under a form heading, up to the next heading. */
 function section(body, label) {
-  const at = body.indexOf(`### ${label}`);
-  if (at < 0) return "";
-  const rest = body.slice(at + label.length + 4);
+  const m = new RegExp(`^### ${label}[ \\t]*$`, "m").exec(body);
+  if (!m) return "";
+  const rest = body.slice(m.index + m[0].length);
   const end = rest.search(/^### /m);
   return (end < 0 ? rest : rest.slice(0, end)).trim();
 }
 
 function hasZip(s) {
-  return /github\.com\/user-attachments\/files\/\d+\/[^\s)]+/i.test(s) || /\/files\/\d+\/[^\s)]+\.zip/i.test(s);
+  return /github\.com\/user-attachments\/files\/\d+\/[^\s)]+/i.test(s) || /github\.com\/[^\s/]+\/[^\s/]+\/files\/\d+\/[^\s)]+/i.test(s);
 }
 
+// Every repeat below has a limit, so no input makes a pattern rescan the whole text per opener.
 function hasPicture(s) {
   return (
     /github\.com\/user-attachments\/assets\//i.test(s) ||
+    /github\.com\/[^\s/]{1,100}\/[^\s/]{1,100}\/assets\/\d+\//i.test(s) ||
     /user-images\.githubusercontent\.com\//i.test(s) ||
-    /<img\s[^>]*src=/i.test(s) ||
-    /!\[[^\]]*\]\(https?:\/\/[^)\s]+\)/.test(s) ||
-    /https?:\/\/\S+\.(png|jpe?g|webp|gif|mp4|mov)\b/i.test(s)
+    /<img\s[^>]{0,2000}?src=/i.test(s) ||
+    /!\[[^\]\n]{0,300}\]\(https?:\/\/[^)\s]{1,2000}\)/.test(s) ||
+    /https?:\/\/\S{1,2000}?\.(png|jpe?g|webp|gif|mp4|mov)\b/i.test(s)
   );
 }
 
+const LOG_WORDS = /\b(error|warn|warning|failed|panic|panicked|refused|timed out|timeout|errno|0x[0-9a-f]{6,8})\b/i;
+
 /** Pasted log lines: a fenced block with a few lines in it, or several lines that look like a log. */
 function hasLogs(s) {
-  for (const m of s.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
-    const lines = m[1].split("\n").filter((l) => l.trim().length > 0);
+  // Odd pieces sit between two fences; the last piece of an even count has no closing fence.
+  const parts = s.split("```");
+  for (let i = 1; i + 1 < parts.length; i += 2) {
+    const nl = parts[i].indexOf("\n");
+    if (nl < 0) continue;
+    const lines = parts[i].slice(nl + 1).split("\n").filter((l) => l.trim().length > 0);
     if (lines.length >= 3) return true;
   }
-  const logish = s
-    .split("\n")
-    .filter((l) => /\b\d{1,2}:\d{2}:\d{2}\b/.test(l) || /\b(error|warn|failed|0x[0-9a-f]{6,8})\b/i.test(l));
+  const logish = s.split("\n").filter((l) => /\b\d{1,2}:\d{2}:\d{2}\b/.test(l) || LOG_WORDS.test(l));
   return logish.length >= 4;
 }
 
-function hasVersion(body) {
-  const field = section(body, "PS5Upload version");
-  if (field && field !== "_No response_") return /\d+\.\d+/.test(field);
-  return /\b\d{1,2}\.\d{1,2}\.\d{1,3}\b/.test(body);
+/** A full app version anywhere in the text: 13.0.4 or v13.0.4, not part of a longer number. */
+const FULL_VERSION = /(?<![\d.])v?\d{1,2}\.\d{1,2}\.\d{1,3}(?![\d])/i;
+
+function hasVersion(text) {
+  const field = section(text, "PS5Upload version");
+  // The form's field first. When it is empty or holds no number ("latest"), a full version said
+  // anywhere else still counts (the author's reply "I'm on v13.0.4"); a two-part number elsewhere
+  // does not, because that is what a firmware looks like.
+  if (field && field !== "_No response_" && /\d+\.\d+/.test(field)) return true;
+  return FULL_VERSION.test(text);
 }
 
-function describes(body) {
-  const words = stripComments(body)
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+function describes(text) {
+  let words = cut(text, "```", "```", " ");
+  words = cut(words, "<", ">", " ")
+    .replace(/!\[[^\]\n]{0,300}\]\([^)\s]{0,2000}\)/g, " ")
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/^### .*$/gm, " ")
     .replace(/_No response_/g, " ")
     .trim();
-  // CJK text has no spaces: count characters there, words elsewhere.
-  const cjk = (words.match(/[぀-ヿ㐀-鿿가-힯]/g) ?? []).length;
-  const latin = words.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  return cjk >= 15 || latin >= 12;
+  // Writing with no spaces between words (Chinese, Japanese, Korean, Thai, Lao, Khmer, Burmese):
+  // count characters there, words elsewhere.
+  const unspaced = (words.match(/[぀-ヿ㐀-鿿가-힯฀-๿຀-໿က-႟ក-៿]/g) ?? []).length;
+  const spaced = words.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return unspaced >= 15 || spaced >= 12;
 }
 
 /**
@@ -88,19 +125,70 @@ function describes(body) {
  * @returns {{ check: boolean, enough: boolean, missing: ("description" | "version" | "evidence")[] }}
  */
 export function assess(issue) {
-  const body = stripComments(String(issue.body ?? "")).slice(0, MAX_TEXT);
+  const body = clean(issue.body);
   const labels = issue.labels.map((l) => l.toLowerCase());
   if (labels.some((l) => EXEMPT_LABELS.includes(l)) || NOT_A_BUG_HEADINGS.some((h) => h.test(body))) {
     return { check: false, enough: true, missing: [] };
   }
-  const all = [body, ...(issue.authorComments ?? []).map((c) => stripComments(String(c ?? "")))]
-    .join("\n\n")
-    .slice(0, MAX_TEXT);
+  // The newest comments first after the body: a long thread must not push the one that
+  // completes the report past the limit.
+  const comments = (issue.authorComments ?? []).slice(-MAX_COMMENTS).reverse().map(clean);
+  const all = [body, ...comments].join("\n\n").slice(0, MAX_TEXT);
   const missing = [];
   if (!describes(all)) missing.push("description");
   if (!hasVersion(all)) missing.push("version");
   if (!(hasZip(all) || hasPicture(all) || hasLogs(all))) missing.push("evidence");
   return { check: true, enough: missing.length === 0, missing };
+}
+
+/**
+ * What the workflow should do for one event. Pure: the workflow fetches, this decides.
+ *
+ * - `close`: a new report that is not enough.
+ * - `reopen`: a report this closed, completed by its author.
+ * - `nothing`: everything else, with the reason for the log.
+ *
+ * Reopens only what this workflow closed and has not reopened before: an issue a maintainer
+ * closed (as done, or again after it reopened) stays closed whatever its author writes.
+ *
+ * @param {{
+ *   opened: boolean,
+ *   sender: string | undefined,
+ *   issue: { state: string, state_reason?: string | null, user?: { login?: string } | null,
+ *            author_association?: string, body?: string | null, labels: (string | { name?: string | null })[] },
+ *   comments: { user?: { login?: string } | null, body?: string | null }[],
+ * }} input
+ * @returns {{ do: "nothing" | "close" | "reopen", why: string, missing: string[] }}
+ */
+export function decide({ opened, sender, issue, comments }) {
+  const nothing = (why, missing = []) => ({ do: "nothing", why, missing });
+  const author = issue.user?.login;
+  if (!author) return nothing("the author's account is gone");
+  if (["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.author_association ?? "")) {
+    return nothing("the author is a maintainer");
+  }
+  const labels = issue.labels.map((l) => (typeof l === "string" ? l : (l.name ?? "")));
+  const waiting =
+    issue.state === "closed" && issue.state_reason === "not_planned" && labels.includes(NEEDS_INFO);
+  const fresh = opened && issue.state === "open";
+  if (!fresh && !waiting) return nothing("not new and not waiting for information");
+  // Only the author completes their own report.
+  if (!fresh && sender !== author) return nothing("not the author");
+
+  // Our own comments only: the author writing a marker changes nothing.
+  const ours = comments.filter((c) => c.user?.login !== author).map((c) => c.body ?? "");
+  const authorComments = comments.filter((c) => c.user?.login === author).map((c) => c.body ?? "");
+  const verdict = assess({ body: issue.body ?? "", labels, authorComments });
+  if (!verdict.check) return nothing("not a bug report");
+
+  if (fresh) {
+    if (verdict.enough) return nothing("enough to investigate");
+    if (ours.some((b) => b.includes(ASK_MARK))) return nothing("already asked");
+    return { do: "close", why: "missing information", missing: verdict.missing };
+  }
+  if (!verdict.enough) return nothing("still missing information", verdict.missing);
+  if (ours.some((b) => b.includes(THANKS_MARK))) return nothing("reopened once already; closed again by hand");
+  return { do: "reopen", why: "completed by the author", missing: [] };
 }
 
 const ASK_LINES = {
