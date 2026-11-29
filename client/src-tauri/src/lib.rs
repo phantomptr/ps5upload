@@ -364,6 +364,7 @@ pub fn run() {
             commands::engine_url_get,
             commands::engine_diagnose,
             commands::engine_restart,
+            commands::engine_running_work,
             commands::agent_mcp_status,
             commands::agent_mcp_add,
             commands::agent_mcp_remove,
@@ -848,6 +849,7 @@ pub fn run() {
                 // until reboot.
                 commands::game_mode_release_on_exit().await;
                 commands::keep_awake_release_on_exit().await;
+                engine::shell_note("stopping the engine: the app is closing");
                 engine::stop().await;
             };
             // Desktop: never wait on it without a limit (exit_guard.rs: an 8.1.1 Mac froze

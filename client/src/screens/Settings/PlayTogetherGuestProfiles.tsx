@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Select } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr } from "../../state/lang";
 import {
   joinApi,
@@ -39,10 +40,13 @@ export function PlayTogetherGuestProfiles({ host }: { host: string }) {
     return p;
   }, [host]);
 
+  // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
+  // read again when it answers.
+  const down = useConsoleKnownDown(host);
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const p = host ? await joinApi.profiles(host) : null;
+      const p = host && !down ? await joinApi.profiles(host) : null;
       if (!alive) return;
       setUnread(!p);
       // Another console (or none read): never keep the last console's profiles on screen, or a
@@ -52,7 +56,7 @@ export function PlayTogetherGuestProfiles({ host }: { host: string }) {
     return () => {
       alive = false;
     };
-  }, [host]);
+  }, [host, down]);
 
   const choose = async (player: number, value: string) => {
     if (!state) return;

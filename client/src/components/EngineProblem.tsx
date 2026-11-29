@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { RotateCcw, ServerCrash } from "lucide-react";
+import { RefreshCw, RotateCcw, ServerCrash } from "lucide-react";
 
 import {
   engineDiagnose,
@@ -17,6 +17,19 @@ import { log } from "../state/logs";
 import { shellErrorText } from "../lib/shellError";
 import { useTr } from "../state/lang";
 import { Button } from "./Button";
+import { useConfirm } from "./ConfirmDialog";
+import { clearToRestartEngine } from "../lib/engineRestartGuard";
+
+/** How often the panel measures again while it shows: an engine that answers again is said so
+ *  within seconds, before anyone reaches for Restart. */
+export const ENGINE_PROBLEM_RECHECK_MS = 4000;
+
+/** The engine answers while this panel is up: the window was slow to reach it, or cannot.
+ *  The panel then says so and offers no restart, which would only end the engine's work (#1002).
+ *  Not on a phone (its panel has its own words and its Try again ends nothing). */
+export function engineAnswersAgain(d: EngineDiagnosis | null, desktop: boolean, phone: boolean): boolean {
+  return desktop && !phone && d?.answering === true;
+}
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -131,29 +144,55 @@ export function EngineProblem({ compact = false }: { compact?: boolean }) {
   const setStatus = useConnectionStore((s) => s.setStatus);
   const engineError = useConnectionStore((s) => s.engineError);
   const desktop = isTauriEnv();
+  const { confirm, dialog } = useConfirm();
   const [diag, setDiag] = useState<EngineDiagnosis | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (!desktop) return;
     let cancelled = false;
-    void engineDiagnose()
-      .then((d) => {
-        noteDiagnosis(d);
-        if (!cancelled) setDiag(d);
-      })
-      .catch(() => {});
+    const measure = () =>
+      void engineDiagnose()
+        .then((d) => {
+          noteDiagnosis(d);
+          if (!cancelled) setDiag(d);
+        })
+        .catch(() => {});
+    measure();
+    const t = window.setInterval(measure, ENGINE_PROBLEM_RECHECK_MS);
     return () => {
       cancelled = true;
+      window.clearInterval(t);
     };
   }, [desktop]);
+
+  async function checkAgain() {
+    setChecking(true);
+    try {
+      const d = await engineDiagnose();
+      noteDiagnosis(d);
+      setDiag(d);
+    } catch {
+      /* the shell could not say: the panel keeps what it showed */
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function restart() {
     setRestarting(true);
     setRestartError(null);
     try {
-      const url = await engineRestart();
+      // On a phone "Try again" ends nothing (the engine inside the app listens again). On a
+      // computer a restart ends what the engine is running: ask it first, and the person.
+      if (!(desktop && isMobile())) {
+        const { go, work } = await clearToRestartEngine(confirm, tr);
+        if (work.answering) void checkAgain();
+        if (!go) return;
+      }
+      const url = await engineRestart("restart_button");
       setLiveEngineUrl(url);
       setStatus({ engineStatus: "up", engineError: null });
     } catch (e) {
@@ -200,17 +239,58 @@ export function EngineProblem({ compact = false }: { compact?: boolean }) {
         ),
       }
     : text;
-  const canRestart = desktop && (phone || (diag?.local ?? true));
+  const answers = engineAnswersAgain(diag, desktop, phone);
+  const canRestart = desktop && !answers && (phone || (diag?.local ?? true));
   const stopReason =
     engineError && engineError !== diag?.probe_error && engineError !== diag?.startup_error
       ? shellErrorText(engineError, tr)
       : null;
+
+  if (answers)
+    return (
+      <div className={compact ? "" : "mx-auto max-w-xl text-center"} data-testid="engine-problem">
+        {/* A question asked just before the engine answered again stays up to be answered. */}
+        {dialog}
+        <p className="text-sm font-semibold" data-testid="engine-answers-again">
+          {tr("engine_problem.answering.title", undefined, "The engine is answering")}
+        </p>
+        <p className="mt-1 text-xs text-[var(--color-muted)]">
+          {tr(
+            "engine_problem.answering.why",
+            undefined,
+            "It is running and answered just now. The window was slow to reach it, which can happen while many requests wait at once.",
+          )}
+        </p>
+        <p className="mt-1 text-xs text-[var(--color-text)]">
+          {tr(
+            "engine_problem.answering.fix",
+            undefined,
+            "Nothing needs restarting: this message goes away by itself. Restarting the engine would end the work it is running.",
+          )}
+        </p>
+        <div className={`mt-2 flex flex-wrap gap-2 ${compact ? "" : "justify-center"}`}>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={<RefreshCw size={13} />}
+            loading={checking}
+            onClick={() => void checkAgain()}
+          >
+            {tr("engine_problem.check_again", undefined, "Check again")}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => navigate("/tasks?tab=logs")}>
+            {tr("gate_view_logs", "View logs")}
+          </Button>
+        </div>
+      </div>
+    );
 
   return (
     <div
       className={compact ? "" : "mx-auto max-w-xl text-center"}
       data-testid="engine-problem"
     >
+      {dialog}
       {!compact && (
         <ServerCrash
           size={28}

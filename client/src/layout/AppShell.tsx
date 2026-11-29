@@ -168,7 +168,14 @@ import { OpenLinks } from "../components/OpenLinks";
 import { dropTarget, usePackageViewer } from "../state/packageViewer";
 import { installConvertRunner } from "../lib/convertQueueRunner";
 import { recordAppEvent } from "../lib/appJournal";
-import { engineProbeVerdict } from "../lib/engineUnreachable";
+import {
+  engineAnsweredWithin,
+  engineConfirmedDown,
+  engineProbeVerdict,
+  noteEngineAnswered,
+  shellAnswerExpired,
+} from "../lib/engineUnreachable";
+import { engineDiagnose } from "../lib/engineDiagnosis";
 import {
   nextCheckDelay,
   statusAfterMiss,
@@ -356,11 +363,20 @@ function useStatusPolling() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let misses = 0;
+    // The probe is missing while the engine answers something else: journaled once per spell.
+    let starved = false;
+    // Since when only the shell has vouched for the engine in this spell (0: it has not).
+    let shellVouchedSince = 0;
     const tick = async () => {
       const up = await engineApi.ping();
       if (cancelled) return;
       const before = useConnectionStore.getState().engineStatus;
       misses = up ? 0 : misses + 1;
+      if (up) {
+        noteEngineAnswered();
+        starved = false;
+        shellVouchedSince = 0;
+      }
       // One slow probe is not an engine that went away: ask again in a second first.
       if (engineProbeVerdict(before, up, misses) === null) {
         timer = setTimeout(tick, 1000);
@@ -371,6 +387,34 @@ function useStatusPolling() {
       // (#515: the red banner flashed on every launch). A failed start or a crash is reported
       // by the shell itself (engineStartupEvents) and shows at once.
       const starting = !up && before === "unknown" && engineStartupGrace();
+      // A probe that missed is not yet an engine that is down (#1002): believed only when
+      // nothing else heard from the engine lately and the shell cannot reach it either.
+      if (!up && !starting && before !== "down") {
+        const heardLately = engineAnsweredWithin();
+        const down = await engineConfirmedDown({
+          heardLately,
+          shellProbe:
+            isTauriEnv() && !shellAnswerExpired(shellVouchedSince)
+              ? async () => (await engineDiagnose()).answering
+              : null,
+        });
+        if (cancelled) return;
+        if (!down) {
+          // Only the shell's word runs out: an answer the window itself got is the real thing.
+          if (!heardLately && !shellVouchedSince) shellVouchedSince = Date.now();
+          if (!starved) {
+            starved = true;
+            recordAppEvent({
+              cat: "app",
+              level: "warn",
+              code: "engine_probe_starved",
+              msg: "the window's engine probe missed while the engine answers: not shown as unreachable",
+            });
+          }
+          timer = setTimeout(tick, 2000);
+          return;
+        }
+      }
       if (!starting) {
         // Only the changes go to the journal: "unreachable" and "reachable again".
         if (up && before === "down")
@@ -835,6 +879,7 @@ function useStatusPolling() {
               useConnectionStore.getState().engineStatus !== "up" && engineStartupGrace(),
             transferring: transferScreenBusy(probedHost),
             wakeUntil: wakeUntilRef.current[key],
+            selected: isActive(key),
           });
       timers[key] = setTimeout(() => void run(probedHost), delay);
     };

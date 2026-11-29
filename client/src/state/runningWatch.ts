@@ -3,6 +3,7 @@ import { useRunningAppsStore } from "./runningApps";
 import { fetchRunningGames } from "../lib/runningGames";
 import { hostOf, mgmtAddr } from "../lib/addr";
 import { consoleBusy } from "../lib/usePoll";
+import { consoleKnownDown } from "../lib/consoleKnownDown";
 
 /**
  * The app-wide "is a game running?" watcher.
@@ -63,6 +64,8 @@ export function installRunningWatch(): void {
     const host = useConnectionStore.getState().host;
     if (!host?.trim()) return;
     if (consoleBusy(host)) return;
+    // Already found unreachable by the status poll: asking costs seconds and says nothing.
+    if (consoleKnownDown(host)) return;
 
     // Somebody with a faster loop is already keeping this current.
     const store = useRunningAppsStore.getState();

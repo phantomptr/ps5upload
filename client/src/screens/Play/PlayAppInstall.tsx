@@ -3,6 +3,7 @@ import { Download, Play, RefreshCw, Trash2, Tv } from "lucide-react";
 
 import { Button } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr } from "../../state/lang";
 import {
   playAppErrorText,
@@ -34,10 +35,13 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
     setStatus(await playAppInstallApi.status(host));
   }, [host]);
 
+  // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
+  // the card says "Connect this PS5", and the read starts again when it answers.
+  const down = useConsoleKnownDown(host);
   useEffect(() => {
     setStatus(null);
     setNote(null);
-    if (!host) return;
+    if (!host || down) return;
     let alive = true;
     const look = () =>
       void playAppInstallApi.status(host).then((s) => {
@@ -49,7 +53,7 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
       alive = false;
       window.clearInterval(t);
     };
-  }, [host]);
+  }, [host, down]);
 
   // Nothing to show for a PS5 that doesn't answer, or an engine from before this (a line under a
   // heading of its own, so the heading is not left alone).

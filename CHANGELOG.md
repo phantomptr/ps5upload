@@ -18,6 +18,11 @@ What's new in ps5upload, written for humans.
   - A few seconds without an answer from the engine no longer ends a conversion. The app keeps asking for three minutes, and during Verify it never stops the job, because stopping there deleted the package.
   - When the engine did stop and was started again, the message says so, instead of saying the conversion "was stopped".
   - If you have such a `.pkg.partial` from an older version: don't start another conversion into that folder with the old version (it removes the file). Update first, then open Convert.
+- **"Engine unreachable" shown over an engine that was working, and a Restart that ended a conversion (#1002).** With many saved PS5s that are switched off, the app kept asking each of them for details, every one taking seconds to fail. The app's own check of its engine waited behind those and gave up, so the red "cannot reach its engine" message came up although the engine was fine, and its Restart button ended whatever the engine was doing. Now:
+  - The message only comes up when the engine really does not answer. If it answers while the message is up, the message says so and offers no restart.
+  - **Restart engine** (in that message and in Settings) first looks at what the engine is running. If anything is, it asks: "A conversion is running. Restarting the engine ends it." Nothing is ended unless you choose it.
+  - A PS5 that is switched off is no longer asked for its Tailscale, USB adapter, PS5Upload Play, profiles, running games or sends from other devices. Only the small "is it there" check goes on, less often after a minute for consoles other than the selected one, and everything is read again as soon as it answers.
+  - Bug reports now show who stopped or restarted the engine (the Restart button, Settings, a data reset, or the app after a crash) and what was running at that moment.
 
 ## 13.0.4
 
