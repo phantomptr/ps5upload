@@ -29,9 +29,11 @@ describe("folder layout (#886)", () => {
   });
 
   it("shows where a backup goes in each layout", () => {
-    expect(layoutExample("by_game", false)).toBe("PPSA01234/PPSA01234_user1a2b3c4d_2026-11-17_101500.zip");
+    expect(layoutExample("by_game", false)).toBe(
+      "PPSA01234/PS5-0123456789AB/PPSA01234_user1a2b3c4d_2026-11-17_101500.zip",
+    );
     expect(layoutExample("by_user", false)).toBe(
-      "Alex_1a2b3c4d/Encrypted/PS5/PPSA01234/PPSA01234_user1a2b3c4d_2026-11-17_101500.zip",
+      "Alex_1a2b3c4d/Encrypted/PS5/PPSA01234/PS5-0123456789AB/PPSA01234_user1a2b3c4d_2026-11-17_101500.zip",
     );
     expect(layoutExample("by_user", true)).toContain("/PPSA01234 - Game Name/");
   });

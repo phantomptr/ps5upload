@@ -92,6 +92,9 @@ export interface SaveBackupFile {
   size: number;
   /** `snap`: taken while the game ran (Play › Game › Snapshot). */
   tag?: string;
+  /** The PS5 it was made on (its id), when it is kept in that console's own folder. Left out for
+   *  one made before backups were kept per PS5, or by a PS5 that did not say which it is. */
+  made_on?: string;
 }
 
 /** Takes or restores a backup before it answers. */

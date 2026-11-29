@@ -487,7 +487,14 @@ mod tests {
             })
             .collect();
         for save in [eden, eglantine] {
-            let old = crate::save_layout::to_prune(&files, GAME, save.user_id as u32, None, 1);
+            let old = crate::save_layout::to_prune_unread(
+                &files,
+                GAME,
+                save.user_id as u32,
+                None,
+                1,
+                None,
+            );
             assert_eq!(old.len(), 1);
             assert_eq!(old[0].name, format!("{}2026-11-01_000000.zip", name(save)));
         }

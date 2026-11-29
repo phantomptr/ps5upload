@@ -1284,6 +1284,13 @@
             "description": "File name inside `<dir>/<title_id>/`.",
             "type": "string"
           },
+          "made_on": {
+            "description": "The PS5 it was made on (its id), for one kept in that console's own folder. Left out for\none in the shared place: made before 13.0.7, or by a PS5 that did not say which it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "size": {
             "minimum": 0,
             "type": "integer"

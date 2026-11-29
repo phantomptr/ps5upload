@@ -932,7 +932,7 @@ impl Watch {
     pub fn too_soon(&self, host: &str, now: u64) -> bool {
         self.back_at
             .get(host)
-            .is_some_and(|t| now.saturating_sub(*t) < AFTER_WAKE_MS)
+            .is_some_and(|t| !local::waited(*t, now, AFTER_WAKE_MS))
     }
 }
 

@@ -286,13 +286,16 @@ pub(crate) fn copy_one(
         }
     }
     // Older copies go only once the new one is there and checked, counted in both layouts.
+    // Only this PS5's own: a drive moved between consoles holds the other's too.
     let files = layout::backup_files(&list, title_id);
-    for old in layout::to_prune(&files, title_id, user, backup_tag(file), keep) {
+    let (tag, console) = (backup_tag(file), owner.console.as_deref());
+    for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console) {
         let path = layout::join(&root, &old.rel());
         if path != dest {
             let _ = c.delete(&path);
         }
     }
+    local::note_shared_left(&root, &files, title_id, user, tag, console);
     Outcome::Copied(dest)
 }
 
@@ -460,6 +463,7 @@ pub(crate) fn list_copies(
             let (user_id, stamp) = parse_backup_name(title_id, &f.name)?;
             Some(BackupFile {
                 tag: backup_tag(&f.name).map(String::from),
+                made_on: f.console().map(String::from),
                 title_id: title_id.to_string(),
                 user_id,
                 stamp,
@@ -794,6 +798,7 @@ pub(crate) mod tests {
             platform: Some(layout::Platform::Ps5),
             name: Some("Alex".into()),
             game: None,
+            console: None,
         }
     }
 
@@ -873,7 +878,7 @@ pub(crate) mod tests {
             })
             .collect();
         let to_prune = |user, tag, keep| -> Vec<String> {
-            layout::to_prune(&files, T, user, tag, keep)
+            layout::to_prune_unread(&files, T, user, tag, keep, None)
                 .into_iter()
                 .map(|f| f.name)
                 .collect()

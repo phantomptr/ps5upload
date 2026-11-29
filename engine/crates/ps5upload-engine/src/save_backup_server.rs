@@ -47,8 +47,8 @@ use sha2::{Digest, Sha256};
 use crate::emulator_saves;
 use crate::remote::{self, PutProgress, RemoteFs};
 use crate::save_backup::{
-    self as local, done_key, json_error, now_ms, parse_backup_name, plain, stamp, BackupFile, Done,
-    SETTLE_SECS,
+    self as local, changed_since, done_key, json_error, now_ms, parse_backup_name, plain, stamp,
+    waited, BackupFile, Done,
 };
 use crate::save_backup_pass::{
     self as pass, share_pass, Records, Retry, ShareOut, SharePass, Work,
@@ -256,10 +256,10 @@ pub struct HostRun {
 struct Persisted {
     #[serde(default)]
     status: ServerStatus,
-    /// Console and save path → the save's time when it was last backed up to the server.
+    /// Console and save path → what the save was when it was last backed up to the server.
     #[serde(default)]
     done: Done,
-    /// Console and save path → the save's time when it was last copied to the PS5 drive: kept
+    /// Console and save path → what the save was when it was last copied to the PS5 drive: kept
     /// apart from `done`, so a server that was away is tried again without the drive getting
     /// the same save twice, and a drive that was away gets it without the server.
     #[serde(default)]
@@ -275,8 +275,8 @@ struct Persisted {
 /// (a server or console that keeps failing is not hammered every minute).
 pub fn host_due(run: &HostRun, now_ms: u64, every: u64) -> bool {
     let every = every.max(60_000);
-    let interval_up = run.ok_ms == 0 || now_ms.saturating_sub(run.ok_ms) >= every;
-    let retry_up = run.tried_ms == 0 || now_ms.saturating_sub(run.tried_ms) >= RETRY_MS.min(every);
+    let interval_up = run.ok_ms == 0 || waited(run.ok_ms, now_ms, every);
+    let retry_up = run.tried_ms == 0 || waited(run.tried_ms, now_ms, RETRY_MS.min(every));
     interval_up && retry_up
 }
 
@@ -292,7 +292,7 @@ pub fn closed_titles(before: Option<&BTreeSet<String>>, now: &BTreeSet<String>) 
 /// `RETRY_MS` of the last failed try. Each try copies the save off the console before it reaches
 /// the server, so a server that is off for the night must not have the console read every minute.
 pub fn pending_due(tried_ms: Option<u64>, now_ms: u64) -> bool {
-    tried_ms.is_none_or(|t| now_ms.saturating_sub(t) >= RETRY_MS)
+    tried_ms.is_none_or(|t| waited(t, now_ms, RETRY_MS))
 }
 
 /// Which saves a pass backs up.
@@ -310,11 +310,6 @@ pub struct Pick<'a> {
     /// With a PS5 drive chosen, what is on it already: a save changed since its last copy there
     /// is due as well, though the server has it (#885).
     pub drive_done: Option<&'a Done>,
-}
-
-/// Whether `e` changed since its time in `done` (never there: changed).
-fn changed_since(host: &str, e: &SaveEntry, done: &Done) -> bool {
-    e.mtime > done.get(&done_key(host, &e.path)).copied().unwrap_or(0)
 }
 
 /// The saves of `host` that need a backup on the server: a game's, changed since its last one
@@ -346,7 +341,7 @@ pub fn due_saves<'a>(
                 && !apps
                     .iter()
                     .any(|a| pick.running.contains(&a.to_ascii_uppercase()))
-                && (!pick.settle || now_secs - e.mtime >= SETTLE_SECS)
+                && (!pick.settle || local::settled(now_secs, e.mtime))
         })
         .collect()
 }
@@ -767,9 +762,11 @@ pub(crate) async fn store_verified_with(
     // Older backups go only once the new one is there and checked, counted in both layouts.
     // The backup is made by now: a listing that fails prunes nothing there this time, and does
     // not fail the backup (it would be sent again at the next look, a second copy beside this).
+    // Only the backups of the PS5 this one is from (its folder, `rel`, says which): another
+    // console's in the same share are never counted or deleted.
     let files = with_listings(fs, folder, |list| layout::backup_files(list, title_id)).await;
-    let tag = backup_tag(name);
-    for old in layout::to_prune(&files, title_id, user_id, tag, keep) {
+    let (tag, console) = (backup_tag(name), layout::console_of_rel(rel));
+    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console) {
         let p = layout::join(folder, &old.rel());
         if p == target {
             continue;
@@ -777,6 +774,7 @@ pub(crate) async fn store_verified_with(
         let _ = fs.remove_file(&p).await;
         let _ = fs.remove_file(&sidecar(&p)).await;
     }
+    local::note_shared_left(folder, &files, title_id, user_id, tag, console);
     Ok(Verified {
         title_id: title_id.to_string(),
         file: name.to_string(),
@@ -804,6 +802,7 @@ pub async fn list_on_server(
             let (user_id, stamp) = parse_backup_name(title_id, &f.name)?;
             Some(BackupFile {
                 tag: backup_tag(&f.name).map(String::from),
+                made_on: f.console().map(String::from),
                 file: f.name,
                 title_id: title_id.to_string(),
                 user_id,
@@ -936,7 +935,11 @@ pub(crate) fn export_decrypted(
         layout: Layout::ByUser,
         game_names: s.game_names,
     };
-    let owner = local::owner_of(host, entry, arrange);
+    let mut owner = local::owner_of(host, entry, arrange);
+    if auto_keep.is_none() {
+        // A file the person asked for is never deleted by the app: it goes where it always did.
+        owner.console = None;
+    }
     let name = local::decrypted_name(entry, auto_keep.is_some(), &shared.name);
     let scratch = shared.zip.with_file_name("readback.zip");
     let result = rt().block_on(async {
@@ -962,7 +965,10 @@ pub(crate) fn export_decrypted(
             })
             .await;
             let tag = Some(layout::DECRYPTED_TAG);
-            for old in layout::to_prune(&files, &entry.title_id, owner.user, tag, keep) {
+            let console = owner.console.as_deref();
+            for old in
+                layout::to_prune_unread(&files, &entry.title_id, owner.user, tag, keep, console)
+            {
                 let p = layout::join(&folder, &old.rel());
                 if p != target {
                     let _ = fs.remove_file(&p).await;
@@ -1025,11 +1031,11 @@ impl Records for Kept {
         }
     }
 
-    fn mark(&self, place: Place, key: &str, mtime: i64) {
+    fn mark(&self, place: Place, key: &str, seen: local::Seen) {
         let mut g = lock();
         match place {
-            Place::Share => g.state.done.insert(key.to_string(), mtime),
-            Place::Drive => g.state.console_done.insert(key.to_string(), mtime),
+            Place::Share => g.state.done.insert(key.to_string(), seen),
+            Place::Drive => g.state.console_done.insert(key.to_string(), seen),
             Place::Local => return,
         };
         persist(&g);
@@ -1345,7 +1351,9 @@ fn mark_restored(host: &str, save_path: &str) {
         return;
     };
     let mut g = lock();
-    g.state.done.insert(done_key(host, save_path), entry.mtime);
+    g.state
+        .done
+        .insert(done_key(host, save_path), local::Seen::of(entry));
     persist(&g);
 }
 
@@ -1696,6 +1704,8 @@ mod tests {
         assert!(!pending_due(Some(t), t + 60_000));
         assert!(!pending_due(Some(t), t + RETRY_MS - 1));
         assert!(pending_due(Some(t), t + RETRY_MS));
+        // Tried while this computer's clock was a year ahead, set right since: not a year's wait.
+        assert!(pending_due(Some(t + 365 * 24 * 3_600_000), t));
     }
 
     #[test]
@@ -1791,10 +1801,62 @@ mod tests {
         );
         // Already on the server at this time: not again.
         let mut done = Done::new();
-        done.insert(done_key("h", "/u1/A"), 1000);
+        done.insert(done_key("h", "/u1/A"), local::Seen::of(&saves[0]));
         assert_eq!(
             paths(due_saves("h", &saves, &done, 2000, &all)),
             ["/u2/A", "/u1/B"]
+        );
+    }
+
+    /// The times a console was last backed up and tried were written while this computer's clock
+    /// was ahead (a NAS that started with a wrong date), and it was set right since: the console
+    /// is due now, not when the clock gets back there. Once: the next times are right.
+    #[test]
+    fn a_pass_is_due_after_this_computers_clock_was_set_back() {
+        let (h, now) = (3_600_000u64, 1_800_000_000_000u64);
+        let ahead = HostRun {
+            ok_ms: now + 365 * 24 * h,
+            tried_ms: now + 365 * 24 * h,
+        };
+        assert!(host_due(&ahead, now, 6 * h));
+        let after = HostRun {
+            ok_ms: now,
+            tried_ms: now,
+        };
+        assert!(!host_due(&after, now + h, 6 * h));
+        assert!(host_due(&after, now + 6 * h, 6 * h));
+    }
+
+    /// With "wait a few minutes" on: a save stamped far in the future is not left waiting for
+    /// this computer's clock to get there; and one played since the clock was set right (an
+    /// earlier time than its record) is due.
+    #[test]
+    fn the_server_pass_does_not_trust_the_clocks_to_agree() {
+        let running = BTreeSet::new();
+        let pick = Pick {
+            users: &[],
+            users_skip: &[],
+            title: None,
+            settle: true,
+            running: &running,
+            drive_done: None,
+        };
+        let paths = |v: Vec<&SaveEntry>| v.iter().map(|e| e.path.clone()).collect::<Vec<_>>();
+        let now = 1_800_000_000;
+        let mut future = save("/u1/A", "PPSA00001", 1, now + 365 * 86_400);
+        let recent = save("/u1/B", "PPSA00002", 1, now - 10);
+        let saves = [future.clone(), recent];
+        assert_eq!(
+            paths(due_saves("h", &saves, &Done::new(), now, &pick)),
+            ["/u1/A"]
+        );
+        let mut done = Done::new();
+        done.insert(done_key("h", "/u1/A"), local::Seen::of(&future));
+        assert!(due_saves("h", &saves, &done, now, &pick).is_empty());
+        future.mtime = now - 3600;
+        assert_eq!(
+            paths(due_saves("h", &[future], &done, now, &pick)),
+            ["/u1/A"]
         );
     }
 
@@ -2070,6 +2132,7 @@ mod tests {
             platform: Some(layout::Platform::Ps5),
             name: Some("Sam".into()),
             game: Some("Astro Bot".into()),
+            console: None,
         };
         let rel = remote_place(&fs, "/b", Layout::ByUser, Kind::Encrypted, &owner)
             .await
@@ -2145,6 +2208,7 @@ mod tests {
             platform: Some(layout::Platform::Ps5),
             name: Some("Alex".into()),
             game: None,
+            console: None,
         };
         assert_eq!(
             remote_place(&fs, "/b", Layout::ByUser, Kind::Encrypted, &owner)
