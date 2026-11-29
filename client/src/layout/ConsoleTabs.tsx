@@ -267,7 +267,7 @@ export default function ConsoleTabs() {
 
   // A tab being dragged with a mouse or pen, and the place it would be dropped at. A finger
   // scrolls the strip instead (the menu moves tabs on a phone).
-  const press = useRef<{ id: string; x: number; pointer: number; dragging: boolean } | null>(null);
+  const press = useRef<{ id: string; x: number; pointer: number; dragging: boolean; to: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   // The click that ends a drag must not also switch console.
   const swallowClick = useRef(false);
@@ -312,7 +312,7 @@ export default function ConsoleTabs() {
     const target = e.target as HTMLElement;
     const tab = target.closest<HTMLElement>("[data-console-tab]");
     if (!tab || target.closest("[data-console-menu]")) return;
-    press.current = { id: tab.dataset.consoleTab ?? "", x: e.clientX, pointer: e.pointerId, dragging: false };
+    press.current = { id: tab.dataset.consoleTab ?? "", x: e.clientX, pointer: e.pointerId, dragging: false, to: -1 };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const p = press.current;
@@ -338,6 +338,9 @@ export default function ConsoleTabs() {
       return (r.left + r.right) / 2;
     });
     const to = dropTarget(centers, e.clientX);
+    // Kept here too: a release right after the last move comes before the next render, and the
+    // drop must go where the pointer was, not where the last drawn marker was.
+    p.to = to;
     setDrag((d) => (d && d.id === p.id && d.to === to ? d : { id: p.id, to }));
   };
   const endPress = (e: React.PointerEvent, drop: boolean) => {
@@ -351,7 +354,7 @@ export default function ConsoleTabs() {
       swallowClick.current = false;
     }, 0);
     const from = profiles.findIndex((x) => x.id === p.id);
-    if (drop && drag && drag.id === p.id && from >= 0 && drag.to >= 0) reorder(from, drag.to);
+    if (drop && from >= 0 && p.to >= 0) reorder(from, p.to);
     setDrag(null);
   };
 
