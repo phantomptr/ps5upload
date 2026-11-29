@@ -10386,6 +10386,11 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "console_tab_move_right": "오른쪽으로 이동",
 "console_tab_menu": "{name} 옵션",
 "err_save_open_close_first": "PS5에 세이브가 아직 열려 있습니다. {screen} 화면의 \"{open}\" 버튼으로 열린 뒤 닫히지 않았습니다. 닫으려면 {screen}(으)로 가서 페이지 맨 위 막대의 \"{close}\"을(를) 누르세요. 그런 다음 다시 시도하세요.",
+"noconsole_join_only": "친구에게 참가만 할게요",
+"noconsole_join_only_body": "PS5가 없나요? 그래도 친구의 플레이 룸에 참가하거나 관전할 수 있어요. PS5는 호스트만 필요합니다.",
+"noconsole_play_title": "추가된 PS5 없음",
+"noconsole_play_body": "친구의 플레이 룸에 참가하거나 관전하기: PS5가 필요 없습니다. 내 PS5로 플레이하거나 방을 호스트하려면 먼저 PS5를 추가하세요.",
+"noconsole_find_room": "방 찾기",
 };
 
 export default ko;

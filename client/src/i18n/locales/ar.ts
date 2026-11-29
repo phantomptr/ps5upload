@@ -10369,6 +10369,11 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "console_tab_move_right": "تحريك لليمين",
 "console_tab_menu": "خيارات {name}",
 "err_save_open_close_first": "ما زال هناك حفظ مفتوح على PS5. فُتح بزر «{open}» في شاشة {screen} ولم يُغلق. لإغلاقه، انتقل إلى {screen} واضغط «{close}» في الشريط أعلى الصفحة. ثم حاول مرة أخرى.",
+"noconsole_join_only": "أريد الانضمام إلى الأصدقاء فقط",
+"noconsole_join_only_body": "ليس لديك PS5؟ لا يزال بإمكانك الانضمام إلى غرفة لعب صديق أو مشاهدتها. المضيف وحده يحتاج إلى PS5.",
+"noconsole_play_title": "لم تتم إضافة PS5",
+"noconsole_play_body": "انضم إلى غرفة لعب صديق أو شاهدها: لا حاجة إلى PS5. اللعب على PS5 الخاص بك أو استضافة غرفة يتطلب إضافة جهاز أولاً.",
+"noconsole_find_room": "ابحث عن غرفة",
 };
 
 export default ar;

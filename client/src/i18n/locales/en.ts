@@ -10974,6 +10974,11 @@ tv_stay: "Stay",
 "console_tab_move_right": "Move right",
 "console_tab_menu": "Options for {name}",
 "err_save_open_close_first": "A save is still open on the PS5. It was opened with the \"{open}\" button on the {screen} screen and has not been closed. To close it, go to {screen} and press \"{close}\" in the bar at the top of the page. Then try again.",
+"noconsole_join_only": "I only want to join friends",
+"noconsole_join_only_body": "No PS5? You can still join a friend's Play Room or watch one. Only the host needs a PS5.",
+"noconsole_play_title": "No PS5 added",
+"noconsole_play_body": "Join a friend's Play Room or watch one: no PS5 needed. Playing your own PS5 or hosting a room needs one added first.",
+"noconsole_find_room": "Find a room",
 };
 
 export default en;

@@ -32,16 +32,17 @@ const view = (p: Partial<PlayTogetherStartViewProps> = {}) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Play's pages", () => {
-  it("Play my PS5 and Play Room, in that order; Play my PS5 first (Receive is on Share)", async () => {
+  // With a PS5 added, Play my PS5 comes first: playWithPs5.test.tsx (the roster is read once, as
+  // the store loads).
+  it("no PS5 added: Play opens on Play Room › Rooms (joining and watching need no PS5)", async () => {
     installWindowStub();
     const { default: PlayScreen } = await import("./index");
     const out = html(<PlayScreen />, "/play");
-    const radios = [...out.matchAll(/role="radio" aria-checked="(true|false)"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]+)</g)].map((m) => [m[2], m[1]]);
-    expect(radios).toEqual([
-      ["Play my PS5", "true"],
-      ["Play Room", "false"],
-    ]);
-    expect(out).toContain('data-testid="stream-panel" data-together="false"');
+    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Play Room</);
+    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Rooms</);
+    expect(out).toContain('data-testid="rooms-tab"');
+    // The header's Set up is no nag: no progress count with nothing to set up.
+    expect(out).not.toMatch(/Set up Play · \d/);
   });
 
   it("a join link lands on Play Room › Join with a code/link", async () => {

@@ -10376,6 +10376,11 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "console_tab_move_right": "Sağa taşı",
 "console_tab_menu": "{name} seçenekleri",
 "err_save_open_close_first": "PS5'te hâlâ açık bir kayıt var. {screen} ekranındaki \"{open}\" düğmesiyle açılmış ve kapatılmamış. Kapatmak için {screen} ekranına gidin ve sayfanın üstündeki çubukta \"{close}\" düğmesine basın. Sonra yeniden deneyin.",
+"noconsole_join_only": "Sadece arkadaşlarıma katılmak istiyorum",
+"noconsole_join_only_body": "PS5'in yok mu? Yine de bir arkadaşının Oyun Odası'na katılabilir ya da izleyebilirsin. Yalnızca ev sahibinin PS5'e ihtiyacı var.",
+"noconsole_play_title": "PS5 eklenmedi",
+"noconsole_play_body": "Bir arkadaşının Oyun Odası'na katıl ya da izle: PS5 gerekmez. Kendi PS5'ini oynamak ya da oda açmak için önce bir PS5 ekle.",
+"noconsole_find_room": "Oda bul",
 };
 
 export default tr;

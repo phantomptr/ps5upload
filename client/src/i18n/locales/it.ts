@@ -10323,6 +10323,11 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "console_tab_move_right": "Sposta a destra",
 "console_tab_menu": "Opzioni di {name}",
 "err_save_open_close_first": "Sulla PS5 c'è ancora un salvataggio aperto. È stato aperto con il pulsante \"{open}\" nella schermata {screen} e non è stato chiuso. Per chiuderlo, vai su {screen} e premi \"{close}\" nella barra in cima alla pagina. Poi riprova.",
+"noconsole_join_only": "Voglio solo unirmi agli amici",
+"noconsole_join_only_body": "Niente PS5? Puoi comunque unirti alla Stanza di gioco di un amico o guardarla. Solo chi ospita ha bisogno di una PS5.",
+"noconsole_play_title": "Nessuna PS5 aggiunta",
+"noconsole_play_body": "Unisciti alla Stanza di gioco di un amico o guardala: non serve una PS5. Per giocare con la tua PS5 o ospitare una stanza, aggiungine prima una.",
+"noconsole_find_room": "Trova una stanza",
 };
 
 export default it;

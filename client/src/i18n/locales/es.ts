@@ -10323,6 +10323,11 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "console_tab_move_right": "Mover a la derecha",
 "console_tab_menu": "Opciones de {name}",
 "err_save_open_close_first": "Todavía hay una partida guardada abierta en la PS5. Se abrió con el botón «{open}» de la pantalla {screen} y no se ha cerrado. Para cerrarla, ve a {screen} y pulsa «{close}» en la barra de la parte superior de la página. Luego inténtalo de nuevo.",
+"noconsole_join_only": "Solo quiero unirme a amigos",
+"noconsole_join_only_body": "¿No tienes PS5? Aun así puedes unirte a la Sala de juego de un amigo o verla. Solo el anfitrión necesita una PS5.",
+"noconsole_play_title": "No hay ninguna PS5 añadida",
+"noconsole_play_body": "Únete a la Sala de juego de un amigo o mírala: no necesitas una PS5. Para jugar tu propia PS5 o crear una sala, primero añade una.",
+"noconsole_find_room": "Buscar una sala",
 };
 
 export default es;

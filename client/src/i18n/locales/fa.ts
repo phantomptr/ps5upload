@@ -10647,6 +10647,11 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "console_tab_move_right": "انتقال به راست",
 "console_tab_menu": "گزینه‌های {name}",
 "err_save_open_close_first": "یک سیو هنوز روی PS5 باز است. با دکمهٔ «{open}» در صفحهٔ {screen} باز شده و بسته نشده است. برای بستن آن به {screen} بروید و در نوار بالای صفحه «{close}» را بزنید. سپس دوباره تلاش کنید.",
+"noconsole_join_only": "فقط می‌خواهم به دوستانم بپیوندم",
+"noconsole_join_only_body": "PS5 ندارید؟ باز هم می‌توانید به اتاق بازی یک دوست بپیوندید یا آن را تماشا کنید. فقط میزبان به PS5 نیاز دارد.",
+"noconsole_play_title": "هیچ PS5ای اضافه نشده",
+"noconsole_play_body": "به اتاق بازی یک دوست بپیوندید یا آن را تماشا کنید: نیازی به PS5 نیست. برای بازی با PS5 خودتان یا میزبانی یک اتاق، ابتدا یکی اضافه کنید.",
+"noconsole_find_room": "پیدا کردن اتاق",
 };
 
 export default fa;
