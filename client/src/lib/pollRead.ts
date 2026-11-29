@@ -16,16 +16,21 @@ export function isJobUnknownError(e: unknown): boolean {
 }
 
 /** Runs one status read, asking again while it fails. Rejects with the last error after
- *  MAX_POLL_FAILURES in a row, or at once when the engine does not know the job. */
+ *  MAX_POLL_FAILURES in a row, or at once when the engine does not know the job.
+ *  `keepAskingMs`: for a long job, the least time without any answer before giving up: six
+ *  reads fail within seconds while an engine is only busy or starting again. */
 export async function readWithRetries<T>(
   read: () => Promise<T>,
   sleep: (ms: number) => Promise<void> = wakeableSleep,
+  keepAskingMs = 0,
+  now: () => number = Date.now,
 ): Promise<T> {
+  const since = now();
   for (let misses = 1; ; misses++) {
     try {
       return await read();
     } catch (e) {
-      if (isJobUnknownError(e) || misses >= MAX_POLL_FAILURES) throw e;
+      if (isJobUnknownError(e) || (misses >= MAX_POLL_FAILURES && now() - since >= keepAskingMs)) throw e;
       await sleep(WAIT_AFTER_MISS_MS);
     }
   }

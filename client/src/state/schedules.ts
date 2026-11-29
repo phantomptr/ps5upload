@@ -167,8 +167,11 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   clearMissed: (id) => {
     const next = get().schedules.map((s) => {
       if (s.id !== id) return s;
-      const rest = { ...s };
+      // That run is dealt with (run by hand, or dismissed). Without the mark it was still
+      // "not handled" at the next tick and came back as missed within half a minute.
+      const rest = { ...s, lastFiredMs: Math.max(s.lastFiredMs ?? 0, s.missedAtMs ?? 0) || undefined };
       delete rest.missedAtMs;
+      if (rest.lastFiredMs === undefined) delete rest.lastFiredMs;
       return rest;
     });
     set({ schedules: next });

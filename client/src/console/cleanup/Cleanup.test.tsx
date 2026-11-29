@@ -91,6 +91,14 @@ describe("console Clean up", () => {
     );
   });
 
+  it("does not call a stopped scan finished: no \"nothing to clean up\", no hints for a half list", () => {
+    const stopped = view({ scan: scan([], { state: "cancelled" }), selected: new Set() });
+    expect(stopped).not.toContain(t("cw_cleanup_nothing"));
+    expect(stopped).not.toContain(t("cw_cleanup_how"));
+    // a scan that ran to its end with nothing found still says so
+    expect(view({ scan: scan([], { state: "done" }), selected: new Set() })).toContain(t("cw_cleanup_nothing"));
+  });
+
   it("warns about the downgrade only when an installed game's update is picked", () => {
     expect(confirmBody(items, new Set([2]))).not.toContain(t("cw_cleanup_downgrade_title"));
     const body = confirmBody(items, new Set([1, 2]));

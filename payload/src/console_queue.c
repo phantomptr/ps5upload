@@ -246,12 +246,23 @@ void cq_finish(uint32_t id, int state, const char *error, int64_t now) {
     pthread_mutex_unlock(&g_mu);
 }
 
-void cq_wait(uint32_t id, const char *why, uint64_t at_ms) {
+int cq_get(uint32_t id, cq_item_t *out) {
     cq_item_t *it;
+    pthread_mutex_lock(&g_mu);
+    it = find_locked(id);
+    if (it) *out = *it;
+    pthread_mutex_unlock(&g_mu);
+    return it != NULL;
+}
+
+int cq_wait(uint32_t id, const char *why, uint64_t at_ms) {
+    cq_item_t *it;
+    int cancelled = 0;
     pthread_mutex_lock(&g_mu);
     it = find_locked(id);
     if (it && it->state == CQ_RUNNING) {
         if (it->cancel) {
+            cancelled = 1;
             it->state = CQ_CANCELLED;
             it->ended = it->started;
         } else {
@@ -264,6 +275,7 @@ void cq_wait(uint32_t id, const char *why, uint64_t at_ms) {
         g_dirty = 1;
     }
     pthread_mutex_unlock(&g_mu);
+    return cancelled;
 }
 
 int cq_dirty(void) {

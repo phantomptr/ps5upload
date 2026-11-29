@@ -9,7 +9,8 @@ vi.mock("../api", async (importOriginal) => {
 import { call } from "../api";
 import { t } from "../strings";
 import { addToQueue, cancelQueued, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
-import { itemLine, QueueView } from "./QueueList";
+import { itemLine, queueActionError, QueueView } from "./QueueList";
+import { ApiError } from "../api";
 import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
 
 const mockCall = vi.mocked(call);
@@ -163,5 +164,18 @@ describe("the console's queue (#982)", () => {
       stop();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("queue action errors", () => {
+  it("says nothing when the item ended or started before the press arrived, and clears with the next action", () => {
+    // Remove pressed twice: the second finds it ended. Move to top on one that just started.
+    expect(queueActionError(new ApiError(409, "ended"))).toBeNull();
+    expect(queueActionError(new ApiError(409, "not_pending"))).toBeNull();
+    expect(queueActionError(new ApiError(404, "unknown_item"))).toBeNull();
+    // the next action starts with no line
+    expect(queueActionError(null)).toBeNull();
+    // a real failure is still said
+    expect(queueActionError(new ApiError(500, "io_error"))).toBeTruthy();
   });
 });

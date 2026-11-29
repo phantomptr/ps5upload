@@ -11,6 +11,7 @@
 //! A `.partial` folder carries [`MARKER`] while it is written, which is how the output folder's
 //! leftover sweep tells our unfinished folders from a user's own `something.partial`.
 
+use crate::image_build::VerifyFailure;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -265,7 +266,28 @@ fn copy_file(
     out.flush().map_err(|e| format!("{path}: {e}"))?;
     #[cfg(target_env = "ps5")]
     out.finish().map_err(|e| format!("{path}: {e}"))?;
+    #[cfg(not(target_env = "ps5"))]
+    settle_file(&mut out, size).map_err(|e| format!("{path}: {e}"))?;
     Ok(())
+}
+
+/// Files this size and up are made durable when they are closed.
+#[cfg(not(target_env = "ps5"))]
+const SYNC_FROM: u64 = 1 << 20;
+
+/// A written file, before it counts as written: one of [`SYNC_FROM`] bytes or more is synced,
+/// and a sync that fails fails the build. `File::flush` does nothing, the read-back that
+/// follows is answered from memory, and a write the system only reports late (a full or
+/// failing drive, a share that went away) was then never seen: the folder was reported done
+/// with files that were not all on the drive. Smaller files are left to the system: a game
+/// can hold a hundred thousand of them, a sync of each costs milliseconds on a hard disk, and
+/// nearly all of a game's bytes are in its large files.
+#[cfg(not(target_env = "ps5"))]
+fn settle_file(out: &mut dyn crate::safe_write::Durable, size: u64) -> std::io::Result<()> {
+    if size < SYNC_FROM {
+        return Ok(());
+    }
+    crate::safe_write::sync(out)
 }
 
 /// The most files of a written folder read back at once. A few readers keep a fast drive busy
@@ -291,6 +313,16 @@ enum Stopped {
 }
 
 impl Stopped {
+    /// The failure, typed: a side that could not be read is a check that could not be made
+    /// (it says nothing against what was written), a piece that differs is a mismatch.
+    fn failure(self, differs: impl FnOnce(usize) -> String) -> VerifyFailure {
+        match self {
+            Self::Cancelled => VerifyFailure::Cancelled,
+            Self::Read(why) => VerifyFailure::Unchecked(why),
+            Self::Differs(k) => VerifyFailure::Mismatch(differs(k)),
+        }
+    }
+
     /// The failure's text; `differs` words a piece that does not match.
     fn text(self, differs: impl FnOnce(usize) -> String) -> String {
         match self {
@@ -982,6 +1014,18 @@ pub fn verify_trees(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
+    check_trees(got, want, mode, cancel, progress).map_err(String::from)
+}
+
+/// [`verify_trees`], saying how a check that did not pass ended: a mismatch, or a check that
+/// could not be made because a side could not be read.
+pub fn check_trees(
+    got: &mut dyn SourceTree,
+    want: &mut dyn SourceTree,
+    mode: VerifyMode,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, VerifyFailure> {
     let mut listed: Vec<(String, u64)> = want
         .files()
         .iter()
@@ -1000,11 +1044,11 @@ pub fn verify_trees(
         // (hundreds of thousands of files).
         let missing = listed.iter().find(|f| have.binary_search(f).is_err());
         let extra = have.iter().find(|f| listed.binary_search(f).is_err());
-        return Err(match (missing, extra) {
+        return Err(VerifyFailure::Mismatch(match (missing, extra) {
             (Some((p, s)), _) => format!("{p} ({s} bytes) did not read back"),
             (None, Some((p, s))) => format!("{p} ({s} bytes) read back but is not in the source"),
             (None, None) => "the files read back differ from the source".to_string(),
-        });
+        }));
     }
     let summary = sample::summary(&listed, mode);
     let pieces: Vec<(usize, u64, u64)> = match mode {
@@ -1050,7 +1094,7 @@ pub fn verify_trees(
         progress,
     )
     .map_err(|stopped| {
-        stopped.text(|k| {
+        stopped.failure(|k| {
             let (i, at, len) = pieces[k];
             format!(
                 "{} (bytes {at}..{}) reads back differently from the source",
@@ -1145,6 +1189,41 @@ pub fn extract_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large file is synced before it counts as written, and a sync that fails (a write the
+    /// system reports late: a full or failing drive) fails it; it used to pass unseen. A small
+    /// file is left to the system.
+    #[test]
+    fn a_large_file_is_synced_and_a_failed_sync_fails_it() {
+        struct Drive {
+            syncs: u32,
+            full: bool,
+        }
+        impl crate::safe_write::Durable for Drive {
+            fn sync_data(&mut self) -> std::io::Result<()> {
+                self.syncs += 1;
+                if self.full {
+                    return Err(std::io::Error::other("no space left on the drive (test)"));
+                }
+                Ok(())
+            }
+        }
+        let mut ok = Drive {
+            syncs: 0,
+            full: false,
+        };
+        settle_file(&mut ok, SYNC_FROM - 1).unwrap();
+        assert_eq!(ok.syncs, 0);
+        settle_file(&mut ok, SYNC_FROM).unwrap();
+        assert_eq!(ok.syncs, 1);
+        let mut full = Drive {
+            syncs: 0,
+            full: true,
+        };
+        let e = settle_file(&mut full, 8 << 20).unwrap_err();
+        assert!(e.to_string().contains("no space left"), "{e}");
+        settle_file(&mut full, 10).unwrap();
+    }
     use crate::image_build::{self, ImageFormat};
     use ps5upload_fpkg::source::{FolderSource, SourceFile};
     use std::sync::Arc;

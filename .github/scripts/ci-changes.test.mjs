@@ -88,8 +88,9 @@ test("payload headers reach the engine's tests; backup.c a client test", () => {
   assert.deepEqual(on(["payload/src/backup.c"]), ["client", "ctest", "payload"]);
 });
 
-test("tailnet: the helper and the engine", () => {
-  assert.deepEqual(on(["tailnet/src/noise.c"]), ["android", "desktop", "engine", "payload"]);
+test("tailnet: the helper, the engine, and PS5Upload Play (its TLS roots)", () => {
+  assert.deepEqual(on(["tailnet/src/noise.c"]), ["android", "desktop", "engine", "payload", "play"]);
+  assert.ok(on(["tailnet/src/isrg_roots.h"]).includes("play"));
 });
 
 test("a workflow, a lockfile, VERSION or a submodule runs everything", () => {
@@ -126,6 +127,13 @@ test("markdown the engine or the app embeds is not docs-only", () => {
 
 test("the site's guest and pad pages are checked against the client build", () => {
   assert.deepEqual(on(["site/join/index.html"]), ["client"]);
+  assert.deepEqual(on(["site/pad/index.html"]), ["client"]);
+  // The Rooms page too: a hand edit to the built file must meet check-embedded-pages.mjs.
+  assert.deepEqual(on(["site/rooms/index.html"]), ["client"]);
+});
+
+test("the Share page is embedded in the engine", () => {
+  assert.deepEqual(on(["site/share/index.html"]), ["engine"]);
 });
 
 test("a script anywhere gets the full repo-scripts matrix", () => {

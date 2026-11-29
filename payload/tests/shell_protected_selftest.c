@@ -243,6 +243,49 @@ int main(void) {
         }
     }
 
+    {
+        /* `cp -r SRC copy` typed inside SRC: the destination is inside the source, by a relative
+         * name too. It was only seen for a full path, and this copied the folder into itself
+         * over and over until the path ran out. */
+        char src[700], sub[760], made[800], here[1024];
+        char *t;
+        struct stat st2;
+        int code;
+        snprintf(src, sizeof src, "%s/cyc", g_root);
+        snprintf(sub, sizeof sub, "%s/sub", src);
+        mkdir(src, 0777);
+        mkdir(sub, 0777);
+        snprintf(made, sizeof made, "%s/file.txt", src);
+        if ((fp = fopen(made, "w")) != NULL) {
+            fputs("x", fp);
+            fclose(fp);
+        }
+        if (!getcwd(here, sizeof here) || chdir(sub) != 0) {
+            fprintf(stderr, "FAIL: could not enter %s\n", sub);
+            fails++;
+        } else {
+            snprintf(cmd, sizeof cmd, "cp -r %s copy", src);
+            code = run(cmd, &t);
+            snprintf(made, sizeof made, "%s/copy", sub);
+            if (code != 1 || !strstr(t, "inside source") || lstat(made, &st2) == 0) {
+                fprintf(stderr, "FAIL cp -r into itself by a relative name: %d %.200s\n", code, t);
+                fails++;
+            }
+            free(t);
+            /* a relative name that is NOT inside the source still copies */
+            if (chdir(g_root) != 0) fails++;
+            snprintf(cmd, sizeof cmd, "cp -r %s cyc-copy", src);
+            code = run(cmd, &t);
+            snprintf(made, sizeof made, "%s/cyc-copy/file.txt", g_root);
+            if (code != 0 || lstat(made, &st2) != 0) {
+                fprintf(stderr, "FAIL cp -r to a relative name beside the source: %d %.200s\n", code, t);
+                fails++;
+            }
+            free(t);
+            if (chdir(here) != 0) fails++;
+        }
+    }
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", g_root);
     if (system(cmd) != 0) fprintf(stderr, "warn: could not remove %s\n", g_root);
     if (fails) {

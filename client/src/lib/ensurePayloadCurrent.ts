@@ -194,11 +194,6 @@ export function resetEnsurePayloadState(): void {
   jitterMs = () => 0;
 }
 
-/** Test seam: the unattended wait before a send. */
-export function setUnattendedJitterForTests(fn: () => number): void {
-  jitterMs = fn;
-}
-
 function record(host: string, o: EnsureOutcome): void {
   lastOutcome.set(consoleKey(host), o);
 }

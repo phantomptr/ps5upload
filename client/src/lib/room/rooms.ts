@@ -233,7 +233,6 @@ export function hiddenBy(card: Pick<RoomCard, "room" | "tag">, hidden: ReadonlyS
 
 /** The four groups of the browser, top to bottom (design 7.0). */
 export type RoomGroup = "friends" | "shared" | "nearby" | "public";
-export const ROOM_GROUPS: readonly RoomGroup[] = ["friends", "shared", "nearby", "public"];
 
 /** "Needs PS5Upload 13.0.0 or newer": the version a card's protocol needs (2 → 13.0.0). */
 export function versionForProto(p: number): string {

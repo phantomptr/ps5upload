@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { fetchRemoteSends, type RemoteSend } from "../api/ava1";
 import { hostOf } from "../lib/addr";
+import { consoleKnownDown } from "../lib/consoleKnownDown";
 import type { AddQueueItem } from "./uploadQueue";
 
 /**
@@ -42,6 +43,12 @@ export const useRemoteSends = create<RemoteSendsState>((set, get) => ({
     const unique = [...new Set(hosts.map(hostOf).filter(Boolean))];
     const results = await Promise.all(
       unique.map(async (h): Promise<[string, ConsoleSends]> => {
+        // Every saved console is asked here, most of them switched off for someone with many:
+        // one the status poll already found unreachable keeps what it last said, unasked.
+        if (consoleKnownDown(h)) {
+          const prev = get().byConsole[h];
+          return [h, prev ?? { sends: [], sharedJobs: null, error: null }];
+        }
         try {
           const r = await fetchRemoteSends(h);
           return [h, { sends: r.sends, sharedJobs: r.sharedJobs, error: null }];

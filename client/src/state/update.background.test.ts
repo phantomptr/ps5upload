@@ -192,6 +192,32 @@ describe("desktop background download", () => {
     );
   });
 
+  // 13.0.6: a stream started after the download took the install off the quit, and nothing
+  // looked again when it ended, so quitting did not install the update.
+  it("takes the install off the quit while Remote Play streams, and puts it back after", async () => {
+    const api = await import("../api/ps5");
+    vi.mocked(api.updateCheck).mockResolvedValue(result("10.7.3"));
+    vi.mocked(api.updateDownload).mockResolvedValue(download("10.7.3"));
+    const { useRemotePlayStore } = await import("./remotePlay");
+    const { useUpdateStore } = await import("./update");
+    await useUpdateStore.getState().checkNow();
+    await eventually(() =>
+      expect(api.updateInstallOnQuit).toHaveBeenCalledWith(download("10.7.3").path, "10.7.3"),
+    );
+    vi.mocked(api.updateInstallOnQuit).mockClear();
+    try {
+      useRemotePlayStore.setState({ stream: {} as never });
+      await eventually(() => expect(api.updateInstallOnQuit).toHaveBeenCalledWith(null, "10.7.3"));
+      vi.mocked(api.updateInstallOnQuit).mockClear();
+      useRemotePlayStore.setState({ stream: null });
+      await eventually(() =>
+        expect(api.updateInstallOnQuit).toHaveBeenCalledWith(download("10.7.3").path, "10.7.3"),
+      );
+    } finally {
+      useRemotePlayStore.setState({ stream: null });
+    }
+  });
+
   it("leaves an update that needs a password (or by hand) to the person", async () => {
     const api = await import("../api/ps5");
     vi.mocked(api.updateCheck).mockResolvedValue(result("10.7.3"));

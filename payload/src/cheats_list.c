@@ -2,6 +2,7 @@
 
 #include "cheats_list.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -248,9 +249,15 @@ static scan_ent_t *scan_all(const cheats_list_cfg_t *cfg, size_t *count, int *tr
 /* Reads <state_dir>/<title>.json into buf (CHEATS_STATE_FILE_MAX + 1 bytes), up to the same limit the
  * toggle code has: a title with a few hundred cheats on is well past 4 KiB. Returns its length. */
 static size_t read_state(const char *dir, const char *title, char *buf, size_t cap) {
-    char path[400];
+    char path[400], upper[64];
+    size_t i = 0;
     if (!dir) return 0;
-    snprintf(path, sizeof path, "%s/%s.json", dir, title);
+    /* By the title id in upper case, as a toggle saves it (cheats.c state_path): a cheat file
+     * named in lower case lists its title that way, and on the console's case-sensitive drive
+     * its saved switches were then not found here: the list said none was on. */
+    for (; title[i] && i + 1 < sizeof upper; i++) upper[i] = (char)toupper((unsigned char)title[i]);
+    upper[i] = '\0';
+    snprintf(path, sizeof path, "%s/%s.json", dir, upper);
     int fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
     struct stat st;

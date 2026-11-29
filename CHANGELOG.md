@@ -6,6 +6,89 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Everything opens in your device's language.** The app, the web page of the engine, the pages friends open (join, controller, Rooms), Minion on the console and the website all pick the first language in your device's list that we have, the first time you open them. Before, some of them looked only at the first language, so a phone set to Swedish then German opened in English, not German; the page for a shared link missed Portuguese from Portugal and ignored the language you chose on the website. Chinese goes by script first (Traditional or Simplified), then by region. A language you pick yourself is kept, as before.
+- **PS5Upload Play (the app on the PS5):**
+  - When the computer you play on or host from is switched off, goes to sleep or loses its network, the app notices within seconds and comes back, or says the game was lost. It used to hold a still picture or show an old room.
+  - The phone code on the home screen is opened again by itself when its link to the rooms service dies.
+  - The cursor stays on the row you chose when a list changes under it (home, the computer list, the Join list, the host screen, a player's menu). A press right after a row disappears is not applied to the row that took its place, and "More rooms" pressed twice no longer asks to join a room.
+  - An invite that arrives no longer moves the cursor onto itself.
+- **Friends joining in a browser:**
+  - Play Rooms: a short connection drop no longer ends with "Your place in the game was lost" after the host lets you back in.
+  - "Play on my PS5" sends a room from the Rooms page to your PS5 (it only worked for invite links).
+  - On a Mac, a key no longer stays held in the game after pressing Command.
+  - Coming back to the game with the browser's Back or Forward button joins again instead of showing a still picture.
+- **Website:**
+  - A Share link can no longer show an "Open on this Wi-Fi" button that leads to an address outside your home network.
+  - The home page no longer scrolls sideways on the smallest phones.
+  - The download list is not empty in the minutes while a new release is being published.
+- **Bug reports on GitHub:** a report closed for missing information is read more fairly. A version written as "v13.0.4" counts, a version given in a later comment counts when the form's field had none, and a description in Thai, Lao, Khmer or Burmese counts. A report a maintainer closed by hand is not opened again by a later comment.
+- **Go live: your stream key is no longer visible to other users of the computer.** The key used to be part of the command the engine started ffmpeg with, which any user of the same computer can read. ffmpeg is no longer given a site's address or key at all: the engine sends the stream to YouTube, Twitch, Kick, Facebook and custom RTMP servers itself. A custom `srt://` address is the exception and still goes to ffmpeg as it is.
+- **From another review of the engine:**
+  - When the engine is stopped while it builds an image (exFAT, PFS, `.ffpfsc`), the build first saves exactly where it is. Building the same image again goes on from there, not from up to 1 GB earlier.
+  - Checking whether an image can be edited no longer freezes the engine while another conversion runs and a drive is slow to answer (a sleeping USB disk, a stalled network share).
+  - A package that finished and passed its check, but whose name was taken by another file in the meantime, is kept as `.pkg.partial` instead of being deleted.
+  - Converting on the PS5: an output that was finished and said to be kept is no longer removed right after.
+  - A conversion on a system that has no thread left to give now runs anyway, instead of showing as running for ever.
+  - A conversion you just started is no longer missing from the Convert screen after a reload at the wrong moment.
+  - Copying from a WebDAV server over a slow link (under about 70 kB/s) no longer fails every time.
+- **Converting to the PS5 or to a server: a dropped connection during the check no longer deletes the image.** After an image is written it is read back and compared with the game. If the connection dropped during that check, the image was treated as wrong and deleted, hours of writing with it. Now only bytes that really read back wrong remove it. A check that could not be made is tried again a few times; if it still cannot be made the image stays, the job says it was written but not checked, and starting the same conversion again checks the copy that is there instead of sending it again. The same goes for an image built on this computer whose drive stops answering during the check, and for a checked image on a server whose last rename fails.
+- **More from reviewing the engine:**
+  - Copying a file from a server no longer touches a file of yours that happens to be called `<name>.partial` in the same folder (it was emptied, and removed if the copy failed), and never replaces a file that took the name while the copy ran.
+  - "Back up saves after a game closes": the games still waiting to be backed up are remembered when the engine restarts (an update, a reboot). They used to be forgotten, and that backup never ran.
+  - Save sync: a status check that took a long time could put an older result over a newer one, hiding a conflict that had just been found. It no longer can.
+  - Installing from an FTP or FTPS server signs in a few times, not again for almost every part of the package. Servers that are slow to sign in, or that limit sign-ins, install faster and more reliably.
+  - Restoring a game: closing the app while a restore was starting could leave that PS5 "busy" until the engine was restarted. It no longer does.
+  - Deleting a package on the Convert screen, and picking a free name for "keep both", no longer hold up the engine while a slow drive answers.
+  - A PS4 package and the large files of a converted folder are now saved to the drive before they are reported done; a drive that fails at that last step fails the conversion instead of leaving a file that only looks finished.
+  - A PS4 game with more than about 98,000 files and folders is refused with a clear message; its package could be written damaged.
+  - A damaged `param.sfo` or a damaged exFAT image can no longer make the engine run out of memory or hang while converting or editing.
+  - A PS3 update package on a server or split in parts is no longer listed as the game itself.
+  - Extracting from a `.ffpkg` image no longer loses a file when two files in a folder share a name up to the extension.
+
+- **Remote Play with a wheel, pedals or a flight stick plugged in.** With several controllers connected, the stick pushed furthest wins, so a second device with an axis that sits still away from the middle (a pedal or throttle at its end, a lever, a virtual controller) held the stick over and your real controller could not bring it back. Now, while more than one controller is connected, a stick axis counts only once it has moved. Two real controllers used by one player work as before, from each stick's first push, and so do the on-screen controls. One controller alone is read exactly as before.
+- **Workshop, Check and finish (#1002) with games in the queue:**
+  - Pressed while the queue was getting its next game ready, the check could be taken for that game's build: the game was marked done without being made, and the checked package could be installed in its place. The queue now waits for the check and then makes its game.
+  - A queued game whose conversion stopped at Verify goes on once its package is checked: the row turns to done and, if it was to be installed, the install starts.
+  - Games queued behind a conversion you started by hand start after it as planned when that conversion is finished by its check.
+- **Convert:**
+  - A console dump whose conversion was picked up again after the app was reloaded is swapped for its package, as always. The queue installed the package beside the dump instead.
+  - Unpacking an archive is no longer given up on after five seconds without an answer from the engine. The app keeps asking for three minutes, as it does for a conversion.
+  - Stop says so when the engine could not be told to stop. Before, the press did nothing and said nothing.
+- **Auto-loader and Quick bring-up:** your saved playlists are loaded when the app starts. They were loaded only when Payloads › Send was opened, so until then the auto-loader did not run when a console's helper came up, and Quick bring-up sent the helper without the playlists set for before and after it.
+- **Restoring a settings backup:**
+  - In the desktop app, the theme, the language, the engine address, the save folder, keep-awake and the accessibility choices are restored too. They were written and then put back to what they were when the app reloaded.
+  - The Convert queue, the upload queues and the task list are no longer part of a backup, and a restore leaves them as they are. Restoring an older backup removed games queued since, and brought back finished ones as waiting.
+  - A restore reloads the app window. When a Remote Play stream or running work would be interrupted, it asks first.
+- **Bug reports:** the account IDs kept for Accounts (with each user's name) are left out of `settings.json`, and a Windows user name with a space in it ("John Smith") is replaced whole in file paths. Before, the second word stayed.
+- **Save sync:** leaving a game out, or making its first copy, no longer ticks every other save again or forgets which side you picked to keep.
+- **Reminders:** Dismiss or Run now on a missed reminder keeps it dismissed. It came back within half a minute, all day.
+- **Web UI in a browser:** a page the browser brings back from its own cache after the engine was updated notices it is the older build and reloads itself (never while work or a stream is running).
+- **Upload queue and playlists:** when the saved file is damaged and cannot be read, a copy is kept beside it (`upload_queue.json.unreadable`, `payload_playlists.json.unreadable`) before the app starts a new one.
+- **Updates:** an update waiting to install when you quit is set up again once a Remote Play stream, a friend's game, a broadcast or a running task has ended. Before, quitting after that did not install it.
+- **Linux:** the app starts when it is opened with a file whose name is not valid Unicode.
+- **Phones:** in Play's capture settings, Find devices moves below the device list instead of squeezing it.
+- **Minion, games on drives and shares: pick one place, and PS4 or PS5 (#1003).** The library was one list of everything on every drive and share. Under the search there is now a button to show all places, this PS5, one of its drives, or one share (your browser remembers it), and **All / PS4 / PS5** buttons where a place holds both. A game the scan could not tell apart shows under All only.
+- **Minion, installs and copies from a share:**
+  - A scan no longer forgets games when the share drops while it reads them: the last result is kept and the scan says it failed. It used to save a "complete" list with those games missing.
+  - A folder with more than 65,536 files copies (it was refused as out of memory), up to 100,000.
+  - A leftover of an unfinished copy on a share (`.ps5u-part`) is no longer copied along, where it could take the place of the real file.
+  - Removing a queued install that was waiting for another install to finish also removes the package it had already copied to the PS5.
+- **Minion, small fixes:**
+  - Saves: **Close game** asks first, and warns when friends are in your Play Room, like Home does. It used to close the game on one press.
+  - Saves: switching user no longer shows the last user's save size for a moment.
+  - Home: pressing Allow on the device that is itself asking now says why nothing happened.
+  - Queue: an error line under the queue goes away with your next action, and "already finished" is no longer shown as an error.
+  - Clean up: a scan you stopped no longer says "Nothing to clean up" or offers its half list for removal.
+  - Cheats: a cheat file named in lower case shows how many cheats are on.
+  - Shell: `cp -r` of a folder into itself by a short name (`cp -r /data/x copy` typed inside `/data/x`) is refused instead of filling the drive, and `mv` onto a link to the same file is refused instead of emptying it.
+- **"Engine unreachable" shown over an engine that was working, and a Restart that ended a conversion (#1002).** With many saved PS5s that are switched off, the app kept asking each of them for details, every one taking seconds to fail. The app's own check of its engine waited behind those and gave up, so the red "cannot reach its engine" message came up although the engine was fine, and its Restart button ended whatever the engine was doing. Now:
+  - The message only comes up when the engine really does not answer. If it answers while the message is up, the message says so and offers no restart.
+  - **Restart engine** (in that message and in Settings) first looks at what the engine is running. If anything is, it asks: "A conversion is running. Restarting the engine ends it." Nothing is ended unless you choose it.
+  - A PS5 that is switched off is no longer asked for its Tailscale, USB adapter, PS5Upload Play, profiles, running games or sends from other devices. Only the small "is it there" check goes on, less often after a minute for consoles other than the selected one, and everything is read again as soon as it answers.
+  - Bug reports now show who stopped or restarted the engine (the Restart button, Settings, a data reset, or the app after a crash) and what was running at that moment.
+
+## 13.0.5
+
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares (#1001):**
   - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.

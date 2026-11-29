@@ -43,7 +43,9 @@ import { pageCss } from "./vite.pageCss";
 // 904 (901.1 measured, was 898.9): friend passes on the page (13.0.2): the pass a host gives is
 // kept on the device, shown in the hello and in a knock from "Your friends' rooms", so the host
 // sees "Played with you before" for a browser guest too; about 2.8 KiB, no new words.
-const RAW_BUDGET = 904 * 1024;
+// 912 (904.3 measured): first-use language from the whole device list, and a rejoin that keeps
+// its place in a Play Room (13.0.6); about 3 KiB, no new words.
+const RAW_BUDGET = 912 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */

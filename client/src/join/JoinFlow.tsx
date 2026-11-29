@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
 import { useTr } from "../state/lang";
@@ -6,7 +6,7 @@ import { tokenKey } from "../lib/joinClient";
 import { joinAppLink } from "../lib/joinProtocol";
 import { OpenInAppGate } from "../components/OpenInAppGate";
 import { JoinView } from "./JoinView";
-import { holdWhileJoined, JoinSession } from "./session";
+import { holdWhileJoined, JoinSession, restartsAfterCache } from "./session";
 import type { JoinTransport } from "./rtcTransport";
 import type { NetPath } from "./netPath";
 import { defaultName, lastName, rememberName } from "./guestName";
@@ -165,11 +165,27 @@ export function JoinFlow({
   // This page has no store: the session is its own.
   useEffect(() => (session ? holdWhileJoined(session) : undefined), [session]);
 
+  const latestGo = useRef(go);
+  useEffect(() => {
+    latestGo.current = go;
+  });
   useEffect(() => {
     if (!session) return;
     const away = () => session.stop();
+    // Back or Forward to this page as the browser kept it: the session was stopped on the way
+    // out and nothing would start it again, so the game would sit there, still. Join again (the
+    // place is kept for a while, as for a reload).
+    const back = (e: PageTransitionEvent) => {
+      if (restartsAfterCache(e.persisted, session.snapshot.stage.kind)) void latestGo.current(name);
+    };
     window.addEventListener("pagehide", away);
-    return () => window.removeEventListener("pagehide", away);
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", away);
+      window.removeEventListener("pageshow", back);
+    };
+    // The name is the one this session joined with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
   if (session) {

@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ps5upload_fpkg::ffpfsc_block::Level;
 use ps5upload_fpkg::sample::{self, VerifyMode, VerifySummary, SLICE};
@@ -393,6 +393,51 @@ pub fn verify_chunk(kib: Option<u32>) -> Result<u64, String> {
     }
 }
 
+/// How a read-back that did not pass ended. Only [`Self::Mismatch`] says anything against the
+/// bytes that were written: an image that took hours to make is never removed for the other two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyFailure {
+    /// What was read back is not what was written; the text says where.
+    Mismatch(String),
+    /// The check could not be made (a read failed, a connection dropped): the text is the error.
+    /// Nothing is known about the bytes.
+    Unchecked(String),
+    /// The caller asked to stop.
+    Cancelled,
+}
+
+impl VerifyFailure {
+    /// A reader's error while `what` was read back: a failed read proves nothing against the
+    /// bytes, anything else is the reader finding them damaged.
+    pub fn reading(what: &str, e: ps5upload_fpkg::Error) -> Self {
+        match e {
+            ps5upload_fpkg::Error::Cancelled => Self::Cancelled,
+            ps5upload_fpkg::Error::Io(e) => Self::Unchecked(format!("{what}: {e}")),
+            e => Self::Mismatch(format!("{what}: {e}")),
+        }
+    }
+
+    /// Whether the check could not be made at all.
+    pub fn is_unchecked(&self) -> bool {
+        matches!(self, Self::Unchecked(_))
+    }
+}
+
+impl std::fmt::Display for VerifyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Mismatch(s) | Self::Unchecked(s) => f.write_str(s),
+            Self::Cancelled => f.write_str("cancelled"),
+        }
+    }
+}
+
+impl From<VerifyFailure> for String {
+    fn from(f: VerifyFailure) -> Self {
+        f.to_string()
+    }
+}
+
 /// Feeds `bytes` to a hasher, on every core when there is enough to split (BLAKE3's own
 /// advice: multi-threading pays from about 128 KiB).
 fn hash_update(h: &mut blake3::Hasher, bytes: &[u8]) {
@@ -415,21 +460,23 @@ fn hash_slices(
     to: u64,
     chunk: u64,
     cancel: &AtomicBool,
-    on_slice: &mut dyn FnMut(u64, blake3::Hash) -> Result<(), String>,
-) -> Result<(), String> {
+    on_slice: &mut dyn FnMut(u64, blake3::Hash) -> Result<(), VerifyFailure>,
+) -> Result<(), VerifyFailure> {
     let mut h = blake3::Hasher::new();
     let end = (to * SLICE).min(size);
     let mut at = from * SLICE;
     while at < end {
         if ps5upload_fpkg::workshop::checkpoint(cancel) {
-            return Err("cancelled".into());
+            return Err(VerifyFailure::Cancelled);
         }
         let want = (end - at).min(chunk) as usize;
         let buf = tree
             .read_range(path, at, want)
-            .map_err(|e| format!("{path}: {e}"))?;
+            .map_err(|e| VerifyFailure::reading(path, e))?;
         if buf.is_empty() {
-            return Err(format!("{path} ended at {at} of its {end} bytes"));
+            return Err(VerifyFailure::Mismatch(format!(
+                "{path} ended at {at} of its {end} bytes"
+            )));
         }
         let mut rest = &buf[..(buf.len() as u64).min(end - at) as usize];
         while !rest.is_empty() {
@@ -453,6 +500,16 @@ pub fn open_image(
     format: ImageFormat,
     compressed: bool,
 ) -> Result<Box<dyn SourceTree>, String> {
+    open_image_typed(path, format, compressed)
+        .map_err(|e| format!("the image could not be read back: {e}"))
+}
+
+/// [`open_image`], with the reader's own error (a failed read is told from a damaged image).
+fn open_image_typed(
+    path: &Path,
+    format: ImageFormat,
+    compressed: bool,
+) -> ps5upload_fpkg::Result<Box<dyn SourceTree>> {
     let label = path.display().to_string();
     let opened: ps5upload_fpkg::Result<Box<dyn SourceTree>> = if compressed {
         std::fs::File::open(path)
@@ -471,7 +528,28 @@ pub fn open_image(
                 .map(|t| Box::new(t) as Box<dyn SourceTree>),
         }
     };
-    opened.map_err(|e| format!("the image could not be read back: {e}"))
+    opened
+}
+
+/// How many more times a local read-back that could not be made is tried.
+const READ_BACK_AGAIN: u32 = 2;
+
+#[cfg(test)]
+thread_local! {
+    /// How many read-backs on this thread fail as a drive that stopped answering would.
+    static UNREADABLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A test's stand-in for a read-back that cannot read the drive.
+fn unreadable_for_a_test() -> Result<(), VerifyFailure> {
+    #[cfg(test)]
+    if UNREADABLE.with(|n| n.get() > 0) {
+        UNREADABLE.with(|n| n.set(n.get() - 1));
+        return Err(VerifyFailure::Unchecked(
+            "the drive stopped answering (test)".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads the image back and compares it with the source: the same files at the same sizes and
@@ -488,13 +566,33 @@ pub fn verify(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<VerifySummary, String> {
+    check(
+        image, want, want_sizes, want_empty, mode, chunk, cancel, progress,
+    )
+    .map_err(String::from)
+}
+
+/// [`verify`], saying how a check that did not pass ended ([`VerifyFailure`]): a mismatch, or a
+/// check that could not be made.
+#[allow(clippy::too_many_arguments)]
+pub fn check(
+    image: &mut dyn SourceTree,
+    want: &HashMap<String, Vec<blake3::Hash>>,
+    want_sizes: &HashMap<String, u64>,
+    want_empty: &[String],
+    mode: VerifyMode,
+    chunk: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<VerifySummary, VerifyFailure> {
+    let mismatch = VerifyFailure::Mismatch;
     let got: Vec<SourceFile> = image.files().to_vec();
     if got.len() != want_sizes.len() {
-        return Err(format!(
+        return Err(mismatch(format!(
             "the image read back with {} files where the folder has {}",
             got.len(),
             want_sizes.len()
-        ));
+        )));
     }
     let mut got_empty: Vec<String> = image
         .empty_dirs()
@@ -508,22 +606,22 @@ pub fn verify(
     got_empty.sort();
     want_empty.sort();
     if got_empty != want_empty {
-        return Err(format!(
+        return Err(mismatch(format!(
             "the image read back with empty folders {got_empty:?} where the folder has {want_empty:?}"
-        ));
+        )));
     }
     for f in &got {
         let Some(&size) = want_sizes.get(&f.path) else {
-            return Err(format!(
+            return Err(mismatch(format!(
                 "the image holds {} which the folder does not",
                 f.path
-            ));
+            )));
         };
         if size != f.size {
-            return Err(format!(
+            return Err(mismatch(format!(
                 "{} is {} bytes in the image and {size} in the folder",
                 f.path, f.size
-            ));
+            )));
         }
     }
     let listed: Vec<(String, u64)> = got.iter().map(|f| (f.path.clone(), f.size)).collect();
@@ -578,10 +676,10 @@ pub fn verify(
                     } else {
                         String::new()
                     };
-                    return Err(format!(
+                    return Err(mismatch(format!(
                         "{} differs between the image and the folder{range}",
                         f.path
-                    ));
+                    )));
                 }
                 done += len;
                 progress(done, total);
@@ -874,7 +972,53 @@ pub struct Checkpoints {
     every: u64,
     stop_after: Option<u64>,
     stopped: AtomicBool,
+    /// Set when the program is stopping ([`save_and_stop`]): the build saves what it has
+    /// written and ends, leaving its partial file and checkpoint to go on from.
+    stop: &'static AtomicBool,
 }
+
+/// The engine is stopping.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+/// Resumable builds that are writing now.
+static SAVING: AtomicUsize = AtomicUsize::new(0);
+
+/// For a program that is about to exit: every resumable build that is writing makes what it
+/// has written durable, saves a checkpoint there and ends, so the next build of the same thing
+/// goes on from that byte instead of from a checkpoint up to [`CHECKPOINT`] bytes back (minutes
+/// of a slow compression). [`saving`] says when they are done. Never undone: only for a
+/// process on its way out.
+///
+/// Stopping is not a cancel (a cancel removes the partial image), and the builds are not left
+/// to finish: that can take hours, in a process nothing shows or can stop any more, whose
+/// output the next engine would take for a leftover.
+pub fn save_and_stop() {
+    STOPPING.store(true, Ordering::Relaxed);
+}
+
+/// How many resumable builds are still writing (after [`save_and_stop`]: still saving).
+pub fn saving() -> usize {
+    SAVING.load(Ordering::Relaxed)
+}
+
+/// Counts a resumable build as writing while it lives.
+struct Saving;
+
+impl Saving {
+    fn enter() -> Self {
+        SAVING.fetch_add(1, Ordering::Relaxed);
+        Saving
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        SAVING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What a build stopped by [`save_and_stop`] ends with.
+const STOPPED_TO_GO_ON: &str =
+    "the engine is stopping: what is written so far is saved, and building this again goes on from there";
 
 impl Checkpoints {
     fn new() -> Self {
@@ -882,7 +1026,18 @@ impl Checkpoints {
             every: CHECKPOINT,
             stop_after: None,
             stopped: AtomicBool::new(false),
+            stop: &STOPPING,
         }
+    }
+
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Ends the build after a checkpoint, as a crash right after it would.
+    fn stop_here(&self) -> std::io::Error {
+        self.stopped.store(true, Ordering::Relaxed);
+        std::io::Error::other(STOPPED_TO_GO_ON)
     }
 
     /// The crash a test asked for, once `at` bytes are out.
@@ -941,8 +1096,12 @@ impl Write for CheckpointWriter<'_> {
         self.pos += n as u64;
         self.end = self.end.max(self.pos);
         self.since += n as u64;
-        if self.since >= self.every {
+        let stopping = self.crash.filter(|c| c.stopping());
+        if self.since >= self.every || (stopping.is_some() && self.since > 0) {
             self.checkpoint()?;
+        }
+        if let Some(c) = stopping {
+            return Err(c.stop_here());
         }
         Ok(n)
     }
@@ -1346,6 +1505,9 @@ fn build_once(
     let skip_blocks = resume.as_ref().map_or(0, |c| c.blocks);
     // Set when the checked image could not be given its name: it is then left where it is.
     let mut kept = false;
+    // Set when the image was written to its end and could not be read back: left where it is,
+    // with a checkpoint at its end, so the next build of the same thing only checks it.
+    let mut unchecked = false;
     let result = (|| -> Result<ImageBuilt, String> {
         let planned_at = started.elapsed();
         let mut hashing = HashingTree::new(source);
@@ -1370,8 +1532,9 @@ fn build_once(
                     path: checkpoint_path(&partial),
                     key: key.clone(),
                     every: c.every,
-                    crash: c.stop_after.is_some().then_some(c),
+                    crash: Some(c),
                 };
+                let _saving = Saving::enter();
                 let n = planned
                     .write(&mut hashing, &mut out, skip, cancel, &mut report)
                     .map_err(|e| e.to_string())?;
@@ -1396,13 +1559,20 @@ fn build_once(
                 let path = checkpoint_path(&partial);
                 let saved = |blocks: u64, done: u64| {
                     save_checkpoint(&path, &key, done, blocks);
-                    c.crash(done)
+                    c.crash(done)?;
+                    if c.stopping() {
+                        return Err(c.stop_here());
+                    }
+                    Ok(())
                 };
+                let stopping = || c.stopping();
                 let resume = ps5_dump_forge_pfs::Resume {
                     blocks: skip_blocks,
                     every: c.every,
                     saved: &saved,
+                    now: &stopping,
                 };
+                let _saving = Saving::enter();
                 let inner_skip = skip_blocks * ps5_dump_forge_pfs::BLOCK;
                 let (n, wrapped) = ps5_dump_forge_pfs::wrap_resumable(
                     name,
@@ -1425,6 +1595,7 @@ fn build_once(
                     blocks: 0,
                     every: crate::safe_write::SYNC_EVERY,
                     saved: &nothing_saved,
+                    now: &|| false,
                 };
                 let (n, wrapped) = ps5_dump_forge_pfs::wrap_resumable(
                     name,
@@ -1461,18 +1632,58 @@ fn build_once(
         let hashes = hashing.hashes(cancel)?;
 
         let written_at = started.elapsed();
-        let mut image = open_image(&partial, format, inner_name.is_some())?;
-        let summary = verify(
-            &mut *image,
-            &hashes,
-            &want_sizes,
-            &want_empty,
-            mode,
-            verify_chunk,
-            cancel,
-            &mut |d, t| stage("verify", d, t),
-        )?;
-        drop(image);
+        // The read-back. Only bytes that read back wrong say anything against the image: a read
+        // that failed (a drive or a share that stopped answering) is tried again, and an image
+        // that still cannot be read is not removed for it where the next build can check it.
+        let mut again = 0;
+        let summary = loop {
+            let checked = unreadable_for_a_test().and_then(|()| {
+                let mut image = open_image_typed(&partial, format, inner_name.is_some())
+                    .map_err(|e| VerifyFailure::reading("the image could not be read back", e))?;
+                check(
+                    &mut *image,
+                    &hashes,
+                    &want_sizes,
+                    &want_empty,
+                    mode,
+                    verify_chunk,
+                    cancel,
+                    &mut |d, t| stage("verify", d, t),
+                )
+            });
+            match checked {
+                Ok(s) => break s,
+                Err(VerifyFailure::Unchecked(e))
+                    if again < READ_BACK_AGAIN && !cancel.load(Ordering::Relaxed) =>
+                {
+                    again += 1;
+                    crate::log_at!(Warn, "convert", "image build: {e}; reading it back again");
+                    std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) {
+                        1
+                    } else {
+                        2000
+                    }));
+                }
+                // A plain image of a resumable build: kept, with a checkpoint at its end. The
+                // next build of the same thing goes on from there, which writes nothing and
+                // reads every byte back.
+                Err(VerifyFailure::Unchecked(e))
+                    if checkpoints.is_some()
+                        && inner_name.is_none()
+                        && !cancel.load(Ordering::Relaxed) =>
+                {
+                    save_checkpoint(&checkpoint_path(&partial), &key, stored, 0);
+                    kept = true;
+                    unchecked = true;
+                    return Err(format!(
+                        "the image was written but could not be checked ({e}). It is kept as \
+                         {}: build it again to check it without writing it again",
+                        partial.display()
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
         if name {
             // Never over something that took the name while this was written.
             if let Err(e) = crate::safe_write::name_finished(&partial, output, &mut kept) {
@@ -1528,7 +1739,8 @@ fn build_once(
     // A crash a test asked for leaves everything as a killed engine would.
     let stopped = checkpoints.is_some_and(|c| c.stopped.load(Ordering::Relaxed));
     if kept {
-        return (result, resumed);
+        // An image kept unchecked is not built again from the start by the caller.
+        return (result, resumed && !unchecked);
     }
     if result.is_err() && !stopped {
         let _ = crate::safe_write::discard(&partial);
@@ -1536,7 +1748,7 @@ fn build_once(
     }
     // What was on disk from before a crash didn't check out: gone now, so the next try starts over.
     let result = match result {
-        Err(e) if resumed && !cancel.load(Ordering::Relaxed) => Err(format!(
+        Err(e) if resumed && !stopped && !cancel.load(Ordering::Relaxed) => Err(format!(
             "going on from an interrupted build failed: {e}. The partial image is removed, so \
              building it again starts from the beginning"
         )),
@@ -2082,6 +2294,7 @@ mod tests {
             every: 1 << 20,
             stop_after,
             stopped: AtomicBool::new(false),
+            stop: Box::leak(Box::new(AtomicBool::new(false))),
         };
         build_any(
             format,
@@ -2163,6 +2376,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The engine stopping mid-build, in every format, plain and in a `.ffpfsc`: the build
+    /// saves a checkpoint where it is (not only every so many bytes) and ends with its partial
+    /// file kept; the next build goes on from there to the same image, byte for byte.
+    #[test]
+    fn a_stopping_engine_saves_where_the_build_is_and_it_goes_on_from_there() {
+        let root = crate::test_tmp::temp_path(format!("ps5upload-imgstop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = noisy_game(&root);
+        for (format, compress) in EVERY_KIND {
+            let what = format!("{format:?} compress={compress}");
+            let ext = if compress {
+                "ffpfsc"
+            } else {
+                format.extension()
+            };
+            let whole = root.join(format!("whole.{ext}"));
+            resumable_build(format, compress, &src, &whole, None)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            let want = std::fs::read(&whole).unwrap();
+
+            let out = root.join(format!("stopped.{ext}"));
+            let partial = PathBuf::from(format!("{}.partial", out.display()));
+            let (_, inner) = output_names(&src, format, compress);
+            let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+            // No checkpoint on its own in an image this small: only the stop makes one.
+            let checkpoints = Checkpoints {
+                every: 1 << 40,
+                stop_after: None,
+                stopped: AtomicBool::new(false),
+                stop,
+            };
+            let mut tree = FolderSource::open(&src).unwrap();
+            let before = saving();
+            let mut seen_writing = false;
+            let stopped = build_any(
+                format,
+                inner.as_deref(),
+                Level::default(),
+                Some(STAMP),
+                &mut tree,
+                &out,
+                VerifyMode::Full,
+                DEFAULT_VERIFY_CHUNK,
+                &AtomicBool::new(false),
+                &mut |stage, done, _| {
+                    if matches!(stage, "write" | "compress") && done >= 5 << 20 {
+                        seen_writing |= saving() > before;
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                },
+                Some(&checkpoints),
+            );
+            let e = stopped.err().expect("the build should have stopped");
+            assert!(e.contains("engine is stopping"), "{what}: {e}");
+            assert!(seen_writing, "{what}: not counted as writing");
+            assert!(partial.is_file() && !out.exists(), "{what}");
+            let saved = saved_checkpoint(&partial);
+            // Bytes of the output: of the container, for a compressed image.
+            assert!(
+                saved.done > 0 && (saved.blocks > 0) == compress,
+                "{what}: {saved:?}"
+            );
+            assert!(
+                saved.done <= std::fs::metadata(&partial).unwrap().len(),
+                "{what}: {saved:?}"
+            );
+
+            let built = resumable_build(format, compress, &src, &out, None)
+                .unwrap_or_else(|e| panic!("{what}: going on: {e}"));
+            assert!(
+                built
+                    .detail
+                    .contains(&format!("went on from {}", saved.done)),
+                "{what}: {}",
+                built.detail
+            );
+            assert!(
+                std::fs::read(&out).unwrap() == want,
+                "{what}: the same image"
+            );
+            let _ = std::fs::remove_file(&whole);
+            let _ = std::fs::remove_file(&out);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A source that changed between the crash and the next build is not gone on from: another
     /// size changes the key and the build starts over; a file edited to the same size behind the
     /// checkpoint fails the full read-back and the build starts over. Either way the image is
@@ -2209,6 +2508,102 @@ mod tests {
                 assert!(!partial.exists() && !checkpoint_path(&partial).exists());
             }
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A read-back that cannot read the drive says nothing against the image. One failed read
+    /// is tried again within the build. A drive that stays away leaves a plain image of a
+    /// resumable build where it is (it used to be removed as if its bytes were wrong), and the
+    /// next build of the same thing writes nothing: it reads every byte back and names it.
+    #[test]
+    fn a_read_back_that_cannot_be_made_keeps_the_image_for_the_next_build_to_check() {
+        let root = crate::test_tmp::temp_path(format!("ps5upload-imgunr-{}", std::process::id()));
+        for format in [ImageFormat::Exfat, ImageFormat::Ffpkg, ImageFormat::Ffpfs] {
+            let _ = std::fs::remove_dir_all(&root);
+            let src = noisy_game(&root);
+            let out = root.join(format!("out.{}", format.extension()));
+            let partial = PathBuf::from(format!("{}.partial", out.display()));
+
+            // Cut off once: made again within the build.
+            UNREADABLE.with(|n| n.set(1));
+            resumable_build(format, false, &src, &out, None)
+                .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            let want = std::fs::read(&out).unwrap();
+            std::fs::remove_file(&out).unwrap();
+
+            // Away for good.
+            UNREADABLE.with(|n| n.set(1 + READ_BACK_AGAIN));
+            let e = resumable_build(format, false, &src, &out, None)
+                .err()
+                .expect("an image that was not read back is not reported as checked");
+            assert_eq!(UNREADABLE.with(|n| n.get()), 0, "{format:?}");
+            assert!(
+                e.contains("was written but could not be checked") && e.contains("It is kept as"),
+                "{format:?}: {e}"
+            );
+            assert!(!out.exists(), "{format:?}: an unchecked image got its name");
+            assert!(
+                std::fs::read(&partial).unwrap() == want,
+                "{format:?}: the written image was removed or changed"
+            );
+
+            // The next build: checked in full, nothing written, named.
+            let wrote = std::cell::Cell::new(0u64);
+            let mut tree = FolderSource::open(&src).unwrap();
+            let checkpoints = Checkpoints {
+                every: 1 << 20,
+                stop_after: None,
+                stopped: AtomicBool::new(false),
+                stop: Box::leak(Box::new(AtomicBool::new(false))),
+            };
+            let built = build_any(
+                format,
+                None,
+                Level::default(),
+                Some(STAMP),
+                &mut tree,
+                &out,
+                VerifyMode::Fast {
+                    seed: 1,
+                    seam: false,
+                },
+                DEFAULT_VERIFY_CHUNK,
+                &AtomicBool::new(false),
+                &mut |s, d, _| {
+                    if s == "verify" {
+                        wrote.set(wrote.get().max(d));
+                    }
+                },
+                Some(&checkpoints),
+            )
+            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            // On from its end: every byte of it was skipped, none written.
+            assert!(
+                built
+                    .detail
+                    .contains(&format!("went on from {} bytes", want.len())),
+                "{}",
+                built.detail
+            );
+            assert!(wrote.get() > 0, "{format:?}: nothing was read back");
+            assert!(std::fs::read(&out).unwrap() == want, "{format:?}");
+            assert!(!partial.exists() && !checkpoint_path(&partial).exists());
+
+            // Kept, then found damaged on the next build: built again from the start.
+            std::fs::remove_file(&out).unwrap();
+            UNREADABLE.with(|n| n.set(1 + READ_BACK_AGAIN));
+            assert!(resumable_build(format, false, &src, &out, None).is_err());
+            let mut bad = std::fs::read(&partial).unwrap();
+            let n = bad.len();
+            for b in &mut bad[n / 16..n / 2] {
+                *b ^= 0x5A;
+            }
+            std::fs::write(&partial, bad).unwrap();
+            resumable_build(format, false, &src, &out, None)
+                .unwrap_or_else(|e| panic!("{format:?} after damage: {e}"));
+            assert!(std::fs::read(&out).unwrap() == want, "{format:?} rebuilt");
+        }
+        UNREADABLE.with(|n| n.set(0));
         let _ = std::fs::remove_dir_all(&root);
     }
 

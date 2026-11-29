@@ -128,7 +128,18 @@ typedef struct {
     xfs_t *fs;
     void *fh;
     size_t chunk;
+    int err; /* the source's own error on a read (0: none, or the file just ended early) */
 } rd_t;
+
+/* The source went away under a file (the share dropped, timed out, lost its session): the scan
+ * is abandoned as it is when a folder cannot be listed for that reason, and the last result kept.
+ * It was not: every package after the drop failed to open, was passed over as "not a package",
+ * and the scan was written as complete with those games gone. One file that cannot be read on a
+ * source that still answers (no access, a bad block) is passed over as before. */
+static void note_lost(scan_t *s, int rc) {
+    if (s->fail) return;
+    if (rc == XE_DISCONNECTED || rc == XE_TIMEOUT || rc == XE_UNREACHABLE || rc == XE_AUTH) s->fail = rc;
+}
 
 static int rd_exact(void *ctx, uint64_t off, void *buf, size_t len) {
     rd_t *r = ctx;
@@ -138,6 +149,7 @@ static int rd_exact(void *ctx, uint64_t off, void *buf, size_t len) {
         long long k;
         if (want > r->chunk) want = r->chunk;
         k = r->fs->ops->pread(r->fs, r->fh, (uint8_t *)buf + got, want, off + got);
+        if (k < 0) r->err = (int)k;
         if (k <= 0) return -1;
         got += (size_t)k;
     }
@@ -149,21 +161,31 @@ static size_t chunk_of(xfs_t *fs) {
     return c ? c : COPY_CHUNK_MAX;
 }
 
-/* The whole of a small file (at most `max` bytes) into a heap buffer. */
-static uint8_t *read_small(xfs_t *fs, const char *path, size_t max, size_t *len) {
+/* The whole of a small file (at most `max` bytes) into a heap buffer. `*err` (may be NULL) gets
+ * the source's error when that is why there is none. */
+static uint8_t *read_small(xfs_t *fs, const char *path, size_t max, size_t *len, int *err) {
     xstat_t st;
     rd_t r;
     uint8_t *b;
-    if (fs->ops->stat(fs, path, &st) != 0 || st.kind != XK_FILE || st.size == 0 || st.size > max) return NULL;
+    int rc;
+    if (err) *err = 0;
+    if ((rc = fs->ops->stat(fs, path, &st)) != 0) {
+        if (err) *err = rc;
+        return NULL;
+    }
+    if (st.kind != XK_FILE || st.size == 0 || st.size > max) return NULL;
     b = malloc((size_t)st.size + 1);
     if (!b) return NULL;
     r.fs = fs;
     r.chunk = chunk_of(fs);
-    if (fs->ops->open_read(fs, path, &r.fh) != 0) {
+    r.err = 0;
+    if ((rc = fs->ops->open_read(fs, path, &r.fh)) != 0) {
+        if (err) *err = rc;
         free(b);
         return NULL;
     }
     if (rd_exact(&r, 0, b, (size_t)st.size) != 0) {
+        if (err) *err = r.err;
         fs->ops->close(fs, r.fh);
         free(b);
         return NULL;
@@ -252,19 +274,27 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     rd_t r;
     char icon[96] = "";
     const char *why;
+    int rc;
     if (!p) return;
     r.fs = s->fs;
     r.chunk = chunk_of(s->fs);
-    if (s->fs->ops->open_read(s->fs, path, &r.fh) != 0) {
+    r.err = 0;
+    if ((rc = s->fs->ops->open_read(s->fs, path, &r.fh)) != 0) {
+        note_lost(s, rc);
         free(p);
         return;
     }
-    if ((why = pkg_info_read(rd_exact, &r, size, p)) == NULL) {
+    why = pkg_info_read(rd_exact, &r, size, p);
+    note_lost(s, r.err);
+    if (s->fail) {
+        s->fs->ops->close(s->fs, r.fh); /* the source is gone: nothing is said about this file */
+    } else if (why == NULL) {
         if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
             uint8_t *png = malloc(p->icon_len);
             if (png && rd_exact(&r, p->icon_off, png, p->icon_len) == 0) keep_icon(s, png, p->icon_len, icon, sizeof icon);
             free(png);
         }
+        note_lost(s, r.err); /* gone while the cover was read: the scan ends at the next look */
         s->fs->ops->close(s->fs, r.fh);
         put_item(s, "pkg", path, name, p, size, icon, 0, NULL, 0);
     } else {
@@ -431,7 +461,7 @@ static int from_cache(scan_t *s, const cent_t *c, pkg_info_t *p, char *icon, siz
         xfs_t lfs;
         if (ip && snprintf(ip, SMBP_PATH_MAX, "%s/icons/%s", s->out_dir, old) < (int)SMBP_PATH_MAX) {
             localfs_init(&lfs);
-            png = read_small(&lfs, ip, LIB_ICON_MAX, &il);
+            png = read_small(&lfs, ip, LIB_ICON_MAX, &il, NULL);
         }
         if (png) keep_icon(s, png, il, icon, icon_cap);
         free(png);
@@ -454,14 +484,18 @@ static void add_image(scan_t *s, const char *path, const char *name, uint64_t si
         img_meta_t *m = calloc(1, sizeof *m);
         const char *why = "img_no_memory";
         rd_t r;
+        int rc = 0;
         r.fs = s->fs;
         r.chunk = chunk_of(s->fs);
-        if (m && s->fs->ops->open_read(s->fs, path, &r.fh) == 0) {
+        r.err = 0;
+        if (m && (rc = s->fs->ops->open_read(s->fs, path, &r.fh)) == 0) {
             uint64_t left = s->lim.icon_budget > s->icon_bytes ? s->lim.icon_budget - s->icon_bytes : 0;
             why = img_meta_read(rd_exact, &r, size, left < LIB_ICON_MAX ? (size_t)left : LIB_ICON_MAX, m);
             s->fs->ops->close(s->fs, r.fh);
+            note_lost(s, r.err);
         } else if (m) {
             why = "img_read";
+            note_lost(s, rc);
         }
         if (!why) {
             *p = m->info;
@@ -492,14 +526,16 @@ static int try_dump(scan_t *s, const char *path, int backport) {
     pkg_info_t *p = calloc(1, sizeof *p);
     uint8_t *meta = NULL;
     size_t n = 0;
-    int is_json = 1, found = 0;
+    int is_json = 1, found = 0, err = 0;
     if (!f || !p || !meta_path) goto out;
     if (smbp_join(path, "sce_sys/param.json", meta_path, SMBP_PATH_MAX) != 0) goto out;
-    meta = read_small(s->fs, meta_path, PKG_INFO_MAX_META, &n);
-    if (!meta) {
+    meta = read_small(s->fs, meta_path, PKG_INFO_MAX_META, &n, &err);
+    note_lost(s, err);
+    if (!meta && !s->fail) {
         is_json = 0;
         if (smbp_join(path, "sce_sys/param.sfo", meta_path, SMBP_PATH_MAX) != 0) goto out;
-        meta = read_small(s->fs, meta_path, PKG_INFO_MAX_META, &n);
+        meta = read_small(s->fs, meta_path, PKG_INFO_MAX_META, &n, &err);
+        note_lost(s, err);
     }
     if (!meta) goto out;
     pkg_info_from_meta(meta, n, is_json, p);
@@ -510,7 +546,8 @@ static int try_dump(scan_t *s, const char *path, int backport) {
         size_t il = 0;
         uint8_t *png = NULL;
         if (smbp_join(path, "sce_sys/icon0.png", f, SMBP_PATH_MAX) == 0 && s->icon_bytes < s->lim.icon_budget)
-            png = read_small(s->fs, f, LIB_ICON_MAX, &il);
+            png = read_small(s->fs, f, LIB_ICON_MAX, &il, &err);
+        note_lost(s, err);
         if (png) keep_icon(s, png, il, icon, sizeof icon);
         free(png);
         put_item(s, "folder", path, path[0] ? smbp_base(path) : "", p, 0, icon, backport, NULL, 0);

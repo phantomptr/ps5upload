@@ -100,3 +100,19 @@ test("the main offer is the newest stable release, not a newer pre-release", () 
   r = chooseReleases([]);
   assert.equal(r.main, null);
 });
+
+test("a stable release still being published (no files yet) is passed over", () => {
+  const files = [{ name: "PS5Upload-1.0.0-mac-arm64.dmg" }];
+  const fresh = { tag: "v2", prerelease: false, assets: [] };
+  const last = { tag: "v1", prerelease: false, assets: files };
+  let r = chooseReleases([fresh, last]);
+  assert.equal(r.main.tag, "v1");
+  // Not a pre-release, so the page must not call it one.
+  assert.equal(r.pre, null);
+  // Nothing else to offer: the release itself, and the page links to it.
+  r = chooseReleases([fresh]);
+  assert.equal(r.main.tag, "v2");
+  // Once its files are up it is the one.
+  r = chooseReleases([{ ...fresh, assets: files }, last]);
+  assert.equal(r.main.tag, "v2");
+});

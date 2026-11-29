@@ -233,6 +233,10 @@ typedef struct {
     const char *drop; /* a share-relative folder whose opendir answers drop_rc, or NULL */
     int drop_rc;
     int opens;        /* files opened for reading */
+    int open_ok;      /* when not 0: only this many opens work, the rest answer lost_rc */
+    int reads;
+    int read_ok;      /* the same for reads */
+    int lost_rc;
 } share_t;
 
 #define SH(fs) ((share_t *)(fs)->impl)
@@ -260,9 +264,12 @@ static int sh_open_read(xfs_t *fs, const char *p, void **fh) {
     char a[1024];
     share_abs(p, a, sizeof a);
     SH(fs)->opens++;
+    if (SH(fs)->open_ok && SH(fs)->opens > SH(fs)->open_ok) return SH(fs)->lost_rc;
     return SH(fs)->local->ops->open_read(SH(fs)->local, a, fh);
 }
 static long long sh_pread(xfs_t *fs, void *fh, void *b, size_t n, uint64_t off) {
+    SH(fs)->reads++;
+    if (SH(fs)->read_ok && SH(fs)->reads > SH(fs)->read_ok) return SH(fs)->lost_rc;
     return SH(fs)->local->ops->pread(SH(fs)->local, fh, b, n, off);
 }
 static int sh_close(xfs_t *fs, void *fh) { return SH(fs)->local->ops->close(SH(fs)->local, fh); }
@@ -370,7 +377,7 @@ int main(void) {
     /* a share: its root is "" (saved without a start folder) and is walked all the same; the old
      * loop never ran for an empty root, so such a share scanned to 0 items, "complete" */
     {
-        share_t sh = { &fs, NULL, 0, 0 };
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
         xfs_t share = { &k_share_ops, &sh };
         char share_json[700], *before = NULL;
         int icons;
@@ -401,7 +408,67 @@ int main(void) {
         memset(&pr, 0, sizeof pr);
         CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == XE_TIMEOUT);
 
+        /* the share drops while the files are read, no folder left to list (a flat folder of
+         * packages): every later package failed to open and was passed over, and the scan was
+         * written as complete without them. Abandoned too, the last result kept. */
+        sh.drop = NULL;
+        {
+            static const int lost[] = { XE_DISCONNECTED, XE_TIMEOUT, XE_UNREACHABLE, XE_AUTH };
+            size_t li;
+            int total_opens, total_reads, at;
+            sh.opens = sh.reads = 0;
+            memset(&pr, 0, sizeof pr);
+            CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == 0);
+            total_opens = sh.opens;
+            total_reads = sh.reads;
+            CHECK(total_opens >= 3 && total_reads >= 3);
+            j = slurp(share_json);
+            CHECK(j && before && count_items(j) == count_items(before));
+            /* this result is the one that must stay (it differs from the first by its time only) */
+            free(before);
+            before = j;
+            for (li = 0; li < sizeof lost / sizeof lost[0]; li++) {
+                sh.lost_rc = lost[li];
+                /* wherever it drops: at any open, at any read */
+                for (at = 1; at < total_opens; at++) {
+                    sh.opens = sh.reads = 0;
+                    sh.open_ok = at;
+                    sh.read_ok = 0;
+                    memset(&pr, 0, sizeof pr);
+                    CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == lost[li]);
+                }
+                for (at = 1; at < total_reads; at++) {
+                    sh.opens = sh.reads = 0;
+                    sh.open_ok = 0;
+                    sh.read_ok = at;
+                    memset(&pr, 0, sizeof pr);
+                    CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == lost[li]);
+                }
+            }
+            j = slurp(share_json);
+            CHECK(j && before && strcmp(j, before) == 0);
+            CHECK(count_icons("share1-") == icons);
+            free(j);
+            /* one file the server refuses on a share that still answers is passed over */
+            sh.opens = sh.reads = 0;
+            sh.open_ok = 1;
+            sh.read_ok = 0;
+            sh.lost_rc = XE_ACCESS;
+            memset(&pr, 0, sizeof pr);
+            CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == 0);
+            j = slurp(share_json);
+            CHECK(j && before && strstr(j, "\"complete\":true") && count_items(j) < count_items(before));
+            free(j);
+            sh.open_ok = 0;
+            memset(&pr, 0, sizeof pr);
+            CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == 0);
+            j = slurp(share_json);
+            CHECK(j && before && count_items(j) == count_items(before));
+            free(j);
+        }
+
         /* one folder the server refuses inside a working share is passed over */
+        sh.drop = "Dumps";
         sh.drop_rc = XE_ACCESS;
         memset(&pr, 0, sizeof pr);
         CHECK(lib_scan(&share, "share1", "", NULL, g_out, NULL, &pr) == 0);
@@ -419,7 +486,7 @@ int main(void) {
 
     /* disk images on a share (#963) */
     {
-        share_t sh = { &fs, NULL, 0, 0 };
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
         xfs_t share = { &k_share_ops, &sh };
         const char *pj = fx_param_json("PPSA23012", "Call of Duty: Modern Warfare II");
         char share_json[700], abs[1200], *icon_name = NULL;
@@ -568,7 +635,7 @@ int main(void) {
     {
         static const char game[] = "Games/Consoles/Sony/PS5/PKGs/CUSA36543-Game";
         static const char cid[] = "UP8103-CUSA36543_00-NESTEDGAME000000";
-        share_t sh = { &fs, NULL, 0, 0 };
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
         xfs_t share = { &k_share_ops, &sh };
         char share_json[700], rel[512];
         snprintf(share_json, sizeof share_json, "%s/share3.json", g_out);

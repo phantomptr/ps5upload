@@ -14,7 +14,8 @@ use super::http_digest::Auth;
 use super::store::{Connection, Protocol, Secret};
 use super::{Entry, Page, RemoteError, RemoteFile, RemoteFs};
 
-/// One request, including a ranged read of a few MiB from a slow NAS.
+/// One request that is not a file's bytes (a listing, a delete, a rename), and how long a
+/// read may go without a byte.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// A PUT has no limit on the whole: a game file over a NAS link takes as long as it takes. These
 /// bound what can hang: the server taking no bytes, and its answer once it has them all.
@@ -84,6 +85,18 @@ pub(crate) fn parse_host(raw: &str) -> TypedHost {
         path,
         https,
     }
+}
+
+/// A ranged read has no limit on the whole either: 8 MiB in 120 s is 70 kB/s, and on a link
+/// slower than that (a NAS over the internet) every read was cut while its bytes were still
+/// arriving, tried again from the same place, and the copy failed. What can hang is bounded
+/// instead: the connection, the wait for the answer, and each read of the body.
+fn read_limits(
+    b: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    b.timeout_connect(Some(PUT_CONNECT))
+        .timeout_recv_response(Some(REQUEST_TIMEOUT))
+        .timeout_per_read(Some(REQUEST_TIMEOUT))
 }
 
 fn put_limits(
@@ -167,7 +180,9 @@ impl WebdavFs {
         };
         let mut fs = Self {
             // A pinned connection doesn't verify, so a redirect could lead reads anywhere.
-            agent: timed(if pinned { 0 } else { 10 }),
+            agent: ureq::Agent::new_with_config(
+                read_limits(builder(if pinned { 0 } else { 10 })).build(),
+            ),
             dav: timed(0),
             put: ureq::Agent::new_with_config(put_limits(builder(0)).build()),
             base: format!("{scheme}://{hostport}"),
@@ -1052,6 +1067,16 @@ mod typed_host_tests {
     #[test]
     fn a_name_in_chinese_does_not_panic() {
         assert_eq!(parse_host("群晖:5006"), typed("群晖", Some(5006), "", None));
+    }
+
+    #[test]
+    fn a_read_has_no_limit_on_the_whole_request() {
+        let config = read_limits(ureq::Agent::config_builder()).build();
+        assert_eq!(config.timeouts().global, None);
+        assert_eq!(config.timeouts().recv_body, None);
+        assert_eq!(config.timeout_per_read(), Some(REQUEST_TIMEOUT));
+        assert_eq!(config.timeouts().recv_response, Some(REQUEST_TIMEOUT));
+        assert_eq!(config.timeouts().connect, Some(PUT_CONNECT));
     }
 
     #[test]

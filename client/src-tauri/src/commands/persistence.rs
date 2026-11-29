@@ -135,6 +135,22 @@ fn load_json_or_default(path: &PathBuf, default: JsonValue) -> Result<JsonValue,
     }
 }
 
+/// Where a store file that could not be read is kept: `<name>.json.unreadable`, beside it.
+fn unreadable_copy_of(path: &std::path::Path) -> PathBuf {
+    path.with_extension("json.unreadable")
+}
+
+/// Load a whole-document store (the upload queue, the playlists). The page starts with an empty
+/// list when its file cannot be read, and its next save replaces that file, so a file that
+/// could still be repaired by hand was gone a moment after the app said it was left alone.
+/// A copy is kept beside it before the error goes back.
+fn load_keeping_unreadable(path: &PathBuf, default: JsonValue) -> Result<JsonValue, String> {
+    load_json_or_default(path, default).inspect_err(|_| {
+        // Best effort: a file that cannot even be copied is no worse off than before.
+        let _ = std::fs::copy(path, unreadable_copy_of(path));
+    })
+}
+
 /// Write a JSON value atomically: temp file + fsync + rename, so a
 /// power-cut mid-write doesn't corrupt the store. Per-call unique tmp
 /// suffix so concurrent callers don't collide on the shared path.
@@ -503,7 +519,7 @@ fn resume_forget(path: &PathBuf, req: &ResumeTxidForgetReq) -> Result<(), String
 #[tauri::command]
 pub async fn upload_queue_load(app: AppHandle) -> Result<JsonValue, String> {
     let path = data_file(&app, Store::UploadQueue.filename())?;
-    load_json_or_default(&path, serde_json::json!({}))
+    load_keeping_unreadable(&path, serde_json::json!({}))
 }
 
 #[tauri::command]
@@ -525,7 +541,7 @@ pub async fn upload_queue_save(app: AppHandle, doc: JsonValue) -> Result<bool, S
 #[tauri::command]
 pub async fn payload_playlists_load(app: AppHandle) -> Result<JsonValue, String> {
     let path = data_file(&app, Store::PayloadPlaylists.filename())?;
-    load_json_or_default(&path, serde_json::json!({}))
+    load_keeping_unreadable(&path, serde_json::json!({}))
 }
 
 #[tauri::command]
@@ -650,6 +666,36 @@ mod tests {
         let err = load_json_or_default(&path, json!({})).unwrap_err();
         assert!(err.contains("parse"), "{err}");
         assert_eq!(std::fs::read(&path).unwrap(), b"{not json");
+    }
+
+    /// 13.0.6: the page's next save replaced the damaged file it had just said was untouched.
+    #[test]
+    fn a_damaged_queue_or_playlist_file_is_kept_as_a_copy_before_a_save_replaces_it() {
+        let dir = Scratch::new("damaged-kept");
+        let path = dir.file("upload_queue.json");
+        std::fs::write(&path, b"{\"items\":[{\"id\":1},").unwrap();
+        assert!(load_keeping_unreadable(&path, json!({})).is_err());
+        let kept = unreadable_copy_of(&path);
+        assert_eq!(
+            kept.file_name().and_then(|n| n.to_str()),
+            Some("upload_queue.json.unreadable")
+        );
+        // The page goes on with an empty list and saves it.
+        write_json_atomic(&path, &json!({"items": []})).unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{\"items\":[{\"id\":1},");
+        assert_eq!(
+            load_keeping_unreadable(&path, json!({})).unwrap(),
+            json!({"items": []})
+        );
+        // A file that reads leaves no copy, and a missing one is the default.
+        let fine = dir.file("payload_playlists.json");
+        std::fs::write(&fine, b"{}").unwrap();
+        load_keeping_unreadable(&fine, json!({})).unwrap();
+        assert!(!unreadable_copy_of(&fine).exists());
+        assert_eq!(
+            load_keeping_unreadable(&dir.file("none.json"), json!({"d": 1})).unwrap(),
+            json!({"d": 1})
+        );
     }
 
     #[test]

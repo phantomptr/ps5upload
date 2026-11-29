@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Badge, Button, Input, Toggle } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr, type Translator } from "../../state/lang";
 import {
   isIpv4,
@@ -288,7 +289,11 @@ export function UsbNetSettings({ host }: { host: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
+  // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
+  // the read starts again when it answers.
+  const down = useConsoleKnownDown(host);
   const refresh = useCallback(async () => {
+    if (consoleKnownDown(host)) return;
     try {
       setSt(await usbNetStatus(host));
       setTooOld(false);
@@ -300,14 +305,14 @@ export function UsbNetSettings({ host }: { host: string }) {
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, down]);
   useEffect(() => {
-    if (!st?.enabled) return;
+    if (!st?.enabled || down) return;
     const t = window.setInterval(() => {
       if (!document.hidden) void refresh();
     }, USBNET_POLL_MS);
     return () => window.clearInterval(t);
-  }, [refresh, st?.enabled]);
+  }, [refresh, st?.enabled, down]);
 
   const run = async (op: "enable" | "disable" | "address", opts: UsbNetAddress = {}) => {
     setBusy(true);

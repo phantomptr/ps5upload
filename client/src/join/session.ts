@@ -354,6 +354,9 @@ export class JoinSession {
     };
     // The keyboard plays (#654) while joined; a key typed into a field stays the field's.
     const keyDown = (e: KeyboardEvent) => {
+      // Command (macOS): the browser sends no key-up for a key let go while it is down, so a
+      // held key would stay held in the game. Let go of everything, as on blur.
+      if (e.code === "MetaLeft" || e.code === "MetaRight") return guestHeld.clear();
       if (this.client.current.kind !== "joined" || !isPadKey(e)) return;
       // The app's other screens are the user's own: the keyboard plays only on the game's.
       if (this.opts.keysLive && !this.opts.keysLive()) return;
@@ -458,6 +461,13 @@ function readMuted(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether a page the browser brought back as it was (Back or Forward: `pageshow` with
+ *  `persisted`) joins again: its session was stopped when the page was left, so one that was
+ *  still going (not refused, not over) would otherwise show a game that never moves. */
+export function restartsAfterCache(persisted: boolean, kind: JoinStage["kind"]): boolean {
+  return persisted && kind !== "refused" && kind !== "ended";
 }
 
 /** While `session` is alive (connecting, asking, playing or reconnecting): the screen stays on (a

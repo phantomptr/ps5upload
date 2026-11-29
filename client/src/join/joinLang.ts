@@ -4,6 +4,7 @@
 // friend's browser language chooses (or the app's saved choice, on a device that has it).
 
 import packed from "virtual:join-strings";
+import { deviceLanguages, pickLanguage } from "../lib/pickLanguage";
 import { chosenLang } from "./pageLangChoice";
 import { unpack } from "./unpackStrings";
 
@@ -11,23 +12,10 @@ type Vars = Record<string, string | number>;
 
 const RTL = new Set(["ar", "fa"]);
 
+/** `?lang=` or a saved choice, else the browser's languages (lib/pickLanguage, shared with the app). */
 function pickLang(): string {
   const have = Object.keys(packed.l);
-  const chosen = chosenLang(have);
-  if (chosen) return chosen;
-  const wanted = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
-  for (const w of wanted) {
-    if (!w) continue;
-    if (have.includes(w)) return w;
-    const prefix = w.split("-")[0];
-    const exactPrefix = have.find((c) => c === prefix);
-    if (exactPrefix) return exactPrefix;
-    // zh-HK → zh-TW, zh → zh-CN, pt-PT → pt-BR.
-    if (prefix === "zh") return /TW|HK|MO|Hant/i.test(w) ? "zh-TW" : "zh-CN";
-    const near = have.find((c) => c.split("-")[0] === prefix);
-    if (near) return near;
-  }
-  return "en";
+  return chosenLang(have) ?? pickLanguage(deviceLanguages(), have);
 }
 
 const lang = pickLang();

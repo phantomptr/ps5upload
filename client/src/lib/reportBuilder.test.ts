@@ -145,6 +145,27 @@ describe("buildReport", () => {
     expect(settings).not.toContain("wake_rp_key");
   });
 
+  // 13.0.6: the account IDs set from Accounts went out whole, with each user's name.
+  it("settings.json leaves out the kept account IDs and their users' names", async () => {
+    const mem = new Map([
+      ["ps5upload.account_ids.v1", '{"192.0.2.100|268435457":{"id":"0x1234abcd5678ef90","name":"SomePlayer"}}'],
+      ["ps5upload.theme", "dark"],
+    ]);
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return mem.size;
+      },
+      key: (i: number) => [...mem.keys()][i] ?? null,
+      getItem: (k: string) => mem.get(k) ?? null,
+    });
+    const r = await buildReport(opts({ sources: new Set<SourceId>(["settings"]) }));
+    const settings = r.entries.find((e) => e.path === "settings.json")?.text ?? "";
+    expect(settings).toContain("ps5upload.theme");
+    expect(settings).not.toContain("account_ids");
+    expect(settings).not.toContain("1234abcd5678ef90");
+    expect(settings).not.toContain("SomePlayer");
+  });
+
   it("settings.json summarizes the mesh state, whose console fields hold the wake keys", async () => {
     // The mesh keeps each console field as "c:<address>:<field>", out of reach of the
     // key-name redaction: copied as is, a console's Remote Play keys went out in settings.json.

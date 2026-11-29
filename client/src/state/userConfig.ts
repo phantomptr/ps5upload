@@ -13,7 +13,8 @@ import { useAccessibilityStore } from "./accessibility";
 import { useNavSidebarStore } from "./navSidebar";
 import { navListsFromSettings, type NavSettings } from "./navSettings";
 import { useBetaFeaturesStore } from "./betaFeatures";
-import { safeGetItem } from "../lib/safeStorage";
+import { safeGetItem, safeRemoveItem } from "../lib/safeStorage";
+import { RESTORED_KEY } from "../lib/settingsBackup";
 
 /**
  * Mirror all persisted user settings to `~/.ps5upload/settings.json`.
@@ -199,11 +200,23 @@ async function persistNow(): Promise<void> {
  *  expectation that editing the file by hand and relaunching should
  *  take effect. */
 export async function hydrateFromUserConfig(): Promise<void> {
+  // This start follows a settings restore or import (lib/settingsBackup applyBundle).
+  const restored = safeGetItem(RESTORED_KEY) !== null;
+  if (restored) safeRemoveItem(RESTORED_KEY);
   let data: SettingsSnapshot | null;
   try {
     data = await invoke<SettingsSnapshot | null>("user_config_load");
   } catch {
     return; // command not available, or file unreadable — stay on localStorage
+  }
+  // The restored settings are the ones asked for. The file still holds the ones from before the
+  // restore, and applying it put the theme, the language, the engine address, the save folder,
+  // keep-awake and the accessibility choices back: the restore seemed to skip them. The file
+  // is written from what was restored instead.
+  if (restored) {
+    pushEngineUrl(useEngineStore.getState().engineUrl);
+    await persistNow();
+    return;
   }
   // No file yet → write one now so the user can see where it lives and
   // what the schema looks like. Everything else in this function only

@@ -106,6 +106,16 @@ int clampi(int v, int lo, int hi) noexcept
 {
     return v < lo ? lo : v > hi ? hi : v;
 }
+
+// What names a row of the computers' list (stay::Kept): the computer, not its place in the list
+// (a look that one computer did not answer takes its row away and shifts the others).
+void pick_key(const PickItem &it, char *out, std::size_t cap) noexcept
+{
+    if (it.kind == PickItem::type)
+        std::snprintf(out, cap, "type");
+    else
+        std::snprintf(out, cap, "%d|%s|%u", static_cast<int>(it.kind), it.addr, static_cast<unsigned>(it.port));
+}
 } // namespace
 
 App::App(const char *version, ui::Image bg, ui::Image logo) noexcept : version_{version}, bg_{bg}, logo_{logo}
@@ -252,6 +262,8 @@ void App::go(Screen s) noexcept
         stack_[depth_++] = screen_;
     screen_ = s;
     sel_ = 0;
+    kept_ = stay::Kept{};
+    kept_lost_us_ = 0;
     dirty_ = true;
     if (s == Screen::pick)
         start_discovery();
@@ -268,6 +280,8 @@ void App::back() noexcept
     else
         screen_ = Screen::home;
     sel_ = 0;
+    kept_ = stay::Kept{};
+    kept_lost_us_ = 0;
     dirty_ = true;
     if (screen_ == Screen::pick)
         start_discovery();
@@ -581,17 +595,32 @@ void App::input_home(std::uint32_t p) noexcept
     EasyRow easy[kEasyRows];
     const int ne = easy_rows(easy, kEasyRows);
     const int n = ne + 5;
+    // The cursor stays on its row: a game that shows up or goes above it (every look for
+    // computers may add or drop one) must not put ✕ on another row.
+    const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
+    bool lost = false;
+    sel_ = stay::keep_row(kept_, static_cast<int>(Screen::home), sel_, n, key_of, &lost);
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
         sel_ = (sel_ + 1) % n, platform::blip(platform::Blip::move);
     sel_ = clampi(sel_, 0, n - 1);
+    stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, n, key_of);
+    if (lost)
+        kept_lost_us_ = net::now_us();
+    lost = stay::too_soon(kept_lost_us_, net::now_us());
     if (p & pad::kTriangle)
     {
         // The phone code again after its time ran out.
         room_paused_ = false;
         room_.arm();
         platform::blip(platform::Blip::choose);
+    }
+    if (lost && (p & pad::kCross))
+    {
+        // the row ✕ was pressed for went a moment ago: not done to the row now under it
+        platform::blip(platform::Blip::bad);
+        return;
     }
     if ((p & pad::kCross) && sel_ < ne)
     {
@@ -627,12 +656,26 @@ void App::input_pick(std::uint32_t p) noexcept
     pthread_mutex_unlock(&disc_lock_);
     if (p & pad::kCircle)
         return back();
+    // The cursor stays on its computer while the list changes with every look.
+    const auto key_of = [&](int i, char *out, std::size_t cap) { pick_key(items[i], out, cap); };
+    bool lost = false;
+    sel_ = stay::keep_row(kept_, static_cast<int>(Screen::pick), sel_, n, key_of, &lost);
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
         sel_ = (sel_ + 1) % n, platform::blip(platform::Blip::move);
     sel_ = clampi(sel_, 0, n - 1);
+    stay::mark_row(kept_, static_cast<int>(Screen::pick), sel_, n, key_of);
+    if (lost)
+        kept_lost_us_ = net::now_us();
+    lost = stay::too_soon(kept_lost_us_, net::now_us());
     const PickItem &it = items[sel_];
+    if (lost && (p & (pad::kCross | pad::kTriangle)))
+    {
+        // the computer ✕ or △ was pressed for left the list a moment ago
+        platform::blip(platform::Blip::bad);
+        return;
+    }
     if ((p & pad::kTriangle) && it.kind == PickItem::used && it.host)
     {
         // said in words first: its pairing goes with it
@@ -871,6 +914,8 @@ void App::input_joining(std::uint32_t p) noexcept
         depth_ = 0;
         screen_ = Screen::home;
         sel_ = 0;
+        kept_ = stay::Kept{};
+        kept_lost_us_ = 0;
         platform::blip(platform::Blip::back);
         return;
     }
@@ -885,6 +930,8 @@ void App::input_joining(std::uint32_t p) noexcept
         if (screen_ != Screen::way && screen_ != Screen::code)
             screen_ = Screen::home;
         sel_ = 0;
+        kept_ = stay::Kept{};
+        kept_lost_us_ = 0;
         platform::blip(platform::Blip::back);
         return;
     }
@@ -1375,7 +1422,14 @@ void App::draw_home(Canvas &c) noexcept
     c.text(Font::body, kLeft + 4, 220, tr(S::tagline), col::muted, 1060);
     EasyRow easy[kEasyRows];
     const int ne = easy_rows(easy, kEasyRows);
-    sel_ = clampi(sel_, 0, ne + 4);
+    {
+        const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
+        bool lost = false;
+        sel_ = stay::keep_row(kept_, static_cast<int>(Screen::home), sel_, ne + 5, key_of, &lost);
+        stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, ne + 5, key_of);
+        if (lost)
+            kept_lost_us_ = net::now_us();
+    }
     // More rows: a little tighter.
     const int top = ne ? 290 : 310, step = ne ? 98 : 116, h = ne ? 88 : 100;
     for (int i = 0; i < ne; ++i)
@@ -1425,7 +1479,14 @@ void App::draw_pick(Canvas &c) noexcept
     done = disc_done_once_ || fake_.on;
     pthread_mutex_unlock(&disc_lock_);
     const int n = pick_items(found, nf, settings_, items, 20);
-    sel_ = clampi(sel_, 0, n - 1);
+    {
+        const auto key_of = [&](int i, char *out, std::size_t cap) { pick_key(items[i], out, cap); };
+        bool lost = false;
+        sel_ = stay::keep_row(kept_, static_cast<int>(Screen::pick), sel_, n, key_of, &lost);
+        stay::mark_row(kept_, static_cast<int>(Screen::pick), sel_, n, key_of);
+        if (lost)
+            kept_lost_us_ = net::now_us();
+    }
     int y = kContent;
     // At most 6 rows fit; keep the selected one in view.
     const int first = sel_ > 5 ? sel_ - 5 : 0;

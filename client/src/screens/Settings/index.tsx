@@ -76,7 +76,9 @@ import {
   setLiveEngineUrl,
 } from "../../state/engine";
 import { shellErrorText } from "../../lib/shellError";
-import { engineRestart } from "../../lib/engineDiagnosis";
+import { engineRestart, engineRunningWork } from "../../lib/engineDiagnosis";
+import { restartQuestion } from "../../lib/engineRestartGuard";
+import { useTaskStore } from "../../state/tasks";
 import { useConnectionStore } from "../../state/connection";
 import { useSaveSettingsStore, DEFAULT_SAVE_PATH } from "../../state/saveSettings";
 import { useBetaFeaturesStore } from "../../state/betaFeatures";
@@ -340,20 +342,25 @@ function RestartEngineRow() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const restart = async () => {
-    const ok = await confirm({
-      title: tr("engine_restart_title", undefined, "Restart the engine?"),
-      message: tr(
-        "engine_restart_body",
-        undefined,
-        "The engine on this computer stops and starts again. Transfers it is running stop; uploads pick up where they left off.",
-      ),
-      confirmLabel: tr("engine_restart_go", undefined, "Restart engine"),
-    });
+    // What the engine is running decides the question: work a restart would end is named
+    // (#1002: a restart ended a conversion hours in), else the plain one.
+    const question = restartQuestion(tr, await engineRunningWork(), useTaskStore.getState().tasks);
+    const ok = await confirm(
+      question ?? {
+        title: tr("engine_restart_title", undefined, "Restart the engine?"),
+        message: tr(
+          "engine_restart_body",
+          undefined,
+          "The engine on this computer stops and starts again. Transfers it is running stop; uploads pick up where they left off.",
+        ),
+        confirmLabel: tr("engine_restart_go", undefined, "Restart engine"),
+      },
+    );
     if (!ok) return;
     setBusy(true);
     setNote(null);
     try {
-      const url = await engineRestart();
+      const url = await engineRestart("settings");
       setLiveEngineUrl(url);
       useConnectionStore.getState().setStatus({ engineStatus: "up", engineError: null });
       setNote({ ok: true, text: tr("engine_restart_done", undefined, "The engine restarted.") });

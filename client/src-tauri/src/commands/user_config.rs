@@ -229,6 +229,8 @@ fn config_base_dir(app: &AppHandle) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn app_data_reset(app: AppHandle) -> Result<usize, String> {
     // 0. Stop the sidecar so it cannot recreate what is removed below.
+    let work = crate::commands::ps5_engine::running_work().await;
+    crate::commands::note_engine_lifecycle(&app, "data reset", "restart", Some(&work));
     crate::engine::stop().await;
 
     // 1-3. A failed step is returned only after the restart below: an early

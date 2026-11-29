@@ -111,3 +111,45 @@ describe("hydrating the upload speed limit", () => {
     expect(useUploadSettingsStore.getState().bandwidthCapMbps).toBe(12);
   });
 });
+
+// 13.0.6: restoring a settings backup in the desktop app left the theme, the language, the
+// engine address, the save folder, keep-awake and accessibility as they were: the restore wrote
+// them, the app reloaded, and the settings file (still the old ones) was applied over them.
+describe("the start after a settings restore", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    invoke.mockReset();
+    store.clear();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps what was restored and writes the file from it, once", async () => {
+    const { useThemeStore } = await import("./theme");
+    const { useSaveSettingsStore } = await import("./saveSettings");
+    const { RESTORED_KEY } = await import("../lib/settingsBackup");
+    const restoredTheme = useThemeStore.getState().theme;
+    const restoredPath = useSaveSettingsStore.getState().savePath;
+    const old = { theme: restoredTheme === "light" ? "dark" : "light", save_path: "/mnt/usb9/old-saves" };
+    invoke.mockImplementation(async (cmd: string) => (cmd === "user_config_load" ? old : undefined));
+
+    store.set(RESTORED_KEY, "1");
+    await hydrateFromUserConfig();
+    expect(useThemeStore.getState().theme).toBe(restoredTheme);
+    expect(useSaveSettingsStore.getState().savePath).toBe(restoredPath);
+    // The file is written from what was restored (when it differs from what this page last wrote).
+    for (const [, arg] of saves()) expect((arg as { config: { theme: string } }).config.theme).toBe(restoredTheme);
+    expect(store.has(RESTORED_KEY)).toBe(false);
+
+    // Any later start: a file edited by hand wins again, as before.
+    await hydrateFromUserConfig();
+    expect(useThemeStore.getState().theme).toBe(old.theme);
+    expect(useSaveSettingsStore.getState().savePath).toBe("/mnt/usb9/old-saves");
+  });
+});

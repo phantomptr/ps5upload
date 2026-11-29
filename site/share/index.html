@@ -115,13 +115,35 @@
           "zh-CN": {"title": "朋友和你分享了内容", "lead": "在 PS5Upload 中打开此链接，查看分享的内容并接受。在你接受且朋友允许之前，不会发送任何内容。", "bad": "此链接不完整。请让朋友重新发送。", "open": "在 PS5Upload 中打开", "lan": "在此 Wi-Fi 上打开", "get": "获取 PS5Upload", "note": "文件直接在你的 PS5Upload 和朋友的 PS5Upload 之间传送。本网站不会接触这些文件。"},
           "zh-TW": {"title": "朋友和你分享了內容", "lead": "在 PS5Upload 中開啟此連結，查看分享的內容並接受。在你接受且朋友允許之前，不會傳送任何內容。", "bad": "此連結不完整。請朋友重新傳送。", "open": "在 PS5Upload 中開啟", "lan": "在此 Wi-Fi 上開啟", "get": "取得 PS5Upload", "note": "檔案直接在你的 PS5Upload 和朋友的 PS5Upload 之間傳送。本網站不會接觸這些檔案。"}
         };
-        var langs = (navigator.languages || [navigator.language || "en"]).map(function (l) { return String(l); });
-        var words = S.en;
-        for (var i = 0; i < langs.length; i++) {
-          var l = langs[i];
-          var hit = S[l] || S[l.split("-")[0]] || (l.toLowerCase().indexOf("zh") === 0 && (/tw|hk|hant/i.test(l) ? S["zh-TW"] : S["zh-CN"]));
-          if (hit) { words = hit; document.documentElement.lang = l; if (/^(ar|fa)\b/i.test(l)) document.documentElement.dir = "rtl"; break; }
+        // The language asked for in the address or chosen on the website, else the browser's list.
+        var codes = Object.keys(S);
+        // The same rules as the apps' matcher (client/src/lib/pickLanguage.ts, whose test runs this).
+        var pick = function (c) {
+          if (!c) return null;
+          c = String(c).toLowerCase().split(/[.@]/)[0].replace(/_/g, "-");
+          var i;
+          for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase() === c) return codes[i];
+          var p = c.split("-")[0];
+          if (p === "zh") {
+            var trad = /-(tw|hk|mo)(-|$)/.test(c);
+            if (/-hant(-|$)/.test(c)) trad = true;
+            else if (/-hans(-|$)/.test(c)) trad = false;
+            return trad ? "zh-TW" : "zh-CN";
+          }
+          for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase() === p) return codes[i];
+          for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase().split("-")[0] === p) return codes[i];
+          return null;
+        };
+        var lang = null;
+        try { lang = pick(new URLSearchParams(location.search).get("lang")) || pick(localStorage.getItem("ps5upload.site.lang")); } catch (e) {}
+        if (!lang) {
+          var nav = [].concat(navigator.languages || [], [navigator.language]);
+          for (var j = 0; j < nav.length && !lang; j++) lang = pick(nav[j]);
         }
+        lang = lang || "en";
+        var words = S[lang];
+        document.documentElement.lang = lang;
+        document.documentElement.dir = lang === "ar" || lang === "fa" ? "rtl" : "ltr";
         document.querySelectorAll("[data-s]").forEach(function (el) {
           var s = words[el.getAttribute("data-s")];
           if (s) el.textContent = s;
@@ -143,7 +165,8 @@
         try {
           var u = new URL(lan);
           var h = u.hostname;
-          var priv = /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
+          // Four numbers and nothing else: "10.example.com" starts like a home address and is not one.
+          var priv = /^\d{1,3}(\.\d{1,3}){3}$/.test(h) && (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h));
           if (u.protocol === "http:" && priv && /\/share\/?$/.test(u.pathname)) {
             q.delete("lan");
             var b = document.getElementById("open-lan");

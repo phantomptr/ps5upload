@@ -23,7 +23,10 @@
 //! "After a game closes" is seen by asking each console for its running app every minute: a
 //! title that was running and no longer is was closed, and its saves that changed are backed up.
 //! A console that does not answer (off, resting) tells nothing, so a game is never taken for
-//! closed because the console went quiet.
+//! closed because the console went quiet. The games closed and not backed up yet are kept in the
+//! engine's state folder (`save-backup-server-pending.json`), so an engine that restarts (an
+//! update, a reboot, a crash) still backs them up: nothing else would bring them back, since a
+//! game that is closed is not seen closing again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -352,6 +355,57 @@ pub fn due_saves<'a>(
 
 const SETTINGS_FILE: &str = "save-backup-server.json";
 const STATE_FILE: &str = "save-backup-server-state.json";
+/// The games closed and not backed up yet, kept across a restart.
+const PENDING_FILE: &str = "save-backup-server-pending.json";
+/// No more consoles and games than this are kept in [`PENDING_FILE`].
+const PENDING_HOSTS: usize = 64;
+const PENDING_TITLES: usize = 512;
+
+/// Console → the games closed there and not backed up yet.
+type Pending = BTreeMap<String, BTreeSet<String>>;
+
+/// What of the list is kept on disk: no console without a game, and no more than the bounds.
+fn pending_to_keep(pending: &Pending) -> Pending {
+    pending
+        .iter()
+        .filter(|(_, titles)| !titles.is_empty())
+        .take(PENDING_HOSTS)
+        .map(|(host, titles)| {
+            (
+                host.clone(),
+                titles.iter().take(PENDING_TITLES).cloned().collect(),
+            )
+        })
+        .collect()
+}
+
+/// The list an earlier engine left in `path` (none: nothing is kept, as in tests).
+fn load_pending(path: Option<&Path>) -> Pending {
+    path.map(|p| pending_to_keep(&local::load_from::<Pending>(p)))
+        .unwrap_or_default()
+}
+
+/// Writes the list to `path` (through a temporary file) when it is not what `saved` says is
+/// there already: the list is looked at every minute and changes a few times a day.
+fn save_pending(path: Option<&Path>, pending: &Pending, saved: &mut Pending) {
+    let keep = pending_to_keep(pending);
+    if keep == *saved {
+        return;
+    }
+    let Some(path) = path else {
+        return;
+    };
+    match local::save_to(path, &keep) {
+        Ok(()) => *saved = keep,
+        Err(e) => crate::log_warn!("save backup to server: {e}"),
+    }
+}
+
+/// Keeps the list of games still to back up for the next engine, if it changed.
+fn persist_pending(g: &mut Shared) {
+    let path = local::state_file(PENDING_FILE);
+    save_pending(path.as_deref(), &g.pending, &mut g.pending_saved);
+}
 
 struct Shared {
     settings: ServerSettings,
@@ -359,7 +413,10 @@ struct Shared {
     /// The titles seen running on each console at the last look.
     seen: BTreeMap<String, BTreeSet<String>>,
     /// Games closed and not backed up yet (a busy console, a failed pass): console → titles.
-    pending: BTreeMap<String, BTreeSet<String>>,
+    /// Kept in [`PENDING_FILE`] ([`persist_pending`]) and read back at start.
+    pending: Pending,
+    /// What [`PENDING_FILE`] holds now.
+    pending_saved: Pending,
     /// When a console's pending games were last tried and one failed (Unix ms): console → time.
     pending_tried: BTreeMap<String, u64>,
 }
@@ -367,11 +424,14 @@ struct Shared {
 fn shared() -> &'static Mutex<Shared> {
     static S: OnceLock<Mutex<Shared>> = OnceLock::new();
     S.get_or_init(|| {
+        // What an engine that stopped still had to back up: tried at the first look.
+        let pending = load_pending(local::state_file(PENDING_FILE).as_deref());
         Mutex::new(Shared {
             settings: local::load(SETTINGS_FILE),
             state: local::load(STATE_FILE),
             seen: BTreeMap::new(),
-            pending: BTreeMap::new(),
+            pending_saved: pending.clone(),
+            pending,
             pending_tried: BTreeMap::new(),
         })
     })
@@ -1066,6 +1126,7 @@ fn keep_missing(s: &ServerSettings, out: &ShareOut, now: u64) {
             .extend(titles.iter().cloned());
         g.pending_tried.insert(host.clone(), now);
     }
+    persist_pending(&mut g);
 }
 
 /// One look: the running games (after-close mode) and any pass that is due.
@@ -1101,8 +1162,13 @@ pub fn tick() {
                     if !closed.is_empty() {
                         g.pending_tried.remove(&host);
                     }
+                    let any_closed = !closed.is_empty();
                     g.pending.entry(host.clone()).or_default().extend(closed);
                     g.seen.insert(host.clone(), titles);
+                    if any_closed {
+                        // On disk before the backup is tried: a restart now still runs it.
+                        persist_pending(&mut g);
+                    }
                 }
                 if local::console_busy(&host) {
                     continue;
@@ -1190,6 +1256,7 @@ pub fn tick() {
             for h in cleared {
                 g.pending_tried.remove(&h);
             }
+            persist_pending(&mut g);
         }
         persist(&g);
     }
@@ -2284,6 +2351,80 @@ mod tests {
         assert_eq!(s.every_minutes, 0);
         assert_eq!(clamp_hours(0), 1);
         assert_eq!(clamp_hours(10_000), 168);
+    }
+
+    /// The games closed and not backed up yet outlive the engine: written when the list changes,
+    /// read back at the next start, bounded, and a damaged file starts an empty list (kept
+    /// aside) instead of failing.
+    #[test]
+    fn the_games_still_to_back_up_are_kept_across_a_restart() {
+        let dir = crate::test_tmp::temp_path(format!("ps5upload-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(PENDING_FILE);
+        assert!(
+            load_pending(Some(&file)).is_empty(),
+            "no file: nothing pending"
+        );
+        assert!(load_pending(None).is_empty());
+
+        let mut pending = Pending::new();
+        pending
+            .entry("10.0.0.5".into())
+            .or_default()
+            .extend(["PPSA01234".to_string(), "CUSA00001".to_string()]);
+        // A console looked at with nothing closed: not worth a line in the file.
+        pending.entry("10.0.0.6".into()).or_default();
+        let mut saved = Pending::new();
+        save_pending(Some(&file), &pending, &mut saved);
+        assert!(!dir.join("save-backup-server-pending.json.tmp").exists());
+
+        // The engine restarts: the list is what it was.
+        let back = load_pending(Some(&file));
+        assert_eq!(back.len(), 1);
+        assert_eq!(
+            back["10.0.0.5"],
+            BTreeSet::from(["CUSA00001".to_string(), "PPSA01234".to_string()])
+        );
+        assert_eq!(saved, back);
+
+        // Unchanged: not written again (the list is looked at every minute).
+        std::fs::remove_file(&file).unwrap();
+        save_pending(Some(&file), &pending, &mut saved);
+        assert!(!file.exists(), "an unchanged list was written again");
+        // A game backed up leaves the list, and the file follows.
+        pending.get_mut("10.0.0.5").unwrap().remove("PPSA01234");
+        save_pending(Some(&file), &pending, &mut saved);
+        assert_eq!(
+            load_pending(Some(&file))["10.0.0.5"],
+            BTreeSet::from(["CUSA00001".to_string()])
+        );
+        pending.get_mut("10.0.0.5").unwrap().clear();
+        save_pending(Some(&file), &pending, &mut saved);
+        assert!(load_pending(Some(&file)).is_empty());
+
+        // Bounded, in the file and when read back.
+        let mut many = Pending::new();
+        for h in 0..PENDING_HOSTS + 5 {
+            let titles = many
+                .entry(format!("10.1.{}.{}", h / 250, h % 250))
+                .or_default();
+            for t in 0..PENDING_TITLES + 5 {
+                titles.insert(format!("PPSA{t:05}"));
+            }
+        }
+        save_pending(Some(&file), &many, &mut saved);
+        let back = load_pending(Some(&file));
+        assert_eq!(back.len(), PENDING_HOSTS);
+        assert!(back.values().all(|t| t.len() == PENDING_TITLES));
+        std::fs::write(&file, serde_json::to_vec(&many).unwrap()).unwrap();
+        assert_eq!(load_pending(Some(&file)).len(), PENDING_HOSTS);
+
+        // Damaged: an empty list, the file kept aside.
+        std::fs::write(&file, b"{ not json").unwrap();
+        assert!(load_pending(Some(&file)).is_empty());
+        assert!(dir.join(format!("{PENDING_FILE}.bad")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #896: with "After a game is closed", a game whose save did not reach the share in a Back up

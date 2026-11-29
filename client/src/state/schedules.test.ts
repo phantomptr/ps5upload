@@ -72,6 +72,24 @@ describe("evaluateSchedule", () => {
     expect(evaluateSchedule({ ...s, missedAtMs: at(2, 3, 0) }, at(2, 15, 1))).toBeNull();
   });
 
+  // 13.0.6: Dismiss (or Run now) on a missed reminder cleared the mark only, and the next tick
+  // found the same run unhandled: the card was back within half a minute, all day.
+  it("a missed run that was dismissed does not come back, and the next day's still fires", async () => {
+    vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+    const { useScheduleStore } = await import("./schedules");
+    const s = daily({ lastFiredMs: at(1, 3, 0) });
+    useScheduleStore.setState({ schedules: [s] });
+    const missed = evaluateSchedule(s, at(2, 15, 0));
+    expect(missed?.kind).toBe("missed");
+    useScheduleStore.getState().markMissed(s.id, missed!.dueMs);
+    useScheduleStore.getState().clearMissed(s.id);
+    const after = useScheduleStore.getState().schedules[0];
+    expect(after.missedAtMs).toBeUndefined();
+    expect(evaluateSchedule(after, at(2, 15, 1))).toBeNull();
+    expect(evaluateSchedule(after, at(3, 3, 0))?.kind).toBe("fire");
+    vi.unstubAllGlobals();
+  });
+
   it("the catch-up window is capped", () => {
     const s = daily({ armedMs: at(1, 0, 0) });
     expect(evaluateSchedule(s, at(1, 3, 0) + CATCH_UP_MS)?.kind).toBe("fire");

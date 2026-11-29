@@ -1180,14 +1180,35 @@ pub(crate) fn settle_now(h: &str) -> bool {
 }
 
 /// Runs a check over the shared state without holding the lock over the console work.
+///
+/// The check holds no console and takes as long as the consoles do, so the background look, an
+/// apply or another check can finish while it runs. What it writes back is conditional on what
+/// it read ([`merge_check`]): a record somebody changed meanwhile is the newer result and stays.
 fn checked(pair: &SyncPair, only: &dyn Fn(&str, &[String]) -> bool) -> Vec<SyncRow> {
     let mut state = lock().state.clone();
-    let base = state.suggestions.clone();
+    let read = state.items.clone();
     let rows = check(&Live, pair, &mut state, now_ms(), only, &settle_now);
     let mut g = lock();
-    merge_shared(&mut g, state, &base, &pair.id, false);
+    if g.settings.pairs.iter().any(|p| p.id == pair.id) {
+        merge_check(&mut g.state, state, &read, &pair.id);
+    }
     persist_state(&g.state);
     rows
+}
+
+/// Takes a check's records of `pair` into `into`, each only if `into` still holds what the check
+/// read (`read`: the records as they were when it started). A record changed, made or removed
+/// since then is left as it is: the check worked from an older view of it, and writing its
+/// result would roll back a conflict found, an error noted or a copy made in the meantime (the
+/// last copy's time alone does not tell: a conflict or a failed copy leaves it as it was).
+fn merge_check(into: &mut State, from: State, read: &BTreeMap<String, SyncItemState>, pair: &str) {
+    let prefix = format!("{pair}|");
+    for (k, v) in from.items {
+        if !k.starts_with(&prefix) || into.items.get(&k) != read.get(&k) {
+            continue;
+        }
+        into.items.insert(k, v);
+    }
 }
 
 /// [`merge_items`] into the shared state, unless the pair was removed meanwhile (its records went
@@ -2252,6 +2273,75 @@ pub(crate) mod tests {
         );
         merge_items(&mut into, from, &[], "p", false);
         assert_eq!(into.items[&k], applied);
+    }
+
+    /// A status check that ran long writes back only what nobody changed while it ran. The
+    /// background look found a conflict (or a copy failed) meanwhile, with the last copy's time
+    /// as it was: the slow check's older view used to replace it.
+    #[test]
+    fn a_slow_check_does_not_roll_back_a_newer_result() {
+        let seen = |fp: &str| {
+            Some(SyncSeen {
+                fp: fp.into(),
+                size: 1,
+                changed_ms: Some(1),
+            })
+        };
+        let copied = Some(SyncRecord {
+            a: "v1".into(),
+            b: "v1".into(),
+            at_ms: 10,
+        });
+        let item = |a: &str, b: &str, err: Option<&str>| SyncItemState {
+            synced: copied.clone(),
+            a: seen(a),
+            b: seen(b),
+            last_error: err.map(str::to_string),
+            auto: None,
+        };
+        let (changed, same, new, gone) = (
+            item_key("p", "changed"),
+            item_key("p", "same"),
+            item_key("p", "new"),
+            item_key("p", "gone"),
+        );
+        // What the check read when it started.
+        let mut read = BTreeMap::new();
+        read.insert(changed.clone(), item("v1", "v1", None));
+        read.insert(same.clone(), item("v1", "v1", None));
+        read.insert(gone.clone(), item("v1", "v1", None));
+        // What it worked out, slowly: side A of each moved on.
+        let mut from = State::default();
+        for k in [&changed, &same, &new, &gone] {
+            from.items.insert(k.clone(), item("v2", "v1", None));
+        }
+        from.items
+            .insert(item_key("q", "other"), item("x", "x", None));
+        // Meanwhile: both sides of `changed` changed and a copy of it failed (same last copy),
+        // `new` got a first record, and `gone` was removed.
+        let mut into = State::default();
+        let conflict = item("v3", "v9", Some("both saves changed"));
+        into.items.insert(changed.clone(), conflict.clone());
+        into.items.insert(same.clone(), item("v1", "v1", None));
+        let first = item("n", "n", None);
+        into.items.insert(new.clone(), first.clone());
+
+        merge_check(&mut into, from, &read, "p");
+        assert_eq!(
+            into.items[&changed], conflict,
+            "a newer result was rolled back"
+        );
+        assert_eq!(
+            into.items[&same],
+            item("v2", "v1", None),
+            "an unchanged one is updated"
+        );
+        assert_eq!(into.items[&new], first);
+        assert!(
+            !into.items.contains_key(&gone),
+            "a removed record came back"
+        );
+        assert!(!into.items.contains_key(&item_key("q", "other")));
     }
 
     #[test]

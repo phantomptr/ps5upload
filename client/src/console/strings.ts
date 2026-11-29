@@ -9,9 +9,10 @@
  * (English at start; the previous choice when Settings switches: never a flash
  * of English in between), keys a language lacks fall back to English, and a
  * failed or timed-out load (STRINGS_TIMEOUT_MS) leaves the page as it was
- * (logged once). The language follows the PS5's
- * system language (navigator.language) until setLanguage overrides it.
+ * (logged once). The language follows the browser's language list (on the PS5's own
+ * browser that is the console's system language) until setLanguage overrides it.
  */
+import { deviceLanguages, pickLanguage } from "../lib/pickLanguage";
 import { LANGUAGE_NAMES } from "./languages";
 import en from "./locales/en.json";
 
@@ -50,27 +51,6 @@ export function makeT(maps: StringMaps, lang: string): (key: string, vars?: Vars
   const fallback = maps.en ?? {};
   const rtl = lang === "ar" || lang === "fa";
   return (key, vars) => interpolate(own[key] ?? fallback[key] ?? key, vars && rtl ? isolated(vars) : vars);
-}
-
-/**
- * The shipped language closest to a BCP-47 tag: an exact match (any case),
- * then Chinese by script/region (Hant, TW, HK, MO → zh-TW; other zh → zh-CN),
- * then the first shipped code with the same primary language, else English.
- */
-export function pickLanguage(tag: string | undefined | null, have: string[]): string {
-  if (!tag) return "en";
-  const lower = tag.toLowerCase();
-  const exact = have.find((c) => c.toLowerCase() === lower);
-  if (exact) return exact;
-  const parts = lower.split(/[-_]/);
-  const primary = parts[0];
-  if (primary === "zh") {
-    const traditional = parts.some((p) => p === "hant" || p === "tw" || p === "hk" || p === "mo");
-    const want = traditional ? "zh-TW" : "zh-CN";
-    if (have.includes(want)) return want;
-  }
-  const same = have.find((c) => c.toLowerCase().split("-")[0] === primary);
-  return same ?? "en";
 }
 
 /** Every shipped language code, sorted (the locale files' order). */
@@ -124,8 +104,9 @@ export function storedLanguage(): string {
   }
 }
 
+/** The browser's languages in order (lib/pickLanguage, the matcher every page shares). */
 function systemLanguage(): string {
-  return pickLanguage(typeof navigator !== "undefined" ? navigator.language : "en", LANGUAGES);
+  return pickLanguage(deviceLanguages(), LANGUAGES);
 }
 
 let loader: StringsLoader = fetchStrings;
@@ -202,7 +183,7 @@ function load(code: string): Promise<void> {
  * strings change.
  */
 export function setLanguage(code: string): void {
-  current = pickLanguage(code, LANGUAGES);
+  current = pickLanguage([code], LANGUAGES);
   if (loaded[current]) {
     show(current);
     return;

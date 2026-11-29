@@ -512,9 +512,9 @@ async fn run_copy(run: RunCopy) {
             );
         }
         Err(e) => {
-            // A single file dies as `<name>.partial`; a folder takes its partials with it.
-            // Every handle `copy_all` opened is closed by now; the removal still retries,
-            // since Windows can keep a just-closed file locked for a moment.
+            // A single file's temporary copy is gone already (`Partial`); a folder takes its
+            // own with it. Every handle `copy_all` opened is closed by now; the removal still
+            // retries, since Windows can keep a just-closed file locked for a moment.
             let roots = remove_roots.clone();
             let _ = tokio::task::spawn_blocking(move || remove_copies(&roots)).await;
             crate::set_job(
@@ -608,6 +608,9 @@ fn safe_join(dest: &Path, rel: &str) -> Result<PathBuf, String> {
 /// and lower case (`Readme.txt`, `README.TXT`) are one name on Windows, macOS and a phone's
 /// shared storage, and the rename put the second over the first, the job ending "done" one
 /// file short. Refused instead, with both still on the server.
+///
+/// A single file goes to a name the plan found free; a file that took the name while the copy
+/// ran is not replaced either (`rename_new`).
 fn name_copied(partial: &Path, local: &Path, in_new_folder: bool) -> Result<(), String> {
     if in_new_folder && local.symlink_metadata().is_ok() {
         let _ = std::fs::remove_file(partial);
@@ -617,10 +620,50 @@ fn name_copied(partial: &Path, local: &Path, in_new_folder: bool) -> Result<(), 
             local.display()
         ));
     }
-    std::fs::rename(partial, local).map_err(|e| format!("{}: {e}", local.display()))
+    ps5upload_convert_core::safe_write::rename_new(partial, local).map_err(|e| {
+        let _ = std::fs::remove_file(partial);
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!(
+                "{} appeared while it was copied, and was left as it is",
+                local.display()
+            )
+        } else {
+            format!("{}: {e}", local.display())
+        }
+    })
 }
 
-/// Copy every file, each to `<name>.partial` then renamed. Returns the file count and the bytes
+/// The temporary name a file is copied under, beside `local`: `<name>.<pid>-<n>-<nanos>.partial`,
+/// a tag of its own for each file of each copy. A plain `<name>.partial` could be a file of the
+/// user's (it was truncated by the copy, and removed when the copy failed).
+fn partial_name(local: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let mut name = local.as_os_str().to_os_string();
+    name.push(format!(
+        ".{}-{}-{nanos}.partial",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    PathBuf::from(name)
+}
+
+/// The temporary file of a copy that did not end well: removed when this is dropped, unless
+/// the file got its name. Only ever a file this copy made (`create_new`).
+struct Partial(Option<PathBuf>);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = ps5upload_core::archive_extract::remove_path_retrying(&p);
+        }
+    }
+}
+
+/// Copy every file, each to a temporary name of its own ([`partial_name`]) then renamed. Returns the file count and the bytes
 /// copied (the listing's total was an estimate).
 async fn copy_all(job: CopyJob<'_>) -> Result<(u64, u64), String> {
     let mut done = 0u64;
@@ -660,7 +703,7 @@ async fn copy_all(job: CopyJob<'_>) -> Result<(u64, u64), String> {
             file,
             job.backoff.clone(),
         );
-        let partial = PathBuf::from(format!("{}.partial", local.display()));
+        let partial = partial_name(&local);
         // Local disk work runs on the blocking pool, never on the async workers.
         let mut out = {
             let (local, partial) = (local.clone(), partial.clone());
@@ -669,10 +712,17 @@ async fn copy_all(job: CopyJob<'_>) -> Result<(u64, u64), String> {
                     std::fs::create_dir_all(parent)
                         .map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))
+                // Never over a file that is there: the name is this copy's own.
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&partial)
+                    .map_err(|e| format!("{}: {e}", partial.display()))
             })
             .await?
         };
+        // Ours from here: gone if the copy fails or is cancelled before the file has its name.
+        let mut leftover = Partial(Some(partial.clone()));
         // The opened file's own size is the one copied. The listing's is only an estimate for
         // the progress: for a link it is the link's own length (SFTP), and a copy bounded by it
         // was cut short and reported Done.
@@ -714,6 +764,7 @@ async fn copy_all(job: CopyJob<'_>) -> Result<(u64, u64), String> {
             name_copied(&partial, &local, in_new_folder)
         })
         .await?;
+        leftover.0 = None;
     }
     Ok(((job.files.len() + job.siblings.len()) as u64, done))
 }
@@ -773,15 +824,13 @@ pub(crate) async fn cleanup(dest: &str) -> Response {
     }
 }
 
-/// Remove each copy root (and a single file's `<name>.partial`), retrying past a short-lived
-/// lock. Returns the roots that could not be removed, with why.
+/// Remove each copy root, retrying past a short-lived lock. Returns the roots that could not be
+/// removed, with why. A file's temporary copy is removed by the copy itself ([`Partial`]); a
+/// `<name>.partial` beside a root is not this app's and is never touched.
 fn remove_copies(roots: &[PathBuf]) -> Vec<(PathBuf, std::io::Error)> {
     use ps5upload_core::archive_extract::remove_path_retrying;
     let mut failed = Vec::new();
     for root in roots {
-        let mut partial = root.clone().into_os_string();
-        partial.push(".partial");
-        let _ = remove_path_retrying(Path::new(&partial));
         if let Err(e) = remove_path_retrying(root) {
             failed.push((root.clone(), e));
         }
@@ -1702,8 +1751,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A `<name>.partial` beside a copy is not this app's (its own temporary names carry a
+    /// tag): removing a copy leaves it alone.
     #[test]
-    fn remove_copies_takes_a_single_files_partial_with_it() {
+    fn remove_copies_never_takes_a_file_named_like_a_partial() {
         let dir = crate::remote::store::test_dir();
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("g.rar");
@@ -1711,8 +1762,119 @@ mod tests {
         std::fs::write(dir.join("g.s00.partial"), b"y").unwrap();
         let failed = remove_copies(&[file.clone(), dir.join("g.s00")]);
         assert!(failed.is_empty());
-        assert!(!file.exists() && !dir.join("g.s00.partial").exists());
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(dir.join("g.s00.partial")).unwrap(), b"y");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The folder a file is copied into already holds a file called `<name>.partial` (the
+    /// user's own): a copy that works and a copy that fails both leave it as it is, the failed
+    /// one leaves nothing of its own behind, and a file that takes the name while the copy
+    /// runs is not replaced.
+    #[tokio::test]
+    async fn a_copy_never_touches_a_file_named_like_its_partial() {
+        // More than one read, so a Stop lands between two.
+        let real: Vec<u8> = (0..(9 * 1024 * 1024)).map(|i| (i % 241) as u8).collect();
+        let size = real.len() as u64;
+        let (r, id) = setup(&[("/g/a.pkg", &real)]);
+        let dest_dir = crate::remote::store::test_dir();
+        std::fs::create_dir_all(&dest_dir).unwrap();
+        let theirs = dest_dir.join("a.pkg.partial");
+        std::fs::write(&theirs, b"the user's own file").unwrap();
+        let job = |dest: PathBuf, cancel: Arc<std::sync::atomic::AtomicBool>| {
+            let (r, id) = (Arc::clone(&r), id.clone());
+            async move {
+                let fs = r.pool.fs(&r.store, &id).await.unwrap();
+                copy_all(CopyJob {
+                    _fs: fs,
+                    pool: Arc::clone(&r.pool),
+                    store: Arc::clone(&r.store),
+                    id: id.clone(),
+                    base: "/g/a.pkg".into(),
+                    is_dir: false,
+                    files: vec![(
+                        "a.pkg".into(),
+                        Entry {
+                            name: "a.pkg".into(),
+                            is_dir: false,
+                            size,
+                            mtime: None,
+                        },
+                    )],
+                    siblings: Vec::new(),
+                    dest,
+                    cancel,
+                    backoff: crate::remote::pool::Backoff::instant(),
+                    report: &|_| {},
+                })
+                .await
+            }
+        };
+        let names = |dir: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        // A copy that fails (cancelled before its first byte).
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancelled = {
+            let fs = r.pool.fs(&r.store, &id).await.unwrap();
+            let stop = Arc::clone(&stopped);
+            copy_all(CopyJob {
+                _fs: fs,
+                pool: Arc::clone(&r.pool),
+                store: Arc::clone(&r.store),
+                id: id.clone(),
+                base: "/g/a.pkg".into(),
+                is_dir: false,
+                files: vec![(
+                    "a.pkg".into(),
+                    Entry {
+                        name: "a.pkg".into(),
+                        is_dir: false,
+                        size,
+                        mtime: None,
+                    },
+                )],
+                siblings: Vec::new(),
+                dest: dest_dir.join("a.pkg"),
+                cancel: Arc::clone(&stopped),
+                backoff: crate::remote::pool::Backoff::instant(),
+                // Stopped once the temporary file is open and the first bytes are in it.
+                report: &move |_| stop.store(true, std::sync::atomic::Ordering::Relaxed),
+            })
+            .await
+        };
+        assert_eq!(cancelled, Err("cancelled".to_string()));
+        assert_eq!(
+            names(&dest_dir),
+            ["a.pkg.partial"],
+            "a leftover of the copy"
+        );
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"the user's own file");
+
+        // A copy that works.
+        let got = job(dest_dir.join("a.pkg"), Arc::default()).await;
+        assert_eq!(got, Ok((1, size)));
+        assert!(std::fs::read(dest_dir.join("a.pkg")).unwrap() == real);
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"the user's own file");
+        assert_eq!(names(&dest_dir), ["a.pkg", "a.pkg.partial"]);
+
+        // The name is taken by the time the copy ends: what took it stays.
+        std::fs::write(dest_dir.join("a.pkg"), b"took the name").unwrap();
+        let e = job(dest_dir.join("a.pkg"), Arc::default())
+            .await
+            .unwrap_err();
+        assert!(e.contains("was left as it is"), "{e}");
+        assert_eq!(
+            std::fs::read(dest_dir.join("a.pkg")).unwrap(),
+            b"took the name"
+        );
+        assert_eq!(names(&dest_dir), ["a.pkg", "a.pkg.partial"]);
+        let _ = std::fs::remove_dir_all(&dest_dir);
     }
 
     #[tokio::test]

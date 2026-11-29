@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useConnectionStore } from "./connection";
 import { setLiveEngineUrl } from "./engine";
 import { log } from "./logs";
+import { recordAppEvent } from "../lib/appJournal";
+import { forgetEngineAnswers } from "../lib/engineUnreachable";
 
 let installed = false;
 
@@ -38,6 +40,7 @@ export function installEngineStartupEvents(): void {
       typeof event.payload === "string"
         ? event.payload
         : "engine failed to start";
+    forgetEngineAnswers();
     useConnectionStore.getState().setStatus({
       engineStatus: "down",
       engineError: message,
@@ -57,6 +60,7 @@ export function installEngineStartupEvents(): void {
   // API calls hanging/timing out.
   void listen<number | null>("ps5upload-engine-exit", (event) => {
     const code = event.payload;
+    forgetEngineAnswers();
     useConnectionStore.getState().setStatus({
       engineStatus: "down",
       engineError: `engine exited (code ${code ?? "unknown"})`,
@@ -65,6 +69,20 @@ export function installEngineStartupEvents(): void {
       "engine",
       `engine process exited unexpectedly (code ${code ?? "unknown"})`,
     );
+  }).catch(() => {
+    /* best-effort subscription */
+  });
+
+  // The shell stopped, started or restarted the engine on purpose: who asked, and whether work
+  // was running, into the journal a bug report carries (#1002: a restart that ended a 7-hour
+  // conversion left no trace of who asked for it).
+  void listen<{ text?: unknown; action?: unknown }>("ps5upload-engine-lifecycle", (event) => {
+    const text = typeof event.payload?.text === "string" ? event.payload.text : "";
+    if (!text) return;
+    // What it answered before the stop says nothing about the engine that starts now.
+    if (event.payload.action !== "start") forgetEngineAnswers();
+    recordAppEvent({ cat: "app", level: "warn", code: "engine_lifecycle", msg: text });
+    log.warn("engine", text);
   }).catch(() => {
     /* best-effort subscription */
   });

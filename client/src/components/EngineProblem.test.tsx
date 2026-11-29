@@ -10,7 +10,8 @@ vi.mock("../lib/platform", async (orig) => ({
 vi.mock("../lib/tauriEnv", () => ({ isTauriEnv: () => true, safeUnlisten: () => {} }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }));
 
-import { EngineProblem } from "./EngineProblem";
+import { EngineProblem, engineAnswersAgain } from "./EngineProblem";
+import type { EngineDiagnosis } from "../lib/engineDiagnosis";
 
 function render(): string {
   return renderToStaticMarkup(
@@ -39,5 +40,21 @@ describe("the engine problem card", () => {
     const html = render();
     expect(html).toContain("on this computer");
     expect(html).toContain("Restart engine");
+  });
+});
+
+describe("an engine that answers while the card is up (#1002)", () => {
+  const diag = (answering: boolean) => ({ answering, local: true }) as EngineDiagnosis;
+
+  it("is said to answer, with no restart offered, on a computer", () => {
+    expect(engineAnswersAgain(diag(true), true, false)).toBe(true);
+    expect(engineAnswersAgain(diag(false), true, false)).toBe(false);
+    // Not measured yet: the card keeps its usual words.
+    expect(engineAnswersAgain(null, true, false)).toBe(false);
+  });
+
+  it("leaves the phone's card and the web UI's as they are", () => {
+    expect(engineAnswersAgain(diag(true), true, true)).toBe(false);
+    expect(engineAnswersAgain(diag(true), false, false)).toBe(false);
   });
 });

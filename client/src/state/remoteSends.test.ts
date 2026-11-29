@@ -14,6 +14,7 @@ import {
   visibleRemoteSends,
   type ShownSend,
 } from "./remoteSends";
+import { useConnectionStore } from "./connection";
 
 const TX = (n: number) => n.toString(16).padStart(32, "0");
 
@@ -156,6 +157,29 @@ describe("polling", () => {
     stop();
     await vi.advanceTimersByTimeAsync(REMOTE_POLL_MS * 3);
     expect(vi.mocked(fetchRemoteSends)).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not ask a console the status poll already found unreachable (#1002)", async () => {
+    vi.mocked(fetchRemoteSends).mockResolvedValue({ sends: [send()], sharedJobs: true });
+    await useRemoteSends.getState().refresh(["192.168.1.98", "192.168.1.99"]);
+    vi.mocked(fetchRemoteSends).mockClear();
+    useConnectionStore.getState().setHostStatus("192.168.1.99", { payloadStatus: "down" });
+    try {
+      await useRemoteSends.getState().refresh(["192.168.1.98", "192.168.1.99", "192.168.1.97"]);
+      expect(vi.mocked(fetchRemoteSends).mock.calls.map((c) => c[0]).sort()).toEqual([
+        "192.168.1.97",
+        "192.168.1.98",
+      ]);
+      // What it last said stays listed.
+      expect(useRemoteSends.getState().byConsole["192.168.1.99"].sends).toHaveLength(1);
+      // It answers again: asked again on the next round.
+      useConnectionStore.getState().setHostStatus("192.168.1.99", { payloadStatus: "up" });
+      vi.mocked(fetchRemoteSends).mockClear();
+      await useRemoteSends.getState().refresh(["192.168.1.99"]);
+      expect(vi.mocked(fetchRemoteSends)).toHaveBeenCalledTimes(1);
+    } finally {
+      useConnectionStore.setState({ runtimeByHost: {} });
+    }
   });
 
   it("keeps what an unreachable console last said", async () => {

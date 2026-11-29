@@ -2507,12 +2507,6 @@ export async function payloadsLocalInventory(): Promise<PayloadLocalEntry[]> {
   return invoke<PayloadLocalEntry[]>("payloads_local_inventory");
 }
 
-/** Remove a user-added custom repo by id (#93). No-op for a catalogue id.
- *  Returns true if something was removed. */
-export async function payloadsRemoveCustomRepo(id: string): Promise<boolean> {
-  return invoke<boolean>("payloads_remove_custom_repo", { id });
-}
-
 /** A payload list added by its address (#829), Payload Manager's "Payload Sources" format. */
 export interface PayloadSourceInfo {
   id: string;

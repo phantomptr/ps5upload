@@ -4,10 +4,10 @@ import {
   t as translate,
   ensureLocaleWithRetry,
   interpolate,
-  pickLanguage,
   subscribeLocaleLoaded,
   type LanguageCode,
 } from "../i18n";
+import { firstUseLanguage } from "../lib/pickLanguage";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { LANGUAGE_LIST } from "../lib/languageNames";
 
@@ -22,15 +22,13 @@ export const LANGUAGES: { code: LanguageCode; label: string }[] = LANGUAGE_LIST.
 
 export const RTL_LANGS: Set<LanguageCode> = new Set(["ar", "fa"]);
 
+/** The language picked by hand (kept), else the best match for the device's language list. */
 function initialLang(): LanguageCode {
   if (typeof window === "undefined") return "en";
-  const stored = safeGetItem(STORAGE_KEY);
-  if (stored && LANGUAGES.some((l) => l.code === stored)) {
-    return stored as LanguageCode;
-  }
-  // Best-effort: the browser/OS preference list, in BCP-47 ("zh-HK", "pt-PT", "en-US").
-  const wanted = navigator.languages?.length ? navigator.languages : [navigator.language];
-  return pickLanguage(wanted, LANGUAGES.map((l) => l.code));
+  return firstUseLanguage(
+    safeGetItem(STORAGE_KEY),
+    LANGUAGES.map((l) => l.code),
+  );
 }
 
 /** Load a language's strings. If they cannot be loaded even on a retry, the app stays in English

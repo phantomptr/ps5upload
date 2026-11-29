@@ -2,8 +2,10 @@
 //!
 //! One control session serves listing; an opened file keeps a few sessions of its own, since
 //! FTP reads one transfer at a time per session and a streamed install asks for several ranges
-//! at once. A positioned read is `REST <offset>` + `RETR`, cut short with `ABOR` once enough
-//! bytes have arrived.
+//! at once. A positioned read is `REST <offset>` + `RETR`, left open where it stopped so a read
+//! that goes on from there needs no new transfer. A session whose transfer is parked elsewhere
+//! is taken back with `ABOR` once every session is in use, and reused only when the server then
+//! answers a `NOOP` in step; a server that does not is signed in to again, as it always was.
 //!
 //! FTPS certificates are trusted on first use, like SFTP host keys: most home NAS boxes use a
 //! self-signed certificate, which no certificate authority would vouch for.
@@ -27,6 +29,8 @@ const READ_SESSIONS: usize = 4;
 /// Longest wait for any one server step (connect, sign-in, a listing, a read). A server that
 /// goes quiet must fail the job, not freeze it.
 const STEP: std::time::Duration = std::time::Duration::from_secs(30);
+/// Longest wait for a server to answer `ABOR` and the `NOOP` after it.
+const RECLAIM: std::time::Duration = std::time::Duration::from_secs(10);
 /// Longest wait for a server to confirm a file once all of it was sent.
 const PUT_COMMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -508,6 +512,10 @@ pub struct FtpFs {
     /// The folder the server signs in to.
     login: String,
     readers: Readers,
+    /// This server's `ABOR` did not leave a session usable (see [`FtpFile::session_at`]).
+    no_abort: Arc<std::sync::atomic::AtomicBool>,
+    /// The read sessions signed in now ([`Live`]).
+    live: Arc<std::sync::atomic::AtomicUsize>,
     /// The server lists with MLSD (from FEAT). Asked once: on FTPS a command the server rejects
     /// leaves the data connection's TLS handshake waiting forever, so trying MLSD and falling
     /// back is not an option there.
@@ -619,6 +627,8 @@ impl FtpFs {
             home,
             login,
             readers: Arc::new(Mutex::new(Vec::new())),
+            no_abort: Arc::default(),
+            live: Arc::default(),
             mlsd,
             session: Mutex::new(session),
             writing: Default::default(),
@@ -687,9 +697,12 @@ impl FtpFs {
         self.counts
             .0
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // Counted before the sign-in: reads that start together see each other's.
+        let live = Live::new(&self.live);
         Ok(Session {
             ftp: sign_in(&self.target).await?,
             open: None,
+            _live: live,
         })
     }
 
@@ -825,6 +838,23 @@ type OpenTransfer = (
 struct Session {
     ftp: Ftp,
     open: Option<OpenTransfer>,
+    _live: Live,
+}
+
+/// Counts a read session of a connection for as long as it lives, in use or idle.
+struct Live(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Live {
+    fn new(count: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// The read sessions of one connection, shared by every file opened on it: a packed folder
@@ -842,15 +872,42 @@ struct FtpFile {
     path: String,
     size: u64,
     idle: Readers,
+    /// Set once this server did not answer `ABOR` in a way that left the session usable: from
+    /// then on a parked session is closed and signed in to again, without asking.
+    no_abort: Arc<std::sync::atomic::AtomicBool>,
+    /// The connection's read sessions signed in now.
+    live: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Ends the transfer `s` has parked and gives the session back ready for the next command, or
+/// `None` when the server's answers leave any doubt (the session is then closed by the drop).
+///
+/// Servers answer `ABOR` in several ways (`426` then `226`, one `226`, a `225`, a second `226`
+/// after the transfer's own). Rather than trust any of them, the session is reused only when a
+/// `NOOP` sent afterwards is answered with its own `200`: a reply still on its way from the
+/// abort arrives there instead and fails it.
+async fn take_back(mut s: Session) -> Option<Session> {
+    let (stream, _, _) = s.open.take()?;
+    let in_step = tokio::time::timeout(RECLAIM, async {
+        s.ftp.abort(stream).await.ok()?;
+        s.ftp.noop().await.ok()
+    })
+    .await;
+    matches!(in_step, Ok(Some(()))).then_some(s)
 }
 
 impl FtpFile {
     /// A session to read at `offset`: one whose open transfer is exactly there (reading front
-    /// to back keeps one transfer going), else an idle one, else a new sign-in. A session
-    /// parked elsewhere in the file is closed rather than aborted — servers answer ABOR in too
-    /// many different ways to leave the connection usable afterwards.
+    /// to back keeps one transfer going), else an idle one, else a new sign-in while there are
+    /// fewer than [`READ_SESSIONS`] signed in. With that many signed in and none where this
+    /// read starts (a streamed install reads its ranges out of order, several at once), the
+    /// oldest idle one is taken back with `ABOR`
+    /// ([`take_back`]) instead of being closed and signed in to again: that was a sign-in for
+    /// almost every range, each a TCP connection, a TLS handshake on FTPS and a login, which
+    /// some servers answer slowly and some count against a limit.
     async fn session_at(&self, offset: u64) -> Result<Session, RemoteError> {
-        {
+        use std::sync::atomic::Ordering::Relaxed;
+        let parked = {
             let mut idle = self.idle.lock().await;
             if let Some(i) = idle.iter().position(|s| {
                 s.open
@@ -862,16 +919,36 @@ impl FtpFile {
             if let Some(i) = idle.iter().position(|s| s.open.is_none()) {
                 return Ok(idle.swap_remove(i));
             }
-            if idle.len() >= READ_SESSIONS {
-                idle.remove(0);
+            // As many sessions as a file keeps are signed in (reading or idle): the oldest
+            // idle one, parked elsewhere, is taken back rather than one more signed in to.
+            let full = self.live.load(std::sync::atomic::Ordering::SeqCst) >= READ_SESSIONS;
+            (full && !idle.is_empty()).then(|| idle.remove(0))
+        };
+        if let Some(parked) = parked {
+            if !self.no_abort.load(Relaxed) {
+                match take_back(parked).await {
+                    Some(s) => return Ok(s),
+                    None => {
+                        crate::log_at!(
+                            Info,
+                            "remote",
+                            "{}: the server did not answer ABOR in step; signing in again for each read out of order",
+                            self.host
+                        );
+                        self.no_abort.store(true, Relaxed);
+                    }
+                }
             }
         }
         self.counts
             .0
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // Counted before the sign-in: reads that start together see each other's.
+        let live = Live::new(&self.live);
         Ok(Session {
             ftp: sign_in(&self.target).await?,
             open: None,
+            _live: live,
         })
     }
 }
@@ -1016,6 +1093,8 @@ impl RemoteFs for FtpFs {
             path: under(&self.home, path),
             size,
             idle: Arc::clone(&self.readers),
+            no_abort: Arc::clone(&self.no_abort),
+            live: Arc::clone(&self.live),
         }))
     }
 
@@ -2038,5 +2117,219 @@ mod tests {
             fs.list("/torrents/[PS5] gone", None).await,
             Err(RemoteError::NotFound(_))
         ));
+    }
+
+    /// The byte at `at` of the file [`ranged_server`] serves.
+    fn ranged_byte(at: u64) -> u8 {
+        (at % 251) as u8 ^ (at >> 16) as u8
+    }
+
+    const RANGED_SIZE: u64 = 96 << 20;
+
+    /// A server with one big file that answers `REST` + `RETR` from any offset and keeps
+    /// sending until the file ends or the transfer is aborted, as a real one does. `ABOR` is
+    /// answered `426` then `226` (or, with `odd_abort`, with a lone `225`, which leaves a
+    /// client that expects the usual pair out of step). Returns the port and the number of
+    /// `ABOR`s it has seen.
+    async fn ranged_server(odd_abort: bool) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = ctl.local_addr().unwrap().port();
+        let abors = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&abors);
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = ctl.accept().await {
+                let abors = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let (rd, wr) = sock.into_split();
+                    let wr = Arc::new(Mutex::new(wr));
+                    let mut rd = BufReader::new(rd);
+                    let mut data: Option<tokio::net::TcpListener> = None;
+                    let mut rest = 0u64;
+                    // The transfer running now, and whether it reached the file's end.
+                    let mut sending: Option<(tokio::task::JoinHandle<()>, Arc<AtomicUsize>)> = None;
+                    wr.lock().await.write_all(b"220 ready\r\n").await.ok();
+                    let mut line = String::new();
+                    while matches!(rd.read_line(&mut line).await, Ok(n) if n > 0) {
+                        let l = line.trim_end_matches(['\r', '\n']).to_string();
+                        line.clear();
+                        let (cmd, arg) = l.split_once(' ').unwrap_or((l.as_str(), ""));
+                        let reply = match cmd.to_ascii_uppercase().as_str() {
+                            "USER" => "331 Password required".to_string(),
+                            "PASS" => "230 OK".into(),
+                            "TYPE" | "NOOP" => "200 OK".into(),
+                            "PWD" => "257 \"/\" is the current folder".into(),
+                            "SIZE" => format!("213 {RANGED_SIZE}"),
+                            "REST" => {
+                                rest = arg.parse().unwrap();
+                                "350 Restarting".into()
+                            }
+                            "PASV" => {
+                                let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                                let p = l.local_addr().unwrap().port();
+                                data = Some(l);
+                                format!(
+                                    "227 Entering Passive Mode (127,0,0,1,{},{})",
+                                    p / 256,
+                                    p % 256
+                                )
+                            }
+                            "RETR" => {
+                                let Some(l) = data.take() else {
+                                    wr.lock()
+                                        .await
+                                        .write_all(b"425 No data connection\r\n")
+                                        .await
+                                        .ok();
+                                    continue;
+                                };
+                                wr.lock()
+                                    .await
+                                    .write_all(b"150 Opening data connection\r\n")
+                                    .await
+                                    .ok();
+                                let (mut d, _) = l.accept().await.unwrap();
+                                let from = std::mem::take(&mut rest);
+                                let done = Arc::new(AtomicUsize::new(0));
+                                let (ended, ctl) = (Arc::clone(&done), Arc::clone(&wr));
+                                let task = tokio::spawn(async move {
+                                    let mut at = from;
+                                    while at < RANGED_SIZE {
+                                        let n = (RANGED_SIZE - at).min(64 << 10);
+                                        let chunk: Vec<u8> =
+                                            (at..at + n).map(ranged_byte).collect();
+                                        if d.write_all(&chunk).await.is_err() {
+                                            return;
+                                        }
+                                        at += n;
+                                    }
+                                    drop(d);
+                                    ended.store(1, Ordering::SeqCst);
+                                    ctl.lock()
+                                        .await
+                                        .write_all(b"226 Transfer complete\r\n")
+                                        .await
+                                        .ok();
+                                });
+                                sending = Some((task, done));
+                                continue;
+                            }
+                            "ABOR" => {
+                                abors.fetch_add(1, Ordering::SeqCst);
+                                let running = sending.take().is_some_and(|(task, done)| {
+                                    task.abort();
+                                    done.load(Ordering::SeqCst) == 0
+                                });
+                                if odd_abort {
+                                    "225 ABOR command successful".into()
+                                } else if running {
+                                    "426 Transfer aborted\r\n226 Abort successful".into()
+                                } else {
+                                    "226 Abort successful".into()
+                                }
+                            }
+                            "QUIT" => {
+                                wr.lock().await.write_all(b"221 Goodbye\r\n").await.ok();
+                                break;
+                            }
+                            _ => "500 Unknown command".into(),
+                        };
+                        wr.lock()
+                            .await
+                            .write_all(format!("{reply}\r\n").as_bytes())
+                            .await
+                            .ok();
+                    }
+                    if let Some((task, _)) = sending {
+                        task.abort();
+                    }
+                });
+            }
+        });
+        (port, abors)
+    }
+
+    /// The ranges a streamed install asks for: `lanes` at a time, one after another through
+    /// the file, so a session that has just read one range is parked where another lane's
+    /// range already started.
+    async fn read_out_of_order(file: &Arc<dyn RemoteFile>, rounds: u64, lanes: u64) {
+        const RANGE: u64 = 1 << 20;
+        for round in 0..rounds {
+            let reads = (0..lanes).map(|lane| {
+                let file = Arc::clone(file);
+                // Not next to each other: no range starts where another ended.
+                let at = (round * lanes + lane) * 3 * RANGE;
+                async move {
+                    let got = file.read_at(at, RANGE).await.unwrap();
+                    assert_eq!(got.len() as u64, RANGE, "at {at}");
+                    assert!(
+                        got.iter()
+                            .enumerate()
+                            .all(|(i, &b)| b == ranged_byte(at + i as u64)),
+                        "the bytes at {at} are not the file's"
+                    );
+                }
+            });
+            futures_util::future::join_all(reads).await;
+        }
+    }
+
+    async fn ranged_fs(port: u16) -> FtpFs {
+        let mut conn = crate::remote::store::conn("t", crate::remote::store::Protocol::Ftp);
+        conn.host = "127.0.0.1".into();
+        conn.port = port;
+        conn.user = "t".into();
+        let secret = Secret::Password {
+            password: "t".into(),
+        };
+        FtpFs::connect(&conn, &secret, false).await.unwrap()
+    }
+
+    /// A streamed install reads its ranges out of order, several at once. Every session ends
+    /// each range parked where no later range starts, and the next range used to close one and
+    /// sign in again: a sign-in for almost every range. The parked transfer is aborted and its
+    /// session reused instead, and the bytes are still the file's.
+    #[tokio::test]
+    async fn ranges_read_out_of_order_do_not_sign_in_again_each_time() {
+        let (port, abors) = ranged_server(false).await;
+        let fs = ranged_fs(port).await;
+        let file = fs.open("/big.bin").await.unwrap();
+        let before = fs.counters().0;
+        read_out_of_order(&file, 6, 4).await;
+        let sign_ins = fs.counters().0 - before;
+        assert!(
+            sign_ins <= READ_SESSIONS,
+            "signed in {sign_ins} times for 24 ranges"
+        );
+        assert!(abors.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        // Reading on from where a range ended still uses its open transfer.
+        let aborted = abors.load(std::sync::atomic::Ordering::SeqCst);
+        let a = file.read_at(90 << 20, 1 << 20).await.unwrap();
+        let b = file.read_at(91 << 20, 1 << 20).await.unwrap();
+        assert!(a.len() == 1 << 20 && b[0] == ranged_byte(91 << 20));
+        assert!(abors.load(std::sync::atomic::Ordering::SeqCst) <= aborted + 1);
+        assert!(fs.counters().0 - before <= READ_SESSIONS);
+    }
+
+    /// A server that answers `ABOR` its own way: the session is not trusted (nothing is read
+    /// from a control connection that may be out of step), the read signs in again as it
+    /// always did, the bytes are right, and the server is not asked to abort again.
+    #[tokio::test]
+    async fn a_server_with_its_own_abort_answer_is_signed_in_to_again() {
+        let (port, abors) = ranged_server(true).await;
+        let fs = ranged_fs(port).await;
+        let file = fs.open("/big.bin").await.unwrap();
+        let before = fs.counters().0;
+        read_out_of_order(&file, 4, 4).await;
+        assert!(
+            fs.counters().0 - before > READ_SESSIONS,
+            "the sessions were reused after an abort answered out of step"
+        );
+        assert!(
+            abors.load(std::sync::atomic::Ordering::SeqCst) <= READ_SESSIONS,
+            "the server was asked to abort {} times",
+            abors.load(std::sync::atomic::Ordering::SeqCst)
+        );
     }
 }

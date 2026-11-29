@@ -169,9 +169,9 @@ pub(crate) fn stream_to_console(
                 stage,
             )
         },
-        &|| {
-            ps5upload_fpkg::remote_source::open_remote(target.files.clone(), &target.path)
-                .map_err(|e| e.to_string())
+        &crate::image_build::Sent {
+            files: &|_| Ok(target.files.clone()),
+            path: &target.path,
         },
         &|| match (target.remove)(&target.path) {
             Ok(()) => "it was removed from the PS5".to_string(),
@@ -224,9 +224,14 @@ pub(crate) fn stream_to_server(
             )
             .map_err(anyhow::Error::msg)
         },
-        &|| {
-            let files = dest.files().map_err(|e| crate::server_out::said(&e))?;
-            ps5upload_fpkg::remote_source::open_remote(files, &path).map_err(|e| e.to_string())
+        &crate::image_build::Sent {
+            files: &|n| {
+                if n > 0 {
+                    dest.reconnect();
+                }
+                dest.files().map_err(|e| crate::server_out::said(&e))
+            },
+            path: &path,
         },
         &|| match dest.fs() {
             Ok(fs) => dest.remove(&*fs, &path),
@@ -247,8 +252,9 @@ type SendPacked<'a, T> =
 /// The packs made as [`build`] makes them, with `mtime` pinned on the index and the archive ID
 /// drawn from the packs themselves, so making them again gives the same bytes; `send` streams
 /// the packed game (with what else its bytes depend on) wherever it goes, then the packs are
-/// read back from there (`reopen`) through the emulator's checks. An image that fails them is
-/// removed (`remove` says how that went) from `place`.
+/// read back from there (`there`) through the emulator's checks. An image that fails them is
+/// removed (`remove` says how that went) from `place`; one whose packs could not be read back
+/// (the connection dropped) stays, and the job says it was not checked.
 #[allow(clippy::too_many_arguments)]
 fn stream_packed<T>(
     level: u8,
@@ -260,7 +266,7 @@ fn stream_packed<T>(
     cancel: &AtomicBool,
     stage: &mut dyn FnMut(&str, u64, u64),
     send: &mut SendPacked<T>,
-    reopen: &dyn Fn() -> Result<Box<dyn SourceTree>, String>,
+    there: &crate::image_build::Sent,
     remove: &dyn Fn() -> String,
     place: &str,
 ) -> anyhow::Result<T> {
@@ -295,16 +301,26 @@ fn stream_packed<T>(
         }
         send(&mut tree, &salt, stage)?
     };
-    let unpacked = reopen().and_then(|image| {
+    use crate::image_build::VerifyFailure;
+    let unpacked = crate::image_build::check_there(there.files, cancel, &mut |files| {
+        let image = ps5upload_fpkg::remote_source::open_remote(files, there.path)
+            .map_err(|e| VerifyFailure::reading("the image could not be read back", e))?;
         ps5_dump_forge_zstd::reader::unpack(image)
             .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| VerifyFailure::Mismatch(e.to_string()))
     });
-    if let Err(e) = unpacked {
-        let removed = remove();
-        anyhow::bail!("reading the zstd packs back from the image on {place}: {e}; {removed}");
+    match unpacked {
+        Ok(()) => Ok(streamed),
+        // Nothing is known against it, and it took hours to send: it stays.
+        Err(VerifyFailure::Unchecked(e)) => anyhow::bail!(
+            "{to} was written to {place}, but its zstd packs could not be read back ({e}). It \
+             is kept there, and was not checked through its packs"
+        ),
+        Err(e) => {
+            let removed = remove();
+            anyhow::bail!("reading the zstd packs back from the image on {place}: {e}; {removed}")
+        }
     }
-    Ok(streamed)
 }
 
 #[cfg(test)]

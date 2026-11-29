@@ -241,6 +241,20 @@ async fn goes_live_to_a_local_rtmp_server_and_reconnects() {
     assert!(st["fps"].as_f64().unwrap() > 30.0, "{st}");
     // The key never shows.
     assert!(!st.to_string().contains("testkey"), "{st}");
+    // Nor in what any user of this computer can read of the engine's ffmpeg: its arguments
+    // (the listener above is the "site", and has the key in its own).
+    let ps = Command::new("ps").args(["-axo", "args"]).output().unwrap();
+    let ps = String::from_utf8_lossy(&ps.stdout);
+    let ours: Vec<&str> = ps
+        .lines()
+        .filter(|l| l.contains("-progress") && l.contains("pipe:0"))
+        .collect();
+    assert!(!ours.is_empty(), "the engine's ffmpeg is not running");
+    assert!(
+        ours.iter()
+            .all(|l| !l.contains("testkey") && !l.contains("19350") && !l.contains("rtmp")),
+        "{ours:?}"
+    );
 
     // The server goes away mid-stream (killed by its PID).
     l1.kill().unwrap();
@@ -699,6 +713,12 @@ mod pretend {
         vec![dest(9, "nokey123", "A")]
     }
 
+    /// A site that takes whatever publishes to it (the pretend ffmpeg never writes to its
+    /// relay, so nothing reaches it).
+    async fn site() -> native::test_server::Server {
+        native::test_server::start(native::test_server::Opts::default(), None).await
+    }
+
     fn lines(p: &Path) -> usize {
         std::fs::read_to_string(p)
             .map(|t| t.lines().count())
@@ -789,8 +809,9 @@ mod pretend {
                 starts.display()
             ),
         );
+        let (a, b) = (site().await, site().await);
         let r = start_run_with(
-            vec![dest(9, "keyA1234", "A"), dest(9, "keyB1234", "B")],
+            vec![dest(a.port, "keyA1234", "A"), dest(b.port, "keyB1234", "B")],
             160,
             ff,
             quick(),
@@ -1005,4 +1026,187 @@ async fn guard_refusal_is_host_not_local() {
     let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["error"], "host_not_local");
+}
+
+// ---- Stream keys and ffmpeg's command line ----
+
+/// Stand-ins for a key, a custom address with a password and a query, and an SRT address.
+const ARGV_KEY: &str = "live_argv-key-0001";
+const ARGV_CUSTOM: &str =
+    "rtmps://streamer:pass-word-9@ingest.example.net:4443/app/custom-name-77?auth=tok-en-55";
+
+fn argv_dests() -> Vec<Dest> {
+    let custom = golive_dest::Secret {
+        url: ARGV_CUSTOM.into(),
+        ..Default::default()
+    };
+    vec![
+        Dest {
+            id: "twitch-1".into(),
+            label: "Twitch".into(),
+            preset: golive_dest::preset("twitch").unwrap(),
+            out: Output {
+                url: format!("rtmps://ingest.global-contribute.live-video.net/app/{ARGV_KEY}"),
+                format: "flv",
+            },
+            secrets: vec![ARGV_KEY.to_string()],
+            bandwidth_test: false,
+        },
+        Dest {
+            id: "custom-1".into(),
+            label: "Mine".into(),
+            preset: golive_dest::preset("custom").unwrap(),
+            out: Output {
+                url: ARGV_CUSTOM.into(),
+                format: "flv",
+            },
+            secrets: custom.sensitive(),
+            bandwidth_test: false,
+        },
+    ]
+}
+
+fn argv_session() -> SessionInfo {
+    SessionInfo {
+        host: "10.0.77.9".into(),
+        codec: "h264",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrate_kbps: 10_000,
+    }
+}
+
+/// Everything another user of this computer can read of the ffmpeg process: its arguments
+/// (and, for good measure, the environment the engine sets for it).
+fn visible(cmd: &tokio::process::Command) -> String {
+    let c = cmd.as_std();
+    let mut v: Vec<String> = c
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    for (k, val) in c.get_envs() {
+        v.push(format!(
+            "{}={}",
+            k.to_string_lossy(),
+            val.map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+    }
+    v.join("\n")
+}
+
+/// No part of a site's address or key is in the command ffmpeg is started with: one site or
+/// several (the tee muxer), over a private socket or a loopback port. ffmpeg gets the relay's
+/// socket instead.
+#[tokio::test]
+async fn ffmpegs_command_line_never_holds_a_site_or_its_key() {
+    let hidden = [
+        ARGV_KEY,
+        "pass-word-9",
+        "streamer",
+        "custom-name-77",
+        "tok-en-55",
+        "ingest.example.net",
+        "live-video.net",
+        "rtmp",
+    ];
+    for unix in [true, false] {
+        for n in [1usize, 2] {
+            let dests: Vec<Dest> = argv_dests().into_iter().rev().take(n).collect();
+            let r = Run::new(dests, 160, ffmpeg().into(), Timing::default());
+            let idx: Vec<usize> = (0..n).collect();
+            let (cmd, relays, outs, _place) =
+                ffmpeg_command(&r, &argv_session(), &idx, &ffmpeg(), unix).unwrap();
+            let seen = visible(&cmd);
+            for h in hidden {
+                assert!(!seen.contains(h), "{h} is in ffmpeg's command: {seen}");
+            }
+            for s in r.secrets() {
+                assert!(
+                    !seen.contains(&s),
+                    "a secret is in ffmpeg's command: {seen}"
+                );
+            }
+            // Each site has a relay, and ffmpeg writes to it.
+            assert_eq!(relays.iter().flatten().count(), n);
+            for (o, relay) in outs.iter().zip(relays.iter().flatten()) {
+                assert_eq!(o.url, relay.url);
+                assert!(seen.contains(&o.url), "{seen}");
+                let local = if unix && cfg!(unix) {
+                    "unix:"
+                } else {
+                    "tcp://127.0.0.1:"
+                };
+                assert!(o.url.starts_with(local), "{}", o.url);
+            }
+        }
+    }
+}
+
+/// The same from the other side: what the started process itself was given (a pretend ffmpeg
+/// that writes its arguments and environment down), and what the run then shows and logs.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_started_ffmpeg_was_given_no_key_and_nothing_shows_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let _turn = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    let dir = tmp_dir("golive-argv");
+    let s = TestSession::start("10.0.77.1", StreamConfig::default());
+    let seen = dir.join("seen");
+    let program = dir.join("fake-ffmpeg");
+    // It also prints what a real ffmpeg would if it had been given the address: the log and
+    // the status must scrub it.
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n{{ for a in \"$@\"; do echo \"arg: $a\"; done; env; }} > '{}'\n\
+             echo '[rtmp @ 0x1] [error] Cannot open connection {ARGV_CUSTOM}' >&2\n\
+             echo '[flv @ 0x2] [error] publishing to app/{ARGV_KEY} failed' >&2\n\
+             exec sleep 300\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ff = FfmpegCmd {
+        program,
+        lib_dir: None,
+    };
+    let timing = Timing {
+        stop_grace: Duration::from_millis(300),
+        ..Timing::default()
+    };
+    let r = start_run_with(argv_dests(), 160, ff, timing).unwrap();
+    wait_for(&r, 10, "ffmpeg's log", |v| {
+        v["log"].as_array().is_some_and(|l| l.len() >= 2)
+    })
+    .await;
+    let given = std::fs::read_to_string(&seen).unwrap();
+    assert!(given.contains("arg: -f"), "{given}");
+    let status = r.status().to_string();
+    let diag = diag_summary().to_string();
+    let logged = crate::engine_log::tail_since(0)
+        .into_iter()
+        .map(|e| e.msg)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(status.contains("Cannot open connection ••••"), "{status}");
+    for (what, text) in [
+        ("ffmpeg's arguments and environment", &given),
+        ("the status", &status),
+        ("the diagnostics", &diag),
+        ("the engine log", &logged),
+    ] {
+        for h in [ARGV_KEY, "pass-word-9", "custom-name-77", "tok-en-55"] {
+            assert!(!text.contains(h), "{h} is in {what}: {text}");
+        }
+    }
+    r.request_stop();
+    wait_for(&r, 10, "ended", |v| {
+        v["phase"] == "ended" || v["phase"] == "failed"
+    })
+    .await;
+    s.end();
+    let _ = std::fs::remove_dir_all(&dir);
 }

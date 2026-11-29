@@ -128,13 +128,18 @@ impl SourceFs for RemoteSourceFs {
                 )));
             }
         }
+        // A test's server fails on purpose: its retries do not wait.
+        #[cfg(test)]
+        let backoff = Backoff::instant();
+        #[cfg(not(test))]
+        let backoff = Backoff::standard();
         let file = super::pool::retrying(
             Arc::clone(&self.pool),
             Arc::clone(&self.store),
             self.id.clone(),
             path,
             file,
-            Backoff::standard(),
+            backoff,
         );
         Ok(Box::new(Reader {
             handle: self.handle.clone(),

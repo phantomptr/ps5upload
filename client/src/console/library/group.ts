@@ -275,3 +275,79 @@ export function filterGroups(list: GameGroup[], query: string): GameGroup[] {
 export function newestUpdate(g: GameGroup): string {
   return g.parts.find((p) => p.role === "update")?.entry.version ?? "";
 }
+
+/* ---- which place, which platform (#1003) ---- */
+
+/** Every place at once. */
+export const ALL_PLACES = "all";
+
+export type PlatformFilter = "all" | "ps4" | "ps5";
+
+/** A place the Library can be narrowed to. */
+export interface Place {
+  /** ALL_PLACES, a source's id ("console", a share's), or "console:<drive>" for one drive of this console. */
+  id: string;
+  kind: "all" | "console" | "drive" | "share";
+  /** A share's name; "" for the others (the page names them in its language). */
+  name: string;
+  /** A drive's top folder ("/data", "/mnt/usb0"); "" for the others. */
+  path: string;
+}
+
+/** The drive a path on this console is on: "/mnt/usb0" for "/mnt/usb0/homebrew/x", "/data" for "/data/x". */
+export function driveOf(path: string): string {
+  const m = /^\/mnt\/[^/]+/.exec(path);
+  if (m) return m[0];
+  return /^\/[^/]+/.exec(path)?.[0] ?? "";
+}
+
+/** The one-drive place an entry on this console belongs to ("console:/mnt/usb0"); a share's entry belongs to its share. */
+export function placeOf(e: Pick<Entry, "source" | "path">): string {
+  return e.source === CONSOLE_SOURCE ? `${CONSOLE_SOURCE}:${driveOf(e.path)}` : e.source;
+}
+
+/**
+ * The places to choose from: all, this console, each of its drives that holds a game (only when
+ * more than one does: with one, "this console" is that drive), then each share.
+ */
+export function placesOf(sources: readonly { id: string; name: string }[], entries: readonly Entry[]): Place[] {
+  const out: Place[] = [{ id: ALL_PLACES, kind: "all", name: "", path: "" }];
+  const drives: string[] = [];
+  for (const e of entries) {
+    if (e.source !== CONSOLE_SOURCE) continue;
+    const d = driveOf(e.path);
+    if (d && !drives.includes(d)) drives.push(d);
+  }
+  drives.sort();
+  for (const s of sources) {
+    if (s.id !== CONSOLE_SOURCE) {
+      out.push({ id: s.id, kind: "share", name: s.name, path: "" });
+      continue;
+    }
+    out.push({ id: s.id, kind: "console", name: "", path: "" });
+    if (drives.length > 1) for (const d of drives) out.push({ id: `${CONSOLE_SOURCE}:${d}`, kind: "drive", name: "", path: d });
+  }
+  return out;
+}
+
+/** The entries kept in `place` (all of them for ALL_PLACES). */
+export function entriesIn(entries: Entry[], place: string): Entry[] {
+  if (place === ALL_PLACES) return entries;
+  return entries.filter((e) => e.source === place || placeOf(e) === place);
+}
+
+/**
+ * "ps4" or "ps5" for a game: what the scan read from the package or folder (a PS5 package's own
+ * header, else the title id it carries), and for a game the scan could not tell, its title id
+ * (CUSA is a PS4 title, PPSA a PS5 one). "" when neither says: such a game shows under "all" only.
+ */
+export function platformOf(g: Pick<GameGroup, "platform" | "titleId">): "ps4" | "ps5" | "" {
+  if (g.platform === "ps4" || g.platform === "ps5") return g.platform;
+  if (g.titleId.startsWith("CUSA")) return "ps4";
+  if (g.titleId.startsWith("PPSA")) return "ps5";
+  return "";
+}
+
+export function filterPlatform(list: GameGroup[], platform: PlatformFilter): GameGroup[] {
+  return platform === "all" ? list : list.filter((g) => platformOf(g) === platform);
+}

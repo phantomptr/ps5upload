@@ -291,9 +291,26 @@ fn extract_file<R: Read + Seek>(
     if let Some(parent) = path.parent() {
         create_dir_all(parent).map_err(Ufs2Error::Io)?;
     }
-    let tmp = path.with_extension("ffpkg-tmp");
+    // A name of its own beside the file, made new: `<stem>.ffpkg-tmp` was one name for every
+    // file of a folder with that stem (`a.bin`, `a.dat`), and a file really called that (in the
+    // image, or the user's in the folder) was written over and then renamed away.
+    let tmp = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(
+            ".{}-{}.ffpkg-tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        path.with_file_name(name)
+    };
     let copied = (|| {
-        let mut f = std::fs::File::create(&tmp).map_err(Ufs2Error::Io)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(Ufs2Error::Io)?;
         let mut off = 0u64;
         while off < inode.size {
             let chunk = img.read_range(inode, off, FFPKG_EXTRACT_CHUNK)?;
@@ -2617,6 +2634,46 @@ mod tests {
             extract_file(&mut img, &small, &dest.join("ok.bin")).unwrap(),
             8192
         );
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    /// A file is extracted through a temporary name of its own. `<stem>.ffpkg-tmp` was shared
+    /// by every file with that stem, so a file really named that (extracted a moment before, or
+    /// the user's own in the folder) was written over and renamed away.
+    #[test]
+    fn extracting_a_file_never_takes_another_files_name_as_its_temporary_one() {
+        let mut img = looping_root(&[]);
+        let file = |size| ufs2::Inode {
+            number: 9,
+            mode: 0x81a4,
+            size,
+            direct: [0; 12],
+            indirect: [0; 3],
+            mtime: 0,
+        };
+        let dest = tempdir().join("tmp-name");
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::create_dir_all(&dest).unwrap();
+        // The image's own file of that name, then one with the same stem.
+        extract_file(&mut img, &file(4096), &dest.join("a.ffpkg-tmp")).unwrap();
+        extract_file(&mut img, &file(8192), &dest.join("a.bin")).unwrap();
+        assert_eq!(std::fs::metadata(dest.join("a.bin")).unwrap().len(), 8192);
+        assert_eq!(
+            std::fs::metadata(dest.join("a.ffpkg-tmp")).unwrap().len(),
+            4096,
+            "the file named like the old temporary name was replaced"
+        );
+        // Nothing else is left in the folder, after a copy that fails too.
+        let mut bad = file(8192);
+        bad.direct[0] = u64::MAX / 4;
+        let _ = extract_file(&mut img, &bad, &dest.join("b.bin"));
+        let mut names: Vec<String> = std::fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "b.bin")
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.bin", "a.ffpkg-tmp"]);
         let _ = std::fs::remove_dir_all(&dest);
     }
 

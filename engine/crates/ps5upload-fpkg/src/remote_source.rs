@@ -11,7 +11,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::source::{is_junk, SourceFile, SourceTree};
 use crate::{format_err, Error, ReadSeek, Result};
@@ -25,6 +25,133 @@ pub trait RemoteFiles: Send + Sync {
     fn list(&self, dir: &str) -> std::io::Result<Vec<(String, bool, u64)>>;
     /// Where the files are, for logs ("server NAS").
     fn label(&self) -> String;
+}
+
+/// [`RemoteFiles`] that remembers whether reaching them ever failed: an open, a stat, a listing
+/// or a read that returned an error, or a read that ended before the file did.
+///
+/// What a read-back needs to tell "these bytes are not what was written" from "the bytes could
+/// not be fetched". The image readers do not keep that apart (several fold a failed read into
+/// their own "this image is damaged" error), and an image that took hours to write must never
+/// be removed for a dropped connection. With this around the files, a check that failed while
+/// [`Watched::trouble`] is set could not be made; one that failed with nothing set read every
+/// byte it asked for and found them wrong.
+pub struct Watched {
+    inner: Arc<dyn RemoteFiles>,
+    trouble: Arc<Mutex<Option<String>>>,
+}
+
+impl Watched {
+    pub fn new(inner: Arc<dyn RemoteFiles>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            trouble: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    /// The first failure to reach the files since this was made, if there was one.
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+fn note(trouble: &Mutex<Option<String>>, what: String) {
+    trouble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert(what);
+}
+
+impl RemoteFiles for Watched {
+    fn open(&self, path: &str) -> std::io::Result<Box<dyn ReadSeek>> {
+        match self.inner.open(path) {
+            Ok(inner) => Ok(Box::new(WatchedReader {
+                inner,
+                pos: 0,
+                path: path.to_string(),
+                files: Arc::clone(&self.inner),
+                trouble: Arc::clone(&self.trouble),
+            })),
+            Err(e) => {
+                note(&self.trouble, format!("opening {path}: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    fn stat(&self, path: &str) -> std::io::Result<(u64, bool)> {
+        self.inner.stat(path).inspect_err(|e| {
+            note(&self.trouble, format!("looking at {path}: {e}"));
+        })
+    }
+
+    fn list(&self, dir: &str) -> std::io::Result<Vec<(String, bool, u64)>> {
+        self.inner.list(dir).inspect_err(|e| {
+            note(&self.trouble, format!("listing {dir}: {e}"));
+        })
+    }
+
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+}
+
+struct WatchedReader {
+    inner: Box<dyn ReadSeek>,
+    pos: u64,
+    path: String,
+    files: Arc<dyn RemoteFiles>,
+    trouble: Arc<Mutex<Option<String>>>,
+}
+
+impl Read for WatchedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.inner.read(buf) {
+            Ok(0) if !buf.is_empty() => {
+                // The end, or a connection that stopped giving bytes: the file's size says which
+                // (and when it cannot be asked, nothing was proven either).
+                match self.files.stat(&self.path) {
+                    Ok((size, _)) if self.pos >= size => {}
+                    Ok((size, _)) => note(
+                        &self.trouble,
+                        format!(
+                            "reading {}: it ended at {} of its {size} bytes",
+                            self.path, self.pos
+                        ),
+                    ),
+                    Err(e) => note(&self.trouble, format!("reading {}: {e}", self.path)),
+                }
+                Ok(0)
+            }
+            Ok(n) => {
+                self.pos += n as u64;
+                Ok(n)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(e),
+            Err(e) => {
+                note(&self.trouble, format!("reading {}: {e}", self.path));
+                Err(e)
+            }
+        }
+    }
+}
+
+impl Seek for WatchedReader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        match self.inner.seek(to) {
+            Ok(pos) => {
+                self.pos = pos;
+                Ok(pos)
+            }
+            Err(e) => {
+                note(&self.trouble, format!("reading {}: {e}", self.path));
+                Err(e)
+            }
+        }
+    }
 }
 
 /// Resolves a `remote://…` or `ps5://…` path to the files it names and the path on them.

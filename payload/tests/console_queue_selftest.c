@@ -91,7 +91,13 @@ static void test_waits_for_the_console(void) {
     b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "", 2);
     CHECK((long)next_id() == a);
     /* the PC app is installing something: A waits, first in line, and holds B */
-    cq_wait((uint32_t)a, "pkg_install_busy", 5000);
+    CHECK(cq_wait((uint32_t)a, "pkg_install_busy", 5000) == 0);
+    {
+        /* what the caller needs to clean up after a stop while it waits: the item as it is */
+        cq_item_t it;
+        CHECK(cq_get((uint32_t)a, &it) == 1 && it.state == CQ_PENDING && (long)it.id == a && !strcmp(it.src, "/data/pkg/A.pkg"));
+        CHECK(cq_get(9999, &it) == 0);
+    }
     {
         cq_item_t it;
         CHECK(cq_take_next(&it, 100, 4999) == 0);
@@ -105,7 +111,8 @@ static void test_waits_for_the_console(void) {
     {
         char job[CQ_JOB_MAX];
         CHECK(cq_cancel((uint32_t)b, job) == 2);
-        cq_wait((uint32_t)b, "pkg_install_busy", 1);
+        /* ...and says so, for the caller to remove what the item had staged */
+        CHECK(cq_wait((uint32_t)b, "pkg_install_busy", 1) == 1);
         CHECK(next_id() == 0);
     }
 }

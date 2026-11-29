@@ -13,7 +13,9 @@
  *   reconnect is retried after reconnecting (COPY_RETRIES times, waits 1 s, 2 s, 4 s), carrying on
  *   from the same offset; then the copy fails with that error.
  * - Links and other special entries are skipped. Folder trees deeper than COPY_MAX_DEPTH are refused.
- * - Buffers are bounded: one chunk of at most COPY_CHUNK_MAX, on the heap. */
+ * - Buffers are bounded: COPY_PIPE_DEPTH chunks of at most COPY_CHUNK_MAX each, on the heap.
+ * - A file longer than COPY_PIPE_AFTER chunks is read by a second thread while this one writes
+ *   (#1001); the same rules hold, and a copy that cannot have that thread goes on without it. */
 #ifndef PS5UPLOAD_SMBD_COPY_H
 #define PS5UPLOAD_SMBD_COPY_H
 
@@ -23,6 +25,9 @@
 #define COPY_CHUNK_MAX (4u * 1024u * 1024u)
 #define COPY_MAX_DEPTH 48
 #define COPY_RETRIES 3
+#define COPY_PIPE_DEPTH 3u  /* chunks read ahead of the writer, this one's own included */
+#define COPY_PIPE_AFTER 4u  /* a file is piped once this many chunks of it are copied */
+#define COPY_READER_STACK (512u * 1024u)
 #define COPY_DIR_ENTRIES_MAX 100000u /* one folder's entries, read before it is copied */
 
 typedef enum { XK_FILE = 1, XK_DIR = 2, XK_OTHER = 3 } xkind_t;
@@ -95,6 +100,10 @@ typedef struct {
     uint64_t space_margin;
     /* Waits between reconnect tries; tests pass a no-op. NULL = sleep(seconds). */
     void (*sleep_s)(unsigned seconds);
+    /* Read and write every file on the calling thread only. */
+    int no_pipe;
+    /* Called first on the reader thread a big file gets (to name it); NULL = nothing. */
+    void (*thread_start)(void);
 } copy_opts_t;
 
 /* Copy `src_path` on `src` to `dst_path` on `dst` (the full destination name, not its folder).

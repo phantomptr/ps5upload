@@ -15,6 +15,7 @@
 //! against the packed game), then through the packs ([`read_back`]): every file of the game
 //! decoded from the volumes, CRC-checked, and hashed against the source.
 
+use crate::image_build::VerifyFailure;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -234,21 +235,43 @@ pub fn read_back(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
-    let mut game =
-        match Lz4Unpacked::open(written).map_err(|e| format!("reading the LZ4 packs back: {e}"))? {
-            Unpacking::Decoded(game) => game,
-            Unpacking::NotPacked(_) => {
-                return Err(format!(
-                    "reading the LZ4 packs back: no {} was written",
-                    config.index_name
-                ))
-            }
-        };
+    check_back(written, source, config, mode, cancel, progress).map_err(String::from)
+}
+
+/// [`read_back`], saying how a check that did not pass ended: a mismatch, or a check that could
+/// not be made because a side could not be read.
+pub fn check_back(
+    written: Box<dyn SourceTree>,
+    source: &mut dyn SourceTree,
+    config: &Config,
+    mode: VerifyMode,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, VerifyFailure> {
+    let mut game = match Lz4Unpacked::open(written)
+        .map_err(|e| VerifyFailure::reading("reading the LZ4 packs back", e))?
+    {
+        Unpacking::Decoded(game) => game,
+        Unpacking::NotPacked(_) => {
+            return Err(VerifyFailure::Mismatch(format!(
+                "reading the LZ4 packs back: no {} was written",
+                config.index_name
+            )))
+        }
+    };
     let mut got = Only::new(&mut *game, |p| !p.eq_ignore_ascii_case(ampr_index::NAME));
     let mut want = Only::new(source, |p| !replaced_by_packing(p, config));
     let files = want.files().len();
-    let checked = crate::folder_build::verify_trees(&mut got, &mut want, mode, cancel, progress)
-        .map_err(|e| format!("reading the LZ4 packs back: {e}"))?;
+    let checked = crate::folder_build::check_trees(&mut got, &mut want, mode, cancel, progress)
+        .map_err(|e| match e {
+            VerifyFailure::Mismatch(e) => {
+                VerifyFailure::Mismatch(format!("reading the LZ4 packs back: {e}"))
+            }
+            VerifyFailure::Unchecked(e) => {
+                VerifyFailure::Unchecked(format!("reading the LZ4 packs back: {e}"))
+            }
+            VerifyFailure::Cancelled => VerifyFailure::Cancelled,
+        })?;
     Ok(format!(
         "{files} files read back through the LZ4 packs, {checked}"
     ))

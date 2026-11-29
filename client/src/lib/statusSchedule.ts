@@ -28,6 +28,14 @@ export const UP_MISS_THRESHOLD = 3;
 /** The pauses between them: a busy helper (a long scan) gets several seconds to answer. */
 export const UP_MISS_DELAYS_MS = [3_000, 5_000];
 
+/** Failed checks in a row after which a console that is not the selected one is asked less
+ *  often: about a minute of not answering. Each check of a console that is switched off costs
+ *  the engine several seconds, and someone with a dozen saved consoles has most of them off. */
+export const DOWN_SLOW_AFTER = 6;
+/** How often such a console is asked. Coming back to the window, a network change and a wake
+ *  still ask at once (AppShell's recheck), and the selected console keeps {@link STATUS_POLL_MS}. */
+export const DOWN_SLOW_POLL_MS = 30_000;
+
 /** While the engine is still starting, ask again after this long. */
 export const ENGINE_STARTING_RETRY_MS = 1_000;
 /** A check the engine could not answer (or the helper was only slow): the first pause before
@@ -78,6 +86,8 @@ export function nextCheckDelay(s: {
   transferring?: boolean;
   /** A wake (or a network change) asked for quick checks of this console until this time. */
   wakeUntil?: number;
+  /** The console the app is on: always asked at the normal pace. */
+  selected?: boolean;
   now?: number;
 }): number {
   const now = s.now ?? Date.now();
@@ -91,6 +101,7 @@ export function nextCheckDelay(s: {
     // Confirming checks, while the failure is not yet believed.
     if (s.status === "unknown") delay = CONFIRM_DELAYS_MS[s.streak - 1] ?? STATUS_POLL_MS;
     else if (s.status === "up") delay = UP_MISS_DELAYS_MS[s.streak - 1] ?? STATUS_POLL_MS;
+    else if (s.status === "down" && !s.selected && s.streak >= DOWN_SLOW_AFTER) delay = DOWN_SLOW_POLL_MS;
   }
   return waking ? Math.min(delay, WAKE_POLL_MS) : delay;
 }

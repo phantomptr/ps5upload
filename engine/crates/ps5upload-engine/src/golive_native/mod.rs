@@ -23,6 +23,7 @@
 mod amf;
 pub(crate) mod audio;
 mod flv;
+pub(crate) mod relay;
 mod rtmp;
 
 #[cfg(target_os = "android")]
@@ -79,6 +80,8 @@ struct SinkEnd {
     media_s: f64,
     ran: Duration,
     detail: String,
+    /// Its queue closed (the run stopped) rather than the site failing.
+    stopped: bool,
 }
 
 enum SinkEvent {
@@ -147,6 +150,7 @@ async fn sink(cfg: SinkCfg, mut rx: mpsc::Receiver<Arc<Tag>>, live: impl Fn()) -
         media_s: media_ms as f64 / 1000.0,
         ran: started.elapsed(),
         detail: e.to_string(),
+        stopped: false,
     };
     let Some(url) = rtmp::parse_url(&cfg.url) else {
         return end(
@@ -184,6 +188,7 @@ async fn sink(cfg: SinkCfg, mut rx: mpsc::Receiver<Arc<Tag>>, live: impl Fn()) -
                         media_s: media_ms as f64 / 1000.0,
                         ran: started.elapsed(),
                         detail: "stopped".into(),
+                        stopped: true,
                     };
                 };
                 // Times start at this site's first keyframe (its configuration comes with it).
@@ -531,6 +536,37 @@ pub(super) async fn run(
             ..Default::default()
         },
     }
+}
+
+/// The relay for ffmpeg's output `n` of a run: site `i`, with the same onMetaData and limits a
+/// site gets from the native run. ffmpeg's sound is always stereo.
+pub(super) fn relay_for(
+    place: &relay::Place,
+    n: usize,
+    r: &Run,
+    i: usize,
+    session: &crate::rp_stream_api::live_feed::SessionInfo,
+) -> std::io::Result<relay::Relay> {
+    let hevc = session.codec != "h264";
+    let meta = Arc::new(flv::metadata(&flv::MetaInfo {
+        width: session.width,
+        height: session.height,
+        fps: session.fps,
+        video_kbps: session.bitrate_kbps,
+        hevc,
+        audio_kbps: r.audio_kbps,
+        channels: 2,
+    }));
+    place.relay(
+        n,
+        r.dests[i].preset.name,
+        SinkCfg {
+            url: r.dests[i].out.url.clone(),
+            meta,
+            connect_limit: r.timing.connect_stall_after,
+            write_limit: r.timing.stall_after,
+        },
+    )
 }
 
 /// Go live without ffmpeg is what this engine streams with: always on a phone, and on a computer

@@ -122,6 +122,7 @@ impl Loopback {
             files: Arc::new(ShareFiles(self.share())),
             remove: &remove,
             room: None,
+            data: Some(self.dir.join("data")),
         };
         f(&target)
     }
@@ -642,5 +643,226 @@ async fn a_ffpfsc_goes_on_after_a_dropped_connection() {
     assert!(
         got == want,
         "the resumed .ffpfsc differs from the local build"
+    );
+}
+
+/// The console's files with a connection that fails: the next `fail` reads return an error, and
+/// with `flip` every byte past the first 2 MiB of a file reads back wrong (with no error at all).
+struct Flaky {
+    inner: ShareFiles,
+    fail: Arc<std::sync::atomic::AtomicUsize>,
+    flip: bool,
+}
+
+struct FlakyReader {
+    inner: Box<dyn ReadSeek>,
+    fail: Arc<std::sync::atomic::AtomicUsize>,
+    /// Bytes from here on read back wrong.
+    flip_from: Option<u64>,
+    pos: u64,
+}
+
+impl io::Read for FlakyReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let failing = self
+            .fail
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
+        if failing {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "the connection to the console dropped (test)",
+            ));
+        }
+        let n = self.inner.read(buf)?;
+        if let Some(from) = self.flip_from {
+            for (i, b) in buf[..n].iter_mut().enumerate() {
+                if self.pos + i as u64 >= from {
+                    *b ^= 0xFF;
+                }
+            }
+        }
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for FlakyReader {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.pos = self.inner.seek(to)?;
+        Ok(self.pos)
+    }
+}
+
+impl RemoteFiles for Flaky {
+    fn open(&self, path: &str) -> io::Result<Box<dyn ReadSeek>> {
+        let size = self.inner.stat(path)?.0;
+        Ok(Box::new(FlakyReader {
+            inner: self.inner.open(path)?,
+            fail: self.fail.clone(),
+            flip_from: self.flip.then_some(size.min(2 << 20)),
+            pos: 0,
+        }))
+    }
+    fn stat(&self, path: &str) -> io::Result<(u64, bool)> {
+        self.inner.stat(path)
+    }
+    fn list(&self, dir: &str) -> io::Result<Vec<(String, bool, u64)>> {
+        self.inner.list(dir)
+    }
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+}
+
+/// [`stream`], with the console's files read through [`Flaky`].
+fn stream_flaky(
+    lb: &Loopback,
+    src: &Path,
+    path: &str,
+    fail: usize,
+    flip: bool,
+) -> anyhow::Result<Streamed> {
+    let c = cfg();
+    let cancel = c.cancel.clone().unwrap();
+    let mut tree = FolderSource::open(src).unwrap();
+    tokio::task::block_in_place(|| {
+        lb.with_target(&c, path, |t| {
+            let flaky = ConsoleTarget {
+                console: t.console.clone(),
+                path: t.path.clone(),
+                send: t.send,
+                files: Arc::new(Flaky {
+                    inner: ShareFiles(lb.share()),
+                    fail: Arc::new(std::sync::atomic::AtomicUsize::new(fail)),
+                    flip,
+                }),
+                remove: t.remove,
+                room: None,
+                data: t.data.clone(),
+            };
+            stream_to_console(
+                ImageFormat::Exfat,
+                None,
+                Some(TIME),
+                "",
+                &mut tree,
+                &flaky,
+                VerifyMode::Full,
+                DEFAULT_VERIFY_CHUNK,
+                &cancel,
+                &mut |_, _, _| {},
+            )
+        })
+    })
+}
+
+/// The connection drops while the image is read back and stays away: the image is whole on the
+/// console and nothing is known against it, so it stays (it used to be deleted as if its bytes
+/// were wrong). Starting the same conversion again checks the image that is there, without
+/// sending it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_back_that_cannot_be_made_keeps_the_image_and_is_made_next_time() {
+    let lb = Loopback::start("unchecked", None).await;
+    let src = game(&lb.dir, 3 << 20);
+    let want = local_build(&src, ImageFormat::Exfat, &lb.dir.join("local.exfat"));
+    let path = "dst/G.exfat";
+    let data = lb.dir.join("data");
+    let e = stream_flaky(&lb, &src, path, usize::MAX, false)
+        .err()
+        .expect("an image that could not be read back is not reported as checked");
+    let said = format!("{e:#}");
+    assert!(
+        said.contains("was written to the PS5 but could not be checked")
+            && said.contains("It is kept there")
+            && said.contains("the connection to the console dropped"),
+        "{said}"
+    );
+    assert!(
+        std::fs::read(lb.share().join(path)).unwrap() == want,
+        "the image was removed or changed"
+    );
+    assert!(console_written(Some(&data), "127.0.0.1", path));
+
+    // Again, with the console reachable: checked where it is, every byte, nothing sent.
+    let r = stream_flaky(&lb, &src, path, 0, false).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(r.passes, 0, "the image was sent again");
+    assert_eq!(r.transfer.bytes_sent, 0);
+    assert!(
+        r.built.detail.contains("already on the PS5"),
+        "{}",
+        r.built.detail
+    );
+    assert!(std::fs::read(lb.share().join(path)).unwrap() == want);
+}
+
+/// A connection that drops during the read-back and comes back: the check is made again within
+/// the job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_back_cut_off_once_is_made_again_within_the_job() {
+    let lb = Loopback::start("recheck", None).await;
+    let src = game(&lb.dir, 3 << 20);
+    let want = local_build(&src, ImageFormat::Exfat, &lb.dir.join("local.exfat"));
+    let path = "dst/G.exfat";
+    let r = stream_flaky(&lb, &src, path, 2, false).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(r.passes, 1);
+    assert!(std::fs::read(lb.share().join(path)).unwrap() == want);
+}
+
+/// Bytes that read back wrong, with every read answered: that is a mismatch, and the image goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn bytes_that_read_back_wrong_still_remove_the_image() {
+    let lb = Loopback::start("mismatch", None).await;
+    let src = game(&lb.dir, 3 << 20);
+    let path = "dst/G.exfat";
+    let e = stream_flaky(&lb, &src, path, 0, true)
+        .err()
+        .expect("a damaged image fails its read-back");
+    assert!(
+        format!("{e:#}").contains("it was removed from the PS5"),
+        "{e:#}"
+    );
+    assert!(!lb.share().join(path).exists());
+    assert!(!console_written(
+        Some(&lb.dir.join("data")),
+        "127.0.0.1",
+        path
+    ));
+}
+
+/// The note of an unchecked image never lets another file be removed: something else under the
+/// name (even at the same size) fails the check and is left as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_file_under_an_unchecked_images_name_is_left_alone() {
+    let lb = Loopback::start("notours", None).await;
+    let src = game(&lb.dir, 3 << 20);
+    let path = "dst/G.exfat";
+    stream_flaky(&lb, &src, path, usize::MAX, false)
+        .err()
+        .expect("not checked");
+    let there = lb.share().join(path);
+    let size = std::fs::metadata(&there).unwrap().len() as usize;
+    std::fs::write(&there, vec![7u8; size]).unwrap();
+    let e = stream_flaky(&lb, &src, path, 0, false)
+        .err()
+        .expect("another file is not this image");
+    let said = format!("{e:#}");
+    assert!(said.contains("it was left as it is"), "{said}");
+    assert!(std::fs::read(&there).unwrap() == vec![7u8; size]);
+    // A different size: refused as any name that is taken.
+    stream_flaky(&lb, &src, "dst/H.exfat", usize::MAX, false)
+        .err()
+        .expect("not checked");
+    std::fs::write(lb.share().join("dst/H.exfat"), b"mine").unwrap();
+    let e = stream_flaky(&lb, &src, "dst/H.exfat", 0, false)
+        .err()
+        .expect("a name that is taken");
+    assert!(
+        format!("{e:#}").contains("already exists on the PS5"),
+        "{e:#}"
+    );
+    assert_eq!(
+        std::fs::read(lb.share().join("dst/H.exfat")).unwrap(),
+        b"mine"
     );
 }

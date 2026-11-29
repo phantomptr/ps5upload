@@ -1856,3 +1856,19 @@ code {
 .fold[open] > .fold-sum {
   order: 1;
 }
+
+/* The narrowest phones (320px): the logo alone, so the header's buttons fit and the page never
+   scrolls sideways. The name stays for screen readers. */
+@media (max-width: 359px) {
+  .top-row {
+    gap: 8px;
+  }
+  .brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

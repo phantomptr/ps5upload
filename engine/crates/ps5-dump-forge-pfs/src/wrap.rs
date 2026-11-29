@@ -196,6 +196,9 @@ pub struct Resume<'a> {
     /// Told `(blocks, bytes)` once the first `blocks` blocks are durable in the output, which
     /// holds `bytes` for certain. An error stops the build.
     pub saved: &'a (dyn Fn(u64, u64) -> io::Result<()> + Sync),
+    /// Asked after each block: true makes a checkpoint of what is written now, without waiting
+    /// for `every` (the program is stopping, and `saved` then ends the build).
+    pub now: &'a (dyn Fn() -> bool + Sync),
 }
 
 /// [`wrap`] going on from `resume.blocks` blocks a crashed build stored in `out`, and saving
@@ -768,7 +771,10 @@ impl BlockOut for FileOut<'_, '_> {
     fn block(&mut self, bytes: &[u8], offsets: &[u64]) -> io::Result<()> {
         self.out.write_all(bytes)?;
         self.since += bytes.len() as u64;
-        if let Some(r) = self.resume.filter(|r| self.since >= r.every) {
+        if let Some(r) = self
+            .resume
+            .filter(|r| self.since >= r.every || (self.since > 0 && (r.now)()))
+        {
             self.since = 0;
             let blocks = offsets.len() as u64 - 1;
             checkpoint(
@@ -1411,6 +1417,7 @@ mod tests {
             blocks: 0,
             every: 3 * BLOCK,
             saved: &|_, _| Ok(()),
+            now: &|| false,
         };
         make(3, &d.join("synced"), Some(&synced)).unwrap();
         assert!(std::fs::read(d.join("synced")).unwrap() == want);
@@ -1429,6 +1436,7 @@ mod tests {
             blocks: 0,
             every: 4 * BLOCK,
             saved: &stop,
+            now: &|| false,
         };
         assert!(make(4, &path, Some(&crash)).is_err());
         let (blocks, bytes) = *last.lock().unwrap();
@@ -1438,6 +1446,7 @@ mod tests {
             blocks,
             every: 4 * BLOCK,
             saved: &|_, _| Ok(()),
+            now: &|| false,
         };
         make(4, &path, Some(&go_on)).unwrap();
         assert!(std::fs::read(&path).unwrap() == want, "the same file");
@@ -1447,6 +1456,7 @@ mod tests {
             blocks: n / BLOCK + 5,
             every: 4 * BLOCK,
             saved: &|_, _| Ok(()),
+            now: &|| false,
         };
         assert!(make(4, &path, Some(&damaged)).is_err());
         let _ = std::fs::remove_dir_all(&d);

@@ -25,10 +25,40 @@ export function engineDiagnose(): Promise<EngineDiagnosis> {
   return invoke<EngineDiagnosis>("engine_diagnose");
 }
 
+/** Which button asked for a restart; the shell writes it to the engine log (#1002). */
+export type EngineRestartSource = "restart_button" | "settings";
+
 /** Stops and starts the app's engine (on a phone: starts the engine inside the app again, or
- *  makes it listen again). Resolves with where it now listens. */
-export function engineRestart(): Promise<string> {
-  return invoke<string>("engine_restart");
+ *  makes it listen again). Resolves with where it now listens. Ends whatever the engine is
+ *  running: ask first (lib/engineRestartGuard). */
+export function engineRestart(source: EngineRestartSource): Promise<string> {
+  return invoke<string>("engine_restart", { source });
+}
+
+/** One thing the engine is working on. */
+export interface EngineWorkItem {
+  id: string;
+  /** `upload`, `download`, `install`, `share`, or `job` (a conversion, a build…). */
+  kind: string;
+  label: string;
+}
+
+/** What the engine is running, asked through the shell (engine_running_work). */
+export interface EngineRunningWork {
+  answering: boolean;
+  active: EngineWorkItem[];
+}
+
+const NO_WORK: EngineRunningWork = { answering: false, active: [] };
+
+/** Never rejects: an engine (or shell) that cannot say is one that is not answering. */
+export async function engineRunningWork(): Promise<EngineRunningWork> {
+  try {
+    const w = await invoke<EngineRunningWork>("engine_running_work");
+    return { answering: w?.answering === true, active: Array.isArray(w?.active) ? w.active : [] };
+  } catch {
+    return NO_WORK;
+  }
 }
 
 /** The cause, in words, of an unreachable engine. Picked from what was measured, never

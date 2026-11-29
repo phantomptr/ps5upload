@@ -507,6 +507,53 @@ fn a_build_never_overwrites_an_existing_package() {
     assert_eq!(std::fs::read(&first.path).unwrap(), original);
 }
 
+/// A file takes the package's name while the package is being made: the finished, checked
+/// package is kept under its `.partial` name (hours of work), not removed with the error.
+#[test]
+fn a_package_whose_name_was_taken_meanwhile_is_kept() {
+    use ps5upload_fpkg::build::{BuildControl, Stage};
+    let source_dir = TempDir::new("taken-source");
+    let named = TempDir::new("taken-name");
+    let out = TempDir::new("taken-out");
+    write_tree(source_dir.path());
+    let name = build::build(
+        &BuildRequest::new(source_dir.path(), named.path()),
+        &mut |_| {},
+    )
+    .unwrap()
+    .path
+    .file_name()
+    .unwrap()
+    .to_owned();
+    let taken = out.path().join(&name);
+    let request = BuildRequest::new(source_dir.path(), out.path());
+    let mut on_stage = |s: Stage| {
+        if s == Stage::Verify {
+            std::fs::write(&taken, b"someone else's file").unwrap();
+        }
+    };
+    let mut control = BuildControl {
+        stage: Some(&mut on_stage),
+        ..BuildControl::default()
+    };
+    let error = build::build_controlled(&request, &mut |_| {}, &mut control)
+        .err()
+        .unwrap()
+        .to_string();
+    let _ = control;
+    let partial = out
+        .path()
+        .join(format!("{}.partial", name.to_string_lossy()));
+    assert!(error.contains("kept"), "{error}");
+    assert!(
+        partial.is_file(),
+        "the finished package was removed: {error}"
+    );
+    assert!(ps5upload_fpkg::verify::written_in_full(&partial));
+    assert!(ps5upload_fpkg::finish::is_kept(&partial));
+    assert_eq!(std::fs::read(&taken).unwrap(), b"someone else's file");
+}
+
 /// #1002: a build that stopped during its read-back left a whole package under its `.partial`
 /// name. It is told from one that stopped while writing, and checking it alone finishes it.
 #[test]

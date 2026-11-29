@@ -80,6 +80,32 @@ export function initialSelection(rows: readonly SyncRow[]): Set<string> {
   return new Set(rows.filter((r) => defaultDirection(r) !== null).map((r) => r.key));
 }
 
+/** The ticks and the picked directions after the list is read again. A save that stands as it
+ *  did keeps what the user chose for it (unticked, or the side picked to keep); one that is new
+ *  or changed meanwhile gets the usual start. Reading the list again (after Leave out, or a
+ *  first copy, of another game) ticked every save again and dropped the picks, and Sync then
+ *  sent what had been unticked. */
+export function carriedChoices(
+  before: readonly SyncRow[] | null,
+  selected: ReadonlySet<string>,
+  picks: Readonly<Record<string, SyncDirection | undefined>>,
+  after: readonly SyncRow[],
+): { selected: Set<string>; picks: Record<string, SyncDirection | undefined> } {
+  const usual = initialSelection(after);
+  if (!before) return { selected: usual, picks: {} };
+  const was = new Map(before.map((r) => [r.key, r.status]));
+  const out = { selected: new Set<string>(), picks: {} as Record<string, SyncDirection | undefined> };
+  for (const r of after) {
+    if (was.get(r.key) !== r.status) {
+      if (usual.has(r.key)) out.selected.add(r.key);
+      continue;
+    }
+    if (selected.has(r.key)) out.selected.add(r.key);
+    if (picks[r.key]) out.picks[r.key] = picks[r.key];
+  }
+  return out;
+}
+
 const ORDER: Record<SyncStatus, number> = {
   both_changed: 0,
   first_time: 1,

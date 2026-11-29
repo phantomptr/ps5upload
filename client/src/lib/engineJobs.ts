@@ -1,5 +1,6 @@
 import { getEngineUrl } from "../state/engine";
 import { discardBody } from "./discardBody";
+import { heardFromEngine } from "./engineUnreachable";
 
 /**
  * The engine's own list of running jobs (`GET /api/jobs`). Only its transfers are used here: an
@@ -65,7 +66,7 @@ export async function fetchRunningJobs(): Promise<RunningEngineJob[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
-    const res = await fetch(`${getEngineUrl()}/api/jobs`, { signal: controller.signal });
+    const res = heardFromEngine(await fetch(`${getEngineUrl()}/api/jobs`, { signal: controller.signal }));
     if (!res.ok) {
       await discardBody(res);
       return [];

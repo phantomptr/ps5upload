@@ -529,22 +529,32 @@ pub async fn start_handler(
             "busy: a restore is already running on this console",
         );
     }
-    let (job, prepared) = match begin_one(&state, &addr, &first).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    for t in titles.iter().skip(1) {
-        set_run(RestoreRun::new(&addr, t, "queued"));
-    }
+    // Everything from here runs in a task of its own, the first title's check and prepare
+    // included, and this request only waits for their answer. A request that goes away (the
+    // app closed, a timeout) drops this handler where it waits; run here, that left the
+    // console marked busy with nobody to end it, and the install slot taken, until the engine
+    // was started again. The guard ends whatever is still active when the task ends.
     let queued: Vec<String> = titles.iter().skip(1).cloned().collect();
     let st = state.clone();
-    let (job2, prepared2, rest) = (job.clone(), prepared.clone(), queued.clone());
+    let rest = queued.clone();
     let guard = BatchGuard {
         addr: addr.clone(),
         titles: titles.clone(),
     };
+    let (begun_tx, begun) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let _guard = guard;
+        let (job2, prepared2) = match begin_one(&st, &addr, &first).await {
+            Ok(v) => v,
+            Err(resp) => {
+                let _ = begun_tx.send(Err(resp));
+                return;
+            }
+        };
+        for t in &rest {
+            set_run(RestoreRun::new(&addr, t, "queued"));
+        }
+        let _ = begun_tx.send(Ok((job2.clone(), prepared2.clone())));
         let mut stuck = run_one(st.clone(), &addr, &first, job2, prepared2).await;
         for t in rest {
             if stuck {
@@ -559,8 +569,17 @@ pub async fn start_handler(
             }
         }
     });
-    Json(serde_json::json!({"ok": true, "job": job, "prepared": prepared, "queued": queued}))
-        .into_response()
+    match begun.await {
+        Ok(Ok((job, prepared))) => Json(
+            serde_json::json!({"ok": true, "job": job, "prepared": prepared, "queued": queued}),
+        )
+        .into_response(),
+        Ok(Err(resp)) => resp,
+        Err(_) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the restore could not start",
+        ),
+    }
 }
 
 /// Check, reserve the console's install slot, prepare. On a refusal the run records why and the
@@ -1181,6 +1200,57 @@ mod tests {
     /// Two starts or finishes at once on one console: only one gets the console, the other is
     /// refused without touching the first one's run; a finish that ends without a phase of its
     /// own gives the console back as it was.
+    /// The request goes away while the first title is being checked (the app closed, a
+    /// timeout): the restore's start goes on in its own task and ends, and the console is not
+    /// left marked busy for good. It used to stay busy until the engine was started again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_that_goes_away_does_not_leave_the_console_busy() {
+        // Something that takes the connection and never answers, so the request is still waiting
+        // on the console when it is dropped. (A port nothing listens on is refused at once on
+        // Linux, and the request then ends by itself before the test can drop it.)
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let addr = silent.local_addr().expect("its address").to_string();
+        let addr = addr.as_str();
+        let state: PkgInstallStateHandle = Default::default();
+        let mut request = Box::pin(start_handler(
+            State(state),
+            Json(RestoreStart {
+                addr: addr.into(),
+                title_id: Some("PPSA55560".into()),
+                title_ids: None,
+            }),
+        ));
+        // Polled until the console is reserved, then dropped as a closed connection drops it.
+        let mut reserved = false;
+        for _ in 0..5000 {
+            let answered = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(request.as_mut(), cx).is_ready())
+            })
+            .await;
+            reserved = console_busy(addr);
+            if answered || reserved {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        assert!(
+            reserved,
+            "the request ended before the console was reserved"
+        );
+        drop(request);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while console_busy(addr) && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            !console_busy(addr),
+            "the console stayed busy after its request went away"
+        );
+        let run = get_run(addr, "PPSA55560").expect("the run says how it ended");
+        assert!(!run.active(), "{}", run.phase);
+        drop(silent);
+    }
+
     #[test]
     fn only_one_restore_step_reserves_a_console() {
         let a = "10.9.8.4";
