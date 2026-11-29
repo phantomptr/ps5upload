@@ -423,8 +423,13 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
                   p.id === id
                     ? {
                         ...p,
+                        // Only the step this was resolved for: steps removed or moved while the
+                        // run was going (it may run on another console than the one on screen)
+                        // would put this file on a different step, for good.
                         steps: p.steps.map((st, idx) =>
-                          idx === i ? { ...st, path: sendPath } : st,
+                          idx === i && st.payloadId === step.payloadId && st.path === step.path
+                            ? { ...st, path: sendPath }
+                            : st,
                         ),
                       }
                     : p,

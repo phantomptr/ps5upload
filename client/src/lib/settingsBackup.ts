@@ -17,11 +17,16 @@ export const NS_PREFIX = "ps5upload.";
 const LAST_AUTO_KEY = "ps5upload.settings_backup.last_auto.v1";
 /** Per console: when this device's copy there was last written ({host: ms}). Not backed up either. */
 const LAST_CONSOLE_KEY = "ps5upload.settings_backup.last_console.v1";
+/** Set by a restore or an import, for the start that follows it (state/userConfig.ts): the
+ *  settings it wrote are the ones asked for, and the desktop app's settings file, which still
+ *  holds the ones from before, must not be applied over them. */
+export const RESTORED_KEY = "ps5upload.settings_backup.restored.v1";
 /** Keys that describe this app rather than its set-up: never backed up, never restored (restoring
  *  another device's sync id would make two devices one in the settings sync). */
 const OWN_KEYS = new Set([
   LAST_AUTO_KEY,
   LAST_CONSOLE_KEY,
+  RESTORED_KEY,
   "ps5upload.mesh_state.v2",
   "ps5upload.shared_prefs.meta.v1",
   "ps5upload.mesh_prefs.meta.v1",
@@ -186,6 +191,7 @@ export function applyBundle(parsed: unknown): number {
   if (typeof ls[ROSTER_KEY] === "string") {
     safeSetItem("ps5upload.roster.share_unsaved.v1", JSON.stringify({ base: null }));
   }
+  if (actions.length > 0) safeSetItem(RESTORED_KEY, "1");
   return actions.length;
 }
 

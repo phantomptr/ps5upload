@@ -209,6 +209,14 @@ describe("settings bundles", () => {
     expect(window.localStorage.getItem("ps5upload.theme")).toBe("light");
   });
 
+  it("marks a restore for the start that follows, and never carries the mark in a bundle", () => {
+    expect(applyBundle({ meta: { generated_at_ms: 1, schema: 1 }, local_storage: {} })).toBe(0);
+    expect(window.localStorage.getItem("ps5upload.settings_backup.restored.v1")).toBeNull();
+    applyBundle({ meta: { generated_at_ms: 1, schema: 1 }, local_storage: { "ps5upload.theme": "dark" } });
+    expect(window.localStorage.getItem("ps5upload.settings_backup.restored.v1")).toBe("1");
+    expect(Object.keys(buildBackupBundle().local_storage)).toEqual(["ps5upload.theme"]);
+  });
+
   it("never backs up or restores this app's own sync identity", () => {
     window.localStorage.setItem("ps5upload.mesh_state.v2", '{"device":"me"}');
     expect(buildBundle().local_storage).toEqual({});

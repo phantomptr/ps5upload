@@ -6,6 +6,28 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Remote Play with a wheel, pedals or a flight stick plugged in.** With several controllers connected, the stick pushed furthest wins, so a second device with an axis that sits still away from the middle (a pedal or throttle at its end, a lever, a virtual controller) held the stick over and your real controller could not bring it back. Now, while more than one controller is connected, a stick axis counts only once it has moved. Two real controllers used by one player work as before, from each stick's first push, and so do the on-screen controls. One controller alone is read exactly as before.
+- **Workshop, Check and finish (#1002) with games in the queue:**
+  - Pressed while the queue was getting its next game ready, the check could be taken for that game's build: the game was marked done without being made, and the checked package could be installed in its place. The queue now waits for the check and then makes its game.
+  - A queued game whose conversion stopped at Verify goes on once its package is checked: the row turns to done and, if it was to be installed, the install starts.
+  - Games queued behind a conversion you started by hand start after it as planned when that conversion is finished by its check.
+- **Convert:**
+  - A console dump whose conversion was picked up again after the app was reloaded is swapped for its package, as always. The queue installed the package beside the dump instead.
+  - Unpacking an archive is no longer given up on after five seconds without an answer from the engine. The app keeps asking for three minutes, as it does for a conversion.
+  - Stop says so when the engine could not be told to stop. Before, the press did nothing and said nothing.
+- **Auto-loader and Quick bring-up:** your saved playlists are loaded when the app starts. They were loaded only when Payloads › Send was opened, so until then the auto-loader did not run when a console's helper came up, and Quick bring-up sent the helper without the playlists set for before and after it.
+- **Restoring a settings backup:**
+  - In the desktop app, the theme, the language, the engine address, the save folder, keep-awake and the accessibility choices are restored too. They were written and then put back to what they were when the app reloaded.
+  - The Convert queue, the upload queues and the task list are no longer part of a backup, and a restore leaves them as they are. Restoring an older backup removed games queued since, and brought back finished ones as waiting.
+  - A restore reloads the app window. When a Remote Play stream or running work would be interrupted, it asks first.
+- **Bug reports:** the account IDs kept for Accounts (with each user's name) are left out of `settings.json`, and a Windows user name with a space in it ("John Smith") is replaced whole in file paths. Before, the second word stayed.
+- **Save sync:** leaving a game out, or making its first copy, no longer ticks every other save again or forgets which side you picked to keep.
+- **Reminders:** Dismiss or Run now on a missed reminder keeps it dismissed. It came back within half a minute, all day.
+- **Web UI in a browser:** a page the browser brings back from its own cache after the engine was updated notices it is the older build and reloads itself (never while work or a stream is running).
+- **Upload queue and playlists:** when the saved file is damaged and cannot be read, a copy is kept beside it (`upload_queue.json.unreadable`, `payload_playlists.json.unreadable`) before the app starts a new one.
+- **Updates:** an update waiting to install when you quit is set up again once a Remote Play stream, a friend's game, a broadcast or a running task has ended. Before, quitting after that did not install it.
+- **Linux:** the app starts when it is opened with a file whose name is not valid Unicode.
+- **Phones:** in Play's capture settings, Find devices moves below the device list instead of squeezing it.
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares (#1001):**
   - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.

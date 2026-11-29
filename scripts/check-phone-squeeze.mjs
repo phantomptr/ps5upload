@@ -30,7 +30,12 @@ try {
 }
 
 /** `file:data-testid or first words of the text block`: rows that are fine, and why. */
-const ALLOW = new Map([]);
+const ALLOW = new Map([
+  // A saved payload's compact row: one button (Launch or Stop, never both) and ⋯ beside a name
+  // that breaks anywhere. It stays one row on a phone on purpose, and
+  // client/e2e/payloads-many-saved.spec.ts holds it to that at 360 px.
+  ["client/src/screens/Payloads/PayloadManagerPanel.tsx:pm-row-text", "compact row, tested at phone width"],
+]);
 
 /** Not the app's screens: the console's own page has its own styles. */
 const SKIP_DIRS = new Set(["console", "node_modules", "i18n"]);
