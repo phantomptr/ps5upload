@@ -578,5 +578,9 @@
   "vw_err_old_client": "Ứng dụng của họ quá cũ để làm việc đó. Họ có thể rời phòng rồi vào lại theo cách kia.",
   "vw_err_no_viewers": "Phòng của bạn không nhận người xem. Hãy đổi \"Số người được xem\" trước.",
   "vw_err_no_seat": "Không còn chỗ trống cho họ.",
-  "vw_gone": "Họ không còn xem nữa."
+  "vw_gone": "Họ không còn xem nữa.",
+  "vw_asks_seat": "%s đang xem và xin một chỗ",
+  "vw_state_asks_seat": "Xin một chỗ",
+  "vw_hint_give_seat": "Cho chỗ",
+  "vw_hint_not_now": "Để sau"
 }

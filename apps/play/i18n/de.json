@@ -578,5 +578,9 @@
   "vw_err_old_client": "Die App dort ist dafür zu alt. Verlassen und auf dem anderen Weg neu beitreten hilft.",
   "vw_err_no_viewers": "Dein Raum nimmt keine Zuschauer auf. Ändere zuerst „Wie viele zuschauen dürfen“.",
   "vw_err_no_seat": "Dafür ist kein Platz frei.",
-  "vw_gone": "Schaut nicht mehr zu."
+  "vw_gone": "Schaut nicht mehr zu.",
+  "vw_asks_seat": "%s schaut zu und möchte einen Platz",
+  "vw_state_asks_seat": "Möchte einen Platz",
+  "vw_hint_give_seat": "Platz geben",
+  "vw_hint_not_now": "Jetzt nicht"
 }

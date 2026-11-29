@@ -93,6 +93,9 @@ export function useRoomActions(addr: string, onState: (s: JoinHostState) => void
     viewer: (m: Parameters<typeof roomApi.viewer>[1]) => roomApi.viewer(addr, m).then(after),
     toViewer: (id: number) => roomApi.toViewer(addr, id).then(after),
     toSeat: (id: number, to: number | "seat") => roomApi.toSeat(addr, id, to).then(after),
+    /** "Not now" to a viewer's ask for a seat; an ask already gone (`no_ask`) needs no word. */
+    declineSeat: (id: number) =>
+      roomApi.declineSeat(addr, id).then((r) => after(!r.ok && r.error === "no_ask" ? { ok: true, json: r.json } : r)),
     kickViewer: (id: number, block: "room" | "always" | null) => roomApi.kickViewer(addr, id, block).then(after),
     muteViewer: (id: number, m: { voice?: boolean; chat?: boolean }) => roomApi.muteViewer(addr, id, m).then(after),
   };

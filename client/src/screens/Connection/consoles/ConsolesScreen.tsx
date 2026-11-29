@@ -14,9 +14,11 @@ import { useTailnet } from "../../../state/useTailnet";
 import { getAppVersion } from "../../../lib/appVersion";
 import { ConsoleCard, ConsoleMeshPoll } from "./ConsoleCard";
 import { AddConsoleSheet } from "./AddConsoleSheet";
+import { HelperSilenceNotice } from "./HelperSilenceNotice";
 import { TailnetFound } from "./TailnetFound";
 import { parseInvite } from "./model";
 import { TvJoinCard } from "../../Play/TvJoinCard";
+import { JoinFriendsOnly } from "../../Play/NoPs5";
 import { tvNavActive } from "../../../lib/tvNav";
 
 /** A link that opens one console's card (`?console=<id>`, maybe `&devices=1`): the console to pick
@@ -59,6 +61,8 @@ export function EmptyConsoles({ onAdd }: { onAdd: () => void }) {
       <Button variant="primary" leftIcon={<Plus size={14} />} onClick={onAdd} data-testid="consoles-empty-add">
         {tr("cs_add_title", undefined, "Add a PS5")}
       </Button>
+      {/* A TV has its own (TvJoinCard, above). */}
+      {tvNavActive() ? null : <JoinFriendsOnly testId="consoles-empty-join" />}
     </section>
   );
 }
@@ -160,6 +164,8 @@ export default function ConsolesScreen() {
           onResume={() => void setTailnetPaused(false)}
           resuming={tailnetBusy}
         />
+        {/* The PS5 stopped answering right after a helper send (#1006, #1016): what to do. */}
+        {shown ? <HelperSilenceNotice host={shown.host} /> : null}
         {shown ? (
           <ConsoleCard
             // A different console is a new card: nothing opened on one carries over to the next.

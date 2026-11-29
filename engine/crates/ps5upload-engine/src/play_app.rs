@@ -1558,8 +1558,17 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
                 _ => return Err("id".into()),
             };
             let (pause, talk) = (b["pause"].as_bool(), b["talk"].as_bool());
-            if pause.is_none() && talk.is_none() {
+            // `seat_ask: false`: "not now" to this viewer's ask for a seat.
+            let decline = b["seat_ask"].as_bool() == Some(false);
+            if pause.is_none() && talk.is_none() && !decline {
                 return Err("nothing".into());
+            }
+            if decline {
+                let id = who.ok_or("id")?;
+                crate::join::room_api::decline_seat_ask(console, id).map_err(str::to_string)?;
+                if pause.is_none() && talk.is_none() {
+                    return Ok(json!({"changed": 1}));
+                }
             }
             let n = crate::join::room_api::set_viewer(console, who, pause, talk)
                 .map_err(str::to_string)?;

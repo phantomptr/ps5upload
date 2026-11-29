@@ -27,6 +27,7 @@ import { useTr } from "../../state/lang";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { NpSignInSection } from "./NpSignInSection";
 import { accountIdToB64, formatAccountId, parseAccountId } from "./accountId";
+import { accountIdConfirmMessage } from "./accountInfoWarning";
 import { forgetAccountId, idChangeOutcome, keepAccountId } from "./accountIdMemory";
 import { KeptUserGoneNote, LANGUAGE_CAUSE_EN } from "./KeptUserGoneNote";
 import { UserInfoBackup } from "./UserInfoBackup";
@@ -884,27 +885,8 @@ function AccountIdLine({
     const hadId = current !== "—";
     const ok = await confirm({
       title: tr("profile.accountId.confirm_title", undefined, "Change account ID?"),
-      message: (hadId
-        ? tr(
-            "profile.accountId.confirm_replace",
-            { slot: String(slot), old: current, next },
-            `Slot ${slot} already has account ID ${current}.\n\nChanging it to ${next} means saves made under ${current} will no longer be recognised as belonging to this profile. They are not deleted — putting ${current} back restores access.\n\nWrite it down before continuing. Change the account ID?`,
-          )
-        : tr(
-            "profile.accountId.confirm_set",
-            { slot: String(slot), next },
-            `Set slot ${slot}'s account ID to ${next}?\n\nThis activates the offline account. Saves made from now on are tied to this ID — if you change it later they will stop being recognised until you set it back.`,
-          )
-      )
-        // #971: the user vanished on a Japan-region console set to another language.
-        .concat("\n\n")
-        .concat(
-          tr(
-            "profile.accountId.region_language_warning",
-            undefined,
-            "If this PS5 is from a region-locked market (such as Japan) and its system language was changed with a plugin, switch it back to its original language before setting the ID. Otherwise the user can disappear from the PS5.",
-          ),
-        ),
+      // #971: the user vanished on a Japan-region console set to another language.
+      message: accountIdConfirmMessage(tr, { slot, current: hadId ? current : null, next }),
       destructive: hadId,
     });
     if (!ok) return;

@@ -24,6 +24,7 @@
 pub(crate) const DEFAULT_ENGINE_URL: &str = "http://127.0.0.1:19113";
 
 mod linux_gpu;
+mod linux_va;
 #[cfg(target_os = "linux")]
 mod quit_signals;
 
@@ -135,6 +136,12 @@ pub fn screenshot_decoder_child() -> bool {
     commands::screenshot_convert::child_mode()
 }
 
+/// Started as the Linux video decoder probe (a child of the app, see linux_va.rs): answers, then
+/// exits the process. False for a normal launch and on other systems.
+pub fn gst_probe_child() -> bool {
+    linux_va::gst_probe_child()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // The app's uptime in a bug report counts from here.
@@ -159,9 +166,11 @@ pub fn run() {
     // graphics mode (Settings, --safe-graphics) forces them on. Only ever set
     // when unset, so an explicit user choice wins in either direction.
     // The bare AppImage on Wayland + NVIDIA: restart once with the system's libwayland-client
-    // (what the .zip's PS5Upload.sh does before launch). Before anything else starts.
+    // (what the .zip's PS5Upload.sh does before launch), and the AppImage on any computer with a
+    // libva of its own, so GStreamer can open the graphics card's video decoder (#996, linux_va.rs).
+    // Before anything else starts.
     #[cfg(target_os = "linux")]
-    linux_gpu::reexec_with_system_wayland();
+    linux_gpu::reexec_with_system_libs();
     #[cfg(target_os = "linux")]
     linux_gpu::apply();
 
@@ -761,6 +770,7 @@ pub fn run() {
             linux_gpu::linux_graphics_safe_mode_set,
             linux_gpu::linux_video_software_set,
             linux_gpu::linux_video_starting,
+            linux_va::linux_video_probe,
             // ── Title metadata fetch (cover art + display title) ────
             // Server-side fetch (Rust/reqwest) of the public PS5
             // title-info site, bypassing renderer CSP/CORS. Hostname

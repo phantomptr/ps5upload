@@ -75,6 +75,7 @@ mod golive_ffmpeg;
 mod helper_copies_api;
 mod helper_mirror;
 mod helper_send;
+mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
@@ -4178,12 +4179,17 @@ async fn ps5_hw_info(
     Query(q): Query<AddrQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    let console = addr.clone();
     let r: Result<HwInfo, anyhow::Error> = tokio::task::spawn_blocking(move || hw_info(&addr))
         .await
         .map_err(anyhow::Error::from)
         .and_then(|r| r);
     match r {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => {
+            // Firmware and model, for a helper_send_silence record (helper_silence.rs).
+            helper_silence::note_hw(&console, &v);
+            (StatusCode::OK, Json(v)).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -4559,13 +4565,18 @@ async fn ps5_process_list(
     Query(q): Query<AddrQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    let console = addr.clone();
     let r: Result<ProcessListResult, anyhow::Error> =
         tokio::task::spawn_blocking(move || process_list(&addr))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r);
     match r {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => {
+            // The other payloads running, for a helper_send_silence record (helper_silence.rs).
+            helper_silence::note_processes(&console, &v);
+            (StatusCode::OK, Json(v)).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -7543,6 +7554,8 @@ async fn ps5_status(
             link_drops::after_status_ok(&console, &json);
             // After an unattended helper send: whether the console restarted on the way.
             helper_send::after_status_ok(&console, &json);
+            // After any helper send: the new helper answered (helper_silence.rs, #1006/#1016).
+            helper_silence::after_status_ok(&console, &json);
             // A helper with the converter gets the zstd runtime it needs (background, once).
             convert_runtime::after_status(console_addr(&console), &json);
             // The console's USB adapter (experimental): what the helper says of it, so
@@ -7562,6 +7575,8 @@ async fn ps5_status(
             link_drops::after_status_failed(&console, &e);
             let power = ps5upload_ava1::console::recent_power(&console);
             helper_send::after_status_failed(&console, power);
+            // After any helper send: whether the console went silent (helper_silence.rs).
+            helper_silence::after_status_failed(&console, power);
             (
                 StatusCode::BAD_GATEWAY,
                 Json(status_failure_body(&e, power)),
@@ -13086,6 +13101,13 @@ async fn ps5_port_check(Query(q): Query<PortCheckQuery>) -> impl IntoResponse {
             StatusCode::OK,
             Json(serde_json::json!({ "open": true, "error": null, "via": via })),
         ),
+        // #1006: the loader of a console being sent a helper (or a minute after) is not
+        // connected to. Answered as the app's own port check answers it: not looked at, not
+        // closed (`checked: false`), so nothing reads it as "no loader".
+        Ok((Err(e), via)) if e == ps5upload_core::loader_gate::NOT_CHECKED => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "open": true, "checked": false, "error": e, "via": via })),
+        ),
         Ok((Err(e), via)) => (
             StatusCode::OK,
             Json(serde_json::json!({ "open": false, "error": e, "via": via })),
@@ -14598,6 +14620,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/read-preview", post(ps5_fs_read_preview))
         .route("/api/ps5/process/list", get(ps5_process_list))
         .route("/api/ps5/elfldr/health", get(ps5_elfldr_health))
+        .route("/api/ps5/helper-silence", get(helper_silence::route))
         .route("/api/ampr/trace", get(ampr_trace::status))
         .route("/api/ampr/trace/start", post(ampr_trace::start))
         .route("/api/ampr/trace/stop", post(ampr_trace::stop))

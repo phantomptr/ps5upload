@@ -578,5 +578,9 @@
   "vw_err_old_client": "Aplikasinya terlalu lama untuk itu. Dia bisa keluar lalu bergabung lagi dengan cara satunya.",
   "vw_err_no_viewers": "Ruang Anda tidak menerima penonton. Ubah dulu “Orang yang boleh menonton”.",
   "vw_err_no_seat": "Tidak ada tempat kosong untuknya.",
-  "vw_gone": "Dia sudah tidak menonton."
+  "vw_gone": "Dia sudah tidak menonton.",
+  "vw_asks_seat": "%s sedang menonton dan minta tempat",
+  "vw_state_asks_seat": "Minta tempat",
+  "vw_hint_give_seat": "Beri tempat",
+  "vw_hint_not_now": "Jangan sekarang"
 }

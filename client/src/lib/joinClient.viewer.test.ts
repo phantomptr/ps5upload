@@ -393,10 +393,13 @@ describe("join client, watching", () => {
     last().say({ seat_ask: { ok: true, shown_s: 120 } });
     last().say({ seat_ask: { ok: false, why: "slow_down", retry_s: 20 } });
     last().say({ seat_ask: { ok: false, why: "full" } });
+    // The host's "not now".
+    last().say({ seat_ask: { ok: false, why: "not_now", retry_s: 25 } });
     expect(answers).toEqual([
       { ok: true, why: null, retryS: null },
       { ok: false, why: "slow_down", retryS: 20 },
       { ok: false, why: "full", retryS: null },
+      { ok: false, why: "not_now", retryS: 25 },
     ]);
     // A player has nothing to ask.
     last().say({ role: { role: "player", player: 2, was: 0 } });

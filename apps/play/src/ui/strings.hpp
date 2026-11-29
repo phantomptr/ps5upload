@@ -586,6 +586,10 @@ namespace play::ui
     X(vw_err_no_viewers, "Your room doesn't take viewers. Change \"People who can watch\" first.") \
     X(vw_err_no_seat, "No seat is free for them.") \
     X(vw_gone, "They aren't watching any more.") \
+    X(vw_asks_seat, "%s is watching and asks for a seat") \
+    X(vw_state_asks_seat, "Asks for a seat") \
+    X(vw_hint_give_seat, "Give a seat") \
+    X(vw_hint_not_now, "Not now") \
     X(host_said_no, "PS5Upload didn't do that (%s).")
 
 enum class S : int

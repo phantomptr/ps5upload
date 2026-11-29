@@ -578,5 +578,9 @@
   "vw_err_old_client": "Uygulaması bunun için çok eski. Ayrılıp diğer yoldan yeniden katılabilir.",
   "vw_err_no_viewers": "Odan izleyici almıyor. Önce \"İzleyebilecek kişi sayısı\" ayarını değiştir.",
   "vw_err_no_seat": "Onun için boş yer yok.",
-  "vw_gone": "Artık izlemiyor."
+  "vw_gone": "Artık izlemiyor.",
+  "vw_asks_seat": "%s izliyor ve yer istiyor",
+  "vw_state_asks_seat": "Yer istiyor",
+  "vw_hint_give_seat": "Yer ver",
+  "vw_hint_not_now": "Şimdi olmaz"
 }

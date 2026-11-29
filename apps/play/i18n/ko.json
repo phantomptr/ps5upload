@@ -578,5 +578,9 @@
   "vw_err_old_client": "상대의 앱이 너무 오래돼서 안 돼요. 나갔다가 다른 방식으로 다시 참가하면 돼요.",
   "vw_err_no_viewers": "내 룸은 구경할 수 없어요. 먼저 \"구경할 수 있는 인원\"을 바꾸세요.",
   "vw_err_no_seat": "줄 수 있는 빈자리가 없어요.",
-  "vw_gone": "이제 구경하고 있지 않아요."
+  "vw_gone": "이제 구경하고 있지 않아요.",
+  "vw_asks_seat": "%s님이 구경하다가 자리를 원해요",
+  "vw_state_asks_seat": "자리를 원해요",
+  "vw_hint_give_seat": "자리 주기",
+  "vw_hint_not_now": "지금은 안 돼요"
 }

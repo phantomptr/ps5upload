@@ -421,11 +421,20 @@ fn probe_all(host: &str, ports: &[u16]) -> Vec<Value> {
             let host = host.to_string();
             std::thread::spawn(move || {
                 let r = ps5upload_core::payload_lifecycle::probe_port(&host, port, CHECK_TIMEOUT);
-                json!({ "port": port, "open": r.is_ok(), "error": r.err() })
+                // #1006: the loader is not connected to while a helper is sent or starts.
+                let held = r.as_ref().err().map(String::as_str)
+                    == Some(ps5upload_core::loader_gate::NOT_CHECKED);
+                json!({ "port": port, "open": r.is_ok(), "checked": !held, "error": r.err() })
             })
         })
         .collect();
     handles.into_iter().filter_map(|h| h.join().ok()).collect()
+}
+
+/// Test seam: [`probe_all`].
+#[cfg(test)]
+pub(crate) fn tests_probe_all(host: &str, ports: &[u16]) -> Vec<Value> {
+    probe_all(host, ports)
 }
 
 /// `GET /api/tailnet/check?addr=`: the Connection check by path. The home network first (the

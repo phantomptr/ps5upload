@@ -648,6 +648,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ps5/health/junk"),
     ("GET", "/api/ps5/health/scan"),
     ("GET", "/api/ps5/helper-log-ftp"),
+    ("GET", "/api/ps5/helper-silence"),
     ("POST", "/api/ps5/helper/replace-copy"),
     ("POST", "/api/ps5/helper/restore-previous"),
     ("POST", "/api/ps5/helper/stop"),

@@ -1614,7 +1614,8 @@ void test_viewers_host()
                       R"("pending":[{"id":5,"name":"Kim","role":"viewer"},{"id":6,"name":"Rex","role":"player"}],)"
                       R"("guests":[{"id":7,"player":2,"name":"Sam","role":"player"},{"id":8,"player":3,"name":"Mia","group":0}],)"
                       R"("viewers":[{"id":9,"name":"Lee","state":"paused","paused":true,"pause":"players","talk":false,)"
-                      R"("can_play":true,"rtt_ms":40,"tag":"AB12","muted":{"voice":false,"chat":true},"later":[1]},)"
+                      R"("can_play":true,"rtt_ms":40,"tag":"AB12","muted":{"voice":false,"chat":true},"later":[1],)"
+                      R"("asks_seat":true,"asks_seat_s":12},)"
                       R"({"id":10,"name":"Jo","state":"watching","paused":false,"pause":null,"talk":true,"can_play":false}],)"
                       R"("viewers_max":3,"room":{"name":"Couch","size":4}}}})";
     CompanionDoc d;
@@ -1625,6 +1626,14 @@ void test_viewers_host()
           d.viewers[0].can_play && d.viewers[0].muted_chat && d.viewers[0].rtt_ms == 40 && !std::strcmp(d.viewers[0].tag, "AB12"));
     CHECK(d.viewers[1].talk && !d.viewers[1].can_play && !d.viewers[1].pause[0]);
     CHECK(host_menu::viewers_known(d));
+    // Lee asks for a seat (12 s ago); Jo does not. One whose app cannot take a seat has no ask
+    // the host could answer.
+    CHECK(d.viewers[0].asks_seat && d.viewers[0].asks_seat_s == 12 && host_menu::asks_seat(d.viewers[0]));
+    CHECK(!d.viewers[1].asks_seat && d.viewers[1].asks_seat_s == -1 && !host_menu::asks_seat(d.viewers[1]));
+    CompanionDoc::Viewer nocan = d.viewers[0];
+    nocan.can_play = false;
+    CHECK(!host_menu::asks_seat(nocan));
+    // `can_watch` absent (Sam, Mia): true, as before it was sent
     // an older PS5Upload: no viewers, no count, nothing offered
     const char *od = R"({"doc":{"paired":true,"together":{"open":true,"max_guests":3,)"
                      R"("guests":[{"id":7,"player":2,"name":"Sam"}],"room":{"name":"Couch","size":4}}}})";
@@ -1656,6 +1665,15 @@ void test_viewers_host()
     grp.guests[1].group = 7; // Mia plays in Sam's group
     CHECK(!has(host_menu::player_items(grp, grp.guests[0], it, 10), Item::to_watch));
     CHECK(!has(host_menu::player_items(grp, grp.guests[1], it, 10), Item::to_watch));
+    // PS5Upload says this player cannot watch (their app is too old): not offered, not refused later
+    CHECK(d.guests[0].can_watch && d.guests[1].can_watch);
+    const char *cw = R"({"doc":{"paired":true,"together":{"open":true,"max_guests":3,)"
+                     R"("guests":[{"id":7,"player":2,"name":"Sam","can_watch":false},{"id":8,"player":3,"name":"Mia","can_watch":true}],)"
+                     R"("viewers":[],"viewers_max":2,"room":{"name":"Couch","size":4}}}})";
+    CompanionDoc w;
+    CHECK(parse_companion_doc(cw, std::strlen(cw), w) && !w.guests[0].can_watch && w.guests[1].can_watch);
+    CHECK(!has(host_menu::player_items(w, w.guests[0], it, 10), Item::to_watch));
+    CHECK(has(host_menu::player_items(w, w.guests[1], it, 10), Item::to_watch));
     // a viewer: pause, talk, chat, each free seat (2-4) when their app can take one, remove
     n = host_menu::viewer_items(d, d.viewers[0], it, 10);
     CHECK(it[0].act == Item::v_pause && has(n, Item::v_talk) && has(n, Item::mute_chat) && has(n, Item::v_seat, 4) &&
@@ -1681,6 +1699,8 @@ void test_viewers_host()
     CHECK(intents::kick_id(b, sizeof b, 9, "weird") && !std::strcmp(b, "\"kick\":{\"id\":9}"));
     CHECK(intents::mute_id(b, sizeof b, 9, false, true) && !std::strcmp(b, "\"mute\":{\"id\":9,\"voice\":false,\"chat\":true}"));
     CHECK(!intents::viewer_pause(b, 8, 9, true)); // does not fit: nothing
+    // "not now" to a viewer's ask for a seat (yes is the seat move: seat_viewer with "seat")
+    CHECK(intents::seat_ask_no(b, sizeof b, 9) && !std::strcmp(b, "\"viewer\":{\"id\":9,\"seat_ask\":false}"));
 }
 
 // A stand-in host engine that keeps one guest socket: answers the hello with `joined`, says what

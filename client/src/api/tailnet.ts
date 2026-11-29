@@ -213,6 +213,8 @@ export interface TailnetVia {
 export interface PathCheck {
   port: number;
   open: boolean;
+  /** false: not looked at (the loader while a helper is being sent or starts, #1006). */
+  checked?: boolean;
   error: string | null;
 }
 

@@ -11,7 +11,7 @@ import { isPasscode } from "./passcode";
 import { friendsRecentlyConfirmed } from "./friendsGuard";
 import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
-import { linuxCompositingOff } from "./linuxGraphics";
+import { gstDecoderFor, gstHardwareFor, linuxCompositingOff, linuxVideoProbe } from "./linuxGraphics";
 import { decoderStarting, linuxSoftwareVideo, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
 import { isTauriEnv } from "./tauriEnv";
 import { HdrPresenter, hdrSupport, isHdrFrame, pickCodec, supportedHevcMain10, type CodecPref, type StreamCodec } from "./rpHdr";
@@ -594,6 +594,7 @@ import { avcDescription, lengthPrefixed } from "./fmp4";
 import { HOST_MSE_EDGE, MsePlayer, MseSound, mseJumpsText, mseOpusSupported } from "../pad/watchPlayer";
 import {
   beginRpClientSession,
+  seenWebcodecsPath,
   videoConfigFacts,
   webcodecsPath,
   type RpClientSessionHandle,
@@ -3233,7 +3234,16 @@ export class RemotePlayStream {
     this.frameFormat = f;
     if (this.frameFormatChanges++ >= 8) return;
     this.diag?.set({ frame_format: f });
-    log.info("remote-play", `video frames come out of the decoder as ${f} (${webcodecsPath(this.lastVideoCfg?.hardwareAcceleration)})`);
+    // The Linux app: which GStreamer decoder WebKit really took, since it accepts prefer-hardware
+    // whatever it then uses (#996). Elsewhere the probe is null and the asked path stands.
+    const cfg = this.lastVideoCfg;
+    const diag = this.diag;
+    void linuxVideoProbe().then((p) => {
+      const path = seenWebcodecsPath(cfg?.hardwareAcceleration, gstHardwareFor(p, cfg?.codec));
+      if (p) diag?.set({ video_path: path });
+      const dec = gstDecoderFor(p, cfg?.codec);
+      log.info("remote-play", `video frames come out of the decoder as ${f} (${path}${dec ? `, GStreamer's ${dec}` : ""})`);
+    });
   }
 
   private openVideo(): void {

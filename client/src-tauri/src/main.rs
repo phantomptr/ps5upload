@@ -6,5 +6,9 @@ fn main() {
     if ps5upload_desktop_lib::screenshot_decoder_child() {
         return;
     }
+    // The Linux video decoder probe, likewise (#996).
+    if ps5upload_desktop_lib::gst_probe_child() {
+        return;
+    }
     ps5upload_desktop_lib::run();
 }

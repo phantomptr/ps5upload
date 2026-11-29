@@ -32,7 +32,10 @@
 //!   the host pauses (`pause: true`) or resumes a viewer's picture and sound (a viewer the host
 //!   paused stays paused until resumed; resuming also ends a pause the room made for the
 //!   players), and lets a viewer talk in the room's voice (`talk`; a viewer only listens
-//!   otherwise). 404 `no_viewer`, 400 `nothing`.
+//!   otherwise). 404 `no_viewer`, 400 `nothing`. `seat_ask: false` (with an `id`) is the host's
+//!   "not now" to that viewer's ask for a seat: it stops showing and the viewer is told
+//!   `{"seat_ask": {"ok": false, "why": "not_now", "retry_s": n}}`; 404 `no_ask` when no ask of
+//!   theirs shows.
 //! * `POST /api/join/close {addr, confirm_friends?}`: with friends in, 409 `friends_playing`
 //!   (`friends`: their names) unless confirmed (`confirm_friends: true`, `?confirm_friends=1` or
 //!   the `X-Confirm-Friends: 1` header).
@@ -823,6 +826,10 @@ pub struct ViewerBody {
     pause: Option<bool>,
     #[serde(default)]
     talk: Option<bool>,
+    /// false: "not now" to this viewer's ask for a seat (true is no word here: yes is the seat
+    /// move, `POST /api/join/seat`).
+    #[serde(default)]
+    seat_ask: Option<bool>,
 }
 
 /// `POST /api/join/viewer {addr, id | all: true, pause?, talk?}`: pause or resume a viewer's
@@ -835,15 +842,27 @@ pub async fn viewer_set(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    if b.pause.is_none() && b.talk.is_none() {
+    let decline = b.seat_ask == Some(false);
+    if b.pause.is_none() && b.talk.is_none() && !decline {
         return bad(StatusCode::BAD_REQUEST, "nothing");
     }
     let who = match (b.all, b.id) {
+        (true, _) if decline => return bad(StatusCode::BAD_REQUEST, "id"),
         (true, _) => None,
         (false, Some(id)) => Some(id),
         (false, None) => return bad(StatusCode::BAD_REQUEST, "id"),
     };
-    match set_viewer(&b.addr, who, b.pause, b.talk) {
+    if decline {
+        if let Err(why) = decline_seat_ask(&b.addr, who.unwrap_or_default()) {
+            return bad(StatusCode::NOT_FOUND, why);
+        }
+    }
+    let changed = if b.pause.is_none() && b.talk.is_none() {
+        Ok(0)
+    } else {
+        set_viewer(&b.addr, who, b.pause, b.talk)
+    };
+    match changed.map(|n| n.max(usize::from(decline))) {
         Ok(n) => Json(serde_json::json!({"ok": true, "changed": n})).into_response(),
         Err(why) => bad(StatusCode::NOT_FOUND, why),
     }
@@ -901,6 +920,18 @@ pub(crate) fn set_viewer(
         crate::join_comms::set_role(&console, i, true, t, None);
     }
     Ok(n)
+}
+
+/// The host's "not now" to viewer `id`'s ask for a seat ([`Party::decline_seat_ask`]).
+pub(crate) fn decline_seat_ask(addr: &str, id: u64) -> Result<(), &'static str> {
+    let key = host_key(addr);
+    let (console, fx) = with_party(&key, |p| {
+        p.decline_seat_ask(id, Instant::now())
+            .map(|fx| (p.console.clone(), fx))
+    })
+    .ok_or("no_ask")??;
+    apply(&console, fx);
+    Ok(())
 }
 
 /// A player moves to watching (the host's "Move to viewers"): their controller is taken off the

@@ -514,6 +514,7 @@ export type RoomRefusal =
   | "full"
   | "not_free"
   | "no_viewer"
+  | "no_ask"
   | "no_guest"
   | "old_engine"
   | "engine";
@@ -541,6 +542,7 @@ const REFUSALS: readonly RoomRefusal[] = [
   "full",
   "not_free",
   "no_viewer",
+  "no_ask",
   "no_guest",
 ];
 
@@ -613,6 +615,9 @@ export const roomApi = {
   toViewer: (addr: string, id: number) => post("/api/join/seat", { addr, id, to: "watch" }),
   /** A viewer gets a seat: Player 2–4, or "seat" for the lowest free one. */
   toSeat: (addr: string, id: number, to: number | "seat") => post("/api/join/seat", { addr, id, to }),
+  /** "Not now" to a viewer's ask for a seat: it stops showing and they are told (404 `no_ask`
+   *  when it is already gone). Yes is [`toSeat`] with "seat". */
+  declineSeat: (addr: string, id: number) => post("/api/join/viewer", { addr, id, seat_ask: false }),
   /** Remove a viewer (by id); `block` as for a player. */
   kickViewer: (addr: string, id: number, block: "room" | "always" | null) =>
     post("/api/join/kick", block ? { addr, id, block } : { addr, id }),

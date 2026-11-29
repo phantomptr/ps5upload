@@ -27,6 +27,7 @@ import { bringUpStatusFor, useBringUpStore } from "./bringUp";
 import { useConnectionStore } from "./connection";
 import { consoleSettingFor } from "./consoleSettings";
 import { helperSendFor, useHelperSendStore } from "./helperSend";
+import { silenceHeld, useHelperSilenceStore } from "./helperSilence";
 import { sendHelperTo } from "./helperSendRuntime";
 import { isHelperStopped } from "./helperStopped";
 import type { Translator } from "./lang";
@@ -142,6 +143,9 @@ export function evaluateHelperPrompts(appVersion: string | null): void {
       continue;
     }
     if (!d.show || !appVersion || !r.payloadVersion) continue;
+    // The console stopped answering right after the last helper send (#1006, #1016): no offer of
+    // another send until the person sent one by hand or the hold ran out (state/helperSilence).
+    if (silenceHeld(key)) continue;
     shown.add(key);
     publish(key, { host: key, from: r.payloadVersion, to: appVersion });
     if (!d.notify) continue;
@@ -322,6 +326,7 @@ export function startHelperUpdatePrompt(): () => void {
         run();
       }),
       useHelperSendStore.subscribe(run),
+      useHelperSilenceStore.subscribe(run),
     ];
     stopWatch = () => {
       cancelled = true;

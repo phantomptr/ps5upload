@@ -17,6 +17,7 @@ import { getEngineUrl } from "../state/engine";
 import { levelsSummary } from "../state/diagSettings";
 import { invoke } from "./invokeLogged";
 import { collectMedia, collectPayloads, collectRpClientSessions, collectSystem } from "./reportExtras";
+import { rpRefusals } from "./rpRefusals";
 
 export type SourceId =
   | "app_journal"
@@ -217,10 +218,14 @@ report.json       The same, machine-readable, plus engine and console state, and
                   log_levels: the log levels in force (global, per category, a raise and
                   its end). system: the OS's real name and version, the machine's model,
                   CPU and memory, the web view's version, uptimes. media: what this web
-                  view can decode (H.264, HEVC, Opus, the media player, WebGL 2).
+                  view can decode (H.264, HEVC, Opus, the media player, WebGL 2); in the
+                  Linux app also media.linux: GStreamer's video decoders with their ranks,
+                  whether the graphics card's wins, and which libva was loaded.
                   remote_play_client: the page's last Remote Play sessions (decoder path,
                   failures with their config, fallbacks); engine.features.remote_play.sessions
                   has the engine's side of the same sessions (stages, refusals, the end).
+                  remote_play_refusals: each refused start with its code, whether the helper
+                  was up, seconds since the console last did not answer, the console's id.
                   engine.features.host: the engine's computer, with its network interfaces
                   by kind and MTU. payloads: what runs on the console as a payload and what
                   Payload Manager stores, with versions.
@@ -397,6 +402,9 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
     system,
     media,
     remote_play_client: collectRpClientSessions(),
+    // Each refused start: the code, the helper, seconds since the console last did not answer,
+    // the saved console's id (#1016).
+    remote_play_refusals: rpRefusals(),
     payloads,
     diagnostic,
     engine,

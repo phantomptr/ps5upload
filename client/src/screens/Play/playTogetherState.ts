@@ -63,7 +63,8 @@ export interface JoinGuest {
   codecWarning: CodecWarning;
   /** The room's facts about them (Play Rooms, 13.0.0): where they came from, tag, mutes. */
   room: RoomPlayer;
-  /** Their app or page knows viewers (`caps`): the host may move them to watching. */
+  /** The host may move them to watching: the engine's `can_watch` (their app or page knows
+   *  viewers and they are no PS5's extra controller); from `caps` for an engine without it. */
   canWatch: boolean;
 }
 
@@ -80,6 +81,11 @@ export interface JoinViewer {
   talk: boolean;
   /** Their app or page can take a seat without reconnecting. */
   canPlay: boolean;
+  /** They asked the host for a seat (the engine's `asks_seat`, shown for 120 s; any move ends
+   *  it). The answer is the seat move, or "Not now". */
+  asksSeat: boolean;
+  /** Seconds since that ask; null while there is none. */
+  asksSeatS: number | null;
   /** Seconds left of a dropped viewer's window to come back. */
   reconnectingLeftS: number | null;
   onPs5: boolean;
@@ -476,7 +482,7 @@ export function readJoinState(v: unknown): JoinHostState {
       onPs5: g.client_kind === "ps5",
       codecWarning: readCodecWarning(g.codec_warning),
       room: readRoomPlayer(g),
-      canWatch: Array.isArray(g.caps) && g.caps.includes("viewers"),
+      canWatch: typeof g.can_watch === "boolean" ? g.can_watch : Array.isArray(g.caps) && g.caps.includes("viewers"),
     }))
     .sort((a, b) => a.player - b.player);
   // Friends asking to join: the engine's `pending` (`asks` kept for an older one).
@@ -551,11 +557,27 @@ export function readViewers(v: unknown): JoinViewer[] {
         pause,
         talk: g.talk === true,
         canPlay: g.can_play === true,
+        asksSeat: g.asks_seat === true,
+        asksSeatS: g.asks_seat === true ? num(g.asks_seat_s) : null,
         reconnectingLeftS: num(g.reconnect_left_s),
         onPs5: g.client_kind === "ps5",
         room: readRoomPlayer(g),
       };
     });
+}
+
+/** A viewer's ask for a seat the host can answer now: they asked, their app takes a seat, and
+ *  they are still in. */
+export function asksSeatNow(v: Pick<JoinViewer, "asksSeat" | "canPlay" | "status">): boolean {
+  return v.asksSeat && v.canPlay && v.status !== "left";
+}
+
+/** Viewers asking the host for a seat now, oldest ask first: only those the host can give one
+ *  (their app takes a seat without reconnecting). */
+export function seatAsks(s: Pick<JoinHostState, "viewers">): JoinViewer[] {
+  return s.viewers
+    .filter(asksSeatNow)
+    .sort((a, b) => (b.asksSeatS ?? 0) - (a.asksSeatS ?? 0));
 }
 
 /** Viewers who are in (watching, paused, or keeping their place while they reconnect). */

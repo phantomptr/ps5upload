@@ -579,7 +579,12 @@ async fn the_host_moves_people_between_a_seat_and_watching() {
     assert_eq!(next(&mut sam).await["stage"], "asking");
     allow_next(console, true).await;
     assert_eq!(next_with(&mut sam, "stage").await["player"], 2);
-    let sam_id = host_state(console).await["guests"][0]["id"].as_u64().unwrap();
+    let s = host_state(console).await;
+    let sam_id = s["guests"][0]["id"].as_u64().unwrap();
+    // Their page knows viewers: the host's views offer "Make a viewer" (`can_watch`).
+    assert_eq!(s["guests"][0]["can_watch"], true, "{s}");
+    let a = crate::join::app_view(console, false);
+    assert_eq!(a["guests"][0]["can_watch"], true, "{a}");
     sam.send(TMsg::Binary(frame(1, app::RIGHT, &[], None).into()))
         .await
         .unwrap();
@@ -669,6 +674,11 @@ async fn the_host_moves_people_between_a_seat_and_watching() {
     allow_next(console, true).await;
     let j = next_with(&mut old, "stage").await;
     assert_eq!((&j["stage"], &j["player"]), (&"joined".into(), &2.into()), "{j}");
+    // Both host views say so before the host tries (the PS5 app offered it to everyone).
+    let s = host_state(console).await;
+    assert_eq!(s["guests"][0]["can_watch"], false, "{s}");
+    let a = crate::join::app_view(console, false);
+    assert_eq!(a["guests"][0]["can_watch"], false, "{a}");
     let (code, v) = seat_route(console, serde_json::json!({"player": 2, "to": "watch"})).await;
     assert_eq!((code, &v["error"]), (StatusCode::CONFLICT, &"old_client".into()), "{v}");
     // A room that takes no viewers has nowhere to move anyone to.
@@ -1405,8 +1415,31 @@ fn a_viewer_asks_for_a_seat_at_most_now_and_then_and_only_when_one_is_free() {
     assert_eq!(p.seat_ask(vic, t2)["ok"], true);
     assert_eq!(row(&p, vic, t2 + SEAT_ASK_SHOWN - Duration::from_secs(1)).0, true);
     assert_eq!(row(&p, vic, t2 + SEAT_ASK_SHOWN), none);
+    // "Not now": it stops showing at once and the viewer is told when they may ask again; the
+    // next ask after the gap shows again.
+    let mut rx = connected(&mut p, vic);
+    let t4 = t2 + SEAT_ASK_GAP + Duration::from_secs(1);
+    assert_eq!(p.seat_ask(vic, t4)["ok"], true);
+    assert_eq!(p.decline_seat_ask(sam, t4).err(), Some("no_ask"));
+    let fx = p.decline_seat_ask(vic, t4 + Duration::from_secs(5)).unwrap();
+    apply("test", fx);
+    let told = loop {
+        match rx.try_recv() {
+            Ok(Out::Text(v)) if v.get("seat_ask").is_some() => break v,
+            Ok(_) => {}
+            Err(e) => panic!("the viewer was not told: {e:?}"),
+        }
+    };
+    assert_eq!(told, serde_json::json!({"seat_ask": {"ok": false, "why": "not_now", "retry_s": 25}}));
+    assert_eq!(row(&p, vic, t4 + Duration::from_secs(5)), none);
+    assert_eq!(p.guest_status(vic).unwrap()["status"]["viewer"]["asked_seat"], false);
+    assert_eq!(p.decline_seat_ask(vic, t4 + Duration::from_secs(6)).err(), Some("no_ask"));
+    assert_eq!(p.seat_ask(vic, t4 + Duration::from_secs(10))["why"], "slow_down");
+    let t5 = t4 + SEAT_ASK_GAP;
+    assert_eq!(p.seat_ask(vic, t5)["ok"], true);
+    assert_eq!(row(&p, vic, t5), (true.into(), 0.into()));
     // An ask from before a move back to watching is not this watching's ask.
-    let t3 = t2 + Duration::from_secs(5);
+    let t3 = t5 + Duration::from_secs(5);
     p.guest_mut(vic).unwrap().watch_since = Some(t3);
     assert_eq!(row(&p, vic, t3), none);
 }
@@ -1451,6 +1484,33 @@ async fn a_viewers_ask_for_a_seat_shows_to_the_host_who_answers_with_the_seat_mo
         (&false.into(), &"slow_down".into()),
         "{a}"
     );
+
+    // The host says "not now": the ask stops showing (here and in the PS5 app's view), and the
+    // viewer is told, with when they may ask again (the ask's own gap still holds).
+    let a = crate::join::app_view(console, false);
+    assert_eq!(a["viewers"][0]["asks_seat"], true, "{a}");
+    let (code, v) = viewer_route(console, serde_json::json!({"id": id, "seat_ask": false})).await;
+    assert_eq!((code, &v["ok"]), (StatusCode::OK, &true.into()), "{v}");
+    let a = next_with(&mut vic, "seat_ask").await;
+    assert_eq!(
+        (&a["seat_ask"]["ok"], &a["seat_ask"]["why"]),
+        (&false.into(), &"not_now".into()),
+        "{a}"
+    );
+    assert!(a["seat_ask"]["retry_s"].as_u64().unwrap() <= 30, "{a}");
+    let s = host_state(console).await;
+    assert_eq!((&s["viewers"][0]["asks_seat"], &s["viewers"][0]["asks_seat_s"]), (&false.into(), &serde_json::Value::Null), "{s}");
+    let a = crate::join::app_view(console, false);
+    assert_eq!(a["viewers"][0]["asks_seat"], false, "{a}");
+    // Nothing left to say no to; and "not now" names one viewer, never all of them.
+    let (code, v) = viewer_route(console, serde_json::json!({"id": id, "seat_ask": false})).await;
+    assert_eq!((code, &v["error"]), (StatusCode::NOT_FOUND, &"no_ask".into()), "{v}");
+    let (code, v) = viewer_route(console, serde_json::json!({"all": true, "seat_ask": false})).await;
+    assert_eq!((code, &v["error"]), (StatusCode::BAD_REQUEST, &"id".into()), "{v}");
+    // Still held to one ask per gap: no asking again at once.
+    say(&mut vic, serde_json::json!({"seat_ask": true})).await;
+    let a = next_with(&mut vic, "seat_ask").await;
+    assert_eq!(a["seat_ask"]["why"], "slow_down", "{a}");
 
     // The host's answer is the seat move they already have.
     let (code, v) = seat_route(console, serde_json::json!({"id": id, "to": "seat"})).await;

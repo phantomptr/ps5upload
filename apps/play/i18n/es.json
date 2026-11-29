@@ -578,5 +578,9 @@
   "vw_err_old_client": "Su app es demasiado antigua para eso. Puede salir y volver a unirse de la otra forma.",
   "vw_err_no_viewers": "Tu sala no admite espectadores. Cambia antes «Personas que pueden mirar».",
   "vw_err_no_seat": "No queda ningún sitio libre para esa persona.",
-  "vw_gone": "Ya no está mirando."
+  "vw_gone": "Ya no está mirando.",
+  "vw_asks_seat": "%s está mirando y pide un sitio",
+  "vw_state_asks_seat": "Pide un sitio",
+  "vw_hint_give_seat": "Dar un sitio",
+  "vw_hint_not_now": "Ahora no"
 }

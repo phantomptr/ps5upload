@@ -175,6 +175,7 @@ export function redeployWhyFromOutcome(
     case "send_budget_spent":
     case "console_restarted_after_sends":
     case "different_console":
+    case "helper_send_silence":
       return { kind: "limit", code: o.why, retryAt: o.retryAt ?? null };
     case "console-busy":
     case "console_busy":

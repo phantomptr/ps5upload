@@ -6,6 +6,7 @@ import {
   beginRpClientSession,
   resetRpClientSessions,
   rpClientSessions,
+  seenWebcodecsPath,
   videoConfigFacts,
   webcodecsPath,
 } from "./rpClientSessions";
@@ -82,5 +83,19 @@ describe("rpClientSessions", () => {
     expect(webcodecsPath("prefer-hardware")).toBe("webcodecs-hw");
     expect(webcodecsPath("prefer-software")).toBe("webcodecs-sw");
     expect(webcodecsPath(undefined)).toBe("webcodecs-default");
+  });
+
+  it("names the path that was used, not only the one asked (#996)", () => {
+    // WebKitGTK took prefer-hardware, but GStreamer had no graphics card decoder.
+    expect(seenWebcodecsPath("prefer-hardware", false)).toBe("webcodecs-sw");
+    expect(seenWebcodecsPath("prefer-hardware", true)).toBe("webcodecs-hw");
+    // The browser's default decoder, which here is the graphics card's.
+    expect(seenWebcodecsPath(undefined, true)).toBe("webcodecs-hw");
+    expect(seenWebcodecsPath(undefined, false)).toBe("webcodecs-default");
+    // Software asked stays software.
+    expect(seenWebcodecsPath("prefer-software", true)).toBe("webcodecs-sw");
+    // Not known (every platform but the Linux app): as asked.
+    expect(seenWebcodecsPath("prefer-hardware", null)).toBe("webcodecs-hw");
+    expect(seenWebcodecsPath(undefined, null)).toBe("webcodecs-default");
   });
 });

@@ -111,6 +111,7 @@ describe("guest page: watching (viewers)", () => {
     expect(roleNote(tr, { moved: { player: 0, n: 1 }, seatAsk: null })).toBe("You're watching now. Your controller is off.");
     expect(roleNote(tr, { moved: null, seatAsk: { ok: true, why: null, s: null, n: 1 } })).toBe("Asked for a seat");
     expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "full", s: null, n: 1 } })).toBe("No seat is free right now.");
+    expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "not_now", s: 25, n: 1 } })).toBe("The host said not now.");
     expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "slow_down", s: 20, n: 1 } })).toContain("20");
     expect(roleNote(tr, { moved: { player: 2, n: 2 }, seatAsk: { ok: true, why: null, s: null, n: 1 } })).toBe("You have a seat now: Player 2");
   });

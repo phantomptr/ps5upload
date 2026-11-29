@@ -578,5 +578,9 @@
   "vw_err_no_viewers": "Your room doesn't take viewers. Change \"People who can watch\" first.",
   "vw_err_no_seat": "No seat is free for them.",
   "vw_gone": "They aren't watching any more.",
+  "vw_asks_seat": "%s is watching and asks for a seat",
+  "vw_state_asks_seat": "Asks for a seat",
+  "vw_hint_give_seat": "Give a seat",
+  "vw_hint_not_now": "Not now",
   "host_said_no": "PS5Upload didn't do that (%s)."
 }

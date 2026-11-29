@@ -18303,6 +18303,13 @@
               "null"
             ]
           },
+          "seat_ask": {
+            "description": "false: \"not now\" to this viewer's ask for a seat (true is no word here: yes is the seat\nmove, `POST /api/join/seat`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "talk": {
             "type": [
               "boolean",
@@ -29446,10 +29453,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "changed": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
+                    "changed": {},
                     "ok": {
                       "type": "boolean"
                     }
@@ -34514,6 +34518,10 @@
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -43195,6 +43203,67 @@
           }
         },
         "summary": "> `{\"stderr\": \"...\", \"stderr_old\": \"...\"}`, read through the console's FTP server on :2121 (anonymous)",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/helper-silence": {
+      "get": {
+        "description": "GET /api/ps5/helper-silence?addr= — whether the console stopped answering right after the\nlast helper send: `{silence: {...}, answered_since, held}`, or `{silence: null}`. Read from\nwhat the engine noted; the console is not asked.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "silence": {
+                      "type": "null"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether the console stopped answering right after the last helper send: `{silence: {...}, answered_since, held}`, or `{silence: null}`",
         "tags": [
           "console-tools"
         ],
