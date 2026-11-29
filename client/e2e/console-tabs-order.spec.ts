@@ -9,7 +9,7 @@ const B = { id: "console-b", name: "Office", host: "192.168.0.6" };
 const C = { id: "console-c", name: "Bedroom", host: "192.168.0.7" };
 const KEY = "ps5upload.roster.v1";
 
-async function open(page: Page, profiles: (typeof A)[]) {
+async function open(page: Page, profiles: (typeof A)[], strip = true) {
   await page.addInitScript(
     ([list, key]) => {
       // Only on the first load: a reload must find what the app itself saved.
@@ -26,6 +26,10 @@ async function open(page: Page, profiles: (typeof A)[]) {
     (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
   );
   await page.goto("/faq", { waitUntil: "domcontentloaded" });
+  if (!strip) {
+    await expect(page.getByRole("main")).toBeVisible({ timeout: 30_000 });
+    return;
+  }
   await expect(page.locator(`[data-console-id="${profiles[0].id}"]:visible`)).toHaveAttribute(
     "aria-current",
     "page",
@@ -43,7 +47,7 @@ const saved = (page: Page) =>
   );
 
 test("one console: no tab strip", async ({ page }) => {
-  await open(page, [A]);
+  await open(page, [A], false);
   await expect(page.getByRole("button", { name: `Options for ${A.name}` })).toHaveCount(0);
   await expect(page.locator("[data-console-strip]")).toHaveCount(0);
 });

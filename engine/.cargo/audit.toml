@@ -1,0 +1,11 @@
+# Advisories accepted on purpose. Each needs the reason and what would lift it.
+[advisories]
+ignore = [
+    # curve25519-dalek, wrong scalar multiplication in the AVX-512 backend. The 5.x copy in this
+    # lockfile is at the fixed 5.1.0. What is left is 4.1.3, pulled in by snow 0.10 (AVA1's
+    # handshake), which has no release on 5.x yet. In 4.x that backend is only compiled on a
+    # nightly compiler with `-C target_feature=+avx512ifma,+avx512vl`; our builds use stable Rust
+    # and no such flags, so the affected code is not in the binary. Remove this once snow moves
+    # to curve25519-dalek 5.1 or later.
+    "RUSTSEC-2026-0620",
+]

@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play Together: leaving frees your place at once.** A friend who pressed Leave could stay listed as "reconnecting" for a minute, holding their seat, and showed up as "Sam (2)" when they came straight back.
 - **Remote Play: fewer one-second freezes at 1080p60 (#996).** When the app was busy for a moment, several frames reached the video decoder at once, and the app threw away everything up to the next full picture, which froze the game for about a second, even on a perfect network. It now waits a moment to see whether the decoder catches up by itself, and only skips ahead when it really cannot keep up. A bug report now also says how often that happened and in what form the decoder gives its pictures, which shows when a computer decodes without its graphics card.
 - **Controllers in Remote Play:**
   - DualSense trigger effects come back after the controller drops out for a moment (a loose cable, a Bluetooth gap). The app used to forget the effect the game had set, so the triggers stayed loose until the game changed them again (#1009, #1013).
