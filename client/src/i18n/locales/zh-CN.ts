@@ -10185,6 +10185,15 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "profile.np.slot_warn": "{user} 是账户 {slot}，不是这台 PS5 的第一个账户。登录工具还会把它的设置写入账户 1（{first}），在一台这样试过的 PS5 上，{user} 在重启后消失了。更稳妥的做法：用 PS5 的第一个用户来畅玩，并改为设置那个用户。应用会先保存这两个账户设置的副本，所以“撤销登录”可以把它们放回去。",
 "profile.np.sent_verified": "np-fake-signin 已运行，它的登录数据已在 PS5 上（已读回确认）。现在请重启 PS5：PS5 要重启之后才会使用它。然后重新越狱并重新发送助手。",
 "profile.np.sent_unverified": "np-fake-signin 已发送，但它的登录数据没有出现在 PS5 上（{facts}）。它可能中途停止了：请看 PS5 屏幕上它的提示，确认 PS5 上当前登录的用户是 {user}，然后再试一次。如果还是一样，请在错误报告页面保存一份报告。",
+"screenshots_bulk_convert": "将 {n} 个转换为 PNG",
+"screenshots_bulk_download_hint": "按 PS5 上的原样下载文件。HDR 截图仍是 .jxr 文件，大多数应用打不开：需要 PNG 请用“转换”。",
+"screenshots_bulk_done": "已下载 {n} 个。",
+"screenshots_bulk_done_converted": "已下载 {ok} 个，已将 {converted} 个转换为 PNG。",
+"screenshots_bulk_partial_converted": "已下载 {ok} 个，已将 {converted} 个转换为 PNG；{failed} 个失败。失败项仍保持选中以便重试。",
+"console_tab_move_left": "向左移动",
+"console_tab_move_right": "向右移动",
+"console_tab_menu": "{name} 的选项",
+"err_save_open_close_first": "PS5 上还有一个存档处于打开状态。它是通过 {screen} 页面上的“{open}”按钮打开的，还没有关闭。要关闭它，请前往 {screen}，在页面顶部的横条中按“{close}”。然后再试一次。",
 };
 
 export default zh_CN;

@@ -10168,6 +10168,15 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "profile.np.slot_warn": "{user} es la cuenta {slot}, no la primera cuenta de esta PS5. La herramienta de inicio de sesión también escribe sus ajustes en la cuenta 1 ({first}), y en una PS5 donde se probó, {user} ya no estaba tras el reinicio. Más seguro: juega con el primer usuario de la PS5 y configura ese. Antes se guarda una copia de los ajustes de las dos cuentas, así que Deshacer el inicio de sesión los restaura.",
 "profile.np.sent_verified": "np-fake-signin se ejecutó y sus datos de inicio de sesión están en la PS5 (comprobado al leerlos). Reinicia la PS5 ahora: la PS5 solo los usa después de reiniciar. Luego ejecuta tu jailbreak y vuelve a enviar el ayudante.",
 "profile.np.sent_unverified": "np-fake-signin se envió, pero sus datos de inicio de sesión no aparecieron en la PS5 ({facts}). Puede que se haya detenido: mira su mensaje en la pantalla de la PS5, comprueba que {user} es el usuario con la sesión iniciada allí e inténtalo una vez más. Si sigue igual, guarda un informe en la página Informe de error.",
+"screenshots_bulk_convert": "Convertir {n} a PNG",
+"screenshots_bulk_download_hint": "Descarga los archivos tal como están en la PS5. Las capturas HDR siguen siendo archivos .jxr, que la mayoría de las aplicaciones no puede abrir: usa Convertir para obtener PNG.",
+"screenshots_bulk_done": "Descargadas: {n}.",
+"screenshots_bulk_done_converted": "Descargadas: {ok}; convertidas a PNG: {converted}.",
+"screenshots_bulk_partial_converted": "Descargadas: {ok}; convertidas a PNG: {converted}; fallaron {failed}. Las fallidas siguen seleccionadas para reintentar.",
+"console_tab_move_left": "Mover a la izquierda",
+"console_tab_move_right": "Mover a la derecha",
+"console_tab_menu": "Opciones de {name}",
+"err_save_open_close_first": "Todavía hay una partida guardada abierta en la PS5. Se abrió con el botón «{open}» de la pantalla {screen} y no se ha cerrado. Para cerrarla, ve a {screen} y pulsa «{close}» en la barra de la parte superior de la página. Luego inténtalo de nuevo.",
 };
 
 export default es;

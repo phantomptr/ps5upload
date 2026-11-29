@@ -49,6 +49,8 @@ import {
   joinDir,
   isJxrScreenshot,
 } from "../../lib/screenshotConvert";
+import { batchSummary, runScreenshotBatch } from "../../lib/screenshotBatch";
+import { useToastStore } from "../../state/toasts";
 import { shellErrorText } from "../../lib/shellError";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
@@ -82,7 +84,8 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
     rememberPngMode(m);
     setPngMode(m);
   };
-  const [bulkBusy, setBulkBusy] = useState(false);
+  // Which of the two batch buttons is at work (it shows the spinner; both are disabled).
+  const [bulkBusy, setBulkBusy] = useState<false | "download" | "convert">(false);
   const {
     deleting,
     deleteSelected,
@@ -128,8 +131,14 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
     else setSelected(new Set(items.map((i) => i.path)));
   }
 
-  async function downloadSelected() {
-    if (!host?.trim() || selected.size === 0) return;
+  // The selected files, downloaded as they are ("Download N") or with each JPEG XR capture
+  // written as PNG the way "Convert as" says ("Convert N to PNG"). Until 13.0.7 there was only
+  // the first, right beside the "Convert as" picker, so picking PNG there and pressing it gave
+  // raw .jxr files (#1008). What happens to each file: lib/screenshotBatch.
+  async function runBulk(convert: boolean) {
+    if (!host?.trim() || selected.size === 0 || bulkBusy) return;
+    const mode = pngMode;
+    const addr = consoleAddr(host.trim());
     const dest = await pickPath({
       mode: "folder",
       title: tr(
@@ -139,39 +148,54 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
       ),
     });
     if (!dest || typeof dest !== "string") return;
-    setBulkBusy(true);
+    setBulkBusy(convert ? "convert" : "download");
     setError(null);
     try {
-      // Per-item: one failed screenshot (transient network drop) must not
-      // abort the rest of the batch and leave the user with no idea which
-      // transferred. Continue past failures, then keep only the failed
-      // paths selected so a re-run retries just those.
-      const failed: string[] = [];
-      let okCount = 0;
-      for (const path of selected) {
-        try {
-          const jobId = await startTransferDownload(
-            path,
-            dest,
-            consoleAddr(host.trim()),
-            "file",
-          );
-          await waitForJob(jobId);
-          okCount++;
-        } catch (e) {
-          failed.push(path);
-          console.warn("[screenshots] download failed:", path, e);
-        }
-      }
-      setSelected(new Set(failed));
-      if (failed.length > 0) {
+      // Per-item: one failed screenshot (transient network drop, a capture the decoder
+      // refuses) must not abort the rest of the batch and leave the user with no idea which
+      // transferred. Continue past failures, then keep only the failed paths selected so a
+      // re-run retries just those.
+      const result = await runScreenshotBatch(selected, dest, convert, {
+        download: async (path) => {
+          await waitForJob(await startTransferDownload(path, dest, addr, "file"));
+        },
+        // deleteSource=true, as the row's Convert button: only the viewable .png stays.
+        convert: async (local, png) => {
+          await convertScreenshot(local, png, true, mode);
+        },
+        onError: (path, stage, e) => console.warn(`[screenshots] ${stage} failed:`, path, e),
+      });
+      setSelected(new Set(result.failed));
+      const said = batchSummary(result, convert);
+      const vars = { n: said.ok, ok: said.ok, converted: said.converted, failed: said.failed };
+      if (said.key === "partial") {
         setError(
           tr(
             "screenshots_bulk_partial",
-            { ok: okCount, failed: failed.length },
-            `Downloaded ${okCount}; ${failed.length} failed — failed ones stay selected to retry.`,
+            vars,
+            `Downloaded ${said.ok}; ${said.failed} failed — failed ones stay selected to retry.`,
           ),
         );
+      } else if (said.key === "partial_converted") {
+        setError(
+          tr(
+            "screenshots_bulk_partial_converted",
+            vars,
+            `Downloaded ${said.ok}, converted ${said.converted} to PNG; ${said.failed} failed. The failed ones stay selected to retry.`,
+          ),
+        );
+      } else {
+        useToastStore.getState().push({
+          tone: "success",
+          message:
+            said.key === "done_converted"
+              ? tr(
+                  "screenshots_bulk_done_converted",
+                  vars,
+                  `Downloaded ${said.ok}, converted ${said.converted} to PNG.`,
+                )
+              : tr("screenshots_bulk_done", vars, `Downloaded ${said.ok}.`),
+        });
       }
     } finally {
       setBulkBusy(false);
@@ -435,19 +459,52 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
               </label>
             )}
             <div className="flex max-w-full flex-wrap items-center gap-2">
-              {selected.size > 0 && (
+              {/* Beside "Convert as": the button that does what the picker says. */}
+              {selected.size > 0 && canConvert && (
                 <Button
                   variant="primary"
                   size="sm"
                   leftIcon={
-                    bulkBusy ? (
+                    bulkBusy === "convert" ? (
+                      <Spinner size={12} tone="inherit" />
+                    ) : (
+                      <FileImage size={12} />
+                    )
+                  }
+                  onClick={() => void runBulk(true)}
+                  disabled={!!bulkBusy}
+                  data-testid="screenshots-bulk-convert"
+                >
+                  {tr(
+                    "screenshots_bulk_convert",
+                    { n: selected.size },
+                    `Convert ${selected.size} to PNG`,
+                  )}
+                </Button>
+              )}
+              {selected.size > 0 && (
+                <Button
+                  variant={canConvert ? "secondary" : "primary"}
+                  size="sm"
+                  leftIcon={
+                    bulkBusy === "download" ? (
                       <Spinner size={12} tone="inherit" />
                     ) : (
                       <Download size={12} />
                     )
                   }
-                  onClick={downloadSelected}
-                  disabled={bulkBusy}
+                  onClick={() => void runBulk(false)}
+                  disabled={!!bulkBusy}
+                  title={
+                    canConvert
+                      ? tr(
+                          "screenshots_bulk_download_hint",
+                          undefined,
+                          "Downloads the files as they are on the PS5. HDR screenshots stay .jxr files, which most apps cannot open: use Convert for PNG.",
+                        )
+                      : undefined
+                  }
+                  data-testid="screenshots-bulk-download"
                 >
                   {tr(
                     "screenshots_bulk_download",
@@ -463,7 +520,7 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
                   loading={deleting}
                   leftIcon={<Trash2 size={12} />}
                   onClick={() => void deleteSelected()}
-                  disabled={deleting || bulkBusy}
+                  disabled={deleting || !!bulkBusy}
                 >
                   {tr("captures_bulk_delete", { n: selected.size }, `Delete ${selected.size}`)}
                 </Button>

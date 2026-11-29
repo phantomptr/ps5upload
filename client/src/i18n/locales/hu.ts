@@ -10506,6 +10506,15 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "profile.np.slot_warn": "{user} a(z) {slot}. fiók, nem ennek a PS5-nek az első fiókja. A bejelentkeztető eszköz a beállításait az 1. fiókba ({first}) is beírja, és egy PS5-ön, ahol ezt kipróbálták, {user} eltűnt az újraindítás után. Biztonságosabb: játssz a PS5 első felhasználójával, és inkább őt állítsd be. Előbb mindkét fiók beállításairól másolat készül, így a Bejelentkezés visszavonása visszateszi őket.",
 "profile.np.sent_verified": "Az np-fake-signin lefutott, és a bejelentkezési adatai a PS5-ön vannak (visszaolvasva). Indítsd újra most a PS5-öt: a PS5 csak újraindítás után használja őket. Utána futtasd a jailbreaket, és küldd el újra a segédet.",
 "profile.np.sent_unverified": "Az np-fake-signin el lett küldve, de a bejelentkezési adatai nem jelentek meg a PS5-ön ({facts}). Lehet, hogy leállt: nézd meg az üzenetét a PS5 képernyőjén, ellenőrizd, hogy ott {user} van bejelentkezve, és próbáld meg még egyszer. Ha ugyanaz történik, ments hibajelentést a Hibajelentés oldalon.",
+"screenshots_bulk_convert": "{n} konvertálása PNG-vé",
+"screenshots_bulk_download_hint": "A fájlokat úgy tölti le, ahogy a PS5-ön vannak. A HDR képernyőképek .jxr fájlok maradnak, amelyeket a legtöbb alkalmazás nem tud megnyitni: PNG-hez használd a Konvertálást.",
+"screenshots_bulk_done": "{n} letöltve.",
+"screenshots_bulk_done_converted": "{ok} letöltve, {converted} PNG-vé konvertálva.",
+"screenshots_bulk_partial_converted": "{ok} letöltve, {converted} PNG-vé konvertálva; {failed} sikertelen. A sikertelenek kijelölve maradnak az újrapróbálkozáshoz.",
+"console_tab_move_left": "Mozgatás balra",
+"console_tab_move_right": "Mozgatás jobbra",
+"console_tab_menu": "{name} beállításai",
+"err_save_open_close_first": "A PS5-ön még nyitva van egy mentés. A {screen} képernyő „{open}” gombjával nyitották meg, és nem zárták be. A bezárásához menj a {screen} képernyőre, és nyomd meg a „{close}” gombot az oldal tetején lévő sávban. Utána próbáld újra.",
 };
 
 export default hu;

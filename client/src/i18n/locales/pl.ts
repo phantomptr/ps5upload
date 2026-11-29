@@ -10451,6 +10451,15 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "profile.np.slot_warn": "{user} to konto {slot}, a nie pierwsze konto tej PS5. Narzędzie logowania zapisuje swoje ustawienia także w koncie 1 ({first}), a na PS5, na której tego próbowano, {user} zniknął po ponownym uruchomieniu. Bezpieczniej: graj jako pierwszy użytkownik PS5 i skonfiguruj właśnie jego. Najpierw zapisywana jest kopia ustawień obu kont, więc Cofnij logowanie je przywraca.",
 "profile.np.sent_verified": "np-fake-signin uruchomił się, a jego dane logowania są na PS5 (odczytane z powrotem). Uruchom teraz PS5 ponownie: PS5 używa ich dopiero po ponownym uruchomieniu. Potem wykonaj jailbreak i wyślij pomocnika jeszcze raz.",
 "profile.np.sent_unverified": "np-fake-signin został wysłany, ale jego dane logowania nie pojawiły się na PS5 ({facts}). Mógł się zatrzymać: sprawdź jego komunikat na ekranie PS5, upewnij się, że zalogowany tam użytkownik to {user}, i spróbuj jeszcze raz. Jeśli będzie tak samo, zapisz raport na stronie Raport błędu.",
+"screenshots_bulk_convert": "Konwertuj {n} do PNG",
+"screenshots_bulk_download_hint": "Pobiera pliki w takiej postaci, w jakiej są na PS5. Zrzuty HDR pozostają plikami .jxr, których większość aplikacji nie otworzy: aby dostać PNG, użyj Konwertuj.",
+"screenshots_bulk_done": "Pobrano: {n}.",
+"screenshots_bulk_done_converted": "Pobrano: {ok}, przekonwertowano do PNG: {converted}.",
+"screenshots_bulk_partial_converted": "Pobrano: {ok}, przekonwertowano do PNG: {converted}; nieudanych: {failed}. Nieudane pozostają zaznaczone do ponowienia.",
+"console_tab_move_left": "Przesuń w lewo",
+"console_tab_move_right": "Przesuń w prawo",
+"console_tab_menu": "Opcje: {name}",
+"err_save_open_close_first": "Na PS5 nadal jest otwarty zapis gry. Otwarto go przyciskiem „{open}” na ekranie {screen} i nie zamknięto. Aby go zamknąć, przejdź do {screen} i naciśnij „{close}” na pasku u góry strony. Potem spróbuj ponownie.",
 };
 
 export default pl;

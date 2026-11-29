@@ -10819,6 +10819,15 @@ tv_stay: "Stay",
 "profile.np.slot_warn": "{user} is account {slot}, not this PS5's first account. The sign-in tool also writes its settings onto account 1 ({first}), and on a PS5 where this was tried, {user} was gone after the restart. Safer: play as the PS5's first user and set that one up instead. A copy of both accounts' settings is kept first, so Undo sign-in puts them back.",
 "profile.np.sent_verified": "np-fake-signin ran, and its sign-in data is on the PS5 (read back). Restart the PS5 now: the PS5 only uses it after a restart. Then run your jailbreak and send the helper again.",
 "profile.np.sent_unverified": "np-fake-signin was sent, but its sign-in data did not appear on the PS5 ({facts}). It may have stopped: look for its message on the PS5's screen, make sure {user} is the user signed in there, and try once more. If it is the same again, save a report on the Bug Report page.",
+"screenshots_bulk_convert": "Convert {n} to PNG",
+"screenshots_bulk_download_hint": "Downloads the files as they are on the PS5. HDR screenshots stay .jxr files, which most apps cannot open: use Convert for PNG.",
+"screenshots_bulk_done": "Downloaded {n}.",
+"screenshots_bulk_done_converted": "Downloaded {ok}, converted {converted} to PNG.",
+"screenshots_bulk_partial_converted": "Downloaded {ok}, converted {converted} to PNG; {failed} failed. The failed ones stay selected to retry.",
+"console_tab_move_left": "Move left",
+"console_tab_move_right": "Move right",
+"console_tab_menu": "Options for {name}",
+"err_save_open_close_first": "A save is still open on the PS5. It was opened with the \"{open}\" button on the {screen} screen and has not been closed. To close it, go to {screen} and press \"{close}\" in the bar at the top of the page. Then try again.",
 };
 
 export default en;

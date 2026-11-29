@@ -1249,6 +1249,7 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
     padding-top: var(--safe-top);
   }
   html[data-screen-bar] [data-top-row] > :not([data-keep]) { display: none; }
+  html[data-screen-bar] [data-console-strip][data-single] { display: none; }
 }
 @media (max-width: 767.98px) {
   html[data-screen-bar] [data-top-bar] {
@@ -1257,6 +1258,9 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
     padding-bottom: 0;
   }
   html[data-screen-bar] [data-top-bar] > * { display: none; }
+  /* One console: its lone tab and the "+" (#1011) give way too, as when that strip was not shown
+     for one console at all. Every other screen has them, and so does a second console. */
+  html[data-screen-bar] [data-console-strip][data-single] { display: none; }
 }
 /* The tabs down a column the system leaves empty (an iPhone Duo folded, TabNav.tsx useSideRail):
    under its icons, at the bottom where a thumb reaches, and the page gets its height back. */

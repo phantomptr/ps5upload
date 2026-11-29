@@ -10229,6 +10229,15 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "profile.np.slot_warn": "{user} é a conta {slot}, não a primeira conta deste PS5. A ferramenta de login também grava suas configurações na conta 1 ({first}), e em um PS5 onde isso foi tentado, {user} sumiu depois de reiniciar. Mais seguro: jogue com o primeiro usuário do PS5 e configure esse. Antes, uma cópia das configurações das duas contas é guardada, então Desfazer login as devolve.",
 "profile.np.sent_verified": "O np-fake-signin rodou e os dados de login dele estão no PS5 (lidos de volta). Reinicie o PS5 agora: o PS5 só os usa depois de reiniciar. Depois rode seu jailbreak e envie o auxiliar de novo.",
 "profile.np.sent_unverified": "O np-fake-signin foi enviado, mas os dados de login dele não apareceram no PS5 ({facts}). Ele pode ter parado: veja a mensagem dele na tela do PS5, confira se {user} é o usuário conectado lá e tente mais uma vez. Se continuar igual, salve um relatório na página Relatório de bug.",
+"screenshots_bulk_convert": "Converter {n} para PNG",
+"screenshots_bulk_download_hint": "Baixa os arquivos como estão no PS5. As capturas HDR continuam sendo arquivos .jxr, que a maioria dos apps não abre: use Converter para ter PNG.",
+"screenshots_bulk_done": "{n} baixados.",
+"screenshots_bulk_done_converted": "{ok} baixados, {converted} convertidos para PNG.",
+"screenshots_bulk_partial_converted": "{ok} baixados, {converted} convertidos para PNG; {failed} falharam. Os que falharam continuam selecionados para tentar de novo.",
+"console_tab_move_left": "Mover para a esquerda",
+"console_tab_move_right": "Mover para a direita",
+"console_tab_menu": "Opções de {name}",
+"err_save_open_close_first": "Ainda há um save aberto no PS5. Ele foi aberto com o botão \"{open}\" na tela {screen} e não foi fechado. Para fechá-lo, vá em {screen} e pressione \"{close}\" na barra no topo da página. Depois tente de novo.",
 };
 
 export default pt_BR;

@@ -10230,6 +10230,15 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "profile.np.slot_warn": "{user} est le compte {slot}, pas le premier compte de cette PS5. L'outil de connexion écrit aussi ses réglages dans le compte 1 ({first}), et sur une PS5 où cela a été essayé, {user} avait disparu après le redémarrage. Plus sûr : jouez avec le premier utilisateur de la PS5 et configurez plutôt celui-là. Une copie des réglages des deux comptes est gardée avant, donc Annuler la connexion les remet en place.",
 "profile.np.sent_verified": "np-fake-signin s'est exécuté et ses données de connexion sont sur la PS5 (relues). Redémarrez la PS5 maintenant : la PS5 ne les utilise qu'après un redémarrage. Lancez ensuite votre jailbreak et renvoyez l'assistant.",
 "profile.np.sent_unverified": "np-fake-signin a été envoyé, mais ses données de connexion ne sont pas apparues sur la PS5 ({facts}). Il s'est peut-être arrêté : regardez son message sur l'écran de la PS5, vérifiez que {user} est bien l'utilisateur connecté et réessayez une fois. Si c'est pareil, enregistrez un rapport depuis la page Rapport de bug.",
+"screenshots_bulk_convert": "Convertir {n} en PNG",
+"screenshots_bulk_download_hint": "Télécharge les fichiers tels qu'ils sont sur la PS5. Les captures HDR restent des fichiers .jxr, que la plupart des applications ne peuvent pas ouvrir : utilisez Convertir pour obtenir des PNG.",
+"screenshots_bulk_done": "{n} téléchargés.",
+"screenshots_bulk_done_converted": "{ok} téléchargés, {converted} convertis en PNG.",
+"screenshots_bulk_partial_converted": "{ok} téléchargés, {converted} convertis en PNG ; {failed} en échec. Les éléments en échec restent sélectionnés pour réessayer.",
+"console_tab_move_left": "Déplacer vers la gauche",
+"console_tab_move_right": "Déplacer vers la droite",
+"console_tab_menu": "Options de {name}",
+"err_save_open_close_first": "Une sauvegarde est encore ouverte sur la PS5. Elle a été ouverte avec le bouton « {open} » de l'écran {screen} et n'a pas été refermée. Pour la fermer, allez dans {screen} et appuyez sur « {close} » dans la barre en haut de la page. Réessayez ensuite.",
 };
 
 export default fr;

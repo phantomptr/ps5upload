@@ -10221,6 +10221,15 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "profile.np.slot_warn": "{user}, bu PS5'in ilk hesabı değil, hesap {slot}. Oturum açma aracı ayarlarını hesap 1'e ({first}) de yazar ve bunun denendiği bir PS5'te {user} yeniden başlatmadan sonra yok olmuştu. Daha güvenlisi: PS5'in ilk kullanıcısıyla oynayın ve onu ayarlayın. Önce iki hesabın ayarlarının bir kopyası saklanır, bu yüzden Girişi geri al onları geri koyar.",
 "profile.np.sent_verified": "np-fake-signin çalıştı ve oturum açma verileri PS5'te (geri okundu). PS5'i şimdi yeniden başlatın: PS5 bunları ancak yeniden başlatıldıktan sonra kullanır. Sonra jailbreak'inizi çalıştırıp yardımcıyı yeniden gönderin.",
 "profile.np.sent_unverified": "np-fake-signin gönderildi, ama oturum açma verileri PS5'te görünmedi ({facts}). Durmuş olabilir: PS5 ekranındaki mesajına bakın, orada oturum açmış kullanıcının {user} olduğundan emin olun ve bir kez daha deneyin. Yine aynıysa Hata bildirimi sayfasından bir bildirim kaydedin.",
+"screenshots_bulk_convert": "PNG'ye dönüştür ({n})",
+"screenshots_bulk_download_hint": "Dosyaları PS5'te olduğu gibi indirir. HDR ekran görüntüleri, çoğu uygulamanın açamadığı .jxr dosyaları olarak kalır: PNG için Dönüştür'ü kullanın.",
+"screenshots_bulk_done": "{n} indirildi.",
+"screenshots_bulk_done_converted": "{ok} indirildi, {converted} PNG'ye dönüştürüldü.",
+"screenshots_bulk_partial_converted": "{ok} indirildi, {converted} PNG'ye dönüştürüldü; {failed} başarısız. Başarısız olanlar yeniden denemek için seçili kalır.",
+"console_tab_move_left": "Sola taşı",
+"console_tab_move_right": "Sağa taşı",
+"console_tab_menu": "{name} seçenekleri",
+"err_save_open_close_first": "PS5'te hâlâ açık bir kayıt var. {screen} ekranındaki \"{open}\" düğmesiyle açılmış ve kapatılmamış. Kapatmak için {screen} ekranına gidin ve sayfanın üstündeki çubukta \"{close}\" düğmesine basın. Sonra yeniden deneyin.",
 };
 
 export default tr;

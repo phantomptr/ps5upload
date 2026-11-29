@@ -6,6 +6,13 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Screenshots: several at once as PNG (#1008).** Selecting screenshots now shows "Convert N to PNG" beside "Convert as". It downloads each one and writes it as PNG in the kind you picked, the same as the Convert button on a single screenshot. Before, the only button for several was "Download N", which gave the PS5's own .jxr files whatever "Convert as" said. "Download N" is still there for the files as they are. One file that fails no longer stops the rest, and the message at the end says how many were downloaded, converted and failed.
+- **The Capture button works again when a picture on the screen cannot be read (#1008).** A cover or thumbnail the app could not load a second time made the whole capture fail, and the log only said "[object Event]". That picture is now left blank in the capture, and a failure is logged in words.
+- **Console tabs at the top of the window (#1011):**
+  - Put them in the order you like: drag a tab with the mouse, or open the small arrow on the tab (or right-click any tab) and choose Move left or Move right. The order is remembered.
+  - Remove a console from the same menu. It asks first, as on the Consoles page.
+  - The "+" that adds a console is there with a single console too. It used to appear only once you had two.
+- **Save Data: a clearer message when a save is still open.** "A save is open in Save Data. Close it first." now says what is open, where it was opened, and which button closes it, in every language.
 - **Everything opens in your device's language.** The app, the web page of the engine, the pages friends open (join, controller, Rooms), Minion on the console and the website all pick the first language in your device's list that we have, the first time you open them. Before, some of them looked only at the first language, so a phone set to Swedish then German opened in English, not German; the page for a shared link missed Portuguese from Portugal and ignored the language you chose on the website. Chinese goes by script first (Traditional or Simplified), then by region. A language you pick yourself is kept, as before.
 - **PS5Upload Play (the app on the PS5):**
   - When the computer you play on or host from is switched off, goes to sleep or loses its network, the app notices within seconds and comes back, or says the game was lost. It used to hold a still picture or show an old room.

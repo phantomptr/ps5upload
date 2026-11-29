@@ -10228,6 +10228,15 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "profile.np.slot_warn": "{user} ist Konto {slot}, nicht das erste Konto dieser PS5. Das Anmeldewerkzeug schreibt seine Einstellungen auch in Konto 1 ({first}), und auf einer PS5, auf der das versucht wurde, war {user} nach dem Neustart verschwunden. Sicherer: Spiele als erster Benutzer der PS5 und richte stattdessen diesen ein. Vorher wird eine Kopie der Einstellungen beider Konten gesichert, sodass „Anmeldung rückgängig machen“ sie zurückholt.",
 "profile.np.sent_verified": "np-fake-signin lief, und seine Anmeldedaten sind auf der PS5 (zurückgelesen). Starte die PS5 jetzt neu: Die PS5 nutzt sie erst nach einem Neustart. Führe dann deinen Jailbreak aus und sende den Helfer erneut.",
 "profile.np.sent_unverified": "np-fake-signin wurde gesendet, aber seine Anmeldedaten sind nicht auf der PS5 erschienen ({facts}). Möglicherweise hat es abgebrochen: Achte auf seine Meldung auf dem Bildschirm der PS5, stelle sicher, dass dort {user} angemeldet ist, und versuche es noch einmal. Bleibt es dabei, speichere einen Bericht auf der Seite Fehlerbericht.",
+"screenshots_bulk_convert": "{n} in PNG konvertieren",
+"screenshots_bulk_download_hint": "Lädt die Dateien so herunter, wie sie auf der PS5 liegen. HDR-Screenshots bleiben .jxr-Dateien, die die meisten Apps nicht öffnen können: Für PNG nimm Konvertieren.",
+"screenshots_bulk_done": "{n} heruntergeladen.",
+"screenshots_bulk_done_converted": "{ok} heruntergeladen, {converted} in PNG konvertiert.",
+"screenshots_bulk_partial_converted": "{ok} heruntergeladen, {converted} in PNG konvertiert; {failed} fehlgeschlagen. Die fehlgeschlagenen bleiben für einen erneuten Versuch ausgewählt.",
+"console_tab_move_left": "Nach links verschieben",
+"console_tab_move_right": "Nach rechts verschieben",
+"console_tab_menu": "Optionen für {name}",
+"err_save_open_close_first": "Auf der PS5 ist noch ein Spielstand geöffnet. Er wurde mit der Schaltfläche „{open}“ auf der Seite {screen} geöffnet und nicht wieder geschlossen. Zum Schließen gehe zu {screen} und drücke „{close}“ in der Leiste oben auf der Seite. Versuche es dann noch einmal.",
 };
 
 export default de;

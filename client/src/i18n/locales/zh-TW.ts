@@ -10179,6 +10179,15 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "profile.np.slot_warn": "{user} 是帳戶 {slot}，不是這台 PS5 的第一個帳戶。登入工具還會把它的設定寫入帳戶 1（{first}），在一台這樣試過的 PS5 上，{user} 在重新啟動後消失了。更穩妥的做法：用 PS5 的第一個使用者來遊玩，並改為設定那個使用者。應用程式會先保存這兩個帳戶設定的副本，所以「復原登入」可以把它們放回去。",
 "profile.np.sent_verified": "np-fake-signin 已執行，它的登入資料已在 PS5 上（已讀回確認）。現在請重新啟動 PS5：PS5 要重新啟動之後才會使用它。然後重新越獄並重新傳送助手。",
 "profile.np.sent_unverified": "np-fake-signin 已傳送，但它的登入資料沒有出現在 PS5 上（{facts}）。它可能中途停止了：請看 PS5 螢幕上它的提示，確認 PS5 上目前登入的使用者是 {user}，然後再試一次。如果還是一樣，請在錯誤回報頁面儲存一份回報。",
+"screenshots_bulk_convert": "將 {n} 個轉換為 PNG",
+"screenshots_bulk_download_hint": "依 PS5 上的原樣下載檔案。HDR 截圖仍是 .jxr 檔，大多數應用程式無法開啟：需要 PNG 請用「轉換」。",
+"screenshots_bulk_done": "已下載 {n} 個。",
+"screenshots_bulk_done_converted": "已下載 {ok} 個，已將 {converted} 個轉換為 PNG。",
+"screenshots_bulk_partial_converted": "已下載 {ok} 個，已將 {converted} 個轉換為 PNG；{failed} 個失敗。失敗項目仍保持選取以便重試。",
+"console_tab_move_left": "向左移動",
+"console_tab_move_right": "向右移動",
+"console_tab_menu": "{name} 的選項",
+"err_save_open_close_first": "PS5 上還有一個存檔處於開啟狀態。它是透過 {screen} 頁面上的「{open}」按鈕開啟的，尚未關閉。要關閉它，請前往 {screen}，在頁面頂端的橫條中按「{close}」。然後再試一次。",
 };
 
 export default zh_TW;

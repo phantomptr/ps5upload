@@ -1961,7 +1961,7 @@ export default function AppShell() {
               </div>
               {/* Console tab strip — one tab per PS5; switches the viewed console
                   while every console's uploads/installs keep running in their own
-                  background loops. Hidden for single-console users. */}
+                  background loops. Shown from the first console on, with the "+" that adds one. */}
               <div className="min-w-0 flex-1" data-keep="">
                 <ConsoleTabs />
               </div>
