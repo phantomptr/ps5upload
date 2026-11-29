@@ -149,6 +149,23 @@ export function useTurns(active: boolean, onTurn: (sideways: boolean) => void): 
   }, [active]);
 }
 
+/** On <html> of the pages that scroll as a document (Rooms, the guest and controller pages;
+ *  index.css). The app never has it. */
+const PAGE_SCROLL_ATTR = "data-page-scroll";
+
+/** While a sheet is over such a page, the page under it stays where it is. */
+export function useLockPageScroll(active = true): void {
+  useEffect(() => {
+    if (!active || typeof document === "undefined" || !document.documentElement.hasAttribute(PAGE_SCROLL_ATTR)) return;
+    const body = document.body;
+    const before = body.style.overflow;
+    body.style.overflow = "hidden";
+    return () => {
+      body.style.overflow = before;
+    };
+  }, [active]);
+}
+
 export const COLLAPSE_BARS_ATTR = "data-collapse-bars";
 
 /**

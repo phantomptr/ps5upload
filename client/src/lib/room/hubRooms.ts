@@ -57,14 +57,34 @@ export function readStatus(v: unknown): StatusAnswer {
  *  need a direct connection, the host didn't answer, or the hub can't be reached. */
 export type HubMiss = "old_hub" | "off" | "no_room" | "needs_direct" | "no_answer" | "unreachable";
 
+/** What stood behind an "unreachable": this device is offline, no answer in time, the ask failed
+ *  before any answer (no route, a blocked or closed connection: a browser tells no more than
+ *  that), the hub said no (403), it is limiting us (429 after the quiet tries), it failed (5xx),
+ *  or it answered with something that is not a list. */
+export type HubFailWhy = "offline" | "timeout" | "network" | "refused" | "busy" | "server" | "bad_answer";
+
+export interface HubFailure {
+  why: HubFailWhy;
+  /** A few plain characters for a screenshot: "timeout", "network", "http 403", "not json". */
+  code: string;
+  /** The hub's Retry-After on its last answer, when it gave one: nobody asks sooner. */
+  retryMs?: number;
+}
+
 export interface HubOptions {
   fetchImpl?: typeof fetch;
   wait?: (ms: number) => Promise<void>;
   random?: () => number;
-  /** Tries on 429 before giving up quietly (as "unreachable"). */
+  /** Asks at most, whatever the reason for asking again (default 3). A 429 is waited out
+   *  (Retry-After) and asked again up to this many asks; after them it is "unreachable". */
   tries?: number;
+  /** Of those, how many may follow an ask that failed some other way (no answer, cut short, 5xx);
+   *  default: all of them. 0: such a failure is final at once (a source with a fallback). */
+  retries?: number;
   /** Gives up on one ask after this long (default 8 s): a silent address never leaves "loading". */
   timeoutMs?: number;
+  /** Is this device online? (default: `navigator.onLine`; only its "no" is believed.) */
+  online?: () => boolean;
 }
 
 /** How long to wait after a 429: Retry-After (or retry_s), at least 1 s, plus up to 30 % jitter. */
@@ -75,33 +95,96 @@ export function retryDelayMs(retryAfter: string | null, body: unknown, random: (
   return Math.round(s * 1000 * (1 + 0.3 * random()));
 }
 
-/** GET with the quiet 429 handling. */
-export async function hubGet(url: string, o: HubOptions = {}): Promise<{ status: number; json: unknown } | null> {
+/** Before asking again after an ask that failed (not a 429): 0.5 s, then 1 s, with jitter. */
+export function backoffMs(failed: number, random: () => number = Math.random): number {
+  return Math.round(500 * 2 ** Math.min(Math.max(failed, 1) - 1, 4) * (1 + 0.3 * random()));
+}
+
+function isOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+export type HubAnswer = { status: number; json: unknown; fail?: undefined } | { fail: HubFailure };
+
+/** What a status that is no answer means; null for 200 (and for the ones a caller reads itself). */
+export function statusFailure(status: number): HubFailure | null {
+  const code = `http ${status}`;
+  if (status === 200) return null;
+  if (status === 429) return { why: "busy", code };
+  if (status === 403 || status === 401) return { why: "refused", code };
+  if (status >= 500) return { why: "server", code };
+  return { why: "bad_answer", code };
+}
+
+/**
+ * GET with the quiet handling of a 429 and of an ask that failed: waited (Retry-After, or a short
+ * backoff) and asked again, `tries` asks at most in all. The answer, or why there is none.
+ */
+export async function hubAsk(url: string, o: HubOptions = {}): Promise<HubAnswer> {
   const f = o.fetchImpl ?? fetch;
   const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const tries = o.tries ?? 3;
+  const online = o.online ?? isOnline;
+  const tries = Math.max(1, o.tries ?? 3);
+  let retries = Math.max(0, o.retries ?? tries - 1);
+  let last: HubFailure = { why: "network", code: "network" };
   for (let i = 0; i < tries; i++) {
-    let r: Response;
     // AbortSignal.timeout is iOS 16+; the apps run on iOS 15.
     const ac = typeof AbortController === "function" ? new AbortController() : null;
-    const t = ac ? setTimeout(() => ac.abort(), o.timeoutMs ?? 8000) : 0;
+    let late = false;
+    // Kept through the body: an answer whose body never comes is a timeout too.
+    const t = setTimeout(() => {
+      late = true;
+      ac?.abort();
+    }, o.timeoutMs ?? 8000);
+    let status = 0;
+    let json: unknown = null;
+    let retryAfter: string | null = null;
     try {
-      r = await f(url, { credentials: "omit", ...(ac ? { signal: ac.signal } : {}) });
+      const r = await f(url, { credentials: "omit", ...(ac ? { signal: ac.signal } : {}) });
+      status = r.status;
+      retryAfter = r.headers.get("retry-after");
+      try {
+        json = await r.json();
+      } catch {
+        json = null;
+      }
     } catch {
-      clearTimeout(t);
-      return null;
+      // No answer at all: `status` stays 0.
     }
     clearTimeout(t);
-    let json: unknown;
-    try {
-      json = await r.json();
-    } catch {
-      json = null;
+    let pause: number;
+    if (status === 429) {
+      pause = retryDelayMs(retryAfter, json, o.random);
+      last = { why: "busy", code: "http 429", retryMs: pause };
+    } else {
+      const cut = late && json === null;
+      if (status === 0 || cut) {
+        // A browser says nothing of why (no route, a refused or reset connection and a refusal
+        // without CORS headers all look the same); that it is offline is the one thing it tells.
+        last = late ? { why: "timeout", code: "timeout" } : online() ? { why: "network", code: "network" } : { why: "offline", code: "offline" };
+        if (last.why === "offline") return { fail: last };
+      } else if (status >= 500) {
+        last = { why: "server", code: `http ${status}` };
+        // The last one goes to the caller as it came (the engine's 502 "can't reach the hub",
+        // a preview's 503 and 504 have their own meaning).
+        if (retries <= 0 || i + 1 >= tries) return { status, json };
+      } else {
+        return { status, json };
+      }
+      if (retries <= 0) return { fail: last };
+      // A timeout already took its 8 s: one more ask after it, never two.
+      retries -= late ? 2 : 1;
+      pause = retryAfter != null && /^\d+$/.test(retryAfter.trim()) ? retryDelayMs(retryAfter, null, o.random) : backoffMs(i + 1, o.random);
     }
-    if (r.status !== 429) return { status: r.status, json };
-    await wait(retryDelayMs(r.headers.get("retry-after"), json, o.random));
+    if (i + 1 < tries) await wait(pause);
   }
-  return null;
+  return { fail: last };
+}
+
+/** GET with the quiet 429 handling: the answer, or null when there is none (see `hubAsk`). */
+export async function hubGet(url: string, o: HubOptions = {}): Promise<{ status: number; json: unknown } | null> {
+  const r = await hubAsk(url, o);
+  return r.fail ? null : { status: r.status, json: r.json };
 }
 
 /** The base the calls go to: the hub's own https origin (the website), or the engine's proxy
@@ -132,29 +215,49 @@ function path(src: RoomsSource, p: "" | "/status" | `/${string}/preview`): strin
 }
 
 /** No answer, or the engine's "can't reach the hub" (502 `hub`): worth asking the fallback. */
-function unreached(r: { status: number; json: unknown } | null): boolean {
-  return !r || (r.status === 502 && (r.json as { error?: unknown } | null)?.error === "hub");
+function unreached(r: HubAnswer): boolean {
+  return !!r.fail || (r.status === 502 && (r.json as { error?: unknown } | null)?.error === "hub");
+}
+
+/** A source with a fallback is asked once: the fallback is the second ask. */
+function once(src: RoomsSource, o: HubOptions): HubOptions {
+  return src.fallback ? { ...o, retries: 0 } : o;
+}
+
+/** The public list or why there is none, and for "unreachable" what stood behind it. */
+export interface RoomsResult {
+  list: RoomList | HubMiss;
+  fail: HubFailure | null;
+}
+
+/** The public list with the reason for a miss (the Rooms list shows it; `fetchRooms` drops it). */
+export async function fetchRoomsWhy(src: RoomsSource, q: RoomQuery, o: HubOptions = {}): Promise<RoomsResult> {
+  const qs = queryString(q);
+  const r = await hubAsk(`${path(src, "")}${qs ? `?${qs}` : ""}`, once(src, o));
+  if (src.fallback && unreached(r)) return fetchRoomsWhy(src.fallback, q, o);
+  if (r.fail) return { list: "unreachable", fail: r.fail };
+  if (r.status === 404) return { list: "old_hub", fail: null };
+  const bad = statusFailure(r.status);
+  if (bad) return { list: "unreachable", fail: bad };
+  // 200 with something that is no list (a Wi-Fi's sign-in page, a proxy's own page): that is not
+  // "no rooms right now".
+  if (!r.json || typeof r.json !== "object" || Array.isArray(r.json)) return { list: "unreachable", fail: { why: "bad_answer", code: "not json" } };
+  const list = readRoomList(r.json);
+  return { list: list.off ? "off" : list, fail: null };
 }
 
 /** The public list, or why there is none. */
 export async function fetchRooms(src: RoomsSource, q: RoomQuery, o: HubOptions = {}): Promise<RoomList | HubMiss> {
-  const qs = queryString(q);
-  const r = await hubGet(`${path(src, "")}${qs ? `?${qs}` : ""}`, o);
-  if (src.fallback && unreached(r)) return fetchRooms(src.fallback, q, o);
-  if (!r) return "unreachable";
-  if (r.status === 404) return "old_hub";
-  if (r.status !== 200) return "unreachable";
-  const list = readRoomList(r.json);
-  return list.off ? "off" : list;
+  return (await fetchRoomsWhy(src, q, o)).list;
 }
 
 /** Friends' rooms by lobby id (at most 16). */
 export async function fetchStatus(src: RoomsSource, ids: string[], o: HubOptions = {}): Promise<StatusAnswer | HubMiss> {
   const list = ids.filter((id) => /^[A-Za-z0-9_-]{16,32}$/.test(id)).slice(0, 16);
   if (!list.length) return { everyS: 60, rooms: {} };
-  const r = await hubGet(`${path(src, "/status")}?r=${list.join(",")}`, o);
+  const r = await hubAsk(`${path(src, "/status")}?r=${list.join(",")}`, once(src, o));
   if (src.fallback && unreached(r)) return fetchStatus(src.fallback, ids, o);
-  if (!r) return "unreachable";
+  if (r.fail) return "unreachable";
   if (r.status === 404) return "old_hub";
   if (r.status !== 200) return "unreachable";
   return readStatus(r.json);

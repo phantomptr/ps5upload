@@ -50,7 +50,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
   const [note, busy, send] = useHandoff();
   const host = invite?.name ?? tr("join_host_fallback", undefined, "your friend");
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-testid="ps5-page" data-join-ui="">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="ps5-page" data-join-ui="">
       <div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-neutral-900 p-6">
         <h1 className="text-lg font-semibold">{tr("join_ps5_play", undefined, "Play on my PS5")}</h1>
         {!target ? (

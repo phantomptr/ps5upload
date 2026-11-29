@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchHubPreview, fetchRooms, fetchStatus, hubGet, hubHttpBase, readStatus, retryDelayMs } from "./hubRooms";
+import { backoffMs, fetchHubPreview, fetchRooms, fetchRoomsWhy, fetchStatus, hubAsk, hubGet, hubHttpBase, readStatus, retryDelayMs } from "./hubRooms";
 import { DEFAULT_QUERY } from "./rooms";
 
 const res = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -98,5 +98,131 @@ describe("hub rooms client", () => {
     expect(hubHttpBase("wss://hub.phantomptr.com/ws")).toBe("https://hub.phantomptr.com");
     expect(hubHttpBase("ws://127.0.0.1:9000")).toBe("http://127.0.0.1:9000");
     expect(hubHttpBase("nope")).toBeNull();
+  });
+});
+
+describe("why the rooms list can't be reached", () => {
+  const src = { base: "https://hub.example", viaEngine: false };
+  const quiet = { wait: async () => {}, random: () => 0, online: () => true };
+  const why = async (fetchImpl: typeof fetch, o: object = {}) => {
+    const r = await fetchRoomsWhy(src, DEFAULT_QUERY, { ...quiet, ...o, fetchImpl });
+    return [r.list, r.fail?.why, r.fail?.code];
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("names each failure, with a short code", async () => {
+    const thrown = async () => Promise.reject(new TypeError("Load failed"));
+    expect(await why(thrown)).toEqual(["unreachable", "network", "network"]);
+    expect(await why(thrown, { online: () => false })).toEqual(["unreachable", "offline", "offline"]);
+    expect(await why(async () => res(403, null))).toEqual(["unreachable", "refused", "http 403"]);
+    expect(await why(async () => res(429, { retry_s: 1 }))).toEqual(["unreachable", "busy", "http 429"]);
+    expect(await why(async () => res(503, null))).toEqual(["unreachable", "server", "http 503"]);
+    expect(await why(async () => res(400, {}))).toEqual(["unreachable", "bad_answer", "http 400"]);
+    // 200 with a page that is no list: not "no rooms right now".
+    const notJson = { status: 200, json: async () => Promise.reject(new SyntaxError("<")), headers: new Headers() } as unknown as Response;
+    expect(await why(async () => notJson)).toEqual(["unreachable", "bad_answer", "not json"]);
+    expect(await why(async () => res(200, []))).toEqual(["unreachable", "bad_answer", "not json"]);
+    // The misses that are answers keep their own words and carry no failure.
+    expect(await why(async () => res(404, {}))).toEqual(["old_hub", undefined, undefined]);
+    expect(await why(async () => res(200, { off: true, rooms: [] }))).toEqual(["off", undefined, undefined]);
+    // What every other caller sees is what it always saw.
+    expect(await fetchRooms(src, DEFAULT_QUERY, { ...quiet, fetchImpl: async () => res(403, null) })).toBe("unreachable");
+  });
+
+  it("a silent address is a timeout, asked once more and no more", async () => {
+    let asks = 0;
+    const never = (_u: RequestInfo | URL, init?: RequestInit) => {
+      asks++;
+      return new Promise<Response>((_, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+    };
+    expect(await why(never, { timeoutMs: 10 })).toEqual(["unreachable", "timeout", "timeout"]);
+    expect(asks).toBe(2);
+    // A body that never comes is one too.
+    const stuck = async (_u: RequestInfo | URL, init?: RequestInit) =>
+      ({
+        status: 200,
+        headers: new Headers(),
+        json: () => new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))),
+      }) as unknown as Response;
+    expect(await why(stuck, { timeoutMs: 10 })).toEqual(["unreachable", "timeout", "timeout"]);
+  });
+
+  it("asks again after an ask that failed, with a short wait, three asks at most", async () => {
+    expect(backoffMs(1, () => 0)).toBe(500);
+    expect(backoffMs(2, () => 0)).toBe(1000);
+    const waits: number[] = [];
+    const wait = async (ms: number) => void waits.push(ms);
+    let n = 0;
+    // One thrown ask (a phone put away mid-ask, a network that just changed): the next one answers.
+    const once = async () => (n++ === 0 ? Promise.reject(new TypeError("Load failed")) : res(200, { rooms: [] }));
+    const r = await fetchRoomsWhy(src, DEFAULT_QUERY, { ...quiet, wait, fetchImpl: once });
+    expect(typeof r.list).toBe("object");
+    expect(r.fail).toBeNull();
+    expect(waits).toEqual([500]);
+    // Never there: three asks, two waits, then the reason.
+    n = 0;
+    waits.length = 0;
+    const down = async () => (n++, Promise.reject(new TypeError("Load failed")));
+    expect((await hubAsk("https://hub.example/rooms", { ...quiet, wait, fetchImpl: down })).fail?.why).toBe("network");
+    expect(n).toBe(3);
+    expect(waits).toEqual([500, 1000]);
+    // A 5xx is asked again too, after the hub's own Retry-After when it gives one.
+    n = 0;
+    waits.length = 0;
+    const sick = async () => (n++ === 0 ? res(503, null, { "retry-after": "4" }) : res(200, { rooms: [] }));
+    expect((await hubGet("https://hub.example/rooms", { ...quiet, wait, fetchImpl: sick }))?.status).toBe(200);
+    expect(waits).toEqual([4000]);
+    // Offline: no asking again (the page asks when the browser says it is back).
+    n = 0;
+    await hubAsk("https://hub.example/rooms", { ...quiet, online: () => false, fetchImpl: down });
+    expect(n).toBe(1);
+  });
+
+  it("never asks more than the 429 handling allows, whatever goes wrong", async () => {
+    let n = 0;
+    const waits: number[] = [];
+    // Limited, then thrown, then limited: still three asks in all, and Retry-After is waited.
+    const mix = async () => {
+      n++;
+      if (n === 2) throw new TypeError("Load failed");
+      return res(429, {}, { "retry-after": "7" });
+    };
+    const r = await hubAsk("https://hub.example/rooms", { ...quiet, wait: async (ms) => void waits.push(ms), fetchImpl: mix });
+    expect(n).toBe(3);
+    expect(r.fail).toEqual({ why: "busy", code: "http 429", retryMs: 7000 });
+    expect(waits).toEqual([7000, 1000]);
+    // One try means one ask (the app's look for its engine, a room's details).
+    n = 0;
+    expect(await hubGet("https://hub.example/rooms", { ...quiet, tries: 1, fetchImpl: mix })).toBeNull();
+    expect(n).toBe(1);
+  });
+
+  it("a source with a fallback is asked once before the fallback", async () => {
+    const asked: string[] = [];
+    const hub = { base: "https://hub.example", viaEngine: false };
+    const engine = { base: "http://127.0.0.1:19113", viaEngine: true, fallback: hub };
+    const fetchImpl = async (u: RequestInfo | URL) => {
+      asked.push(String(u).slice(0, 12));
+      if (String(u).startsWith("http://127")) throw new TypeError("refused");
+      return res(503, null);
+    };
+    const r = await fetchRoomsWhy(engine, DEFAULT_QUERY, { ...quiet, fetchImpl });
+    expect(asked).toEqual(["http://127.0", "https://hub.", "https://hub.", "https://hub."]);
+    expect(r.fail).toEqual({ why: "server", code: "http 503" });
+  });
+
+  it("waits with real timers between asks", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const p = hubAsk("https://hub.example/rooms", { random: () => 0, online: () => true, fetchImpl: async () => (n++, Promise.reject(new TypeError("x"))) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(n).toBe(1);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(n).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(n).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(n).toBe(3);
+    expect((await p).fail?.code).toBe("network");
   });
 });

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RefreshCw, Search, X } from "lucide-react";
 
-import { fetchHubPreview, fetchRooms, type HubMiss, type RoomsSource } from "../lib/room/hubRooms";
-import { hubMissText } from "../lib/room/hubRoomsText";
+import { fetchHubPreview, fetchRoomsWhy, type HubFailure, type HubMiss, type RoomsSource } from "../lib/room/hubRooms";
+import { hubFailText, hubMissText } from "../lib/room/hubRoomsText";
 import { LANGUAGE_LIST } from "../lib/languageNames";
 import { playerNameProblem } from "../lib/room/names";
 import { nameProblemText } from "../lib/room/nameText";
@@ -22,7 +22,8 @@ import {
   type RoomQuery,
   type RoomSort,
 } from "../lib/room/rooms";
-import { minutesSince, refreshDelayMs } from "../lib/room/refresh";
+import { minutesSince, missRetryDelayMs, refreshDelayMs } from "../lib/room/refresh";
+import { useLockPageScroll } from "../lib/pageFill";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useDocumentVisible } from "../lib/visibility";
 import { useTr } from "../state/lang";
@@ -109,6 +110,8 @@ export function RoomsBrowserCore({
   const tr = useTr();
   const [q, setQ] = useState<RoomQuery>(() => ({ ...DEFAULT_QUERY, sort: savedSort(), me }));
   const [list, setList] = useState<RoomList | HubMiss | null>(null);
+  // What stood behind the last "unreachable" (shown under it, with a short code for a screenshot).
+  const [fail, setFail] = useState<HubFailure | null>(null);
   const [pages, setPages] = useState<RoomCard[]>([]);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState<RoomCard | null>(null);
@@ -128,8 +131,9 @@ export function RoomsBrowserCore({
       if (!source) return;
       const n = ++seq.current;
       setBusy(true);
-      const r = await fetchRooms(source, query);
+      const { list: r, fail: why } = await fetchRoomsWhy(source, query);
       if (n !== seq.current) return;
+      setFail(why);
       setBusy(false);
       setTried(Date.now());
       setFails((f) => (typeof r === "object" ? 0 : f + 1));
@@ -160,19 +164,34 @@ export function RoomsBrowserCore({
   // page: a refresh would take the rooms a person paged to from under them.
   const visible = useDocumentVisible();
   const back = useRef(false);
+  // The browser says the device is online again: as coming back to the page, a reason to ask now.
+  const [online, setOnline] = useState(0);
+  useEffect(() => {
+    const on = () => {
+      back.current = true;
+      setOnline((n) => n + 1);
+    };
+    window.addEventListener("online", on);
+    return () => window.removeEventListener("online", on);
+  }, []);
+  // No list on show, only "can't reach": the next try comes soon, and at once when the page is
+  // looked at again or the device is back online (a phone put away mid-ask fails that ask).
+  const missing = list === "unreachable";
+  const retryMs = fail?.retryMs ?? 0;
   useEffect(() => {
     if (!visible) {
       back.current = true;
       return;
     }
     if (!source || busy || !tried || q.page > 0) return;
-    const wait = Math.max(0, tried + refreshDelayMs(fails, back.current) - Date.now());
+    const delay = missing ? missRetryDelayMs(fails, back.current, retryMs) : refreshDelayMs(fails, back.current);
+    const wait = Math.max(0, tried + delay - Date.now());
     const t = setTimeout(() => {
       back.current = false;
       void load(q, false, true);
     }, wait);
     return () => clearTimeout(t);
-  }, [visible, source, busy, tried, fails, q, load]);
+  }, [visible, online, source, busy, tried, fails, missing, retryMs, q, load]);
   // "Updated 2 min ago": the clock it is read against moves while the page is on show.
   const [clock, setClock] = useState(0);
   useEffect(() => {
@@ -322,8 +341,17 @@ export function RoomsBrowserCore({
       </div>
       {list === null && <p className={`text-sm ${muted}`}>{tr("rooms_loading", undefined, "Looking for rooms…")}</p>}
       {typeof list === "string" && (
-        <div className="space-y-2" data-testid={`${testId}-miss`} data-why={list}>
-          <p className={`text-sm ${muted}`}>{hubMissText(tr, list)}</p>
+        <div className="space-y-2" data-testid={`${testId}-miss`} data-why={list} data-fail={list === "unreachable" ? fail?.why : undefined}>
+          <p className={`text-sm ${muted}`}>{list === "unreachable" ? hubFailText(tr, fail?.why) : hubMissText(tr, list)}</p>
+          {/* What happened, short and selectable: a screenshot or a copy tells us. Not words: the
+              same in every language, left to right. */}
+          {list === "unreachable" && fail && (
+            <p className={`text-[11px] ${muted}`}>
+              <bdi dir="ltr" className="select-text font-mono" data-testid={`${testId}-miss-code`}>
+                {fail.code}
+              </bdi>
+            </p>
+          )}
           {list === "unreachable" && (
             <button type="button" className={chip(false)} onClick={refresh}>
               {tr("join_retry", undefined, "Try again")}
@@ -431,6 +459,7 @@ export function RoomsBrowserCore({
 /** A sheet over the page (bottom on a phone, centred on a computer). */
 export function Sheet({ children, onClose, dark }: { children: ReactNode; onClose: () => void; dark: boolean }) {
   const tr = useTr();
+  useLockPageScroll();
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -441,7 +470,7 @@ export function Sheet({ children, onClose, dark }: { children: ReactNode; onClos
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl p-5 sm:rounded-2xl ${
+        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl ${
           dark ? "bg-neutral-900 text-white" : "bg-[var(--color-surface-raised)]"
         }`}
         onClick={(e) => e.stopPropagation()}

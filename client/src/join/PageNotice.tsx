@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { RoomNoticeText, useRoomNoticeTitle } from "../components/RoomNoticeText";
+import { useLockPageScroll } from "../lib/pageFill";
 import { acceptNotice, noticeAccepted } from "../lib/room/notice";
 import { useTr } from "../state/lang";
 
@@ -29,9 +30,10 @@ export function usePageNotice(): { ask: () => Promise<boolean>; show: () => void
     });
   }, []);
   const show = useCallback(() => setOpen("show"), []);
+  useLockPageScroll(open !== null);
   const sheet = open ? (
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 sm:items-center" data-join-ui="">
-      <div role="dialog" aria-modal="true" aria-labelledby="room-notice-title" className="w-full max-w-md space-y-4 rounded-t-2xl bg-neutral-900 p-5 text-white sm:rounded-2xl" data-testid="room-notice">
+      <div role="dialog" aria-modal="true" aria-labelledby="room-notice-title" className="max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-t-2xl bg-neutral-900 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-white sm:rounded-2xl" data-testid="room-notice">
         <h2 id="room-notice-title" className="text-base font-semibold">
           {title}
         </h2>
