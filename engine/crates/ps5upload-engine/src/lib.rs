@@ -113,6 +113,8 @@ mod ops;
 mod pad_link;
 mod payload_updates_api;
 mod payloads_api;
+#[cfg(test)]
+mod perf_probe;
 mod pkg_install;
 mod pkg_name_api;
 mod pkg_sidecar;

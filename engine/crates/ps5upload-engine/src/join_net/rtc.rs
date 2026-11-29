@@ -736,14 +736,32 @@ enum Sent {
     Lost,
 }
 
-/// The datagrams a socket had no room for, in order: since when, whose, where to. (They were
-/// dropped before, `try_send_to` with its result ignored, and nothing counted them.)
+/// One datagram a socket had no room for: since when, whose, where to.
+type HeldOne = (Instant, Arc<PeerInfo>, SocketAddr, Vec<u8>);
+
+/// The datagrams a socket had no room for, in order: the players' (and every guest that is not
+/// a Play Room viewer) and the viewers' apart. (They were dropped before, `try_send_to` with its
+/// result ignored, and nothing counted them.) A player's datagram never waits behind a viewer's:
+/// it is tried while only viewers' wait, the players' held go out first, and past [`HELD_MAX`] a
+/// viewer's is dropped first.
 #[derive(Default)]
-struct Held(VecDeque<(Instant, Arc<PeerInfo>, SocketAddr, Vec<u8>)>);
+struct Held {
+    first: VecDeque<HeldOne>,
+    viewers: VecDeque<HeldOne>,
+}
 
 impl Held {
+    fn is_empty(&self) -> bool {
+        self.first.is_empty() && self.viewers.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.first.len() + self.viewers.len()
+    }
+
     /// A datagram of `who`'s for `to`, through `send` (the socket's non-blocking send): behind
-    /// the ones still held, if any. One past [`HELD_MAX`] pushes the oldest out.
+    /// the ones of its kind still held, if any (a viewer's also behind any player's). One past
+    /// [`HELD_MAX`] pushes the oldest viewer's out, else the oldest player's.
     fn send(
         &mut self,
         who: &Arc<PeerInfo>,
@@ -752,7 +770,13 @@ impl Held {
         now: Instant,
         send: impl FnOnce(&[u8], SocketAddr) -> std::io::Result<usize>,
     ) -> Sent {
-        if self.0.is_empty() {
+        let viewer = who.viewer();
+        let clear = if viewer {
+            self.is_empty()
+        } else {
+            self.first.is_empty()
+        };
+        if clear {
             match send(data, to) {
                 Ok(_) => return Sent::Out,
                 Err(e) if no_room(&e) => {}
@@ -763,33 +787,44 @@ impl Held {
             }
         }
         who.with(|s| s.udp.waited += 1);
-        if self.0.len() >= HELD_MAX {
-            if let Some((_, old, ..)) = self.0.pop_front() {
+        if self.len() >= HELD_MAX {
+            let old = match self.viewers.pop_front() {
+                Some(o) => Some(o),
+                None => self.first.pop_front(),
+            };
+            if let Some((_, old, ..)) = old {
                 old.with(|s| s.udp.lost += 1);
             }
         }
-        self.0.push_back((now, who.clone(), to, data.to_vec()));
+        let q = if viewer {
+            &mut self.viewers
+        } else {
+            &mut self.first
+        };
+        q.push_back((now, who.clone(), to, data.to_vec()));
         Sent::Held
     }
 
-    /// The held ones again, oldest first, until the socket has no room; one held past
-    /// [`HELD_FOR`] is dropped untried. True: none is left.
+    /// The held ones again, the players' first, each oldest first, until the socket has no room;
+    /// one held past [`HELD_FOR`] is dropped untried. True: none is left.
     fn flush(
         &mut self,
         now: Instant,
         mut send: impl FnMut(&[u8], SocketAddr) -> std::io::Result<usize>,
     ) -> bool {
-        while let Some((since, who, to, data)) = self.0.front() {
-            if now.saturating_duration_since(*since) > HELD_FOR {
-                who.with(|s| s.udp.lost += 1);
-            } else {
-                match send(data, *to) {
-                    Ok(_) => {}
-                    Err(e) if no_room(&e) => return false,
-                    Err(_) => who.with(|s| s.udp.lost += 1),
+        for q in [&mut self.first, &mut self.viewers] {
+            while let Some((since, who, to, data)) = q.front() {
+                if now.saturating_duration_since(*since) > HELD_FOR {
+                    who.with(|s| s.udp.lost += 1);
+                } else {
+                    match send(data, *to) {
+                        Ok(_) => {}
+                        Err(e) if no_room(&e) => return false,
+                        Err(_) => who.with(|s| s.udp.lost += 1),
+                    }
                 }
+                q.pop_front();
             }
-            self.0.pop_front();
         }
         true
     }
@@ -1286,10 +1321,14 @@ impl Driver {
                 let sock = &s.s;
                 s.held.flush(now, |d, to| sock.try_send_to(d, to));
             }
-            for p in &mut self.peers {
-                next = next.min(poll(p, &mut self.socks, &self.cmd, now));
+            // Players first: a viewer's turn never stands between a player's picture and the
+            // socket (Play Rooms; every other guest counts as a player here).
+            for viewers in [false, true] {
+                for p in self.peers.iter_mut().filter(|p| p.info.viewer() == viewers) {
+                    next = next.min(poll(p, &mut self.socks, &self.cmd, now));
+                }
             }
-            if self.socks.iter().any(|s| !s.held.0.is_empty()) {
+            if self.socks.iter().any(|s| !s.held.is_empty()) {
                 next = next.min(now + HELD_RETRY);
             }
             self.housekeep(now);
@@ -1323,7 +1362,18 @@ impl Driver {
                         None => return,
                     },
                     cmd = cmd_rx.recv() => match cmd {
-                        Some(c) => self.on_cmd(c).await,
+                        Some(c) => {
+                            self.on_cmd(c).await;
+                            // The rest of what came with it (one picture is a message for each
+                            // guest's session): all of them are in str0m before any peer is
+                            // driven, so the players' go out first.
+                            for _ in 0..TURN_TAKES {
+                                match cmd_rx.try_recv() {
+                                    Ok(c) => self.on_cmd(c).await,
+                                    Err(_) => break,
+                                }
+                            }
+                        }
                         None => return,
                     },
                     _ = tokio::time::sleep_until(next.into()) => {}
@@ -2978,10 +3028,75 @@ mod track_tests {
         for i in 0..HELD_MAX + 3 {
             h.send(&who, to, &[i as u8], t0, |_, _| full());
         }
-        assert_eq!(h.0.len(), HELD_MAX);
+        assert_eq!(h.len(), HELD_MAX);
         assert_eq!(who.udp().lost, 4);
         assert!(h.flush(t0 + HELD_FOR + ms, |_, _| panic!("tried one held too long")));
         assert_eq!(who.udp().lost, 4 + HELD_MAX as u64);
+    }
+
+    /// 13.0.8: a viewer's datagrams the socket had no room for never hold up a player's. Before,
+    /// one queue held everyone's in order: with a viewer's waiting, a player's went behind them
+    /// untried, and a full queue dropped whoever's was oldest.
+    #[test]
+    fn a_players_datagram_never_waits_behind_a_viewers() {
+        let role = |viewer: bool| {
+            let w = Arc::new(crate::rp_stream_api::WatchOnly::default());
+            w.on.store(viewer, Ordering::Relaxed);
+            w
+        };
+        let (player, viewer) = (
+            PeerInfo::new("held-roles", "p"),
+            PeerInfo::new("held-roles", "v"),
+        );
+        let seat = role(true);
+        player.set_role(role(false));
+        viewer.set_role(seat.clone());
+        let t0 = Instant::now();
+        let to: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let full = || -> std::io::Result<usize> { Err(std::io::Error::from_raw_os_error(ENOBUFS)) };
+        let mut h = Held::default();
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        // The viewer's are held (no room)…
+        assert_eq!(h.send(&viewer, to, b"v1", t0, |_, _| full()), Sent::Held);
+        let did = h.send(&viewer, to, b"v2", t0, |_, _| {
+            panic!("tried ahead of its own")
+        });
+        assert_eq!(did, Sent::Held);
+        // …and the player's is tried at once, and goes when there is room.
+        let did = h.send(&player, to, b"p1", t0, |d, _| {
+            out.push(d.to_vec());
+            Ok(d.len())
+        });
+        assert_eq!(did, Sent::Out);
+        // No room for the player's either: on the next try it goes before the viewer's.
+        assert_eq!(h.send(&player, to, b"p2", t0, |_, _| full()), Sent::Held);
+        assert!(h.flush(t0, |d, _| {
+            out.push(d.to_vec());
+            Ok(d.len())
+        }));
+        assert_eq!(
+            out,
+            [
+                b"p1".to_vec(),
+                b"p2".to_vec(),
+                b"v1".to_vec(),
+                b"v2".to_vec()
+            ]
+        );
+        // Full: the viewer's go first, the player's are kept.
+        for i in 0..HELD_MAX / 2 {
+            h.send(&player, to, &[i as u8], t0, |_, _| full());
+        }
+        for i in 0..HELD_MAX {
+            h.send(&viewer, to, &[i as u8], t0, |_, _| full());
+        }
+        assert_eq!(h.len(), HELD_MAX);
+        assert_eq!(player.udp().lost, 0, "no player's datagram was pushed out");
+        assert_eq!(viewer.udp().lost, (HELD_MAX / 2) as u64);
+        // A viewer the host moves to a seat is a player from its next datagram (join.rs flips
+        // the flag the socket was given).
+        seat.on.store(false, Ordering::Relaxed);
+        assert!(!viewer.viewer());
     }
 
     #[test]

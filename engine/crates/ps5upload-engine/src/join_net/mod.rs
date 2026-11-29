@@ -143,6 +143,10 @@ pub(crate) struct PeerInfo {
     /// The guest's page opened a `voice` channel (unordered, no resends): Play Rooms voice goes
     /// there (join_voice.rs), never behind the pictures on the reliable one.
     voice: std::sync::atomic::AtomicBool,
+    /// The guest's role in a Play Room, as join.rs flips it (set once its session starts): a
+    /// viewer's datagrams go after the players' at the engine's socket (rtc.rs `Held`, the
+    /// driver's turn).
+    role: std::sync::OnceLock<Arc<crate::rp_stream_api::WatchOnly>>,
 }
 
 #[derive(Default)]
@@ -295,6 +299,7 @@ impl PeerInfo {
             }),
             flow: std::sync::OnceLock::new(),
             voice: std::sync::atomic::AtomicBool::new(false),
+            role: std::sync::OnceLock::new(),
         });
         let mut g = PEERS.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -305,6 +310,16 @@ impl PeerInfo {
         });
         g.push(p.clone());
         p
+    }
+
+    /// The guest session's role flag (join.rs): read live, so a seat move counts at once.
+    pub(crate) fn set_role(&self, role: Arc<crate::rp_stream_api::WatchOnly>) {
+        let _ = self.role.set(role);
+    }
+
+    /// A viewer now (no seat): served after the players.
+    pub(crate) fn viewer(&self) -> bool {
+        self.role.get().is_some_and(|r| r.viewer())
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut PeerSt) -> R) -> R {

@@ -2033,6 +2033,100 @@ mod tests {
         hub.shutdown();
     }
 
+    /// The time to join, measured (13.0.8): an app's ask until the bridge says "open" (the hub,
+    /// the offer, ICE, DTLS and the channel, all on loopback), and until the host's session has
+    /// the channel, with this side's router asked (a router that answers, one that never does)
+    /// and not asked, and with the host's connection check running meanwhile. The router and the
+    /// check run beside the join, never in front of it: the times stay the same.
+    ///
+    /// `cargo test -p ps5upload-engine --release --lib bridge_join_time_bench -- --ignored
+    /// --nocapture` (`JOIN_BENCH_RUNS`, 10 each).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "about a minute; prints the table"]
+    async fn bridge_join_time_bench() {
+        let _turn = TURN.lock().await;
+        let runs: usize = std::env::var("JOIN_BENCH_RUNS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(10);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hub = ps5upload_hub::Hub::start_on(
+            ps5upload_hub::Config::default(),
+            Arc::new(|_: &str| {}),
+            listener,
+            None,
+        )
+        .await
+        .unwrap();
+        let hub_url = format!("ws://{}/ws", hub.http_addr);
+        let stun = fake_stun("203.0.113.5:40000".parse().unwrap()).await;
+        let igd = nat::tests::FakeIgd::start("198.51.100.7").await;
+        // A router that never answers: a socket nobody reads.
+        let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let silent_at = silent.local_addr().unwrap();
+        let room = hub::Room::start(Kind::Join, Box::new(|| true), hub_url.clone()).unwrap();
+        let id = room.id();
+        let mut sessions = rtc::hold_room(&id);
+        until("hosted", || room.json("K", None, None)["state"] == "hosted").await;
+        let url = serve().await;
+        let fp = super::super::fingerprint().unwrap();
+        println!(
+            "{:<34} {:>22} {:>22}",
+            "this side", "to open p50 / max ms", "to session p50 / max"
+        );
+        let cases: [(&str, bool, Option<SocketAddr>, bool); 4] = [
+            ("router not asked", false, None, false),
+            ("router asked, answers", true, Some(igd.ssdp), false),
+            ("router asked, never answers", true, Some(silent_at), false),
+            ("router answers + host's check", true, Some(igd.ssdp), true),
+        ];
+        for (name, upnp, router, check) in cases {
+            *TEST_CONF.lock().unwrap() = Some(Conf {
+                hub_url: hub_url.clone(),
+                stun: vec![stun.to_string()],
+                upnp,
+            });
+            *rtc::TEST_NAT.lock().unwrap() = router.map(|ssdp| nat::Search { ssdp, pmp: false });
+            let (mut open, mut session) = (Vec::new(), Vec::new());
+            for _ in 0..runs {
+                if check {
+                    netcheck::kick();
+                }
+                let t = Instant::now();
+                let mut ps5 = app(
+                    &url,
+                    serde_json::json!({"bridge": {"v": 1, "room": id, "fp": fp}}),
+                )
+                .await;
+                assert_eq!(app_text(&mut ps5).await["bridge"], "connecting");
+                assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+                open.push(t.elapsed());
+                let _host = tokio::time::timeout(Duration::from_secs(10), sessions.recv())
+                    .await
+                    .expect("the host's channel opened")
+                    .unwrap();
+                session.push(t.elapsed());
+                ps5.close(None).await.unwrap();
+                until("the bridge gone", || count() == 0).await;
+            }
+            let ms = |v: &mut Vec<Duration>| {
+                let (p50, _, max) = crate::perf_probe::p50_99_max(v);
+                format!(
+                    "{:>8.1} / {:>8.1}",
+                    p50.as_secs_f64() * 1e3,
+                    max.as_secs_f64() * 1e3
+                )
+            };
+            println!("{name:<34} {:>22} {:>22}", ms(&mut open), ms(&mut session));
+        }
+        rtc::release_room(&id);
+        *TEST_CONF.lock().unwrap() = None;
+        *rtc::TEST_NAT.lock().unwrap() = None;
+        drop(silent);
+        drop(room);
+        hub.shutdown();
+    }
+
     #[test]
     fn the_offer_says_this_sides_word_only_once_it_is_known() {
         netcheck::set_last(None);

@@ -6075,6 +6075,10 @@ async fn play<S: GuestSocket>(
     // Their role: the room's (never the hello's). The stream and this socket read it as it is
     // now, so the host's seat moves take effect without a reconnect.
     let watch = stats.watch.clone();
+    if let Some(info) = socket.net() {
+        // An internet guest's datagrams: a viewer's go after the players' (join_net/rtc.rs).
+        info.set_role(watch.clone());
+    }
     let viewer = watch.viewer();
     let who = if viewer {
         "A viewer".to_string()
@@ -13305,6 +13309,7 @@ mod tests {
     // Viewers in Play Rooms: people who watch with no seat.
     mod viewers {
         include!("join_viewers_tests.rs");
+        include!("join_viewers_bench.rs");
     }
 
     // The real engine with PS5Upload Play's own network code (apps/play play-cli).

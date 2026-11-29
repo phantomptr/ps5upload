@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use aes::cipher::Array;
 use aes_gcm::aead::consts::U12;
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm, Nonce};
 use ctr::cipher::{KeyIvInit, StreamCipher};
 use str0m::crypto::dtls::{
@@ -234,21 +234,33 @@ impl Aes128CmSha1_80Cipher for CmCipher {
     }
 }
 
-fn gcm_seal<C: Aead<NonceSize = U12>>(
+/// AES-GCM's tag, at the end of each sealed packet.
+const GCM_TAG: usize = 16;
+
+/// Seals `input` into `output` (`input.len()` + the tag) where it lies: no buffer of its own per
+/// packet (each guest's every video packet comes through here, 1,500 a second at 15 Mbit/s).
+fn gcm_seal<C: AeadInOut<NonceSize = U12>>(
     c: &C,
     iv: &[u8; 12],
     aad: &[u8],
     input: &[u8],
     output: &mut [u8],
 ) -> Result<(), CryptoError> {
-    let sealed = c
-        .encrypt(&Nonce::from(*iv), Payload { msg: input, aad })
+    let n = input.len();
+    let out = output
+        .get_mut(..n + GCM_TAG)
+        .ok_or_else(|| CryptoError::Other("AES-GCM encrypt: output too short".into()))?;
+    out[..n].copy_from_slice(input);
+    let tag = c
+        .encrypt_inout_detached(&Nonce::from(*iv), aad, (&mut out[..n]).into())
         .map_err(|e| CryptoError::Other(format!("AES-GCM encrypt: {e:?}")))?;
-    output[..sealed.len()].copy_from_slice(&sealed);
+    out[n..].copy_from_slice(&tag);
     Ok(())
 }
 
-fn gcm_open<C: Aead<NonceSize = U12>>(
+/// Opens `input` (ciphertext and tag) into `output` where it lies; returns the plaintext's
+/// length.
+fn gcm_open<C: AeadInOut<NonceSize = U12>>(
     c: &C,
     iv: &[u8; 12],
     aads: &[&[u8]],
@@ -262,11 +274,19 @@ fn gcm_open<C: Aead<NonceSize = U12>>(
         joined = aads.concat();
         &joined
     };
-    let plain = c
-        .decrypt(&Nonce::from(*iv), Payload { msg: input, aad })
+    let n = input
+        .len()
+        .checked_sub(GCM_TAG)
+        .ok_or_else(|| CryptoError::Other("AES-GCM decrypt: too short".into()))?;
+    let out = output
+        .get_mut(..n)
+        .ok_or_else(|| CryptoError::Other("AES-GCM decrypt: output too short".into()))?;
+    out.copy_from_slice(&input[..n]);
+    let tag = aes_gcm::Tag::try_from(&input[n..])
+        .map_err(|_| CryptoError::Other("AES-GCM decrypt: tag".into()))?;
+    c.decrypt_inout_detached(&Nonce::from(*iv), aad, out.into(), &tag)
         .map_err(|e| CryptoError::Other(format!("AES-GCM decrypt: {e:?}")))?;
-    output[..plain.len()].copy_from_slice(&plain);
-    Ok(plain.len())
+    Ok(n)
 }
 
 struct Gcm128(Aes128Gcm);
@@ -410,5 +430,29 @@ mod tests {
             .split(':')
             .all(|b| b.len() == 2 && b.chars().all(|c| c.is_ascii_hexdigit())));
         assert_ne!(fp, fingerprint_of(&new_cert().unwrap().certificate));
+    }
+
+    /// SRTP's AES-GCM, sealed and opened where the packet lies: the same bytes as the crate's
+    /// own sealing gives, opened back, and a changed byte refused.
+    #[test]
+    fn gcm_in_place_matches_the_crates_own_and_refuses_a_change() {
+        use aes_gcm::aead::{Aead, Payload};
+        let c = Aes256Gcm::new(&[7u8; 32].into());
+        let (iv, aad) = ([3u8; 12], b"rtp header".as_slice());
+        let msg: Vec<u8> = (0..1200u32).map(|i| i as u8).collect();
+        let mut sealed = vec![0u8; msg.len() + GCM_TAG + 8];
+        gcm_seal(&c, &iv, aad, &msg, &mut sealed).unwrap();
+        let want = c
+            .encrypt(&Nonce::from(iv), Payload { msg: &msg, aad })
+            .unwrap();
+        assert_eq!(&sealed[..want.len()], want.as_slice());
+        let mut plain = vec![0u8; msg.len() + 8];
+        let n = gcm_open(&c, &iv, &[b"rtp ", b"header"], &want, &mut plain).unwrap();
+        assert_eq!(&plain[..n], msg.as_slice());
+        let mut bad = want.clone();
+        bad[100] ^= 1;
+        assert!(gcm_open(&c, &iv, &[aad], &bad, &mut plain).is_err());
+        assert!(gcm_open(&c, &iv, &[aad], &want[..10], &mut plain).is_err());
+        assert!(gcm_seal(&c, &iv, aad, &msg, &mut [0u8; 100]).is_err());
     }
 }
