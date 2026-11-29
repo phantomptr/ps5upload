@@ -398,6 +398,107 @@ async fn viewers_have_their_own_limit_and_pass_the_same_door() {
     set_live(console, 0);
 }
 
+async fn decide_route(id: u64, allow: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let (ci, h) = local();
+    let b = serde_json::json!({"id": id, "allow": allow});
+    let r = decide(ci, h, Json(serde_json::from_value(b).unwrap())).await;
+    let code = r.status();
+    (code, body(r).await)
+}
+
+async fn first_ask(console: &str) -> serde_json::Value {
+    for _ in 0..200 {
+        let s = host_state(console).await;
+        if let Some(a) = s["pending"].as_array().and_then(|a| a.first()) {
+            return a.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("nobody asks");
+}
+
+/// "Let them watch": the host answers someone who asked to play with a viewer's place. They are
+/// told they watch ("joined" with `role: "viewer"`), take no seat and no controller. A page from
+/// before viewers is never put there (it would show a controller that does nothing), nor is
+/// anyone when the room takes no viewers or has no place: the ask then stays for a yes or no.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_lets_someone_who_asked_to_play_watch_instead() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh(1);
+    let console = "10.77.0.209";
+    let f = Arc::new(FakeHelper::default());
+    set_helper(console, f.clone());
+    let url = serve().await;
+    set_live(console, 1);
+    let s = open_room(console).await;
+    let key = s["invite"]["key"].as_str().unwrap().to_string();
+    assert_eq!(decision_from(&"watch".into()), Some(Decision::Watch));
+
+    // An older page (no "viewers" in its caps): refused to the host, the ask still waits.
+    let old = serde_json::json!({"hello": {"invite": key, "name": "Old", "proto": 2,
+        "device": "devOld-000000009", "caps": ["ready"]}});
+    let mut o = guest(&url, old).await;
+    assert_eq!(next(&mut o).await["stage"], "asking");
+    let a = first_ask(console).await;
+    assert_eq!((&a["role"], &a["can_watch"]), (&"player".into(), &false.into()), "{a}");
+    let (code, v) = decide_route(a["id"].as_u64().unwrap(), "watch".into()).await;
+    assert_eq!((code, &v["error"]), (StatusCode::CONFLICT, &"old_client".into()), "{v}");
+    assert_eq!(host_state(console).await["pending"].as_array().unwrap().len(), 1);
+    allow_next(console, false).await;
+    assert_eq!(next(&mut o).await["why"], "denied");
+
+    // The room takes no viewers: not this way either.
+    let (_, v) = set_room(console, serde_json::json!({"viewers": 0})).await;
+    assert_eq!(v["room"]["viewers_max"], 0, "{v}");
+    let mut sam = guest(&url, hello(&key, "Sam", "devSam-000000009", false)).await;
+    assert_eq!(next(&mut sam).await["stage"], "asking");
+    let a = first_ask(console).await;
+    assert_eq!((&a["role"], &a["can_watch"]), (&"player".into(), &true.into()), "{a}");
+    let id = a["id"].as_u64().unwrap();
+    let (code, v) = decide_route(id, "watch".into()).await;
+    assert_eq!((code, &v["error"]), (StatusCode::CONFLICT, &"no_viewers".into()), "{v}");
+
+    // One place: Sam is let in to watch, and told so. No seat, no pad on the console.
+    set_room(console, serde_json::json!({"viewers": 1})).await;
+    let (code, v) = decide_route(id, "watch".into()).await;
+    assert_eq!((code, &v["ok"]), (StatusCode::OK, &true.into()), "{v}");
+    let j = next_with(&mut sam, "stage").await;
+    assert_eq!(
+        (&j["stage"], &j["role"], &j["player"]),
+        (&"joined".into(), &"viewer".into(), &0.into()),
+        "{j}"
+    );
+    assert_eq!(j["viewer"]["paused"], false, "{j}");
+    assert!(j.get("friend").is_none_or(|f| f.is_null()), "no pass for watching: {j}");
+    let s = host_state(console).await;
+    assert_eq!((&s["players_in"], &s["viewers_in"]), (&0.into(), &1.into()), "{s}");
+    assert_eq!(s["viewers"][0]["name"], "Sam", "{s}");
+    assert!(!f.log().iter().any(|l| l.starts_with("open")), "no pad was made: {:?}", f.log());
+
+    // The viewers' places are full now: the next one who asks to play cannot be put there.
+    let mut kim = guest(&url, hello(&key, "Kim", "devKim-000000009", false)).await;
+    assert_eq!(next(&mut kim).await["stage"], "asking");
+    let id = first_ask(console).await["id"].as_u64().unwrap();
+    let (code, v) = decide_route(id, "watch".into()).await;
+    assert_eq!((code, &v["error"]), (StatusCode::CONFLICT, &"viewers_full".into()), "{v}");
+    // ...and a plain yes still seats them as a player.
+    allow_next(console, true).await;
+    let j = next_with(&mut kim, "stage").await;
+    assert_eq!((&j["role"], &j["player"]), (&"player".into(), &2.into()), "{j}");
+
+    // Someone who asked to watch: "watch" is a plain yes.
+    set_room(console, serde_json::json!({"viewers": 2})).await;
+    let mut vic = guest(&url, hello(&key, "Vic", "devVic-000000009", true)).await;
+    assert_eq!(next(&mut vic).await["stage"], "asking");
+    let a = first_ask(console).await;
+    assert_eq!((&a["role"], &a["can_watch"]), (&"viewer".into(), &false.into()), "{a}");
+    let (code, _) = decide_route(a["id"].as_u64().unwrap(), "watch".into()).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(next_with(&mut vic, "stage").await["role"], "viewer");
+    close_party(console);
+    set_live(console, 0);
+}
+
 /// The friends rule: someone the host played with before (a friend pass) may come to watch
 /// without the host answering, as they may come to play. Watching never earns a pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

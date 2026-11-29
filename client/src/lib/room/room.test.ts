@@ -224,6 +224,9 @@ describe("room state", () => {
       own: false,
       friend: null,
       likeFriend: null,
+      role: "player",
+      kind: null,
+      canWatch: false,
     });
     // From the host's own device: "It's me" (Player 1).
     expect(readRoomAsk({ came: "invite", own: true }).own).toBe(true);
@@ -267,7 +270,7 @@ describe("room state", () => {
       chat: "quick",
       voice: null,
       start_muted: null,
-      watchers: 0,
+      viewers_max: 0,
       lang: "de",
       region: "hidden",
       nearby: false,
@@ -285,7 +288,7 @@ describe("room state", () => {
       chat: "quick",
       voice: null,
       startMuted: null,
-      watchers: 0,
+      viewersMax: 0,
       lang: "de",
       region: null,
       nearby: false,

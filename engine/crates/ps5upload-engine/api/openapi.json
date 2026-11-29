@@ -3468,7 +3468,7 @@
       "DecideBody": {
         "properties": {
           "allow": {
-            "description": "true, false, \"group\" (let every player from that PS5 in) or \"me\" (the host's own device:\nPlayer 1)."
+            "description": "true, false, \"group\" (let every player from that PS5 in), \"me\" (the host's own device:\nPlayer 1) or \"watch\" (they asked to play: let them in as a viewer instead)."
           },
           "id": {
             "minimum": 0,
@@ -27694,7 +27694,7 @@
     },
     "/api/join/decide": {
       "post": {
-        "description": "`POST /api/join/decide {id, allow}`: answer a guest who asks.",
+        "description": "`POST /api/join/decide {id, allow}`: answer a guest who asks. `allow: \"watch\"` lets someone\nwho asked to play in as a viewer instead: 409 `old_client` (their page or app is from before\nviewers and would show a controller), `group` (another controller of a PS5 already in),\n`no_viewers` (the room takes none), `viewers_full`.",
         "requestBody": {
           "content": {
             "application/json": {

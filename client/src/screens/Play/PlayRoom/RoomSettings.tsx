@@ -11,6 +11,8 @@ import type { JoinHostState } from "../playTogetherState";
 import { ApprovalFields, publicGate } from "./CreateRoom";
 import { ChoiceRow, chatChoices, LanguageSelect, RegionSelect, VisibilityPicker, voiceChoices } from "./roomControls";
 import type { RoomActions } from "./useRoomActions";
+import { viewersNeedNote } from "../../../lib/room/viewersNote";
+import { ViewersChoice, ViewersTrustNote } from "./Viewers";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -164,16 +166,12 @@ export function RoomSettings({
             <LanguageSelect value={room.lang} onChange={(l) => set({ lang: l })} />
             <RegionSelect value={room.region} onChange={(r) => set({ region: r })} />
           </div>
-          <ChoiceRow
-            label={tr("room_watching", undefined, "Watching")}
-            value={room.watchers > 0 ? 2 : 0}
-            choices={[
-              { value: 0, label: tr("room_watching_off", undefined, "Off") },
-              { value: 2, label: tr("room_watching_2", undefined, "Up to 2") },
-            ]}
-            onPick={(w) => set({ watchers: w })}
-            testId="room-settings-watching"
-          />
+          {room.viewersMax != null && (
+            <>
+              <ViewersChoice value={room.viewersMax} onPick={(n) => set({ viewers: n })} testId="room-settings-viewers" />
+              <ViewersTrustNote when={viewersNeedNote(room.viewersMax, room.visibility)} />
+            </>
+          )}
           <Toggle
             checked={room.nearby}
             onChange={(on) => set({ nearby: on })}
