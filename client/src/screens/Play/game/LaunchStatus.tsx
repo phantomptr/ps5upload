@@ -5,8 +5,8 @@ import { useTr } from "../../../state/lang";
 import { useStreamLaunch } from "./streamLaunch";
 
 /** A "play on the stream" in progress, over the top of the picture: each step as it happens,
- *  a way to call it off, and why it stopped. */
-export function LaunchStatus() {
+ *  a way to call it off, and why it stopped: worded here, so it is in the language on screen. */
+export function LaunchStatus({ nameOf = (h: string) => h }: { nameOf?: (host: string) => string }) {
   const tr = useTr();
   const p = useStreamLaunch((s) => s.pending);
   const clear = useStreamLaunch((s) => s.clear);
@@ -19,7 +19,19 @@ export function LaunchStatus() {
         ? tr("rp_launch_stage_helper", { name }, `Waiting for the PS5's helper to start ${name}…`)
         : p.stage === "launch"
           ? tr("rp_launch_stage_launch", { name }, `Starting ${name}…`)
-          : (p.error ?? "");
+          : p.error === "not_connected"
+            ? tr(
+                "rp_launch_not_connected",
+                { name: nameOf(p.host) },
+                `Connect to ${nameOf(p.host)} first (the console list at the top), then press Play again.`,
+              )
+            : p.error === "no_helper"
+              ? tr(
+                  "rp_launch_no_helper",
+                  undefined,
+                  "The PS5 is on, but PS5Upload's helper is not running on it, so the game can't be started from here. Send the helper (Connection), then press Play again.",
+                )
+              : "";
   const failed = p.stage === "failed";
   return (
     <div

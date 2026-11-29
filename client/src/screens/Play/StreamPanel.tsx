@@ -984,28 +984,13 @@ export function StreamPanel({
     playingHost: sessionPlaying && profile ? hostOf(profile.host) : null,
     streamingHost: streaming && target ? hostOf(target.host) : null,
     // "busy" is waited out (startWhenFree): not a failure yet.
-    streamError: error && error.code !== "busy" ? streamErrorMessage(tr, error) : null,
+    streamFailed: !!error && error.code !== "busy",
     // The console asked for is the selected one (the runner checks it is the connected one).
     startStream: async () => {
       if (streaming && !running) await switchHere();
       else if (!streaming) await start();
     },
     launch: launcher.launch,
-    messages: {
-      notConnected: (h) => {
-        const name = profiles.find((p) => hostOf(p.host) === h)?.name || h;
-        return tr(
-          "rp_launch_not_connected",
-          { name },
-          `Connect to ${name} first (the console list at the top), then press Play again.`,
-        );
-      },
-      noHelper: tr(
-        "rp_launch_no_helper",
-        undefined,
-        "The PS5 is on, but PS5Upload's helper is not running on it, so the game can't be started from here. Send the helper (Connection), then press Play again.",
-      ),
-    },
   });
 
   // Esc in full screen: a quick press is its button (Circle), held it leaves full screen. Its
@@ -1331,7 +1316,7 @@ export function StreamPanel({
           {/* A capture device's picture in its place (#893), the same size and shape. */}
           {running && !pip && !androidPip && <CaptureVideo host={profile?.host ?? null} fit={prefs.fit} placeStyle={placeStyle} />}
 
-          <LaunchStatus />
+          <LaunchStatus nameOf={(h) => profiles.find((p) => hostOf(p.host) === h)?.name || h} />
           <RpBlockerPhase host={profile?.host ?? null} />
           <DropZone active={dropZone.active} />
           <DropChoice consoleName={target?.name ?? ""} />
