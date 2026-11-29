@@ -654,6 +654,16 @@ impl Probe {
         }
     }
 
+    /// Ends the check and lets its own sockets go before returning: an aborted reader drops its
+    /// socket only when the runtime next gets to it, and a check run right after would find its
+    /// own port still taken (the settings' port reported as held by another program).
+    async fn close(mut self) {
+        for r in std::mem::take(&mut self.readers) {
+            r.abort();
+            let _ = r.await;
+        }
+    }
+
     /// A new transaction id whose answer this check wants.
     fn expect(&self) -> Option<[u8; 12]> {
         let mut tx = [0u8; 12];
@@ -846,7 +856,7 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
         }
         (w, _) => w,
     };
-    drop(p);
+    p.close().await;
 
     let router_ip = held.map(|(a, _)| a.ip()).or(seen.upnp).or(seen.pmp);
     let stun_ip = answers
