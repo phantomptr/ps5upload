@@ -435,7 +435,7 @@ fn maybe_wake(env: &dyn Env, pair: &SyncPair, v: &mut AutoView, now: u64) {
         return;
     }
     if v.woke_ms
-        .is_some_and(|t| now.saturating_sub(t) < WAKE_EVERY_MS)
+        .is_some_and(|t| !crate::save_backup::waited(t, now, WAKE_EVERY_MS))
     {
         return;
     }
@@ -658,7 +658,7 @@ pub fn pass(
         let sweep = watch
             .last_sweep
             .get(&pair.id)
-            .is_none_or(|t| now.saturating_sub(*t) >= SWEEP_MS);
+            .is_none_or(|t| crate::save_backup::waited(*t, now, SWEEP_MS));
         let keys: BTreeSet<String> = pair
             .auto
             .iter()
