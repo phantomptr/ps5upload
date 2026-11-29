@@ -7,7 +7,6 @@ import {
   LANGUAGES,
   makeT,
   onLanguageChange,
-  pickLanguage,
   setLanguage,
   stringsReady,
   stringsUrl,
@@ -15,6 +14,7 @@ import {
   stringsVersion,
   t,
 } from "./strings";
+import { pickLanguage } from "../lib/pickLanguage";
 import en from "./locales/en.json";
 import de from "./locales/de.json";
 // @ts-expect-error plain .mjs build script shared with this test, no type declarations
@@ -87,14 +87,14 @@ describe("console strings", () => {
 
   it("picks the closest shipped language for the browser's", () => {
     const have = ["en", "zh-CN", "zh-TW", "pt-BR", "de"];
-    expect(pickLanguage("de-DE", have)).toBe("de");
-    expect(pickLanguage("zh-cn", have)).toBe("zh-CN");
-    expect(pickLanguage("zh-HK", have)).toBe("zh-TW");
-    expect(pickLanguage("zh-Hant-TW", have)).toBe("zh-TW");
-    expect(pickLanguage("zh", have)).toBe("zh-CN");
-    expect(pickLanguage("pt-PT", have)).toBe("pt-BR");
-    expect(pickLanguage("xx", have)).toBe("en");
-    expect(pickLanguage(undefined, have)).toBe("en");
+    expect(pickLanguage(["de-DE"], have)).toBe("de");
+    expect(pickLanguage(["zh-cn"], have)).toBe("zh-CN");
+    expect(pickLanguage(["zh-HK"], have)).toBe("zh-TW");
+    expect(pickLanguage(["zh-Hant-TW"], have)).toBe("zh-TW");
+    expect(pickLanguage(["zh"], have)).toBe("zh-CN");
+    expect(pickLanguage(["pt-PT"], have)).toBe("pt-BR");
+    expect(pickLanguage(["xx"], have)).toBe("en");
+    expect(pickLanguage([undefined], have)).toBe("en");
   });
 
   it("the committed locale files match the locale sources (run npm run build:console)", () => {

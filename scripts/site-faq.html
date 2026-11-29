@@ -18,20 +18,27 @@
   <script>
     (function () {
       var codes = ["en","zh-CN","zh-TW","hi","es","ar","bn","pl","pt-BR","ru","ja","de","fr","ko","tr","vi","id","it","th","hu","fa"];
+      // The same rules as the apps' matcher (client/src/lib/pickLanguage.ts, whose test runs this).
       var pick = function (c) {
         if (!c) return null;
-        c = String(c).toLowerCase();
-        for (var i = 0; i < codes.length; i++) if (codes[i].toLowerCase() === c) return codes[i];
-        if (/^zh-(tw|hk|mo|hant)/.test(c)) return "zh-TW";
-        if (/^zh/.test(c)) return "zh-CN";
-        if (/^pt/.test(c)) return "pt-BR";
+        c = String(c).toLowerCase().split(/[.@]/)[0].replace(/_/g, "-");
+        var i;
+        for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase() === c) return codes[i];
         var p = c.split("-")[0];
-        return codes.indexOf(p) >= 0 ? p : null;
+        if (p === "zh") {
+          var trad = /-(tw|hk|mo)(-|$)/.test(c);
+          if (/-hant(-|$)/.test(c)) trad = true;
+          else if (/-hans(-|$)/.test(c)) trad = false;
+          return trad ? "zh-TW" : "zh-CN";
+        }
+        for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase() === p) return codes[i];
+        for (i = 0; i < codes.length; i++) if (codes[i].toLowerCase().split("-")[0] === p) return codes[i];
+        return null;
       };
       var lang = null;
       try { lang = pick(new URLSearchParams(location.search).get("lang")) || pick(localStorage.getItem("ps5upload.site.lang")); } catch (e) {}
       if (!lang) {
-        var nav = navigator.languages || [navigator.language];
+        var nav = [].concat(navigator.languages || [], [navigator.language]);
         for (var j = 0; j < nav.length && !lang; j++) lang = pick(nav[j]);
       }
       lang = lang || "en";

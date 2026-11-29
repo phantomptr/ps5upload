@@ -159,33 +159,8 @@ export function ensureLocaleWithRetry(
   );
 }
 
-/**
- * The shipped language for a browser's preference list (`navigator.languages`): the first tag
- * that has a match wins. A match is the exact code in any case, then Chinese by script or region
- * (Hant, TW, HK, MO go to zh-TW, other zh to zh-CN), then the first shipped code with the same
- * primary language (pt-PT to pt-BR, es-419 to es). "en" when nothing matches.
- */
-export function pickLanguage<C extends string>(
-  tags: readonly (string | null | undefined)[],
-  have: readonly C[],
-): C | "en" {
-  for (const tag of tags) {
-    if (!tag) continue;
-    const lower = tag.toLowerCase();
-    const exact = have.find((c) => c.toLowerCase() === lower);
-    if (exact) return exact;
-    const parts = lower.split(/[-_]/);
-    const primary = parts[0];
-    if (primary === "zh") {
-      const traditional = parts.some((p) => ["hant", "tw", "hk", "mo"].includes(p));
-      const zh = have.find((c) => c === (traditional ? "zh-TW" : "zh-CN"));
-      if (zh) return zh;
-    }
-    const same = have.find((c) => c.toLowerCase().split("-")[0] === primary);
-    if (same) return same;
-  }
-  return "en";
-}
+// The language matcher lives in lib/pickLanguage (the small pages carry it without the strings).
+export { pickLanguage } from "./lib/pickLanguage";
 
 /** Synchronously look up `key` in `lang`'s dictionary. Three-level
  *  fallback chain: active locale → English → the key itself. The "raw
