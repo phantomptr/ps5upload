@@ -126,9 +126,18 @@ function fromAddress() {
     history.replaceState(null, "", `${location.pathname}${rest ? `?${rest}` : ""}#${asked}`);
     return;
   }
-  if (location.hash) reveal(decodeURIComponent(location.hash.slice(1)));
+  if (location.hash) reveal(hashId());
 }
-window.addEventListener("hashchange", () => reveal(decodeURIComponent(location.hash.slice(1))));
+/** The id after the #. A stray "%" (#50%) is not an encoding: it is taken as written. */
+function hashId() {
+  const raw = location.hash.slice(1);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+window.addEventListener("hashchange", () => reveal(hashId()));
 
 // The # beside a question: its link, also copied where the browser allows.
 body.addEventListener("click", async (e) => {

@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/chat.hpp"
 #include "../core/proto.hpp"
+#include "../core/quiet.hpp"
 #include "../core/rooms.hpp"
 #include "../net/net.hpp"
 #include "../net/route.hpp"
@@ -163,6 +164,16 @@ class Guest
     // The way in use now (false: no ways were set, or none picked yet): "Back to game" goes back
     // the same way.
     bool route_in_use(route::Candidate &out) noexcept;
+    // While in a game the host's engine says something every second (the status, its pings, the
+    // answers to this app's pings). Nothing at all for this long: the computer is off, asleep or
+    // unplugged, and the session comes back with its token (or ends as lost) instead of holding
+    // a still picture for as long as the system keeps the dead socket.
+    static constexpr unsigned kQuietMs = 12000;
+    // Tests: a shorter wait.
+    void set_quiet_ms(unsigned ms) noexcept
+    {
+        quiet_ms_.store(ms);
+    }
     // Testing: let the socket go as a suspend does (the session then comes back with its token).
     void drop_socket() noexcept
     {
@@ -282,6 +293,7 @@ class Guest
     char room_pk_[100] = {};
     bool host_restarting_ = false; // the engine said "waiting": its session restarts (a longer window)
     std::atomic<bool> released_{false};
+    std::atomic<unsigned> quiet_ms_{kQuietMs};
     void handle_room_text(const char *t, std::size_t n) noexcept;
     bool seal_and_send(const char *pw) noexcept;
 };

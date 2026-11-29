@@ -3,10 +3,13 @@
 "use strict";
 
 /** The release to offer first: the newest stable one (pre-releases are still being checked on
- *  real hardware), and the newer pre-release when there is one. */
+ *  real hardware), and the newer pre-release when there is one. A stable release with no files
+ *  yet (it is being published right now) is passed over for the one before it, so the download
+ *  list is never empty. */
 function chooseReleases(list) {
-  const main = list.find((r) => !r.prerelease) ?? list[0] ?? null;
-  const pre = main && list[0] && list[0] !== main ? list[0] : null;
+  const stable = list.filter((r) => !r.prerelease);
+  const main = stable.find((r) => r.assets?.length) ?? stable[0] ?? list[0] ?? null;
+  const pre = main && list[0] && list[0] !== main && list[0].prerelease ? list[0] : null;
   return { main, pre };
 }
 

@@ -4,14 +4,17 @@
 // sealed knock. make -C apps/play test.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
+#include "../src/app/guest.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/stay.hpp"
+#include "../src/app/waiting_room.hpp"
 #include "../src/core/chat.hpp"
 #include "../src/core/chord.hpp"
 #include "../src/core/files.hpp"
 #include "../src/core/invite.hpp"
 #include "../src/core/notice.hpp"
 #include "../src/core/proto.hpp"
+#include "../src/core/quiet.hpp"
 #include "../src/core/rooms.hpp"
 #include "../src/core/seats.hpp"
 #include "../src/core/settings.hpp"
@@ -20,13 +23,17 @@
 #include "../src/core/worker.hpp"
 #include "../src/net/net.hpp"
 #include "../src/net/seal.hpp"
+#include "../src/core/ws.hpp"
 
 #include <bearssl.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1063,8 +1070,346 @@ void test_companion_never_waits()
     close(quiet);
 }
 
+// A cursor kept on its row by what the row is (stay::Kept): the home screen, the computers and
+// the Join list change under it with every look and every page.
+void test_kept_rows()
+{
+    const char *before[] = {"game|10.0.0.5", "own0", "own1", "own2"};
+    const char *gone[] = {"own0", "own1", "own2"};
+    const char *more[] = {"game|10.0.0.9", "game|10.0.0.5", "own0", "own1", "own2"};
+    const auto keys = [](const char *const *rows) {
+        return [rows](int i, char *out, std::size_t cap) { std::snprintf(out, cap, "%s", rows[i]); };
+    };
+    const int home = 1, other = 2;
+    stay::Kept k;
+    bool lost = true;
+    // nothing kept yet: the row number as it is, never past the last row
+    CHECK(stay::keep_row(k, home, 2, 4, keys(before), &lost) == 2 && !lost);
+    CHECK(stay::keep_row(k, home, 9, 4, keys(before), &lost) == 3 && !lost);
+    CHECK(stay::keep_row(k, home, -3, 4, keys(before), &lost) == 0 && !lost);
+    CHECK(stay::keep_row(k, home, 2, 0, keys(before), &lost) == 0 && !lost);
+    // on "own1" (the third row); the game above it goes: the cursor follows its row up, where the
+    // old row number would now be "own2"
+    stay::mark_row(k, home, 2, 4, keys(before));
+    CHECK(!std::strcmp(k.key, "own1") && k.where == home);
+    CHECK(stay::keep_row(k, home, 2, 3, keys(gone), &lost) == 1 && !lost);
+    // another game shows up above: it follows its row down, never onto the game
+    CHECK(stay::keep_row(k, home, 2, 5, keys(more), &lost) == 3 && !lost);
+    // on the game; it goes: the cursor is on another row now, and says so
+    stay::mark_row(k, home, 0, 4, keys(before));
+    CHECK(stay::keep_row(k, home, 0, 3, keys(gone), &lost) == 0 && lost);
+    // the same key twice: the one under the cursor
+    const char *twice[] = {"a", "b", "a"};
+    stay::mark_row(k, home, 2, 3, keys(twice));
+    CHECK(stay::keep_row(k, home, 2, 3, keys(twice), &lost) == 2 && !lost);
+    // another screen's key is no key: by row number, and nothing is "lost"
+    CHECK(stay::keep_row(k, other, 1, 3, keys(gone), &lost) == 1 && !lost);
+    // past the rows: nothing is kept
+    stay::mark_row(k, home, 7, 3, keys(gone));
+    CHECK(k.where == -1 && !k.key[0]);
+    // "More rooms" pressed, the page lands: the row is further down, with a room where it was
+    const char *page1[] = {"card|r1", "card|r2", "row2", "row3", "row4"};
+    const char *page2[] = {"card|r1", "card|r2", "card|r3", "card|r4", "row2", "row3", "row4"};
+    const char *last[] = {"card|r1", "card|r2", "card|r3", "card|r4", "row3", "row4"};
+    stay::mark_row(k, home, 2, 5, keys(page1));
+    CHECK(stay::keep_row(k, home, 2, 7, keys(page2), &lost) == 4 && !lost);
+    // the last page: no "More rooms" any more, a second press is not for the room at its place
+    CHECK(stay::keep_row(k, home, 2, 6, keys(last), &lost) == 2 && lost);
+    // a press that does something is not taken right after that (the thumb was already going down)
+    CHECK(!stay::too_soon(0, 5000000));
+    CHECK(stay::too_soon(5000000, 5000000) && stay::too_soon(5000000, 5000000 + stay::kLostPauseUs - 1));
+    CHECK(!stay::too_soon(5000000, 5000000 + stay::kLostPauseUs));
+    CHECK(!stay::too_soon(5000000, 4000000)); // a clock that went back holds nothing up
+}
+
+void test_quiet()
+{
+    Quiet q;
+    q.start(100, 1000000);
+    CHECK(!q.gone(100, 1500000, 1000000));
+    CHECK(q.gone(100, 2000000, 1000000));
+    // a byte: alive again, and the wait starts over from there
+    CHECK(!q.gone(101, 2500000, 1000000));
+    CHECK(!q.gone(101, 3400000, 1000000) && q.gone(101, 3500000, 1000000));
+    // no limit: never
+    CHECK(!q.gone(101, 900000000, 0));
+    // a clock that went back is not a long wait
+    CHECK(!q.gone(101, 10, 1000000));
+}
+
+// A stand-in for the other side of a WebSocket: takes the upgrade, reads the first message, says
+// `greet`, and then says nothing more and never closes (a computer switched off or unplugged).
+struct Mute
+{
+    int listener = -1;
+    std::uint16_t port = 0;
+    const char *greet = "";
+    std::atomic<bool> run{true};
+    std::atomic<int> conns{0};
+    pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    char first[4][800] = {};
+    int held[8];
+    int n_held = 0;
+    pthread_t thread{};
+
+    static bool wait_in(int fd, int ms) noexcept
+    {
+        pollfd p{fd, POLLIN, 0};
+        return poll(&p, 1, ms) > 0;
+    }
+    void serve(int fd) noexcept
+    {
+        char req[2048];
+        std::size_t have = 0;
+        while (have < sizeof req - 1 && !ws::header_end(req, have) && wait_in(fd, 2000))
+        {
+            const long n = recv(fd, req + have, sizeof req - 1 - have, 0);
+            if (n <= 0)
+                return;
+            have += static_cast<std::size_t>(n);
+        }
+        req[have] = 0;
+        const char *k = std::strstr(req, "Sec-WebSocket-Key: ");
+        if (!k)
+            return;
+        char cat[128];
+        std::snprintf(cat, sizeof cat, "%.24s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", k + 19);
+        std::uint8_t dig[20];
+        ws::sha1(cat, std::strlen(cat), dig);
+        char acc[40], resp[256];
+        ws::base64(dig, 20, acc, sizeof acc);
+        const int rl = std::snprintf(resp, sizeof resp,
+                                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                                     "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                                     acc);
+        (void)!send(fd, resp, static_cast<std::size_t>(rl), 0);
+        // the first message (masked, under 64 KiB)
+        std::uint8_t f[2048];
+        std::size_t fl = 0;
+        const auto whole = [&]() -> std::size_t {
+            if (fl < 2)
+                return 0;
+            const std::size_t l7 = f[1] & 0x7f;
+            const std::size_t hdr = l7 == 126 ? 4 : 2;
+            if (fl < hdr)
+                return 0;
+            const std::size_t len = l7 == 126 ? static_cast<std::size_t>(f[2]) << 8 | f[3] : l7;
+            return fl >= hdr + 4 + len ? hdr + 4 + len : 0;
+        };
+        while (!whole() && fl < sizeof f && wait_in(fd, 2000))
+        {
+            const long n = recv(fd, f + fl, sizeof f - fl, 0);
+            if (n <= 0)
+                return;
+            fl += static_cast<std::size_t>(n);
+        }
+        if (const std::size_t w = whole())
+        {
+            const std::size_t hdr = (f[1] & 0x7f) == 126 ? 4 : 2;
+            const std::size_t len = w - hdr - 4;
+            const int at = conns.load();
+            pthread_mutex_lock(&mu);
+            if (at < 4)
+            {
+                std::size_t o = 0;
+                for (; o < len && o < sizeof first[0] - 1; ++o)
+                    first[at][o] = static_cast<char>(f[hdr + 4 + o] ^ f[hdr + (o & 3)]);
+                first[at][o] = 0;
+            }
+            pthread_mutex_unlock(&mu);
+        }
+        const std::size_t gl = std::strlen(greet);
+        std::uint8_t out[600];
+        std::size_t o = 0;
+        out[o++] = 0x81;
+        if (gl < 126)
+            out[o++] = static_cast<std::uint8_t>(gl);
+        else
+        {
+            out[o++] = 126;
+            out[o++] = static_cast<std::uint8_t>(gl >> 8);
+            out[o++] = static_cast<std::uint8_t>(gl);
+        }
+        std::memcpy(out + o, greet, gl);
+        (void)!send(fd, out, o + gl, 0);
+        conns.fetch_add(1);
+    }
+    static void *main(void *self) noexcept
+    {
+        auto *m = static_cast<Mute *>(self);
+        while (m->run.load())
+        {
+            if (!wait_in(m->listener, 50))
+                continue;
+            const int fd = accept(m->listener, nullptr, nullptr);
+            if (fd < 0)
+                continue;
+            m->serve(fd);
+            // kept open and never read again: silence, not a close
+            if (m->n_held < 8)
+                m->held[m->n_held++] = fd;
+            else
+                close(fd);
+        }
+        return nullptr;
+    }
+    bool start(const char *say) noexcept
+    {
+        greet = say;
+        listener = silent_listener(&port);
+        return listener >= 0 && pthread_create(&thread, nullptr, main, this) == 0;
+    }
+    void stop() noexcept
+    {
+        run = false;
+        pthread_join(thread, nullptr);
+        for (int i = 0; i < n_held; ++i)
+            close(held[i]);
+        close(listener);
+    }
+    bool said(int conn, const char *what) noexcept
+    {
+        pthread_mutex_lock(&mu);
+        const bool yes = conn < 4 && std::strstr(first[conn], what) != nullptr;
+        pthread_mutex_unlock(&mu);
+        return yes;
+    }
+};
+
+class NoSinks final : public GuestSinks
+{
+  public:
+    void begin(bool) override {}
+    void end() override { ends.fetch_add(1); }
+    void video_header(const std::uint8_t *, std::size_t) override {}
+    void video(const std::uint8_t *, std::size_t, std::uint64_t) override {}
+    void audio_header(const std::uint8_t *, std::size_t) override {}
+    void audio(std::uint16_t, const std::uint8_t *, std::size_t) override {}
+    void rumble(std::uint8_t, std::uint8_t) override {}
+    void light(std::uint8_t, std::uint8_t, std::uint8_t) override {}
+    bool wants_keyframe() override { return false; }
+    void stats(char *out, std::size_t cap) override { std::snprintf(out, cap, "\"frames\":0"); }
+    std::atomic<int> ends{0};
+};
+
+// The computer goes away without a word in the middle of hosting (switched off, asleep, the
+// cable out): the host's screen must not keep showing the room as it was for as long as the
+// system holds the dead socket. It says it is coming back, and comes back.
+void test_companion_computer_goes_quiet()
+{
+    static Mute pc;
+    CHECK(pc.start(R"({"doc":{"paired":true,"together":{"open":true}}})"));
+    static std::uint8_t buf[64 * 1024];
+    {
+        Companion c(buf, sizeof buf);
+        c.set_quiet_ms(400);
+        CHECK(c.start("127.0.0.1", pc.port, "tok", "13.0.6", count_token, nullptr));
+        bool paired = false;
+        for (int i = 0; i < 400 && !paired; ++i)
+        {
+            paired = c.view().phase == CompanionView::paired;
+            net::sleep_ms(5);
+        }
+        CHECK(paired && pc.conns.load() == 1 && pc.said(0, "\"token\":\"tok\""));
+        // nothing more from the computer: "coming back" well within a few seconds
+        const std::uint64_t t0 = net::now_us();
+        bool retrying = false;
+        for (int i = 0; i < 600 && !retrying; ++i)
+        {
+            retrying = c.view().phase == CompanionView::retrying;
+            net::sleep_ms(5);
+        }
+        CHECK(retrying && net::now_us() - t0 < 2500000);
+        CHECK(!c.pair()); // and nothing is "sent" down the dead socket meanwhile
+        // and it dials again by itself
+        bool again = false;
+        for (int i = 0; i < 1000 && !again; ++i)
+        {
+            again = pc.conns.load() >= 2 && c.view().phase == CompanionView::paired;
+            net::sleep_ms(5);
+        }
+        CHECK(again);
+        c.stop();
+    }
+    pc.stop();
+}
+
+// The same for a guest in a game: back with its token instead of a still picture.
+void test_guest_host_goes_quiet()
+{
+    static Mute pc;
+    CHECK(pc.start(R"({"stage":"joined","token":"seat-token-1","player":2,"hevc":false,"codec_warning":null})"));
+    static std::uint8_t buf[64 * 1024];
+    static NoSinks sinks;
+    static Guest g(sinks, buf, sizeof buf);
+    g.set_quiet_ms(400);
+    CHECK(g.start("127.0.0.1", pc.port, "", "Sam", "13.0.6"));
+    bool joined = false;
+    for (int i = 0; i < 400 && !joined; ++i)
+    {
+        joined = g.view().phase == GuestView::joined;
+        net::sleep_ms(5);
+    }
+    CHECK(joined && pc.conns.load() == 1 && !pc.said(0, "\"resume\""));
+    // silence: the picture's end is said, and the session asks for its seat again with the token
+    bool back = false;
+    for (int i = 0; i < 800 && !back; ++i)
+    {
+        back = pc.conns.load() >= 2;
+        net::sleep_ms(5);
+    }
+    CHECK(back && sinks.ends.load() >= 1 && pc.said(1, "\"resume\":\"seat-token-1\""));
+    g.leave();
+    g.join();
+    pc.stop();
+}
+
+// The hub's link dies without closing (the network changed under it): the room on the TV is
+// opened again instead of showing a code that no longer works until its time is up.
+void test_waiting_room_hub_goes_quiet()
+{
+    static Mute hub;
+    CHECK(hub.start(R"({"v":1,"t":"hosted"})"));
+    static WaitingRoom room;
+    char url[64];
+    std::snprintf(url, sizeof url, "ws://127.0.0.1:%u/ws", static_cast<unsigned>(hub.port));
+    room.set_quiet_ms(400);
+    room.init(nullptr, url); // no secret kept: nothing is written
+    CHECK(room.room()[0] != 0);
+    room.arm();
+    bool ready = false;
+    for (int i = 0; i < 400 && !ready; ++i)
+    {
+        ready = room.view().state == WaitingRoom::View::ready;
+        net::sleep_ms(5);
+    }
+    CHECK(ready && hub.conns.load() == 1 && hub.said(0, "\"t\":\"host\""));
+    bool offline = false;
+    for (int i = 0; i < 400 && !offline; ++i)
+    {
+        offline = room.view().state == WaitingRoom::View::offline;
+        net::sleep_ms(5);
+    }
+    CHECK(offline);
+    // opened again after its short wait
+    bool again = false;
+    for (int i = 0; i < 1000 && !again; ++i)
+    {
+        again = hub.conns.load() >= 2;
+        net::sleep_ms(5);
+    }
+    CHECK(again);
+    room.stop();
+    hub.stop();
+}
+
 int main()
 {
+    test_kept_rows();
+    test_quiet();
+    test_companion_computer_goes_quiet();
+    test_guest_host_goes_quiet();
+    test_waiting_room_hub_goes_quiet();
     test_stay();
     test_names_shown();
     test_companion_never_waits();

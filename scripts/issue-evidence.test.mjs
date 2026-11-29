@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { askComment, assess, ASK_MARK } from "./issue-evidence.mjs";
+import * as ev from "./issue-evidence.mjs";
+
+const { askComment, assess, ASK_MARK, THANKS_MARK, NEEDS_INFO } = ev;
 
 const FORM = (over = {}) =>
   [
@@ -95,4 +97,152 @@ test("the ask lists only what is missing and carries its marker", () => {
   assert.match(c, /PS5Upload version/);
   assert.doesNotMatch(c, /\*\*What happened\*\*/);
   assert.match(c, /reopens by itself/);
+});
+
+test("a version written with a v counts", () => {
+  const body = `I'm on v13.0.4 and the copy from the M.2 drive to the USB drive stops at 40% every single time\n\n${IMG}`;
+  assert.equal(assess({ body, labels: [] }).enough, true);
+  assert.deepEqual(assess({ body: body.replace("v13.0.4", "v13"), labels: [] }).missing, ["version"]);
+});
+
+test("a version field with no number in it is completed by a comment", () => {
+  const body = FORM({ version: "latest", zip: ZIP });
+  assert.deepEqual(assess({ body, labels: ["bug"] }).missing, ["version"]);
+  assert.equal(assess({ body, labels: ["bug"], authorComments: ["It is 13.0.5"] }).enough, true);
+  // Still not a firmware number.
+  assert.deepEqual(assess({ body, labels: ["bug"], authorComments: ["firmware 13.60"] }).missing, ["version"]);
+});
+
+test("an IP address or a date is not a version", () => {
+  const body = FORM({ version: "_No response_", zip: ZIP, what: "The PS5 at 192.168.1.10 went away on 2026.11.28 while copying a folder to the USB drive." });
+  assert.deepEqual(assess({ body, labels: ["bug"] }).missing, ["version"]);
+});
+
+test("a Thai description counts by characters", () => {
+  const body = `คัดลอกโฟลเดอร์จากไดรฟ์ไปยังยูเอสบีแล้วหยุดที่สี่สิบเปอร์เซ็นต์ทุกครั้ง 13.0.4\n\n${IMG}`;
+  assert.equal(assess({ body, labels: [] }).enough, true);
+});
+
+test("an old-style attachment link and a bare video link are evidence", () => {
+  const video = "https://github.com/someone/ps5upload/assets/1234567/0a1b2c3d-aaaa-bbbb";
+  assert.equal(assess({ body: FORM({ zip: video }), labels: ["bug"] }).enough, true);
+  const txt = "[log.txt](https://github.com/someone/ps5upload/files/1234567/log.txt)";
+  assert.equal(assess({ body: FORM({ zip: txt }), labels: ["bug"] }).enough, true);
+});
+
+test("an unclosed fence is not a log block", () => {
+  assert.deepEqual(assess({ body: FORM({ logs: "```shell\none\ntwo\nthree" }), labels: ["bug"] }).missing, ["evidence"]);
+});
+
+test("the comment that completes a long thread is still read", () => {
+  const filler = Array.from({ length: 60 }, () => "still broken ".repeat(1500));
+  const r = assess({ body: FORM(), labels: ["bug"], authorComments: [...filler, ZIP] });
+  assert.equal(r.enough, true);
+});
+
+test("text built to stall the patterns is read quickly", () => {
+  const hostile = ["<a", "<!--", "![", "<img ", "![a](http://", "http://a", "```a", "[x](", "### "];
+  const started = Date.now();
+  for (const piece of hostile) {
+    const body = piece.repeat(Math.floor(65_536 / piece.length));
+    assess({ body, labels: [], authorComments: Array(100).fill(body) });
+  }
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+});
+
+// ── decide(): what the workflow does for one event ──────────────────────────────────────────
+
+const STRANGER = { login: "reporter" };
+const BOT = { login: "github-actions[bot]" };
+const ISSUE = (over = {}) => ({
+  state: "open",
+  state_reason: null,
+  user: STRANGER,
+  author_association: "NONE",
+  body: FORM(),
+  labels: [{ name: "bug" }],
+  ...over,
+});
+const CLOSED = (over = {}) =>
+  ISSUE({ state: "closed", state_reason: "not_planned", labels: [{ name: "bug" }, { name: NEEDS_INFO }], ...over });
+const ASKED = { user: BOT, body: askComment(["evidence"]) };
+
+test("a new thin report is closed, a new complete one is left alone", () => {
+  const thin = ev.decide({ opened: true, sender: "reporter", issue: ISSUE(), comments: [] });
+  assert.equal(thin.do, "close");
+  assert.deepEqual(thin.missing, ["evidence"]);
+  const good = ev.decide({ opened: true, sender: "reporter", issue: ISSUE({ body: FORM({ zip: ZIP }) }), comments: [] });
+  assert.equal(good.do, "nothing");
+});
+
+test("an open issue is never closed by a later edit or comment", () => {
+  const r = ev.decide({ opened: false, sender: "reporter", issue: ISSUE(), comments: [] });
+  assert.equal(r.do, "nothing");
+});
+
+test("a maintainer's issue is never touched", () => {
+  for (const author_association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+    assert.equal(ev.decide({ opened: true, sender: "reporter", issue: ISSUE({ author_association, body: "" }), comments: [] }).do, "nothing");
+  }
+});
+
+test("a new issue someone already closed or already got the ask is left alone", () => {
+  const closed = ISSUE({ state: "closed", state_reason: "completed" });
+  assert.equal(ev.decide({ opened: true, sender: "reporter", issue: closed, comments: [] }).do, "nothing");
+  assert.equal(ev.decide({ opened: true, sender: "reporter", issue: ISSUE(), comments: [ASKED] }).do, "nothing");
+});
+
+test("the author completing a closed report reopens it, by comment or by edit", () => {
+  const byComment = ev.decide({
+    opened: false,
+    sender: "reporter",
+    issue: CLOSED(),
+    comments: [ASKED, { user: STRANGER, body: ZIP }],
+  });
+  assert.equal(byComment.do, "reopen");
+  const byEdit = ev.decide({ opened: false, sender: "reporter", issue: CLOSED({ body: FORM({ zip: IMG }) }), comments: [ASKED] });
+  assert.equal(byEdit.do, "reopen");
+});
+
+test("a comment that adds nothing leaves it closed, and says what is still missing", () => {
+  const r = ev.decide({
+    opened: false,
+    sender: "reporter",
+    issue: CLOSED(),
+    comments: [ASKED, { user: STRANGER, body: "any news?" }],
+  });
+  assert.equal(r.do, "nothing");
+  assert.deepEqual(r.missing, ["evidence"]);
+});
+
+test("someone else's zip or comment does not reopen it", () => {
+  const comments = [ASKED, { user: { login: "passerby" }, body: ZIP }];
+  assert.equal(ev.decide({ opened: false, sender: "passerby", issue: CLOSED(), comments }).do, "nothing");
+  // Nor does the author's next comment count another person's attachment.
+  assert.equal(ev.decide({ opened: false, sender: "reporter", issue: CLOSED(), comments }).do, "nothing");
+});
+
+test("an issue a maintainer closed as done stays closed, even with the label left on", () => {
+  const done = CLOSED({ state_reason: "completed", body: FORM({ zip: ZIP }) });
+  const r = ev.decide({ opened: false, sender: "reporter", issue: done, comments: [{ user: STRANGER, body: "thanks!" }] });
+  assert.equal(r.do, "nothing");
+});
+
+test("an issue closed again by hand after it reopened stays closed", () => {
+  const comments = [ASKED, { user: STRANGER, body: ZIP }, { user: BOT, body: ev.thanksComment() }, { user: STRANGER, body: "but why" }];
+  assert.equal(ev.decide({ opened: false, sender: "reporter", issue: CLOSED(), comments }).do, "nothing");
+});
+
+test("the author writing our markers changes nothing", () => {
+  // Faking the thanks marker does not block their own reopen; faking the ask does not stop the close.
+  const comments = [ASKED, { user: STRANGER, body: `${THANKS_MARK} ${ZIP}` }];
+  assert.equal(ev.decide({ opened: false, sender: "reporter", issue: CLOSED(), comments }).do, "reopen");
+  const fresh = ev.decide({ opened: true, sender: "reporter", issue: ISSUE(), comments: [{ user: STRANGER, body: ASK_MARK }] });
+  assert.equal(fresh.do, "close");
+});
+
+test("feature requests are not closed and a deleted account is skipped", () => {
+  const feature = ISSUE({ body: "", labels: ["enhancement"] });
+  assert.equal(ev.decide({ opened: true, sender: "reporter", issue: feature, comments: [] }).do, "nothing");
+  assert.equal(ev.decide({ opened: true, sender: "x", issue: ISSUE({ user: null }), comments: [] }).do, "nothing");
 });

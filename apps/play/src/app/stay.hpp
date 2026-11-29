@@ -6,6 +6,7 @@
 #pragma once
 #include "companion.hpp"
 
+#include <cstdint>
 #include <cstring>
 
 namespace play::stay
@@ -89,5 +90,63 @@ inline int resolve(const Cursor &c, int sel, int base, const int *ids, int n, in
         return at > last ? last : at;
     }
     return sel > last ? last : sel;
+}
+// A cursor over rows of any kind (a list the network changes with fixed rows above or below it),
+// kept on its row by a short key that names the row: an address, a room's id, the row's kind.
+// `where` says which screen the key is from (another screen's is no key at all).
+struct Kept
+{
+    int where = -1;
+    char key[96] = {};
+};
+
+// The row the kept cursor is on in the rows as they are now (key_of(i, out, cap) writes row i's
+// key), never past the last row. *lost: its row is gone, so the row it lands on is another one
+// (what was pressed for the old row is not done to the new one).
+template <class KeyOf>
+int keep_row(const Kept &k, int where, int sel, int n, KeyOf key_of, bool *lost) noexcept
+{
+    *lost = false;
+    if (n <= 0)
+        return 0;
+    const int at = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
+    if (k.where != where || !k.key[0])
+        return at;
+    char key[sizeof k.key];
+    // still where it was (also when two rows have the same key)
+    key[0] = 0;
+    key_of(at, key, sizeof key);
+    if (!std::strcmp(key, k.key))
+        return at;
+    for (int i = 0; i < n; ++i)
+    {
+        key[0] = 0;
+        key_of(i, key, sizeof key);
+        if (!std::strcmp(key, k.key))
+            return i;
+    }
+    *lost = true;
+    return at;
+}
+
+// After the cursor's row went and another one slid under it, a press comes too soon to have been
+// meant for the new row: a thumb already on its way down takes about this long. Presses that do
+// something are not taken for this long (moving the cursor always is).
+constexpr std::uint64_t kLostPauseUs = 700000;
+// `lost_at`: when the cursor last landed on another row that way (0: never).
+inline bool too_soon(std::uint64_t lost_at, std::uint64_t now) noexcept
+{
+    return lost_at != 0 && now >= lost_at && now - lost_at < kLostPauseUs;
+}
+
+// Remembers the row the cursor is on now.
+template <class KeyOf>
+void mark_row(Kept &k, int where, int sel, int n, KeyOf key_of) noexcept
+{
+    k = Kept{};
+    if (sel < 0 || sel >= n)
+        return;
+    k.where = where;
+    key_of(sel, k.key, sizeof k.key);
 }
 } // namespace play::stay

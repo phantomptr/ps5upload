@@ -20,6 +20,7 @@ const KEY = "0f".repeat(16);
 const FP = Array.from({ length: 32 }, () => "AB").join(":");
 const NET_LINK = `https://ps5upload.phantomptr.com/join/#room=${"r".repeat(22)}&k=${KEY}&fp=${FP}&hub=hub.example.net&n=Alex`;
 const LAN_LINK = `http://192.168.1.10:18800/join#i=${KEY}&n=Sam`;
+const ROOM_LINK = `https://ps5upload.phantomptr.com/join/#lobby=${"L".repeat(22)}&hub=hub.example.net&via=rooms&n=Alex&tag=1A2B&pw=1`;
 const TARGET: Ps5Target = { room: ROOM, t: NONCE, hub: "hub.phantomptr.com" };
 
 describe("the QR code on PS5Upload Play's screen", () => {
@@ -85,6 +86,14 @@ describe("what the phone remembers", () => {
     expect(freshInvite(10)).toBeNull();
   });
 
+  it("a Play Room from the Rooms page too (no key: Play knocks on its lobby)", () => {
+    expect(saveInvite(ROOM_LINK, 1_000)).toEqual({ link: ROOM_LINK, name: "Alex" });
+    expect(freshInvite(2_000)).toEqual({ link: ROOM_LINK, name: "Alex" });
+    // A link that is neither an invite nor a room is not kept (the last one stays).
+    expect(saveInvite("https://ps5upload.phantomptr.com/join/#lobby=short&hub=hub.phantomptr.com", 3_000)).toBeNull();
+    expect(freshInvite(3_000)?.link).toBe(ROOM_LINK);
+  });
+
   it("works without storage", () => {
     vi.stubGlobal("window", {
       localStorage: {
@@ -111,6 +120,9 @@ describe("which hub a QR code may name", () => {
     expect(hubAllowed({ ...TARGET, hub: "hub.example.net" }, NET_LINK)).toBe(true);
     expect(hubAllowed({ ...TARGET, hub: "hub.example.net" }, LAN_LINK)).toBe(false);
     expect(hubAllowed({ ...TARGET, hub: "evil.example" }, NET_LINK)).toBe(false);
+    // A room's own hub, as an invite's.
+    expect(hubAllowed({ ...TARGET, hub: "hub.example.net" }, ROOM_LINK)).toBe(true);
+    expect(hubAllowed({ ...TARGET, hub: "evil.example" }, ROOM_LINK)).toBe(false);
     expect(hubAllowed({ ...TARGET, hub: "hub.phantomptr.com:8443" }, LAN_LINK)).toBe(false);
   });
 });

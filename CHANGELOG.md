@@ -7,6 +7,22 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Everything opens in your device's language.** The app, the web page of the engine, the pages friends open (join, controller, Rooms), Minion on the console and the website all pick the first language in your device's list that we have, the first time you open them. Before, some of them looked only at the first language, so a phone set to Swedish then German opened in English, not German; the page for a shared link missed Portuguese from Portugal and ignored the language you chose on the website. Chinese goes by script first (Traditional or Simplified), then by region. A language you pick yourself is kept, as before.
+- **PS5Upload Play (the app on the PS5):**
+  - When the computer you play on or host from is switched off, goes to sleep or loses its network, the app notices within seconds and comes back, or says the game was lost. It used to hold a still picture or show an old room.
+  - The phone code on the home screen is opened again by itself when its link to the rooms service dies.
+  - The cursor stays on the row you chose when a list changes under it (home, the computer list, the Join list, the host screen, a player's menu). A press right after a row disappears is not applied to the row that took its place, and "More rooms" pressed twice no longer asks to join a room.
+  - An invite that arrives no longer moves the cursor onto itself.
+- **Friends joining in a browser:**
+  - Play Rooms: a short connection drop no longer ends with "Your place in the game was lost" after the host lets you back in.
+  - "Play on my PS5" sends a room from the Rooms page to your PS5 (it only worked for invite links).
+  - On a Mac, a key no longer stays held in the game after pressing Command.
+  - Coming back to the game with the browser's Back or Forward button joins again instead of showing a still picture.
+- **Website:**
+  - A Share link can no longer show an "Open on this Wi-Fi" button that leads to an address outside your home network.
+  - The home page no longer scrolls sideways on the smallest phones.
+  - The download list is not empty in the minutes while a new release is being published.
+- **Bug reports on GitHub:** a report closed for missing information is read more fairly. A version written as "v13.0.4" counts, a version given in a later comment counts when the form's field had none, and a description in Thai, Lao, Khmer or Burmese counts. A report a maintainer closed by hand is not opened again by a later comment.
+
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares: pick one place, and PS4 or PS5 (#1003).** The library was one list of everything on every drive and share. Under the search there is now a button to show all places, this PS5, one of its drives, or one share (your browser remembers it), and **All / PS4 / PS5** buttons where a place holds both. A game the scan could not tell apart shows under All only.
 - **Minion, installs and copies from a share:**

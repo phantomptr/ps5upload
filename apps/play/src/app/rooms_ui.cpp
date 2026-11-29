@@ -82,6 +82,20 @@ void card_key(const rooms::Card &k, char *out, std::size_t cap) noexcept
         std::snprintf(out, cap, "%d:%s:%u", static_cast<int>(k.group), k.addr, static_cast<unsigned>(k.port));
 }
 
+// What names a row of the Join list (stay::Kept): the room or the nearby game of a card, or which
+// of the rows below the cards it is ("More rooms", "Try again", the code, the address).
+template <class Item> void join_key(const Item &it, char *out, std::size_t cap) noexcept
+{
+    if (it.kind != Item::card)
+    {
+        std::snprintf(out, cap, "row%d", static_cast<int>(it.kind));
+        return;
+    }
+    char k[72];
+    card_key(it.c, k, sizeof k);
+    std::snprintf(out, cap, "card|%s", k);
+}
+
 std::uint32_t bar_colour(int bars) noexcept
 {
     return bars >= 3 ? col::good : bars == 2 ? col::warn : bars == 1 ? col::bad : col::muted;
@@ -660,12 +674,28 @@ void App::input_rooms(std::uint32_t p) noexcept
         go(Screen::filter);
         return;
     }
+    // The cursor stays on its room while the list changes under it: more rooms loaded, a
+    // friend's room opening above, a room that closed. ("More rooms" pressed twice must not ask
+    // to join the room that lands where the row was.)
+    const auto key_of = [&](int i, char *out, std::size_t cap) { join_key(items[i], out, cap); };
+    bool lost = false;
+    sel_ = stay::keep_row(kept_, static_cast<int>(Screen::rooms), sel_, n, key_of, &lost);
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
         sel_ = (sel_ + 1) % n, platform::blip(platform::Blip::move);
     sel_ = clampi(sel_, 0, n - 1);
+    stay::mark_row(kept_, static_cast<int>(Screen::rooms), sel_, n, key_of);
+    if (lost)
+        kept_lost_us_ = net::now_us();
+    lost = stay::too_soon(kept_lost_us_, net::now_us());
     const JoinItem &it = items[sel_];
+    if (lost && (p & (pad::kCross | pad::kSquare)))
+    {
+        // the row ✕ or □ was pressed for went a moment ago: not done to the room now under it
+        platform::blip(platform::Blip::bad);
+        return;
+    }
     if ((p & pad::kSquare) && it.kind == JoinItem::card && it.c.group != rooms::Group::shared)
     {
         pending_card_ = it.c;
@@ -784,7 +814,14 @@ void App::draw_rooms(Canvas &c) noexcept
         c.text(Font::small, 1340, kTop + 16, tr(S::flt_title), col::accent);
     JoinItem items[64];
     const int n = join_items(items, 64);
-    sel_ = clampi(sel_, 0, n - 1);
+    {
+        const auto key_of = [&](int i, char *out, std::size_t cap) { join_key(items[i], out, cap); };
+        bool lost = false;
+        sel_ = stay::keep_row(kept_, static_cast<int>(Screen::rooms), sel_, n, key_of, &lost);
+        stay::mark_row(kept_, static_cast<int>(Screen::rooms), sel_, n, key_of);
+        if (lost)
+            kept_lost_us_ = net::now_us();
+    }
     // the list: cards 2x a row's height, section headers when the group changes
     const int w = 1160, ch = 132, lh = 96;
     int y = 200;

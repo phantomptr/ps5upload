@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import base64
 import json
+import os
 import sys
 
 
@@ -19,6 +20,10 @@ def main():
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     except ImportError:
+        # CI sets PLAY_SEAL_REQUIRED: there a skip would be a check that passes without running.
+        if os.environ.get("PLAY_SEAL_REQUIRED"):
+            print("seal: python cryptography is missing and PLAY_SEAL_REQUIRED is set", file=sys.stderr)
+            return 1
         print("seal: skipped (no python cryptography here)")
         return 0
     sk_b, challenge, blob = open(sys.argv[1]).read().split()

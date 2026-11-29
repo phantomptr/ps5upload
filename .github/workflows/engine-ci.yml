@@ -1087,6 +1087,15 @@ jobs:
         working-directory: client
         run: npm run lint
 
+      # Two checks validate-repo runs locally and CI did not, so both went red on main without
+      # anyone seeing. Static commands, no event-derived input.
+      - name: Dead exports (exports in client/src nothing uses)
+        run: node scripts/check-dead-exports.mjs
+
+      # Reads the screens with the client's TypeScript, installed above.
+      - name: Phone squeeze (text beside buttons on a narrow screen)
+        run: node scripts/check-phone-squeeze.mjs
+
       - name: Vitest
         working-directory: client
         run: npm test
@@ -1801,6 +1810,23 @@ jobs:
         run: |
           scripts/play-app-ci.sh present | tee -a "$GITHUB_OUTPUT"
           node scripts/check-play-version.mjs
+
+      # The app's host tests (parsers, rooms, routes, the sealed knock, its strings) under
+      # ASan/UBSan. They ran on developers' machines only, and had stopped compiling on Linux.
+      # `unit`, not `test`: the e2e half (tests/e2e_host.py) has timing-dependent failures on
+      # Linux that are not understood yet.
+      - name: Install clang, sanitizer runtimes and python cryptography
+        if: steps.app.outputs.present == 'true'
+        timeout-minutes: 20
+        run: bash scripts/ci-apt.sh clang libclang-rt-18-dev python3-cryptography
+
+      - name: Host tests (make -C apps/play unit)
+        if: steps.app.outputs.present == 'true'
+        timeout-minutes: 15
+        env:
+          # The sealed-knock check must run here, not skip for a missing library.
+          PLAY_SEAL_REQUIRED: "1"
+        run: make -C apps/play unit
 
       - name: Restore the app's toolchain
         id: play-cache

@@ -337,6 +337,8 @@ void Companion::run() noexcept
         send_app_state(true, cur_.version);
         open_gen_.store(my_gen_); // the owner's intents go out from here on
         std::uint64_t last_ping = net::now_us();
+        Quiet quiet;
+        quiet.start(ws_.bytes_in(), last_ping);
         while (live())
         {
             const auto got = ws_.next(100);
@@ -345,6 +347,14 @@ void Companion::run() noexcept
             if (got == net::WsClient::Got::message && ws_.op() == ws::kText)
                 handle(reinterpret_cast<const char *>(ws_.data()), ws_.size());
             const std::uint64_t now = net::now_us();
+            if (quiet.gone(ws_.bytes_in(), now, quiet_ms_.load() * 1000ull))
+            {
+                // The computer went away without a word (off, asleep, unplugged): the same as a
+                // socket that closed, so the screen stops showing a room that may be long gone.
+                log("companion: nothing from PS5Upload for %u s; coming back", quiet_ms_.load() / 1000);
+                ws_.close();
+                break;
+            }
             if (now - last_ping > 10000000)
             {
                 last_ping = now;

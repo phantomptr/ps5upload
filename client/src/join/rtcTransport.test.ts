@@ -738,6 +738,9 @@ describe("Play Rooms knocks over the hub", () => {
     // The seat the engine holds after ok: the hello resumes it.
     expect(JSON.parse(withKnockToken(JSON.stringify({ hello: { name: "Jo" } }), "T1"))).toEqual({ hello: { name: "Jo", resume: "T1" } });
     expect(withKnockToken("{\"ping\":1}", "T1")).toBe("{\"ping\":1}");
+    // A dropped connection knocks again: the engine gave up the place the session's own token
+    // names when it seated this knock, so the hello goes with the new one.
+    expect(JSON.parse(withKnockToken(JSON.stringify({ hello: { name: "Jo", resume: "OLD" } }), "T2"))).toEqual({ hello: { name: "Jo", resume: "T2" } });
     expect(hub.signals("offer")).toEqual([]);
     hub.say({ t: "signal", from: "host", data: { knock: "wait" } });
     expect(stages[stages.length - 1]).toEqual({ kind: "asking" });
