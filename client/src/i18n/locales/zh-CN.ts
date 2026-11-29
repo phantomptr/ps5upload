@@ -3368,7 +3368,7 @@ library_mount_tooltip_smp: "把此镜像交给 ShadowMount+，由它挂载并注
 "profile.accountId.confirm_title": "更改账号 ID？",
 "profile.accountId.confirm_replace": "槽位 {slot} 已有账号 ID {old}。\n\n改为 {next} 后，用 {old} 创建的存档将不再被识别为属于此配置文件。它们不会被删除——改回 {old} 即可恢复访问。\n\n继续之前请先记下。要更改账号 ID 吗？",
 "profile.accountId.confirm_set": "将槽位 {slot} 的账号 ID 设为 {next}？\n\n这会激活离线账号。从现在起创建的存档都与此 ID 绑定——如果以后更改，在改回之前它们将无法被识别。",
-"profile.accountId.region_language_warning": "如果这台 PS5 来自锁区市场（例如日本），并且用插件更改过系统语言，请在设置 ID 之前把它切换回原来的语言。否则该用户可能会从 PS5 上消失。",
+"profile.accountId.region_language_warning": "锁区版或锁语言版的 PS5（例如日版）如果改过系统语言，修改该用户的账户信息（账户 ID 或离线登录）前，请务必先切回原来的语言，否则 PS5 会删除该用户。改完后可以再切回现在的语言。",
 "profile.accountId.user_gone_body": "本应用曾为 {user} 设置账号 ID {id}，但 PS5 的用户列表里已经没有这个用户了。如果不是你自己删除的，那就是 PS5 在修改之后把它移除了。",
 "profile.accountId.language_cause": "已知这种情况会出现在系统语言被改成非出厂语言的 PS5 上（例如日版主机）。请先把 PS5 切换回原来的语言，在 PS5 上重新创建或选择用户，然后再设置一次账号 ID。设置好之后，也许可以再把语言改回来。",
 "pkglib.url.confirm": "开始安装",

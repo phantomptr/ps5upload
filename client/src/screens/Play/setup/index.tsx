@@ -16,6 +16,7 @@ import { payloadCardLink } from "../../Payloads/payloadTabs";
 import { NpSignInSection } from "../../Accounts/NpSignInSection";
 import { keptAccountId, keptIdLost, sameAccountId } from "../../Accounts/accountIdMemory";
 import { KeptUserGoneNote, LANGUAGE_CAUSE_EN } from "../../Accounts/KeptUserGoneNote";
+import { accountInfoLanguageWarning } from "../../Accounts/accountInfoWarning";
 import { npBackupTarget } from "../../Accounts/npSignIn";
 import { clearSignInMark, knownUids, npSignedIn, signInFacts } from "../../Accounts/signInMark";
 import { PairedUsers } from "./PairedUsers";
@@ -182,11 +183,7 @@ export default function PlaySetupScreen() {
             </Callout>
           )}
           <p className="text-xs" data-testid="play-setup-account-region-language">
-            {tr(
-              "profile.accountId.region_language_warning",
-              undefined,
-              "If this PS5 is from a region-locked market (such as Japan) and its system language was changed with a plugin, switch it back to its original language before setting the ID. Otherwise the user can disappear from the PS5.",
-            )}
+            {accountInfoLanguageWarning(tr)}
           </p>
           <Button size="sm" variant="primary" onClick={() => navigate("/accounts")}>
             {tr("remotePlay_show_accounts", undefined, "Show accounts")}
@@ -242,6 +239,10 @@ export default function PlaySetupScreen() {
                 undefined,
                 "After the restart, check step 3 again: if the account ID is gone, it offers to put the same one back. Run the sign-in again only if this step is still open after that.",
               )}
+            </p>
+            {/* The sign-in changes the account's information too: same rule as step 3 (#971). */}
+            <p className="text-xs" data-testid="play-setup-signin-region-language">
+              {accountInfoLanguageWarning(tr)}
             </p>
             <NpSignInSection addr={addr} info={s.info} onChanged={() => void s.refresh()} />
             <p className="break-all font-mono text-xs" data-testid="play-setup-signin-facts">
