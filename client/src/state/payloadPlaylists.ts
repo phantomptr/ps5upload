@@ -157,6 +157,9 @@ function newId(): string {
   return randomHexId();
 }
 
+/** The saved document being read (see `hydrate`). */
+let hydrating: Promise<void> | null = null;
+
 export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
   // Per-console generation counters (shared lib/runGen). Lazily created per
   // host key the first time a console runs, so each console's run() and
@@ -216,22 +219,30 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
         set({ loaded: true });
         return;
       }
-      try {
-        const doc = await payloadPlaylistsLoad<Partial<PlaylistDocument>>();
-        set({
-          playlists: doc.playlists ?? [],
-          autoLoader: { ...DEFAULT_AUTO_LOADER, ...(doc.autoLoader ?? {}) },
-          loaded: true,
-        });
-      } catch (e) {
-        // load_json_or_default returns {} for missing file, so a
-        // throw here means real corruption. Log + fall through to
-        // empty state so the user can rebuild — the alternative
-        // (blocking the screen with an error) hides every other
-        // payload feature behind a recoverable issue.
-        log.error("playlist", `hydrate failed: ${e instanceof Error ? e.message : String(e)}`);
-        set({ loaded: true });
-      }
+      // Once: the app loads it at startup and Payloads › Send asks again when it opens, and a
+      // second read finishing later would put the file back over a change made in between.
+      if (get().loaded) return;
+      hydrating ??= (async () => {
+        try {
+          const doc = await payloadPlaylistsLoad<Partial<PlaylistDocument>>();
+          set({
+            playlists: doc.playlists ?? [],
+            autoLoader: { ...DEFAULT_AUTO_LOADER, ...(doc.autoLoader ?? {}) },
+            loaded: true,
+          });
+        } catch (e) {
+          // load_json_or_default returns {} for missing file, so a
+          // throw here means real corruption. Log + fall through to
+          // empty state so the user can rebuild — the alternative
+          // (blocking the screen with an error) hides every other
+          // payload feature behind a recoverable issue.
+          log.error("playlist", `hydrate failed: ${e instanceof Error ? e.message : String(e)}`);
+          set({ loaded: true });
+        } finally {
+          hydrating = null;
+        }
+      })();
+      await hydrating;
     },
 
     createPlaylist(name) {

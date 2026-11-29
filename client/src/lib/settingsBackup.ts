@@ -29,6 +29,18 @@ const OWN_KEYS = new Set([
   "ps5upload.roster.share_unsaved.v1",
   "ps5upload.browser_staged.v1",
   "ps5upload.resume_txids.v1",
+  // Work, not set-up: the queues and the task list as they are now. A restore put an old copy
+  // of them over the live ones (13.0.6): games added since were gone, and ones finished since
+  // came back as waiting and were made or sent again.
+  "ps5upload.convert_queue.v1",
+  "ps5upload.fsUploadQueue.v1",
+  "ps5upload.uploadQueue",
+  "ps5upload.queue.leader",
+  "ps5upload.tasks.v1",
+  // What this page reloaded itself for (lib/webUiStale.ts, lib/lazyWithReload.ts).
+  "ps5upload.webui-reloaded-for",
+  "ps5upload.webui-reloaded-for-build",
+  "ps5upload.chunk-reload-at",
 ]);
 /** The keys that sign in to a console's user. A saved file can go anywhere, so it never carries them
  *  (`buildBundle`). The engine's copy keeps them sealed (settings_backup.rs) and a console's own copy

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 // The pipeline is faked: start/buildImage finish at once and leave a done result.
-const calls: { kind: "pkg" | "image"; args: unknown[] }[] = [];
+const calls: { kind: "pkg" | "image" | "swap"; args: unknown[] }[] = [];
 type FakePipeline = {
   phase: string;
   packagePath?: string;
@@ -12,6 +12,7 @@ type FakePipeline = {
   stage?: string;
   mode?: string;
   checking?: string;
+  attached?: boolean;
   unchecked?: { path: string; bytes: number };
 };
 let pipeline: FakePipeline = { phase: "idle" };
@@ -38,9 +39,16 @@ vi.mock("../state/fpkgConversion", () => ({
         calls.push({ kind: "image", args });
         pipeline = { phase: "done", packagePath: "/out/Game.ffpfsc" };
       },
+      retryInstall: async (...args: unknown[]) => {
+        calls.push({ kind: "swap", args });
+        pipeline = { phase: "done", packagePath: pipeline.packagePath };
+      },
       cancel: async () => {},
       attachRunning: async () => {},
     }),
+    setState: (next: { pipeline: FakePipeline }) => {
+      pipeline = next.pipeline;
+    },
     subscribe: (w: (s: { pipeline: FakePipeline }, prev: { pipeline: FakePipeline }) => void) => {
       watchers.add(w);
       return () => watchers.delete(w);
@@ -479,6 +487,19 @@ describe("a written package's Check and finish beside the Convert queue", () => 
     await flush();
     expect(lib.installStream).not.toHaveBeenCalled();
     expect(useConvertQueue.getState().items[0].status).toBe("failed");
+  });
+
+  // 13.0.6: a console dump's build followed after a reload ended at its package, and the queue
+  // then installed the package beside the dump (which the console registers over the install).
+  it("swaps a console dump for the package of a build followed after a reload, never beside it", async () => {
+    const dump = "ps5://10.0.0.2/data/homebrew/Dump-app";
+    pipeline = { phase: "done", packagePath: "/out/Dump.pkg", source: dump, attached: true };
+    useConvertQueue.getState().add({ source: dump, compression: "balanced", then: "stream", host: "10.0.0.2" });
+    await useConvertQueue.getState().start();
+    await flush();
+    expect(calls).toEqual([{ kind: "swap", args: ["10.0.0.2", "stream"] }]);
+    expect(lib.installStream).not.toHaveBeenCalled();
+    expect(useConvertQueue.getState().items[0]).toMatchObject({ status: "done", packagePath: "/out/Dump.pkg" });
   });
 
   it("records the unchecked package on the game whose build left it", async () => {

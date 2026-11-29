@@ -79,6 +79,14 @@ async function build(item: ConvertItem) {
       const dest = imageDestFor(item.imageDest, item.host!);
       conv.uploadImage({ host: item.host!, volume: dest.volume, subpath: dest.subpath, deleteAfter: !!item.deleteAfterInstall });
     }
+    // A console dump's package is swapped for the dump, never installed beside it (the build
+    // does that itself; one followed after a reload ended at the package). Handing it to the
+    // console queue installed it with the dump still there.
+    if (!item.build && item.source.startsWith("ps5://") && item.then !== "keep" && item.host) {
+      await conv.retryInstall(item.host, item.then === "upload" ? "upload" : "stream");
+      await whenIdle();
+      return outcome(true);
+    }
     return { ok: true, packagePath: left.packagePath, installed: !!item.build && item.build.kind !== "pkg" };
   }
   if (item.build?.kind === "folder") {

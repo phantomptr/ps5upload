@@ -18,6 +18,7 @@ import {
   hydrateFromUserConfig,
 } from "./state/userConfig";
 import { installConsoleCapture, installDiskLogSink, log } from "./state/logs";
+import { usePayloadPlaylistsStore } from "./state/payloadPlaylists";
 import { installEngineLogBridge } from "./state/engineLogBridge";
 import { installEngineStartupEvents } from "./state/engineStartupEvents";
 import { installAccidentalReloadGuard } from "./lib/preventAccidentalReload";
@@ -74,6 +75,10 @@ installUserConfigMirror();
 // Fire-and-forget: if the Tauri command isn't registered yet (dev mode
 // first launch before compile), the inner call silently no-ops.
 void hydrateFromUserConfig();
+// The saved playlists and the auto-loader choice, at startup. They were read only when Payloads ›
+// Send was first opened, so until then the auto-loader never ran when a console's helper came
+// up, and Quick bring-up sent the helper without the playlists set for before and after it.
+void usePayloadPlaylistsStore.getState().hydrate();
 
 // Suppress the WebView's right-click menu (Back/Reload/Inspect) so a stray
 // click can't restart the app out from under a running transfer/install;

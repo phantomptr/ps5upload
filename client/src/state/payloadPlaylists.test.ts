@@ -190,3 +190,32 @@ describe("importing a playlists file", () => {
     expect(s.autoLoader.enabled).toBe(false);
   });
 });
+
+// 13.0.6: the app reads the saved playlists at startup (they were read only when Payloads › Send
+// was opened, so the auto-loader and Quick bring-up had none until then); that screen asks too.
+describe("reading the saved playlists", () => {
+  it("reads the file once, however many ask, and never puts it back over a later change", async () => {
+    const api = await import("../api/ps5");
+    const load = vi.mocked(api.payloadPlaylistsLoad);
+    load.mockClear();
+    let answer: (doc: unknown) => void = () => {};
+    load.mockImplementationOnce(() => new Promise((r) => (answer = r as (doc: unknown) => void)) as never);
+    vi.stubGlobal("window", { isTauri: true });
+    usePayloadPlaylistsStore.setState({ loaded: false, playlists: [] });
+    const first = usePayloadPlaylistsStore.getState().hydrate();
+    const second = usePayloadPlaylistsStore.getState().hydrate();
+    answer({ playlists: [playlist([step("/p/a.elf")])], autoLoader: { enabled: true, playlistId: "p1" } });
+    await Promise.all([first, second]);
+    expect(load).toHaveBeenCalledTimes(1);
+    const s = usePayloadPlaylistsStore.getState();
+    expect(s.loaded).toBe(true);
+    expect(s.playlists.map((p) => p.id)).toEqual(["p1"]);
+    expect(s.autoLoader).toMatchObject({ enabled: true, playlistId: "p1" });
+    // Asked again later: what is in memory stands.
+    usePayloadPlaylistsStore.setState({ playlists: [] });
+    await usePayloadPlaylistsStore.getState().hydrate();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(usePayloadPlaylistsStore.getState().playlists).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+});
