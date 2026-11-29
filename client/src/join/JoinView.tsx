@@ -183,6 +183,49 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
           undefined,
           "A direct connection isn't possible from this network (both sides' routers are strict). Try Wi-Fi instead of mobile data, or ask the host to turn on UPnP.",
         );
+      // The same, with the reason both ends worked out (lib/room/netWhy).
+      case "nd_guest_udp":
+        return tr(
+          "join_net_nd_guest_udp",
+          undefined,
+          "This network blocks the kind of connection games need (UDP). Office, school, hotel and some mobile networks do. Try another Wi-Fi, or mobile data.",
+        );
+      case "nd_host_udp":
+        return tr(
+          "join_net_nd_host_udp",
+          { host },
+          `${host}'s network blocks the kind of connection games need (UDP). Ask them to try another network.`,
+        );
+      case "nd_both_strict":
+        return tr(
+          "join_net_nd_both_strict",
+          { host },
+          `Your router and ${host}'s are both strict, so they can't reach each other. One side needs an open port: turn on UPnP on either router, or ask ${host} to forward their port. Tailscale on both sides works too.`,
+        );
+      case "nd_host_firewall":
+        return tr(
+          "join_net_nd_host_firewall",
+          { host },
+          `${host}'s router is open, but nothing reached their computer. Its firewall or security software is probably blocking PS5Upload. Ask ${host} to allow it.`,
+        );
+      case "nd_guest_firewall":
+        return tr(
+          "join_net_nd_guest_firewall",
+          undefined,
+          "Your router is open, but nothing reached this device. A firewall or security software here is probably blocking PS5Upload. Allow it, then try again.",
+        );
+      case "nd_host_strict":
+        return tr(
+          "join_net_nd_host_strict",
+          { host },
+          `${host}'s router is strict, so friends can't get through unless one side has an open port. Ask ${host} to turn on UPnP on their router or forward their port. Tailscale on both sides works too.`,
+        );
+      case "nd_guest_strict":
+        return tr(
+          "join_net_nd_guest_strict",
+          { host },
+          `Your router is strict, so you can only join a host with an open port. Ask ${host} to turn on UPnP on their router or forward their port, or try another network. Tailscale on both sides works too.`,
+        );
       case "no_room":
         return tr("join_net_no_room", { host }, `This invite isn't open any more. Ask ${host} for a new link.`);
       case "net_full":

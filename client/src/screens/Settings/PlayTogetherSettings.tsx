@@ -23,6 +23,7 @@ import {
   type NetSettingsBody,
   type NetSource,
 } from "../Play/playTogetherState";
+import { ConnectionCheck } from "./ConnectionCheck";
 
 /** What the switches show after a save the engine refused: what they showed before it, unless
  *  something newer than the refused value (`shown`) is already there. */
@@ -274,6 +275,7 @@ export function PlayTogetherSettings() {
           </p>
         </div>
       )}
+      {net.port !== null && invites === "anywhere" && <ConnectionCheck port={net.port || null} />}
       <div data-testid="pt-set-video-track">
         <Toggle
           checked={net.videoTrack}

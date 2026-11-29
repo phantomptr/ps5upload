@@ -45,7 +45,11 @@ import { pageCss } from "./vite.pageCss";
 // sees "Played with you before" for a browser guest too; about 2.8 KiB, no new words.
 // 912 (904.3 measured): first-use language from the whole device list, and a rejoin that keeps
 // its place in a Play Room (13.0.6); about 3 KiB, no new words.
-const RAW_BUDGET = 912 * 1024;
+// 952 (947.2 measured, was 907.4): why a connection could not be made (13.0.8): seven sentences
+// in place of one, each with what to do (this network blocks UDP, both routers are strict, the
+// host's firewall…), in 21 languages. About 39.8 KiB, nearly all of it words; the code that works
+// the reason out (lib/room/netWhy) is under 2 KiB.
+const RAW_BUDGET = 952 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */

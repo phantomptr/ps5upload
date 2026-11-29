@@ -1138,20 +1138,14 @@ impl Bridge {
     fn why_not(&self) -> &'static str {
         let mine = netcheck::tier_now();
         let reason = netcheck::why_failed(
-            netcheck::Side {
-                tier: self.host_tier,
-                outside: self.theirs.outside(),
-            },
-            netcheck::Side {
-                // A port this router opened for the bridge makes this side open, whatever the
-                // check said before.
-                tier: if self.own.router > 0 {
-                    netcheck::Tier::Open
-                } else {
-                    mine
-                },
-                outside: self.own.outside(),
-            },
+            self.theirs.side(self.host_tier),
+            // A port this router opened for the bridge makes this side open, whatever the check
+            // said before.
+            self.own.side(if self.own.router > 0 {
+                netcheck::Tier::Open
+            } else {
+                mine
+            }),
             None,
         );
         crate::log_at!(

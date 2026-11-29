@@ -60,7 +60,15 @@ export function netText(tr: Tr, why: string): string {
   switch (why) {
     case "mismatch":
       return tr("join_net_mismatch", undefined, "This link doesn't match the host; ask them for a new one.");
+    // The phone link says it in one sentence whatever the reason found (join/rtcTransport).
     case "no_direct":
+    case "nd_guest_udp":
+    case "nd_host_udp":
+    case "nd_both_strict":
+    case "nd_host_firewall":
+    case "nd_guest_firewall":
+    case "nd_host_strict":
+    case "nd_guest_strict":
       return tr(
         "join_net_no_direct",
         undefined,

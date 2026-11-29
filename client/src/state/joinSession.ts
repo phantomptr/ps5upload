@@ -8,11 +8,13 @@
 import { create } from "zustand";
 
 import { joinSocketUrl, type JoinLink } from "../lib/joinProtocol";
+import { bridgeSocket } from "../join/bridgeSocket";
 import { urlPath } from "../join/netPath";
 import { joinTries, raceTransport } from "../join/pathRace";
 import { holdWhileJoined, JoinSession } from "../join/session";
 import { hubSocketUrl, rtcTransport, type JoinSocket } from "../join/rtcTransport";
 import { knockPlan } from "../lib/room/knock";
+import { myNetTier } from "../lib/room/myNet";
 import { deviceId, dropPass, friendKeys, passFor } from "../lib/room/played";
 import { APP_VERSION } from "../lib/room/version";
 import { getEngineUrl } from "./engine";
@@ -64,6 +66,7 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
         ? rtcTransport(net!, {
             video: true,
             log,
+            myNet: myNetTier,
             knock: knockPlan({
               via: room.via,
               name,
@@ -88,8 +91,11 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
               fp: net?.fp ?? link.fp ?? null,
               rtc,
               reach: (ws) => joinRelayUrl(engineUrl, ws),
-              rtcMake: (inv, o) => rtcTransport(inv, { video: true, log, ...o }),
+              rtcMake: (inv, o) => rtcTransport(inv, { video: true, log, myNet: myNetTier, ...o }),
               socket: (url) => new WebSocket(url) as unknown as JoinSocket,
+              // When this web view finds no direct path, the app's own engine tries: it can ask
+              // this network's router for a port, which is enough for a host behind a strict one.
+              bridge: (inv) => bridgeSocket(engineUrl, inv, { log }),
             }),
           { room: net?.room ?? link.origin, log },
         )

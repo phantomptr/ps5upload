@@ -1827,14 +1827,8 @@ fn no_connection(p: &mut Peer, local: netcheck::Kinds) {
         return;
     }
     let reason = netcheck::why_failed(
-        netcheck::Side {
-            tier: netcheck::tier_now(),
-            outside: local.outside(),
-        },
-        netcheck::Side {
-            tier: p.guest_tier,
-            outside: p.remote.outside(),
-        },
+        local.side(netcheck::tier_now()),
+        p.remote.side(p.guest_tier),
         Some(p.last_src.is_some()),
     );
     let cands = format!("host {}; guest {}", local.words(), p.remote.words());

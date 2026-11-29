@@ -6,6 +6,8 @@ import { PingBars } from "../../../components/PingBars";
 import { RoomsBrowserCore, type KnockInput } from "../../../components/RoomsBrowserCore";
 import { lastName, rememberName } from "../../../join/guestName";
 import { fetchStatus, hubGet, type RoomsSource, type StatusAnswer } from "../../../lib/room/hubRooms";
+import { ensureMyNet, myNetTier } from "../../../lib/room/myNet";
+import type { NetTier } from "../../../lib/room/netWhy";
 import { playedHosts } from "../../../lib/room/played";
 import { ownRegion } from "../../../lib/room/regions";
 import { APP_VERSION } from "../../../lib/room/version";
@@ -69,6 +71,16 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
   const { source, hub } = useRoomsSource();
   const console_ = useConnectionStore((s) => s.host) ?? "";
   const me = useMemo(() => ownRegion(), []);
+  // This device's own connection, from its engine's check (run quietly when it is not fresh): a
+  // strict one gets the "Works with my connection" chip.
+  const [myNet, setMyNet] = useState<NetTier>(() => myNetTier());
+  useEffect(() => {
+    let alive = true;
+    void ensureMyNet(getEngineUrl()).then((t) => alive && setMyNet(t));
+    return () => {
+      alive = false;
+    };
+  }, []);
   // The viewer's own games: a card for one of them shows its sharp cover from this console, the
   // way the Games list does. For any other game the card shows the host's blurred cover.
   const titles = useInstalledTitles(console_ || undefined);
@@ -106,6 +118,7 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
         onJoin={(c, k) => void onJoin(c, k)}
         onCode={onCode}
         codeChip={false}
+        myNet={myNet}
         onCreate={onCreate}
         cover={(c) => (c.game?.id && console_ && owned.has(c.game.id) ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
         groups={

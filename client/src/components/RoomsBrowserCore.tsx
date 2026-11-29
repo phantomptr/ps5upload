@@ -17,11 +17,13 @@ import {
   olderVersion,
   refineOrder,
   ROOM_SORTS,
+  keepForConnection,
   type RoomCard,
   type RoomList,
   type RoomQuery,
   type RoomSort,
 } from "../lib/room/rooms";
+import type { NetTier } from "../lib/room/netWhy";
 import { minutesSince, missRetryDelayMs, refreshDelayMs } from "../lib/room/refresh";
 import { artImage, roomArt } from "../lib/room/roomArt";
 import { useLockPageScroll } from "../lib/pageFill";
@@ -84,6 +86,7 @@ export function RoomsBrowserCore({
   onCreate,
   ensureNotice,
   knockForm = true,
+  myNet = "unknown",
   testId = "rooms",
 }: {
   source: RoomsSource | null;
@@ -108,6 +111,10 @@ export function RoomsBrowserCore({
   /** Ask for the name and password here (the apps); false: the caller does (the website hands
    *  over to its join page, which asks them as for an invite). */
   knockForm?: boolean;
+  /** This device's own connection, as its engine's check found it (the apps; a browser page has
+   *  no way to check, so the website leaves it out). Strict: the "Works with my connection" chip
+   *  shows. */
+  myNet?: NetTier;
   testId?: string;
 }) {
   const tr = useTr();
@@ -218,7 +225,10 @@ export function RoomsBrowserCore({
   useEffect(() => setNow(Date.now()), [pages]);
   const exp = useCallback((c: RoomCard) => expectedFor(c, me, historyFor(c.tag, played), now), [me, played, now]);
   const cards = refineOrder(
-    pages.filter((c) => !hiddenBy(c, hidden)),
+    keepForConnection(
+      pages.filter((c) => !hiddenBy(c, hidden)),
+      q,
+    ),
     q.sort,
     exp,
     focus != null,
@@ -295,6 +305,18 @@ export function RoomsBrowserCore({
         <button type="button" className={chip(q.compatible)} aria-pressed={q.compatible} onClick={() => set({ compatible: !q.compatible })}>
           {tr("rooms_compatible", undefined, "Works with my version")}
         </button>
+        {(myNet === "strict" || q.open) && (
+          <button
+            type="button"
+            className={chip(q.open)}
+            aria-pressed={q.open}
+            title={tr("rooms_my_connection_hint", undefined, "Your router is strict. This shows only hosts with an open port, which you can connect to.")}
+            onClick={() => set({ open: !q.open })}
+            data-testid={`${testId}-my-connection`}
+          >
+            {tr("rooms_my_connection", undefined, "Works with my connection")}
+          </button>
+        )}
         <button type="button" className={chip(q.near)} aria-pressed={q.near} disabled={!me} onClick={() => set({ near: !q.near })}>
           {tr("rooms_near_me", undefined, "Near me")}
         </button>
@@ -443,6 +465,7 @@ export function RoomsBrowserCore({
         <Sheet dark={dark} onClose={() => setDetails(null)}>
           <RoomDetails
             card={details}
+            myNet={myNet}
             expected={exp(details)}
             dark={dark}
             load={() => fetchHubPreview(source, details.room)}

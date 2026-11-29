@@ -215,6 +215,20 @@ impl Kinds {
         self.pub4 + self.v6 + self.stun4 + self.stun6 + self.router > 0
     }
 
+    /// The side gave any candidate at all (one that gave none says nothing about its network).
+    pub(crate) fn any(&self) -> bool {
+        self.outside() || self.lan + self.tail + self.hidden + self.other > 0
+    }
+
+    /// This side of a connection that could not be made, with its word for its network.
+    pub(crate) fn side(&self, tier: Tier) -> Side {
+        Side {
+            tier,
+            outside: self.outside(),
+            seen: self.any(),
+        }
+    }
+
     /// `lan:2 v6:1 stun4:1 router:1` (only what there is; `none` for nothing).
     pub(crate) fn words(&self) -> String {
         let parts: Vec<String> = [
@@ -246,6 +260,8 @@ pub(crate) struct Side {
     pub tier: Tier,
     /// [`Kinds::outside`].
     pub outside: bool,
+    /// [`Kinds::any`]: its candidates were seen at all.
+    pub seen: bool,
 }
 
 /// Why ICE ended without a working pair, in one word both ends show in plain language
@@ -257,9 +273,12 @@ pub(crate) struct Side {
 ///   working UDP, and still nothing got through: the computer's own firewall or security software
 ///   is the likely block (`heard`: the host saw the guest's packets arrive, which rules it out);
 /// * `host_strict` / `guest_strict`: one strict router and no open side;
-/// * `unknown`: none of these can be shown.
+/// * `unknown`: none of these can be shown (also when a side's candidates were never seen: it
+///   left before gathering any, and nothing is known of its network).
 pub(crate) fn why_failed(host: Side, guest: Side, heard: Option<bool>) -> &'static str {
-    if !guest.outside {
+    if !guest.seen || !host.seen {
+        "unknown"
+    } else if !guest.outside {
         "guest_udp"
     } else if !host.outside {
         "host_udp"
@@ -549,6 +568,8 @@ struct Probe {
     driver: bool,
     /// The port in the settings could not be bound: another program has it.
     taken: bool,
+    /// No port was set and the check bound one of its own: the one it got.
+    picked: Option<u16>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -576,11 +597,15 @@ impl Probe {
                 rx,
                 driver: true,
                 taken: false,
+                picked: None,
                 readers: Vec::new(),
             };
         }
         let mut socks = Vec::new();
         let mut taken = false;
+        // No port set yet: the first socket's is used for the others too, as the driver does.
+        let wanted = port;
+        let mut port = port;
         for ip in rtc::local_ips() {
             let s = match UdpSocket::bind((ip, port)).await {
                 Ok(s) => s,
@@ -593,9 +618,13 @@ impl Probe {
                 }
             };
             if let Ok(a) = s.local_addr() {
+                if port == 0 {
+                    port = a.port();
+                }
                 socks.push((Arc::new(s), a));
             }
         }
+        let picked = (wanted == 0 && port != 0).then_some(port);
         let readers = socks
             .iter()
             .map(|(s, base)| {
@@ -620,6 +649,7 @@ impl Probe {
             rx,
             driver: false,
             taken,
+            picked,
             readers,
         }
     }
@@ -806,6 +836,16 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
     };
     let (seen, fw, (answers, asked4, asked6, looped)) = tokio::join!(router, firewall, stun);
     let taken = p.taken || rtc::port_taken();
+    // No port was set: the one the check asked from is kept as the engine's (as the driver keeps
+    // the one it picks on its first run), so the advice can name a port to forward before any
+    // room was ever opened.
+    let wanted = match (cfg.port, p.picked) {
+        (0, Some(picked)) => {
+            crate::join::keep_picked_port(picked);
+            picked
+        }
+        (w, _) => w,
+    };
     drop(p);
 
     let router_ip = held.map(|(a, _)| a.ip()).or(seen.upnp).or(seen.pmp);
@@ -869,7 +909,7 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
                 .unwrap_or_else(|| "ps5upload-engine".into()),
         },
         port: PortSeen {
-            wanted: cfg.port,
+            wanted,
             local: rtc::NET_PORT.load(Ordering::Relaxed),
             taken,
         },
@@ -1165,8 +1205,21 @@ a=candidate:4 1 udp 2130706431 x.local 50002 typ host\r\n",
 
     #[test]
     fn a_failed_connection_gets_its_reason_from_both_sides() {
-        let side = |tier, outside| Side { tier, outside };
+        let side = |tier, outside| Side {
+            tier,
+            outside,
+            seen: true,
+        };
         use Tier::*;
+        // A side whose candidates were never seen says nothing about its network.
+        let unseen = Side {
+            tier: Unknown,
+            outside: false,
+            seen: false,
+        };
+        assert_eq!(why_failed(side(Open, true), unseen, None), "unknown");
+        assert_eq!(why_failed(unseen, side(Strict, true), None), "unknown");
+        assert!(!Kinds::default().side(Strict).seen);
         // A network that blocks UDP found no outside address, whatever else is true.
         assert_eq!(
             why_failed(side(Open, true), side(Unknown, false), None),
@@ -1296,6 +1349,8 @@ a=candidate:4 1 udp 2130706431 x.local 50002 typ host\r\n",
         // Both fake servers are at one address (this computer's).
         assert_eq!((r.stun.addresses, r.tell), (1, "one_server"));
         assert!(!r.port.taken && !r.router.mapped && !r.room_open);
+        // No port was set: the report names the one the check used (kept for the engine).
+        assert!(r.port.wanted >= 1024, "{r:?}");
         // The report holds no address.
         let text = serde_json::to_string(&r).unwrap();
         assert!(

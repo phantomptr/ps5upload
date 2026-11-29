@@ -9,6 +9,7 @@ import type { GuestState } from "../../lib/joinProtocol";
 import { getEngineUrl } from "../../state/engine";
 import { readTier, slowEnough, tierOfMs, type Tier } from "../../join/routeTier";
 import { engineBody, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, roomApi, DEFAULT_ROOM, type RoomAsk, type RoomBody, type RoomInfo, type RoomPlayer, type SavedRoom } from "../../lib/room/room";
+import { readReason, type NetReason } from "../../lib/room/netWhy";
 import { useRoomDraft } from "../../state/roomDraft";
 
 export interface JoinGuest {
@@ -126,6 +127,8 @@ export interface NetPeer {
   /** "connecting", "direct", "failed" or "closed". */
   path: string;
   rttMs: number | null;
+  /** A connection that could not be made: why, when the engine could tell (lib/room/netWhy). */
+  reason: NetReason | null;
 }
 
 /** The internet half of an invite (POST /api/join/invite with `internet`). */
@@ -296,7 +299,7 @@ export function shareOf(invite: NonNullable<JoinHostState["invite"]>): ShareLink
 export function readPeers(v: unknown): NetPeer[] {
   return (Array.isArray(v) ? v : [])
     .filter((p): p is Record<string, unknown> => !!p && typeof p === "object" && typeof p.gid === "string")
-    .map((p) => ({ gid: p.gid as string, path: str(p.path) ?? "connecting", rttMs: num(p.rtt_ms) }));
+    .map((p) => ({ gid: p.gid as string, path: str(p.path) ?? "connecting", rttMs: num(p.rtt_ms), reason: readReason(p.reason) }));
 }
 
 /** A guest's picture in a word, as the engine says it (anything else: unknown). */
