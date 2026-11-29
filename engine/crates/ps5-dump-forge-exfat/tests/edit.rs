@@ -357,6 +357,50 @@ fn delete_a_fragmented_fat_chained_file() {
     delete_and_check(&image, "frag", 2, &[a, b]);
 }
 
+/// A damaged image: the folder `empty` holds an entry for a sub-folder whose data is `empty`'s
+/// own cluster. Deleting it followed the folder into itself for ever (nothing can stop a
+/// plan); it is refused as damage.
+#[test]
+fn deleting_a_folder_that_holds_itself_is_refused() {
+    let tmp = TempDir::new("selfdir");
+    let (image, _) = build(&tmp, &Options::default());
+    let (mut f, v) = open(&image);
+    let empty = v.lookup(&mut f, "empty").unwrap().unwrap();
+    let (x, cs) = (empty.stream.first_cluster, v.cluster_size());
+    drop(f);
+    let mut set = vec![0u8; 3 * 32];
+    (set[0], set[1], set[4]) = (0x85, 2, 0x10); // a folder
+    (set[32], set[33], set[35]) = (0xC0, 0x03, 4); // NoFatChain
+    set[40..48].copy_from_slice(&cs.to_le_bytes());
+    put32(&mut set, 52, x);
+    set[56..64].copy_from_slice(&cs.to_le_bytes());
+    set[64] = 0xC1;
+    for (i, u) in "loop".encode_utf16().enumerate() {
+        set[66 + 2 * i..68 + 2 * i].copy_from_slice(&u.to_le_bytes());
+    }
+    seal(&mut set);
+    write_at(&image, v.cluster_offset(x), &set);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let at = image.clone();
+    std::thread::spawn(move || {
+        let mut f = File::open(&at).unwrap();
+        let _ = done_tx.send(plan(
+            &mut f,
+            &[Op::Delete {
+                path: "empty".into(),
+            }],
+        ));
+    });
+    let planned = done
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the delete never ended");
+    let findings = planned.expect_err("a folder that holds itself was planned");
+    assert!(
+        findings.iter().any(|f| f.contains("holds itself")),
+        "{findings:?}"
+    );
+}
+
 fn ren(from: &str, to: &str) -> Op {
     Op::Rename {
         from: from.into(),
