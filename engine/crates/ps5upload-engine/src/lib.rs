@@ -76,6 +76,7 @@ mod helper_copies_api;
 mod helper_mirror;
 mod helper_send;
 mod helper_stop;
+mod home_restart_api;
 mod host_guard;
 mod icon_cache;
 mod image_browse;
@@ -13975,6 +13976,7 @@ fn build_app_and_mcp(
     let jobs_installs = pkg_state.clone();
     let helper_stop_installs = pkg_state.clone();
     let helper_uninstall_installs = pkg_state.clone();
+    let home_restart_installs = pkg_state.clone();
     let eject_installs = pkg_state.clone();
     let browser_payload_installs = pkg_state.clone();
     let health_fix_installs = pkg_state.clone();
@@ -14606,6 +14608,16 @@ fn build_app_and_mcp(
                       Query(confirm): Query<together_guard::ConfirmQuery>,
                       Json(req): Json<HelperUninstallReq>| {
                     ps5_helper_uninstall(helper_uninstall_installs.clone(), headers, confirm, req)
+                },
+            ),
+        )
+        .route(
+            "/api/ps5/home/restart",
+            post(
+                move |headers: HeaderMap,
+                      Query(confirm): Query<together_guard::ConfirmQuery>,
+                      Json(req): Json<home_restart_api::HomeRestartReq>| {
+                    home_restart_api::restart(home_restart_installs.clone(), headers, confirm, req)
                 },
             ),
         )

@@ -26,6 +26,7 @@ import { withConsolePrefix } from "../../state/roster";
 import { audit } from "../../state/auditLog";
 import { powerStateFromDdp, wakeUi, type PowerState } from "../../lib/wakeState";
 import WakeSetup from "./WakeSetup";
+import { RestartHomeButton } from "./RestartHome";
 import { consoleOnTailnet, useTailnet } from "../../state/useTailnet";
 import { busyText } from "../../lib/helperGuard";
 import { meshFor, othersBusy, useMeshStore } from "../../state/mesh";
@@ -359,6 +360,12 @@ export default function PowerControl({ host }: { host: string }) {
           {tr("power_action_shutdown", undefined, "Shut down")}
         </Button>
       </div>
+
+      {/* Restart the home screen (13.0.7): goes through the helper, like the three above, so not
+          offered while the PS5 is known to be asleep. Its own question and result line. */}
+      {power !== "offline" ? (
+        <RestartHomeButton host={host} disabled={busy !== null || asleep} title={helperActionTitle} />
+      ) : null}
 
       {/* Wake setup: the console-side settings and this console's wake code.
           Shown whenever there is no credential yet, and (collapsed) once

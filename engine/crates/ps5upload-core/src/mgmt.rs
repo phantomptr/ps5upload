@@ -212,6 +212,7 @@ methods! {
     (PLAY_GRANT, 204, "PLAY_GRANT"),
     (PADS_LIST, 205, "PADS_LIST"),
     (USBNET, 206, "USBNET"),
+    (HOME_RESTART, 207, "HOME_RESTART"),
 }
 
 /// A management call the payload refused.

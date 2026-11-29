@@ -248,6 +248,31 @@ int shellui_rpc_ready(void) {
     return r;
 }
 
+/* For a restart of the home screen (home_restart.c). Takes the RPC lock when no call is attached
+ * or running, and keeps it: nothing can attach to SceShellUI until shellui_rpc_release(). Never
+ * waits: a call in flight is a refusal (-1), not something to queue behind. */
+int shellui_rpc_hold(void) {
+    if (pthread_mutex_trylock(&g_rpc_mtx) != 0) return -1;
+    if (g_attached) {
+        pthread_mutex_unlock(&g_rpc_mtx);
+        return -1;
+    }
+    return 0;
+}
+
+/* Gives the lock back. `forget`: SceShellUI was signalled, so the cached pid and the addresses
+ * resolved inside it are a dead process's. Dropped here; the next shellui_rpc_init() resolves the
+ * new process from scratch (init only short-circuits on g_init_rc == 0). */
+void shellui_rpc_release(int forget) {
+    if (forget) {
+        g_shellui_pid = 0;
+        g_addr_lnc_launch = 0;
+        g_addr_user_get_fg = 0;
+        g_init_rc = -1;
+    }
+    pthread_mutex_unlock(&g_rpc_mtx);
+}
+
 /* Attach to ShellUI with a single re-resolve retry on failure. ShellUI
  * occasionally restarts (after exiting a game, after some menu
  * transitions, after a register-driven app.db update, etc.) and our
