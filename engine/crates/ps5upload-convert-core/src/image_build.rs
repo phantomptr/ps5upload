@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ps5upload_fpkg::ffpfsc_block::Level;
 use ps5upload_fpkg::sample::{self, VerifyMode, VerifySummary, SLICE};
@@ -874,7 +874,53 @@ pub struct Checkpoints {
     every: u64,
     stop_after: Option<u64>,
     stopped: AtomicBool,
+    /// Set when the program is stopping ([`save_and_stop`]): the build saves what it has
+    /// written and ends, leaving its partial file and checkpoint to go on from.
+    stop: &'static AtomicBool,
 }
+
+/// The engine is stopping.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+/// Resumable builds that are writing now.
+static SAVING: AtomicUsize = AtomicUsize::new(0);
+
+/// For a program that is about to exit: every resumable build that is writing makes what it
+/// has written durable, saves a checkpoint there and ends, so the next build of the same thing
+/// goes on from that byte instead of from a checkpoint up to [`CHECKPOINT`] bytes back (minutes
+/// of a slow compression). [`saving`] says when they are done. Never undone: only for a
+/// process on its way out.
+///
+/// Stopping is not a cancel (a cancel removes the partial image), and the builds are not left
+/// to finish: that can take hours, in a process nothing shows or can stop any more, whose
+/// output the next engine would take for a leftover.
+pub fn save_and_stop() {
+    STOPPING.store(true, Ordering::Relaxed);
+}
+
+/// How many resumable builds are still writing (after [`save_and_stop`]: still saving).
+pub fn saving() -> usize {
+    SAVING.load(Ordering::Relaxed)
+}
+
+/// Counts a resumable build as writing while it lives.
+struct Saving;
+
+impl Saving {
+    fn enter() -> Self {
+        SAVING.fetch_add(1, Ordering::Relaxed);
+        Saving
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        SAVING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What a build stopped by [`save_and_stop`] ends with.
+const STOPPED_TO_GO_ON: &str =
+    "the engine is stopping: what is written so far is saved, and building this again goes on from there";
 
 impl Checkpoints {
     fn new() -> Self {
@@ -882,7 +928,18 @@ impl Checkpoints {
             every: CHECKPOINT,
             stop_after: None,
             stopped: AtomicBool::new(false),
+            stop: &STOPPING,
         }
+    }
+
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Ends the build after a checkpoint, as a crash right after it would.
+    fn stop_here(&self) -> std::io::Error {
+        self.stopped.store(true, Ordering::Relaxed);
+        std::io::Error::other(STOPPED_TO_GO_ON)
     }
 
     /// The crash a test asked for, once `at` bytes are out.
@@ -941,8 +998,12 @@ impl Write for CheckpointWriter<'_> {
         self.pos += n as u64;
         self.end = self.end.max(self.pos);
         self.since += n as u64;
-        if self.since >= self.every {
+        let stopping = self.crash.filter(|c| c.stopping());
+        if self.since >= self.every || (stopping.is_some() && self.since > 0) {
             self.checkpoint()?;
+        }
+        if let Some(c) = stopping {
+            return Err(c.stop_here());
         }
         Ok(n)
     }
@@ -1370,8 +1431,9 @@ fn build_once(
                     path: checkpoint_path(&partial),
                     key: key.clone(),
                     every: c.every,
-                    crash: c.stop_after.is_some().then_some(c),
+                    crash: Some(c),
                 };
+                let _saving = Saving::enter();
                 let n = planned
                     .write(&mut hashing, &mut out, skip, cancel, &mut report)
                     .map_err(|e| e.to_string())?;
@@ -1396,13 +1458,20 @@ fn build_once(
                 let path = checkpoint_path(&partial);
                 let saved = |blocks: u64, done: u64| {
                     save_checkpoint(&path, &key, done, blocks);
-                    c.crash(done)
+                    c.crash(done)?;
+                    if c.stopping() {
+                        return Err(c.stop_here());
+                    }
+                    Ok(())
                 };
+                let stopping = || c.stopping();
                 let resume = ps5_dump_forge_pfs::Resume {
                     blocks: skip_blocks,
                     every: c.every,
                     saved: &saved,
+                    now: &stopping,
                 };
+                let _saving = Saving::enter();
                 let inner_skip = skip_blocks * ps5_dump_forge_pfs::BLOCK;
                 let (n, wrapped) = ps5_dump_forge_pfs::wrap_resumable(
                     name,
@@ -1425,6 +1494,7 @@ fn build_once(
                     blocks: 0,
                     every: crate::safe_write::SYNC_EVERY,
                     saved: &nothing_saved,
+                    now: &|| false,
                 };
                 let (n, wrapped) = ps5_dump_forge_pfs::wrap_resumable(
                     name,
@@ -1536,7 +1606,7 @@ fn build_once(
     }
     // What was on disk from before a crash didn't check out: gone now, so the next try starts over.
     let result = match result {
-        Err(e) if resumed && !cancel.load(Ordering::Relaxed) => Err(format!(
+        Err(e) if resumed && !stopped && !cancel.load(Ordering::Relaxed) => Err(format!(
             "going on from an interrupted build failed: {e}. The partial image is removed, so \
              building it again starts from the beginning"
         )),
@@ -2082,6 +2152,7 @@ mod tests {
             every: 1 << 20,
             stop_after,
             stopped: AtomicBool::new(false),
+            stop: Box::leak(Box::new(AtomicBool::new(false))),
         };
         build_any(
             format,
@@ -2156,6 +2227,92 @@ mod tests {
             assert!(
                 !partial.exists() && !checkpoint_path(&partial).exists(),
                 "{what}"
+            );
+            let _ = std::fs::remove_file(&whole);
+            let _ = std::fs::remove_file(&out);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The engine stopping mid-build, in every format, plain and in a `.ffpfsc`: the build
+    /// saves a checkpoint where it is (not only every so many bytes) and ends with its partial
+    /// file kept; the next build goes on from there to the same image, byte for byte.
+    #[test]
+    fn a_stopping_engine_saves_where_the_build_is_and_it_goes_on_from_there() {
+        let root = crate::test_tmp::temp_path(format!("ps5upload-imgstop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = noisy_game(&root);
+        for (format, compress) in EVERY_KIND {
+            let what = format!("{format:?} compress={compress}");
+            let ext = if compress {
+                "ffpfsc"
+            } else {
+                format.extension()
+            };
+            let whole = root.join(format!("whole.{ext}"));
+            resumable_build(format, compress, &src, &whole, None)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            let want = std::fs::read(&whole).unwrap();
+
+            let out = root.join(format!("stopped.{ext}"));
+            let partial = PathBuf::from(format!("{}.partial", out.display()));
+            let (_, inner) = output_names(&src, format, compress);
+            let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+            // No checkpoint on its own in an image this small: only the stop makes one.
+            let checkpoints = Checkpoints {
+                every: 1 << 40,
+                stop_after: None,
+                stopped: AtomicBool::new(false),
+                stop,
+            };
+            let mut tree = FolderSource::open(&src).unwrap();
+            let before = saving();
+            let mut seen_writing = false;
+            let stopped = build_any(
+                format,
+                inner.as_deref(),
+                Level::default(),
+                Some(STAMP),
+                &mut tree,
+                &out,
+                VerifyMode::Full,
+                DEFAULT_VERIFY_CHUNK,
+                &AtomicBool::new(false),
+                &mut |stage, done, _| {
+                    if matches!(stage, "write" | "compress") && done >= 5 << 20 {
+                        seen_writing |= saving() > before;
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                },
+                Some(&checkpoints),
+            );
+            let e = stopped.err().expect("the build should have stopped");
+            assert!(e.contains("engine is stopping"), "{what}: {e}");
+            assert!(seen_writing, "{what}: not counted as writing");
+            assert!(partial.is_file() && !out.exists(), "{what}");
+            let saved = saved_checkpoint(&partial);
+            // Bytes of the output: of the container, for a compressed image.
+            assert!(
+                saved.done > 0 && (saved.blocks > 0) == compress,
+                "{what}: {saved:?}"
+            );
+            assert!(
+                saved.done <= std::fs::metadata(&partial).unwrap().len(),
+                "{what}: {saved:?}"
+            );
+
+            let built = resumable_build(format, compress, &src, &out, None)
+                .unwrap_or_else(|e| panic!("{what}: going on: {e}"));
+            assert!(
+                built
+                    .detail
+                    .contains(&format!("went on from {}", saved.done)),
+                "{what}: {}",
+                built.detail
+            );
+            assert!(
+                std::fs::read(&out).unwrap() == want,
+                "{what}: the same image"
             );
             let _ = std::fs::remove_file(&whole);
             let _ = std::fs::remove_file(&out);
