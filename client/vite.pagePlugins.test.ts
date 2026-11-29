@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classUnused, packStrings, pruneUnusedClasses, stillNamed } from "./vite.pagePlugins";
+import { classUnused, packStrings, pruneUnusedClasses, splitStrings, stillNamed } from "./vite.pagePlugins";
 import { unpack } from "./src/join/unpackStrings";
 
 describe("guest page strings", () => {
@@ -17,6 +17,20 @@ describe("guest page strings", () => {
     expect(unpack(p, "de")).toEqual({ a: "Hallo", c: "Raum" });
     expect(unpack(p, "en")).toEqual(locales.en);
     expect(unpack(p, "xx")).toEqual({});
+  });
+
+  it("split: the page carries English and every code, each other language a file by key", () => {
+    const locales = {
+      en: { a: "Hello", b: "Bye", c: "Room" },
+      de: { a: "Hallo", b: "Bye", c: "Raum" },
+      fr: { a: "Bonjour" },
+    };
+    const { page, files } = splitStrings(locales, ["a", "b", "c"]);
+    expect(page.l).toEqual({ en: ["Hello", "Bye", "Room"] });
+    expect(page.c).toEqual(["de", "en", "fr"]);
+    expect(unpack(page, "en")).toEqual(locales.en);
+    // what English says is left out: the page falls back to its own English
+    expect(files).toEqual({ de: { a: "Hallo", c: "Raum" }, fr: { a: "Bonjour" } });
   });
 
   it("keep only keys the built code still names", () => {

@@ -304,6 +304,12 @@ test("an old helper is pointed at the update", async ({ page }) => {
 async function serveJoinPage(page: Page, { ask = false }: { ask?: boolean } = {}) {
   const html = await readFile(new URL("../../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url), "utf8");
   await page.route("**/join", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  // Its other languages, beside it as the engine serves them (join_lang.rs).
+  await page.route("**/join/lang/*.json", async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    const body = await readFile(new URL(`../../engine/crates/ps5upload-engine/src/join_lang/${name}`, import.meta.url), "utf8").catch(() => null);
+    return body === null ? route.fulfill({ status: 404, body: "" }) : route.fulfill({ contentType: "application/json", body });
+  });
   if (!ask) await page.addInitScript(() => localStorage.setItem("ps5upload.openIn", "browser"));
 }
 

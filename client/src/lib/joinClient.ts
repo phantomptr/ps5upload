@@ -147,6 +147,8 @@ export class JoinClient {
   private attempt = 0;
   private deadline = 0;
   private raf = 0;
+  /** The controller loop (rAF) and keepalive are running: see `syncInput`. */
+  private inputOn = false;
   private keepalive: Timer | null = null;
   private pinger: Timer | null = null;
   private retry: Timer | null = null;
@@ -196,6 +198,7 @@ export class JoinClient {
   private setViewer(v: ViewerInfo | null): void {
     const was = this.watch;
     this.watch = v;
+    this.syncInput();
     if (was === v || (was && v && was.paused === v.paused && was.why === v.why && was.talk === v.talk && was.askedSeat === v.askedSeat)) return;
     this.o.onViewer?.(v);
   }
@@ -225,6 +228,7 @@ export class JoinClient {
 
   private setStage(s: JoinStage): void {
     this.stage = s;
+    this.syncInput();
     this.o.onStage(s);
   }
 
@@ -235,13 +239,31 @@ export class JoinClient {
     // The first socket could not even be made (a bad address, or one the page may not open):
     // it has ended, and nothing is left running for it.
     if (this.stopped) return;
-    const tick = () => {
-      this.sendPad(false);
-      this.raf = (this.o.raf ?? ((cb) => window.requestAnimationFrame(cb)))(tick);
-    };
-    this.raf = (this.o.raf ?? ((cb) => window.requestAnimationFrame(cb)))(tick);
-    this.keepalive = setInterval(() => this.sendPad(false), KEEPALIVE_MS);
     this.pinger = setInterval(() => this.ping(), 1000);
+    this.syncInput();
+  }
+
+  /** The controller is read and sent only while this guest plays (joined, with a seat): no
+   *  animation-frame loop and no keepalive timer while connecting, asking, reconnecting or
+   *  watching. A viewer's page spends nothing on a controller it does not have. */
+  private syncInput(): void {
+    const want = !this.stopped && this.stage.kind === "joined" && !this.watch;
+    if (want === this.inputOn) return;
+    this.inputOn = want;
+    if (want) {
+      const raf = this.o.raf ?? ((cb) => window.requestAnimationFrame(cb));
+      const tick = () => {
+        if (!this.inputOn) return;
+        this.sendPad(false);
+        this.raf = raf(tick);
+      };
+      this.raf = raf(tick);
+      this.keepalive = setInterval(() => this.sendPad(false), KEEPALIVE_MS);
+    } else {
+      (this.o.cancelRaf ?? ((id) => window.cancelAnimationFrame(id)))(this.raf);
+      if (this.keepalive) clearInterval(this.keepalive);
+      this.keepalive = null;
+    }
   }
 
   private connect(): void {
@@ -558,6 +580,7 @@ export class JoinClient {
   }
 
   private clearTimers(): void {
+    this.inputOn = false;
     (this.o.cancelRaf ?? ((id) => window.cancelAnimationFrame(id)))(this.raf);
     if (this.keepalive) clearInterval(this.keepalive);
     if (this.pinger) clearInterval(this.pinger);

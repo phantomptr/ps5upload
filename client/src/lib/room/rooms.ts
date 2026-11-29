@@ -132,6 +132,28 @@ export function readRoomList(v: unknown): RoomList {
   };
 }
 
+/** What a card shows: all of it but its age, which every read of the list moves on and nothing
+ *  on the page reads. */
+function sameCard(a: RoomCard, b: RoomCard): boolean {
+  return JSON.stringify({ ...a, ageS: 0 }) === JSON.stringify({ ...b, ageS: 0 });
+}
+
+/** The list read again (a refresh): a card that did not change stays the object it was, so the
+ *  list draws again only the cards that did (RoomsBrowserCore's rows are memoised). */
+export function keepUnchanged(old: readonly RoomCard[], fresh: RoomCard[]): RoomCard[] {
+  if (!old.length) return fresh;
+  const by = new Map(old.map((c) => [c.room, c]));
+  let same = old.length === fresh.length;
+  const out = fresh.map((c, i) => {
+    const o = by.get(c.room);
+    const keep = o && sameCard(o, c) ? o : c;
+    if (keep !== old[i]) same = false;
+    return keep;
+  });
+  // Nothing changed at all: the very same list, and nothing on the page draws again.
+  return same ? (old as RoomCard[]) : out;
+}
+
 /** The list's query (design 9.1), only what differs from the plain first page. */
 export interface RoomQuery {
   sort: RoomSort;

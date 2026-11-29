@@ -173,6 +173,67 @@ describe("join client, watching", () => {
     expect(ws.texts[ws.texts.length - 1]).toEqual({ leave: 1 });
   });
 
+  it("runs no controller loop or keepalive while watching, and starts them with a seat", () => {
+    let frames = 0;
+    let live = 0;
+    const raf = (cb: () => void) => {
+      live++;
+      // The next frame comes 16 ms on (fake timers).
+      return setTimeout(() => {
+        live--;
+        frames++;
+        cb();
+      }, 16) as unknown as number;
+    };
+    const cancelRaf = (id: number) => {
+      clearTimeout(id);
+      live = Math.max(0, live - 1);
+    };
+    const c = client({ role: "viewer", raf, cancelRaf });
+    watchNow(c);
+    const ws = last();
+    frames = 0;
+    // Watching: only the 1 s ping is left (no 100 ms keepalive, no frame loop).
+    expect(vi.getTimerCount()).toBe(1);
+    advance(3000);
+    expect(frames).toBe(0);
+    expect(live).toBe(0);
+    expect(padReads).toBe(0);
+    // Given a seat: the controller is read every frame and sent.
+    ws.say({ role: { role: "player", player: 3, was: 0 } });
+    advance(500);
+    expect(frames).toBeGreaterThan(20);
+    expect(padReads).toBeGreaterThan(20);
+    expect(ws.frames.length).toBeGreaterThan(0);
+    // Back to watching: both stop again.
+    ws.say({ role: { role: "viewer", player: 0, was: 3 }, viewer: WATCHING });
+    const at = frames;
+    const reads = padReads;
+    advance(1000);
+    expect(frames).toBe(at);
+    expect(padReads).toBe(reads);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("a player's page has no controller loop before it is in, either", () => {
+    let frames = 0;
+    const raf = (cb: () => void) => setTimeout(() => (frames++, cb()), 16) as unknown as number;
+    const c = client({ raf, cancelRaf: (id) => clearTimeout(id) });
+    c.start();
+    last().open();
+    last().say({ stage: "asking" });
+    advance(1000);
+    expect(frames).toBe(0);
+    last().say({ stage: "joined", player: 2, token: "tok", hevc: false });
+    advance(500);
+    expect(frames).toBeGreaterThan(20);
+    c.stop();
+    const at = frames;
+    advance(500);
+    expect(frames).toBe(at);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stopping (the page goes away) sends no pad frame for a viewer", () => {
     const c = client({ role: "viewer" });
     watchNow(c);

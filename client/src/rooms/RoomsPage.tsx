@@ -42,6 +42,9 @@ export function RoomsPage() {
   const [pick, setPick] = useState<{ card: RoomCard; watch: boolean } | null>(null);
   const me = useMemo(() => ownRegion(), []);
   const hub = DEFAULT_HUB;
+  // One object for the page's life: a new one each draw read the list again on every draw of
+  // this page (opening the notice, picking a room).
+  const source = useMemo(() => ({ base: `https://${hub}`, viaEngine: false }), [hub]);
   const ps5 = typeof navigator !== "undefined" && onPs5Browser(navigator.userAgent);
   const [first, setFirst] = useState(() => {
     try {
@@ -117,7 +120,7 @@ export function RoomsPage() {
         ) : (
           <RoomsBrowserCore
             dark
-            source={{ base: `https://${hub}`, viaEngine: false }}
+            source={source}
             me={me}
             version={APP_VERSION}
             defaultName=""

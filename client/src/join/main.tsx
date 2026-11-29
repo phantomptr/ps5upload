@@ -5,6 +5,7 @@
 // hello.
 // First: stand-ins for what an older WebKit lacks (lib/polyfills), before any other module runs.
 import "../lib/polyfills";
+import type { ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import "../index.css";
 import { JoinFlow } from "./JoinFlow";
@@ -18,6 +19,7 @@ import { Ps5Page } from "./Ps5Page";
 import { installArrowNav } from "../lib/tvNav";
 import { parseRoomFragment } from "./roomFragment";
 import { friendKeys } from "../lib/room/played";
+import { langReady } from "./joinLang";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
@@ -44,14 +46,18 @@ if (net || hash.get("i")) saveInvite(location.href);
 // read the page and typed their name, so Join goes straight to the offer.
 if (net) prejoinHub(net);
 const root = createRoot(document.getElementById("root")!);
+// Drawn once the page's language is in (joinLang.ts: the page carries English, its language is a
+// small file fetched from the top of the page while the rest downloaded). The connection starts
+// at once all the same.
+const show = (el: ReactElement) => void langReady.then(() => root.render(el));
 if (handoff) {
-  root.render(<Ps5Page target={ps5 ?? freshTarget()} />);
+  show(<Ps5Page target={ps5 ?? freshTarget()} />);
 } else if (roomFrag) {
-  root.render(<JoinFlow url={hubSocketUrl(roomFrag.hub)} invite={null} host={roomFrag.host} room={roomFrag} />);
+  show(<JoinFlow url={hubSocketUrl(roomFrag.hub)} invite={null} host={roomFrag.host} room={roomFrag} />);
 } else if (net) {
   const transport = rtcTransport(net, { video: true, log: (m) => console.info(`[join] ${m}`) });
   const lan = lanPage(location.hash, "join");
-  root.render(
+  show(
     <JoinFlow
       url={hubSocketUrl(net.hub)}
       invite={net.key}
@@ -88,7 +94,7 @@ if (handoff) {
             }),
           { room: page, log },
         );
-  root.render(
+  show(
     <JoinFlow
       url={url}
       invite={invite}

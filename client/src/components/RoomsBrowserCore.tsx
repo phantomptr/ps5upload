@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RefreshCw, Search, X } from "lucide-react";
 
 import { fetchHubPreview, fetchRoomsWhy, type HubFailure, type HubMiss, type RoomsSource } from "../lib/room/hubRooms";
@@ -15,11 +15,14 @@ import {
   expectedFor,
   filtered,
   hiddenBy,
+  keepUnchanged,
   olderVersion,
   refineOrder,
   ROOM_SORTS,
   watchAction,
   keepForConnection,
+  type CardAction,
+  type Expected,
   type RoomCard,
   type RoomList,
   type RoomQuery,
@@ -158,7 +161,8 @@ export function RoomsBrowserCore({
       setList((old) => (quiet && r === "unreachable" && old && typeof old === "object" ? old : r));
       if (typeof r === "object") {
         setReadAt(Date.now());
-        setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : r.rooms));
+        // A refresh keeps the cards that did not change as they were: only the others draw again.
+        setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : keepUnchanged(old, r.rooms)));
         const ids = r.rooms.map((c) => c.art).filter(Boolean);
         if (ids.length) {
           void roomArt.load(source, ids).then((found) => {
@@ -248,6 +252,24 @@ export function RoomsBrowserCore({
     if (knockForm) setKnock({ card: c, watch });
     else onJoin(c, { name: "", password: null, watch });
   };
+
+  // What a card's buttons do, the same functions from one draw to the next (RoomRow is memoised).
+  const askRef = useRef(ask);
+  useEffect(() => {
+    askRef.current = ask;
+  });
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      ask: (c, watch) => void askRef.current(c, watch),
+      details: setDetails,
+      focus: setFocus,
+      hide: (c) => {
+        hideRoom(`tag:${c.tag}`);
+        setHidden(hiddenRooms());
+      },
+    }),
+    [],
+  );
 
   const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
   const field = dark
@@ -431,38 +453,18 @@ export function RoomsBrowserCore({
       )}
       {cards.length > 0 && (
         <ul className="space-y-2" data-testid={`${testId}-list`}>
-          {cards.map((c) => {
-            const action = cardAction(c, { minProto });
-            return (
-              <div key={c.room} onMouseEnter={() => setFocus(c.room)} onMouseLeave={() => setFocus(null)} onFocus={() => setFocus(c.room)} onBlur={() => setFocus(null)}>
-                <RoomCardView
-                  card={c}
-                  expected={exp(c)}
-                  action={action}
-                  dark={dark}
-                  cover={cover?.(c)}
-                  art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
-                  onAction={() => void ask(c)}
-                  watch={watchAction(c, action)}
-                  onWatch={() => void ask(c, true)}
-                  onDetails={() => setDetails(c)}
-                  extra={
-                    <button
-                      type="button"
-                      className={`text-[11px] underline ${muted}`}
-                      onClick={() => {
-                        hideRoom(`tag:${c.tag}`);
-                        setHidden(hiddenRooms());
-                      }}
-                      data-testid="room-card-hide"
-                    >
-                      {tr("rooms_hide_host", undefined, "Hide this host")}
-                    </button>
-                  }
-                />
-              </div>
-            );
-          })}
+          {cards.map((c) => (
+            <RoomRow
+              key={c.room}
+              card={c}
+              expected={exp(c)}
+              action={cardAction(c, { minProto })}
+              dark={dark}
+              cover={cover}
+              art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
+              on={rowActions}
+            />
+          ))}
         </ul>
       )}
       {meta?.next != null && (
@@ -532,6 +534,67 @@ export function Sheet({ children, onClose, dark }: { children: ReactNode; onClos
     </div>
   );
 }
+
+/** What a card's buttons do: one set for the whole list, the same from draw to draw. */
+interface RowActions {
+  ask: (c: RoomCard, watch?: boolean) => void;
+  details: (c: RoomCard) => void;
+  focus: (room: string | null) => void;
+  hide: (c: RoomCard) => void;
+}
+
+interface RowProps {
+  card: RoomCard;
+  expected: Expected | null;
+  action: CardAction;
+  dark: boolean;
+  cover?: (c: RoomCard) => ReactNode;
+  art: string | null;
+  on: RowActions;
+}
+
+/** A row draws again only when what it shows changed: a refresh that changed two rooms of 120
+ *  draws two cards (the list keeps unchanged cards as they were, lib/room/rooms.ts keepUnchanged),
+ *  and pointing at a card draws none. The expected ping is a new object each draw: by value. */
+export function sameRow(a: RowProps, b: RowProps): boolean {
+  return (
+    a.card === b.card &&
+    a.action === b.action &&
+    a.dark === b.dark &&
+    a.cover === b.cover &&
+    a.art === b.art &&
+    a.on === b.on &&
+    a.expected?.ms === b.expected?.ms &&
+    a.expected?.kind === b.expected?.kind &&
+    a.expected?.tier === b.expected?.tier
+  );
+}
+
+const RoomRow = memo(function RoomRow({ card: c, expected, action, dark, cover, art, on }: RowProps) {
+  const tr = useTr();
+  const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
+  return (
+    <div onMouseEnter={() => on.focus(c.room)} onMouseLeave={() => on.focus(null)} onFocus={() => on.focus(c.room)} onBlur={() => on.focus(null)}>
+      <RoomCardView
+        card={c}
+        expected={expected}
+        action={action}
+        dark={dark}
+        cover={cover?.(c)}
+        art={art}
+        onAction={() => on.ask(c)}
+        watch={watchAction(c, action)}
+        onWatch={() => on.ask(c, true)}
+        onDetails={() => on.details(c)}
+        extra={
+          <button type="button" className={`text-[11px] underline ${muted}`} onClick={() => on.hide(c)} data-testid="room-card-hide">
+            {tr("rooms_hide_host", undefined, "Hide this host")}
+          </button>
+        }
+      />
+    </div>
+  );
+}, sameRow);
 
 /** "Ask to join <room>": your name, the password if the room has one (design 7.1). */
 export function KnockForm({

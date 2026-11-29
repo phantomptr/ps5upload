@@ -311,6 +311,8 @@ fn pages_router() -> axum::Router {
         )
         // A phone's Home Screen icon and manifest for these pages (app_icon.rs).
         .route("/app-icon/{name}", get(crate::app_icon::file))
+        // The guest page's other languages, beside it (join_lang.rs).
+        .route("/join/lang/{name}", get(crate::join_lang::file))
         // The address without its slash (a link typed by hand); the #fragment stays.
         .route("/join", get(|| async { Redirect::permanent("/join/") }))
         .route("/pad", get(|| async { Redirect::permanent("/pad/") }))
@@ -747,6 +749,11 @@ mod tests {
             head.contains("content-type: application/manifest+json"),
             "{head}"
         );
+        // The guest page's other languages, beside it (join_lang.rs).
+        let (head, body) = http(addr, "GET", "/join/lang/de.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-type: application/json"), "{head}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v.is_object()));
         let (head, body) = http(addr, "GET", "/health", "").await;
         assert!(head.starts_with("http/1.1 200"));
         assert_eq!(body, b"ok\n");

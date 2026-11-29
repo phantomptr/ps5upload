@@ -89,6 +89,7 @@ mod join_chat;
 mod join_comms;
 mod join_friends;
 mod join_history;
+mod join_lang;
 mod join_names;
 mod join_net;
 mod join_room;
@@ -965,6 +966,8 @@ fn loopback_allows(cfg: &LoopbackGuardConfig, peer: std::net::IpAddr, path: &str
         // A friend joining Play Together (join.rs): the guest page and its socket, which checks
         // the invite or the resume token itself. The rest of /api/join is the host's.
         || path == "/join"
+        // …and its other languages, one small file each (join_lang.rs): exactly those names.
+        || join_lang::is_lang_path(path)
         || path == "/api/join/ws"
         // PS5Upload Play on the host's PS5 (play_app.rs): its socket, which checks the app's
         // token itself and tells an app without one only that the engine is there.
@@ -14744,6 +14747,7 @@ fn build_app_and_mcp(
         .route("/api/pad/ws", get(pad_link::ws))
         // Play Together (#641): guests as Players 2-4 (join.rs).
         .route("/join", get(join::page))
+        .route("/join/lang/{name}", get(join_lang::file))
         .route("/api/join/ws", get(join::ws))
         .route("/api/join/relay", get(join::relay))
         .route("/api/join/bridge", get(join::bridge))
@@ -15717,6 +15721,12 @@ mod loopback_guard_tests {
         let c = cfg(&[]);
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/join"));
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/api/join/ws"));
+        // Its other languages (join_lang.rs), and nothing else under /join/.
+        assert!(loopback_allows(
+            &c,
+            ip("192.168.1.30"),
+            "/join/lang/de.json"
+        ));
         assert!(loopback_allows(&c, ip("100.101.2.3"), "/api/join/signal"));
         assert!(loopback_allows(&c, ip("100.101.2.3"), "/api/join/probe"));
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/api/join/preview"));
@@ -15755,6 +15765,9 @@ mod loopback_guard_tests {
             "/join/../api/join/open",
             "/joinx",
             "/join/x",
+            "/join/lang/",
+            "/join/lang/x.json",
+            "/join/lang/../../api/join/open",
         ] {
             assert!(!loopback_allows(&c, ip("192.168.1.30"), p), "{p}");
         }
