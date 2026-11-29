@@ -14753,6 +14753,8 @@ fn build_app_and_mcp(
         .route("/api/join/room", post(join::room))
         .route("/api/join/unblock", post(join::unblock))
         .route("/api/join/seat", post(join::seat))
+        // Play Rooms viewers: pause or resume one, let one talk (join_room_api.rs).
+        .route("/api/join/viewer", post(join::viewer_set))
         // Play Rooms: the ready check, and Recent players (the host's only, join_history.rs).
         .route("/api/join/ready", post(join::ready))
         .route("/api/join/history", get(join_history::get))
@@ -15721,6 +15723,7 @@ mod loopback_guard_tests {
             "/api/join/room",
             "/api/join/rooms",
             "/api/join/seat",
+            "/api/join/viewer",
             "/api/join/unblock",
             "/api/join/ready",
             "/api/join/history",

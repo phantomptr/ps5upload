@@ -12,7 +12,9 @@
 //! * **answers relayed previews** (`{"t":"preview","pid"}` → within 3 s, at most 2 KiB, nothing
 //!   shaped like an address: `ps5upload_hub::rooms::has_address`).
 //! * **runs knocks** before any SDP. A guest from Rooms, Friends or Play again signals
-//!   `{"knock": {"via", "name", "device"?, "proto"?, "caps"?, "client"?, "remember"?}}`; when the
+//!   `{"knock": {"via", "name", "device"?, "proto"?, "caps"?, "client"?, "remember"?, "role"?}}`
+//!   (`"role": "viewer"`, 13.0.8: asks to watch; the answer's `ok` then says `"role": "viewer"`
+//!   too, and a `no` for it carries `"role": "viewer"`); when the
 //!   way in needs a secret (the room password, or a friend pass for `via: "again"`) the engine
 //!   answers `{"knock": "challenge", "c", "pk"}` and the guest seals it (`{"knock": "sealed",
 //!   "blob"}`, room_seal.rs). The knock then runs the very guest session of `/api/join/ws`
@@ -593,6 +595,7 @@ fn card_now(card: &mut Card) -> Result<(Value, Option<(String, String)>), Listed
         jr::has_password(),
         r.locked,
         &pk,
+        r.viewers_in,
     )
     .map(|ad| (ad, art))
     .ok_or(Listed::Off)
@@ -830,6 +833,10 @@ fn start_knock(
         "remember": r.get("remember").and_then(Value::as_bool).unwrap_or(false),
         "knock": {"via": via},
     });
+    // Asks to watch (the one word taken; anything else is a player's knock).
+    if r.get("role").and_then(Value::as_str) == Some("viewer") {
+        hello["role"] = "viewer".into();
+    }
     // The one sealed secret: the friend pass for Play again, else the room password.
     if let Some(sl) = sealed.filter(|x| !x.secret.is_empty()) {
         if via == "again" {
@@ -887,14 +894,21 @@ impl KnockSocket {
                 o.insert("knock".into(), "no".into());
                 Some(a)
             }
-            "knocked" => Some(json!({
-                "knock": "ok",
-                "token": v.get("token"),
-                "friend": v.get("friend"),
-                "lobby": self.room,
-                // The engine's certificate, for a bridge to check the answer against (no link here).
-                "fp": super::fingerprint(),
-            })),
+            "knocked" => {
+                let mut a = json!({
+                    "knock": "ok",
+                    "token": v.get("token"),
+                    "friend": v.get("friend"),
+                    "lobby": self.room,
+                    // The engine's certificate, for a bridge to check the answer against (no link here).
+                    "fp": super::fingerprint(),
+                });
+                // Let in to watch.
+                if v.get("role").and_then(Value::as_str) == Some("viewer") {
+                    a["role"] = "viewer".into();
+                }
+                Some(a)
+            }
             _ => None,
         }
     }

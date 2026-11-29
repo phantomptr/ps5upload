@@ -272,6 +272,8 @@ async fn a_card_is_created_listed_updated_renewed_and_delisted() {
         json!({"title": "It Takes Two", "id": "PPSA01234"})
     );
     assert_eq!(room["slots"], json!([1, 4]));
+    // A card without viewers (an engine before 13.0.8): the list entry has no such key.
+    assert!(room.get("viewers").is_none());
     assert_eq!(room["region"], "eu-west");
     assert!(
         room.get("pk").is_none(),
@@ -279,14 +281,31 @@ async fn a_card_is_created_listed_updated_renewed_and_delisted() {
     );
     // Update: renews too.
     let mut c2 = card("Couch chaos");
-    c2["slots"] = json!([3, 4]);
+    c2["slots"] = json!([4, 4]);
+    c2["viewers"] = json!([1, 2]);
     send(&mut h, json!({"t":"ad","ad":c2})).await;
     assert_eq!(recv(&mut h).await, json!({"t":"ad_ok","until":until}));
     send(&mut h, json!({"t":"ad"})).await;
     assert_eq!(recv(&mut h).await, json!({"t":"ad_ok","until":until}));
     tokio::time::sleep(Duration::from_millis(250)).await;
     let v = get(&t, "/rooms", &ip(50)).await.json();
-    assert_eq!(v["rooms"][0]["slots"], json!([3, 4]));
+    // Full of players, and one of two viewers' places taken: both counts are in the list and
+    // the status.
+    assert_eq!(v["rooms"][0]["slots"], json!([4, 4]));
+    assert_eq!(v["rooms"][0]["viewers"], json!([1, 2]));
+    let st = get(&t, &format!("/rooms/status?r={r}"), &ip(51))
+        .await
+        .json();
+    assert_eq!(st["rooms"][&r]["slots"], json!([4, 4]));
+    assert_eq!(st["rooms"][&r]["viewers"], json!([1, 2]));
+    // Viewers that make no sense refuse the update; the card stays as it was (every wrong shape:
+    // rooms::tests::every_bad_field_is_refused_with_its_reason).
+    let mut c3 = card("Couch chaos");
+    c3["viewers"] = json!([3, 2]);
+    send(&mut h, json!({"t":"ad","ad":c3})).await;
+    assert_eq!(recv(&mut h).await, json!({"t":"ad_refused","why":"bad"}));
+    let v = get(&t, "/rooms", &ip(52)).await.json();
+    assert_eq!(v["rooms"][0]["viewers"], json!([1, 2]));
     // A bad update keeps the card as it was.
     let mut bad = card("x");
     bad["slots"] = json!([1, 4]);
@@ -647,6 +666,7 @@ async fn friends_lookup_answers_only_for_ids_with_a_card() {
     assert_eq!(e["pw"], true);
     assert_eq!(e["locked"], false);
     assert_eq!(e["slots"], json!([1, 4]));
+    assert!(e.get("viewers").is_none(), "none sent, none shown");
     assert_eq!(e["pk"], "B".repeat(44));
     // At most 16 ids are looked at.
     let many: Vec<String> = (0..40).map(|_| r.clone()).collect();

@@ -379,7 +379,8 @@ async fn knocks_passwords_blocks() {
             h,
             Json(KickBody {
                 addr: console.into(),
-                player,
+                player: Some(player),
+                id: None,
                 block: Some("room".into()),
             }),
         )
@@ -481,7 +482,7 @@ async fn friend_passes_skip_strangers_and_end_with_a_remove() {
     // The host removes Sam: Sam's pass is taken back; Kim's stays.
     let (mut sam, sam_player, sam_pass) = passes.remove(0);
     let (mut kim, _, kim_pass) = passes.remove(0);
-    assert!(room_api::kick_and_block(console, sam_player, None));
+    assert!(room_api::kick_sel(console, room_api::Sel::Player(sam_player), None));
     assert_eq!(next_with(&mut sam, "bye").await["bye"], "removed");
     let mut back = guest(&url, serde_json::json!({"hello": {"again": sam_pass}})).await;
     assert_eq!(

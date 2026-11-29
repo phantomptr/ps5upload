@@ -329,6 +329,10 @@ struct Live {
     page_off: AtomicBool,
     /// When a keyframe was last asked for on behalf of a watcher or player.
     guest_key_asked: Mutex<Option<Instant>>,
+    /// When a keyframe was last asked for the Play Room viewers who waited too long for one
+    /// ([`VIEWER_KEY_GAP`]), and how many such asks this session made.
+    viewer_key_asked: Mutex<Option<Instant>>,
+    viewer_key_asks: AtomicU64,
     /// Pictures skipped because the page fell behind (`page_skips`): the one that found its
     /// queue full and each one after it until the next keyframe.
     dropped: AtomicU64,
@@ -385,6 +389,34 @@ struct Spectator {
     lagging_gap: Duration,
     /// Takes timed video (kind 7 instead of 1): a player whose app asked for it (join.rs).
     timing: bool,
+    /// A Play Room guest's role (join.rs), shared with its place in the room: while it only
+    /// watches it never asks the console for a keyframe ([`Live::viewer_wait`]) and may be paused.
+    watch: Option<Arc<WatchOnly>>,
+    /// A viewer waits for a keyframe since then.
+    wait_since: Option<Instant>,
+    /// A Play Room guest's picture queue is skipped ahead at this many pictures waiting while
+    /// they play, and at [`VIEWER_QUEUE`] while they only watch: the one channel holds the
+    /// deeper of the two, so a move between a seat and watching changes the depth with the role.
+    /// None: the channel's own size.
+    depth: Option<usize>,
+}
+
+/// A Play Room guest's role as the stream needs it (join.rs flips it without a reconnect).
+#[derive(Debug, Default)]
+pub(crate) struct WatchOnly {
+    /// A viewer: watches and hears, no seat. Never the reason for a keyframe on its own.
+    pub on: AtomicBool,
+    /// A viewer whose pictures and sound are held back (players come first, or the host said so).
+    pub paused: AtomicBool,
+}
+
+impl WatchOnly {
+    pub(crate) fn viewer(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+    pub(crate) fn is_paused(&self) -> bool {
+        self.viewer() && self.paused.load(Ordering::Relaxed)
+    }
 }
 
 impl Spectator {
@@ -401,7 +433,26 @@ impl Spectator {
             last_skip: None,
             lagging_gap: LAGGING_KEY_GAP,
             timing: false,
+            watch: None,
+            wait_since: None,
+            depth: None,
         }
+    }
+
+    /// The picture queue `q` holds as many as this guest's role lets wait.
+    fn over_depth(&self, q: &mpsc::Sender<Message>) -> bool {
+        self.depth.is_some_and(|d| {
+            let d = if self.viewer() { VIEWER_QUEUE } else { d };
+            q.max_capacity() - q.capacity() >= d
+        })
+    }
+
+    fn viewer(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.viewer())
+    }
+
+    fn paused(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.is_paused())
     }
 
     /// A picture did not fit its queue.
@@ -441,6 +492,21 @@ pub(crate) const LAGGING_KEY_GAP: Duration = Duration::from_secs(5);
 /// (measured: 30 ms, 0.5% loss, 2.6 fps). The every-guest gap still holds.
 pub(crate) const INTERNET_LAGGING_KEY_GAP: Duration = GUEST_KEY_GAP;
 pub(crate) const LAG_FORGIVEN: Duration = Duration::from_secs(10);
+/// Pictures queued for a Play Room viewer before it skips to the next keyframe. Deeper than a
+/// player's (join.rs `PLAYER_QUEUE`, 6): a viewer's skip waits for a keyframe nobody asks for on
+/// its behalf, so a short burst should fit (half a second at 60 fps); a viewer may be that far
+/// behind, a player may not.
+pub(crate) const VIEWER_QUEUE: usize = 30;
+/// A viewer never asks the console for a keyframe (each one costs everyone's picture some
+/// quality for a moment): it starts, or starts again after falling behind, at the next keyframe
+/// that comes anyway (a player's or the host page's ask, instant replay's). Only when none came
+/// for this long is one asked for, for every waiting viewer together. Three seconds: the asks of
+/// players and the host's page are answered within a second, so one that is on its way is never
+/// doubled, and a viewer looks at a waiting picture for about as long as a page takes to load.
+pub(crate) const VIEWER_KEY_WAIT: Duration = Duration::from_secs(3);
+/// …and all viewers together cause at most one keyframe in this long, however many wait, come,
+/// go or fall behind.
+pub(crate) const VIEWER_KEY_GAP: Duration = Duration::from_secs(10);
 
 /// How often a page's or phone's socket hears a WebSocket ping. The browser answers it itself,
 /// without the page's timers, which a hidden tab has hardly any of.
@@ -572,6 +638,17 @@ pub(crate) fn diag_summary() -> serde_json::Value {
             .lock()
             .map(|g| g.iter().filter(|s| s.video.is_some()).count())
             .unwrap_or(0);
+        // Play Room viewers among them (they have a player's queues), and those paused.
+        let (viewers, viewers_paused) = l
+            .spectators
+            .lock()
+            .map(|g| {
+                (
+                    g.iter().filter(|s| s.viewer()).count(),
+                    g.iter().filter(|s| s.paused()).count(),
+                )
+            })
+            .unwrap_or((0, 0));
         serde_json::json!({
             "session": l.session,
             "hevc": l.hevc,
@@ -581,7 +658,10 @@ pub(crate) fn diag_summary() -> serde_json::Value {
             "alone_s": l.alone_since.lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs())),
             "keep_alive_s": l.keep_alive.as_secs(),
             "watchers": spectators - players,
-            "players": players,
+            "players": players - viewers,
+            "viewers": viewers,
+            "viewers_paused": viewers_paused,
+            "viewer_key_asks": l.viewer_key_asks.load(Ordering::Relaxed),
             "ws_dropped": l.dropped.load(Ordering::Relaxed),
             "mic_enabled": l.mic_enabled.load(Ordering::Relaxed),
             "mic_on": l.mic_on.load(Ordering::Relaxed),
@@ -812,7 +892,12 @@ pub(crate) fn add_spectator(id: u64) -> Option<mpsc::Receiver<Message>> {
 /// never far behind: a full queue skips to the next keyframe (counted in `skipped`) instead of
 /// adding delay. None when no session runs for `host`. `internet`: over a WebRTC data channel
 /// (keyframes come sooner after it keeps falling behind, [`INTERNET_LAGGING_KEY_GAP`]).
+/// `video_queue` is a player's depth; while `watch` says viewer the same queue takes
+/// [`VIEWER_QUEUE`] ([`Spectator::over_depth`]).
 /// `timing`: its pictures come as kind 7 (with the engine's time), as a page that asked for it.
+/// `watch`: the guest's role. A viewer (`watch.on`) goes through the very same queue, so one that
+/// stalls only fills its own and is skipped ahead, but it causes no keyframe by joining or by
+/// falling behind ([`VIEWER_KEY_WAIT`]) and gets nothing while paused.
 pub(crate) fn add_player(
     id: u64,
     host: &str,
@@ -820,13 +905,16 @@ pub(crate) fn add_player(
     skipped: Arc<AtomicU64>,
     internet: bool,
     timing: bool,
+    watch: Arc<WatchOnly>,
 ) -> Option<PlayerFeed> {
     let l = live()
         .filter(|l| crate::vinput_api::host_key(&l.host) == crate::vinput_api::host_key(host))?;
     let (tx, other) = mpsc::channel(SPECTATOR_QUEUE);
-    let (vtx, video) = mpsc::channel(video_queue.max(2));
+    let depth = video_queue.max(2);
+    let (vtx, video) = mpsc::channel(depth.max(VIEWER_QUEUE));
     let sp = Spectator {
         video: Some(vtx.clone()),
+        depth: Some(depth),
         skipped: Some(skipped),
         lagging_gap: if internet {
             INTERNET_LAGGING_KEY_GAP
@@ -834,6 +922,7 @@ pub(crate) fn add_player(
             LAGGING_KEY_GAP
         },
         timing,
+        watch: Some(watch),
         ..Spectator::watcher(id, tx)
     };
     l.add_spectator(sp, Some(&vtx));
@@ -996,10 +1085,14 @@ impl Live {
         if let Some(h) = ah {
             let _ = sp.tx.try_send(bin(3, &h));
         }
+        // A viewer starts at the next keyframe that comes anyway (`viewer_wait`).
+        let viewer = sp.viewer();
         if let Ok(mut g) = self.spectators.lock() {
             g.push(sp);
         }
-        self.want_key.store(true, Ordering::Relaxed);
+        if !viewer {
+            self.want_key.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Every watcher gets `kind`'s message; a video access unit only from a keyframe on, and a
@@ -1046,6 +1139,16 @@ impl Live {
         // Built once, for the players that take timed video.
         let mut timed: Option<Message> = None;
         for sp in g.iter_mut() {
+            if sp.paused() {
+                // A paused viewer gets nothing (no picture, no sound): it starts again at a
+                // keyframe once resumed, with the codec header a pause may have passed over.
+                sp.need_key = true;
+                sp.wait_since = None;
+                if kind == 0 {
+                    sp.need_header = true;
+                }
+                continue;
+            }
             if kind > 1 {
                 // Sound and the rest: a full queue just misses it.
                 let _ = sp.tx.try_send(Message::Binary(msg.clone()));
@@ -1078,6 +1181,7 @@ impl Live {
                 }
             }
             sp.need_key = false;
+            sp.wait_since = None;
             let m = if kind == 1 && sp.timing {
                 timed
                     .get_or_insert_with(|| {
@@ -1087,7 +1191,8 @@ impl Live {
             } else {
                 Message::Binary(msg.clone())
             };
-            if let Err(mpsc::error::TrySendError::Full(_)) = q.try_send(m) {
+            if sp.over_depth(&q) || matches!(q.try_send(m), Err(mpsc::error::TrySendError::Full(_)))
+            {
                 sp.need_key = true;
                 sp.skipped_at(now);
                 if let Some(c) = &sp.skipped {
@@ -1102,6 +1207,10 @@ impl Live {
     /// watcher and player together get at most one per [`GUEST_KEY_GAP`], and one who keeps
     /// falling behind only one per [`LAGGING_KEY_GAP`]; it still gets any keyframe that comes.
     fn lag_ask(&self, sp: &mut Spectator, now: Instant) {
+        if sp.viewer() {
+            self.viewer_wait(sp, now);
+            return;
+        }
         let own_gap = if sp.lag_skips >= LAG_SKIPS {
             sp.lagging_gap
         } else {
@@ -1123,6 +1232,37 @@ impl Live {
         }
     }
 
+    /// A viewer waits for a keyframe: nothing is asked for it. Once it has waited
+    /// [`VIEWER_KEY_WAIT`] with none coming, one is asked for all waiting viewers together, at
+    /// most one per [`VIEWER_KEY_GAP`] for every viewer there is, and never while one a player
+    /// asked for is on its way ([`GUEST_KEY_GAP`]). The ask counts as the guests' last too, so a
+    /// player's ask right after it is not doubled (the keyframe coming serves that player).
+    fn viewer_wait(&self, sp: &mut Spectator, now: Instant) {
+        let since = *sp.wait_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < VIEWER_KEY_WAIT {
+            return;
+        }
+        let ago = |t: Option<Instant>, gap: Duration| {
+            t.is_none_or(|t| now.saturating_duration_since(t) >= gap)
+        };
+        let Ok(mut viewers) = self.viewer_key_asked.lock() else {
+            return;
+        };
+        if !ago(*viewers, VIEWER_KEY_GAP) {
+            return;
+        }
+        let Ok(mut guests) = self.guest_key_asked.lock() else {
+            return;
+        };
+        if !ago(*guests, GUEST_KEY_GAP) {
+            return;
+        }
+        *viewers = Some(now);
+        *guests = Some(now);
+        self.viewer_key_asks.fetch_add(1, Ordering::Relaxed);
+        self.want_key.store(true, Ordering::Relaxed);
+    }
+
     /// The attached page asks for a keyframe. Its frames keep coming meanwhile: a page that
     /// cannot use them skips them itself, and the media player (MSE) asks only to have a
     /// keyframe to cut its buffer at, while its picture plays on. Holding frames back until the
@@ -1137,7 +1277,8 @@ impl Live {
     /// Watcher or player `id` itself asks for a keyframe.
     fn guest_key_ask(&self, id: u64, now: Instant) {
         if let Ok(mut g) = self.spectators.lock() {
-            if let Some(sp) = g.iter_mut().find(|s| s.id == id) {
+            // A viewer's own ask is not one: it waits as `viewer_wait` says.
+            if let Some(sp) = g.iter_mut().find(|s| s.id == id && !s.viewer()) {
                 self.lag_ask(sp, now);
             }
         }
@@ -1194,6 +1335,8 @@ impl Live {
             want_key: AtomicBool::new(false),
             page_off: AtomicBool::new(false),
             guest_key_asked: Mutex::new(None),
+            viewer_key_asked: Mutex::new(None),
+            viewer_key_asks: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             behind: AtomicBool::new(false),
             next_viewer: AtomicU64::new(1),
@@ -2807,6 +2950,11 @@ pub(crate) mod test_live {
             self.0.to_spectators(kind, data, key);
         }
 
+        /// Whether a keyframe was asked of the console since the last look (and forgets it).
+        pub(crate) fn took_key_ask(&self) -> bool {
+            self.0.want_key.swap(false, Ordering::Relaxed)
+        }
+
         /// The host's page left (no page attached since now).
         pub(crate) fn page_left(&self) {
             *self.0.alone_since.lock().unwrap() = Some(Instant::now());
@@ -3510,6 +3658,326 @@ mod tests {
         *live.video_header.lock().unwrap() = Some(b"hdr2".to_vec());
         live.to_spectators(1, b"key2", true);
         assert_eq!(kinds(&mut video), vec!["bin0", "bin1"]);
+    }
+
+    /// A Play Room guest's feed as `add_player` makes it (a viewer when `watch.on`): its video
+    /// queue of `depth`, its other queue, its skip count.
+    fn room_guest(
+        live: &Live,
+        id: u64,
+        depth: usize,
+        watch: &Arc<WatchOnly>,
+    ) -> (
+        mpsc::Receiver<Message>,
+        mpsc::Receiver<Message>,
+        Arc<AtomicU64>,
+    ) {
+        let (tx, other) = mpsc::channel(SPECTATOR_QUEUE);
+        let (vtx, video) = mpsc::channel(depth);
+        let skipped = Arc::new(AtomicU64::new(0));
+        live.add_spectator(
+            Spectator {
+                video: Some(vtx.clone()),
+                skipped: Some(skipped.clone()),
+                watch: Some(watch.clone()),
+                ..Spectator::watcher(id, tx)
+            },
+            Some(&vtx),
+        );
+        (video, other, skipped)
+    }
+
+    fn viewer_role() -> Arc<WatchOnly> {
+        let w = Arc::new(WatchOnly::default());
+        w.on.store(true, Ordering::Relaxed);
+        w
+    }
+
+    /// Rule 2: a viewer never causes a keyframe by joining, by asking or by falling behind. Only
+    /// when none came for VIEWER_KEY_WAIT is one asked for, for all waiting viewers together,
+    /// and never more than one per VIEWER_KEY_GAP for every viewer there is.
+    #[test]
+    fn a_viewer_waits_for_a_keyframe_and_all_viewers_share_one_rare_ask() {
+        let live = Live::new("10.0.0.9".into(), false, Duration::from_secs(60));
+        *live.video_header.lock().unwrap() = Some(b"hdr".to_vec());
+        let t0 = Instant::now();
+        let asked = |live: &Live| live.want_key.swap(false, Ordering::Relaxed);
+
+        // A player joining asks (as before); a viewer joining does not.
+        let player_role = Arc::new(WatchOnly::default());
+        let (mut pv, _po, _) = room_guest(&live, 1, 6, &player_role);
+        assert!(asked(&live), "a player starts with a keyframe ask");
+        let a_role = viewer_role();
+        let (mut av, _ao, _) = room_guest(&live, 2, 6, &a_role);
+        assert!(!asked(&live), "a viewer joining asks for nothing");
+        // The keyframe the player asked for comes: the viewer starts at it too.
+        live.to_spectators_at(1, b"key", true, t0);
+        assert_eq!(kinds(&mut pv), vec!["bin0", "bin1"]);
+        assert_eq!(kinds(&mut av), vec!["bin0", "bin1"]);
+
+        // Two more viewers join later; pictures go on with no keyframe. Neither their joining,
+        // nor their own asks, nor waiting under the bound asks the console for anything.
+        let b_role = viewer_role();
+        let (mut bv, _bo, _) = room_guest(&live, 3, 6, &b_role);
+        let c_role = viewer_role();
+        let (mut cv, _co, _) = room_guest(&live, 4, 6, &c_role);
+        let t1 = t0 + Duration::from_secs(20);
+        live.to_spectators_at(1, b"d", false, t1);
+        live.guest_key_ask(3, t1);
+        live.guest_key_ask(4, t1 + Duration::from_millis(10));
+        live.to_spectators_at(
+            1,
+            b"d",
+            false,
+            t1 + VIEWER_KEY_WAIT - Duration::from_millis(1),
+        );
+        assert!(!asked(&live), "nothing asked while the wait runs");
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 0);
+        // The bound passed with no keyframe: one ask, for both of them.
+        live.to_spectators_at(1, b"d", false, t1 + VIEWER_KEY_WAIT);
+        assert!(asked(&live), "one shared ask after the wait");
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 1);
+        // It has not come yet: nothing more is asked, whoever waits and however long under the gap.
+        for ms in [100u64, 1000, 5000, 9000] {
+            live.to_spectators_at(
+                1,
+                b"d",
+                false,
+                t1 + VIEWER_KEY_WAIT + Duration::from_millis(ms),
+            );
+            live.guest_key_ask(3, t1 + VIEWER_KEY_WAIT + Duration::from_millis(ms));
+            let _ = (kinds(&mut pv), kinds(&mut av)); // those two keep up
+        }
+        assert!(
+            !asked(&live),
+            "at most one per VIEWER_KEY_GAP for all viewers"
+        );
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 1);
+        // Still none after the whole gap: one more, and only one.
+        live.to_spectators_at(1, b"d", false, t1 + VIEWER_KEY_WAIT + VIEWER_KEY_GAP);
+        assert!(asked(&live));
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 2);
+        // The keyframe: both start at it (their header first), and the wait is over.
+        let t2 = t1 + VIEWER_KEY_WAIT + VIEWER_KEY_GAP + Duration::from_millis(200);
+        let _ = (kinds(&mut pv), kinds(&mut av));
+        live.to_spectators_at(1, b"key2", true, t2);
+        assert_eq!(kinds(&mut bv), vec!["bin0", "bin1"]);
+        assert_eq!(kinds(&mut cv), vec!["bin0", "bin1"]);
+        live.to_spectators_at(1, b"d", false, t2 + Duration::from_secs(60));
+        assert!(!asked(&live), "nobody waits: nothing is asked");
+
+        // A viewer that falls behind is skipped ahead and waits like a new one: no ask at the
+        // skip (a player's skip asks at once), then the shared ask after the bound.
+        let t3 = t2 + Duration::from_secs(120);
+        let _ = (
+            kinds(&mut pv),
+            kinds(&mut av),
+            kinds(&mut bv),
+            kinds(&mut cv),
+        );
+        for i in 0..7u64 {
+            live.to_spectators_at(1, b"d", false, t3 + Duration::from_millis(i));
+            let _ = (kinds(&mut pv), kinds(&mut av), kinds(&mut cv)); // b's queue is not read
+        }
+        assert!(live.spectators.lock().unwrap()[2].need_key, "b was skipped");
+        assert!(!asked(&live), "a viewer's skip asks for nothing");
+        live.to_spectators_at(
+            1,
+            b"d",
+            false,
+            t3 + VIEWER_KEY_WAIT + Duration::from_millis(10),
+        );
+        assert!(asked(&live));
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 3);
+        // A player's own ask right after is the same keyframe, not a second one…
+        live.guest_key_ask(1, t3 + VIEWER_KEY_WAIT + Duration::from_millis(500));
+        assert!(
+            !asked(&live),
+            "the keyframe on its way serves the player too"
+        );
+        // …and a player who needs one later is asked for as ever (viewers never hold that up).
+        live.guest_key_ask(1, t3 + VIEWER_KEY_WAIT + GUEST_KEY_GAP * 2);
+        assert!(asked(&live));
+        // (The stalled viewer leaves and the keyframe comes: nobody waits any more.)
+        live.spectators.lock().unwrap().retain(|s| s.id != 3);
+        live.to_spectators_at(1, b"key3", true, t3 + Duration::from_secs(10));
+        let _ = (kinds(&mut pv), kinds(&mut av), kinds(&mut cv));
+        live.want_key.store(false, Ordering::Relaxed);
+        // A viewer does not wait for one a player just asked for.
+        let t4 = t3 + Duration::from_secs(300);
+        let d_role = viewer_role();
+        let (_dv, _do, _) = room_guest(&live, 5, 6, &d_role);
+        live.to_spectators_at(1, b"d", false, t4);
+        live.guest_key_ask(1, t4 + VIEWER_KEY_WAIT - Duration::from_millis(500));
+        assert!(asked(&live), "the player's ask");
+        live.to_spectators_at(1, b"d", false, t4 + VIEWER_KEY_WAIT);
+        assert!(!asked(&live), "a keyframe is already on its way");
+        assert_eq!(live.viewer_key_asks.load(Ordering::Relaxed), 3);
+    }
+
+    /// Rule 1: a viewer whose connection stalls fills only its own queue. Every player's picture
+    /// still goes out the moment it comes, in order, and nothing is asked of the console.
+    #[test]
+    fn a_stalled_viewer_never_holds_up_a_player() {
+        let live = Live::new("10.0.0.9".into(), false, Duration::from_secs(60));
+        *live.video_header.lock().unwrap() = Some(b"hdr".to_vec());
+        let player_role = Arc::new(WatchOnly::default());
+        let (mut pv, mut po, p_skipped) = room_guest(&live, 1, 6, &player_role);
+        let stalled = viewer_role();
+        // Never read from: a viewer on a dead link.
+        let (_sv, _so, s_skipped) = room_guest(&live, 2, VIEWER_QUEUE, &stalled);
+        let t0 = Instant::now();
+        live.to_spectators_at(1, b"key", true, t0);
+        assert_eq!(kinds(&mut pv), vec!["bin0", "bin1"]);
+        live.want_key.store(false, Ordering::Relaxed);
+        let started = Instant::now();
+        let mut slowest = Duration::ZERO;
+        // Ten seconds of a 60 fps stream, with sound; within the viewers' wait, so that not even
+        // their shared ask is due.
+        for i in 0..600u64 {
+            let at = t0 + Duration::from_millis(i * 4);
+            let one = Instant::now();
+            live.to_spectators_at(1, &i.to_le_bytes(), false, at);
+            live.to_spectators_at(4, b"opus", false, at);
+            slowest = slowest.max(one.elapsed());
+            // The player's picture and sound are there at once, this very one.
+            match pv.try_recv() {
+                Ok(Message::Binary(b)) => assert_eq!(&b[1..], i.to_le_bytes(), "in order"),
+                other => panic!("picture {i} did not reach the player: {other:?}"),
+            }
+            assert!(po.try_recv().is_ok(), "sound {i} reached the player");
+        }
+        assert_eq!(
+            p_skipped.load(Ordering::Relaxed),
+            0,
+            "the player skipped none"
+        );
+        assert!(
+            s_skipped.load(Ordering::Relaxed) >= 1,
+            "the stalled viewer was skipped ahead"
+        );
+        assert!(
+            !live.want_key.load(Ordering::Relaxed),
+            "nothing asked of the console for it"
+        );
+        // Handing a picture to everyone never waits on anyone (try_send only): 1,200 sends with a
+        // full viewer queue take well under a second in all, and no single one stands out.
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(slowest < Duration::from_millis(250), "{slowest:?}");
+    }
+
+    /// Rule 3's lever: a paused viewer gets no picture and no sound; resumed, it starts at the
+    /// next keyframe with the codec header again, as a new viewer would (and asks for nothing).
+    #[test]
+    fn a_paused_viewer_gets_nothing_and_starts_again_at_a_keyframe() {
+        let live = Live::new("10.0.0.9".into(), false, Duration::from_secs(60));
+        *live.video_header.lock().unwrap() = Some(b"hdr".to_vec());
+        let role = viewer_role();
+        let (mut v, mut o, skipped) = room_guest(&live, 2, 6, &role);
+        let t0 = Instant::now();
+        live.to_spectators_at(1, b"key", true, t0);
+        assert_eq!(kinds(&mut v), vec!["bin0", "bin1"]);
+        let _ = kinds(&mut o);
+        live.want_key.store(false, Ordering::Relaxed);
+        role.paused.store(true, Ordering::Relaxed);
+        for i in 0..50u64 {
+            let at = t0 + Duration::from_millis(100 * i);
+            live.to_spectators_at(1, b"d", false, at);
+            live.to_spectators_at(1, b"key", true, at);
+            live.to_spectators_at(4, b"opus", false, at);
+        }
+        // A new codec header passes while it is paused.
+        live.to_spectators_at(0, b"hdr2", false, t0 + Duration::from_secs(6));
+        *live.video_header.lock().unwrap() = Some(b"hdr2".to_vec());
+        assert!(kinds(&mut v).is_empty() && kinds(&mut o).is_empty());
+        assert_eq!(
+            skipped.load(Ordering::Relaxed),
+            0,
+            "paused is not falling behind"
+        );
+        assert!(!live.want_key.load(Ordering::Relaxed));
+        // Resumed: nothing until a keyframe, then the header and the keyframe; sound at once.
+        role.paused.store(false, Ordering::Relaxed);
+        let t1 = t0 + Duration::from_secs(7);
+        live.to_spectators_at(1, b"d", false, t1);
+        live.to_spectators_at(4, b"opus", false, t1);
+        assert!(kinds(&mut v).is_empty());
+        assert_eq!(kinds(&mut o), vec!["bin4"]);
+        assert!(
+            !live.want_key.load(Ordering::Relaxed),
+            "a resume asks for nothing"
+        );
+        live.to_spectators_at(1, b"key", true, t1 + Duration::from_millis(500));
+        assert_eq!(kinds(&mut v), vec!["bin0", "bin1"]);
+        // A player's role never pauses, whatever the flag says (only a viewer can be paused).
+        let p = Arc::new(WatchOnly::default());
+        p.paused.store(true, Ordering::Relaxed);
+        let (mut pv, _po, _) = room_guest(&live, 3, 6, &p);
+        live.to_spectators_at(1, b"key", true, t1 + Duration::from_secs(1));
+        assert_eq!(kinds(&mut pv), vec!["bin0", "bin1"]);
+    }
+
+    /// The host moves someone between a seat and watching without a reconnect: the same queue
+    /// follows the role as it is now, in what it asks for and in how far behind it may be.
+    #[test]
+    fn a_role_change_takes_effect_on_the_same_feed() {
+        let live = Live::new("10.0.0.9".into(), false, Duration::from_secs(60));
+        *live.video_header.lock().unwrap() = Some(b"hdr".to_vec());
+        let role = Arc::new(WatchOnly::default());
+        // As `add_player` makes it: a channel deep enough for a viewer, a player's depth of 2.
+        let (mut v, _o, skipped) = room_guest(&live, 1, VIEWER_QUEUE, &role);
+        live.spectators.lock().unwrap()[0].depth = Some(2);
+        let _ = kinds(&mut v); // (the codec header it starts with)
+        let t0 = Instant::now();
+        live.want_key.store(false, Ordering::Relaxed);
+        // A player: two pictures may wait; the third is skipped and a keyframe asked for.
+        let t1 = t0 + GUEST_KEY_GAP * 3;
+        live.to_spectators_at(1, b"key", true, t1);
+        live.to_spectators_at(1, b"d", false, t1);
+        assert_eq!(skipped.load(Ordering::Relaxed), 0);
+        live.to_spectators_at(1, b"d", false, t1);
+        assert_eq!(skipped.load(Ordering::Relaxed), 1);
+        assert!(
+            live.want_key.swap(false, Ordering::Relaxed),
+            "a player's skip asks"
+        );
+        // Moved to watching: the same feed lets a viewer's worth wait, and asks for nothing.
+        role.on.store(true, Ordering::Relaxed);
+        let _ = kinds(&mut v);
+        let t2 = t0 + Duration::from_secs(60);
+        live.to_spectators_at(1, b"key", true, t2);
+        for i in 0..(VIEWER_QUEUE as u64 - 1) {
+            live.to_spectators_at(1, b"d", false, t2 + Duration::from_millis(i));
+        }
+        assert_eq!(
+            skipped.load(Ordering::Relaxed),
+            1,
+            "a viewer's queue is deeper"
+        );
+        live.to_spectators_at(1, b"d", false, t2 + Duration::from_millis(100));
+        assert_eq!(
+            skipped.load(Ordering::Relaxed),
+            2,
+            "and no deeper than that"
+        );
+        live.guest_key_ask(1, t2 + Duration::from_millis(200));
+        assert!(
+            !live.want_key.load(Ordering::Relaxed),
+            "a viewer's skip asks for nothing"
+        );
+        // Given a seat again: a player's depth and a player's ask, at once.
+        let _ = kinds(&mut v);
+        let t3 = t0 + Duration::from_secs(120);
+        live.to_spectators_at(1, b"key", true, t3);
+        live.to_spectators_at(1, b"d", false, t3);
+        role.on.store(false, Ordering::Relaxed);
+        live.to_spectators_at(1, b"d", false, t3 + Duration::from_millis(1));
+        assert_eq!(skipped.load(Ordering::Relaxed), 3);
+        assert!(live.want_key.load(Ordering::Relaxed));
     }
 
     /// How many keyframes the console is asked for over `secs` of pictures with `live`'s

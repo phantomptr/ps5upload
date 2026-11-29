@@ -453,6 +453,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/join/settings"),
     ("GET", "/api/join/signal"),
     ("POST", "/api/join/unblock"),
+    ("POST", "/api/join/viewer"),
     ("POST", "/api/join/voice"),
     ("GET", "/api/join/ws"),
     ("POST", "/api/link/download"),

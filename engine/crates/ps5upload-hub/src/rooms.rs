@@ -385,6 +385,9 @@ pub struct Card {
     pub ver: String,
     pub caps: Vec<String>,
     pub slots: (u8, u8),
+    /// Viewers `(in, max)`: people who watch without a player's place. `(0, 0)`: the room takes
+    /// none, which is also what a card without the field says (an engine before 13.0.8).
+    pub viewers: (u8, u8),
     pub pw: bool,
     pub lang: Option<&'static str>,
     region: RegionPref,
@@ -399,6 +402,9 @@ pub struct Art {
     pub code: String,
     pub id: String,
 }
+
+/// The most viewers a card may say a room takes (engines allow 4 today).
+pub const VIEWERS_MAX: u8 = 8;
 
 /// The longest blur code a card may carry (base64url characters).
 pub const ART_MAX_LEN: usize = 48;
@@ -546,6 +552,23 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }
         _ => return Err("bad"),
     };
+    // Viewers `[in, max]` (13.0.8): none sent is no viewers; one sent must be two whole numbers,
+    // max at most [`VIEWERS_MAX`], in no more than max. Anything else refuses the card, as a
+    // wrong `slots` does (a count that is shown must be one the hub checked).
+    let viewers = match o.get("viewers") {
+        None | Some(Value::Null) => (0, 0),
+        Some(Value::Array(v)) => match v.as_slice() {
+            [a, b] => {
+                let (a, b) = (a.as_u64().ok_or("bad")?, b.as_u64().ok_or("bad")?);
+                if b > u64::from(VIEWERS_MAX) || a > b {
+                    return Err("bad");
+                }
+                (a as u8, b as u8)
+            }
+            _ => return Err("bad"),
+        },
+        _ => return Err("bad"),
+    };
     let lang = match o.get("lang") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(*LANGS.iter().find(|l| **l == s).ok_or("bad")?),
@@ -589,6 +612,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         ver,
         caps,
         slots,
+        viewers,
         pw,
         lang,
         region,
@@ -1764,6 +1788,10 @@ fn build_list(
         e.insert("ver".into(), json!(k.ver));
         e.insert("caps".into(), json!(k.caps));
         e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+        // Only a room that takes viewers says so (17 bytes): the rest of the list is unchanged.
+        if k.viewers.1 > 0 {
+            e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
+        }
         e.insert("pw".into(), json!(k.pw));
         if let Some(l) = k.lang {
             e.insert("lang".into(), json!(l));
@@ -1957,6 +1985,9 @@ pub(crate) async fn status_handler(
         e.insert("listed".into(), json!(k.listed));
         e.insert("locked".into(), json!(k.locked));
         e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+        if k.viewers.1 > 0 {
+            e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
+        }
         e.insert("pw".into(), json!(k.pw));
         e.insert("proto".into(), json!(k.proto));
         if let Some((title, gid)) = &k.game {
@@ -2484,6 +2515,29 @@ mod tests {
     }
 
     #[test]
+    fn a_card_says_its_viewers_or_has_none() {
+        // An engine before 13.0.8 sends none: no viewers.
+        assert_eq!(parse_card(&card(), &[]).unwrap().viewers, (0, 0));
+        for (sent, kept) in [
+            (json!(null), (0, 0)),
+            (json!([0, 0]), (0, 0)),
+            (json!([0, 2]), (0, 2)),
+            (json!([4, 4]), (4, 4)),
+            (json!([3, 8]), (3, 8)),
+        ] {
+            let mut c = card();
+            c["viewers"] = sent.clone();
+            assert_eq!(parse_card(&c, &[]).unwrap().viewers, kept, "{sent}");
+        }
+        // The players' places are their own: a full room may still take viewers.
+        let mut c = card();
+        c["slots"] = json!([4, 4]);
+        c["viewers"] = json!([1, 2]);
+        let k = parse_card(&c, &[]).unwrap();
+        assert_eq!((k.slots, k.viewers), ((4, 4), (1, 2)));
+    }
+
+    #[test]
     fn a_good_card_parses_and_is_normalised() {
         let c = parse_card(&card(), &[]).unwrap();
         assert_eq!(c.tag, "4F2A");
@@ -2527,6 +2581,16 @@ mod tests {
             ("slots", json!([5, 4]), "bad"),
             ("slots", json!([1, 9]), "bad"),
             ("slots", json!([1]), "bad"),
+            ("viewers", json!([3, 2]), "bad"),
+            ("viewers", json!([0, 9]), "bad"),
+            ("viewers", json!([1]), "bad"),
+            ("viewers", json!([0, 2, 1]), "bad"),
+            ("viewers", json!([-1, 2]), "bad"),
+            ("viewers", json!([0.5, 2]), "bad"),
+            ("viewers", json!(["0", "2"]), "bad"),
+            ("viewers", json!(2), "bad"),
+            ("viewers", json!("0/2"), "bad"),
+            ("viewers", json!({"in": 0, "max": 2}), "bad"),
             ("pw", json!("yes"), "bad"),
             ("lang", json!("xx"), "bad"),
             ("region", json!("mars"), "bad"),

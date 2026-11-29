@@ -8677,14 +8677,24 @@
               "null"
             ]
           },
+          "id": {
+            "description": "A guest's id: how a viewer (no player number) is named.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "player": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
-          "addr",
-          "player"
+          "addr"
         ],
         "type": "object"
       },
@@ -10344,6 +10354,14 @@
             "description": "Mute (true) or unmute their chat.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "A guest's id (`guests[].id`, `viewers[].id`): the way to name a viewer, who has no\nplayer number.",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -14300,6 +14318,14 @@
               "null"
             ]
           },
+          "viewers": {
+            "description": "How many may watch (0-4; 0: nobody).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "visibility": {
             "anyOf": [
               {
@@ -14321,6 +14347,7 @@
             ]
           },
           "watchers": {
+            "description": "`viewers` as 13.0 named it (0-2 then): held to the most allowed.",
             "minimum": 0,
             "type": [
               "integer",
@@ -15066,17 +15093,27 @@
               "host"
             ]
           },
+          "id": {
+            "description": "A guest's id: how a viewer (no player number) is named.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "player": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "to": {
-            "description": "2-4: another pad; 1: give Player 1 (the stream's controller); \"back\": take Player 1 back."
+            "description": "2-4: another pad; 1: give Player 1 (the stream's controller); \"back\": take Player 1 back;\n\"watch\": to watching; \"seat\": a viewer to the lowest free player."
           }
         },
         "required": [
           "addr",
-          "player",
           "to"
         ],
         "type": "object"
@@ -18239,6 +18276,44 @@
           "unverified"
         ],
         "type": "string"
+      },
+      "ViewerBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "all": {
+            "description": "Every viewer.",
+            "type": "boolean"
+          },
+          "id": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pause": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "talk": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
       },
       "Visibility": {
         "description": "Who can see the room (asking paths are separate and never widened silently).",
@@ -28035,7 +28110,7 @@
     },
     "/api/join/kick": {
       "post": {
-        "description": "`POST /api/join/kick {addr, player, block?}`.",
+        "description": "`POST /api/join/kick {addr, player | id, block?}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28095,7 +28170,7 @@
     },
     "/api/join/mute": {
       "post": {
-        "description": "`POST /api/join/mute {addr, player? | sid? | all: true, voice? (or mute?), chat?}`: the host\nmutes or unmutes a player's voice and/or chat (enforced here: their frames are dropped and their\nlines refused, and they are told `{\"muted\": …}`). `all` mutes every guest and those who join\nafter. 404 `no_player`, 409 `host` (the host can't be muted), 400 `nothing`.",
+        "description": "`POST /api/join/mute {addr, player? | sid? | id? | all: true, voice? (or mute?), chat?}`: the host\nmutes or unmutes a player's (or, by `id` or `sid`, a viewer's) voice and/or chat (enforced here: their frames are dropped and their\nlines refused, and they are told `{\"muted\": …}`). `all` mutes every guest and those who join\nafter. 404 `no_player`, 409 `host` (the host can't be muted), 400 `nothing`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28165,7 +28240,6 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "The host mutes or unmutes a player's voice and/or chat (enforced here: their frames are dropped and their lines refused, and they are told `{\"muted\": …}`)",
         "tags": [
           "play-together"
         ],
@@ -29084,6 +29158,10 @@
             },
             "description": "Success."
           },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
@@ -29299,6 +29377,75 @@
             "in": "body",
             "name": "addr",
             "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/viewer": {
+      "post": {
+        "description": "`POST /api/join/viewer {addr, id | all: true, pause?, talk?}`: pause or resume a viewer's\npicture and sound, let a viewer talk or only listen.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "changed": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Pause or resume a viewer's picture and sound, let a viewer talk or only listen",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
           },
           "response_schema": "literal"
         }
