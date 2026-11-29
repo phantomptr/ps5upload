@@ -401,7 +401,10 @@ fn reason_text(code: &str) -> &'static str {
             "Remote Play isn't ready on the PS5. On the console, the user you play as must show as \
              signed in (Settings › Users and Accounts) and Enable Remote Play must be on \
              (Settings › System › Remote Play). If either is off or greyed out, run the offline \
-             sign-in in Play › Set up, restart the PS5 and press Pair again. Still refused? Pair \
+             sign-in in Play › Set up, restart the PS5 and press Pair again. If the user is gone \
+             from the PS5 since its account ID was set (known on consoles whose system language \
+             was changed, such as Japan models), switch the PS5 back to its original language \
+             and set the ID again. Still refused? Pair \
              with the PIN the PS5 shows in Settings › System › Remote Play › Link Device \
              (Play › Set up › Pair with the PIN shown on the PS5)"
         }
@@ -816,6 +819,8 @@ mod tests {
         assert!(t.contains("Pair again"), "{t}");
         assert!(t.contains("Users and Accounts"), "{t}");
         assert!(t.contains("Pair with the PIN shown on the PS5"), "{t}");
+        // A user the console removed after an account ID change ends here too (#971).
+        assert!(t.contains("original language"), "{t}");
         assert_eq!(reason_text("80108B03"), reason_text("80108b03"));
     }
 

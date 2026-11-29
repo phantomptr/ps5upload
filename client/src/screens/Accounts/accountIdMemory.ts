@@ -68,3 +68,61 @@ export function sameAccountId(a: string | null | undefined, b: string | null | u
 export function keptIdLost(kept: KeptAccountId | null, current: string | null | undefined): boolean {
   return !!kept && !sameAccountId(kept.id, current);
 }
+
+/** A user this app set an account ID for. */
+export interface KeptUser extends KeptAccountId {
+  uid: number;
+}
+
+/** The users this app set an account ID for on this console that the console no longer lists
+ *  (#971: on a Japan model set to another language, the user was gone after the change). An empty
+ *  or unread list says nothing, so nobody is called gone on it. */
+export function keptUsersGone(host: string, knownUids: readonly number[]): KeptUser[] {
+  if (!host.trim() || knownUids.length === 0) return [];
+  const known = new Set(knownUids.map((u) => u >>> 0));
+  const prefix = `${hostOf(host.trim())}|`;
+  const out: KeptUser[] = [];
+  for (const [k, v] of Object.entries(load())) {
+    if (!k.startsWith(prefix)) continue;
+    const uid = Number(k.slice(prefix.length));
+    if (!Number.isInteger(uid) || uid <= 0 || known.has(uid >>> 0)) continue;
+    out.push({ uid: uid >>> 0, ...v });
+  }
+  return out.sort((a, b) => a.uid - b.uid);
+}
+
+/** Forget the ID kept for this console's user: the user was deleted on purpose, or the note
+ *  about it was read. */
+export function forgetAccountId(host: string, uid: number): void {
+  if (!host.trim() || !uid) return;
+  const all = load();
+  if (!(keyOf(host, uid) in all)) return;
+  delete all[keyOf(host, uid)];
+  safeSetItem(KEY, JSON.stringify(all));
+}
+
+/** What the console holds right after this app set an account ID, from the helper's answer and a
+ *  fresh read of the users:
+ *  - `user_gone`: the user it was set for is no longer in the console's list;
+ *  - `id_not_kept`: the account reads another ID (`got`), or none;
+ *  - `fine`: the user is there and the ID is the one asked for. */
+export type IdChangeOutcome = { kind: "fine" } | { kind: "user_gone" } | { kind: "id_not_kept"; got: string };
+
+export function idChangeOutcome(
+  wanted: string,
+  /** The ID the helper read back in the same call. */
+  ackId: string | null | undefined,
+  target: { slot: number; uid?: number | null },
+  /** The users and accounts read again afterwards, or null when that read failed: then only the
+   *  helper's own answer counts. */
+  after: { users: readonly { uid: number }[]; slots: readonly { slot: number; id: string }[] } | null,
+): IdChangeOutcome {
+  if (after && target.uid && after.users.length > 0) {
+    const uid = target.uid >>> 0;
+    if (!after.users.some((u) => u.uid >>> 0 === uid)) return { kind: "user_gone" };
+  }
+  if (!sameAccountId(ackId, wanted)) return { kind: "id_not_kept", got: ackId ?? "" };
+  const row = after?.slots.find((x) => x.slot === target.slot);
+  if (row && !sameAccountId(row.id, wanted)) return { kind: "id_not_kept", got: row.id };
+  return { kind: "fine" };
+}

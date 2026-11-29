@@ -153,7 +153,7 @@ export function humanizePs5Error(
   // The console refused the registration with "a pairing is pending" (rp_regist.rs), also when
   // Enable Remote Play on its own screen is not on, whatever the registry says: unpairing and
   // pairing again changes nothing, so the step is on the console.
-  if (/80108b03/i.test(raw)) return te("err_pair_pending");
+  if (isPairPending(raw)) return te("err_pair_pending");
 
   // ─── Source / local filesystem ─────────────────────────────────────
   // "can't read source folder: /Users/me/game" — the engine failed to
@@ -753,4 +753,9 @@ export function humanizePs5Error(
   if (m) return te("err_payload_rejected", { reason: m[1] });
 
   return raw;
+}
+
+/** The console refused a pairing with 80108b03: Remote Play is not ready for the user on it. */
+export function isPairPending(raw: string): boolean {
+  return /80108b03/i.test(raw);
 }
