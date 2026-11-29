@@ -100,7 +100,8 @@ export const RULES = [
   { pattern: "payload/src/backup.c", lanes: ["payload", "ctest", "client"] },
   { pattern: "payload/**", lanes: ["payload", "ctest"] },
   // The tailnet core: the helper links it (payload), and so does the engine (ps5upload-tailnet).
-  { pattern: "tailnet/**", lanes: ["payload", "engine", "desktop", "android"] },
+  // PS5Upload Play compiles its TLS roots from tailnet/src (apps/play/Makefile, TLS_INC).
+  { pattern: "tailnet/**", lanes: ["payload", "engine", "desktop", "android", "play"] },
 
   // The desktop shell; Android builds the same crate, and the client's tests read its CSP
   // (tauri.conf.json) and its commands (browserInvokeCoverage, bgWork).
@@ -117,6 +118,10 @@ export const RULES = [
   // The site's guest and pad pages are the engine's, byte for byte (check-embedded-pages.mjs).
   { pattern: "site/join/**", lanes: ["client"] },
   { pattern: "site/pad/**", lanes: ["client"] },
+  // The Rooms page is built from client/src/rooms and checked the same way.
+  { pattern: "site/rooms/**", lanes: ["client"] },
+  // The engine's built-in hub serves the Share page (builtin_hub.rs embeds it and tests it).
+  { pattern: "site/share/**", lanes: ["engine"] },
   // The website and its scripts: version-sync runs site-i18n.mjs on every change.
   { pattern: "site/**", lanes: [] },
   { pattern: "scripts/site-*", lanes: ["scripts"] },
