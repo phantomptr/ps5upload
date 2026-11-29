@@ -112,6 +112,7 @@ import { PictureOffPlaceholder } from "./PictureHere";
 import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
 import { streamErrorFor, streamErrorMessage } from "./streamErrors";
+import { RefusalHints } from "./RefusalHints";
 import { RpBlockerNotice, RpBlockerPhase } from "./RpBlockers";
 import { RpKeyboardBox } from "./RpKeyboardBox";
 import { RpPasscodeBox } from "./RpPasscodeBox";
@@ -2016,6 +2017,10 @@ export function StreamPanel({
             ) : undefined
           }
         >
+          {/* A refusal: what the app knows to check first (#1016); the code stays below. */}
+          {errorHere.code === "refused" && profile && (
+            <RefusalHints host={profile.host} name={profile.name || profile.host} onRetry={() => void start()} />
+          )}
           {/* The console's words are in the title already. */}
           {streamErrorHelp(tr, errorHere) ?? (errorHere.code === "console_ended" ? null : errorHere.detail)}
         </Callout>
