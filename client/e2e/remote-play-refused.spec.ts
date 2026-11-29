@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const LIVING = { id: "p1", name: "Living room", host: "192.168.1.100" };
 const BEDROOM = { id: "p2", name: "Bedroom", host: "192.168.1.101" };
-const keys = { wake_regist_key: "00112233", wake_rp_key: "00112233445566778899aabbccddeeff" };
+const keys = { wake_regist_key: "00112233", wake_rp_key: "00".repeat(16) };
 const helperUp = { command_count: 1, instance_id: 1, prior_instance: "clean", ps5_kernel: "r1/13.60", ucred_elevated: true, version: "13.0.7" };
 
 /** Play with `consoles` saved (the first selected) and `up` the ones whose helper answers. The
