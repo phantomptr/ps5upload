@@ -3430,7 +3430,11 @@ can (see "How do I set Play up?"):
 1. **Sign in to a user on the PS5.** If the user has a login passcode, the app asks for it when
    the PS5 does (see "My PS5 profile has a passcode").
 2. **Give that user an account ID.** A PSN-linked user has one; an offline user gets one in
-   Accounts › Users (write it down: saves made afterwards are tied to it).
+   Accounts › Users (write it down: saves made afterwards are tied to it). **On a region-locked
+   or language-locked console (for example a Japan model), first switch the PS5 back to the
+   language it was sold with**, and keep it there for this step and the next: changing a user's
+   account information in another language can make the PS5 remove that user (see "Pairing
+   refused (80108b03) on a console whose language was changed").
 3. **Sign the account in to PlayStation Network (offline)** if the console's own Remote Play
    setting is greyed out (see "The PS5 won't let me turn on its own Remote Play setting"), then restart the PS5.
 4. **Turn Remote Play on**: Settings › System › Remote Play. The app can switch it on, and on
@@ -3516,18 +3520,25 @@ from **Payloads** instead (Undo works there too, but nothing is kept unless the 
 the sign-in).
 
 **Q: Pairing refused (80108b03) on a console whose language was changed.**
-If pairing in Play › Set up says "The PS5 refused the pairing (80108b03)" and the user you set up
-keeps vanishing from the PS5, or its account ID is gone again, check the console's system
-language. This is known from a Japan model whose language had been changed with a plugin: every
-time an account ID was set for a user, the PS5 removed that user, so there was nobody to pair
-with. The app only writes the account ID and the account's active state; removing the user is
-the console's own doing. What worked there: switch the PS5 back to the language it was sold
-with, create or pick the user again on the PS5, set the account ID again (Accounts › Users, or
-step 3 of Play › Set up), run the offline sign-in and restart, then pair. Afterwards you may be
-able to change the language back; that part is not confirmed. The app tells you when it sees
-this: Accounts and Play › Set up show a note when a user it set an ID for is no longer on the
-PS5, and say so when the PS5 did not keep the ID. Other models sold for one region may behave
-the same way; only the Japan case has been reported.
+**Change a user's account information only while the PS5 is in the language it was sold with.**
+On a console locked to a region or a language (reported on a Japan model whose system language
+had been changed with a plugin), changing account information in another language makes the PS5
+remove that user: setting the account ID, and the offline sign-in, both count. With the user gone
+there is nobody to pair with, so Play › Set up says "The PS5 refused the pairing (80108b03)", or
+the user you set up keeps vanishing, or its account ID is gone again.
+
+What to do:
+1. Switch the PS5 back to its original language (Settings › Language, or the plugin you used).
+2. Create or pick the user again on the PS5.
+3. Set the account ID again (Accounts › Users, or step 3 of Play › Set up), run the offline
+   sign-in if you need it, and restart the PS5.
+4. Pair.
+
+The reporter could change the language back afterwards and keep playing; do any later change to
+the account (a new ID, another sign-in) in the original language again. The app only writes the
+account ID and the account's active state; removing the user is the console's own doing. The app
+tells you when it sees this: Accounts and Play › Set up show a note when a user it set an ID for
+is no longer on the PS5, and say so when the PS5 did not keep the ID.
 
 **Q: After signing in from Accounts, the PS5 asks to "Temporarily Disable PS5 Console
 Restrictions" before games open.**
