@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The engine embeds two built pages, committed as files: join_page.html (Play Together guests)
+// The engine embeds two built pages, committed as files: join_page.html (Play Together guests,
+// with its other languages in join_lang/)
 // and pad_page.html (the phone controller). The website carries a copy of each too,
 // site/join/index.html and site/pad/index.html, where internet links open. A source or translation edit without a
 // rebuild passes every other check and never reaches a phone, so this rebuilds them and fails if a
@@ -12,14 +13,16 @@ import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const pages = [
-  ["build:join", ["engine/crates/ps5upload-engine/src/join_page.html", "site/join/index.html"]],
+  // The guest page, and its other languages a small file each beside it (13.0.8): the engine's
+  // folder and the website's, the same files.
+  ["build:join", ["engine/crates/ps5upload-engine/src/join_page.html", "site/join/index.html"], ["engine/crates/ps5upload-engine/src/join_lang", "site/join/lang"]],
   ["build:pad", ["engine/crates/ps5upload-engine/src/pad_page.html", "site/pad/index.html"]],
   // The website's Rooms page (Play Rooms, 13.0.0): the site only, no engine copy.
   ["build:rooms", ["site/rooms/index.html"]],
 ];
 
 const stale = [];
-for (const [script, files] of pages) {
+for (const [script, files, dirs = []] of pages) {
   const before = files.map((f) => {
     const abs = path.join(repoRoot, f);
     return [f, abs, fs.existsSync(abs) ? fs.statSync(abs) : null];
@@ -40,6 +43,22 @@ for (const [script, files] of pages) {
     if (!tracked || diff.status !== 0) stale.push([script, file]);
     // Same bytes: keep the old time, or cargo recompiles the engine crate after every check.
     else if (stat) fs.utimesSync(abs, stat.atime, stat.mtime);
+  }
+  // A folder of outputs: anything changed, added or gone in it.
+  for (const dir of dirs) {
+    const st = spawnSync("git", ["status", "--porcelain", "--", dir], { cwd: repoRoot, encoding: "utf8" });
+    if (st.status !== 0 || st.stdout.trim()) stale.push([script, dir]);
+  }
+  if (dirs.length > 1) {
+    const list = (d) => fs.readdirSync(path.join(repoRoot, d)).sort();
+    const [first, ...rest] = dirs;
+    for (const d of rest) {
+      const same = list(d).join() === list(first).join() && list(first).every((f) => fs.readFileSync(path.join(repoRoot, first, f)).equals(fs.readFileSync(path.join(repoRoot, d, f))));
+      if (!same) {
+        process.stderr.write(`embedded pages: ${d} differs from ${first}\n`);
+        process.exit(1);
+      }
+    }
   }
   // Every output of one build is the same page.
   const [first, ...rest] = files.map((f) => fs.readFileSync(path.join(repoRoot, f)));
