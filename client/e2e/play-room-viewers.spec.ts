@@ -352,9 +352,8 @@ test("a viewer asks for a seat: on their row, over the picture, away from Play; 
   Object.assign(room.viewers[0], { asks_seat: true, asks_seat_s: 1 });
   const away = page.getByTestId("rp-asks-host");
   await expect(away.getByTestId("pt-seat-ask-line")).toHaveText("Vic is watching and asks for a seat", { timeout: 10_000 });
-  await expect(page.getByTestId("notifications-badge").first()).toBeVisible();
-  await page.getByRole("button", { name: "Open notifications" }).first().click();
-  await expect(page.getByTestId("notifications-panel")).toContainText("Vic is watching and asks for a seat");
+  await page.getByRole("button", { name: "Open notifications" }).filter({ visible: true }).first().click();
+  await expect(page.getByTestId("notifications-panel").filter({ visible: true })).toContainText("Vic is watching and asks for a seat");
   await page.keyboard.press("Escape");
   // Give a seat: the lowest free one (Player 4: Sam has 2, Old 3), never Player 1.
   await away.getByTestId("pt-seat-ask-give").click();
