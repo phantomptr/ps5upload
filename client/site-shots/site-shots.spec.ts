@@ -2,6 +2,19 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { shotsVersion } from "./shotsVersion";
 
+/** The guest page's other languages, beside it as the engine and the website serve them
+ *  (vite.join.config.ts: the page carries English, …/join/lang/<code>.json the rest). */
+const serveJoinLangs = (page: Page) =>
+  page.route("**/join/lang/*.json", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    try {
+      const body = readFileSync(new URL(`../../site/join/lang/${name}`, import.meta.url), "utf8");
+      return route.fulfill({ contentType: "application/json", body });
+    } catch {
+      return route.fulfill({ status: 404, body: "" });
+    }
+  });
+
 // The website's screenshots (site/assets/shots), taken from the real app against a made-up
 // console: fictional games with drawn covers (make-art.py), a drawn game picture for the stream,
 // a generic console name, user and address. No real console, account, game or file appears.
@@ -1311,6 +1324,7 @@ for (const lang of LANGS) {
       test(`a friend's phone (${theme})`, async ({ page }) => {
         const html = readFileSync(new URL("../../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url), "utf8");
         await page.route("**/join", (route) => route.fulfill({ contentType: "text/html", body: html }));
+        await serveJoinLangs(page);
         await page.addInitScript(
           ([lang, theme]) => {
             const ls = window.localStorage;
@@ -1392,6 +1406,7 @@ for (const lang of LANGS) {
         test(`a friend's internet invite, in a phone browser`, async ({ page }) => {
           const html = readFileSync(new URL("../../site/join/index.html", import.meta.url), "utf8");
           await page.route("**/join/", (route) => route.fulfill({ contentType: "text/html", body: html }));
+          await serveJoinLangs(page);
           await page.addInitScript(
             ([lang]) => {
               window.localStorage.setItem("ps5upload.lang", lang);
