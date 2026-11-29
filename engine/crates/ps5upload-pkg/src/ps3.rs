@@ -158,7 +158,18 @@ fn read_meta<R: Read + Seek>(r: &mut R, raw: &[u8; 128]) -> Meta {
     if r.seek(SeekFrom::Start(off)).is_err() {
         return m;
     }
-    let n = r.read(&mut buf).unwrap_or(0);
+    // Until the buffer is full or the file ends: one `read` may give less than is there (a
+    // file on a server, a package split in parts), and the entries cut off were then missing,
+    // so an update read as the game.
+    let mut n = 0usize;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
     buf.truncate(n);
     let mut at = 0usize;
     for _ in 0..count {
@@ -452,6 +463,33 @@ mod tests {
         assert_eq!((p.kind, p.kind_confident), (Kind::Patch, true));
         assert_eq!(p.version, "2.10");
         assert!(p.kind_reason.contains("patch bit"), "{}", p.kind_reason);
+    }
+
+    /// A reader that gives a few bytes per read (a file on a server, a package in parts): the
+    /// header's metadata is still read whole. Cut off at the first read, the patch bit was
+    /// missing and the update read as the game.
+    #[test]
+    fn the_metadata_is_read_whole_from_a_reader_that_gives_little_at_a_time() {
+        struct Trickle(Cursor<Vec<u8>>);
+        impl Read for Trickle {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min(5);
+                self.0.read(&mut buf[..n])
+            }
+        }
+        impl Seek for Trickle {
+            fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+                self.0.seek(to)
+            }
+        }
+        let pkg = build_debug_pkg_meta(
+            &sfo(&[("CATEGORY", "HG"), ("TITLE", "flOw"), ("VERSION", "01.00")]),
+            Some((0x05, 0x5e, 0x0210)),
+        );
+        let size = pkg.len() as u64;
+        let p = parse_ps3(&mut Trickle(Cursor::new(pkg)), size).unwrap();
+        assert_eq!((p.kind, p.kind_confident), (Kind::Patch, true));
+        assert_eq!(p.version, "2.10");
     }
 
     #[test]

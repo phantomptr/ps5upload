@@ -2493,7 +2493,10 @@ pub fn write(
     let signature = mt_wrap(public_key(3), &whole_head);
     body[0x1000..0x1100].copy_from_slice(&signature);
     write_at(out, 0, &body)?;
-    out.flush()?;
+    // On the drive before the package is read back and named: `File::flush` does nothing, and
+    // a write the system only reports late (a full or failing drive, a network share) then
+    // went unseen, leaving a package under its name that was not all there.
+    out.sync_all()?;
 
     // What the package reads back as: the image's files, then the container's.
     for (f, file) in inner.tree.files.iter().enumerate() {

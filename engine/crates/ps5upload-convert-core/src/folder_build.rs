@@ -266,7 +266,28 @@ fn copy_file(
     out.flush().map_err(|e| format!("{path}: {e}"))?;
     #[cfg(target_env = "ps5")]
     out.finish().map_err(|e| format!("{path}: {e}"))?;
+    #[cfg(not(target_env = "ps5"))]
+    settle_file(&mut out, size).map_err(|e| format!("{path}: {e}"))?;
     Ok(())
+}
+
+/// Files this size and up are made durable when they are closed.
+#[cfg(not(target_env = "ps5"))]
+const SYNC_FROM: u64 = 1 << 20;
+
+/// A written file, before it counts as written: one of [`SYNC_FROM`] bytes or more is synced,
+/// and a sync that fails fails the build. `File::flush` does nothing, the read-back that
+/// follows is answered from memory, and a write the system only reports late (a full or
+/// failing drive, a share that went away) was then never seen: the folder was reported done
+/// with files that were not all on the drive. Smaller files are left to the system: a game
+/// can hold a hundred thousand of them, a sync of each costs milliseconds on a hard disk, and
+/// nearly all of a game's bytes are in its large files.
+#[cfg(not(target_env = "ps5"))]
+fn settle_file(out: &mut dyn crate::safe_write::Durable, size: u64) -> std::io::Result<()> {
+    if size < SYNC_FROM {
+        return Ok(());
+    }
+    crate::safe_write::sync(out)
 }
 
 /// The most files of a written folder read back at once. A few readers keep a fast drive busy
@@ -1168,6 +1189,41 @@ pub fn extract_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large file is synced before it counts as written, and a sync that fails (a write the
+    /// system reports late: a full or failing drive) fails it; it used to pass unseen. A small
+    /// file is left to the system.
+    #[test]
+    fn a_large_file_is_synced_and_a_failed_sync_fails_it() {
+        struct Drive {
+            syncs: u32,
+            full: bool,
+        }
+        impl crate::safe_write::Durable for Drive {
+            fn sync_data(&mut self) -> std::io::Result<()> {
+                self.syncs += 1;
+                if self.full {
+                    return Err(std::io::Error::other("no space left on the drive (test)"));
+                }
+                Ok(())
+            }
+        }
+        let mut ok = Drive {
+            syncs: 0,
+            full: false,
+        };
+        settle_file(&mut ok, SYNC_FROM - 1).unwrap();
+        assert_eq!(ok.syncs, 0);
+        settle_file(&mut ok, SYNC_FROM).unwrap();
+        assert_eq!(ok.syncs, 1);
+        let mut full = Drive {
+            syncs: 0,
+            full: true,
+        };
+        let e = settle_file(&mut full, 8 << 20).unwrap_err();
+        assert!(e.to_string().contains("no space left"), "{e}");
+        settle_file(&mut full, 10).unwrap();
+    }
     use crate::image_build::{self, ImageFormat};
     use ps5upload_fpkg::source::{FolderSource, SourceFile};
     use std::sync::Arc;
