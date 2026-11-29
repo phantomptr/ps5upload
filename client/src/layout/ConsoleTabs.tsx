@@ -397,7 +397,8 @@ export default function ConsoleTabs() {
       ref={stripRef}
       // relative: each tab's screen-reader label is placed absolutely; held here it scrolls with
       // the strip and is cut off by it, rather than sitting past the screen's right edge (#856).
-      className="fade-x relative flex min-w-0 items-center gap-2 overflow-x-auto px-1 py-1.5"
+      // select-none: dragging a tab must not select the tabs' names.
+      className="fade-x relative flex min-w-0 select-none items-center gap-2 overflow-x-auto px-1 py-1.5"
       data-console-strip=""
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
