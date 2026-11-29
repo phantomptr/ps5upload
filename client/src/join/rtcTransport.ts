@@ -300,11 +300,13 @@ export function resetPrejoin(): void {
 
 /** The WebSocket-shaped transport for an internet invite. Each instance is one attempt. */
 /** The session's hello after a let-in knock: it resumes the seat the engine holds (`token`), as
- *  join_net/lobby.rs says; any other message goes as it is. */
+ *  join_net/lobby.rs says; any other message goes as it is. A token the session kept from before
+ *  (a dropped connection knocking again, a place saved by an earlier page) is replaced: the
+ *  engine gave that place up when it seated this knock (join.rs seat_guest), and would refuse it. */
 export function withKnockToken(text: string, token: string): string {
   try {
     const m = JSON.parse(text) as { hello?: Record<string, unknown> };
-    if (!m || typeof m !== "object" || !m.hello || typeof m.hello !== "object" || m.hello.resume) return text;
+    if (!m || typeof m !== "object" || !m.hello || typeof m.hello !== "object") return text;
     return JSON.stringify({ ...m, hello: { ...m.hello, resume: token } });
   } catch {
     return text;

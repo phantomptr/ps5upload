@@ -1,8 +1,8 @@
 import { useState } from "react";
 
 import { useTr } from "../state/lang";
-import { parseJoinLink, type Ps5Target } from "../lib/joinProtocol";
-import { freshInvite, freshTarget, saveInvite, sendToPs5, SITE, type HandoffResult, type SavedInvite } from "./ps5Handoff";
+import type { Ps5Target } from "../lib/joinProtocol";
+import { freshInvite, freshTarget, handoffLink, saveInvite, sendToPs5, SITE, type HandoffResult, type SavedInvite } from "./ps5Handoff";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -84,7 +84,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
                 data-testid="ps5-link"
               />
             </label>
-            <button type="submit" disabled={busy || !parseJoinLink(text)?.invite} className={BUTTON} data-testid="ps5-paste-send">
+            <button type="submit" disabled={busy || !handoffLink(text)} className={BUTTON} data-testid="ps5-paste-send">
               {tr("join_ps5_play", undefined, "Play on my PS5")}
             </button>
           </form>

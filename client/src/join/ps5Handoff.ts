@@ -4,7 +4,7 @@
 // leaves. Either order works: the page keeps the last invite opened on this phone for 30 minutes
 // and a scanned PS5 for 10.
 
-import { parseJoinLink, parsePs5Fragment, type Ps5Target } from "../lib/joinProtocol";
+import { parseJoinLink, parsePs5Fragment, type JoinLink, type Ps5Target } from "../lib/joinProtocol";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { hubSocketUrl } from "./rtcTransport";
 
@@ -50,10 +50,17 @@ export function freshTarget(now = Date.now()): Ps5Target | null {
   return parsePs5Fragment(new URLSearchParams({ ps5: String(v!.room), t: String(v!.t), hub: String(v!.hub) }).toString());
 }
 
-/** Remembers an invite link opened on this phone; null when it is not one. */
-export function saveInvite(link: string, now = Date.now()): SavedInvite | null {
+/** A link PS5Upload Play takes from a phone: an invite, or a Play Room from the Rooms page (no
+ *  key: the app knocks on its lobby). Null for anything else. */
+export function handoffLink(link: string): JoinLink | null {
   const j = parseJoinLink(link);
-  if (!j?.invite) return null;
+  return j && (j.invite || j.room) ? j : null;
+}
+
+/** Remembers an invite link (or a room's) opened on this phone; null when it is not one. */
+export function saveInvite(link: string, now = Date.now()): SavedInvite | null {
+  const j = handoffLink(link);
+  if (!j) return null;
   const inv = { link: link.trim(), name: j.name };
   safeSetItem(INVITE_KEY, JSON.stringify({ ...inv, at: now }));
   return inv;
@@ -62,15 +69,16 @@ export function saveInvite(link: string, now = Date.now()): SavedInvite | null {
 /** The invite opened on this phone in the last 30 minutes, or null. */
 export function freshInvite(now = Date.now()): SavedInvite | null {
   const v = load(INVITE_KEY);
-  if (!fresh(v, INVITE_FRESH_MS, now) || typeof v!.link !== "string" || !parseJoinLink(v!.link)?.invite) return null;
+  if (!fresh(v, INVITE_FRESH_MS, now) || typeof v!.link !== "string" || !handoffLink(v!.link)) return null;
   return { link: v!.link, name: typeof v!.name === "string" && v!.name ? v!.name : null };
 }
 
-/** Only the default hub, or the invite's own: a made-up QR code must not get links sent to
- *  any server it names. */
+/** Only the default hub, or the link's own (an invite's, a room's): a made-up QR code must not
+ *  get links sent to any server it names. */
 export function hubAllowed(target: Ps5Target, link: string): boolean {
   const hub = target.hub.toLowerCase();
-  return hub === DEFAULT_HUB || hub === parseJoinLink(link)?.net?.hub.toLowerCase();
+  const j = parseJoinLink(link);
+  return hub === DEFAULT_HUB || hub === j?.net?.hub.toLowerCase() || hub === j?.room?.hub.toLowerCase();
 }
 
 /** `hint`: no PS5 to send to (or a hub it may not use): scan the TV's code. */
