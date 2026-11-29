@@ -264,18 +264,42 @@ impl Lane {
 /// Run a Workshop job's work on a thread of its own, joined before this returns. The caller's
 /// thread (a shared pool thread, usually) is never lowered: a lowered thread could not always
 /// be raised again (Linux needs a privilege to undo a nice), and the pool runs other work next.
+///
+/// When the system has no thread to give (a container's process limit, memory), the work runs
+/// on the caller's thread instead, at its own priority. It used to panic there, before the
+/// work began: the job, already listed as running, then never ended, and its queue waited on
+/// it until the engine was restarted.
 pub fn on_job_thread<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    on_job_thread_or_here(work, true)
+}
+
+/// `threads`: false stands in for a system with no thread to give (tests).
+fn on_job_thread_or_here<R: Send>(work: impl FnOnce() -> R + Send, threads: bool) -> R {
+    // Shared, so the work is still here to run when the thread could not start.
+    let work = Mutex::new(Some(work));
+    let take = || work.lock().unwrap_or_else(|e| e.into_inner()).take();
     std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .name("workshop-job".into())
-            .spawn_scoped(s, || {
-                Lane(true).enter();
-                work()
-            })
-            .expect("start the Workshop job's thread")
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        let on_thread = || {
+            Lane(true).enter();
+            take().map(|w| w())
+        };
+        let started = if threads {
+            std::thread::Builder::new()
+                .name("workshop-job".into())
+                .spawn_scoped(s, on_thread)
+        } else {
+            let _ = on_thread;
+            Err(std::io::Error::other("no thread to give"))
+        };
+        match started {
+            Ok(job) => job
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => None,
+        }
     })
+    .or_else(|| take().map(|w| w()))
+    .expect("the job's work runs once")
 }
 
 /// Bring the current thread's priority in line with [`gentle`]: background while it is on (for
@@ -413,6 +437,25 @@ mod os {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
+
+    /// A job whose thread cannot start still runs (on the caller's thread), once: it used to
+    /// panic before its work began, and the job stayed "running" for ever.
+    #[test]
+    fn a_job_whose_thread_cannot_start_still_runs() {
+        let runs = AtomicU64::new(0);
+        let work = || {
+            runs.fetch_add(1, Ordering::Relaxed);
+            std::thread::current().id()
+        };
+        assert_eq!(
+            on_job_thread_or_here(work, false),
+            std::thread::current().id()
+        );
+        assert_eq!(runs.load(Ordering::Relaxed), 1);
+        // The usual way: a thread of its own.
+        assert_ne!(on_job_thread(work), std::thread::current().id());
+        assert_eq!(runs.load(Ordering::Relaxed), 2);
+    }
 
     /// The gentle switch is process-wide; tests that flip it take turns.
     pub(crate) fn switch_lock() -> std::sync::MutexGuard<'static, ()> {

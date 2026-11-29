@@ -9,7 +9,9 @@
 
 use std::time::{Duration, Instant};
 
-/// One output: its URL (with the key in it) and its muxer ("flv", or "mpegts" for SRT).
+/// One output and its muxer ("flv", or "mpegts" for SRT). A destination's has the site's
+/// address with the key in it; the one ffmpeg is started with has the relay's local socket
+/// instead (rp_golive.rs `ffmpeg_command`), except for SRT.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Output {
     pub url: String,

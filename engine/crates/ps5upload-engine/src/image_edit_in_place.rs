@@ -1393,7 +1393,7 @@ pub(crate) async fn check_handler(
         )
         .into_response();
     }
-    if let Some(why) = other_job_reads(&state, &image) {
+    if let Some(why) = other_job_reads(&state, &image).await {
         return axum::Json(CheckResp {
             in_place: false,
             reason: Some(why),
@@ -1418,11 +1418,33 @@ pub(crate) async fn check_handler(
 
 /// Why another running Workshop job keeps `image` from being edited: it reads the image, a
 /// folder holding it, or something inside it.
-fn other_job_reads(state: &crate::AppState, image: &Path) -> Option<String> {
+///
+/// The job list's lock is let go before any path is resolved, and the resolving runs off the
+/// request threads: on a sleeping disk or a stalled network mount it takes as long as the disk
+/// does, and every job's progress and every `/api/jobs` answer waits on that lock.
+async fn other_job_reads(state: &crate::AppState, image: &Path) -> Option<String> {
+    let runs = running_runs(state);
+    let image = image.to_path_buf();
+    tokio::task::spawn_blocking(move || reads_among(&runs, &image, key))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The Workshop runs going now. The job list is locked only while they are picked out.
+fn running_runs(state: &crate::AppState) -> Vec<crate::workshop_api::Run> {
     let jobs = state.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    let runs = crate::workshop_api::live_runs(|id| {
+    crate::workshop_api::live_runs(|id| {
         matches!(jobs.get(&id), Some(crate::JobState::Running { .. }))
-    });
+    })
+}
+
+/// [`other_job_reads`] among `runs`, with `key` resolving a path.
+fn reads_among(
+    runs: &[crate::workshop_api::Run],
+    image: &Path,
+    key: impl Fn(&Path) -> PathBuf,
+) -> Option<String> {
     let me = key(image);
     runs.iter()
         .find(|run| {
@@ -1448,7 +1470,7 @@ pub(crate) async fn start(
 ) -> axum::response::Response {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
-    if let Some(why) = other_job_reads(&state, &image) {
+    if let Some(why) = other_job_reads(&state, &image).await {
         return crate::json_err(StatusCode::CONFLICT, why).into_response();
     }
     let planned = tokio::task::spawn_blocking(move || {
@@ -1616,6 +1638,40 @@ mod tests {
     use super::*;
     use ps5upload_fpkg::source::FolderSource;
     use std::sync::atomic::AtomicUsize;
+
+    /// Resolving the paths of the running jobs (as slow as the disk they are on) happens with
+    /// the job list unlocked: every job's progress and `/api/jobs` wait on that lock.
+    #[test]
+    fn the_job_list_is_not_locked_while_paths_are_resolved() {
+        let (events_tx, _rx) = tokio::sync::broadcast::channel(4);
+        let state = crate::AppState {
+            jobs: Default::default(),
+            default_ps5_addr: "127.0.0.1".to_string(),
+            events_tx,
+        };
+        let _picked = running_runs(&state);
+        let runs = vec![crate::workshop_api::Run {
+            job_id: "j".into(),
+            kind: "image",
+            source: "/games/folder".into(),
+            started_at_ms: 1,
+        }];
+        let resolved = AtomicUsize::new(0);
+        let key = |p: &Path| {
+            assert!(state.jobs.try_lock().is_ok(), "the job list is locked");
+            resolved.fetch_add(1, Ordering::Relaxed);
+            p.to_path_buf()
+        };
+        // An image inside a folder a job reads, the folder of an image a job reads, and neither.
+        let why = reads_among(&runs, Path::new("/games/folder/a.exfat"), key).unwrap();
+        assert!(
+            why.contains("/games/folder") && why.contains("image"),
+            "{why}"
+        );
+        assert!(reads_among(&runs, Path::new("/games"), key).is_some());
+        assert!(reads_among(&runs, Path::new("/games/other.exfat"), key).is_none());
+        assert_eq!(resolved.load(Ordering::Relaxed), 6);
+    }
 
     /// A folder under the system temp dir, removed on drop.
     struct Scratch(PathBuf);

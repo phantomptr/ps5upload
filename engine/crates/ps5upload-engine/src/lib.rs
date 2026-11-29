@@ -13490,6 +13490,41 @@ fn spawn_drain_ceiling() {
     });
 }
 
+/// How long a stopping engine waits for its resumable image builds to save where they are.
+/// Inside [`DRAIN_CEILING`], which ends the process whatever is still going.
+const SAVE_AT_STOP: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// What a stopping engine does about its running jobs: waits, at most `limit`, for the
+/// resumable image builds that are writing (`saving` says how many) to make what they wrote
+/// durable and save a checkpoint there. Answers how many had not by then.
+///
+/// It does not wait for jobs to finish. A conversion can take hours more, and the engine has
+/// let its port go by now: nothing could show the job or stop it, the app's next engine would
+/// know nothing of it, and that engine clears unfinished outputs it does not know as leftovers
+/// (or goes on from the same checkpoint, writing the same file). Nor does it cancel them: a
+/// cancelled build removes its partial output, which is exactly what must be kept. So a build
+/// that can be gone on from saves its place and stops, and the others end with the process, as
+/// they do when it is killed. The engine never outlives its parent by more than the drain.
+fn save_running_builds(limit: std::time::Duration, saving: impl Fn() -> usize) -> usize {
+    let end = std::time::Instant::now() + limit;
+    loop {
+        let left = saving();
+        if left == 0 || std::time::Instant::now() >= end {
+            return left;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The jobs running now.
+fn running_job_count(jobs: &Mutex<HashMap<Uuid, JobState>>) -> usize {
+    jobs.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .filter(|j| matches!(j, JobState::Running { .. }))
+        .count()
+}
+
 /// Print to stderr without panicking. `eprintln!` panics when stderr is a closed pipe, which is
 /// exactly the state a dead desktop parent leaves behind (it was reading our stderr): the
 /// parent-watch thread died on its first message and the engine lived on, holding its port.
@@ -13540,7 +13575,7 @@ fn spawn_parent_watcher() {
         // printed from here on may be able to stop this thread.
         trigger_shutdown();
         stderr_quiet(&format!(
-            "[engine] {why}; draining in-flight requests then exiting"
+            "[engine] {why}; finishing open requests and saving resumable builds, then exiting"
         ));
         // Belt-and-braces watchdog: if axum's graceful-shutdown drain takes
         // longer than 10 seconds (e.g. a stuck pkg-host range read), hard-exit
@@ -13779,6 +13814,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     }
 
     let state_jobs_for_presence = state.jobs.clone();
+    let jobs_at_stop = state.jobs.clone();
     let sweep_installs = pkg_state.clone();
     let (app, mcp_state) = build_app_and_mcp(
         state,
@@ -13855,6 +13891,9 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
             // An open MCP subscription would hold the drain up for as long as its client stays.
             mcp_state.begin_shutdown();
             spawn_drain_ceiling();
+            // This process is on its way out, and the jobs it runs end with it. A resumable
+            // image build saves where it is first (see `save_running_builds`).
+            ps5upload_convert_core::image_build::save_and_stop();
         })
         .await
     } else {
@@ -13864,12 +13903,29 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         })
         .await
     };
+    let running = running_job_count(&jobs_at_stop);
+    if cfg.exit_on_error {
+        let unsaved = tokio::task::spawn_blocking(|| {
+            save_running_builds(SAVE_AT_STOP, ps5upload_convert_core::image_build::saving)
+        })
+        .await
+        .unwrap_or(0);
+        if running > 0 {
+            stderr_quiet(&format!(
+                "[ps5upload-engine] stopped with {running} job(s) running ({unsaved} image build(s) not saved to the last byte)"
+            ));
+        }
+    }
     ps5upload_core::events::emit(
         ps5upload_core::events::Cat::System,
         ps5upload_core::events::Level::Info,
         "engine_stop",
         None,
-        "engine stopped",
+        &if running == 0 {
+            "engine stopped".to_string()
+        } else {
+            format!("engine stopped with {running} job(s) running")
+        },
     );
     event_journal::flush_now();
     if let Err(e) = served {
@@ -17727,6 +17783,42 @@ mod no_delay_tests {
         let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
         let (io, _) = l.accept().await;
         assert!(io.nodelay().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A stopping engine waits for its resumable builds to save, and no longer than its limit:
+    /// it must never stay behind for a job.
+    #[test]
+    fn a_stopping_engine_waits_for_saves_but_never_past_its_limit() {
+        // Nothing writing: at once.
+        let t = Instant::now();
+        assert_eq!(super::save_running_builds(Duration::from_secs(5), || 0), 0);
+        assert!(t.elapsed() < Duration::from_secs(1));
+        // Two builds that save after a moment: waited for.
+        let asked = AtomicUsize::new(0);
+        let left = super::save_running_builds(Duration::from_secs(5), || {
+            2usize.saturating_sub(asked.fetch_add(1, Ordering::Relaxed) / 3)
+        });
+        assert_eq!(left, 0);
+        assert!(asked.load(Ordering::Relaxed) >= 7);
+        // One that never does (a disk that hangs): given up on at the limit.
+        let t = Instant::now();
+        assert_eq!(
+            super::save_running_builds(Duration::from_millis(200), || 1),
+            1
+        );
+        let took = t.elapsed();
+        assert!(
+            took >= Duration::from_millis(200) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+        // The whole stop stays inside the ceiling that ends the process.
+        assert!(super::SAVE_AT_STOP < super::DRAIN_CEILING);
     }
 }
 

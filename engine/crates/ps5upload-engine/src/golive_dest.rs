@@ -11,7 +11,8 @@
 //! GCM) with a per-install key in `<data>/stream-destinations.key` (readable by this user only),
 //! the same way saved connections keep their passwords (remote/store.rs). The API never returns
 //! a key: a destination shows its last four characters. Nothing logs one; ffmpeg's output is
-//! scrubbed of them (rp_golive.rs `redact`).
+//! scrubbed of them (rp_golive.rs `redact`), and ffmpeg itself is not given one for an RTMP(S)
+//! site (golive_native/relay.rs).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

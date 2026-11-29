@@ -91,11 +91,27 @@ pub(crate) fn forget_unpack(root: &Path) {
         .remove(root);
 }
 
-/// The noted runs still going, by `running`; the others are forgotten. Oldest first.
+/// How long a noted run is kept before its job shows as running. A run is noted just before
+/// its job is listed: a look in between used to forget it for good, and the Convert screen
+/// could then not find the conversion again, nor could "is this source in use" see it.
+const NOTED_GRACE_MS: u64 = 30_000;
+
+/// The noted runs still going, by `running`; the others are forgotten (one noted a moment ago
+/// is kept, not listed: its job is about to start). Oldest first.
 pub(crate) fn live_runs(running: impl Fn(Uuid) -> bool) -> Vec<Run> {
+    live_runs_at(running, crate::now_ms())
+}
+
+fn live_runs_at(running: impl Fn(Uuid) -> bool, now_ms: u64) -> Vec<Run> {
     let mut g = runs().lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|id, _| running(*id));
-    let mut out: Vec<Run> = g.values().cloned().collect();
+    let mut out = Vec::new();
+    g.retain(|id, run| {
+        if running(*id) {
+            out.push(run.clone());
+            return true;
+        }
+        now_ms.saturating_sub(run.started_at_ms) < NOTED_GRACE_MS
+    });
     out.sort_by_key(|r| r.started_at_ms);
     out
 }
@@ -245,6 +261,30 @@ pub(crate) async fn resume_job(UrlPath(id): UrlPath<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A look at the runs between a run being noted and its job being listed does not forget
+    /// the run; one whose job never started is forgotten later.
+    #[test]
+    fn a_run_noted_before_its_job_is_listed_is_not_forgotten() {
+        let id = Uuid::new_v4();
+        let never = Uuid::new_v4();
+        note_run(id, "image", Path::new("/games/CUSA00001"));
+        note_run(never, "image", Path::new("/games/CUSA00002"));
+        let now = crate::now_ms();
+        let mine = |v: &[Run]| {
+            v.iter()
+                .filter(|r| r.job_id == id.to_string() || r.job_id == never.to_string())
+                .count()
+        };
+        // Not running yet: not listed, and still known.
+        assert_eq!(mine(&live_runs_at(|_| false, now)), 0);
+        assert_eq!(mine(&live_runs_at(|i| i == id, now)), 1);
+        // Long after: the one that never started is gone, the running one stays.
+        let later = now + NOTED_GRACE_MS + 1;
+        assert_eq!(mine(&live_runs_at(|i| i == id, later)), 1);
+        assert_eq!(mine(&live_runs_at(|i| i == id || i == never, later)), 1);
+        assert_eq!(mine(&live_runs_at(|_| false, later)), 0);
+    }
 
     #[test]
     fn the_setting_round_trips_and_a_missing_file_is_off() {
