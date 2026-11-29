@@ -88,14 +88,30 @@ test("a tab is moved from its menu with the keyboard, and the order is kept", as
 test("a tab is dragged to a new place, and a plain click still switches console", async ({ page }) => {
   await open(page, [A, B, C]);
   const tab = (id: string) => page.locator(`[data-console-id="${id}"]:visible`);
+  // Where fonts are wider the last tab starts out past the strip's edge: bring it into view and
+  // press near its start, which is the part sure to be on show.
+  await tab(C.id).scrollIntoViewIfNeeded();
   const from = (await tab(C.id).boundingBox())!;
-  const to = (await tab(A.id).boundingBox())!;
+  const grab = { x: from.x + 14, y: from.y + from.height / 2 };
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ([x, y, id]) => !!document.elementFromPoint(x as number, y as number)?.closest(`[data-console-id="${id}"]`),
+        [grab.x, grab.y, C.id] as const,
+      ),
+    )
+    .toBe(true);
 
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.move(grab.x, grab.y);
   await page.mouse.down();
-  await page.mouse.move(from.x + from.width / 2 - 20, from.y + from.height / 2, { steps: 3 });
-  await page.mouse.move(to.x + 10, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.move(grab.x - 20, grab.y, { steps: 3 });
+  // The first tab's place is read now: the strip may have scrolled when the last tab was shown.
+  const to = (await tab(A.id).boundingBox())!;
+  await page.mouse.move(Math.max(to.x + 10, from.x - 400), to.y + to.height / 2, { steps: 8 });
+  await page.mouse.move(to.x + 10, to.y + to.height / 2, { steps: 4 });
   await page.mouse.up();
+  // A drag moves the tab; it does not select the tabs' names.
+  expect(await page.evaluate(() => String(window.getSelection() ?? ""))).toBe("");
 
   await expect.poll(() => shown(page)).toEqual([C.id, A.id, B.id]);
   expect(await saved(page)).toEqual([C.id, A.id, B.id]);
