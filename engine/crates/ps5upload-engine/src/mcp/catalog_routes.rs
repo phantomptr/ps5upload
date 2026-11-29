@@ -900,6 +900,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/zip/inspect/stream"),
     ("GET", "/app-icon/{name}"),
     ("GET", "/join"),
+    ("GET", "/join/lang/{name}"),
     ("GET", "/pad"),
     ("GET", "/pkg-host/link/{file}"),
     ("GET", "/pkg-host/{session}/{filename}"),
