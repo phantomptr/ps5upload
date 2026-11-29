@@ -1532,6 +1532,20 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
                 any_err = 1;
                 continue;
             }
+            /* The same file under both names (one is a link to the other, on another drive):
+             * opening the target empties the source, nothing is copied, and the source is then
+             * removed: the file was gone, exit 0. `cp` refuses this the same way. */
+            {
+                struct stat s_st, t_st;
+                if (fstat(sfd, &s_st) == 0 && stat(target, &t_st) == 0 &&
+                    s_st.st_dev == t_st.st_dev && s_st.st_ino == t_st.st_ino) {
+                    close(sfd);
+                    len = shell_appendf(&out, &cap, len,
+                                         "mv: %s and %s are the same file\n", argv[i], target);
+                    any_err = 1;
+                    continue;
+                }
+            }
             int dfd = open(target, O_WRONLY | O_CREAT | O_TRUNC,
                            sst.st_mode & 0777);
             if (dfd < 0) {
@@ -1653,6 +1667,15 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
                 if (slash0 == anc) anc[1] = '\0';
                 else if (slash0) *slash0 = '\0';
                 else snprintf(anc, sizeof(anc), ".");
+                /* The walk below only goes up as far as the text does: a relative target
+                 * ("copy", typed inside the source) ended at "." and its real ancestors were
+                 * never looked at, so the copy ran into itself until the path ran out or the
+                 * drive filled. The parent as the system resolves it has them all. */
+                {
+                    char real[PATH_MAX];
+                    if (realpath(anc, real) != NULL && strlen(real) < sizeof(anc))
+                        snprintf(anc, sizeof(anc), "%s", real);
+                }
                 int cycle = 0;
                 while (1) {
                     struct stat ast;
