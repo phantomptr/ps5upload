@@ -67,7 +67,6 @@ What's new in ps5upload, written for humans.
 - **Updates:** an update waiting to install when you quit is set up again once a Remote Play stream, a friend's game, a broadcast or a running task has ended. Before, quitting after that did not install it.
 - **Linux:** the app starts when it is opened with a file whose name is not valid Unicode.
 - **Phones:** in Play's capture settings, Find devices moves below the device list instead of squeezing it.
-- **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares: pick one place, and PS4 or PS5 (#1003).** The library was one list of everything on every drive and share. Under the search there is now a button to show all places, this PS5, one of its drives, or one share (your browser remembers it), and **All / PS4 / PS5** buttons where a place holds both. A game the scan could not tell apart shows under All only.
 - **Minion, installs and copies from a share:**
   - A scan no longer forgets games when the share drops while it reads them: the last result is kept and the scan says it failed. It used to save a "complete" list with those games missing.
@@ -82,6 +81,15 @@ What's new in ps5upload, written for humans.
   - Clean up: a scan you stopped no longer says "Nothing to clean up" or offers its half list for removal.
   - Cheats: a cheat file named in lower case shows how many cheats are on.
   - Shell: `cp -r` of a folder into itself by a short name (`cp -r /data/x copy` typed inside `/data/x`) is refused instead of filling the drive, and `mv` onto a link to the same file is refused instead of emptying it.
+- **"Engine unreachable" shown over an engine that was working, and a Restart that ended a conversion (#1002).** With many saved PS5s that are switched off, the app kept asking each of them for details, every one taking seconds to fail. The app's own check of its engine waited behind those and gave up, so the red "cannot reach its engine" message came up although the engine was fine, and its Restart button ended whatever the engine was doing. Now:
+  - The message only comes up when the engine really does not answer. If it answers while the message is up, the message says so and offers no restart.
+  - **Restart engine** (in that message and in Settings) first looks at what the engine is running. If anything is, it asks: "A conversion is running. Restarting the engine ends it." Nothing is ended unless you choose it.
+  - A PS5 that is switched off is no longer asked for its Tailscale, USB adapter, PS5Upload Play, profiles, running games or sends from other devices. Only the small "is it there" check goes on, less often after a minute for consoles other than the selected one, and everything is read again as soon as it answers.
+  - Bug reports now show who stopped or restarted the engine (the Restart button, Settings, a data reset, or the app after a crash) and what was running at that moment.
+
+## 13.0.5
+
+- **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares (#1001):**
   - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.
   - A game, its update and its add-ons are each listed under "What's here" as Game, Update or Add-on with their version. An update kept in a "backport" folder is shown as an update (with a Backport tag), not as a second copy of the game.
@@ -92,11 +100,6 @@ What's new in ps5upload, written for humans.
   - A few seconds without an answer from the engine no longer ends a conversion. The app keeps asking for three minutes, and during Verify it never stops the job, because stopping there deleted the package.
   - When the engine did stop and was started again, the message says so, instead of saying the conversion "was stopped".
   - If you have such a `.pkg.partial` from an older version: don't start another conversion into that folder with the old version (it removes the file). Update first, then open Convert.
-- **"Engine unreachable" shown over an engine that was working, and a Restart that ended a conversion (#1002).** With many saved PS5s that are switched off, the app kept asking each of them for details, every one taking seconds to fail. The app's own check of its engine waited behind those and gave up, so the red "cannot reach its engine" message came up although the engine was fine, and its Restart button ended whatever the engine was doing. Now:
-  - The message only comes up when the engine really does not answer. If it answers while the message is up, the message says so and offers no restart.
-  - **Restart engine** (in that message and in Settings) first looks at what the engine is running. If anything is, it asks: "A conversion is running. Restarting the engine ends it." Nothing is ended unless you choose it.
-  - A PS5 that is switched off is no longer asked for its Tailscale, USB adapter, PS5Upload Play, profiles, running games or sends from other devices. Only the small "is it there" check goes on, less often after a minute for consoles other than the selected one, and everything is read again as soon as it answers.
-  - Bug reports now show who stopped or restarted the engine (the Restart button, Settings, a data reset, or the app after a crash) and what was running at that moment.
 
 ## 13.0.4
 
