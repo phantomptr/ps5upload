@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 // #1011: the console tabs at the top of the window can be put in order (dragged, or moved from a
 // tab's menu), a console can be removed from its tab (after the usual question), and the "+"
-// that adds a console is there with a single console too.
+// that adds a console stays hidden with a single console, as before.
 
 const A = { id: "console-a", name: "Living room", host: "192.168.0.5" };
 const B = { id: "console-b", name: "Office", host: "192.168.0.6" };
@@ -42,13 +42,10 @@ const saved = (page: Page) =>
     KEY,
   );
 
-test("one console: its tab and the + are there", async ({ page }) => {
+test("one console: no tab strip", async ({ page }) => {
   await open(page, [A]);
-  await expect(page.getByRole("button", { name: "Add a console" }).and(page.locator(":visible"))).toBeVisible();
-  // Nothing to put in order with one console: the menu only removes.
-  await page.getByRole("button", { name: `Options for ${A.name}` }).and(page.locator(":visible")).click();
-  const menu = page.getByTestId("console-tab-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Remove"]);
+  await expect(page.getByRole("button", { name: `Options for ${A.name}` })).toHaveCount(0);
+  await expect(page.locator("[data-console-strip]")).toHaveCount(0);
 });
 
 test("a tab is moved from its menu with the keyboard, and the order is kept", async ({ page }) => {
@@ -130,8 +127,8 @@ test("a console is removed from its tab only after the question", async ({ page 
 test.describe("phone", () => {
   test.use({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
 
-  test("one console: the strip and its menu stay inside the screen", async ({ page }) => {
-    await open(page, [A]);
+  test("the strip and its menu stay inside the screen", async ({ page }) => {
+    await open(page, [A, B]);
     const wider = () =>
       page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await expect.poll(wider).toBeLessThanOrEqual(0);

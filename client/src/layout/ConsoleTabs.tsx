@@ -287,7 +287,9 @@ export default function ConsoleTabs() {
   // Nothing to show before the first console is added (the first-run screens do that). With
   // one console the strip used to stay hidden as clutter, which also hid the "+": someone with
   // one PS5 had no "add a console" at the top of the window (#1011).
-  if (profiles.length < 1 && !adding) return null;
+  // One console: no strip. It would sit in front of every single-console user to save one
+  // click on something done once; a second console is added from the Consoles page.
+  if (profiles.length < 2 && !adding) return null;
 
   const submitAdd = () => {
     const host = ip.trim();
@@ -394,9 +396,6 @@ export default function ConsoleTabs() {
       // the strip and is cut off by it, rather than sitting past the screen's right edge (#856).
       className="fade-x relative flex min-w-0 items-center gap-2 overflow-x-auto px-1 py-1.5"
       data-console-strip=""
-      // A phone screen that brings its own header (Files) hides the strip of a single console,
-      // to keep that room for the list (index.css, `html[data-screen-bar]`).
-      data-single={profiles.length === 1 && !adding ? "" : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endPress(e, true)}
