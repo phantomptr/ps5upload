@@ -7614,6 +7614,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_dualsense": "DualSense 효과",
 "rp_dualsense_blocked": "이 컴퓨터가 앱이 DualSense를 여는 것을 허용하지 않아 터치패드, 모션, 적응형 트리거가 꺼져 있습니다. 추가할 한 줄(udev 규칙)은 FAQ에 있습니다.",
 "rp_dualsense_hint": "이 컴퓨터에 DualSense가 연결되어 있으면: 적응형 트리거, USB로 연결하면 햅틱 피드백도. 다음 시작부터 적용됩니다.",
+"rp_dualsense_late": "스트림이 시작된 뒤에 DualSense를 찾았습니다. 트리거 효과와 햅틱 피드백을 쓰려면 스트림을 멈췄다가 다시 시작하세요.",
 "rp_mic_setting": "마이크 (실험적)",
 "rp_mic_setting_hint": "음성 채팅용 마이크 버튼을 추가합니다. 다음 시작부터 적용됩니다.",
 "rp_touch_controls": "화면 컨트롤러",

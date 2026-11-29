@@ -7551,6 +7551,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_dualsense": "DualSense 效果",
 "rp_dualsense_blocked": "這台電腦不允許應用程式開啟你的 DualSense，所以觸控板、體感和自適應扳機已關閉。常見問題裡有要新增的那一行（udev 規則）。",
 "rp_dualsense_hint": "這台電腦連接 DualSense 時：自適應扳機，以 USB 連接時還有觸覺回饋。下次開始時生效。",
+"rp_dualsense_late": "串流開始後才找到你的 DualSense。要使用扳機效果和觸覺回饋，請停止串流後重新開始。",
 "rp_mic_setting": "麥克風（實驗性）",
 "rp_mic_setting_hint": "新增語音聊天用的麥克風按鈕。下次開始時生效。",
 "rp_touch_controls": "螢幕控制器",

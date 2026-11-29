@@ -7551,6 +7551,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_dualsense": "Effetti DualSense",
 "rp_dualsense_blocked": "Questo computer non lascia aprire il DualSense all'app, quindi touchpad, sensori di movimento e grilletti adattivi sono spenti. Le FAQ riportano la riga da aggiungere (una regola udev).",
 "rp_dualsense_hint": "Con un DualSense collegato a questo computer: grilletti adattivi e, collegato via USB, feedback aptico. Vale dal prossimo avvio.",
+"rp_dualsense_late": "Il tuo DualSense è stato trovato dopo l'avvio dello streaming. Per avere gli effetti dei grilletti e il feedback aptico, ferma lo streaming e avvialo di nuovo.",
 "rp_mic_setting": "Microfono (sperimentale)",
 "rp_mic_setting_hint": "Aggiunge un pulsante microfono per la chat vocale. Vale dal prossimo avvio.",
 "rp_touch_controls": "Controller su schermo",

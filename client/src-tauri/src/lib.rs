@@ -716,6 +716,7 @@ pub fn run() {
             commands::pad_dualsense_triggers,
             commands::pad_dualsense_intensity,
             commands::pad_dualsense_reset,
+            commands::pad_dualsense_stats,
             commands::pad_haptics_set,
             commands::pad_haptics_push,
             // Linux: controllers read natively (WebKitGTK without libmanette sees none).

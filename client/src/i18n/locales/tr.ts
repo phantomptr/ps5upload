@@ -7604,6 +7604,7 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_dualsense": "DualSense efektleri",
 "rp_dualsense_blocked": "Bu bilgisayar uygulamanın DualSense'i açmasına izin vermiyor, bu yüzden dokunmatik yüzey, hareket ve uyarlanabilir tetikler kapalı. Eklenecek satır SSS'de var (bir udev kuralı).",
 "rp_dualsense_hint": "Bu bilgisayara bağlı bir DualSense ile: uyarlanabilir tetikler ve USB ile takılıyken dokunsal geri bildirim. Bir sonraki başlatmadan itibaren geçerlidir.",
+"rp_dualsense_late": "DualSense, yayın başladıktan sonra bulundu. Tetik efektleri ve dokunsal geri bildirim için yayını durdurup yeniden başlatın.",
 "rp_mic_setting": "Mikrofon (deneysel)",
 "rp_mic_setting_hint": "Sesli sohbet için bir mikrofon düğmesi ekler. Sonraki başlatmadan itibaren geçerli.",
 "rp_touch_controls": "Ekran kumandası",

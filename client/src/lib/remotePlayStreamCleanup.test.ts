@@ -357,6 +357,57 @@ describe("RemotePlayStream at its end", () => {
     await flush();
   });
 
+  // The console's controller effects, for a bug report (#1009, #1013).
+  it("records the controller effects that came, were passed on, and reached the pad", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn() };
+    const a = await opened({
+      ...options(),
+      dualSense: sink,
+      gamepads: () => [],
+      padStats: async () => ({ pad_opens: 6, pad_lost: 5, triggers_written: 3 }),
+    });
+    const effect = [0x21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    a.ws.onmessage?.({ data: JSON.stringify({ triggers: { left: effect, right: effect } }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ triggers: { left: effect, right: effect } }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ ds_intensity: [1, 2] }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [10, 20] }) });
+    expect(sink.triggers).toHaveBeenCalledTimes(2);
+    expect(sink.intensity).toHaveBeenCalledWith(1, 2);
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    expect(a.o.phases[a.o.phases.length - 1]).toBe("ended");
+    const all = rpClientSessions();
+    expect(all[all.length - 1].pad_feedback).toEqual({
+      dualsense: true,
+      rumble_received: 1,
+      rumble_played: 1,
+      triggers_received: 2,
+      intensity_received: 1,
+      haptics_received: 0,
+      native: { pad_opens: 6, pad_lost: 5, triggers_written: 3 },
+    });
+  });
+
+  it("records a session without DualSense mode, and rumble held back by vibration being off", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const a = await opened({ ...options(), gamepads: () => [], rumble: () => false });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [10, 20] }) });
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    expect(all[all.length - 1].pad_feedback).toEqual({
+      dualsense: false,
+      rumble_received: 1,
+      rumble_played: 0,
+      triggers_received: 0,
+      intensity_received: 0,
+      haptics_received: 0,
+    });
+  });
+
   it("asks the engine for the chosen bitrate, and for nothing on Auto", async () => {
     const startOf = async (bitrateKbps?: number) => {
       const s = new RemotePlayStream({ ...options(), bitrateKbps });

@@ -7889,6 +7889,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_dualsense": "DualSense-effektek",
 "rp_dualsense_blocked": "Ez a számítógép nem engedi az alkalmazásnak megnyitni a DualSense-t, ezért az érintőpad, a mozgás és az adaptív ravaszok ki vannak kapcsolva. A GYIK-ben megvan a hozzáadandó sor (egy udev-szabály).",
 "rp_dualsense_hint": "A számítógéphez csatlakoztatott DualSense-szel: adaptív ravaszok, USB-n csatlakoztatva haptikus visszajelzés is. A következő indítástól érvényes.",
+"rp_dualsense_late": "A DualSense csak a stream indítása után került elő. A ravaszeffektusokhoz és a haptikus visszajelzéshez állítsd le a streamet, és indítsd újra.",
 "rp_mic_setting": "Mikrofon (kísérleti)",
 "rp_mic_setting_hint": "Mikrofon gombot ad a hangcsevegéshez. A következő indítástól érvényes.",
 "rp_touch_controls": "Képernyős kontroller",

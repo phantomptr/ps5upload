@@ -12,10 +12,11 @@
 // nothing changes for them.
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import { invoke } from "./invokeLogged";
 import { isMobile } from "./platform";
-import { isTauriEnv } from "./tauriEnv";
+import { isTauriEnv, safeUnlisten } from "./tauriEnv";
 
 export interface DualSenseInfo {
   connected: boolean;
@@ -31,13 +32,89 @@ export function dualSenseCapable(): boolean {
   return isTauriEnv() && !isMobile();
 }
 
-/** A DualSense on this computer, or null (none, or not the desktop app). */
-export async function findDualSense(): Promise<DualSenseInfo | null> {
-  if (!dualSenseCapable()) return null;
+/** Why a look for a DualSense found none it can use, for the log. */
+export type DualSenseMiss = "none attached" | "this computer does not let the app open it" | "the look failed";
+
+/** One look, with the reason when there is none to use. */
+export async function lookForDualSense(): Promise<{ info: DualSenseInfo | null; why: DualSenseMiss | null }> {
   try {
     const info = await invoke<DualSenseInfo>("pad_dualsense_info");
-    // One the app can't open: the console would send effects that are never played.
-    return info?.connected && !info.blocked ? info : null;
+    if (!info?.connected) return { info: null, why: "none attached" };
+    if (info.blocked) return { info: null, why: "this computer does not let the app open it" };
+    return { info, why: null };
+  } catch {
+    return { info: null, why: "the look failed" };
+  }
+}
+
+/** A controller the page already sees is a DualSense (by name, or Sony's ids for it and the
+ *  Edge), so one the app's own look missed is worth another look. */
+export function dualSenseHinted(pads: ReadonlyArray<Gamepad | null>): boolean {
+  return pads.some((g) => !!g?.connected && /dualsense|054c.*(0ce6|0df2)/i.test(g.id));
+}
+
+/** The longest a start waits for a DualSense the page sees and the app's look did not find. */
+export const DUALSENSE_START_WAIT_MS = 2000;
+const DUALSENSE_LOOK_EVERY_MS = 250;
+
+/**
+ * The DualSense a stream starts with (#1009, #1013). One look is the rule: a start with no
+ * DualSense is not held up. Only when the page itself sees a DualSense (`hinted`) and the look
+ * found none (it was just plugged in or just woke, and is not listed yet) is it looked for again,
+ * for at most [`DUALSENSE_START_WAIT_MS`]: without that the whole session ran without triggers
+ * and haptics. `line` is what the log gets.
+ */
+export async function findDualSenseAtStart(
+  hinted: () => boolean,
+  opts: { sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
+): Promise<{ info: DualSenseInfo | null; line: string }> {
+  if (!dualSenseCapable()) return { info: null, line: "controller effects: not the desktop app" };
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? (() => Date.now());
+  const t0 = now();
+  let looks = 1;
+  let got = await lookForDualSense();
+  while (!got.info && got.why === "none attached" && hinted() && now() - t0 < DUALSENSE_START_WAIT_MS) {
+    await sleep(DUALSENSE_LOOK_EVERY_MS);
+    looks++;
+    got = await lookForDualSense();
+  }
+  const waited = looks > 1 ? ` after ${looks} looks in ${Math.round(now() - t0)} ms` : "";
+  if (!got.info) {
+    return { info: null, line: `controller effects: no DualSense mode, ${got.why}${waited}` };
+  }
+  const how = got.info.usb ? (got.info.haptics ? "USB, haptics on its audio device" : "USB, haptics as rumble (no audio device)") : "Bluetooth, haptics as rumble";
+  return { info: got.info, line: `controller effects: DualSense mode (${how})${waited}` };
+}
+
+/** Call `seen` when the app's reader opens a DualSense (each time it does); returns the stop. */
+export async function onDualSenseSeen(seen: () => void): Promise<() => void> {
+  if (!dualSenseCapable()) return () => {};
+  try {
+    const un = await listen("pad-dualsense-seen", () => seen());
+    return () => safeUnlisten(un);
+  } catch {
+    return () => {};
+  }
+}
+
+/** What the app's readers did for the stream (commands/pad_dualsense.rs `PadStats`). */
+export interface NativePadStats {
+  pad_opens: number;
+  pad_lost: number;
+  triggers_set: number;
+  triggers_written: number;
+  trigger_write_errors: number;
+  triggers_rewritten: number;
+  haptics_played: number;
+  haptics_not_played: number;
+}
+
+/** The readers' counts for the stream now playing or just ended; null outside the desktop app. */
+export async function nativePadStats(): Promise<NativePadStats | null> {
+  if (!dualSenseCapable()) return null;
+  try {
+    return (await rawInvoke<NativePadStats>("pad_dualsense_stats")) ?? null;
   } catch {
     return null;
   }

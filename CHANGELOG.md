@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Controllers in Remote Play:**
+  - DualSense trigger effects come back after the controller drops out for a moment (a loose cable, a Bluetooth gap). The app used to forget the effect the game had set, so the triggers stayed loose until the game changed them again (#1009, #1013).
+  - If the app misses your DualSense at Start while the page already sees it, it looks again for up to two seconds before starting without trigger effects and haptics. A start with no DualSense is not slowed down.
+  - A DualSense that is found only after the stream started now gets a message: stop the stream and start it again to get its trigger effects and haptics. Before, the session quietly ran without them.
+  - A bug report now says whether the session had DualSense effects and why not, how many trigger effects, haptics and rumble messages came from the console and reached the controller, and how often the controller dropped out. The controller readers' own messages are in the log too.
+  - Linux: a Stadia controller's L2 and R2 work, and so do other controllers that report their triggers the same way. Buttons the app had no place for (a capture or assistant button, back paddles) now show up in Play › Settings › Controllers › Map Buttons, so you can give them a job (#1010).
 - **Everything opens in your device's language.** The app, the web page of the engine, the pages friends open (join, controller, Rooms), Minion on the console and the website all pick the first language in your device's list that we have, the first time you open them. Before, some of them looked only at the first language, so a phone set to Swedish then German opened in English, not German; the page for a shared link missed Portuguese from Portugal and ignored the language you chose on the website. Chinese goes by script first (Traditional or Simplified), then by region. A language you pick yourself is kept, as before.
 - **PS5Upload Play (the app on the PS5):**
   - When the computer you play on or host from is switched off, goes to sleep or loses its network, the app notices within seconds and comes back, or says the game was lost. It used to hold a still picture or show an old room.

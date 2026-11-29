@@ -30,7 +30,7 @@ import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
 import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
-import { DualSenseEffects, dualSenseCapable, findDualSense } from "../lib/dualSense";
+import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
@@ -448,7 +448,13 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     const [width, height] = (quality?.res ?? prefs.res).split("x").map(Number);
     // A DualSense here: the session starts in DualSense mode (triggers and haptics). Only the
     // desktop app looks (and only it waits for the answer).
-    const ds = prefs.dualSense && dualSenseCapable() ? await findDualSense() : null;
+    const wantsDs = prefs.dualSense && dualSenseCapable();
+    const found = wantsDs ? await findDualSenseAtStart(() => dualSenseHinted(rpGamepads())) : null;
+    const ds = found?.info ?? null;
+    // Why a session has controller effects or has none is the first thing a report about them
+    // needs (#1009, #1013).
+    if (found) log.info("remote-play", found.line);
+    else if (dualSenseCapable()) log.info("remote-play", "controller effects: no DualSense mode, turned off in Settings");
     // Started meanwhile (a second tap while the controller was looked for).
     const now = get().stream;
     if (now && now.currentPhase !== "ended") return;
@@ -460,6 +466,29 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     // A page joining a running session asks for nothing: the session has its bitrate.
     const askedKbps = opts?.attach ? 0 : (quality?.bitrateKbps ?? prefs.bitrateKbps) || 0;
     let played = false;
+    // A DualSense that shows up after a start without DualSense mode: the console was told the
+    // controller is a plain one when the session began and cannot be told otherwise now, so the
+    // player is told, once, that its effects need a new start.
+    let stopSeen: (() => void) | null = null;
+    let seenEnded = false;
+    if (wantsDs && !ds) {
+      let told = false;
+      void onDualSenseSeen(() => {
+        if (told || get().stream !== stream || stream.currentPhase === "ended") return;
+        told = true;
+        log.info("remote-play", "controller effects: a DualSense appeared after the start; they need a stop and a new start");
+        pushNotification(
+          "info",
+          trStatic(
+            "rp_dualsense_late",
+            "Your DualSense was found after the stream started. To get its trigger effects and haptics, stop the stream and start it again.",
+          ),
+        );
+      }).then((stop) => {
+        if (seenEnded) stop();
+        else stopSeen = stop;
+      });
+    }
     const stream: RemotePlayStream = new RemotePlayStream({
       pictureHere,
       onPictureHere: (on) => {
@@ -523,11 +552,21 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
         );
       },
       rumble: () => get().prefs.rumble,
+      padStats: dualSenseCapable()
+        ? async () => {
+            const st = await nativePadStats();
+            if (st) log.info("remote-play", `controller effects at the end: ${JSON.stringify(st)}`);
+            return st as Record<string, number> | null;
+          }
+        : undefined,
       onPhase: (p) => {
         if (get().stream !== stream) return;
         if (p === "playing") played = true;
         set({ phase: p });
         if (p === "ended") {
+          seenEnded = true;
+          stopSeen?.();
+          stopSeen = null;
           dualSense?.stop();
           rpInput.held.clear();
           set({ stream: null, light: null, keyboard: null, passcode: null, sessionQuality: null });

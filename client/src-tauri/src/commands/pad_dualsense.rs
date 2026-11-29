@@ -4,7 +4,12 @@
 //! one) gets the console's trigger effects; the page hands them to `pad_dualsense_triggers`,
 //! and the HID reader in pad_touchpad.rs, which already has the controller open, writes them
 //! as an output report between two reads. When the stream ends, the reader stops, or the app
-//! quits, the triggers are set back to off, so the pad never keeps a game's resistance.
+//! quits, the triggers are set back to off, so the pad never keeps a game's resistance. A pad
+//! that drops out and comes back mid-stream (a loose cable, a Bluetooth gap) gets the effect it
+//! had written again once it is read again (#1009, #1013): it comes back with free triggers.
+//!
+//! What was asked for and what reached the pad is counted (`pad_dualsense_stats`), and the
+//! readers' own lines go to the app's log (`note`), so a bug report shows both.
 //!
 //! The report is the one SDL builds (`SDL_hidapi_ps5.c`, `DS5EffectsState_t`) with what
 //! chiaki-ng's `Controller::SetTriggerEffects` puts in it: the trigger bits in the first flag
@@ -19,9 +24,100 @@
 // The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
+
+/// One line from a controller reader into the app's log file, which a bug report carries
+/// (stderr alone is lost in a Windows app, which has none).
+pub(crate) fn note(text: &str) {
+    crate::engine::shell_note(text);
+}
+
+/// What the readers did for the stream now playing (or the last one), for a bug report.
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub struct PadStats {
+    /// Times the touchpad reader opened a controller, and times it lost one it was reading.
+    pub pad_opens: u32,
+    pub pad_lost: u32,
+    /// Trigger effects the page handed over, output reports written for them, writes that
+    /// failed, and effects written again after the pad came back.
+    pub triggers_set: u32,
+    pub triggers_written: u32,
+    pub trigger_write_errors: u32,
+    pub triggers_rewritten: u32,
+    /// Haptics frames queued for the pad's audio device, and frames it could not take.
+    pub haptics_played: u32,
+    pub haptics_not_played: u32,
+}
+
+static PAD_OPENS: AtomicU32 = AtomicU32::new(0);
+static PAD_LOST: AtomicU32 = AtomicU32::new(0);
+static TRIGGERS_SET: AtomicU32 = AtomicU32::new(0);
+static TRIGGERS_WRITTEN: AtomicU32 = AtomicU32::new(0);
+static TRIGGER_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
+static TRIGGERS_REWRITTEN: AtomicU32 = AtomicU32::new(0);
+static HAPTICS_PLAYED: AtomicU32 = AtomicU32::new(0);
+static HAPTICS_NOT_PLAYED: AtomicU32 = AtomicU32::new(0);
+
+/// A stream starts (its reader does): count from nothing.
+pub fn stats_reset() {
+    for c in [
+        &PAD_OPENS,
+        &PAD_LOST,
+        &TRIGGERS_SET,
+        &TRIGGERS_WRITTEN,
+        &TRIGGER_WRITE_ERRORS,
+        &TRIGGERS_REWRITTEN,
+        &HAPTICS_PLAYED,
+        &HAPTICS_NOT_PLAYED,
+    ] {
+        c.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn count_pad_open() {
+    PAD_OPENS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// A trigger report was written (or the write failed).
+pub fn count_trigger_write(ok: bool) {
+    if ok {
+        TRIGGERS_WRITTEN.fetch_add(1, Ordering::Relaxed);
+    } else {
+        TRIGGER_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A haptics frame was handed over; `played`: the pad's audio device took it.
+pub fn count_haptics(played: bool) {
+    if played {
+        HAPTICS_PLAYED.fetch_add(1, Ordering::Relaxed);
+    } else {
+        HAPTICS_NOT_PLAYED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn stats() -> PadStats {
+    let get = |c: &AtomicU32| c.load(Ordering::Relaxed);
+    PadStats {
+        pad_opens: get(&PAD_OPENS),
+        pad_lost: get(&PAD_LOST),
+        triggers_set: get(&TRIGGERS_SET),
+        triggers_written: get(&TRIGGERS_WRITTEN),
+        trigger_write_errors: get(&TRIGGER_WRITE_ERRORS),
+        triggers_rewritten: get(&TRIGGERS_REWRITTEN),
+        haptics_played: get(&HAPTICS_PLAYED),
+        haptics_not_played: get(&HAPTICS_NOT_PLAYED),
+    }
+}
+
+/// The readers' counts for the stream now playing, or the last one.
+#[tauri::command]
+pub fn pad_dualsense_stats() -> PadStats {
+    stats()
+}
 
 /// One trigger's effect: its mode and 10 parameter bytes.
 pub type TriggerEffect = (u8, [u8; 10]);
@@ -123,13 +219,15 @@ struct Effects {
     engaged: bool,
 }
 
-static EFFECTS: Mutex<Effects> = Mutex::new(Effects {
+const NO_EFFECTS: Effects = Effects {
     triggers: (TRIGGER_OFF, TRIGGER_OFF),
     haptics_strength: 1,
     trigger_strength: 1,
     dirty: false,
     engaged: false,
-});
+};
+
+static EFFECTS: Mutex<Effects> = Mutex::new(NO_EFFECTS);
 
 fn effects() -> std::sync::MutexGuard<'static, Effects> {
     EFFECTS.lock().unwrap_or_else(|e| e.into_inner())
@@ -156,19 +254,33 @@ pub fn take_report(transport: Transport) -> Option<Vec<u8>> {
     ))
 }
 
-/// Forget the session's effects. Returns the report that lets the triggers go when they were
-/// set (the reader writes it as it stops); None when there is nothing to undo.
+/// Forget the session's effects: a real stop (the stream ended, the reader was told to stop, the
+/// app quits). Returns the report that lets the triggers go when they were set (the reader
+/// writes it as it stops); None when there is nothing to undo.
 pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     let mut e = effects();
     let engaged = e.engaged;
-    *e = Effects {
-        triggers: (TRIGGER_OFF, TRIGGER_OFF),
-        haptics_strength: 1,
-        trigger_strength: 1,
-        dirty: false,
-        engaged: false,
-    };
+    *e = NO_EFFECTS;
     engaged.then(|| trigger_report(transport, TRIGGER_OFF, TRIGGER_OFF, 0))
+}
+
+/// Forget the session's effects with no pad to write to (the reader stopped while the pad was
+/// away), so the next stream does not start with this one's.
+pub fn forget() {
+    *effects() = NO_EFFECTS;
+}
+
+/// The reader lost the pad mid-stream and will look for it again. The effect stays: a pad
+/// that comes back has free triggers, so what the console last asked for is written again by the
+/// next `take_report`. True when there is something to write again.
+pub fn device_lost() -> bool {
+    PAD_LOST.fetch_add(1, Ordering::Relaxed);
+    let mut e = effects();
+    if e.engaged {
+        e.dirty = true;
+        TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
+    }
+    e.engaged
 }
 
 fn set_triggers(left: TriggerEffect, right: TriggerEffect) {
@@ -190,6 +302,7 @@ fn effect(v: &[u8]) -> Option<TriggerEffect> {
 pub fn pad_dualsense_triggers(left: Vec<u8>, right: Vec<u8>) -> bool {
     match (effect(&left), effect(&right)) {
         (Some(l), Some(r)) => {
+            TRIGGERS_SET.fetch_add(1, Ordering::Relaxed);
             set_triggers(l, r);
             true
         }
@@ -317,8 +430,103 @@ mod tests {
         assert_eq!(strength_byte(0, 0), 0xff);
     }
 
+    /// The effects are one process-wide state: tests that use it run one at a time.
+    static STATE: Mutex<()> = Mutex::new(());
+
+    fn set(effect: (TriggerEffect, TriggerEffect)) {
+        let v = |e: TriggerEffect| {
+            let mut v = vec![e.0];
+            v.extend_from_slice(&e.1);
+            v
+        };
+        assert!(pad_dualsense_triggers(v(effect.0), v(effect.1)));
+    }
+
+    #[test]
+    fn a_pad_that_comes_back_gets_its_effect_again() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let (l, r) = sample();
+        set((l, r));
+        let first = take_report(Transport::Usb).expect("written");
+        assert!(take_report(Transport::Usb).is_none(), "written once");
+        // The pad drops out: nothing is forgotten, and the same report is due again.
+        assert!(device_lost());
+        let again = take_report(Transport::Usb).expect("written again after the reopen");
+        assert_eq!(again, first);
+        assert_eq!((again[11], again[22]), (0x26, 0x21));
+        assert!(take_report(Transport::Usb).is_none());
+        // It can come back another way (USB, then Bluetooth): the effect is the same.
+        assert!(device_lost());
+        let bt = take_report(Transport::Bluetooth).expect("written again");
+        assert_eq!(&bt[2..49], &first[1..48]);
+        // The console's strengths survive too.
+        pad_dualsense_intensity(1, 2);
+        let _ = take_report(Transport::Usb);
+        assert!(device_lost());
+        assert_eq!(take_report(Transport::Usb).unwrap()[37], 0x60);
+        // And the pad is still let go at the real end.
+        assert!(take_reset(Transport::Usb).is_some());
+    }
+
+    #[test]
+    fn a_real_stop_forgets_the_effect_and_a_lost_pad_does_not_bring_it_back() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        set(sample());
+        let _ = take_report(Transport::Usb);
+        // The stream ended: the triggers are let go and nothing is kept.
+        let z = take_reset(Transport::Usb).expect("let go");
+        assert_eq!((z[11], z[22]), (0x05, 0x05));
+        assert!(!device_lost(), "nothing to write again after a stop");
+        assert!(take_report(Transport::Usb).is_none());
+        // No effect was ever set: a lost pad has nothing written to it when it is back.
+        assert!(!device_lost());
+        assert!(take_report(Transport::Usb).is_none());
+        // Stopped while the pad was away: the next stream starts clean.
+        set(sample());
+        assert!(device_lost());
+        forget();
+        assert!(take_report(Transport::Usb).is_none());
+        assert!(take_reset(Transport::Usb).is_none());
+    }
+
+    #[test]
+    fn what_reached_the_pad_is_counted() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        stats_reset();
+        assert_eq!(stats(), PadStats::default());
+        count_pad_open();
+        set(sample());
+        count_trigger_write(true);
+        count_trigger_write(false);
+        assert!(device_lost());
+        count_pad_open();
+        count_haptics(true);
+        count_haptics(false);
+        assert_eq!(
+            stats(),
+            PadStats {
+                pad_opens: 2,
+                pad_lost: 1,
+                triggers_set: 1,
+                triggers_written: 1,
+                trigger_write_errors: 1,
+                triggers_rewritten: 1,
+                haptics_played: 1,
+                haptics_not_played: 1,
+            }
+        );
+        assert_eq!(pad_dualsense_stats(), stats());
+        forget();
+        stats_reset();
+        assert_eq!(stats(), PadStats::default());
+    }
+
     #[test]
     fn effects_are_written_once_and_let_go_at_the_end() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let (l, r) = sample();
         // A fresh state: nothing to write, nothing to undo.
         let _ = take_reset(Transport::Usb);

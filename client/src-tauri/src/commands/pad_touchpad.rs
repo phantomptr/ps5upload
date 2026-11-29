@@ -355,6 +355,7 @@ pub(crate) mod reader {
             let stop = Arc::new(AtomicBool::new(false));
             let done = Arc::new(AtomicBool::new(false));
             *cur = Some((stop.clone(), done.clone()));
+            pad_dualsense::stats_reset();
             let spawned = std::thread::Builder::new()
                 .name("pad-touchpad".into())
                 .spawn(move || {
@@ -362,7 +363,7 @@ pub(crate) mod reader {
                     done.store(true, Ordering::Relaxed);
                 });
             if let Err(e) = spawned {
-                eprintln!("[pad-touchpad] could not start: {e}");
+                pad_dualsense::note(&format!("[pad-touchpad] could not start: {e}"));
                 *cur = None;
             }
         } else if let Some((stop, _)) = cur.take() {
@@ -417,7 +418,9 @@ pub(crate) mod reader {
             match crate::crash_hook::optional("the HID device list", open)? {
                 Ok(a) => Some(a),
                 Err(e) => {
-                    eprintln!("[pad-touchpad] no HID access: {e}");
+                    crate::commands::pad_dualsense::note(&format!(
+                        "[pad-touchpad] no HID access: {e}"
+                    ));
                     None
                 }
             }
@@ -523,7 +526,23 @@ pub(crate) mod reader {
         !stop.load(Ordering::Relaxed)
     }
 
+    /// Why `read` came back.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ReadEnd {
+        /// The reader was told to stop: the triggers were let go.
+        Stopped,
+        /// The controller went away (unplugged, out of range, asleep): look for it again.
+        Lost,
+    }
+
     fn run(app: AppHandle, stop: Arc<AtomicBool>) {
+        scan(&app, &stop);
+        // Stopped with no pad to let go of (it was away, or never sent a report): the next
+        // stream must not start with this one's effects.
+        pad_dualsense::forget();
+    }
+
+    fn scan(app: &AppHandle, stop: &AtomicBool) {
         let mut refused: Option<std::ffi::CString> = None;
         while !stop.load(Ordering::Relaxed) {
             // Scan and open on the HID thread (see `host`); this thread only reads and writes.
@@ -548,7 +567,7 @@ pub(crate) mod reader {
                 return;
             };
             let Some((path, product, dev)) = opened else {
-                if !wait(&stop, Duration::from_secs(1)) {
+                if !wait(stop, Duration::from_secs(1)) {
                     break;
                 }
                 continue;
@@ -558,10 +577,12 @@ pub(crate) mod reader {
                 Err(e) => {
                     // Linux without a udev rule for it, say: tell the log once per device.
                     if refused.as_ref() != Some(&path) {
-                        eprintln!("[pad-touchpad] cannot open the controller: {e}");
+                        pad_dualsense::note(&format!(
+                            "[pad-touchpad] cannot open the controller: {e}"
+                        ));
                         refused = Some(path);
                     }
-                    if !wait(&stop, Duration::from_secs(2)) {
+                    if !wait(stop, Duration::from_secs(2)) {
                         break;
                     }
                     continue;
@@ -569,11 +590,26 @@ pub(crate) mod reader {
             };
             refused = None;
             let ds4 = DS4_PIDS.contains(&product);
-            eprintln!(
+            pad_dualsense::count_pad_open();
+            pad_dualsense::note(&format!(
                 "[pad-touchpad] reading the {} touchpad",
                 if ds4 { "DualShock 4" } else { "DualSense" }
-            );
-            read(&app, &dev, product, &stop);
+            ));
+            if !ds4 {
+                // A stream started without DualSense mode tells the player once (the page).
+                let _ = app.emit("pad-dualsense-seen", ());
+            }
+            if read(app, &dev, product, stop) == ReadEnd::Lost {
+                let again = pad_dualsense::device_lost();
+                pad_dualsense::note(&format!(
+                    "[pad-touchpad] the controller stopped answering; looking for it again{}",
+                    if again {
+                        " (its trigger effect is written again when it is back)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
         }
     }
 
@@ -589,8 +625,9 @@ pub(crate) mod reader {
     }
 
     /// Read reports until stopped or the controller goes away; the page is left with no finger,
-    /// no click and no motion either way, and the triggers are let go.
-    fn read(app: &AppHandle, dev: &hidapi::HidDevice, product: u16, stop: &AtomicBool) {
+    /// no click and no motion either way. Stopped, the triggers are let go; a controller that
+    /// went away keeps its effect for when it is back (`pad_dualsense::device_lost`).
+    fn read(app: &AppHandle, dev: &hidapi::HidDevice, product: u16, stop: &AtomicBool) -> ReadEnd {
         // Motion and the triggers are a DualSense's only (a DualShock 4 gives its touchpad).
         let dualsense = DUALSENSE_PIDS.contains(&product);
         let mut buf = [0u8; 128];
@@ -601,19 +638,34 @@ pub(crate) mod reader {
         let mut clock = SensorClock::default();
         let mut motion_at: Option<Instant> = None;
         let mut transport: Option<Transport> = None;
+        let mut end = ReadEnd::Stopped;
+        let mut write_failed = false;
         while !stop.load(Ordering::Relaxed) {
             // The console's trigger effects, between two reads (pad_dualsense.rs).
             if let Some(t) = transport {
                 if let Some(report) = pad_dualsense::take_report(t) {
-                    if let Err(e) = dev.write(&report) {
-                        eprintln!("[pad-touchpad] could not set the triggers: {e}");
+                    let wrote = dev.write(&report);
+                    pad_dualsense::count_trigger_write(wrote.is_ok());
+                    match wrote {
+                        Ok(_) => write_failed = false,
+                        // Once per run of failures: an effect can change many times a second.
+                        Err(e) if !write_failed => {
+                            write_failed = true;
+                            pad_dualsense::note(&format!(
+                                "[pad-touchpad] could not set the triggers: {e}"
+                            ));
+                        }
+                        Err(_) => {}
                     }
                 }
             }
             let n = match dev.read_timeout(&mut buf, 20) {
                 Ok(0) => continue,
                 Ok(n) => n,
-                Err(_) => break,
+                Err(_) => {
+                    end = ReadEnd::Lost;
+                    break;
+                }
             };
             let Some(r) = parse_touch_report(product, &buf[..n]) else {
                 continue;
@@ -655,9 +707,12 @@ pub(crate) mod reader {
         if motion_at.is_some() {
             let _ = app.emit("pad-motion", None::<MotionEvent>);
         }
-        if let Some(report) = transport.and_then(pad_dualsense::take_reset) {
-            let _ = dev.write(&report);
+        if end == ReadEnd::Stopped {
+            if let Some(report) = transport.and_then(pad_dualsense::take_reset) {
+                let _ = dev.write(&report);
+            }
         }
+        end
     }
 }
 

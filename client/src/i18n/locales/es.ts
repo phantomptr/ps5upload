@@ -7551,6 +7551,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_dualsense": "Efectos del DualSense",
 "rp_dualsense_blocked": "Este ordenador no deja que la app abra tu DualSense, así que el panel táctil, el movimiento y los gatillos adaptativos están desactivados. Las preguntas frecuentes traen la línea que hay que añadir (una regla udev).",
 "rp_dualsense_hint": "Con un DualSense conectado a este ordenador: gatillos adaptativos y, conectado por USB, respuesta háptica. Se aplica desde el próximo inicio.",
+"rp_dualsense_late": "Tu DualSense se encontró después de empezar la transmisión. Para tener los efectos de los gatillos y la respuesta háptica, detén la transmisión e iníciala de nuevo.",
 "rp_mic_setting": "Micrófono (experimental)",
 "rp_mic_setting_hint": "Añade un botón de micrófono para el chat de voz. Se aplica desde el próximo inicio.",
 "rp_touch_controls": "Mando en pantalla",

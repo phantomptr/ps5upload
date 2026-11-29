@@ -7557,6 +7557,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_dualsense": "DualSense 效果",
 "rp_dualsense_blocked": "这台电脑不允许应用打开你的 DualSense，所以触摸板、体感和自适应扳机已关闭。常见问题里有要添加的那一行（udev 规则）。",
 "rp_dualsense_hint": "此电脑连接 DualSense 时：自适应扳机，通过 USB 连接时还有触觉反馈。下次开始时生效。",
+"rp_dualsense_late": "串流开始后才找到你的 DualSense。要使用扳机效果和触觉反馈，请停止串流后重新开始。",
 "rp_mic_setting": "麦克风（实验性）",
 "rp_mic_setting_hint": "添加用于语音聊天的麦克风按钮。下次开始时生效。",
 "rp_touch_controls": "屏幕手柄",
