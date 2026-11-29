@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { ExternalLink, KeyRound, LogIn, Undo2 } from "lucide-react";
 
 import {
+  klogChunk,
   profileNpBackup,
   profileNpRestore,
   profileNpState,
@@ -29,11 +30,14 @@ import {
 } from "./npSignIn";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { clearSignInMark, keepSignInMark, npSignedIn, signInFacts } from "./signInMark";
+import { crashWords, newPayloadCrash } from "./payloadCrash";
 
 /** How long np-fake-signin's files and settings are waited for after it is sent, and how often
  *  the console is asked: it writes them within a second or two of starting. */
 const READ_BACK_TRIES = 6;
 const READ_BACK_EVERY_MS = 1500;
+/** The most the helper hands out of the console's kernel log in one read. */
+const KLOG_READ_BYTES = 64 * 1024;
 
 /** "Sign in to PlayStation Network (offline)": earthonion's np-fake-signin, run from here.
  *
@@ -143,16 +147,25 @@ export function NpSignInSection({
   }
 
   /** What np-fake-signin left for the account, asked until its online ID and auth file are both
-   *  there or the tries run out. The last answer either way; null when it can't be read. */
-  async function readBackSignIn(slot: number, uid: number): Promise<NpState | null> {
+   *  there or the tries run out. The last answer either way; null when it can't be read.
+   *  `eachTry` runs after every ask that did not find the sign-in. */
+  async function readBackSignIn(
+    slot: number,
+    uid: number,
+    eachTry?: () => Promise<void>,
+  ): Promise<NpState | null> {
     let last: NpState | null = null;
     for (let i = 0; i < READ_BACK_TRIES; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, READ_BACK_EVERY_MS));
       last = await profileNpState(slot, uid, addr).catch(() => last);
       if (npSignedIn(last)) break;
+      await eachTry?.();
     }
     return last;
   }
+
+  /** The console's kernel log since it was last read ("" when it can't be read). */
+  const readKlog = () => klogChunk(addr, KLOG_READ_BYTES).catch(() => "");
 
   /** The np-fake-signin file to send: the copy shown, else one the user picks (null: cancelled). */
   async function signInFile(): Promise<string | null> {
@@ -220,14 +233,35 @@ export function NpSignInSection({
       // When the console booted, before the run: the sign-in is only in use after a restart,
       // and Play's checklist tells one by this changing.
       const before = await remoteplayReadiness(transferAddr(hostOf(addr))).catch(() => null);
+      // The console's kernel log as it is now: a crash of the payload is told by what is new
+      // in it after the send (#990).
+      const klogBefore = await readKlog();
       setBusy(tr("profile.np.sending", undefined, "Sending it to the PS5…"));
       await sendPayloadChecked(hostOf(addr), file);
       // Sent is not run: read back what it leaves. One that stopped on the console (its own
-      // check failed, or this firmware) must not look like a sign-in done (#990).
-      const after = await readBackSignIn(target.slot, target.uid);
+      // check failed, or this firmware) must not look like a sign-in done (#990). The kernel log
+      // is read on every try: it is a small ring that other lines push the crash out of.
+      let klogAfter = "";
+      const after = await readBackSignIn(target.slot, target.uid, async () => {
+        klogAfter += await readKlog();
+      });
       const facts = signInFacts(after, before);
       setNpState(after);
       if (after && !npSignedIn(after)) {
+        const crash = newPayloadCrash(klogBefore, klogAfter);
+        if (crash) {
+          const what = crashWords(crash);
+          log.warn("np-signin", `the payload crashed on the console (${what}); ${facts}`);
+          setError(
+            tr(
+              "profile.np.payload_crashed",
+              { what },
+              "The sign-in payload (np-fake-signin) crashed on this PS5 ({what}), so nothing was signed in. What you can try: run it with only one kernel patcher loaded on the PS5, or restart the PS5, run your jailbreak and try again. If it crashes again, save a report on the Bug Report page.",
+            ),
+          );
+          onChanged?.();
+          return;
+        }
         log.warn("np-signin", `sent, but its sign-in data is not on the console: ${facts}`);
         setError(
           tr(

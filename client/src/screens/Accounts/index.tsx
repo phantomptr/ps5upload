@@ -879,7 +879,7 @@ function AccountIdLine({
     const hadId = current !== "—";
     const ok = await confirm({
       title: tr("profile.accountId.confirm_title", undefined, "Change account ID?"),
-      message: hadId
+      message: (hadId
         ? tr(
             "profile.accountId.confirm_replace",
             { slot: String(slot), old: current, next },
@@ -889,7 +889,17 @@ function AccountIdLine({
             "profile.accountId.confirm_set",
             { slot: String(slot), next },
             `Set slot ${slot}'s account ID to ${next}?\n\nThis activates the offline account. Saves made from now on are tied to this ID — if you change it later they will stop being recognised until you set it back.`,
+          )
+      )
+        // #971: the user vanished on a Japan-region console set to another language.
+        .concat("\n\n")
+        .concat(
+          tr(
+            "profile.accountId.region_language_warning",
+            undefined,
+            "If this PS5 is from a region-locked market (such as Japan) and its system language was changed with a plugin, switch it back to its original language before setting the ID. Otherwise the user can disappear from the PS5.",
           ),
+        ),
       destructive: hadId,
     });
     if (!ok) return;

@@ -528,6 +528,19 @@ pub(crate) fn send_helper(
     opts: &SendOpts,
     stamp: &mut dyn FnMut(&mut Vec<u8>),
 ) -> Result<SentPayload, GateError> {
+    send_helper_on(installs, host, label, image, opts, stamp, PS5_LOADER_PORT)
+}
+
+/// [`send_helper`] to a loader on `loader_port` (always 9021 outside tests).
+fn send_helper_on(
+    installs: &PkgInstallStateHandle,
+    host: &str,
+    label: &str,
+    image: &[u8],
+    opts: &SendOpts,
+    stamp: &mut dyn FnMut(&mut Vec<u8>),
+    loader_port: u16,
+) -> Result<SentPayload, GateError> {
     let mode = opts.mode();
     let console = console_host(host);
     if let Some(r) = early_refusal(installs, &console, image, opts) {
@@ -561,6 +574,10 @@ pub(crate) fn send_helper(
     if let Some(r) = cooldown_refusal(sent_ago(&console), mode, opts.force) {
         return Err(GateError::Refused(r));
     }
+    // #1006: from here until this returns, and for a minute after a send that reached the
+    // console, nothing else in the engine opens a connection to this console's loader port
+    // (`ps5upload_core::loader_gate`). Dropped on every way out, a refusal or a panic included.
+    let mut in_flight = ps5upload_core::loader_gate::begin_helper_send(&console);
     // What answers now, right before the send (another device's send may have landed meanwhile).
     let image_version = helper_image_version(image);
     let mut instance_before = None;
@@ -600,9 +617,10 @@ pub(crate) fn send_helper(
     } else {
         Evict::IfIdle
     };
-    let sent = pl::send_payload_image_with(&console, PS5_LOADER_PORT, label, image, stamp, evict);
+    let sent = pl::send_payload_image_with(&console, loader_port, label, image, stamp, evict);
     let went = matches!(&sent, Ok(_) | Err(SendFailure::Broke(_)));
     if went {
+        in_flight.reached_console(!matches!(&sent, Ok(s) if s.via_payload_manager));
         last_sends().insert(crate::helper_stop::console_key(&console), Instant::now());
         with_book(&console, |b| {
             note_sent(b, mode, now_ms(), instance_before);
@@ -920,5 +938,181 @@ mod tests {
         }
         assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(accepted.join().unwrap(), b"\x7FELF");
+    }
+
+    /// A loader stand-in: counts the connections it is given, and reads each one only once told
+    /// to (a send bigger than the socket buffers then stays in flight until released).
+    struct SlowLoader {
+        port: u16,
+        accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        release: std::sync::mpsc::Sender<()>,
+    }
+
+    impl SlowLoader {
+        fn start() -> Self {
+            use std::io::Read;
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let count = accepted.clone();
+            std::thread::spawn(move || {
+                let mut first = true;
+                for s in l.incoming() {
+                    let Ok(mut s) = s else { break };
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if std::mem::take(&mut first) {
+                        // The helper send: held until the test lets it finish.
+                        let _ = held.recv();
+                        let mut sink = Vec::new();
+                        let _ = s.read_to_end(&mut sink);
+                    }
+                }
+            });
+            Self {
+                port,
+                accepted,
+                release,
+            }
+        }
+
+        fn connections(&self) -> usize {
+            self.accepted.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn asked_and_forced() -> SendOpts {
+        SendOpts {
+            force: true,
+            ..Default::default()
+        }
+    }
+
+    /// #1006: while a helper is being streamed to the loader, and for the settle window after,
+    /// nothing else connects to the loader port: the loader check answers without looking, and
+    /// the elfldr swap is left for later.
+    #[test]
+    fn nothing_else_touches_the_loader_during_a_send_or_the_minute_after() {
+        use ps5upload_core::loader_gate;
+        // Its own name for this console, so no other test's send or check shares the record.
+        let host = "localhost";
+        let loader = SlowLoader::start();
+        let port = loader.port;
+        // Bigger than the loopback socket buffers: the write blocks until the loader reads.
+        let image = vec![0x5au8; 24 * 1024 * 1024];
+        let send = std::thread::spawn(move || {
+            let installs: PkgInstallStateHandle = Default::default();
+            send_helper_on(
+                &installs,
+                host,
+                "ps5upload.elf",
+                &image,
+                &asked_and_forced(),
+                &mut |_| {},
+                port,
+            )
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while loader.connections() == 0 {
+            assert!(Instant::now() < until, "the send never connected");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!send.is_finished(), "the send must still be in flight");
+        assert!(loader_gate::quiet(host).is_some_and(|q| q.sending));
+
+        let during = crate::elfldr_guard::health_answer(host, port);
+        assert!(!during.probed, "{during:?}");
+        assert_eq!(during.health, crate::elfldr_guard::Health::Healthy);
+        assert_eq!(during.reason, Some("helper_send_settling"));
+        let swap = crate::elfldr_guard::ensure(host).unwrap();
+        assert_eq!(swap.action, "skipped");
+        assert_eq!(swap.reason, Some("console_settling"));
+        assert!(swap.health.is_none(), "the loader was not probed");
+        assert_eq!(loader.connections(), 1, "only the send itself");
+
+        loader.release.send(()).unwrap();
+        let sent = send.join().unwrap();
+        assert!(sent.is_ok(), "{:?}", sent.err().map(|e| format!("{e:?}")));
+        // The settle window: the helper is starting.
+        let q = loader_gate::quiet(host).expect("still quiet after the send");
+        assert!(!q.sending);
+        assert_eq!(q.loader_answered, Some(true));
+        let after = crate::elfldr_guard::health_answer(host, port);
+        assert!(!after.probed, "{after:?}");
+        let swap = crate::elfldr_guard::ensure(host).unwrap();
+        assert_eq!(swap.reason, Some("console_settling"));
+        assert_eq!(loader.connections(), 1, "still only the send itself");
+
+        // Past the window the loader is asked again.
+        loader_gate::tests_age_last_send(host, loader_gate::SETTLE + Duration::from_secs(1));
+        assert!(loader_gate::quiet(host).is_none());
+        let later = crate::elfldr_guard::health_answer(host, port);
+        assert!(later.probed, "{later:?}");
+        assert_eq!(loader.connections(), 2);
+    }
+
+    /// A send that fails before anything reaches the console leaves no mark: the loader is
+    /// checked as before, at once. One that breaks after connecting counts as a send.
+    #[test]
+    fn a_failed_send_clears_the_mark_and_a_broken_one_starts_the_settle_window() {
+        use ps5upload_core::loader_gate;
+        let installs: PkgInstallStateHandle = Default::default();
+        // Nothing listens: never connected.
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let host = "LocalHost.";
+        let r = send_helper_on(
+            &installs,
+            host,
+            "ps5upload.elf",
+            b"\x7FELF stand-in",
+            &asked_and_forced(),
+            &mut |_| {},
+            closed,
+        );
+        assert!(matches!(r, Err(GateError::Failed(_))));
+        assert!(loader_gate::quiet(host).is_none(), "nothing was sent");
+        assert!(sent_ago(host).is_none());
+        // Refused before the send (an install runs): no mark either.
+        let busy = crate::helper_stop::try_enter(host).unwrap();
+        let r = send_helper_on(
+            &installs,
+            host,
+            "ps5upload.elf",
+            b"\x7FELF stand-in",
+            &SendOpts::default(),
+            &mut |_| {},
+            closed,
+        );
+        assert!(matches!(r, Err(GateError::Refused(_))));
+        assert!(loader_gate::quiet(host).is_none());
+        drop(busy);
+
+        // The loader takes the connection and drops it with a reset mid-image.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let drops = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            pl::abort_with_rst(&s);
+        });
+        let image = vec![0x5au8; 24 * 1024 * 1024];
+        let r = send_helper_on(
+            &installs,
+            host,
+            "ps5upload.elf",
+            &image,
+            &asked_and_forced(),
+            &mut |_| {},
+            port,
+        );
+        drops.join().unwrap();
+        assert!(matches!(r, Err(GateError::Failed(_))));
+        let q = loader_gate::quiet(host).expect("the console may be running some of it");
+        assert!(!q.sending);
+        loader_gate::tests_age_last_send(host, loader_gate::SETTLE + Duration::from_secs(1));
+        assert!(loader_gate::quiet(host).is_none());
     }
 }

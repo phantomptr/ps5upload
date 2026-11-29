@@ -13,7 +13,7 @@
 // window (RESEND_COOLDOWN_MS) for the buttons and the automatic sends alike. The engine checks it
 // again under its loader lock, for every front end.
 
-import { hostOf } from "./addr";
+import { hostOf, PS5_LOADER_PORT } from "./addr";
 
 /** No second helper this soon after one was sent to the console: it is still starting. The same
  *  window as the engine's (helper_send.rs RESEND_COOLDOWN). */
@@ -82,6 +82,29 @@ export function sentAgoMs(host: string, now = Date.now()): number | null {
 /** Whether a send to this console is running now. */
 export function sendInFlight(host: string): boolean {
   return inFlight.has(consoleKey(host));
+}
+
+/** How long after a helper send the console is left alone by the app's own background checks:
+ *  the new helper is starting. The same window as the engine's (core loader_gate SETTLE). */
+export const HELPER_SETTLE_MS = 60_000;
+
+/** Whether a helper is being sent to this console now, or one was sent less than
+ *  HELPER_SETTLE_MS ago. A "helper is up" read from before the send is stale then, and a check
+ *  that goes to the console's loader would land in the middle of the send (#1006). */
+export function helperSendUnsettled(host: string, now = Date.now()): boolean {
+  if (sendInFlight(host)) return true;
+  const ago = sentAgoMs(host, now);
+  return ago !== null && ago < HELPER_SETTLE_MS;
+}
+
+/** What a check of the loader port is told while it is held back: not looked at, and why. */
+export const LOADER_NOT_CHECKED = "not checked: a helper is being sent or is still starting";
+
+/** Whether a plain "is this port open?" check must not go to the console now: it asks for the
+ *  loader port while a helper is being sent there or is still starting. A connection that is
+ *  opened and closed on the loader makes it close its port for a few seconds (#1006). */
+export function loaderCheckHeld(host: string, port: number, now = Date.now()): boolean {
+  return port === PS5_LOADER_PORT && helperSendUnsettled(host, now);
 }
 
 /** Whether a failed send got past the connection to the loader, so the console may have (some of)

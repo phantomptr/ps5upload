@@ -4570,19 +4570,22 @@ struct HostQuery {
 }
 
 /// GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took
-/// the connection and never answered (`stuck`), or isn't there (`absent`).
+/// the connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false
+/// when the loader was not asked because a helper is being sent or was a moment ago (`reason`).
 async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
-    let health = tokio::task::spawn_blocking(move || {
-        elfldr_guard::probe(
-            q.host.trim(),
-            9021,
-            std::time::Duration::from_secs(3),
-            std::time::Duration::from_secs(5),
-        )
-    })
-    .await;
+    let health =
+        tokio::task::spawn_blocking(move || elfldr_guard::health_answer(q.host.trim(), 9021)).await;
     match health {
-        Ok(h) => (StatusCode::OK, Json(serde_json::json!({ "health": h }))).into_response(),
+        Ok(a) => {
+            let health: elfldr_guard::Health = a.health;
+            let probed: bool = a.probed;
+            let reason: Option<&str> = a.reason;
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "health": health, "probed": probed, "reason": reason })),
+            )
+                .into_response()
+        }
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
     }
 }
