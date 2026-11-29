@@ -401,7 +401,7 @@ describe("a written package's Check and finish beside the Convert queue", () => 
     // The queue's next game is being looked at (asset packs?): the engine has not answered yet.
     let looked: (v: null) => void = () => {};
     const inspect = vi.spyOn(fpkg, "inspect").mockImplementation(
-      () => new Promise((resolve) => (looked = resolve as (v: null) => void)) as ReturnType<typeof fpkg.inspect>,
+      () => new Promise((resolve) => (looked = resolve as unknown as (v: null) => void)) as ReturnType<typeof fpkg.inspect>,
     );
     useConvertQueue.getState().add({ source: "/games/Next-app", compression: "balanced", then: "keep", host: null });
     void useConvertQueue.getState().start();
