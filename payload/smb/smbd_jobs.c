@@ -66,6 +66,9 @@ static void *job_main(void *arg) {
         j->dialect = smbfs_dialect(&smb);
         o.overwrite = j->overwrite;
         o.thread_start = smbd_name_thread; /* a big file's reader thread (smbd_copy.h) */
+        /* The reader thread is off until it has been run on a console: it is proven by the host
+         * self-test only, and it calls the share library from a second thread inside this daemon. */
+        o.no_pipe = 1;
         if (j->kind == JOB_DOWN) {
             o.skip_mac_metadata = 1;
             o.space_margin = JOB_SPACE_MARGIN;
