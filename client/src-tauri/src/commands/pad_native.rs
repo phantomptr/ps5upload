@@ -59,6 +59,8 @@ pub mod code {
     pub const ABS_RX: u16 = 0x03;
     pub const ABS_RY: u16 = 0x04;
     pub const ABS_RZ: u16 = 0x05;
+    pub const ABS_GAS: u16 = 0x09;
+    pub const ABS_BRAKE: u16 = 0x0a;
     pub const ABS_HAT0X: u16 = 0x10;
     pub const ABS_HAT0Y: u16 = 0x11;
 }
@@ -82,10 +84,53 @@ pub struct Layout {
     pub abs: [Option<AbsRange>; ABS_READ],
     /// Xbox X / Y reported as BTN_X (= BTN_NORTH) / BTN_Y (= BTN_WEST), as the xpad driver does.
     pub xpad: bool,
+    /// The keys it has that the standard layout has no place for (`extra_keys`), in order.
+    pub extra: Vec<u16>,
+}
+
+/// The keys the standard layout reads.
+const STANDARD_KEYS: [u16; 17] = [
+    BTN_SOUTH,
+    BTN_EAST,
+    BTN_NORTH,
+    BTN_WEST,
+    BTN_TL,
+    BTN_TR,
+    BTN_TL2,
+    BTN_TR2,
+    BTN_SELECT,
+    BTN_START,
+    BTN_MODE,
+    BTN_THUMBL,
+    BTN_THUMBR,
+    BTN_DPAD_UP,
+    BTN_DPAD_DOWN,
+    BTN_DPAD_LEFT,
+    BTN_DPAD_RIGHT,
+];
+
+/// The first button an extra key is given: after the 17 standard ones and the touchpad click.
+pub const EXTRA_FIRST: usize = 18;
+/// The most extra keys passed on (a device that lists a keyboard's worth is cut here).
+pub const EXTRA_MAX: usize = 32;
+
+/// Of the keys a controller has, those the standard layout has no place for (a capture or
+/// assistant button, back paddles, a pad whose driver names its buttons another way), in code
+/// order. They are passed on as buttons after the standard ones, so Play › Settings ›
+/// Controllers › Map Buttons can give each a meaning (#1010): before, they were dropped.
+pub fn extra_keys(supported: impl IntoIterator<Item = u16>) -> Vec<u16> {
+    let mut extra: Vec<u16> = supported
+        .into_iter()
+        .filter(|c| !STANDARD_KEYS.contains(c))
+        .collect();
+    extra.sort_unstable();
+    extra.dedup();
+    extra.truncate(EXTRA_MAX);
+    extra
 }
 
 /// A controller in the W3C standard layout: 17 buttons (0-1), 18 with a PlayStation pad's
-/// touchpad click, and 4 axes (-1-1).
+/// touchpad click, then (from button 18) the controller's extra keys, and 4 axes (-1-1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Standard {
     pub buttons: Vec<f64>,
@@ -143,6 +188,37 @@ pub fn xpad_style(vendor: u16, product: u16, driver: &str) -> bool {
         || (vendor == 0x28de && product == 0x11ff)
 }
 
+/// One line into the app's log file, which a bug report carries.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+fn note(text: &str) {
+    crate::commands::pad_dualsense::note(text);
+}
+
+/// What a controller's layout was read as, for the log: where the right stick and the triggers
+/// come from, and the extra keys by code.
+pub fn describe(layout: &Layout) -> String {
+    let has = |c: u16| layout.abs[c as usize].is_some();
+    let right_on_rx = has(ABS_RX) && has(ABS_RY);
+    let trigger = |axis: u16, alt: u16| {
+        if right_on_rx && has(axis) {
+            "axis"
+        } else if has(alt) {
+            "pedal axis"
+        } else {
+            "key"
+        }
+    };
+    let extra: Vec<String> = layout.extra.iter().map(|c| format!("{c:#x}")).collect();
+    format!(
+        "right stick on {}, L2 from {}, R2 from {}, extra keys [{}]{}",
+        if right_on_rx { "RX/RY" } else { "Z/RZ" },
+        trigger(ABS_Z, ABS_BRAKE),
+        trigger(ABS_RZ, ABS_GAS),
+        extra.join(" "),
+        if layout.xpad { ", X/Y as xpad" } else { "" }
+    )
+}
+
 /// A stick axis as -1-1, centred, with the device's flat zone (at least 5 %: a resting
 /// DualSense reads 129-130 of 0-255, 2 % off centre) read as 0.
 fn stick(r: AbsRange, v: i32) -> f64 {
@@ -173,7 +249,10 @@ fn trigger(r: AbsRange, v: i32) -> f64 {
 ///
 /// The right stick is ABS_RX/ABS_RY, and the analog triggers ABS_Z/ABS_RZ (hid-playstation,
 /// xpad); a controller without ABS_RX/ABS_RY that has ABS_Z/ABS_RZ (a generic HID pad) has
-/// its right stick there, and digital triggers. The d-pad is the hat or the BTN_DPAD_* keys.
+/// its right stick there, and its triggers on ABS_BRAKE (left) and ABS_GAS (right) when it has
+/// those (a Stadia controller and others the kernel's generic HID driver reads, #1010), else
+/// digital. The d-pad is the hat or the BTN_DPAD_* keys. Keys the layout has no place for
+/// follow from button 18 (`Layout::extra`); 17 is left for a touchpad click.
 pub fn standard_state(
     layout: &Layout,
     key: impl Fn(u16) -> bool,
@@ -187,9 +266,17 @@ pub fn standard_state(
     } else {
         (ABS_Z, ABS_RZ)
     };
-    let analog_trigger = |axis: u16, button: u16| match range(axis) {
+    // The pedal axis counts once it has left its rest; until then a digital trigger key does.
+    let pedal = |axis: u16, button: u16| match range(axis) {
+        Some(r) => match trigger(r, abs(axis)) {
+            v if v > 0.0 => v,
+            _ => held(button),
+        },
+        None => held(button),
+    };
+    let analog_trigger = |axis: u16, alt: u16, button: u16| match range(axis) {
         Some(r) if right_on_rx => trigger(r, abs(axis)),
-        _ => held(button),
+        _ => pedal(alt, button),
     };
     let hat = |axis: u16| range(axis).map(|_| abs(axis).signum()).unwrap_or(0);
     let (hx, hy) = (hat(ABS_HAT0X), hat(ABS_HAT0Y));
@@ -199,15 +286,15 @@ pub fn standard_state(
     } else {
         (BTN_WEST, BTN_NORTH)
     };
-    let buttons = vec![
+    let mut buttons = vec![
         held(BTN_SOUTH),
         held(BTN_EAST),
         held(left),
         held(top),
         held(BTN_TL),
         held(BTN_TR),
-        analog_trigger(ABS_Z, BTN_TL2),
-        analog_trigger(ABS_RZ, BTN_TR2),
+        analog_trigger(ABS_Z, ABS_BRAKE, BTN_TL2),
+        analog_trigger(ABS_RZ, ABS_GAS, BTN_TR2),
         held(BTN_SELECT),
         held(BTN_START),
         held(BTN_THUMBL),
@@ -218,6 +305,10 @@ pub fn standard_state(
         dpad(BTN_DPAD_RIGHT, hx > 0),
         held(BTN_MODE),
     ];
+    if !layout.extra.is_empty() {
+        buttons.resize(EXTRA_FIRST, 0.0);
+        buttons.extend(layout.extra.iter().map(|&c| held(c)));
+    }
     let axis = |c: u16| range(c).map(|r| stick(r, abs(c))).unwrap_or(0.0);
     Standard {
         buttons,
@@ -467,7 +558,7 @@ pub mod hid_reader {
                         let slot = (0..)
                             .find(|s| !pads.iter().any(|p| p.slot == *s))
                             .unwrap_or(0);
-                        eprintln!("[pad-native] reading {id}");
+                        note(&format!("[pad-native] reading {id}"));
                         pads.push(Pad {
                             path,
                             dev,
@@ -533,7 +624,7 @@ pub mod hid_reader {
             }
             for i in gone.into_iter().rev() {
                 let p = pads.remove(i);
-                eprintln!("[pad-native] {} gone", p.id);
+                note(&format!("[pad-native] {} gone", p.id));
                 emit(&NativePadEvent {
                     slot: p.slot,
                     id: p.id,
@@ -558,7 +649,7 @@ pub mod hid_reader {
             .name("pad-native".into())
             .spawn(move || run(&stop, |ev| drop(app.emit("pad-native", ev))));
         if let Err(e) = spawned {
-            eprintln!("[pad-native] could not start: {e}");
+            note(&format!("[pad-native] could not start: {e}"));
             *cur = None;
         }
     }
@@ -701,6 +792,7 @@ pub mod reader {
         }
         let id = dev.input_id();
         layout.xpad = xpad_style(id.vendor(), id.product(), &driver_of(path));
+        layout.extra = extra_keys(keys.iter().map(|k| k.code()));
         let name = dev.name().unwrap_or("Controller").to_string();
         let mut pad = Pad {
             path: path.to_owned(),
@@ -755,7 +847,12 @@ pub mod reader {
                 .unwrap_or(0);
             match open_pad(&path, slot) {
                 Probe::Controller(pad) => {
-                    eprintln!("[pad-native] controller {} at {}", pad.id, path.display());
+                    note(&format!(
+                        "[pad-native] controller {} at {}: {}",
+                        pad.id,
+                        path.display(),
+                        describe(&pad.layout)
+                    ));
                     pads.push(*pad);
                 }
                 Probe::NotController => {
@@ -877,7 +974,7 @@ pub mod reader {
             }
             for i in gone.into_iter().rev() {
                 let p = pads.remove(i);
-                eprintln!("[pad-native] controller {} gone", p.id);
+                note(&format!("[pad-native] controller {} gone", p.id));
                 emit(&NativePadEvent {
                     slot: p.slot,
                     id: p.id,
@@ -903,7 +1000,7 @@ pub mod reader {
             .name("pad-native".into())
             .spawn(move || run(&stop, |ev| drop(app.emit("pad-native", ev))));
         if let Err(e) = spawned {
-            eprintln!("[pad-native] could not start: {e}");
+            note(&format!("[pad-native] could not start: {e}"));
             *cur = None;
         }
     }
@@ -1349,6 +1446,170 @@ mod tests {
         assert_eq!(s.axes, vec![0.0, 0.0, 1.0, 0.0]);
         assert_eq!(s.buttons[6], 0.0);
         assert_eq!(s.buttons[7], 1.0); // digital R2
+    }
+
+    /// A Stadia controller as the kernel's generic HID driver reads it: both sticks 0-255 on
+    /// X/Y and Z/RZ, the triggers on BRAKE (left) and GAS (right), a hat, and no BTN_TL2/TR2.
+    fn stadia() -> Layout {
+        let mut l = Layout::default();
+        for c in [ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE] {
+            l.abs[c as usize] = Some(AbsRange {
+                min: 0,
+                max: 255,
+                flat: 0,
+            });
+        }
+        for c in [ABS_HAT0X, ABS_HAT0Y] {
+            l.abs[c as usize] = Some(AbsRange {
+                min: -1,
+                max: 1,
+                flat: 0,
+            });
+        }
+        // Its eleven standard keys, and two more (the assistant and capture buttons).
+        l.extra = extra_keys([
+            BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
+            BTN_MODE, BTN_THUMBL, BTN_THUMBR, 0x2c0, 0x2c1,
+        ]);
+        l
+    }
+
+    /// The axes at rest for a pad whose triggers are pedals: sticks centred, pedals at 0.
+    fn stadia_state(l: &Layout, keys: &[u16], abs: &[(u16, i32)]) -> Standard {
+        let a: HashMap<u16, i32> = abs.iter().copied().collect();
+        let rest = |c: u16| match c {
+            ABS_X | ABS_Y | ABS_Z | ABS_RZ => 128,
+            _ => 0,
+        };
+        standard_state(
+            l,
+            |c| keys.contains(&c),
+            |c| a.get(&c).copied().unwrap_or_else(|| rest(c)),
+        )
+    }
+
+    #[test]
+    fn a_stadia_pads_triggers_come_from_brake_and_gas() {
+        let l = stadia();
+        let s = stadia_state(&l, &[], &[]);
+        assert!(s.buttons.iter().all(|v| *v == 0.0), "{:?}", s.buttons);
+        assert_eq!(s.axes, vec![0.0; 4]);
+        // L2 is the brake, R2 the gas, each analog and on its own.
+        let s = stadia_state(&l, &[], &[(ABS_BRAKE, 255)]);
+        assert_eq!((s.buttons[6], s.buttons[7]), (1.0, 0.0));
+        let s = stadia_state(&l, &[], &[(ABS_GAS, 51)]);
+        assert_eq!(s.buttons[6], 0.0);
+        assert!((s.buttons[7] - 0.2).abs() < 1e-9);
+        // A pulled trigger never moves a stick, and the right stick stays on Z/RZ.
+        assert_eq!(s.axes, vec![0.0; 4]);
+        let s = stadia_state(&l, &[], &[(ABS_Z, 255), (ABS_RZ, 0)]);
+        assert_eq!(s.axes, vec![0.0, 0.0, 1.0, -1.0]);
+        assert_eq!((s.buttons[6], s.buttons[7]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_pad_with_trigger_keys_and_pedals_reads_either() {
+        // Some pads report a trigger as a key as well as (or before) its axis.
+        let l = stadia();
+        let s = stadia_state(&l, &[BTN_TL2], &[]);
+        assert_eq!((s.buttons[6], s.buttons[7]), (1.0, 0.0));
+        let s = stadia_state(&l, &[BTN_TR2], &[(ABS_GAS, 128)]);
+        assert!(
+            (s.buttons[7] - 128.0 / 255.0).abs() < 1e-9,
+            "the axis says how far"
+        );
+    }
+
+    #[test]
+    fn keys_with_no_standard_place_follow_as_extra_buttons() {
+        let l = stadia();
+        assert_eq!(l.extra, vec![0x2c0, 0x2c1]);
+        let s = stadia_state(&l, &[], &[]);
+        assert_eq!(s.buttons.len(), EXTRA_FIRST + 2);
+        let s = stadia_state(&l, &[0x2c1, BTN_SOUTH], &[]);
+        assert_eq!(pressed(&s), vec![0, 19]);
+        // Button 17 stays the touchpad click's: an extra key never lands there.
+        assert_eq!(s.buttons[17], 0.0);
+        // In code order whatever order the device lists them in, each once, and not without end.
+        assert_eq!(
+            extra_keys([0x2c1, BTN_SOUTH, 0x2c0, 0x2c1, 0x13f]),
+            vec![0x13f, 0x2c0, 0x2c1]
+        );
+        assert_eq!(extra_keys(0x100..0x200u16).len(), EXTRA_MAX);
+        assert_eq!(extra_keys(STANDARD_KEYS), Vec::<u16>::new());
+    }
+
+    #[test]
+    fn a_dualsense_and_an_xbox_pad_read_as_before() {
+        // hid-playstation's DualSense: exactly the standard keys, so 17 buttons, and its triggers
+        // on Z/RZ whatever a GAS or BRAKE axis would say.
+        let mut l = dualsense();
+        l.extra = extra_keys([
+            BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT,
+            BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR,
+        ]);
+        assert!(l.extra.is_empty());
+        let s = state(&l, &[BTN_TL2, BTN_TR2], &[(ABS_Z, 255), (ABS_RZ, 51)]);
+        assert_eq!(s.buttons.len(), 17);
+        assert_eq!(s.buttons[6], 1.0);
+        assert!((s.buttons[7] - 0.2).abs() < 1e-9);
+        assert_eq!(s.axes, vec![0.0; 4]);
+        assert_eq!(
+            s,
+            state(
+                &dualsense(),
+                &[BTN_TL2, BTN_TR2],
+                &[(ABS_Z, 255), (ABS_RZ, 51)]
+            )
+        );
+        // xpad: sticks -32768..32767 on X/Y and RX/RY, triggers 0-1023 on Z/RZ.
+        let mut x = Layout {
+            xpad: true,
+            ..Default::default()
+        };
+        for c in [ABS_X, ABS_Y, ABS_RX, ABS_RY] {
+            x.abs[c as usize] = Some(AbsRange {
+                min: -32768,
+                max: 32767,
+                flat: 128,
+            });
+        }
+        for c in [ABS_Z, ABS_RZ] {
+            x.abs[c as usize] = Some(AbsRange {
+                min: 0,
+                max: 1023,
+                flat: 0,
+            });
+        }
+        let s = standard_state(
+            &x,
+            |c| c == BTN_NORTH,
+            |c| match c {
+                ABS_RZ => 1023,
+                ABS_RX => 32767,
+                _ => 0,
+            },
+        );
+        assert_eq!(s.buttons.len(), 17);
+        assert_eq!(pressed(&s), vec![2, 7]);
+        assert_eq!(s.axes, vec![0.0, 0.0, 1.0, 0.0]);
+        // A pad with both stick pairs and pedals too keeps its triggers on Z/RZ.
+        x.abs[ABS_GAS as usize] = x.abs[ABS_Z as usize];
+        x.abs[ABS_BRAKE as usize] = x.abs[ABS_Z as usize];
+        let s = standard_state(&x, |_| false, |c| if c == ABS_GAS { 1023 } else { 0 });
+        assert_eq!((s.buttons[6], s.buttons[7]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_log_says_how_a_layout_was_read() {
+        assert_eq!(
+            describe(&stadia()),
+            "right stick on Z/RZ, L2 from pedal axis, R2 from pedal axis, extra keys [0x2c0 0x2c1]"
+        );
+        assert_eq!(
+            describe(&dualsense()),
+            "right stick on RX/RY, L2 from axis, R2 from axis, extra keys []"
+        );
     }
 
     #[test]

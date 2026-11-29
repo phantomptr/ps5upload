@@ -7599,6 +7599,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_dualsense": "Hiệu ứng DualSense",
 "rp_dualsense_blocked": "Máy tính này không cho ứng dụng mở DualSense của bạn, nên bàn di chuột, cảm biến chuyển động và cò thích ứng đang tắt. FAQ có dòng cần thêm (một quy tắc udev).",
 "rp_dualsense_hint": "Khi DualSense được kết nối với máy tính này: cò thích ứng, và phản hồi xúc giác khi cắm bằng USB. Áp dụng từ lần bắt đầu tiếp theo.",
+"rp_dualsense_late": "DualSense của bạn được tìm thấy sau khi luồng phát đã bắt đầu. Để có hiệu ứng cò và phản hồi xúc giác, hãy dừng luồng phát rồi bắt đầu lại.",
 "rp_mic_setting": "Micrô (thử nghiệm)",
 "rp_mic_setting_hint": "Thêm nút micrô để trò chuyện bằng giọng nói. Áp dụng từ lần bắt đầu tiếp theo.",
 "rp_touch_controls": "Tay cầm trên màn hình",

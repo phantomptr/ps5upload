@@ -21,6 +21,19 @@ describe("rpClientSessions", () => {
     expect(all[all.length - 1].codec_asked).toBe(`c${RP_CLIENT_SESSIONS + 2}`);
   });
 
+  it("keeps what the controller effects did, as a copy", () => {
+    const s = beginRpClientSession("h264");
+    const fed = { dualsense: true, rumble_received: 0, rumble_played: 0, triggers_received: 12, intensity_received: 1, haptics_received: 900 };
+    s.set({ pad_feedback: fed });
+    // The app's readers answer a moment after the session ends: still recorded.
+    s.end("stopped");
+    s.set({ pad_feedback: { ...fed, native: { pad_opens: 6, pad_lost: 5, triggers_written: 14 } } });
+    const [r] = rpClientSessions();
+    expect(r.pad_feedback).toEqual({ ...fed, native: { pad_opens: 6, pad_lost: 5, triggers_written: 14 } });
+    r.pad_feedback!.native!.pad_lost = 0;
+    expect(rpClientSessions()[0].pad_feedback?.native?.pad_lost).toBe(5);
+  });
+
   it("stops taking decoder events once a session holds MAX_EVENTS, and says so", () => {
     const s = beginRpClientSession("h264");
     for (let i = 0; i < MAX_EVENTS; i++) expect(s.event({ event: "decode_error", error: `e${i}` })).toBe(true);

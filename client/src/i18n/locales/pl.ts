@@ -7834,6 +7834,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_dualsense": "Efekty DualSense",
 "rp_dualsense_blocked": "Ten komputer nie pozwala aplikacji otworzyć DualSense, więc panel dotykowy, ruch i adaptacyjne spusty są wyłączone. FAQ podaje wiersz do dodania (reguła udev).",
 "rp_dualsense_hint": "Z kontrolerem DualSense podłączonym do tego komputera: adaptacyjne triggery, a po podłączeniu przez USB także haptyka. Działa od następnego uruchomienia.",
+"rp_dualsense_late": "Kontroler DualSense został znaleziony po rozpoczęciu strumienia. Aby mieć efekty triggerów i haptykę, zatrzymaj strumień i uruchom go ponownie.",
 "rp_mic_setting": "Mikrofon (eksperymentalny)",
 "rp_mic_setting_hint": "Dodaje przycisk mikrofonu do czatu głosowego. Działa od następnego startu.",
 "rp_touch_controls": "Kontroler na ekranie",

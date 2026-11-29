@@ -7606,6 +7606,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_dualsense": "Efek DualSense",
 "rp_dualsense_blocked": "Komputer ini tidak mengizinkan aplikasi membuka DualSense Anda, jadi touchpad, gerakan, dan pemicu adaptif mati. FAQ berisi satu baris yang perlu ditambahkan (aturan udev).",
 "rp_dualsense_hint": "Dengan DualSense yang terhubung ke komputer ini: pemicu adaptif, dan haptik saat terhubung lewat USB. Berlaku mulai dari awal berikutnya.",
+"rp_dualsense_late": "DualSense Anda ditemukan setelah streaming dimulai. Untuk mendapatkan efek pemicu dan haptiknya, hentikan streaming lalu mulai lagi.",
 "rp_mic_setting": "Mikrofon (eksperimental)",
 "rp_mic_setting_hint": "Menambahkan tombol mik untuk obrolan suara. Berlaku sejak sesi berikutnya dimulai.",
 "rp_touch_controls": "Kontroler di layar",

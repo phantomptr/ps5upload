@@ -7612,6 +7612,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_dualsense": "Efeitos do DualSense",
 "rp_dualsense_blocked": "Este computador não deixa o app abrir seu DualSense, então o touchpad, o movimento e os gatilhos adaptáveis estão desligados. O FAQ traz a linha a adicionar (uma regra udev).",
 "rp_dualsense_hint": "Com um DualSense conectado a este computador: gatilhos adaptáveis e, ligado por USB, resposta tátil. Vale a partir do próximo início.",
+"rp_dualsense_late": "Seu DualSense foi encontrado depois que a transmissão começou. Para ter os efeitos dos gatilhos e a resposta tátil, pare a transmissão e inicie de novo.",
 "rp_mic_setting": "Microfone (experimental)",
 "rp_mic_setting_hint": "Adiciona um botão de microfone para o chat de voz. Vale a partir do próximo início.",
 "rp_touch_controls": "Controle na tela",

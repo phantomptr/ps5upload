@@ -7605,6 +7605,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_dualsense": "DualSense-Effekte",
 "rp_dualsense_blocked": "Dieser Computer lässt die App deinen DualSense nicht öffnen, daher sind Touchpad, Bewegung und adaptive Trigger aus. In der FAQ steht die eine Zeile, die du ergänzen musst (eine udev-Regel).",
 "rp_dualsense_hint": "Mit einem DualSense an diesem Computer: adaptive Trigger und, per USB angeschlossen, haptisches Feedback. Gilt ab dem nächsten Start.",
+"rp_dualsense_late": "Dein DualSense wurde erst nach dem Start des Streams gefunden. Für Trigger-Effekte und haptisches Feedback stoppe den Stream und starte ihn neu.",
 "rp_mic_setting": "Mikrofon (experimentell)",
 "rp_mic_setting_hint": "Fügt eine Mikrofontaste für Sprachchat hinzu. Gilt ab dem nächsten Start.",
 "rp_touch_controls": "Bildschirm-Controller",

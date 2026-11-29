@@ -62,9 +62,25 @@ export interface RpClientSession {
   /** Times the page's main thread was held up longer than `over_ms` (its sound passes through
    *  there), the longest, and all of them together. */
   page_stalls?: { over_ms: number; count: number; longest_ms: number; total_ms: number } | null;
+  /** The console's controller effects (#1009, #1013): whether the session was started in
+   *  DualSense mode, what the stream brought (rumble, trigger effects, strength settings, haptics
+   *  frames), what the page passed on, and, in the desktop app, what its readers did with it
+   *  (`native`: opens and losses of the pad, trigger reports written, haptics frames played). */
+  pad_feedback?: RpPadFeedback | null;
   events: (RpDecoderEvent & { t: number })[];
   fallbacks: string[];
   end_reason: string | null;
+}
+
+export interface RpPadFeedback {
+  dualsense: boolean;
+  rumble_received: number;
+  /** Rumble passed on to the controllers (not while vibration is off or the picture is elsewhere). */
+  rumble_played: number;
+  triggers_received: number;
+  intensity_received: number;
+  haptics_received: number;
+  native?: Record<string, number> | null;
 }
 
 export interface RpClientSessionHandle {
@@ -85,6 +101,7 @@ export interface RpClientSessionHandle {
         | "frame_format"
         | "picture_input"
         | "page_stalls"
+        | "pad_feedback"
       >
     >,
   ): void;
@@ -140,7 +157,7 @@ export function beginRpClientSession(codecAsked: string | null, now = Date.now()
 
 /** The kept sessions, oldest first (copies). */
 export function rpClientSessions(): RpClientSession[] {
-  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
+  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, pad_feedback: s.pad_feedback ? { ...s.pad_feedback, native: s.pad_feedback.native ? { ...s.pad_feedback.native } : s.pad_feedback.native } : s.pad_feedback, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
 }
 
 /** For tests. */

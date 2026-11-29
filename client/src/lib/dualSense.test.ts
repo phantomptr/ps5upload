@@ -5,7 +5,7 @@ const logged = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => raw(...a) }));
 vi.mock("./invokeLogged", () => ({ invoke: (...a: unknown[]) => logged(...a) }));
 
-const { DualSenseEffects, HapticsRumble, findDualSense } = await import("./dualSense");
+const { DualSenseEffects, HapticsRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
 
 /** A 10 ms haptics frame (30 stereo samples) at one level on both sides. */
 function frame(l: number, r = l): Uint8Array {
@@ -93,9 +93,29 @@ describe("DualSenseEffects", () => {
   });
 });
 
-describe("findDualSense", () => {
-  it("never looks outside the desktop app", async () => {
-    expect(await findDualSense()).toBeNull();
+describe("outside the desktop app", () => {
+  it("never looks for a DualSense, and has no reader to ask", async () => {
+    const got = await findDualSenseAtStart(() => true);
+    expect(got.info).toBeNull();
+    expect(await nativePadStats()).toBeNull();
     expect(logged).not.toHaveBeenCalled();
+    expect(raw).not.toHaveBeenCalled();
+  });
+});
+
+describe("dualSenseHinted", () => {
+  const pad = (id: string, connected = true) => ({ id, connected }) as Gamepad;
+
+  it("knows a DualSense by its name or by Sony's ids for it", () => {
+    expect(dualSenseHinted([pad("DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)")])).toBe(true);
+    expect(dualSenseHinted([null, pad("Wireless Controller (Vendor: 054c Product: 0df2)")])).toBe(true);
+    expect(dualSenseHinted([pad("Sony Interactive Entertainment DualSense Wireless Controller (app)")])).toBe(true);
+  });
+
+  it("is not fooled by other controllers, or one that is gone", () => {
+    expect(dualSenseHinted([])).toBe(false);
+    expect(dualSenseHinted([pad("Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)")])).toBe(false);
+    expect(dualSenseHinted([pad("Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)")])).toBe(false);
+    expect(dualSenseHinted([pad("DualSense Wireless Controller", false)])).toBe(false);
   });
 });

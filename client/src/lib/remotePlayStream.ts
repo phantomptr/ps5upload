@@ -1048,6 +1048,9 @@ export interface StreamOptions {
   onPictureHere?: (on: boolean) => void;
   /** False: the console's rumble is not played on the controllers. */
   rumble?: () => boolean;
+  /** What the app's controller readers did for this stream, asked once as it ends, for the
+   *  session's record (lib/dualSense.ts `nativePadStats`). */
+  padStats?: () => Promise<Record<string, number> | null>;
   onPhase: (p: StreamPhase) => void;
   onStats: (s: StreamStats) => void;
   onError: (e: StreamError) => void;
@@ -1228,6 +1231,8 @@ export class RemotePlayStream {
   private codecChoice: StreamCodec = "h264";
   /** This session in the report's list of the page's sessions (lib/rpClientSessions). */
   private diag: RpClientSessionHandle | null = null;
+  /** The console's controller effects as they came and were passed on, for the session's record. */
+  private feedback = { rumble_received: 0, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0 };
   /** The config the video decoder was given last, for its failures' report. */
   private lastVideoCfg: VideoDecoderConfig | null = null;
   /** Why the session ended, when something said (the first one counts). */
@@ -2310,7 +2315,10 @@ export class RemotePlayStream {
         const off = this.clock.offsetMs;
         this.onVideo(1, b.subarray(9), recv, off === null ? NaN : us / 1000 - off);
       }
-      else if (kind === 6) this.o.dualSense?.haptics(payload);
+      else if (kind === 6) {
+        this.feedback.haptics_received++;
+        this.o.dualSense?.haptics(payload);
+      }
       else if (kind === 3 || kind === 4) this.onAudio(kind, payload, m.data as ArrayBuffer);
     };
     // What a close means is decided in onclose; an error alone says nothing more.
@@ -2634,6 +2642,11 @@ export class RemotePlayStream {
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
       this.diag.end(this.endReason ?? (this.stopping ? "stopped" : this.engineEnded ? "ended" : "closed"));
+      // The controller effects: what came, and (the desktop app) what its readers did with it.
+      const diag = this.diag;
+      const fed = { dualsense: !!this.o.dualSense, ...this.feedback };
+      diag.set({ pad_feedback: fed });
+      void this.o.padStats?.().then((native) => native && diag.set({ pad_feedback: { ...fed, native } }), () => {});
     }
     this.stopMse();
     this.stopMseAudio();
@@ -2719,7 +2732,9 @@ export class RemotePlayStream {
       return;
     }
     if (s.rumble) {
+      this.feedback.rumble_received++;
       if (!this.pictureOn || (this.o.rumble && !this.o.rumble())) return;
+      this.feedback.rumble_played++;
       playRumble(this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [], s.rumble[0], s.rumble[1]);
       return;
     }
@@ -2728,10 +2743,12 @@ export class RemotePlayStream {
       return;
     }
     if (s.triggers) {
+      this.feedback.triggers_received++;
       this.o.dualSense?.triggers(s.triggers.left, s.triggers.right);
       return;
     }
     if (s.ds_intensity) {
+      this.feedback.intensity_received++;
       this.o.dualSense?.intensity(s.ds_intensity[0], s.ds_intensity[1]);
       return;
     }

@@ -7616,6 +7616,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "rp_dualsense": "DualSense のエフェクト",
 "rp_dualsense_blocked": "このコンピューターではアプリが DualSense を開けないため、タッチパッド、モーション、アダプティブトリガーはオフです。追加する 1 行（udev ルール）は FAQ にあります。",
 "rp_dualsense_hint": "このコンピューターに DualSense をつないでいるとき: アダプティブトリガー、USB 接続時はハプティクスも。次の開始から反映されます。",
+"rp_dualsense_late": "DualSense がストリームの開始後に見つかりました。トリガーエフェクトとハプティクスを使うには、ストリームを停止してもう一度開始してください。",
 "rp_mic_setting": "マイク（試験的）",
 "rp_mic_setting_hint": "ボイスチャット用のマイクボタンを追加します。次の開始から有効です。",
 "rp_touch_controls": "画面上のコントローラー",
