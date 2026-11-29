@@ -810,3 +810,114 @@ describe("RemotePlayStream with a decoder that never shows a picture (#683)", ()
     expect(o.phases[o.phases.length - 1]).toBe("ended");
   });
 });
+
+// #996: the page skipped to the next keyframe (up to a second of frozen picture) the moment the
+// decoder had more than a couple of frames waiting. A page held up for a few frames hands them
+// over in one go, and a decoder that keeps up has worked through them a moment later.
+describe("RemotePlayStream with frames waiting in its decoder (#996)", () => {
+  const DELTA = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a]);
+  const KEY = new Uint8Array([0, 0, 0, 1, 0x65, 0x88]);
+  const FRAME_MS = 1000 / 60;
+
+  /** A stream whose decoder is a fake with a queue the test sets, on a clock the test moves. */
+  const playing = async () => {
+    vi.stubGlobal(
+      "EncodedVideoChunk",
+      class {
+        constructor(readonly init: { type: string; timestamp: number }) {}
+      },
+    );
+    const clock = { now: 1000 };
+    const s = new RemotePlayStream({ ...options(), lowLatency: true });
+    await s.start();
+    const ws = sockets[sockets.length - 1] as unknown as { send: (m: string) => void; onopen?: () => void };
+    const sent: string[] = [];
+    ws.send = (m) => sent.push(m);
+    ws.onopen?.();
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => clock.now);
+    const fed: string[] = [];
+    const decoder = { state: "configured", decodeQueueSize: 0, decode: (c: { init: { type: string } }) => fed.push(c.init.type), close() {} };
+    const inner = s as unknown as {
+      video: unknown;
+      sawKey: boolean;
+      behindSkips: number;
+      behindFrames: number;
+      backlog?: { avoided: number };
+      onVideo: (kind: number, payload: Uint8Array, recv: number, engineAt: number) => void;
+    };
+    inner.video = decoder;
+    inner.sawKey = true;
+    /** One frame arrives `afterMs` later, with `queue` frames waiting in the decoder. */
+    const frame = (queue: number, afterMs = FRAME_MS, payload = DELTA) => {
+      clock.now += afterMs;
+      decoder.decodeQueueSize = queue;
+      inner.onVideo(1, payload, clock.now, NaN);
+    };
+    const keyframesAsked = () => sent.filter((m) => m.includes('"keyframe"')).length;
+    const end = async () => {
+      spy.mockRestore();
+      s.stop();
+      await flush();
+    };
+    return { inner, fed, frame, keyframesAsked, end };
+  };
+
+  it("decodes a burst the decoder works through, with no skip", async () => {
+    const p = await playing();
+    p.frame(0);
+    // The page was held up for 100 ms: the six frames that waited arrive together.
+    p.frame(1, 100);
+    for (const q of [2, 3, 4, 5, 6]) p.frame(q, 0);
+    // The decoder has time to spare and empties its queue over the next frames.
+    for (const q of [5, 4, 3, 2, 1, 0]) p.frame(q);
+    expect(p.inner.behindSkips).toBe(0);
+    expect(p.inner.behindFrames).toBe(0);
+    expect(p.fed).toHaveLength(13);
+    expect(p.keyframesAsked()).toBe(0);
+    expect(p.inner.backlog?.avoided).toBe(1);
+    await p.end();
+  });
+
+  it("still skips to a keyframe when the decoder stays behind", async () => {
+    const p = await playing();
+    p.frame(0);
+    // Too slow: the queue never comes back under the limit. A quarter of a second is enough.
+    for (let i = 0; i < 15; i++) p.frame(5);
+    expect(p.inner.behindSkips).toBe(1);
+    expect(p.keyframesAsked()).toBeGreaterThanOrEqual(1);
+    expect(p.inner.sawKey).toBe(false);
+    const fedBefore = p.fed.length;
+    expect(fedBefore).toBeLessThan(16);
+    // Nothing more goes in until the keyframe; then the stream is back.
+    p.frame(1);
+    expect(p.fed).toHaveLength(fedBefore);
+    expect(p.inner.behindFrames).toBeGreaterThan(0);
+    p.frame(0, FRAME_MS, KEY);
+    expect(p.fed[p.fed.length - 1]).toBe("key");
+    expect(p.inner.behindSkips).toBe(1);
+    expect(p.inner.backlog?.avoided).toBe(0);
+    await p.end();
+  });
+
+  it("skips at once when half a second of frames is waiting", async () => {
+    const p = await playing();
+    p.frame(0);
+    p.frame(31);
+    expect(p.inner.behindSkips).toBe(1);
+    expect(p.keyframesAsked()).toBe(1);
+    await p.end();
+  });
+
+  it("does not count the page's own pauses against the decoder", async () => {
+    const p = await playing();
+    p.frame(0);
+    // Held up twice in a row, 150 ms each: over the limit both times the page looked, but it
+    // looked only twice, and the decoder emptied its queue right after.
+    p.frame(4, 150);
+    p.frame(4, 150);
+    p.frame(1);
+    expect(p.inner.behindSkips).toBe(0);
+    expect(p.fed).toHaveLength(4);
+    await p.end();
+  });
+});

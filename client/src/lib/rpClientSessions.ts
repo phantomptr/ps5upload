@@ -52,6 +52,11 @@ export interface RpClientSession {
    *  frames those skips cost. */
   behind_skips?: number | null;
   behind_frames?: number | null;
+  /** Times the decoder was briefly behind and caught up by itself, so no skip was taken. */
+  behind_avoided?: number | null;
+  /** The decoded frames' pixel format ("I420", "NV12", …; "opaque": none, the frame stays on the
+   *  GPU). I420 is what software decoders usually give, whatever `video_path` says. */
+  frame_format?: string | null;
   /** How the last frame reached WebGL: "frame", "nv12-planes", "nv12-planes-padded", … */
   picture_input?: string | null;
   /** Times the page's main thread was held up longer than `over_ms` (its sound passes through
@@ -76,6 +81,8 @@ export interface RpClientSessionHandle {
         | "frames_received"
         | "behind_skips"
         | "behind_frames"
+        | "behind_avoided"
+        | "frame_format"
         | "picture_input"
         | "page_stalls"
       >

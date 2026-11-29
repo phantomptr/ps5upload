@@ -828,14 +828,26 @@ export class StallMeter {
 /** The page's own side of a low frame rate, for the log: frames that reached it, the times its
  *  decoder was so far behind that it skipped to the next keyframe (and the frames that cost),
  *  and how often the page was held up. */
-export function pageLogText(p: { received: number; decoded: number; behindSkips: number; behindFrames: number; stalls: StallMeter }): string {
+export function pageLogText(p: {
+  received: number;
+  decoded: number;
+  behindSkips: number;
+  behindFrames: number;
+  /** Short backlogs the decoder worked through by itself (no skip), and its frames' format. */
+  behindAvoided?: number;
+  frameFormat?: string | null;
+  stalls: StallMeter;
+}): string {
   const s = p.stalls;
   const busy =
     s.stalls === 0
       ? `page held up over ${StallMeter.STALL_MS} ms: never`
       : `page held up over ${StallMeter.STALL_MS} ms: ${s.stalls} times, longest ${Math.round(s.longestMs)} ms, ${(s.totalMs / 1000).toFixed(1)} s in all`;
   return (
-    `page got ${p.received} frames, decoded ${p.decoded}; decoder behind ${p.behindSkips} times (${p.behindFrames} frames skipped to a keyframe); ` +
+    `page got ${p.received} frames, decoded ${p.decoded}; decoder behind ${p.behindSkips} times (${p.behindFrames} frames skipped to a keyframe)` +
+    (p.behindAvoided === undefined ? "" : `, caught up by itself ${p.behindAvoided} times`) +
+    (p.frameFormat ? `, frames come out as ${p.frameFormat}` : "") +
+    "; " +
     busy
   );
 }
@@ -1077,9 +1089,67 @@ const MAX_QUEUED_FRAMES = 600;
 const FRAME_SLOTS = 128;
 /** A "latency:" line in the logs this often while playing (and so in a bug report's logs). */
 const LATENCY_LOG_MS = 60_000;
-/** The decoder this far behind: skip to the next keyframe rather than show old pictures. */
+/** The decoder this many frames behind, and staying there (BacklogGate): skip to the next
+ *  keyframe rather than show old pictures. */
 const VIDEO_BACKLOG = 4;
 const VIDEO_BACKLOG_LOW_LATENCY = 2;
+
+/** Decides when a decoder's waiting frames mean it cannot keep up (#996).
+ *
+ *  A skip to the next keyframe is a freeze of up to a second (every frame until that keyframe is
+ *  thrown away), so it is kept for a decoder that is really too slow. One look at the queue
+ *  cannot tell: when the page is held up for 50-100 ms, the 3-6 frames that waited (one every
+ *  16.7 ms at 60 fps) are handed to the decoder in one go, the queue is over the limit for that
+ *  moment, and a decoder with time to spare has worked through them a few frames later.
+ *
+ *  So the queue has to stay over the limit:
+ *  - for SUSTAINED_MS (200 ms, 12 frames at 60 fps), seen frame after frame. A decoder that
+ *    keeps up empties a burst well inside that; one that does not is still over the limit, and
+ *    the picture is then about that far behind, no more, when the skip comes.
+ *  - Only time the page saw counts: each frame adds the time since the one before, at most
+ *    WATCH_STEP_MS (two frames at 60 fps). The frames of one burst arrive together and add
+ *    nothing, and a page held up twice in a row does not count its own pauses against the
+ *    decoder.
+ *  - HARD_CAP frames waiting (half a second of picture at 60 fps) is a skip at once: working
+ *    through that many takes about as long as the skip, and shows old pictures all the while. */
+export class BacklogGate {
+  static readonly SUSTAINED_MS = 200;
+  static readonly WATCH_STEP_MS = 34;
+  static readonly HARD_CAP = 30;
+  /** Times the queue was over the limit and came back under it by itself: skips not taken. */
+  avoided = 0;
+  private last: number | null = null;
+  private heldMs = 0;
+
+  /** One frame arriving at `now` with `queue` frames waiting in the decoder. True: skip. */
+  check(queue: number, limit: number, now: number): boolean {
+    if (queue <= limit) {
+      if (this.last !== null) this.avoided++;
+      this.reset();
+      return false;
+    }
+    if (queue > BacklogGate.HARD_CAP) {
+      this.reset();
+      return true;
+    }
+    if (this.last === null) {
+      this.last = now;
+      this.heldMs = 0;
+      return false;
+    }
+    this.heldMs += Math.min(Math.max(0, now - this.last), BacklogGate.WATCH_STEP_MS);
+    this.last = now;
+    if (this.heldMs < BacklogGate.SUSTAINED_MS) return false;
+    this.reset();
+    return true;
+  }
+
+  /** Nothing is being watched (a skip was taken, or no frames are going to the decoder). */
+  reset(): void {
+    this.last = null;
+    this.heldMs = 0;
+  }
+}
 
 /** The host's Play Room chat and voice on this socket (lib/room/hostRoom registers it; the phone
  *  link's page, which shares this module, never does, so it carries none of it). */
@@ -1243,6 +1313,13 @@ export class RemotePlayStream {
   private behindSkips = 0;
   private behindFrames = 0;
   private behind = false;
+  /** Tells a burst the decoder works through from a decoder that cannot keep up. */
+  private backlog = new BacklogGate();
+  /** The decoded frames' pixel format, as the decoder gives it ("I420", "NV12", …; "opaque" for a
+   *  frame with none, which stays on the GPU). A software decoder usually gives I420, so I420
+   *  next to a "webcodecs-hw" path hints at software decoding under a hardware label. */
+  private frameFormat: string | null = null;
+  private frameFormatChanges = 0;
   /** How often the page's main thread was held up (StallMeter), and its timer. */
   private stalls = new StallMeter();
   private stallTimer = 0;
@@ -2358,7 +2435,7 @@ export class RemotePlayStream {
     return (
       `${stagesLogText(stages)}; round trip to the engine ${ms(this.rttMs)}, engine to PS5 ${ms(this.consoleRttMs)}; ` +
       `input ≈ ${ms(input)} + the game; ${flowLogText(this.consoleFps, this.pageSkips)}; ` +
-      `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, stalls: this.stalls })}; ` +
+      `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, behindAvoided: this.backlog.avoided, frameFormat: this.frameFormat, stalls: this.stalls })}; ` +
       `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}` +
       this.mseLogText()
     );
@@ -2551,6 +2628,8 @@ export class RemotePlayStream {
         frames_received: this.received,
         behind_skips: this.behindSkips,
         behind_frames: this.behindFrames,
+        behind_avoided: this.backlog.avoided,
+        frame_format: this.frameFormat,
         picture_input: this.input || null,
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
@@ -2776,15 +2855,21 @@ export class RemotePlayStream {
     // No WebCodecs, and the media player not started yet (see `openVideo`): nothing takes frames.
     if (typeof EncodedVideoChunk === "undefined") return;
     const key = isKeyframe(payload, this.hevc);
-    // Behind: old pictures are no use to someone playing. Skip to a keyframe.
+    // Behind, and staying behind (BacklogGate): old pictures are no use to someone playing.
+    // Skip to a keyframe, and ask the console for one now.
     const backlog = this.o.lowLatency ? VIDEO_BACKLOG_LOW_LATENCY : VIDEO_BACKLOG;
-    if (!key && this.video && this.video.decodeQueueSize > backlog) {
-      if (this.sawKey) {
+    if (!key && this.video) {
+      const waiting = this.video.decodeQueueSize;
+      if (!this.sawKey) {
+        // Already waiting for a keyframe: nothing goes in, so there is nothing to judge.
+        this.backlog.reset();
+        if (waiting > backlog) this.ws?.send(JSON.stringify({ keyframe: true }));
+      } else if (this.backlog.check(waiting, backlog, performance.now())) {
         this.behindSkips++;
         this.behind = true;
+        this.sawKey = false;
+        this.ws?.send(JSON.stringify({ keyframe: true }));
       }
-      this.sawKey = false;
-      this.ws?.send(JSON.stringify({ keyframe: true }));
     }
     if (!this.sawKey && !key) {
       if (this.behind) this.behindFrames++;
@@ -3123,6 +3208,17 @@ export class RemotePlayStream {
     this.decoderStart = null;
   }
 
+  /** The decoded frames' pixel format, kept for the bug report and logged when it changes (the
+   *  first few times: a decoder restart may change it, nothing should change it per frame). */
+  private noteFrameFormat(format: string | null | undefined): void {
+    const f = format || "opaque";
+    if (f === this.frameFormat) return;
+    this.frameFormat = f;
+    if (this.frameFormatChanges++ >= 8) return;
+    this.diag?.set({ frame_format: f });
+    log.info("remote-play", `video frames come out of the decoder as ${f} (${webcodecsPath(this.lastVideoCfg?.hardwareAcceleration)})`);
+  }
+
   private openVideo(): void {
     // The media player shows the stream: no WebCodecs decoder beside it.
     if (this.mse) return;
@@ -3160,6 +3256,7 @@ export class RemotePlayStream {
         this.waitingSince = 0;
         this.rebuilds = 0;
         this.gaveUp = false;
+        this.noteFrameFormat(decoded.format);
         const frame = this.withRealVisibleRect(decoded);
         // Decoding has to go on (the next frames build on this one); showing it does not.
         if (this.pictureUnseen()) frame.close();

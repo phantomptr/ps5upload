@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Remote Play: fewer one-second freezes at 1080p60 (#996).** When the app was busy for a moment, several frames reached the video decoder at once, and the app threw away everything up to the next full picture, which froze the game for about a second, even on a perfect network. It now waits a moment to see whether the decoder catches up by itself, and only skips ahead when it really cannot keep up. A bug report now also says how often that happened and in what form the decoder gives its pictures, which shows when a computer decodes without its graphics card.
 - **Everything opens in your device's language.** The app, the web page of the engine, the pages friends open (join, controller, Rooms), Minion on the console and the website all pick the first language in your device's list that we have, the first time you open them. Before, some of them looked only at the first language, so a phone set to Swedish then German opened in English, not German; the page for a shared link missed Portuguese from Portugal and ignored the language you chose on the website. Chinese goes by script first (Traditional or Simplified), then by region. A language you pick yourself is kept, as before.
 - **PS5Upload Play (the app on the PS5):**
   - When the computer you play on or host from is switched off, goes to sleep or loses its network, the app notices within seconds and comes back, or says the game was lost. It used to hold a still picture or show an old room.
