@@ -3631,6 +3631,20 @@ ask without a code). The game is picked up from what your PS5 is playing. You ca
 later in **Room settings** while the room is open. Your invite link and code keep working whatever
 you change.
 
+**Q: Do I need a PS5 to join a friend's room or watch?**
+No. Only the person hosting the room needs a PS5. To join as a player or ask to watch, you need:
+
+- **In a browser** (a computer, phone or tablet): nothing to install. Open your friend's invite
+  link, or find a room on the website's **Rooms** page, and ask to join or to watch.
+- **In the app** (Windows, macOS, Linux, Android, iOS, or the Docker web UI): no PS5 added. On the
+  first start, **I only want to join friends** skips adding one; **Play** then opens on **Rooms**,
+  and **Join with a code/link** takes your friend's link or code. A PS5 you added that is off or
+  away does not get in the way either.
+- **On a friend's PS5**: PS5Upload Play (see "PS5Upload Play (on a friend's PS5)").
+
+To play, a controller (or the on-screen one on a phone or tablet) helps; to talk, a microphone.
+Someone watching needs neither. Hosting a room, and Play my PS5, need a PS5 added in the app.
+
 **Q: Who can find my Play Room, and who gets in?**
 **Who can see it** (13.0.0):
 

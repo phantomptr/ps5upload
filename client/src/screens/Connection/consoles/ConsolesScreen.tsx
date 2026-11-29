@@ -17,6 +17,7 @@ import { AddConsoleSheet } from "./AddConsoleSheet";
 import { TailnetFound } from "./TailnetFound";
 import { parseInvite } from "./model";
 import { TvJoinCard } from "../../Play/TvJoinCard";
+import { JoinFriendsOnly } from "../../Play/NoPs5";
 import { tvNavActive } from "../../../lib/tvNav";
 
 /** A link that opens one console's card (`?console=<id>`, maybe `&devices=1`): the console to pick
@@ -59,6 +60,8 @@ export function EmptyConsoles({ onAdd }: { onAdd: () => void }) {
       <Button variant="primary" leftIcon={<Plus size={14} />} onClick={onAdd} data-testid="consoles-empty-add">
         {tr("cs_add_title", undefined, "Add a PS5")}
       </Button>
+      {/* A TV has its own (TvJoinCard, above). */}
+      {tvNavActive() ? null : <JoinFriendsOnly testId="consoles-empty-join" />}
     </section>
   );
 }

@@ -10335,6 +10335,11 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "console_tab_move_right": "向右移动",
 "console_tab_menu": "{name} 的选项",
 "err_save_open_close_first": "PS5 上还有一个存档处于打开状态。它是通过 {screen} 页面上的“{open}”按钮打开的，还没有关闭。要关闭它，请前往 {screen}，在页面顶部的横条中按“{close}”。然后再试一次。",
+"noconsole_join_only": "我只想加入朋友",
+"noconsole_join_only_body": "没有 PS5？你仍然可以加入或观看朋友的畅玩房间。只有房主需要 PS5。",
+"noconsole_play_title": "未添加 PS5",
+"noconsole_play_body": "加入或观看朋友的畅玩房间：无需 PS5。要玩自己的 PS5 或创建房间，请先添加一台。",
+"noconsole_find_room": "查找房间",
 };
 
 export default zh_CN;

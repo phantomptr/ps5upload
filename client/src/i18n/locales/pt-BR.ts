@@ -10379,6 +10379,11 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "console_tab_move_right": "Mover para a direita",
 "console_tab_menu": "Opções de {name}",
 "err_save_open_close_first": "Ainda há um save aberto no PS5. Ele foi aberto com o botão \"{open}\" na tela {screen} e não foi fechado. Para fechá-lo, vá em {screen} e pressione \"{close}\" na barra no topo da página. Depois tente de novo.",
+"noconsole_join_only": "Só quero entrar na sala de amigos",
+"noconsole_join_only_body": "Sem PS5? Você ainda pode entrar na Sala de jogo de um amigo ou assistir. Só o anfitrião precisa de um PS5.",
+"noconsole_play_title": "Nenhum PS5 adicionado",
+"noconsole_play_body": "Entre na Sala de jogo de um amigo ou assista: não precisa de PS5. Para jogar no seu próprio PS5 ou hospedar uma sala, adicione um primeiro.",
+"noconsole_find_room": "Encontrar uma sala",
 };
 
 export default pt_BR;

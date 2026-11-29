@@ -10371,6 +10371,11 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "console_tab_move_right": "ย้ายไปทางขวา",
 "console_tab_menu": "ตัวเลือกสำหรับ {name}",
 "err_save_open_close_first": "ยังมีเซฟเปิดค้างอยู่บน PS5 เซฟนี้ถูกเปิดด้วยปุ่ม \"{open}\" ในหน้าจอ {screen} และยังไม่ได้ปิด หากต้องการปิด ให้ไปที่ {screen} แล้วกด \"{close}\" ในแถบด้านบนของหน้า จากนั้นลองอีกครั้ง",
+"noconsole_join_only": "ฉันแค่อยากเข้าร่วมกับเพื่อน",
+"noconsole_join_only_body": "ไม่มี PS5 ใช่ไหม คุณยังเข้าร่วมหรือดู ห้องเล่นเกม ของเพื่อนได้ มีแค่โฮสต์ที่ต้องใช้ PS5",
+"noconsole_play_title": "ยังไม่ได้เพิ่ม PS5",
+"noconsole_play_body": "เข้าร่วมหรือดู ห้องเล่นเกม ของเพื่อน: ไม่ต้องใช้ PS5 หากจะเล่น PS5 ของคุณเองหรือเป็นโฮสต์ห้อง ต้องเพิ่ม PS5 ก่อน",
+"noconsole_find_room": "หาห้อง",
 };
 
 export default th;

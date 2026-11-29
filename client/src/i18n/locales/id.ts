@@ -10373,6 +10373,11 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "console_tab_move_right": "Pindahkan ke kanan",
 "console_tab_menu": "Opsi untuk {name}",
 "err_save_open_close_first": "Masih ada save yang terbuka di PS5. Save itu dibuka dengan tombol \"{open}\" di layar {screen} dan belum ditutup. Untuk menutupnya, buka {screen} lalu tekan \"{close}\" pada bilah di bagian atas halaman. Setelah itu coba lagi.",
+"noconsole_join_only": "Saya hanya ingin bergabung dengan teman",
+"noconsole_join_only_body": "Tidak punya PS5? Anda tetap bisa bergabung ke Ruang Main teman atau menontonnya. Hanya host yang butuh PS5.",
+"noconsole_play_title": "Belum ada PS5 yang ditambahkan",
+"noconsole_play_body": "Bergabung ke Ruang Main teman atau tonton: tidak perlu PS5. Untuk memainkan PS5 sendiri atau menjadi host ruang, tambahkan PS5 dulu.",
+"noconsole_find_room": "Cari ruang",
 };
 
 export default id;

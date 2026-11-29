@@ -10380,6 +10380,11 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "console_tab_move_right": "Déplacer vers la droite",
 "console_tab_menu": "Options de {name}",
 "err_save_open_close_first": "Une sauvegarde est encore ouverte sur la PS5. Elle a été ouverte avec le bouton « {open} » de l'écran {screen} et n'a pas été refermée. Pour la fermer, allez dans {screen} et appuyez sur « {close} » dans la barre en haut de la page. Réessayez ensuite.",
+"noconsole_join_only": "Je veux seulement rejoindre des amis",
+"noconsole_join_only_body": "Pas de PS5 ? Vous pouvez quand même rejoindre la Salle de jeu d'un ami ou la regarder. Seul l'hôte a besoin d'une PS5.",
+"noconsole_play_title": "Aucune PS5 ajoutée",
+"noconsole_play_body": "Rejoignez la Salle de jeu d'un ami ou regardez-la : pas besoin de PS5. Pour jouer sur votre propre PS5 ou héberger un salon, ajoutez-en d'abord une.",
+"noconsole_find_room": "Trouver un salon",
 };
 
 export default fr;

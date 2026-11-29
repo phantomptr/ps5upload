@@ -10329,6 +10329,11 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "console_tab_move_right": "向右移動",
 "console_tab_menu": "{name} 的選項",
 "err_save_open_close_first": "PS5 上還有一個存檔處於開啟狀態。它是透過 {screen} 頁面上的「{open}」按鈕開啟的，尚未關閉。要關閉它，請前往 {screen}，在頁面頂端的橫條中按「{close}」。然後再試一次。",
+"noconsole_join_only": "我只想加入朋友",
+"noconsole_join_only_body": "沒有 PS5？你仍然可以加入或觀看朋友的暢玩房間。只有房主需要 PS5。",
+"noconsole_play_title": "尚未新增 PS5",
+"noconsole_play_body": "加入或觀看朋友的暢玩房間：不需要 PS5。要玩自己的 PS5 或建立房間，請先新增一台。",
+"noconsole_find_room": "尋找房間",
 };
 
 export default zh_TW;

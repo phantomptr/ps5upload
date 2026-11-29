@@ -10656,6 +10656,11 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "console_tab_move_right": "Mozgatás jobbra",
 "console_tab_menu": "{name} beállításai",
 "err_save_open_close_first": "A PS5-ön még nyitva van egy mentés. A {screen} képernyő „{open}” gombjával nyitották meg, és nem zárták be. A bezárásához menj a {screen} képernyőre, és nyomd meg a „{close}” gombot az oldal tetején lévő sávban. Utána próbáld újra.",
+"noconsole_join_only": "Csak barátokhoz szeretnék csatlakozni",
+"noconsole_join_only_body": "Nincs PS5-öd? Akkor is csatlakozhatsz egy barátod Játékszobájához, vagy nézheted. Csak a házigazdának kell PS5.",
+"noconsole_play_title": "Nincs hozzáadott PS5",
+"noconsole_play_body": "Csatlakozz egy barátod Játékszobájához, vagy nézd: ehhez nem kell PS5. A saját PS5-öd játszásához vagy szoba indításához előbb adj hozzá egyet.",
+"noconsole_find_room": "Szoba keresése",
 };
 
 export default hu;

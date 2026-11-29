@@ -10383,6 +10383,11 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "console_tab_move_right": "右へ移動",
 "console_tab_menu": "{name} のオプション",
 "err_save_open_close_first": "PS5 でセーブデータが開いたままになっています。{screen} 画面の「{open}」ボタンで開かれ、まだ閉じられていません。閉じるには {screen} を開き、ページ上部のバーにある「{close}」を押してください。そのあとでもう一度お試しください。",
+"noconsole_join_only": "フレンドに参加するだけ",
+"noconsole_join_only_body": "PS5がなくても、フレンドのプレイルームに参加したり観戦したりできます。PS5が必要なのはホストだけです。",
+"noconsole_play_title": "PS5が追加されていません",
+"noconsole_play_body": "フレンドのプレイルームに参加または観戦：PS5は不要です。自分のPS5をプレイしたりルームをホストしたりするには、先にPS5を追加してください。",
+"noconsole_find_room": "ルームを探す",
 };
 
 export default ja;

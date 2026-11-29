@@ -18,6 +18,7 @@ import { useTvMode } from "../../state/tvMode";
 import { TvHomeButton } from "../../layout/TvModeFrame";
 import { useScreenBack } from "../../lib/systemBack";
 import { RoomsTab } from "./PlayRoom/RoomsTab";
+import { NoPs5Card } from "./NoPs5";
 
 /** Play my PS5 (Remote Play), or Play Room: your room (host friends on it), Rooms (find one to
  *  join), or Join with a code/link (a friend's game). */
@@ -56,8 +57,10 @@ export default function PlayScreen() {
   // /play?mode=rooms: the Rooms list.
   const friendParam = params.get("mode") === "friend";
   const roomsParam = params.get("mode") === "rooms";
+  // No PS5 in the app: joining a friend's room or watching needs none, so Play opens on Rooms.
+  const hasConsole = useRosterStore((s) => s.profiles.length > 0);
   const [mode, setMode] = useState<PlayMode>(() =>
-    joined || joinParam || friendParam ? "friend" : roomsParam ? "rooms" : "mine",
+    joined || joinParam || friendParam ? "friend" : roomsParam || !hasConsole ? "rooms" : "mine",
   );
   // Back from the stream: TV mode's home (Resume is there). Not on Join a friend, whose game
   // takes Back step by step itself (buttons, then full screen) and then leaves by the history.
@@ -121,13 +124,13 @@ export default function PlayScreen() {
             <TvHomeButton />
             {/* Easy to find (10.0.1): a filled button with the progress while setup isn't done. */}
             <Button
-              variant={setupDone ? "secondary" : "primary"}
+              variant={setupDone || !hasConsole ? "secondary" : "primary"}
               size="md"
               leftIcon={<ListChecks size={16} />}
               onClick={() => navigate("/play/setup")}
               data-testid="play-setup-button"
             >
-              {setupDone
+              {setupDone || !hasConsole
                 ? tr("play_setup_short", undefined, "Set up")
                 : tr("play_setup_button_progress", { done: setup.progress.done, total: setup.progress.total }, `Set up Play · ${setup.progress.done}/${setup.progress.total}`)}
             </Button>
@@ -163,8 +166,16 @@ export default function PlayScreen() {
         <RoomsTab onJoined={() => setMode("friend")} onCode={() => setMode("friend")} onCreate={() => setMode("together")} />
       ) : mode === "friend" ? (
         <JoinAFriend pending={pendingJoin} onPendingDone={() => setPendingJoin(null)} />
+      ) : !hasConsole && !tv && mode === "together" ? (
+        // Hosting a room needs a PS5; joining and watching do not.
+        <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />
       ) : (
-        <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} />
+        <>
+          {/* Play my PS5 with none added: say what works without one. Its Settings (controller,
+              sound) stay below for a guest to set up. */}
+          {!hasConsole && !tv && <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />}
+          <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} />
+        </>
       )}
     </div>
   );

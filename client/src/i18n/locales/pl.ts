@@ -10601,6 +10601,11 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "console_tab_move_right": "Przesuń w prawo",
 "console_tab_menu": "Opcje: {name}",
 "err_save_open_close_first": "Na PS5 nadal jest otwarty zapis gry. Otwarto go przyciskiem „{open}” na ekranie {screen} i nie zamknięto. Aby go zamknąć, przejdź do {screen} i naciśnij „{close}” na pasku u góry strony. Potem spróbuj ponownie.",
+"noconsole_join_only": "Chcę tylko dołączać do znajomych",
+"noconsole_join_only_body": "Nie masz PS5? Nadal możesz dołączyć do Pokoju gry znajomego albo go oglądać. PS5 potrzebuje tylko gospodarz.",
+"noconsole_play_title": "Nie dodano PS5",
+"noconsole_play_body": "Dołącz do Pokoju gry znajomego albo oglądaj: PS5 nie jest potrzebne. Aby grać na własnym PS5 lub prowadzić pokój, najpierw dodaj konsolę.",
+"noconsole_find_room": "Znajdź pokój",
 };
 
 export default pl;

@@ -10366,6 +10366,11 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "console_tab_move_right": "Chuyển sang phải",
 "console_tab_menu": "Tùy chọn cho {name}",
 "err_save_open_close_first": "Vẫn còn một bản lưu đang mở trên PS5. Nó được mở bằng nút \"{open}\" trên màn hình {screen} và chưa được đóng. Để đóng, hãy vào {screen} rồi nhấn \"{close}\" trên thanh ở đầu trang. Sau đó thử lại.",
+"noconsole_join_only": "Tôi chỉ muốn tham gia cùng bạn bè",
+"noconsole_join_only_body": "Không có PS5? Bạn vẫn có thể tham gia hoặc xem Phòng chơi của bạn bè. Chỉ chủ phòng cần PS5.",
+"noconsole_play_title": "Chưa thêm PS5 nào",
+"noconsole_play_body": "Tham gia hoặc xem Phòng chơi của bạn bè: không cần PS5. Để chơi PS5 của bạn hoặc làm chủ phòng, hãy thêm một máy trước.",
+"noconsole_find_room": "Tìm phòng",
 };
 
 export default vi;

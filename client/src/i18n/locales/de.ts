@@ -10378,6 +10378,11 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "console_tab_move_right": "Nach rechts verschieben",
 "console_tab_menu": "Optionen für {name}",
 "err_save_open_close_first": "Auf der PS5 ist noch ein Spielstand geöffnet. Er wurde mit der Schaltfläche „{open}“ auf der Seite {screen} geöffnet und nicht wieder geschlossen. Zum Schließen gehe zu {screen} und drücke „{close}“ in der Leiste oben auf der Seite. Versuche es dann noch einmal.",
+"noconsole_join_only": "Ich möchte nur Freunden beitreten",
+"noconsole_join_only_body": "Keine PS5? Du kannst trotzdem dem Spieleraum eines Freundes beitreten oder zuschauen. Nur der Gastgeber braucht eine PS5.",
+"noconsole_play_title": "Keine PS5 hinzugefügt",
+"noconsole_play_body": "Tritt dem Spieleraum eines Freundes bei oder schau zu: Dafür brauchst du keine PS5. Um deine eigene PS5 zu spielen oder einen Raum zu eröffnen, füge zuerst eine hinzu.",
+"noconsole_find_room": "Raum finden",
 };
 
 export default de;
