@@ -19,6 +19,8 @@ What's new in ps5upload, written for humans.
   - On a Mac, a key no longer stays held in the game after pressing Command.
   - Coming back to the game with the browser's Back or Forward button joins again instead of showing a still picture.
 - **Website:**
+  - The Rooms page on the website can be scrolled on a phone. It was cut off at the first screen, so the first room's buttons could sit under the browser's bar with no way to reach them or the rooms below. The page a friend opens to join, and the controller page, scroll too when a small or sideways phone can't show a whole step.
+  - When the Rooms list can't be loaded, the page says why: you're offline, the list is busy, it refused the request, it has a problem, or it can't be reached. A short code under the message (like "timeout" or "http 403") can be copied or sent in a screenshot. One failed try no longer shows the error at once: the list is asked again quietly first, then again soon after, and straight away when you come back to the page or your internet returns. The same in the app's Rooms tab.
   - A Share link can no longer show an "Open on this Wi-Fi" button that leads to an address outside your home network.
   - The home page no longer scrolls sideways on the smallest phones.
   - The download list is not empty in the minutes while a new release is being published.

@@ -763,7 +763,7 @@ export function JoinView({
   if (stage.kind === "connecting" || stage.kind === "asking") {
     return (
       <div
-        className={inApp ? "rounded-[var(--radius-card)] bg-neutral-900 text-white" : "flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-black text-white"}
+        className={inApp ? "rounded-[var(--radius-card)] bg-neutral-900 text-white" : "flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-black py-6 text-white"}
         data-join-ui=""
       >
         {stage.kind === "connecting" && hubDown && lanUrl && <OpenOnWifi href={lanUrl} />}
@@ -788,7 +788,7 @@ export function JoinView({
         className={
           inApp
             ? "flex flex-col items-center gap-4 rounded-[var(--radius-card)] bg-neutral-900 px-6 py-10 text-center text-white"
-            : "flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-black px-6 text-center text-white"
+            : "flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-black px-6 py-6 text-center text-white"
         }
         data-testid="join-ended"
         data-why={stage.why}

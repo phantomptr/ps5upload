@@ -351,6 +351,25 @@ body,
   overflow: hidden;
 }
 
+/* The pages a browser opens on their own (Rooms, the guest page, the controller page: their
+ * index.html sets `data-page-scroll`) are ordinary documents: taller than the window, they
+ * scroll. The app's shell above is one window high and scrolls inside itself; a page with no
+ * scroller of its own was cut off at the first screen, its lower buttons out of reach on a
+ * phone. Sideways the body still cuts off what sticks out (#856, below). Before the rule for
+ * the game's full screen, which wins while it is on. */
+html[data-page-scroll],
+html[data-page-scroll] body,
+html[data-page-scroll] #root {
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: visible;
+}
+html[data-page-scroll] body {
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
 /* The guest pages' full screen in a phone browser without the Fullscreen API (iPhone;
  * lib/pageFill useCollapseBars): the page one window and a bit tall, so it can be scrolled down
  * and Safari can fold its bars away (minimal UI). The game is fixed over the visible window and
