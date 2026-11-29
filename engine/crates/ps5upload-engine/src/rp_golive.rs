@@ -9,6 +9,11 @@
 //! `onfail=ignore`: one site failing leaves the rest streaming; it is let back in a minute
 //! later (a short restart for all), and a site that refused the key is left out.
 //!
+//! ffmpeg is never given a site's address or stream key (its command line can be read by every
+//! user of the computer): it writes each RTMP(S) site's FLV to a local socket of the engine's,
+//! and the engine publishes it (golive_native/relay.rs). Only an SRT address still goes to
+//! ffmpeg as it is.
+//!
 //! If ffmpeg stops (a dropped connection, the site restarting), it is started again with a
 //! backoff of 2, 4, 8, 15, 30 s, while the Remote Play session keeps running. A refused key
 //! (twice) or a codec the site does not take ends it with the reason. If the Remote Play
@@ -416,34 +421,7 @@ fn start_run_with(
     if slot.as_ref().is_some_and(|old| !old.finished()) {
         return None;
     }
-    let r = Arc::new(Run {
-        started: Instant::now(),
-        stop: AtomicBool::new(false),
-        wake: tokio::sync::Notify::new(),
-        audio_kbps,
-        timing,
-        st: Mutex::new(RunState {
-            phase: "starting",
-            dests: dests
-                .iter()
-                .map(|d| DestStatus {
-                    id: d.id.clone(),
-                    label: d.label.clone(),
-                    preset: d.preset.id,
-                    name: d.preset.name,
-                    state: "connecting",
-                    error: None,
-                    bandwidth_test: d.bandwidth_test,
-                    rejoins: 0,
-                    early_fails: 0,
-                })
-                .collect(),
-            ..Default::default()
-        }),
-        dests,
-        pipeline,
-        sent: AtomicU64::new(0),
-    });
+    let r = Run::new(dests, audio_kbps, pipeline, timing);
     *slot = Some(r.clone());
     drop(slot);
     crate::log_at!(
@@ -462,6 +440,39 @@ fn start_run_with(
     );
     tokio::spawn(run(r.clone()));
     Some(r)
+}
+
+impl Run {
+    fn new(dests: Vec<Dest>, audio_kbps: u32, pipeline: Pipeline, timing: Timing) -> Arc<Run> {
+        Arc::new(Run {
+            started: Instant::now(),
+            stop: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+            audio_kbps,
+            timing,
+            st: Mutex::new(RunState {
+                phase: "starting",
+                dests: dests
+                    .iter()
+                    .map(|d| DestStatus {
+                        id: d.id.clone(),
+                        label: d.label.clone(),
+                        preset: d.preset.id,
+                        name: d.preset.name,
+                        state: "connecting",
+                        error: None,
+                        bandwidth_test: d.bandwidth_test,
+                        rejoins: 0,
+                        early_fails: 0,
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            dests,
+            pipeline,
+            sent: AtomicU64::new(0),
+        })
+    }
 }
 
 async fn run(r: Arc<Run>) {
@@ -673,14 +684,17 @@ async fn run_ffmpeg(
     idx: &[usize],
     ff: &FfmpegCmd,
 ) -> Exit {
-    let outs: Vec<Output> = idx.iter().map(|&i| r.dests[i].out.clone()).collect();
-    let hevc = reader.session.codec != "h264";
-    let mut cmd = ff.command();
-    cmd.args(gf::args(&outs, r.audio_kbps, hevc))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+    let unix = native::relay::unix_sockets(ff);
+    let (mut cmd, relays, outs, place) = match ffmpeg_command(r, &reader.session, idx, ff, unix) {
+        Ok(v) => v,
+        Err(e) => {
+            return Exit {
+                spawn_error: Some(format!("no local socket for the stream ({e})")),
+                ..Default::default()
+            }
+        }
+    };
+    let relays = Arc::new(relays);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -693,6 +707,8 @@ async fn run_ffmpeg(
     let started = Instant::now();
     let failure: Arc<Mutex<Option<Failure>>> = Arc::new(Mutex::new(None));
     let out_time = Arc::new(Mutex::new(0f64));
+    // This ffmpeg cannot write to a Unix socket (it said so): start again with loopback ports.
+    let no_protocol = Arc::new(AtomicBool::new(false));
     // A failed output of several: its index among `idx`, when it went.
     let rejoin_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     // Upload skips of the earlier ffmpegs of this run (each reader counts from zero).
@@ -703,6 +719,7 @@ async fn run_ffmpeg(
         let r = r.clone();
         let out_time = out_time.clone();
         let idx = idx.to_vec();
+        let relays = relays.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(so).lines();
             let mut parser = gf::ProgressParser::default();
@@ -713,7 +730,15 @@ async fn run_ffmpeg(
                 if let Ok(mut t) = out_time.lock() {
                     *t = p.out_time_s;
                 }
-                let flowing = p.flowing();
+                // What ffmpeg has sent to a relay may still be waiting for its site to connect:
+                // that site is not live yet.
+                let live: Vec<usize> = idx
+                    .iter()
+                    .enumerate()
+                    .filter(|(n, _)| relays[*n].as_ref().is_none_or(|x| !x.connecting()))
+                    .map(|(_, &i)| i)
+                    .collect();
+                let flowing = p.flowing() && !live.is_empty();
                 r.set(|s| {
                     if flowing {
                         if s.phase != "live" {
@@ -722,7 +747,7 @@ async fn run_ffmpeg(
                             s.retry_at = None;
                         }
                         s.live_since.get_or_insert_with(Instant::now);
-                        for &i in &idx {
+                        for &i in &live {
                             if s.dests[i].state == "connecting" {
                                 s.dests[i].state = "live";
                                 s.dests[i].error = None;
@@ -746,6 +771,9 @@ async fn run_ffmpeg(
         let out_time = out_time.clone();
         let idx = idx.to_vec();
         let secrets = r.secrets();
+        let relays = relays.clone();
+        let ff = ff.clone();
+        let no_protocol = no_protocol.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(se).lines();
             let mut logged = 0u32;
@@ -758,13 +786,24 @@ async fn run_ffmpeg(
                     logged += 1;
                     crate::log_at!(Info, "golive", "golive: ffmpeg: {clean}");
                 }
+                // An ffmpeg of the user's own without Unix sockets: loopback ports, and again
+                // at once. Nothing a site did.
+                if unix && native::relay::protocol_missing(&line) {
+                    native::relay::no_unix_sockets(&ff);
+                    no_protocol.store(true, Ordering::Relaxed);
+                    continue;
+                }
                 let kind = gf::classify(&line);
-                // Which output a tee line is about (by its number, or its URL).
+                // Which output a tee line is about (by its number, or its address).
                 let which = gf::failed_output(&line).or_else(|| {
                     let spec = gf::failed_open(&line)?;
-                    idx.iter()
-                        .position(|&i| spec.ends_with(r.dests[i].out.url.as_str()))
+                    outs.iter().position(|o| spec.ends_with(o.url.as_str()))
                 });
+                // A relayed site failed in the engine, which knows why; ffmpeg only saw its
+                // socket close.
+                let kind = which
+                    .and_then(|n| relays.get(n)?.as_ref()?.failure())
+                    .or(kind);
                 r.set(|s| {
                     s.log.push_back(clean.clone());
                     while s.log.len() > LOG_LINES {
@@ -898,6 +937,9 @@ async fn run_ffmpeg(
                     }
                     break finish(&mut child, &writer, grace).await;
                 }
+                if no_protocol.load(Ordering::Relaxed) {
+                    break finish(&mut child, &writer, grace).await;
+                }
                 let due = rejoin_at.lock().ok().and_then(|g| *g).is_some_and(|t| now >= t);
                 if due {
                     crate::log_at!(Info, "golive", "golive: letting a dropped destination back in (short restart)");
@@ -919,6 +961,19 @@ async fn run_ffmpeg(
     let ran = started.elapsed();
     let ok = status.is_some_and(|s| s.success());
     let failure = failure.lock().ok().and_then(|g| *g);
+    // One site: its relay's reason is the run's (ffmpeg only saw a closed socket).
+    let failure = match relays.as_slice() {
+        [Some(one)] => one.failure().or(failure),
+        _ => failure,
+    };
+    // ffmpeg has gone: each relay unpublishes, so the site ends the broadcast cleanly.
+    if let Ok(relays) = Arc::try_unwrap(relays) {
+        let limit = r.timing.stop_grace;
+        for x in relays.into_iter().flatten() {
+            x.finish(limit).await;
+        }
+    }
+    drop(place);
     crate::log_at!(
         Info,
         "golive",
@@ -935,10 +990,53 @@ async fn run_ffmpeg(
             failure.or(Some(Failure::Other))
         },
         session_ended: session_ended.load(Ordering::Relaxed),
-        rejoin,
+        rejoin: rejoin || no_protocol.load(Ordering::Relaxed),
         spawn_error: None,
         fatal: None,
     }
+}
+
+/// The ffmpeg command for the outputs `idx`, with a relay for each RTMP(S) site
+/// (golive_native/relay.rs): ffmpeg is given the relay's local socket, never the site's address
+/// or key. Returns the command, the relays (None for an SRT output, which ffmpeg sends itself),
+/// what ffmpeg writes to, and the sockets' folder (kept until ffmpeg has gone).
+#[allow(clippy::type_complexity)]
+fn ffmpeg_command(
+    r: &Run,
+    session: &SessionInfo,
+    idx: &[usize],
+    ff: &FfmpegCmd,
+    unix: bool,
+) -> std::io::Result<(
+    tokio::process::Command,
+    Vec<Option<native::relay::Relay>>,
+    Vec<Output>,
+    native::relay::Place,
+)> {
+    let place = native::relay::Place::new(unix);
+    let mut relays = Vec::with_capacity(idx.len());
+    let mut outs = Vec::with_capacity(idx.len());
+    for (n, &i) in idx.iter().enumerate() {
+        let out = &r.dests[i].out;
+        if out.format != "flv" {
+            relays.push(None);
+            outs.push(out.clone());
+            continue;
+        }
+        let relay = native::relay_for(&place, n, r, i, session)?;
+        outs.push(Output {
+            url: relay.url.clone(),
+            format: "flv",
+        });
+        relays.push(Some(relay));
+    }
+    let mut cmd = ff.command();
+    cmd.args(gf::args(&outs, r.audio_kbps, session.codec != "h264"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    Ok((cmd, relays, outs, place))
 }
 
 /// What a failed site of several means: the failure to show, and whether it stays out rather
