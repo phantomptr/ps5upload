@@ -1205,8 +1205,12 @@ mod tests {
     /// left marked busy for good. It used to stay busy until the engine was started again.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_that_goes_away_does_not_leave_the_console_busy() {
-        // Nothing listens there: the check fails as soon as it is tried.
-        let addr = "127.0.0.1:9";
+        // Something that takes the connection and never answers, so the request is still waiting
+        // on the console when it is dropped. (A port nothing listens on is refused at once on
+        // Linux, and the request then ends by itself before the test can drop it.)
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let addr = silent.local_addr().expect("its address").to_string();
+        let addr = addr.as_str();
         let state: PkgInstallStateHandle = Default::default();
         let mut request = Box::pin(start_handler(
             State(state),
@@ -1244,6 +1248,7 @@ mod tests {
         );
         let run = get_run(addr, "PPSA55560").expect("the run says how it ended");
         assert!(!run.active(), "{}", run.phase);
+        drop(silent);
     }
 
     #[test]
