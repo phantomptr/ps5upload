@@ -6,6 +6,7 @@ import { hostOf } from "../lib/addr";
 import type { UpdateHold } from "../lib/helperUpdatePrompt";
 import { useHelperReplaceGuard } from "../screens/Connection/useHelperReplaceGuard";
 import { helperSendFor, useHelperSendStore, type HelperSendState } from "../state/helperSend";
+import { startHelperSilenceWatch } from "../state/helperSilence";
 import {
   dismissHelperPrompt,
   holdText,
@@ -29,6 +30,8 @@ export default function HelperUpdatePromptHost() {
   const { guard, dialog } = useHelperReplaceGuard();
   const request = useHelperUpdatePromptStore((s) => s.request);
   useEffect(() => startHelperUpdatePrompt(), []);
+  // A console that went silent right after a helper send (state/helperSilence).
+  useEffect(() => startHelperSilenceWatch(), []);
   useEffect(() => {
     if (!request) return;
     // Once, whichever mounted shell sees it first.
@@ -67,6 +70,13 @@ export function HelperUpdateNoticeView({ view, hold, send, onUpdate, onDismiss }
               "helper_update_body",
               { helper: view.from, app: view.to },
               "This PS5 runs helper v{helper}. This app is v{app}. Update the helper so new fixes and features work.",
+            )}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]" data-testid="helper-update-replaces">
+            {tr(
+              "helper_update_replaces",
+              undefined,
+              "Updating replaces the helper on the PS5. If a game or a transfer is running, finish it first.",
             )}
           </p>
         </div>

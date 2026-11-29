@@ -34,12 +34,14 @@ import {
   RESEND_COOLDOWN_MS,
 } from "./ensurePayloadCurrent";
 import { sendHelperOnce } from "./helperSendGate";
+import { applySilence, resetHelperSilence } from "../state/helperSilence";
 
 beforeEach(() => {
   vi.useRealTimers();
   [payloadCheckMock, restoreMock, appVersionMock].forEach((m) => m.mockReset());
   appVersionMock.mockResolvedValue("5.33.3");
   resetEnsurePayloadState();
+  resetHelperSilence();
 });
 
 /** Runs `run` on a fake clock, so the helper's boot wait (1.5 s, then 1 s polls) passes at once. */
@@ -114,6 +116,25 @@ describe("sending the helper", () => {
     // The explicit one ran too (and met the same cooldown: nothing sent twice).
     expect(await asked).toBe("no-push");
     expect(payloadCheckMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing by itself to a console that went silent right after a send (#1006), a person's send still goes", async () => {
+    payloadCheckMock.mockResolvedValue({ reachable: false });
+    applySilence("10.0.0.7", {
+      silence: { at_unix_ms: 1, helper_from: "13.0.6", helper_to: "13.0.7", sent_by: "automatic", seconds_after_send: 4 },
+      answeredSince: false,
+      held: true,
+    });
+    expect(await ensurePayloadCurrent("10.0.0.7", undefined, true)).toBe("no-push");
+    expect(lastEnsureOutcome("10.0.0.7")?.why).toBe("helper_send_silence");
+    expect(restoreMock).not.toHaveBeenCalled();
+    expect(payloadCheckMock).not.toHaveBeenCalled();
+    restoreMock.mockResolvedValue(undefined);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = ensurePayloadCurrent("10.0.0.7", undefined, false, "explicit");
+    await vi.advanceTimersByTimeAsync(130_000);
+    await asked;
+    expect(restoreMock).toHaveBeenCalledTimes(1);
   });
 
   it("keeps consoles independent", async () => {

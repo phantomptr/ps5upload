@@ -43,6 +43,12 @@ describe("Home's notice for an older helper (#941)", () => {
     expect(failed).toContain("An install is running on the PS5.");
   });
 
+  it("says that updating replaces the helper, and to finish a game or a transfer first", () => {
+    expect(view()).toContain(
+      "Updating replaces the helper on the PS5. If a game or a transfer is running, finish it first.",
+    );
+  });
+
   it("is nothing when there is nothing to say", () => {
     expect(view({ view: null })).toBe("");
   });

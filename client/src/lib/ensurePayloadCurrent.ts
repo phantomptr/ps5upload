@@ -30,6 +30,7 @@ import { helperAtBootSettleMs, loadBootRecord } from "./helperAtBoot";
 import { safeGetItem, safeSetItem } from "./safeStorage";
 import { log } from "../state/logs";
 import { clearHelperStopped, isHelperStopped } from "../state/helperStopped";
+import { silenceHeld } from "../state/helperSilence";
 import { updateHelperCopiesAfterSend } from "../state/helperStoredCopiesRuntime";
 import { helperSendFor, useHelperSendStore } from "../state/helperSend";
 import { meshAnnounce } from "../api/mesh";
@@ -257,6 +258,11 @@ async function ensurePayloadCurrentOnce(
     return "no-push";
   };
   if (shouldCancel?.()) return "no-push";
+  // The console stopped answering right after the last helper send (#1006, #1016): nothing is
+  // sent there by itself until a person sent one or 30 minutes passed. The engine refuses it too.
+  if (mode === "auto" && silenceHeld(host)) {
+    return hold("helper_send_silence", "it stopped answering right after the last helper send; send it by hand");
+  }
   let appVersion: string;
   try {
     // `getAppVersion`, not Tauri's `getVersion`: the latter needs
