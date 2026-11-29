@@ -28,6 +28,7 @@ import {
   type JoinAsk,
   type JoinGuest,
   type JoinHostState,
+  type JoinViewer,
   type NetPeer,
 } from "./playTogetherState";
 import { InternetHint, netInviteNote, NetworkChoice, routerNote, saveNetwork, savedNetwork, splitByNetwork, urlHost, type NetworkKind } from "./NetworkChoice";
@@ -44,7 +45,8 @@ import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
 import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
-import { useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
+import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
+import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
 
 type Tr = ReturnType<typeof useTr>;
@@ -827,7 +829,7 @@ export function PlayTogetherPanel({
                       </Button>
                     ) : (
                       <Button size="sm" variant="primary" onClick={() => void joinApi.decide(addr, a.id, true)} data-testid="pt-ask-allow">
-                        {askYesText(tr, a)}
+                        {tr("room_let_in", undefined, "Let in")}
                       </Button>
                     )}
                     {a.room?.canWatch && watchPlace && (
@@ -1142,17 +1144,11 @@ export function askSeat(a: JoinAsk): boolean {
   return a.room?.role !== "viewer" && !a.room?.kind;
 }
 
-/** What the yes to an ask does, on its button: "Give a seat" for someone watching who asks for
- *  one (`kind: "seat"`), "Let in" otherwise. */
-function askYesText(tr: Tr, a: JoinAsk): string {
-  return a.room?.kind === "seat" ? tr("room_give_seat", undefined, "Give a seat") : tr("room_let_in", undefined, "Let in");
-}
-
-/** What an ask is for, in a line over the picture. Any ask is told by its `kind` and `role`, so
- *  one of a kind the engine adds later still shows, and is answered yes or no like the rest. */
+/** What an ask is for, in a line over the picture. Any ask is told by its `role`, so one of a
+ *  `kind` the engine adds later still shows, and is answered yes or no like the rest. (A viewer's
+ *  ask for a seat is no ask to come in: it is on their viewer row, [`seatAskLine`].) */
 export function askLine(tr: Tr, a: JoinAsk): string {
   const name = friendName(tr, a.name);
-  if (a.room?.kind === "seat") return tr("pt_asks_seat", { name }, `${name} is watching and asks for a seat`);
   if (a.room?.role === "viewer") return tr("pt_asks_watch", { name }, `${name} wants to watch`);
   return a.onPs5 ? tr("pt_asks_ps5", { name }, `${name} wants to play with you on a PS5`) : tr("pt_asks", { name }, `${name} wants to play with you`);
 }
@@ -1161,8 +1157,7 @@ export function askLine(tr: Tr, a: JoinAsk): string {
 function AskWhat({ ask }: { ask: JoinAsk }) {
   const tr = useTr();
   const r = ask.room;
-  const text =
-    r?.kind === "seat" ? tr("room_ask_seat", undefined, "Asks for a seat") : r?.role === "viewer" ? tr("room_ask_watch", undefined, "Wants to watch") : null;
+  const text = r?.role === "viewer" ? tr("room_ask_watch", undefined, "Wants to watch") : null;
   if (!text) return null;
   return (
     <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-ask-what" data-role={r?.role} data-kind={r?.kind ?? ""}>
@@ -1192,12 +1187,63 @@ function AskFacts({ ask }: { ask: JoinAsk }) {
   );
 }
 
+/** "Vic is watching and asks for a seat": a viewer's ask, in a line (over the picture, and as a
+ *  notification). */
+export function seatAskLine(tr: Tr, v: Pick<JoinViewer, "name">): string {
+  const name = friendName(tr, v.name);
+  return tr("pt_asks_seat", { name }, `${name} is watching and asks for a seat`);
+}
+
+/** The host's answers to a viewer's ask for a seat: the lowest free seat, or "not now" (they are
+ *  told, and may ask again after a while). A refusal is told; an ask that is already gone needs
+ *  no "not now". */
+export async function answerSeatAsk(tr: Tr, addr: string, id: number, yes: boolean): Promise<boolean> {
+  const r = yes ? await roomApi.toSeat(addr, id, "seat") : await roomApi.declineSeat(addr, id);
+  if (!r.ok && r.error !== "no_ask") pushNotification("warning", refusalText(tr, r.error));
+  return r.ok;
+}
+
+/** A viewer's ask for a seat over the picture: Give a seat, or Not now. */
+function SeatAskOverlay({ addr, viewer }: { addr: string; viewer: JoinViewer }) {
+  const tr = useTr();
+  return (
+    <div
+      className="pointer-events-auto absolute left-1/2 top-28 z-40 flex w-max max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 flex-wrap items-center gap-2 rounded-full bg-black/85 px-4 py-2 text-sm text-white shadow-lg phone:top-2 phone:max-w-[calc(100%-1rem)] phone:justify-center phone:gap-x-2 phone:gap-y-1 phone:rounded-2xl phone:px-3 phone:py-1.5 phone:text-xs"
+      data-testid="pt-seat-ask"
+      data-viewer={viewer.id}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <Users size={14} />
+      <span data-testid="pt-seat-ask-line">{seatAskLine(tr, viewer)}</span>
+      <button
+        type="button"
+        className="rounded-full bg-white px-3 py-1 text-xs font-medium text-black"
+        onClick={() => void answerSeatAsk(tr, addr, viewer.id, true)}
+        data-testid="pt-seat-ask-give"
+      >
+        {tr("room_give_seat", undefined, "Give a seat")}
+      </button>
+      <button
+        type="button"
+        className="rounded-full bg-white/15 px-3 py-1 text-xs"
+        onClick={() => void answerSeatAsk(tr, addr, viewer.id, false)}
+        data-testid="pt-seat-ask-no"
+      >
+        {tr("room_seat_not_now", undefined, "Not now")}
+      </button>
+    </div>
+  );
+}
+
 /** A friend asking to play: shown over the picture, full screen included. */
 export function JoinAsks({
   addr,
   asks,
   seatNext = false,
   nextProfile = null,
+  seatAsks = [],
 }: {
   addr: string | null;
   asks: JoinHostState["asks"];
@@ -1205,9 +1251,12 @@ export function JoinAsks({
   seatNext?: boolean;
   /** Allowing the first one seats them in this PS5 profile (the host's choice for their player). */
   nextProfile?: string | null;
+  /** Viewers asking for a seat ([`seatAsks`]): shown once no ask to come in waits. */
+  seatAsks?: JoinViewer[];
 }) {
   const tr = useTr();
-  if (!asks.length || !addr) return null;
+  if (!addr) return null;
+  if (!asks.length) return seatAsks.length ? <SeatAskOverlay addr={addr} viewer={seatAsks[0]} /> : null;
   const a = asks[0];
   const seat = askSeat(a);
   return (
@@ -1269,7 +1318,7 @@ export function JoinAsks({
           onClick={() => void joinApi.decide(addr, a.id, true)}
           data-testid="pt-allow"
         >
-          {askYesText(tr, a)}
+          {tr("room_let_in", undefined, "Let in")}
         </button>
       )}
       <button

@@ -578,5 +578,9 @@
   "vw_err_old_client": "Az alkalmazása túl régi ehhez. Kiléphet, és a másik módon újra csatlakozhat.",
   "vw_err_no_viewers": "A szobádba nem jöhetnek nézők. Előbb állítsd át ezt: „Hányan nézhetik”.",
   "vw_err_no_seat": "Nincs neki szabad hely.",
-  "vw_gone": "Már nem nézi."
+  "vw_gone": "Már nem nézi.",
+  "vw_asks_seat": "%s néz, és helyet kér",
+  "vw_state_asks_seat": "Helyet kér",
+  "vw_hint_give_seat": "Hely adása",
+  "vw_hint_not_now": "Most nem"
 }

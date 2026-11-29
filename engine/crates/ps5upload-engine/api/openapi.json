@@ -18303,6 +18303,13 @@
               "null"
             ]
           },
+          "seat_ask": {
+            "description": "false: \"not now\" to this viewer's ask for a seat (true is no word here: yes is the seat\nmove, `POST /api/join/seat`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "talk": {
             "type": [
               "boolean",
@@ -29446,10 +29453,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "changed": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
+                    "changed": {},
                     "ok": {
                       "type": "boolean"
                     }

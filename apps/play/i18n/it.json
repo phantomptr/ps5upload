@@ -578,5 +578,9 @@
   "vw_err_old_client": "La sua app è troppo vecchia per questo. Può uscire ed entrare di nuovo nell'altro modo.",
   "vw_err_no_viewers": "La tua stanza non accetta spettatori. Cambia prima «Persone che possono guardare».",
   "vw_err_no_seat": "Non c'è un posto libero per questa persona.",
-  "vw_gone": "Non sta più guardando."
+  "vw_gone": "Non sta più guardando.",
+  "vw_asks_seat": "%s sta guardando e chiede un posto",
+  "vw_state_asks_seat": "Chiede un posto",
+  "vw_hint_give_seat": "Dai un posto",
+  "vw_hint_not_now": "Non ora"
 }

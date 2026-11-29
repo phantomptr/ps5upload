@@ -315,6 +315,8 @@ export function roleNote(tr: Tr, snap: Pick<JoinSnapshot, "moved" | "seatAsk">):
   if (!ask) return null;
   if (ask.ok) return tr("join_seat_asked_short", undefined, "Asked for a seat");
   if (ask.why === "full") return tr("join_seat_full", undefined, "No seat is free right now.");
+  // The host's "not now": the ask is over; another may be made after a while (slow_down says when).
+  if (ask.why === "not_now") return tr("join_seat_not_now", undefined, "The host said not now.");
   if (ask.why === "slow_down") {
     const s = Math.max(1, ask.s ?? 1);
     return tr("room_refused_slow", { s }, `Slow down. Try again in ${s} s.`);

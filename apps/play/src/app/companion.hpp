@@ -75,6 +75,9 @@ struct CompanionDoc
         bool muted_voice = false, muted_chat = false;
         long long group = 0; // the guest id of the first player from the same PS5 (0 none)
         bool ready = false;  // said ready in the ready check shown now
+        // The host may move them to watching (`can_watch`: their app knows viewers, they are not
+        // one of a PS5's controllers). A PS5Upload that does not say: true, as before.
+        bool can_watch = true;
     } guests[4];
     // Viewers (13.0.8): who watches, apart from the players (never in `guests`). A viewer has no
     // player number: everything done to one names them by `id`. `viewers_max`: how many may
@@ -95,6 +98,10 @@ struct CompanionDoc
         char pause[8] = {};    // why: "players" (to keep the game smooth) or "host"
         bool talk = false;     // the host lets them talk
         bool can_play = false; // their app can take a seat when the host gives one
+        // They asked the host for a seat (shown for 120 s; any move ends it): the host gives one
+        // or says "not now". Seconds since the ask, -1 none.
+        bool asks_seat = false;
+        int asks_seat_s = -1;
     } viewers[4];
     int n_viewers = 0;
     int viewers_max = -1;
@@ -238,6 +245,7 @@ class Companion
     bool viewer_talk(long long viewer, bool talk) noexcept;
     bool kick_viewer(long long viewer, const char *block) noexcept; // block: "room", "always" or null
     bool mute_viewer(long long viewer, bool voice, bool chat) noexcept;
+    bool seat_ask_no(long long viewer) noexcept; // "not now" to their ask for a seat
 
   private:
     // What one start() asked for. `next_` is the owner's (under lock_); the thread works on its
@@ -302,5 +310,6 @@ std::size_t viewers_pause_all(char *out, std::size_t cap, bool pause) noexcept; 
 std::size_t viewer_talk(char *out, std::size_t cap, long long viewer, bool talk) noexcept;
 std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *block) noexcept;
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept;
+std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept; // "viewer":{"id":9,"seat_ask":false}
 } // namespace intents
 } // namespace play

@@ -578,5 +578,9 @@
   "vw_err_old_client": "Aplikacja tej osoby jest na to za stara. Może wyjść i dołączyć ponownie w drugi sposób.",
   "vw_err_no_viewers": "Twój pokój nie przyjmuje widzów. Najpierw zmień „Ile osób może oglądać”.",
   "vw_err_no_seat": "Nie ma dla tej osoby wolnego miejsca.",
-  "vw_gone": "Ta osoba już nie ogląda."
+  "vw_gone": "Ta osoba już nie ogląda.",
+  "vw_asks_seat": "%s ogląda i prosi o miejsce",
+  "vw_state_asks_seat": "Prosi o miejsce",
+  "vw_hint_give_seat": "Daj miejsce",
+  "vw_hint_not_now": "Nie teraz"
 }

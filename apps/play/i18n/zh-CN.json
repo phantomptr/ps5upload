@@ -578,5 +578,9 @@
   "vw_err_old_client": "对方的应用版本太旧，无法这样做。对方可以离开后用另一种方式重新加入。",
   "vw_err_no_viewers": "你的房间不接受观众。请先更改“可观看人数”。",
   "vw_err_no_seat": "没有空座位可以给对方。",
-  "vw_gone": "对方已经不在观看了。"
+  "vw_gone": "对方已经不在观看了。",
+  "vw_asks_seat": "%s 正在观看，想要一个座位",
+  "vw_state_asks_seat": "想要座位",
+  "vw_hint_give_seat": "给座位",
+  "vw_hint_not_now": "现在不行"
 }
