@@ -13,7 +13,7 @@ namespace play
 {
 namespace
 {
-constexpr std::size_t kTokens = 1400;
+constexpr std::size_t kTokens = 1800; // four players, four viewers, four asks, the room
 
 void copy(char *dst, std::size_t cap, const char *src) noexcept
 {
@@ -95,6 +95,7 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         x.own = d.boolean(d.get(a, "own"));
         x.friend_ok = d.type(d.get(a, "friend")) == json::Type::object;
         jname(d, d.get(a, "like_friend"), x.like_friend, sizeof x.like_friend);
+        x.viewer = d.str_is(d.get(a, "role"), "viewer");
         const int pw = d.get(a, "password_ok");
         x.password_ok = d.type(pw) == json::Type::boolean ? (d.boolean(pw) ? 1 : 0) : -1;
         const int rh = d.get(a, "rtt_hint");
@@ -130,6 +131,42 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
             x.muted_voice = d.boolean(mu);
         x.group = d.integer(d.get(g, "group"));
     }
+    // Viewers (13.0.8): their own list, and how many may watch. Neither key: a PS5Upload from
+    // before viewers.
+    const int vmax = d.get(tog, "viewers_max");
+    if (d.type(vmax) == json::Type::number)
+        doc.viewers_max = static_cast<int>(d.integer(vmax));
+    const int vs = d.get(tog, "viewers");
+    for (std::uint32_t i = 0; d.type(vs) == json::Type::array && i < d.count(vs) && doc.n_viewers < 4; ++i)
+    {
+        const int g = d.item(vs, i);
+        if (d.type(g) != json::Type::object)
+            continue;
+        auto &x = doc.viewers[doc.n_viewers++];
+        x.id = d.integer(d.get(g, "id"));
+        jname(d, d.get(g, "name"), x.name, sizeof x.name);
+        jstr(d, d.get(g, "state"), x.state, sizeof x.state);
+        const int r = d.get(g, "rtt_ms");
+        x.rtt_ms = d.type(r) == json::Type::number ? static_cast<int>(d.integer(r)) : -1;
+        jstr(d, d.get(g, "route"), x.route, sizeof x.route);
+        jstr(d, d.get(g, "tier"), x.tier, sizeof x.tier);
+        jstr(d, d.get(g, "tag"), x.tag, sizeof x.tag);
+        x.from_rooms = d.boolean(d.get(g, "from_rooms"));
+        const int mu = d.get(g, "muted");
+        if (d.type(mu) == json::Type::object)
+        {
+            x.muted_voice = d.boolean(d.get(mu, "voice"));
+            x.muted_chat = d.boolean(d.get(mu, "chat"));
+        }
+        else
+            x.muted_voice = d.boolean(mu);
+        x.paused = d.boolean(d.get(g, "paused"));
+        jstr(d, d.get(g, "pause"), x.pause, sizeof x.pause);
+        x.talk = d.boolean(d.get(g, "talk"));
+        x.can_play = d.boolean(d.get(g, "can_play"));
+    }
+    if (doc.n_viewers && doc.viewers_max < 0)
+        doc.viewers_max = doc.n_viewers;
     // The room (GET /api/join `room`): in the doc beside "together", or inside it.
     int rm = d.get(root, "room");
     if (d.type(rm) != json::Type::object)
@@ -609,6 +646,112 @@ bool Companion::seat(int player, int to) noexcept
     else
         std::snprintf(b, sizeof b, "\"seat\":{\"player\":%d,\"to\":\"back\"}", player);
     return intent(b);
+}
+
+// ---- viewers (13.0.8) ---------------------------------------------------------------------------
+namespace intents
+{
+namespace
+{
+std::size_t fit(int n, std::size_t cap) noexcept
+{
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+} // namespace
+
+std::size_t seat_watch(char *out, std::size_t cap, long long guest) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"seat\":{\"id\":%lld,\"to\":\"watch\"}", guest), cap);
+}
+
+std::size_t seat_viewer(char *out, std::size_t cap, long long viewer, int to) noexcept
+{
+    // never straight to Player 1 (the stream's own controller): 2-4, else the lowest free seat
+    if (to >= 2 && to <= 4)
+        return fit(std::snprintf(out, cap, "\"seat\":{\"id\":%lld,\"to\":%d}", viewer, to), cap);
+    return fit(std::snprintf(out, cap, "\"seat\":{\"id\":%lld,\"to\":\"seat\"}", viewer), cap);
+}
+
+std::size_t viewer_pause(char *out, std::size_t cap, long long viewer, bool pause) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"viewer\":{\"id\":%lld,\"pause\":%s}", viewer, pause ? "true" : "false"), cap);
+}
+
+std::size_t viewers_pause_all(char *out, std::size_t cap, bool pause) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"viewer\":{\"all\":true,\"pause\":%s}", pause ? "true" : "false"), cap);
+}
+
+std::size_t viewer_talk(char *out, std::size_t cap, long long viewer, bool talk) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"viewer\":{\"id\":%lld,\"talk\":%s}", viewer, talk ? "true" : "false"), cap);
+}
+
+std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *block) noexcept
+{
+    const bool room = block && !std::strcmp(block, "room"), always = block && !std::strcmp(block, "always");
+    if (room || always)
+        return fit(std::snprintf(out, cap, "\"kick\":{\"id\":%lld,\"block\":\"%s\"}", viewer, always ? "always" : "room"), cap);
+    return fit(std::snprintf(out, cap, "\"kick\":{\"id\":%lld}", viewer), cap);
+}
+
+std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"mute\":{\"id\":%lld,\"voice\":%s,\"chat\":%s}", viewer, voice ? "true" : "false",
+                             chat ? "true" : "false"),
+               cap);
+}
+} // namespace intents
+
+// Sent only when this PS5Upload said it has viewers: nothing of these goes to an older one.
+bool Companion::viewer_intent(const char *body, std::size_t len) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool known = view_.doc.viewers_max >= 0;
+    pthread_mutex_unlock(&lock_);
+    return known && len && intent(body);
+}
+
+bool Companion::to_watch(long long guest) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::seat_watch(b, sizeof b, guest));
+}
+
+bool Companion::give_seat(long long viewer, int to) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::seat_viewer(b, sizeof b, viewer, to));
+}
+
+bool Companion::viewer_pause(long long viewer, bool pause) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::viewer_pause(b, sizeof b, viewer, pause));
+}
+
+bool Companion::viewers_pause_all(bool pause) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::viewers_pause_all(b, sizeof b, pause));
+}
+
+bool Companion::viewer_talk(long long viewer, bool talk) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::viewer_talk(b, sizeof b, viewer, talk));
+}
+
+bool Companion::kick_viewer(long long viewer, const char *block) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::kick_id(b, sizeof b, viewer, block));
+}
+
+bool Companion::mute_viewer(long long viewer, bool voice, bool chat) noexcept
+{
+    char b[112];
+    return viewer_intent(b, intents::mute_id(b, sizeof b, viewer, voice, chat));
 }
 
 bool Companion::ready_check() noexcept

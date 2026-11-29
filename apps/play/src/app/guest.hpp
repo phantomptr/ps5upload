@@ -6,6 +6,7 @@
 #include "../core/chat.hpp"
 #include "../core/proto.hpp"
 #include "../core/quiet.hpp"
+#include "../core/role.hpp"
 #include "../core/rooms.hpp"
 #include "../net/net.hpp"
 #include "../net/route.hpp"
@@ -98,6 +99,11 @@ struct GuestView
     char chat_note[12] = {};   // the engine's last chat note ("slow", "off", "muted")
     std::uint64_t chat_note_us = 0;
     unsigned voice_in = 0, voice_out = 0; // frames heard / sent
+    // Viewers (13.0.8; core/role.hpp): this join asked to watch; the role the host's engine says
+    // (and its last change, for the words on the TV); the engine knows viewers at all.
+    bool asked_watch = false;
+    role::State role;
+    bool engine_viewers = false;
 };
 
 // How a join goes beyond the code (docs/EASY_JOIN.md): an invite link's key, a friend pass, asking
@@ -128,6 +134,9 @@ struct JoinExtras
     char group[80] = {};
     // Coming back to a game after this app was closed (a host restart, a crash): the resume token.
     char resume[80] = {};
+    // Asks to watch, not to play (13.0.8). Set only for a room whose engine lists "viewers" (its
+    // card or its preview said so): an older engine would seat the asker as a player.
+    bool viewer = false;
 };
 
 class Guest
@@ -151,7 +160,8 @@ class Guest
         return running_.load();
     }
     GuestView view() noexcept;
-    // From the pad thread while joined; false when it could not go (not joined, socket gone).
+    // From the pad thread while joined; false when it could not go (not joined, socket gone, or
+    // this guest watches: a viewer's controller never reaches the game, core/role.hpp).
     bool send_pad(const proto::PadState &s) noexcept;
     // The console came back to the front after its sockets were let go: reconnect now.
     void nudge() noexcept
@@ -294,6 +304,11 @@ class Guest
     bool host_restarting_ = false; // the engine said "waiting": its session restarts (a longer window)
     std::atomic<bool> released_{false};
     std::atomic<unsigned> quiet_ms_{kQuietMs};
+    // The role as the senders read it (any thread): watching, and let to talk. view_.role has
+    // the whole of it.
+    std::atomic<bool> watching_{false}, may_talk_{false};
+    bool may(role::Up what) const noexcept;
+    void take_role(const proto::GuestEvent &e) noexcept;
     void handle_room_text(const char *t, std::size_t n) noexcept;
     bool seal_and_send(const char *pw) noexcept;
 };

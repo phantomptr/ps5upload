@@ -51,6 +51,11 @@ struct Card
     // capabilities the ad lists (the design's 10.5)
     bool cap_ps5app = false, cap_preview = false, cap_chat = false, cap_voice = false, cap_knock = false;
     int in = 0, max = 0; // players in / room size
+    // Viewers (13.0.8): the host engine can admit one (the capability "viewers"; never "watch",
+    // which 13.0 engines list and admit nobody on), and who watches / how many may (`viewers:
+    // [in, max]`; none said = nobody may). Players and viewers never count against each other.
+    bool cap_viewers = false;
+    int v_in = 0, v_max = 0;
     bool pw = false;
     bool locked = false; // Friends lookup only
     char vis[10] = {};   // "friends" / "public" when the list says
@@ -130,12 +135,39 @@ int expected_ms(const Card &c, bool *measured = nullptr) noexcept;
 int bars_for_ms(int ms) noexcept;
 bool full(const Card &c) noexcept;
 
+// Watching (13.0.8). The room takes viewers and its engine can admit one: only then is anything
+// about viewers shown or sent.
+bool takes_viewers(const Card &c) noexcept;
+// ...and a place to watch is free.
+bool watch_free(const Card &c) noexcept;
+// What ✕ can do on a card: ask for a seat, ask to watch, or neither.
+enum class Door : std::uint8_t
+{
+    none,
+    join,
+    watch,
+};
+struct Doors
+{
+    bool join = false;  // a seat may be asked for (the room has space and this app can join it)
+    bool watch = false; // "Watch" is offered (the room takes viewers and has a place)
+    Door first = Door::none; // what ✕ does unless the person picks the other: a seat while one
+                             // is free, watching when the seats are full
+};
+Doors doors(const Card &c) noexcept;
+// The door for what the person picked: watching when they asked for it and it is offered.
+Door door_for(const Doors &d, bool picked_watch) noexcept;
+
 // The host engine's preview (the design's 6.4), what Details shows.
 struct Preview
 {
     bool ok = false;
     int proto = 1;
     bool cap_chat = false, cap_voice = false, cap_ready = false, cap_group = false;
+    // Viewers (13.0.8): the engine's capability and `room.viewers: [in, max]` (-1: not said, an
+    // engine from before viewers).
+    bool cap_viewers = false;
+    int v_in = 0, v_max = -1;
     char host[40] = {}, tag[8] = {}, ver[16] = {};
     int playing_min = -1;
     char room_name[40] = {}, vis[10] = {}, approval[12] = {}, chat[8] = {}, lang[8] = {}, region[16] = {};
@@ -158,6 +190,9 @@ struct Preview
     int n_players = 0;
 };
 bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept;
+// What a card says about viewers once its host's preview is read (the preview is the engine's own
+// word: an invite, a code or a game nearby has no card that says).
+void viewers_from_preview(Card &c, const Preview &p) noexcept;
 
 // The room as the host engine pushes it to each player in game (`{"room": {...}}`, 10.2), and
 // the voice and mute messages beside it.
@@ -177,6 +212,15 @@ struct RoomState
         bool muted = false;   // host-muted voice (🔇 beside the name)
     } players[8];
     int n_players = 0;
+    // Who watches (13.0.8; never in `players`), and how many may (-1: the engine does not say).
+    struct Viewer
+    {
+        long long id = 0;
+        char name[40] = {};
+        bool you = false, paused = false;
+    } viewers[4];
+    int n_viewers = 0;
+    int viewers_max = -1;
     int you_rtt = -1, link_rtt = -1;
     char you_tier[12] = {}, link_tier[12] = {};
     char chat[8] = {};     // "off" / "quick" / "text" ("" = the host has no chat)

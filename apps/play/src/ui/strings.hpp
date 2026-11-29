@@ -548,6 +548,44 @@ namespace play::ui
     X(err_nobody, "Nobody is in your room yet.") \
     X(err_ready_running, "A ready check is already on.") \
     X(err_not_own, "That ask isn't from your own device.") \
+    X(vw_watch, "Watch") \
+    X(vw_card_count, "%d/%d watching") \
+    X(vw_det_count, "Watching: %d of %d") \
+    X(vw_places_full, "All the places to watch are taken right now.") \
+    X(vw_why_none, "This room doesn't take viewers.") \
+    X(vw_asking, "Waiting for your friend to let you watch…") \
+    X(vw_label, "Watching") \
+    X(vw_joined, "You're watching %s's game") \
+    X(vw_paused_players, "Paused to keep the game smooth for the players. Your picture comes back by itself.") \
+    X(vw_paused_host, "The host paused your picture.") \
+    X(vw_resumed, "Your picture is back.") \
+    X(vw_seated, "You have a seat now: Player %d") \
+    X(vw_unseated, "The host moved you to watching. Your controller doesn't play the game now.") \
+    X(vw_hint_menu, "Press ✕ or OPTIONS: the Room menu") \
+    X(vw_room_counts, "Players: %d of %d · Watching: %d of %d") \
+    X(vw_names, "Watching: %s") \
+    X(vw_mic_no, "Viewers can talk only when the host lets them.") \
+    X(vw_set_max, "People who can watch") \
+    X(vw_nobody, "Nobody") \
+    X(vw_ask, "%s wants to watch") \
+    X(vw_row, "Watching · %s") \
+    X(vw_state_paused, "Paused to keep the game smooth") \
+    X(vw_state_paused_host, "Paused by the host") \
+    X(vw_state_away, "Reconnecting") \
+    X(vw_can_talk, "Can talk") \
+    X(vw_pm_seat, "Give a seat: Player %d") \
+    X(vw_pm_watch, "Move to watching") \
+    X(vw_pm_pause, "Pause their picture") \
+    X(vw_pm_resume, "Resume their picture") \
+    X(vw_pm_talk_on, "Let them talk") \
+    X(vw_pm_talk_off, "Stop letting them talk") \
+    X(vw_pause_all, "Pause everyone watching") \
+    X(vw_resume_all, "Resume everyone watching") \
+    X(vw_hint_menu_host, "Viewer menu") \
+    X(vw_err_old_client, "Their app is too old for that. They can leave and join again the other way.") \
+    X(vw_err_no_viewers, "Your room doesn't take viewers. Change \"People who can watch\" first.") \
+    X(vw_err_no_seat, "No seat is free for them.") \
+    X(vw_gone, "They aren't watching any more.") \
     X(host_said_no, "PS5Upload didn't do that (%s).")
 
 enum class S : int

@@ -182,6 +182,11 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
         w.raw("{\"bridge\":{\"v\":2,\"lobby\":").str(c.room);
         w.raw(",\"knock\":{\"via\":").str(extras_.via[0] ? extras_.via : "rooms");
         w.raw(",\"name\":").str(name_).raw(",\"device\":").str(extras_.device);
+        // what this app can do (the host may move someone between a seat and watching only when
+        // their app lists "viewers"), and the ask to watch
+        w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
+        if (extras_.viewer)
+            w.raw(",\"role\":\"viewer\"");
         w.raw(",\"client\":\"ps5\",\"ver\":").str(version_).raw("}}}");
     }
     else
@@ -236,6 +241,14 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
                 // the host is being asked: up to the ask's 90 s
                 set_phase(GuestView::asking, "");
                 until = net::now_us() + 100000000ull;
+            }
+            else if (d.str_is(k, "ok"))
+            {
+                // Let in: seated (or watching) on the host's engine, which waits for this guest's
+                // hello with the token (join.rs "knocked"). A hello without it is nobody's there.
+                char tok[80] = {};
+                if (!token_[0] && d.str(d.get(0, "token"), tok, sizeof tok) && tok[0])
+                    std::snprintf(token_, sizeof token_, "%s", tok);
             }
             else if (d.str_is(k, "no"))
             {

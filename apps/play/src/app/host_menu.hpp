@@ -1,0 +1,105 @@
+// PS5Upload Play - what the host can do to one person from the TV (room_host.cpp's menu): a
+// player's rows and, since viewers (13.0.8), a viewer's. Built from the room as PS5Upload says it
+// each time, so a row is only there while the thing can be done; the screen keeps its cursor by
+// what a row does (`act`, `to`), never by its number. Pure logic.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "companion.hpp"
+
+#include <cstdint>
+
+namespace play::host_menu
+{
+struct Item
+{
+    enum Act : std::uint8_t
+    {
+        mute_voice,
+        mute_chat,
+        give_p1,
+        take_back,
+        move,     // a player to the free Player `to`
+        remove,
+        // viewers (13.0.8)
+        to_watch, // a player to watching (their seat is free again)
+        v_pause,  // pause / resume this viewer's picture
+        v_talk,   // let this viewer talk / stop
+        v_seat,   // a seat for this viewer: Player `to`
+    } act;
+    int to = 0;
+};
+
+// The room takes viewers at all, as far as this PS5Upload says (an older one says nothing).
+inline bool viewers_known(const CompanionDoc &d) noexcept
+{
+    return d.viewers_max >= 0;
+}
+
+// Is Player `seat` taken by a guest?
+inline bool seat_taken(const CompanionDoc &d, int seat) noexcept
+{
+    for (int k = 0; k < d.n_guests && k < 4; ++k)
+        if (d.guests[k].player == seat)
+            return true;
+    return false;
+}
+
+// A player's menu: mute voice, mute chat, seats (give / take back Player 1, move), move to
+// watching, remove.
+inline int player_items(const CompanionDoc &d, const CompanionDoc::Guest &g, Item *out, int cap) noexcept
+{
+    int n = 0;
+    auto add = [&](Item::Act a, int to = 0) {
+        if (n < cap)
+            out[n++] = Item{a, to};
+    };
+    add(Item::mute_voice);
+    add(Item::mute_chat);
+    if (g.player == 1)
+        add(Item::take_back);
+    else
+    {
+        // Player 1 is the stream's controller (the host's user): never for people from Rooms,
+        // and only where "A friend on the stream's controller" is on (the engine says why not).
+        if (!g.from_rooms && d.stream_seat && !seat_taken(d, 1))
+            add(Item::give_p1);
+        // the free guest seats (Players 2 to the room's size)
+        for (int to = 2; to <= d.max_players + 1 && to <= 4; ++to)
+            if (!seat_taken(d, to))
+                add(Item::move, to);
+    }
+    // To watching: while the room takes viewers and a place to watch is free. Not for the
+    // stream's own controller (Player 1 goes back with "Take Player 1 back"), and not for one of
+    // several controllers of a PS5 (they share its picture: the engine keeps them together).
+    if (viewers_known(d) && d.viewers_max > 0 && d.n_viewers < d.viewers_max && g.player != 1 && !g.group)
+    {
+        bool leads = false; // other controllers of their PS5 play in their group
+        for (int k = 0; k < d.n_guests && k < 4; ++k)
+            leads = leads || d.guests[k].group == g.id;
+        if (!leads)
+            add(Item::to_watch);
+    }
+    add(Item::remove);
+    return n;
+}
+
+// A viewer's menu: pause or resume their picture, let them talk, mute their chat, a seat (each
+// free Player 2-4, when their app can take one), remove.
+inline int viewer_items(const CompanionDoc &d, const CompanionDoc::Viewer &v, Item *out, int cap) noexcept
+{
+    int n = 0;
+    auto add = [&](Item::Act a, int to = 0) {
+        if (n < cap)
+            out[n++] = Item{a, to};
+    };
+    add(Item::v_pause);
+    add(Item::v_talk);
+    add(Item::mute_chat);
+    if (v.can_play)
+        for (int to = 2; to <= d.max_players + 1 && to <= 4; ++to)
+            if (!seat_taken(d, to))
+                add(Item::v_seat, to);
+    add(Item::remove);
+    return n;
+}
+} // namespace play::host_menu

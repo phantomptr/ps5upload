@@ -572,6 +572,17 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
         // the controller is the friend's game's, except while the Room menu is open
         if (ov_open_)
             input_overlay(p);
+        else if (guest_view().role.viewer() && (p & (pad::kCross | pad::kOptions)))
+        {
+            // Watching: the controller is never the game's, so ✕ or OPTIONS opens the Room menu
+            // straight away (leave, who is in the room, chat).
+            ov_open_ = true;
+            ov_sel_ = 0;
+            ov_leave_until_ = 0;
+            ov_opened_us_ = now;
+            guest_->chat_read();
+            platform::blip(platform::Blip::choose);
+        }
         break;
     case Screen::host: input_host(p); break;
     case Screen::settings: input_settings(p); break;
@@ -944,6 +955,7 @@ void App::input_joining(std::uint32_t p) noexcept
             char t[160];
             std::snprintf(t, sizeof t, tr(S::kb_title_pw), join_card_.name[0] ? join_card_.name : join_card_.host);
             pending_card_ = join_card_;
+            pending_watch_ = join_watch_;
             open_keyboard(Kb::password, t, "", 64, true);
             return;
         }
@@ -1205,12 +1217,27 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
             dirty_ = true;
         }
         talk_held_ = ch.talk;
+        // The host moved this PS5 between a seat and watching, or a viewer's picture paused or
+        // came back: said in words for a few seconds (draw_playing_layer).
+        if (gv.role.rev != role_rev_seen_)
+        {
+            role_rev_seen_ = gv.role.rev;
+            role_note_until_ = now + 8000000;
+            dirty_ = true;
+            platform::blip(platform::Blip::choose);
+            log("app: role now %s (note %d)", gv.role.viewer() ? "viewer" : "player", static_cast<int>(gv.role.note));
+        }
+        // a viewer's mic is theirs only while the host lets them talk
+        if (gv.role.viewer() && !gv.role.talk && mic_on_)
+            mic_on_ = false;
         overlay_frame(now);
     }
     else
     {
         ov_open_ = false;
         notice_sent_ = false;
+        role_rev_seen_ = gv.role.rev;
+        role_note_until_ = 0;
         if (mic_on_)
         {
             mic_on_ = false; // off on every join (the design's 7A.2)
@@ -1223,8 +1250,10 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     beat(Beat::main, 5);
     seats_frame(now);
     beat(Beat::main, 6);
-    // The game gets "nothing pressed" while the Room menu or any other screen is up.
-    platform::pad_to_menu(streaming_ && (ov_open_ || screen_ != Screen::playing));
+    // The game gets "nothing pressed" while the Room menu or any other screen is up - and
+    // nothing at all from a viewer, whose controller is the app's own menu's for as long as they
+    // watch (the guest's send_pad refuses it as well, guest.cpp).
+    platform::pad_to_menu(streaming_ && (ov_open_ || screen_ != Screen::playing || gv.role.viewer()));
     // The resume token kept on disk (back after the host restarts or the app closes).
     if (gv.phase == GuestView::joined && gv.token[0])
     {
@@ -1642,7 +1671,7 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
     case GuestView::connecting:
         std::snprintf(buf, cap, tr(S::st_connecting), engine);
         return buf;
-    case GuestView::asking: return tr(S::st_asking);
+    case GuestView::asking: return tr(v.asked_watch ? S::vw_asking : S::st_asking);
     case GuestView::waiting: return tr(S::st_waiting);
     case GuestView::joined: return tr(S::st_picture);
     case GuestView::reconnecting: return tr(S::st_reconnecting);
@@ -1652,6 +1681,11 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
             std::snprintf(buf, cap, tr(S::why_password), v.tries_left);
             return buf;
         }
+        // asked to watch: the room takes no viewers, or every place to watch is taken
+        if (!std::strcmp(v.why, "no_viewers"))
+            return tr(S::vw_why_none);
+        if (v.asked_watch && !std::strcmp(v.why, "full"))
+            return tr(S::vw_places_full);
         for (const auto &w : refused)
             if (!std::strcmp(w.why, v.why))
                 return tr(w.s);
@@ -1746,8 +1780,9 @@ void App::draw_joining(Canvas &c, const GuestView &v) noexcept
         c.text_wrap(Font::title, kLeft + 110, 392, 1150, msg, col::text);
         if (v.phase == GuestView::asking)
             c.text(Font::body, kLeft + 110, 470, tr(S::st_asking_sub), col::muted);
-        // Players on this PS5: one tile per signed-in controller
-        draw_seats_strip(c, 640);
+        // Players on this PS5: one tile per signed-in controller (nobody plays beside a viewer)
+        if (!v.asked_watch)
+            draw_seats_strip(c, 640);
         // the real round trip on the join's way, before a seat is taken (the design's 6.4)
         if (v.route_rtt_ms >= 0 && (v.phase == GuestView::asking || v.phase == GuestView::waiting))
         {
@@ -1778,11 +1813,56 @@ void App::draw_joining(Canvas &c, const GuestView &v) noexcept
     }
 }
 
+const char *App::role_note(const GuestView &v, char *buf, std::size_t cap) const noexcept
+{
+    const role::State &r = v.role;
+    // paused: said for as long as it lasts (it comes back by itself, or when the host says)
+    if (r.viewer() && r.paused)
+        return tr(!std::strcmp(r.why, "host") ? S::vw_paused_host : S::vw_paused_players);
+    if (!role_note_until_ || net::now_us() >= role_note_until_)
+        return "";
+    switch (r.note)
+    {
+    case role::Note::seated:
+        std::snprintf(buf, cap, tr(S::vw_seated), r.player);
+        return buf;
+    case role::Note::watching: return tr(S::vw_unseated);
+    case role::Note::resumed: return tr(S::vw_resumed);
+    case role::Note::paused_players:
+    case role::Note::paused_host:
+    case role::Note::none: break;
+    }
+    return "";
+}
+
 void App::draw_playing_ui(Canvas &c, const GuestView &v) noexcept
 {
     // No picture (yet): the same words the overlay has, on the app's own background.
     draw_frame(c, nullptr);
     char buf[256];
+    if (v.role.viewer())
+    {
+        // Watching. A paused picture is said calmly, with nothing turning: nothing is wrong and
+        // nothing is asked of the person.
+        char nb[256];
+        const char *note = role_note(v, nb, sizeof nb);
+        const bool paused = v.role.paused && v.phase != GuestView::reconnecting;
+        const char *msg = v.phase == GuestView::reconnecting ? tr(S::st_reconnecting)
+                          : paused || note[0]                ? note
+                                                             : tr(S::st_picture);
+        if (!paused)
+        {
+            const float t = static_cast<float>(net::now_us() % 1200000) / 1200000.0f;
+            c.ring(kLeft + 40, 420, 36, 8, col::accent, t, 0.3f);
+        }
+        const int tx = paused ? kLeft : kLeft + 110;
+        int y = 392 + c.text_wrap(Font::title, tx, 392, 1500, msg, col::text) + 24;
+        std::snprintf(buf, sizeof buf, tr(S::vw_joined), v.host[0] ? v.host : tr(S::st_your_friend));
+        c.text(Font::body, tx, y, buf, col::muted, 1500);
+        c.text(Font::small, kLeft, 900, tr(S::vw_hint_menu), col::muted);
+        c.text(Font::small, kLeft, 940, tr(S::play_hint_leave), col::muted);
+        return;
+    }
     const char *msg = v.phase == GuestView::reconnecting ? tr(S::st_reconnecting) : tr(S::st_picture);
     const float t = static_cast<float>(net::now_us() % 1200000) / 1200000.0f;
     c.ring(kLeft + 40, 420, 36, 8, col::accent, t, 0.3f);
@@ -1816,8 +1896,13 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     char buf[256];
     const char *banner = nullptr;
     std::uint32_t tone = col::panel;
+    char role_buf[256];
+    const char *role_words = role_note(v, role_buf, sizeof role_buf);
     if (v.phase == GuestView::reconnecting)
         banner = tr(S::st_reconnecting), tone = col::accent_dim;
+    else if (role_words[0])
+        // a seat given or taken, a viewer's picture paused or back
+        banner = role_words, tone = col::accent_dim;
     else if (now < ps_note_until_)
         banner = tr(S::play_ps_sent);
     else if (v.move_first)
@@ -1832,7 +1917,9 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
         banner = tr(S::play_took_host);
     else if (joined_at_ && now - joined_at_ < 6000000)
     {
-        if (v.plays_as[0])
+        if (v.role.viewer())
+            std::snprintf(buf, sizeof buf, tr(S::vw_joined), v.host[0] ? v.host : tr(S::st_your_friend));
+        else if (v.plays_as[0])
             std::snprintf(buf, sizeof buf, tr(S::play_plays_as), v.plays_as);
         else
             std::snprintf(buf, sizeof buf, tr(S::st_joined), v.player, v.host[0] ? v.host : tr(S::st_your_friend));
@@ -1840,13 +1927,15 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     }
     if (banner)
     {
-        const int w = ui::Canvas::text_width(Font::body, banner) + 64;
+        int w = ui::Canvas::text_width(Font::body, banner) + 64;
+        if (w > ui::kW - 80)
+            w = ui::kW - 80; // a long sentence in some languages: cut at the screen, never past it
         const int x = (ui::kW - w) / 2;
         // the layer holds straight alpha: draw the panel's pixels with alpha, then the text on it
         for (int y = 28; y < 28 + 64; ++y)
             for (int xx = x; xx < x + w; ++xx)
                 l.pixels()[y * ui::kW + xx] = (tone & 0xffffffu) | (220u << 24);
-        l.text(Font::body, x + 32, 28 + (64 - ui::font_height(Font::body)) / 2, banner, col::text);
+        l.text(Font::body, x + 32, 28 + (64 - ui::font_height(Font::body)) / 2, banner, col::text, w - 64);
         *top = kTopBand;
     }
     // Top right: the way to the host and how good it is (docs/ROUTES.md).
@@ -1858,9 +1947,12 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     if (hold || hints)
     {
         const int y0 = ui::kH - 170;
-        const char *line1 = hold ? tr(ch.leave > 0 ? S::play_hold_leave : S::play_hold_ps) : tr(S::play_hint_ps);
+        // (watching: the controller is the app's menu's, there is no PS button to send)
+        const bool watching = v.role.viewer();
+        const char *line1 = hold ? tr(ch.leave > 0 ? S::play_hold_leave : S::play_hold_ps)
+                                 : tr(watching ? S::vw_hint_menu : S::play_hint_ps);
         const char *line2 = hold ? nullptr : tr(S::play_hint_leave);
-        const char *line3 = hold ? nullptr : tr(S::play_hint_room);
+        const char *line3 = hold || watching ? nullptr : tr(S::play_hint_room);
         const int w = 1100;
         const int x = (ui::kW - w) / 2;
         for (int y = y0; y < y0 + (hold ? 96 : 130); ++y)
@@ -1881,7 +1973,8 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
         {
             l.text(Font::small, x + 30, y0 + 10, line1, col::text);
             l.text(Font::small, x + 30, y0 + 50, line2, col::text);
-            l.text(Font::small, x + 30, y0 + 90, line3, col::text);
+            if (line3)
+                l.text(Font::small, x + 30, y0 + 90, line3, col::text);
         }
         bottom = kBottomBand;
     }
