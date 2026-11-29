@@ -25776,6 +25776,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
           },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."

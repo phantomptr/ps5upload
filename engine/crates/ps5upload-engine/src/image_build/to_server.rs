@@ -359,7 +359,11 @@ pub(crate) fn stream_to_server(
     let mut round = 0;
     let (summary, sent_at) = loop {
         // The write, tried again (on from what landed) when the connection drops.
-        while !check_only {
+        loop {
+            // An image there from an earlier try, written to its end: only checked.
+            if check_only {
+                break;
+            }
             let up = Upload::start(dest, Arc::clone(&fs), &partial, size, skip, cancel.clone());
             if up.is_ok() {
                 // The partial file there is ours from now on (made, or gone on from).
