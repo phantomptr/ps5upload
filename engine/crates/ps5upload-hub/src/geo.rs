@@ -85,24 +85,20 @@ impl Region {
     }
 
     pub fn neighbours(self, o: Region) -> bool {
-        use Region::*;
-        const PAIRS: [(Region, Region); 12] = [
-            (NaWest, NaEast),
-            (NaWest, CentralAm),
-            (NaEast, CentralAm),
-            (CentralAm, SouthAm),
-            (EuWest, EuEast),
-            (EuEast, MiddleEast),
-            (EuWest, Africa),
-            (MiddleEast, Africa),
-            (MiddleEast, AsiaSouth),
-            (AsiaSouth, AsiaSe),
-            (AsiaSe, AsiaEast),
-            (AsiaSe, Oceania),
-        ];
-        PAIRS
-            .iter()
-            .any(|&(a, b)| (a == self && b == o) || (a == o && b == self))
+        // A bit per region for each region's neighbours, made once from the pairs below: the list
+        // asks this for every room a viewer sees, and a scan of the pairs was a tenth of a list.
+        const MASKS: [u16; 12] = {
+            let mut m = [0u16; 12];
+            let mut i = 0;
+            while i < NEIGHBOUR_PAIRS.len() {
+                let (a, b) = NEIGHBOUR_PAIRS[i];
+                m[a as usize] |= 1 << b as usize;
+                m[b as usize] |= 1 << a as usize;
+                i += 1;
+            }
+            m
+        };
+        MASKS[self as usize] & (1 << o as usize) != 0
     }
 
     /// Same region or a neighbour ("Near me").
@@ -110,6 +106,25 @@ impl Region {
         self == o || self.neighbours(o)
     }
 }
+
+/// Regions next to each other (both ways).
+const NEIGHBOUR_PAIRS: [(Region, Region); 12] = {
+    use Region::*;
+    [
+        (NaWest, NaEast),
+        (NaWest, CentralAm),
+        (NaEast, CentralAm),
+        (CentralAm, SouthAm),
+        (EuWest, EuEast),
+        (EuEast, MiddleEast),
+        (EuWest, Africa),
+        (MiddleEast, Africa),
+        (MiddleEast, AsiaSouth),
+        (AsiaSouth, AsiaSe),
+        (AsiaSe, AsiaEast),
+        (AsiaSe, Oceania),
+    ]
+};
 
 /// The round trip one can expect between two regions, in ms (an estimate: shown as "about").
 pub fn est_ms(a: Region, b: Region) -> u32 {
@@ -360,6 +375,25 @@ mod tests {
         // One start and the end marker.
         assert_eq!(g.len(), 2);
         assert_eq!(g.country(key("10.0.1.9")), Some(*b"DE"));
+    }
+
+    /// The neighbour bits say exactly what the pairs say, both ways, and nothing else.
+    #[test]
+    fn neighbours_are_the_pairs_both_ways() {
+        let mut n = 0;
+        for a in Region::ALL {
+            for b in Region::ALL {
+                let paired = NEIGHBOUR_PAIRS
+                    .iter()
+                    .any(|&(x, y)| (x == a && y == b) || (x == b && y == a));
+                assert_eq!(a.neighbours(b), paired, "{a:?} {b:?}");
+                assert_eq!(a.neighbours(b), b.neighbours(a));
+                n += usize::from(paired);
+            }
+        }
+        assert_eq!(n, NEIGHBOUR_PAIRS.len() * 2);
+        assert!(!Region::EuWest.neighbours(Region::EuWest));
+        assert!(Region::EuWest.near(Region::EuWest));
     }
 
     #[test]
