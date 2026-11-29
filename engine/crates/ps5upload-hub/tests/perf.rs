@@ -108,29 +108,73 @@ impl Rng {
 // ── The hub process ─────────────────────────────────────────────────────────────────────────────
 
 struct HubProc {
-    child: Child,
+    child: Option<Child>,
     addr: SocketAddr,
-    dir: std::path::PathBuf,
+    dir: Option<std::path::PathBuf>,
+    probe: Probe,
+}
+
+/// Where the hub's CPU time and memory are read: its process, or the cgroup of a container it runs
+/// in (`PERF_DOCKER`).
+#[derive(Clone)]
+enum Probe {
+    Pid(u32),
+    Docker(String),
+}
+
+impl std::fmt::Display for Probe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Probe::Pid(p) => write!(f, "{p}"),
+            Probe::Docker(c) => write!(f, "container {c}"),
+        }
+    }
 }
 
 impl Drop for HubProc {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(c) = &mut self.child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(d) = &self.dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }
 
-fn spawn_hub() -> HubProc {
-    let dir = std::env::temp_dir().join(format!("ps5upload-hub-perf-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let geo = dir.join("geo.csv");
-    let csv: String = VIEWER_BLOCKS
+/// The geo table the viewers' addresses are drawn against (`HUB_GEO_FILE`).
+fn geo_csv() -> String {
+    VIEWER_BLOCKS
         .iter()
         .filter(|(_, cc)| *cc != "--")
         .map(|(b, cc)| format!("{b}.0.0.0,{b}.255.255.255,{cc}\n"))
-        .collect();
-    std::fs::write(&geo, csv).unwrap();
+        .collect()
+}
+
+/// The hub to measure: this crate's binary (or `PERF_HUB_BIN`) as a child process, or, with
+/// `PERF_DOCKER=<container>` and `PERF_HUB_ADDR=<addr:port>`, a hub already running in a
+/// container (started with the same settings as below, `HUB_TRUSTED_PROXIES` covering the
+/// address the harness reaches it from, and `HUB_GEO_FILE` holding [`geo_csv`]); its CPU time
+/// and memory are then read from the container's cgroup, which is how a CPU or memory limit
+/// (`docker run --cpus ... --memory ...`) is measured.
+fn spawn_hub() -> HubProc {
+    if let Ok(c) = std::env::var("PERF_DOCKER") {
+        let addr = std::env::var("PERF_HUB_ADDR")
+            .expect("PERF_HUB_ADDR with PERF_DOCKER")
+            .parse()
+            .expect("PERF_HUB_ADDR is addr:port");
+        return HubProc {
+            child: None,
+            addr,
+            dir: None,
+            probe: Probe::Docker(c),
+        };
+    }
+    let dir = std::env::temp_dir().join(format!("ps5upload-hub-perf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let geo = dir.join("geo.csv");
+    std::fs::write(&geo, geo_csv()).unwrap();
     let bin = std::env::var("PERF_HUB_BIN")
         .unwrap_or_else(|_| env!("CARGO_BIN_EXE_ps5upload-hub").to_string());
     let mut child = Command::new(bin)
@@ -160,9 +204,10 @@ fn spawn_hub() -> HubProc {
     };
     std::thread::spawn(move || for _ in lines {});
     HubProc {
-        child,
+        probe: Probe::Pid(child.id()),
+        child: Some(child),
         addr: SocketAddr::from(([127, 0, 0, 1], port)),
-        dir,
+        dir: Some(dir),
     }
 }
 
@@ -174,15 +219,35 @@ fn ps(pid: u32, field: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn rss_bytes(pid: u32) -> u64 {
-    ps(pid, "rss=").parse::<u64>().unwrap_or(0) * 1024
+fn docker_cat(c: &str, file: &str) -> String {
+    let out = Command::new("docker")
+        .args(["exec", c, "cat", &format!("/sys/fs/cgroup/{file}")])
+        .output()
+        .expect("docker runs");
+    String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// CPU time the process used so far, in seconds (`ps -o time`: [[h:]m]m:ss.cc).
-fn cpu_secs(pid: u32) -> f64 {
-    ps(pid, "time=")
-        .split(':')
-        .fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0))
+/// Resident memory (a container: its cgroup's memory in use).
+fn rss_bytes(p: &Probe) -> u64 {
+    match p {
+        Probe::Pid(pid) => ps(*pid, "rss=").parse::<u64>().unwrap_or(0) * 1024,
+        Probe::Docker(c) => docker_cat(c, "memory.current").trim().parse().unwrap_or(0),
+    }
+}
+
+/// CPU time used so far, in seconds (`ps -o time`: [[h:]m]m:ss.cc; a cgroup's `usage_usec`).
+fn cpu_secs(p: &Probe) -> f64 {
+    match p {
+        Probe::Pid(pid) => ps(*pid, "time=")
+            .split(':')
+            .fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0)),
+        Probe::Docker(c) => docker_cat(c, "cpu.stat")
+            .lines()
+            .find_map(|l| l.strip_prefix("usage_usec "))
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .map(|us| us / 1e6)
+            .unwrap_or(0.0),
+    }
 }
 
 // ── The cards ───────────────────────────────────────────────────────────────────────────────────
@@ -584,7 +649,7 @@ impl ReqStats {
 /// Samples resident memory and the list cache's size while `stop` is false.
 fn sampler(
     addr: SocketAddr,
-    pid: u32,
+    pid: Probe,
     stop: Arc<AtomicBool>,
 ) -> (Arc<AtomicU64>, Arc<AtomicU64>, tokio::task::JoinHandle<()>) {
     let peak_rss = Arc::new(AtomicU64::new(0));
@@ -592,7 +657,7 @@ fn sampler(
     let (pr, pc) = (peak_rss.clone(), peak_cache.clone());
     let h = tokio::spawn(async move {
         while !stop.load(Ordering::Relaxed) {
-            pr.fetch_max(rss_bytes(pid), Ordering::Relaxed);
+            pr.fetch_max(rss_bytes(&pid), Ordering::Relaxed);
             let m = get_text(addr, "/metrics").await;
             pc.fetch_max(
                 metric(&m, "hub_rooms_list_cache_entries"),
@@ -614,11 +679,11 @@ struct Seen {
 /// As fast as the hub answers, `conns` connections, one kind of request.
 async fn saturate(hub: &HubProc, kind: Kind, conns: u32, secs: u64, base: u64) -> (ReqStats, Seen) {
     let addr = hub.addr;
-    let pid = hub.child.id();
+    let pid = hub.probe.clone();
     let st = Arc::new(ReqStats::default());
     let stop = Arc::new(AtomicBool::new(false));
-    let (pr, pc, sh) = sampler(addr, pid, stop.clone());
-    let cpu0 = cpu_secs(pid);
+    let (pr, pc, sh) = sampler(addr, pid.clone(), stop.clone());
+    let cpu0 = cpu_secs(&pid);
     let t0 = Instant::now();
     let until = t0 + Duration::from_secs(secs);
     let counter = Arc::new(AtomicU64::new(base));
@@ -649,7 +714,7 @@ async fn saturate(hub: &HubProc, kind: Kind, conns: u32, secs: u64, base: u64) -
         let _ = t.await;
     }
     let secs = t0.elapsed().as_secs_f64();
-    let cpu = cpu_secs(pid) - cpu0;
+    let cpu = cpu_secs(&pid) - cpu0;
     stop.store(true, Ordering::Relaxed);
     let _ = sh.await;
     let st = Arc::try_unwrap(st).ok().unwrap();
@@ -698,9 +763,9 @@ async fn rooms_1308_perf() {
     let wanted = |k: &str| only.is_empty() || only.split(',').any(|o| o == k);
     let hub = spawn_hub();
     let addr = hub.addr;
-    let pid = hub.child.id();
+    let pid = hub.probe.clone();
     println!("hub pid {pid}");
-    let idle_rss = rss_bytes(pid);
+    let idle_rss = rss_bytes(&pid);
     let hs = Arc::new(HostStats::default());
     let updating = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
@@ -719,12 +784,12 @@ async fn rooms_1308_perf() {
         }
     }
     let t0 = Instant::now();
-    while hs.created.load(Ordering::Relaxed) < u64::from(ROOMS) && t0.elapsed().as_secs() < 60 {
+    while hs.created.load(Ordering::Relaxed) < u64::from(ROOMS) && t0.elapsed().as_secs() < 180 {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let m = get_text(addr, "/metrics").await;
     let cards = metric(&m, "hub_ads_listed") + metric(&m, "hub_ads_friends");
-    let rooms_rss = rss_bytes(pid);
+    let rooms_rss = rss_bytes(&pid);
     println!("\n== Rooms 13.0.8 perf ==");
     println!(
         "cards {cards} (listed {}), resident: idle {:.1} MiB, with cards {:.1} MiB",
@@ -791,9 +856,9 @@ async fn rooms_1308_perf() {
         free: Mutex::new(Vec::new()),
     });
     let sstop = Arc::new(AtomicBool::new(false));
-    let (pr, pc, sh) = sampler(addr, pid, sstop.clone());
+    let (pr, pc, sh) = sampler(addr, pid.clone(), sstop.clone());
     let m0 = get_text(addr, "/metrics").await;
-    let cpu0 = cpu_secs(pid);
+    let cpu0 = cpu_secs(&pid);
     let upd0 = hs.updates_ok.load(Ordering::Relaxed);
     updating.store(true, Ordering::Relaxed);
     let start = Instant::now();
@@ -845,7 +910,7 @@ async fn rooms_1308_perf() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     updating.store(false, Ordering::Relaxed);
     let secs = start.elapsed().as_secs_f64();
-    let cpu = cpu_secs(pid) - cpu0;
+    let cpu = cpu_secs(&pid) - cpu0;
     sstop.store(true, Ordering::Relaxed);
     let _ = sh.await;
     let m1 = get_text(addr, "/metrics").await;
