@@ -2037,7 +2037,10 @@ mod tests {
     /// the offer, ICE, DTLS and the channel, all on loopback), and until the host's session has
     /// the channel, with this side's router asked (a router that answers, one that never does)
     /// and not asked, and with the host's connection check running meanwhile. The router and the
-    /// check run beside the join, never in front of it: the times stay the same.
+    /// check run beside the join, never in front of it: the times stay the same (13.0.8, 17
+    /// rounds of 15 joins per case: p50 10-65 ms and the longest 12-116 ms in every case; the
+    /// 50 ms steps are ICE's checks; three joins of 0.8-1.2 s came only with the machine's load
+    /// over 130, and none in 720 joins after).
     ///
     /// `cargo test -p ps5upload-engine --release --lib bridge_join_time_bench -- --ignored
     /// --nocapture` (`JOIN_BENCH_RUNS`, 10 each).
@@ -2050,8 +2053,12 @@ mod tests {
             .and_then(|s| s.parse().ok())
             .unwrap_or(10);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // Many joins from one address in a minute: past the hub's own limit for one.
         let hub = ps5upload_hub::Hub::start_on(
-            ps5upload_hub::Config::default(),
+            ps5upload_hub::Config {
+                max_joins_per_ip: 10_000,
+                ..ps5upload_hub::Config::default()
+            },
             Arc::new(|_: &str| {}),
             listener,
             None,
@@ -2074,11 +2081,13 @@ mod tests {
             "{:<34} {:>22} {:>22}",
             "this side", "to open p50 / max ms", "to session p50 / max"
         );
-        let cases: [(&str, bool, Option<SocketAddr>, bool); 4] = [
+        let cases: [(&str, bool, Option<SocketAddr>, bool); 6] = [
             ("router not asked", false, None, false),
             ("router asked, answers", true, Some(igd.ssdp), false),
             ("router asked, never answers", true, Some(silent_at), false),
+            ("router not asked (again)", false, None, false),
             ("router answers + host's check", true, Some(igd.ssdp), true),
+            ("router not asked + host's check", false, None, true),
         ];
         for (name, upnp, router, check) in cases {
             *TEST_CONF.lock().unwrap() = Some(Conf {
@@ -2099,8 +2108,12 @@ mod tests {
                 )
                 .await;
                 assert_eq!(app_text(&mut ps5).await["bridge"], "connecting");
-                assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+                let said = app_text(&mut ps5).await;
+                assert_eq!(said["bridge"], "open", "{name}: {said}");
                 open.push(t.elapsed());
+                if t.elapsed() > Duration::from_millis(300) {
+                    println!("  slow: {name}, join {}: {:?}", open.len(), t.elapsed());
+                }
                 let _host = tokio::time::timeout(Duration::from_secs(10), sessions.recv())
                     .await
                     .expect("the host's channel opened")

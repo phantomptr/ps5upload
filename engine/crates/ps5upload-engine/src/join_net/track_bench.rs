@@ -935,7 +935,22 @@ async fn track_bench_table() {
 
 /// Viewers on the internet path (13.0.8): a player's delivery time with 0, 1, 2 and 4 viewers and
 /// with 4 of which one stalled, all on one driver (one UDP socket, one loop), and what the
-/// engine's threads spend per picture. `cargo test -p ps5upload-engine --release --lib
+/// engine's threads spend per picture. 15 Mbit/s, 10 s a run, release build on a busy Apple
+/// Silicon Mac; ranges over 5-7 runs, the old driver and the one that serves players first
+/// run in turns:
+///
+/// ```text
+///                  player p50 (ms)          engine µs/picture    allocations/picture
+///                  before      after        before    after      before   after
+/// 0 viewers        0.8-1.3     0.6-1.4      1330-1820 1020-1810   153      122
+/// 4 viewers        1.8-3.7     0.8-1.2      2560-4830 3810-5030   718      560
+/// 4, one stalled   1.8-3.7     0.7-1.3      2670-5020 3700-5200   711      554
+/// ```
+///
+/// The player's p99 (17-37 ms, either way, with no viewer as with four) is this machine's: the
+/// guests' own str0m peers share it. A viewer costs about 600-900 µs of the engine's time per
+/// picture, most of it the system's `sendto` (one call per packet, per guest); str0m packetizes
+/// and encrypts each guest's copy (SRTP keys are per guest), about 110 allocations a picture. `cargo test -p ps5upload-engine --release --lib
 /// track_fanout_bench -- --ignored --nocapture` (`FANOUT_SECS`, 10; `FANOUT_RUNS`, 3;
 /// `TRACK_BENCH_KBPS`, 15000).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

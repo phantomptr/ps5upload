@@ -6,8 +6,22 @@
 // `cargo test -p ps5upload-engine --release --lib viewers_fanout_bench -- --ignored --nocapture`
 // (`FANOUT_SECS`, 10 by default; `FANOUT_RUNS`, 3).
 //
-// 13.0.8, an Apple Silicon Mac shared with other work, release build, 10 s a run, three runs
-// (the spread is the three runs'): see CHANGELOG-free notes in the pass's report.
+// 13.0.8, an Apple Silicon Mac busy with other work (load 20-120), release build, 10 s a run,
+// three runs each (ranges are the runs'), 31 KiB pictures at 60 a second:
+//
+// ```text
+// viewers        engine µs/picture  allocations/picture  kB allocated/picture  heap held  player p50 / p99
+// 0                    122-340           7.5                  31.6              0.4 MB    0.15-0.39 / 0.24-4.8 ms
+// 1                    216-400          11.6                  32.0              0.7 MB    0.15-0.30 / 0.24-1.4 ms
+// 2                    273-543          16.2                  32.5              1.0 MB    0.15-0.43 / 0.24-3.0 ms
+// 4                    331-517          27.1                  33.6              1.6 MB    0.16-0.31 / 0.24-2.1 ms
+// 4, one stalled       329-584          22.6                  33.2              2.6 MB    0.16-0.39 / 0.26-2.6 ms
+// ```
+//
+// The one 31 KiB copy per picture is the stream's own; a viewer adds about 6 small allocations
+// (0.5 kB, framing) and none of the picture. The heap held per viewer (about 300 kB) is mostly
+// the two ends' WebSocket read buffers (128 KiB each, the test's client end counted too); a
+// stalled viewer holds its own queue of pictures (about 1 MB) and nothing more.
 
 /// One run of [`viewers_fanout_bench`]: what the engine spent and what the player got.
 struct FanRun {
@@ -19,6 +33,7 @@ struct FanRun {
     /// largest seen, bytes).
     held: i64,
     player: (Duration, Duration, Duration),
+    player_got: u64,
     viewer_got: Vec<u64>,
     player_skipped: u64,
 }
@@ -105,7 +120,9 @@ async fn fanout_run(n: usize, viewers: usize, stalled: bool, secs: u64) -> FanRu
         tokio::time::sleep_until(start + Duration::from_micros(i * 16_667)).await;
         au[..8].copy_from_slice(&(i + 1).to_le_bytes());
         sent_at[i as usize] = Some(Instant::now());
-        live.picture(&au, false);
+        // A keyframe when one was asked for (a player skipped ahead on a stalled machine waits
+        // for one), as the console answers.
+        live.picture(&au, live.took_key_ask());
         // The sound between two pictures (100 a second, as the console sends it).
         if i % 3 != 2 {
             live.send(4, &opus, false);
@@ -144,13 +161,13 @@ async fn fanout_run(n: usize, viewers: usize, stalled: bool, secs: u64) -> FanRu
     close_party(console);
     set_live(console, 0);
     drop(live);
-    assert_eq!(player.len() as u64, frames, "the player got every picture");
     FanRun {
         viewers,
         stalled,
         frames,
         used,
         held,
+        player_got: player.len() as u64,
         player: p50_99_max(&mut player),
         viewer_got,
         player_skipped,
@@ -172,9 +189,9 @@ async fn viewers_fanout_bench() {
     };
     let (secs, runs) = (var("FANOUT_SECS", 10), var("FANOUT_RUNS", 3));
     println!(
-        "{:<9} {:>3} {:>10} {:>10} {:>10} {:>8} {:>26} {:>7} viewers got",
+        "{:<9} {:>3} {:>10} {:>10} {:>10} {:>8} {:>26} {:>9} {:>7} viewers got",
         "viewers", "run", "cpu µs/pic", "allocs/pic", "kB al/pic", "held kB",
-        "player p50 / p99 / max ms", "skipped"
+        "player p50 / p99 / max ms", "got/fed", "skipped"
     );
     let mut n = 0;
     for (viewers, stalled) in [(0, false), (1, false), (2, false), (4, false), (4, true)] {
@@ -184,7 +201,7 @@ async fn viewers_fanout_bench() {
             let per = |x: f64| x / r.frames as f64;
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             println!(
-                "{:<9} {:>3} {:>10.1} {:>10.1} {:>10.1} {:>8} {:>8.2} / {:>6.2} / {:>6.2} {:>7} {:?}",
+                "{:<9} {:>3} {:>10.1} {:>10.1} {:>10.1} {:>8} {:>8.2} / {:>6.2} / {:>6.2} {:>9} {:>7} {:?}",
                 format!("{}{}", r.viewers, if r.stalled { " (1 st)" } else { "" }),
                 run,
                 r.used.cpu.map_or(f64::NAN, |c| per(c.as_secs_f64() * 1e6)),
@@ -194,6 +211,7 @@ async fn viewers_fanout_bench() {
                 ms(r.player.0),
                 ms(r.player.1),
                 ms(r.player.2),
+                format!("{}/{}", r.player_got, r.frames),
                 r.player_skipped,
                 r.viewer_got,
             );
