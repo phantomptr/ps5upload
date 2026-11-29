@@ -149,6 +149,9 @@ std::size_t hello_ex(char *out, std::size_t cap, const char *code, const char *r
         w.raw("\"media\":false,");
     if (x.group && *x.group)
         w.raw("\"group\":").str(x.group).raw(",");
+    // Asking to watch: a new guest's own hello only (never a resume, never another controller).
+    if (x.viewer && (!resume || !*resume) && !x.no_media && !(x.group && *x.group))
+        w.raw("\"role\":\"viewer\",");
     if (x.rooms)
         w.raw("\"proto\":2,\"caps\":[").raw(kRoomFeatures).raw("],");
     w.raw("\"client\":{\"kind\":\"ps5\",\"app\":\"play\",\"v\":").str(caps.version);
@@ -160,11 +163,26 @@ std::size_t hello_ex(char *out, std::size_t cap, const char *code, const char *r
     return w.ok() ? w.len() : 0;
 }
 
+namespace
+{
+// A viewer's block ({"paused", "why", "talk"}) at `v`, when it is one.
+void read_viewer(const json::Doc &d, int v, GuestEvent &ev) noexcept
+{
+    if (d.type(v) != json::Type::object)
+        return;
+    ev.has_viewer = true;
+    ev.v_paused = d.boolean(d.get(v, "paused"));
+    ev.v_talk = d.boolean(d.get(v, "talk"));
+    copy(ev.v_why, sizeof ev.v_why, d, d.get(v, "why"));
+}
+} // namespace
+
 bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
 {
     ev = GuestEvent{};
-    json::Token toks[320];
-    json::Doc d(toks, 320);
+    // (the status carries the room beside it: four players, four viewers and what it can do)
+    json::Token toks[400];
+    json::Doc d(toks, 400);
     if (!d.parse(text, len) || d.type(0) != json::Type::object)
         return false;
     int v;
@@ -186,6 +204,13 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.player = static_cast<int>(d.integer(d.get(0, "player")));
         ev.hevc = d.boolean(d.get(0, "hevc"));
         copy(ev.lobby, sizeof ev.lobby, d, d.get(0, "lobby"));
+        // "player" or "viewer" (an engine from before viewers says neither), a viewer's block,
+        // and whether the engine knows viewers at all
+        copy(ev.role_word, sizeof ev.role_word, d, d.get(0, "role"));
+        read_viewer(d, d.get(0, "viewer"), ev);
+        const int caps = d.get(0, "caps");
+        for (std::uint32_t i = 0; d.type(caps) == json::Type::array && i < d.count(caps); ++i)
+            ev.cap_viewers = ev.cap_viewers || d.str_is(d.item(caps, i), "viewers");
         if (ev.type == GuestEvent::refused)
         {
             // The engine says `tries_left` (a stand-in once said `left`).
@@ -223,6 +248,25 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.stream_seat = d.boolean(d.get(v, "stream_seat"));
         ev.move_first = d.boolean(d.get(v, "move_first"));
         ev.took_host = d.boolean(d.get(v, "took_host"));
+        copy(ev.role_word, sizeof ev.role_word, d, d.get(v, "role"));
+        read_viewer(d, d.get(v, "viewer"), ev);
+        return true;
+    }
+    // The host moved this guest between a seat and watching: {"role": {"role", "player", "was"}},
+    // with the viewer's block beside it when they now watch.
+    if (d.type(v = d.get(0, "role")) == json::Type::object)
+    {
+        ev.type = GuestEvent::role;
+        copy(ev.role_word, sizeof ev.role_word, d, d.get(v, "role"));
+        ev.player = static_cast<int>(d.integer(d.get(v, "player")));
+        ev.was = static_cast<int>(d.integer(d.get(v, "was")));
+        read_viewer(d, d.get(0, "viewer"), ev);
+        return ev.role_word[0] != 0;
+    }
+    if (d.type(v = d.get(0, "viewer")) == json::Type::object)
+    {
+        ev.type = GuestEvent::viewer;
+        read_viewer(d, v, ev);
         return true;
     }
     const int ru = d.get(0, "rumble"), li = d.get(0, "light");
@@ -264,6 +308,9 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         copy(ev.challenge, sizeof ev.challenge, d, d.get(0, "c"));
         copy(ev.pk, sizeof ev.pk, d, d.get(0, "pk"));
         copy(ev.why, sizeof ev.why, d, d.get(0, "why"));
+        // "ok" over the hub: the token the hello then resumes with, and "viewer" when let in to watch
+        copy(ev.token, sizeof ev.token, d, d.get(0, "token"));
+        copy(ev.role_word, sizeof ev.role_word, d, d.get(0, "role"));
         int left = d.get(0, "tries_left");
         if (left < 0)
             left = d.get(0, "left");

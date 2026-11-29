@@ -187,6 +187,8 @@ void App::overlay_frame(std::uint64_t now) noexcept
                 s = S::mic_off;
             else if (!std::strcmp(w, "poor"))
                 s = S::mic_paused;
+            else if (!std::strcmp(w, "viewer"))
+                s = S::vw_mic_no; // watching: the mic is theirs only when the host lets them talk
             else
                 s = voice_side ? S::mic_off : S::chat_off;
             std::snprintf(note_, sizeof note_, "%s", tr(s));
@@ -281,7 +283,10 @@ void App::input_overlay(std::uint32_t p) noexcept
     if (p & (kUp | kDown | kLeftB | kRight))
         platform::blip(platform::Blip::move);
     ov_sync(rs, false); // what the cursor is on now
-    const bool cross = p & pad::kCross, left = p & kLeftB, right = p & kRight;
+    // A viewer opened the menu with ✕ a moment ago: a second press already on its way is not a
+    // choice (it would send the quick message under the cursor).
+    const bool too_soon = v.role.viewer() && net::now_us() - ov_opened_us_ < 500000;
+    const bool cross = (p & pad::kCross) && !too_soon, left = p & kLeftB, right = p & kRight;
     if (ov_sel_ < kQuickCells)
     {
         if (!cross)
@@ -318,6 +323,15 @@ void App::input_overlay(std::uint32_t p) noexcept
     case r_mic:
         if (cross || left || right)
         {
+            if (v.role.viewer() && !v.role.talk)
+            {
+                // watching: no mic unless the host lets this viewer talk
+                std::snprintf(note_, sizeof note_, "%s", tr(S::vw_mic_no));
+                note_until_ = net::now_us() + 4000000;
+                ov_note_until_ = note_until_;
+                platform::blip(platform::Blip::bad);
+                break;
+            }
             if (!mic_on_)
             {
                 if (!need_notice(static_cast<int>(notice::Need::voice), Pending::mic))
@@ -458,6 +472,16 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
     int used = 0;
     {
         int x = 40;
+        if (v.role.viewer())
+        {
+            // watching: a small label, always there (no player's seat, no controller in the game)
+            const char *label = tr(S::vw_label);
+            const int w = Canvas::text_width(Font::small, label) + 40;
+            panel(l, x, 34, w, 48, col::panel, 215);
+            l.text(Font::small, x + 20, 34 + (48 - ui::font_height(Font::small)) / 2, label, col::text);
+            x += w + 12;
+            used = 100;
+        }
         Other who[8];
         const int nw = others(rs, who, 8);
         const std::uint32_t heard = fake_.on ? 0u : platform::voice_speaking();
@@ -547,6 +571,26 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
         }
         yy += 54;
     }
+    // who is in the room: players and, where the room takes them, who watches
+    if (rs.viewers_max > 0 || rs.n_viewers > 0)
+    {
+        std::snprintf(b, sizeof b, tr(S::vw_room_counts), rs.n_players, rs.size > 0 ? rs.size : rs.n_players, rs.n_viewers,
+                      rs.viewers_max > rs.n_viewers ? rs.viewers_max : rs.n_viewers);
+        l.text(Font::small, x + 40, yy - 8, b, col::muted, w - 80);
+        yy += 34;
+        if (rs.n_viewers)
+        {
+            char names[200] = {}, line[260];
+            for (int i = 0; i < rs.n_viewers; ++i)
+            {
+                const std::size_t o = std::strlen(names);
+                std::snprintf(names + o, sizeof names - o, "%s%s", i ? ", " : "", rs.viewers[i].name);
+            }
+            std::snprintf(line, sizeof line, tr(S::vw_names), names);
+            l.text(Font::small, x + 40, yy - 8, line, col::muted, w - 80);
+            yy += 34;
+        }
+    }
     // the host's ready check: "I'm ready" above everything else
     if (ready_pending(rs))
     {
@@ -632,6 +676,12 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
     std::snprintf(hint, sizeof hint, "✕ %s   ← → %s   □ %s   △ %s   ○ %s", tr(S::hint_choose), tr(S::hint_volume),
                   tr(S::hint_mute), tr(S::hint_flag), tr(S::hint_close));
     l.text(Font::small, x + 40, y + h - 50, hint, col::muted, w - 80);
+    // what was just refused, in words (a viewer's mic, a line sent too soon)
+    if (ov_note_until_ && net::now_us() < ov_note_until_ && note_[0])
+    {
+        panel(l, x + 30, y + h - 96, w - 60, 40, col::bg, 255);
+        l.text(Font::small, x + 40, y + h - 92, note_, col::warn, w - 80);
+    }
     return ui::kH; // the whole layer is drawn on
 }
 } // namespace play

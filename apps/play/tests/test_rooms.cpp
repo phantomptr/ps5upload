@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
+#include "../src/app/host_menu.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/stay.hpp"
 #include "../src/app/waiting_room.hpp"
@@ -15,6 +16,7 @@
 #include "../src/core/notice.hpp"
 #include "../src/core/proto.hpp"
 #include "../src/core/quiet.hpp"
+#include "../src/core/role.hpp"
 #include "../src/core/rooms.hpp"
 #include "../src/core/seats.hpp"
 #include "../src/core/settings.hpp"
@@ -30,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -1403,6 +1406,604 @@ void test_waiting_room_hub_goes_quiet()
     hub.stop();
 }
 
+// ---- viewers (13.0.8) -------------------------------------------------------------------------
+// The lists, the preview, the hub's status, the room push, the guest's messages and the host's
+// doc: what an engine with viewers says is read; an older engine's (no viewer keys) leaves
+// everything as before; keys nobody knows yet are passed over.
+void test_viewers_parse()
+{
+    const char *list = R"({"rooms":[
+  {"room":"v1","name":"Watch me","host":"Sam","proto":2,"caps":["ps5app","viewers"],"slots":[2,4],"viewers":[1,2],"est_ms":30},
+  {"room":"v2","name":"Full","host":"Kai","proto":2,"caps":["ps5app","viewers"],"slots":[4,4],"viewers":[0,2],"est_ms":30},
+  {"room":"v3","name":"Old","host":"Lee","proto":2,"caps":["ps5app","watch"],"slots":[4,4],"est_ms":30},
+  {"room":"v4","name":"No caps","host":"Mo","proto":2,"caps":["ps5app"],"slots":[1,4],"viewers":[0,2],"est_ms":30},
+  {"room":"v5","name":"Bad","host":"Jo","proto":2,"caps":["ps5app","viewers"],"slots":[4,4],"viewers":["x",9],"est_ms":30},
+  {"room":"v6","name":"All watching","host":"Al","proto":2,"caps":["ps5app","viewers"],"slots":[4,4],"viewers":[2,2],
+   "future":{"key":[1,2,3]},"est_ms":30}
+ ],"next":0})";
+    static rooms::List l;
+    l = rooms::List{};
+    CHECK(rooms::parse_list(list, std::strlen(list), l) && l.n == 6);
+    const rooms::Card *c = l.cards;
+    CHECK(c[0].cap_viewers && c[0].v_in == 1 && c[0].v_max == 2 && rooms::takes_viewers(c[0]) && rooms::watch_free(c[0]));
+    // "watch" is not "viewers" (13.0 engines list it and admit nobody), and counts without the
+    // capability are nothing
+    CHECK(!rooms::takes_viewers(c[2]) && c[2].v_max == 0);
+    CHECK(!rooms::takes_viewers(c[3]) && c[3].v_max == 2);
+    CHECK(!rooms::takes_viewers(c[4]) && c[4].v_in == 0 && c[4].v_max == 0);
+    CHECK(rooms::takes_viewers(c[5]) && !rooms::watch_free(c[5]) && !std::strcmp(c[5].name, "All watching"));
+    // ✕ on a card: a seat while one is free (Watch beside it), watching when the seats are full
+    rooms::Doors d = rooms::doors(c[0]);
+    CHECK(d.join && d.watch && d.first == rooms::Door::join);
+    CHECK(rooms::door_for(d, false) == rooms::Door::join && rooms::door_for(d, true) == rooms::Door::watch);
+    d = rooms::doors(c[1]);
+    CHECK(!d.join && d.watch && d.first == rooms::Door::watch && rooms::door_for(d, false) == rooms::Door::watch);
+    d = rooms::doors(c[2]);
+    CHECK(!d.join && !d.watch && d.first == rooms::Door::none && rooms::door_for(d, true) == rooms::Door::none);
+    d = rooms::doors(c[3]); // no capability: nothing new, a seat as before
+    CHECK(d.join && !d.watch && rooms::door_for(d, true) == rooms::Door::join);
+    d = rooms::doors(c[5]);
+    CHECK(d.first == rooms::Door::none);
+
+    // the hub's status: only an engine with viewers sends the count
+    rooms::Card f[2];
+    std::snprintf(f[0].room, sizeof f[0].room, "%s", "lobbyA");
+    std::snprintf(f[1].room, sizeof f[1].room, "%s", "lobbyB");
+    const char *st = R"({"every_s":60,"rooms":{"lobbyA":{"slots":[4,4],"viewers":[1,3],"proto":2,"new_key":true},
+                         "lobbyB":{"slots":[1,4],"proto":2}}})";
+    CHECK(rooms::parse_status(st, std::strlen(st), f, 2, nullptr) == 2);
+    CHECK(rooms::takes_viewers(f[0]) && f[0].v_in == 1 && f[0].v_max == 3);
+    CHECK(!rooms::takes_viewers(f[1]) && f[1].v_max == 0);
+
+    // the preview: the engine's own word (an invite or a game nearby has no card that says)
+    const char *pv = R"({"proto":2,"caps":["chat","viewers"],"host":{"name":"Sam"},
+        "room":{"name":"Couch","size":4,"viewers":[1,2],"watchers":1,"later":{"x":1}},"players":[]})";
+    rooms::Preview p;
+    CHECK(rooms::parse_preview(pv, std::strlen(pv), p) && p.cap_viewers && p.v_in == 1 && p.v_max == 2);
+    rooms::Card nearby;
+    nearby.proto = 2;
+    nearby.cap_ps5app = true;
+    nearby.max = 4;
+    nearby.in = 4;
+    CHECK(!rooms::takes_viewers(nearby));
+    rooms::viewers_from_preview(nearby, p);
+    CHECK(rooms::takes_viewers(nearby) && nearby.v_in == 1 && rooms::doors(nearby).first == rooms::Door::watch);
+    // an older engine's preview says nothing about viewers: the card stays as it was
+    const char *old = R"({"proto":2,"caps":["chat"],"host":{"name":"Sam"},"room":{"name":"Couch","size":4,"watchers":0}})";
+    rooms::Preview po;
+    CHECK(rooms::parse_preview(old, std::strlen(old), po) && !po.cap_viewers && po.v_max == -1);
+    rooms::Card k2 = c[0];
+    rooms::viewers_from_preview(k2, po);
+    CHECK(k2.cap_viewers && k2.v_max == 2);
+
+    // the room push: who watches beside the players
+    rooms::RoomState rs;
+    const char *push = R"({"room":{"name":"Couch","size":4,"players":[{"id":1,"name":"Sam"}],)"
+                       R"("viewers":[{"id":9,"name":"Mia","you":true,"paused":true,"soon":1},{"id":10,"name":"Lee"},7],)"
+                       R"("viewers_max":2,"unknown":{"a":[1]}}})";
+    CHECK(rooms::parse_room_push(push, std::strlen(push), rs));
+    CHECK(rs.n_players == 1 && rs.n_viewers == 2 && rs.viewers_max == 2);
+    CHECK(rs.viewers[0].id == 9 && rs.viewers[0].you && rs.viewers[0].paused && !std::strcmp(rs.viewers[1].name, "Lee"));
+    rooms::RoomState ro;
+    const char *opush = R"({"room":{"name":"Couch","size":4,"players":[{"id":1,"name":"Sam"}]}})";
+    CHECK(rooms::parse_room_push(opush, std::strlen(opush), ro) && ro.n_viewers == 0 && ro.viewers_max == -1);
+}
+
+void test_viewers_guest_messages()
+{
+    proto::GuestEvent e;
+    const char *j = R"({"stage":"joined","role":"viewer","player":0,"token":"vt","viewer":{"paused":true,"why":"players","talk":false},)"
+                    R"("hevc":true,"caps":["chat","viewers"],"brand_new":{"x":[1,2]}})";
+    CHECK(proto::parse_guest(j, std::strlen(j), e) && e.type == proto::GuestEvent::joined);
+    CHECK(!std::strcmp(e.role_word, "viewer") && e.has_viewer && e.v_paused && !std::strcmp(e.v_why, "players") &&
+          !e.v_talk && e.cap_viewers && e.player == 0 && !std::strcmp(e.token, "vt"));
+    // an engine from before viewers: no role, no block, no capability
+    const char *o = R"({"stage":"joined","player":2,"token":"t","hevc":false})";
+    CHECK(proto::parse_guest(o, std::strlen(o), e) && !e.role_word[0] && !e.has_viewer && !e.cap_viewers && e.player == 2);
+    const char *r = R"({"role":{"role":"player","player":3,"was":0}})";
+    CHECK(proto::parse_guest(r, std::strlen(r), e) && e.type == proto::GuestEvent::role && !std::strcmp(e.role_word, "player") &&
+          e.player == 3 && e.was == 0 && !e.has_viewer);
+    const char *rv = R"({"role":{"role":"viewer","player":0,"was":3},"viewer":{"paused":false,"why":null,"talk":true}})";
+    CHECK(proto::parse_guest(rv, std::strlen(rv), e) && e.type == proto::GuestEvent::role && e.was == 3 && e.has_viewer &&
+          e.v_talk && !e.v_paused);
+    const char *v = R"({"viewer":{"paused":true,"why":"host","talk":false}})";
+    CHECK(proto::parse_guest(v, std::strlen(v), e) && e.type == proto::GuestEvent::viewer && e.v_paused &&
+          !std::strcmp(e.v_why, "host"));
+    const char *s = R"({"status":{"player":0,"role":"viewer","viewer":{"paused":false,"why":null,"talk":false},"rtt_ms":20}})";
+    CHECK(proto::parse_guest(s, std::strlen(s), e) && e.type == proto::GuestEvent::status && !std::strcmp(e.role_word, "viewer") &&
+          e.has_viewer && e.rtt_ms == 20);
+    const char *sp = R"({"status":{"player":2,"role":"player","viewer":null,"rtt_ms":20}})";
+    CHECK(proto::parse_guest(sp, std::strlen(sp), e) && !std::strcmp(e.role_word, "player") && !e.has_viewer);
+    const char *k = R"({"knock":"ok","token":"kt","role":"viewer","lobby":"L"})";
+    CHECK(proto::parse_guest(k, std::strlen(k), e) && e.type == proto::GuestEvent::knock && !std::strcmp(e.token, "kt") &&
+          !std::strcmp(e.role_word, "viewer"));
+    const char *nv = R"({"stage":"refused","why":"no_viewers","role":"viewer"})";
+    CHECK(proto::parse_guest(nv, std::strlen(nv), e) && e.type == proto::GuestEvent::refused && !std::strcmp(e.why, "no_viewers"));
+    // a role message without a role word is nothing
+    const char *bad = R"({"role":{"player":3}})";
+    CHECK(!proto::parse_guest(bad, std::strlen(bad), e));
+
+    // the hello: "role":"viewer" only in a new guest's own ask to watch; "viewers" always listed
+    char h[1024];
+    proto::ClientCaps caps{"13.0.8", true, true, true, true};
+    proto::HelloExtras x;
+    x.rooms = true;
+    CHECK(proto::hello_ex(h, sizeof h, "", nullptr, "Mia", caps, x) && !std::strstr(h, "\"role\"") &&
+          std::strstr(h, "\"viewers\""));
+    x.viewer = true;
+    CHECK(proto::hello_ex(h, sizeof h, "", nullptr, "Mia", caps, x) && std::strstr(h, "\"role\":\"viewer\""));
+    CHECK(proto::hello_ex(h, sizeof h, "", "tok", "Mia", caps, x) && !std::strstr(h, "\"role\"")); // a resume keeps the room's
+    x.group = "tok1";
+    CHECK(proto::hello_ex(h, sizeof h, "", nullptr, "Mia", caps, x) && !std::strstr(h, "\"role\"")); // another controller plays
+}
+
+void test_viewers_role()
+{
+    using role::Note;
+    role::State s;
+    const auto say = [&](const char *word, int player, bool hv = false, bool paused = false, const char *why = "",
+                         bool talk = false) {
+        role::Said m;
+        m.role = word;
+        m.player = player;
+        m.has_viewer = hv;
+        m.paused = paused;
+        m.why = why;
+        m.talk = talk;
+        role::apply(s, m);
+    };
+    // an engine from before viewers: nothing said, nothing changes, everything may go
+    say("", 2);
+    CHECK(!s.known && !s.viewer() && s.rev == 0 && role::may_send(s, role::Up::pad));
+    // a viewer's block before any role: not for a player
+    say("", 0, true, true, "players");
+    CHECK(!s.known && !s.viewer() && !s.paused);
+    // joined to watch, already paused: the role without a note (nothing changed for the person)
+    say("viewer", 0, true, true, "players");
+    CHECK(s.known && s.viewer() && s.player == 0 && s.paused && s.rev == 0);
+    for (const role::Up u : {role::Up::pad, role::Up::keyframe, role::Up::ready, role::Up::release, role::Up::mic,
+                             role::Up::voice})
+        CHECK(!role::may_send(s, u));
+    for (const role::Up u : {role::Up::chat, role::Up::ping, role::Up::stats, role::Up::leave, role::Up::notice})
+        CHECK(role::may_send(s, u));
+    // the status every second, the same: no new note
+    say("viewer", 0, true, true, "players");
+    CHECK(s.rev == 0);
+    // the host paused them now (a different why): said once
+    say("", 0, true, true, "host");
+    CHECK(s.rev == 1 && s.note == Note::paused_host && !std::strcmp(s.why, "host"));
+    say("viewer", 0, true, false, "", true);
+    CHECK(s.rev == 2 && s.note == Note::resumed && !s.paused && !s.why[0] && s.talk);
+    // let to talk: the mic and voice may go, the controller still not
+    CHECK(role::may_send(s, role::Up::mic) && role::may_send(s, role::Up::voice) && !role::may_send(s, role::Up::pad));
+    say("", 0, true, true, "players", true);
+    CHECK(s.rev == 3 && s.note == Note::paused_players);
+    // given a seat: Player 3, the controller goes
+    say("player", 3);
+    CHECK(s.rev == 4 && s.note == Note::seated && !s.viewer() && s.player == 3 && !s.paused && !s.talk);
+    for (const role::Up u : {role::Up::pad, role::Up::keyframe, role::Up::ready, role::Up::release, role::Up::mic})
+        CHECK(role::may_send(s, u));
+    // a player's status: nothing new
+    say("player", 3);
+    CHECK(s.rev == 4);
+    // moved to watching (the block beside it): the controller stops at once
+    say("viewer", 0, true, false, "", false);
+    CHECK(s.rev == 5 && s.note == Note::watching && s.viewer() && s.player == 0 && !role::may_send(s, role::Up::pad));
+    // moved without a block: nothing of the seat stays
+    role::State t;
+    role::Said m;
+    m.role = "player";
+    m.player = 2;
+    role::apply(t, m);
+    CHECK(t.known && t.rev == 0 && t.player == 2);
+    m.role = "viewer";
+    m.player = 0;
+    role::apply(t, m);
+    CHECK(t.viewer() && t.note == Note::watching && !t.paused && !t.talk && t.rev == 1);
+    // a word nobody knows is no role
+    m.role = "referee";
+    role::apply(t, m);
+    CHECK(t.viewer() && t.rev == 1);
+}
+
+// The host's TV: viewers apart from the players, the menus' rows, and nothing about viewers for a
+// PS5Upload from before them.
+void test_viewers_host()
+{
+    const char *doc = R"({"doc":{"paired":true,"together":{"open":true,"max_guests":3,)"
+                      R"("pending":[{"id":5,"name":"Kim","role":"viewer"},{"id":6,"name":"Rex","role":"player"}],)"
+                      R"("guests":[{"id":7,"player":2,"name":"Sam","role":"player"},{"id":8,"player":3,"name":"Mia","group":0}],)"
+                      R"("viewers":[{"id":9,"name":"Lee","state":"paused","paused":true,"pause":"players","talk":false,)"
+                      R"("can_play":true,"rtt_ms":40,"tag":"AB12","muted":{"voice":false,"chat":true},"later":[1]},)"
+                      R"({"id":10,"name":"Jo","state":"watching","paused":false,"pause":null,"talk":true,"can_play":false}],)"
+                      R"("viewers_max":3,"room":{"name":"Couch","size":4}}}})";
+    CompanionDoc d;
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d));
+    CHECK(d.n_asks == 2 && d.asks[0].viewer && !d.asks[1].viewer);
+    CHECK(d.n_guests == 2 && d.n_viewers == 2 && d.viewers_max == 3);
+    CHECK(d.viewers[0].id == 9 && d.viewers[0].paused && !std::strcmp(d.viewers[0].pause, "players") &&
+          d.viewers[0].can_play && d.viewers[0].muted_chat && d.viewers[0].rtt_ms == 40 && !std::strcmp(d.viewers[0].tag, "AB12"));
+    CHECK(d.viewers[1].talk && !d.viewers[1].can_play && !d.viewers[1].pause[0]);
+    CHECK(host_menu::viewers_known(d));
+    // an older PS5Upload: no viewers, no count, nothing offered
+    const char *od = R"({"doc":{"paired":true,"together":{"open":true,"max_guests":3,)"
+                     R"("guests":[{"id":7,"player":2,"name":"Sam"}],"room":{"name":"Couch","size":4}}}})";
+    CompanionDoc o;
+    CHECK(parse_companion_doc(od, std::strlen(od), o) && o.n_viewers == 0 && o.viewers_max == -1 && !host_menu::viewers_known(o));
+
+    using host_menu::Item;
+    Item it[10];
+    const auto has = [&](int n, Item::Act a, int to = 0) {
+        for (int i = 0; i < n; ++i)
+            if (it[i].act == a && (!to || it[i].to == to))
+                return true;
+        return false;
+    };
+    // a player: "Move to watching" while a place is free (2 of 3 taken)
+    int n = host_menu::player_items(d, d.guests[0], it, 10);
+    CHECK(has(n, Item::to_watch) && has(n, Item::move, 4) && !has(n, Item::move, 3) && it[n - 1].act == Item::remove);
+    n = host_menu::player_items(o, o.guests[0], it, 10);
+    CHECK(!has(n, Item::to_watch));
+    CompanionDoc fullw = d;
+    fullw.viewers_max = 2;
+    n = host_menu::player_items(fullw, fullw.guests[0], it, 10);
+    CHECK(!has(n, Item::to_watch));
+    // not for Player 1 (the stream's own controller), nor for one of several controllers of a PS5
+    CompanionDoc p1 = d;
+    p1.guests[0].player = 1;
+    CHECK(!has(host_menu::player_items(p1, p1.guests[0], it, 10), Item::to_watch));
+    CompanionDoc grp = d;
+    grp.guests[1].group = 7; // Mia plays in Sam's group
+    CHECK(!has(host_menu::player_items(grp, grp.guests[0], it, 10), Item::to_watch));
+    CHECK(!has(host_menu::player_items(grp, grp.guests[1], it, 10), Item::to_watch));
+    // a viewer: pause, talk, chat, each free seat (2-4) when their app can take one, remove
+    n = host_menu::viewer_items(d, d.viewers[0], it, 10);
+    CHECK(it[0].act == Item::v_pause && has(n, Item::v_talk) && has(n, Item::mute_chat) && has(n, Item::v_seat, 4) &&
+          !has(n, Item::v_seat, 2) && !has(n, Item::v_seat, 1) && it[n - 1].act == Item::remove);
+    n = host_menu::viewer_items(d, d.viewers[1], it, 10);
+    CHECK(!has(n, Item::v_seat));
+    // a press on a viewer's row that just went (left, or seated meanwhile) does nothing
+    CHECK(stay::viewer_of(d, 9) == &d.viewers[0] && stay::viewer_of(d, 7) == nullptr);
+    const char *gone = R"({"doc":{"paired":true,"together":{"open":true,"guests":[{"id":9,"player":4,"name":"Lee"}],)"
+                       R"("viewers":[{"id":10,"name":"Jo"}],"viewers_max":3}}})";
+    CompanionDoc g;
+    CHECK(parse_companion_doc(gone, std::strlen(gone), g) && !stay::viewer_of(g, 9) && stay::seat_of(g, 9) == 4);
+
+    // the intents as PS5Upload takes them
+    char b[128];
+    CHECK(intents::seat_watch(b, sizeof b, 7) && !std::strcmp(b, "\"seat\":{\"id\":7,\"to\":\"watch\"}"));
+    CHECK(intents::seat_viewer(b, sizeof b, 9, 3) && !std::strcmp(b, "\"seat\":{\"id\":9,\"to\":3}"));
+    CHECK(intents::seat_viewer(b, sizeof b, 9, 1) && !std::strcmp(b, "\"seat\":{\"id\":9,\"to\":\"seat\"}")); // never Player 1
+    CHECK(intents::viewer_pause(b, sizeof b, 9, true) && !std::strcmp(b, "\"viewer\":{\"id\":9,\"pause\":true}"));
+    CHECK(intents::viewers_pause_all(b, sizeof b, false) && !std::strcmp(b, "\"viewer\":{\"all\":true,\"pause\":false}"));
+    CHECK(intents::viewer_talk(b, sizeof b, 10, false) && !std::strcmp(b, "\"viewer\":{\"id\":10,\"talk\":false}"));
+    CHECK(intents::kick_id(b, sizeof b, 9, "always") && !std::strcmp(b, "\"kick\":{\"id\":9,\"block\":\"always\"}"));
+    CHECK(intents::kick_id(b, sizeof b, 9, "weird") && !std::strcmp(b, "\"kick\":{\"id\":9}"));
+    CHECK(intents::mute_id(b, sizeof b, 9, false, true) && !std::strcmp(b, "\"mute\":{\"id\":9,\"voice\":false,\"chat\":true}"));
+    CHECK(!intents::viewer_pause(b, 8, 9, true)); // does not fit: nothing
+}
+
+// A stand-in host engine that keeps one guest socket: answers the hello with `joined`, says what
+// the test tells it to, and records every frame the guest sends (what goes up the socket is what
+// the console's game could get).
+struct Recorder
+{
+    int listener = -1, fd = -1;
+    std::uint16_t port = 0;
+    const char *joined = "";
+    std::atomic<bool> run{true};
+    pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    char hello[3][1024] = {}; // each connection's first message
+    int conns = 0;
+    char texts[16384] = {}; // every text after the hellos, one per line
+    int pads = 0, voices = 0;
+    pthread_t thread{};
+
+    void frame_in(int op, const std::uint8_t *p, std::size_t n) noexcept
+    {
+        pthread_mutex_lock(&mu);
+        if (op == 1)
+        {
+            if (conns < 3 && !hello[conns][0])
+                std::snprintf(hello[conns], sizeof hello[conns], "%.*s", static_cast<int>(n), reinterpret_cast<const char *>(p));
+            else
+            {
+                const std::size_t o = std::strlen(texts);
+                std::snprintf(texts + o, sizeof texts - o, "%.*s\n", static_cast<int>(n), reinterpret_cast<const char *>(p));
+            }
+        }
+        else if (op == 2 && n)
+        {
+            if (p[0] == 0x01)
+                ++pads;
+            else
+                ++voices;
+        }
+        pthread_mutex_unlock(&mu);
+    }
+    void say(const char *t) noexcept
+    {
+        const std::size_t l = std::strlen(t);
+        std::uint8_t out[1100];
+        std::size_t o = 0;
+        out[o++] = 0x81;
+        if (l < 126)
+            out[o++] = static_cast<std::uint8_t>(l);
+        else
+        {
+            out[o++] = 126;
+            out[o++] = static_cast<std::uint8_t>(l >> 8);
+            out[o++] = static_cast<std::uint8_t>(l);
+        }
+        std::memcpy(out + o, t, l);
+        pthread_mutex_lock(&mu);
+        (void)!send(fd, out, o + l, 0);
+        pthread_mutex_unlock(&mu);
+    }
+    static bool wait_in(int f, int ms) noexcept
+    {
+        pollfd p{f, POLLIN, 0};
+        return poll(&p, 1, ms) > 0;
+    }
+    void serve() noexcept
+    {
+        char req[2048];
+        std::size_t have = 0;
+        while (have < sizeof req - 1 && !ws::header_end(req, have) && wait_in(fd, 2000))
+        {
+            const long r = recv(fd, req + have, sizeof req - 1 - have, 0);
+            if (r <= 0)
+                return;
+            have += static_cast<std::size_t>(r);
+        }
+        req[have] = 0;
+        const char *k = std::strstr(req, "Sec-WebSocket-Key: ");
+        if (!k)
+            return;
+        char cat[128];
+        std::snprintf(cat, sizeof cat, "%.24s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", k + 19);
+        std::uint8_t dig[20];
+        ws::sha1(cat, std::strlen(cat), dig);
+        char acc[40], resp[256];
+        ws::base64(dig, 20, acc, sizeof acc);
+        const int rl = std::snprintf(resp, sizeof resp,
+                                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                                     "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                                     acc);
+        (void)!send(fd, resp, static_cast<std::size_t>(rl), 0);
+        static std::uint8_t buf[64 * 1024];
+        std::size_t fl = 0;
+        bool greeted = false;
+        while (run.load())
+        {
+            if (!wait_in(fd, 20))
+                continue;
+            const long r = recv(fd, buf + fl, sizeof buf - fl, 0);
+            if (r <= 0)
+                return;
+            fl += static_cast<std::size_t>(r);
+            // whole client frames (masked; 7- or 16-bit lengths)
+            for (;;)
+            {
+                if (fl < 2)
+                    break;
+                const std::size_t l7 = buf[1] & 0x7f, hdr = l7 == 126 ? 4 : 2;
+                if (l7 == 127 || fl < hdr)
+                    break;
+                const std::size_t len = l7 == 126 ? static_cast<std::size_t>(buf[2]) << 8 | buf[3] : l7;
+                if (fl < hdr + 4 + len)
+                    break;
+                std::uint8_t pay[2048];
+                for (std::size_t i = 0; i < len && i < sizeof pay; ++i)
+                    pay[i] = buf[hdr + 4 + i] ^ buf[hdr + (i & 3)];
+                frame_in(buf[0] & 0x0f, pay, len < sizeof pay ? len : sizeof pay);
+                std::memmove(buf, buf + hdr + 4 + len, fl - (hdr + 4 + len));
+                fl -= hdr + 4 + len;
+                if (!greeted)
+                {
+                    greeted = true;
+                    say(joined);
+                }
+            }
+        }
+    }
+    static void *main(void *self) noexcept
+    {
+        // one connection at a time; a guest that comes back is served again
+        auto *m = static_cast<Recorder *>(self);
+        while (m->run.load())
+        {
+            if (!wait_in(m->listener, 50))
+                continue;
+            const int f = accept(m->listener, nullptr, nullptr);
+            if (f < 0)
+                continue;
+            pthread_mutex_lock(&m->mu);
+            m->fd = f;
+            pthread_mutex_unlock(&m->mu);
+            m->serve();
+            pthread_mutex_lock(&m->mu);
+            if (m->run.load())
+                close(m->fd), m->fd = -1;
+            ++m->conns;
+            pthread_mutex_unlock(&m->mu);
+        }
+        return nullptr;
+    }
+    bool start(const char *greet) noexcept
+    {
+        joined = greet;
+        listener = silent_listener(&port);
+        return listener >= 0 && pthread_create(&thread, nullptr, main, this) == 0;
+    }
+    void stop() noexcept
+    {
+        run = false;
+        pthread_join(thread, nullptr);
+        if (fd >= 0)
+            close(fd);
+        close(listener);
+    }
+    int pads_now() noexcept
+    {
+        pthread_mutex_lock(&mu);
+        const int n = pads;
+        pthread_mutex_unlock(&mu);
+        return n;
+    }
+    bool sent(const char *what) noexcept
+    {
+        pthread_mutex_lock(&mu);
+        const bool yes = std::strstr(texts, what) != nullptr;
+        pthread_mutex_unlock(&mu);
+        return yes;
+    }
+    bool hello_has(const char *what, int conn = 0) noexcept
+    {
+        pthread_mutex_lock(&mu);
+        const bool yes = std::strstr(hello[conn], what) != nullptr;
+        pthread_mutex_unlock(&mu);
+        return yes;
+    }
+    void forget_texts() noexcept
+    {
+        pthread_mutex_lock(&mu);
+        texts[0] = 0;
+        pthread_mutex_unlock(&mu);
+    }
+};
+
+// Pictures always wanted: a player's session asks for a keyframe within a moment.
+class KeySinks final : public GuestSinks
+{
+  public:
+    void begin(bool) override {}
+    void end() override {}
+    void video_header(const std::uint8_t *, std::size_t) override {}
+    void video(const std::uint8_t *, std::size_t, std::uint64_t) override {}
+    void audio_header(const std::uint8_t *, std::size_t) override {}
+    void audio(std::uint16_t, const std::uint8_t *, std::size_t) override {}
+    void rumble(std::uint8_t, std::uint8_t) override {}
+    void light(std::uint8_t, std::uint8_t, std::uint8_t) override {}
+    bool wants_keyframe() override { return true; }
+    void stats(char *out, std::size_t cap) override { std::snprintf(out, cap, "\"frames\":0"); }
+};
+
+template <class F> bool within_ms(int ms, F f)
+{
+    for (int i = 0; i < ms / 5; ++i)
+    {
+        if (f())
+            return true;
+        net::sleep_ms(5);
+    }
+    return f();
+}
+
+// The promise: while this PS5 watches, nothing that plays the game goes up its socket - no pad
+// state, no keyframe ask, no ready answer, no release, and no mic or voice unless the host lets
+// it talk. Moved to a seat, the controller goes at once; moved back, it stops at once.
+void test_viewer_sends_no_input()
+{
+    static Recorder eng;
+    CHECK(eng.start(R"({"stage":"joined","role":"viewer","player":0,"token":"vt-1","hevc":false,)"
+                    R"("viewer":{"paused":false,"why":null,"talk":false},"caps":["chat","viewers"]})"));
+    static std::uint8_t buf[64 * 1024];
+    static KeySinks sinks;
+    static Guest g(sinks, buf, sizeof buf);
+    JoinExtras x;
+    x.viewer = true;
+    g.set_extras(x);
+    CHECK(g.start("127.0.0.1", eng.port, "", "Mia", "13.0.8"));
+    CHECK(within_ms(2000, [] { return g.view().phase == GuestView::joined; }));
+    GuestView v = g.view();
+    CHECK(v.asked_watch && v.engine_viewers && v.role.known && v.role.viewer() && v.player == 0);
+    CHECK(eng.hello_has("\"role\":\"viewer\"") && eng.hello_has("\"viewers\""));
+    proto::PadState ps;
+    ps.buttons = 0x4000; // ✕ held
+    bool any = false;
+    for (int i = 0; i < 20; ++i)
+        any = g.send_pad(ps) || any;
+    CHECK(!any);
+    CHECK(!g.release() && !g.send_ready() && !g.send_mic("on"));
+    const std::uint8_t opus[3] = {1, 2, 3};
+    CHECK(!g.send_voice(1, 9, opus, sizeof opus));
+    CHECK(g.send_text("hi")); // chat is theirs
+    net::sleep_ms(600);       // the keyframe ask would have gone several times by now
+    CHECK(eng.pads_now() == 0 && eng.voices == 0);
+    CHECK(!eng.sent("\"keyframe\"") && !eng.sent("{\"ready\"") && !eng.sent("{\"release\"") && !eng.sent("{\"mic\""));
+    CHECK(eng.sent("\"chat\"") || eng.sent("hi"));
+
+    // paused to keep the game smooth, then back: noted once each
+    eng.say(R"({"viewer":{"paused":true,"why":"players","talk":false}})");
+    CHECK(within_ms(1000, [] { return g.view().role.paused; }));
+    CHECK(g.view().role.note == role::Note::paused_players);
+    eng.say(R"({"viewer":{"paused":false,"why":null,"talk":false}})");
+    CHECK(within_ms(1000, [] { return !g.view().role.paused; }));
+    CHECK(g.view().role.note == role::Note::resumed);
+
+    // the host gives a seat: Player 3, and the controller goes
+    eng.say(R"({"role":{"role":"player","player":3,"was":0}})");
+    CHECK(within_ms(1000, [] { return !g.view().role.viewer(); }));
+    v = g.view();
+    CHECK(v.player == 3 && v.role.note == role::Note::seated);
+    CHECK(g.send_pad(ps));
+    CHECK(within_ms(1000, [] { return eng.pads_now() >= 1; }));
+    CHECK(within_ms(1000, [] { return eng.sent("\"keyframe\""); }));
+    CHECK(g.send_ready());
+
+    // back to watching: the controller stops with that message
+    eng.say(R"({"role":{"role":"viewer","player":0,"was":3},"viewer":{"paused":false,"why":null,"talk":true}})");
+    CHECK(within_ms(1000, [] { return g.view().role.viewer(); }));
+    CHECK(g.view().role.note == role::Note::watching && g.view().player == 0);
+    net::sleep_ms(150);
+    eng.forget_texts();
+    const int pads = eng.pads_now();
+    any = false;
+    for (int i = 0; i < 20; ++i)
+        any = g.send_pad(ps) || any;
+    CHECK(!any && !g.send_ready() && !g.release());
+    CHECK(g.send_mic("on")); // the host lets this viewer talk
+    net::sleep_ms(400);
+    CHECK(eng.pads_now() == pads && !eng.sent("\"keyframe\"") && !eng.sent("{\"ready\"") && eng.sent("{\"mic\""));
+
+    // a short drop: back with the token (the room keeps the role; the resume does not ask to
+    // watch again), still watching, nothing new said, and still nothing from the controller
+    const std::uint32_t rev = g.view().role.rev;
+    g.drop_socket();
+    CHECK(within_ms(4000, [] { return eng.hello_has("\"resume\":\"vt-1\"", 1); }));
+    CHECK(!eng.hello_has("\"role\"", 1));
+    CHECK(within_ms(2000, [] { return g.view().phase == GuestView::joined; }));
+    CHECK(g.view().role.viewer() && g.view().role.rev == rev);
+    CHECK(!g.send_pad(ps));
+    net::sleep_ms(300);
+    CHECK(eng.pads_now() == pads && !eng.sent("\"keyframe\""));
+    g.leave();
+    g.join();
+    eng.stop();
+}
+
+// An engine from before viewers: the guest is a player as always, and nothing new is sent.
+void test_viewer_old_engine()
+{
+    static Recorder eng;
+    CHECK(eng.start(R"({"stage":"joined","player":2,"token":"t-2","hevc":false})"));
+    static std::uint8_t buf[64 * 1024];
+    static NoSinks sinks;
+    static Guest g(sinks, buf, sizeof buf);
+    CHECK(g.start("127.0.0.1", eng.port, "", "Sam", "13.0.8"));
+    CHECK(within_ms(2000, [] { return g.view().phase == GuestView::joined; }));
+    const GuestView v = g.view();
+    CHECK(!v.asked_watch && !v.engine_viewers && !v.role.known && !v.role.viewer() && v.player == 2);
+    CHECK(!eng.hello_has("\"role\""));
+    proto::PadState ps;
+    CHECK(g.send_pad(ps));
+    CHECK(within_ms(1000, [] { return eng.pads_now() >= 1; }));
+    g.leave();
+    g.join();
+    eng.stop();
+}
+
 int main()
 {
     test_kept_rows();
@@ -1429,6 +2030,12 @@ int main()
     test_keyboard();
     test_seats();
     test_seal();
+    test_viewers_parse();
+    test_viewers_guest_messages();
+    test_viewers_role();
+    test_viewers_host();
+    test_viewer_sends_no_input();
+    test_viewer_old_engine();
     std::printf("rooms: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

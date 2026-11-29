@@ -11,6 +11,7 @@
 #include "../core/json.hpp"
 #include "../core/notice.hpp"
 #include "../ui/i18n.hpp"
+#include "host_menu.hpp"
 #include "log.hpp"
 #include "platform.hpp"
 #include "route_ui.hpp"
@@ -121,20 +122,35 @@ void App::open_confirm_remove(const CompanionDoc::Guest &g) noexcept
     go(Screen::confirm);
 }
 
+void App::open_confirm_remove(const CompanionDoc::Viewer &v) noexcept
+{
+    confirm_ = Confirm{};
+    confirm_.act = Confirm::remove;
+    confirm_.guest = v.id; // the person: looked up among the viewers when ✕ is pressed
+    confirm_.viewer = true;
+    confirm_.from_rooms = v.from_rooms;
+    confirm_.block_room = v.from_rooms;
+    std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::rm_title), v.name[0] ? v.name : tr(S::host_friend));
+    go(Screen::confirm);
+}
+
 void App::open_confirm_close(const CompanionDoc &d) noexcept
 {
     confirm_ = Confirm{};
     confirm_.act = Confirm::close_room;
-    if (!d.n_guests)
+    // everyone who leaves with the room: the players, then who watches
+    const int total = d.n_guests + d.n_viewers;
+    if (!total)
         std::snprintf(confirm_.title, sizeof confirm_.title, "%s", tr(S::close_q_empty));
     else
     {
-        char names[300] = {};
-        for (int i = 0; i < d.n_guests; ++i)
+        char names[400] = {};
+        for (int i = 0; i < total; ++i)
         {
+            const char *nm = i < d.n_guests ? d.guests[i].name : d.viewers[i - d.n_guests].name;
             if (i)
-                std::strncat(names, i + 1 == d.n_guests ? " & " : ", ", sizeof names - std::strlen(names) - 1);
-            std::strncat(names, d.guests[i].name[0] ? d.guests[i].name : tr(S::host_friend), sizeof names - std::strlen(names) - 1);
+                std::strncat(names, i + 1 == total ? " & " : ", ", sizeof names - std::strlen(names) - 1);
+            std::strncat(names, nm[0] ? nm : tr(S::host_friend), sizeof names - std::strlen(names) - 1);
         }
         std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::close_q), names);
     }
@@ -176,6 +192,9 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
         }
         for (int i = 0; i < d.n_guests; ++i)
             add(Row::guest, d.guests[i].id, d.guests[i].player);
+        // who watches, apart from the players (kept by id, like every row here)
+        for (int i = 0; i < d.n_viewers; ++i)
+            add(Row::viewer, d.viewers[i].id);
         if (d.room.known && d.n_guests)
             add(Row::room_ready);
         if (d.room.known)
@@ -183,6 +202,9 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
             add(Row::room_vis);
             add(Row::room_pw);
             add(Row::sw_max);
+            // only where PS5Upload says it has viewers (13.0.8 on)
+            if (host_menu::viewers_known(d))
+                add(Row::room_viewers);
             add(Row::room_ap_friends);
             if (d.room.password)
                 add(Row::room_ap_password);
@@ -191,6 +213,8 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
             add(Row::room_start_muted);
             if (d.n_guests)
                 add(Row::room_mute_all);
+            if (d.n_viewers)
+                add(Row::room_pause_all);
             add(Row::room_lock);
             if (d.room.n_blocked)
                 add(Row::room_blocked);
@@ -334,6 +358,9 @@ void App::input_host(std::uint32_t p) noexcept
             for (int k = 0; k < d.n_asks; ++k)
                 if (d.asks[k].id == r.id)
                 {
+                    // (someone asking to watch takes no seat: neither applies)
+                    if (d.asks[k].viewer)
+                        break;
                     // the host's own device: "It's me" puts it on Player 1 (the stream's controller)
                     if (d.asks[k].own)
                         ok(host_->its_me(r.id));
@@ -366,10 +393,51 @@ void App::input_host(std::uint32_t p) noexcept
                 menu_player_ = g->player;
                 menu_guest_ = g->id;
                 menu_blocked_ = false;
+                menu_viewer_ = false;
                 menu_act_ = -1;
                 platform::blip(platform::Blip::choose);
                 go(Screen::menu);
             }
+        }
+        break;
+    case Row::viewer:
+        if (p & (pad::kTriangle | pad::kCross))
+        {
+            // their menu, by who they are: a viewer who left meanwhile opens nothing
+            if (const CompanionDoc::Viewer *w = stay::viewer_of(d, r.id))
+            {
+                menu_player_ = 0;
+                menu_guest_ = w->id;
+                menu_blocked_ = false;
+                menu_viewer_ = true;
+                menu_act_ = -1;
+                platform::blip(platform::Blip::choose);
+                go(Screen::menu);
+            }
+        }
+        break;
+    case Row::room_viewers:
+        if (change)
+        {
+            // How many may watch: 0 (nobody) to 4. Fewer never removes someone already watching.
+            int m = d.viewers_max + (left ? -1 : 1);
+            if (m < 0)
+                m = 4;
+            if (m > 4)
+                m = 0;
+            char b[8];
+            std::snprintf(b, sizeof b, "%d", m);
+            ok(host_->room_set("viewers", b));
+        }
+        break;
+    case Row::room_pause_all:
+        if (cross)
+        {
+            // pause everyone watching, or - when the host has them all paused - bring them back
+            bool any_on = false;
+            for (int k = 0; k < d.n_viewers; ++k)
+                any_on = any_on || std::strcmp(d.viewers[k].pause, "host") != 0;
+            ok(host_->viewers_pause_all(any_on));
         }
         break;
     case Row::room_vis:
@@ -569,53 +637,36 @@ void App::input_host(std::uint32_t p) noexcept
 // ---- the player menu and the blocked list ----------------------------------------------------
 namespace
 {
-// One row of a player's menu: mute voice, mute chat, seats (give / take back Player 1, move), remove.
-struct MenuItem
-{
-    enum Act : std::uint8_t
-    {
-        mute_voice,
-        mute_chat,
-        give_p1,
-        take_back,
-        move,
-        remove,
-    } act;
-    int to = 0;
-};
+// One row of a person's menu (host_menu.hpp): a player's, or a viewer's.
+using MenuItem = host_menu::Item;
 
 int menu_items(const CompanionDoc &d, const CompanionDoc::Guest &g, MenuItem *out, int cap) noexcept
 {
-    int n = 0;
-    auto add = [&](MenuItem::Act a, int to = 0) {
-        if (n < cap)
-            out[n++] = MenuItem{a, to};
-    };
-    add(MenuItem::mute_voice);
-    add(MenuItem::mute_chat);
-    if (g.player == 1)
-        add(MenuItem::take_back);
-    else
+    return host_menu::player_items(d, g, out, cap);
+}
+
+// The words on a row of either menu.
+void menu_label(const MenuItem &it, const CompanionDoc::Guest *g, const CompanionDoc::Viewer *w, char *t,
+                std::size_t cap) noexcept
+{
+    const bool muted_voice = g ? g->muted_voice : w && w->muted_voice;
+    const bool muted_chat = g ? g->muted_chat : w && w->muted_chat;
+    switch (it.act)
     {
-        // Player 1 is the stream's controller (the host's user): never for people from Rooms,
-        // and only where "A friend on the stream's controller" is on (the engine says why not).
-        bool p1_taken = false;
-        for (int k = 0; k < d.n_guests; ++k)
-            p1_taken = p1_taken || d.guests[k].player == 1;
-        if (!g.from_rooms && d.stream_seat && !p1_taken)
-            add(MenuItem::give_p1);
-        // the free guest seats (Players 2 to the room's size)
-        for (int to = 2; to <= d.max_players + 1 && to <= 4; ++to)
-        {
-            bool taken = false;
-            for (int k = 0; k < d.n_guests; ++k)
-                taken = taken || d.guests[k].player == to;
-            if (!taken)
-                add(MenuItem::move, to);
-        }
+    case MenuItem::mute_voice: std::snprintf(t, cap, "%s", tr(muted_voice ? S::pm_unmute_voice : S::pm_mute_voice)); break;
+    case MenuItem::mute_chat: std::snprintf(t, cap, "%s", tr(muted_chat ? S::pm_unmute_chat : S::pm_mute_chat)); break;
+    case MenuItem::give_p1: std::snprintf(t, cap, "%s", tr(S::pm_give_p1)); break;
+    case MenuItem::take_back: std::snprintf(t, cap, "%s", tr(S::pm_take_p1)); break;
+    case MenuItem::move: std::snprintf(t, cap, tr(S::pm_move_to), it.to); break;
+    case MenuItem::remove: std::snprintf(t, cap, "%s", tr(S::pm_remove)); break;
+    case MenuItem::to_watch: std::snprintf(t, cap, "%s", tr(S::vw_pm_watch)); break;
+    // "Resume" only what the host paused: a pause to keep the game smooth ends by itself
+    case MenuItem::v_pause:
+        std::snprintf(t, cap, "%s", tr(w && !std::strcmp(w->pause, "host") ? S::vw_pm_resume : S::vw_pm_pause));
+        break;
+    case MenuItem::v_talk: std::snprintf(t, cap, "%s", tr(w && w->talk ? S::vw_pm_talk_off : S::vw_pm_talk_on)); break;
+    case MenuItem::v_seat: std::snprintf(t, cap, tr(S::vw_pm_seat), it.to); break;
     }
-    add(MenuItem::remove);
-    return n;
 }
 } // namespace
 
@@ -624,11 +675,16 @@ void App::input_menu(std::uint32_t p) noexcept
     const CompanionDoc d = host_view().doc;
     if (p & pad::kCircle)
         return back();
-    MenuItem items[8];
-    const CompanionDoc::Guest *mg = menu_blocked_ ? nullptr : guest_of(d, menu_guest_);
-    if (!menu_blocked_ && !mg)
+    MenuItem items[10];
+    // The person this menu is for, as the room has them now: a viewer's menu is no player's (a
+    // viewer given a seat meanwhile is a player, with a player's menu), and the other way round.
+    const CompanionDoc::Guest *mg = menu_blocked_ || menu_viewer_ ? nullptr : guest_of(d, menu_guest_);
+    const CompanionDoc::Viewer *mv = !menu_blocked_ && menu_viewer_ ? stay::viewer_of(d, menu_guest_) : nullptr;
+    if (!menu_blocked_ && !mg && !mv)
         return back(); // they left meanwhile
-    const int n = menu_blocked_ ? d.room.n_blocked : menu_items(d, *mg, items, 8);
+    const int n = menu_blocked_ ? d.room.n_blocked
+                  : mv          ? host_menu::viewer_items(d, *mv, items, 10)
+                                : menu_items(d, *mg, items, 10);
     if (!n)
         return back();
     // the blocked row kept by its tag: the list changes under the cursor
@@ -682,9 +738,40 @@ void App::input_menu(std::uint32_t p) noexcept
         go(Screen::confirm);
         return;
     }
+    if (mv)
+    {
+        // a viewer: named by id in everything (they have no player number)
+        switch (items[sel_].act)
+        {
+        case MenuItem::v_pause: ok(host_->viewer_pause(mv->id, std::strcmp(mv->pause, "host") != 0)); break;
+        case MenuItem::v_talk: ok(host_->viewer_talk(mv->id, !mv->talk)); break;
+        case MenuItem::mute_chat: ok(host_->mute_viewer(mv->id, mv->muted_voice, !mv->muted_chat)); break;
+        case MenuItem::v_seat:
+            ok(host_->give_seat(mv->id, items[sel_].to));
+            back();
+            break;
+        case MenuItem::remove:
+        {
+            const CompanionDoc::Viewer copy = *mv;
+            back();
+            open_confirm_remove(copy);
+            break;
+        }
+        default: break;
+        }
+        return;
+    }
     const CompanionDoc::Guest *g = mg;
     switch (items[sel_].act)
     {
+    case MenuItem::to_watch:
+        // by who they are, not by their seat: their place among the players is free again
+        ok(host_->to_watch(g->id));
+        back();
+        break;
+    case MenuItem::v_pause:
+    case MenuItem::v_talk:
+    case MenuItem::v_seat: break;
     case MenuItem::mute_voice: ok(host_->mute(g->player, !g->muted_voice, g->muted_chat)); break;
     case MenuItem::mute_chat: ok(host_->mute(g->player, g->muted_voice, !g->muted_chat)); break;
     case MenuItem::give_p1:
@@ -732,12 +819,16 @@ void App::draw_menu(Canvas &c) noexcept
     }
     else
     {
-        const CompanionDoc::Guest *g = guest_of(d, menu_guest_);
-        draw_frame(c, g && g->name[0] ? g->name : tr(S::host_friend));
-        if (g)
+        const CompanionDoc::Guest *g = menu_viewer_ ? nullptr : guest_of(d, menu_guest_);
+        const CompanionDoc::Viewer *w = menu_viewer_ ? stay::viewer_of(d, menu_guest_) : nullptr;
+        char head[120];
+        if (w)
+            std::snprintf(head, sizeof head, tr(S::vw_row), w->name[0] ? w->name : tr(S::host_friend));
+        draw_frame(c, w ? head : g && g->name[0] ? g->name : tr(S::host_friend));
+        if (g || w)
         {
-            MenuItem items[8];
-            const int n = menu_items(d, *g, items, 8);
+            MenuItem items[10];
+            const int n = w ? host_menu::viewer_items(d, *w, items, 10) : menu_items(d, *g, items, 10);
             // the cursor on the row it was on, by what the row does (input_menu)
             bool kept = menu_act_ < 0;
             if (menu_act_ >= 0)
@@ -751,17 +842,9 @@ void App::draw_menu(Canvas &c) noexcept
                 menu_act_ = static_cast<int>(items[sel_].act), menu_to_ = items[sel_].to;
             for (int i = 0; i < n; ++i)
             {
-                char t[120];
-                switch (items[i].act)
-                {
-                case MenuItem::mute_voice: std::snprintf(t, sizeof t, "%s", tr(g->muted_voice ? S::pm_unmute_voice : S::pm_mute_voice)); break;
-                case MenuItem::mute_chat: std::snprintf(t, sizeof t, "%s", tr(g->muted_chat ? S::pm_unmute_chat : S::pm_mute_chat)); break;
-                case MenuItem::give_p1: std::snprintf(t, sizeof t, "%s", tr(S::pm_give_p1)); break;
-                case MenuItem::take_back: std::snprintf(t, sizeof t, "%s", tr(S::pm_take_p1)); break;
-                case MenuItem::move: std::snprintf(t, sizeof t, tr(S::pm_move_to), items[i].to); break;
-                case MenuItem::remove: std::snprintf(t, sizeof t, "%s", tr(S::pm_remove)); break;
-                }
-                draw_row(c, kLeft, 230 + i * 96, 1100, 84, sel_ == i, t, nullptr);
+                char t[160];
+                menu_label(items[i], g, w, t, sizeof t);
+                draw_row(c, kLeft, 230 + i * 86, 1100, 76, sel_ == i, t, nullptr);
             }
         }
     }
@@ -806,6 +889,20 @@ void App::input_confirm(std::uint32_t p) noexcept
     case Confirm::close_room: sent = host_->close_together(); break;
     case Confirm::remove:
     {
+        if (confirm_.viewer)
+        {
+            // someone watching, by id: gone (or seated meanwhile) and nobody is removed
+            if (!stay::viewer_of(host_view().doc, confirm_.guest))
+            {
+                platform::blip(platform::Blip::bad);
+                back();
+                std::snprintf(note_, sizeof note_, "%s", tr(S::vw_gone));
+                note_until_ = net::now_us() + 4000000;
+                return;
+            }
+            sent = host_->kick_viewer(confirm_.guest, confirm_.block_always ? "always" : confirm_.block_room ? "room" : nullptr);
+            break;
+        }
         // the person asked about, looked up now: if they left, whoever took the seat stays
         const int seat = stay::seat_of(host_view().doc, confirm_.guest);
         if (!seat)
@@ -996,6 +1093,15 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         {
             std::snprintf(buf, sizeof buf, tr(S::room_head), d.room.name, vis_text(d.room.vis), d.n_guests + 1,
                           d.room.size ? d.room.size : d.max_players + 1);
+            // who watches, beside the players (a room that takes viewers, or has some)
+            if (d.viewers_max > 0 || d.n_viewers)
+            {
+                std::size_t l = std::strlen(buf);
+                std::snprintf(buf + l, sizeof buf - l, " · ");
+                l = std::strlen(buf);
+                std::snprintf(buf + l, sizeof buf - l, tr(S::vw_card_count), d.n_viewers,
+                              d.viewers_max > d.n_viewers ? d.viewers_max : d.n_viewers);
+            }
             if (d.room.game[0])
             {
                 const std::size_t l = std::strlen(buf);
@@ -1102,7 +1208,16 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                 {
                     const auto &a = d.asks[k];
                     const char *who = a.name[0] ? a.name : tr(S::host_friend);
-                    if (a.own)
+                    if (a.viewer)
+                    {
+                        // "Sam wants to watch", with their device's tag and how they found the room
+                        int o = std::snprintf(title, sizeof title, tr(S::vw_ask), who);
+                        if (a.tag[0] && o < static_cast<int>(sizeof title))
+                            o += std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", a.tag);
+                        if (a.via[0] && o < static_cast<int>(sizeof title))
+                            std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", src_text(a.via));
+                    }
+                    else if (a.own)
                         std::snprintf(title, sizeof title, tr(S::ask_own), who);
                     else if (a.group_size > 1)
                         std::snprintf(title, sizeof title, tr(S::ask_group), who, a.group_size);
@@ -1175,6 +1290,45 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                 }
             }
             break;
+        case Row::viewer:
+            if (const CompanionDoc::Viewer *w = stay::viewer_of(d, r.id))
+            {
+                // "Watching · Sam · 4F2A", then their state: paused (and why), coming back, may talk
+                int o = std::snprintf(title, sizeof title, tr(S::vw_row), w->name[0] ? w->name : tr(S::host_friend));
+                if (w->tag[0] && o < static_cast<int>(sizeof title))
+                    o += std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", w->tag);
+                if (w->from_rooms && o < static_cast<int>(sizeof title))
+                    o += std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", tr(S::pl_from_rooms));
+                const char *state = !std::strcmp(w->state, "reconnecting")              ? tr(S::vw_state_away)
+                                    : w->paused && !std::strcmp(w->pause, "host")         ? tr(S::vw_state_paused_host)
+                                    : w->paused                                           ? tr(S::vw_state_paused)
+                                    : w->talk                                             ? tr(S::vw_can_talk)
+                                                                                          : "";
+                vbuf[0] = 0;
+                if (w->rtt_ms >= 0 && !w->paused)
+                    std::snprintf(vbuf, sizeof vbuf, "%s%s%d ms", state, state[0] ? " · " : "", w->rtt_ms);
+                else
+                    std::snprintf(vbuf, sizeof vbuf, "%s", state);
+                if (vbuf[0])
+                    value = vbuf;
+            }
+            break;
+        case Row::room_viewers:
+            std::snprintf(title, sizeof title, "%s", tr(S::vw_set_max));
+            if (d.viewers_max > 0)
+                std::snprintf(vbuf, sizeof vbuf, "%d", d.viewers_max);
+            else
+                std::snprintf(vbuf, sizeof vbuf, "%s", tr(S::vw_nobody));
+            value = vbuf;
+            break;
+        case Row::room_pause_all:
+        {
+            bool any_on = false;
+            for (int k = 0; k < d.n_viewers; ++k)
+                any_on = any_on || std::strcmp(d.viewers[k].pause, "host") != 0;
+            std::snprintf(title, sizeof title, "%s", tr(any_on ? S::vw_pause_all : S::vw_resume_all));
+            break;
+        }
         case Row::room_vis:
             std::snprintf(title, sizeof title, "%s", tr(S::set_vis));
             value = vis_text(d.room.vis);
@@ -1341,7 +1495,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     {
         bool group = false, own = false;
         for (int k = 0; k < d.n_asks; ++k)
-            if (d.asks[k].id == r->id)
+            if (d.asks[k].id == r->id && !d.asks[k].viewer)
                 own = d.asks[k].own, group = !own && d.asks[k].group_size > 1;
         const int g[] = {G_CROSS, G_SQUARE, G_TRIANGLE, G_CIRCLE};
         const S l[] = {S::hint_allow, S::hint_deny, own ? S::hint_its_me : S::hint_allow_all, S::hint_back};
@@ -1354,17 +1508,17 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             draw_hints(c, g2, l2, 4);
         }
     }
-    else if (r && r->kind == Row::guest)
+    else if (r && (r->kind == Row::guest || r->kind == Row::viewer))
     {
         const int g[] = {G_TRIANGLE, G_L1, G_CIRCLE};
-        const S l[] = {S::hint_menu, S::hint_tabs, S::hint_back};
+        const S l[] = {r->kind == Row::viewer ? S::vw_hint_menu_host : S::hint_menu, S::hint_tabs, S::hint_back};
         draw_hints(c, g, l, 3);
     }
     else
     {
         const int g[] = {G_CROSS, G_L1, G_CIRCLE};
         const S l[] = {r && r->kind >= Row::sw_block && r->kind != Row::close && r->kind != Row::new_code &&
-                               r->kind != Row::room_ready
+                               r->kind != Row::room_ready && r->kind != Row::room_pause_all
                            ? S::hint_change
                            : S::hint_choose,
                        S::hint_tabs, S::hint_back};
@@ -1382,6 +1536,16 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             std::snprintf(buf, sizeof buf, "%s", tr(S::err_ready_running));
         else if (!std::strcmp(e, "not_own"))
             std::snprintf(buf, sizeof buf, "%s", tr(S::err_not_own));
+        else if (!std::strcmp(e, "old_client"))
+            std::snprintf(buf, sizeof buf, "%s", tr(S::vw_err_old_client));
+        else if (!std::strcmp(e, "no_viewers"))
+            std::snprintf(buf, sizeof buf, "%s", tr(S::vw_err_no_viewers));
+        else if (!std::strcmp(e, "viewers_full"))
+            std::snprintf(buf, sizeof buf, "%s", tr(S::vw_places_full));
+        else if (!std::strcmp(e, "not_free") || (!std::strcmp(e, "full") && d.n_viewers))
+            std::snprintf(buf, sizeof buf, "%s", tr(S::vw_err_no_seat));
+        else if (!std::strcmp(e, "no_viewer") || !std::strcmp(e, "no_guest"))
+            std::snprintf(buf, sizeof buf, "%s", tr(S::vw_gone));
         else
             std::snprintf(buf, sizeof buf, tr(S::host_said_no), e);
         c.text(Font::small, kLeft, 940, buf, col::warn, 1700);

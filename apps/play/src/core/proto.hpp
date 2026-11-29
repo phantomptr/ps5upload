@@ -76,9 +76,16 @@ struct HelloExtras
     // group of the player already in (its resume token).
     bool no_media = false;
     const char *group = nullptr;
+    // Asks to watch, not to play (13.0.8): `"role": "viewer"`, in a new guest's hello only (a
+    // resume keeps the role the room has for the token; another controller of a PS5 already in
+    // is always a player). Only for an engine that lists "viewers": an older one would read the
+    // hello as a player's.
+    bool viewer = false;
 };
-// The rooms features this app has (the design's 10.5).
-constexpr const char *kRoomFeatures = "\"rooms\",\"knock\",\"sealed\",\"chat\",\"voice\",\"ready\",\"group\",\"ps5app\"";
+// The rooms features this app has (the design's 10.5). "viewers": this app knows the viewer's
+// role, so the host may move it between a seat and watching.
+constexpr const char *kRoomFeatures =
+    "\"rooms\",\"knock\",\"sealed\",\"chat\",\"voice\",\"ready\",\"group\",\"ps5app\",\"viewers\"";
 std::size_t hello_ex(char *out, std::size_t cap, const char *code, const char *resume, const char *name,
                      const ClientCaps &caps, const HelloExtras &extras) noexcept;
 
@@ -108,6 +115,8 @@ struct GuestEvent
         pong,
         knock,      // {"knock": "challenge"|"wait"|"ok"|"no", ...} (a knock from Rooms, Friends, Nearby)
         name_taken, // {"name_taken": {"suggest": "Sam (2)"}}
+        role,       // {"role": {"role", "player", "was"}}: the host moved this guest (seat <-> watching)
+        viewer,     // {"viewer": {"paused", "why", "talk"}}: a viewer's picture paused or back
     } type = none;
     char why[24] = {};      // refused / waiting / bye
     char token[80] = {};    // joined
@@ -135,6 +144,15 @@ struct GuestEvent
     char pk[100] = {};       // the room's key (when the knock needs a secret)
     int tries_left = -1;     // a wrong password: tries left
     char suggest[40] = {};   // name_taken
+    // Viewers (13.0.8; core/role.hpp). joined, refused, status, role: the role word ("player",
+    // "viewer"; "" = not said: an engine from before viewers). joined, status, role, viewer: the
+    // viewer's block when the message has one. role: the seat before. joined: the engine lists
+    // the capability "viewers".
+    char role_word[8] = {};
+    int was = 0;
+    bool has_viewer = false, v_paused = false, v_talk = false;
+    char v_why[8] = {};
+    bool cap_viewers = false;
     // pong
     double pong_t = 0;
     bool has_engine_us = false;

@@ -127,8 +127,15 @@ class App
     {
         menu_guest_ = guest;
         menu_blocked_ = false;
+        menu_viewer_ = false;
         menu_act_ = -1;
         sel_ = 0;
+    }
+    // For screenshots: a viewer's menu on the host's TV.
+    void fake_viewer_menu(long long viewer) noexcept
+    {
+        fake_player_menu(viewer);
+        menu_viewer_ = true;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
@@ -236,10 +243,14 @@ class App
     void draw_menu(ui::Canvas &c) noexcept;
     // 4 bars for a tier (4 Excellent ... 1 Poor, 0 none); hollow = an estimate. Returns the width.
     static int draw_bars(ui::Canvas &c, int x, int y, int bars, bool hollow) noexcept;
-    // Joining a card from the Join list: the notice, a password, then the knock.
-    void choose_card(const rooms::Card &k) noexcept;
+    // Joining a card from the Join list: the notice, a password, then the knock. `watch`: the
+    // person picked "Watch" (13.0.8); with the seats full and a place to watch free, ✕ watches
+    // by itself (rooms::doors).
+    void choose_card(const rooms::Card &k, bool watch = false) noexcept;
     // `password`: what was typed for this card just now ("" = none); never an earlier room's.
-    void join_card(const rooms::Card &k, const char *password = "") noexcept;
+    void join_card(const rooms::Card &k, const char *password = "", bool watch = false) noexcept;
+    // The card with what its host's preview says about viewers, when Details has read it.
+    rooms::Card card_now(const rooms::Card &k) const noexcept;
     // The keyboard for a purpose; done_keyboard() acts on what was typed.
     enum class Kb : std::uint8_t
     {
@@ -279,6 +290,7 @@ class App
     bool owner_here(const CompanionDoc &d) const noexcept;
     void host_action_denied(const CompanionDoc &d) noexcept;
     void open_confirm_remove(const CompanionDoc::Guest &g) noexcept;
+    void open_confirm_remove(const CompanionDoc::Viewer &v) noexcept;
     void open_confirm_close(const CompanionDoc &d) noexcept;
     // room_overlay.cpp: the in-game Room menu, chat lines over the game, voice
     void overlay_frame(std::uint64_t now) noexcept;
@@ -340,6 +352,10 @@ class App
             room_mute_all,
             room_name,
             room_ready, // "Ready check" (everyone in gets "Ready?" for 30 s)
+            // viewers (13.0.8): one row per viewer (by id), how many may watch, pause / resume all
+            viewer,
+            room_viewers,
+            room_pause_all,
             tab_hint, // a line saying the room is closed / easier in PS5Upload
         } kind;
         long long id;
@@ -377,6 +393,11 @@ class App
     rooms::Card pending_card_;
     rooms::Card join_card_; // the card being joined (for Try again and the password)
     bool join_from_card_ = false;
+    // Watching (13.0.8): what waits with pending_card_ / goes with join_card_, and the Join
+    // list's choice on the card under the cursor (← Join, → Watch), kept only for that card.
+    bool pending_watch_ = false, join_watch_ = false;
+    bool pick_watch_ = false;
+    char pick_key_[72] = {};
     struct Confirm
     {
         enum Act : std::uint8_t
@@ -390,6 +411,7 @@ class App
             unblock,     // the blocked list: let someone ask again
         } act = close_room;
         long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
+        bool viewer = false; // remove: they watch (named by id; looked up among the viewers)
         char tag[8] = {};    // unblock: the blocked device's tag
         char who[64] = {};   // unblock: the name shown
         char host_addr[64] = {}; // forget_host
@@ -402,6 +424,7 @@ class App
     int menu_player_ = 0;
     long long menu_guest_ = 0;
     bool menu_blocked_ = false; // the menu lists the blocked people
+    bool menu_viewer_ = false;  // the menu is a viewer's (menu_guest_ is their id)
     char menu_tag_[8] = {};     // the blocked row the cursor is on, by its tag ("" = by position)
     int menu_act_ = -1, menu_to_ = 0; // a player's menu: the row the cursor is on, by what it does (-1 = by position)
     int host_tab_ = 0;          // 0 My room, 1 Remote Play, 2 This PS5
@@ -424,6 +447,14 @@ class App
     }
     void say_ready() noexcept;
     bool mic_on_ = false;
+    // Watching (13.0.8, core/role.hpp): the last change of role shown, until when its words stay
+    // up, and when a viewer's ✕ / OPTIONS opened the Room menu (a second press that was already
+    // on its way is not taken as a choice in it).
+    std::uint32_t role_rev_seen_ = 0;
+    std::uint64_t role_note_until_ = 0;
+    std::uint64_t ov_opened_us_ = 0;
+    // The words for a role's last change ("" none), and for a viewer whose picture is paused.
+    const char *role_note(const GuestView &v, char *buf, std::size_t cap) const noexcept;
     voice::Ptt ptt_;
     bool password_asked_ = false;
     bool rtt_saved_ = false;

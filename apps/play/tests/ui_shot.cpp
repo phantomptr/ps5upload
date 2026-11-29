@@ -318,6 +318,7 @@ int main(int argc, char **argv)
         std::snprintf(fr.tag, sizeof fr.tag, "77B0");
         std::snprintf(fr.game_title, sizeof fr.game_title, "ASTRO BOT");
         fr.in = 2, fr.max = 4, fr.proto = 2, fr.est_ms = 28, fr.cap_ps5app = true;
+        fr.cap_viewers = true, fr.v_in = 0, fr.v_max = 2; // a seat or Watch
         const char *names[] = {"Couch chaos", "Sunday racers", "Late night co-op"};
         const char *hosts[] = {"Sam", "Kai", "Mo"};
         const char *games[] = {"It Takes Two", "Gran Turismo 7", "Split Fiction"};
@@ -334,6 +335,9 @@ int main(int argc, char **argv)
             k.in = ins[i], k.max = maxes[i], k.est_ms = ests[i], k.proto = 2, k.cap_ps5app = true, k.cap_preview = true;
             k.pw = i == 0;
             k.group = rooms::Group::pub;
+            // viewers (13.0.8): the full room takes them, so ✕ watches there
+            if (i == 1)
+                k.cap_viewers = true, k.v_in = 1, k.v_max = 2;
         }
         r.found = 1;
         r.answers[0].ip_be = 0x1456a8c0;
@@ -433,6 +437,28 @@ int main(int argc, char **argv)
     r.overlay = false;
     rs.ready_left_s = -1, rs.ready_asked = false;
     r.mic_on = false;
+    // watching (13.0.8): the picture with a small "Watching" label, the Room menu with who
+    // watches, a picture paused to keep the game smooth, and the note when the host gives a seat
+    {
+        App::Fake w = r;
+        w.guest.role.known = true;
+        w.guest.role.role = role::Role::viewer;
+        w.guest.player = 0;
+        w.guest.room.players[1].you = false;
+        w.guest.room.n_viewers = 2;
+        w.guest.room.viewers_max = 2;
+        std::snprintf(w.guest.room.viewers[0].name, sizeof w.guest.room.viewers[0].name, "Tester");
+        w.guest.room.viewers[0].you = true;
+        std::snprintf(w.guest.room.viewers[1].name, sizeof w.guest.room.viewers[1].name, "Kai");
+        shot("watching", App::Screen::playing, w);
+        w.overlay = true;
+        shot("watching-room-menu", App::Screen::playing, w);
+        w.overlay = false;
+        w.picture = false;
+        w.guest.role.paused = true;
+        std::snprintf(w.guest.role.why, sizeof w.guest.role.why, "players");
+        shot("watching-paused", App::Screen::playing, w);
+    }
     // the host's My room: a public room, an ask from Rooms with the password right, two players
     App::Fake h = f;
     h.helper_present = 1;
@@ -484,6 +510,29 @@ int main(int argc, char **argv)
         app.fake(App::Screen::menu, m);
         app.fake_player_menu(4);
         shot("host-player-menu", App::Screen::menu, m);
+    }
+    // viewers on the host's TV: an ask to watch, who watches apart from the players, a viewer's menu
+    {
+        App::Fake m = h;
+        CompanionDoc &md = m.host.doc;
+        md.asks[0].viewer = true;
+        md.viewers_max = 2;
+        md.n_viewers = 2;
+        md.viewers[0].id = 11;
+        std::snprintf(md.viewers[0].name, sizeof md.viewers[0].name, "Kai");
+        std::snprintf(md.viewers[0].state, sizeof md.viewers[0].state, "watching");
+        md.viewers[0].rtt_ms = 40;
+        md.viewers[0].can_play = true;
+        md.viewers[0].talk = true;
+        md.viewers[1].id = 12;
+        std::snprintf(md.viewers[1].name, sizeof md.viewers[1].name, "Ana");
+        std::snprintf(md.viewers[1].state, sizeof md.viewers[1].state, "paused");
+        md.viewers[1].paused = true;
+        std::snprintf(md.viewers[1].pause, sizeof md.viewers[1].pause, "players");
+        shot("host-room-viewers", App::Screen::host, m);
+        app.fake(App::Screen::menu, m);
+        app.fake_viewer_menu(11);
+        shot("host-viewer-menu", App::Screen::menu, m);
     }
     app.fake_page(0, 2);
     shot("host-this-ps5", App::Screen::host, h);

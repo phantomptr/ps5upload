@@ -55,6 +55,7 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
     stop_ = leave_ = nudge_ = false;
     joined_ = raw_pad_ = false;
     released_ = false;
+    watching_ = may_talk_ = false;
     have_offset_ = false;
     switch_to_ = -1;
     last_skipped_ = -1;
@@ -63,6 +64,7 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
     pthread_mutex_lock(&lock_);
     view_ = GuestView{};
     std::snprintf(view_.engine, sizeof view_.engine, "%s:%u", addr, static_cast<unsigned>(port));
+    view_.asked_watch = extras_.viewer && !extras_.no_media && !extras_.group[0] && !extras_.resume[0];
     pthread_mutex_unlock(&lock_);
     running_ = true;
     if (pthread_create(&thread_, nullptr, entry, this) != 0)
@@ -107,9 +109,43 @@ void Guest::set_phase(GuestView::Phase p, const char *why) noexcept
     log("guest: phase %d%s%s", static_cast<int>(p), why && *why ? " why " : "", why ? why : "");
 }
 
+// What may go up the socket in this guest's role (core/role.hpp): every sender asks here first.
+bool Guest::may(role::Up what) const noexcept
+{
+    role::State s;
+    s.role = watching_.load() ? role::Role::viewer : role::Role::player;
+    s.talk = may_talk_.load();
+    return role::may_send(s, what);
+}
+
+// The role the engine said (joined, the status, a move by the host, a pause): kept for the
+// screen, and for the senders at once - the controller stops with the message that says "viewer".
+void Guest::take_role(const proto::GuestEvent &e) noexcept
+{
+    role::Said m;
+    m.role = e.role_word;
+    m.player = e.player;
+    m.has_viewer = e.has_viewer;
+    m.paused = e.v_paused;
+    m.why = e.v_why;
+    m.talk = e.v_talk;
+    pthread_mutex_lock(&lock_);
+    const std::uint32_t rev = view_.role.rev;
+    role::apply(view_.role, m);
+    const role::State now = view_.role;
+    if (now.known)
+        view_.player = now.player;
+    pthread_mutex_unlock(&lock_);
+    watching_ = now.viewer();
+    may_talk_ = now.viewer() && now.talk;
+    if (now.rev != rev)
+        log("guest: role %s (player %d, paused %d %s, note %d)", now.viewer() ? "viewer" : "player", now.player,
+            now.paused, now.why, static_cast<int>(now.note));
+}
+
 bool Guest::send_pad(const proto::PadState &s) noexcept
 {
-    if (!joined_.load() || released_.load())
+    if (!joined_.load() || released_.load() || !may(role::Up::pad))
         return false;
     std::uint8_t f[proto::kPadFrameMax];
     const std::size_t n = proto::pad_frame(f, sizeof f, pad_seq_.fetch_add(1), s, raw_pad_.load());
@@ -136,7 +172,8 @@ bool Guest::connect_and_hello(bool resume) noexcept
         return false;
     }
     char hello[768];
-    make_hello(hello, sizeof hello, resume, -1);
+    // (a knock over the hub was answered with the token: the hello resumes with it)
+    make_hello(hello, sizeof hello, resume || token_[0], -1);
     if (!ws_.send_text(hello))
     {
         ws_.close();
@@ -167,6 +204,7 @@ std::size_t Guest::make_hello(char *out, std::size_t cap, bool resume, int way) 
     x.rooms = true;
     x.no_media = extras_.no_media;
     x.group = extras_.group;
+    x.viewer = extras_.viewer;
     if (extras_.no_media)
         x.remember = false, x.inbox_room = x.inbox_hub = nullptr;
     return proto::hello_ex(out, cap, code_, resume ? token_ : nullptr, name_, caps, x);
@@ -301,7 +339,8 @@ void Guest::run() noexcept
                 std::snprintf(m, sizeof m, "{\"stats\":{%s%s}}", st, rs);
                 ws_.send_text(m);
             }
-            if (joined_.load() && sinks_.wants_keyframe() && key_ask_.take(now))
+            // (a viewer never asks: the engine sends them the next keyframe by itself)
+            if (joined_.load() && may(role::Up::keyframe) && sinks_.wants_keyframe() && key_ask_.take(now))
                 ws_.send_text("{\"keyframe\":true}");
             route_tick(now);
         }
@@ -409,7 +448,7 @@ bool Guest::send_notice(int version) noexcept
 
 bool Guest::release() noexcept
 {
-    if (!joined_.load() || !ws_.send_text("{\"release\":1}"))
+    if (!joined_.load() || !may(role::Up::release) || !ws_.send_text("{\"release\":1}"))
         return false;
     released_ = true;
     return true;
@@ -418,7 +457,7 @@ bool Guest::release() noexcept
 bool Guest::send_ready() noexcept
 {
     // The host's ready check: this player is ready (one who released has no place to answer for).
-    return joined_.load() && !released_.load() && ws_.send_text("{\"ready\":true}");
+    return joined_.load() && !released_.load() && may(role::Up::ready) && ws_.send_text("{\"ready\":true}");
 }
 
 bool Guest::send_flag(int sid) noexcept
@@ -502,14 +541,15 @@ bool Guest::send_text(const char *text) noexcept
 bool Guest::send_mic(const char *state) noexcept
 {
     char m[48];
-    return joined_.load() && voice::mic_message(m, sizeof m, state) && ws_.send_text(m);
+    // (a viewer's mic only when the host lets them talk)
+    return joined_.load() && may(role::Up::mic) && voice::mic_message(m, sizeof m, state) && ws_.send_text(m);
 }
 
 bool Guest::send_voice(std::uint16_t seq, std::uint8_t level, const std::uint8_t *opus, std::size_t len) noexcept
 {
     std::uint8_t f[4 + voice::kMaxOpus];
     const std::size_t n = voice::up_frame(f, sizeof f, seq, level, opus, len);
-    if (!joined_.load() || !n || !ws_.send(ws::kBinary, f, n))
+    if (!joined_.load() || !may(role::Up::voice) || !n || !ws_.send(ws::kBinary, f, n))
         return false;
     pthread_mutex_lock(&lock_);
     ++view_.voice_out;
@@ -607,9 +647,13 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         if (e.lobby[0])
             copy(view_.lobby, sizeof view_.lobby, e.lobby);
         copy(view_.token, sizeof view_.token, token_);
+        view_.engine_viewers = e.cap_viewers || e.role_word[0] != 0;
         pthread_mutex_unlock(&lock_);
         host_restarting_ = false;
-        log("guest: joined as player %d (hevc %d, engine reads caps %d)", e.player, e.hevc, e.caps_known);
+        // Before the first pad frame could go: a viewer's controller never reaches the game.
+        take_role(e);
+        log("guest: joined as %s %d (hevc %d, engine reads caps %d)", watching_.load() ? "a viewer, player" : "player",
+            e.player, e.hevc, e.caps_known);
         sinks_.begin(e.hevc);
         joined_ = true;
         set_phase(GuestView::joined, "");
@@ -623,10 +667,17 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         set_phase(token_[0] && !std::strcmp(e.why, "expired") ? GuestView::ended : GuestView::refused,
                   token_[0] && !std::strcmp(e.why, "expired") ? "lost" : e.why);
         break;
+    case proto::GuestEvent::role:
+    case proto::GuestEvent::viewer:
+        // The host moved this guest between a seat and watching, or a viewer's picture is
+        // paused or back: on this same socket, nothing to reconnect.
+        take_role(e);
+        break;
     case proto::GuestEvent::status:
         route_status(t, n);
+        take_role(e); // every second: a move or a pause whose own message was missed
         pthread_mutex_lock(&lock_);
-        view_.player = e.player ? e.player : view_.player;
+        view_.player = e.player || view_.role.viewer() ? e.player : view_.player;
         view_.rtt_ms = e.rtt_ms;
         copy(view_.host, sizeof view_.host, e.host);
         copy(view_.plays_as, sizeof view_.plays_as, e.plays_as);
