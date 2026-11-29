@@ -922,6 +922,9 @@ impl Cutback {
 /// The rooms part of the hub's state (inside its one mutex).
 pub(crate) struct RoomsState {
     pub(crate) ads: HashMap<String, Ad>,
+    /// The rooms whose card carries each art id (`/rooms/art` looks ids up here instead of going
+    /// through every card). Kept in step with `ads` by [`RoomsState::link_art`].
+    art_rooms: HashMap<String, Vec<String>>,
     ads_per_ip: HashMap<IpKey, usize>,
     creates: HashMap<IpKey, Bucket>,
     pub(crate) throttle: Throttle,
@@ -959,6 +962,7 @@ impl RoomsState {
         getrandom::fill(&mut key).expect("OS randomness");
         Self {
             ads: HashMap::new(),
+            art_rooms: HashMap::new(),
             ads_per_ip: HashMap::new(),
             creates: HashMap::new(),
             throttle: Throttle::new(cfg.throttle, cfg.escalation, max_tracked),
@@ -1007,8 +1011,30 @@ impl RoomsState {
         self.conn_rate.remove(&conn);
     }
 
+    /// Moves `room` from the art index entry of `old` to that of `new` (either may be none).
+    fn link_art(&mut self, room: &str, old: Option<&Art>, new: Option<&Art>) {
+        if old.map(|a| &a.id) == new.map(|a| &a.id) {
+            return;
+        }
+        if let Some(a) = old {
+            if let Some(v) = self.art_rooms.get_mut(&a.id) {
+                v.retain(|r| r != room);
+                if v.is_empty() {
+                    self.art_rooms.remove(&a.id);
+                }
+            }
+        }
+        if let Some(a) = new {
+            self.art_rooms
+                .entry(a.id.clone())
+                .or_default()
+                .push(room.to_string());
+        }
+    }
+
     fn remove_ad(&mut self, room: &str, why: &'static str, m: &RoomMetrics) -> Option<Ad> {
         let ad = self.ads.remove(room)?;
+        self.link_art(room, ad.card.art.as_ref(), None);
         if let Some(n) = self.ads_per_ip.get_mut(&ad.owner) {
             *n -= 1;
             if *n == 0 {
@@ -1138,7 +1164,9 @@ pub(crate) fn on_ad(
                 };
                 if let Some(existing) = lobby.ads.get_mut(room_id) {
                     existing.region = shown_region(existing.from_country, card.region);
-                    existing.card = card;
+                    let new_art = card.art.clone();
+                    let old = std::mem::replace(&mut existing.card, card);
+                    lobby.link_art(room_id, old.art.as_ref(), new_art.as_ref());
                 }
                 m.ads.inc("updated");
             }
@@ -1182,6 +1210,7 @@ pub(crate) fn on_ad(
         .take(creates, now);
     let from_country = lobby.region_of(ip);
     let created_unix = now_unix();
+    lobby.link_art(room_id, None, card.art.as_ref());
     let until = created_unix + cfg.ad_max_age.as_secs();
     lobby.ads.insert(
         room_id.to_string(),
@@ -1721,7 +1750,18 @@ fn build_list(
         Some(p) => a.card.proto.abs_diff(p) <= cfg.proto_window,
         None => true,
     };
-    let mut rows: Vec<(&String, &Ad)> = lobby
+    // The rows that pass, each with what the sorts compare worked out once (an estimate or a
+    // lower-case title per comparison made a list of 500 cost several times its scan).
+    struct Row<'a> {
+        id: &'a String,
+        a: &'a Ad,
+        lat: u32,
+        space: u8,
+        compat: bool,
+        title: Option<String>,
+    }
+    let by_title = q.sort == "game";
+    let mut rows: Vec<Row> = lobby
         .ads
         .iter()
         .filter(|(_, a)| {
@@ -1744,42 +1784,45 @@ fn build_list(
                     }),
                 }
         })
+        .map(|(id, a)| Row {
+            id,
+            a,
+            lat: est(a).unwrap_or(u32::MAX),
+            space: a.card.slots.1.saturating_sub(a.card.slots.0),
+            compat: compatible(a),
+            title: if by_title {
+                a.card.game.as_ref().map(|g| g.0.to_lowercase())
+            } else {
+                None
+            },
+        })
         .collect();
-    let space = |a: &Ad| a.card.slots.1.saturating_sub(a.card.slots.0);
-    let lat = |a: &Ad| est(a).unwrap_or(u32::MAX);
     match q.sort {
-        "latency" => {
-            rows.sort_by(|x, y| lat(x.1).cmp(&lat(y.1)).then(y.1.created.cmp(&x.1.created)))
-        }
+        "latency" => rows.sort_by(|x, y| x.lat.cmp(&y.lat).then(y.a.created.cmp(&x.a.created))),
         "game" => rows.sort_by(|x, y| {
-            let t = |a: &Ad| a.card.game.as_ref().map(|g| g.0.to_lowercase());
-            match (t(x.1), t(y.1)) {
-                (Some(a), Some(b)) => a.cmp(&b),
+            match (&x.title, &y.title) {
+                (Some(a), Some(b)) => a.cmp(b),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
             }
-            .then(lat(x.1).cmp(&lat(y.1)))
+            .then(x.lat.cmp(&y.lat))
         }),
         "players" => rows.sort_by(|x, y| {
-            y.1.card
+            y.a.card
                 .slots
                 .0
-                .cmp(&x.1.card.slots.0)
-                .then(y.1.created.cmp(&x.1.created))
+                .cmp(&x.a.card.slots.0)
+                .then(y.a.created.cmp(&x.a.created))
         }),
-        "space" => rows.sort_by(|x, y| {
-            space(y.1)
-                .cmp(&space(x.1))
-                .then(y.1.created.cmp(&x.1.created))
-        }),
-        "newest" => rows.sort_by_key(|x| std::cmp::Reverse(x.1.created)),
+        "space" => rows.sort_by(|x, y| y.space.cmp(&x.space).then(y.a.created.cmp(&x.a.created))),
+        "newest" => rows.sort_by_key(|x| std::cmp::Reverse(x.a.created)),
         _ => rows.sort_by(|x, y| {
-            (space(y.1) > 0)
-                .cmp(&(space(x.1) > 0))
-                .then(lat(x.1).cmp(&lat(y.1)))
-                .then(compatible(y.1).cmp(&compatible(x.1)))
-                .then(y.1.created.cmp(&x.1.created))
+            (y.space > 0)
+                .cmp(&(x.space > 0))
+                .then(x.lat.cmp(&y.lat))
+                .then(y.compat.cmp(&x.compat))
+                .then(y.a.created.cmp(&x.a.created))
         }),
     }
     let cut = lobby.cutback.is_some();
@@ -1792,7 +1835,7 @@ fn build_list(
     let mut out = Vec::new();
     let mut bytes = 0;
     let mut taken = 0;
-    for (id, a) in rows.iter().skip(start) {
+    for Row { id, a, .. } in rows.iter().skip(start) {
         if taken >= items {
             break;
         }
@@ -1863,6 +1906,23 @@ fn build_list(
     )
 }
 
+/// Removes the `n` oldest cache entries. A full cache makes room for many at once: one at a time,
+/// every miss of a flood of new queries went through the whole cache twice.
+fn evict_oldest(cache: &mut HashMap<String, Cached>, n: usize) {
+    let mut by_age: Vec<(Instant, &String)> = cache.iter().map(|(k, c)| (c.at, k)).collect();
+    let n = n.min(by_age.len());
+    if n == 0 {
+        return;
+    }
+    if n < by_age.len() {
+        by_age.select_nth_unstable(n - 1);
+    }
+    let old: Vec<String> = by_age[..n].iter().map(|(_, k)| (*k).clone()).collect();
+    for k in old {
+        cache.remove(&k);
+    }
+}
+
 /// `GET /rooms`: the public list (see `PROTOCOL.md`).
 pub(crate) async fn list_handler(
     AxState(sh): AxState<Arc<Shared>>,
@@ -1922,14 +1982,7 @@ pub(crate) async fn list_handler(
                 if lobby.cache.len() >= cfg.list_cache_entries {
                     lobby.cache.retain(|_, c| now.duration_since(c.at) < ttl);
                     if lobby.cache.len() >= cfg.list_cache_entries {
-                        if let Some(k) = lobby
-                            .cache
-                            .iter()
-                            .min_by_key(|(_, c)| c.at)
-                            .map(|(k, _)| k.clone())
-                        {
-                            lobby.cache.remove(&k);
-                        }
+                        evict_oldest(&mut lobby.cache, cfg.list_cache_entries / 8 + 1);
                     }
                 }
                 lobby.cache.insert(
@@ -2096,23 +2149,19 @@ pub(crate) async fn art_handler(
     let mut art = Map::new();
     if !ids.is_empty() {
         let c = &lobby.control;
-        // One pass over the cards (at most `max_ads`), only those the list shows.
-        for a in lobby.ads.values() {
-            let k = &a.card;
-            let Some(x) = &k.art else {
+        // Each id through the index, answered by the first of its cards the list shows.
+        for id in ids.iter() {
+            let Some(rooms) = lobby.art_rooms.get(id) else {
                 continue;
             };
-            if k.listed
-                && !k.locked
-                && k.proto >= c.min_proto
-                && !c.tags.contains(&k.tag)
-                && !art.contains_key(&x.id)
-                && ids.contains(&x.id)
-            {
+            let shown = rooms.iter().filter_map(|r| lobby.ads.get(r)).find_map(|a| {
+                let k = &a.card;
+                let x = k.art.as_ref()?;
+                (k.listed && !k.locked && k.proto >= c.min_proto && !c.tags.contains(&k.tag))
+                    .then_some(x)
+            });
+            if let Some(x) = shown {
                 art.insert(x.id.clone(), json!(x.code));
-                if art.len() == ids.len() {
-                    break;
-                }
             }
         }
     }
@@ -2579,6 +2628,56 @@ mod tests {
         assert_eq!(got[63], many[63]);
         // An overlong query is ignored whole.
         assert!(parse_art_query(&format!("i={}", many.join(","))).is_empty());
+    }
+
+    /// The art index follows cards in, across a change of cover and out, and keeps nothing for a
+    /// cover no card shows any more.
+    #[test]
+    fn the_art_index_follows_cards_and_empties() {
+        let mut l = RoomsState::new(&RoomsConfig::default(), 100);
+        let art = |c: &str| Art {
+            code: c.into(),
+            id: art_id(c),
+        };
+        let (a, b) = (art("AAAA"), art("BBBB"));
+        l.link_art("r1", None, Some(&a));
+        l.link_art("r2", None, Some(&a));
+        l.link_art("r3", None, Some(&b));
+        assert_eq!(l.art_rooms[&a.id], ["r1", "r2"]);
+        // Same cover again: nothing moves.
+        l.link_art("r1", Some(&a), Some(&a));
+        assert_eq!(l.art_rooms[&a.id], ["r1", "r2"]);
+        // r1 changes game, r2 drops its cover, r3 closes.
+        l.link_art("r1", Some(&a), Some(&b));
+        l.link_art("r2", Some(&a), None);
+        l.link_art("r3", Some(&b), None);
+        assert!(!l.art_rooms.contains_key(&a.id));
+        assert_eq!(l.art_rooms[&b.id], ["r1"]);
+        l.link_art("r1", Some(&b), None);
+        assert!(l.art_rooms.is_empty());
+    }
+
+    #[test]
+    fn a_full_list_cache_drops_its_oldest() {
+        let t0 = Instant::now();
+        let mut cache: HashMap<String, Cached> = (0..10u64)
+            .map(|i| {
+                (
+                    format!("k{i}"),
+                    Cached {
+                        at: t0 + Duration::from_millis(i),
+                        body: Arc::from(""),
+                    },
+                )
+            })
+            .collect();
+        evict_oldest(&mut cache, 3);
+        let mut left: Vec<&String> = cache.keys().collect();
+        left.sort();
+        assert_eq!(left, ["k3", "k4", "k5", "k6", "k7", "k8", "k9"]);
+        evict_oldest(&mut cache, 100);
+        assert!(cache.is_empty());
+        evict_oldest(&mut cache, 1);
     }
 
     #[test]
