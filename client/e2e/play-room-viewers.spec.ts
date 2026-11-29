@@ -49,6 +49,13 @@ function fakeRoom() {
       return { ok: !!a };
     }
     if (path === "/api/join/viewer") {
+      // "Not now" to an ask for a seat: it stops showing.
+      if (body.seat_ask === false) {
+        const v = room.viewers.find((x) => x.id === body.id && x.asks_seat === true);
+        if (!v) return { ok: false, error: "no_ask" };
+        Object.assign(v, { asks_seat: false, asks_seat_s: null });
+        return { ok: true, changed: 1 };
+      }
       for (const v of room.viewers) {
         if (body.all !== true && v.id !== body.id) continue;
         if (typeof body.pause === "boolean") pause(v, body.pause ? "host" : null);
@@ -68,7 +75,11 @@ function fakeRoom() {
       const at = room.viewers.findIndex((v) => v.id === body.id);
       if (at >= 0) {
         const v = room.viewers.splice(at, 1)[0];
-        room.guests.push({ id: v.id, name: v.name, player: body.to as number, state: "playing", role: "player", caps: ["viewers"] });
+        // "seat": the lowest free one from Player 2 (as the engine does).
+        const taken = room.guests.map((g) => g.player);
+        const to = body.to === "seat" ? [2, 3, 4].find((n) => !taken.includes(n)) ?? 0 : (body.to as number);
+        room.guests.push({ id: v.id, name: v.name, player: to, state: "playing", role: "player", caps: ["viewers"], can_watch: true });
+        return { ok: true, player: to };
       }
       return { ok: true, player: body.to };
     }
@@ -293,4 +304,61 @@ test("an ask to watch, players and viewers in two groups, pause and resume, a se
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => last(room.posts, "/api/join/kick")).toEqual({ addr: ADDR, id: 22 });
   await expect(panel.getByTestId("pt-viewers-title")).toHaveText("Viewers (1 of 2)");
+});
+
+async function go(page: Page, path: string): Promise<void> {
+  await page.evaluate((p) => {
+    window.history.pushState({}, "", p);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+}
+
+test("a viewer asks for a seat: on their row, over the picture, away from Play; Give a seat or Not now", async ({ page }) => {
+  const { room } = await setUp(page);
+  room.guests.push({ id: 4, name: "Sam", player: 2, state: "playing", role: "player", caps: ["viewers"], can_watch: true, connected: true });
+  // Old's app is too old to watch: the engine says so (`can_watch: false`).
+  room.guests.push({ id: 5, name: "Old", player: 3, state: "playing", role: "player", caps: [], can_watch: false, connected: true });
+  await page.goto("/play", { waitUntil: "domcontentloaded" });
+  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByTestId("pt-start-invite").click();
+  const panel = page.getByTestId("pt-panel");
+  await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
+  room.viewers.push({ id: 21, name: "Vic", role: "viewer", player: 0, state: "watching", connected: true, paused: false, pause: null, talk: false, can_play: true, came: "invite", asks_seat: false, asks_seat_s: null });
+  const vic = panel.locator('[data-testid="pt-viewer"][data-viewer="21"]');
+  await expect(vic.getByTestId("pt-viewer-name")).toHaveText("Vic", { timeout: 10_000 });
+  await expect(vic.getByTestId("pt-viewer-asks-seat")).toHaveCount(0);
+
+  // "Make a viewer" only for a player the engine says can watch.
+  await panel.getByTestId("pt-player-3").getByRole("button", { name: "Old: more" }).click();
+  await expect(page.getByTestId("room-player-remove")).toBeVisible();
+  await expect(page.getByTestId("room-player-watch")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await panel.getByTestId("pt-player-2").getByRole("button", { name: "Sam: more" }).click();
+  await expect(page.getByTestId("room-player-watch")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Vic asks: on their row, and over the picture.
+  Object.assign(room.viewers[0], { asks_seat: true, asks_seat_s: 2 });
+  await expect(vic.getByTestId("pt-viewer-asks-seat")).toHaveText("Asks for a seat", { timeout: 10_000 });
+  await expect(page.getByTestId("pt-seat-ask-line")).toHaveText("Vic is watching and asks for a seat");
+  // Not now (on the row): the engine is told, and the ask goes everywhere.
+  await vic.getByTestId("pt-viewer-seat-ask-no").click();
+  await expect.poll(() => last(room.posts, "/api/join/viewer")).toEqual({ addr: ADDR, id: 21, seat_ask: false });
+  await expect(vic.getByTestId("pt-viewer-asks-seat")).toHaveCount(0);
+  await expect(page.getByTestId("pt-seat-ask")).toHaveCount(0);
+
+  // Asked again while the host is on another screen: a notification and the box over the app.
+  await go(page, "/tasks");
+  Object.assign(room.viewers[0], { asks_seat: true, asks_seat_s: 1 });
+  const away = page.getByTestId("rp-asks-host");
+  await expect(away.getByTestId("pt-seat-ask-line")).toHaveText("Vic is watching and asks for a seat", { timeout: 10_000 });
+  await page.getByRole("button", { name: "Open notifications" }).filter({ visible: true }).first().click();
+  await expect(page.getByTestId("notifications-panel").filter({ visible: true })).toContainText("Vic is watching and asks for a seat");
+  await page.keyboard.press("Escape");
+  // Give a seat: the lowest free one (Player 4: Sam has 2, Old 3), never Player 1.
+  await away.getByTestId("pt-seat-ask-give").click();
+  await expect.poll(() => last(room.posts, "/api/join/seat")).toEqual({ addr: ADDR, id: 21, to: "seat" });
+  await expect(away.getByTestId("pt-seat-ask")).toHaveCount(0, { timeout: 10_000 });
+  await go(page, "/play");
+  await expect(panel.getByTestId("pt-player-4").getByTestId("pt-player-name")).toHaveText("Vic", { timeout: 10_000 });
 });

@@ -8,7 +8,7 @@ import { VIEWERS_MOST } from "../../../lib/room/room";
 import { markViewersNoteSeen, viewersNoteSeen } from "../../../lib/room/viewersNote";
 import { useTr } from "../../../state/lang";
 import { pushNotification } from "../../../state/notifications";
-import { freeSeats, friendsIn, viewersIn, type JoinHostState, type JoinViewer } from "../playTogetherState";
+import { asksSeatNow, freeSeats, friendsIn, viewersIn, type JoinHostState, type JoinViewer } from "../playTogetherState";
 import { ChoiceRow } from "./roomControls";
 import type { RoomActions } from "./useRoomActions";
 
@@ -296,7 +296,23 @@ export function ViewersGroup({ state, actions }: { state: JoinHostState; actions
                       {tr("room_viewer_may_talk", undefined, "May talk")}
                     </span>
                   )}
+                  {asksSeatNow(v) && (
+                    <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-viewer-asks-seat">
+                      {tr("room_ask_seat", undefined, "Asks for a seat")}
+                    </span>
+                  )}
                 </div>
+                {asksSeatNow(v) && (
+                  // Their ask for a seat: the lowest free seat, or "not now" (they are told).
+                  <div className="flex flex-wrap gap-2" data-testid="pt-viewer-seat-ask">
+                    <Button size="sm" variant="primary" onClick={() => void actions.toSeat(v.id, "seat")} data-testid="pt-viewer-seat-ask-give">
+                      {tr("room_give_seat", undefined, "Give a seat")}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => void actions.declineSeat(v.id)} data-testid="pt-viewer-seat-ask-no">
+                      {tr("room_seat_not_now", undefined, "Not now")}
+                    </Button>
+                  </div>
+                )}
                 {pause && v.status !== "reconnecting" && (
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="secondary" onClick={() => void actions.viewer({ id: v.id, pause: pause.on })} data-testid={pause.on ? "pt-viewer-pause" : "pt-viewer-resume"}>

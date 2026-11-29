@@ -130,6 +130,8 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         else
             x.muted_voice = d.boolean(mu);
         x.group = d.integer(d.get(g, "group"));
+        // whether they may be moved to watching; a PS5Upload that does not say: as before (true)
+        x.can_watch = d.boolean(d.get(g, "can_watch"), true);
     }
     // Viewers (13.0.8): their own list, and how many may watch. Neither key: a PS5Upload from
     // before viewers.
@@ -164,6 +166,9 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         jstr(d, d.get(g, "pause"), x.pause, sizeof x.pause);
         x.talk = d.boolean(d.get(g, "talk"));
         x.can_play = d.boolean(d.get(g, "can_play"));
+        x.asks_seat = d.boolean(d.get(g, "asks_seat"));
+        const int as = d.get(g, "asks_seat_s");
+        x.asks_seat_s = x.asks_seat && d.type(as) == json::Type::number ? static_cast<int>(d.integer(as)) : -1;
     }
     if (doc.n_viewers && doc.viewers_max < 0)
         doc.viewers_max = doc.n_viewers;
@@ -695,6 +700,11 @@ std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *bl
     return fit(std::snprintf(out, cap, "\"kick\":{\"id\":%lld}", viewer), cap);
 }
 
+std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"viewer\":{\"id\":%lld,\"seat_ask\":false}", viewer), cap);
+}
+
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept
 {
     return fit(std::snprintf(out, cap, "\"mute\":{\"id\":%lld,\"voice\":%s,\"chat\":%s}", viewer, voice ? "true" : "false",
@@ -752,6 +762,12 @@ bool Companion::mute_viewer(long long viewer, bool voice, bool chat) noexcept
 {
     char b[112];
     return viewer_intent(b, intents::mute_id(b, sizeof b, viewer, voice, chat));
+}
+
+bool Companion::seat_ask_no(long long viewer) noexcept
+{
+    char b[96];
+    return viewer_intent(b, intents::seat_ask_no(b, sizeof b, viewer));
 }
 
 bool Companion::ready_check() noexcept

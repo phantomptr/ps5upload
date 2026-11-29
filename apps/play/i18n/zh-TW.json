@@ -578,5 +578,9 @@
   "vw_err_old_client": "對方的 App 版本太舊，無法這樣做。對方可以離開後用另一種方式重新加入。",
   "vw_err_no_viewers": "你的房間不接受觀眾。請先變更「可觀看人數」。",
   "vw_err_no_seat": "沒有空座位可以給對方。",
-  "vw_gone": "對方已經不在觀看了。"
+  "vw_gone": "對方已經不在觀看了。",
+  "vw_asks_seat": "%s 正在觀看，想要一個座位",
+  "vw_state_asks_seat": "想要座位",
+  "vw_hint_give_seat": "給座位",
+  "vw_hint_not_now": "現在不行"
 }

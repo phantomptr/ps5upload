@@ -328,6 +328,7 @@ class App
         {
             pair,
             ask,
+            seat_ask, // a viewer asking for a seat (by their id): ✕ a seat, □ not now
             open,
             new_code,
             close,

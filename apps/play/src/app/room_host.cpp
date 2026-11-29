@@ -184,6 +184,10 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
     case 0: // My room
         for (int i = 0; i < d.n_asks; ++i)
             add(Row::ask, d.asks[i].id);
+        // a viewer asking for a seat: answered like an ask (✕ a seat, □ not now)
+        for (int i = 0; i < d.n_viewers; ++i)
+            if (host_menu::asks_seat(d.viewers[i]))
+                add(Row::seat_ask, d.viewers[i].id);
         if (!d.together_open)
         {
             add(Row::open);
@@ -367,6 +371,13 @@ void App::input_host(std::uint32_t p) noexcept
                     else if (d.asks[k].group_size > 1)
                         ok(host_->allow_group(r.id));
                 }
+        break;
+    case Row::seat_ask:
+        // the lowest free seat (never Player 1), or "not now" (they are told and may ask again)
+        if (cross)
+            ok(host_->give_seat(r.id, 0));
+        if (p & pad::kSquare)
+            ok(host_->seat_ask_no(r.id));
         break;
     case Row::open:
         if (cross)
@@ -1256,6 +1267,15 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                         value = vbuf;
                 }
             break;
+        case Row::seat_ask:
+            if (const CompanionDoc::Viewer *w = stay::viewer_of(d, r.id))
+            {
+                // "Lee is watching and asks for a seat", with their device's tag
+                int o = std::snprintf(title, sizeof title, tr(S::vw_asks_seat), w->name[0] ? w->name : tr(S::host_friend));
+                if (w->tag[0] && o < static_cast<int>(sizeof title))
+                    std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", w->tag);
+            }
+            break;
         case Row::open: std::snprintf(title, sizeof title, "%s", tr(d.room.known ? S::host_open_room : S::host_together_open)); break;
         case Row::new_code: std::snprintf(title, sizeof title, "%s", tr(S::host_new_code)); break;
         case Row::close: std::snprintf(title, sizeof title, "%s", tr(d.room.known ? S::room_close : S::host_close)); break;
@@ -1300,6 +1320,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                 if (w->from_rooms && o < static_cast<int>(sizeof title))
                     o += std::snprintf(title + o, sizeof title - static_cast<std::size_t>(o), " · %s", tr(S::pl_from_rooms));
                 const char *state = !std::strcmp(w->state, "reconnecting")              ? tr(S::vw_state_away)
+                                    : host_menu::asks_seat(*w)                            ? tr(S::vw_state_asks_seat)
                                     : w->paused && !std::strcmp(w->pause, "host")         ? tr(S::vw_state_paused_host)
                                     : w->paused                                           ? tr(S::vw_state_paused)
                                     : w->talk                                             ? tr(S::vw_can_talk)
@@ -1434,7 +1455,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         }
         const bool with_bars = r.kind == Row::guest && bars >= 0;
         draw_row(c, kLeft, y, row_w, row_h - 10, s, title, nullptr, value, with_bars ? 80 : 0);
-        if (r.kind == Row::ask)
+        if (r.kind == Row::ask || r.kind == Row::seat_ask)
             c.circle(kLeft + 14, y + (row_h - 10) / 2, 7, col::warn);
         if (with_bars)
         {
@@ -1507,6 +1528,12 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             const S l2[] = {S::hint_allow, S::hint_deny, S::hint_tabs, S::hint_back};
             draw_hints(c, g2, l2, 4);
         }
+    }
+    else if (r && r->kind == Row::seat_ask)
+    {
+        const int g[] = {G_CROSS, G_SQUARE, G_L1, G_CIRCLE};
+        const S l[] = {S::vw_hint_give_seat, S::vw_hint_not_now, S::hint_tabs, S::hint_back};
+        draw_hints(c, g, l, 4);
     }
     else if (r && (r->kind == Row::guest || r->kind == Row::viewer))
     {

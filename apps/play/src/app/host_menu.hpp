@@ -7,6 +7,7 @@
 #include "companion.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 namespace play::host_menu
 {
@@ -71,7 +72,8 @@ inline int player_items(const CompanionDoc &d, const CompanionDoc::Guest &g, Ite
     // To watching: while the room takes viewers and a place to watch is free. Not for the
     // stream's own controller (Player 1 goes back with "Take Player 1 back"), and not for one of
     // several controllers of a PS5 (they share its picture: the engine keeps them together).
-    if (viewers_known(d) && d.viewers_max > 0 && d.n_viewers < d.viewers_max && g.player != 1 && !g.group)
+    // Nor for one whose app is too old to watch (`can_watch`: PS5Upload would refuse it).
+    if (viewers_known(d) && d.viewers_max > 0 && d.n_viewers < d.viewers_max && g.player != 1 && !g.group && g.can_watch)
     {
         bool leads = false; // other controllers of their PS5 play in their group
         for (int k = 0; k < d.n_guests && k < 4; ++k)
@@ -81,6 +83,12 @@ inline int player_items(const CompanionDoc &d, const CompanionDoc::Guest &g, Ite
     }
     add(Item::remove);
     return n;
+}
+
+// A viewer's ask for a seat the host can answer now (their app can take one).
+inline bool asks_seat(const CompanionDoc::Viewer &v) noexcept
+{
+    return v.asks_seat && v.can_play && std::strcmp(v.state, "left") != 0;
 }
 
 // A viewer's menu: pause or resume their picture, let them talk, mute their chat, a seat (each

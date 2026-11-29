@@ -85,8 +85,10 @@
 //!   happens: the host sees `asks_seat: true` and `asks_seat_s` (seconds since the ask) on that
 //!   viewer's row in `GET /api/join` (and in the PS5 app's view) for [`SEAT_ASK_SHOWN`], and
 //!   answers with the seat move they already have (`POST /api/join/seat {id, to: "seat"}`), or
-//!   not at all. The viewer's status has `viewer.asked_seat` while it shows. A move either way
-//!   ends the ask.
+//!   with "not now" (`POST /api/join/viewer {id, seat_ask: false}`, [`Party::decline_seat_ask`]:
+//!   the ask stops showing and the viewer is told `{"seat_ask": {"ok": false, "why": "not_now",
+//!   "retry_s": n}}`), or not at all. The viewer's status has `viewer.asked_seat` while it
+//!   shows. A move either way ends the ask.
 //! * they never cost the players anything: one bounded queue per guest that only the stream's
 //!   `try_send` fills (a slow viewer skips to a later keyframe by itself), no keyframe asked of
 //!   the console on a viewer's behalf except one shared ask after
@@ -1416,6 +1418,8 @@ pub(crate) struct Guest {
     may_talk: bool,
     /// A viewer asked the host for a seat then ([`Party::seat_ask`]).
     seat_ask: Option<Instant>,
+    /// The host said "not now" to that ask ([`Party::decline_seat_ask`]): it no longer shows.
+    seat_ask_no: bool,
 }
 
 /// Who an ask or a guest is, for the room's rules (crate::join_room): how they came, their
@@ -1634,7 +1638,9 @@ impl Guest {
     /// Their ask for a seat still shows to the host: made while watching as they do now (a move
     /// to a seat or back to watching ends it), less than [`SEAT_ASK_SHOWN`] ago.
     fn asks_seat(&self, now: Instant) -> Option<Duration> {
-        let at = self.seat_ask.filter(|_| self.watching())?;
+        let at = self
+            .seat_ask
+            .filter(|_| self.watching() && !self.seat_ask_no)?;
         if self.watch_since.is_some_and(|w| at < w) {
             return None;
         }
@@ -1966,6 +1972,12 @@ impl Party {
         Some(g)
     }
 
+    /// A player the host may move to watching: their page or app knows viewers, and they are not
+    /// one of several controllers of one PS5 ([`room_api::to_viewer`]'s `old_client`, `group`).
+    fn may_watch(&self, g: &Guest) -> bool {
+        !g.viewer() && self.group_of(g).is_none() && g.meta.caps.iter().any(|c| c == "viewers")
+    }
+
     /// A viewer asks the host for a seat: what they are answered (`{"seat_ask": …}`'s value).
     /// It changes no role and takes no seat: the host sees it on their row and moves them, or
     /// does not. Refused when no player's seat is free, and held to one per [`SEAT_ASK_GAP`].
@@ -1992,12 +2004,44 @@ impl Party {
             return no("full");
         }
         g.seat_ask = Some(now);
+        g.seat_ask_no = false;
         crate::log_at!(
             Info,
             "together",
             "join: viewer {id} on {console} asks for a seat"
         );
         serde_json::json!({"ok": true, "shown_s": SEAT_ASK_SHOWN.as_secs()})
+    }
+
+    /// The host says "not now" to viewer `id`'s ask for a seat: it stops showing, and the viewer
+    /// is told `{"seat_ask": {"ok": false, "why": "not_now", "retry_s": n}}` (when they may ask
+    /// again: the ask's own [`SEAT_ASK_GAP`] still holds). Err("no_ask") when no ask of theirs
+    /// shows now.
+    pub(crate) fn decline_seat_ask(
+        &mut self,
+        id: u64,
+        now: Instant,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let console = self.console.clone();
+        let g = self
+            .guest_mut(id)
+            .filter(|g| g.active() && g.asks_seat(now).is_some())
+            .ok_or("no_ask")?;
+        g.seat_ask_no = true;
+        let left = g
+            .seat_ask
+            .and_then(|t| SEAT_ASK_GAP.checked_sub(now.saturating_duration_since(t)))
+            .map_or(0, |l| l.as_secs());
+        let mut fx = vec![Effect::Log(format!(
+            "join: the host said not now to viewer {id}'s ask for a seat on {console}"
+        ))];
+        if let Some(c) = &g.conn {
+            fx.push(Effect::Say(
+                c.tx.clone(),
+                Out::Text(serde_json::json!({"seat_ask": {"ok": false, "why": "not_now", "retry_s": left}})),
+            ));
+        }
+        Ok(fx)
     }
 
     /// Pauses a viewer (`Some(why)`) or lets them watch again (None): the stream stops feeding
@@ -2229,6 +2273,7 @@ impl Party {
             pause: None,
             may_talk: false,
             seat_ask: None,
+            seat_ask_no: false,
         });
         self.guests.last()
     }
@@ -2877,6 +2922,9 @@ impl Party {
                 "like_friend": g.meta.like_friend,
                 "proto": g.meta.proto,
                 "caps": g.meta.caps,
+                // The host may move this player to watching (`POST /api/join/seat {to: "watch"}`
+                // is not refused `old_client` or `group` for them).
+                "can_watch": self.may_watch(g),
                 // Many controllers: the first player's id for everyone from one PS5.
                 "group": self.group_of(g),
                 "own": g.meta.own,
@@ -6758,6 +6806,8 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "like_friend": g.meta.like_friend,
                 "group": p.group_of(g),
                 "own": g.meta.own,
+                // The host may move this player to watching (as GET /api/join's `can_watch`).
+                "can_watch": p.may_watch(g),
             })
         };
         let guests: Vec<_> = p

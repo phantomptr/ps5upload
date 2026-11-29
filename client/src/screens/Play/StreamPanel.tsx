@@ -85,7 +85,7 @@ import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
-import { clearPendingRoom, friendsIn, useJoinHost } from "./playTogetherState";
+import { clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
 import { okToStartPlay } from "./JoinAFriend";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { log } from "../../state/logs";
@@ -1400,7 +1400,7 @@ export function StreamPanel({
           )}
           {playing && kbm.toast && !pip && <KbmToast key={kbm.toast.n} mode={kbm.toast.mode} captured={kbm.toast.captured} />}
           {running && <PadAsks pending={padLink.pending} />}
-          {running && <JoinAsks addr={target?.host ?? null} asks={joinHost.asks} seatNext={joinHost.seatNext} nextProfile={joinHost.nextProfile?.name ?? null} />}
+          {running && <JoinAsks addr={target?.host ?? null} asks={joinHost.asks} seatNext={joinHost.seatNext} nextProfile={joinHost.nextProfile?.name ?? null} seatAsks={seatAsks(joinHost)} />}
           {running && <RpKeyboardBox />}
           {running && <RpPasscodeBox />}
           {running && pip && (

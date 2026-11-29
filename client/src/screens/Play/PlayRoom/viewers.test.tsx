@@ -9,8 +9,8 @@ import { readRoom, readRoomAsk, readSavedRoom, refusalOf, roomApi } from "../../
 import { markViewersNoteSeen, viewersNeedNote, viewersNoteSeen } from "../../../lib/room/viewersNote";
 import { useRoomDraft } from "../../../state/roomDraft";
 import { installWindowStub } from "../../../test-utils/storage";
-import { askLine, askSeat, JoinAsks } from "../PlayTogether";
-import { freeSeats, readJoinState, viewersIn } from "../playTogetherState";
+import { askLine, askSeat, JoinAsks, seatAskLine } from "../PlayTogether";
+import { freeSeats, readJoinState, seatAsks, viewersIn } from "../playTogetherState";
 import { createBody, CreateRoomFields } from "./CreateRoom";
 import { playerActions } from "./PlayerMenu";
 import { refusalText } from "./useRoomActions";
@@ -20,15 +20,16 @@ const html = (el: ReactElement) => renderToStaticMarkup(<MemoryRouter>{el}</Memo
 const tr = ((_k: string, v: Record<string, unknown> | undefined, f: string) => f.replace(/\{(\w+)\}/g, (_m, k: string) => String(v?.[k] ?? ""))) as never;
 const actions = {} as never;
 
-/** GET /api/join as the 13.0.8 engine sends it, with two viewers and three asks. */
+/** GET /api/join as the 13.0.8 engine sends it, with two viewers (one asking for a seat) and two
+ *  asks. */
 const engineState = {
   open: true,
   room: { name: "Couch", visibility: "friends", size: 3, viewers_max: 2, viewers_in: 2, watchers: 2, chat: "on", voice: "open" },
   room_saved: { visibility: "friends", size: 3, viewers_max: 2, watchers: 2 },
-  guests: [{ id: 4, name: "Sam", player: 2, state: "playing", role: "player", caps: ["viewers", "ready"] }],
+  guests: [{ id: 4, name: "Sam", player: 2, state: "playing", role: "player", caps: ["viewers", "ready"], can_watch: true }],
   viewers: [
-    { id: 7, name: "Vic", role: "viewer", player: 0, state: "watching", paused: false, pause: null, talk: true, can_play: true, tag: "4F2A", came: "invite" },
-    { id: 9, name: "Val", role: "viewer", player: 0, state: "paused", paused: true, pause: "players", talk: false, can_play: false, came: "rooms" },
+    { id: 7, name: "Vic", role: "viewer", player: 0, state: "watching", paused: false, pause: null, talk: true, can_play: true, tag: "4F2A", came: "invite", asks_seat: true, asks_seat_s: 12 },
+    { id: 9, name: "Val", role: "viewer", player: 0, state: "paused", paused: true, pause: "players", talk: false, can_play: false, came: "rooms", asks_seat: false, asks_seat_s: null },
   ],
   viewers_in: 2,
   viewers_max: 2,
@@ -36,7 +37,6 @@ const engineState = {
   pending: [
     { id: 21, name: "Ned", role: "viewer", came: "rooms" },
     { id: 22, name: "Ola", role: "player", can_watch: true, came: "invite" },
-    { id: 23, name: "Pip", role: "viewer", kind: "seat", came: "invite" },
   ],
 };
 
@@ -83,12 +83,10 @@ describe("viewers: the host's state", () => {
     expect(s.asks.map((a) => [a.room?.role, a.room?.kind, a.room?.canWatch])).toEqual([
       ["viewer", null, false],
       ["player", null, true],
-      ["viewer", "seat", false],
     ]);
     expect(askLine(tr, s.asks[0])).toBe("Ned wants to watch");
     expect(askLine(tr, s.asks[1])).toBe("Ola wants to play with you");
-    expect(askLine(tr, s.asks[2])).toBe("Pip is watching and asks for a seat");
-    expect(s.asks.map(askSeat)).toEqual([false, true, false]);
+    expect(s.asks.map(askSeat)).toEqual([false, true]);
     // An older engine's ask (no role) is an ask to play.
     expect(readRoomAsk({ id: 1, name: "Jo" }).role).toBe("player");
     // Over the picture: someone who wants to watch is never offered Player 1 or "all from that PS5".
@@ -102,6 +100,39 @@ describe("viewers: the host's state", () => {
     const odd = html(<JoinAsks addr="c" asks={[{ id: 30, name: "Zed", room: readRoomAsk({ role: "viewer", kind: "later_word" }) }]} />);
     expect(odd).toContain('data-testid="pt-allow"');
     expect(odd).toContain('data-testid="pt-deny"');
+  });
+
+  it("a viewer's ask for a seat is on their row, never among the asks to come in", () => {
+    const s = readJoinState(engineState);
+    expect(s.viewers.map((v) => [v.id, v.asksSeat, v.asksSeatS])).toEqual([
+      [7, true, 12],
+      [9, false, null],
+    ]);
+    expect(seatAsks(s).map((v) => v.id)).toEqual([7]);
+    expect(seatAskLine(tr, s.viewers[0])).toBe("Vic is watching and asks for a seat");
+    // Only one the host can seat (their app takes a seat), still in; oldest ask first.
+    const more = readJoinState({
+      viewers: [
+        { id: 1, name: "A", can_play: true, asks_seat: true, asks_seat_s: 3 },
+        { id: 2, name: "B", can_play: true, asks_seat: true, asks_seat_s: 40 },
+        { id: 3, name: "C", can_play: false, asks_seat: true, asks_seat_s: 50 },
+        { id: 4, name: "D", can_play: true, asks_seat: true, asks_seat_s: 60, state: "left" },
+      ],
+    });
+    expect(seatAsks(more).map((v) => v.id)).toEqual([2, 1]);
+    // An engine from before the ask says nothing: no ask.
+    expect(seatAsks(readJoinState({ viewers: [{ id: 1, name: "A", can_play: true }] }))).toEqual([]);
+    // Over the picture: shown when no ask to come in waits, with Give a seat and Not now.
+    const over = html(<JoinAsks addr="c" asks={[]} seatAsks={seatAsks(s)} />);
+    expect(over).toContain("Vic is watching and asks for a seat");
+    expect(over).toContain('data-testid="pt-seat-ask-give"');
+    expect(over).toContain('data-testid="pt-seat-ask-no"');
+    expect(over).toContain('data-viewer="7"');
+    // An ask to come in goes first (it is refused after 90 s; a seat ask waits 120 s).
+    const both = html(<JoinAsks addr="c" asks={s.asks} seatAsks={seatAsks(s)} />);
+    expect(both).toContain("Ned wants to watch");
+    expect(both).not.toContain("pt-seat-ask");
+    expect(html(<JoinAsks addr="c" asks={[]} />)).toBe("");
   });
 });
 
@@ -130,6 +161,7 @@ describe("viewers: the calls", () => {
     await roomApi.kickViewer("c", 7, "always");
     await roomApi.muteViewer("c", 7, { chat: true });
     await roomApi.letWatch("c", 22);
+    await roomApi.declineSeat("c", 7);
     expect(calls).toEqual([
       { url: "/api/join/room", body: { addr: "c", viewers: 3 } },
       { url: "/api/join/viewer", body: { addr: "c", id: 7, pause: true } },
@@ -142,6 +174,7 @@ describe("viewers: the calls", () => {
       { url: "/api/join/kick", body: { addr: "c", id: 7, block: "always" } },
       { url: "/api/join/mute", body: { addr: "c", id: 7, chat: true } },
       { url: "/api/join/decide", body: { addr: "c", id: 22, allow: "watch" } },
+      { url: "/api/join/viewer", body: { addr: "c", id: 7, seat_ask: false } },
     ]);
   });
 
@@ -194,6 +227,13 @@ describe("viewers: what the host is offered", () => {
     expect(has(g, false)).toBe(false);
     expect(has({ ...g, canWatch: false }, true)).toBe(false);
     expect(has({ ...g, status: "left" }, true)).toBe(false);
+    // The engine's `can_watch` decides (an old app, or one of a PS5's controllers: false), even
+    // where `caps` would say yes; an engine without it is read from `caps`.
+    const read = (row: Record<string, unknown>) => readJoinState({ guests: [{ id: 4, name: "Sam", player: 2, ...row }] }).guests[0];
+    expect(has(read({ caps: ["viewers"], can_watch: false }), true)).toBe(false);
+    expect(has(read({ caps: [], can_watch: true }), true)).toBe(true);
+    expect(has(read({ caps: ["viewers"] }), true)).toBe(true);
+    expect(has(read({}), true)).toBe(false);
   });
 
   it("the people list has the viewers as their own group, with counts and one calm note", () => {
@@ -208,6 +248,11 @@ describe("viewers: what the host is offered", () => {
     expect(out).toContain('data-testid="pt-viewer-pause"');
     expect(out).toContain('data-testid="pt-viewer-resume"');
     expect(viewerStatusText(tr, { status: "paused", pause: "host", reconnectingLeftS: null })).toBe("Paused by you");
+    // Vic asked for a seat: said on their row, with Give a seat and Not now; Val did not.
+    expect(out.match(/data-testid="pt-viewer-asks-seat"/g)?.length).toBe(1);
+    expect(out).toContain("Asks for a seat");
+    expect(out).toContain('data-testid="pt-viewer-seat-ask-give"');
+    expect(out).toContain('data-testid="pt-viewer-seat-ask-no"');
     // Nobody watching, the room takes viewers: said so, with nothing to pause.
     const none = html(<ViewersGroup state={{ ...s, viewers: [] }} actions={actions} />);
     expect(none).toContain("Viewers (0 of 2)");
