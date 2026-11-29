@@ -232,6 +232,8 @@ void Guest::run() noexcept
             continue;
         }
         std::uint64_t last_ping = 0;
+        Quiet quiet;
+        quiet.start(ws_.bytes_in(), net::now_us());
         for (;;)
         {
             if (leave_.load())
@@ -262,12 +264,25 @@ void Guest::run() noexcept
                 if (p == GuestView::joined && !ever_joined)
                     ever_joined = true;
             }
-            else if (got == net::WsClient::Got::closed)
+            // In the game and not a byte from the host's engine for a long while (it says something
+            // every second): the computer went away without a word. The same as a socket that
+            // closed: back with the token, on another way when there is one.
+            bool dropped = got == net::WsClient::Got::closed;
+            if (!dropped && quiet.gone(ws_.bytes_in(), net::now_us(), quiet_ms_.load() * 1000ull) && joined_.load())
+            {
+                log("guest: nothing from the host for %u s; coming back", quiet_ms_.load() / 1000);
+                ws_.close();
+                dropped = true;
+            }
+            if (dropped)
             {
                 // A change of way in flight: the engine moved the seat to its socket. Taken over
                 // when it is confirmed; else the resume path below (never the end of the game).
                 if (route_settle())
+                {
+                    quiet.start(ws_.bytes_in(), net::now_us());
                     continue;
+                }
                 break;
             }
             const std::uint64_t now = net::now_us();

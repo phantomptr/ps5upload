@@ -3,6 +3,7 @@
 // (Play Together, asks, guests, switches, Remote Play) and sends what the person chooses.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../core/quiet.hpp"
 #include "../core/worker.hpp"
 #include "../net/net.hpp"
 
@@ -171,6 +172,15 @@ class Companion
         return work_.busy();
     }
     CompanionView view() noexcept;
+    // PS5Upload says something at least every 10 s (the status, its pings, the answers to this
+    // app's pings). Nothing at all for this long: the computer is off, asleep or unplugged, and
+    // the socket is let go (the screen says it is coming back instead of showing an old room).
+    static constexpr unsigned kQuietMs = 35000;
+    // Tests: a shorter wait.
+    void set_quiet_ms(unsigned ms) noexcept
+    {
+        quiet_ms_.store(ms);
+    }
     // For the next start(): a one-time grant from the helper (pairs without a code), and this
     // app's install id (the engine binds the pairing to it: an address change is no re-pair).
     void set_hello(const char *grant, const char *app_id) noexcept;
@@ -241,6 +251,7 @@ class Companion
     std::atomic<std::uint32_t> open_gen_{0}; // the session whose socket is up (0 none)
     char version_[24] = {};               // the owner's (app_state)
     std::atomic<std::uint32_t> req_{1};
+    std::atomic<unsigned> quiet_ms_{kQuietMs};
 };
 
 bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) noexcept;

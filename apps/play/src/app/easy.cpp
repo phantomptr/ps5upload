@@ -322,6 +322,18 @@ void App::join_again(const Friend &f) noexcept
     start_join_how("", x, ways, n);
 }
 
+void App::home_key(const EasyRow *easy, int ne, int i, char *out, std::size_t cap) noexcept
+{
+    if (i >= ne)
+    {
+        std::snprintf(out, cap, "own%d", i - ne);
+        return;
+    }
+    const EasyRow &r = easy[i];
+    std::snprintf(out, cap, "%d|%s|%u|%s", static_cast<int>(r.kind), r.addr, static_cast<unsigned>(r.port),
+                  r.kind == EasyRow::room ? r.card.room : "");
+}
+
 int App::easy_rows(EasyRow *out, int cap) noexcept
 {
     int n = 0;
@@ -536,7 +548,8 @@ void App::easy_frame(std::uint64_t now) noexcept
         invite_ = inv;
         has_invite_ = true;
         invite_until_ = now + kInviteKeepUs;
-        sel_ = 0;
+        // The cursor stays where it is (a ✕ on its way to another row must not take the invite):
+        // the note says who asks, and the row is there to choose.
         std::snprintf(note_, sizeof note_, tr(S::inv_got), inv.name[0] ? inv.name : tr(S::host_friend));
         note_until_ = now + 6000000;
         platform::blip(platform::Blip::choose);

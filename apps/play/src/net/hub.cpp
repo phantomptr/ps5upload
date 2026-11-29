@@ -464,7 +464,8 @@ int HubLink::get(const char *url, char *out, std::size_t cap, unsigned timeout_m
     const std::uint64_t until = now_us() + timeout_ms * 1000ull;
     for (;;)
     {
-        if (body_at >= 0 && want >= 0 && have >= static_cast<std::size_t>(body_at + want))
+        // Compared without adding: a huge Content-Length must not overflow the sum.
+        if (body_at >= 0 && want >= 0 && have - static_cast<std::size_t>(body_at) >= static_cast<std::size_t>(want))
             break;
         const std::uint64_t now = now_us();
         if (now >= until)

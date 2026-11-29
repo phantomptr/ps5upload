@@ -90,6 +90,8 @@ class App
     {
         fake_ = f;
         screen_ = s;
+        kept_ = stay::Kept{};
+        kept_lost_us_ = 0;
         dirty_ = true;
         ov_open_ = f.overlay;
         ov_sel_ = f.overlay && ready_pending(f.guest.room) ? kOvReady : 0;
@@ -125,6 +127,7 @@ class App
     {
         menu_guest_ = guest;
         menu_blocked_ = false;
+        menu_act_ = -1;
         sel_ = 0;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
@@ -353,6 +356,10 @@ class App
     Screen stack_[8];
     int depth_ = 0;
     int sel_ = 0;
+    // The row the cursor is on in a list the network changes under it (home, the computers, the
+    // Join list), by what the row is: a new or a gone row never moves the cursor onto another one.
+    stay::Kept kept_;
+    std::uint64_t kept_lost_us_ = 0; // when its row went and another slid under the cursor (stay::too_soon)
     bool for_host_ = false; // the pick screen chooses the host's computer
     // Play Rooms state
     RoomsNet *rooms_net_ = nullptr;
@@ -396,6 +403,7 @@ class App
     long long menu_guest_ = 0;
     bool menu_blocked_ = false; // the menu lists the blocked people
     char menu_tag_[8] = {};     // the blocked row the cursor is on, by its tag ("" = by position)
+    int menu_act_ = -1, menu_to_ = 0; // a player's menu: the row the cursor is on, by what it does (-1 = by position)
     int host_tab_ = 0;          // 0 My room, 1 Remote Play, 2 This PS5
     Row::Kind host_sel_kind_ = Row::pair;
     long long host_sel_id_ = -1;
@@ -524,6 +532,9 @@ class App
     void easy_init() noexcept;
     void easy_frame(std::uint64_t now) noexcept;
     int easy_rows(EasyRow *out, int cap) noexcept;
+    // What names row i of the home screen (stay::Kept): the game, room or person of a row above
+    // the screen's own rows, or which of its own rows it is.
+    static void home_key(const EasyRow *easy, int ne, int i, char *out, std::size_t cap) noexcept;
     bool easy_choose(const EasyRow &r) noexcept;
     void draw_easy_qr(ui::Canvas &c) noexcept;
     void draw_easy_row(ui::Canvas &c, int x, int y, int w, int h, bool sel, const EasyRow &r) noexcept;

@@ -239,6 +239,8 @@ void WaitingRoom::session() noexcept
     std::snprintf(m, sizeof m, "{\"v\":1,\"t\":\"host\",\"room\":\"%s\",\"secret\":\"%s\"}", room_, secret_);
     link.send_json(m);
     bool hosted = false;
+    Quiet quiet;
+    quiet.start(link.bytes_in, net::now_us());
     while (run_.load() && armed_until_.load() > net::now_us())
     {
         const auto got = link.next(500);
@@ -246,6 +248,14 @@ void WaitingRoom::session() noexcept
         {
             log("room: the hub closed the room's link (%s)", link.error());
             set(View::offline);
+            return;
+        }
+        if (quiet.gone(link.bytes_in, net::now_us(), quiet_ms_.load() * 1000ull))
+        {
+            // Not even the hub's ping: the link is dead without having closed. Opened again.
+            log("room: nothing from the hub for %u s; opening the room again", quiet_ms_.load() / 1000);
+            set(View::offline);
+            link.close();
             return;
         }
         if (got != net::HubLink::Got::message)

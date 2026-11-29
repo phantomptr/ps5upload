@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../core/invite.hpp"
+#include "../core/quiet.hpp"
 #include "../net/hub.hpp"
 #include "../net/net.hpp"
 
@@ -76,6 +77,15 @@ class WaitingRoom
         bridge_ = b;
     }
     void stop() noexcept;
+    // The hub pings a room it has not heard from every 20 s. Nothing at all for this long: the
+    // link is dead (the network changed under it) though nothing closed it, and the room is
+    // opened again, so the code on the TV is not one that no longer works.
+    static constexpr unsigned kQuietMs = 65000;
+    // Tests: a shorter wait.
+    void set_quiet_ms(unsigned ms) noexcept
+    {
+        quiet_ms_.store(ms);
+    }
     // The room this app hosts and its hub's host: for the hello's `inbox`, so a host can send an
     // invite later. Empty until init().
     const char *room() const noexcept
@@ -100,6 +110,7 @@ class WaitingRoom
     pthread_mutex_t lock_;
     std::atomic<bool> run_{false}, busy_{false}, bridge_{false};
     std::atomic<std::uint64_t> armed_until_{0};
+    std::atomic<unsigned> quiet_ms_{kQuietMs};
     View view_;
     char url_[128] = {};
     char secret_[48] = {};

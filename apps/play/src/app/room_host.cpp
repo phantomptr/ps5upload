@@ -229,6 +229,7 @@ void App::input_host(std::uint32_t p) noexcept
     {
         host_tab_ = (host_tab_ + ((p & pad::kL1) ? 2 : 1)) % 3;
         host_sel_id_ = -1;
+        kept_lost_us_ = 0;
         sel_ = 0;
         platform::blip(platform::Blip::move);
         return;
@@ -243,9 +244,15 @@ void App::input_host(std::uint32_t p) noexcept
     if (!n)
         return;
     // the row kept by identity: a new ask above doesn't move the cursor onto something else
+    bool kept = false;
     for (int i = 0; i < n; ++i)
         if (rows[i].kind == host_sel_kind_ && rows[i].id == host_sel_id_)
-            sel_ = i;
+            sel_ = i, kept = true;
+    // Its row is gone (an ask given up, a guest who left, a row that only shows with guests in):
+    // the row now under the cursor is another one, and this press was not meant for it.
+    if (host_sel_id_ != -1 && !kept)
+        kept_lost_us_ = net::now_us();
+    const bool lost = stay::too_soon(kept_lost_us_, net::now_us());
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
@@ -254,6 +261,11 @@ void App::input_host(std::uint32_t p) noexcept
     const Row &r = rows[sel_];
     host_sel_kind_ = r.kind;
     host_sel_id_ = r.id;
+    if (lost && (p & (pad::kCross | pad::kSquare | pad::kTriangle | kLeftB | kRight)))
+    {
+        platform::blip(platform::Blip::bad);
+        return;
+    }
     const CompanionDoc &d = v.doc;
     const bool cross = p & pad::kCross, left = p & kLeftB, right = p & kRight;
     const bool change = cross || left || right;
@@ -354,6 +366,7 @@ void App::input_host(std::uint32_t p) noexcept
                 menu_player_ = g->player;
                 menu_guest_ = g->id;
                 menu_blocked_ = false;
+                menu_act_ = -1;
                 platform::blip(platform::Blip::choose);
                 go(Screen::menu);
             }
@@ -621,6 +634,16 @@ void App::input_menu(std::uint32_t p) noexcept
     // the blocked row kept by its tag: the list changes under the cursor
     if (const int at = menu_blocked_ ? stay::blocked_at(d.room, menu_tag_) : -1; at >= 0)
         sel_ = at;
+    // a player's menu: the row kept by what it does (a seat that frees or fills adds or takes a
+    // "Move to" row, and "Remove" must not become "Move" under the cursor)
+    bool lost = false;
+    if (!menu_blocked_ && menu_act_ >= 0)
+    {
+        lost = true;
+        for (int i = 0; i < n; ++i)
+            if (static_cast<int>(items[i].act) == menu_act_ && items[i].to == menu_to_)
+                sel_ = i, lost = false;
+    }
     if (p & kUp)
         sel_ = (sel_ + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
@@ -628,8 +651,18 @@ void App::input_menu(std::uint32_t p) noexcept
     sel_ = clampi(sel_, 0, n - 1);
     if (menu_blocked_)
         std::snprintf(menu_tag_, sizeof menu_tag_, "%s", d.room.blocked[sel_].tag);
+    else
+        menu_act_ = static_cast<int>(items[sel_].act), menu_to_ = items[sel_].to;
+    if (lost)
+        kept_lost_us_ = net::now_us();
+    lost = stay::too_soon(kept_lost_us_, net::now_us());
     if (!(p & pad::kCross))
         return;
+    if (lost)
+    {
+        platform::blip(platform::Blip::bad);
+        return;
+    }
     auto ok = [](bool sent) { platform::blip(sent ? platform::Blip::choose : platform::Blip::bad); };
     if (menu_blocked_)
     {
@@ -705,6 +738,17 @@ void App::draw_menu(Canvas &c) noexcept
         {
             MenuItem items[8];
             const int n = menu_items(d, *g, items, 8);
+            // the cursor on the row it was on, by what the row does (input_menu)
+            bool kept = menu_act_ < 0;
+            if (menu_act_ >= 0)
+                for (int i = 0; i < n; ++i)
+                    if (static_cast<int>(items[i].act) == menu_act_ && items[i].to == menu_to_)
+                        sel_ = i, kept = true;
+            if (n && !kept)
+                kept_lost_us_ = net::now_us(); // another row slid under the cursor (stay::too_soon)
+            sel_ = n ? clampi(sel_, 0, n - 1) : 0;
+            if (n)
+                menu_act_ = static_cast<int>(items[sel_].act), menu_to_ = items[sel_].to;
             for (int i = 0; i < n; ++i)
             {
                 char t[120];
@@ -875,11 +919,20 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     }
     Row rows[32];
     const int n = host_rows(v, rows, 32);
-    // the selection kept by identity
+    // the selection kept by identity, and what it is on now remembered (a press acts on the row
+    // that was shown under the cursor, input_host)
+    bool kept = false;
     for (int i = 0; i < n; ++i)
         if (rows[i].kind == host_sel_kind_ && rows[i].id == host_sel_id_)
-            sel_ = i;
+            sel_ = i, kept = true;
     sel_ = n ? clampi(sel_, 0, n - 1) : 0;
+    if (n)
+    {
+        if (host_sel_id_ != -1 && !kept)
+            kept_lost_us_ = net::now_us(); // another row slid under the cursor (stay::too_soon)
+        host_sel_kind_ = rows[sel_].kind;
+        host_sel_id_ = rows[sel_].id;
+    }
     if (v.phase == CompanionView::connecting || v.phase == CompanionView::idle || v.phase == CompanionView::retrying)
     {
         const float t = static_cast<float>(net::now_us() % 1200000) / 1200000.0f;
