@@ -13,7 +13,13 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "together_status",
             title: "Play Together",
             description: "Whether Play Together is open on a console, who is in, and who is \
-                          waiting to be let in. Internet guests show `via: internet` with their \
+                          waiting to be let in. `guests` are the players; `viewers` are people \
+                          who watch and hear with no seat and no controller (`viewers_in` of \
+                          `viewers_max`; each has `paused` and `pause`: `players` when the \
+                          engine paused their picture to keep the game smooth, `host` when the \
+                          user did; `players_trouble`: a player's connection struggles now). \
+                          `pending[].role` says whether someone asks to play or to watch \
+                          (`viewer`). Internet guests show `via: internet` with their \
                           connection's `path` (direct, or failed with the ICE state) and round \
                           trip; `internet.peers` lists those still connecting too. Each guest's \
                           `link` says how they are connected: `link.path` (`lan`: the home \
@@ -53,7 +59,10 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           blocked, many wrong passwords lately, the rooms protocol and \
                           capabilities; each player's seat, how they came (`came`: invite, again, \
                           nearby, friends, rooms), device tag, tier and round trip, the host's \
-                          mutes; asks waiting with how they came and the password result; chat \
+                          mutes; `viewers` (people watching with no seat: name, tag, `state`, \
+                          why their picture is paused, whether they may talk) with \
+                          `viewers_max`; asks waiting with how they came, the password result \
+                          and `role` (player, or viewer: they ask to watch); chat \
                           and voice: modes and counts only (lines in the room's log, voice \
                           kbit/s, who is speaking by seat) — never what anyone said. Use it to \
                           tell why a room isn't in the Rooms list or why someone can't get in.",
@@ -123,7 +132,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             title: "Answer a guest",
             description: "Lets in or turns away a guest who is asking to join: together_status \
                           lists them with their ids. Letting one in gives them a controller on the \
-                          user's console, so ask the user.",
+                          user's console (or, for one who asks to watch, `role: viewer`, the \
+                          picture of everything on the console's screen), so ask the user.",
             kind: Kind::Write { idempotent: false },
             schema: object(
                 json!({
@@ -395,12 +405,29 @@ pub(super) fn room_summary(state: &Value) -> Value {
             a.iter()
                 .map(|a| {
                     json!({"id": a["id"], "name": a["name"], "came": a["came"], "tag": a["tag"],
+                           "role": a["role"],
                            "password_ok": a["password_ok"], "from_rooms": a["from_rooms"]})
                 })
                 .collect()
         })
         .unwrap_or_default();
-    json!({"open": state["open"], "room": room, "players": guests, "asks": asks})
+    // Who watches (no seat, no controller): by id, as they have no player number.
+    let viewers: Vec<Value> = state["viewers"]
+        .as_array()
+        .map(|v| {
+            v.iter()
+                .map(|v| {
+                    json!({
+                        "id": v["id"], "name": v["name"], "state": v["state"],
+                        "came": v["came"], "tag": v["tag"], "pause": v["pause"],
+                        "talk": v["talk"], "muted": v["muted"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"open": state["open"], "room": room, "players": guests, "viewers": viewers,
+           "viewers_max": state["viewers_max"], "asks": asks})
 }
 
 /// `GET /api/join` without the room's chat lines (an agent gets counts, never what people said).
@@ -508,13 +535,24 @@ mod tests {
         let state = json!({"open": true,
             "room": {"name": "Couch", "chat_log": [{"text": "secret"}], "blocked": [{"name": "Lee"}]},
             "guests": [{"player": 2, "name": "Mia", "came": "rooms", "voice": {"mic": "on"}}],
-            "pending": [{"id": 3, "name": "Jo", "came": "invite", "password_ok": null}]});
+            "viewers": [{"id": 7, "name": "Vic", "state": "paused", "pause": "players", "rtt_ms": 20}],
+            "viewers_max": 2,
+            "pending": [{"id": 3, "name": "Jo", "came": "invite", "password_ok": null, "role": "viewer"}]});
         let v = room_summary(&state);
         assert!(!v.to_string().contains("secret"), "{v}");
         assert_eq!(v["room"]["chat_lines"], 1);
         assert_eq!(v["room"]["blocked"], 1);
         assert_eq!(v["players"][0]["came"], "rooms");
         assert_eq!(v["asks"][0]["came"], "invite");
+        assert_eq!(v["asks"][0]["role"], "viewer");
+        assert_eq!(
+            (
+                &v["viewers"][0]["name"],
+                &v["viewers"][0]["pause"],
+                &v["viewers_max"]
+            ),
+            (&json!("Vic"), &json!("players"), &json!(2))
+        );
     }
 
     #[test]

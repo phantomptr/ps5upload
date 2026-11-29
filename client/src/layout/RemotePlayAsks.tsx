@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import { askText, PadAsks, usePadLink } from "../screens/Play/PhonePads";
-import { JoinAsks } from "../screens/Play/PlayTogether";
+import { askLine, JoinAsks } from "../screens/Play/PlayTogether";
 import { useJoinHost } from "../screens/Play/playTogetherState";
 import { useTr } from "../state/lang";
 import { pushNotification } from "../state/notifications";
@@ -22,10 +22,8 @@ export default function RemotePlayAsks({ host, floating }: { host: string; float
       told.current.add(id);
       pushNotification("info", title, { link: "/play" });
     };
-    for (const a of join.asks) {
-      const name = a.name || tr("pt_friend_fallback", undefined, "Friend");
-      say(`j${a.id}`, tr("pt_asks", { name }, `${name} wants to play with you`));
-    }
+    // To play, to watch, or for a seat: said as the Allow box says it.
+    for (const a of join.asks) say(`j${a.id}`, askLine(tr, a));
     for (const p of pad.pending) {
       // An internet phone that would play is said as what it is: control of the PS5 as the host.
       say(`p${p.id}`, askText(tr, p));

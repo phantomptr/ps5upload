@@ -23,6 +23,7 @@ import {
   shareOf,
   slowFriend,
   streamSeatFriend,
+  viewersIn,
   type CodecWarning,
   type JoinAsk,
   type JoinGuest,
@@ -43,6 +44,7 @@ import { HostVoice } from "./PlayRoom/HostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
 import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
+import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -527,6 +529,10 @@ export function PlayTogetherPanel({
   // service is down); or the settings keep invites on the Wi-Fi.
   const wifiWhy = !onNet && netOffered && invite ? (anywhere ? (one?.why === "offline" ? "offline" : null) : "setting") : null;
   const peers = netPeersView(state.netPeers, dismissed);
+  // Players with the host (the room's size counts them too).
+  const roomSize = state.room.known ? state.room.size : 1 + state.settings.maxPlayers;
+  // A viewer's place is free (never with an engine from before viewers).
+  const watchPlace = state.room.viewersMax != null && viewersIn(state).length < state.room.viewersMax;
   const slow = slowFriend(state);
   // A guest whose connection has stayed under the stream's rate: a lower rate that fits everyone,
   // offered once per guest (never applied on its own: every guest shares the PS5's one stream).
@@ -790,6 +796,7 @@ export function PlayTogetherPanel({
                 {state.asks.map((a) => (
                   <li key={a.id} className="flex flex-wrap items-center gap-2 text-sm" data-testid="pt-ask-row">
                     <span className="min-w-0 flex-1 truncate font-medium">{friendName(tr, a.name)}</span>
+                    <AskWhat ask={a} />
                     <AskFacts ask={a} />
                     {a.onPs5 && (
                       <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-ask-ps5">
@@ -806,18 +813,24 @@ export function PlayTogetherPanel({
                         {tr("room_ask_own", undefined, "Your device")}
                       </span>
                     )}
-                    {a.room?.own && (
+                    {a.room?.own && askSeat(a) && (
                       <Button size="sm" variant="primary" onClick={() => void actions.itsMe(a.id)} data-testid="pt-ask-its-me">
                         {tr("room_its_me", undefined, "It's me (Player 1)")}
                       </Button>
                     )}
-                    {a.room?.group && a.room.group > 1 ? (
+                    {a.room?.group && a.room.group > 1 && askSeat(a) ? (
                       <Button size="sm" variant="primary" onClick={() => void actions.allowGroup(a.id)} data-testid="pt-ask-allow-group">
                         {tr("room_let_all_in", undefined, "Let all from that PS5 in")}
                       </Button>
                     ) : (
                       <Button size="sm" variant="primary" onClick={() => void joinApi.decide(addr, a.id, true)} data-testid="pt-ask-allow">
-                        {tr("room_let_in", undefined, "Let in")}
+                        {askYesText(tr, a)}
+                      </Button>
+                    )}
+                    {a.room?.canWatch && watchPlace && (
+                      // They asked to play: a viewer's place instead (no seat, no controller).
+                      <Button size="sm" variant="secondary" onClick={() => void actions.letWatch(a.id)} data-testid="pt-ask-let-watch">
+                        {tr("room_let_watch", undefined, "Let them watch")}
                       </Button>
                     )}
                     <Button size="sm" variant="ghost" onClick={() => void joinApi.decide(addr, a.id, false)} data-testid="pt-ask-deny">
@@ -827,8 +840,9 @@ export function PlayTogetherPanel({
                 ))}
               </ul>
             )}
-            {state.asks.length > 0 && state.seatNext && <SeatNextNote name={friendName(tr, state.asks[0].name)} />}
-            {state.asks.length > 0 && !state.seatNext && state.nextProfile && (
+            <ViewersTrustNote when={state.asks.some((a) => a.room?.role === "viewer" || (a.room?.canWatch && watchPlace))} testId="pt-ask-viewers-trust" />
+            {state.asks.length > 0 && askSeat(state.asks[0]) && state.seatNext && <SeatNextNote name={friendName(tr, state.asks[0].name)} />}
+            {state.asks.length > 0 && askSeat(state.asks[0]) && !state.seatNext && state.nextProfile && (
               <ProfileNextNote name={friendName(tr, state.asks[0].name)} profile={state.nextProfile.name} />
             )}
           </Step>
@@ -853,6 +867,11 @@ export function PlayTogetherPanel({
       )}
 
       {helperOk && !failed && (
+        <h3 className="text-sm font-semibold" data-testid="pt-players-title">
+          {tr("room_players_count", { n: 1 + friendsIn(state).length, max: roomSize }, `Players (${1 + friendsIn(state).length} of ${roomSize})`)}
+        </h3>
+      )}
+      {helperOk && !failed && (
         <ul className="flex flex-wrap gap-2" data-testid="pt-players">
           {playerSlots(state).map(({ player, guest }) => (
             <PlayerCard
@@ -861,7 +880,8 @@ export function PlayTogetherPanel({
               guest={guest}
               actions={actions}
               menu={{
-                size: state.room.known ? state.room.size : 1 + state.settings.maxPlayers,
+                size: roomSize,
+                viewerPlace: watchPlace,
                 taken: friendsIn(state).map((g) => g.player),
                 streamSeatAllowed: state.settings.streamSeat,
                 pictureHere,
@@ -872,6 +892,8 @@ export function PlayTogetherPanel({
           ))}
         </ul>
       )}
+
+      {helperOk && !failed && <ViewersGroup state={state} actions={actions} />}
 
       {helperOk && !failed && state.room.known && <HostVoice voiceMode={state.room.voice} ensureNotice={() => notice.ask("voice")} />}
 
@@ -1105,6 +1127,42 @@ export function AskTrustChip({ ask, onDark = false }: { ask: JoinAsk; onDark?: b
   );
 }
 
+/** The ask is for a player's seat from outside the room (the plain ask): what "It's me", "Let all
+ *  from that PS5 in" and the next seat's notes are about. Not an ask to watch, nor one of a kind
+ *  this app does not know. */
+export function askSeat(a: JoinAsk): boolean {
+  return a.room?.role !== "viewer" && !a.room?.kind;
+}
+
+/** What the yes to an ask does, on its button: "Give a seat" for someone watching who asks for
+ *  one (`kind: "seat"`), "Let in" otherwise. */
+function askYesText(tr: Tr, a: JoinAsk): string {
+  return a.room?.kind === "seat" ? tr("room_give_seat", undefined, "Give a seat") : tr("room_let_in", undefined, "Let in");
+}
+
+/** What an ask is for, in a line over the picture. Any ask is told by its `kind` and `role`, so
+ *  one of a kind the engine adds later still shows, and is answered yes or no like the rest. */
+export function askLine(tr: Tr, a: JoinAsk): string {
+  const name = friendName(tr, a.name);
+  if (a.room?.kind === "seat") return tr("pt_asks_seat", { name }, `${name} is watching and asks for a seat`);
+  if (a.room?.role === "viewer") return tr("pt_asks_watch", { name }, `${name} wants to watch`);
+  return a.onPs5 ? tr("pt_asks_ps5", { name }, `${name} wants to play with you on a PS5`) : tr("pt_asks", { name }, `${name} wants to play with you`);
+}
+
+/** "Wants to watch" / "Asks for a seat" on an ask's row (nothing for a plain ask to play). */
+function AskWhat({ ask }: { ask: JoinAsk }) {
+  const tr = useTr();
+  const r = ask.room;
+  const text =
+    r?.kind === "seat" ? tr("room_ask_seat", undefined, "Asks for a seat") : r?.role === "viewer" ? tr("room_ask_watch", undefined, "Wants to watch") : null;
+  if (!text) return null;
+  return (
+    <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-ask-what" data-role={r?.role} data-kind={r?.kind ?? ""}>
+      {text}
+    </span>
+  );
+}
+
 /** "Jo · 9C11 · from Rooms · password ✓ · about 70 ms" (design 5). */
 function AskFacts({ ask }: { ask: JoinAsk }) {
   const tr = useTr();
@@ -1143,13 +1201,14 @@ export function JoinAsks({
   const tr = useTr();
   if (!asks.length || !addr) return null;
   const a = asks[0];
+  const seat = askSeat(a);
   return (
     <div
       // On a phone the picture is small (about 190 px tall): the request starts at its top and
       // may be nearly as wide, so its two buttons stay inside the picture (German wrapped them
       // out of it).
       className={`pointer-events-auto absolute left-1/2 top-28 z-40 flex w-max max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 flex-wrap items-center gap-2 bg-black/85 px-4 py-2 text-sm text-white shadow-lg phone:top-2 phone:max-w-[calc(100%-1rem)] phone:justify-center phone:gap-x-2 phone:gap-y-1 phone:rounded-2xl phone:px-3 phone:py-1.5 phone:text-xs ${
-        seatNext || nextProfile || a.codecWarning || askTrust(a.room) ? "rounded-2xl" : "rounded-full"
+        seatNext || nextProfile || a.codecWarning || askTrust(a.room) || a.room?.role === "viewer" ? "rounded-2xl" : "rounded-full"
       }`}
       data-testid="pt-ask"
       onClick={(e) => e.stopPropagation()}
@@ -1157,11 +1216,8 @@ export function JoinAsks({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <Users size={14} />
-      <span>
-        {a.onPs5
-          ? tr("pt_asks_ps5", { name: friendName(tr, a.name) }, `${friendName(tr, a.name)} wants to play with you on a PS5`)
-          : tr("pt_asks", { name: friendName(tr, a.name) }, `${friendName(tr, a.name)} wants to play with you`)}
-      </span>
+      <span data-testid="pt-ask-line">{askLine(tr, a)}</span>
+      <ViewersTrustNote when={a.room?.role === "viewer"} onDark testId="pt-ask-overlay-viewers-trust" />
       {askTrust(a.room) && (
         // Who it is, as far as it was checked, before the host presses Let in.
         <span className="order-last flex w-full" data-testid="pt-ask-overlay-trust">
@@ -1173,11 +1229,11 @@ export function JoinAsks({
           {codecWarningText(tr, a.codecWarning)}
         </span>
       )}
-      {seatNext && <SeatNextNote name={friendName(tr, a.name)} className="order-last w-full text-xs text-white/75" />}
-      {!seatNext && nextProfile && (
+      {seat && seatNext && <SeatNextNote name={friendName(tr, a.name)} className="order-last w-full text-xs text-white/75" />}
+      {seat && !seatNext && nextProfile && (
         <ProfileNextNote name={friendName(tr, a.name)} profile={nextProfile} className="order-last w-full text-xs text-white/75" />
       )}
-      {a.room?.own && (
+      {a.room?.own && seat && (
         // The host's own device (another screen of theirs): in as Player 1.
         <button
           type="button"
@@ -1188,7 +1244,7 @@ export function JoinAsks({
           {tr("room_its_me", undefined, "It's me (Player 1)")}
         </button>
       )}
-      {a.room?.group && a.room.group > 1 ? (
+      {a.room?.group && a.room.group > 1 && seat ? (
         // Another controller of a PS5 already in: the same choice as in the panel.
         <button
           type="button"
@@ -1201,11 +1257,11 @@ export function JoinAsks({
       ) : (
         <button
           type="button"
-          className={`rounded-full px-3 py-1 text-xs font-medium ${a.room?.own ? "bg-white/15 text-white" : "bg-white text-black"}`}
+          className={`rounded-full px-3 py-1 text-xs font-medium ${a.room?.own && seat ? "bg-white/15 text-white" : "bg-white text-black"}`}
           onClick={() => void joinApi.decide(addr, a.id, true)}
           data-testid="pt-allow"
         >
-          {tr("room_let_in", undefined, "Let in")}
+          {askYesText(tr, a)}
         </button>
       )}
       <button

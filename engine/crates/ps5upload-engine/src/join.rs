@@ -84,7 +84,9 @@
 //!   player's link shows trouble ([`Party::tick_viewers`], [`TROUBLE_RTT_MS`]).
 //! * the host's views: `GET /api/join` has `viewers` (never in `guests`), `viewers_in`,
 //!   `viewers_max`, `players_trouble`, and `role` on each of `pending`; the host acts on a
-//!   viewer by `id` (`/api/join/kick`, `/seat`, `/viewer`, `/mute`).
+//!   viewer by `id` (`/api/join/kick`, `/seat`, `/viewer`, `/mute`). An ask to play whose client
+//!   lists `"viewers"` (`pending[].can_watch`) may be answered `allow: "watch"` ("Let them
+//!   watch"): the same door already passed, a viewer's place instead of a seat ([`decide_on`]).
 //!
 //! **Internet guests** ([`crate::join_net`]) carry the same messages over a WebRTC data channel
 //! labelled `"join"` instead of the socket: the guest session ([`guest_session`]) runs over
@@ -1441,6 +1443,11 @@ pub(crate) struct Meta {
 }
 
 impl Meta {
+    /// Asked to play, and may be let in to watch instead ("Let them watch"): their page or app
+    /// knows viewers, and they are not another controller of a PS5 already in.
+    fn can_watch(&self) -> bool {
+        !self.viewer && self.group.is_none() && self.caps.iter().any(|c| c == "viewers")
+    }
     fn via(&self) -> crate::join_room::Via {
         self.via.unwrap_or(crate::join_room::Via::Invite)
     }
@@ -1652,6 +1659,9 @@ pub(crate) enum Decision {
     AllowGroup,
     /// "It's me": the host's own device, let in as Player 1 (the stream's controller) when free.
     Me,
+    /// "Let them watch": someone who asked to play is let in as a viewer instead (no seat). Only
+    /// for a page or app that knows viewers; someone who asked to watch gets it as a plain Allow.
+    Watch,
     Deny,
     /// The host did not answer in time.
     NoAnswer,
@@ -2865,6 +2875,8 @@ impl Party {
                 "state": "asking",
                 // "viewer": they ask to watch ("wants to watch"), not to play.
                 "role": if a.meta.viewer { "viewer" } else { "player" },
+                // They asked to play and may be let in to watch instead (`allow: "watch"`).
+                "can_watch": a.meta.can_watch(),
                 "client_kind": a.client.kind,
                 "client_app": a.client.app,
                 "client_v": a.client.v,
@@ -5469,6 +5481,25 @@ async fn ask<S: GuestSocket>(
         // Let in to watch: a viewer's place, whatever the answer's flavour ("It's me" and "all
         // from that PS5" are about seats and controllers).
         Asked::In(_) if meta.viewer => Some(seat_viewer(&key, &console, &name, meta).await),
+        // "Let them watch": they asked to play and the host gave them a viewer's place. Their
+        // "joined" says `role: "viewer"` (the room's role, never the hello's), so their page
+        // shows no controller; `decide_on` checked that it knows viewers.
+        Asked::In(Decision::Watch) => {
+            meta.viewer = true;
+            crate::log_at!(
+                Info,
+                "together",
+                "join: ask {id} on {console}: asked to play, let in to watch"
+            );
+            Some(match seat_viewer(&key, &console, &name, meta).await {
+                // No place left after all (two answers at once): told as a viewer's refusal.
+                Admit::RefusedWith(mut v) => {
+                    v["role"] = "viewer".into();
+                    Admit::RefusedWith(v)
+                }
+                a => a,
+            })
+        }
         Asked::In(d) => {
             let me = d == Decision::Me && meta.own;
             let leader = meta.group;
@@ -5541,7 +5572,9 @@ async fn wait_for_host<S: GuestSocket>(
         Some(Decision::NoAnswer) => "no_answer",
         Some(Decision::HostStopped) => "not_playing",
         Some(Decision::Closed) => "closed",
-        Some(d @ (Decision::Allow | Decision::AllowGroup | Decision::Me)) => return Asked::In(d),
+        Some(d @ (Decision::Allow | Decision::AllowGroup | Decision::Me | Decision::Watch)) => {
+            return Asked::In(d)
+        }
     };
     Asked::Refused(serde_json::json!({"stage": "refused", "why": why}))
 }
@@ -7035,23 +7068,27 @@ pub(crate) fn internet_wanted(key: &str) -> bool {
 #[derive(serde::Deserialize)]
 pub struct DecideBody {
     id: u64,
-    /// true, false, "group" (let every player from that PS5 in) or "me" (the host's own device:
-    /// Player 1).
+    /// true, false, "group" (let every player from that PS5 in), "me" (the host's own device:
+    /// Player 1) or "watch" (they asked to play: let them in as a viewer instead).
     allow: serde_json::Value,
 }
 
-/// The host's answer as `decide` takes it: true / false, "group", "me".
+/// The host's answer as `decide` takes it: true / false, "group", "me", "watch".
 pub(crate) fn decision_from(v: &serde_json::Value) -> Option<Decision> {
     match v {
         serde_json::Value::Bool(true) => Some(Decision::Allow),
         serde_json::Value::Bool(false) => Some(Decision::Deny),
         serde_json::Value::String(s) if s == "group" => Some(Decision::AllowGroup),
         serde_json::Value::String(s) if s == "me" => Some(Decision::Me),
+        serde_json::Value::String(s) if s == "watch" => Some(Decision::Watch),
         _ => None,
     }
 }
 
-/// `POST /api/join/decide {id, allow}`: answer a guest who asks.
+/// `POST /api/join/decide {id, allow}`: answer a guest who asks. `allow: "watch"` lets someone
+/// who asked to play in as a viewer instead: 409 `old_client` (their page or app is from before
+/// viewers and would show a controller), `group` (another controller of a PS5 already in),
+/// `no_viewers` (the room takes none), `viewers_full`.
 pub async fn decide(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
@@ -7071,7 +7108,9 @@ pub async fn decide(
     let ok = match found {
         Some(console) => match decide_on(&console, b.id, d) {
             Ok(()) => true,
-            Err("not_own") => return bad(StatusCode::CONFLICT, "not_own"),
+            Err(e @ ("not_own" | "old_client" | "group" | "no_viewers" | "viewers_full")) => {
+                return bad(StatusCode::CONFLICT, e)
+            }
             Err(_) => false,
         },
         None => false,
@@ -7090,12 +7129,33 @@ pub struct PlayerBody {
 /// first answer wins: Err("already_answered") when the ask is no longer waiting (answered from
 /// PS5Upload or another app, given up, timed out).
 /// `d`: Allow, AllowGroup ("let all from that PS5 in"), Me ("It's me": only an ask from the
-/// host's own device, Err("not_own") otherwise) or Deny.
+/// host's own device, Err("not_own") otherwise), Watch ("Let them watch": Err("old_client"),
+/// "group", "no_viewers", "viewers_full" when that cannot be) or Deny.
 pub(crate) fn decide_on(addr: &str, id: u64, d: Decision) -> Result<(), &'static str> {
     let found = with_party(&host_key(addr), |p| {
         let i = p.pending.iter().position(|a| a.id == id)?;
         if d == Decision::Me && !p.pending[i].meta.own {
             return Some(Err("not_own"));
+        }
+        // "Let them watch" for someone who asked to play: only a page or app that knows viewers
+        // (an older one would be told "joined" and show a controller that does nothing), never
+        // another controller of a PS5 already in, and only while a viewer's place is free. The
+        // ask stays waiting when refused: the host can still say yes or no.
+        if d == Decision::Watch && !p.pending[i].meta.viewer {
+            let m = &p.pending[i].meta;
+            if m.group.is_some() {
+                return Some(Err("group"));
+            }
+            if !m.caps.iter().any(|c| c == "viewers") {
+                return Some(Err("old_client"));
+            }
+            let (max, n) = (p.viewers_max(), p.viewers_in() as u8);
+            if max == 0 {
+                return Some(Err("no_viewers"));
+            }
+            if n >= max {
+                return Some(Err("viewers_full"));
+            }
         }
         Some(Ok(p.pending.remove(i)))
     })

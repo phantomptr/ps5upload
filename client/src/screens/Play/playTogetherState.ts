@@ -62,6 +62,27 @@ export interface JoinGuest {
   codecWarning: CodecWarning;
   /** The room's facts about them (Play Rooms, 13.0.0): where they came from, tag, mutes. */
   room: RoomPlayer;
+  /** Their app or page knows viewers (`caps`): the host may move them to watching. */
+  canWatch: boolean;
+}
+
+/** Someone who watches and hears the game with no seat and no controller (the engine's
+ *  `viewers`). Named by `id` everywhere: they have no player number. */
+export interface JoinViewer {
+  id: number;
+  name: string;
+  status: "watching" | "paused" | "reconnecting" | "left";
+  /** Why their picture is paused: "players" (the engine, to keep the game smooth: it comes back
+   *  by itself) or "host" (until the host resumes it); null while it plays. */
+  pause: "players" | "host" | null;
+  /** The host lets them talk in the room's voice (a viewer only listens otherwise). */
+  talk: boolean;
+  /** Their app or page can take a seat without reconnecting. */
+  canPlay: boolean;
+  /** Seconds left of a dropped viewer's window to come back. */
+  reconnectingLeftS: number | null;
+  onPs5: boolean;
+  room: RoomPlayer;
 }
 
 /** A picture a guest's app said it can't show (engine join.rs `codec_warning`). */
@@ -223,7 +244,12 @@ export interface JoinHostState {
     /** The one link (null: an engine from before it, see `shareOf`). */
     share: ShareLink | null;
   } | null;
+  /** The players (never the viewers). */
   guests: JoinGuest[];
+  /** Who watches; empty from an engine before viewers. */
+  viewers: JoinViewer[];
+  /** A player's connection shows trouble now: the engine pauses viewers, newest first. */
+  playersTrouble: boolean;
   asks: JoinAsk[];
   settings: { blockSystemButtons: boolean; maxPlayers: number; streamSeat: boolean } & NetSettings;
   /** Internet guests' connections, those not in the game yet (connecting, failed) too. */
@@ -246,6 +272,8 @@ export const EMPTY_JOIN: JoinHostState = {
   open: false,
   invite: null,
   guests: [],
+  viewers: [],
+  playersTrouble: false,
   asks: [],
   settings: { blockSystemButtons: true, maxPlayers: 3, streamSeat: false, internetInvites: null, invites: null, hubUrl: "", pageBase: null, stun: [], sources: null, builtInHub: null, upnp: true, port: null, videoTrack: true, playDiscovery: true },
   netPeers: [],
@@ -413,6 +441,8 @@ export function readJoinState(v: unknown): JoinHostState {
   const guests = (Array.isArray(o.guests) ? o.guests : [])
     .filter((g): g is Record<string, unknown> => !!g && typeof g === "object")
     .filter((g) => typeof g.id === "number" || typeof g.id === "string")
+    // A viewer has no seat: never among the players, even if an engine listed one there.
+    .filter((g) => g.role !== "viewer")
     .map((g) => ({
       id: Number(g.id),
       // Empty: they gave no name, the panel says "Friend" in this app's language.
@@ -443,6 +473,7 @@ export function readJoinState(v: unknown): JoinHostState {
       onPs5: g.client_kind === "ps5",
       codecWarning: readCodecWarning(g.codec_warning),
       room: readRoomPlayer(g),
+      canWatch: Array.isArray(g.caps) && g.caps.includes("viewers"),
     }))
     .sort((a, b) => a.player - b.player);
   // Friends asking to join: the engine's `pending` (`asks` kept for an older one).
@@ -460,6 +491,8 @@ export function readJoinState(v: unknown): JoinHostState {
     open: o.open === true,
     invite,
     guests,
+    viewers: readViewers(o.viewers),
+    playersTrouble: o.players_trouble === true,
     asks,
     settings: {
       blockSystemButtons: s.block_system_buttons === true,
@@ -493,6 +526,46 @@ export function readJoinState(v: unknown): JoinHostState {
     room: readRoom(o.room),
     roomSaved: readSavedRoom(o.room_saved),
   };
+}
+
+/** The engine's `viewers` rows, oldest first as it sends them. */
+export function readViewers(v: unknown): JoinViewer[] {
+  return (Array.isArray(v) ? v : [])
+    .filter((g): g is Record<string, unknown> => !!g && typeof g === "object" && typeof (g as { id?: unknown }).id === "number")
+    .map((g) => {
+      const state = g.state;
+      const pause = g.pause === "players" || g.pause === "host" ? g.pause : null;
+      return {
+        id: g.id as number,
+        name: typeof g.name === "string" ? g.name : "",
+        // An unknown word counts as watching (never hides someone who sees the screen).
+        status:
+          state === "left" || state === "reconnecting"
+            ? state
+            : state === "paused" || g.paused === true || pause
+              ? ("paused" as const)
+              : ("watching" as const),
+        pause,
+        talk: g.talk === true,
+        canPlay: g.can_play === true,
+        reconnectingLeftS: num(g.reconnect_left_s),
+        onPs5: g.client_kind === "ps5",
+        room: readRoomPlayer(g),
+      };
+    });
+}
+
+/** Viewers who are in (watching, paused, or keeping their place while they reconnect). */
+export function viewersIn(s: Pick<JoinHostState, "viewers">): JoinViewer[] {
+  return s.viewers.filter((v) => v.status !== "left");
+}
+
+/** The seats a viewer can be given: free ones from Player 2 up to the room's size (never
+ *  Player 1, the stream's own controller). */
+export function freeSeats(size: number, taken: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let p = 2; p <= Math.max(2, Math.min(4, size)); p++) if (!taken.includes(p)) out.push(p);
+  return out;
 }
 
 /** The profile the next friend plays as (`next_profile`), or null. */
