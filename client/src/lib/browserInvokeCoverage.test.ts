@@ -91,6 +91,7 @@ const NATIVE_ONLY: Record<string, string> = {
   engine_url_set: "native: desktop sidecar URL",
   engine_diagnose: "native: inspects the desktop sidecar process and port",
   engine_restart: "native: restarts the desktop sidecar",
+  engine_running_work: "native: asked before a sidecar restart, which the browser cannot do",
   local_downloads_dir: "native: Android's public Downloads folder for the phone app's exports",
   ios_inbox_sweep: "native: clears the iPhone app's own Files-sheet copies",
   ios_inbox_release: "native: removes one of the iPhone app's own Files-sheet copies",

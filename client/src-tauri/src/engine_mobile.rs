@@ -79,6 +79,11 @@ fn log_line(text: &str) {
     let _ = crate::crash_hook::stderr_line(&format!("[engine] {text}"));
 }
 
+/// The shell's own note about the engine (desktop: into engine.log). Here the app's log.
+pub fn shell_note(text: &str) {
+    log_line(text);
+}
+
 fn set_failure(app: &AppHandle, coded: String) {
     log_line(&format!("in-app engine not answering: {coded}"));
     if let Ok(mut f) = FAILURE.lock() {

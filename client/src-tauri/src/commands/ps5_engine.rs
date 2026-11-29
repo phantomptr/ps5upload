@@ -174,10 +174,153 @@ pub async fn engine_diagnose(app: tauri::AppHandle) -> Result<JsonValue, String>
     serde_json::to_value(engine::diagnose(&app).await).map_err(|e| e.to_string())
 }
 
-/// Stop and start the engine sidecar without restarting the app. Returns its URL.
+/// One thing the engine is working on (`GET /api/activity`'s `active`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkItem {
+    pub id: String,
+    /// `upload`, `download`, `install`, `share`, or `job` (a conversion, a build…).
+    pub kind: String,
+    pub label: String,
+}
+
+/// What the engine is working on right now, asked by the shell.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct RunningWork {
+    /// The engine answered (anything) just now.
+    pub answering: bool,
+    /// Its running jobs. Empty too when it could not say (an engine from before `/api/activity`).
+    pub active: Vec<WorkItem>,
+}
+
+/// The running jobs in an `/api/activity` answer.
+fn parse_active(body: &JsonValue) -> Vec<WorkItem> {
+    let text = |v: &JsonValue, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    body.get("active")
+        .and_then(|a| a.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter(|r| r.get("id").is_some_and(|i| i.is_string()))
+                .map(|r| WorkItem {
+                    id: text(r, "id"),
+                    kind: text(r, "kind"),
+                    label: text(r, "label"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Ask the engine what it is running. Two seconds at most: this stands before a restart, and an
+/// engine that does not answer is the one a restart is for.
+pub(crate) async fn running_work() -> RunningWork {
+    // `since` past every ending: only what runs now is wanted.
+    let url = format!("{}/api/activity?since={}", engine::url(), u64::MAX);
+    let sent = http_client()
+        .get(&url)
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await;
+    match sent {
+        Ok(r) if r.status().is_success() => RunningWork {
+            answering: true,
+            active: r
+                .json::<JsonValue>()
+                .await
+                .map(|b| parse_active(&b))
+                .unwrap_or_default(),
+        },
+        Ok(_) => RunningWork {
+            answering: true,
+            active: Vec::new(),
+        },
+        Err(_) => RunningWork::default(),
+    }
+}
+
+/// What the engine is running, for the question before a restart: asked through the shell, so
+/// it is answered even while the window's own requests to the engine wait in line (#1002).
 #[tauri::command]
-pub async fn engine_restart(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn engine_running_work() -> Result<RunningWork, String> {
+    Ok(running_work().await)
+}
+
+/// The line for the engine log and the app's journal when the shell stops or starts the engine
+/// on purpose: who asked, and what was running.
+fn lifecycle_text(who: &str, action: &str, work: Option<&RunningWork>) -> String {
+    let verb = match action {
+        "restart" => "restarting the engine",
+        "stop" => "stopping the engine",
+        _ => "starting the engine",
+    };
+    let running = match work {
+        None => "running: not asked".to_string(),
+        Some(w) if !w.answering => "running: unknown (the engine did not answer)".to_string(),
+        Some(w) if w.active.is_empty() => "running: nothing".to_string(),
+        Some(w) => {
+            let kinds: Vec<&str> = w
+                .active
+                .iter()
+                .map(|i| {
+                    if i.kind.is_empty() {
+                        "job"
+                    } else {
+                        i.kind.as_str()
+                    }
+                })
+                .collect();
+            format!("running: {} ({})", w.active.len(), kinds.join(", "))
+        }
+    };
+    format!("{verb}: asked by {who}; {running}")
+}
+
+/// Who may be named as the one asking for a restart; anything else is "the app".
+fn restart_source(source: Option<&str>) -> &'static str {
+    match source {
+        Some("restart_button") => "restart button",
+        Some("settings") => "settings",
+        _ => "the app",
+    }
+}
+
+/// Record that the shell is about to stop, start or restart the engine on purpose: one line in
+/// the engine log file and one event the page puts in the app's journal, so a bug report shows
+/// who asked and whether work was running (#1002).
+pub(crate) fn note_engine_lifecycle<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    who: &str,
+    action: &str,
+    work: Option<&RunningWork>,
+) {
     use tauri::Emitter;
+    let text = lifecycle_text(who, action, work);
+    engine::shell_note(&text);
+    let _ = app.emit(
+        "ps5upload-engine-lifecycle",
+        serde_json::json!({
+            "who": who,
+            "action": action,
+            "running": work.filter(|w| w.answering).map(|w| w.active.len()),
+            "text": text,
+        }),
+    );
+}
+
+/// Stop and start the engine sidecar without restarting the app. Returns its URL. `source` is
+/// which button asked (`restart_button`, `settings`), for the log.
+#[tauri::command]
+pub async fn engine_restart(
+    app: tauri::AppHandle,
+    source: Option<String>,
+) -> Result<String, String> {
+    use tauri::Emitter;
+    let work = running_work().await;
+    note_engine_lifecycle(
+        &app,
+        restart_source(source.as_deref()),
+        "restart",
+        Some(&work),
+    );
     match engine::restart(&app).await {
         Ok(url) => {
             let url = url.to_string();
@@ -246,6 +389,73 @@ fn helper_stop_answer(status: u16, body: &str) -> Result<JsonValue, String> {
             "paths": v.get("paths").cloned().unwrap_or_else(|| serde_json::json!([])),
         })),
         None => Err(format!("engine HTTP {status}: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod engine_lifecycle_tests {
+    use super::{lifecycle_text, parse_active, restart_source, RunningWork, WorkItem};
+
+    fn job(kind: &str) -> WorkItem {
+        WorkItem {
+            id: "7".into(),
+            kind: kind.into(),
+            label: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_running_jobs_are_read_from_an_activity_answer() {
+        let body = serde_json::json!({
+            "seq": 4,
+            "active": [
+                {"id": "7", "kind": "job", "label": "", "bytes_done": 1, "bytes_total": 2},
+                {"id": "9", "kind": "upload", "label": "Astro Bot"},
+                {"kind": "upload"},
+            ],
+            "finished": [{"id": "1", "kind": "upload"}],
+        });
+        let active = parse_active(&body);
+        assert_eq!(active.len(), 2);
+        assert_eq!(active[1].kind, "upload");
+        assert_eq!(active[1].label, "Astro Bot");
+        assert!(parse_active(&serde_json::json!({"error": "no"})).is_empty());
+    }
+
+    #[test]
+    fn the_log_line_says_who_asked_and_what_was_running() {
+        let busy = RunningWork {
+            answering: true,
+            active: vec![job("job"), job("upload"), job("")],
+        };
+        assert_eq!(
+            lifecycle_text("restart button", "restart", Some(&busy)),
+            "restarting the engine: asked by restart button; running: 3 (job, upload, job)"
+        );
+        let idle = RunningWork {
+            answering: true,
+            active: vec![],
+        };
+        assert_eq!(
+            lifecycle_text("settings", "restart", Some(&idle)),
+            "restarting the engine: asked by settings; running: nothing"
+        );
+        assert_eq!(
+            lifecycle_text("data reset", "stop", Some(&RunningWork::default())),
+            "stopping the engine: asked by data reset; running: unknown (the engine did not answer)"
+        );
+        assert_eq!(
+            lifecycle_text("crash restart", "start", None),
+            "starting the engine: asked by crash restart; running: not asked"
+        );
+    }
+
+    #[test]
+    fn only_known_buttons_are_named() {
+        assert_eq!(restart_source(Some("restart_button")), "restart button");
+        assert_eq!(restart_source(Some("settings")), "settings");
+        assert_eq!(restart_source(Some("x\ninjected")), "the app");
+        assert_eq!(restart_source(None), "the app");
     }
 }
 

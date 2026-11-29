@@ -22,6 +22,7 @@ import {
 } from "../../api/tailnet";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { consoleAddr } from "../../lib/addr";
+import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { QrCode } from "../Play/PhonePads";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { TailnetProblems } from "./TailnetProblems";
@@ -64,12 +65,17 @@ export default function TailnetPanel({
   const [testUntil, setTestUntil] = useState(0);
   const [testVia, setTestVia] = useState("");
 
+  // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
+  // the read starts again when it answers.
+  const down = useConsoleKnownDown(host);
   const refresh = useCallback(async () => {
-    try {
-      setSt(await tailnetStatus(host));
-      setUnsupported(false);
-    } catch (e) {
-      if (e instanceof TailnetUnsupportedError) setUnsupported(true);
+    if (!consoleKnownDown(host)) {
+      try {
+        setSt(await tailnetStatus(host));
+        setUnsupported(false);
+      } catch (e) {
+        if (e instanceof TailnetUnsupportedError) setUnsupported(true);
+      }
     }
     try {
       setMe(await appTailnetStatus());
@@ -85,7 +91,7 @@ export default function TailnetPanel({
       if ((st?.enabled || testUntil) && !document.hidden) void refresh();
     }, 3000);
     return () => window.clearInterval(t);
-  }, [refresh, st?.enabled, testUntil]);
+  }, [refresh, st?.enabled, testUntil, down]);
 
   // While a test runs: how the engine reaches the PS5 now, and the end of the test.
   useEffect(() => {

@@ -314,6 +314,35 @@ fn log_line(args: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{args}");
 }
 
+/// The engine log file of the engine now running, for the shell's own lines ([`shell_note`]).
+static ENGINE_LOG_SINK: Mutex<Option<Arc<Mutex<EngineLog>>>> = Mutex::new(None);
+
+/// One line from the shell itself into engine.log, between the engine's own: why the shell
+/// stopped or started the engine. `log_line` alone goes to stderr, which a Windows GUI app does
+/// not have, so a bug report could not tell a restart someone asked for from the engine dying
+/// (#1002). Before the first start there is no file yet: stderr only.
+pub fn shell_note(text: &str) {
+    let line = shell_note_line(text, now_ms());
+    log_line(format_args!("{line}"));
+    let sink = ENGINE_LOG_SINK.lock().ok().and_then(|g| g.clone());
+    if let Some(sink) = sink {
+        if let Ok(mut f) = sink.lock() {
+            f.write_line(&line);
+        }
+    }
+}
+
+fn shell_note_line(text: &str, at_ms: u64) -> String {
+    format!("[shell] {at_ms} {text}")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// `ps -o ppid=,comm= -p <pid>`: the parent's pid, then the program's path (which may hold spaces).
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn parse_ps_line(line: &str) -> Option<(u32, PathBuf)> {
@@ -922,6 +951,9 @@ async fn start_unlocked(app: &AppHandle) -> Result<String> {
         .map(|d| d.join("engine.log"))
         .unwrap_or_else(|| PathBuf::from("engine.log"));
     let log_writer = open_engine_log(&log_path);
+    if let Ok(mut sink) = ENGINE_LOG_SINK.lock() {
+        *sink = log_writer.clone();
+    }
     if let Some(writer) = &log_writer {
         // Stamp a separator so successive starts in the same log are
         // visually distinct; reading the bottom of the file gives the
@@ -1064,6 +1096,11 @@ async fn start_unlocked(app: &AppHandle) -> Result<String> {
                     log_line(format_args!(
                         "[engine-watch] engine process exited (code {code:?})"
                     ));
+                    if unexpected {
+                        shell_note(&format!(
+                            "the engine process ended by itself (code {code:?}); nothing in the app asked it to stop"
+                        ));
+                    }
                     let _ = app_exit.emit("ps5upload-engine-exit", code);
                     if unexpected && !crate::exit_guard::exiting() {
                         restart_after_crash(app_exit);
@@ -1325,6 +1362,7 @@ fn restart_after_crash(app: AppHandle) {
             return;
         }
         log_line(format_args!("[engine-watch] starting the engine again"));
+        crate::commands::note_engine_lifecycle(&app, "crash restart", "start", None);
         // Boxed: start() spawned the task this runs in.
         let started: std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send>> =
             Box::pin(start(&app));
@@ -1520,6 +1558,40 @@ fn is_loopback_url(url: &str) -> bool {
             .parse::<std::net::IpAddr>()
             .map(|ip| ip.is_loopback())
             .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod shell_note_tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_line_is_tagged_and_timed() {
+        assert_eq!(
+            shell_note_line("stopping the engine", 1_700_000_000_123),
+            "[shell] 1700000000123 stopping the engine"
+        );
+        // Not a line of the engine's own: the pipe tags it as it does a panic.
+        assert!(!line_is_pre_tagged(&shell_note_line("x", 1)));
+    }
+
+    #[test]
+    fn a_note_reaches_the_engine_log_file() {
+        let dir = std::env::temp_dir().join(format!("ps5upload-shellnote-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("engine.log");
+        let _ = std::fs::remove_file(&path);
+        let before = ENGINE_LOG_SINK.lock().unwrap().clone();
+        *ENGINE_LOG_SINK.lock().unwrap() = open_engine_log(&path);
+        shell_note("stopping the engine: asked by restart button; running: 1 (job)");
+        *ENGINE_LOG_SINK.lock().unwrap() = before;
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("[shell] "), "{text}");
+        assert!(
+            text.contains("asked by restart button; running: 1 (job)"),
+            "{text}"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   BLIND_RETRY_MS,
   CONFIRM_CHECKS,
+  DOWN_SLOW_AFTER,
+  DOWN_SLOW_POLL_MS,
   ENGINE_STARTING_RETRY_MS,
   nextCheckDelay,
   STATUS_POLL_MS,
@@ -62,6 +64,18 @@ describe("nextCheckDelay", () => {
     expect(
       nextCheckDelay({ outcome: "miss", status: "up", streak: 1, transferring: true, now }),
     ).toBe(STATUS_POLL_MS);
+  });
+
+  it("asks a console that stayed unreachable less often, but never the selected one (#1002)", () => {
+    const down = { outcome: "miss", status: "down", now } as const;
+    expect(nextCheckDelay({ ...down, streak: DOWN_SLOW_AFTER - 1 })).toBe(STATUS_POLL_MS);
+    expect(nextCheckDelay({ ...down, streak: DOWN_SLOW_AFTER })).toBe(DOWN_SLOW_POLL_MS);
+    expect(nextCheckDelay({ ...down, streak: 500 })).toBe(DOWN_SLOW_POLL_MS);
+    expect(nextCheckDelay({ ...down, streak: 500, selected: true })).toBe(STATUS_POLL_MS);
+    // A wake or a network change still asks every few seconds.
+    expect(nextCheckDelay({ ...down, streak: 500, wakeUntil: now + 30_000 })).toBe(WAKE_POLL_MS);
+    // Asleep is an answer, not silence: the normal pace.
+    expect(nextCheckDelay({ outcome: "rest", status: "down", streak: 500, now })).toBe(STATUS_POLL_MS);
   });
 
   it("asks a console that was just woken every few seconds until it is up", () => {

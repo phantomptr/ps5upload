@@ -1,4 +1,5 @@
 import { getEngineUrl } from "../state/engine";
+import { heardFromEngine } from "./engineUnreachable";
 
 /**
  * Per-job telemetry (review 009 #4): the engine writes one `job_summary` for every finished,
@@ -63,7 +64,7 @@ async function getJson<T>(path: string): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${getEngineUrl()}${path}`, { signal: controller.signal });
+    const res = heardFromEngine(await fetch(`${getEngineUrl()}${path}`, { signal: controller.signal }));
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {

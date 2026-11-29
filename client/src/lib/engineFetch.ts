@@ -2,6 +2,7 @@
 // screen's spinner running for good, while the same engine state gives an error elsewhere.
 
 import { trStatic } from "./trStatic";
+import { heardFromEngine } from "./engineUnreachable";
 
 /** What a plain request to the engine may take. The desktop proxies stop at the same point. */
 export const ENGINE_TIMEOUT_MS = 60_000;
@@ -16,9 +17,9 @@ export interface EngineFetchInit extends RequestInit {
  *  its own `signal` decides itself when to give up. The limit covers the body too. */
 export async function engineFetch(url: string, init: EngineFetchInit = {}): Promise<Response> {
   const { timeoutMs = ENGINE_TIMEOUT_MS, ...rest } = init;
-  if (rest.signal) return fetch(url, rest);
+  if (rest.signal) return heardFromEngine(await fetch(url, rest));
   try {
-    return await fetch(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) });
+    return heardFromEngine(await fetch(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) }));
   } catch (e) {
     throw isTimeout(e) ? noAnswer(timeoutMs, e) : e;
   }
