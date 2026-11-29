@@ -9040,6 +9040,7 @@ rp_users_add_hint: "หากต้องการเล่นในฐานะ
 "payload_refused_tailnet": "ตอนนี้เข้าถึง PS5 เครื่องนี้ผ่าน Tailscale ซึ่งส่งเพย์โหลดไม่ได้ ให้ส่งจากเครือข่ายในบ้านของ PS5",
 "pc_answered": "ตอบกลับ",
 "pc_no_answer": "ไม่ตอบกลับ",
+"pc_not_checked": "ไม่ได้ตรวจสอบขณะที่ตัวช่วยกำลังเริ่ม",
 "pc_device_builtin_connecting": "อุปกรณ์นี้: Tailscale ของ PS5Upload เองกำลังเชื่อมต่อ",
 "pc_device_builtin_on": "อุปกรณ์นี้: Tailscale ของ PS5Upload เองเปิดอยู่",
 "pc_device_builtin_paused": "อุปกรณ์นี้: Tailscale ของ PS5Upload เองหยุดชั่วคราว",

@@ -9049,6 +9049,7 @@ rp_users_add_hint: "Pour jouer aussi avec un autre utilisateur, connectez-vous �
 "payload_refused_tailnet": "Cette PS5 est jointe via Tailscale en ce moment, qui ne transporte pas les payloads. Envoyez-le depuis le réseau domestique de la PS5.",
 "pc_answered": "répond",
 "pc_no_answer": "pas de réponse",
+"pc_not_checked": "non vérifié pendant le démarrage de l'assistant",
 "pc_device_builtin_connecting": "Cet appareil : le Tailscale intégré de PS5Upload se connecte.",
 "pc_device_builtin_on": "Cet appareil : le Tailscale intégré de PS5Upload est activé.",
 "pc_device_builtin_paused": "Cet appareil : le Tailscale intégré de PS5Upload est en pause.",

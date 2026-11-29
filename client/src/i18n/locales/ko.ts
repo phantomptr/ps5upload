@@ -9050,6 +9050,7 @@ rp_users_add_hint: "다른 사용자로도 플레이하려면 PS5에서 그 사�
 "payload_refused_tailnet": "지금 이 PS5에는 Tailscale로 연결되어 있는데, Tailscale로는 페이로드를 보낼 수 없습니다. PS5의 집 네트워크에서 보내세요.",
 "pc_answered": "응답함",
 "pc_no_answer": "응답 없음",
+"pc_not_checked": "헬퍼가 시작되는 동안 확인하지 않음",
 "pc_device_builtin_connecting": "이 기기: PS5Upload 자체 Tailscale이 연결 중입니다.",
 "pc_device_builtin_on": "이 기기: PS5Upload 자체 Tailscale이 켜져 있습니다.",
 "pc_device_builtin_paused": "이 기기: PS5Upload 자체 Tailscale이 일시정지되었습니다.",

@@ -9042,6 +9042,7 @@ rp_users_add_hint: "Untuk bermain juga sebagai pengguna lain, masuk ke pengguna 
 "payload_refused_tailnet": "PS5 ini sedang dijangkau lewat Tailscale, yang tidak membawa payload. Kirim dari jaringan rumah PS5.",
 "pc_answered": "menjawab",
 "pc_no_answer": "tidak ada jawaban",
+"pc_not_checked": "tidak diperiksa selama helper dimulai",
 "pc_device_builtin_connecting": "Perangkat ini: Tailscale bawaan PS5Upload sedang menyambung.",
 "pc_device_builtin_on": "Perangkat ini: Tailscale bawaan PS5Upload aktif.",
 "pc_device_builtin_paused": "Perangkat ini: Tailscale bawaan PS5Upload dijeda.",

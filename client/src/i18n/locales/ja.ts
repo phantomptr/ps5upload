@@ -9052,6 +9052,7 @@ rp_users_add_hint: "別のユーザーでもプレイするには、PS5 でそ�
 "payload_refused_tailnet": "この PS5 には現在 Tailscale 経由で接続していますが、Tailscale ではペイロードを送れません。PS5 の自宅のネットワークから送ってください。",
 "pc_answered": "応答あり",
 "pc_no_answer": "応答なし",
+"pc_not_checked": "ヘルパーの起動中は確認しません",
 "pc_device_builtin_connecting": "このデバイス：PS5Upload 内蔵の Tailscale が接続中です。",
 "pc_device_builtin_on": "このデバイス：PS5Upload 内蔵の Tailscale がオンです。",
 "pc_device_builtin_paused": "このデバイス：PS5Upload 内蔵の Tailscale は一時停止中です。",

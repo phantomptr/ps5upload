@@ -410,6 +410,11 @@ fn probe_and_score_accum(accum: BTreeMap<String, CandidateAccumulator>) -> Vec<D
 
 /// Did the OS accept a connection? Refused and timed out both read as closed.
 fn tcp_probe(ip: IpAddr, port: u16) -> bool {
+    // #1006: a console being sent a helper (or a minute after) keeps what its send learned: the
+    // loader took it (or, unknown, was there a moment ago). Its loader is not connected to.
+    if let Some(q) = crate::loader_gate::held(&ip.to_string(), port, "network scan") {
+        return q.loader_answered.unwrap_or(true);
+    }
     crate::loader_gate::note_connect(&ip.to_string(), port, "network scan");
     TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
 }
@@ -578,6 +583,39 @@ fn score(
 mod tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr};
+
+    /// #1006: the network scan does not connect to the loader of a console being sent a helper
+    /// or a minute after; it keeps what the send learned. After the window it looks again.
+    #[test]
+    fn the_scan_leaves_a_settling_loader_alone() {
+        use crate::loader_gate::TestLoader;
+        let loader = TestLoader::start();
+        let ip: IpAddr = TestLoader::HOST.parse().unwrap();
+        loader.sent_helper();
+        assert!(tcp_probe(ip, loader.port), "the loader took the helper");
+        assert_eq!(loader.connections(), 0);
+        // The port checks, too.
+        let p = crate::payload_lifecycle::probe_port(TestLoader::HOST, loader.port, PROBE_TIMEOUT);
+        assert_eq!(p, Err(crate::loader_gate::NOT_CHECKED.to_string()));
+        let addr = crate::payload_lifecycle::join_host_port(TestLoader::HOST, loader.port);
+        assert!(!crate::payload_lifecycle::port_is_open(
+            &addr,
+            PROBE_TIMEOUT
+        ));
+        assert_eq!(
+            loader.connections(),
+            0,
+            "nothing touched the loader in the window"
+        );
+        loader.settled();
+        assert!(tcp_probe(ip, loader.port));
+        assert!(
+            crate::payload_lifecycle::probe_port(TestLoader::HOST, loader.port, PROBE_TIMEOUT)
+                .is_ok()
+        );
+        assert!(crate::payload_lifecycle::port_is_open(&addr, PROBE_TIMEOUT));
+        assert_eq!(loader.connections(), 3);
+    }
 
     #[test]
     fn a_listening_port_probes_open_and_a_closed_one_does_not() {

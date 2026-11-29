@@ -8993,6 +8993,7 @@ rp_users_add_hint: "若也想以其他用户游玩，请在 PS5 上登录该用�
 "payload_refused_tailnet": "这台 PS5 目前通过 Tailscale 连接，而 Tailscale 无法传送有效负载。请在 PS5 所在的家庭网络中发送。",
 "pc_answered": "有响应",
 "pc_no_answer": "无响应",
+"pc_not_checked": "助手启动期间不检查",
 "pc_device_builtin_connecting": "这台设备：PS5Upload 自带的 Tailscale 正在连接。",
 "pc_device_builtin_on": "这台设备：PS5Upload 自带的 Tailscale 已开启。",
 "pc_device_builtin_paused": "这台设备：PS5Upload 自带的 Tailscale 已暂停。",

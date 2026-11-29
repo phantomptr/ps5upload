@@ -9311,6 +9311,7 @@ rp_users_add_hint: "برای بازی به‌عنوان کاربری دیگر ن
 "payload_refused_tailnet": "الان از طریق Tailscale به این PS5 دسترسی دارید که payload را منتقل نمی‌کند. آن را از شبکهٔ خانگی PS5 بفرستید.",
 "pc_answered": "پاسخ می‌دهد",
 "pc_no_answer": "بدون پاسخ",
+"pc_not_checked": "هنگام راه‌اندازی کمک‌یار بررسی نشد",
 "pc_device_builtin_connecting": "این دستگاه: Tailscale خود PS5Upload در حال اتصال است.",
 "pc_device_builtin_on": "این دستگاه: Tailscale خود PS5Upload روشن است.",
 "pc_device_builtin_paused": "این دستگاه: Tailscale خود PS5Upload متوقف شده است.",

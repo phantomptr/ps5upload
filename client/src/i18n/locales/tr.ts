@@ -9040,6 +9040,7 @@ rp_users_add_hint: "Başka bir kullanıcıyla da oynamak için PS5'te o kullanı
 "payload_refused_tailnet": "Bu PS5'e şu anda Tailscale üzerinden ulaşılıyor ve Tailscale yük taşımıyor. Yükü PS5'in ev ağından gönderin.",
 "pc_answered": "yanıt veriyor",
 "pc_no_answer": "yanıt yok",
+"pc_not_checked": "yardımcı başlarken denetlenmedi",
 "pc_device_builtin_connecting": "Bu cihaz: PS5Upload'un kendi Tailscale'i bağlanıyor.",
 "pc_device_builtin_on": "Bu cihaz: PS5Upload'un kendi Tailscale'i açık.",
 "pc_device_builtin_paused": "Bu cihaz: PS5Upload'un kendi Tailscale'i duraklatıldı.",

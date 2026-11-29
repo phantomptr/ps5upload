@@ -9447,6 +9447,7 @@ rp_users_add_hint: "To play as another user too, sign in to that user on the PS5
 "payload_refused_tailnet": "This PS5 is reached through Tailscale right now, which doesn't carry payloads. Send it from the PS5's home network.",
 "pc_answered": "answers",
 "pc_no_answer": "no answer",
+"pc_not_checked": "not checked while the helper starts",
 "pc_device_builtin_connecting": "This device: PS5Upload's own Tailscale is connecting.",
 "pc_device_builtin_on": "This device: PS5Upload's own Tailscale is on.",
 "pc_device_builtin_paused": "This device: PS5Upload's own Tailscale is paused.",

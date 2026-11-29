@@ -9325,6 +9325,7 @@ rp_users_add_hint: "Ha másik felhasználóként is játszanál, jelentkezz be a
 "payload_refused_tailnet": "Ezt a PS5-öt most a Tailscale-en keresztül éri el az app, és az nem visz át payloadokat. Küldd a PS5 otthoni hálózatáról.",
 "pc_answered": "válaszol",
 "pc_no_answer": "nincs válasz",
+"pc_not_checked": "nincs ellenőrizve, amíg a segédprogram indul",
 "pc_device_builtin_connecting": "Ez az eszköz: a PS5Upload saját Tailscale-je csatlakozik.",
 "pc_device_builtin_on": "Ez az eszköz: a PS5Upload saját Tailscale-je be van kapcsolva.",
 "pc_device_builtin_paused": "Ez az eszköz: a PS5Upload saját Tailscale-je szünetel.",

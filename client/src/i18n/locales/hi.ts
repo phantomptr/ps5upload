@@ -9047,6 +9047,7 @@ rp_users_add_hint: "किसी दूसरे उपयोगकर्ता 
 "payload_refused_tailnet": "यह PS5 अभी Tailscale के ज़रिए जुड़ा है, जो पेलोड नहीं ले जाता। इसे PS5 के होम नेटवर्क से भेजें।",
 "pc_answered": "जवाब देता है",
 "pc_no_answer": "कोई जवाब नहीं",
+"pc_not_checked": "हेल्पर शुरू होते समय जाँचा नहीं गया",
 "pc_device_builtin_connecting": "यह डिवाइस: PS5Upload का अपना Tailscale कनेक्ट हो रहा है।",
 "pc_device_builtin_on": "यह डिवाइस: PS5Upload का अपना Tailscale चालू है।",
 "pc_device_builtin_paused": "यह डिवाइस: PS5Upload का अपना Tailscale रुका हुआ है।",

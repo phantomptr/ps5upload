@@ -9033,6 +9033,7 @@ rp_users_add_hint: "অন্য ব্যবহারকারী হিসে�
 "payload_refused_tailnet": "এই PS5-এ এখন Tailscale দিয়ে পৌঁছানো হচ্ছে, যা পেলোড বহন করে না। PS5-এর হোম নেটওয়ার্ক থেকে পাঠান।",
 "pc_answered": "সাড়া দেয়",
 "pc_no_answer": "সাড়া নেই",
+"pc_not_checked": "হেল্পার চালু হওয়ার সময় পরীক্ষা করা হয়নি",
 "pc_device_builtin_connecting": "এই ডিভাইস: PS5Upload-এর নিজের Tailscale সংযোগ হচ্ছে।",
 "pc_device_builtin_on": "এই ডিভাইস: PS5Upload-এর নিজের Tailscale চালু আছে।",
 "pc_device_builtin_paused": "এই ডিভাইস: PS5Upload-এর নিজের Tailscale বিরতিতে আছে।",

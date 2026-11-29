@@ -280,6 +280,10 @@ pub fn join_host_port(host: &str, port: u16) -> String {
 /// desktop client's `dpi_ensure` uses, and it must stay cheap because the
 /// install cascade calls it before and after loading the daemon.
 pub fn port_is_open(addr: &str, timeout: Duration) -> bool {
+    // #1006: never the loader of a console being sent a helper, or a minute after: not checked.
+    if crate::loader_gate::held_addr(addr, "port check").is_some() {
+        return false;
+    }
     let Ok(targets) = resolve_connect_targets(addr) else {
         return false;
     };
@@ -301,6 +305,11 @@ pub fn port_is_open(addr: &str, timeout: Duration) -> bool {
 /// borrow the engine's — and the engine is the better prober anyway, since
 /// it sits on the console's LAN while the browser may not.
 pub fn probe_port(host: &str, port: u16, timeout: Duration) -> Result<(), String> {
+    // #1006: never the loader of a console being sent a helper, or a minute after. The answer is
+    // `loader_gate::NOT_CHECKED`, which callers show as "not checked", never as "closed".
+    if crate::loader_gate::held(host, port, "port check").is_some() {
+        return Err(crate::loader_gate::NOT_CHECKED.to_string());
+    }
     let addr = join_host_port(host, port);
     let targets = resolve_connect_targets(&addr).map_err(|e| format!("resolve {host}: {e}"))?;
     if targets.is_empty() {

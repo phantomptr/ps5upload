@@ -9033,6 +9033,7 @@ rp_users_add_hint: "للعب باسم مستخدم آخر أيضًا، سجّل 
 "payload_refused_tailnet": "يُوصَل إلى جهاز PS5 هذا الآن عبر Tailscale، وهو لا ينقل الحمولات. أرسلها من الشبكة المنزلية لجهاز PS5.",
 "pc_answered": "يستجيب",
 "pc_no_answer": "لا استجابة",
+"pc_not_checked": "لم يُفحص أثناء بدء المساعد",
 "pc_device_builtin_connecting": "هذا الجهاز: Tailscale الخاص بـ PS5Upload يتصل.",
 "pc_device_builtin_on": "هذا الجهاز: Tailscale الخاص بـ PS5Upload مشغّل.",
 "pc_device_builtin_paused": "هذا الجهاز: Tailscale الخاص بـ PS5Upload متوقف مؤقتًا.",

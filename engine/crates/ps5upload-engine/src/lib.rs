@@ -13096,6 +13096,13 @@ async fn ps5_port_check(Query(q): Query<PortCheckQuery>) -> impl IntoResponse {
             StatusCode::OK,
             Json(serde_json::json!({ "open": true, "error": null, "via": via })),
         ),
+        // #1006: the loader of a console being sent a helper (or a minute after) is not
+        // connected to. Answered as the app's own port check answers it: not looked at, not
+        // closed (`checked: false`), so nothing reads it as "no loader".
+        Ok((Err(e), via)) if e == ps5upload_core::loader_gate::NOT_CHECKED => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "open": true, "checked": false, "error": e, "via": via })),
+        ),
         Ok((Err(e), via)) => (
             StatusCode::OK,
             Json(serde_json::json!({ "open": false, "error": e, "via": via })),

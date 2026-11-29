@@ -9035,6 +9035,7 @@ rp_users_add_hint: "Để chơi bằng cả người dùng khác, hãy đăng nh
 "payload_refused_tailnet": "PS5 này hiện được kết nối qua Tailscale, mà Tailscale không truyền payload. Hãy gửi từ mạng nhà của PS5.",
 "pc_answered": "có phản hồi",
 "pc_no_answer": "không phản hồi",
+"pc_not_checked": "không kiểm tra trong lúc trình trợ giúp khởi động",
 "pc_device_builtin_connecting": "Thiết bị này: Tailscale riêng của PS5Upload đang kết nối.",
 "pc_device_builtin_on": "Thiết bị này: Tailscale riêng của PS5Upload đang bật.",
 "pc_device_builtin_paused": "Thiết bị này: Tailscale riêng của PS5Upload đang tạm dừng.",

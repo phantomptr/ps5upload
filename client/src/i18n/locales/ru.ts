@@ -8987,6 +8987,7 @@ rp_users_add_hint: "Чтобы играть и за другого пользо�
 "payload_refused_tailnet": "Сейчас связь с этой PS5 идёт через Tailscale, а он не передаёт полезные нагрузки. Отправьте её из домашней сети PS5.",
 "pc_answered": "отвечает",
 "pc_no_answer": "нет ответа",
+"pc_not_checked": "не проверяется, пока запускается помощник",
 "pc_device_builtin_connecting": "Это устройство: встроенный Tailscale PS5Upload подключается.",
 "pc_device_builtin_on": "Это устройство: встроенный Tailscale PS5Upload включён.",
 "pc_device_builtin_paused": "Это устройство: встроенный Tailscale PS5Upload приостановлен.",

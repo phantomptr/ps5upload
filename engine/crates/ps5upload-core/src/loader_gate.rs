@@ -113,6 +113,34 @@ impl Drop for HelperSend {
     }
 }
 
+/// What a check of the loader port says when it was held back: not looked at, and why. The
+/// client says the same (helperSendGate.ts `LOADER_NOT_CHECKED`).
+pub const NOT_CHECKED: &str = "not checked: a helper is being sent or is still starting";
+
+/// Whether a plain connection to `host:port` must not be opened now: it is the loader port of a
+/// console that is being sent a helper or was less than [`SETTLE`] ago. Every engine path that
+/// connects to the loader asks this first (the port checks, the health scan, the Connection
+/// check, the network scan); a held one is logged instead of made. `purpose` as for
+/// [`note_connect`].
+pub fn held(host: &str, port: u16, purpose: &str) -> Option<Quiet> {
+    if port != crate::payload_lifecycle::PS5_LOADER_PORT && !test_loader_ports().contains(&port) {
+        return None;
+    }
+    let q = quiet(host)?;
+    crate::core_log!(
+        "loader port: not connecting to {}:{port} ({purpose}): {}",
+        crate::events::console_host(host),
+        q.why()
+    );
+    Some(q)
+}
+
+/// [`held`] for a `host:port` address.
+pub fn held_addr(addr: &str, purpose: &str) -> Option<Quiet> {
+    let (host, port) = addr.trim().rsplit_once(':')?;
+    held(host, port.parse::<u16>().ok()?, purpose)
+}
+
 /// Writes one log line for a connection the engine is about to open to a console's loader port.
 /// Any other port is not logged. `purpose` is a few plain words ("send helper", "loader check").
 pub fn note_connect(host: &str, port: u16, purpose: &str) {
@@ -132,6 +160,66 @@ pub fn note_connect_addr(addr: &str, purpose: &str) {
         .and_then(|(_, p)| p.parse::<u16>().ok());
     if let Some(port) = port {
         note_connect(addr, port, purpose);
+    }
+}
+
+fn test_loader_ports() -> MutexGuard<'static, Vec<u16>> {
+    static P: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Test seam: `port` (a test's own loader stand-in, on a port only it uses) is gated like the
+/// loader port, so a test can count the connections a held check would have made.
+#[doc(hidden)]
+pub fn tests_gate_port(port: u16) {
+    test_loader_ports().push(port);
+}
+
+/// Test seam: a loader stand-in on `[::1]` (a host no other test sends to) that counts the
+/// connections it is given. Its port is gated like the loader's ([`tests_gate_port`]).
+#[doc(hidden)]
+pub struct TestLoader {
+    pub port: u16,
+    accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[doc(hidden)]
+impl TestLoader {
+    pub const HOST: &'static str = "::1";
+
+    pub fn start() -> Self {
+        let l = std::net::TcpListener::bind("[::1]:0").expect("IPv6 loopback");
+        let port = l.local_addr().expect("local addr").port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || loop {
+            // A probe resets its connection at once; accepting one already reset can fail, or
+            // trip an assertion in the standard library on macOS. Every way out of accept is a
+            // connection that arrived.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.accept()));
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        tests_gate_port(port);
+        Self { port, accepted }
+    }
+
+    /// Connections taken so far, after a moment for any in flight to be accepted.
+    pub fn connections(&self) -> usize {
+        std::thread::sleep(Duration::from_millis(150));
+        self.accepted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// A helper send that reached the loader just ended: the quiet window is open.
+    pub fn sent_helper(&self) {
+        let mut s = begin_helper_send(Self::HOST);
+        s.reached_console(true);
+    }
+
+    /// The quiet window is over.
+    pub fn settled(&self) {
+        tests_age_last_send(Self::HOST, SETTLE + Duration::from_secs(1));
     }
 }
 
