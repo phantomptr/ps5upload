@@ -20,7 +20,3 @@ export interface CryptoAddress {
 }
 
 export const CRYPTO: readonly CryptoAddress[] = support.crypto as CryptoAddress[];
-
-/** Ko-fi, and the website's Thanks section (more ways, the name wall). */
-export const KOFI_URL: string = support.kofi;
-export const THANKS_PAGE_URL: string = support.thanks_page;

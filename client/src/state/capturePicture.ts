@@ -261,11 +261,3 @@ useRemotePlayStore.subscribe((s, prev) => {
   if (s.prefs.volume !== prev.prefs.volume || s.prefs.muted !== prev.prefs.muted) applyVolume(sound);
   sync();
 });
-
-/** Test hook. */
-export function resetCaptureForTest(): void {
-  current = "";
-  seq++;
-  shown = null;
-  if (useCaptureStore.getState().media || sound) release();
-}

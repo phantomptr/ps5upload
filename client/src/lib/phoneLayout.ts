@@ -5,10 +5,6 @@ import { useSyncExternalStore } from "react";
 export const PHONE_LAYOUT_QUERY =
   "not all and (min-width: 40rem), (pointer: coarse) and (max-height: 520px)";
 
-/** Where the app shell shows its phone top bar (below `md`, AppShell) instead of the row beside
- *  the sidebar. */
-export const PHONE_TOP_BAR_QUERY = "(max-width: 767.98px)";
-
 function watch(query: string) {
   return {
     subscribe(onChange: () => void): () => void {
@@ -21,7 +17,6 @@ function watch(query: string) {
   };
 }
 const phoneLayout = watch(PHONE_LAYOUT_QUERY);
-const phoneTopBar = watch(PHONE_TOP_BAR_QUERY);
 
 /** True while the phone layout is on show (the `phone:` variant), live. */
 export function usePhoneLayout(): boolean {
@@ -37,9 +32,4 @@ export function useMediaQuery(query: string): boolean {
     watchers.set(query, w);
   }
   return useSyncExternalStore(w.subscribe, w.snapshot, () => false);
-}
-
-/** True while the shell's phone top bar is on show (below `md`), live. */
-export function usePhoneTopBar(): boolean {
-  return useSyncExternalStore(phoneTopBar.subscribe, phoneTopBar.snapshot, () => false);
 }

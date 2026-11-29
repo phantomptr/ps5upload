@@ -84,11 +84,6 @@ export function sendInFlight(host: string): boolean {
   return inFlight.has(consoleKey(host));
 }
 
-/** Who started the send running now, or null. */
-export function sendInFlightMode(host: string): "auto" | "explicit" | null {
-  return inFlight.get(consoleKey(host))?.mode ?? null;
-}
-
 /** Whether a failed send got past the connection to the loader, so the console may have (some of)
  *  the helper: the engine's (core payload_lifecycle) words for a stream that broke once the loader
  *  had taken it. Anything else (never reached, no helper to send, a refusal) is no send. */

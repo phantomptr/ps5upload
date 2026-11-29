@@ -165,9 +165,6 @@ export type KnockStage =
   | { kind: "timeout" }
   | { kind: "failed" };
 
-/** How long a knock waits for the host's answer (the engine's ASK_WAIT). */
-export const KNOCK_WAIT_MS = 90_000;
-
 /** The next stage from a reply. */
 export function knockStep(stage: KnockStage, r: KnockReply, now: number): KnockStage {
   switch (r.kind) {
