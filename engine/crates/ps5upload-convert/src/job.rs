@@ -655,8 +655,15 @@ fn open_up(_root: &Path) -> u64 {
 
 /// Removes what a stopped or failed build of `dest` left: the names the helper also cleans up.
 /// A `.partial` folder only when it carries the build's marker.
+///
+/// Not an output the build finished and kept on purpose: one written and checked that could
+/// not be given its name, or a package written to its end whose read-back could not run. The
+/// failure says it is kept and what to do with it; removing it here threw the work away.
 fn remove_leftovers(dest: &Path) {
     let partial = folder_build::partial_of(dest);
+    if kept_on_purpose(&partial) {
+        return;
+    }
     if partial.is_dir() {
         if folder_build::is_our_partial_dir(&partial) {
             let _ = std::fs::remove_dir_all(&partial);
@@ -665,6 +672,11 @@ fn remove_leftovers(dest: &Path) {
         let _ = safe_write::remove_file(&partial);
     }
     image_build::remove_checkpoint(&partial);
+}
+
+/// The build left `partial` there deliberately (see [`remove_leftovers`]).
+fn kept_on_purpose(partial: &Path) -> bool {
+    ps5upload_fpkg::finish::is_kept(partial)
 }
 
 /// Why a build failed, as a cause token: stopped, a drive gone, no room, else a plain failure.
@@ -1087,6 +1099,17 @@ fn build_pkg(
         }
         // A sync that failed raised the cancel flag; its error is the cause, not "cancelled".
         (_, Err(e)) => Err(fail(format!("the drive did not save the package: {e}"))),
+        // The builder removes what it gives up on. A package still there after a failure that
+        // was not a stop is one it wrote to its end and could not read back: kept, as its
+        // message says.
+        (Err(e), Ok(_))
+            if !cancel.load(Ordering::Relaxed)
+                && ps5upload_fpkg::verify::written_in_full(&folder_build::partial_of(
+                    &plan.dest,
+                )) =>
+        {
+            Err(failure(e.to_string(), false, plan))
+        }
         (Err(e), Ok(_)) => Err(fail(e.to_string())),
     }
 }
@@ -1207,6 +1230,26 @@ fn run_with(dir: &Path, hook: &mut dyn FnMut(&str)) -> std::io::Result<i32> {
 mod tests {
     use super::*;
     use crate::testing::{game_folder, TempDir};
+
+    /// An output that is finished and checked but could not be given its name is said to be
+    /// kept, and is: the cleanup after the failure leaves it. Any other leftover goes.
+    #[test]
+    fn an_output_kept_on_purpose_survives_the_cleanup() {
+        let tmp = TempDir::new("kept-output");
+        let dest = tmp.0.join("game.exfat");
+        let partial = folder_build::partial_of(&dest);
+        std::fs::write(&partial, b"a whole image").unwrap();
+        let said = ps5upload_fpkg::finish::kept_message(&partial, &dest, &"read-only drive");
+        assert!(said.contains("kept"), "{said}");
+        remove_leftovers(&dest);
+        assert!(partial.is_file(), "the kept output was removed");
+
+        let other = tmp.0.join("other.exfat");
+        let other_partial = folder_build::partial_of(&other);
+        std::fs::write(&other_partial, b"half an image").unwrap();
+        remove_leftovers(&other);
+        assert!(!other_partial.exists());
+    }
 
     fn status(dir: &Path) -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap()

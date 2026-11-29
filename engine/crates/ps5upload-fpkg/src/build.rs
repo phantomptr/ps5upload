@@ -1066,15 +1066,17 @@ fn build_mode(
     if !report.ok() {
         return format_err(format!("the built package failed verification:\n{report}"));
     }
+    // Written and verified: from here the `.partial` is never removed. A rename that still
+    // fails after its retries leaves it for the user to rename, and so does a file that took
+    // the name while the package was being made (hours of work are not thrown away for it).
+    leftover.keep();
     if final_path.exists() {
-        return format_err(format!(
-            "output appeared during conversion: {}",
-            final_path.display()
+        return format_err(crate::finish::kept_message(
+            &partial,
+            &final_path,
+            &"a file with that name appeared during the conversion",
         ));
     }
-    // Written and verified: from here the `.partial` is never removed. A rename that still
-    // fails after its retries leaves it for the user to rename.
-    leftover.keep();
     if let Err(e) = crate::finish::rename(&partial, &final_path) {
         return format_err(crate::finish::kept_message(&partial, &final_path, &e));
     }
