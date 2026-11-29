@@ -1091,11 +1091,17 @@ mod tests {
         assert!(loader_gate::quiet(host).is_none());
         drop(busy);
 
-        // The loader takes the connection and drops it with a reset mid-image.
+        // The loader takes the connection and drops it with a reset mid-image. It reads some of
+        // the image first: a reset right after its accept can reach this side before its connect
+        // has returned, and that connect then fails ("refused") with nothing sent, which is
+        // rightly no send at all (it was this test's 1 in 20 failure).
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let drops = std::thread::spawn(move || {
-            let (s, _) = l.accept().unwrap();
+            use std::io::Read;
+            let (mut s, _) = l.accept().unwrap();
+            let mut some = [0u8; 64 * 1024];
+            s.read_exact(&mut some).unwrap();
             pl::abort_with_rst(&s);
         });
         let image = vec![0x5au8; 24 * 1024 * 1024];
