@@ -1049,7 +1049,8 @@ async function extractArchive(archive: string, outputDir: string | undefined, pa
   const { job_id } = await fpkg.extract(archive, outputDir, password, ...(free ? [true as const] : []));
   follow(job_id, "extract");
   for (;;) {
-    const s = await readWithRetries(() => jobStatus(job_id));
+    // As patient as a build's poll: the unpack goes on in the engine whether it answers or not.
+    const s = await readWithRetries(() => jobStatus(job_id), undefined, LOST_AFTER_MS);
     if (running()?.jobId === job_id) markPaused(s.status === "running" && s.paused === true);
     if (s.status === "done") return s.dest ?? "";
     if (s.status === "failed") {

@@ -437,6 +437,18 @@ export default function WorkshopScreen() {
   const [freeArchiveFor, setFreeArchiveFor] = useState<{ src: string; game: "folder" | "image" } | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
+  // Stop, saying so when the engine could not be told: the run goes on, and a press that did
+  // nothing and said nothing looked like the app had hung.
+  const stopRun = () =>
+    void cancel().catch((e: unknown) =>
+      setError(
+        tr(
+          "engine_job_cancel_failed",
+          { msg: e instanceof Error ? e.message : String(e) },
+          "Couldn't stop it: {msg}. It is still running; try again.",
+        ),
+      ),
+    );
   const [deleteArmed, setDeleteArmed] = useState(false);
   const disarm = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canBrowse = !isIOS() || !isTauriEnv();
@@ -1486,12 +1498,12 @@ export default function WorkshopScreen() {
               // One way to make a .ffpfsc: the level chosen, numbered when the name is taken.
               void buildImage(src, out.outputDir, true, imageFormatOf(src), undefined, undefined, undefined, out.keepBoth);
             }}
-            onCancel={() => void cancel()}
+            onCancel={stopRun}
             onCancelAndStop={
               queueRunning && queueItems.some((i) => i.status === "pending")
                 ? () => {
                     useConvertQueue.getState().holdNext();
-                    void cancel();
+                    stopRun();
                   }
                 : undefined
             }

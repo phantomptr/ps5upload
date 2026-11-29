@@ -978,12 +978,42 @@ let watchingTransfers = false;
 async function watchTransfers() {
   if (watchingTransfers) return;
   watchingTransfers = true;
-  const [{ useUploadQueueStore }, { useTransferStore }] = await Promise.all([
+  const [
+    { useUploadQueueStore },
+    { useTransferStore },
+    { useTaskStore },
+    { useRemotePlayStore },
+    { useJoinStore },
+    { useGoLiveStore },
+    { isLive },
+  ] = await Promise.all([
     import("./uploadQueue"),
     import("./transfer"),
+    import("./tasks"),
+    import("./remotePlay"),
+    import("./joinSession"),
+    import("./goLive"),
+    import("../lib/goLive"),
   ]);
   useUploadQueueStore.subscribe(() => void syncInstallOnQuit());
   useTransferStore.subscribe(() => void syncInstallOnQuit());
+  // Everything else `appIdle` asks about. Without these, an update downloaded while a stream, a
+  // friend's game, a broadcast or a task was going stayed unarmed after it ended: quitting did
+  // not install it. Only when the answer may have changed: these stores change many times a
+  // second while something runs.
+  useTaskStore.subscribe((s, prev) => {
+    if (s.tasks !== prev.tasks && busyTasks(s.tasks) !== busyTasks(prev.tasks)) void syncInstallOnQuit();
+  });
+  useRemotePlayStore.subscribe((s, prev) => {
+    if (!s.stream !== !prev.stream) void syncInstallOnQuit();
+  });
+  useJoinStore.subscribe((s, prev) => {
+    if (s.session !== prev.session || s.session?.snapshot.stage.kind !== prev.session?.snapshot.stage.kind)
+      void syncInstallOnQuit();
+  });
+  useGoLiveStore.subscribe((s, prev) => {
+    if (isLive(s.status?.live) !== isLive(prev.status?.live)) void syncInstallOnQuit();
+  });
 }
 
 async function syncInstallOnQuit(): Promise<void> {

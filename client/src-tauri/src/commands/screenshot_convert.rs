@@ -263,16 +263,23 @@ fn run_with_deadline(
     all(target_os = "windows", target_arch = "aarch64")
 )))]
 pub fn child_mode() -> bool {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) != Some(CHILD_ARG) || !(4..=5).contains(&args.len()) {
+    // `args_os`: this runs first thing in every launch, and `args()` panics on an argument that
+    // is not valid Unicode (a file with such a name opened with the app, on Linux), so the app
+    // never started.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if !is_child_launch(&args) {
         return false;
     }
-    let mode = desktop::Mode::parse(args.get(4).map(String::as_str));
-    let result = std::fs::read(&args[2])
-        .map_err(|e| format!("read {}: {e}", args[2]))
+    let mode = desktop::Mode::parse(args.get(4).and_then(|a| a.to_str()));
+    let (src, dst) = (
+        std::path::Path::new(&args[2]),
+        std::path::Path::new(&args[3]),
+    );
+    let result = std::fs::read(src)
+        .map_err(|e| format!("read {}: {e}", src.display()))
         .and_then(|bytes| desktop::convert_jxr_to_png(&bytes, mode))
         .and_then(|png| {
-            std::fs::write(&args[3], png).map_err(|e| format!("write {}: {e}", args[3]))
+            std::fs::write(dst, png).map_err(|e| format!("write {}: {e}", dst.display()))
         });
     match result {
         Ok(()) => std::process::exit(0),
@@ -282,6 +289,16 @@ pub fn child_mode() -> bool {
             std::process::exit(1)
         }
     }
+}
+
+/// `<exe> CHILD_ARG <src> <dst> [mode]`: this launch is the one-shot decoder.
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_os = "windows", target_arch = "aarch64")
+)))]
+fn is_child_launch(args: &[std::ffi::OsString]) -> bool {
+    args.get(1).and_then(|a| a.to_str()) == Some(CHILD_ARG) && (4..=5).contains(&args.len())
 }
 
 /// No decoder on these targets, so never a decoder child.

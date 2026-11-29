@@ -228,7 +228,10 @@ const PIN = /(^|[^A-Za-z0-9_])(pin)([:="\\ \t]{1,8})(\d{4,})/gi;
 const HOME_POSIX = /\/(?:Users|home)\/[^/\s"\\]+/g;
 // The separator is one backslash, or the same run of them on both sides of `Users` when the path
 // is JSON-escaped (`C:\\Users\\bob` in report.json, `C:\\\\Users\\\\bob` in a stored JSON string).
-const HOME_WIN = /[A-Za-z]:(\\+)Users\1[^\\\s"]+/g;
+// A Windows name may hold spaces ("John Smith"): it then runs to the next separator, when one
+// follows within what a folder name can be; a name with nothing after it ends at a space, as
+// before. `Users` in any case (some tools print the path in lower case).
+const HOME_WIN = /[A-Za-z]:(\\+)Users\1(?:[^\\/:*?"<>|\r\n]{1,40}(?=\\)|[^\\\s"]+)/gi;
 const MAC = /\b[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}\b/g;
 const IPV6_BRACKETED = /\[([0-9a-fA-F]*:[0-9a-fA-F:]*)\]/g;
 // An address is four 1-3 digit parts not inside a longer dotted number ("1.2.3.4.5", "6.5.2.1.0"):

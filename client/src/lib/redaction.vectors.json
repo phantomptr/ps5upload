@@ -30,6 +30,12 @@
     "out": "~/Library/x and ~\\x and ~/y"
   },
   {
+    "name": "a Windows user name with a space, or in lower case",
+    "redact": true,
+    "in": "C:\\Users\\John Smith\\Downloads\\a.pkg and c:\\users\\amy\\x and C:\\Users\\bob is here, {\"p\":\"D:\\\\Users\\\\Ann Lee\\\\x\"}",
+    "out": "~\\Downloads\\a.pkg and ~\\x and ~ is here, {\"p\":\"~\\\\x\"}"
+  },
+  {
     "name": "secrets go even with redaction off",
     "redact": false,
     "in": "{\"pairing_key\":\"abcd\",\"ip\":\"10.0.0.9\"}",
