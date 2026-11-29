@@ -774,7 +774,10 @@ export default function PayloadManagerPanel({
           data-compact=""
           className="flex items-center gap-2 rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] py-1.5 ps-3 pe-1.5 text-sm"
         >
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <div
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5"
+            data-testid="pm-row-text"
+          >
             {/* A long file name takes the lines it needs, and keeps its own order in a
                 right-to-left language. */}
             <span

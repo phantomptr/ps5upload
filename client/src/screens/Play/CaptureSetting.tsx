@@ -97,8 +97,8 @@ export function CaptureSetting({ running }: { running: boolean }) {
       />
       {on && (
         <>
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-1 basis-[12rem]">
               <Select
                 label={tr("rp_capdev_device", undefined, "Capture device")}
                 value={picked?.deviceId ?? choice.deviceId}

@@ -416,16 +416,64 @@ export function stickAxisAtRest(g: Gamepad, a: number, v: number, now: number): 
   return s.rests ? 0 : v;
 }
 
-/** The axes of `g` read as centered for resting at an end (see [`stickAxisAtRest`]). */
+/** A stick axis has moved once its readings are this far apart (about the usual dead zone: a
+ *  resting axis's jitter is far smaller, and a stick pushed at all goes past it at once). */
+const AXIS_MOVED = 0.1;
+
+interface AxisSpan {
+  min: number;
+  max: number;
+  moved: boolean;
+  /** Left out of the last read while at an end (several controllers, never moved). */
+  heldBack: boolean;
+}
+
+/** The readings each stick axis has given since its controller was first read, by controller
+ *  (index and id) and axis. */
+const axisSpans = new Map<string, AxisSpan>();
+
+/**
+ * Whether stick axis `a` of `g` has moved since the controller was first read. With several
+ * controllers the stick pushed furthest wins, so one axis that sits still away from the middle
+ * (a wheel's pedal or a throttle at its end, a flight stick's lever, a virtual controller's
+ * axis) held the stick over for good and the controller in the player's hands could not bring it
+ * back. Such an axis has never moved; a stick in use has, from its first push. So while several
+ * controllers are read, an axis counts only once it has moved (`several`), in any layout and for
+ * both sticks. One controller alone is read as it always was.
+ */
+function stickAxisMoved(g: Gamepad, a: number, several: boolean): boolean {
+  const v = g.axes[a];
+  if (v === undefined || !Number.isFinite(v)) return true;
+  const key = restKey(g, a);
+  let s = axisSpans.get(key);
+  if (!s) {
+    s = { min: v, max: v, moved: false, heldBack: false };
+    axisSpans.set(key, s);
+  }
+  if (!s.moved) {
+    s.min = Math.min(s.min, v);
+    s.max = Math.max(s.max, v);
+    s.moved = s.max - s.min > AXIS_MOVED;
+  }
+  s.heldBack = several && !s.moved && Math.abs(v) >= AXIS_END;
+  return s.moved;
+}
+
+/** The axes of `g` read as centered for resting at an end (see [`stickAxisAtRest`] and
+ *  [`stickAxisMoved`]). */
 export function axesAtRestEnd(g: Gamepad): number[] {
   const out: number[] = [];
-  for (let a = 0; a < (g.axes?.length ?? 0); a++) if (axisRests.get(restKey(g, a))?.rests) out.push(a);
+  for (let a = 0; a < (g.axes?.length ?? 0); a++) {
+    const key = restKey(g, a);
+    if (axisRests.get(key)?.rests || axisSpans.get(key)?.heldBack) out.push(a);
+  }
   return out;
 }
 
 /** For tests: forget what every axis showed. */
 export function resetAxisRests(): void {
   axisRests.clear();
+  axisSpans.clear();
 }
 
 /** A controller's own stick dead zones, 0-1 of the way out (0: the usual small one). For a worn
@@ -465,11 +513,14 @@ export function padFromGamepads(
   const axis = (v: number) => (Math.abs(v) < USUAL_STICK_DEADZONE ? 0 : clampAxis(v * 32767));
   // Several pads: the stick pushed furthest wins, so a resting pad does not cancel another.
   const pick = (cur: number, v: number) => (Math.abs(v) > Math.abs(cur) ? v : cur);
+  // And an axis of theirs that has never moved is not a stick in use (stickAxisMoved).
+  const several = pads.reduce((n, g) => n + (g?.connected ? 1 : 0), 0) > 1;
   // `checked`: a guessed layout's right stick, whose axes may be no stick at all (stickAxisAtRest).
   const read = (g: Gamepad, ax: PadAxis | null, checked: boolean) => {
     if (!ax) return 0;
-    const v = axisValue(g, ax);
-    return checked && !ax.hat ? stickAxisAtRest(g, ax.a, v, now) : v;
+    const raw = axisValue(g, ax);
+    const v = checked && !ax.hat ? stickAxisAtRest(g, ax.a, raw, now) : raw;
+    return !ax.hat && !stickAxisMoved(g, ax.a, several) && several ? 0 : v;
   };
   const stick = (g: Gamepad, ax: PadAxis | null, ay: PadAxis | null, dz: number, checked = false): [number, number] => {
     const x = read(g, ax, checked);

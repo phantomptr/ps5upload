@@ -64,14 +64,6 @@ export function placeTransferPath(place: Place, path: string): string {
   return place.kind === "server" ? remotePath(place.id, path) : path;
 }
 
-/** Same place (the same console counts once whatever its port). */
-export function samePlace(a: Place | null, b: Place | null): boolean {
-  if (!a || !b || a.kind !== b.kind) return false;
-  if (a.kind === "server" && b.kind === "server") return a.id === b.id;
-  if (a.kind === "console" && b.kind === "console") return a.host === b.host;
-  return true;
-}
-
 /** One page of a folder in `place`, from `more` (a previous page's `more`) or the start. */
 export async function listPlace(place: Place, path: string, more?: string | null): Promise<PlacePage> {
   if (place.kind === "console") {

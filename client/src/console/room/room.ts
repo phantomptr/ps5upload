@@ -117,11 +117,6 @@ function set(r: Room | null) {
   for (const fn of Array.from(listeners)) fn(r);
 }
 
-/** The last answer (null: none, or not read yet). */
-export function currentRoom(): Room | null {
-  return current;
-}
-
 /** Reads /api/room now. An older helper (no route) or an error reads as "no room". */
 export function refreshRoom(): Promise<Room | null> {
   return call<{ room?: unknown }>("/api/room").then(

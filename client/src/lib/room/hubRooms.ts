@@ -171,12 +171,3 @@ export async function fetchHubPreview(src: RoomsSource, room: string, o: HubOpti
   if (r.status !== 200) return "unreachable";
   return readPreview(r.json) ?? "no_answer";
 }
-
-/** A preview straight from the host engine (home network / Tailscale), `GET /api/join/preview`. */
-export async function fetchEnginePreview(origin: string, room: string | null, o: HubOptions = {}): Promise<RoomPreview | HubMiss> {
-  const r = await hubGet(`${origin.replace(/\/$/, "")}/api/join/preview${room ? `?room=${encodeURIComponent(room)}` : ""}`, { ...o, tries: 1 });
-  if (!r) return "unreachable";
-  if (r.status === 404) return "no_room";
-  if (r.status !== 200) return "no_answer";
-  return readPreview(r.json) ?? "no_answer";
-}

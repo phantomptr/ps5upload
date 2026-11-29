@@ -217,9 +217,13 @@ fn replace_home_dirs(s: &str) -> String {
                 k += 1;
             }
             let sep = &s[i + 2..k];
-            if s[k..].starts_with("Users") && s[k + "Users".len()..].starts_with(sep) {
+            let users = s[k..]
+                .get(.."Users".len())
+                .is_some_and(|u| u.eq_ignore_ascii_case("Users"));
+            if users && s[k + "Users".len()..].starts_with(sep) {
                 let name_start = k + "Users".len() + sep.len();
-                let name_end = end_of_name(name_start, b'\\');
+                let name_end = windows_name_with_spaces(s, name_start)
+                    .unwrap_or_else(|| end_of_name(name_start, b'\\'));
                 if name_end > name_start {
                     out.push_str(&s[cursor..i]);
                     out.push('~');
@@ -233,6 +237,29 @@ fn replace_home_dirs(s: &str) -> String {
     }
     out.push_str(&s[cursor..]);
     out
+}
+
+/// Where a Windows user name that may hold spaces ("John Smith") ends: at the next backslash,
+/// when one follows within what a folder name can be (40 UTF-16 units, none of the characters
+/// a file name cannot have). `None`: no separator follows, and the name ends at a space as any
+/// other. The page's rule, character for character (client/src/lib/redaction.ts `HOME_WIN`).
+fn windows_name_with_spaces(s: &str, from: usize) -> Option<usize> {
+    let mut units = 0;
+    for (at, c) in s[from..].char_indices() {
+        if c == '\\' {
+            return (at > 0).then_some(from + at);
+        }
+        units += c.len_utf16();
+        if units > 40
+            || matches!(
+                c,
+                '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n'
+            )
+        {
+            return None;
+        }
+    }
+    None
 }
 
 /// `aa:bb:cc:dd:ee:ff` (not inside a longer word) becomes `<mac>`.

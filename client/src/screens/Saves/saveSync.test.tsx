@@ -6,6 +6,7 @@ import {
   applyItems,
   canKeepInStep,
   canSync,
+  carriedChoices,
   defaultDirection,
   directionsFor,
   initialSelection,
@@ -93,6 +94,25 @@ describe("save sync: which way each save goes", () => {
     expect(applyItems(rows, sel, { A: "b_to_a" })).toEqual([{ key: "A", direction: "a_to_b" }]);
     // Nothing for a save in step or unavailable, even if selected.
     expect(applyItems(rows, new Set(["I", "U"]), { I: "a_to_b" })).toEqual([]);
+  });
+
+  // 13.0.6: Leave out (or the first copy) of one game read the list again, which ticked every
+  // save again and forgot the sides picked: Sync then sent a save the user had unticked.
+  it("keeps the ticks and picks of saves that stand as they did when the list is read again", () => {
+    const before = [row("A", "a_newer"), row("B", "b_newer"), row("C", "both_changed"), row("D", "a_newer")];
+    const selected = new Set(["B", "C", "D"]); // A unticked by the user
+    const picks = { C: "b_to_a" as const };
+    // D was sent meanwhile, E is new, B changed on the other side too.
+    const after = [row("A", "a_newer"), row("B", "both_changed"), row("C", "both_changed"), row("D", "in_step"), row("E", "b_newer")];
+    const kept = carriedChoices(before, selected, picks, after);
+    expect([...kept.selected].sort()).toEqual(["C", "E"]);
+    expect(kept.picks).toEqual({ C: "b_to_a" });
+    expect(applyItems(after, kept.selected, kept.picks)).toEqual([
+      { key: "C", direction: "b_to_a" },
+      { key: "E", direction: "b_to_a" },
+    ]);
+    // The first read: the usual start.
+    expect([...carriedChoices(null, new Set(), {}, after).selected]).toEqual([...initialSelection(after)]);
   });
 
   it("lists what needs the user first", () => {

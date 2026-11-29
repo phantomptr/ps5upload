@@ -5,8 +5,6 @@ import { t } from "../strings";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { pollWhileVisible } from "../ui/visiblePoll";
 
-/** PS5Upload Play's title id (payload/include/config.h PLAY_APP_TITLE_ID). */
-export const PLAY_APP_TITLE_ID = "FAKE99261";
 /** The app's name: a product name, the same in every language. */
 const PLAY_APP_NAME = "PS5Upload Play";
 /** How often the card reads the state while nothing runs, and while an install runs. */

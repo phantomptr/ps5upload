@@ -14,18 +14,13 @@ const HIDDEN = "ps5upload.rooms.hidden";
 const PASSES = "ps5upload.rooms.passes";
 const KEEP_MS = 90 * 24 * 3600_000;
 
-/** This device's id for rooms (16 random bytes, base64url), made once. The person can reset it
- *  (a new tag); hosts then see a new device. */
+/** This device's id for rooms (16 random bytes, base64url), made once and kept. */
 export function deviceId(rand: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
   const have = safeGetItem(DEVICE);
   if (have && /^[A-Za-z0-9_-]{22}$/.test(have)) return have;
   const id = b64url(rand(16));
   safeSetItem(DEVICE, id);
   return id;
-}
-
-export function resetDeviceId(): void {
-  safeSetItem(DEVICE, "");
 }
 
 export interface PlayedHost {

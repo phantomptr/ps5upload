@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, History, HardDrive, Monitor, RotateCcw, Save } from "lucide-react";
 
 import { Button } from "../../components";
+import { reloadWouldInterrupt } from "../../lib/reloadInterrupts";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatBytes } from "../../lib/format";
 import { syncId } from "../../lib/meshShare";
@@ -108,6 +109,20 @@ export function SettingsBackups() {
       confirmLabel: tr("backup_restore", undefined, "Restore"),
     });
     if (!ok) return;
+    // The restore reloads the window, as the top bar's Reload does: the same question first.
+    if (reloadWouldInterrupt()) {
+      const go = await confirm({
+        title: tr("topbar_reload_confirm_title", undefined, "Reload while work is running?"),
+        message: tr(
+          "topbar_reload_confirm_body",
+          undefined,
+          "Reloading restarts the app window. A Remote Play stream or Play Room ends, and running tasks disappear from this window until the app finds them again.",
+        ),
+        confirmLabel: tr("backup_restore", undefined, "Restore"),
+        destructive: true,
+      });
+      if (!go) return;
+    }
     setBusy(true);
     setError(null);
     try {

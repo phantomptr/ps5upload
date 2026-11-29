@@ -2,7 +2,13 @@
 // running item shows its stages there), and a finished package is handed to the console queue.
 
 import { fpkg } from "../api/fpkg";
-import { freesArchive, pipelinePhaseChanged, setConvertRunner, type ConvertItem } from "../state/convertQueue";
+import {
+  freesArchive,
+  pipelinePhaseChanged,
+  setConvertRunner,
+  useConvertQueue,
+  type ConvertItem,
+} from "../state/convertQueue";
 import { failureText, isArchiveSource, useFpkgConversion } from "../state/fpkgConversion";
 import { pkgLibraryStore } from "../state/pkgLibrary";
 import { imageDestFor } from "./imageDest";
@@ -31,7 +37,13 @@ function outcome(installed: boolean) {
   const p = useFpkgConversion.getState().pipeline;
   if (p.phase === "done") return { ok: true, packagePath: p.packagePath, installed };
   if (p.phase === "failed")
-    return { ok: false, message: failureText(p), cancelled: p.cancelled, ...(p.archiveGone ? { archiveGone: true } : {}) };
+    return {
+      ok: false,
+      message: failureText(p),
+      cancelled: p.cancelled,
+      ...(p.archiveGone ? { archiveGone: true } : {}),
+      ...(p.unchecked ? { unchecked: p.unchecked.path } : {}),
+    };
   return { ok: false, message: "The build did not start." };
 }
 
@@ -66,6 +78,14 @@ async function build(item: ConvertItem) {
     if (send) {
       const dest = imageDestFor(item.imageDest, item.host!);
       conv.uploadImage({ host: item.host!, volume: dest.volume, subpath: dest.subpath, deleteAfter: !!item.deleteAfterInstall });
+    }
+    // A console dump's package is swapped for the dump, never installed beside it (the build
+    // does that itself; one followed after a reload ended at the package). Handing it to the
+    // console queue installed it with the dump still there.
+    if (!item.build && item.source.startsWith("ps5://") && item.then !== "keep" && item.host) {
+      await conv.retryInstall(item.host, item.then === "upload" ? "upload" : "stream");
+      await whenIdle();
+      return outcome(true);
     }
     return { ok: true, packagePath: left.packagePath, installed: !!item.build && item.build.kind !== "pkg" };
   }
@@ -126,6 +146,10 @@ async function build(item: ConvertItem) {
   const swap = item.source.startsWith("ps5://") && item.then !== "keep" && !!item.host;
   const pkg = item.build?.kind === "pkg" ? item.build : undefined;
   const unpack = await unpacksPackage(item);
+  // Looking at the game took a moment, and something started by hand meanwhile (a written
+  // package's Check and finish) may have the pipeline now. Starting under it did nothing, and
+  // its result was then taken for this game's: wait for it, as for any hand-started run.
+  await whenIdle();
   await conv.start(
     {
       source: item.source,
@@ -184,6 +208,21 @@ export function installConvertRunner() {
   void useFpkgConversion.getState().attachRunning();
   // A queue armed during a hand-started build starts once its result is put away (#621).
   useFpkgConversion.subscribe((s, prev) => {
-    if (s.pipeline.phase !== prev.pipeline.phase) pipelinePhaseChanged(s.pipeline.phase);
+    const now = s.pipeline;
+    const was = prev.pipeline;
+    if (now.phase === was.phase) return;
+    pipelinePhaseChanged(now.phase, {
+      uncheckedLeft: now.phase === "failed" && !!now.unchecked,
+      // The failed run's own package, checked now (`finishWritten` begins at Verify).
+      checksIt:
+        now.phase === "running" &&
+        now.stage === "verify" &&
+        was.phase === "failed" &&
+        !!was.unchecked &&
+        now.source === was.source,
+    });
+    // A written package checked and finished by hand: the queued game it was built for goes on.
+    if (now.phase === "done" && was.phase === "running" && was.checking)
+      useConvertQueue.getState().builtLater(was.checking, now.packagePath, was.mode === "convert-install");
   });
 }

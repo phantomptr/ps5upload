@@ -1,7 +1,7 @@
 // Save sync (engine save_sync.rs): one user's saves kept the same on two PS5s. Set up a pair,
 // Check now, and send the saves that changed, or turn a game on to have it kept in step by the
 // engine (save_sync_auto.rs). The save that gets replaced is always backed up first.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge, Button, Checkbox, Select } from "../../components";
@@ -30,11 +30,11 @@ import {
   canTurnOn,
   canKeepInStep,
   canSync,
+  carriedChoices,
   consoleName,
   defaultDirection,
   directionsFor,
   firstCopyOf,
-  initialSelection,
   keptInStep,
   needsFirstStart,
   needsPick,
@@ -273,15 +273,22 @@ function PairView({ pair, host, onRemoved }: { pair: SyncPair; host: string; onR
   const [firstBusy, setFirstBusy] = useState<string | null>(null);
   const [firstErrors, setFirstErrors] = useState<Record<string, string | undefined>>({});
 
+  // What is on screen now, for `check` (which reads the list again around the user's choices).
+  const shown = useRef({ rows, selected, picks });
+  useEffect(() => {
+    shown.current = { rows, selected, picks };
+  }, [rows, selected, picks]);
+
   const check = useCallback(async () => {
     setChecking(true);
     setError(null);
     try {
       const r = await saveSyncApi.status(current.id);
+      const kept = carriedChoices(shown.current.rows, shown.current.selected, shown.current.picks, r.rows);
       setCurrent(r.pair);
       setRows(sortRows(r.rows));
-      setSelected(initialSelection(r.rows));
-      setPicks({});
+      setSelected(kept.selected);
+      setPicks(kept.picks);
       setAutoNow({});
     } catch (e) {
       setError(humanizeCaught(e));

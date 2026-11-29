@@ -3,8 +3,26 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 // The pipeline is faked: start/buildImage finish at once and leave a done result.
-const calls: { kind: "pkg" | "image"; args: unknown[] }[] = [];
-let pipeline: { phase: string; packagePath?: string; message?: string } = { phase: "idle" };
+const calls: { kind: "pkg" | "image" | "swap"; args: unknown[] }[] = [];
+type FakePipeline = {
+  phase: string;
+  packagePath?: string;
+  message?: string;
+  source?: string;
+  stage?: string;
+  mode?: string;
+  checking?: string;
+  attached?: boolean;
+  unchecked?: { path: string; bytes: number };
+};
+let pipeline: FakePipeline = { phase: "idle" };
+const watchers = new Set<(s: { pipeline: FakePipeline }, prev: { pipeline: FakePipeline }) => void>();
+/** The pipeline changes as the real store's does: its watchers hear of it. */
+function setPipeline(next: FakePipeline) {
+  const prev = pipeline;
+  pipeline = next;
+  for (const w of Array.from(watchers)) w({ pipeline: next }, { pipeline: prev });
+}
 vi.mock("../state/fpkgConversion", () => ({
   isArchiveSource: (path: string) => /\.(zip|7z|rar|tar|zst)$/i.test(path.trim()),
   failureText: (p: { message?: string }) => p.message ?? "",
@@ -12,6 +30,8 @@ vi.mock("../state/fpkgConversion", () => ({
     getState: () => ({
       pipeline,
       start: async (...args: unknown[]) => {
+        // As the real one: nothing starts under a run that is going.
+        if (pipeline.phase === "running") return;
         calls.push({ kind: "pkg", args });
         pipeline = { phase: "done", packagePath: "/out/Game.pkg" };
       },
@@ -19,10 +39,20 @@ vi.mock("../state/fpkgConversion", () => ({
         calls.push({ kind: "image", args });
         pipeline = { phase: "done", packagePath: "/out/Game.ffpfsc" };
       },
+      retryInstall: async (...args: unknown[]) => {
+        calls.push({ kind: "swap", args });
+        pipeline = { phase: "done", packagePath: pipeline.packagePath };
+      },
       cancel: async () => {},
       attachRunning: async () => {},
     }),
-    subscribe: () => () => {},
+    setState: (next: { pipeline: FakePipeline }) => {
+      pipeline = next.pipeline;
+    },
+    subscribe: (w: (s: { pipeline: FakePipeline }, prev: { pipeline: FakePipeline }) => void) => {
+      watchers.add(w);
+      return () => watchers.delete(w);
+    },
   },
 }));
 const lib = vi.hoisted(() => ({ installStream: vi.fn(), uploadInstall: vi.fn() }));
@@ -362,5 +392,181 @@ describe("handing a built package to the console (delete after install)", () => 
     lib.installStream.mockResolvedValue({ ok: false, message: "refused" });
     expect(await handOff(item, "/out/G.pkg")).toEqual({ ok: false, message: "refused" });
     expect(deletes()).toEqual([]);
+  });
+});
+
+// 13.0.6: Check and finish (#1002) pressed while the Convert queue has games.
+describe("a written package's Check and finish beside the Convert queue", () => {
+  beforeEach(() => {
+    calls.length = 0;
+    pipeline = { phase: "idle" };
+    lib.installStream.mockReset();
+    installConvertRunner();
+    useConvertQueue.setState({ items: [], running: false, armed: false });
+  });
+
+  it("is not taken for the next game's build when pressed while that game is looked at", async () => {
+    // The queue's next game is being looked at (asset packs?): the engine has not answered yet.
+    let looked: (v: null) => void = () => {};
+    const inspect = vi.spyOn(fpkg, "inspect").mockImplementation(
+      () => new Promise((resolve) => (looked = resolve as unknown as (v: null) => void)) as ReturnType<typeof fpkg.inspect>,
+    );
+    useConvertQueue.getState().add({ source: "/games/Next-app", compression: "balanced", then: "keep", host: null });
+    void useConvertQueue.getState().start();
+    await flush();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    // Check and finish is pressed now: its run has the pipeline.
+    setPipeline({ phase: "running", source: "/out/Old.pkg.partial", stage: "verify", mode: "convert", checking: "/out/Old.pkg.partial" });
+    looked(null);
+    await flush();
+    // The queued game has not started under it, and is still being made.
+    expect(calls).toHaveLength(0);
+    expect(useConvertQueue.getState().items[0].status).toBe("running");
+    // The check ends: its package is its own, and the queued game is built after it.
+    setPipeline({ phase: "done", packagePath: "/out/Old.pkg", source: "/out/Old.pkg.partial", mode: "convert" });
+    await flush();
+    expect(calls).toHaveLength(1);
+    const item = useConvertQueue.getState().items[0];
+    expect(item.status).toBe("done");
+    expect(item.packagePath).toBe("/out/Game.pkg");
+    expect(useConvertQueue.getState().running).toBe(false);
+    inspect.mockRestore();
+  });
+
+  it("lets the queued game whose build left the package go on once it is checked", async () => {
+    lib.installStream.mockResolvedValue({ ok: true });
+    useConvertQueue.setState({
+      items: [
+        {
+          id: "c1",
+          source: "/games/Big-app",
+          compression: "balanced",
+          then: "stream",
+          host: "10.0.0.2",
+          status: "failed",
+          error: "The engine stopped during this step",
+          unchecked: "/out/Big.pkg.partial",
+        },
+        { id: "c2", source: "/games/Other-app", compression: "balanced", then: "keep", host: null, status: "failed", error: "x" },
+      ],
+    });
+    // Found in the output folder later, and finished from there.
+    setPipeline({ phase: "running", source: "/out/Big.pkg.partial", stage: "verify", mode: "convert", checking: "/out/Big.pkg.partial" });
+    setPipeline({ phase: "done", packagePath: "/out/Big.pkg", source: "/out/Big.pkg.partial", mode: "convert" });
+    await flush();
+    expect(lib.installStream).toHaveBeenCalledWith("/out/Big.pkg", "10.0.0.2");
+    const [big, other] = useConvertQueue.getState().items;
+    expect(big).toMatchObject({ status: "done", packagePath: "/out/Big.pkg" });
+    expect(big.error).toBeUndefined();
+    expect(big.unchecked).toBeUndefined();
+    expect(other.status).toBe("failed");
+    // Once only.
+    setPipeline({ phase: "running", source: "/out/Big.pkg.partial", stage: "verify", mode: "convert", checking: "/out/Big.pkg.partial" });
+    setPipeline({ phase: "done", packagePath: "/out/Big.pkg", source: "/out/Big.pkg.partial", mode: "convert" });
+    await flush();
+    expect(lib.installStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not install a console dump's package beside the dump", async () => {
+    useConvertQueue.setState({
+      items: [
+        {
+          id: "c1",
+          source: "ps5://10.0.0.2/data/homebrew/Dump-app",
+          compression: "balanced",
+          then: "stream",
+          host: "10.0.0.2",
+          status: "failed",
+          error: "x",
+          unchecked: "/out/Dump.pkg.partial",
+        },
+      ],
+    });
+    setPipeline({ phase: "running", source: "/out/Dump.pkg.partial", stage: "verify", mode: "convert", checking: "/out/Dump.pkg.partial" });
+    setPipeline({ phase: "done", packagePath: "/out/Dump.pkg", source: "/out/Dump.pkg.partial", mode: "convert" });
+    await flush();
+    expect(lib.installStream).not.toHaveBeenCalled();
+    expect(useConvertQueue.getState().items[0].status).toBe("failed");
+  });
+
+  // 13.0.6: a console dump's build followed after a reload ended at its package, and the queue
+  // then installed the package beside the dump (which the console registers over the install).
+  it("swaps a console dump for the package of a build followed after a reload, never beside it", async () => {
+    const dump = "ps5://10.0.0.2/data/homebrew/Dump-app";
+    pipeline = { phase: "done", packagePath: "/out/Dump.pkg", source: dump, attached: true };
+    useConvertQueue.getState().add({ source: dump, compression: "balanced", then: "stream", host: "10.0.0.2" });
+    await useConvertQueue.getState().start();
+    await flush();
+    expect(calls).toEqual([{ kind: "swap", args: ["10.0.0.2", "stream"] }]);
+    expect(lib.installStream).not.toHaveBeenCalled();
+    expect(useConvertQueue.getState().items[0]).toMatchObject({ status: "done", packagePath: "/out/Dump.pkg" });
+  });
+
+  it("records the unchecked package on the game whose build left it", async () => {
+    const start = vi.fn(async () => {
+      pipeline = { phase: "failed", message: "The engine stopped", unchecked: { path: "/out/Game.pkg.partial", bytes: 5 } };
+    });
+    const real = (await import("../state/fpkgConversion")).useFpkgConversion.getState;
+    const spy = vi
+      .spyOn((await import("../state/fpkgConversion")).useFpkgConversion, "getState")
+      .mockImplementation(() => ({ ...real(), start }) as ReturnType<typeof real>);
+    useConvertQueue.getState().add({
+      source: "/games/Game-app",
+      compression: "balanced",
+      build: { kind: "pkg", unpackPacks: false },
+      then: "keep",
+      host: null,
+    });
+    await useConvertQueue.getState().start();
+    await flush();
+    spy.mockRestore();
+    expect(useConvertQueue.getState().items[0]).toMatchObject({ status: "failed", unchecked: "/out/Game.pkg.partial" });
+  });
+
+  // The queue was to start after a hand-started build; that build failed in its last step and
+  // is finished by its check: the queue starts once that result is put away, as it would have.
+  it("starts the waiting queue after the failed build is finished by its check", async () => {
+    const { useUploadSettingsStore } = await import("../state/uploadSettings");
+    const { startAfterBuild } = await import("../state/convertQueue");
+    useUploadSettingsStore.setState({ queueAutoStart: true });
+    pipeline = { phase: "running", source: "/games/Hand-app", stage: "write", mode: "convert" };
+    useConvertQueue.getState().add({
+      source: "/games/Queued-app",
+      compression: "balanced",
+      build: { kind: "pkg", unpackPacks: false },
+      then: "keep",
+      host: null,
+    });
+    startAfterBuild(true);
+    expect(useConvertQueue.getState().armed).toBe(true);
+    setPipeline({ phase: "failed", source: "/games/Hand-app", mode: "convert", unchecked: { path: "/out/Hand.pkg.partial", bytes: 5 } });
+    expect(useConvertQueue.getState().armed).toBe(false);
+    setPipeline({ phase: "running", source: "/games/Hand-app", stage: "verify", mode: "convert", checking: "/out/Hand.pkg.partial" });
+    expect(useConvertQueue.getState().armed).toBe(true);
+    setPipeline({ phase: "done", packagePath: "/out/Hand.pkg", source: "/games/Hand-app", mode: "convert" });
+    await flush();
+    expect(calls).toHaveLength(0);
+    setPipeline({ phase: "idle" });
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(useConvertQueue.getState().items[0].status).toBe("done");
+  });
+
+  it("leaves the queue waiting for Start when the failed build is put away unchecked", async () => {
+    const { useUploadSettingsStore } = await import("../state/uploadSettings");
+    const { startAfterBuild } = await import("../state/convertQueue");
+    useUploadSettingsStore.setState({ queueAutoStart: true });
+    pipeline = { phase: "running", source: "/games/Hand-app", stage: "write", mode: "convert" };
+    useConvertQueue.getState().add({ source: "/games/Queued-app", compression: "balanced", build: { kind: "pkg", unpackPacks: false }, then: "keep", host: null });
+    startAfterBuild(true);
+    setPipeline({ phase: "failed", source: "/games/Hand-app", mode: "convert", unchecked: { path: "/out/Hand.pkg.partial", bytes: 5 } });
+    setPipeline({ phase: "idle" });
+    // Another package's check, later: not that build's.
+    setPipeline({ phase: "running", source: "/out/Else.pkg.partial", stage: "verify", mode: "convert", checking: "/out/Else.pkg.partial" });
+    setPipeline({ phase: "done", packagePath: "/out/Else.pkg", source: "/out/Else.pkg.partial", mode: "convert" });
+    setPipeline({ phase: "idle" });
+    await flush();
+    expect(calls).toHaveLength(0);
+    expect(useConvertQueue.getState().armed).toBe(false);
   });
 });

@@ -218,10 +218,3 @@ export function useQueue(): { queue: Queue; loaded: boolean } {
   useEffect(() => watchQueue(() => setTick((n) => n + 1)), []);
   return { queue: current, loaded };
 }
-
-/** Tests only. */
-export function _setQueueForTests(q: Queue): void {
-  current = q;
-  loaded = true;
-  emit();
-}

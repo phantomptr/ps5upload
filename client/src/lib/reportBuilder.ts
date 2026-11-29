@@ -177,8 +177,16 @@ export function settingsSnapshot(): Record<string, string> {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       // Report drafts are the form itself, already in report.json; the console list holds the
-      // Remote Play wake keys (report.json's diagnostic carries it without them).
-      if (!k || !k.startsWith("ps5upload.") || k.startsWith("ps5upload.bugReportDraft.") || k.startsWith("ps5upload.roster."))
+      // Remote Play wake keys (report.json's diagnostic carries it without them). The account
+      // IDs set from Accounts are kept as {"id","name"} per user: a PSN account ID and the
+      // user's name, under field names the redaction does not take for private ones.
+      if (
+        !k ||
+        !k.startsWith("ps5upload.") ||
+        k.startsWith("ps5upload.bugReportDraft.") ||
+        k.startsWith("ps5upload.roster.") ||
+        k.startsWith("ps5upload.account_ids.")
+      )
         continue;
       if (MESH_STATE_KEYS.has(k)) {
         // The mesh's copy of the console list keeps each console field under
