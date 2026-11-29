@@ -106,6 +106,13 @@ static inline int shellui_launch_result(long rax, int dispatched,
     return SHELLUI_LAUNCH_SONY_CODE;
 }
 
+/* For a restart of the home screen (home_restart.c): hold the RPC surface so nothing attaches to
+ * SceShellUI meanwhile. shellui_rpc_hold() returns 0 with the lock held, or -1 at once when a call
+ * is attached or running (the restart is then refused). shellui_rpc_release(forget) gives it back;
+ * with `forget` the cached pid and addresses are dropped, so the next use resolves the new process. */
+int shellui_rpc_hold(void);
+void shellui_rpc_release(int forget);
+
 /* Crash-time recovery: best-effort PT_DETACH any target we have an
  * active attach on. Called from main.c's fatal-signal handler so
  * that if our payload SIGSEGV's mid-RPC we don't leave SceShellUI

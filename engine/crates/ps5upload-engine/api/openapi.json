@@ -6521,6 +6521,73 @@
         ],
         "type": "object"
       },
+      "HomeRestart": {
+        "description": "The helper's answer to a restart that sent a signal.",
+        "properties": {
+          "forced": {
+            "description": "`outcome` is [`Outcome::Forced`].",
+            "type": "boolean"
+          },
+          "gone_after_ms": {
+            "description": "From the request to quit until the process was gone (when it went).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kill_sent": {
+            "description": "The second signal was sent.",
+            "type": "boolean"
+          },
+          "new_after_ms": {
+            "description": "From the old one leaving until the new one was seen.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new_pid": {
+            "description": "The home screen seen afterwards; 0 when none appeared while the helper watched.",
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "old_pid": {
+            "description": "The pid of the home screen that was asked to quit.",
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/core.home_restart.Outcome"
+          }
+        },
+        "required": [
+          "ok",
+          "outcome",
+          "old_pid",
+          "forced",
+          "kill_sent",
+          "gone_after_ms",
+          "new_pid",
+          "new_after_ms"
+        ],
+        "type": "object"
+      },
+      "HomeRestartReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "confirm_friends": {
+            "description": "Go ahead even though friends are playing through Play Together (together_guard.rs).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "HostKeyBody": {
         "properties": {
           "fingerprint": {
@@ -18577,6 +18644,16 @@
           "warn",
           "fail",
           "skip"
+        ],
+        "type": "string"
+      },
+      "core.home_restart.Outcome": {
+        "description": "What the home screen's process did.",
+        "enum": [
+          "quit",
+          "forced",
+          "still_there",
+          "unknown"
         ],
         "type": "string"
       },
@@ -43345,6 +43422,162 @@
           },
           "friends_guard": true,
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/home/restart": {
+      "post": {
+        "description": "POST /api/ps5/home/restart. Body: `{ addr }`. Restarts the PS5's home screen, for one that is\nfrozen or drawn wrong while the helper still answers. New in 13.0.7 and not yet checked on\nevery PS5 system version; a running game may be interrupted. The helper asks the home screen\nto quit, ends it only when it is still the same process about 1.5 s later, and the system\nstarts it again; the call takes up to about 15 s. 200 `{ok, outcome, old_pid, forced,\nkill_sent, gone_after_ms, new_pid, new_after_ms}` with `outcome` `quit`, `forced`,\n`still_there` or `unknown` (`new_pid` 0: no new home screen seen within 8 s). 409\n`{error, reason, wait_s?, matches?}` when refused with nothing done: `restart_too_soon`\n(30 s between two), `restart_running`, `install_running`, `launch_running`, `console_busy`,\n`shell_call_running`, `home_screen_not_found`, `home_screen_ambiguous`,\n`home_screen_changed`; 409 `friends_playing` while friends play through Play Together unless\nconfirmed. 501 `reason: \"unsupported\"`: the helper is older, send it again. 502 otherwise\n(`process_table_unreadable`, `signal_failed`, or the console could not be asked).",
+        "parameters": [
+          {
+            "description": "`1` (or `true`): stop even though friends are playing.",
+            "in": "query",
+            "name": "confirm_friends",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "`1`: go ahead even though friends are playing through Play Together. Without it (or `confirm_friends`), the route answers 409 `friends_playing` while anyone is in.",
+            "in": "header",
+            "name": "X-Confirm-Friends",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeRestartReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeRestart"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FriendsPlaying"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict. `friends_playing`: friends are playing on this PS5 through Play Together and this would end their game; ask, then send it again confirmed."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not implemented"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Body: `{ addr }`",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "friends_guard": true,
+          "response_schema": "struct"
         }
       }
     },

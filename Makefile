@@ -1478,6 +1478,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/helper_uninstall_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-helper-uninstall-selftest
 	@echo "✓ everything goes but a kept folder; links are removed, never followed; another filesystem is never entered"
+	@echo "Running home screen restart self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-DHOME_RESTART_HOST_TEST -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-home-restart-selftest \
+		$(PAYLOAD_DIR)/tests/home_restart_selftest.c $(PAYLOAD_DIR)/src/home_restart.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-home-restart-selftest
+	@echo "✓ home screen restart: only the one process with the exact name, never a second signal to a reused pid or an unreadable one, refusals send nothing, 30 s between two"
 	@echo "Running game frame count (/dev/dce) self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-fps-selftest \

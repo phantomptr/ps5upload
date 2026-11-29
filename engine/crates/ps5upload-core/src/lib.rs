@@ -26,6 +26,7 @@ pub mod game_fps;
 pub mod game_meta;
 pub mod health;
 pub mod helper_log_level;
+pub mod home_restart;
 pub mod host_info;
 pub mod host_names;
 pub mod hw;

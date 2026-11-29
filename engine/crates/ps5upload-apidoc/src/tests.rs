@@ -384,6 +384,7 @@ fn routes_behind_the_friends_guard_say_how_to_confirm() {
         ("/api/play/app/open", "post"),
         ("/api/ps5/helper/stop", "post"),
         ("/api/ps5/helper/uninstall", "post"),
+        ("/api/ps5/home/restart", "post"),
         ("/api/payload/send", "post"),
         ("/api/payload/send-check", "post"),
         ("/api/pkg/payload-restore", "post"),
