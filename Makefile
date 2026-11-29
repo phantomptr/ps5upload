@@ -1535,6 +1535,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/webui_http.c $(PAYLOAD_DIR)/usbnet/rtl.c $(PAYLOAD_DIR)/usbnet/ncm.c $(PAYLOAD_DIR)/usbnet/link.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-selftest
 	@echo "✓ adapter IDs, descriptors, bulk aggregates, the link debounce and Minion's PROXY line"
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Dioctl=usbn_test_ioctl \
+		-Dusleep=usbn_test_usleep -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest $(PAYLOAD_DIR)/tests/usbnet_regs_selftest.c \
+		$(PAYLOAD_DIR)/usbnet/vendor_regs.c $(PAYLOAD_DIR)/usbnet/rtl.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest
+	@echo "✓ the adapter chip's register requests, byte for byte, against a fake chip"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
