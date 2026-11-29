@@ -218,7 +218,9 @@ report.json       The same, machine-readable, plus engine and console state, and
                   log_levels: the log levels in force (global, per category, a raise and
                   its end). system: the OS's real name and version, the machine's model,
                   CPU and memory, the web view's version, uptimes. media: what this web
-                  view can decode (H.264, HEVC, Opus, the media player, WebGL 2).
+                  view can decode (H.264, HEVC, Opus, the media player, WebGL 2); in the
+                  Linux app also media.linux: GStreamer's video decoders with their ranks,
+                  whether the graphics card's wins, and which libva was loaded.
                   remote_play_client: the page's last Remote Play sessions (decoder path,
                   failures with their config, fallbacks); engine.features.remote_play.sessions
                   has the engine's side of the same sessions (stages, refusals, the end).
