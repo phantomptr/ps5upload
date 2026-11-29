@@ -18,12 +18,16 @@ export type StreamLaunchStage =
   | "launch"
   | "failed";
 
+/** Why a "play on the stream" stopped. A stream that fails is not one of these: the Play
+ *  screen's error card says that, with the console's code (#1016). */
+export type StreamLaunchFailure = "not_connected" | "no_helper";
+
 export interface StreamLaunch extends LaunchTarget {
   /** The console to play it on (bare host). */
   host: string;
   stage: StreamLaunchStage;
-  /** Why it stopped (stage "failed"). */
-  error?: string;
+  /** Why it stopped (stage "failed"). Worded where it shows, in the language on screen then. */
+  error?: StreamLaunchFailure;
 }
 
 interface State {
@@ -61,14 +65,12 @@ export interface RunnerDeps {
   playingHost: string | null;
   /** A stream is on (any console, any phase). */
   streamingHost: string | null;
-  /** Why the stream stopped or did not start, translated; null when nothing went wrong. */
-  streamError: string | null;
+  /** The stream stopped or did not start (the Play screen's error card says why). */
+  streamFailed: boolean;
   /** Start (or switch to) the stream with `host`. Resolves once it was asked for. */
   startStream: (host: string) => Promise<void>;
   /** Start the title on the connected console (useGameLaunch's launch). */
   launch: (t: LaunchTarget) => Promise<void>;
-  /** A sentence for a failure, translated by the caller. */
-  messages: { notConnected: (name: string) => string; noHelper: string };
 }
 
 /**
@@ -96,14 +98,16 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
     const key = `${pending.host}|${pending.titleId}`;
     // The launch goes to the connected console: it must be the streamed one.
     if (connectedHost !== pending.host) {
-      st.set({ stage: "failed", error: deps.current.messages.notConnected(pending.host) });
+      st.set({ stage: "failed", error: "not_connected" });
       return;
     }
     if (d.playingHost !== pending.host) {
       // Asked for, and it failed: no stage to wait on any more. (An error from before the request
-      // does not count: the start below clears it.)
-      if (started.current === key && d.streamError) {
-        st.set({ stage: "failed", error: d.streamError });
+      // does not count: the start below clears it.) The error card above the picture says why,
+      // with the console's code: the box over the picture saying it again was one copy too many,
+      // and worded once at failure time, it kept the language of that moment (#1016).
+      if (started.current === key && d.streamFailed) {
+        st.clear();
         return;
       }
       if (started.current !== key && d.streamingHost !== pending.host) {
@@ -131,7 +135,7 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
         launched.current = null;
         started.current = null;
       });
-  }, [pending, helperUp, connectedHost, d.playingHost, d.streamingHost, d.streamError]);
+  }, [pending, helperUp, connectedHost, d.playingHost, d.streamingHost, d.streamFailed]);
 
   // Waiting on the helper has an end.
   useEffect(() => {
@@ -139,7 +143,7 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
     const left = HELPER_WAIT_MS - (Date.now() - helperSince.current);
     const t = window.setTimeout(() => {
       const p = useStreamLaunch.getState().pending;
-      if (p?.stage === "helper") useStreamLaunch.getState().set({ stage: "failed", error: deps.current.messages.noHelper });
+      if (p?.stage === "helper") useStreamLaunch.getState().set({ stage: "failed", error: "no_helper" });
     }, Math.max(0, left));
     return () => window.clearTimeout(t);
   }, [pending?.stage]);
