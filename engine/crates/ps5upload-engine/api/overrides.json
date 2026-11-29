@@ -1229,7 +1229,7 @@
    "summary": "The console's USB network adapter (experimental): its state and address, and whether transfers use it"
   },
   "POST /api/ps5/usbnet": {
-   "summary": "Turn the console's USB network adapter on or off, or set its address (experimental)"
+   "summary": "Turn the console's USB network adapter on or off, set its address, or turn its large packets on or off (experimental)"
   },
   "GET /api/tailnet": {
    "summary": "This engine's own Tailscale node and the consoles it reaches through it"

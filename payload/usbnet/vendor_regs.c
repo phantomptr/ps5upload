@@ -15,6 +15,10 @@
  * All the writes are in the tables below, and none reaches the PHY, the flash or the
  * USB descriptors. Replugging the adapter undoes all of it.
  *
+ * Large packets (PS5Upload, off unless asked for: packet_sizes() below) change nothing
+ * in the tables: the run is the same, and then the five values Linux derives from the MTU
+ * are written again for 9000 before the MAC is enabled.
+ *
  * The MAC address is compared and, if it differs, written. It is never printed. */
 #include "adapter.h"
 #include "usbn_log.h"
@@ -311,6 +315,8 @@ static int g_fd = -1;
 static int g_early_kib, g_coalesce_us;
 static enum rtl_chip g_chip = RTL_8159;
 static uint16_t g_version;
+static int g_want_large, g_large;
+static const char *g_large_why = "";
 
 void vnd_regs_attach(int fd, enum rtl_chip chip, uint16_t version)
 {
@@ -318,6 +324,23 @@ void vnd_regs_attach(int fd, enum rtl_chip chip, uint16_t version)
     g_chip = chip;
     g_version = version;
     g_early_kib = g_coalesce_us = 0;
+    g_want_large = g_large = 0;
+    g_large_why = "";
+}
+
+void vnd_regs_want_large(int on)
+{
+    g_want_large = on != 0;
+}
+
+int vnd_regs_large(void)
+{
+    return g_large;
+}
+
+const char *vnd_regs_large_why(void)
+{
+    return g_large_why;
 }
 
 unsigned vnd_regs_max_mbps(void)
@@ -539,6 +562,65 @@ static int set_aggregation(int early_kib, int coalesce_us)
     return 0;
 }
 
+/* The five values Linux's r8152 derives from the MTU, for `mtu`: rtl8156_change_mtu()'s RMS,
+ * r8156_fc_parameter()'s two pause thresholds and the transmit FIFO's full threshold, then
+ * r8153_set_rx_early_size(). For 1500 they are the tables' own (RX_MAX_SIZE, FC_PAUSE_ON,
+ * FC_PAUSE_OFF, TX_FIFO_FULL) and set_aggregation()'s early size. MTPS already allows 12 KiB.
+ * With `verify`, the receive size and the early size are read back: a chip that kept another
+ * value did not take the setting. Going back to 1500 does not verify: there only a request that
+ * fails counts, as for every other register here, so a chip whose registers read back oddly is
+ * still brought up as it always was. */
+static int packet_sizes(unsigned mtu, int verify)
+{
+    uint32_t rx_max = mtu + 18 + 4, kib = ((rx_max + 1023) / 1024) * 1024;
+    uint32_t tx_desc = g_chip == RTL_8156B ? 8 : 16, unit = g_chip == RTL_8156B ? 8 : 16;
+    uint32_t early = ((uint32_t)early_kib() * 1024 - (rx_max + 16 + 16)) / unit, got = 0;
+    const struct step steps[] = {
+        {"RMS", PLA, PLA_RMS, 2, 0, 0xffff, rx_max},
+        {"RX_FIFO_FULL", PLA, PLA_RX_FIFO_FULL, 2, 0, 0xffff, (kib + 6 * 1024) / 16},
+        {"RX_FIFO_EMPTY", PLA, PLA_RX_FIFO_EMPTY, 2, 0, 0xffff, (kib + 14 * 1024) / 16},
+        {"TXFIFO_FULL", PLA, PLA_TXFIFO_FULL, 2, 0, 0xffff, ((rx_max + tx_desc + 1023) / 1024) * 1024 / 16},
+        {"RX_EARLY_SIZE", USB, USB_RX_EARLY_SIZE, 2, 0, 0xffff, early},
+    };
+
+    if (APPLY(steps) != 0) return -1;
+    if (!verify) return 0;
+    if (read_register(PLA, PLA_RMS, 2, &got) != 0 || got != rx_max) return -1;
+    if (read_register(USB, USB_RX_EARLY_SIZE, 2, &got) != 0 || got != early) return -1;
+    return 0;
+}
+
+/* Large packets, asked for: the sizes for LARGE_MTU. If the chip does not take them, the sizes
+ * for 1500 go back and the run goes on as it always has; only if those cannot be written either
+ * does bring-up fail, as it does for any register that cannot be written. */
+static int large_packets(void)
+{
+    if (packet_sizes(LARGE_MTU, 1) == 0) {
+        g_large = 1;
+        say("large packets: the chip takes frames for an MTU of %d", LARGE_MTU);
+        return 0;
+    }
+    say("large packets: the chip did not take the sizes (errno %d); staying at an MTU of %d", errno, MTU);
+    g_large_why = "the adapter did not take the large packet sizes";
+    if (packet_sizes(MTU, 0) != 0) {
+        say("large packets: the sizes for %d could not be put back", MTU);
+        return -1;
+    }
+    return 0;
+}
+
+int vnd_regs_small_packets(const char *why)
+{
+    int result;
+
+    if (!g_large) return 0;
+    g_large = 0;
+    g_large_why = why;
+    result = packet_sizes(MTU, 0);
+    say("large packets: off again (%s)%s", why, result ? "; the chip kept its large sizes" : "");
+    return result;
+}
+
 int vnd_regs_mark_link(int up)
 {
     const struct step on = {"EXTRA_STATUS.CUR_LINK_OK", PLA, PLA_EXTRA_STATUS, 2, 0, 0, CUR_LINK_OK};
@@ -568,13 +650,17 @@ int vnd_regs_bring_up(const uint8_t mac[6])
     if (APPLY(g_bmu_reset) != 0) return -1;
     matches = vnd_regs_address_matches(mac);
     if (matches < 0 || (!matches && write_address(mac) != 0)) return -1;
+    /* Large packets come after every size the tables set and before the RTL8156B's flow-control
+     * task restarts and the MAC is enabled, where Linux has them when the MTU was set first. */
     if (g_chip == RTL_8156B) {
-        if (APPLY(g_up_enable_8156b) != 0 || set_aggregation(early_kib(), VND_LINUX_COALESCE) != 0 || APPLY(g_fc_patch_off) != 0)
-            return -1;
+        if (APPLY(g_up_enable_8156b) != 0 || set_aggregation(early_kib(), VND_LINUX_COALESCE) != 0) return -1;
+        if (g_want_large && large_packets() != 0) return -1;
+        if (APPLY(g_fc_patch_off) != 0) return -1;
         usleep(1500);
         if (APPLY(g_fc_patch_on) != 0) return -1;
-    } else if (APPLY(g_up_enable_v2) != 0 || set_aggregation(early_kib(), VND_LINUX_COALESCE) != 0) {
-        return -1;
+    } else {
+        if (APPLY(g_up_enable_v2) != 0 || set_aggregation(early_kib(), VND_LINUX_COALESCE) != 0) return -1;
+        if (g_want_large && large_packets() != 0) return -1;
     }
     return APPLY(g_enable);
 }

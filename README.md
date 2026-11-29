@@ -138,7 +138,9 @@
 - **USB Ethernet adapter (experimental).** Plug a USB 2.5G, 5G or 10G adapter (Realtek RTL8156B,
   RTL8157, RTL8159) into the PS5 and transfers from your computer go through it when they can,
   through the PS5's own network otherwise. Not yet tried with an adapter on a PS5: use it at your
-  own risk.
+  own risk. A separate **Large packets** switch (off unless you turn it on, not yet tested on a
+  console) uses 9000-byte packets for more speed where your computer's network adapter and the
+  switch between them have jumbo frames turned on.
 - **Your PS5s on one page.** **Connection** shows each PS5 as a card: online or not, how this
   device reaches it, its helper and firmware. **Add a PS5** scans your home network and your
   Tailscale network, opens an invite, or takes an address. **Invite a device** gives a new phone

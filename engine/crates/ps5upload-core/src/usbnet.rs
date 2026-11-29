@@ -30,6 +30,9 @@ pub enum Op {
         mask: String,
         gateway: String,
     },
+    /// Large packets (experimental, off unless turned on), kept on the console: a 9000-byte MTU
+    /// and the chip's receive checksums. The helper starts the adapter again for it.
+    Large(bool),
 }
 
 /// A dotted IPv4 address the helper takes: four plain numbers, no leading zeros, no spaces
@@ -54,6 +57,8 @@ impl Op {
             "" | "status" => Op::Status,
             "enable" => Op::Enable,
             "disable" => Op::Disable,
+            "large_on" => Op::Large(true),
+            "large_off" => Op::Large(false),
             "address" => {
                 let (ip, mask, gateway) = (ip.trim(), mask.trim(), gateway.trim());
                 if !ip.is_empty() {
@@ -87,6 +92,7 @@ pub fn request_body(op: &Op) -> Value {
         Op::Status => json!({ "op": "status" }),
         Op::Enable => json!({ "op": "enable" }),
         Op::Disable => json!({ "op": "disable" }),
+        Op::Large(on) => json!({ "op": if *on { "large_on" } else { "large_off" } }),
         Op::Address { ip, .. } if ip.is_empty() => json!({ "op": "address", "ip": "" }),
         Op::Address { ip, mask, gateway } => {
             let mut b = json!({ "op": "address", "ip": ip });
@@ -179,9 +185,112 @@ pub fn from_status(status: &Value) -> Seen {
     brief_fields(status, "link_mbps", chip).map_or(Seen::NotServing, Seen::Serving)
 }
 
+/// How the adapter's packets are set up and counted (large packets, experimental), as the
+/// helper last said: what a bug report needs to tell the two modes apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Packets {
+    /// The adapter's MTU (1500, or 9000 with large packets; 0 while it does not run).
+    pub mtu: u64,
+    /// The setting (`None`: node.status's brief does not carry it).
+    pub wanted: Option<bool>,
+    /// Large packets are in use.
+    pub active: bool,
+    /// Why they are not in use although asked for ("" otherwise).
+    pub error: String,
+    /// Received frames dropped as too large, frames whose checksum the chip had checked, and
+    /// frames verified in software (`None`: the brief does not carry them).
+    pub counts: Option<[u64; 3]>,
+}
+
+/// The `usbnet` method's answer. `None` from a helper older than large packets (no `mtu`).
+pub fn packets_from_status(status: &Value) -> Option<Packets> {
+    let n = |k: &str| status.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Some(Packets {
+        mtu: status.get("mtu")?.as_u64()?,
+        wanted: status.get("large_packets").and_then(Value::as_bool),
+        active: status.get("large_active").and_then(Value::as_bool) == Some(true),
+        error: status
+            .get("large_error")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        counts: Some([n("rx_too_large"), n("rx_csum_chip"), n("rx_csum_soft")]),
+    })
+}
+
+/// node.status's brief (`mtu`, `large`), while the adapter serves. `None` otherwise, and from a
+/// helper older than large packets.
+pub fn packets_from_node_status(status: &Value) -> Option<Packets> {
+    let b = status.get("usbnet")?;
+    Some(Packets {
+        mtu: b.get("mtu")?.as_u64()?,
+        active: b.get("large").and_then(Value::as_bool) == Some(true),
+        ..Packets::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_packets_ops_and_what_the_helper_says_of_them() {
+        assert_eq!(Op::parse("large_on", "", "", "").unwrap(), Op::Large(true));
+        assert_eq!(
+            Op::parse("large_off", "", "", "").unwrap(),
+            Op::Large(false)
+        );
+        assert!(Op::Large(false).mutates());
+        assert_eq!(request_body(&Op::Large(true)), json!({ "op": "large_on" }));
+        assert_eq!(
+            request_body(&Op::Large(false)),
+            json!({ "op": "large_off" })
+        );
+        // An older helper says nothing of packets.
+        assert_eq!(
+            packets_from_status(&json!({ "ok": true, "state": "ready" })),
+            None
+        );
+        assert_eq!(
+            packets_from_node_status(&json!({ "usbnet": { "ip": "10.0.0.7" } })),
+            None
+        );
+        assert_eq!(packets_from_node_status(&json!({ "usbnet": null })), None);
+        assert_eq!(
+            packets_from_status(&json!({
+                "mtu": 9000, "large_packets": true, "large_active": true, "large_error": "",
+                "rx_too_large": 2, "rx_csum_chip": 700, "rx_csum_soft": 31,
+            })),
+            Some(Packets {
+                mtu: 9000,
+                wanted: Some(true),
+                active: true,
+                error: String::new(),
+                counts: Some([2, 700, 31]),
+            })
+        );
+        // Asked for and not in use: the helper says why, and the MTU is the usual one.
+        let fell_back = packets_from_status(&json!({
+            "mtu": 1500, "large_packets": true, "large_active": false,
+            "large_error": "the adapter did not take the large packet sizes",
+        }))
+        .unwrap();
+        assert_eq!((fell_back.mtu, fell_back.active), (1500, false));
+        assert_eq!(
+            fell_back.error,
+            "the adapter did not take the large packet sizes"
+        );
+        assert_eq!(
+            packets_from_node_status(
+                &json!({ "usbnet": { "ip": "10.0.0.7", "mtu": 9000, "large": true } })
+            ),
+            Some(Packets {
+                mtu: 9000,
+                active: true,
+                ..Packets::default()
+            })
+        );
+    }
 
     #[test]
     fn ops_parse_and_bodies() {

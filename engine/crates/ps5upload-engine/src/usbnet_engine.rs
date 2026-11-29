@@ -23,6 +23,11 @@
 //!   uses it (`Pool::forget_idle_if_moved`), so the next handshake takes the new path; a
 //!   running transfer keeps the session it has. One log line and one `usbnet` event per change.
 //! * All of it is in memory: `GET /api/ps5/usbnet` adds `route` to the helper's answer.
+//! * Large packets (experimental, off unless the user turns them on): nothing here depends on
+//!   them. What the helper says of the adapter's packets (its MTU, whether large packets are in
+//!   use and why not, its counters) is kept for a bug report ([`Table::diag`]); only while the
+//!   brief says they are in use does the engine read the full status itself, every
+//!   [`PACKETS_EVERY`], so the report's counters are recent.
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream};
@@ -44,6 +49,8 @@ pub const HOLD_MAX: Duration = Duration::from_secs(5 * 60);
 pub const ASK_SERVING: Duration = Duration::from_secs(15);
 pub const ASK_IDLE: Duration = Duration::from_secs(60);
 pub const ASK_OLD: Duration = Duration::from_secs(10 * 60);
+/// How often the engine reads the adapter's packet counters while large packets are in use.
+pub const PACKETS_EVERY: Duration = Duration::from_secs(60);
 
 /// What the router knows about one console's adapter at a moment: the pure input of
 /// [`decide`].
@@ -100,6 +107,11 @@ struct State {
     ask_every: Duration,
     /// node.status carries the brief: no read of its own is needed.
     in_status: bool,
+    /// What the helper last said of the adapter's packets, and when its full status (with the
+    /// setting and the counters) was last read or asked for.
+    packets: Option<un::Packets>,
+    packets_at: Option<Instant>,
+    packets_asked: Option<Instant>,
 }
 
 impl State {
@@ -142,6 +154,8 @@ impl Table {
         let consoles: Vec<Value> = m
             .values()
             .map(|st| {
+                let p = st.packets.as_ref();
+                let count = |i: usize| p.and_then(|p| p.counts).map(|c| c[i]);
                 json!({
                     "serving": st.brief.is_some(),
                     "chip": st.brief.as_ref().map(|b| b.chip.clone()),
@@ -151,6 +165,15 @@ impl Table {
                     "fails": st.fails,
                     "held": st.held(now),
                     "preferred": st.preferred,
+                    // Large packets (experimental): null where the helper did not say.
+                    "mtu": p.map(|p| p.mtu),
+                    "large_packets": p.and_then(|p| p.wanted),
+                    "large_active": p.map(|p| p.active),
+                    "large_error": p.map(|p| p.error.clone()),
+                    "rx_too_large": count(0),
+                    "rx_checksum_chip": count(1),
+                    "rx_checksum_software": count(2),
+                    "packets_age_s": st.packets_at.map(|t| now.saturating_duration_since(t).as_secs()),
                 })
             })
             .collect();
@@ -278,6 +301,39 @@ impl Table {
 
     fn asked(&self, host: &str, every: Duration) {
         self.with(host, |s| s.ask_every = every);
+    }
+
+    /// The `usbnet` method's own word on the adapter's packets (the setting and the counters).
+    fn packets_read(&self, host: &str, p: Option<un::Packets>, now: Instant) {
+        self.with(host, |s| {
+            s.packets = p;
+            s.packets_at = Some(now);
+        });
+    }
+
+    /// node.status's brief: the MTU and whether large packets are in use. The setting, the reason
+    /// and the counters of the last full read stay. Returns whether a full read is due: only
+    /// while large packets are in use, every [`PACKETS_EVERY`] (and is then marked as started).
+    fn packets_brief(&self, host: &str, brief: Option<un::Packets>, now: Instant) -> bool {
+        self.with(host, |s| {
+            let Some(b) = brief else {
+                return false;
+            };
+            let active = b.active;
+            match s.packets.as_mut() {
+                Some(p) => {
+                    p.mtu = b.mtu;
+                    p.active = b.active;
+                }
+                None => s.packets = Some(b),
+            }
+            let last = s.packets_at.max(s.packets_asked);
+            let due = active && last.is_none_or(|t| now >= t + PACKETS_EVERY);
+            if due {
+                s.packets_asked = Some(now);
+            }
+            due
+        })
     }
 
     /// The engine's view for the usbnet route: `{reachable, preferred, checked_ms_ago}`.
@@ -413,21 +469,12 @@ pub fn note_answer(host: &str, answer: &Value) {
         ASK_IDLE
     };
     table().asked(host, every);
+    table().packets_read(host, un::packets_from_status(answer), Instant::now());
     learned(host, &seen);
 }
 
-/// After a status check that answered (`lib.rs::ps5_status`): node.status's brief where the
-/// helper sends one; else the engine's own `usbnet` read when one is due (in the background).
-pub fn after_status(console: &str, status: &Value) {
-    let seen = un::from_node_status(status);
-    if seen != Seen::Absent {
-        table().with(console, |s| s.in_status = true);
-        learned(console, &seen);
-        return;
-    }
-    if !table().ask_due(console, Instant::now()) {
-        return;
-    }
+/// The engine's own read of the helper's `usbnet` status, in the background.
+fn ask(console: &str) {
     let console = console.to_string();
     let _ = std::thread::Builder::new()
         .name("usbnet-ask".into())
@@ -441,6 +488,25 @@ pub fn after_status(console: &str, status: &Value) {
                 "usbnet: {console}: status read failed ({e:#})"
             ),
         });
+}
+
+/// After a status check that answered (`lib.rs::ps5_status`): node.status's brief where the
+/// helper sends one; else the engine's own `usbnet` read when one is due (in the background).
+pub fn after_status(console: &str, status: &Value) {
+    let seen = un::from_node_status(status);
+    if seen != Seen::Absent {
+        table().with(console, |s| s.in_status = true);
+        learned(console, &seen);
+        // With large packets in use, the counters a bug report carries are read now and then.
+        let brief = un::packets_from_node_status(status);
+        if table().packets_brief(console, brief, Instant::now()) {
+            ask(console);
+        }
+        return;
+    }
+    if table().ask_due(console, Instant::now()) {
+        ask(console);
+    }
 }
 
 /// `GET /api/ps5/usbnet`'s `route`.
@@ -587,6 +653,54 @@ mod tests {
         let none = t.route_json("192.0.2.41", true, now);
         assert_eq!(none["reachable"], false);
         assert!(none["checked_ms_ago"].is_null());
+    }
+
+    #[test]
+    fn packet_counters_are_read_only_while_large_packets_are_in_use() {
+        let t = Table::default();
+        let now = Instant::now();
+        let brief = |mtu: u64, large: bool| {
+            un::packets_from_node_status(
+                &json!({ "usbnet": { "ip": "198.51.100.20", "mtu": mtu, "large": large } }),
+            )
+        };
+        // An older helper's brief, and large packets off: never a read of the engine's own.
+        assert!(!t.packets_brief(AT, None, now));
+        assert!(!t.packets_brief(AT, brief(1500, false), now));
+        assert_eq!(t.diag()["consoles"][0]["mtu"], 1500);
+        assert_eq!(t.diag()["consoles"][0]["large_active"], false);
+        assert!(t.diag()["consoles"][0]["rx_too_large"].is_null());
+        // In use: one read now, the next a minute later.
+        assert!(t.packets_brief(AT, brief(9000, true), now));
+        assert!(!t.packets_brief(AT, brief(9000, true), now + Duration::from_secs(5)));
+        t.packets_read(
+            AT,
+            un::packets_from_status(&json!({
+                "mtu": 9000, "large_packets": true, "large_active": true, "large_error": "",
+                "rx_too_large": 1, "rx_csum_chip": 900, "rx_csum_soft": 12,
+            })),
+            now + Duration::from_secs(6),
+        );
+        assert!(!t.packets_brief(AT, brief(9000, true), now + Duration::from_secs(30)));
+        assert!(t.packets_brief(
+            AT,
+            brief(9000, true),
+            now + Duration::from_secs(6) + PACKETS_EVERY
+        ));
+        let d = t.diag();
+        let c = &d["consoles"][0];
+        assert_eq!(c["mtu"], 9000);
+        assert_eq!(c["large_packets"], true);
+        assert_eq!(c["large_active"], true);
+        assert_eq!(c["rx_too_large"], 1);
+        assert_eq!(c["rx_checksum_chip"], 900);
+        assert_eq!(c["rx_checksum_software"], 12);
+        // The brief moves the MTU; the counters of the last read stay until the next.
+        assert!(!t.packets_brief(AT, brief(1500, false), now + Duration::from_secs(40)));
+        let d = t.diag();
+        assert_eq!(d["consoles"][0]["mtu"], 1500);
+        assert_eq!(d["consoles"][0]["large_active"], false);
+        assert_eq!(d["consoles"][0]["rx_checksum_chip"], 900);
     }
 
     #[test]

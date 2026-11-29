@@ -1659,7 +1659,8 @@ static void r_tailnet(const char *b, size_t n, uint8_t *out, int fd) {
 }
 
 /* {op?}: the USB Ethernet adapter, experimental (AVA1 usbnet, usbnet.h): its status, and on / off
- * from the console. A static address stays the app's to set. Answers the helper's status JSON. */
+ * (the adapter, and its large packets) from the console. A static address stays the app's to set.
+ * Answers the helper's status JSON. */
 static void r_usbnet(const char *b, size_t n, uint8_t *out, int fd) {
     char op[16], req[48];
     const uint8_t *t;
@@ -1674,7 +1675,7 @@ static void r_usbnet(const char *b, size_t n, uint8_t *out, int fd) {
         return;
     }
     if (!op[0]) snprintf(op, sizeof op, "status");
-    if (strcmp(op, "status") && strcmp(op, "enable") && strcmp(op, "disable")) {
+    if (strcmp(op, "status") && strcmp(op, "enable") && strcmp(op, "disable") && strcmp(op, "large_on") && strcmp(op, "large_off")) {
         send_bad(fd, "bad_op");
         return;
     }

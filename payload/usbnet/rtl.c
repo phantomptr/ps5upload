@@ -270,6 +270,23 @@ int rtl_rx_scan(enum rtl_chip chip,const uint8_t *d,size_t len,struct rtl_frame_
     }
     return 0;
 }
+unsigned rtl_rx_csum(enum rtl_chip chip,const struct rtl_frame_view *view)
+{
+    uint32_t o2,o3;
+    if (!view) return 0;
+    o2=view->status[1]; o3=view->status[2];
+    if (v2(chip)) {
+        if (!(o3&(1u<<14)) || (o3&(1u<<26))) return 0;         /* IPv4 not checked, or its header bad */
+        if ((o3&((1u<<11)|(1u<<25)))==(1u<<11)) return RTL_CSUM_UDP;
+        if ((o3&((1u<<10)|(1u<<24)))==(1u<<10)) return RTL_CSUM_TCP;
+        return 0;
+    }
+    if (chip!=RTL_8156B) return 0;
+    if (!(o2&(1u<<19)) || (o3&(1u<<23))) return 0;
+    if ((o2&(1u<<23)) && !(o3&(1u<<22))) return RTL_CSUM_UDP;
+    if ((o2&(1u<<22)) && !(o3&(1u<<21))) return RTL_CSUM_TCP;
+    return 0;
+}
 int rtl_phy_status_reply(const uint8_t *data,size_t len,uint16_t *status)
 {
     if (!data || !status) return RTL_EINVAL;

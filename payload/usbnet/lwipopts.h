@@ -66,7 +66,31 @@ extern unsigned char *usbn_net_heap;
 #define MEMP_NUM_SYS_TIMEOUT 16
 
 /* TCP for a 10 GbE LAN: a 2 MiB window, so a stall of about 1.6 ms does not idle the link. */
-#define TCP_MSS 1460
+/* TCP_MSS is only the ceiling: lwIP offers and uses the smaller of this and the interface's MTU
+ * less 40 (TCP_CALCULATE_EFF_SEND_MSS, on by default), so with the MTU at 1500, where it stays
+ * unless large packets are turned on (net.c), every segment is 1460 bytes at most, as it was when
+ * this said 1460. With large packets the MTU is 9000 and the ceiling is what lets a segment be
+ * 8960. Whatever the other end offers still wins when it is smaller (tested on the host:
+ * payload/tests/usbnet_tcp_selftest.c).
+ *
+ * No buffer grows for it. A received frame goes into PBUF_POOL buffers of 1600 bytes, as many as
+ * it needs (one for a 1514-byte frame, six for a 9014-byte one), so the pool is the same 4096
+ * buffers (6.5 MB, static) either way and holds about 680 large frames. Sent data is in the 16 MiB
+ * heap as before, bounded by TCP_SND_BUF per connection. */
+#define TCP_MSS 8960
+/* One place in lwIP takes the other end's segment size with only TCP_MSS as its limit, not the
+ * MTU: tcp_parseopt, which also runs for a SYN that arrives a second time on a connection being
+ * opened (the first SYN goes through tcp_eff_send_mss, a repeated one does not). With the ceiling
+ * at 1460 that could not exceed what a 1500 MTU carries; with 8960 it could, and such a connection
+ * would then try to send segments that never leave. net.c's hook, called by tcp_input before it
+ * hands a segment on, writes the MTU's limit into a larger (or zero) segment size option, so
+ * lwIP never reads more than the interface can send: 1460 unless large packets are on, exactly
+ * the old ceiling. */
+#define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) \
+    usbn_tcp_inpacket((unsigned char *)(hdr) + 20, (optlen), (opt1len), (opt2))
+int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2);
+/* lwIP's default is four of TCP_MSS; kept at what that was with 1460. */
+#define TCP_WND_UPDATE_THRESHOLD (4 * 1460)
 #define LWIP_WND_SCALE 1
 #define TCP_RCV_SCALE 6
 #define TCP_WND (2 * 1024 * 1024)
@@ -79,6 +103,19 @@ extern unsigned char *usbn_net_heap;
 #define LWIP_TCP_RTO_TIME 1000
 #define LWIP_TCP_SACK_OUT 1
 #define LWIP_CHECKSUM_ON_COPY 1
+/* lwIP's own build-time checks include one from the days of a 16-bit send buffer: TCP_SNDLOWAT at
+ * least four of TCP_MSS under 65535. With the ceiling at 8960 that would mean lowering
+ * TCP_SNDLOWAT, which changes when a socket counts as writable for everyone, large packets or not.
+ * The send buffer here is 2 MiB, so what the check guards (a socket that can never report room)
+ * cannot happen: tcp_sndbuf() reads 65535 whenever that much is free, above TCP_SNDLOWAT. lwIP
+ * only lets its TCP checks be waived together, so the rest are repeated here. */
+#define LWIP_DISABLE_TCP_SANITY_CHECKS 1
+#if MEMP_NUM_TCP_SEG < TCP_SND_QUEUELEN || TCP_SND_BUF < (2 * TCP_MSS) || TCP_SND_QUEUELEN < (2 * (TCP_SND_BUF / TCP_MSS)) || \
+    TCP_SNDLOWAT >= TCP_SND_BUF || TCP_MSS >= ((16 * 1024) - 1) || TCP_SNDLOWAT >= (0xFFFF - TCP_MSS) || \
+    TCP_SNDLOWAT >= (0xFFFF - (4 * 1460)) || TCP_WND < TCP_MSS || PBUF_POOL_BUFSIZE <= 128 || \
+    TCP_WND > (PBUF_POOL_SIZE * (PBUF_POOL_BUFSIZE - 128))
+#error "usbnet lwipopts.h: a TCP size no longer fits the others (see lwIP's init.c sanity checks)"
+#endif
 #define TCPIP_MBOX_SIZE 256
 /* Every queued frame holds one of these; lwIP's default of 8 drops a burst before TCP sees it. */
 #define MEMP_NUM_TCPIP_MSG_INPKT TCPIP_MBOX_SIZE
@@ -95,7 +132,10 @@ extern unsigned char *usbn_net_heap;
 /* LWIP_PROVIDE_ERRNO must remain undefined: upstream tests it with #ifdef. */
 #define LWIP_ERRNO_STDINCLUDE 1
 #define LWIP_SOCKET_OFFSET 0
-#define LWIP_CHECKSUM_CTRL_PER_NETIF 0
+/* Per-interface checksum switches, all on from netif_add: every checksum is made and verified in
+ * software, as with 0. Only with large packets on does net.c turn the TCP/UDP verification off
+ * for the length of one frame the chip has already checked. */
+#define LWIP_CHECKSUM_CTRL_PER_NETIF 1
 #define LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS 0
 #define LWIP_RAND() usbn_port_rand()
 unsigned int usbn_port_rand(void);
