@@ -155,6 +155,7 @@ import { ensurePayloadCurrent, lastEnsureOutcome } from "../lib/ensurePayloadCur
 import { noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
 import { isHelperStopped, noteHelperAnswering } from "../state/helperStopped";
 import { guardElfldr } from "../lib/elfldrGuard";
+import { helperSendUnsettled } from "../lib/helperSendGate";
 import { startAutoUpdateLoop } from "../state/helperAutoUpdate";
 import { installPlayTimeAccumulator } from "../state/playTime";
 import { installRunningWatch } from "../state/runningWatch";
@@ -645,13 +646,19 @@ function useStatusPolling() {
           shouldCaptureBlackBox(probedHost, Date.now())
         ) {
           const captureHost = probedHost;
-          window.setTimeout(() => {
+          const captureWhenSettled = () => {
             const now =
               useConnectionStore.getState().runtimeByHost[key];
             if (now?.payloadStatus !== "up") return;
+            // #1006: "up" is stale while a helper is being sent or is still starting.
+            if (helperSendUnsettled(captureHost)) {
+              window.setTimeout(captureWhenSettled, BLACK_BOX_SETTLE_MS);
+              return;
+            }
             if (transferScreenBusy(captureHost)) return;
             void capturePayloadBlackBox(captureHost);
-          }, BLACK_BOX_SETTLE_MS);
+          };
+          window.setTimeout(captureWhenSettled, BLACK_BOX_SETTLE_MS);
         }
         // Keep the patched elfldr in place (lib/elfldrGuard.ts) each time the helper is seen
         // arriving — including a helper already up when the app starts, which never goes
@@ -663,8 +670,9 @@ function useStatusPolling() {
             const now = useConnectionStore.getState().runtimeByHost[key];
             if (now?.payloadStatus !== "up") return;
             if (transferScreenBusy(guardHost)) return;
-            // Swapping elfldr closes the loader for a moment: not under a playlist still sending.
-            if (autoLoadersRunning.has(key)) {
+            // Swapping elfldr closes the loader for a moment: not under a playlist still sending,
+            // and not while a helper is being sent or is still starting (#1006: "up" is stale then).
+            if (autoLoadersRunning.has(key) || helperSendUnsettled(guardHost)) {
               window.setTimeout(whenSettled, BLACK_BOX_SETTLE_MS);
               return;
             }

@@ -410,6 +410,7 @@ fn probe_and_score_accum(accum: BTreeMap<String, CandidateAccumulator>) -> Vec<D
 
 /// Did the OS accept a connection? Refused and timed out both read as closed.
 fn tcp_probe(ip: IpAddr, port: u16) -> bool {
+    crate::loader_gate::note_connect(&ip.to_string(), port, "network scan");
     TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
 }
 

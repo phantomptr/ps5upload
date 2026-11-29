@@ -174,6 +174,13 @@ export default function PlaySetupScreen() {
               </div>
             </Callout>
           )}
+          <p className="text-xs" data-testid="play-setup-account-region-language">
+            {tr(
+              "profile.accountId.region_language_warning",
+              undefined,
+              "If this PS5 is from a region-locked market (such as Japan) and its system language was changed with a plugin, switch it back to its original language before setting the ID. Otherwise the user can disappear from the PS5.",
+            )}
+          </p>
           <Button size="sm" variant="primary" onClick={() => navigate("/accounts")}>
             {tr("remotePlay_show_accounts", undefined, "Show accounts")}
           </Button>
