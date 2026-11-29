@@ -1200,6 +1200,8 @@
   "cw_settings_network": "Mạng",
   "cw_settings_off": "Tắt",
   "cw_settings_on": "Bật",
+  "cw_settings_smb_read_ahead": "Sao chép nhanh hơn từ thư mục mạng (thử nghiệm)",
+  "cw_settings_smb_read_ahead_note": "Mới: đọc phần tiếp theo của tệp từ thư mục mạng trong khi phần trước đang được ghi vào PS5, nên sao chép và cài đặt từ thư mục mạng có thể nhanh hơn. Nếu việc sao chép bị đứng hoặc máy hoạt động bất thường, hãy tắt tùy chọn này.",
   "cw_settings_start": "Trang khởi động",
   "cw_settings_start_note": "Lưu trên PS5. Khi chọn Cheat, PS5Upload Minion mở ngay cheat của game đang chạy.",
   "cw_settings_text_size": "Cỡ chữ",

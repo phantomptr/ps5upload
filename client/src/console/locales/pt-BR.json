@@ -1200,6 +1200,8 @@
   "cw_settings_network": "Rede",
   "cw_settings_off": "Desativado",
   "cw_settings_on": "Ativado",
+  "cw_settings_smb_read_ahead": "Cópia mais rápida de compartilhamentos de rede (experimental)",
+  "cw_settings_smb_read_ahead_note": "Novo: lê a próxima parte de um arquivo do compartilhamento enquanto a anterior é gravada no PS5, para que cópias e instalações de um compartilhamento sejam mais rápidas. Se uma cópia travar ou o console se comportar de forma estranha, desative esta opção.",
   "cw_settings_start": "Página inicial",
   "cw_settings_start_note": "Fica salva no PS5. Com Truques, o PS5Upload Minion abre nos truques do jogo em execução.",
   "cw_settings_text_size": "Tamanho do texto",

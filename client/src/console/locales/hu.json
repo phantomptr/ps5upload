@@ -1200,6 +1200,8 @@
   "cw_settings_network": "Hálózat",
   "cw_settings_off": "Ki",
   "cw_settings_on": "Be",
+  "cw_settings_smb_read_ahead": "Gyorsabb másolás hálózati megosztásokról (kísérleti)",
+  "cw_settings_smb_read_ahead_note": "Új: a fájl következő részét már olvassa a megosztásról, amíg az előzőt a PS5-re írja, így a megosztásról való másolás és telepítés gyorsabb lehet. Ha egy másolás elakad, vagy a konzol furcsán viselkedik, kapcsold ki.",
   "cw_settings_start": "Kezdőoldal",
   "cw_settings_start_note": "A PS5-ön tárolódik. Csalások esetén a PS5Upload Minion a futó játék csalásainál nyílik meg.",
   "cw_settings_text_size": "Szövegméret",

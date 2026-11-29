@@ -8,6 +8,9 @@
  * start_cheats: 1 opens the page on Cheats (the running game's) instead of Home (#584). Only the
  *          page reads it. A boolean like the rest, so an older helper reading the file ignores it
  *          instead of reading the whole file as garbled.
+ * smb_read_ahead: 1 copies from a network share with the read-ahead on (#1017: Settings ->
+ *          "Faster copy from network shares", experimental): a big file is read by a second thread
+ *          while the first writes (smb/smbd_copy.h). Off by default and only written when on.
  * tz_min:  the page's time zone in minutes ahead of UTC, chosen by hand (#978: Settings -> Time
  *          zone); absent (or null) is Automatic, the console's own zone. Only written when set. An
  *          older helper looks up its own keys only and so ignores it. A value that is no real
@@ -30,9 +33,10 @@ typedef struct {
     int start_cheats;
     int tz_set; /* 1: tz_min was chosen by hand; 0: Automatic */
     int tz_min;
+    int smb_read_ahead;
 } webui_settings_t;
 
-/* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic. */
+/* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic, smb_read_ahead = 0. */
 void webui_settings_defaults(webui_settings_t *out);
 
 /* Whether the tile should be on the home screen: Minion on and its tile setting on. */

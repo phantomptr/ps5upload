@@ -26,6 +26,7 @@ import {
   newestUpdate,
   placesOf,
   platformOf,
+  sourcesToScan,
   type Format,
   type GameGroup,
   type Part,
@@ -639,7 +640,8 @@ async function load(): Promise<void> {
   void loadInstalledIds();
 }
 
-async function scanAll(): Promise<void> {
+/** Scans `place`'s sources (#1001: the place chosen, not every share), all of them by default. */
+async function scanAll(place: string = ALL_PLACES): Promise<void> {
   if (lib.task) return;
   stopAsked = false;
   // busy before the first await, so a second press cannot start a second run
@@ -653,7 +655,7 @@ async function scanAll(): Promise<void> {
   } catch {
     // keep the list we have
   }
-  for (const s of list) {
+  for (const s of sourcesToScan(list, place)) {
     if (stopped()) break;
     patch({ task: { key: "scan", text: t("cw_lib_scanning", { name: s.name, n: 0 }), stoppable: true } });
     try {
@@ -856,7 +858,7 @@ export function Library({
         firmware={ctx?.status?.firmware ?? null}
         sizes={lib.sizes}
         onQuery={setQuery}
-        onScan={() => void scanAll()}
+        onScan={() => void scanAll(viewNow.current.place)}
         onStop={() => {
           stopAsked = true;
         }}

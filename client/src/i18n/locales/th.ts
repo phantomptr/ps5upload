@@ -6177,6 +6177,8 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_settings_lan_allow": "อนุญาต",
 "cw_settings_tile": "แสดง PS5Upload Minion บนหน้าจอหลัก",
 "cw_settings_tile_hidden": "PS5 เก็บบันทึกของ PS5Upload Minion ไว้ จึงซ่อนไอคอนบนหน้าจอหลักแทน",
+"cw_settings_smb_read_ahead": "คัดลอกจากแชร์เครือข่ายเร็วขึ้น (ทดลอง)",
+"cw_settings_smb_read_ahead_note": "ใหม่: อ่านส่วนถัดไปของไฟล์จากแชร์ระหว่างที่ส่วนก่อนหน้ากำลังเขียนลง PS5 ทำให้การคัดลอกและติดตั้งจากแชร์เร็วขึ้นได้ หากการคัดลอกค้างหรือเครื่องทำงานผิดปกติ ให้ปิดตัวเลือกนี้",
 "cw_settings_on": "เปิด",
 "cw_settings_off": "ปิด",
 "cw_settings_language": "ภาษา",

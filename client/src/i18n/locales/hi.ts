@@ -6184,6 +6184,8 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_settings_lan_allow": "अनुमति दें",
 "cw_settings_tile": "होम स्क्रीन पर PS5Upload Minion दिखाएँ",
 "cw_settings_tile_hidden": "PS5 ने PS5Upload Minion का रिकॉर्ड रखा, इसलिए इसके बजाय होम स्क्रीन पर इसका आइकन छिपा दिया गया।",
+"cw_settings_smb_read_ahead": "नेटवर्क शेयर से तेज़ कॉपी (प्रायोगिक)",
+"cw_settings_smb_read_ahead_note": "नया: पिछला हिस्सा PS5 पर लिखे जाने के दौरान फ़ाइल का अगला हिस्सा शेयर से पढ़ा जाता है, जिससे शेयर से कॉपी और इंस्टॉल तेज़ हो सकते हैं। अगर कॉपी अटक जाए या कंसोल ठीक से काम न करे, तो इसे बंद करें।",
 "cw_settings_on": "चालू",
 "cw_settings_off": "बंद",
 "cw_settings_language": "भाषा",

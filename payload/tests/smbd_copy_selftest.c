@@ -3,11 +3,15 @@
  * (smbd_localfs.c) under a temp folder. Every case runs twice: with a big file read by a second
  * thread (#1001), and with everything on one thread. */
 #include <dirent.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 #include "smbd_copy.h"
 #include "smbd_fs.h"
@@ -744,6 +748,32 @@ static uint8_t *big_bytes(void) {
 
 static void counts_reset(void) { g_read_bytes = g_written_bytes = g_max_ahead = 0; }
 
+/* The reader threads a copy started (copy_opts_t.thread_start runs first on each), and the
+ * process's threads now: a copy that returned, however it ended, has joined its reader (#1017:
+ * the read-ahead frees its thread on every way out). -1 when this system cannot say. */
+static int g_readers;
+static void reader_started(void) { __atomic_add_fetch(&g_readers, 1, __ATOMIC_RELAXED); }
+static int thread_count(void) {
+#ifdef __APPLE__
+    thread_act_array_t list;
+    mach_msg_type_number_t n = 0;
+    unsigned i;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) return -1;
+    for (i = 0; i < n; i++) mach_port_deallocate(mach_task_self(), list[i]);
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof list[0]);
+    return (int)n;
+#else
+    DIR *d = opendir("/proc/self/task");
+    struct dirent *e;
+    int n = 0;
+    if (!d) return -1;
+    while ((e = readdir(d)) != NULL)
+        if (e->d_name[0] != '.') n++;
+    closedir(d);
+    return n;
+#endif
+}
+
 typedef struct {
     xfs_t src, dst;
     mem_t ms, md;
@@ -764,8 +794,10 @@ static void big_init(big_t *t, size_t chunk) {
     add(&t->ms, "big.bin", XK_FILE, (const char *)t->big, BIG_LEN);
     t->o.sleep_s = no_sleep;
     t->o.no_pipe = g_no_pipe;
+    t->o.thread_start = reader_started;
     t->ms.cancel = t->md.cancel = &t->pr.cancel;
     counts_reset();
+    g_readers = 0;
 }
 
 static void big_done(big_t *t) {
@@ -779,7 +811,20 @@ static int big_same(big_t *t, const char *name) {
     return x && x->size == BIG_LEN && memcmp(x->data, t->big, BIG_LEN) == 0;
 }
 
-static int big_run(big_t *t) { return copy_run(&t->src, "big.bin", &t->dst, "big.bin", &t->o, &t->pr, t->failed, sizeof t->failed); }
+/* The copy, and on its way out: the reader it started (read-ahead on) has ended, and none ran with it off.
+ * A joined thread can still be counted for a moment while the system tears it down (macOS), so the
+ * count is given up to two seconds to come back; a reader left running never would. */
+static int big_run(big_t *t) {
+    int before = thread_count(), rc, after, waited = 0;
+    rc = copy_run(&t->src, "big.bin", &t->dst, "big.bin", &t->o, &t->pr, t->failed, sizeof t->failed);
+    while ((after = thread_count()) != before && waited < 2000) {
+        usleep(1000);
+        waited++;
+    }
+    CHECK(before < 0 || after == before);
+    CHECK(g_no_pipe ? g_readers == 0 : g_readers >= 1);
+    return rc;
+}
 
 /* The bytes arrive whole and in order whichever side is the slow one, with short reads and short
  * writes, and never more than the ring's chunks are held. */

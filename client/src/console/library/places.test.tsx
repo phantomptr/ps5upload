@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../strings";
 import { LibraryView, PlacePicker, placeText, type LibraryViewProps } from "./Library";
-import { ALL_PLACES, driveOf, entriesIn, filterPlatform, groupEntries, placeOf, placesOf, platformOf } from "./group";
+import { ALL_PLACES, driveOf, entriesIn, filterPlatform, groupEntries, placeOf, placesOf, platformOf, sourcesToScan } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
 import { loadLibView, saveLibView } from "./view";
 
@@ -111,6 +111,17 @@ describe("Library places (#1003)", () => {
     expect(ps5.map((g) => g.title)).toEqual(["Astro Bot", "Venus"]);
     expect(ps5[0].parts.length).toBe(1);
     expect(entriesIn(ENTRIES, "gone")).toEqual([]);
+  });
+
+  it("#1001: Scan walks only the place chosen, and every source for all or a place that is gone", () => {
+    const ids = (place: string) => sourcesToScan(SOURCES, place).map((s) => s.id);
+    expect(ids(ALL_PLACES)).toEqual(["console", "aaaa1111", "bbbb2222"]);
+    expect(ids("bbbb2222")).toEqual(["bbbb2222"]);
+    expect(ids("console")).toEqual(["console"]);
+    // one drive of this console: the console is scanned as one
+    expect(ids("console:/mnt/usb0")).toEqual(["console"]);
+    // a share removed since it was chosen
+    expect(ids("gone0000")).toEqual(["console", "aaaa1111", "bbbb2222"]);
   });
 
   it("tells PS4 from PS5 by what the scan read, else by the title id, and never guesses", () => {
