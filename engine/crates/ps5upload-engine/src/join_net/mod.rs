@@ -55,6 +55,7 @@ pub(crate) mod hub;
 pub(crate) mod lobby;
 pub(crate) mod local_signal;
 pub(crate) mod nat;
+pub(crate) mod netcheck;
 pub(crate) mod rtc;
 pub(crate) mod stun;
 
@@ -142,6 +143,10 @@ pub(crate) struct PeerInfo {
     /// The guest's page opened a `voice` channel (unordered, no resends): Play Rooms voice goes
     /// there (join_voice.rs), never behind the pictures on the reliable one.
     voice: std::sync::atomic::AtomicBool,
+    /// The guest's role in a Play Room, as join.rs flips it (set once its session starts): a
+    /// viewer's datagrams go after the players' at the engine's socket (rtc.rs `Held`, the
+    /// driver's turn).
+    role: std::sync::OnceLock<Arc<crate::rp_stream_api::WatchOnly>>,
 }
 
 #[derive(Default)]
@@ -154,6 +159,10 @@ struct PeerSt {
     /// The selected candidate pair (this engine's socket, the guest's address), from the stats.
     pair: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
     why: Option<&'static str>,
+    /// A connection that could not be made: why, in one word (netcheck::why_failed), and the
+    /// kinds of candidates each side had (counts only, never an address).
+    reason: Option<&'static str>,
+    cands: Option<String>,
     /// What went out to the guest over the last stats second (every byte on the wire), kbit/s.
     sent_kbps: Option<u32>,
     /// `peer_bytes_tx` and its time at the last stats event.
@@ -290,6 +299,7 @@ impl PeerInfo {
             }),
             flow: std::sync::OnceLock::new(),
             voice: std::sync::atomic::AtomicBool::new(false),
+            role: std::sync::OnceLock::new(),
         });
         let mut g = PEERS.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -300,6 +310,16 @@ impl PeerInfo {
         });
         g.push(p.clone());
         p
+    }
+
+    /// The guest session's role flag (join.rs): read live, so a seat move counts at once.
+    pub(crate) fn set_role(&self, role: Arc<crate::rp_stream_api::WatchOnly>) {
+        let _ = self.role.set(role);
+    }
+
+    /// A viewer now (no seat): served after the players.
+    pub(crate) fn viewer(&self) -> bool {
+        self.role.get().is_some_and(|r| r.viewer())
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut PeerSt) -> R) -> R {
@@ -483,6 +503,10 @@ impl PeerInfo {
                 "rtt_ms": s.rtt_ms,
                 "since_s": now.duration_since(self.started).as_secs(),
                 "why": s.why,
+                // Only for a connection that could not be made: the reason in one word and each
+                // side's candidate kinds (`host lan:1 stun4:1; guest hidden:2`), no address.
+                "reason": s.reason,
+                "cands": s.cands,
                 "link": link,
             })
         })

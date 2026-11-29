@@ -513,6 +513,10 @@ pub(crate) fn early_refusal(
         if let Some(r) = book_refusal(&book_of(&console), now_ms()) {
             return Some(r);
         }
+        // #1006/#1016: the console went silent right after the last send (helper_silence.rs).
+        if let Some(r) = crate::helper_silence::auto_send_refusal(&console) {
+            return Some(r);
+        }
     }
     None
 }
@@ -532,7 +536,7 @@ pub(crate) fn send_helper(
 }
 
 /// [`send_helper`] to a loader on `loader_port` (always 9021 outside tests).
-fn send_helper_on(
+pub(crate) fn send_helper_on(
     installs: &PkgInstallStateHandle,
     host: &str,
     label: &str,
@@ -621,6 +625,18 @@ fn send_helper_on(
     let went = matches!(&sent, Ok(_) | Err(SendFailure::Broke(_)));
     if went {
         in_flight.reached_console(!matches!(&sent, Ok(s) if s.via_payload_manager));
+        // #1006/#1016: watch whether the console goes silent now (helper_silence.rs).
+        crate::helper_silence::after_send(
+            &console,
+            crate::helper_silence::SendFacts {
+                new_version: image_version.clone(),
+                bytes: image.len() as u64,
+                auto: mode == Mode::Auto,
+                via_loader: !matches!(&sent, Ok(s) if s.via_payload_manager),
+                complete: sent.is_ok(),
+                instance_before,
+            },
+        );
         last_sends().insert(crate::helper_stop::console_key(&console), Instant::now());
         with_book(&console, |b| {
             note_sent(b, mode, now_ms(), instance_before);
@@ -1091,11 +1107,17 @@ mod tests {
         assert!(loader_gate::quiet(host).is_none());
         drop(busy);
 
-        // The loader takes the connection and drops it with a reset mid-image.
+        // The loader takes the connection and drops it with a reset mid-image. It reads some of
+        // the image first: a reset right after its accept can reach this side before its connect
+        // has returned, and that connect then fails ("refused") with nothing sent, which is
+        // rightly no send at all (it was this test's 1 in 20 failure).
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let drops = std::thread::spawn(move || {
-            let (s, _) = l.accept().unwrap();
+            use std::io::Read;
+            let (mut s, _) = l.accept().unwrap();
+            let mut some = [0u8; 64 * 1024];
+            s.read_exact(&mut some).unwrap();
             pl::abort_with_rst(&s);
         });
         let image = vec![0x5au8; 24 * 1024 * 1024];

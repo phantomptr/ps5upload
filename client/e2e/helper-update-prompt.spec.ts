@@ -41,6 +41,7 @@ test("an older helper is said once, with Update helper on the toast, the bell, H
   await expect(toast(page)).toBeVisible({ timeout: 30_000 });
   await expect(toast(page).getByRole("button", { name: "Update helper", exact: true })).toBeVisible();
   await expect(notice(page)).toContainText("This PS5 runs helper v12.6.30. This app is v12.6.31.");
+  await expect(notice(page)).toContainText("Updating replaces the helper on the PS5. If a game or a transfer is running, finish it first.");
   await expect(notice(page).getByTestId("helper-update-now")).toHaveText("Update helper");
 
   // The bell keeps it.
@@ -136,4 +137,37 @@ test("a console that is asleep is not nagged about its helper", async ({ page })
   await expect(page.getByText("In rest mode").locator("visible=true").first()).toBeVisible({ timeout: 30_000 });
   await expect(notice(page)).toHaveCount(0);
   await expect(toast(page)).toHaveCount(0);
+});
+
+// #1006, #1016: the engine recorded that the PS5 stopped answering right after a helper send.
+test("after the PS5 went silent right after a send, Connection says what to do and no update is offered", async ({
+  page,
+}) => {
+  await seedConsole(page);
+  await routeEngine(page, (path) => {
+    if (path === "/api/version") return { version: "12.6.31", caps: {} };
+    if (path === "/api/ps5/status") return { version: "12.6.30", ps5_kernel: KERNEL, ucred_elevated: true };
+    if (path === "/api/ps5/port-check") return { open: true, error: null };
+    if (path === "/api/ps5/helper-silence")
+      return {
+        silence: {
+          at_unix_ms: 1_795_000_000_000,
+          helper_from: "12.6.30",
+          helper_to: "12.6.31",
+          sent_by: "automatic",
+          seconds_after_send: 6,
+        },
+        answered_since: false,
+        held: true,
+      };
+    return undefined;
+  });
+  await page.goto("/connection", { waitUntil: "domcontentloaded" });
+  const silence = page.getByTestId("helper-silence-notice").locator("visible=true");
+  await expect(silence).toContainText("The PS5 stopped answering right after the helper was sent", { timeout: 30_000 });
+  await expect(silence).toContainText("Restart the PS5, run the jailbreak, then send the helper again.");
+  await expect(silence).toContainText("doesn't send it to this PS5 by itself");
+  await expect(silence.getByTestId("helper-silence-report")).toHaveAttribute("href", "/bug-report");
+  await silence.getByTestId("helper-silence-dismiss").click();
+  await expect(page.getByTestId("helper-silence-notice")).toHaveCount(0);
 });

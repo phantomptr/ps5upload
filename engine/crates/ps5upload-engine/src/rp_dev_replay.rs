@@ -821,8 +821,16 @@ mod tests {
             Some("h265_hdr")
         );
         let skipped = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let mut feed =
-            crate::rp_stream_api::add_player(1 << 62 | 77, host, 6, skipped, false, false).unwrap();
+        let mut feed = crate::rp_stream_api::add_player(
+            1 << 62 | 77,
+            host,
+            6,
+            skipped,
+            false,
+            false,
+            Arc::default(),
+        )
+        .unwrap();
         let player = std::thread::spawn(move || play(&r, s, None, "192.0.2.77"));
         let mut kinds = Vec::new();
         let mut sound = Vec::new();

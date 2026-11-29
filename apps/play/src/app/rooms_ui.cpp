@@ -82,6 +82,19 @@ void card_key(const rooms::Card &k, char *out, std::size_t cap) noexcept
         std::snprintf(out, cap, "%d:%s:%u", static_cast<int>(k.group), k.addr, static_cast<unsigned>(k.port));
 }
 
+// Details were read for this card (RoomsNet::details' key: the room, or a nearby game's address).
+bool detail_of(const RoomsNet::View &v, const rooms::Card &k) noexcept
+{
+    if (v.detail != RoomsNet::Detail::ok || !v.detail_key[0])
+        return false;
+    char key[72];
+    if (k.room[0])
+        std::snprintf(key, sizeof key, "%s", k.room);
+    else
+        std::snprintf(key, sizeof key, "%s:%u", k.addr, static_cast<unsigned>(k.port));
+    return !std::strcmp(key, v.detail_key);
+}
+
 // What names a row of the Join list (stay::Kept): the room or the nearby game of a card, or which
 // of the rows below the cards it is ("More rooms", "Try again", the code, the address).
 template <class Item> void join_key(const Item &it, char *out, std::size_t cap) noexcept
@@ -352,7 +365,7 @@ void App::run_pending() noexcept
     pending_ = Pending::none;
     switch (p)
     {
-    case Pending::join_card: choose_card(pending_card_); break;
+    case Pending::join_card: choose_card(pending_card_, pending_watch_); break;
     case Pending::details:
         rooms_net_->details(pending_card_);
         go(Screen::details);
@@ -434,6 +447,14 @@ void App::draw_terms(Canvas &c) noexcept
 }
 
 // ---- the Join list ----------------------------------------------------------------------------
+rooms::Card App::card_now(const rooms::Card &k) const noexcept
+{
+    rooms::Card c = k;
+    if (detail_of(rv_, k))
+        rooms::viewers_from_preview(c, rv_.preview);
+    return c;
+}
+
 void App::open_rooms() noexcept
 {
     go(Screen::rooms);
@@ -461,11 +482,13 @@ void App::open_rooms() noexcept
 int App::join_items(JoinItem *out, int cap) noexcept
 {
     int n = 0;
+    // (a card says what its host's preview said about viewers once Details has read it: a game
+    // nearby has nothing else that does)
     auto add = [&](const rooms::Card &k) {
         if (n < cap - 4)
         {
             out[n].kind = JoinItem::card;
-            out[n++].c = k;
+            out[n++].c = card_now(k);
         }
     };
     const RoomsNet::View &v = rv_;
@@ -547,15 +570,20 @@ int App::join_items(JoinItem *out, int cap) noexcept
     return n;
 }
 
-void App::choose_card(const rooms::Card &k) noexcept
+void App::choose_card(const rooms::Card &k, bool watch) noexcept
 {
-    if (rooms::full(k))
+    // A seat or watching (13.0.8): what the person picked, when the room has it; with the seats
+    // full, ✕ watches by itself while a place to watch is free.
+    const rooms::Doors dr = rooms::doors(k);
+    if (rooms::compatible(k) && (watch ? !dr.watch : dr.first == rooms::Door::none))
     {
-        std::snprintf(note_, sizeof note_, "%s", tr(S::rooms_is_full));
+        const S why = !watch ? S::rooms_is_full : rooms::takes_viewers(k) ? S::vw_places_full : S::vw_why_none;
+        std::snprintf(note_, sizeof note_, "%s", tr(why));
         note_until_ = net::now_us() + 4000000;
         platform::blip(platform::Blip::bad);
         return;
     }
+    watch = rooms::door_for(dr, watch) == rooms::Door::watch;
     if (!rooms::compatible(k))
     {
         if (k.proto > rooms::kProto)
@@ -570,6 +598,7 @@ void App::choose_card(const rooms::Card &k) noexcept
     if (k.group == rooms::Group::pub || k.group == rooms::Group::friends)
     {
         pending_card_ = k;
+        pending_watch_ = watch;
         if (!need_notice(static_cast<int>(k.group == rooms::Group::pub ? notice::Need::public_room
                                                                         : notice::Need::rooms_list),
                          Pending::join_card))
@@ -578,19 +607,24 @@ void App::choose_card(const rooms::Card &k) noexcept
     if (k.pw && k.group != rooms::Group::shared)
     {
         pending_card_ = k;
+        pending_watch_ = watch;
         char t[160];
         std::snprintf(t, sizeof t, tr(S::kb_title_pw), k.name[0] ? k.name : k.host);
         open_keyboard(Kb::password, t, "", 64, true);
         return;
     }
-    join_card(k);
+    join_card(k, "", watch);
 }
 
-void App::join_card(const rooms::Card &k, const char *password) noexcept
+void App::join_card(const rooms::Card &k, const char *password, bool watch) noexcept
 {
     platform::blip(platform::Blip::choose);
     join_card_ = k;
     join_from_card_ = true;
+    // Asking to watch goes only to an engine that said it has viewers (the card's or the
+    // preview's word): an older one would read the ask as a player's.
+    watch = watch && rooms::takes_viewers(k) && k.group != rooms::Group::shared;
+    join_watch_ = watch;
     if (k.group == rooms::Group::shared)
     {
         has_invite_ = false;
@@ -598,6 +632,7 @@ void App::join_card(const rooms::Card &k, const char *password) noexcept
         return;
     }
     JoinExtras x = default_extras();
+    x.viewer = watch;
     std::snprintf(x.device, sizeof x.device, "%s", device_);
     // only what was typed for this card (done_keyboard): the keyboard's last text may be an
     // earlier room's password, and it would be sealed to this room's key
@@ -690,10 +725,30 @@ void App::input_rooms(std::uint32_t p) noexcept
         kept_lost_us_ = net::now_us();
     lost = stay::too_soon(kept_lost_us_, net::now_us());
     const JoinItem &it = items[sel_];
-    if (lost && (p & (pad::kCross | pad::kSquare)))
+    // Join or Watch on this card (← →), where the room has both: the choice is this card's only.
+    {
+        char key[sizeof pick_key_];
+        join_key(it, key, sizeof key);
+        if (std::strcmp(key, pick_key_) != 0)
+        {
+            std::snprintf(pick_key_, sizeof pick_key_, "%s", key);
+            pick_watch_ = false;
+        }
+    }
+    if (lost && (p & (pad::kCross | pad::kSquare | kLeftB | kRight)))
     {
         // the row ✕ or □ was pressed for went a moment ago: not done to the room now under it
         platform::blip(platform::Blip::bad);
+        return;
+    }
+    if ((p & (kLeftB | kRight)) && it.kind == JoinItem::card)
+    {
+        const rooms::Doors dr = rooms::doors(it.c);
+        if (dr.join && dr.watch)
+        {
+            pick_watch_ = (p & kRight) != 0;
+            platform::blip(platform::Blip::move);
+        }
         return;
     }
     if ((p & pad::kSquare) && it.kind == JoinItem::card && it.c.group != rooms::Group::shared)
@@ -710,7 +765,7 @@ void App::input_rooms(std::uint32_t p) noexcept
         return;
     switch (it.kind)
     {
-    case JoinItem::card: choose_card(it.c); break;
+    case JoinItem::card: choose_card(it.c, pick_watch_); break;
     case JoinItem::retry:
         platform::blip(platform::Blip::choose);
         rooms_net_->refresh(sort_, filter_);
@@ -735,7 +790,19 @@ void App::input_rooms(std::uint32_t p) noexcept
 
 void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept
 {
-    const bool dim = rooms::full(k) || !rooms::compatible(k);
+    // What ✕ does here: a seat, or watching (the person's pick on this card, or by itself when
+    // the seats are full and a place to watch is free).
+    const rooms::Doors dr = rooms::doors(k);
+    bool picked = false;
+    if (sel && pick_watch_)
+    {
+        char key[sizeof pick_key_];
+        std::snprintf(key, sizeof key, "card|");
+        card_key(k, key + 5, sizeof key - 5);
+        picked = !std::strcmp(key, pick_key_);
+    }
+    const rooms::Door door = rooms::door_for(dr, picked);
+    const bool dim = door == rooms::Door::none;
     c.round_rect(x, y, w, h, 18, sel ? col::panel_hi : col::panel, sel ? 245 : 205);
     if (sel)
         c.round_frame(x, y, w, h, 18, 3, col::accent);
@@ -758,6 +825,13 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
         int o = std::snprintf(line2, sizeof line2, "%s", k.game_title[0] ? k.game_title : "");
         if (k.max > 0)
             o += std::snprintf(line2 + o, sizeof line2 - static_cast<std::size_t>(o), "%s%d/%d", o ? " · " : "", k.in, k.max);
+        // who watches, beside the players (only a room that takes viewers says anything)
+        if (rooms::takes_viewers(k) && o < static_cast<int>(sizeof line2))
+        {
+            o += std::snprintf(line2 + o, sizeof line2 - static_cast<std::size_t>(o), "%s", o ? " · " : "");
+            if (o < static_cast<int>(sizeof line2))
+                o += std::snprintf(line2 + o, sizeof line2 - static_cast<std::size_t>(o), tr(S::vw_card_count), k.v_in, k.v_max);
+        }
         if (k.pw && o < static_cast<int>(sizeof line2))
             o += std::snprintf(line2 + o, sizeof line2 - static_cast<std::size_t>(o), " · %s", tr(S::card_pw));
         if (k.lang[0] && o < static_cast<int>(sizeof line2))
@@ -772,10 +846,18 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
     // right side: the round trip (bars + words) and what ✕ does
     bool measured = false;
     const int e = rooms::expected_ms(k, &measured);
-    const char *act = rooms::full(k) ? tr(S::card_full)
-                      : !rooms::compatible(k) ? tr(k.proto > rooms::kProto ? S::card_update : S::card_no_ps5)
-                      : k.group == rooms::Group::friends || k.group == rooms::Group::shared ? tr(S::card_join)
-                                                                                             : tr(S::card_ask);
+    const char *join_word = tr(k.group == rooms::Group::friends || k.group == rooms::Group::shared ? S::card_join : S::card_ask);
+    const char *act = !rooms::compatible(k) ? tr(k.proto > rooms::kProto ? S::card_update : S::card_no_ps5)
+                      : door == rooms::Door::watch ? tr(S::vw_watch)
+                      : door == rooms::Door::join ? join_word
+                                                  : tr(S::card_full);
+    // not under the cursor: both ways in are named ("Ask to join · Watch")
+    char both[160];
+    if (!sel && dr.join && dr.watch)
+    {
+        std::snprintf(both, sizeof both, "%s · %s", join_word, tr(S::vw_watch));
+        act = both;
+    }
     ms[0] = 0;
     if (measured)
         std::snprintf(ms, sizeof ms, tr(S::card_measured), e);
@@ -798,7 +880,7 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
         c.text(Font::body, rx + bw + 12, y + h - 64 + 20 - ui::font_height(Font::body) / 2, act, dim ? col::muted : col::text);
     }
     else
-        c.text(Font::small, rx, y + h - 54, act, col::muted);
+        c.text(Font::small, rx, y + h - 54, act, col::muted, rw - 24);
 }
 
 void App::draw_rooms(Canvas &c) noexcept
@@ -916,6 +998,18 @@ void App::draw_rooms(Canvas &c) noexcept
     }
     else
         focus_key_[0] = 0;
+    // ← → on a room with both ways in: the other one (✕ does the one on the card)
+    const rooms::Doors cur_doors = cur.kind == JoinItem::card ? rooms::doors(cur.c) : rooms::Doors{};
+    if (cur_doors.join && cur_doors.watch)
+    {
+        char key[sizeof pick_key_];
+        join_key(cur, key, sizeof key);
+        const bool watching = pick_watch_ && !std::strcmp(key, pick_key_);
+        const int g[] = {G_CROSS, static_cast<int>(Canvas::Glyph::dpad), G_SQUARE, G_TRIANGLE, G_CIRCLE};
+        const S l[] = {S::hint_choose, watching ? S::card_join : S::vw_watch, S::hint_details, S::hint_filter, S::hint_back};
+        draw_hints(c, g, l, 5);
+        return;
+    }
     const int g[] = {G_CROSS, G_SQUARE, G_TRIANGLE, G_CIRCLE};
     const S l[] = {S::hint_choose, S::hint_details, S::hint_filter, S::hint_back};
     draw_hints(c, g, l, 4);
@@ -985,6 +1079,13 @@ void App::draw_details_panel(Canvas &c, int x, int y, int w, const rooms::Card &
                 y += 38;
             }
         }
+        // who watches, when the room takes viewers
+        if (const rooms::Card kv = card_now(k); rooms::takes_viewers(kv))
+        {
+            std::snprintf(b, sizeof b, tr(S::vw_det_count), kv.v_in, kv.v_max);
+            c.text(Font::small, x, y, b, col::muted, w);
+            y += 38;
+        }
         if (p.pw)
         {
             c.text(Font::small, x, y, tr(S::det_pw), col::muted, w);
@@ -1016,11 +1117,18 @@ void App::input_details(std::uint32_t p) noexcept
 {
     if (p & pad::kCircle)
         return back();
+    // ✕: a seat (or watching, when the seats are full); □: watching, where the room has both
+    const rooms::Card k = card_now(pending_card_);
+    const rooms::Doors dr = rooms::doors(k);
     if (p & pad::kCross)
     {
-        const rooms::Card k = pending_card_;
         back();
         choose_card(k);
+    }
+    else if ((p & pad::kSquare) && dr.join && dr.watch)
+    {
+        back();
+        choose_card(k, true);
     }
 }
 
@@ -1028,9 +1136,17 @@ void App::draw_details(Canvas &c) noexcept
 {
     draw_frame(c, tr(S::det_title));
     draw_details_panel(c, kLeft, 200, 1300, pending_card_, true);
-    const int g[] = {G_CROSS, G_CIRCLE};
-    const S l[] = {S::card_ask, S::hint_back};
-    draw_hints(c, g, l, 2);
+    const rooms::Doors dr = rooms::doors(card_now(pending_card_));
+    const int g[] = {G_CROSS, G_SQUARE, G_CIRCLE};
+    if (dr.join && dr.watch)
+    {
+        const S l[] = {S::card_ask, S::vw_watch, S::hint_back};
+        draw_hints(c, g, l, 3);
+        return;
+    }
+    const int g2[] = {G_CROSS, G_CIRCLE};
+    const S l[] = {dr.first == rooms::Door::watch ? S::vw_watch : S::card_ask, S::hint_back};
+    draw_hints(c, g2, l, 2);
 }
 
 // ---- the filter sheet -------------------------------------------------------------------------
@@ -1177,7 +1293,7 @@ void App::done_keyboard() noexcept
         if (gv.phase == GuestView::password && guest_->running())
             guest_->send_password(pw); // the engine's challenge is waiting: sealed and sent now
         else
-            join_card(pending_card_, pw);
+            join_card(pending_card_, pw, pending_watch_);
         std::memset(pw, 0, sizeof pw);
         return;
     }

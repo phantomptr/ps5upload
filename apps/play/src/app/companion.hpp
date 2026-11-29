@@ -52,6 +52,8 @@ struct CompanionDoc
         // friend's (`like_friend`). A name or a word in the ask never sets `friend_ok`.
         bool friend_ok = false;
         char like_friend[48] = {};
+        // They ask to watch, not to play (13.0.8, `role: "viewer"`): "wants to watch".
+        bool viewer = false;
     } asks[4];
     int n_asks = 0;
     struct Guest
@@ -73,7 +75,36 @@ struct CompanionDoc
         bool muted_voice = false, muted_chat = false;
         long long group = 0; // the guest id of the first player from the same PS5 (0 none)
         bool ready = false;  // said ready in the ready check shown now
+        // The host may move them to watching (`can_watch`: their app knows viewers, they are not
+        // one of a PS5's controllers). A PS5Upload that does not say: true, as before.
+        bool can_watch = true;
     } guests[4];
+    // Viewers (13.0.8): who watches, apart from the players (never in `guests`). A viewer has no
+    // player number: everything done to one names them by `id`. `viewers_max`: how many may
+    // watch (0 nobody); -1: this PS5Upload says nothing about viewers (older than 13.0.8), and
+    // then nothing about them is shown or sent.
+    struct Viewer
+    {
+        long long id = 0;
+        char name[48] = {};
+        char state[16] = {}; // watching, paused, reconnecting
+        int rtt_ms = -1;
+        char route[12] = {};
+        char tier[12] = {};
+        char tag[8] = {};
+        bool from_rooms = false;
+        bool muted_voice = false, muted_chat = false;
+        bool paused = false;
+        char pause[8] = {};    // why: "players" (to keep the game smooth) or "host"
+        bool talk = false;     // the host lets them talk
+        bool can_play = false; // their app can take a seat when the host gives one
+        // They asked the host for a seat (shown for 120 s; any move ends it): the host gives one
+        // or says "not now". Seconds since the ask, -1 none.
+        bool asks_seat = false;
+        int asks_seat_s = -1;
+    } viewers[4];
+    int n_viewers = 0;
+    int viewers_max = -1;
     // Play Rooms (docs/ROOMS.md): the room block (GET /api/join `room`)
     struct Room
     {
@@ -205,6 +236,16 @@ class Companion
     bool chat_quick(int id, int notice = 0) noexcept;
     bool keep_awake(const char *mode) noexcept;
     bool app_state(bool foreground) noexcept;
+    // Viewers (13.0.8; the words are intents:: below). Each is sent only to a PS5Upload that
+    // said it has viewers (the doc's `viewers_max`): an older one is sent nothing of these.
+    bool to_watch(long long guest) noexcept;              // a player to watching
+    bool give_seat(long long viewer, int to) noexcept;    // a viewer to Player `to` (2-4)
+    bool viewer_pause(long long viewer, bool pause) noexcept;
+    bool viewers_pause_all(bool pause) noexcept;
+    bool viewer_talk(long long viewer, bool talk) noexcept;
+    bool kick_viewer(long long viewer, const char *block) noexcept; // block: "room", "always" or null
+    bool mute_viewer(long long viewer, bool voice, bool chat) noexcept;
+    bool seat_ask_no(long long viewer) noexcept; // "not now" to their ask for a seat
 
   private:
     // What one start() asked for. `next_` is the owner's (under lock_); the thread works on its
@@ -225,6 +266,7 @@ class Companion
     void run() noexcept;
     void handle(const char *t, std::size_t n) noexcept;
     bool intent(const char *body) noexcept;
+    bool viewer_intent(const char *body, std::size_t len) noexcept;
     bool send_intent(const char *body) noexcept;
     bool send_app_state(bool foreground, const char *version) noexcept;
     // The thread's: wanted, and still the session it was started for.
@@ -255,4 +297,19 @@ class Companion
 };
 
 bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) noexcept;
+
+// The viewer intents as PS5Upload takes them (play_app.rs; a viewer is named by `id`, having no
+// player number). Each writes the intent's body (what goes between the message's braces, before
+// `req`) and returns its length; 0 when it did not fit.
+namespace intents
+{
+std::size_t seat_watch(char *out, std::size_t cap, long long guest) noexcept;         // "seat":{"id":7,"to":"watch"}
+std::size_t seat_viewer(char *out, std::size_t cap, long long viewer, int to) noexcept; // "seat":{"id":7,"to":2}
+std::size_t viewer_pause(char *out, std::size_t cap, long long viewer, bool pause) noexcept;
+std::size_t viewers_pause_all(char *out, std::size_t cap, bool pause) noexcept;       // "viewer":{"all":true,"pause":true}
+std::size_t viewer_talk(char *out, std::size_t cap, long long viewer, bool talk) noexcept;
+std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *block) noexcept;
+std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept;
+std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept; // "viewer":{"id":9,"seat_ask":false}
+} // namespace intents
 } // namespace play

@@ -6,12 +6,16 @@ import { PingBars } from "../../../components/PingBars";
 import { RoomsBrowserCore, type KnockInput } from "../../../components/RoomsBrowserCore";
 import { lastName, rememberName } from "../../../join/guestName";
 import { fetchStatus, hubGet, type RoomsSource, type StatusAnswer } from "../../../lib/room/hubRooms";
+import { ensureMyNet, myNetTier } from "../../../lib/room/myNet";
+import type { NetTier } from "../../../lib/room/netWhy";
 import { playedHosts } from "../../../lib/room/played";
 import { ownRegion } from "../../../lib/room/regions";
 import { APP_VERSION } from "../../../lib/room/version";
 import { linkFromSocket, type JoinLink } from "../../../lib/joinProtocol";
-import type { RoomCard } from "../../../lib/room/rooms";
+import { canWatchNow, type RoomCard } from "../../../lib/room/rooms";
+import { roomCounts } from "../../../components/RoomCardView";
 import { getEngineUrl } from "../../../state/engine";
+import { useInstalledTitles } from "../../../state/installedTitles";
 import { useConnectionStore } from "../../../state/connection";
 import { useJoinStore } from "../../../state/joinSession";
 import { deviceName, meshFor, nearbyJoins, useMeshStore } from "../../../state/mesh";
@@ -68,6 +72,20 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
   const { source, hub } = useRoomsSource();
   const console_ = useConnectionStore((s) => s.host) ?? "";
   const me = useMemo(() => ownRegion(), []);
+  // This device's own connection, from its engine's check (run quietly when it is not fresh): a
+  // strict one gets the "Works with my connection" chip.
+  const [myNet, setMyNet] = useState<NetTier>(() => myNetTier());
+  useEffect(() => {
+    let alive = true;
+    void ensureMyNet(getEngineUrl()).then((t) => alive && setMyNet(t));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // The viewer's own games: a card for one of them shows its sharp cover from this console, the
+  // way the Games list does. For any other game the card shows the host's blurred cover.
+  const titles = useInstalledTitles(console_ || undefined);
+  const owned = useMemo(() => new Set((titles ?? []).map((t) => t.titleId)), [titles]);
 
   const join = async (link: JoinLink, name: string) => {
     const clean = rememberName(name);
@@ -85,7 +103,7 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
       if (typeof st === "object") pk = st.rooms[card.room]?.pk ?? null;
     }
     await join(
-      { origin: "", invite: null, name: card.host, room: { lobby: card.room, hub, via: "rooms", pk, password: k.password, tag: card.tag } },
+      { origin: "", invite: null, name: card.host, room: { lobby: card.room, hub, via: "rooms", pk, password: k.password, tag: card.tag, ...(k.watch ? { watch: true } : {}) } },
       k.name,
     );
   };
@@ -101,8 +119,9 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
         onJoin={(c, k) => void onJoin(c, k)}
         onCode={onCode}
         codeChip={false}
+        myNet={myNet}
         onCreate={onCreate}
-        cover={(c) => (c.game?.id && console_ ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
+        cover={(c) => (c.game?.id && console_ && owned.has(c.game.id) ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
         groups={
           <>
             <FriendsRooms source={source} hub={hub} onJoin={(link) => void join(link, lastName())} />
@@ -160,11 +179,24 @@ function FriendsRooms({ source, hub, onJoin }: { source: RoomsSource | null; hub
                   {tr("rooms_friend_open", { name: f.host }, `${f.host}'s room is open`)}
                   <span className="ms-1 text-xs text-[var(--color-muted)]">
                     {s.game?.title ? `${s.game.title} · ` : ""}
-                    {s.inRoom}/{s.size}
+                    {roomCounts(tr, s).join(" · ")}
                     {s.locked ? ` · ${tr("room_locked", undefined, "Locked")}` : ""}
                   </span>
                 </span>
                 {f.rtts.length > 0 && <PingBars compact lastTime tier={null} ms={f.rtts[f.rtts.length - 1]} />}
+                {/* A viewer's place is free: watch (no seat), also when the seats are full. */}
+                {canWatchNow(s) && !s.locked && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJoin({ origin: "", invite: null, name: f.host, room: { lobby: f.lobby!, hub, via: "friends", pk: s.pk, password: null, tag: f.tag, watch: true } })
+                    }
+                    className="rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-semibold"
+                    data-testid="rooms-friend-watch"
+                  >
+                    {tr("rooms_watch_ask", undefined, "Ask to watch")}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={full || s.locked}

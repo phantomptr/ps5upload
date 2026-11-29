@@ -4,20 +4,38 @@
 //! Host routes (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, like the rest of
 //! `/api/join`):
 //! * `POST /api/join/room {addr, name?, player?, visibility?, size?, password? ("" removes),
-//!   approval?, chat?, voice?, start_muted?, watchers?, lang?, region?, nearby?, preview?, lock?,
+//!   approval?, chat?, voice?, start_muted?, viewers?, lang?, region?, nearby?, preview?, cover_art?, lock?,
 //!   game?, public_ok?}` → the room (`room` of `GET /api/join`); 409 `size_below_players` (with
 //!   `in`), `public_needs_anywhere`, `password_short`, `password_long`, `name` (with `why`; also
-//!   for `player`, with `field: "player"`), 400 `bad`. `player` is the host's own name in rooms
+//!   for `player`, with `field: "player"`), 400 `bad`. `viewers` (13.0.8): how many may watch,
+//!   0-4 (0: nobody; more is 400 `bad`); it limits who comes next, and removes nobody who is
+//!   watching. `watchers` is its name from 13.0 (held to the most allowed, never an error). `player` is the host's own name in rooms
 //!   ("" goes back to the default). Works with the room closed too (`addr` then only names the
 //!   console): everything but `lock` and `game` is kept for the next room.
 //! * `GET /api/join` carries `room_saved` (open or closed): the settings the next room opens
 //!   with ([`saved_view`]), so "Create a Play Room" shows them as they are.
-//! * `POST /api/join/kick {addr, player, block?: "room" | "always"}` → `{ok}`.
+//! * `POST /api/join/kick {addr, player | id, block?: "room" | "always"}` → `{ok}`. `id` (a
+//!   guest's id from `guests` or `viewers`) is how a viewer is named: they have no player number.
 //! * `POST /api/join/unblock {addr?, tag}` → `{ok}`.
 //! * Mutes and the chat/voice modes: join_comms.rs (`/api/join/mute`, `/api/join/comms`); the
 //!   room's own settings route hands the modes over too.
-//! * `POST /api/join/seat {addr, player, to: 2-4 | 1 | "back"}` → `{ok, player}`; 409 `not_free`,
-//!   `stranger`, `no_stream_seat`, `no_guest`, `not_on_seat`, `failed`.
+//! * `POST /api/join/seat {addr, player | id, to: 2-4 | 1 | "back" | "watch" | "seat"}` →
+//!   `{ok, player}`; 409 `not_free`, `stranger`, `no_stream_seat`, `no_guest`, `not_on_seat`,
+//!   `failed`. Viewers (13.0.8): `to: "watch"` moves a player to watching (their seat is free at
+//!   once; `player` 0 in the answer): 409 `no_viewers` (the room takes none), `viewers_full`,
+//!   `old_client` (their page or app is from before viewers and would still show a controller),
+//!   `group` (one of several controllers on one PS5), `viewer` (already watching). `to: "seat"`
+//!   (the lowest free player) or `to: 2-4` with a viewer's `id` gives them a seat: 409 `full`
+//!   (no seat free), `not_free`, `old_client`, `old_helper`, `failed`. Neither needs a reconnect:
+//!   the guest is told `{"role": {"role", "player", "was"}}`.
+//! * `POST /api/join/viewer {addr, id | all: true, pause?: bool, talk?: bool}` → `{ok, changed}`:
+//!   the host pauses (`pause: true`) or resumes a viewer's picture and sound (a viewer the host
+//!   paused stays paused until resumed; resuming also ends a pause the room made for the
+//!   players), and lets a viewer talk in the room's voice (`talk`; a viewer only listens
+//!   otherwise). 404 `no_viewer`, 400 `nothing`. `seat_ask: false` (with an `id`) is the host's
+//!   "not now" to that viewer's ask for a seat: it stops showing and the viewer is told
+//!   `{"seat_ask": {"ok": false, "why": "not_now", "retry_s": n}}`; 404 `no_ask` when no ask of
+//!   theirs shows.
 //! * `POST /api/join/close {addr, confirm_friends?}`: with friends in, 409 `friends_playing`
 //!   (`friends`: their names) unless confirmed (`confirm_friends: true`, `?confirm_friends=1` or
 //!   the `X-Confirm-Friends: 1` header).
@@ -104,6 +122,7 @@ pub(crate) struct CardIn {
     pub game: Option<jr::Game>,
     pub guests_in: u8,
     pub size: u8,
+    pub viewers_in: u8,
 }
 
 pub(crate) fn card_input() -> Option<CardIn> {
@@ -117,6 +136,7 @@ pub(crate) fn card_input() -> Option<CardIn> {
             game: p.room.game.clone(),
             guests_in: p.guests_in() as u8,
             size: p.settings.max_players.clamp(1, MAX_GUESTS) + 1,
+            viewers_in: p.viewers_in() as u8,
         })
     })?;
     let away = c.host_away || host_device_away(&c.console);
@@ -157,6 +177,10 @@ pub struct RoomBody {
     voice: Option<jr::VoiceMode>,
     #[serde(default)]
     start_muted: Option<bool>,
+    /// How many may watch (0-4; 0: nobody).
+    #[serde(default)]
+    viewers: Option<u8>,
+    /// `viewers` as 13.0 named it (0-2 then): held to the most allowed.
     #[serde(default)]
     watchers: Option<u8>,
     /// "" or "any": any language.
@@ -169,6 +193,9 @@ pub struct RoomBody {
     nearby: Option<bool>,
     #[serde(default)]
     preview: Option<jr::PreviewShows>,
+    /// Show the game's cover, blurred, in the Rooms list.
+    #[serde(default)]
+    cover_art: Option<bool>,
     #[serde(default)]
     lock: Option<bool>,
     /// `{title, id}` picked before playing, or null to follow the console.
@@ -283,7 +310,13 @@ fn apply_room_checked(b: &RoomBody) -> Result<(), Response> {
         room.start_muted = Some(m);
     }
     if let Some(w) = b.watchers {
-        room.watchers = w.min(jr::WATCHERS_MAX);
+        room.viewers = w.min(jr::VIEWERS_MAX);
+    }
+    if let Some(n) = b.viewers {
+        if n > jr::VIEWERS_MAX {
+            return Err(bad(StatusCode::BAD_REQUEST, "bad"));
+        }
+        room.viewers = n;
     }
     if let Some(l) = &b.lang {
         room.lang = match l.as_str() {
@@ -304,6 +337,9 @@ fn apply_room_checked(b: &RoomBody) -> Result<(), Response> {
     }
     if let Some(p) = b.preview {
         room.preview = p;
+    }
+    if let Some(c) = b.cover_art {
+        room.cover_art = c;
     }
     if let Some(ok) = b.public_ok {
         room.public_ok = ok;
@@ -418,11 +454,15 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
         "chat": cfg.chat(),
         "voice": cfg.voice(),
         "start_muted": cfg.start_muted(),
-        "watchers": cfg.watchers,
+        // How many may watch (0: nobody) and how many do. `watchers`: the first, as 13.0 named it.
+        "viewers_max": p.viewers_max(),
+        "viewers_in": p.viewers_in(),
+        "watchers": p.viewers_max(),
         "lang": cfg.lang,
         "region": cfg.region,
         "nearby": cfg.nearby,
         "preview_shows": cfg.preview,
+        "cover_art": cfg.cover_art,
         "public_ok": cfg.public_ok,
         "game": p.room.game,
         "listed": p.room.listed.json(),
@@ -462,11 +502,13 @@ pub(crate) fn saved_view(s: &Settings) -> serde_json::Value {
         "chat": cfg.chat,
         "voice": cfg.voice,
         "start_muted": cfg.start_muted,
-        "watchers": cfg.watchers,
+        "viewers_max": cfg.viewers.min(jr::VIEWERS_MAX),
+        "watchers": cfg.viewers.min(jr::VIEWERS_MAX),
         "lang": cfg.lang,
         "region": cfg.region,
         "nearby": cfg.nearby,
         "preview_shows": cfg.preview,
+        "cover_art": cfg.cover_art,
         "public_ok": cfg.public_ok,
         // Blocked on this computer (kept); a room's own blocks end with the room.
         "blocked": jr::blocked_always_list().iter().map(Block::json).collect::<Vec<_>>(),
@@ -493,19 +535,40 @@ pub(crate) fn guest_room(p: &Party, id: u64, now: Instant) -> Option<serde_json:
     let mut players = vec![serde_json::json!({
         "name": crate::join_names::effective(&p.host_name), "player": 1, "seat": 1, "host": true, "you": false,
     })];
-    players.extend(p.guests.iter().filter(|g| g.active()).map(|g| {
-        serde_json::json!({
-            "name": crate::join_names::effective(&g.name),
-            "player": g.player,
-            "seat": g.player,
-            "id": g.id,
-            "you": g.id == id,
+    players.extend(
+        p.guests
+            .iter()
+            .filter(|g| g.active() && !g.viewer())
+            .map(|g| {
+                serde_json::json!({
+                    "name": crate::join_names::effective(&g.name),
+                    "player": g.player,
+                    "seat": g.player,
+                    "id": g.id,
+                    "you": g.id == id,
+                })
+            }),
+    );
+    // Who watches (never in `players`: a page from before viewers shows that list as seats).
+    let viewers: Vec<serde_json::Value> = p
+        .guests
+        .iter()
+        .filter(|g| g.active() && g.viewer())
+        .map(|g| {
+            serde_json::json!({
+                "name": crate::join_names::effective(&g.name),
+                "id": g.id,
+                "you": g.id == id,
+                "paused": g.pause.is_some(),
+            })
         })
-    }));
+        .collect();
     Some(serde_json::json!({
         "name": cfg.name_for(&p.host_name),
         "size": p.settings.max_players.clamp(1, MAX_GUESTS) + 1,
         "players": players,
+        "viewers": viewers,
+        "viewers_max": p.viewers_max(),
         "you": {"rtt_ms": me.stats.rtt_now(), "tier": tier},
         "host_link": host_link(&p.console),
         "chat": cfg.chat(),
@@ -558,7 +621,7 @@ pub(crate) fn ready_start(addr: &str) -> Result<serde_json::Value, &'static str>
         let players: Vec<u64> = p
             .guests
             .iter()
-            .filter(|g| g.active() && g.can_answer_ready())
+            .filter(|g| g.active() && !g.viewer() && g.can_answer_ready())
             .map(|g| g.id)
             .collect();
         p.room.ready_start(players, now)?;
@@ -573,7 +636,7 @@ pub(crate) fn ready_start(addr: &str) -> Result<serde_json::Value, &'static str>
         let fx: Vec<Effect> = p
             .guests
             .iter()
-            .filter(|g| g.active() && g.can_answer_ready())
+            .filter(|g| g.active() && !g.viewer() && g.can_answer_ready())
             .filter_map(|g| g.conn.as_ref())
             .map(|c| Effect::Say(c.tx.clone(), Out::Text(ask.clone())))
             .collect();
@@ -588,13 +651,51 @@ pub(crate) fn ready_start(addr: &str) -> Result<serde_json::Value, &'static str>
 pub struct KickBody {
     #[serde(alias = "console", alias = "host")]
     pub(crate) addr: String,
-    pub(crate) player: u8,
+    #[serde(default)]
+    pub(crate) player: Option<u8>,
+    /// A guest's id: how a viewer (no player number) is named.
+    #[serde(default)]
+    pub(crate) id: Option<u64>,
     /// "room": not back in this room; "always": not on this computer either.
     #[serde(default)]
     pub(crate) block: Option<String>,
 }
 
-/// `POST /api/join/kick {addr, player, block?}`.
+/// Whom a host action is for: a player by number, or anyone in (a viewer has no number) by
+/// their guest id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sel {
+    Player(u8),
+    Id(u64),
+}
+
+impl Sel {
+    /// From a body's `id` and `player` (`id` wins). None: neither given.
+    pub(crate) fn from(id: Option<u64>, player: Option<u8>) -> Option<Sel> {
+        id.map(Sel::Id).or(player.map(Sel::Player))
+    }
+
+    /// The same from a JSON body (PS5Upload Play's intents).
+    pub(crate) fn from_json(b: &serde_json::Value) -> Option<Sel> {
+        Sel::from(
+            b["id"].as_u64(),
+            b["player"].as_u64().and_then(|p| u8::try_from(p).ok()),
+        )
+    }
+
+    /// The guest it names, still in. A player number never names a viewer (theirs is 0).
+    fn pick<'a>(&self, p: &'a Party) -> Option<&'a Guest> {
+        p.guests.iter().find(|g| {
+            g.active()
+                && match *self {
+                    Sel::Id(id) => g.id == id,
+                    Sel::Player(n) => n != 0 && g.player == n && !g.watching(),
+                }
+        })
+    }
+}
+
+/// `POST /api/join/kick {addr, player | id, block?}`.
 pub async fn kick(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
@@ -609,18 +710,21 @@ pub async fn kick(
         Some("always") => Some(true),
         Some(_) => return bad(StatusCode::BAD_REQUEST, "block"),
     };
-    let ok = kick_and_block(&b.addr, b.player, block);
+    let Some(who) = Sel::from(b.id, b.player) else {
+        return bad(StatusCode::BAD_REQUEST, "player");
+    };
+    let ok = kick_sel(&b.addr, who, block);
     Json(serde_json::json!({ "ok": ok })).into_response()
 }
 
-/// Removes Player `player` on `addr`; `block`: Some(false) not back in this room, Some(true) not
-/// on this computer either (needs their device tag; their address and hub id are blocked for
-/// the room's life too, so a reset tag doesn't get them back).
-pub(crate) fn kick_and_block(addr: &str, player: u8, block: Option<bool>) -> bool {
+/// Removes a player (or, by id, a viewer: the same way) on `addr`; `block`: Some(false) not back
+/// in this room, Some(true) not on this computer either (needs their device tag; their address
+/// and hub id are blocked for the room's life too, so a reset tag doesn't get them back).
+pub(crate) fn kick_sel(addr: &str, who: Sel, block: Option<bool>) -> bool {
     let now = Instant::now();
     let mut pass = None;
     let fx = with_party(&host_key(addr), |p| {
-        let g = p.guests.iter().find(|g| g.active() && g.player == player)?;
+        let g = who.pick(p)?;
         let id = g.id;
         // Removed (or blocked): their friend pass no longer asks to play again.
         pass = g.meta.friend.clone();
@@ -652,7 +756,7 @@ pub(crate) fn kick_and_block(addr: &str, player: u8, block: Option<bool>) -> boo
             crate::log_at!(
                 Info,
                 "together",
-                "join: Player {player} on {addr} removed: their friend pass is taken back"
+                "join: {who:?} on {addr} removed: their friend pass is taken back"
             );
             crate::join_net::lobby::changed();
         }
@@ -699,9 +803,356 @@ pub(crate) fn unblock_tag(addr: Option<&str>, tag: &str) -> bool {
 pub struct SeatBody {
     #[serde(alias = "console", alias = "host")]
     addr: String,
-    player: u8,
-    /// 2-4: another pad; 1: give Player 1 (the stream's controller); "back": take Player 1 back.
+    #[serde(default)]
+    player: Option<u8>,
+    /// A guest's id: how a viewer (no player number) is named.
+    #[serde(default)]
+    id: Option<u64>,
+    /// 2-4: another pad; 1: give Player 1 (the stream's controller); "back": take Player 1 back;
+    /// "watch": to watching; "seat": a viewer to the lowest free player.
     to: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+pub struct ViewerBody {
+    #[serde(alias = "console", alias = "host")]
+    addr: String,
+    #[serde(default)]
+    id: Option<u64>,
+    /// Every viewer.
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    pause: Option<bool>,
+    #[serde(default)]
+    talk: Option<bool>,
+    /// false: "not now" to this viewer's ask for a seat (true is no word here: yes is the seat
+    /// move, `POST /api/join/seat`).
+    #[serde(default)]
+    seat_ask: Option<bool>,
+}
+
+/// `POST /api/join/viewer {addr, id | all: true, pause?, talk?}`: pause or resume a viewer's
+/// picture and sound, let a viewer talk or only listen.
+pub async fn viewer_set(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<ViewerBody>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    let decline = b.seat_ask == Some(false);
+    if b.pause.is_none() && b.talk.is_none() && !decline {
+        return bad(StatusCode::BAD_REQUEST, "nothing");
+    }
+    let who = match (b.all, b.id) {
+        (true, _) if decline => return bad(StatusCode::BAD_REQUEST, "id"),
+        (true, _) => None,
+        (false, Some(id)) => Some(id),
+        (false, None) => return bad(StatusCode::BAD_REQUEST, "id"),
+    };
+    if decline {
+        if let Err(why) = decline_seat_ask(&b.addr, who.unwrap_or_default()) {
+            return bad(StatusCode::NOT_FOUND, why);
+        }
+    }
+    let changed = if b.pause.is_none() && b.talk.is_none() {
+        Ok(0)
+    } else {
+        set_viewer(&b.addr, who, b.pause, b.talk)
+    };
+    match changed.map(|n| n.max(usize::from(decline))) {
+        Ok(n) => Json(serde_json::json!({"ok": true, "changed": n})).into_response(),
+        Err(why) => bad(StatusCode::NOT_FOUND, why),
+    }
+}
+
+/// The host pauses or resumes viewer `id` (None: every viewer), and lets them talk or not. How
+/// many it changed; Err("no_viewer") when `id` is nobody watching (also: a player's id).
+pub(crate) fn set_viewer(
+    addr: &str,
+    id: Option<u64>,
+    pause: Option<bool>,
+    talk: Option<bool>,
+) -> Result<usize, &'static str> {
+    let key = host_key(addr);
+    let (console, fx, n, roles) = with_party(&key, |p| {
+        let ids: Vec<u64> = p
+            .guests
+            .iter()
+            .filter(|g| g.active() && g.viewer() && id.is_none_or(|i| i == g.id))
+            .map(|g| g.id)
+            .collect();
+        if ids.is_empty() && id.is_some() {
+            return Err("no_viewer");
+        }
+        let mut fx = Vec::new();
+        let mut n = 0;
+        let mut roles = Vec::new();
+        for i in ids {
+            let mut changed = false;
+            if let Some(on) = pause {
+                let f = p.set_pause(i, on.then_some(Pause::Host));
+                changed |= !f.is_empty();
+                fx.extend(f);
+            }
+            if let Some(g) = p.guest_mut(i) {
+                if let Some(t) = talk.filter(|t| *t != g.may_talk) {
+                    g.may_talk = t;
+                    changed = true;
+                    roles.push((i, t));
+                    if let Some(c) = &g.conn {
+                        fx.push(Effect::Say(
+                            c.tx.clone(),
+                            Out::Text(serde_json::json!({"viewer": g.viewer_json()})),
+                        ));
+                    }
+                }
+            }
+            n += usize::from(changed);
+        }
+        Ok((p.console.clone(), fx, n, roles))
+    })
+    .ok_or("no_viewer")??;
+    apply(&console, fx);
+    for (i, t) in roles {
+        crate::join_comms::set_role(&console, i, true, t, None);
+    }
+    Ok(n)
+}
+
+/// The host's "not now" to viewer `id`'s ask for a seat ([`Party::decline_seat_ask`]).
+pub(crate) fn decline_seat_ask(addr: &str, id: u64) -> Result<(), &'static str> {
+    let key = host_key(addr);
+    let (console, fx) = with_party(&key, |p| {
+        p.decline_seat_ask(id, Instant::now())
+            .map(|fx| (p.console.clone(), fx))
+    })
+    .ok_or("no_ask")??;
+    apply(&console, fx);
+    Ok(())
+}
+
+/// A player moves to watching (the host's "Move to viewers"): their controller is taken off the
+/// console and their seat is free at once; their socket, picture and sound stay, now as a
+/// viewer's (no reconnect). 409 words: the module's header.
+pub(crate) fn to_viewer(addr: &str, who: Sel) -> Result<u8, &'static str> {
+    let key = host_key(addr);
+    let now = Instant::now();
+    let (console, fx, id, talk) = with_party(&key, |p| {
+        let g = who.pick(p).ok_or("no_guest")?;
+        if g.viewer() {
+            return Err("viewer");
+        }
+        // One of several controllers on one PS5 shares a socket's picture: not a viewer's.
+        if p.group_of(g).is_some() {
+            return Err("group");
+        }
+        if !g.meta.caps.iter().any(|c| c == "viewers") {
+            return Err("old_client");
+        }
+        let (max, n) = (p.viewers_max(), p.viewers_in() as u8);
+        if max == 0 {
+            return Err("no_viewers");
+        }
+        if n >= max {
+            return Err("viewers_full");
+        }
+        let id = g.id;
+        let console = p.console.clone();
+        p.room.ready_gone(id, now);
+        let g = p.guest_mut(id).ok_or("no_guest")?;
+        let was = g.player;
+        let mut fx = Vec::new();
+        if g.slot_open {
+            g.slot_open = false;
+            fx.push(Effect::Link(link::Cmd::Close {
+                slot: g.player,
+                token: g.pad_token.clone(),
+            }));
+        }
+        if g.player == STREAM_SEAT && g.seat_move == SeatMove::No {
+            g.seat_input_at = None;
+            fx.push(Effect::SeatPad(id, None));
+            fx.push(Effect::Seat(None));
+        }
+        // The role first: from here on nothing of theirs reaches the console.
+        g.stats.watch.paused.store(false, Ordering::Relaxed);
+        g.stats.watch.on.store(true, Ordering::Relaxed);
+        g.seat_move = SeatMove::No;
+        g.player = 0;
+        g.playing = true;
+        g.cross_guard = false;
+        g.plays_as = None;
+        g.seat = None;
+        g.seat_note = None;
+        g.meta.me = false;
+        // "Let all from that PS5 in" was about its players.
+        g.group_ok = false;
+        g.pause = None;
+        g.watch_since = Some(now);
+        if let Some(c) = &g.conn {
+            fx.push(Effect::Say(
+                c.tx.clone(),
+                Out::Text(serde_json::json!({
+                    "role": {"role": "viewer", "player": 0, "was": was},
+                    "viewer": g.viewer_json(),
+                })),
+            ));
+        }
+        fx.push(Effect::Log(format!(
+            "join: the host moved Player {was} on {console} to watching (guest {id})"
+        )));
+        Ok((console, fx, id, g.may_talk))
+    })
+    .ok_or("not_open")??;
+    apply(&console, fx);
+    crate::join_comms::set_role(&console, id, true, talk, None);
+    Ok(0)
+}
+
+/// What giving a viewer a seat needs next.
+enum ToSeat {
+    Try(u8, String, bool),
+    Full,
+}
+
+/// A viewer gets a seat (the host's "Give a seat"): Player `want`, or the lowest free one. Their
+/// player number is held while its controller is made ([`SeatMove::Seating`]); they stay a
+/// viewer until it is theirs, and go back to watching if it cannot be made. No reconnect.
+pub(crate) async fn to_seat(addr: &str, id: u64, want: Option<u8>) -> Result<u8, &'static str> {
+    let key = host_key(addr);
+    let console = with_party(&key, |p| p.console.clone()).ok_or("not_open")?;
+    let c = console.clone();
+    match tokio::task::spawn_blocking(move || helper_has_vpad(&c)).await {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => return Err("old_helper"),
+        _ => return Err("failed"),
+    }
+    let mut tried = Vec::new();
+    loop {
+        let step = with_party(&key, |p| -> Result<ToSeat, &'static str> {
+            let g = p
+                .guests
+                .iter()
+                .find(|g| g.id == id && g.active())
+                .ok_or("no_guest")?;
+            if !g.viewer() {
+                return Err("not_viewer");
+            }
+            if !g.meta.caps.iter().any(|c| c == "viewers") {
+                return Err("old_client");
+            }
+            // Their place among the players, held from now (their viewer's place is free).
+            let holding = g.seat_move == SeatMove::Seating;
+            if !holding && g.seat_move != SeatMove::No {
+                return Err("failed");
+            }
+            let seats = usize::from(p.settings.max_players.clamp(1, MAX_GUESTS));
+            let taken = p.guests_in() - usize::from(holding);
+            if taken >= seats {
+                return Ok(ToSeat::Full);
+            }
+            let last = (vpad::FIRST_SLOT + p.settings.max_players.clamp(1, MAX_GUESTS) - 1)
+                .min(vpad::LAST_SLOT);
+            // (the number they already hold from a try before does not count as taken)
+            let free = |n: u8| {
+                (vpad::FIRST_SLOT..=last).contains(&n)
+                    && !tried.contains(&n)
+                    && !p
+                        .guests
+                        .iter()
+                        .any(|x| x.active() && x.id != id && x.player == n)
+            };
+            let n = match want {
+                Some(n) if free(n) => n,
+                Some(_) => return Err("not_free"),
+                None => match (vpad::FIRST_SLOT..=last).find(|n| free(*n)) {
+                    Some(n) => n,
+                    None => return Ok(ToSeat::Full),
+                },
+            };
+            let stranger = g.meta.stranger();
+            let g = p.guest_mut(id).ok_or("no_guest")?;
+            g.seat_move = SeatMove::Seating;
+            g.player = n;
+            Ok(ToSeat::Try(n, g.pad_token.clone(), stranger))
+        })
+        .ok_or("not_open")?;
+        // Back to watching: the number held is let go.
+        let back = |why: &'static str| {
+            with_party(&key, |p| {
+                if let Some(g) = p.guest_mut(id).filter(|g| g.seat_move == SeatMove::Seating) {
+                    g.seat_move = SeatMove::No;
+                    g.player = 0;
+                }
+            });
+            Err(why)
+        };
+        let (player, token, stranger) = match step {
+            Ok(ToSeat::Try(n, t, s)) => (n, t, s),
+            Ok(ToSeat::Full) => return back("full"),
+            Err(why) => return back(why),
+        };
+        // A stranger never sits in the host's own profile: the TV asks them instead.
+        let seat = seat_profile(&console, player).filter(|s| !(stranger && s.owner));
+        let r = open_slot(&console, player, &token, seat.as_ref()).await;
+        if r == link::OpenResult::Busy && want.is_none() {
+            tried.push(player);
+            continue;
+        }
+        if !r.is_ok() {
+            return back(if r == link::OpenResult::Busy {
+                "not_free"
+            } else {
+                "failed"
+            });
+        }
+        let now = Instant::now();
+        let fx = with_party(&key, |p| {
+            let g = p
+                .guest_mut(id)
+                .filter(|g| g.active() && g.seat_move == SeatMove::Seating)?;
+            g.seat_move = SeatMove::No;
+            g.slot_open = true;
+            g.playing = false;
+            g.cross_guard = true;
+            g.moved = false;
+            g.cross_open = false;
+            g.pad_made(&r, Some(seat.clone()));
+            g.pause = None;
+            g.may_talk = false;
+            g.watch_since = None;
+            g.joined_at = now;
+            // The role last: only now may their input reach the console, on a pad that is theirs.
+            g.stats.watch.paused.store(false, Ordering::Relaxed);
+            g.stats.watch.on.store(false, Ordering::Relaxed);
+            let note = serde_json::json!({"role": {"role": "player", "player": player, "was": 0}});
+            let mut fx = vec![Effect::Log(format!(
+                "join: the host gave viewer {id} on {console} a seat: Player {player}"
+            ))];
+            if let Some(c) = &g.conn {
+                fx.push(Effect::Say(c.tx.clone(), Out::Text(note)));
+            }
+            Some(fx)
+        })
+        .flatten();
+        let Some(fx) = fx else {
+            // Removed or gone while the pad was made: nobody to close it later.
+            link::send(
+                &console,
+                link::Cmd::Close {
+                    slot: player,
+                    token,
+                },
+            );
+            return back("no_guest");
+        };
+        apply(&console, fx);
+        crate::join_comms::set_role(&console, id, false, false, Some(player));
+        return Ok(player);
+    }
 }
 
 /// `POST /api/join/seat`: Move to Player N, Give Player 1, Take Player 1 back.
@@ -713,10 +1164,46 @@ pub async fn seat(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    match move_seat(&b.addr, b.player, &b.to).await {
+    let Some(who) = Sel::from(b.id, b.player) else {
+        return bad(StatusCode::BAD_REQUEST, "player");
+    };
+    match move_sel(&b.addr, who, &b.to).await {
         Ok(player) => Json(serde_json::json!({"ok": true, "player": player})).into_response(),
         Err(why) => conflict(why, serde_json::json!({})),
     }
+}
+
+/// A seat change for a player or (by id) a viewer: `to` "watch" moves a player to watching,
+/// "seat" or 2-4 gives a viewer a seat, and the rest are a player's moves ([`move_seat`]).
+pub(crate) async fn move_sel(
+    addr: &str,
+    who: Sel,
+    to: &serde_json::Value,
+) -> Result<u8, &'static str> {
+    if to.as_str() == Some("watch") {
+        return to_viewer(addr, who);
+    }
+    // (id, a viewer, their player number)
+    let found = with_party(&host_key(addr), |p| {
+        who.pick(p).map(|g| (g.id, g.viewer(), g.player))
+    })
+    .ok_or("not_open")?;
+    let (id, viewer, player) = found.ok_or("no_guest")?;
+    if viewer {
+        let want = match (to.as_str(), to.as_u64()) {
+            (Some("seat"), _) => None,
+            // Never the stream's own controller straight from watching: a seat first.
+            (None, Some(n)) if n != u64::from(STREAM_SEAT) => {
+                Some(u8::try_from(n).map_err(|_| "bad")?)
+            }
+            _ => return Err("bad"),
+        };
+        return to_seat(addr, id, want).await;
+    }
+    if to.as_str() == Some("seat") {
+        return Err("not_viewer");
+    }
+    move_seat(addr, player, to).await
 }
 
 /// What a seat change needs, checked under the lock.
@@ -737,11 +1224,7 @@ pub(crate) async fn move_seat(
     let to_n = to.as_u64().map(|n| n as u8);
     let seat_free = crate::rp_stream_api::stream_seat_free(&console);
     let plan = with_party(&key, |p| -> Result<SeatPlan, &'static str> {
-        let g = p
-            .guests
-            .iter()
-            .find(|g| g.active() && g.player == player)
-            .ok_or("no_guest")?;
+        let g = Sel::Player(player).pick(p).ok_or("no_guest")?;
         if to_back {
             return if g.player == STREAM_SEAT {
                 Ok(SeatPlan::Back)
@@ -906,7 +1389,9 @@ pub(crate) fn preview_of(key: &str) -> Option<serde_json::Value> {
             tier: None,
             rtt_ms: None,
         }];
-        players.extend(p.guests.iter().filter(|g| g.active()).map(|g| {
+        // Players only: who watches is a count (`room.viewers`), never names.
+        let seated = p.guests.iter().filter(|g| g.active() && !g.viewer());
+        players.extend(seated.map(|g| {
             let (_, tier, _) = g.route_tier(now);
             jr::PreviewPlayer {
                 name: crate::join_names::effective(&g.name).to_string(),
@@ -932,7 +1417,7 @@ pub(crate) fn preview_of(key: &str) -> Option<serde_json::Value> {
             players,
             asking: p.pending.len(),
             open_for: now.saturating_duration_since(p.room.opened_at),
-            watchers: 0,
+            viewers: (p.viewers_in() as u8, p.viewers_max()),
             locked: p.room.locked,
         })
     })
@@ -1099,6 +1584,7 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
                     | "near"
                     | "me"
                     | "page"
+                    | "net"
             ) && kv.len() <= 300 // a 32-character search, percent-encoded (CJK: 9 bytes each)
         })
         .collect();
@@ -1107,6 +1593,20 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
     } else {
         format!("/rooms?{}", keep.join("&"))
     })
+}
+
+/// The hub path of the cover lookup for art `ids` (None: not ids): 1 to 64 ids of 10 base64url
+/// characters, comma separated, as the hub's list gives them.
+pub(crate) fn art_path(ids: &str) -> Option<String> {
+    use ps5upload_hub::rooms::{ART_ID_LEN, ART_MAX_IDS};
+    let ok = ids.len() <= ART_MAX_IDS * (ART_ID_LEN + 1)
+        && ids.split(',').all(|id| {
+            id.len() == ART_ID_LEN
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    ok.then(|| format!("/rooms/art?i={ids}"))
 }
 
 /// `GET /api/join/rooms?<the hub's /rooms query>`: the hub's public list, from the hub in the
@@ -1135,6 +1635,38 @@ pub async fn rooms_status_proxy(
         return r;
     }
     hub_proxy(q.r.as_deref().and_then(status_path)).await
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct RoomsArtQuery {
+    /// Art ids from the list (comma separated, at most 64).
+    #[serde(default)]
+    i: Option<String>,
+}
+
+/// `GET /api/join/rooms/art?i=<art ids>`: the hub's `/rooms/art` (the blur codes of the covers
+/// on the list's cards, by the ids the list gave). 400 `bad` for anything that is not ids; a hub
+/// without it answers its own 404, passed on (the apps then show a letter).
+pub async fn rooms_art_proxy(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<RoomsArtQuery>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    hub_proxy(q.i.as_deref().and_then(art_path)).await
+}
+
+/// Tests: the art lookup through this engine's proxy (status and body).
+#[cfg(test)]
+pub(crate) async fn rooms_art_proxy_for_test(ids: &str) -> (u16, String) {
+    let r = hub_proxy(art_path(ids)).await;
+    let code = r.status().as_u16();
+    let body = axum::body::to_bytes(r.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    (code, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// `GET /api/join/rooms/{id}/preview`: the hub's relayed preview of one room.
@@ -1270,7 +1802,7 @@ pub(crate) fn marker_json(p: &Party, now: Instant) -> serde_json::Value {
     let players: Vec<serde_json::Value> = p
         .guests
         .iter()
-        .filter(|g| g.active())
+        .filter(|g| g.active() && !g.viewer())
         .take(8)
         .map(|g| {
             let (route, tier, _) = g.route_tier(now);
@@ -1362,7 +1894,36 @@ pub(crate) fn spawn_marker(key: String, console: String) {
 
 #[cfg(test)]
 mod hub_host_tests {
-    use super::hub_host;
+    use super::{art_path, hub_host};
+
+    #[test]
+    fn art_lookups_are_passed_on_only_for_ids() {
+        assert_eq!(
+            art_path("AAAAAAAAAA").as_deref(),
+            Some("/rooms/art?i=AAAAAAAAAA")
+        );
+        assert_eq!(
+            art_path("AAAAAAAAAA,bbbbbbbb-_").as_deref(),
+            Some("/rooms/art?i=AAAAAAAAAA,bbbbbbbb-_")
+        );
+        let many = vec!["AAAAAAAAAA"; 64].join(",");
+        assert!(art_path(&many).is_some());
+        let more = vec!["AAAAAAAAAA"; 65].join(",");
+        assert_eq!(art_path(&more), None);
+        for bad in [
+            "",
+            "short",
+            "AAAAAAAAAAA",
+            "AAAAAAAAAA,",
+            "AAAAAAAAA/",
+            "AAAAAAAAAA&x=1",
+            "AAAAAAAAA?",
+            "../status?r=",
+            "AAAAAAAAA%",
+        ] {
+            assert_eq!(art_path(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn host_of_hub_addresses() {

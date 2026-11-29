@@ -64,6 +64,10 @@ void App::seats_frame(std::uint64_t now) noexcept
         if (p.user < 0)
             continue;
         seats_.pad(p.user, p.name, p.connected, now);
+        // Nobody plays beside a viewer: a viewer's token is no way to a seat (the engine refuses
+        // it), so another controller's ✕ asks for nothing while this PS5 watches.
+        if (gv.role.viewer())
+            continue;
         if (!seats_.hold(p.user, p.cross && p.in_front, now))
             continue;
         // ✕ held 1 s: a seat of its own, in the first player's group

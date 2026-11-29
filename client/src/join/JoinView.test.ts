@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backStep, endText, focusWhere, pathLabel, pickWarning, showsGuide } from "./JoinView";
+import { backStep, endText, focusWhere, pathLabel, pickWarning, roleNote, showsGuide } from "./JoinView";
 
 describe("guest's Back and Esc, for a TV's remote (#926)", () => {
   const base = { checking: false, guide: false, where: "game" as const, full: false };
@@ -94,5 +94,25 @@ describe("guest page: never the host's own PS5 user (2026-11-26)", () => {
   it("says nothing while they play, or with no status yet", () => {
     expect(pickWarning(tr, { ...picking, state: "playing", moveFirst: false }, "Ann")).toBeNull();
     expect(pickWarning(tr, null, "Ann")).toBeNull();
+  });
+});
+
+describe("guest page: watching (viewers)", () => {
+  it("says why a viewer was not let in", () => {
+    expect(endText(tr, { kind: "refused", why: "no_viewers" }, "Ann")).toBe("This room doesn't take viewers.");
+    // Asked to watch: "full" is about the viewers' places.
+    expect(endText(tr, { kind: "refused", why: "full" }, "Ann", false, true)).toBe("No more viewers fit in this room right now.");
+    expect(endText(tr, { kind: "refused", why: "full" }, "Ann", false, false)).not.toContain("viewers");
+  });
+
+  it("a move by the host and the answer to an ask for a seat, newest first", () => {
+    expect(roleNote(tr, { moved: null, seatAsk: null })).toBeNull();
+    expect(roleNote(tr, { moved: { player: 3, n: 1 }, seatAsk: null })).toBe("You have a seat now: Player 3");
+    expect(roleNote(tr, { moved: { player: 0, n: 1 }, seatAsk: null })).toBe("You're watching now. Your controller is off.");
+    expect(roleNote(tr, { moved: null, seatAsk: { ok: true, why: null, s: null, n: 1 } })).toBe("Asked for a seat");
+    expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "full", s: null, n: 1 } })).toBe("No seat is free right now.");
+    expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "not_now", s: 25, n: 1 } })).toBe("The host said not now.");
+    expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "slow_down", s: 20, n: 1 } })).toContain("20");
+    expect(roleNote(tr, { moved: { player: 2, n: 2 }, seatAsk: { ok: true, why: null, s: null, n: 1 } })).toBe("You have a seat now: Player 2");
   });
 });

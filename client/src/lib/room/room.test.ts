@@ -18,9 +18,11 @@ import {
   queryString,
   readCard,
   readRoomList,
+  readViewers,
   refineOrder,
   ROOM_PROTO,
   versionForProto,
+  watchAction,
   type RoomCard,
 } from "./rooms";
 import {
@@ -222,6 +224,9 @@ describe("room state", () => {
       own: false,
       friend: null,
       likeFriend: null,
+      role: "player",
+      kind: null,
+      canWatch: false,
     });
     // From the host's own device: "It's me" (Player 1).
     expect(readRoomAsk({ came: "invite", own: true }).own).toBe(true);
@@ -265,7 +270,7 @@ describe("room state", () => {
       chat: "quick",
       voice: null,
       start_muted: null,
-      watchers: 0,
+      viewers_max: 0,
       lang: "de",
       region: "hidden",
       nearby: false,
@@ -283,7 +288,7 @@ describe("room state", () => {
       chat: "quick",
       voice: null,
       startMuted: null,
-      watchers: 0,
+      viewersMax: 0,
       lang: "de",
       region: null,
       nearby: false,
@@ -293,6 +298,12 @@ describe("room state", () => {
     // Nothing set yet: the defaults, a region the engine picks.
     const fresh = readSavedRoom({ player_default: "Sunny Otter" })!;
     expect(fresh).toMatchObject({ visibility: "private", size: 4, password: false, region: undefined, nearby: true });
+    // The blurred cover is on unless the host turned it off (an engine before it says nothing).
+    expect(fresh.coverArt).toBe(true);
+    expect(s.coverArt).toBe(true);
+    expect(readSavedRoom({ cover_art: false })!.coverArt).toBe(false);
+    expect(readRoom({ cover_art: false }).coverArt).toBe(false);
+    expect(readRoom({}).coverArt).toBe(true);
     expect(savedIsOwn(fresh)).toBe(false);
     expect(savedIsOwn(null)).toBe(false);
   });
@@ -398,6 +409,29 @@ describe("rooms list", () => {
     expect(matchesFilters(c, { ...DEFAULT_QUERY, near: true }, "asia-east")).toBe(false);
     expect(matchesFilters({ ...c, inRoom: 4 }, DEFAULT_QUERY, null)).toBe(false);
     expect(hiddenBy(c, new Set(["tag:4F2A"]))).toBe(true);
+  });
+  it("viewers: counted only from an engine that lists them, offered while a place is free", () => {
+    const base = { room: "A".repeat(22), name: "Couch", host: "Sam", slots: [4, 4], proto: 2 };
+    // 13.0 engines list "watch" and admit nobody: no count, nothing offered.
+    expect(readCard({ ...base, caps: ["watch"], viewers: [0, 2] })).toMatchObject({ viewersIn: 0, viewersMax: 0 });
+    const c = readCard({ ...base, caps: ["rooms", "viewers"], viewers: [1, 2] })!;
+    expect(c).toMatchObject({ inRoom: 4, size: 4, viewersIn: 1, viewersMax: 2 });
+    expect(readViewers([9, 2], ["viewers"])).toEqual([2, 2]);
+    expect(readViewers("x", ["viewers"])).toEqual([0, 0]);
+    // Players full, one viewer's place free: watching is what the card offers.
+    expect(watchAction(c, "full")).toBe("watch");
+    expect(watchAction({ ...c, viewersIn: 2 }, "ask")).toBe("watch_full");
+    expect(watchAction({ ...c, viewersMax: 0 }, "ask")).toBeNull();
+    expect(watchAction(c, "update")).toBeNull();
+    expect(watchAction(c, "host_old")).toBeNull();
+    // "Can watch": rooms with a free viewer's place, a full room of players included.
+    const q = { ...DEFAULT_QUERY, watch: true };
+    expect(matchesFilters(c, q, null)).toBe(true);
+    expect(matchesFilters({ ...c, viewersIn: 2 }, q, null)).toBe(false);
+    expect(matchesFilters({ ...c, viewersMax: 0, inRoom: 1 }, q, null)).toBe(false);
+    expect(matchesFilters({ ...c, pw: true }, { ...q, nopw: true }, null)).toBe(false);
+    expect(queryString(q)).toBe("proto=2");
+    expect(filtered(q)).toBe(true);
   });
   it("versions", () => {
     expect(versionForProto(2)).toBe("13.0.0");

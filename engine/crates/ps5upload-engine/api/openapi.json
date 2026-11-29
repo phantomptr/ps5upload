@@ -3468,7 +3468,7 @@
       "DecideBody": {
         "properties": {
           "allow": {
-            "description": "true, false, \"group\" (let every player from that PS5 in) or \"me\" (the host's own device:\nPlayer 1)."
+            "description": "true, false, \"group\" (let every player from that PS5 in), \"me\" (the host's own device:\nPlayer 1) or \"watch\" (they asked to play: let them in as a viewer instead)."
           },
           "id": {
             "minimum": 0,
@@ -8677,14 +8677,24 @@
               "null"
             ]
           },
+          "id": {
+            "description": "A guest's id: how a viewer (no player number) is named.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "player": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
-          "addr",
-          "player"
+          "addr"
         ],
         "type": "object"
       },
@@ -10344,6 +10354,14 @@
             "description": "Mute (true) or unmute their chat.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "A guest's id (`guests[].id`, `viewers[].id`): the way to name a viewer, who has no\nplayer number.",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -14216,6 +14234,13 @@
               }
             ]
           },
+          "cover_art": {
+            "description": "Show the game's cover, blurred, in the Rooms list.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "game": {
             "description": "`{title, id}` picked before playing, or null to follow the console."
           },
@@ -14293,6 +14318,14 @@
               "null"
             ]
           },
+          "viewers": {
+            "description": "How many may watch (0-4; 0: nobody).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "visibility": {
             "anyOf": [
               {
@@ -14314,6 +14347,7 @@
             ]
           },
           "watchers": {
+            "description": "`viewers` as 13.0 named it (0-2 then): held to the most allowed.",
             "minimum": 0,
             "type": [
               "integer",
@@ -15059,17 +15093,27 @@
               "host"
             ]
           },
+          "id": {
+            "description": "A guest's id: how a viewer (no player number) is named.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "player": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "to": {
-            "description": "2-4: another pad; 1: give Player 1 (the stream's controller); \"back\": take Player 1 back."
+            "description": "2-4: another pad; 1: give Player 1 (the stream's controller); \"back\": take Player 1 back;\n\"watch\": to watching; \"seat\": a viewer to the lowest free player."
           }
         },
         "required": [
           "addr",
-          "player",
           "to"
         ],
         "type": "object"
@@ -18232,6 +18276,51 @@
           "unverified"
         ],
         "type": "string"
+      },
+      "ViewerBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "all": {
+            "description": "Every viewer.",
+            "type": "boolean"
+          },
+          "id": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pause": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "seat_ask": {
+            "description": "false: \"not now\" to this viewer's ask for a seat (true is no word here: yes is the seat\nmove, `POST /api/join/seat`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "talk": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
       },
       "Visibility": {
         "description": "Who can see the room (asking paths are separate and never widened silently).",
@@ -27612,7 +27701,7 @@
     },
     "/api/join/decide": {
       "post": {
-        "description": "`POST /api/join/decide {id, allow}`: answer a guest who asks.",
+        "description": "`POST /api/join/decide {id, allow}`: answer a guest who asks. `allow: \"watch\"` lets someone\nwho asked to play in as a viewer instead: 409 `old_client` (their page or app is from before\nviewers and would show a controller), `group` (another controller of a PS5 already in),\n`no_viewers` (the room takes none), `viewers_full`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28028,7 +28117,7 @@
     },
     "/api/join/kick": {
       "post": {
-        "description": "`POST /api/join/kick {addr, player, block?}`.",
+        "description": "`POST /api/join/kick {addr, player | id, block?}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28088,7 +28177,7 @@
     },
     "/api/join/mute": {
       "post": {
-        "description": "`POST /api/join/mute {addr, player? | sid? | all: true, voice? (or mute?), chat?}`: the host\nmutes or unmutes a player's voice and/or chat (enforced here: their frames are dropped and their\nlines refused, and they are told `{\"muted\": …}`). `all` mutes every guest and those who join\nafter. 404 `no_player`, 409 `host` (the host can't be muted), 400 `nothing`.",
+        "description": "`POST /api/join/mute {addr, player? | sid? | id? | all: true, voice? (or mute?), chat?}`: the host\nmutes or unmutes a player's (or, by `id` or `sid`, a viewer's) voice and/or chat (enforced here: their frames are dropped and their\nlines refused, and they are told `{\"muted\": …}`). `all` mutes every guest and those who join\nafter. 404 `no_player`, 409 `host` (the host can't be muted), 400 `nothing`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28158,7 +28247,6 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "The host mutes or unmutes a player's voice and/or chat (enforced here: their frames are dropped and their lines refused, and they are told `{\"muted\": …}`)",
         "tags": [
           "play-together"
         ],
@@ -28174,6 +28262,51 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/netcheck": {
+      "get": {
+        "description": "`GET /api/join/netcheck?run=1`: Play Rooms' connection check, for friends on other networks\n(this computer only). Answers the last report: `{\"ran\": true, \"age_s\": n, \"tier\": \"open\" |\n\"moderate\" | \"strict\" | \"unknown\", \"open_by\", \"tell\", \"stun\", \"router\", \"ipv6\", \"firewall\",\n\"port\", \"room_open\"}`, or `{\"ran\": false}` before the first check. With `run=1` it checks first.\nRead-only: nothing is changed on the router or the computer, and no address is in the answer.",
+        "parameters": [
+          {
+            "description": "`1`: run the check now (a few seconds) and answer its report.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Play Rooms' connection check, for friends on other networks (this computer only)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
         }
       }
     },
@@ -28758,6 +28891,85 @@
         }
       }
     },
+    "/api/join/rooms/art": {
+      "get": {
+        "description": "`GET /api/join/rooms/art?i=<art ids>`: the hub's `/rooms/art` (the blur codes of the covers\non the list's cards, by the ids the list gave). 400 `bad` for anything that is not ids; a hub\nwithout it answers its own 404, passed on (the apps then show a letter).",
+        "parameters": [
+          {
+            "description": "Art ids from the list (comma separated, at most 64).",
+            "in": "query",
+            "name": "i",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "retry_s": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The hub's `/rooms/art` (the blur codes of the covers on the list's cards, by the ids the list gave)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/join/rooms/status": {
       "get": {
         "description": "`GET /api/join/rooms/status?r=<lobby ids>`: the hub's `/rooms/status` (friends' rooms open).",
@@ -28998,6 +29210,10 @@
             },
             "description": "Success."
           },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
@@ -29213,6 +29429,72 @@
             "in": "body",
             "name": "addr",
             "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/viewer": {
+      "post": {
+        "description": "`POST /api/join/viewer {addr, id | all: true, pause?, talk?}`: pause or resume a viewer's\npicture and sound, let a viewer talk or only listen.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "changed": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Pause or resume a viewer's picture and sound, let a viewer talk or only listen",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
           },
           "response_schema": "literal"
         }
@@ -34236,6 +34518,10 @@
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -42917,6 +43203,67 @@
           }
         },
         "summary": "> `{\"stderr\": \"...\", \"stderr_old\": \"...\"}`, read through the console's FTP server on :2121 (anonymous)",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/helper-silence": {
+      "get": {
+        "description": "GET /api/ps5/helper-silence?addr= — whether the console stopped answering right after the\nlast helper send: `{silence: {...}, answered_since, held}`, or `{silence: null}`. Read from\nwhat the engine noted; the console is not asked.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "silence": {
+                      "type": "null"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether the console stopped answering right after the last helper send: `{silence: {...}, answered_since, held}`, or `{silence: null}`",
         "tags": [
           "console-tools"
         ],
@@ -60596,6 +60943,44 @@
         "x-ps5upload": {
           "access": "lan-open",
           "response_schema": "page"
+        }
+      }
+    },
+    "/join/lang/{name}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "none"
         }
       }
     },

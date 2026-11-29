@@ -85,10 +85,14 @@ export interface RoomInfo {
   /** Let people check their connection before asking (internet-direct preview, off by default). */
   checkBefore: boolean;
   ready: ReadyCheck | null;
-  watchers: number;
+  /** How many may watch (0–4, 0: nobody); null: an engine from before viewers (13.0.8), where
+   *  nobody can watch whatever it says. */
+  viewersMax: number | null;
   lang: string | null;
   region: Region | null;
   nearby: boolean;
+  /** Show the game's cover, blurred, on the card in the Rooms list. */
+  coverArt: boolean;
   game: RoomGame | null;
   listed: Listed;
   blocked: Blocked[];
@@ -137,10 +141,11 @@ export const DEFAULT_ROOM: RoomInfo = {
   previewShows: { names: true, pings: true, stream: true, time: true },
   checkBefore: false,
   ready: null,
-  watchers: 2,
+  viewersMax: null,
   lang: null,
   region: null,
   nearby: true,
+  coverArt: true,
   game: null,
   listed: { state: "off", why: null },
   blocked: [],
@@ -182,6 +187,16 @@ function readLink(v: unknown): RoomInfo["hostLink"] {
   const o = obj(v);
   if (!o) return null;
   return { rttMs: num(o.rtt_ms), tier: readTier(o.tier) };
+}
+
+/** The most viewers a room takes (engine join_room.rs; a new room starts with 2). */
+export const VIEWERS_MOST = 4;
+
+/** The engine's `viewers_max`; null when it says none (an engine from before viewers: its older
+ *  `watchers` let nobody in, so it is not read). */
+function readViewersMax(v: unknown): number | null {
+  const n = num(v);
+  return n == null ? null : Math.max(0, Math.min(VIEWERS_MOST, Math.round(n)));
 }
 
 /** `room` of GET /api/join, or the defaults (with `known: false`) when the engine has none. */
@@ -228,10 +243,11 @@ export function readRoom(v: unknown): RoomInfo {
             all: rd.all === true,
           }
         : null,
-    watchers: Math.max(0, Math.min(2, num(o.watchers) ?? 2)),
+    viewersMax: readViewersMax(o.viewers_max),
     lang: str(o.lang),
     region: readRegion(o.region),
     nearby: o.nearby !== false,
+    coverArt: o.cover_art !== false,
     game: g && typeof g.title === "string" ? { title: g.title, id: str(g.id), from: g.from === "picked" || g.picked === true ? "picked" : "auto" } : null,
     listed: {
       // The engine says "not_listed" with why (join_room.rs Listed); "old_hub" is one of its whys.
@@ -337,6 +353,13 @@ export interface RoomAsk {
   friend: FriendProof | null;
   /** No pass, and their name reads like this friend's: "Not the Sam you played with". */
   likeFriend: string | null;
+  /** What they ask for: a seat ("player"), or to watch ("viewer": no seat, no controller). */
+  role: "player" | "viewer";
+  /** A further word the engine puts on an ask (`kind`), such as "seat": someone already watching
+   *  asks for a seat. Null: a plain ask to come in. */
+  kind: string | null;
+  /** They asked to play and may be let in to watch instead (their app knows viewers). */
+  canWatch: boolean;
 }
 
 /** How far an ask can be trusted to be someone the host played with (the chip on the ask). */
@@ -364,6 +387,9 @@ export function readRoomAsk(a: Record<string, unknown>): RoomAsk {
     own: a.own === true,
     friend: readFriendProof(a.friend),
     likeFriend: str(a.like_friend),
+    role: a.role === "viewer" ? "viewer" : "player",
+    kind: str(a.kind),
+    canWatch: a.can_watch === true,
   };
 }
 
@@ -385,11 +411,13 @@ export interface SavedRoom {
   chat: ChatMode | null;
   voice: VoiceMode | null;
   startMuted: boolean | null;
-  watchers: number;
+  /** How many may watch the next room (0–4); null: an engine from before viewers. */
+  viewersMax: number | null;
   lang: string | null;
   /** A region, null (hidden), or undefined (the engine picks from the time zone). */
   region: Region | null | undefined;
   nearby: boolean;
+  coverArt: boolean;
   publicOk: boolean;
 }
 
@@ -409,10 +437,11 @@ export function readSavedRoom(v: unknown): SavedRoom | null {
     chat: readChatMode(o.chat),
     voice: readVoiceMode(o.voice),
     startMuted: typeof o.start_muted === "boolean" ? o.start_muted : null,
-    watchers: Math.max(0, Math.min(2, num(o.watchers) ?? 2)),
+    viewersMax: readViewersMax(o.viewers_max),
     lang: str(o.lang),
     region: o.region === "hidden" ? null : (readRegion(o.region) ?? undefined),
     nearby: o.nearby !== false,
+    coverArt: o.cover_art !== false,
     publicOk: o.public_ok === true,
   };
 }
@@ -435,10 +464,13 @@ export interface RoomBody {
   chat?: ChatMode;
   voice?: VoiceMode;
   start_muted?: boolean;
-  watchers?: number;
+  /** How many may watch (0–4). People already watching stay when it goes down. */
+  viewers?: number;
   lang?: string | null;
   region?: Region | null;
   nearby?: boolean;
+  /** Show the game's cover, blurred, in the Rooms list. */
+  cover_art?: boolean;
   lock?: boolean;
   /** What people see before joining, all of it (the engine's PreviewShows), with `check`:
    *  "Let people check their connection before asking". */
@@ -474,6 +506,16 @@ export type RoomRefusal =
   | "bad_quick"
   | "no_player"
   | "host"
+  /** Viewers (join_room_api.rs seat / viewer, join.rs decide). */
+  | "no_viewers"
+  | "viewers_full"
+  | "old_client"
+  | "group"
+  | "full"
+  | "not_free"
+  | "no_viewer"
+  | "no_ask"
+  | "no_guest"
   | "old_engine"
   | "engine";
 
@@ -493,6 +535,15 @@ const REFUSALS: readonly RoomRefusal[] = [
   "bad_quick",
   "no_player",
   "host",
+  "no_viewers",
+  "viewers_full",
+  "old_client",
+  "group",
+  "full",
+  "not_free",
+  "no_viewer",
+  "no_ask",
+  "no_guest",
 ];
 
 async function request(method: "GET" | "POST", path: string, body?: object): Promise<{ status: number; json: unknown }> {
@@ -554,6 +605,24 @@ export const roomApi = {
   allowGroup: (addr: string, id: number) => post("/api/join/decide", { addr, id, allow: "group" }),
   /** An ask from the host's own device: in as Player 1 (the stream's controller). */
   itsMe: (addr: string, id: number) => post("/api/join/decide", { addr, id, allow: "me" }),
+  /** Someone asked to play: let them in to watch instead (refused `old_client`, `no_viewers`,
+   *  `viewers_full`, `group`; the ask then still waits). */
+  letWatch: (addr: string, id: number) => post("/api/join/decide", { addr, id, allow: "watch" }),
+  /** A viewer's picture paused or resumed, or whether they may talk; `all`: every viewer. A
+   *  viewer is named by `id` (they have no player number). */
+  viewer: (addr: string, m: { id?: number; all?: true; pause?: boolean; talk?: boolean }) => post("/api/join/viewer", { addr, ...m }),
+  /** A player moves to watching: their seat is free, their controller comes off the console. */
+  toViewer: (addr: string, id: number) => post("/api/join/seat", { addr, id, to: "watch" }),
+  /** A viewer gets a seat: Player 2–4, or "seat" for the lowest free one. */
+  toSeat: (addr: string, id: number, to: number | "seat") => post("/api/join/seat", { addr, id, to }),
+  /** "Not now" to a viewer's ask for a seat: it stops showing and they are told (404 `no_ask`
+   *  when it is already gone). Yes is [`toSeat`] with "seat". */
+  declineSeat: (addr: string, id: number) => post("/api/join/viewer", { addr, id, seat_ask: false }),
+  /** Remove a viewer (by id); `block` as for a player. */
+  kickViewer: (addr: string, id: number, block: "room" | "always" | null) =>
+    post("/api/join/kick", block ? { addr, id, block } : { addr, id }),
+  /** Mute a viewer's chat or voice (by id). */
+  muteViewer: (addr: string, id: number, m: { voice?: boolean; chat?: boolean }) => post("/api/join/mute", { addr, id, ...m }),
 };
 
 /** One of the host's recent players (GET /api/join/history; never in bug reports). */

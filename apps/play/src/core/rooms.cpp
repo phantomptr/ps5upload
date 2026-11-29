@@ -77,6 +77,20 @@ int cmp_ci(const char *a, const char *b) noexcept
     return *a ? 1 : *b ? -1 : 0;
 }
 
+// `viewers: [in, max]` (13.0.8): two whole numbers, max 1-8, in within it; anything else (none
+// sent, an older engine or hub) is nobody may watch.
+void read_viewers(const json::Doc &d, int v, int &in, int &max) noexcept
+{
+    in = max = 0;
+    if (d.type(v) != json::Type::array || d.count(v) != 2)
+        return;
+    const int i = num_or(d, d.item(v, 0), -1), m = num_or(d, d.item(v, 1), -1);
+    if (m < 1 || m > 8 || i < 0)
+        return;
+    in = i > m ? m : i;
+    max = m;
+}
+
 void read_card(const json::Doc &d, int r, Card &c) noexcept
 {
     copy(c.room, sizeof c.room, d, d.get(r, "room"));
@@ -94,12 +108,14 @@ void read_card(const json::Doc &d, int r, Card &c) noexcept
     c.cap_chat = has_cap(d, caps, "chat");
     c.cap_voice = has_cap(d, caps, "voice");
     c.cap_knock = has_cap(d, caps, "knock") || c.proto >= 2;
+    c.cap_viewers = has_cap(d, caps, "viewers");
     const int slots = d.get(r, "slots");
     if (d.count(slots) >= 2)
     {
         c.in = num_or(d, d.item(slots, 0), 0);
         c.max = num_or(d, d.item(slots, 1), 0);
     }
+    read_viewers(d, d.get(r, "viewers"), c.v_in, c.v_max);
     c.pw = d.boolean(d.get(r, "pw"));
     c.locked = d.boolean(d.get(r, "locked"));
     copy(c.vis, sizeof c.vis, d, d.get(r, "visibility"));
@@ -216,6 +232,10 @@ int parse_status(const char *text, std::size_t len, Card *cards, int n, int *eve
         c.pw = d.boolean(d.get(r, "pw"));
         c.locked = d.boolean(d.get(r, "locked"));
         c.proto = num_or(d, d.get(r, "proto"), c.proto);
+        // Only an engine with viewers sends `viewers` here (the lookup carries no capabilities):
+        // the count says both that the room takes them and that its engine can admit one.
+        read_viewers(d, d.get(r, "viewers"), c.v_in, c.v_max);
+        c.cap_viewers = c.v_max > 0;
         if (d.type(d.get(r, "listed")) == json::Type::boolean)
             std::snprintf(c.vis, sizeof c.vis, "%s", d.boolean(d.get(r, "listed")) ? "public" : "friends");
         if (d.type(d.get(r, "pk")) == json::Type::string)
@@ -259,6 +279,41 @@ bool compatible(const Card &c) noexcept
 bool full(const Card &c) noexcept
 {
     return c.max > 0 && c.in >= c.max;
+}
+
+bool takes_viewers(const Card &c) noexcept
+{
+    return c.cap_viewers && c.v_max > 0;
+}
+
+bool watch_free(const Card &c) noexcept
+{
+    return takes_viewers(c) && c.v_in < c.v_max;
+}
+
+Doors doors(const Card &c) noexcept
+{
+    Doors d;
+    if (!compatible(c))
+        return d;
+    d.join = !full(c);
+    d.watch = watch_free(c);
+    d.first = d.join ? Door::join : d.watch ? Door::watch : Door::none;
+    return d;
+}
+
+Door door_for(const Doors &d, bool picked_watch) noexcept
+{
+    return picked_watch && d.watch ? Door::watch : d.first;
+}
+
+void viewers_from_preview(Card &c, const Preview &p) noexcept
+{
+    if (!p.ok || p.v_max < 0)
+        return; // the engine says nothing about viewers: the card stays as it is
+    c.cap_viewers = p.cap_viewers;
+    c.v_max = p.v_max;
+    c.v_in = p.v_in > p.v_max ? p.v_max : p.v_in;
 }
 
 int expected_ms(const Card &c, bool *measured) noexcept
@@ -425,6 +480,7 @@ bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
     p.cap_voice = has_cap(d, caps, "voice");
     p.cap_ready = has_cap(d, caps, "ready");
     p.cap_group = has_cap(d, caps, "group");
+    p.cap_viewers = has_cap(d, caps, "viewers");
     const int h = d.get(r, "host");
     copy_shown(p.host, sizeof p.host, d, d.get(h, "name"));
     copy(p.tag, sizeof p.tag, d, d.get(h, "tag"));
@@ -439,6 +495,13 @@ bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
     copy(p.region, sizeof p.region, d, d.get(rm, "region"));
     p.size = num_or(d, d.get(rm, "size"), 0);
     p.watchers = num_or(d, d.get(rm, "watchers"), 0);
+    // `room.viewers: [in, max]`, max 0 when the room takes none; not there before 13.0.8
+    if (const int vw = d.get(rm, "viewers"); d.type(vw) == json::Type::array && d.count(vw) == 2)
+    {
+        const int i = num_or(d, d.item(vw, 0), -1), m = num_or(d, d.item(vw, 1), -1);
+        if (i >= 0 && m >= 0 && m <= 8)
+            p.v_in = i > m ? m : i, p.v_max = m;
+    }
     p.pw = d.boolean(d.get(rm, "pw"));
     const int g = d.get(r, "game");
     copy(p.game_id, sizeof p.game_id, d, d.get(g, "id"));
@@ -486,8 +549,8 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
             pthread_mutex_unlock(&m);
         }
     } hold(push_mu);
-    static json::Token toks[384];
-    json::Doc d(toks, 384);
+    static json::Token toks[448];
+    json::Doc d(toks, 448);
     if (!d.parse(text, len) || d.type(0) != json::Type::object)
         return false;
     bool any = false;
@@ -496,6 +559,24 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
     {
         any = true;
         st.known = true;
+        // Who watches (13.0.8): the whole list each time, like the players'.
+        if (const int vs = d.get(r, "viewers"); d.type(vs) == json::Type::array)
+        {
+            st.n_viewers = 0;
+            for (std::uint32_t i = 0; i < d.count(vs) && st.n_viewers < 4; ++i)
+            {
+                const int x = d.item(vs, i);
+                if (d.type(x) != json::Type::object)
+                    continue;
+                auto &o = st.viewers[st.n_viewers++];
+                o = RoomState::Viewer{};
+                o.id = d.integer(d.get(x, "id"));
+                copy_shown(o.name, sizeof o.name, d, d.get(x, "name"));
+                o.you = d.boolean(d.get(x, "you"));
+                o.paused = d.boolean(d.get(x, "paused"));
+            }
+        }
+        st.viewers_max = num_or(d, d.get(r, "viewers_max"), st.viewers_max);
         if (d.type(d.get(r, "name")) == json::Type::string)
             copy_shown(st.name, sizeof st.name, d, d.get(r, "name"));
         st.size = num_or(d, d.get(r, "size"), st.size);

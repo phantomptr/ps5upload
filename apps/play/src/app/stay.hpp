@@ -21,6 +21,16 @@ inline int seat_of(const CompanionDoc &d, long long guest_id) noexcept
     return 0;
 }
 
+// The viewer with this id as the room has them now; null: they are not watching any more (they
+// left, or the host gave them a seat: then they are among the guests).
+inline const CompanionDoc::Viewer *viewer_of(const CompanionDoc &d, long long id) noexcept
+{
+    for (int k = 0; k < d.n_viewers && k < 4; ++k)
+        if (d.viewers[k].id == id)
+            return &d.viewers[k];
+    return nullptr;
+}
+
 // Where this tag is in the blocked list now; -1: not there (or no tag given).
 inline int blocked_at(const CompanionDoc::Room &r, const char *tag) noexcept
 {

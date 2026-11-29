@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Expand, EyeOff, Gamepad2, LogOut, Minimize, MoreHorizontal, RotateCw, Users, Volume2, VolumeX } from "lucide-react";
+import { Expand, Eye, EyeOff, Gamepad2, LogOut, Minimize, MoreHorizontal, RotateCw, Users, Volume2, VolumeX } from "lucide-react";
 
 import type { JoinStage } from "../lib/joinClient";
 import { playerColor, type JoinStatus } from "../lib/joinProtocol";
@@ -21,7 +21,7 @@ import { padKind } from "../lib/padProfiles";
 import { EightBitDoHint } from "../screens/Play/PadHint";
 import { TouchControls } from "../screens/Play/TouchControls";
 import { useTr } from "../state/lang";
-import { devicePad, useJoinSession, type JoinSession } from "./session";
+import { devicePad, useJoinSession, type JoinSession, type JoinSnapshot } from "./session";
 import { useAutoHide, usePickHint } from "./autoHide";
 import { PadCheck } from "./PadCheck";
 import { OpenOnWifi } from "./OpenOnWifi";
@@ -96,9 +96,13 @@ function seatTakenText(tr: Tr, host: string): string {
 
 /** The message for a guest who is not (or no longer) in the game. `internet`: an internet invite
  *  (WebRTC), where "the same network" is not the advice. */
-export function endText(tr: Tr, stage: JoinStage, host: string, internet = false): string {
+export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false): string {
   if (stage.kind === "refused") {
+    // Asked to watch: "full" is about the viewers' places.
+    if (watch && stage.why === "full") return tr("join_watch_full", undefined, "No more viewers fit in this room right now.");
     switch (stage.why) {
+      case "no_viewers":
+        return tr("join_no_viewers", undefined, "This room doesn't take viewers.");
       case "key":
         return tr("join_refused_key", { host }, `This invite has expired. Ask ${host} for a new link.`);
       case "expired":
@@ -183,6 +187,49 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
           undefined,
           "A direct connection isn't possible from this network (both sides' routers are strict). Try Wi-Fi instead of mobile data, or ask the host to turn on UPnP.",
         );
+      // The same, with the reason both ends worked out (lib/room/netWhy).
+      case "nd_guest_udp":
+        return tr(
+          "join_net_nd_guest_udp",
+          undefined,
+          "This network blocks the kind of connection games need (UDP). Office, school, hotel and some mobile networks do. Try another Wi-Fi, or mobile data.",
+        );
+      case "nd_host_udp":
+        return tr(
+          "join_net_nd_host_udp",
+          { host },
+          `${host}'s network blocks the kind of connection games need (UDP). Ask them to try another network.`,
+        );
+      case "nd_both_strict":
+        return tr(
+          "join_net_nd_both_strict",
+          { host },
+          `Your router and ${host}'s are both strict, so they can't reach each other. One side needs an open port: turn on UPnP on either router, or ask ${host} to forward their port. Tailscale on both sides works too.`,
+        );
+      case "nd_host_firewall":
+        return tr(
+          "join_net_nd_host_firewall",
+          { host },
+          `${host}'s router is open, but nothing reached their computer. Its firewall or security software is probably blocking PS5Upload. Ask ${host} to allow it.`,
+        );
+      case "nd_guest_firewall":
+        return tr(
+          "join_net_nd_guest_firewall",
+          undefined,
+          "Your router is open, but nothing reached this device. A firewall or security software here is probably blocking PS5Upload. Allow it, then try again.",
+        );
+      case "nd_host_strict":
+        return tr(
+          "join_net_nd_host_strict",
+          { host },
+          `${host}'s router is strict, so friends can't get through unless one side has an open port. Ask ${host} to turn on UPnP on their router or forward their port. Tailscale on both sides works too.`,
+        );
+      case "nd_guest_strict":
+        return tr(
+          "join_net_nd_guest_strict",
+          { host },
+          `Your router is strict, so you can only join a host with an open port. Ask ${host} to turn on UPnP on their router or forward their port, or try another network. Tailscale on both sides works too.`,
+        );
       case "no_room":
         return tr("join_net_no_room", { host }, `This invite isn't open any more. Ask ${host} for a new link.`);
       case "net_full":
@@ -255,6 +302,31 @@ function AgainWith({
   return null;
 }
 
+/** What a viewer or a moved guest is told in a line, read out by a screen reader: the host gave
+ *  them a seat or moved them to watching, and what became of their ask for a seat. The newest of
+ *  the two; null: nothing to say. */
+export function roleNote(tr: Tr, snap: Pick<JoinSnapshot, "moved" | "seatAsk">): string | null {
+  const { moved, seatAsk: ask } = snap;
+  if (moved && (!ask || moved.n > ask.n)) {
+    return moved.player > 0
+      ? tr("join_seat_now", { n: moved.player }, `You have a seat now: Player ${moved.player}`)
+      : tr("join_watch_now", undefined, "You're watching now. Your controller is off.");
+  }
+  if (!ask) return null;
+  if (ask.ok) return tr("join_seat_asked_short", undefined, "Asked for a seat");
+  if (ask.why === "full") return tr("join_seat_full", undefined, "No seat is free right now.");
+  // The host's "not now": the ask is over; another may be made after a while (slow_down says when).
+  if (ask.why === "not_now") return tr("join_seat_not_now", undefined, "The host said not now.");
+  if (ask.why === "slow_down") {
+    const s = Math.max(1, ask.s ?? 1);
+    return tr("room_refused_slow", { s }, `Slow down. Try again in ${s} s.`);
+  }
+  return tr("room_err_engine", undefined, "That didn't work. Try again.");
+}
+
+/** How long a line of [`roleNote`] stays on show. */
+export const ROLE_NOTE_MS = 6000;
+
 /** A ticking clock while `on` (for countdowns). */
 function useNow(on: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -276,10 +348,12 @@ interface PadReady {
   weak8BitDo: boolean;
 }
 
-/** A controller connected to this device, and whether a button is held (the test press). */
-function usePadReady(): PadReady {
-  const [state, setState] = useState<PadReady>({ ready: false, pressed: false, id: null, kind: null, weak8BitDo: false });
+/** A controller connected to this device, and whether a button is held (the test press). Not
+ *  while `on` is false (a viewer): no controller is looked for or read. */
+function usePadReady(on: boolean): PadReady {
+  const [state, setState] = useState<PadReady>(NO_PAD);
   useEffect(() => {
+    if (!on) return setState(NO_PAD);
     const read = () => {
       const first = gamepadsOf(typeof navigator === "undefined" ? undefined : navigator).find((g): g is Gamepad => !!g?.connected);
       const ready = !!first;
@@ -303,9 +377,11 @@ function usePadReady(): PadReady {
       window.removeEventListener("gamepadconnected", read);
       window.removeEventListener("gamepaddisconnected", read);
     };
-  }, []);
+  }, [on]);
   return state;
 }
+
+const NO_PAD: PadReady = { ready: false, pressed: false, id: null, kind: null, weak8BitDo: false };
 
 /** A press on the on-screen controller (its buttons, sticks, touchpad, menu), not the picture. */
 function onController(t: EventTarget | null): boolean {
@@ -433,8 +509,30 @@ export function JoinView({
   const homeTip = useHomeScreenTip();
   const [guided, setGuided] = useState(() => safeGetItem(GUIDED_KEY) === "1");
   const [portrait, setPortrait] = useState(() => typeof window !== "undefined" && window.innerHeight > window.innerWidth);
-  const pad = usePadReady();
+  // Watching (no seat): no controller of any kind, here or on the screen.
+  const viewer = snap.viewer;
+  const pad = usePadReady(!viewer);
   const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (viewer) setChecking(false);
+  }, [viewer]);
+  // A viewer may wait a few seconds for the first picture (the next keyframe).
+  const [pictured, setPictured] = useState(false);
+  useEffect(() => {
+    if (!viewer || pictured) return;
+    const t = window.setInterval(() => session.pictured && setPictured(true), 300);
+    return () => window.clearInterval(t);
+  }, [viewer, pictured, session]);
+  // The host moved them, or their ask for a seat was answered: said for a few seconds.
+  const noteText = roleNote(tr, snap);
+  const noteKey = Math.max(snap.moved?.n ?? 0, snap.seatAsk?.n ?? 0);
+  const [noteShown, setNoteShown] = useState(0);
+  useEffect(() => {
+    if (!noteKey) return;
+    setNoteShown(noteKey);
+    const t = window.setTimeout(() => setNoteShown(0), ROLE_NOTE_MS);
+    return () => window.clearTimeout(t);
+  }, [noteKey]);
   const reconnecting = stage.kind === "reconnecting";
   const now = useNow(reconnecting);
   const live = stage.kind === "joined" || reconnecting;
@@ -465,7 +563,10 @@ export function JoinView({
   // Only for a while (#916): when the console never tells us the pick happened (a pick made
   // some other way than PS then ✕), the hint would otherwise sit over the game for good.
   const pickHint = usePickHint(picking);
-  const chrome = useAutoHide(autoHide, reconnecting || (pickHint && !touch) || barHover || barFocus, touch);
+  // A viewer's touch screen has no controller on it: a tap shows the buttons, a quiet moment
+  // hides them, as with a mouse.
+  const touchPlay = touch && !viewer;
+  const chrome = useAutoHide(autoHide, reconnecting || (pickHint && !touch) || barHover || barFocus, touchPlay);
   const { poke } = chrome;
   const hold = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const endHold = () => {
@@ -478,10 +579,10 @@ export function JoinView({
   const hinted = useRef(false);
   useEffect(() => {
     // After the first-time guide card, which sits over the same spot.
-    if (!autoHide || !touch || chrome.shown || !guided || hinted.current) return;
+    if (!autoHide || !touchPlay || chrome.shown || !guided || hinted.current) return;
     hinted.current = true;
     setHoldHint(true);
-  }, [autoHide, touch, chrome.shown, guided]);
+  }, [autoHide, touchPlay, chrome.shown, guided]);
   // Its own timer: the buttons shown within the 6 s (a long press, as the hint says) must not
   // cancel it, or the hint came back every time they were hidden, for the rest of the game.
   useEffect(() => {
@@ -646,7 +747,7 @@ export function JoinView({
   // nothing focused, the arrows and Enter play. Back (the remote's, the app's system Back, the
   // browser's) works through backStep; Esc as before, and between the game and its buttons.
   const tv = tvNavActive();
-  const guideOpen = live && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
+  const guideOpen = live && !viewer && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
   const setFullscreen = async (next: boolean) => {
     setFull(next);
     await askFullscreen(next);
@@ -771,7 +872,9 @@ export function JoinView({
           text={
             stage.kind === "connecting"
               ? tr("join_connecting", { host }, `Connecting to ${host}…`)
-              : tr("join_waiting", { host }, `Waiting for ${host} to let you in`)
+              : session.opts.role
+                ? tr("join_watch_waiting", { host }, `You asked to watch. Waiting for ${host} to let you in`)
+                : tr("join_waiting", { host }, `Waiting for ${host} to let you in`)
           }
           body={stage.kind === "asking" ? tr("room_waiting_body", { host }, `${host} sees your name on their screen and taps Let in.`) : undefined}
           onCancel={leave}
@@ -796,7 +899,7 @@ export function JoinView({
       >
         <Users size={28} className="text-white/60" />
         <p className="max-w-sm text-base" data-testid="join-ended-text">
-          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport)}
+          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role)}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
@@ -812,7 +915,9 @@ export function JoinView({
             >
               {stage.kind === "refused" && stage.why === "not_playing"
                 ? tr("join_retry", undefined, "Try again")
-                : tr("join_again", undefined, "Ask to join again")}
+                : session.opts.role
+                  ? tr("rooms_watch_ask", undefined, "Ask to watch")
+                  : tr("join_again", undefined, "Ask to join again")}
             </button>
           )}
           <button
@@ -834,13 +939,14 @@ export function JoinView({
   const delay = snap.rttMs ?? status?.rttMs ?? null;
   const tone = toneOfTier(snap.tier ?? tierOfMs(delay));
   const coarse = coarsePointer();
-  const showTouch = live && !reconnecting && !pad.ready && coarse && (!inApp || full);
-  const showGuide = showsGuide({ player, guided, movedOff, reconnecting });
-  const onSeat = player === STREAM_SEAT;
+  const showTouch = live && !viewer && !reconnecting && !pad.ready && coarse && (!inApp || full);
+  const showGuide = !viewer && showsGuide({ player, guided, movedOff, reconnecting });
+  const onSeat = !viewer && player === STREAM_SEAT;
   // Seated in the profile the host chose: nothing to pick on the TV.
   const playsAs = status?.playsAs ?? null;
   // Picking a user on the TV: never the host's own (it ends their game).
-  const warn = !onSeat && !playsAs ? pickWarning(tr, status, host) : null;
+  const warn = !viewer && !onSeat && !playsAs ? pickWarning(tr, status, host) : null;
+  const askedSeat = !!viewer && (viewer.askedSeat || !!snap.seatAsk?.ok);
   const leftS = reconnecting ? (stage.deadline - now) / 1000 : 0;
   const toggleFull = () => setFullscreen(!full);
   // A phone in the app, the game in its small box: the buttons go in a bar under the picture
@@ -850,19 +956,28 @@ export function JoinView({
 
   const info = (
     <>
-      <span
-        className="flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 font-medium"
-        data-testid="join-player"
-      >
-        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: `rgb(${light[0]},${light[1]},${light[2]})` }} />
-        {inApp && (
-          <span className="text-white/80">
-            {tr("join_playing_at", { host }, `Playing at ${host}'s`)}
-            {" · "}
-          </span>
-        )}
-        {tr("join_you_are", { n: player }, `You are Player ${player}`)}
-      </span>
+      {viewer ? (
+        // No player number, no colour: a clear word for what this is.
+        <span className="flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 font-medium" data-testid="join-watching">
+          <Eye size={13} aria-hidden />
+          {tr("join_watching", undefined, "Watching")}
+          {inApp && <span className="text-white/80"> · {host}</span>}
+        </span>
+      ) : (
+        <span
+          className="flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 font-medium"
+          data-testid="join-player"
+        >
+          <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: `rgb(${light[0]},${light[1]},${light[2]})` }} />
+          {inApp && (
+            <span className="text-white/80">
+              {tr("join_playing_at", { host }, `Playing at ${host}'s`)}
+              {" · "}
+            </span>
+          )}
+          {tr("join_you_are", { n: player }, `You are Player ${player}`)}
+        </span>
+      )}
       {delay != null && (
         <span
           className="rounded-full bg-black/60 px-2 py-1 tabular-nums"
@@ -890,12 +1005,12 @@ export function JoinView({
           {tr("join_plays_as", { profile: playsAs }, `You're playing as ${playsAs}. No need to pick one.`)}
         </span>
       )}
-      {picking && !onSeat && status?.seatNote && (
+      {picking && !viewer && !onSeat && status?.seatNote && (
         <span className="rounded-full bg-black/60 px-2.5 py-1 text-white/85" data-testid="join-seat-note">
           {tr("join_seat_tv_asks", { host }, `${host} chose a profile for you, but it couldn't be used. The TV will ask who you are.`)}
         </span>
       )}
-      {picking && !onSeat && (
+      {picking && !viewer && !onSeat && (
         <span className="rounded-full bg-white/90 px-2.5 py-1 font-medium text-black" data-testid="join-picking">
           {tr("join_picking", undefined, "Press PS, then pick Quick Play on the TV")}
         </span>
@@ -909,7 +1024,7 @@ export function JoinView({
   );
   const actions = (
     <>
-      {autoHide && touch && chrome.shown && !reconnecting && (
+      {autoHide && touchPlay && chrome.shown && !reconnecting && (
         <button
           type="button"
           onClick={chrome.hide}
@@ -964,16 +1079,30 @@ export function JoinView({
           {full ? <Minimize size={13} /> : <Expand size={13} />}
         </button>
       )}
-      <button
-        type="button"
-        onClick={() => setChecking(true)}
-        aria-label={tr("join_check_title", undefined, "Check your controller")}
-        title={tr("join_check_title", undefined, "Check your controller")}
-        className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 hover:bg-white/25"
-        data-testid="join-check-open"
-      >
-        <Gamepad2 size={13} />
-      </button>
+      {viewer ? (
+        // The one thing a viewer may ask of the host: a seat. The host answers by giving one.
+        <button
+          type="button"
+          onClick={() => session.askSeat()}
+          disabled={askedSeat}
+          className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 hover:bg-white/25 disabled:opacity-60"
+          data-testid="join-seat-ask"
+        >
+          <Gamepad2 size={13} aria-hidden />
+          {askedSeat ? tr("join_seat_asked_short", undefined, "Asked for a seat") : tr("join_seat_ask", undefined, "Ask for a seat")}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setChecking(true)}
+          aria-label={tr("join_check_title", undefined, "Check your controller")}
+          title={tr("join_check_title", undefined, "Check your controller")}
+          className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 hover:bg-white/25"
+          data-testid="join-check-open"
+        >
+          <Gamepad2 size={13} />
+        </button>
+      )}
       <button
         type="button"
         onClick={leave}
@@ -1029,7 +1158,7 @@ export function JoinView({
         }}
         onPointerDown={(e) => {
           if (onController(e.target)) return;
-          if (e.pointerType === "mouse" || !touch) return poke();
+          if (e.pointerType === "mouse" || !touchPlay) return poke();
           // A press on a button (the bar's, the guide's, Tap for sound) is that button's.
           if ((e.target as Element).closest?.('[data-testid="join-bar"], button, a, input, [role="button"]')) return;
           endHold();
@@ -1049,6 +1178,7 @@ export function JoinView({
         onPointerCancel={endHold}
         onPointerLeave={endHold}
         data-testid="join-stage-view"
+        data-role={viewer ? "viewer" : "player"}
       >
         <div ref={screen} className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center" aria-hidden />
         {/* Play Rooms: pings, chat and voice over the game (never over the touch controls). */}
@@ -1107,7 +1237,7 @@ export function JoinView({
           </button>
         )}
 
-        {holdHint && !chrome.shown && (
+        {holdHint && touchPlay && !chrome.shown && (
           <p
             className="pointer-events-none absolute left-1/2 top-[max(10px,env(safe-area-inset-top))] z-20 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs text-white/85"
             data-testid="join-hold-hint"
@@ -1115,6 +1245,35 @@ export function JoinView({
             {tr("join_hold_hint", undefined, "Press and hold the picture to show the buttons")}
           </p>
         )}
+
+        {/* A viewer's picture is held back: the last one stays, dimmed, under the reason. */}
+        {viewer?.paused && !reconnecting && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/65 px-6 text-center" data-testid="join-watch-paused" data-why={viewer.why ?? ""}>
+            <p className="max-w-sm text-sm font-medium" role="status">
+              {viewer.why === "host"
+                ? tr("join_watch_paused_host", { host }, `${host} paused your picture.`)
+                : tr("join_watch_paused", undefined, "Paused to keep the game smooth for the players. It resumes by itself.")}
+            </p>
+          </div>
+        )}
+        {viewer && !viewer.paused && !pictured && !snap.problem && !reconnecting && (
+          <p className="pointer-events-none absolute inset-x-4 top-1/2 z-10 -translate-y-1/2 text-center text-sm text-white/85" role="status" data-testid="join-watch-wait">
+            {tr("join_watch_wait", undefined, "Waiting for the picture…")}
+          </p>
+        )}
+        {/* Always in the page while in the game, so a screen reader says a line when it comes. */}
+        <p
+          role="status"
+          aria-live="polite"
+          className={
+            noteShown && noteText
+              ? "pointer-events-none absolute left-1/2 top-14 z-30 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-2xl bg-white/90 px-3 py-1.5 text-center text-sm font-medium text-black"
+              : "sr-only"
+          }
+          data-testid="join-role-note"
+        >
+          {noteShown ? noteText : ""}
+        </p>
 
         {snap.problem && (
           <p className="absolute inset-x-4 top-1/2 z-10 -translate-y-1/2 text-center text-sm text-white/85" data-testid="join-problem">
@@ -1124,11 +1283,11 @@ export function JoinView({
           </p>
         )}
 
-        {checking && <PadCheck onClose={closeCheck} />}
+        {checking && !viewer && <PadCheck onClose={closeCheck} />}
 
         {showTouch && <TouchControls stream={session} layout="overlay" onMenu={() => (chrome.shown ? chrome.hide() : poke())} />}
 
-        {!showTouch && !reconnecting && (
+        {!showTouch && !reconnecting && !viewer && (
           <div
             className={`absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-2xl bg-black/70 px-3 py-1.5 text-xs transition-opacity duration-300 ${fade}`}
             data-testid="join-pad"

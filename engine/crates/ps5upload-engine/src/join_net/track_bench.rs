@@ -339,6 +339,8 @@ pub(crate) struct Link {
     pub queue_ms: u32,
     /// The way there, ms.
     pub delay_ms: u32,
+    /// From then on nothing gets through (a guest whose network went away mid-stream).
+    pub stall_at: Option<Instant>,
 }
 
 impl Link {
@@ -348,7 +350,17 @@ impl Link {
         cap_kbps: 0,
         queue_ms: 0,
         delay_ms: 0,
+        stall_at: None,
     };
+
+    /// The wire until `at`, then nothing at all.
+    pub(crate) fn stalled(at: Instant) -> Link {
+        Link {
+            name: "stall",
+            stall_at: Some(at),
+            ..Link::WIRE
+        }
+    }
 
     /// A link that carries `kbps` and no more (weak Wi-Fi, a slow upload), 15 ms away.
     pub(crate) fn capped(name: &'static str, kbps: u32) -> Link {
@@ -357,6 +369,7 @@ impl Link {
             cap_kbps: kbps,
             queue_ms: 60,
             delay_ms: 15,
+            stall_at: None,
         }
     }
 }
@@ -371,6 +384,9 @@ struct Wire {
 
 impl Wire {
     fn take(&mut self, link: Link, now: Instant, from: std::net::SocketAddr, data: &[u8]) {
+        if link.stall_at.is_some_and(|t| now >= t) {
+            return;
+        }
         let mut at = now;
         if link.cap_kbps > 0 {
             let start = self.free.map_or(now, |f| f.max(now));
@@ -467,9 +483,27 @@ async fn guest(
 
 static ROOM: AtomicU64 = AtomicU64::new(1);
 
-/// One guest on the driver `net`, sent `shape` for `secs`.
-async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
-    let trace = std::env::var_os("TRACK_BENCH_TRACE").is_some();
+/// A guest on the driver, its channel open and its track taken: the session's end and what the
+/// guest reports.
+struct Opened {
+    room: String,
+    socket: RtcSocket,
+    info: Arc<super::super::PeerInfo>,
+    got_rx: mpsc::UnboundedReceiver<Got>,
+    guest_task: tokio::task::JoinHandle<()>,
+    link: Link,
+}
+
+/// A guest joins the driver `net` over `link` (its str0m peer runs on `guests`), takes the track
+/// at `kbps`, and gets the codec and sound headers. `t0` is the clock its pictures' stamps count
+/// from.
+async fn open(
+    net: &Arc<Net>,
+    kbps: u32,
+    link: Link,
+    t0: Instant,
+    guests: &tokio::runtime::Handle,
+) -> Opened {
     let room = format!("track-bench-{}", ROOM.fetch_add(1, Ordering::Relaxed));
     let (sess_tx, mut sess_rx) = mpsc::unbounded_channel();
     SESSIONS
@@ -509,9 +543,8 @@ async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
     rtc.sdp_api()
         .accept_answer(pending, SdpAnswer::from_sdp_string(&answer).unwrap())
         .unwrap();
-    let t0 = Instant::now();
-    let (got_tx, mut got_rx) = mpsc::unbounded_channel();
-    let guest_task = tokio::spawn(guest(rtc, sock, video, link, t0, got_tx));
+    let (got_tx, got_rx) = mpsc::unbounded_channel();
+    let guest_task = guests.spawn(guest(rtc, sock, video, link, t0, got_tx));
 
     // The session's end, once the channel is open and the pair is known (a real session starts
     // after the hello and the host's yes, seconds later).
@@ -527,9 +560,8 @@ async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(info.net_path(), Some("lan"), "loopback is the home network");
-    assert!(socket.video_track(false, shape.kbps), "the track is taken");
+    assert!(socket.video_track(false, kbps), "the track is taken");
     assert!(socket.audio_track(), "…and the audio track");
-    let bin = |v: Vec<u8>| Message::Binary(Bytes::from(v));
     // `[0][the codec header: SPS, PPS]`.
     let mut header = vec![
         0, 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0xac, 0x2b, 0x40, 0x3c, 0x01,
@@ -539,82 +571,38 @@ async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
     // The sound's header: 2 channels, 48 kHz, 480 samples a frame (100 packets a second).
     let snd = [3, 2, 16, 0, 0, 0xbb, 0x80, 0, 0, 0x01, 0xe0];
     socket.send_audio(bin(snd.to_vec())).await.unwrap();
-
-    let mut src = Source::new(shape);
-    let start = Instant::now();
-    let frame = Duration::from_secs_f64(1.0 / shape.fps as f64);
-    let (mut next_pic, mut next_snd, mut next_say) = (start, start, start);
-    let mut snd_i = 0u16;
-    let (mut fed, mut asks) = (0u64, 0u64);
-    // The console's answer to a keyframe ask (the catch-up's, through the session): a keyframe
-    // 50 ms later, at most one every 500 ms (rp_stream_api's gate).
-    let (mut key_due, mut last_key): (Option<Instant>, Option<Instant>) = (None, None);
-    let end = start + Duration::from_secs_f64(secs);
-    loop {
-        let now = Instant::now();
-        if now >= end {
-            break;
-        }
-        if now >= next_pic {
-            let asked = key_due.is_some_and(|t| now >= t);
-            let (m, key) = src.next(t0.elapsed().as_micros() as u64, asked);
-            if key {
-                (key_due, last_key) = (None, Some(now));
-                asks += asked as u64;
-            }
-            socket.send_video(bin(m)).await.unwrap();
-            fed += 1;
-            next_pic += frame;
-        }
-        if now >= next_snd {
-            let mut m = vec![4];
-            m.extend_from_slice(&snd_i.to_be_bytes());
-            m.extend((0..160u32).map(|k| (k as u8) | 1));
-            socket.send_audio(bin(m)).await.unwrap();
-            snd_i = snd_i.wrapping_add(1);
-            next_snd += Duration::from_millis(10);
-        }
-        if now >= next_say {
-            // The session's status once a second, on the channel.
-            let _ = socket
-                .send(Message::Text(r#"{"status":{"players":1}}"#.into()))
-                .await;
-            next_say += Duration::from_secs(1);
-            if trace {
-                let t = info.track_with(|t| t.clone()).unwrap_or_default();
-                let u = info.udp();
-                eprintln!(
-                    "{:>5.1}s fed {fed} written {} dropped {} jumps {} asks {asks} wait_max {} ms queue_peak {} kB drain {:?} bwe {:?} nacks {} datagrams {} waited {} lost {}",
-                    start.elapsed().as_secs_f64(),
-                    t.frames,
-                    t.dropped,
-                    t.jumps,
-                    t.wait_max_ms,
-                    t.queue_peak / 1000,
-                    t.drain_kbps,
-                    t.bwe_kbps,
-                    t.nacks,
-                    u.sent,
-                    u.waited,
-                    u.lost,
-                );
-            }
-        }
-        let wake = next_pic.min(next_snd).min(next_say).min(end);
-        tokio::select! {
-            m = socket.recv() => match m {
-                Some(Ok(Message::Text(t))) if t.as_str().contains("keyframe") => {
-                    let gate = last_key.map_or(now, |k| now.max(k + Duration::from_millis(500)));
-                    key_due.get_or_insert(gate + Duration::from_millis(50));
-                }
-                Some(_) => {}
-                None => break,
-            },
-            _ = tokio::time::sleep_until(wake.into()) => {}
-        }
+    Opened {
+        room,
+        socket,
+        info,
+        got_rx,
+        guest_task,
+        link,
     }
-    // What is on its way arrives.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+fn bin(v: Vec<u8>) -> Message {
+    Message::Binary(Bytes::from(v))
+}
+
+/// One sound packet (`[4][u16 BE index][Opus]`).
+fn sound(i: u16) -> Message {
+    let mut m = vec![4];
+    m.extend_from_slice(&i.to_be_bytes());
+    m.extend((0..160u32).map(|k| (k as u8) | 1));
+    bin(m)
+}
+
+/// The guest leaves; what it got, as a [`Report`].
+async fn finish(net: &Arc<Net>, g: Opened, shape: Shape, fed: u64, asks: u64) -> Report {
+    let Opened {
+        room,
+        socket,
+        info,
+        mut got_rx,
+        guest_task,
+        link,
+    } = g;
     let t: TrackSt = info.track_with(|t| t.clone()).unwrap_or_default();
     let udp = info.udp();
     let mut all = Vec::new();
@@ -671,6 +659,195 @@ async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
         between_ms: three(&mut between),
         stalls,
         delay_ms: three(&mut delay),
+    }
+}
+
+/// One guest on the driver `net`, sent `shape` for `secs`.
+async fn one(net: Arc<Net>, shape: Shape, link: Link, secs: f64) -> Report {
+    let trace = std::env::var_os("TRACK_BENCH_TRACE").is_some();
+    let t0 = Instant::now();
+    let mut g = open(
+        &net,
+        shape.kbps,
+        link,
+        t0,
+        &tokio::runtime::Handle::current(),
+    )
+    .await;
+    let info = g.info.clone();
+    let socket = &mut g.socket;
+
+    let mut src = Source::new(shape);
+    let start = Instant::now();
+    let frame = Duration::from_secs_f64(1.0 / shape.fps as f64);
+    let (mut next_pic, mut next_snd, mut next_say) = (start, start, start);
+    let mut snd_i = 0u16;
+    let (mut fed, mut asks) = (0u64, 0u64);
+    // The console's answer to a keyframe ask (the catch-up's, through the session): a keyframe
+    // 50 ms later, at most one every 500 ms (rp_stream_api's gate).
+    let (mut key_due, mut last_key): (Option<Instant>, Option<Instant>) = (None, None);
+    let end = start + Duration::from_secs_f64(secs);
+    loop {
+        let now = Instant::now();
+        if now >= end {
+            break;
+        }
+        if now >= next_pic {
+            let asked = key_due.is_some_and(|t| now >= t);
+            let (m, key) = src.next(t0.elapsed().as_micros() as u64, asked);
+            if key {
+                (key_due, last_key) = (None, Some(now));
+                asks += asked as u64;
+            }
+            socket.send_video(bin(m)).await.unwrap();
+            fed += 1;
+            next_pic += frame;
+        }
+        if now >= next_snd {
+            socket.send_audio(sound(snd_i)).await.unwrap();
+            snd_i = snd_i.wrapping_add(1);
+            next_snd += Duration::from_millis(10);
+        }
+        if now >= next_say {
+            // The session's status once a second, on the channel.
+            let _ = socket
+                .send(Message::Text(r#"{"status":{"players":1}}"#.into()))
+                .await;
+            next_say += Duration::from_secs(1);
+            if trace {
+                let t = info.track_with(|t| t.clone()).unwrap_or_default();
+                let u = info.udp();
+                eprintln!(
+                    "{:>5.1}s fed {fed} written {} dropped {} jumps {} asks {asks} wait_max {} ms queue_peak {} kB drain {:?} bwe {:?} nacks {} datagrams {} waited {} lost {}",
+                    start.elapsed().as_secs_f64(),
+                    t.frames,
+                    t.dropped,
+                    t.jumps,
+                    t.wait_max_ms,
+                    t.queue_peak / 1000,
+                    t.drain_kbps,
+                    t.bwe_kbps,
+                    t.nacks,
+                    u.sent,
+                    u.waited,
+                    u.lost,
+                );
+            }
+        }
+        let wake = next_pic.min(next_snd).min(next_say).min(end);
+        tokio::select! {
+            m = socket.recv() => match m {
+                Some(Ok(Message::Text(t))) if t.as_str().contains("keyframe") => {
+                    let gate = last_key.map_or(now, |k| now.max(k + Duration::from_millis(500)));
+                    key_due.get_or_insert(gate + Duration::from_millis(50));
+                }
+                Some(_) => {}
+                None => break,
+            },
+            _ = tokio::time::sleep_until(wake.into()) => {}
+        }
+    }
+    // What is on its way arrives.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    finish(&net, g, shape, fed, asks).await
+}
+
+/// One run of [`fanout_bench`]: the player's report, the viewers', and what the engine's threads
+/// spent while it ran (the guests' str0m peers run on a thread not counted).
+pub(crate) struct FanRun {
+    pub player: Report,
+    pub viewers: Vec<Report>,
+    pub used: crate::perf_probe::Used,
+}
+
+/// A player and viewers on one driver, all on the home network's wire (or one viewer's link
+/// stalled from 2 s in), fed one stream: the same picture to each guest session at the same
+/// moment, the viewers' first and the player's last (the order the sessions' tasks happen to
+/// run in decides it in the engine; last is the player's worst case). `secs` of `shape`.
+pub(crate) async fn fanout(shape: Shape, viewers: usize, stalled: bool, secs: f64) -> FanRun {
+    let clients = crate::perf_probe::client_runtime();
+    let net = super::start().await.expect("a loopback socket");
+    let t0 = Instant::now();
+    let mut gs = Vec::new();
+    // Viewers first, the player last.
+    for k in 0..viewers {
+        let link = if stalled && k == 0 {
+            Link::stalled(t0 + Duration::from_secs(2))
+        } else {
+            Link::WIRE
+        };
+        let g = open(&net, shape.kbps, link, t0, &clients.handle).await;
+        // A viewer, as join.rs marks one for the driver.
+        let role = Arc::new(crate::rp_stream_api::WatchOnly::default());
+        role.on.store(true, Ordering::Relaxed);
+        g.info.set_role(role);
+        gs.push(g);
+    }
+    gs.push(open(&net, shape.kbps, Link::WIRE, t0, &clients.handle).await);
+    let mut src = Source::new(shape);
+    let start = Instant::now();
+    let frame = Duration::from_secs_f64(1.0 / shape.fps as f64);
+    let (mut next_pic, mut next_snd) = (start, start);
+    let mut snd_i = 0u16;
+    let (mut fed, mut asks) = (0u64, 0u64);
+    let (mut key_due, mut last_key): (Option<Instant>, Option<Instant>) = (None, None);
+    let end = start + Duration::from_secs_f64(secs);
+    let w = crate::perf_probe::Window::start();
+    loop {
+        let now = Instant::now();
+        if now >= end {
+            break;
+        }
+        if now >= next_pic {
+            let asked = key_due.is_some_and(|t| now >= t);
+            let (m, key) = src.next(t0.elapsed().as_micros() as u64, asked);
+            if key {
+                (key_due, last_key) = (None, Some(now));
+                asks += asked as u64;
+            }
+            // One buffer for all: each session's message shares it.
+            let m = bin(m);
+            for g in gs.iter_mut() {
+                g.socket.send_video(m.clone()).await.unwrap();
+            }
+            fed += 1;
+            next_pic += frame;
+        }
+        if now >= next_snd {
+            let m = sound(snd_i);
+            for g in gs.iter_mut() {
+                g.socket.send_audio(m.clone()).await.unwrap();
+            }
+            snd_i = snd_i.wrapping_add(1);
+            next_snd += Duration::from_millis(10);
+        }
+        // What the driver hands the sessions, read; a keyframe ask from the player answered (a
+        // viewer's is not the console's to answer at once).
+        let last = gs.len() - 1;
+        for (k, g) in gs.iter_mut().enumerate() {
+            use futures_util::FutureExt;
+            while let Some(Some(Ok(m))) = g.socket.recv().now_or_never() {
+                if k == last && matches!(&m, Message::Text(t) if t.as_str().contains("keyframe")) {
+                    let gate = last_key.map_or(now, |k| now.max(k + Duration::from_millis(500)));
+                    key_due.get_or_insert(gate + Duration::from_millis(50));
+                }
+            }
+        }
+        let wake = next_pic.min(next_snd).min(end);
+        tokio::time::sleep_until(wake.into()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let used = w.end();
+    let mut reports = Vec::new();
+    for g in gs {
+        reports.push(finish(&net, g, shape, fed, asks).await);
+    }
+    let player = reports.pop().unwrap();
+    drop(clients);
+    FanRun {
+        player,
+        viewers: reports,
+        used,
     }
 }
 
@@ -752,6 +929,73 @@ async fn track_bench_table() {
         let secs = if link.cap_kbps > 0 { secs * 3.0 } else { secs };
         for r in run(shape, link, secs, guests).await {
             println!("{}", r.row());
+        }
+    }
+}
+
+/// Viewers on the internet path (13.0.8): a player's delivery time with 0, 1, 2 and 4 viewers and
+/// with 4 of which one stalled, all on one driver (one UDP socket, one loop), and what the
+/// engine's threads spend per picture. 15 Mbit/s, 10 s a run, release build on a busy Apple
+/// Silicon Mac; ranges over 5-7 runs, the old driver and the one that serves players first
+/// run in turns:
+///
+/// ```text
+///                  player p50 (ms)          engine µs/picture    allocations/picture
+///                  before      after        before    after      before   after
+/// 0 viewers        0.8-1.3     0.6-1.4      1330-1820 1020-1810   153      122
+/// 4 viewers        1.8-3.7     0.8-1.2      2560-4830 3810-5030   718      560
+/// 4, one stalled   1.8-3.7     0.7-1.3      2670-5020 3700-5200   711      554
+/// ```
+///
+/// The player's p99 (17-37 ms, either way, with no viewer as with four) is this machine's: the
+/// guests' own str0m peers share it. A viewer costs about 600-900 µs of the engine's time per
+/// picture, most of it the system's `sendto` (one call per packet, per guest); str0m packetizes
+/// and encrypts each guest's copy (SRTP keys are per guest), about 110 allocations a picture. `cargo test -p ps5upload-engine --release --lib
+/// track_fanout_bench -- --ignored --nocapture` (`FANOUT_SECS`, 10; `FANOUT_RUNS`, 3;
+/// `TRACK_BENCH_KBPS`, 15000).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "about three minutes in real time; prints the table"]
+async fn track_fanout_bench() {
+    let var = |k: &str, d: f64| {
+        std::env::var(k)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(d)
+    };
+    let (secs, runs) = (var("FANOUT_SECS", 10.0), var("FANOUT_RUNS", 3.0) as usize);
+    let kbps = var("TRACK_BENCH_KBPS", 15_000.0) as u32;
+    println!(
+        "{:<9} {:>3} {:>10} {:>10} {:>10} {:>24} {:>9} {:>7} {:>7} viewers got",
+        "viewers",
+        "run",
+        "cpu µs/pic",
+        "allocs/pic",
+        "kB al/pic",
+        "player p50 / p99 / max ms",
+        "got/fed",
+        "dropped",
+        "waited"
+    );
+    for (viewers, stalled) in [(0, false), (1, false), (2, false), (4, false), (4, true)] {
+        for run in 0..runs {
+            let r = fanout(Shape::steady(kbps), viewers, stalled, secs).await;
+            let p = &r.player;
+            let per = |x: f64| x / p.fed.max(1) as f64;
+            println!(
+                "{:<9} {:>3} {:>10.1} {:>10.1} {:>10.1} {:>7.2} / {:>6.2} / {:>6.1} {:>9} {:>7} {:>7} {:?}",
+                format!("{}{}", viewers, if stalled { " (1 st)" } else { "" }),
+                run,
+                r.used.cpu.map_or(f64::NAN, |c| per(c.as_secs_f64() * 1e6)),
+                per(r.used.allocs as f64),
+                per(r.used.bytes as f64 / 1024.0),
+                p.delay_ms.0,
+                p.delay_ms.1,
+                p.delay_ms.2,
+                format!("{}/{}", p.got, p.fed),
+                p.dropped,
+                p.waited,
+                r.viewers.iter().map(|v| v.got).collect::<Vec<_>>(),
+            );
         }
     }
 }

@@ -86,6 +86,8 @@ pub(crate) enum Refusal {
     Poor,
     /// No room is open on this console.
     NotOpen,
+    /// Voice: a viewer only listens, unless the host lets them talk.
+    Viewer,
 }
 
 impl Refusal {
@@ -103,6 +105,7 @@ impl Refusal {
             Refusal::MicOff => "mic_off",
             Refusal::Poor => "poor",
             Refusal::NotOpen => "not_open",
+            Refusal::Viewer => "viewer",
         }
     }
 }

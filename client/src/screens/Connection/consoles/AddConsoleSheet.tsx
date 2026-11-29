@@ -17,6 +17,8 @@ import { addTailnetConsole, tailnetConsoles, type FoundConsoles } from "../../..
 import { consoleIdentity } from "../../../api/ava1";
 import { cleanConsoleAddress, hostOf } from "../../../lib/addr";
 import { humanizeCaught } from "../../../lib/humanizeError";
+import { JoinFriendsOnly } from "../../Play/NoPs5";
+import { tvNavActive } from "../../../lib/tvNav";
 import { addAddress, addTarget, isTailnetIp, mergeFound, parseInvite, type FoundRow, type FoundSource, type Invite } from "./model";
 
 /** Whether this device can scan a QR code itself (a camera and the browser's barcode reader). */
@@ -244,6 +246,8 @@ export function AddSheetView({
           )}
         </p>
       ) : null}
+      {/* No PS5 at all: joining or watching a friend's room needs none (not on a TV: TvJoinCard). */}
+      {firstRun && !tvNavActive() ? <JoinFriendsOnly testId="consoles-add-join" /> : null}
 
       <section aria-labelledby="add-scan-title" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">

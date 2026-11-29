@@ -20,6 +20,7 @@ const LANG = fileURLToPath(new URL("./src/state/lang.ts", import.meta.url));
 const PAGE_LANG = fileURLToPath(new URL("./src/join/joinLang.ts", import.meta.url));
 const TR_STATIC = fileURLToPath(new URL("./src/lib/trStatic.ts", import.meta.url));
 const TR_STATIC_PAGE = fileURLToPath(new URL("./src/join/trStaticJoin.ts", import.meta.url));
+const HEAD_SCRIPT = fileURLToPath(new URL("./src/join/langPreload.head.ts", import.meta.url));
 const VIRTUAL = "virtual:join-strings";
 const PLACEHOLDER = "__PS5UPLOAD_PAGE_STRINGS__";
 
@@ -60,6 +61,50 @@ export function packStrings(
   return { k: keys, l };
 }
 
+/** A page with its languages apart (`pageStrings(page, { split: true })`): what the page carries
+ *  (English packed, and `c`, every language it has) and one file per other language, its texts
+ *  that differ from English by key (src/join/langPreload.ts reads them). By key, not in the
+ *  page's order: a page from an older or newer build still gets the words it shares with the file. */
+export function splitStrings(
+  locales: Record<string, Record<string, unknown>>,
+  keys: string[],
+): { page: { k: string[]; l: Record<string, (string | 0)[]>; c: string[] }; files: Record<string, Record<string, string>> } {
+  const all = packStrings(locales, keys);
+  const files: Record<string, Record<string, string>> = {};
+  for (const [code, texts] of Object.entries(all.l)) {
+    if (code === "en") continue;
+    const out: Record<string, string> = {};
+    keys.forEach((k, i) => {
+      const t = texts[i];
+      if (typeof t === "string") out[k] = t;
+    });
+    files[code] = out;
+  }
+  return { page: { k: all.k, l: { en: all.l.en ?? keys.map(() => 0) }, c: Object.keys(all.l).sort() }, files };
+}
+
+/** The head script of a page with its languages apart: src/join/langPreload.head.ts built alone
+ *  (the same language pick as the page's), the codes it may fetch written in. */
+async function headScript(codes: string[]): Promise<string> {
+  const { build } = await import("vite");
+  const out = await build({
+    configFile: false,
+    logLevel: "silent",
+    publicDir: false,
+    define: { __PAGE_LANGS__: JSON.stringify(codes) },
+    build: {
+      write: false,
+      target: "safari14",
+      minify: true,
+      lib: { entry: HEAD_SCRIPT, formats: ["iife"], name: "pageLangHead" },
+    },
+  });
+  const outputs = (Array.isArray(out) ? out : [out]) as Array<{ output: Array<{ type: string; code?: string }> }>;
+  const chunk = outputs[0]?.output.find((o) => o.type === "chunk");
+  if (!chunk?.code) throw new Error("page strings: the head script did not build");
+  return chunk.code.trim().replace(/<\/script/gi, "<\\/script");
+}
+
 /** `key` is still a string literal in the built code (quoted any of the three ways). */
 export function stillNamed(code: string, key: string): boolean {
   return code.includes(`"${key}"`) || code.includes(`'${key}'`) || code.includes(`\`${key}\``);
@@ -75,11 +120,30 @@ export const pageModuleSwap = (file: string): string =>
   file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file;
 
 /** state/lang and lib/trStatic → the page's own (src/join/joinLang.ts); the strings as a
- *  placeholder, filled after bundling with exactly the keys the bundled modules use. */
-export function pageStrings(page: string): Plugin {
+ *  placeholder, filled after bundling with exactly the keys the bundled modules use.
+ *  `split`: the page carries English only; each other language goes in the bundle as
+ *  `lang/<code>.json` (`splitStrings`), for the page's build to write beside it, and the page's
+ *  head starts fetching its own (src/join/langPreload.head.ts). */
+export function pageStrings(page: string, opts: { split?: boolean } = {}): Plugin {
+  let head = "";
   return {
     name: `ps5upload-${page}-strings`,
     enforce: "pre",
+    async buildStart() {
+      if (opts.split) head = await headScript(Object.keys(loadLocales()).sort());
+    },
+    // Right after <meta charset> (which must stay in the first 1024 bytes), before the page's
+    // own script: it runs as soon as it arrives.
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        if (!opts.split) return html;
+        const at = html.search(/<meta charset="[^"]*"\s*\/?>/i);
+        if (at < 0 || !head) throw new Error(`${page}: no <meta charset> for the language script`);
+        const end = html.indexOf(">", at) + 1;
+        return `${html.slice(0, end)}\n    <script>${head}</script>${html.slice(end)}`;
+      },
+    },
     async resolveId(source, importer, opts) {
       if (source === VIRTUAL) return `\0${VIRTUAL}`;
       const r = await this.resolve(source, importer, { ...opts, skipSelf: true });
@@ -109,7 +173,16 @@ export function pageStrings(page: string): Plugin {
       const en = locales.en ?? {};
       const missing = [...keys].filter((k) => !(k in en));
       if (missing.length) this.warn(`${page}: keys not in en.ts: ${missing.join(", ")}`);
-      const json = JSON.stringify(packStrings(locales, [...keys].sort()));
+      let json: string;
+      if (opts.split) {
+        const { page: inline, files } = splitStrings(locales, [...keys].sort());
+        json = JSON.stringify(inline);
+        for (const [code, texts] of Object.entries(files)) {
+          this.emitFile({ type: "asset", fileName: `lang/${code}.json`, source: `${JSON.stringify(texts)}\n` });
+        }
+      } else {
+        json = JSON.stringify(packStrings(locales, [...keys].sort()));
+      }
       let placed = false;
       for (const file of Object.values(bundle)) {
         if (file.type === "chunk" && file.code.includes(PLACEHOLDER)) {

@@ -18,6 +18,7 @@ import { readRoomAsk, readSavedRoom } from "../../../lib/room/room";
 import { useRoomDraft } from "../../../state/roomDraft";
 import { refusalText } from "./useRoomActions";
 import type { RoomCard } from "../../../lib/room/rooms";
+import { artImage } from "../../../lib/room/roomArt";
 
 const html = (el: ReactElement) => renderToStaticMarkup(<MemoryRouter>{el}</MemoryRouter>);
 const tr = ((_k: string, _v: Record<string, unknown> | undefined, f: string) => f) as never;
@@ -40,6 +41,10 @@ const card: RoomCard = {
   estMs: 70,
   ageS: 0,
   pk: null,
+  art: null,
+  viewersIn: 0,
+  viewersMax: 0,
+  net: "unknown",
 };
 
 describe("Play Room screens", () => {
@@ -56,6 +61,25 @@ describe("Play Room screens", () => {
     expect(full).toMatch(/disabled=""[^>]*data-testid="room-card-action"/);
     const old = html(<RoomCardView card={{ ...card, proto: 5 }} expected={null} action="update" onAction={() => {}} />);
     expect(old).toContain("Update to join (needs PS5Upload 16.0.0 or newer)");
+  });
+
+  it("a room card's cover: this device's own, else the host's blur, else a letter", () => {
+    const props = { card, expected: null, action: "ask" as const, onAction: () => {} };
+    const letter = html(<RoomCardView {...props} />);
+    expect(letter).toContain(">I</span>");
+    expect(letter).not.toContain("room-card-art");
+    // The blur: a picture made on this device from the host's code, and no letter over it.
+    const blur = artImage("AUmQpiLXZ4yXd2abdpmZKHKIiH6J6IiJ")!;
+    const withArt = html(<RoomCardView {...props} art={blur} />);
+    expect(withArt).toContain('data-testid="room-card-art"');
+    expect(withArt).toContain(`src="${blur}"`);
+    expect(withArt).not.toContain(">I</span>");
+    // The viewer's own sharp cover wins.
+    const own = html(<RoomCardView {...props} art={blur} cover={<b data-testid="own-cover" />} />);
+    expect(own).toContain("own-cover");
+    expect(own).not.toContain("room-card-art");
+    // A code that is no code gives no picture: the letter.
+    expect(html(<RoomCardView {...props} art={artImage("<img src=x>")} />)).toContain(">I</span>");
   });
 
   it("ping bars: bars, word and ms; hollow for an estimate", () => {

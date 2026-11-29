@@ -17,6 +17,7 @@ vi.mock("../lib/osNotify", () => ({
 
 import { EMPTY_HOST_RUNTIME, useConnectionStore, type HostRuntime } from "./connection";
 import { useHelperSendStore } from "./helperSend";
+import { applySilence, resetHelperSilence } from "./helperSilence";
 import {
   dismissHelperPrompt,
   evaluateHelperPrompts,
@@ -64,6 +65,7 @@ beforeEach(() => {
   disk.items.clear();
   helperAutoUpdateGate.available = false;
   resetHelperUpdatePrompt();
+  resetHelperSilence();
   resetLaunchInFlight();
   useToastStore.getState().dismissAll();
   useNotificationsStore.setState({ entries: [] });
@@ -259,5 +261,23 @@ describe("the Update helper button", () => {
     useHelperUpdatePromptStore.setState({ holds: { [HOST]: "transfer" } });
     expect(await runHelperUpdate(HOST, tr, guard, send)).toBe("ok");
     expect(useHelperUpdatePromptStore.getState().holds[HOST]).toBeUndefined();
+  });
+});
+
+describe("after the PS5 went silent right after a helper send (#1006, #1016)", () => {
+  it("offers no update until the hold ends, then offers it as before", () => {
+    applySilence(HOST, {
+      silence: { at_unix_ms: 5, helper_from: "12.6.30", helper_to: "12.6.31", sent_by: "automatic", seconds_after_send: 3 },
+      answeredSince: true,
+      held: true,
+    });
+    evaluateHelperPrompts("12.6.31");
+    expect(notice()).toBeUndefined();
+    expect(toasts()).toHaveLength(0);
+    expect(inbox()).toHaveLength(0);
+    applySilence(HOST, null);
+    evaluateHelperPrompts("12.6.31");
+    expect(notice()).toBeDefined();
+    expect(toasts()).toHaveLength(1);
   });
 });

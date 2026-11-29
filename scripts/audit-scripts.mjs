@@ -13,6 +13,8 @@ const manualEntrypoints = new Set([
   "scripts/hw-test-loop.sh",
   "scripts/i18n-fill-missing.mjs",
   "scripts/i18n-prune-unused.mjs",
+  // Browser measurement of a viewer's page, run by hand (13.0.8 performance pass).
+  "scripts/perf-join-watch.mjs",
   "scripts/release-posts.js",
   "tests/lab/README.md",
 ]);

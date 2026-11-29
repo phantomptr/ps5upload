@@ -12,6 +12,8 @@ import { defaultRoomName } from "../../../lib/room/nameText";
 import { useLangStore, useTr } from "../../../state/lang";
 import { ChoiceRow, chatChoices, LanguageSelect, RegionSelect, VisibilityPicker, voiceChoices } from "./roomControls";
 import { RulesLink, useRoomNotice } from "./RoomNotice";
+import { viewersNeedNote } from "../../../lib/room/viewersNote";
+import { ViewersChoice, ViewersTrustNote } from "./Viewers";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -99,6 +101,8 @@ export function CreateRoomFields({
   const listedBefore = !!saved && saved.visibility !== "private";
   const langValue = draft.lang !== undefined ? draft.lang : listedBefore ? saved.lang : (saved?.lang ?? lang);
   const regionValue = draft.region !== undefined ? draft.region : saved?.region !== undefined ? saved.region : ownRegion();
+  // How many may watch; null with an engine from before viewers (nothing to set there).
+  const viewers = saved?.viewersMax == null ? null : (draft.viewers ?? saved.viewersMax);
   const publicWhy =
     invites === "wifi"
       ? tr("room_public_needs_anywhere", undefined, "Needs Invites work: Anywhere (Settings › Play Room)")
@@ -163,6 +167,7 @@ export function CreateRoomFields({
         {tr("room_game_auto", undefined, "Game: picked up from what your PS5 is playing.")}
       </p>
       <VisibilityPicker value={visibility} onPick={(v) => void pick(v)} publicWhy={publicWhy} />
+      <ViewersTrustNote when={viewersNeedNote(viewers, visibility)} />
       <Input
         label={tr("room_password", undefined, "Password")}
         type="password"
@@ -212,21 +217,18 @@ export function CreateRoomFields({
             <LanguageSelect value={langValue} onChange={(l) => set({ lang: l })} />
             <RegionSelect value={regionValue} onChange={(r) => set({ region: r })} />
           </div>
-          <ChoiceRow
-            label={tr("room_watching", undefined, "Watching")}
-            value={draft.watchers ?? (saved ? (saved.watchers > 0 ? 2 : 0) : 2)}
-            choices={[
-              { value: 0, label: tr("room_watching_off", undefined, "Off") },
-              { value: 2, label: tr("room_watching_2", undefined, "Up to 2") },
-            ]}
-            onPick={(w) => set({ watchers: w })}
-            testId="room-watching"
-          />
+          {viewers != null && <ViewersChoice value={viewers} onPick={(n) => set({ viewers: n })} testId="room-viewers" />}
           <Toggle
             checked={draft.nearby ?? saved?.nearby ?? true}
             onChange={(on) => set({ nearby: on })}
             label={tr("room_nearby", undefined, "Show on this network")}
             hint={tr("room_nearby_hint", undefined, "PS5s and phones on your Wi-Fi can ask without a code.")}
+          />
+          <Toggle
+            checked={draft.cover_art ?? saved?.coverArt ?? true}
+            onChange={(on) => set({ cover_art: on })}
+            label={tr("room_cover_art", undefined, "Show the game's cover (blurred) in the Rooms list")}
+            hint={tr("room_cover_art_hint", undefined, "Only a small blur of the cover is sent, and only for a Public room.")}
           />
         </div>
       )}

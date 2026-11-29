@@ -1225,6 +1225,8 @@ async fn pad_session<S: crate::join::GuestSocket>(
                         std::sync::Arc::new(AtomicU64::new(0)),
                         true,
                         false,
+                        // A watch-party device keeps its own keyframe rules (WATCH_KEY_GAP).
+                        std::sync::Arc::default(),
                     )
                 })
                 .map(|f| (Some(f.other), Some(f.video)))

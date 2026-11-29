@@ -1485,10 +1485,8 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
             Ok(json!({}))
         }
         "kick" => {
-            let player = b["player"]
-                .as_u64()
-                .and_then(|p| u8::try_from(p).ok())
-                .ok_or("player")?;
+            // `player`, or `id` (a viewer has no player number).
+            let who = crate::join::room_api::Sel::from_json(b).ok_or("player")?;
             // Play Rooms: "Don't let them back in this room" / "Block on this computer".
             let block = match b["block"].as_str() {
                 None | Some("") => None,
@@ -1496,7 +1494,7 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
                 Some("always") => Some(true),
                 Some(_) => return Err("block".into()),
             };
-            if crate::join::room_api::kick_and_block(console, player, block) {
+            if crate::join::room_api::kick_sel(console, who, block) {
                 Ok(json!({}))
             } else {
                 Err("no_player".into())
@@ -1522,6 +1520,9 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
         "mute" => {
             let target = if b["all"].as_bool().is_some() {
                 crate::join_comms::Target::All
+            } else if let Some(id) = b["id"].as_u64() {
+                // A viewer (no player number), or a player, by guest id.
+                crate::join_comms::Target::Id(id)
             } else {
                 crate::join_comms::Target::Player(
                     b["player"]
@@ -1540,15 +1541,38 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
             Ok(json!({}))
         }
         // Move to Player N, Give Player 1, Take Player 1 back.
+        // …and viewers: `to: "watch"` (a player to watching), `to: "seat"` or 2-4 with a
+        // viewer's `id` (a seat for them).
         "seat" => {
-            let player = b["player"]
-                .as_u64()
-                .and_then(|p| u8::try_from(p).ok())
-                .ok_or("player")?;
-            let to = crate::join::room_api::move_seat(console, player, &b["to"])
+            let who = crate::join::room_api::Sel::from_json(b).ok_or("player")?;
+            let to = crate::join::room_api::move_sel(console, who, &b["to"])
                 .await
                 .map_err(str::to_string)?;
             Ok(json!({"player": to}))
+        }
+        // A viewer's pause and talk, as `POST /api/join/viewer` (`id`, or `all: true`).
+        "viewer" => {
+            let who = match (b["all"].as_bool(), b["id"].as_u64()) {
+                (Some(true), _) => None,
+                (_, Some(id)) => Some(id),
+                _ => return Err("id".into()),
+            };
+            let (pause, talk) = (b["pause"].as_bool(), b["talk"].as_bool());
+            // `seat_ask: false`: "not now" to this viewer's ask for a seat.
+            let decline = b["seat_ask"].as_bool() == Some(false);
+            if pause.is_none() && talk.is_none() && !decline {
+                return Err("nothing".into());
+            }
+            if decline {
+                let id = who.ok_or("id")?;
+                crate::join::room_api::decline_seat_ask(console, id).map_err(str::to_string)?;
+                if pause.is_none() && talk.is_none() {
+                    return Ok(json!({"changed": 1}));
+                }
+            }
+            let n = crate::join::room_api::set_viewer(console, who, pause, talk)
+                .map_err(str::to_string)?;
+            Ok(json!({"changed": n}))
         }
         // The host's own chat line (join_comms.rs; the notice accepted on the TV when `notice`).
         "chat" => {

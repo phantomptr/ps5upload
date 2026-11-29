@@ -75,6 +75,7 @@ mod golive_ffmpeg;
 mod helper_copies_api;
 mod helper_mirror;
 mod helper_send;
+mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
@@ -89,6 +90,7 @@ mod join_chat;
 mod join_comms;
 mod join_friends;
 mod join_history;
+mod join_lang;
 mod join_names;
 mod join_net;
 mod join_room;
@@ -113,6 +115,8 @@ mod ops;
 mod pad_link;
 mod payload_updates_api;
 mod payloads_api;
+#[cfg(test)]
+mod perf_probe;
 mod pkg_install;
 mod pkg_name_api;
 mod pkg_sidecar;
@@ -128,6 +132,7 @@ mod remote;
 mod remote_download;
 mod remote_pkg;
 mod remove_backport;
+mod room_art;
 mod room_seal;
 mod rp_dev_replay;
 mod rp_diag;
@@ -962,6 +967,8 @@ fn loopback_allows(cfg: &LoopbackGuardConfig, peer: std::net::IpAddr, path: &str
         // A friend joining Play Together (join.rs): the guest page and its socket, which checks
         // the invite or the resume token itself. The rest of /api/join is the host's.
         || path == "/join"
+        // …and its other languages, one small file each (join_lang.rs): exactly those names.
+        || join_lang::is_lang_path(path)
         || path == "/api/join/ws"
         // PS5Upload Play on the host's PS5 (play_app.rs): its socket, which checks the app's
         // token itself and tells an app without one only that the engine is there.
@@ -4172,12 +4179,17 @@ async fn ps5_hw_info(
     Query(q): Query<AddrQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    let console = addr.clone();
     let r: Result<HwInfo, anyhow::Error> = tokio::task::spawn_blocking(move || hw_info(&addr))
         .await
         .map_err(anyhow::Error::from)
         .and_then(|r| r);
     match r {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => {
+            // Firmware and model, for a helper_send_silence record (helper_silence.rs).
+            helper_silence::note_hw(&console, &v);
+            (StatusCode::OK, Json(v)).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -4553,13 +4565,18 @@ async fn ps5_process_list(
     Query(q): Query<AddrQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    let console = addr.clone();
     let r: Result<ProcessListResult, anyhow::Error> =
         tokio::task::spawn_blocking(move || process_list(&addr))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r);
     match r {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => {
+            // The other payloads running, for a helper_send_silence record (helper_silence.rs).
+            helper_silence::note_processes(&console, &v);
+            (StatusCode::OK, Json(v)).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -6448,30 +6465,63 @@ async fn fetch_icon(
     identity: String,
     remote_paths: Vec<String>,
 ) -> Result<Option<Vec<u8>>, anyhow::Error> {
-    tokio::task::spawn_blocking(move || {
-        let mut transport_err = None;
-        for p in &remote_paths {
-            match fs_read(&addr, p, 0, 2 * 1024 * 1024) {
-                Ok(bytes) if !bytes.is_empty() => {
-                    icon_cache::put(&addr, kind, &identity, &bytes);
-                    return Ok(Some(bytes));
-                }
-                Ok(_) => {}
-                Err(e) if icon_cache::is_console_said_no(&e) => {}
-                Err(e) => transport_err = Some(e),
+    tokio::task::spawn_blocking(move || fetch_icon_blocking(&addr, kind, &identity, &remote_paths))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|inner| inner)
+}
+
+/// [`fetch_icon`] on the calling (blocking) thread.
+fn fetch_icon_blocking(
+    addr: &str,
+    kind: &str,
+    identity: &str,
+    remote_paths: &[String],
+) -> Result<Option<Vec<u8>>, anyhow::Error> {
+    let mut transport_err = None;
+    for p in remote_paths {
+        match fs_read(addr, p, 0, 2 * 1024 * 1024) {
+            Ok(bytes) if !bytes.is_empty() => {
+                icon_cache::put(addr, kind, identity, &bytes);
+                return Ok(Some(bytes));
             }
+            Ok(_) => {}
+            Err(e) if icon_cache::is_console_said_no(&e) => {}
+            Err(e) => transport_err = Some(e),
         }
-        match transport_err {
-            Some(e) => Err(e),
-            None => {
-                icon_cache::put_missing(&addr, kind, &identity);
-                Ok(None)
-            }
+    }
+    match transport_err {
+        Some(e) => Err(e),
+        None => {
+            icon_cache::put_missing(addr, kind, identity);
+            Ok(None)
         }
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|inner| inner)
+    }
+}
+
+/// An installed title's full cover on the console at `console`, the very one
+/// `/api/ps5/app-icon` serves: from the artwork cache when it is there, else read from the
+/// console the same way (and cached). None: no cover, or the console could not be asked.
+/// Blocking (disk, and maybe the console).
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn app_cover_blocking(console: &str, title_id: &str) -> Option<Vec<u8>> {
+    let b = title_id.as_bytes();
+    if b.len() != 9
+        || !b[..4].iter().all(u8::is_ascii_uppercase)
+        || !b[4..].iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let addr = console_addr(&consoles_api::resolve(console));
+    match icon_cache::get(&addr, "app", title_id) {
+        icon_cache::Cached::Hit { bytes, .. } => Some(bytes),
+        icon_cache::Cached::KnownMissing => None,
+        icon_cache::Cached::Unknown => {
+            fetch_icon_blocking(&addr, "app", title_id, &app_icon_paths(title_id))
+                .ok()
+                .flatten()
+        }
+    }
 }
 
 /// The sizes a grid may ask an icon route for; any other `size` serves the full cover.
@@ -7504,6 +7554,8 @@ async fn ps5_status(
             link_drops::after_status_ok(&console, &json);
             // After an unattended helper send: whether the console restarted on the way.
             helper_send::after_status_ok(&console, &json);
+            // After any helper send: the new helper answered (helper_silence.rs, #1006/#1016).
+            helper_silence::after_status_ok(&console, &json);
             // A helper with the converter gets the zstd runtime it needs (background, once).
             convert_runtime::after_status(console_addr(&console), &json);
             // The console's USB adapter (experimental): what the helper says of it, so
@@ -7523,6 +7575,8 @@ async fn ps5_status(
             link_drops::after_status_failed(&console, &e);
             let power = ps5upload_ava1::console::recent_power(&console);
             helper_send::after_status_failed(&console, power);
+            // After any helper send: whether the console went silent (helper_silence.rs).
+            helper_silence::after_status_failed(&console, power);
             (
                 StatusCode::BAD_GATEWAY,
                 Json(status_failure_body(&e, power)),
@@ -13047,6 +13101,13 @@ async fn ps5_port_check(Query(q): Query<PortCheckQuery>) -> impl IntoResponse {
             StatusCode::OK,
             Json(serde_json::json!({ "open": true, "error": null, "via": via })),
         ),
+        // #1006: the loader of a console being sent a helper (or a minute after) is not
+        // connected to. Answered as the app's own port check answers it: not looked at, not
+        // closed (`checked: false`), so nothing reads it as "no loader".
+        Ok((Err(e), via)) if e == ps5upload_core::loader_gate::NOT_CHECKED => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "open": true, "checked": false, "error": e, "via": via })),
+        ),
         Ok((Err(e), via)) => (
             StatusCode::OK,
             Json(serde_json::json!({ "open": false, "error": e, "via": via })),
@@ -13892,6 +13953,9 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         )
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            // Ports this engine holds open on the router (Play Rooms over the internet) are
+            // given back now, while the connections drain.
+            tokio::spawn(join_net::nat::release_all());
             // An open MCP subscription would hold the drain up for as long as its client stays.
             mcp_state.begin_shutdown();
             spawn_drain_ceiling();
@@ -13903,10 +13967,13 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     } else {
         serve_rebindable(&bind, listener, app, async move {
             shutdown_signal().await;
+            tokio::spawn(join_net::nat::release_all());
             mcp_state.begin_shutdown();
         })
         .await
     };
+    // Whatever is still held on the router goes before the process does (nothing held: at once).
+    join_net::nat::release_all().await;
     let running = running_job_count(&jobs_at_stop);
     if cfg.exit_on_error {
         let unsaved = tokio::task::spawn_blocking(|| {
@@ -14553,6 +14620,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/read-preview", post(ps5_fs_read_preview))
         .route("/api/ps5/process/list", get(ps5_process_list))
         .route("/api/ps5/elfldr/health", get(ps5_elfldr_health))
+        .route("/api/ps5/helper-silence", get(helper_silence::route))
         .route("/api/ampr/trace", get(ampr_trace::status))
         .route("/api/ampr/trace/start", post(ampr_trace::start))
         .route("/api/ampr/trace/stop", post(ampr_trace::stop))
@@ -14702,6 +14770,7 @@ fn build_app_and_mcp(
         .route("/api/pad/ws", get(pad_link::ws))
         // Play Together (#641): guests as Players 2-4 (join.rs).
         .route("/join", get(join::page))
+        .route("/join/lang/{name}", get(join_lang::file))
         .route("/api/join/ws", get(join::ws))
         .route("/api/join/relay", get(join::relay))
         .route("/api/join/bridge", get(join::bridge))
@@ -14710,6 +14779,8 @@ fn build_app_and_mcp(
         // and what the host and an agent read about each guest's way.
         .route("/api/join/probe", get(join_route::probe))
         .route("/api/join/routes", get(join::routes))
+        // The connection check for internet play (join_net/netcheck.rs): read-only.
+        .route("/api/join/netcheck", get(join_net::netcheck::route))
         .route("/api/join", get(join::get_state))
         .route("/api/join/open", post(join::open))
         .route("/api/join/close", post(join::close))
@@ -14719,6 +14790,8 @@ fn build_app_and_mcp(
         .route("/api/join/room", post(join::room))
         .route("/api/join/unblock", post(join::unblock))
         .route("/api/join/seat", post(join::seat))
+        // Play Rooms viewers: pause or resume one, let one talk (join_room_api.rs).
+        .route("/api/join/viewer", post(join::viewer_set))
         // Play Rooms: the ready check, and Recent players (the host's only, join_history.rs).
         .route("/api/join/ready", post(join::ready))
         .route("/api/join/history", get(join_history::get))
@@ -14726,6 +14799,7 @@ fn build_app_and_mcp(
         .route("/api/join/preview", get(join::preview))
         .route("/api/join/rooms", get(join::rooms_proxy))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
+        .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),
@@ -15670,6 +15744,12 @@ mod loopback_guard_tests {
         let c = cfg(&[]);
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/join"));
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/api/join/ws"));
+        // Its other languages (join_lang.rs), and nothing else under /join/.
+        assert!(loopback_allows(
+            &c,
+            ip("192.168.1.30"),
+            "/join/lang/de.json"
+        ));
         assert!(loopback_allows(&c, ip("100.101.2.3"), "/api/join/signal"));
         assert!(loopback_allows(&c, ip("100.101.2.3"), "/api/join/probe"));
         assert!(loopback_allows(&c, ip("192.168.1.30"), "/api/join/preview"));
@@ -15686,6 +15766,7 @@ mod loopback_guard_tests {
             "/api/join/room",
             "/api/join/rooms",
             "/api/join/seat",
+            "/api/join/viewer",
             "/api/join/unblock",
             "/api/join/ready",
             "/api/join/history",
@@ -15698,6 +15779,7 @@ mod loopback_guard_tests {
             "/api/join/voice",
             "/api/join/relay",
             "/api/join/routes",
+            "/api/join/netcheck",
             "/api/join/probe/x",
             "/api/join/ws/x",
             "/api/join/wsx",
@@ -15706,6 +15788,9 @@ mod loopback_guard_tests {
             "/join/../api/join/open",
             "/joinx",
             "/join/x",
+            "/join/lang/",
+            "/join/lang/x.json",
+            "/join/lang/../../api/join/open",
         ] {
             assert!(!loopback_allows(&c, ip("192.168.1.30"), p), "{p}");
         }

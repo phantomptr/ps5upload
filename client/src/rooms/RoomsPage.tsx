@@ -19,8 +19,16 @@ export function onPs5Browser(ua: string): boolean {
 }
 
 /** Where a card's room goes: this site's join page with the room in the fragment. */
-export function joinUrl(card: Pick<RoomCard, "room" | "host" | "tag" | "pw">, hub: string, base: string = SITE): string {
-  return `${base}/join/${roomFragment({ lobby: card.room, hub, host: card.host, tag: card.tag, pw: card.pw, via: "rooms" })}`;
+export function joinUrl(
+  card: Pick<RoomCard, "room" | "host" | "tag" | "pw"> & Partial<Pick<RoomCard, "viewersMax">>,
+  hub: string,
+  base: string = SITE,
+  watch = false,
+): string {
+  // A room that takes viewers says so to the join page ("Ask to watch" is offered there too);
+  // `watch`: that is what was picked here.
+  const w = (card.viewersMax ?? 0) > 0 ? { watch: watch ? ("go" as const) : ("ask" as const) } : {};
+  return `${base}/join/${roomFragment({ lobby: card.room, hub, host: card.host, tag: card.tag, pw: card.pw, via: "rooms", ...w })}`;
 }
 
 /**
@@ -31,9 +39,12 @@ export function joinUrl(card: Pick<RoomCard, "room" | "host" | "tag" | "pw">, hu
 export function RoomsPage() {
   const tr = useTr();
   const notice = usePageNotice();
-  const [pick, setPick] = useState<RoomCard | null>(null);
+  const [pick, setPick] = useState<{ card: RoomCard; watch: boolean } | null>(null);
   const me = useMemo(() => ownRegion(), []);
   const hub = DEFAULT_HUB;
+  // One object for the page's life: a new one each draw read the list again on every draw of
+  // this page (opening the notice, picking a room).
+  const source = useMemo(() => ({ base: `https://${hub}`, viaEngine: false }), [hub]);
   const ps5 = typeof navigator !== "undefined" && onPs5Browser(navigator.userAgent);
   const [first, setFirst] = useState(() => {
     try {
@@ -109,13 +120,13 @@ export function RoomsPage() {
         ) : (
           <RoomsBrowserCore
             dark
-            source={{ base: `https://${hub}`, viaEngine: false }}
+            source={source}
             me={me}
             version={APP_VERSION}
             defaultName=""
             knockForm={false}
             ensureNotice={notice.ask}
-            onJoin={(c) => setPick(c)}
+            onJoin={(card, k) => setPick({ card, watch: k.watch })}
             emptyExtra={
               <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
                 {tr("rooms_host_own", undefined, "Want to host? Get PS5Upload")}
@@ -137,18 +148,30 @@ export function RoomsPage() {
       {pick && (
         <Sheet dark onClose={() => setPick(null)}>
           <div className="space-y-3" data-testid="rooms-ways">
-            <h2 className="text-base font-semibold">{pick.name}</h2>
-            <a href={joinUrl(pick, hub, location.origin)} className="block w-full rounded-full bg-white py-2.5 text-center text-sm font-semibold text-black" data-testid="rooms-join-browser">
-              {tr("rooms_join_browser", undefined, "Join in this browser")}
-            </a>
+            <h2 className="text-base font-semibold">{pick.card.name}</h2>
             <a
-              href={`${location.origin}/join/#play=${encodeURIComponent(joinUrl(pick, hub, location.origin))}`}
-              className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
-              data-testid="rooms-join-ps5"
+              href={joinUrl(pick.card, hub, location.origin, pick.watch)}
+              className="block w-full rounded-full bg-white py-2.5 text-center text-sm font-semibold text-black"
+              data-testid="rooms-join-browser"
+              data-watch={pick.watch ? "1" : undefined}
             >
-              {tr("join_ps5_play", undefined, "Play on my PS5")}
+              {pick.watch ? tr("rooms_watch_browser", undefined, "Watch in this browser") : tr("rooms_join_browser", undefined, "Join in this browser")}
             </a>
-            <a href={joinAppLink(joinUrl(pick, hub, location.origin))} className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm" data-testid="rooms-join-app">
+            {/* Watching has no controller to hand to a PS5: that way in is for playing. */}
+            {!pick.watch && (
+              <a
+                href={`${location.origin}/join/#play=${encodeURIComponent(joinUrl(pick.card, hub, location.origin))}`}
+                className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
+                data-testid="rooms-join-ps5"
+              >
+                {tr("join_ps5_play", undefined, "Play on my PS5")}
+              </a>
+            )}
+            <a
+              href={joinAppLink(joinUrl(pick.card, hub, location.origin, pick.watch))}
+              className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
+              data-testid="rooms-join-app"
+            >
               {tr("rooms_open_app", undefined, "Open in PS5Upload")}
             </a>
           </div>

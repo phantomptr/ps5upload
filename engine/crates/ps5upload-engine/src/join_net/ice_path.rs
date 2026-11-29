@@ -23,6 +23,19 @@ const GUEST_LAN: &str = "192.168.1.20:7000";
 const GUEST_TAIL: &str = "100.100.0.2:7000";
 /// The guest away from home: its own network and router.
 const GUEST_AWAY: &str = "10.9.0.5:7000";
+/// Public IPv6 addresses (no NAT: the same inside and out), in two different homes.
+const ENGINE_V6: &str = "[2001:db8:1::10]:5000";
+const GUEST_V6: &str = "[2001:db8:2::20]:7000";
+
+/// Whether both sides have a public IPv6 address, and whether packets get through between them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum V6 {
+    None,
+    Works,
+    /// Both have an address, but nothing sent over IPv6 arrives (a provider or a router that
+    /// drops it).
+    Dead,
+}
 
 /// Where each side is.
 #[derive(Clone, Copy)]
@@ -35,6 +48,9 @@ struct Place {
     /// address). PS5Upload's own Tailscale (tailnet_engine.rs) is userspace only: no interface, so
     /// no socket or candidate there, and no tailnet pair for Play Together.
     engine_tail_iface: bool,
+    /// Both sides' public IPv6 (the guest joins through its own engine, bridge.rs, which offers
+    /// its own addresses as they are; a browser hides its own behind a name).
+    v6: V6,
 }
 
 /// A router mapping: inside (a socket) ↔ outside.
@@ -69,6 +85,14 @@ impl Net {
     /// None when no way leads there.
     fn route(&self, src: SocketAddr, dst: SocketAddr) -> Option<(bool, SocketAddr, SocketAddr)> {
         let engine_owns = |x: SocketAddr| x == a(ENGINE_LAN) || x == a(ENGINE_TAIL);
+        // IPv6: no router rewrites anything; it arrives, or it does not.
+        if src.is_ipv6() || dst.is_ipv6() {
+            return (src.is_ipv6() && dst.is_ipv6() && self.place.v6 == V6::Works).then_some((
+                dst == a(ENGINE_V6),
+                src,
+                dst,
+            ));
+        }
         if on_lan(src) && on_lan(dst) {
             return self.place.same_lan.then_some((engine_owns(dst), src, dst));
         }
@@ -149,13 +173,18 @@ fn connect_timed(place: Place, cut: bool, tuned: bool) -> Outcome {
         g.add_local_candidate(Candidate::host(a(GUEST_TAIL), "udp").unwrap());
     }
     g.add_local_candidate(Candidate::server_reflexive(guest_public, guest_base, "udp").unwrap());
+    if place.v6 != V6::None {
+        g.add_local_candidate(Candidate::host(a(GUEST_V6), "udp").unwrap());
+    }
     let mut api = g.sdp_api();
     let _cid = api.add_channel("join".into());
     let (offer, pending) = api.apply().unwrap();
     let offer: String = offer
         .to_sdp_string()
         .lines()
-        .filter(|l| !(l.starts_with("a=candidate") && l.contains(" typ host")))
+        .filter(|l| {
+            !(l.starts_with("a=candidate") && l.contains(" typ host") && !l.contains("2001:db8"))
+        })
         .map(|l| format!("{l}\r\n"))
         .collect();
     assert!(!offer.contains("192.168.1.20") && !offer.contains("100.100.0.2"));
@@ -176,7 +205,13 @@ fn connect_timed(place: Place, cut: bool, tuned: bool) -> Outcome {
     } else {
         &[ENGINE_LAN]
     };
-    super::rtc::add_host_candidates(&mut h, socks.iter().map(|s| a(s)));
+    super::rtc::add_host_candidates(
+        &mut h,
+        socks
+            .iter()
+            .map(|s| a(s))
+            .chain((place.v6 != V6::None).then(|| a(ENGINE_V6))),
+    );
     h.add_local_candidate(
         Candidate::server_reflexive(engine_public, a(ENGINE_LAN), "udp").unwrap(),
     );
@@ -191,7 +226,7 @@ fn connect_timed(place: Place, cut: bool, tuned: bool) -> Outcome {
         .map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
             (
-                format!("{}:{}", f[4], f[5]).parse().unwrap(),
+                SocketAddr::new(f[4].parse().unwrap(), f[5].parse().unwrap()),
                 f[3].parse().unwrap(),
             )
         })
@@ -241,6 +276,7 @@ fn connect_timed(place: Place, cut: bool, tuned: bool) -> Outcome {
                     same_lan: false,
                     tailnet: false,
                     engine_tail_iface: false,
+                    v6: V6::None,
                 };
                 net.maps.clear();
                 net.q.clear();
@@ -291,6 +327,7 @@ fn on_the_same_wifi_the_lan_pair_wins_over_tailscale_and_the_internet() {
         same_lan: true,
         tailnet: true,
         engine_tail_iface: true,
+        v6: V6::None,
     });
     assert_eq!(o.pair, (a(ENGINE_LAN), a(GUEST_LAN)), "{:?}", o.pair);
     assert_eq!(o.path, "lan");
@@ -306,6 +343,7 @@ fn away_on_tailscale_the_tailnet_pair_wins_over_the_internet() {
         same_lan: false,
         tailnet: true,
         engine_tail_iface: true,
+        v6: V6::None,
     });
     assert_eq!(o.pair, (a(ENGINE_TAIL), a(GUEST_TAIL)), "{:?}", o.pair);
     assert_eq!(o.path, "tailscale");
@@ -321,6 +359,7 @@ fn away_with_only_the_builtin_tailscale_it_goes_over_the_internet() {
         same_lan: false,
         tailnet: true,
         engine_tail_iface: false,
+        v6: V6::None,
     });
     assert_eq!(o.pair.1, a("198.51.100.2:8000"), "{:?}", o.pair);
     assert_eq!(o.path, "internet");
@@ -334,6 +373,7 @@ fn away_without_tailscale_it_goes_over_the_internet() {
         same_lan: false,
         tailnet: false,
         engine_tail_iface: true,
+        v6: V6::None,
     });
     assert_eq!(o.pair.1, a("198.51.100.2:8000"), "{:?}", o.pair);
     assert_eq!(o.path, "internet");
@@ -348,6 +388,7 @@ fn a_dead_path_shows_sooner_with_the_games_ice_timing() {
         same_lan: true,
         tailnet: false,
         engine_tail_iface: true,
+        v6: V6::None,
     };
     let game = connect_timed(place, true, true)
         .dead_after
@@ -491,4 +532,33 @@ fn the_router_state_tells_open_from_shared_and_none() {
     assert!(!outside_shared(ip("100.128.0.1")), "just past 100.64/10");
     assert!(!outside_shared(ip("2001:db8::1")));
     assert!(outside_shared(ip("fd00::1")));
+}
+
+/// Both homes have public IPv6 (the guest joins through its own engine, which offers its
+/// addresses as they are): the IPv6 pair is the one used, though the routers' IPv4 pair works
+/// too. No shared IPv4 address is involved at all.
+#[test]
+fn with_public_ipv6_on_both_sides_the_ipv6_pair_wins_over_the_routers_ipv4() {
+    let o = connect(Place {
+        same_lan: false,
+        tailnet: false,
+        engine_tail_iface: false,
+        v6: V6::Works,
+    });
+    assert_eq!(o.pair, (a(ENGINE_V6), a(GUEST_V6)), "{:?}", o.pair);
+    assert_eq!(o.path, "internet");
+}
+
+/// Both have an IPv6 address but nothing gets through over it: the connection is made over IPv4
+/// all the same.
+#[test]
+fn ipv6_that_does_not_get_through_falls_back_to_ipv4() {
+    let o = connect(Place {
+        same_lan: false,
+        tailnet: false,
+        engine_tail_iface: false,
+        v6: V6::Dead,
+    });
+    assert_eq!(o.pair.1, a("198.51.100.2:8000"), "{:?}", o.pair);
+    assert_eq!(o.path, "internet");
 }

@@ -5,10 +5,12 @@
  * served, vite.pad.config.ts). The same file goes to site/join/index.html, the website's copy that
  * internet invites open (WebRTC, src/join/rtcTransport.ts). Commit both.
  *
- * - Localized, unlike /pad: state/lang is swapped for src/join/joinLang.ts, whose strings come
- *   from `virtual:join-strings`: every locale, but only the keys the page's own modules use
- *   (`tr("key"` in their sources), found after bundling and written into the page (shared with
- *   /pad, vite.pagePlugins.ts).
+ * - Localized: state/lang is swapped for src/join/joinLang.ts, whose strings come from
+ *   `virtual:join-strings`: only the keys the page's own modules use (`tr("key"` in their
+ *   sources), found after bundling (shared with /pad, vite.pagePlugins.ts). English goes in the
+ *   page; every other language is its own file, lang/<code>.json, written beside the page for the
+ *   engine (src/join_lang/, embedded by join_lang.rs) and the website (site/join/lang/); the page
+ *   fetches its own from its first lines (src/join/langPreload.ts). Commit those too.
  * - The built CSS goes through what the app's does (oneLangPerSelector): older Android WebViews
  *   and Safari 14.0 are friends' phones too.
  * - Budget: the build fails over 906 KiB raw (900 until the picture as a video track,
@@ -45,11 +47,28 @@ import { pageCss } from "./vite.pageCss";
 // sees "Played with you before" for a browser guest too; about 2.8 KiB, no new words.
 // 912 (904.3 measured): first-use language from the whole device list, and a rejoin that keeps
 // its place in a Play Room (13.0.6); about 3 KiB, no new words.
-const RAW_BUDGET = 912 * 1024;
+// Raised for 13.0.8, which adds two things to this page, both mostly words in 21 languages:
+// viewers in Play Rooms (asking to watch, the viewer's view; about 15 KiB of words and 9 KiB of
+// code) and why a connection could not be made (seven sentences with what to do; about 40 KiB,
+// the code under 2 KiB). 972 KiB measured with them.
+// 690 (682.5 measured, 13.0.8): the page carries English only; each other language is a file of
+// its own beside it (lang/<code>.json, 10-30 KiB, 4-7 KiB gzipped), fetched from the page's first
+// lines while the rest downloads (src/join/langPreload.ts). Every language cost every guest about
+// 300 KiB (90 KiB on the wire): on a slow phone network the page now draws over a second sooner
+// than 13.0.7's (scripts/perf-join-page.mjs). A new word costs the page its English only.
+const RAW_BUDGET = 690 * 1024;
+/** One language's file: the largest (Hindi) is 29 KiB. */
+const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */
 const SITE_OUT = fileURLToPath(new URL("../site/join/index.html", import.meta.url));
+/** The page's other languages, one small file each, fetched from beside it (…/join/lang/<code>.json,
+ *  src/join/langPreload.ts): the engine embeds its folder (join.rs), the website ships its own. */
+const LANG_OUT = [
+  fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_lang/", import.meta.url)),
+  fileURLToPath(new URL("../site/join/lang/", import.meta.url)),
+];
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -78,11 +97,24 @@ function singleFile(): Plugin {
       const raw = Buffer.byteLength(page);
       this.info(`join page: ${(raw / 1024).toFixed(1)} KiB (budget ${RAW_BUDGET / 1024} KiB)`);
       if (raw > RAW_BUDGET) this.error(`join page over budget: ${(raw / 1024).toFixed(1)} KiB`);
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      const { dirname } = await import("node:path");
+      const { mkdirSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+      const { dirname, join } = await import("node:path");
       writeFileSync(OUT, page);
       mkdirSync(dirname(SITE_OUT), { recursive: true });
       writeFileSync(SITE_OUT, page);
+      // Each other language beside the page (vite.pagePlugins.ts pageStrings split): the engine's
+      // folder (join.rs embeds it) and the website's, only this build's files in each.
+      const langs = Object.values(bundle).filter((f) => f.type === "asset" && /^lang\/[\w-]+\.json$/.test(f.fileName));
+      if (langs.length < 2) return this.error("join: the language files are not in the bundle");
+      for (const f of langs) {
+        const n = f.type === "asset" ? Buffer.byteLength(f.source) : 0;
+        if (n > LANG_BUDGET) return this.error(`join: ${f.fileName} over budget: ${(n / 1024).toFixed(1)} KiB`);
+      }
+      for (const dir of LANG_OUT) {
+        mkdirSync(dir, { recursive: true });
+        for (const f of readdirSync(dir)) if (f.endsWith(".json")) rmSync(join(dir, f));
+        for (const f of langs) if (f.type === "asset") writeFileSync(join(dir, f.fileName.slice("lang/".length)), f.source);
+      }
     },
   };
 }
@@ -90,7 +122,7 @@ function singleFile(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [
-    pageStrings("join"),
+    pageStrings("join", { split: true }),
     pageCss(fileURLToPath(new URL("./src/join/main.tsx", import.meta.url)), pageModuleSwap),
     react(),
     tailwindcss(),

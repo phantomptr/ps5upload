@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RefreshCw, Search, X } from "lucide-react";
 
 import { fetchHubPreview, fetchRoomsWhy, type HubFailure, type HubMiss, type RoomsSource } from "../lib/room/hubRooms";
@@ -9,20 +9,28 @@ import { nameProblemText } from "../lib/room/nameText";
 import { hiddenRooms, historyFor, hideRoom, playedHosts } from "../lib/room/played";
 import type { Region } from "../lib/room/regions";
 import {
+  canWatchNow,
   cardAction,
   DEFAULT_QUERY,
   expectedFor,
   filtered,
   hiddenBy,
+  keepUnchanged,
   olderVersion,
   refineOrder,
   ROOM_SORTS,
+  watchAction,
+  keepForConnection,
+  type CardAction,
+  type Expected,
   type RoomCard,
   type RoomList,
   type RoomQuery,
   type RoomSort,
 } from "../lib/room/rooms";
+import type { NetTier } from "../lib/room/netWhy";
 import { minutesSince, missRetryDelayMs, refreshDelayMs } from "../lib/room/refresh";
+import { artImage, roomArt } from "../lib/room/roomArt";
 import { useLockPageScroll } from "../lib/pageFill";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useDocumentVisible } from "../lib/visibility";
@@ -56,10 +64,12 @@ function savedSort(): RoomSort {
   return (ROOM_SORTS as readonly string[]).includes(v ?? "") ? (v as RoomSort) : "best";
 }
 
-/** What the knock form hands over: the name to show and, for a locked room, the password. */
+/** What the knock form hands over: the name to show and, for a locked room, the password.
+ *  `watch`: they ask to watch (no seat), not to play. */
 export interface KnockInput {
   name: string;
   password: string | null;
+  watch: boolean;
 }
 
 /**
@@ -83,6 +93,7 @@ export function RoomsBrowserCore({
   onCreate,
   ensureNotice,
   knockForm = true,
+  myNet = "unknown",
   testId = "rooms",
 }: {
   source: RoomsSource | null;
@@ -90,6 +101,8 @@ export function RoomsBrowserCore({
   /** This build's version ("A newer PS5Upload is available"). */
   version: string;
   groups?: ReactNode;
+  /** This device's own sharp cover for a card's game, when it has one (the apps); otherwise the
+   *  card shows the host's blurred cover, or a letter. */
   cover?: (c: RoomCard) => ReactNode;
   dark?: boolean;
   defaultName: string;
@@ -105,6 +118,10 @@ export function RoomsBrowserCore({
   /** Ask for the name and password here (the apps); false: the caller does (the website hands
    *  over to its join page, which asks them as for an invite). */
   knockForm?: boolean;
+  /** This device's own connection, as its engine's check found it (the apps; a browser page has
+   *  no way to check, so the website leaves it out). Strict: the "Works with my connection" chip
+   *  shows. */
+  myNet?: NetTier;
   testId?: string;
 }) {
   const tr = useTr();
@@ -115,11 +132,13 @@ export function RoomsBrowserCore({
   const [pages, setPages] = useState<RoomCard[]>([]);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState<RoomCard | null>(null);
-  const [knock, setKnock] = useState<RoomCard | null>(null);
+  const [knock, setKnock] = useState<{ card: RoomCard; watch: boolean } | null>(null);
   const [hidden, setHidden] = useState(() => hiddenRooms());
   const [focus, setFocus] = useState<string | null>(null);
   const seq = useRef(0);
   const played = useMemo(() => playedHosts(), []);
+  // The covers' blur codes by art id: what this device keeps, then one ask per list for the rest.
+  const [art, setArt] = useState<Record<string, string>>({});
 
   // Tries in a row that got no list, when the last try ended and when a list was last read: the
   // quiet refresh waits on the first two, "Updated … ago" counts from the third.
@@ -142,7 +161,14 @@ export function RoomsBrowserCore({
       setList((old) => (quiet && r === "unreachable" && old && typeof old === "object" ? old : r));
       if (typeof r === "object") {
         setReadAt(Date.now());
-        setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : r.rooms));
+        // A refresh keeps the cards that did not change as they were: only the others draw again.
+        setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : keepUnchanged(old, r.rooms)));
+        const ids = r.rooms.map((c) => c.art).filter(Boolean);
+        if (ids.length) {
+          void roomArt.load(source, ids).then((found) => {
+            setArt((old) => (Object.keys(found).every((id) => old[id] === found[id]) ? old : { ...old, ...found }));
+          });
+        }
       }
     },
     [source],
@@ -207,7 +233,11 @@ export function RoomsBrowserCore({
   useEffect(() => setNow(Date.now()), [pages]);
   const exp = useCallback((c: RoomCard) => expectedFor(c, me, historyFor(c.tag, played), now), [me, played, now]);
   const cards = refineOrder(
-    pages.filter((c) => !hiddenBy(c, hidden)),
+    // "Can watch" works on the rooms the list has: those with a viewer's place free.
+    keepForConnection(
+      pages.filter((c) => !hiddenBy(c, hidden) && (!q.watch || canWatchNow(c))),
+      q,
+    ),
     q.sort,
     exp,
     focus != null,
@@ -216,12 +246,30 @@ export function RoomsBrowserCore({
   const minProto = meta?.proto.min;
   const newer = meta?.appLatest && olderVersion(version, meta.appLatest) ? meta.appLatest : null;
 
-  const ask = async (c: RoomCard) => {
+  const ask = async (c: RoomCard, watch = false) => {
     if (!(await ensureNotice())) return;
     setDetails(null);
-    if (knockForm) setKnock(c);
-    else onJoin(c, { name: "", password: null });
+    if (knockForm) setKnock({ card: c, watch });
+    else onJoin(c, { name: "", password: null, watch });
   };
+
+  // What a card's buttons do, the same functions from one draw to the next (RoomRow is memoised).
+  const askRef = useRef(ask);
+  useEffect(() => {
+    askRef.current = ask;
+  });
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      ask: (c, watch) => void askRef.current(c, watch),
+      details: setDetails,
+      focus: setFocus,
+      hide: (c) => {
+        hideRoom(`tag:${c.tag}`);
+        setHidden(hiddenRooms());
+      },
+    }),
+    [],
+  );
 
   const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
   const field = dark
@@ -284,8 +332,23 @@ export function RoomsBrowserCore({
         <button type="button" className={chip(q.compatible)} aria-pressed={q.compatible} onClick={() => set({ compatible: !q.compatible })}>
           {tr("rooms_compatible", undefined, "Works with my version")}
         </button>
+        {(myNet === "strict" || q.open) && (
+          <button
+            type="button"
+            className={chip(q.open)}
+            aria-pressed={q.open}
+            title={tr("rooms_my_connection_hint", undefined, "Your router is strict. This shows only hosts with an open port, which you can connect to.")}
+            onClick={() => set({ open: !q.open })}
+            data-testid={`${testId}-my-connection`}
+          >
+            {tr("rooms_my_connection", undefined, "Works with my connection")}
+          </button>
+        )}
         <button type="button" className={chip(q.near)} aria-pressed={q.near} disabled={!me} onClick={() => set({ near: !q.near })}>
           {tr("rooms_near_me", undefined, "Near me")}
+        </button>
+        <button type="button" className={chip(q.watch)} aria-pressed={q.watch} onClick={() => set({ watch: !q.watch })} data-testid={`${testId}-can-watch`}>
+          {tr("rooms_can_watch", undefined, "Can watch")}
         </button>
         <select
           value={q.lang ?? ""}
@@ -390,35 +453,18 @@ export function RoomsBrowserCore({
       )}
       {cards.length > 0 && (
         <ul className="space-y-2" data-testid={`${testId}-list`}>
-          {cards.map((c) => {
-            const action = cardAction(c, { minProto });
-            return (
-              <div key={c.room} onMouseEnter={() => setFocus(c.room)} onMouseLeave={() => setFocus(null)} onFocus={() => setFocus(c.room)} onBlur={() => setFocus(null)}>
-                <RoomCardView
-                  card={c}
-                  expected={exp(c)}
-                  action={action}
-                  dark={dark}
-                  cover={cover?.(c)}
-                  onAction={() => void ask(c)}
-                  onDetails={() => setDetails(c)}
-                  extra={
-                    <button
-                      type="button"
-                      className={`text-[11px] underline ${muted}`}
-                      onClick={() => {
-                        hideRoom(`tag:${c.tag}`);
-                        setHidden(hiddenRooms());
-                      }}
-                      data-testid="room-card-hide"
-                    >
-                      {tr("rooms_hide_host", undefined, "Hide this host")}
-                    </button>
-                  }
-                />
-              </div>
-            );
-          })}
+          {cards.map((c) => (
+            <RoomRow
+              key={c.room}
+              card={c}
+              expected={exp(c)}
+              action={cardAction(c, { minProto })}
+              dark={dark}
+              cover={cover}
+              art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
+              on={rowActions}
+            />
+          ))}
         </ul>
       )}
       {meta?.next != null && (
@@ -431,23 +477,28 @@ export function RoomsBrowserCore({
         <Sheet dark={dark} onClose={() => setDetails(null)}>
           <RoomDetails
             card={details}
+            myNet={myNet}
             expected={exp(details)}
             dark={dark}
             load={() => fetchHubPreview(source, details.room)}
             onAsk={() => void ask(details)}
             askLabel={cardActionText(tr, cardAction(details, { minProto }), details.proto)}
+            askDisabled={!["ask", "join"].includes(cardAction(details, { minProto }))}
+            watch={watchAction(details, cardAction(details, { minProto }))}
+            onWatch={() => void ask(details, true)}
           />
         </Sheet>
       )}
       {knock && (
         <Sheet dark={dark} onClose={() => setKnock(null)}>
           <KnockForm
-            card={knock}
+            card={knock.card}
+            watch={knock.watch}
             dark={dark}
             defaultName={defaultName}
             onGo={(k) => {
               setKnock(null);
-              onJoin(knock, k);
+              onJoin(knock.card, k);
             }}
           />
         </Sheet>
@@ -484,14 +535,78 @@ export function Sheet({ children, onClose, dark }: { children: ReactNode; onClos
   );
 }
 
+/** What a card's buttons do: one set for the whole list, the same from draw to draw. */
+interface RowActions {
+  ask: (c: RoomCard, watch?: boolean) => void;
+  details: (c: RoomCard) => void;
+  focus: (room: string | null) => void;
+  hide: (c: RoomCard) => void;
+}
+
+interface RowProps {
+  card: RoomCard;
+  expected: Expected | null;
+  action: CardAction;
+  dark: boolean;
+  cover?: (c: RoomCard) => ReactNode;
+  art: string | null;
+  on: RowActions;
+}
+
+/** A row draws again only when what it shows changed: a refresh that changed two rooms of 120
+ *  draws two cards (the list keeps unchanged cards as they were, lib/room/rooms.ts keepUnchanged),
+ *  and pointing at a card draws none. The expected ping is a new object each draw: by value. */
+export function sameRow(a: RowProps, b: RowProps): boolean {
+  return (
+    a.card === b.card &&
+    a.action === b.action &&
+    a.dark === b.dark &&
+    a.cover === b.cover &&
+    a.art === b.art &&
+    a.on === b.on &&
+    a.expected?.ms === b.expected?.ms &&
+    a.expected?.kind === b.expected?.kind &&
+    a.expected?.tier === b.expected?.tier
+  );
+}
+
+const RoomRow = memo(function RoomRow({ card: c, expected, action, dark, cover, art, on }: RowProps) {
+  const tr = useTr();
+  const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
+  return (
+    <div onMouseEnter={() => on.focus(c.room)} onMouseLeave={() => on.focus(null)} onFocus={() => on.focus(c.room)} onBlur={() => on.focus(null)}>
+      <RoomCardView
+        card={c}
+        expected={expected}
+        action={action}
+        dark={dark}
+        cover={cover?.(c)}
+        art={art}
+        onAction={() => on.ask(c)}
+        watch={watchAction(c, action)}
+        onWatch={() => on.ask(c, true)}
+        onDetails={() => on.details(c)}
+        extra={
+          <button type="button" className={`text-[11px] underline ${muted}`} onClick={() => on.hide(c)} data-testid="room-card-hide">
+            {tr("rooms_hide_host", undefined, "Hide this host")}
+          </button>
+        }
+      />
+    </div>
+  );
+}, sameRow);
+
 /** "Ask to join <room>": your name, the password if the room has one (design 7.1). */
 export function KnockForm({
   card,
+  watch = false,
   dark,
   defaultName,
   onGo,
 }: {
   card: Pick<RoomCard, "name" | "pw">;
+  /** They ask to watch (no seat), not to play. */
+  watch?: boolean;
   dark: boolean;
   defaultName: string;
   onGo: (k: KnockInput) => void;
@@ -509,11 +624,13 @@ export function KnockForm({
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onGo({ name: name.trim(), password: card.pw ? pw : null });
+        if (ok) onGo({ name: name.trim(), password: card.pw ? pw : null, watch });
       }}
       data-testid="room-knock"
     >
-      <h2 className="text-base font-semibold">{tr("rooms_ask_title", { room: card.name }, `Ask to join ${card.name}`)}</h2>
+      <h2 className="text-base font-semibold" data-testid="room-knock-title">
+        {watch ? tr("rooms_watch_title", { room: card.name }, `Ask to watch ${card.name}`) : tr("rooms_ask_title", { room: card.name }, `Ask to join ${card.name}`)}
+      </h2>
       <label className="block space-y-1">
         <span className="text-sm font-medium">{tr("join_name_label", undefined, "Your name")}</span>
         <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} autoComplete="nickname" className={field} data-testid="room-knock-name" />

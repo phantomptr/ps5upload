@@ -786,6 +786,18 @@ impl Refusal {
         }
     }
     fn console(e: anyhow::Error) -> Self {
+        // No helper to do it (#1016: a bare 502 for an install tried while it was not running).
+        if ps5upload_core::mgmt::error_token(&e).as_deref()
+            == Some(ps5upload_core::mgmt::HELPER_NOT_AVA1)
+        {
+            return Self {
+                status: StatusCode::CONFLICT,
+                reason: "helper_not_running",
+                message: "The PS5 helper isn't running (or is too old). Send the helper first \
+                          (Connection screen), then try again."
+                    .into(),
+            };
+        }
         Self {
             status: StatusCode::BAD_GATEWAY,
             reason: "console",
@@ -1526,6 +1538,20 @@ pub(crate) async fn open(
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    /// #1016: an install tried with no helper running says to send the helper, not a bare 502.
+    #[test]
+    fn no_helper_says_send_the_helper_first() {
+        let e =
+            ps5upload_core::mgmt::helper_not_ava1("fs.read").context("reading the store's receipt");
+        let r = Refusal::console(e);
+        assert_eq!(r.status, StatusCode::CONFLICT);
+        assert_eq!(r.reason, "helper_not_running");
+        assert!(r.message.contains("Send the helper first"), "{}", r.message);
+        // Anything else from the console stays what it was.
+        let r = Refusal::console(anyhow::anyhow!("connection reset"));
+        assert_eq!((r.status, r.reason), (StatusCode::BAD_GATEWAY, "console"));
+    }
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

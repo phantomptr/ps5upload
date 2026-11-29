@@ -34,15 +34,21 @@ export function deviceLine(tr: Translator, c: TailnetCheck | null): string {
   }
 }
 
-function Lines({ checks, tr }: { checks: Check[]; tr: Translator }) {
+export function Lines({ checks, tr }: { checks: Check[]; tr: Translator }) {
   return (
     <ul className="ms-5 flex flex-col gap-0.5">
       {checks.map((c) => (
         <li key={c.port} className="flex justify-between gap-2">
           <span>{portName(tr, c.port)}</span>
-          <span className={c.open ? "text-[var(--color-good)]" : "text-[var(--color-muted)]"}>
-            {c.open ? tr("pc_answered", undefined, "answers") : tr("pc_no_answer", undefined, "no answer")}
-          </span>
+          {c.checked === false ? (
+            <span className="text-[var(--color-muted)]">
+              {tr("pc_not_checked", undefined, "not checked while the helper starts")}
+            </span>
+          ) : (
+            <span className={c.open ? "text-[var(--color-good)]" : "text-[var(--color-muted)]"}>
+              {c.open ? tr("pc_answered", undefined, "answers") : tr("pc_no_answer", undefined, "no answer")}
+            </span>
+          )}
         </li>
       ))}
     </ul>

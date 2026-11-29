@@ -4,8 +4,8 @@
 //!
 //! * **Settings** ([`RoomCfg`], one set for every console like the rest of Play Together's): name,
 //!   visibility (Private / Friends / Public), approvals, chat and voice modes (handed to
-//!   join_comms.rs), watchers, language, region, Nearby, what the
-//!   preview shows. Saved as the optional `room` object of `play_together.json`, only the fields
+//!   join_comms.rs), viewers (how many may watch, 0-4; saved as `watchers`, the key 13.0 engines
+//!   wrote), language, region, Nearby, what the preview shows. Saved as the optional `room` object of `play_together.json`, only the fields
 //!   that differ from the defaults, read field by field (a 12.6 engine skips the key).
 //! * **Secrets** ([`Secrets`], `play_room_secret.json`, mode 0600, never in a bug report): the
 //!   password's hash, the lobby secret (the hub room for knocks) and the room key (P-256, sealed
@@ -54,6 +54,10 @@ pub(crate) const CAPS: &[&str] = &[
     "voice",
     "ready",
     "group",
+    // 13.0.8: this engine admits viewers (`"role": "viewer"` in the hello or the knock). "watch"
+    // above was listed by 13.0 engines that admitted none, so it promises nothing: a client
+    // offers "Watch" only to a room that lists "viewers".
+    "viewers",
 ];
 
 /// The capabilities this engine says it has.
@@ -82,8 +86,10 @@ pub(crate) const PW_LOCKOUT: Duration = Duration::from_secs(10 * 60);
 pub(crate) const PW_ROOM_TRIES: usize = 20;
 /// Blocks kept "on this computer".
 pub(crate) const MAX_BLOCKS: usize = 256;
-/// Watchers (spectators) at most.
-pub(crate) const WATCHERS_MAX: u8 = 2;
+/// Viewers (people who watch and hear, with no player's seat) at most.
+pub(crate) const VIEWERS_MAX: u8 = 4;
+/// …and how many a room takes unless the host says otherwise.
+pub(crate) const VIEWERS_DEFAULT: u8 = 2;
 /// The 21 app languages a room may name.
 pub(crate) const LANGS: [&str; 21] = [
     "ar", "bn", "de", "en", "es", "fa", "fr", "hi", "hu", "id", "it", "ja", "ko", "pl", "pt-BR",
@@ -217,8 +223,11 @@ pub(crate) struct RoomCfg {
     /// None: by visibility (Public: on).
     #[serde(default)]
     pub start_muted: Option<bool>,
-    #[serde(default = "two")]
-    pub watchers: u8,
+    /// Viewers at most (0-[`VIEWERS_MAX`]; 0: nobody may watch). Kept under the key 13.0 engines
+    /// wrote (`watchers`, 0-2 then, and nothing admitted them), so an older saved file reads as
+    /// it is and an older engine reading a newer one falls back to its default for 3 or 4.
+    #[serde(default = "two", rename = "watchers")]
+    pub viewers: u8,
     /// One of [`LANGS`]; None: any.
     #[serde(default)]
     pub lang: Option<String>,
@@ -230,13 +239,16 @@ pub(crate) struct RoomCfg {
     pub nearby: bool,
     #[serde(default)]
     pub preview: PreviewShows,
+    /// Show the game's cover, blurred, on the card in the Rooms list (room_art.rs).
+    #[serde(default = "yes")]
+    pub cover_art: bool,
     /// The first time Public was confirmed (design 5.1): the UI asks only once.
     #[serde(default)]
     pub public_ok: bool,
 }
 
 fn two() -> u8 {
-    WATCHERS_MAX
+    VIEWERS_DEFAULT
 }
 
 impl Default for RoomCfg {
@@ -249,11 +261,12 @@ impl Default for RoomCfg {
             chat: None,
             voice: None,
             start_muted: None,
-            watchers: WATCHERS_MAX,
+            viewers: VIEWERS_DEFAULT,
             lang: None,
             region: None,
             nearby: true,
             preview: PreviewShows::default(),
+            cover_art: true,
             public_ok: false,
         }
     }
@@ -328,8 +341,8 @@ impl RoomCfg {
         c.chat = f(o, "chat");
         c.voice = f(o, "voice");
         c.start_muted = f(o, "start_muted");
-        if let Some(w) = f::<u8>(o, "watchers").filter(|w| *w <= WATCHERS_MAX) {
-            c.watchers = w;
+        if let Some(w) = f::<u8>(o, "watchers").filter(|w| *w <= VIEWERS_MAX) {
+            c.viewers = w;
         }
         c.lang = f::<String>(o, "lang").filter(|l| LANGS.contains(&l.as_str()));
         c.region = f::<String>(o, "region").filter(|r| region_ok(r));
@@ -338,6 +351,9 @@ impl RoomCfg {
         }
         if let Some(v) = f(o, "preview") {
             c.preview = v;
+        }
+        if let Some(v) = f(o, "cover_art") {
+            c.cover_art = v;
         }
         if let Some(v) = f(o, "public_ok") {
             c.public_ok = v;
@@ -1007,6 +1023,8 @@ pub(crate) enum Refusal {
     HostAway,
     NotListed,
     Old,
+    /// Someone asked to watch a room that takes no viewers (the host set 0).
+    NoViewers,
 }
 
 impl Refusal {
@@ -1021,6 +1039,7 @@ impl Refusal {
             Refusal::HostAway => "host_away",
             Refusal::NotListed => "not_listed",
             Refusal::Old => "old",
+            Refusal::NoViewers => "no_viewers",
         }
     }
 
@@ -1051,7 +1070,9 @@ pub(crate) struct RoomNow {
     pub locked: bool,
     pub approval: Approval,
     pub password_set: bool,
-    /// Guests allowed (room size − 1).
+    /// Guests allowed (room size − 1). For someone who asks to watch ([`Asker::viewer`]): the
+    /// viewers allowed, and `guests_in` the viewers in. The two never count against each other,
+    /// so a room full of players still takes viewers.
     pub allowed: u8,
     pub guests_in: u8,
     pub pending: usize,
@@ -1070,6 +1091,9 @@ pub(crate) struct Asker {
     /// A PS5 this computer knows (its roster).
     pub household: bool,
     pub proto: Option<u32>,
+    /// Asks to watch, not to play. The same door (lock, block, visibility, password, the host's
+    /// answer), counted against the viewers' places.
+    pub viewer: bool,
 }
 
 /// What happens to an ask.
@@ -1105,6 +1129,9 @@ pub(crate) fn gate(r: &RoomNow, a: &Asker) -> Gate {
     };
     if !path_open {
         return Gate::Refuse(Refusal::NotListed);
+    }
+    if a.viewer && r.allowed == 0 {
+        return Gate::Refuse(Refusal::NoViewers);
     }
     if r.guests_in >= r.allowed {
         return Gate::Refuse(Refusal::Full {
@@ -1367,7 +1394,8 @@ pub(crate) struct PreviewIn {
     pub players: Vec<PreviewPlayer>,
     pub asking: usize,
     pub open_for: Duration,
-    pub watchers: usize,
+    /// Viewers in, and how many the room takes.
+    pub viewers: (u8, u8),
     pub locked: bool,
 }
 
@@ -1419,7 +1447,10 @@ pub(crate) fn preview(p: &PreviewIn) -> Value {
             "voice": p.cfg.voice(),
             "lang": p.cfg.lang,
             "region": region,
-            "watchers": p.watchers,
+            // Viewers `[in, max]` (13.0.8; max 0: nobody may watch). `watchers` is the count 13.0
+            // previews carried (always 0 then).
+            "viewers": [p.viewers.0, p.viewers.1],
+            "watchers": p.viewers.0,
             "check": show.check,
         },
         "game": p.game.as_ref().map(|g| json!({"id": g.id, "title": g.title})),
@@ -1491,18 +1522,20 @@ pub(crate) fn ad(
     password: bool,
     locked: bool,
     pk: &str,
+    viewers_in: u8,
 ) -> Option<Value> {
     if cfg.visibility == Visibility::Private {
         return None;
     }
     let caps = [
-        "web", "ps5app", "preview", "knock", "sealed", "chat", "voice",
+        "web", "ps5app", "preview", "knock", "sealed", "chat", "voice", "viewers",
     ];
+    let viewers_max = cfg.viewers.min(VIEWERS_MAX);
     let host: String = crate::join_names::effective(host)
         .chars()
         .take(24)
         .collect();
-    Some(json!({
+    let mut ad = json!({
         "listed": cfg.visibility == Visibility::Public,
         "locked": locked,
         "name": cfg.name_for(&host),
@@ -1518,7 +1551,39 @@ pub(crate) fn ad(
         "lang": cfg.lang,
         "region": cfg.region.clone().unwrap_or_else(|| "auto".into()),
         "pk": pk,
-    }))
+    });
+    // Viewers in and at most: only from a room that takes any (none sent = no viewers, as a
+    // 13.0 engine's card says it).
+    if viewers_max > 0 {
+        ad["viewers"] = json!([viewers_in.min(viewers_max), viewers_max]);
+    }
+    Some(ad)
+}
+
+/// The most a card may be for the hub (its `ad_max_bytes`).
+const AD_MAX_BYTES: usize = 1024;
+
+/// Does this room's card carry its game's cover as a blur code? Only a Public room's (the list
+/// is where it shows), with the host's setting on.
+pub(crate) fn wants_art(cfg: &RoomCfg) -> bool {
+    cfg.cover_art && cfg.visibility == Visibility::Public
+}
+
+/// Puts a cover's blur code on a card that names a game. Left out when it is not a code the hub
+/// takes, or when the card would grow past the hub's limit with it (the card matters more).
+pub(crate) fn with_art(ad: &mut Value, code: &str) {
+    if !ps5upload_hub::rooms::valid_art(code) || !ad["game"].is_object() {
+        return;
+    }
+    let Some(o) = ad.as_object_mut() else {
+        return;
+    };
+    o.insert("art".into(), code.into());
+    if ad.to_string().len() > AD_MAX_BYTES {
+        if let Some(o) = ad.as_object_mut() {
+            o.remove("art");
+        }
+    }
 }
 
 /// This engine's 4-character host tag (from its engine id).
@@ -1530,6 +1595,107 @@ pub(crate) fn host_tag() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_carries_a_cover_code_only_for_a_public_room_with_the_setting_on() {
+        let pk = "A".repeat(44);
+        let game = Game {
+            title: "It Takes Two".into(),
+            id: "PPSA01234".into(),
+            picked: true,
+        };
+        let code = "AUmQpiLXZ4yXd2abdpmZKHKIiH6J6IiJ";
+        let public = RoomCfg {
+            visibility: Visibility::Public,
+            ..RoomCfg::default()
+        };
+        // On by default, and only where the list shows it.
+        assert!(RoomCfg::default().cover_art);
+        assert!(wants_art(&public));
+        assert!(!wants_art(&RoomCfg {
+            cover_art: false,
+            ..public.clone()
+        }));
+        assert!(!wants_art(&RoomCfg {
+            visibility: Visibility::Friends,
+            ..RoomCfg::default()
+        }));
+        assert!(!wants_art(&RoomCfg::default()));
+        // A card never has the field by itself (an engine without a cover sends none)…
+        let plain = ad(
+            &public,
+            "Sam",
+            "4F2A",
+            Some(&game),
+            1,
+            4,
+            false,
+            false,
+            &pk,
+            0,
+        )
+        .unwrap();
+        assert!(plain.get("art").is_none());
+        // …a code is put on a card with a game…
+        let mut with = plain.clone();
+        with_art(&mut with, code);
+        assert_eq!(with["art"], code);
+        assert!(ps5upload_hub::rooms::parse_card(&with, &[])
+            .unwrap()
+            .art
+            .is_some());
+        // …never on one without, and never something the hub would not take.
+        let mut none = ad(&public, "Sam", "4F2A", None, 1, 4, false, false, &pk, 0).unwrap();
+        with_art(&mut none, code);
+        assert!(none.get("art").is_none());
+        for bad in ["", "has space", "<b>", &"A".repeat(49)] {
+            let mut c = plain.clone();
+            with_art(&mut c, bad);
+            assert!(c.get("art").is_none(), "{bad}");
+        }
+        // A card at the hub's size limit stays without it.
+        let long = RoomCfg {
+            name: Some("名".repeat(32)),
+            ..public.clone()
+        };
+        let big_game = Game {
+            title: "漢".repeat(64),
+            id: "PPSA01234".into(),
+            picked: true,
+        };
+        let mut big = ad(
+            &long,
+            &"字".repeat(24),
+            "4F2A",
+            Some(&big_game),
+            1,
+            4,
+            true,
+            false,
+            &"A".repeat(100),
+            0,
+        )
+        .unwrap();
+        // Padded to just under the limit (unknown fields are ignored by the hub).
+        let room = AD_MAX_BYTES - big.to_string().len();
+        assert!(room > 20, "{room}");
+        big["x"] = "y".repeat(room - 20).into();
+        assert!(big.to_string().len() <= AD_MAX_BYTES);
+        with_art(&mut big, code);
+        assert!(big.get("art").is_none());
+        assert!(big.to_string().len() <= AD_MAX_BYTES);
+        // The setting is kept, each field on its own, and absent means on (a 13.0.7 file).
+        let off = RoomCfg {
+            cover_art: false,
+            ..RoomCfg::default()
+        };
+        assert_eq!(off.stored(), Some(json!({"cover_art": false})));
+        assert!(!RoomCfg::from_stored(off.stored().as_ref()).cover_art);
+        assert!(RoomCfg::from_stored(Some(&json!({"nearby": false}))).cover_art);
+        assert!(RoomCfg::from_stored(Some(&json!({"cover_art": "yes"}))).cover_art);
+        let old: RoomCfg = serde_json::from_value(json!({})).unwrap();
+        assert!(old.cover_art);
+    }
 
     fn room() -> RoomNow {
         RoomNow {
@@ -1553,6 +1719,7 @@ mod tests {
             friend: false,
             household: false,
             proto: Some(PROTO),
+            viewer: false,
         }
     }
 
@@ -1953,7 +2120,7 @@ mod tests {
             ],
             asking: 1,
             open_for: Duration::from_secs(42 * 60 + 5),
-            watchers: 1,
+            viewers: (1, 2),
             locked: false,
         };
         let v = preview(&p);
@@ -2016,14 +2183,15 @@ mod tests {
             4,
             false,
             false,
-            &pk
+            &pk,
+            0
         )
         .is_none());
         let c = RoomCfg {
             visibility: Visibility::Friends,
             ..RoomCfg::default()
         };
-        let a = ad(&c, "Sam", "4F2A", None, 1, 4, true, false, &pk).unwrap();
+        let a = ad(&c, "Sam", "4F2A", None, 1, 4, true, false, &pk, 1).unwrap();
         assert_eq!(a["listed"], false);
         assert_eq!(a["slots"], json!([2, 4]));
         assert_eq!(a["proto"], PROTO);
@@ -2033,7 +2201,7 @@ mod tests {
             ..c
         };
         assert_eq!(
-            ad(&p, "Sam", "4F2A", None, 1, 4, true, false, &pk).unwrap()["listed"],
+            ad(&p, "Sam", "4F2A", None, 1, 4, true, false, &pk, 0).unwrap()["listed"],
             true
         );
     }

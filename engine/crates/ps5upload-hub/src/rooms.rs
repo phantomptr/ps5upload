@@ -115,9 +115,10 @@ pub struct RoomMetrics {
     pub ads_refused: Counters<11>,
     pub list: Counters<5>,
     pub status: Counters<4>,
+    pub art: Counters<4>,
     pub previews: Counters<8>,
     pub knocks: Counters<7>,
-    pub out_bytes: Counters<6>,
+    pub out_bytes: Counters<7>,
     pub throttled: Counters<6>,
     /// Test hook: a resident size to use instead of the real one (0: the real one).
     mem_override: AtomicU64,
@@ -136,6 +137,7 @@ impl Default for RoomMetrics {
             ]),
             list: Counters::new(["hit", "miss", "limited", "off", "blocked"]),
             status: Counters::new(["ok", "limited", "off", "blocked"]),
+            art: Counters::new(["ok", "limited", "off", "blocked"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
             ]),
@@ -148,7 +150,9 @@ impl Default for RoomMetrics {
                 "off",
                 "bad",
             ]),
-            out_bytes: Counters::new(["list", "status", "preview", "ws", "admin", "refused"]),
+            out_bytes: Counters::new([
+                "list", "status", "preview", "ws", "admin", "refused", "art",
+            ]),
             throttled: Counters::new(["list", "status", "preview", "knock", "connect", "socket"]),
             mem_override: AtomicU64::new(0),
         }
@@ -381,10 +385,66 @@ pub struct Card {
     pub ver: String,
     pub caps: Vec<String>,
     pub slots: (u8, u8),
+    /// Viewers `(in, max)`: people who watch without a player's place. `(0, 0)`: the room takes
+    /// none, which is also what a card without the field says (an engine before 13.0.8).
+    pub viewers: (u8, u8),
     pub pw: bool,
     pub lang: Option<&'static str>,
     region: RegionPref,
     pub pk: Option<String>,
+    /// The game's cover as a blur code (opaque here), with the short id the list carries.
+    pub art: Option<Art>,
+    /// How reachable the host's network is, as its own engine's connection check found it: `o`
+    /// (a port is open), `m` (hole punching works with most guests) or `s` (strict). None: not
+    /// said (an engine before 13.0.8, or one that has not checked yet).
+    pub net: Option<&'static str>,
+}
+
+/// The host network words a card may carry ([`Card::net`]).
+pub const NETS: [&str; 3] = ["o", "m", "s"];
+
+/// A card's or a list query's `net`: one of [`NETS`], else none.
+pub fn valid_net(s: &str) -> Option<&'static str> {
+    NETS.iter().find(|n| **n == s).copied()
+}
+
+/// A cover blur code as its host sent it, and its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Art {
+    pub code: String,
+    pub id: String,
+}
+
+/// The most viewers a card may say a room takes (engines allow 4 today).
+pub const VIEWERS_MAX: u8 = 8;
+
+/// The longest blur code a card may carry (base64url characters).
+pub const ART_MAX_LEN: usize = 48;
+/// The length of an art id.
+pub const ART_ID_LEN: usize = 10;
+/// The most ids one `/rooms/art` request is answered for.
+pub const ART_MAX_IDS: usize = 64;
+/// How long a complete `/rooms/art` answer may be kept by whoever asked (a code never changes
+/// for its id), and one with an id missing (its room may have just closed).
+const ART_MAX_AGE: u64 = 86_400;
+const ART_PARTIAL_MAX_AGE: u64 = 60;
+
+/// A blur code as the hub takes it: 1 to [`ART_MAX_LEN`] base64url characters. What is inside is
+/// the viewers' decoder's business; the hub only stores and returns these characters.
+pub fn valid_art(code: &str) -> bool {
+    (1..=ART_MAX_LEN).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The id of a blur code: the first [`ART_ID_LEN`] characters of base64url(SHA-256(code)), so
+/// rooms showing the same game share one.
+pub fn art_id(code: &str) -> String {
+    let h = Sha256::digest(code.as_bytes());
+    let mut id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(h);
+    id.truncate(ART_ID_LEN);
+    id
 }
 
 pub(crate) struct Ad {
@@ -504,6 +564,23 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }
         _ => return Err("bad"),
     };
+    // Viewers `[in, max]` (13.0.8): none sent is no viewers; one sent must be two whole numbers,
+    // max at most [`VIEWERS_MAX`], in no more than max. Anything else refuses the card, as a
+    // wrong `slots` does (a count that is shown must be one the hub checked).
+    let viewers = match o.get("viewers") {
+        None | Some(Value::Null) => (0, 0),
+        Some(Value::Array(v)) => match v.as_slice() {
+            [a, b] => {
+                let (a, b) = (a.as_u64().ok_or("bad")?, b.as_u64().ok_or("bad")?);
+                if b > u64::from(VIEWERS_MAX) || a > b {
+                    return Err("bad");
+                }
+                (a as u8, b as u8)
+            }
+            _ => return Err("bad"),
+        },
+        _ => return Err("bad"),
+    };
     let lang = match o.get("lang") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(*LANGS.iter().find(|l| **l == s).ok_or("bad")?),
@@ -527,6 +604,17 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }
         _ => return Err("bad"),
     };
+    // The cover's blur code is an extra: one that is not a short base64url string (or comes
+    // without a game) is dropped, never a reason to refuse the card.
+    let art = match (&game, text("art")) {
+        (Some(_), Some(code)) if valid_art(code) => Some(Art {
+            code: code.to_string(),
+            id: art_id(code),
+        }),
+        _ => None,
+    };
+    // The host's network word is an extra too: anything but one of the three letters is dropped.
+    let net = text("net").and_then(valid_net);
     Ok(Card {
         listed,
         locked,
@@ -538,10 +626,13 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         ver,
         caps,
         slots,
+        viewers,
         pw,
         lang,
         region,
         pk,
+        art,
+        net,
     })
 }
 
@@ -831,6 +922,9 @@ impl Cutback {
 /// The rooms part of the hub's state (inside its one mutex).
 pub(crate) struct RoomsState {
     pub(crate) ads: HashMap<String, Ad>,
+    /// The rooms whose card carries each art id (`/rooms/art` looks ids up here instead of going
+    /// through every card). Kept in step with `ads` by [`RoomsState::link_art`].
+    art_rooms: HashMap<String, Vec<String>>,
     ads_per_ip: HashMap<IpKey, usize>,
     creates: HashMap<IpKey, Bucket>,
     pub(crate) throttle: Throttle,
@@ -868,6 +962,7 @@ impl RoomsState {
         getrandom::fill(&mut key).expect("OS randomness");
         Self {
             ads: HashMap::new(),
+            art_rooms: HashMap::new(),
             ads_per_ip: HashMap::new(),
             creates: HashMap::new(),
             throttle: Throttle::new(cfg.throttle, cfg.escalation, max_tracked),
@@ -916,8 +1011,30 @@ impl RoomsState {
         self.conn_rate.remove(&conn);
     }
 
+    /// Moves `room` from the art index entry of `old` to that of `new` (either may be none).
+    fn link_art(&mut self, room: &str, old: Option<&Art>, new: Option<&Art>) {
+        if old.map(|a| &a.id) == new.map(|a| &a.id) {
+            return;
+        }
+        if let Some(a) = old {
+            if let Some(v) = self.art_rooms.get_mut(&a.id) {
+                v.retain(|r| r != room);
+                if v.is_empty() {
+                    self.art_rooms.remove(&a.id);
+                }
+            }
+        }
+        if let Some(a) = new {
+            self.art_rooms
+                .entry(a.id.clone())
+                .or_default()
+                .push(room.to_string());
+        }
+    }
+
     fn remove_ad(&mut self, room: &str, why: &'static str, m: &RoomMetrics) -> Option<Ad> {
         let ad = self.ads.remove(room)?;
+        self.link_art(room, ad.card.art.as_ref(), None);
         if let Some(n) = self.ads_per_ip.get_mut(&ad.owner) {
             *n -= 1;
             if *n == 0 {
@@ -1047,7 +1164,9 @@ pub(crate) fn on_ad(
                 };
                 if let Some(existing) = lobby.ads.get_mut(room_id) {
                     existing.region = shown_region(existing.from_country, card.region);
-                    existing.card = card;
+                    let new_art = card.art.clone();
+                    let old = std::mem::replace(&mut existing.card, card);
+                    lobby.link_art(room_id, old.art.as_ref(), new_art.as_ref());
                 }
                 m.ads.inc("updated");
             }
@@ -1091,6 +1210,7 @@ pub(crate) fn on_ad(
         .take(creates, now);
     let from_country = lobby.region_of(ip);
     let created_unix = now_unix();
+    lobby.link_art(room_id, None, card.art.as_ref());
     let until = created_unix + cfg.ad_max_age.as_secs();
     lobby.ads.insert(
         room_id.to_string(),
@@ -1518,6 +1638,9 @@ pub struct ListQuery {
     pub near: bool,
     pub me: Option<Region>,
     pub page: usize,
+    /// Only rooms whose host said this network word (`net=o`: an open port, for a viewer behind
+    /// a strict router). Rooms that said none are left out.
+    pub net: Option<&'static str>,
 }
 
 fn pct_decode(s: &str) -> String {
@@ -1586,6 +1709,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
             "region" => l.region = Region::parse(&v),
             "me" => l.me = Region::parse(&v),
             "page" => l.page = v.parse().unwrap_or(0),
+            "net" => l.net = valid_net(&v),
             _ => {}
         }
     }
@@ -1594,7 +1718,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
 
 fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
     format!(
-        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
         q.sort,
         q.game.as_deref().unwrap_or(""),
         q.free as u8,
@@ -1604,7 +1728,8 @@ fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
         q.region.map(Region::as_str).unwrap_or(""),
         q.near as u8,
         viewer.map(Region::as_str).unwrap_or(""),
-        q.page
+        q.page,
+        q.net.unwrap_or("")
     )
 }
 
@@ -1625,7 +1750,18 @@ fn build_list(
         Some(p) => a.card.proto.abs_diff(p) <= cfg.proto_window,
         None => true,
     };
-    let mut rows: Vec<(&String, &Ad)> = lobby
+    // The rows that pass, each with what the sorts compare worked out once (an estimate or a
+    // lower-case title per comparison made a list of 500 cost several times its scan).
+    struct Row<'a> {
+        id: &'a String,
+        a: &'a Ad,
+        lat: u32,
+        space: u8,
+        compat: bool,
+        title: Option<String>,
+    }
+    let by_title = q.sort == "game";
+    let mut rows: Vec<Row> = lobby
         .ads
         .iter()
         .filter(|(_, a)| {
@@ -1636,6 +1772,7 @@ fn build_list(
                 && !c.tags.contains(&k.tag)
                 && (!q.free || k.slots.0 < k.slots.1)
                 && (!q.nopw || !k.pw)
+                && (q.net.is_none() || k.net == q.net)
                 && compatible(a)
                 && (q.lang.is_none() || k.lang == q.lang)
                 && (q.region.is_none() || a.region == q.region)
@@ -1647,42 +1784,45 @@ fn build_list(
                     }),
                 }
         })
+        .map(|(id, a)| Row {
+            id,
+            a,
+            lat: est(a).unwrap_or(u32::MAX),
+            space: a.card.slots.1.saturating_sub(a.card.slots.0),
+            compat: compatible(a),
+            title: if by_title {
+                a.card.game.as_ref().map(|g| g.0.to_lowercase())
+            } else {
+                None
+            },
+        })
         .collect();
-    let space = |a: &Ad| a.card.slots.1.saturating_sub(a.card.slots.0);
-    let lat = |a: &Ad| est(a).unwrap_or(u32::MAX);
     match q.sort {
-        "latency" => {
-            rows.sort_by(|x, y| lat(x.1).cmp(&lat(y.1)).then(y.1.created.cmp(&x.1.created)))
-        }
+        "latency" => rows.sort_by(|x, y| x.lat.cmp(&y.lat).then(y.a.created.cmp(&x.a.created))),
         "game" => rows.sort_by(|x, y| {
-            let t = |a: &Ad| a.card.game.as_ref().map(|g| g.0.to_lowercase());
-            match (t(x.1), t(y.1)) {
-                (Some(a), Some(b)) => a.cmp(&b),
+            match (&x.title, &y.title) {
+                (Some(a), Some(b)) => a.cmp(b),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
             }
-            .then(lat(x.1).cmp(&lat(y.1)))
+            .then(x.lat.cmp(&y.lat))
         }),
         "players" => rows.sort_by(|x, y| {
-            y.1.card
+            y.a.card
                 .slots
                 .0
-                .cmp(&x.1.card.slots.0)
-                .then(y.1.created.cmp(&x.1.created))
+                .cmp(&x.a.card.slots.0)
+                .then(y.a.created.cmp(&x.a.created))
         }),
-        "space" => rows.sort_by(|x, y| {
-            space(y.1)
-                .cmp(&space(x.1))
-                .then(y.1.created.cmp(&x.1.created))
-        }),
-        "newest" => rows.sort_by_key(|x| std::cmp::Reverse(x.1.created)),
+        "space" => rows.sort_by(|x, y| y.space.cmp(&x.space).then(y.a.created.cmp(&x.a.created))),
+        "newest" => rows.sort_by_key(|x| std::cmp::Reverse(x.a.created)),
         _ => rows.sort_by(|x, y| {
-            (space(y.1) > 0)
-                .cmp(&(space(x.1) > 0))
-                .then(lat(x.1).cmp(&lat(y.1)))
-                .then(compatible(y.1).cmp(&compatible(x.1)))
-                .then(y.1.created.cmp(&x.1.created))
+            (y.space > 0)
+                .cmp(&(x.space > 0))
+                .then(x.lat.cmp(&y.lat))
+                .then(y.compat.cmp(&x.compat))
+                .then(y.a.created.cmp(&x.a.created))
         }),
     }
     let cut = lobby.cutback.is_some();
@@ -1695,7 +1835,7 @@ fn build_list(
     let mut out = Vec::new();
     let mut bytes = 0;
     let mut taken = 0;
-    for (id, a) in rows.iter().skip(start) {
+    for Row { id, a, .. } in rows.iter().skip(start) {
         if taken >= items {
             break;
         }
@@ -1712,6 +1852,10 @@ fn build_list(
         e.insert("ver".into(), json!(k.ver));
         e.insert("caps".into(), json!(k.caps));
         e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+        // Only a room that takes viewers says so (17 bytes): the rest of the list is unchanged.
+        if k.viewers.1 > 0 {
+            e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
+        }
         e.insert("pw".into(), json!(k.pw));
         if let Some(l) = k.lang {
             e.insert("lang".into(), json!(l));
@@ -1721,6 +1865,14 @@ fn build_list(
         }
         if let Some(ms) = est(a) {
             e.insert("est_ms".into(), json!(ms));
+        }
+        // Only the id: the code itself is asked for once per game (`/rooms/art`).
+        if let Some(art) = &k.art {
+            e.insert("art".into(), json!(art.id));
+        }
+        // The host's network word, one letter (10 bytes with its key), when its engine said one.
+        if let Some(n) = k.net {
+            e.insert("net".into(), json!(n));
         }
         e.insert(
             "age_s".into(),
@@ -1752,6 +1904,23 @@ fn build_list(
         out.join(","),
         next
     )
+}
+
+/// Removes the `n` oldest cache entries. A full cache makes room for many at once: one at a time,
+/// every miss of a flood of new queries went through the whole cache twice.
+fn evict_oldest(cache: &mut HashMap<String, Cached>, n: usize) {
+    let mut by_age: Vec<(Instant, &String)> = cache.iter().map(|(k, c)| (c.at, k)).collect();
+    let n = n.min(by_age.len());
+    if n == 0 {
+        return;
+    }
+    if n < by_age.len() {
+        by_age.select_nth_unstable(n - 1);
+    }
+    let old: Vec<String> = by_age[..n].iter().map(|(_, k)| (*k).clone()).collect();
+    for k in old {
+        cache.remove(&k);
+    }
 }
 
 /// `GET /rooms`: the public list (see `PROTOCOL.md`).
@@ -1813,14 +1982,7 @@ pub(crate) async fn list_handler(
                 if lobby.cache.len() >= cfg.list_cache_entries {
                     lobby.cache.retain(|_, c| now.duration_since(c.at) < ttl);
                     if lobby.cache.len() >= cfg.list_cache_entries {
-                        if let Some(k) = lobby
-                            .cache
-                            .iter()
-                            .min_by_key(|(_, c)| c.at)
-                            .map(|(k, _)| k.clone())
-                        {
-                            lobby.cache.remove(&k);
-                        }
+                        evict_oldest(&mut lobby.cache, cfg.list_cache_entries / 8 + 1);
                     }
                 }
                 lobby.cache.insert(
@@ -1901,6 +2063,9 @@ pub(crate) async fn status_handler(
         e.insert("listed".into(), json!(k.listed));
         e.insert("locked".into(), json!(k.locked));
         e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+        if k.viewers.1 > 0 {
+            e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
+        }
         e.insert("pw".into(), json!(k.pw));
         e.insert("proto".into(), json!(k.proto));
         if let Some((title, gid)) = &k.game {
@@ -1916,6 +2081,100 @@ pub(crate) async fn status_handler(
     let body = json!({"every_s": every.as_secs(), "rooms": rooms}).to_string();
     m.out("status", body.len());
     json_response(StatusCode::OK, body, origin.as_ref(), 0)
+}
+
+/// The ids of a `/rooms/art` query (`i=<id>,<id>…`): each exactly an art id, no id twice, at most
+/// [`ART_MAX_IDS`] (more are ignored). An overlong query gives none.
+pub fn parse_art_query(q: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    // 64 ids of 10 characters and their commas are 705 characters.
+    if q.len() > 1024 {
+        return ids;
+    }
+    for id in q
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("i="))
+        .flat_map(|v| {
+            // A comma may arrive percent-encoded.
+            pct_decode(v)
+                .split(',')
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+    {
+        if ids.len() >= ART_MAX_IDS {
+            break;
+        }
+        if is_b64url(&id, ART_ID_LEN) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// `GET /rooms/art?i=<id>,<id>…`: the blur codes of listed rooms' covers by art id, for the ids
+/// the list gave. Unknown ids are left out. Nothing is kept for this beyond the cards themselves.
+pub(crate) async fn art_handler(
+    AxState(sh): AxState<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let m = &sh.rooms;
+    // The friends lookup's bucket: both are small lookups by id that an app makes now and then.
+    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+        Ok(x) => x,
+        Err(r) => {
+            m.art.inc(if r.status() == StatusCode::FORBIDDEN {
+                "blocked"
+            } else {
+                "limited"
+            });
+            return *r;
+        }
+    };
+    let ids = parse_art_query(q.as_deref().unwrap_or(""));
+    let st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    let lobby = &st.lobby;
+    if !lobby.control.rooms {
+        drop(st);
+        m.art.inc("off");
+        return json_response(
+            StatusCode::OK,
+            "{\"off\":true,\"art\":{}}".into(),
+            origin.as_ref(),
+            60,
+        );
+    }
+    let mut art = Map::new();
+    if !ids.is_empty() {
+        let c = &lobby.control;
+        // Each id through the index, answered by the first of its cards the list shows.
+        for id in ids.iter() {
+            let Some(rooms) = lobby.art_rooms.get(id) else {
+                continue;
+            };
+            let shown = rooms.iter().filter_map(|r| lobby.ads.get(r)).find_map(|a| {
+                let k = &a.card;
+                let x = k.art.as_ref()?;
+                (k.listed && !k.locked && k.proto >= c.min_proto && !c.tags.contains(&k.tag))
+                    .then_some(x)
+            });
+            if let Some(x) = shown {
+                art.insert(x.id.clone(), json!(x.code));
+            }
+        }
+    }
+    drop(st);
+    m.art.inc("ok");
+    let max_age = if art.len() == ids.len() {
+        ART_MAX_AGE
+    } else {
+        ART_PARTIAL_MAX_AGE
+    };
+    let body = json!({"art": art}).to_string();
+    m.out("art", body.len());
+    json_response(StatusCode::OK, body, origin.as_ref(), max_age)
 }
 
 /// `GET /rooms/<id>/preview`: the host engine's preview of a room with a card, relayed once per
@@ -2214,6 +2473,12 @@ pub(crate) fn render(sh: &Shared) -> String {
         "result",
         "Friends lookups.",
     );
+    m.art.render(
+        &mut s,
+        "hub_rooms_art_total",
+        "result",
+        "Cover blur code lookups.",
+    );
     m.previews
         .render(&mut s, "hub_previews_total", "result", "Relayed previews.");
     m.knocks.render(
@@ -2252,6 +2517,190 @@ mod tests {
                "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview"],
                "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west",
                "pk": "A".repeat(44)})
+    }
+
+    #[test]
+    fn a_host_network_word_is_one_letter_or_dropped_never_a_reason_to_refuse() {
+        for n in NETS {
+            let mut c = card();
+            c["net"] = json!(n);
+            assert_eq!(parse_card(&c, &[]).unwrap().net, Some(n));
+        }
+        // An older engine sends none.
+        assert_eq!(parse_card(&card(), &[]).unwrap().net, None);
+        // Anything else is dropped; the card stays.
+        for bad in [
+            json!(""),
+            json!("O"),
+            json!("open"),
+            json!("x"),
+            json!("o "),
+            json!("<b>"),
+            json!(1),
+            json!(true),
+            json!(null),
+            json!(["o"]),
+            json!({"t": "o"}),
+        ] {
+            let mut c = card();
+            c["net"] = bad.clone();
+            let k = parse_card(&c, &[]).unwrap_or_else(|e| panic!("{bad}: refused ({e})"));
+            assert_eq!(k.net, None, "{bad}");
+            assert_eq!(k.name, "Couch chaos");
+        }
+        // The list's filter takes the same three letters and nothing else.
+        assert_eq!(parse_list_query("net=o").net, Some("o"));
+        assert_eq!(parse_list_query("net=s&free=1").net, Some("s"));
+        assert_eq!(parse_list_query("net=open").net, None);
+        assert_eq!(parse_list_query("net=").net, None);
+        assert_eq!(parse_list_query("free=1").net, None);
+        // A filtered list is cached apart from the plain one.
+        assert_ne!(
+            list_key(&parse_list_query("net=o"), None),
+            list_key(&parse_list_query(""), None)
+        );
+    }
+
+    #[test]
+    fn a_cover_blur_code_is_kept_or_dropped_never_a_reason_to_refuse() {
+        let code = "AX6Af4h3d3d3d3d3d3d3d3d3d3d3d3d3";
+        let mut c = card();
+        c["art"] = json!(code);
+        let k = parse_card(&c, &[]).unwrap();
+        let art = k.art.expect("kept");
+        assert_eq!(art.code, code);
+        assert_eq!(art.id, art_id(code));
+        assert_eq!(art.id.len(), ART_ID_LEN);
+        assert!(is_b64url(&art.id, ART_ID_LEN));
+        // The same code gives the same id, another code another.
+        assert_eq!(art_id(code), art_id(code));
+        assert_ne!(art_id(code), art_id("AX6Af4h3d3d3d3d3d3d3d3d3d3d3d3d4"));
+        // An older engine sends none.
+        assert_eq!(parse_card(&card(), &[]).unwrap().art, None);
+        // Anything that is not 1-48 base64url characters is dropped; the card stays.
+        for bad in [
+            json!(""),
+            json!("A".repeat(49)),
+            json!("has space"),
+            json!("plus+slash/"),
+            json!("pad=="),
+            json!("<img src=x>"),
+            json!("é"),
+            json!(7),
+            json!(null),
+            json!(["AAAA"]),
+            json!({"code": "AAAA"}),
+        ] {
+            let mut c = card();
+            c["art"] = bad.clone();
+            let k = parse_card(&c, &[]).unwrap_or_else(|e| panic!("{bad}: refused ({e})"));
+            assert_eq!(k.art, None, "{bad}");
+            assert_eq!(k.name, "Couch chaos");
+        }
+        assert!(valid_art(&"A".repeat(48)));
+        assert!(valid_art("a-_9"));
+        // No game, no cover.
+        let mut c = card();
+        c["art"] = json!(code);
+        c.as_object_mut().unwrap().remove("game");
+        assert_eq!(parse_card(&c, &[]).unwrap().art, None);
+    }
+
+    #[test]
+    fn art_queries_take_only_ids_and_only_so_many() {
+        assert_eq!(
+            parse_art_query("i=AAAAAAAAAA,BBBBBBBBB-"),
+            ["AAAAAAAAAA", "BBBBBBBBB-"]
+        );
+        // Encoded commas, repeated keys and ids, other keys.
+        assert_eq!(
+            parse_art_query("x=1&i=AAAAAAAAAA%2CBBBBBBBBBB&i=AAAAAAAAAA,CCCCCCCCCC"),
+            ["AAAAAAAAAA", "BBBBBBBBBB", "CCCCCCCCCC"]
+        );
+        // Wrong length or characters: left out.
+        assert!(parse_art_query("i=short,AAAAAAAAAAA,AAAA%2FAAAAA,AAAA+AAAAA,,").is_empty());
+        assert!(parse_art_query("").is_empty());
+        assert!(parse_art_query("r=AAAAAAAAAA").is_empty());
+        let many: Vec<String> = (0..200).map(|i| format!("A{i:0>9}")).collect();
+        let q = format!("i={}", many[..70].join(","));
+        let got = parse_art_query(&q);
+        assert_eq!(got.len(), ART_MAX_IDS);
+        assert_eq!(got[63], many[63]);
+        // An overlong query is ignored whole.
+        assert!(parse_art_query(&format!("i={}", many.join(","))).is_empty());
+    }
+
+    /// The art index follows cards in, across a change of cover and out, and keeps nothing for a
+    /// cover no card shows any more.
+    #[test]
+    fn the_art_index_follows_cards_and_empties() {
+        let mut l = RoomsState::new(&RoomsConfig::default(), 100);
+        let art = |c: &str| Art {
+            code: c.into(),
+            id: art_id(c),
+        };
+        let (a, b) = (art("AAAA"), art("BBBB"));
+        l.link_art("r1", None, Some(&a));
+        l.link_art("r2", None, Some(&a));
+        l.link_art("r3", None, Some(&b));
+        assert_eq!(l.art_rooms[&a.id], ["r1", "r2"]);
+        // Same cover again: nothing moves.
+        l.link_art("r1", Some(&a), Some(&a));
+        assert_eq!(l.art_rooms[&a.id], ["r1", "r2"]);
+        // r1 changes game, r2 drops its cover, r3 closes.
+        l.link_art("r1", Some(&a), Some(&b));
+        l.link_art("r2", Some(&a), None);
+        l.link_art("r3", Some(&b), None);
+        assert!(!l.art_rooms.contains_key(&a.id));
+        assert_eq!(l.art_rooms[&b.id], ["r1"]);
+        l.link_art("r1", Some(&b), None);
+        assert!(l.art_rooms.is_empty());
+    }
+
+    #[test]
+    fn a_full_list_cache_drops_its_oldest() {
+        let t0 = Instant::now();
+        let mut cache: HashMap<String, Cached> = (0..10u64)
+            .map(|i| {
+                (
+                    format!("k{i}"),
+                    Cached {
+                        at: t0 + Duration::from_millis(i),
+                        body: Arc::from(""),
+                    },
+                )
+            })
+            .collect();
+        evict_oldest(&mut cache, 3);
+        let mut left: Vec<&String> = cache.keys().collect();
+        left.sort();
+        assert_eq!(left, ["k3", "k4", "k5", "k6", "k7", "k8", "k9"]);
+        evict_oldest(&mut cache, 100);
+        assert!(cache.is_empty());
+        evict_oldest(&mut cache, 1);
+    }
+
+    #[test]
+    fn a_card_says_its_viewers_or_has_none() {
+        // An engine before 13.0.8 sends none: no viewers.
+        assert_eq!(parse_card(&card(), &[]).unwrap().viewers, (0, 0));
+        for (sent, kept) in [
+            (json!(null), (0, 0)),
+            (json!([0, 0]), (0, 0)),
+            (json!([0, 2]), (0, 2)),
+            (json!([4, 4]), (4, 4)),
+            (json!([3, 8]), (3, 8)),
+        ] {
+            let mut c = card();
+            c["viewers"] = sent.clone();
+            assert_eq!(parse_card(&c, &[]).unwrap().viewers, kept, "{sent}");
+        }
+        // The players' places are their own: a full room may still take viewers.
+        let mut c = card();
+        c["slots"] = json!([4, 4]);
+        c["viewers"] = json!([1, 2]);
+        let k = parse_card(&c, &[]).unwrap();
+        assert_eq!((k.slots, k.viewers), ((4, 4), (1, 2)));
     }
 
     #[test]
@@ -2298,6 +2747,16 @@ mod tests {
             ("slots", json!([5, 4]), "bad"),
             ("slots", json!([1, 9]), "bad"),
             ("slots", json!([1]), "bad"),
+            ("viewers", json!([3, 2]), "bad"),
+            ("viewers", json!([0, 9]), "bad"),
+            ("viewers", json!([1]), "bad"),
+            ("viewers", json!([0, 2, 1]), "bad"),
+            ("viewers", json!([-1, 2]), "bad"),
+            ("viewers", json!([0.5, 2]), "bad"),
+            ("viewers", json!(["0", "2"]), "bad"),
+            ("viewers", json!(2), "bad"),
+            ("viewers", json!("0/2"), "bad"),
+            ("viewers", json!({"in": 0, "max": 2}), "bad"),
             ("pw", json!("yes"), "bad"),
             ("lang", json!("xx"), "bad"),
             ("region", json!("mars"), "bad"),

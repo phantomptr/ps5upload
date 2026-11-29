@@ -71,3 +71,5 @@ a23ae290d019920a091c782f8cebdccd7ae0be3e:client/src/lib/joinProtocol.test.ts:gen
 57de3c2129eed5e25a7721de3a55ab0c0871239f:engine/crates/ps5upload-engine/src/tailnet_guest.rs:generic-api-key:505
 c68cde608b5876ffe6bc647a2728013237d8a0ea:engine/crates/ps5upload-engine/src/tailnet_guest.rs:generic-api-key:505
 37cdf9d3e902b215fe48b2030b47fc03326b0551:apps/play/tests/test_core.cpp:generic-api-key:66
+# A made-up Remote Play key in a test (13.0.8); the test now builds it instead of spelling it out
+d7a73d502a620802386feef6a9479ed5337ba264:client/e2e/remote-play-refused.spec.ts:generic-api-key:8

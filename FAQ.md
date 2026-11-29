@@ -376,8 +376,9 @@ link carries your app's fingerprint, so it can only ever reach you. Most home ro
 are; where yours allows it, the app opens a port on it while an invite is open (UPnP / NAT-PMP /
 PCP). Some strict
 networks (some offices, schools and mobile carriers) can't connect directly, and nothing relays the
-game: the room then says **Couldn't connect from their network**, and Tailscale is the way that
-always gets through. How smooth it is depends on both connections' upload speed (take 720p if it
+game: the room then says **Couldn't connect from their network** with the reason when it can tell
+(13.0.8), and Tailscale is the way that always gets through. "A friend can't connect to my room.
+What can I do?" has the steps. How smooth it is depends on both connections' upload speed (take 720p if it
 stutters). **Settings › App › Play Room** has the hub address, the router port and the other
 options; **Invites work: Only on my Wi-Fi** keeps links to your Wi-Fi (and your Tailscale network).
 
@@ -3419,6 +3420,44 @@ On Linux the app's window plays video through the system's GStreamer, and some d
 Chrome and Chromium carry their own decoder, so Play also works from them through the web UI.
 The app now checks for a decoder before it wakes the console and, without one, says what to install.
 
+**Q: Play on Linux decodes without the graphics card (#996).**
+On Linux the app's window decodes the picture with GStreamer. GStreamer uses the graphics card
+only when it has a VA decoder (`vah264dec`, `vah265dec`) and the card's VA driver loads; otherwise
+it decodes on the processor, which at 1080p60, in HEVC most of all, can skip frames on a small
+PC. The app asks for the graphics card either way, and the system accepts the request even when it
+then decodes in software, so the request alone says nothing.
+
+**How to see which one is used.** When the picture starts, the app's log has a line like
+`video frames come out of the decoder as NV12 (webcodecs-hw, GStreamer's vah265dec)`. `webcodecs-sw`
+with `avdec_h265` or `avdec_h264` means software. A bug report says the same under
+`media.linux` (the decoders GStreamer has, their ranks, and which libva was loaded) and
+`remote_play_client` (`video_path`, `frame_format`). Frames in I420 usually mean software, NV12 the
+graphics card.
+
+**What to install.** The computer needs the VA driver for its graphics card, and for the `.deb` or
+`.rpm` also GStreamer's VA decoders (the `.zip` carries its own):
+- Arch, CachyOS, Manjaro, SteamOS-like systems: `sudo pacman -S libva gst-plugins-bad`, and the
+  driver: AMD `mesa` (older systems: `libva-mesa-driver`), Intel `intel-media-driver`
+- Debian, Ubuntu, Mint: `sudo apt install gstreamer1.0-plugins-bad`, and the driver: AMD
+  `mesa-va-drivers`, Intel `intel-media-va-driver`
+- Fedora: `sudo dnf install gstreamer1-plugins-bad-free`, and the driver: AMD
+  `mesa-va-drivers-freeworld` from RPM Fusion (Fedora's own `mesa-va-drivers` leaves H.264 and
+  HEVC out), Intel `intel-media-driver`
+
+To check the driver itself, `vainfo` (package `libva-utils`) should list `VAProfileH264…` and
+`VAProfileHEVCMain` with `VAEntrypointVLD`. Restart the app after installing.
+
+**The `.zip` (AppImage).** Up to 13.0.7 its own copy of the graphics card's video library (libva)
+looked for drivers only where Ubuntu keeps them and could not load a driver made for a newer libva,
+so it decoded in software on most other systems even with everything installed. From 13.0.8 the
+app uses the computer's own libva when it is at least as new as the one it carries; the startup log
+says `video decoders: H.264 …, HEVC …` with the libva in use. To keep the AppImage's own libva,
+start it with `PS5UPLOAD_SYSTEM_LIBVA=0`.
+
+**Software on purpose.** Settings › Window › Graphics › Hardware video decoding off, Safe graphics
+mode, or a crash while the picture started (see "Pressing Play crashes the whole app on Linux")
+rank the graphics card's decoders out; the log line then shows `avdec_…`.
+
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a
 controller connected to the computer, the keyboard, or touch. It wakes a console in rest mode and
@@ -3429,7 +3468,11 @@ can (see "How do I set Play up?"):
 1. **Sign in to a user on the PS5.** If the user has a login passcode, the app asks for it when
    the PS5 does (see "My PS5 profile has a passcode").
 2. **Give that user an account ID.** A PSN-linked user has one; an offline user gets one in
-   Accounts › Users (write it down: saves made afterwards are tied to it).
+   Accounts › Users (write it down: saves made afterwards are tied to it). **On a region-locked
+   or language-locked console (for example a Japan model), first switch the PS5 back to the
+   language it was sold with**, and keep it there for this step and the next: changing a user's
+   account information in another language can make the PS5 remove that user (see "Pairing
+   refused (80108b03) on a console whose language was changed").
 3. **Sign the account in to PlayStation Network (offline)** if the console's own Remote Play
    setting is greyed out (see "The PS5 won't let me turn on its own Remote Play setting"), then restart the PS5.
 4. **Turn Remote Play on**: Settings › System › Remote Play. The app can switch it on, and on
@@ -3515,18 +3558,25 @@ from **Payloads** instead (Undo works there too, but nothing is kept unless the 
 the sign-in).
 
 **Q: Pairing refused (80108b03) on a console whose language was changed.**
-If pairing in Play › Set up says "The PS5 refused the pairing (80108b03)" and the user you set up
-keeps vanishing from the PS5, or its account ID is gone again, check the console's system
-language. This is known from a Japan model whose language had been changed with a plugin: every
-time an account ID was set for a user, the PS5 removed that user, so there was nobody to pair
-with. The app only writes the account ID and the account's active state; removing the user is
-the console's own doing. What worked there: switch the PS5 back to the language it was sold
-with, create or pick the user again on the PS5, set the account ID again (Accounts › Users, or
-step 3 of Play › Set up), run the offline sign-in and restart, then pair. Afterwards you may be
-able to change the language back; that part is not confirmed. The app tells you when it sees
-this: Accounts and Play › Set up show a note when a user it set an ID for is no longer on the
-PS5, and say so when the PS5 did not keep the ID. Other models sold for one region may behave
-the same way; only the Japan case has been reported.
+**Change a user's account information only while the PS5 is in the language it was sold with.**
+On a console locked to a region or a language (reported on a Japan model whose system language
+had been changed with a plugin), changing account information in another language makes the PS5
+remove that user: setting the account ID, and the offline sign-in, both count. With the user gone
+there is nobody to pair with, so Play › Set up says "The PS5 refused the pairing (80108b03)", or
+the user you set up keeps vanishing, or its account ID is gone again.
+
+What to do:
+1. Switch the PS5 back to its original language (Settings › Language, or the plugin you used).
+2. Create or pick the user again on the PS5.
+3. Set the account ID again (Accounts › Users, or step 3 of Play › Set up), run the offline
+   sign-in if you need it, and restart the PS5.
+4. Pair.
+
+The reporter could change the language back afterwards and keep playing; do any later change to
+the account (a new ID, another sign-in) in the original language again. The app only writes the
+account ID and the account's active state; removing the user is the console's own doing. The app
+tells you when it sees this: Accounts and Play › Set up show a note when a user it set an ID for
+is no longer on the PS5, and say so when the PS5 did not keep the ID.
 
 **Q: After signing in from Accounts, the PS5 asks to "Temporarily Disable PS5 Console
 Restrictions" before games open.**
@@ -3619,6 +3669,20 @@ ask without a code). The game is picked up from what your PS5 is playing. You ca
 later in **Room settings** while the room is open. Your invite link and code keep working whatever
 you change.
 
+**Q: Do I need a PS5 to join a friend's room or watch?**
+No. Only the person hosting the room needs a PS5. To join as a player or ask to watch, you need:
+
+- **In a browser** (a computer, phone or tablet): nothing to install. Open your friend's invite
+  link, or find a room on the website's **Rooms** page, and ask to join or to watch.
+- **In the app** (Windows, macOS, Linux, Android, iOS, or the Docker web UI): no PS5 added. On the
+  first start, **I only want to join friends** skips adding one; **Play** then opens on **Rooms**,
+  and **Join with a code/link** takes your friend's link or code. A PS5 you added that is off or
+  away does not get in the way either.
+- **On a friend's PS5**: PS5Upload Play (see "PS5Upload Play (on a friend's PS5)").
+
+To play, a controller (or the on-screen one on a phone or tablet) helps; to talk, a microphone.
+Someone watching needs neither. Hosting a room, and Play my PS5, need a PS5 added in the app.
+
 **Q: Who can find my Play Room, and who gets in?**
 **Who can see it** (13.0.0):
 
@@ -3676,7 +3740,9 @@ ping to it (**about … ms** from where you both are, **last time … ms**, or *
 **Details** shows who's playing, the game, the stream's quality, how long it's been going, and
 whether your connection can carry the stream; the host decides what it shows. Sort by **Best for
 you**, **Lowest latency**, **Game**, **Most players**, **Has space** or **Newest**, search a game, and
-filter by **No password**, **Works with my version**, **Near me** and language. **Ask to join**
+filter by **No password**, **Works with my version**, **Near me** and language (and, in the app
+when your own router is strict, **Works with my connection**: see "A friend can't connect to my
+room"). **Ask to join**
 sends your name (and the password, if needed); the host lets you in. **Hide this host** takes a
 host's rooms out of your list. A room needs PS5Upload 13.0.0 or newer on both sides, and the card
 says when one side has to update. Got an invite instead? **Join with a code/link**.
@@ -3722,6 +3788,65 @@ one in use stops answering or another stays clearly better ("Now playing over Ta
 your place. The host sees each player's way, word and delay, for example "Home network · Good ·
 12 ms". Over the internet nothing relays the game: when two networks can't reach each other, it
 says **Couldn't connect from their network**.
+
+**Q: A friend can't connect to my room. What can I do?**
+Over the internet the game goes straight between your computer and your friend's device. Nothing
+relays it, so the two networks have to let that connection through. When they don't, the room and
+your friend's page say why when they can tell (13.0.8): this network blocks the kind of connection
+games need, both routers are strict, a firewall on the computer, and so on. What to check, in
+order:
+
+1. **Run the connection check.** **Settings › App › Play Room › Connection check › Check my
+   connection** (it also runs by itself when a room opens). It says one word:
+   - **Open**: a port is open to the internet; anyone can connect.
+   - **Moderate**: most friends can connect; a friend behind a strict router can't.
+   - **Strict**: your router gives each connection a different address or port; only friends with
+     an open port can connect.
+   - **Not known**: the test servers didn't answer (or only one did, which isn't enough to tell
+     Moderate from Strict).
+
+   Under it: whether your router opens ports by itself, whether IPv6 works, what this computer's
+   firewall does with PS5Upload, and the port in use. The check only looks; it changes nothing on
+   your router or computer.
+2. **Turn on UPnP on your router** (some routers call it NAT-PMP or PCP), and leave **Open a port
+   on my router automatically (UPnP)** on in Settings › App › Play Room. PS5Upload asks for one
+   UDP port only while a room or an invite is open, and gives it back when the room closes or the
+   app quits.
+3. **Or forward the port by hand.** Settings › App › Play Room shows **Port for friends on other
+   networks (UDP)**; it stays the same every time. In your router's settings, forward that **UDP**
+   port to this computer, with the same number outside and inside. Run the check again: it says
+   Open when it can see the forward work (some routers can't be tested from inside your own
+   network; the forward still works for friends). Only this UDP port: never forward the app's own
+   page (port 19113), which has no password.
+4. **IPv6.** When you and your friend both have it, the connection uses it and the address your
+   provider shares between customers no longer matters. There is nothing to set up in the app; the
+   check says whether IPv6 works here. Where your router supports PCP, PS5Upload asks it to let the
+   game's port in over IPv6 while a room is open.
+5. **This computer's firewall.** The check says when it blocks PS5Upload or has no rule for it,
+   and names the program to allow (`ps5upload-engine`) and the UDP port. On Windows this is usually
+   the "allow this app?" question answered with Cancel: open **Windows Security › Firewall & network
+   protection › Allow an app through firewall** and tick PS5Upload's engine for the kind of network
+   you're on (Private or Public). On a Mac: **System Settings › Network › Firewall › Options**.
+   PS5Upload doesn't change these rules by itself.
+6. **Your provider shares your address** (the check says "Your router has no public address of
+   its own"). Opening or forwarding a port can't help then. IPv6 or Tailscale can.
+7. **Mobile data, office, school and hotel networks** are often strict, and some block the kind of
+   connection games need altogether ("This network blocks…"). A friend there can try another Wi-Fi;
+   on mobile data, IPv6 often works when you have it too.
+
+**One open side is enough.** A friend who joins with the PS5Upload app (or PS5Upload Play through
+the PS5Upload on their own network) has their router asked for a port too (13.0.8), so they can
+reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser
+can't do that part: a web page isn't allowed to ask the router.
+
+**When both sides are strict**, nothing above gets through. Tailscale does: you run the Tailscale
+app on the computer that hosts, your friend runs it on the device that joins, both in one
+Tailscale network. Send the same invite link again; it takes Tailscale by itself, and the player
+shows as **Tailscale**.
+
+**Looking for a room to join?** In the app, when your own check says Strict, the Rooms list shows
+**Works with my connection**: it keeps only rooms whose host is Open. A room's Details say
+**Host's connection** (Open, Moderate, Strict, or Not known for a host on an older version).
 
 **Q: What's the easiest way for a friend to join?**
 Most ways need no typing (13.0.0):

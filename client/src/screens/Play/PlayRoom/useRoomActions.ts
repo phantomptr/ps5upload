@@ -40,6 +40,20 @@ export function refusalText(tr: Tr, why: RoomRefusal, people = 0): string {
       return tr("room_err_no_player", undefined, "That player isn't in the room any more.");
     case "host":
       return tr("room_err_host", undefined, "That's you: the host can't be muted.");
+    case "no_viewer":
+    case "no_guest":
+      return tr("room_err_no_player", undefined, "That player isn't in the room any more.");
+    case "no_viewers":
+      return tr("room_err_no_viewers", undefined, "This room takes no viewers. Change Viewers in Room settings first.");
+    case "viewers_full":
+      return tr("room_err_viewers_full", undefined, "All the viewers' places are taken.");
+    case "old_client":
+      return tr("room_err_old_client", undefined, "Their app or page is too old for that. Ask them to update it, or to reload the page.");
+    case "group":
+      return tr("room_err_group", undefined, "They share a PS5 with another player here, so they stay a player.");
+    case "full":
+    case "not_free":
+      return tr("room_err_no_seat", undefined, "No seat is free.");
     case "old_engine":
       return tr("room_err_old_engine", undefined, "This needs the PS5Upload engine 13.0.0 or newer.");
     default:
@@ -75,6 +89,15 @@ export function useRoomActions(addr: string, onState: (s: JoinHostState) => void
     ready: () => roomApi.ready(addr).then(after),
     allowGroup: (id: number) => roomApi.allowGroup(addr, id).then(after),
     itsMe: (id: number) => roomApi.itsMe(addr, id).then(after),
+    letWatch: (id: number) => roomApi.letWatch(addr, id).then(after),
+    viewer: (m: Parameters<typeof roomApi.viewer>[1]) => roomApi.viewer(addr, m).then(after),
+    toViewer: (id: number) => roomApi.toViewer(addr, id).then(after),
+    toSeat: (id: number, to: number | "seat") => roomApi.toSeat(addr, id, to).then(after),
+    /** "Not now" to a viewer's ask for a seat; an ask already gone (`no_ask`) needs no word. */
+    declineSeat: (id: number) =>
+      roomApi.declineSeat(addr, id).then((r) => after(!r.ok && r.error === "no_ask" ? { ok: true, json: r.json } : r)),
+    kickViewer: (id: number, block: "room" | "always" | null) => roomApi.kickViewer(addr, id, block).then(after),
+    muteViewer: (id: number, m: { voice?: boolean; chat?: boolean }) => roomApi.muteViewer(addr, id, m).then(after),
   };
 }
 

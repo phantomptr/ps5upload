@@ -33,6 +33,11 @@ describe("last route", () => {
 
   it("opens Connection for a fresh install, and never by itself for a returning user", () => {
     expect(landingRoute(false, "/games")).toBe("/connection");
+    expect(landingRoute(false, null)).toBe("/connection");
+    // No PS5, only joining friends: Play again, not Add a PS5 on every start.
+    expect(landingRoute(false, "/play")).toBe("/play");
+    expect(landingRoute(false, "/play?mode=rooms")).toBe("/play?mode=rooms");
+    expect(landingRoute(false, "/playground")).toBe("/connection");
     expect(landingRoute(true, null)).toBe("/home");
     expect(landingRoute(true, "/games?tab=files")).toBe("/games?tab=files");
     // Left on Connection last time (a console looked down): the next start lands on Home,

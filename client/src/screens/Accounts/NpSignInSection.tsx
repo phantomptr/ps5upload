@@ -31,6 +31,7 @@ import {
 import { humanizeCaught } from "../../lib/humanizeError";
 import { clearSignInMark, keepSignInMark, npSignedIn, signInFacts } from "./signInMark";
 import { crashWords, newPayloadCrash } from "./payloadCrash";
+import { npSignInConfirmMessage } from "./accountInfoWarning";
 
 /** How long np-fake-signin's files and settings are waited for after it is sent, and how often
  *  the console is asked: it writes them within a second or two of starting. */
@@ -185,20 +186,9 @@ export function NpSignInSection({
     if (!file) return;
     const ok = await confirm({
       title: tr("profile.np.confirm_title", undefined, "Sign this account in?"),
-      message: tr(
-        "profile.np.confirm_body_v2",
-        { user: readiness.username },
-        "np-fake-signin writes PlayStation Network sign-in files and settings for {user} on the PS5. Nothing is sent to Sony. Restart the PS5 afterwards.",
-      )
-        .concat(slotWarn ? `\n\n${slotWarn}` : "")
-        .concat("\n\n")
-        .concat(
-          tr(
-            "profile.np.side_effect",
-            undefined,
-            'Known side effect: afterwards some consoles ask to "Temporarily Disable PS5 Console Restrictions" before any game opens, and Settings > Users and Accounts > Other > Sign out can stay greyed out. The app first keeps a copy of everything np-fake-signin changes on the PS5, so Undo sign-in here puts it back.',
-          ),
-        ),
+      // #971: the sign-in writes the account's PSN settings, which is changing account
+      // information, so the region-lock language warning goes here too.
+      message: npSignInConfirmMessage(tr, { user: readiness.username, slotWarn }),
       confirmLabel: tr("profile.np.sign_in", undefined, "Sign in"),
     });
     if (!ok) return;

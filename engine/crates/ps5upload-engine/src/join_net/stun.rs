@@ -87,6 +87,17 @@ fn addr(v: &[u8], xor_tx: Option<&[u8; 12]>) -> Option<SocketAddr> {
     Some(SocketAddr::new(ip, port))
 }
 
+/// A datagram shaped like a binding success answer with nothing in it: the connection check
+/// (netcheck.rs) sends one to this engine's own outside address to see whether it comes back in.
+pub(crate) fn probe(tx: [u8; 12]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(20);
+    b.extend_from_slice(&BINDING_SUCCESS.to_be_bytes());
+    b.extend_from_slice(&0u16.to_be_bytes());
+    b.extend_from_slice(&MAGIC.to_be_bytes());
+    b.extend_from_slice(&tx);
+    b
+}
+
 /// A binding success answer saying `who` (what a STUN server sends; the tests' fake server).
 #[cfg(test)]
 pub(crate) fn answer(tx: [u8; 12], who: SocketAddr) -> Vec<u8> {

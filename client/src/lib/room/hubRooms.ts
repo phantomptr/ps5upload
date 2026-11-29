@@ -5,7 +5,7 @@
 // (with a little jitter) and asks again, silently, a few times.
 
 import { readPreview, type RoomPreview } from "./preview";
-import { readRoomList, queryString, type RoomList, type RoomQuery } from "./rooms";
+import { readRoomList, readViewers, queryString, type RoomList, type RoomQuery } from "./rooms";
 
 /** One room in the friends lookup (`GET /rooms/status`). */
 export interface RoomStatus {
@@ -17,6 +17,9 @@ export interface RoomStatus {
   proto: number;
   game: { title: string; id: string | null } | null;
   pk: string | null;
+  /** Viewers in, and how many the room takes (the hub has it only from a host that takes any). */
+  viewersIn: number;
+  viewersMax: number;
 }
 
 export interface StatusAnswer {
@@ -38,6 +41,8 @@ export function readStatus(v: unknown): StatusAnswer {
       const s = x as Record<string, unknown>;
       const slots = Array.isArray(s.slots) ? s.slots : [];
       const g = s.game as Record<string, unknown> | null | undefined;
+      // Only an engine that admits viewers sends the count (PROTOCOL.md): it is its own proof.
+      const [viewersIn, viewersMax] = readViewers(s.viewers, ["viewers"]);
       rooms[id] = {
         listed: s.listed === true,
         locked: s.locked === true,
@@ -47,6 +52,8 @@ export function readStatus(v: unknown): StatusAnswer {
         proto: num(s.proto) ?? 2,
         game: g && typeof g.title === "string" ? { title: g.title, id: str(g.id) } : null,
         pk: str(s.pk),
+        viewersIn,
+        viewersMax,
       };
     }
   }
@@ -210,7 +217,7 @@ export function hubHttpBase(hubUrl: string): string | null {
   }
 }
 
-function path(src: RoomsSource, p: "" | "/status" | `/${string}/preview`): string {
+function path(src: RoomsSource, p: "" | "/status" | "/art" | `/${string}/preview`): string {
   return src.viaEngine ? `${src.base}/api/join/rooms${p}` : `${src.base}/rooms${p}`;
 }
 
@@ -273,4 +280,31 @@ export async function fetchHubPreview(src: RoomsSource, room: string, o: HubOpti
   if (r.status === 504 || r.status === 502) return "no_answer";
   if (r.status !== 200) return "unreachable";
   return readPreview(r.json) ?? "no_answer";
+}
+
+/** The hub's answer to the cover lookup: blur codes by art id (only short base64url text is kept). */
+export function readArt(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  const a = (v as { art?: unknown } | null)?.art;
+  if (a && typeof a === "object" && !Array.isArray(a)) {
+    for (const [id, code] of Object.entries(a as Record<string, unknown>).slice(0, 64)) {
+      if (/^[A-Za-z0-9_-]{10}$/.test(id) && typeof code === "string" && /^[A-Za-z0-9_-]{1,48}$/.test(code)) out[id] = code;
+    }
+  }
+  return out;
+}
+
+/** The blur codes of the covers on the list's cards, by the art ids the list gave (at most 64),
+ *  in one ask with no second try: a hub or engine without the lookup is "old_hub", and the
+ *  cards keep their letter. */
+export async function fetchArt(src: RoomsSource, ids: string[], o: HubOptions = {}): Promise<Record<string, string> | HubMiss> {
+  const list = [...new Set(ids)].filter((id) => /^[A-Za-z0-9_-]{10}$/.test(id)).slice(0, 64);
+  if (!list.length) return {};
+  const r = await hubAsk(`${path(src, "/art")}?i=${list.join(",")}`, { ...o, tries: 1 });
+  // An engine from before the lookup answers 404 itself; the hub may have it all the same.
+  if (src.fallback && (unreached(r) || (src.viaEngine && !r.fail && r.status === 404))) return fetchArt(src.fallback, list, o);
+  if (r.fail) return "unreachable";
+  if (r.status === 404) return "old_hub";
+  if (r.status !== 200) return "unreachable";
+  return readArt(r.json);
 }

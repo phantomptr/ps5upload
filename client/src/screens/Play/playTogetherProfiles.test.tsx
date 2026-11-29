@@ -63,7 +63,7 @@ describe("Guests play as: the host's panel", () => {
   });
 
   it("the Allow prompt offers It's me for the host's own device, and Let all in for a PS5's group", () => {
-    const room = { source: null, passwordOk: null, tag: null, rttHint: null, group: null, own: false, friend: null, likeFriend: null };
+    const room = { source: null, passwordOk: null, tag: null, rttHint: null, group: null, own: false, friend: null, likeFriend: null, role: "player" as const, kind: null, canWatch: false };
     const own = renderToStaticMarkup(<JoinAsks addr="c" asks={[{ id: 11, name: "Sam", room: { ...room, own: true } }]} />);
     expect(own).toContain('data-testid="pt-allow-its-me"');
     expect(own).toContain('data-testid="pt-allow"');

@@ -184,3 +184,13 @@ export function videoConfigFacts(
 export function webcodecsPath(hw: string | null | undefined): string {
   return hw === "prefer-hardware" ? "webcodecs-hw" : hw === "prefer-software" ? "webcodecs-sw" : "webcodecs-default";
 }
+
+/** The decoder path as it turned out, not as asked: WebKitGTK accepts "prefer-hardware" and then
+ *  decodes in software when GStreamer has no graphics card decoder (#996). `hardware`: whether
+ *  the Linux app's GStreamer decodes this codec on the graphics card (null: not known, as
+ *  everywhere but the Linux app, so the asked path stands). */
+export function seenWebcodecsPath(hw: string | null | undefined, hardware: boolean | null): string {
+  if (hardware === false && hw === "prefer-hardware") return "webcodecs-sw";
+  if (hardware === true && hw !== "prefer-software") return "webcodecs-hw";
+  return webcodecsPath(hw);
+}

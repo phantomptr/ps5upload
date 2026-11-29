@@ -3,13 +3,17 @@ import { useLocation } from "react-router";
 
 import { isLive } from "../lib/goLive";
 import { closeLeftoverPipPopups } from "../lib/pipPopups";
+import { noteConsolePower, noteRefusal } from "../lib/rpRefusals";
 import { justFailed, problemText, runSite } from "../screens/Play/goLiveText";
 import { RpPasscodeBox } from "../screens/Play/RpPasscodeBox";
 import { streamErrorMessage } from "../screens/Play/streamErrors";
+import { useConnectionStore } from "../state/connection";
 import { useGoLiveStore } from "../state/goLive";
+import { log } from "../state/logs";
 import { useTr } from "../state/lang";
 import { pushNotification } from "../state/notifications";
 import { useRemotePlayStore } from "../state/remotePlay";
+import { useRosterStore } from "../state/roster";
 
 const RemotePlayAsks = lazy(() => import("./RemotePlayAsks"));
 
@@ -44,6 +48,33 @@ export function RemotePlayHost() {
     // Once per ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passcodeSeq]);
+
+  // When each console last did not answer, for what a refused start says (#1016).
+  useEffect(() => {
+    noteConsolePower(useConnectionStore.getState().runtimeByHost);
+    return useConnectionStore.subscribe((s, prev) => {
+      if (s.runtimeByHost !== prev.runtimeByHost) noteConsolePower(s.runtimeByHost);
+    });
+  }, []);
+
+  // Each refusal is kept for a bug report, with what the app knew then (no addresses).
+  useEffect(() => {
+    if (error?.code !== "refused") return;
+    const host = useRemotePlayStore.getState().target?.host;
+    if (!host) return;
+    const r = noteRefusal(
+      error.detail,
+      host,
+      useRosterStore.getState().profiles,
+      useConnectionStore.getState().runtimeByHost,
+    );
+    log.warn(
+      "remote-play",
+      `start refused: code ${r.code ?? "none"}, helper ${r.helper}, last not answering ${
+        r.since_unreachable_s === null ? "not seen" : `${r.since_unreachable_s} s ago`
+      }, console ${r.console_id ?? "not saved"}`,
+    );
+  }, [error]);
 
   useEffect(() => {
     if (!error || onPlay) return;

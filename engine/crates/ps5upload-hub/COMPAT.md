@@ -132,3 +132,105 @@ cargo test -p ps5upload-hub --release --test load -- --ignored --nocapture
 
 `E2E_SKIP_PICTURE` exists only in the container's copy of the 12.6.46 and 13.0 invite specs (a
 two-line guard around the picture step); the committed specs still check the picture.
+
+## 13.0.8: cover blurs on the Rooms list (`art`, `GET /rooms/art`)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, and no PS5 was
+used (the cover comes from the engine's artwork cache or the console; in the tests it is a
+generated picture).
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `art` (1–48 base64url characters; anything else is dropped, the card is kept);
+- a listed room with one carries `"art":"<10 characters>"` in `GET /rooms` (19 bytes);
+- `GET /rooms/art?i=<ids>` returns the codes for ids.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `art`) | new hub | the card is listed as before, with no `art` in the list | `tests/rooms.rs` `the_list_carries_an_art_id_and_the_codes_are_asked_for_by_id` (room four), `rooms::tests::a_cover_blur_code_is_kept_or_dropped_never_a_reason_to_refuse` |
+| New engine (sends `art`) | hub before 13.0.8 | the old hub ignores the unknown field (PROTOCOL.md: "unknown fields ignored"); the card is listed without a cover | by reading `parse_card` at `v13.0.6`; not run against an old hub binary |
+| App or website before 13.0.8 | new hub | the list's extra `art` key is ignored (`readCard` reads named fields only); cards show a letter | by reading `client/src/lib/room/rooms.ts` at `v13.0.6`; `roomArt.test.ts` reads a list entry with and without `art` |
+| New app or website | hub before 13.0.8 | no card has an `art` id, so `/rooms/art` is never asked; if it is (a mixed fleet), the 404 is taken quietly, cards show a letter and the lookup rests for 10 minutes | `roomArt.test.ts` "falls back to the letter quietly…", `e2e/standalone-pages-scroll.spec.ts` "a rooms service without covers…" |
+| New phone app | computer's engine before 13.0.8 (no `/api/join/rooms/art`) | the engine's 404 sends the one ask to the hub itself (default hub only) | `roomArt.test.ts` "goes through the engine in the apps…" |
+| A card whose `art` is not a code | new hub | dropped; the room is listed | hub tests above (room five: markup as `art`) |
+| New engine, new hub, new page | | the code reaches the hub with the card, the list has the id, the lookup the code, the engine's proxy passes it on | `ps5upload-engine` `the_lobby_lists_the_room_and_runs_a_sealed_knock`; the page side with a mocked hub in `e2e/standalone-pages-scroll.spec.ts` |
+
+**Order.** Deploy the hub first, then release the apps and the website's Rooms page. Either order
+is safe (every row above), but covers only show once all three are new: a host's engine 13.0.8
+(sends the code), the hub (keeps it), and the viewer's page or app (asks and draws). A hub
+deployed first changes nothing for today's apps. Apps released first send a field today's hub
+drops, and show letters.
+
+**Not checked.** The new engine against the released hub binary and the released apps against
+the new hub were not run end to end for this change (the rows marked "by reading"); the 13.0.0
+runs above cover the same paths without the new field. PS5Upload Play (`apps/play`) does not
+show covers on its Rooms list: out of scope here, it ignores the new list key.
+
+## 13.0.8: viewers in Play Rooms (`viewers` on the card, the list and the status)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, and no PS5 was
+used (the engine's tests use a fake helper, a fake stream and this hub in-process).
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `viewers: [in, max]` (max 0–8, in ≤ max; a wrong shape refuses the card as a
+  wrong `slots` does) and the capability `"viewers"`;
+- a room that takes viewers carries `"viewers":[in,max]` in `GET /rooms` and `GET /rooms/status`;
+- a knock may say `"role": "viewer"` (opaque to the hub: it is the host engine that reads it).
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `viewers`) | new hub | the card is taken as before; the list and status entries have no `viewers` key (no viewers) | `tests/rooms.rs` `a_card_is_created_listed_updated_renewed_and_delisted` (the first card), `rooms::tests::a_card_says_its_viewers_or_has_none` |
+| New engine (sends `viewers` and the `viewers` capability) | hub before 13.0.8 | the old hub ignores the unknown field and lists the card with its `slots`; the capability is one more word in `caps` (8 of at most 16). Nobody sees a viewers count, so no page offers "Watch" from the list; an invite link still lets a new page ask to watch | by reading `parse_card` before this change (it reads named fields only); `ps5upload-engine` `older_pages_apps_engines_and_hubs_work_as_before` parses the new card with the field taken away. Not run against an old hub binary |
+| App, website or PS5Upload Play before 13.0.8 | new hub, new engine | the extra `viewers` key in the list, the status, the preview (`room.viewers`) and the engine's messages is ignored; they join as players exactly as before (a hello or knock without `role`) | by reading `client/src/lib/room/rooms.ts` (`readCard` reads named fields only); `ps5upload-engine` `older_pages_apps_engines_and_hubs_work_as_before` (a hello with no `role`, `caps` or `proto`) |
+| New page or app | engine before 13.0.8 | that engine's card and hello answer have no `"viewers"` capability, so "Watch" is not offered. (13.0 engines list `"watch"`, which never admitted anyone: it is not the signal.) A `role` sent anyway is an unknown hello field there: the guest would be asked about as a **player**, which is why the capability must be checked first | by reading `join_room.rs` `CAPS` and `Hello` at `v13.0.6` |
+| A host's older app or web UI | new engine | `GET /api/join` keeps `guests` for players only (viewers are in the new `viewers` list), so nobody shows as "Player 0". The room still takes 2 viewers by default: someone who asks to watch shows in `pending` like any ask, and "Allow" lets them watch; the old UI then does not list them | `ps5upload-engine` `a_viewer_joins_a_full_room_and_nothing_of_theirs_reaches_the_console` (`guests` has the player only) |
+| A saved room from 13.0 (`watchers` 0–2) | new engine | read as the viewers' limit, as it is; the new engine writes the same key (0–4) | `older_pages_apps_engines_and_hubs_work_as_before` |
+| A room saved by the new engine with 3 or 4 | engine before 13.0.8 | that engine takes 0–2 only and falls back to its default (2) for that one field; nothing else is lost | by reading `RoomCfg::from_stored` at `v13.0.6` |
+| New engine, new hub | | a viewer knocks over the hub with `role`, the host answers, the answer says `role`, and the list shows `viewers` `[0,3]` then `[1,3]` beside unchanged `slots` | `ps5upload-engine` `a_viewer_knocks_over_the_hub_and_the_list_has_both_counts` |
+
+**Order.** Either order is safe (every row above). Deploy the hub first: until it is new, the
+Rooms list has no viewers count and pages cannot offer "Watch" on a card (links and codes work
+with any hub).
+
+**Not checked.** The new engine against the released hub binary, and the released apps against
+the new engine, were not run end to end (the rows marked "by reading"). The pages and apps that
+show "Watch" are not part of this change (the engine and the hub only).
+
+## 13.0.8: the host's network letter (`net`, `GET /rooms?net=`)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, a real router or a
+PS5.
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `net`: `"o"` (open), `"m"` (moderate) or `"s"` (strict), the result of the host
+  engine's own connection check; anything else is dropped and the card is kept;
+- a listed room that said one carries `"net":"o"` in `GET /rooms` (10 bytes);
+- `GET /rooms?net=o` (or `m`, `s`) lists only rooms that said that letter; another value filters
+  nothing;
+- between engines and pages (through the hub's `signal`, which it never reads): an answer may
+  carry `"net":"<letter>"` beside `sdp`, and an app guest's offer may too.
+
+The hub code is in three small hunks of `src/rooms.rs` (the `Card` field with `NETS` and
+`valid_net`, the list query's `net`, the list entry) and one test at the end of `tests/rooms.rs`.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `net`) | new hub | the card is listed as before, with no `net`; viewers show "Not known"; `?net=o` leaves it out | `tests/rooms.rs` `the_list_carries_the_hosts_network_letter_and_filters_on_it` (the older room), `rooms::tests::a_host_network_word_is_one_letter_or_dropped_never_a_reason_to_refuse` |
+| New engine (sends `net`) | hub before 13.0.8 | the old hub ignores the unknown field; the list has no `net`; viewers show "Not known" | by reading `parse_card` at `v13.0.6`; not run against an old hub binary |
+| New engine whose check has not run or could not tell | any hub | no `net` on the card | `ps5upload-engine` `netcheck::tests::the_card_carries_the_letter_the_hub_takes` |
+| App or website before 13.0.8 | new hub | the list's extra `net` key is ignored (`readCard` reads named fields only) | by reading `client/src/lib/room/rooms.ts` at `v13.0.6` |
+| New app | hub before 13.0.8 | `?net=o` is an unknown key there and filters nothing; the app drops rooms that are not known to be open itself, so the filter shows no rooms rather than wrong ones | `client/src/lib/room/netWhy.test.ts` "Works with my connection…" |
+| New app | engine before 13.0.8 as its proxy (`/api/join/rooms`) | the old engine drops the unknown `net` key from the query; as the row above | by reading `rooms_path` at `v13.0.6`; the new one in `netcheck::tests::the_rooms_proxy_passes_the_network_filter_on` |
+| A card whose `net` is not one of the letters | new hub | dropped; the room is listed | hub tests above (markup as `net`) |
+| Page or engine before 13.0.8 | an answer or offer with `net` | the extra key beside `sdp` is ignored | by reading `rtcTransport.ts` `onSignal` and `hub.rs` at `v13.0.6` |
+| Engine before 13.0.8 as host | new page or app guest | no `net` in the answer: the guest's reason uses what it can see itself, else the general message | `client/src/join/rtcTransport.test.ts` "nothing known of either router…" |
+
+**Order.** Either order is safe (every row above). The filter and the Details line only say
+something once the host's engine (sends the letter), the hub (keeps it) and the viewer's app are
+all new.
+
+**Not checked.** No row was run against the released hub binary or the released apps. PS5Upload
+Play (`apps/play`) ignores the new list key and the bridge's new `"reason"` beside
+`{"bridge":"failed","why":"no_direct"}`: it shows its general message, as before.

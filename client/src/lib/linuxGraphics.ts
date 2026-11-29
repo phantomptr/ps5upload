@@ -61,3 +61,64 @@ export function linuxGraphicsSafeModeSet(on: boolean): Promise<GraphicsStatus> {
 export function linuxVideoSoftwareSet(on: boolean): Promise<GraphicsStatus> {
   return invoke<GraphicsStatus>("linux_video_software_set", { on });
 }
+
+/** One GStreamer video decoder and its rank (linux_va.rs ProbeDecoder). */
+export interface GstDecoder {
+  name: string;
+  rank: number;
+  /** A graphics card decoder. */
+  hw: boolean;
+}
+
+/** Which video decoders GStreamer has in the Linux app, and whether the graphics card's one wins
+ *  (linux_va.rs GstProbe). WebKit accepts `prefer-hardware` whatever it then decodes with, so this
+ *  is what says which one Remote Play really gets (#996). */
+export interface GstProbe {
+  h264: GstDecoder[];
+  h265: GstDecoder[];
+  hardware_h264: boolean;
+  hardware_h265: boolean;
+  /** The libva files the VA plugin loaded ("<app>/…": the AppImage's own). */
+  libva: string[];
+  va_plugin: boolean;
+  /** The system libva the AppImage preloaded at launch, if any. */
+  libva_preloaded: string | null;
+  appimage: boolean;
+  error: string | null;
+}
+
+let probe: Promise<GstProbe | null> | null = null;
+
+/** The probe, asked once per launch (null outside the Linux app or when it failed; a failure is
+ *  asked again next time, since a first GStreamer start can be slow). */
+export function linuxVideoProbe(): Promise<GstProbe | null> {
+  if (!linuxGraphicsPossible()) return Promise.resolve(null);
+  probe ??= invoke<GstProbe>("linux_video_probe").catch(() => {
+    probe = null;
+    return null;
+  });
+  return probe;
+}
+
+/** Whether GStreamer decodes `codec` (a WebCodecs string: "avc1.…", "hvc1.…", "hev1.…") on the
+ *  graphics card, from `p`; null when unknown (no probe, a failed one, another codec). */
+export function gstHardwareFor(p: GstProbe | null, codec: string | null | undefined): boolean | null {
+  if (!p || p.error || !codec) return null;
+  if (/^avc[13]\./.test(codec)) return p.hardware_h264;
+  if (/^(hvc1|hev1)\./.test(codec)) return p.hardware_h265;
+  return null;
+}
+
+/** The GStreamer decoder that wins for `codec` in `p`, or null: the highest rank above NONE, a
+ *  tie going to the first name, as GStreamer orders them. */
+export function gstDecoderFor(p: GstProbe | null, codec: string | null | undefined): string | null {
+  if (!p || p.error || !codec) return null;
+  const list = /^avc[13]\./.test(codec) ? p.h264 : /^(hvc1|hev1)\./.test(codec) ? p.h265 : [];
+  const best = list.filter((d) => d.rank > 0).sort((a, b) => b.rank - a.rank || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))[0];
+  return best?.name ?? null;
+}
+
+/** For tests. */
+export function resetLinuxVideoProbe(): void {
+  probe = null;
+}

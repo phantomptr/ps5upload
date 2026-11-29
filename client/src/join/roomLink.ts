@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 
 import { cleanChat, type ChatLine } from "../lib/room/chat";
 import { NOTICE_VERSION, noticeAccepted } from "../lib/room/notice";
-import type { CommsMsg, CommsRefused, EngineChatLine, GuestRoom, VoicePerson, VoiceStateMsg } from "../lib/joinProtocol";
+import type { CommsMsg, CommsRefused, EngineChatLine, GuestRoom, ViewerInfo, VoicePerson, VoiceStateMsg } from "../lib/joinProtocol";
 
 export interface RoomSnap {
   room: GuestRoom | null;
@@ -33,6 +33,9 @@ export interface RoomSnap {
   /** A ready check runs until this time (ms, this clock); null: none. */
   readyUntil: number | null;
   saidReady: boolean;
+  /** This person watches (no seat): no ready check, and the mic only when the host lets them
+   *  talk. Null: a player, or the host. */
+  viewer: ViewerInfo | null;
 }
 
 const EMPTY: RoomSnap = {
@@ -52,6 +55,7 @@ const EMPTY: RoomSnap = {
   needNotice: false,
   readyUntil: null,
   saidReady: false,
+  viewer: null,
 };
 
 /** The engine's lines as this device shows them: folded repeats replace their line (`x`), the
@@ -152,7 +156,14 @@ export class RoomLink {
   }
 
   onReady(leftS: number): void {
+    // A viewer is not asked "Ready?".
+    if (this.s.viewer) return;
     this.set({ readyUntil: this.now() + leftS * 1000, saidReady: false });
+  }
+
+  /** This guest watches now (or has a seat again: null). */
+  onViewer(viewer: ViewerInfo | null): void {
+    this.set({ viewer, ...(viewer ? { readyUntil: null } : {}) });
   }
 
   /** The chat was looked at: nothing unread. */
@@ -225,6 +236,8 @@ export function commsRefusedText(tr: Tr, r: Pick<CommsRefused, "why" | "retryMs"
       return tr("room_refused_mic_off", undefined, "Turn your mic on first.");
     case "poor":
       return tr("room_voice_paused", undefined, "Voice paused: your connection needs it for the game");
+    case "viewer":
+      return tr("room_voice_listen", undefined, "You're listening. The host decides which viewers may talk.");
     case "not_open":
       return tr("room_err_not_open", undefined, "Your room isn't open.");
     default:

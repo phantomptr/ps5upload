@@ -30,6 +30,12 @@
 //!   state, on joining and on every change; `{"voice": {"speaking": [sid…]}}` alone when only
 //!   who speaks changed (at most 4 a second). The client encodes at `kbps` / `frame_ms`.
 //! - `{"muted": {"voice": bool, "chat": bool}}`: the host's mutes on this person.
+//! - **Viewers** (13.0.8; join.rs, a guest who watches with no seat) chat like anyone and hear
+//!   the room's voice; their own voice is refused (`comms_refused` `what: "mic"` or `"voice"`,
+//!   `why: "viewer"`) unless the host lets that viewer talk (`POST /api/join/viewer {talk}`).
+//!   They are in `people` with `"viewer": true`, `"player": null` and `"talk": bool`; a line of
+//!   theirs has `"player": null` (its `sid` names them in `people`). The host's mutes work on
+//!   them as on players (`POST /api/join/mute` by `id` or `sid`).
 //! - `{"chat": {"id", "sid", "from", "player", "host", "t", "quick" | "text", "x"?}}`: a line
 //!   (`x` > 1: the same line again, folded; replace the line with this `id`), to everyone who
 //!   accepted the notice, its sender included. `{"chat_history": [line…]}` (the last 20) after
@@ -209,6 +215,9 @@ struct Person {
     drops: Drops,
     lines: u64,
     links: Vec<(u64, Arc<LinkShared>)>,
+    /// A viewer (join.rs): listens and chats; talks only when the host allows it (`talk`).
+    viewer: bool,
+    talk: bool,
 }
 
 impl Person {
@@ -240,7 +249,14 @@ impl Person {
             drops: Drops::default(),
             lines: 0,
             links: Vec::new(),
+            viewer: false,
+            talk: false,
         }
+    }
+
+    /// A viewer the host has not let talk: nothing of their voice goes.
+    fn listens_only(&self) -> bool {
+        self.viewer && !self.talk
     }
 
     fn here(&self) -> bool {
@@ -394,6 +410,8 @@ impl Room {
                 serde_json::json!({
                     "sid": p.sid, "name": p.name, "player": p.player, "host": p.host,
                     "muted": p.muted_voice, "paused": p.paused(), "mic": p.mic_on,
+                    // A viewer (no player number), and whether the host lets them talk.
+                    "viewer": p.viewer, "talk": p.viewer && p.talk,
                 })
             })
             .collect()
@@ -473,6 +491,9 @@ impl Room {
     fn voice_gate(&self, p: &Person, now: Instant) -> Result<(), Refusal> {
         if self.modes.voice == VoiceMode::Off {
             return Err(Refusal::Off);
+        }
+        if p.listens_only() {
+            return Err(Refusal::Viewer);
         }
         if !p.accepted {
             return Err(Refusal::Notice);
@@ -659,6 +680,9 @@ impl Room {
                 }
                 if modes.voice == VoiceMode::Off {
                     return Err(Refusal::Off);
+                }
+                if p.listens_only() {
+                    return Err(Refusal::Viewer);
                 }
                 if !p.accepted {
                     return Err(Refusal::Notice);
@@ -1168,11 +1192,40 @@ pub(crate) fn modes(console: &str) -> Modes {
     with_room(console, |r| r.modes).unwrap_or(Modes::defaults(false))
 }
 
+/// A guest's role changed or is told again (join.rs): a viewer listens and chats, and talks
+/// only when the host lets them (`talk`); a player (`viewer` false) talks as the room allows.
+/// Turning into a listener switches their mic off at once. Nothing happens (and nobody is told)
+/// when it is as it was.
+pub(crate) fn set_role(console: &str, pid: u64, viewer: bool, talk: bool, player: Option<u8>) {
+    let now = Instant::now();
+    with_room(console, |r| {
+        let Some(p) = r.people.get_mut(&pid) else {
+            return;
+        };
+        if p.host || (p.viewer, p.talk, p.player) == (viewer, talk, player) {
+            return;
+        }
+        p.viewer = viewer;
+        p.talk = talk;
+        p.player = player;
+        if p.listens_only() {
+            p.mic_on = false;
+            p.ptt_down = false;
+            for (_, l) in &p.links {
+                lock(&l.q).pending.clear();
+            }
+        }
+        r.voice_to_all(now);
+    });
+}
+
 /// Whom a host mute is for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Target {
     Player(u8),
     Sid(u8),
+    /// A guest by id (a viewer has no player number).
+    Id(u64),
     /// Every guest.
     All,
 }
@@ -1190,9 +1243,10 @@ pub(crate) fn mute(
         let ids: Vec<u64> = r
             .people
             .iter()
-            .filter(|(_, p)| match target {
+            .filter(|(id, p)| match target {
                 Target::Player(n) => p.player == Some(n) && p.here(),
                 Target::Sid(s) => p.sid == s,
+                Target::Id(want) => **id == want && !p.host,
                 Target::All => !p.host,
             })
             .map(|(id, _)| *id)
@@ -1303,7 +1357,11 @@ pub(crate) fn extend_state(console: &str, v: &mut serde_json::Value) {
         return;
     };
     merge_room(v, room);
-    if let Some(guests) = v.get_mut("guests").and_then(|g| g.as_array_mut()) {
+    // Players and viewers alike (a viewer's row is in `viewers`).
+    for list in ["guests", "viewers"] {
+        let Some(guests) = v.get_mut(list).and_then(|g| g.as_array_mut()) else {
+            continue;
+        };
         for g in guests {
             let Some(extra) = g["id"].as_u64().and_then(|id| per.get(&id)) else {
                 continue;
@@ -1454,6 +1512,10 @@ pub struct MuteBody {
     player: Option<u8>,
     #[serde(default)]
     sid: Option<u8>,
+    /// A guest's id (`guests[].id`, `viewers[].id`): the way to name a viewer, who has no
+    /// player number.
+    #[serde(default)]
+    id: Option<u64>,
     /// Every guest (and new players, until unmuted).
     #[serde(default)]
     all: bool,
@@ -1465,8 +1527,8 @@ pub struct MuteBody {
     chat: Option<bool>,
 }
 
-/// `POST /api/join/mute {addr, player? | sid? | all: true, voice? (or mute?), chat?}`: the host
-/// mutes or unmutes a player's voice and/or chat (enforced here: their frames are dropped and their
+/// `POST /api/join/mute {addr, player? | sid? | id? | all: true, voice? (or mute?), chat?}`: the host
+/// mutes or unmutes a player's (or, by `id` or `sid`, a viewer's) voice and/or chat (enforced here: their frames are dropped and their
 /// lines refused, and they are told `{"muted": …}`). `all` mutes every guest and those who join
 /// after. 404 `no_player`, 409 `host` (the host can't be muted), 400 `nothing`.
 pub async fn set_mute(
@@ -1484,10 +1546,11 @@ pub async fn set_mute(
         )
             .into_response();
     }
-    let target = match (b.all, b.player, b.sid) {
-        (true, _, _) => Target::All,
-        (_, Some(p), _) => Target::Player(p),
-        (_, None, Some(s)) => Target::Sid(s),
+    let target = match (b.all, b.id, b.player, b.sid) {
+        (true, ..) => Target::All,
+        (_, Some(id), ..) => Target::Id(id),
+        (_, _, Some(p), _) => Target::Player(p),
+        (_, _, None, Some(s)) => Target::Sid(s),
         _ => {
             return (
                 StatusCode::BAD_REQUEST,

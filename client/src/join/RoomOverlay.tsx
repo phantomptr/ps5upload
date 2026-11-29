@@ -95,11 +95,18 @@ export function RoomOverlay({
   useEffect(() => {
     if (open) link.markSeen();
   }, [open, snap.lines.length, link]);
+  const mayTalk = !snap.viewer || snap.viewer.talk;
+  useEffect(() => {
+    if (!mayTalk) voice.stop();
+  }, [mayTalk, voice]);
   if (!room && !snap.comms) return null;
   const chatMode = snap.comms?.chat ?? room?.chat ?? "off";
   const chatOn = chatMode !== "off";
   const caps = snap.comms?.caps ?? room?.caps ?? [];
   const voiceOn = (snap.voiceMode ?? room?.voice ?? "off") !== "off" && caps.includes("voice");
+  // A viewer listens; the mic is theirs only when the host lets them talk.
+  const viewer = snap.viewer;
+  const micOn = voiceOn && (!viewer || viewer.talk);
   const refusedLine = snap.refused && now - snap.refused.at < 4000 ? commsRefusedText(tr, snap.refused) : null;
   const seats = room?.players.length
     ? room.players.map((p, i) => ({ key: `${p.seat ?? i}-${p.name}`, name: p.name, seat: p.seat, you: p.you, color: p.color, sid: snap.people.find((x) => x.name === p.name)?.sid ?? null }))
@@ -138,7 +145,7 @@ export function RoomOverlay({
             )}
           </button>
         )}
-        {voiceOn && (
+        {micOn && (
           <button
             type="button"
             className={`${chip} ${micState === "live" && (!ptt || voice.talk.held) ? "ring-2 ring-green-400" : ""}`}
@@ -151,7 +158,7 @@ export function RoomOverlay({
             {micState === "live" ? <Mic size={14} /> : <MicOff size={14} />}
           </button>
         )}
-        {voiceOn && micState === "live" && ptt && (
+        {micOn && micState === "live" && ptt && (
           <button
             type="button"
             className={`${chip} select-none ${voice.talk.held ? "bg-green-600" : ""}`}
@@ -168,7 +175,7 @@ export function RoomOverlay({
           </button>
         )}
       </div>
-      {snap.readyUntil != null && now < snap.readyUntil && !snap.saidReady && (
+      {!viewer && snap.readyUntil != null && now < snap.readyUntil && !snap.saidReady && (
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 -translate-x-1/2 rounded-full bg-black/80 px-4 py-2 text-sm text-white" data-testid="room-ready">
           <button type="button" className="font-semibold" onClick={() => link.ready()} data-testid="room-ready-yes">
             {tr("room_ready_q", undefined, "Ready?")} ✓
@@ -267,7 +274,18 @@ export function RoomOverlay({
               );
             })}
           </ul>
-          {voiceOn && (
+          {!!room?.viewers.length && (
+            <p className="text-xs text-white/70" data-testid="room-drawer-viewers">
+              {tr("join_watching", undefined, "Watching")}:{" "}
+              {room.viewers.map((v) => (v.you ? `${v.name} (${tr("room_you", undefined, "You")})` : v.name)).join(", ")}
+            </p>
+          )}
+          {voiceOn && !micOn && (
+            <p className="text-xs text-white/70" data-testid="room-voice-listen">
+              {tr("room_voice_listen", undefined, "You're listening. The host decides which viewers may talk.")}
+            </p>
+          )}
+          {micOn && (
             <div className="space-y-1 text-xs text-white/70" data-testid="room-drawer-voice">
               {avail === "insecure" && <p data-testid="room-voice-insecure">{tr("room_voice_insecure", undefined, "To talk too, open the secure invite link.")}</p>}
               {micState === "denied" && <p>{tr("room_voice_denied", undefined, "The microphone is blocked for this page. Allow it in the browser's settings.")}</p>}
