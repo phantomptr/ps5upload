@@ -597,40 +597,84 @@ pub fn wayland_preload(
     system_lib.map(str::to_string)
 }
 
-/// Restart once with the system's libwayland-client preloaded, when `wayland_preload` says so
-/// (the same process: exec replaces it, so the AppImage runtime still waits for it). Returns only
-/// when nothing needed doing or the exec failed.
+/// Restart once with system libraries preloaded (the same process: exec replaces it, so the
+/// AppImage runtime still waits for it): the system's libwayland-client when `wayland_preload`
+/// says so, and the system's libva when `linux_va::libva_preload` does (#996: the AppImage's own
+/// libva can't open the computer's video driver, so video was decoded without the graphics
+/// card). Returns only when nothing needed doing or the exec failed.
 #[cfg(target_os = "linux")]
-pub fn reexec_with_system_wayland() {
+pub fn reexec_with_system_libs() {
+    use crate::linux_va;
     use std::os::unix::process::CommandExt;
-    let ld_set = std::env::var_os("LD_PRELOAD").is_some_and(|v| !v.is_empty());
+    let ld = std::env::var("LD_PRELOAD").ok().filter(|v| !v.is_empty());
     let already = std::env::var_os(PRELOADED_MARK).is_some();
     let in_appimage = std::env::var_os("APPIMAGE").is_some();
-    let session = probe();
-    if !(session.wayland && session.nvidia && in_appimage) || ld_set || already {
+    if already || !in_appimage {
         return;
     }
-    let lib = ["ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"]
+    let session = probe();
+    let ldconfig = ["ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"]
         .iter()
         .find_map(|ldc| {
-            std::process::Command::new(ldc)
-                .arg("-p")
-                .output()
-                .ok()
-                .and_then(|o| system_wayland_from_ldconfig(&String::from_utf8_lossy(&o.stdout)))
-        });
-    let Some(lib) = wayland_preload(session, in_appimage, ld_set, already, lib.as_deref()) else {
+            let o = std::process::Command::new(ldc).arg("-p").output().ok()?;
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+        })
+        .unwrap_or_default();
+    let mut add = Vec::new();
+    if let Some(lib) = wayland_preload(
+        session,
+        in_appimage,
+        ld.is_some(),
+        already,
+        system_wayland_from_ldconfig(&ldconfig).as_deref(),
+    ) {
+        add.push(lib);
+    }
+    let tag = linux_va::ldconfig_tag();
+    let system = linux_va::lib_from_ldconfig(&ldconfig, "libva.so.2", tag).and_then(|libva| {
+        let real = std::fs::canonicalize(&libva).ok()?;
+        Some(linux_va::SystemLibva {
+            libva_drm: linux_va::lib_from_ldconfig(&ldconfig, "libva-drm.so.2", tag)?,
+            real_name: real.file_name()?.to_string_lossy().into_owned(),
+            libva,
+        })
+    });
+    let va = linux_va::libva_preload(
+        in_appimage,
+        std::env::var(linux_va::SYSTEM_LIBVA_ENV).ok().as_deref(),
+        ld.as_deref(),
+        system.as_ref(),
+    );
+    if let Some(v) = &va {
+        add.extend(v.iter().cloned());
+    }
+    let Some(value) = linux_va::preload_value(ld.as_deref(), &add) else {
         return;
     };
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let err = std::process::Command::new(exe)
-        .args(std::env::args_os().skip(1))
-        .env("LD_PRELOAD", &lib)
-        .env(PRELOADED_MARK, "1")
-        .exec();
-    eprintln!("[linux] could not restart with {lib} preloaded: {err}");
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(std::env::args_os().skip(1))
+        .env("LD_PRELOAD", &value)
+        .env(PRELOADED_MARK, "1");
+    if let (Some(_), Some(s)) = (&va, &system) {
+        cmd.env(linux_va::LIBVA_PRELOADED_ENV, &s.real_name);
+        // The folders the system libva searches anyway. Set, GStreamer looks at its VA plugin
+        // again instead of trusting a cache from runs that found no decoder.
+        if std::env::var_os("LIBVA_DRIVERS_PATH").is_none() {
+            if let Some(p) = std::fs::read(&s.libva)
+                .ok()
+                .and_then(|b| linux_va::libva_default_drivers_path(&b))
+            {
+                cmd.env("LIBVA_DRIVERS_PATH", p);
+            }
+        }
+    }
+    let err = cmd.exec();
+    eprintln!("[linux] could not restart with {value} preloaded: {err}");
 }
 
 /// Probe the real session. Kept apart from the decision logic above so the

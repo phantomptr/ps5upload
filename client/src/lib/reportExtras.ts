@@ -19,6 +19,7 @@
 import { invoke } from "./invokeLogged";
 import { isTauriEnv } from "./tauriEnv";
 import { probeMedia, type MediaProbe } from "./mediaProbe";
+import { linuxGraphicsGet, linuxGraphicsPossible, linuxVideoProbe, type GstProbe, type LaunchGraphics } from "./linuxGraphics";
 import { rpClientSessions, type RpClientSession } from "./rpClientSessions";
 import { mgmtAddr } from "./addr";
 import { processList } from "../api/ps5";
@@ -123,8 +124,35 @@ export async function collectSystem(native: () => Promise<NativeInfo> = () => in
   };
 }
 
-export function collectMedia(): Promise<MediaProbe> {
-  return probeMedia();
+/** What the Linux app decodes video with (#996): this launch's graphics switches and GStreamer's
+ *  decoders, the libva the VA plugin loaded, and whether the graphics card's decoder wins. */
+export interface LinuxVideo {
+  launch: LaunchGraphics | null;
+  gstreamer: GstProbe | null;
+}
+
+export async function collectMedia(
+  linux: () => Promise<LinuxVideo | null> = collectLinuxVideo,
+): Promise<MediaProbe & { linux?: LinuxVideo | null }> {
+  // Bounded on its own, inside the media section's time: a first GStreamer start can be slow, and
+  // the rest of the section must not be lost to it.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), LINUX_VIDEO_MS)));
+  const [media, l] = await Promise.all([probeMedia(), Promise.race([linux().catch(() => null), late])]);
+  clearTimeout(timer);
+  return l ? { ...media, linux: l } : media;
+}
+
+/** How long the report waits for the Linux video probe. */
+const LINUX_VIDEO_MS = 4_000;
+
+async function collectLinuxVideo(): Promise<LinuxVideo | null> {
+  if (!linuxGraphicsPossible()) return null;
+  const [launch, gstreamer] = await Promise.all([
+    linuxGraphicsGet().then((g) => g.launch).catch(() => null),
+    linuxVideoProbe(),
+  ]);
+  return { launch, gstreamer };
 }
 
 export function collectRpClientSessions(): RpClientSession[] {

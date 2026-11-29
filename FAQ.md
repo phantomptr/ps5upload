@@ -3420,6 +3420,44 @@ On Linux the app's window plays video through the system's GStreamer, and some d
 Chrome and Chromium carry their own decoder, so Play also works from them through the web UI.
 The app now checks for a decoder before it wakes the console and, without one, says what to install.
 
+**Q: Play on Linux decodes without the graphics card (#996).**
+On Linux the app's window decodes the picture with GStreamer. GStreamer uses the graphics card
+only when it has a VA decoder (`vah264dec`, `vah265dec`) and the card's VA driver loads; otherwise
+it decodes on the processor, which at 1080p60, in HEVC most of all, can skip frames on a small
+PC. The app asks for the graphics card either way, and the system accepts the request even when it
+then decodes in software, so the request alone says nothing.
+
+**How to see which one is used.** When the picture starts, the app's log has a line like
+`video frames come out of the decoder as NV12 (webcodecs-hw, GStreamer's vah265dec)`. `webcodecs-sw`
+with `avdec_h265` or `avdec_h264` means software. A bug report says the same under
+`media.linux` (the decoders GStreamer has, their ranks, and which libva was loaded) and
+`remote_play_client` (`video_path`, `frame_format`). Frames in I420 usually mean software, NV12 the
+graphics card.
+
+**What to install.** The computer needs the VA driver for its graphics card, and for the `.deb` or
+`.rpm` also GStreamer's VA decoders (the `.zip` carries its own):
+- Arch, CachyOS, Manjaro, SteamOS-like systems: `sudo pacman -S libva gst-plugins-bad`, and the
+  driver: AMD `mesa` (older systems: `libva-mesa-driver`), Intel `intel-media-driver`
+- Debian, Ubuntu, Mint: `sudo apt install gstreamer1.0-plugins-bad`, and the driver: AMD
+  `mesa-va-drivers`, Intel `intel-media-va-driver`
+- Fedora: `sudo dnf install gstreamer1-plugins-bad-free`, and the driver: AMD
+  `mesa-va-drivers-freeworld` from RPM Fusion (Fedora's own `mesa-va-drivers` leaves H.264 and
+  HEVC out), Intel `intel-media-driver`
+
+To check the driver itself, `vainfo` (package `libva-utils`) should list `VAProfileH264…` and
+`VAProfileHEVCMain` with `VAEntrypointVLD`. Restart the app after installing.
+
+**The `.zip` (AppImage).** Up to 13.0.7 its own copy of the graphics card's video library (libva)
+looked for drivers only where Ubuntu keeps them and could not load a driver made for a newer libva,
+so it decoded in software on most other systems even with everything installed. From 13.0.8 the
+app uses the computer's own libva when it is at least as new as the one it carries; the startup log
+says `video decoders: H.264 …, HEVC …` with the libva in use. To keep the AppImage's own libva,
+start it with `PS5UPLOAD_SYSTEM_LIBVA=0`.
+
+**Software on purpose.** Settings › Window › Graphics › Hardware video decoding off, Safe graphics
+mode, or a crash while the picture started (see "Pressing Play crashes the whole app on Linux")
+rank the graphics card's decoders out; the log line then shows `avdec_…`.
+
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a
 controller connected to the computer, the keyboard, or touch. It wakes a console in rest mode and
