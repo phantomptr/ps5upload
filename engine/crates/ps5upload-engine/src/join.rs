@@ -76,6 +76,17 @@
 //!   `viewers[].dropped`). Chat is theirs; their voice is refused (`comms_refused`, `why:
 //!   "viewer"`) unless the host lets them talk (join_comms.rs). No message from a guest changes
 //!   a role: only the host's side does (`POST /api/join/seat`, join_room_api.rs).
+//! * a viewer may ask the host for a seat: `{"seat_ask": true}`, answered on the same socket
+//!   with `{"seat_ask": {"ok": true, "shown_s": 120}}` (the host sees it for that long) or
+//!   `{"seat_ask": {"ok": false, "why": "full" | "slow_down" | "old_client" | "player",
+//!   "retry_s": n}}` (`full`: no player's seat is free; `slow_down`: one ask per
+//!   [`SEAT_ASK_GAP`] per guest, `retry_s` says when; `old_client`: their hello does not list
+//!   `"viewers"`, so the host could not move them; `player`: they have a seat). Nothing else
+//!   happens: the host sees `asks_seat: true` and `asks_seat_s` (seconds since the ask) on that
+//!   viewer's row in `GET /api/join` (and in the PS5 app's view) for [`SEAT_ASK_SHOWN`], and
+//!   answers with the seat move they already have (`POST /api/join/seat {id, to: "seat"}`), or
+//!   not at all. The viewer's status has `viewer.asked_seat` while it shows. A move either way
+//!   ends the ask.
 //! * they never cost the players anything: one bounded queue per guest that only the stream's
 //!   `try_send` fills (a slow viewer skips to a later keyframe by itself), no keyframe asked of
 //!   the console on a viewer's behalf except one shared ask after
@@ -216,6 +227,10 @@ const VIEWER_RESUME_AFTER: Duration = Duration::from_secs(10);
 const VIEWER_RESUME_MAX: Duration = Duration::from_secs(120);
 const VIEWER_PROBATION: Duration = Duration::from_secs(30);
 const VIEWER_CALM: Duration = Duration::from_secs(60);
+/// A viewer's ask for a seat (`{"seat_ask": true}`, [`Party::seat_ask`]): one per guest per
+/// [`SEAT_ASK_GAP`], shown to the host on their row for [`SEAT_ASK_SHOWN`].
+const SEAT_ASK_GAP: Duration = Duration::from_secs(30);
+const SEAT_ASK_SHOWN: Duration = Duration::from_secs(120);
 /// Spectator ids for players (pad_link's phones count up from 1).
 const SPECTATOR_BASE: u64 = 1 << 62;
 /// A guest's gyro is held to this (rad/s: a DualSense reads up to 2000 deg/s, 34.9 rad/s).
@@ -1397,6 +1412,8 @@ pub(crate) struct Guest {
     watch_since: Option<Instant>,
     pause: Option<Pause>,
     may_talk: bool,
+    /// A viewer asked the host for a seat then ([`Party::seat_ask`]).
+    seat_ask: Option<Instant>,
 }
 
 /// Who an ask or a guest is, for the room's rules (crate::join_room): how they came, their
@@ -1606,6 +1623,15 @@ impl Guest {
     /// given a seat, whose player number is already held.
     fn watching(&self) -> bool {
         self.viewer() && self.seat_move != SeatMove::Seating
+    }
+    /// Their ask for a seat still shows to the host: made while watching as they do now (a move
+    /// to a seat or back to watching ends it), less than [`SEAT_ASK_SHOWN`] ago.
+    fn asks_seat(&self, now: Instant) -> Option<Duration> {
+        let at = self.seat_ask.filter(|_| self.watching())?;
+        if self.watch_since.is_some_and(|w| at < w) {
+            return None;
+        }
+        Some(now.saturating_duration_since(at)).filter(|d| *d < SEAT_ASK_SHOWN)
     }
     fn role(&self) -> &'static str {
         if self.viewer() {
@@ -1930,6 +1956,40 @@ impl Party {
         Some(g)
     }
 
+    /// A viewer asks the host for a seat: what they are answered (`{"seat_ask": …}`'s value).
+    /// It changes no role and takes no seat: the host sees it on their row and moves them, or
+    /// does not. Refused when no player's seat is free, and held to one per [`SEAT_ASK_GAP`].
+    fn seat_ask(&mut self, id: u64, now: Instant) -> serde_json::Value {
+        let no = |why: &str| serde_json::json!({"ok": false, "why": why});
+        let free = self.guests_in() < usize::from(self.settings.max_players.clamp(1, MAX_GUESTS));
+        let console = self.console.clone();
+        let Some(g) = self.guest_mut(id).filter(|g| g.active() && g.watching()) else {
+            return no("player");
+        };
+        if !g.meta.caps.iter().any(|c| c == "viewers") {
+            return no("old_client");
+        }
+        if let Some(left) = g
+            .seat_ask
+            .and_then(|t| SEAT_ASK_GAP.checked_sub(now.saturating_duration_since(t)))
+            .filter(|l| !l.is_zero())
+        {
+            let mut v = no("slow_down");
+            v["retry_s"] = left.as_secs().max(1).into();
+            return v;
+        }
+        if !free {
+            return no("full");
+        }
+        g.seat_ask = Some(now);
+        crate::log_at!(
+            Info,
+            "together",
+            "join: viewer {id} on {console} asks for a seat"
+        );
+        serde_json::json!({"ok": true, "shown_s": SEAT_ASK_SHOWN.as_secs()})
+    }
+
     /// Pauses a viewer (`Some(why)`) or lets them watch again (None): the stream stops feeding
     /// them at once ([`crate::rp_stream_api::WatchOnly`]) and they are told.
     fn set_pause(&mut self, id: u64, pause: Option<Pause>) -> Vec<Effect> {
@@ -2158,6 +2218,7 @@ impl Party {
             watch_since: None,
             pause: None,
             may_talk: false,
+            seat_ask: None,
         });
         self.guests.last()
     }
@@ -2842,6 +2903,11 @@ impl Party {
                 // The host can give them a seat without a reconnect only when their page or
                 // app knows roles (`role` in what the engine tells it).
                 v["can_play"] = g.meta.caps.iter().any(|c| c == "viewers").into();
+                // They asked for a seat (`{"seat_ask": true}`) less than SEAT_ASK_SHOWN ago:
+                // the host answers with the seat move, or leaves it.
+                let asks = g.asks_seat(now);
+                v["asks_seat"] = asks.is_some().into();
+                v["asks_seat_s"] = asks.map(|d| d.as_secs()).into();
                 v
             })
             .collect();
@@ -2928,7 +2994,12 @@ impl Party {
             // "player" or "viewer"; for a viewer `player` is 0 and `viewer` says whether they are
             // paused (`why`: "players" to keep the game smooth, "host") and may talk.
             "role": g.role(),
-            "viewer": g.viewer().then(|| g.viewer_json()),
+            // `asked_seat`: their ask for a seat still shows to the host.
+            "viewer": g.viewer().then(|| {
+                let mut v = g.viewer_json();
+                v["asked_seat"] = g.asks_seat(Instant::now()).is_some().into();
+                v
+            }),
         }, "room": room_api::guest_room(self, id, Instant::now())}))
     }
 
@@ -6125,6 +6196,8 @@ async fn play<S: GuestSocket>(
                         #[serde(default)] release: Option<serde_json::Value>,
                         /// The room's ready check: "Ready?" answered.
                         #[serde(default)] ready: Option<bool>,
+                        /// A viewer asks the host for a seat ([`Party::seat_ask`]).
+                        #[serde(default)] seat_ask: Option<bool>,
                     }
                     if let Ok(m) = serde_json::from_str::<In>(t.as_str()) {
                         if m.leave.is_some() {
@@ -6154,6 +6227,13 @@ async fn play<S: GuestSocket>(
                         }
                         if m.ready == Some(true) && !released && !watch.viewer() {
                             with_party(&key, |p| p.room.ready_answer(id, Instant::now()));
+                        }
+                        if m.seat_ask == Some(true) {
+                            if let Some(a) = with_party(&key, |p| p.seat_ask(id, Instant::now())) {
+                                if socket.send(say(serde_json::json!({"seat_ask": a}))).await.is_err() {
+                                    break;
+                                }
+                            }
                         }
                         // The guest's picture waits for a keyframe (#648): ask the console, at
                         // most once a KEY_ASK_GAP so a guest can't flood the host's stream.
@@ -6664,6 +6744,11 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 v["pause"] = g.pause.map(Pause::word).into();
                 v["talk"] = g.may_talk.into();
                 v["can_play"] = g.meta.caps.iter().any(|c| c == "viewers").into();
+                // They asked for a seat (`{"seat_ask": true}`) less than SEAT_ASK_SHOWN ago:
+                // the host answers with the seat move, or leaves it.
+                let asks = g.asks_seat(now);
+                v["asks_seat"] = asks.is_some().into();
+                v["asks_seat_s"] = asks.map(|d| d.as_secs()).into();
                 v
             })
             .collect();

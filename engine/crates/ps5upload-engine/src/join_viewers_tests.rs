@@ -1247,3 +1247,126 @@ async fn a_viewer_knocks_over_the_hub_and_the_list_has_both_counts() {
     set_live(console, 0);
     fresh(3);
 }
+
+/// A viewer's ask for a seat, the rule on a clock the test owns: it takes nothing and moves
+/// nobody, it is refused while no seat is free, a guest gets one ask per SEAT_ASK_GAP, the host
+/// sees it on their row for SEAT_ASK_SHOWN, and a player (or a page that knows no roles) has
+/// nothing to ask.
+#[test]
+fn a_viewer_asks_for_a_seat_at_most_now_and_then_and_only_when_one_is_free() {
+    let t0 = Instant::now();
+    let mut p = party();
+    p.settings.max_players = 1;
+    let sam = admit(&mut p, "Sam", t0);
+    let vic = p.admit_viewer("Vic", t0).unwrap().id;
+    let old = p.admit_viewer("Old", t0).unwrap().id;
+    p.guest_mut(vic).unwrap().meta.caps = vec!["viewers".into()];
+    let row = |p: &Party, id: u64, now: Instant| {
+        let s = p.snapshot(now, serde_json::Value::Null);
+        let v = s["viewers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap()
+            .clone();
+        (v["asks_seat"].clone(), v["asks_seat_s"].clone())
+    };
+    let none = (serde_json::json!(false), serde_json::Value::Null);
+    assert_eq!(row(&p, vic, t0), none);
+    // A player has a seat; a page from before roles could not be moved to one.
+    assert_eq!(p.seat_ask(sam, t0), serde_json::json!({"ok": false, "why": "player"}));
+    assert_eq!(p.seat_ask(old, t0), serde_json::json!({"ok": false, "why": "old_client"}));
+    assert_eq!(p.seat_ask(999, t0), serde_json::json!({"ok": false, "why": "player"}));
+    // Sam has the only seat: refused, and nothing is shown to the host.
+    assert_eq!(p.seat_ask(vic, t0), serde_json::json!({"ok": false, "why": "full"}));
+    assert_eq!(row(&p, vic, t0), none);
+    // A refusal for "full" is not an ask: the next one is not held back by it.
+    let _ = p.leave(sam, "left", t0);
+    let t1 = t0 + Duration::from_secs(1);
+    assert_eq!(p.seat_ask(vic, t1), serde_json::json!({"ok": true, "shown_s": 120}));
+    assert_eq!(row(&p, vic, t1 + Duration::from_secs(7)), (true.into(), 7.into()));
+    // The ask changed nothing else: still a viewer, no seat taken.
+    assert_eq!((p.guests_in(), p.viewers_in()), (0, 2));
+    assert!(p.guest_mut(vic).unwrap().viewer());
+    assert_eq!(p.guest_status(vic).unwrap()["status"]["viewer"]["asked_seat"], true);
+    // Again too soon: told when, and the ask on show is not renewed.
+    assert_eq!(
+        p.seat_ask(vic, t1 + Duration::from_secs(10)),
+        serde_json::json!({"ok": false, "why": "slow_down", "retry_s": 20})
+    );
+    assert_eq!(
+        row(&p, vic, t1 + Duration::from_secs(10)),
+        (true.into(), 10.into())
+    );
+    // After the gap it may be asked again; left alone it stops showing by itself.
+    let t2 = t1 + SEAT_ASK_GAP;
+    assert_eq!(p.seat_ask(vic, t2)["ok"], true);
+    assert_eq!(row(&p, vic, t2 + SEAT_ASK_SHOWN - Duration::from_secs(1)).0, true);
+    assert_eq!(row(&p, vic, t2 + SEAT_ASK_SHOWN), none);
+    // An ask from before a move back to watching is not this watching's ask.
+    let t3 = t2 + Duration::from_secs(5);
+    p.guest_mut(vic).unwrap().watch_since = Some(t3);
+    assert_eq!(row(&p, vic, t3), none);
+}
+
+/// The same over a real socket: the viewer's page sends `{"seat_ask": true}`, is answered on
+/// that socket, the host's state shows it on the viewer's row, and the host's own seat move is
+/// the answer (the ask is gone with it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewers_ask_for_a_seat_shows_to_the_host_who_answers_with_the_seat_move() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh(1);
+    let console = "10.77.0.209";
+    let f = Arc::new(FakeHelper::default());
+    set_helper(console, f.clone());
+    let url = serve().await;
+    set_live(console, 1);
+    let s = open_room(console).await;
+    let key = s["invite"]["key"].as_str().unwrap().to_string();
+    set_room(console, serde_json::json!({"viewers": 1})).await;
+
+    let mut vic = guest(&url, hello(&key, "Vic", "devVic-000000009", true)).await;
+    assert_eq!(next(&mut vic).await["stage"], "asking");
+    allow_next(console, true).await;
+    let j = next_with(&mut vic, "stage").await;
+    assert_eq!((&j["role"], &j["player"]), (&"viewer".into(), &0.into()), "{j}");
+    let s = host_state(console).await;
+    let id = s["viewers"][0]["id"].as_u64().unwrap();
+    assert_eq!(s["viewers"][0]["asks_seat"], false, "{s}");
+
+    say(&mut vic, serde_json::json!({"seat_ask": true})).await;
+    let a = next_with(&mut vic, "seat_ask").await;
+    assert_eq!(a["seat_ask"], serde_json::json!({"ok": true, "shown_s": 120}), "{a}");
+    let s = host_state(console).await;
+    assert_eq!(s["viewers"][0]["asks_seat"], true, "{s}");
+    assert_eq!((&s["players_in"], &s["viewers_in"]), (&0.into(), &1.into()), "{s}");
+    assert!(s["pending"].as_array().unwrap().is_empty(), "not an ask to get in: {s}");
+    // Asking again and again is answered, never shown twice or passed on.
+    say(&mut vic, serde_json::json!({"seat_ask": true})).await;
+    let a = next_with(&mut vic, "seat_ask").await;
+    assert_eq!(
+        (&a["seat_ask"]["ok"], &a["seat_ask"]["why"]),
+        (&false.into(), &"slow_down".into()),
+        "{a}"
+    );
+
+    // The host's answer is the seat move they already have.
+    let (code, v) = seat_route(console, serde_json::json!({"id": id, "to": "seat"})).await;
+    assert_eq!((code, &v["player"]), (StatusCode::OK, &2.into()), "{v}");
+    let r = next_with(&mut vic, "role").await;
+    assert_eq!(r["role"], serde_json::json!({"role": "player", "player": 2, "was": 0}), "{r}");
+    let s = host_state(console).await;
+    assert!(s["viewers"].as_array().unwrap().is_empty(), "{s}");
+    // With a seat there is nothing to ask for.
+    say(&mut vic, serde_json::json!({"seat_ask": true})).await;
+    let a = next_with(&mut vic, "seat_ask").await;
+    assert_eq!(a["seat_ask"], serde_json::json!({"ok": false, "why": "player"}), "{a}");
+    // Back to watching: the old ask does not come back with them.
+    let (code, v) = seat_route(console, serde_json::json!({"id": id, "to": "watch"})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let s = host_state(console).await;
+    assert_eq!(s["viewers"][0]["asks_seat"], false, "{s}");
+    close_party(console);
+    set_live(console, 0);
+}
