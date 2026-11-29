@@ -518,6 +518,149 @@ async fn a_cut_off_ffpfsc_goes_on_from_what_the_server_holds() {
     );
 }
 
+/// The server stops answering reads while the image is read back, and stays that way: the
+/// image is whole on the server and nothing is known against it, so its partial file stays (it
+/// used to be removed as if its bytes were wrong). Starting the same conversion again checks
+/// the file that is there and names it, without writing a byte.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_back_that_cannot_be_made_keeps_the_image_and_is_made_next_time() {
+    let nas = Nas::new("unchecked");
+    let (src, _) = game(&nas.dir, 3 << 20);
+    let want = local_build(&src, ImageFormat::Exfat, &nas.dir.join("l.exfat"));
+    let data = nas.dir.join("data");
+    let mut cut = false;
+    let e = tokio::task::block_in_place(|| {
+        to_server(
+            &nas.dest,
+            &src,
+            ImageFormat::Exfat,
+            "G.exfat",
+            Some(data.clone()),
+            &Arc::new(AtomicBool::new(false)),
+            &mut |s, _, _| {
+                if s == "verify" && !cut {
+                    cut = true;
+                    nas.mem.fail_next_reads(usize::MAX / 2);
+                }
+            },
+        )
+    })
+    .err()
+    .expect("an image that could not be read back is not reported as checked");
+    assert!(cut, "the read-back never started");
+    assert!(
+        e.contains("was written to the server NAS but could not be checked")
+            && e.contains("It is kept there"),
+        "{e}"
+    );
+    assert!(
+        nas.mem.bytes("/out/G.exfat.partial").unwrap() == want,
+        "the partial image was removed or changed"
+    );
+    assert!(nas.mem.bytes("/out/G.exfat").is_none());
+
+    nas.mem.fail_next_reads(0);
+    let mut stages: Vec<String> = Vec::new();
+    let r = tokio::task::block_in_place(|| {
+        to_server(
+            &nas.dest,
+            &src,
+            ImageFormat::Exfat,
+            "G.exfat",
+            Some(data.clone()),
+            &Arc::new(AtomicBool::new(false)),
+            &mut |s, _, _| {
+                if stages.last().map(String::as_str) != Some(s) {
+                    stages.push(s.to_string());
+                }
+            },
+        )
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(stages, ["plan", "verify"], "it was written again");
+    assert_eq!(r.resumed_from, 0);
+    assert!(nas.mem.bytes("/out/G.exfat").unwrap() == want);
+    assert!(nas.mem.bytes("/out/G.exfat.partial").is_none());
+}
+
+/// Reads that fail for a moment during the read-back: the check is made again within the job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_back_cut_off_once_is_made_again_within_the_job() {
+    let nas = Nas::new("recheck");
+    let (src, _) = game(&nas.dir, 3 << 20);
+    let want = local_build(&src, ImageFormat::Exfat, &nas.dir.join("l.exfat"));
+    let mut cut = false;
+    tokio::task::block_in_place(|| {
+        to_server(
+            &nas.dest,
+            &src,
+            ImageFormat::Exfat,
+            "G.exfat",
+            Some(nas.dir.join("data")),
+            &Arc::new(AtomicBool::new(false)),
+            &mut |s, _, _| {
+                if s == "verify" && !cut {
+                    cut = true;
+                    nas.mem.fail_next_reads(1);
+                }
+            },
+        )
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(cut);
+    assert!(nas.mem.bytes("/out/G.exfat").unwrap() == want);
+}
+
+/// An unchecked image whose bytes turn out wrong when it is checked on the next try is written
+/// again from the start, once, as a build that went on from a cut-off write is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchecked_image_that_reads_back_wrong_is_written_again() {
+    let nas = Nas::new("unchecked-bad");
+    let (src, _) = game(&nas.dir, 3 << 20);
+    let want = local_build(&src, ImageFormat::Exfat, &nas.dir.join("l.exfat"));
+    let data = nas.dir.join("data");
+    let mut cut = false;
+    tokio::task::block_in_place(|| {
+        to_server(
+            &nas.dest,
+            &src,
+            ImageFormat::Exfat,
+            "G.exfat",
+            Some(data.clone()),
+            &Arc::new(AtomicBool::new(false)),
+            &mut |s, _, _| {
+                if s == "verify" && !cut {
+                    cut = true;
+                    nas.mem.fail_next_reads(usize::MAX / 2);
+                }
+            },
+        )
+    })
+    .err()
+    .expect("not checked");
+    nas.mem.fail_next_reads(0);
+    // The file there is damaged before the next try (same size).
+    let mut bad = nas.mem.bytes("/out/G.exfat.partial").unwrap();
+    let n = bad.len();
+    for b in &mut bad[n / 64..] {
+        *b ^= 0x5A;
+    }
+    nas.mem.add(&[("/out/G.exfat.partial", &bad)]);
+    tokio::task::block_in_place(|| {
+        to_server(
+            &nas.dest,
+            &src,
+            ImageFormat::Exfat,
+            "G.exfat",
+            Some(data.clone()),
+            &Arc::new(AtomicBool::new(false)),
+            &mut |_, _, _| {},
+        )
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(nas.mem.bytes("/out/G.exfat").unwrap() == want);
+}
+
 #[test]
 fn the_upload_moves_forward_only_and_keeps_to_its_size() {
     let rt = tokio::runtime::Builder::new_multi_thread()

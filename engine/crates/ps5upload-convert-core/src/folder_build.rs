@@ -11,6 +11,7 @@
 //! A `.partial` folder carries [`MARKER`] while it is written, which is how the output folder's
 //! leftover sweep tells our unfinished folders from a user's own `something.partial`.
 
+use crate::image_build::VerifyFailure;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -291,6 +292,16 @@ enum Stopped {
 }
 
 impl Stopped {
+    /// The failure, typed: a side that could not be read is a check that could not be made
+    /// (it says nothing against what was written), a piece that differs is a mismatch.
+    fn failure(self, differs: impl FnOnce(usize) -> String) -> VerifyFailure {
+        match self {
+            Self::Cancelled => VerifyFailure::Cancelled,
+            Self::Read(why) => VerifyFailure::Unchecked(why),
+            Self::Differs(k) => VerifyFailure::Mismatch(differs(k)),
+        }
+    }
+
     /// The failure's text; `differs` words a piece that does not match.
     fn text(self, differs: impl FnOnce(usize) -> String) -> String {
         match self {
@@ -982,6 +993,18 @@ pub fn verify_trees(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
+    check_trees(got, want, mode, cancel, progress).map_err(String::from)
+}
+
+/// [`verify_trees`], saying how a check that did not pass ended: a mismatch, or a check that
+/// could not be made because a side could not be read.
+pub fn check_trees(
+    got: &mut dyn SourceTree,
+    want: &mut dyn SourceTree,
+    mode: VerifyMode,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, VerifyFailure> {
     let mut listed: Vec<(String, u64)> = want
         .files()
         .iter()
@@ -1000,11 +1023,11 @@ pub fn verify_trees(
         // (hundreds of thousands of files).
         let missing = listed.iter().find(|f| have.binary_search(f).is_err());
         let extra = have.iter().find(|f| listed.binary_search(f).is_err());
-        return Err(match (missing, extra) {
+        return Err(VerifyFailure::Mismatch(match (missing, extra) {
             (Some((p, s)), _) => format!("{p} ({s} bytes) did not read back"),
             (None, Some((p, s))) => format!("{p} ({s} bytes) read back but is not in the source"),
             (None, None) => "the files read back differ from the source".to_string(),
-        });
+        }));
     }
     let summary = sample::summary(&listed, mode);
     let pieces: Vec<(usize, u64, u64)> = match mode {
@@ -1050,7 +1073,7 @@ pub fn verify_trees(
         progress,
     )
     .map_err(|stopped| {
-        stopped.text(|k| {
+        stopped.failure(|k| {
             let (i, at, len) = pieces[k];
             format!(
                 "{} (bytes {at}..{}) reads back differently from the source",

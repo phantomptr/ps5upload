@@ -1879,10 +1879,14 @@ fn to_server_job(
                     )
                     .map_err(anyhow::Error::msg)
                 },
-                &|| {
-                    let files = dest.files().map_err(|e| crate::server_out::said(&e))?;
-                    ps5upload_fpkg::remote_source::open_remote(files, &path)
-                        .map_err(|e| e.to_string())
+                &crate::image_build::Sent {
+                    files: &|n| {
+                        if n > 0 {
+                            dest.reconnect();
+                        }
+                        dest.files().map_err(|e| crate::server_out::said(&e))
+                    },
+                    path: &path,
                 },
                 &|| match dest.fs() {
                     Ok(fs) => dest.remove(&*fs, &path),
@@ -1959,7 +1963,11 @@ fn to_console_job(
     crate::folder_sizes::changed(addr, &[path]);
     ps5upload_ava1::console::require_ava1(addr)
         .map_err(|f| anyhow::Error::from(ps5upload_ava1::upload::ConsoleFailure::on(addr, f)))?;
+    let data = crate::remote::store::data_dir();
     match fs_ops::fs_stat(addr, path) {
+        // An image this engine sent there and never read back (the connection dropped during
+        // the check): the conversion checks it where it is, or refuses it if it is another one.
+        Ok(_) if crate::image_build::console_written(data.as_deref(), addr, path) => {}
         Ok(_) => anyhow::bail!(
             "{path} already exists on the PS5: delete it there or give the image another name"
         ),
@@ -2004,8 +2012,8 @@ fn to_console_job(
         }),
         remove: &remove,
         room,
+        data: data.clone(),
     };
-    let data = crate::remote::store::data_dir();
     let stamp = crate::image_build::console_stamp(data.as_deref(), addr, path);
     let streamed = match zstd_level {
         Some((level, choice)) => {
@@ -2056,9 +2064,9 @@ fn to_console_job(
                         stage,
                     )
                 },
-                &|| {
-                    ps5upload_fpkg::remote_source::open_remote(target.files.clone(), &target.path)
-                        .map_err(|e| e.to_string())
+                &crate::image_build::Sent {
+                    files: &|_| Ok(target.files.clone()),
+                    path: &target.path,
                 },
                 &|| match (target.remove)(&target.path) {
                     Ok(()) => "it was removed from the PS5".to_string(),
