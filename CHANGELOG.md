@@ -6,6 +6,16 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Go live: your stream key is no longer visible to other users of the computer.** The key used to be part of the command the engine started ffmpeg with, which any user of the same computer can read. ffmpeg is no longer given a site's address or key at all: the engine sends the stream to YouTube, Twitch, Kick, Facebook and custom RTMP servers itself. A custom `srt://` address is the exception and still goes to ffmpeg as it is.
+- **From another review of the engine:**
+  - When the engine is stopped while it builds an image (exFAT, PFS, `.ffpfsc`), the build first saves exactly where it is. Building the same image again goes on from there, not from up to 1 GB earlier.
+  - Checking whether an image can be edited no longer freezes the engine while another conversion runs and a drive is slow to answer (a sleeping USB disk, a stalled network share).
+  - A package that finished and passed its check, but whose name was taken by another file in the meantime, is kept as `.pkg.partial` instead of being deleted.
+  - Converting on the PS5: an output that was finished and said to be kept is no longer removed right after.
+  - A conversion on a system that has no thread left to give now runs anyway, instead of showing as running for ever.
+  - A conversion you just started is no longer missing from the Convert screen after a reload at the wrong moment.
+  - Copying from a WebDAV server over a slow link (under about 70 kB/s) no longer fails every time.
+
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
 - **Minion, games on drives and shares (#1001):**
   - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.
