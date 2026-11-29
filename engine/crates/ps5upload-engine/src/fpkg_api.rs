@@ -518,20 +518,60 @@ fn built_packages() -> &'static std::sync::Mutex<std::collections::HashSet<PathB
 /// Remove a package this engine built, and forget it. Also a package a build wrote and never
 /// checked (`<name>.pkg.partial`, see [`fpkg_unchecked_handler`]) that nothing is using: the
 /// user's way to give its space back.
+///
+/// Disk work (a package's header is read, a file of many gigabytes is unlinked): the caller
+/// runs it off the request threads. The list of built packages is locked only to take the
+/// entry out and, if the file could not be removed, to put it back: the unlink never runs
+/// under it (a slow drive used to hold up every build's end, which adds to the same list).
 fn delete_built(path: &Path) -> Result<(), String> {
+    delete_built_with(path, &|p| std::fs::remove_file(p))
+}
+
+/// [`delete_built`], with the unlink given (a test's looks at the lock).
+fn delete_built_with(
+    path: &Path,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     if is_unchecked_package(path) {
         let Some(_claim) = Writing::claim_written(path.to_path_buf()) else {
             return Err(format!("{} is in use", path.display()));
         };
-        return std::fs::remove_file(path).map_err(|e| e.to_string());
+        return remove(path).map_err(|e| e.to_string());
     }
-    let mut set = built_packages().lock().unwrap_or_else(|e| e.into_inner());
-    if !set.contains(path) {
+    let ours = built_packages()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path);
+    if !ours {
         return Err("not a package this app built in this session".into());
     }
-    std::fs::remove_file(path).map_err(|e| e.to_string())?;
-    set.remove(path);
+    if let Err(e) = remove(path) {
+        // Still there: still this session's, so Delete can be tried again.
+        if path.symlink_metadata().is_ok() {
+            built_packages()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path.to_path_buf());
+        }
+        return Err(e.to_string());
+    }
     Ok(())
+}
+
+/// [`folder_build::keep_both_stem`] off the request threads: every try looks at the output
+/// folder (twice), up to 999 tries, on a drive that may be asleep or a network mount.
+async fn free_stem(
+    stem: String,
+    path_of: impl Fn(&str) -> PathBuf + Send + 'static,
+) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        crate::folder_build::keep_both_stem(&stem, |c| {
+            crate::folder_build::name_in_use(&path_of(c))
+        })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[derive(Deserialize)]
@@ -545,9 +585,15 @@ pub(crate) async fn fpkg_delete_handler(
     State(_): State<AppState>,
     Json(req): Json<DeleteReq>,
 ) -> impl IntoResponse {
-    match delete_built(&resolve_engine_path(&req.path)) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
-        Err(e) => json_err(StatusCode::BAD_REQUEST, e).into_response(),
+    let path = resolve_engine_path(&req.path);
+    match tokio::task::spawn_blocking(move || delete_built(&path)).await {
+        Ok(Ok(())) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Ok(Err(e)) => json_err(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("the delete task failed: {e}"),
+        )
+        .into_response(),
     }
 }
 
@@ -661,7 +707,7 @@ pub(crate) async fn fpkg_finish_handler(
         )
         .into_response();
     };
-    let total_bytes = std::fs::metadata(&partial).map_or(0, |m| m.len());
+    let total_bytes = tokio::fs::metadata(&partial).await.map_or(0, |m| m.len());
 
     let job_id = Uuid::new_v4();
     crate::workshop_api::note_run(job_id, "package", &partial);
@@ -975,12 +1021,14 @@ pub(crate) async fn fpkg_build_handler(
                 .filter(|c| build::content_id_is_plain(c))
         });
     let stem = match stem {
-        Some(s) if req.keep_both => Some(
-            crate::folder_build::keep_both_stem(&s, |c| {
-                crate::folder_build::name_in_use(&out.join(format!("{c}.pkg")))
-            })
-            .unwrap_or(s),
-        ),
+        Some(s) if req.keep_both => {
+            let dir = out.clone();
+            Some(
+                free_stem(s.clone(), move |c| dir.join(format!("{c}.pkg")))
+                    .await
+                    .unwrap_or(s),
+            )
+        }
         other => other,
     };
     let chosen_name = stem.clone().filter(|_| req.keep_both);
@@ -1284,15 +1332,15 @@ async fn ps4_package_build(
         })
         .unwrap_or_else(|| "ps4-game".to_string());
     let stem = if req.keep_both {
-        crate::folder_build::keep_both_stem(&stem, |c| {
-            crate::folder_build::name_in_use(&out.join(format!("{c}.pkg")))
-        })
-        .unwrap_or(stem)
+        let dir = out.clone();
+        free_stem(stem.clone(), move |c| dir.join(format!("{c}.pkg")))
+            .await
+            .unwrap_or(stem)
     } else {
         stem
     };
     let final_path = out.join(format!("{stem}.pkg"));
-    if final_path.exists() {
+    if tokio::fs::try_exists(&final_path).await.unwrap_or(false) {
         return json_err(
             StatusCode::CONFLICT,
             format!(
@@ -2640,12 +2688,13 @@ pub(crate) async fn exfat_build_handler(
     // On a console or a server, a name already taken is refused when the job starts (it is
     // asked there).
     let named = if req.keep_both && !straight {
-        let taken = |stem: &str| {
+        let dir = out_dir.clone();
+        free_stem(crate::image_build::stem_of(&named), move |stem| {
             let (name, _) = crate::image_build::output_names(Path::new(stem), format, compress);
-            crate::folder_build::name_in_use(&out_dir.join(name))
-        };
-        crate::folder_build::keep_both_stem(&crate::image_build::stem_of(&named), taken)
-            .map_or(named, PathBuf::from)
+            dir.join(name)
+        })
+        .await
+        .map_or(named, PathBuf::from)
     } else {
         named
     };
@@ -3853,10 +3902,10 @@ pub(crate) async fn folder_build_handler(
     let out_dir = output_dir(req.output_dir.as_deref());
     // On a server, a name already taken is refused when the job starts (it is asked there).
     let name = if req.keep_both && to_server.is_none() {
-        crate::folder_build::keep_both_stem(&name, |c| {
-            crate::folder_build::name_in_use(&out_dir.join(c))
-        })
-        .unwrap_or(name)
+        let dir = out_dir.clone();
+        free_stem(name.clone(), move |c| dir.join(c))
+            .await
+            .unwrap_or(name)
     } else {
         name
     };
@@ -4713,7 +4762,11 @@ pub(crate) async fn fpkg_extract_handler(
 ) -> impl IntoResponse {
     use ps5upload_core::archive_extract;
     let source = resolve_engine_path(&req.source);
-    if archive_extract::archive_kind(&source).is_none() || !source.is_file() {
+    if archive_extract::archive_kind(&source).is_none()
+        || !tokio::fs::metadata(&source)
+            .await
+            .is_ok_and(|m| m.is_file())
+    {
         return json_err(
             StatusCode::BAD_REQUEST,
             format!("{} is not a .zip, .7z or .rar file", source.display()),
@@ -5831,6 +5884,50 @@ mod source_option_tests {
     /// #1002: the engine died during a build's read-back, seven hours in. What it left (a whole
     /// package under its `.partial` name, and a claim file nobody holds) is kept by the sweep and
     /// by a later build of the same output, is listed, and one request checks and names it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deleting_a_built_package_never_unlinks_under_the_list_lock() {
+        let dir = crate::test_tmp::temp_path(format!("fpkg-delete-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pkg = dir.join("G.pkg");
+        std::fs::write(&pkg, b"not a real package").unwrap();
+        // Not this session's: refused, and left.
+        assert!(delete_built(&pkg).is_err());
+        assert!(pkg.is_file());
+
+        built_packages().lock().unwrap().insert(pkg.clone());
+        // The unlink runs with the list free: a build that ends meanwhile can add to it.
+        let seen_free = std::sync::atomic::AtomicBool::new(false);
+        // A removal that fails leaves the package this session's, to be deleted again.
+        let e = delete_built_with(&pkg, &|_| {
+            seen_free.store(
+                built_packages().try_lock().is_ok(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            Err(std::io::Error::other("the drive is busy (test)"))
+        })
+        .unwrap_err();
+        assert!(e.contains("the drive is busy"), "{e}");
+        assert!(
+            seen_free.load(std::sync::atomic::Ordering::Relaxed),
+            "the list of built packages was locked while the file was removed"
+        );
+        assert!(pkg.is_file() && built_packages().lock().unwrap().contains(&pkg));
+
+        // Through the handler: off the request thread, removed and forgotten.
+        let (state, _jobs) = state();
+        let resp = fpkg_delete_handler(
+            State(state),
+            Json(DeleteReq {
+                path: pkg.display().to_string(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(!pkg.exists() && !built_packages().lock().unwrap().contains(&pkg));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_written_unchecked_package_is_kept_listed_and_finished() {
         const ID: &str = "UP0000-PPSA01234_00-TESTGAME00000000";
