@@ -31,6 +31,19 @@ What's new in ps5upload, written for humans.
   - A conversion on a system that has no thread left to give now runs anyway, instead of showing as running for ever.
   - A conversion you just started is no longer missing from the Convert screen after a reload at the wrong moment.
   - Copying from a WebDAV server over a slow link (under about 70 kB/s) no longer fails every time.
+- **Converting to the PS5 or to a server: a dropped connection during the check no longer deletes the image.** After an image is written it is read back and compared with the game. If the connection dropped during that check, the image was treated as wrong and deleted, hours of writing with it. Now only bytes that really read back wrong remove it. A check that could not be made is tried again a few times; if it still cannot be made the image stays, the job says it was written but not checked, and starting the same conversion again checks the copy that is there instead of sending it again. The same goes for an image built on this computer whose drive stops answering during the check, and for a checked image on a server whose last rename fails.
+- **More from reviewing the engine:**
+  - Copying a file from a server no longer touches a file of yours that happens to be called `<name>.partial` in the same folder (it was emptied, and removed if the copy failed), and never replaces a file that took the name while the copy ran.
+  - "Back up saves after a game closes": the games still waiting to be backed up are remembered when the engine restarts (an update, a reboot). They used to be forgotten, and that backup never ran.
+  - Save sync: a status check that took a long time could put an older result over a newer one, hiding a conflict that had just been found. It no longer can.
+  - Installing from an FTP or FTPS server signs in a few times, not again for almost every part of the package. Servers that are slow to sign in, or that limit sign-ins, install faster and more reliably.
+  - Restoring a game: closing the app while a restore was starting could leave that PS5 "busy" until the engine was restarted. It no longer does.
+  - Deleting a package on the Convert screen, and picking a free name for "keep both", no longer hold up the engine while a slow drive answers.
+  - A PS4 package and the large files of a converted folder are now saved to the drive before they are reported done; a drive that fails at that last step fails the conversion instead of leaving a file that only looks finished.
+  - A PS4 game with more than about 98,000 files and folders is refused with a clear message; its package could be written damaged.
+  - A damaged `param.sfo` or a damaged exFAT image can no longer make the engine run out of memory or hang while converting or editing.
+  - A PS3 update package on a server or split in parts is no longer listed as the game itself.
+  - Extracting from a `.ffpkg` image no longer loses a file when two files in a folder share a name up to the extension.
 
 - **Remote Play with a wheel, pedals or a flight stick plugged in.** With several controllers connected, the stick pushed furthest wins, so a second device with an axis that sits still away from the middle (a pedal or throttle at its end, a lever, a virtual controller) held the stick over and your real controller could not bring it back. Now, while more than one controller is connected, a stick axis counts only once it has moved. Two real controllers used by one player work as before, from each stick's first push, and so do the on-screen controls. One controller alone is read exactly as before.
 - **Workshop, Check and finish (#1002) with games in the queue:**

@@ -316,7 +316,10 @@ impl Sfo {
                     } else {
                         length
                     };
-                    if take > left {
+                    // A value's slot lies in the file. The slots are added up into the size of
+                    // the param.sfo that is written: a damaged one naming a slot of 4 GiB (4096
+                    // of them) asked for that much memory, and the engine went down with it.
+                    if take > left || max_length as usize > left {
                         return Err(bad("is damaged"));
                     }
                     e.text = data[value_at..value_at + take].to_vec();
@@ -1025,6 +1028,18 @@ impl Pfs {
             }
         }
         self.fpt_size = self.fpt_map.len() as u64 * 8;
+        // The table of paths and the list for paths whose hashes meet each get the twelve
+        // blocks an inode names directly, as in LibOrbisPkg, and are written in one piece.
+        // Larger, they ran over the blocks laid out after them (the other table, then the
+        // root folder, then file data), and the package could still read back and be named.
+        let most = 12 * BS;
+        if self.fpt_size > most || self.cr_size > most {
+            return format_err(format!(
+                "this game has too many files and folders for a PS4 package: {} (the most is {})",
+                self.fpt_map.len(),
+                most / 8
+            ));
+        }
         self.all_nodes.insert(
             0,
             NodeRef {
@@ -2493,7 +2508,10 @@ pub fn write(
     let signature = mt_wrap(public_key(3), &whole_head);
     body[0x1000..0x1100].copy_from_slice(&signature);
     write_at(out, 0, &body)?;
-    out.flush()?;
+    // On the drive before the package is read back and named: `File::flush` does nothing, and
+    // a write the system only reports late (a full or failing drive, a network share) then
+    // went unseen, leaving a package under its name that was not all there.
+    out.sync_all()?;
 
     // What the package reads back as: the image's files, then the container's.
     for (f, file) in inner.tree.files.iter().enumerate() {
@@ -3016,6 +3034,84 @@ mod tests {
             max_length: max,
         });
         s.write()
+    }
+
+    /// More files and folders than the table of paths has room for (its twelve blocks) is
+    /// refused when the package is planned. The table used to be written past its blocks, over
+    /// what is laid out after it.
+    #[test]
+    fn more_files_than_the_path_table_holds_are_refused() {
+        let build = |files: usize| {
+            let mut tree = FsTree::new();
+            let mut left = files;
+            let mut d = 0;
+            while left > 0 {
+                let dir = tree.add_dir(0, &format!("d{d:04}"));
+                d += 1;
+                for f in 0..left.min(1000) {
+                    tree.add_file(FsFile {
+                        name: format!("f{f:04}.bin"),
+                        parent: dir,
+                        size: 1,
+                        csize: 1,
+                        compress: false,
+                        payload: Payload::Memory(vec![7]),
+                    });
+                }
+                left -= left.min(1000);
+            }
+            Pfs::plan(
+                tree,
+                PfsProps {
+                    sign: false,
+                    encrypt: false,
+                    min_blocks: 0x55,
+                    time: 0,
+                    ekpfs: [0; 32],
+                    seed: [0; 16],
+                },
+            )
+        };
+        let e = match build(100_000) {
+            Err(e) => e.to_string(),
+            Ok(p) => panic!(
+                "planned with a path table of {} bytes in 12 blocks",
+                p.fpt_size
+            ),
+        };
+        assert!(e.contains("too many files and folders"), "{e}");
+        // A large game that fits is planned as before, its table inside its blocks.
+        let fits = build(60_000).unwrap_or_else(|e| panic!("{e}"));
+        assert!(fits.fpt_size <= 12 * BS);
+    }
+
+    /// A text value's slot that reaches past the file is a damaged param.sfo. The slots are
+    /// added up into what is written, so one of 4 GiB used to ask for that much memory.
+    #[test]
+    fn a_param_sfo_whose_value_slot_is_larger_than_the_file_is_damaged() {
+        let good = fixture_sfo();
+        let parsed = Sfo::read(&good).unwrap();
+        let text = (0..parsed.0.len())
+            .find(|&i| {
+                let row = 0x14 + i * 16;
+                u16::from_le_bytes([good[row + 2], good[row + 3]]) == SFO_UTF8
+            })
+            .expect("the fixture has a text value");
+        let mut bad = good.clone();
+        let at = 0x14 + text * 16 + 8;
+        bad[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let e = match Sfo::read(&bad) {
+            Err(e) => e.to_string(),
+            Ok(s) => panic!("read with a slot of {} bytes", s.0[0].max_length),
+        };
+        assert!(e.contains("is damaged"), "{e}");
+        // One byte past the end is refused too; the real file still reads and writes the same.
+        let values = u32::from_le_bytes(good[12..16].try_into().unwrap()) as usize;
+        let off = u32::from_le_bytes(good[at + 4..at + 8].try_into().unwrap()) as usize;
+        let past = (good.len() - values - off + 1) as u32;
+        bad[at..at + 4].copy_from_slice(&past.to_le_bytes());
+        assert!(Sfo::read(&bad).is_err());
+        assert_eq!(Sfo::read(&good).unwrap().write().len(), good.len());
     }
 
     /// A folder whose entries fill a block but for LibOrbisPkg's last 280 bytes, which it would

@@ -6,9 +6,12 @@
 //! inodes, a generated index) the same game gives the same bytes on every run. The image is
 //! written as `<name>.partial` on the server through [`crate::server_out::Upload`], read back
 //! there through its own reader (`RemoteFile::read_at`, a sample or every byte), and only then
-//! renamed to its name, never over anything already there. A failure or a cancel removes the
-//! partial file. A `.ffpfsc` is compressed once to measure it, then again as it is written
-//! (`ffpfsc_out`).
+//! renamed to its name, never over anything already there. A failed write, bytes that read back
+//! wrong or a cancel remove the partial file. A read-back that could not be made (the connection
+//! dropped during the check) is tried again, and if it still cannot be made the partial file
+//! stays, with its record: nothing is known against it, and starting the same conversion again
+//! checks it where it is instead of writing it again. A `.ffpfsc` is compressed once to measure
+//! it, then again as it is written (`ffpfsc_out`).
 //!
 //! Going on. A write that was cut off (the server went away, the engine was stopped) leaves the
 //! partial file and, in the engine's data folder, a record of the plan it was written for and
@@ -29,7 +32,8 @@ use ps5upload_fpkg::sample::VerifyMode;
 use ps5upload_fpkg::source::SourceTree;
 
 use super::{
-    resume_key, verify, FfpfscOut, HashingTree, ImageBuilt, ImageFormat, MeasuredFfpfsc, Planned,
+    resume_key, FfpfscOut, HashingTree, ImageBuilt, ImageFormat, MeasuredFfpfsc, Planned,
+    VerifyFailure,
 };
 use crate::remote::RemoteError;
 use crate::server_out::{said, ServerDest, Upload};
@@ -75,6 +79,11 @@ struct Record {
     /// never written over. A record from before the field reads as not ours.
     #[serde(default)]
     owned: bool,
+    /// The partial file was written to its end for `key` and has not passed its read-back yet
+    /// (the check could not be made, or the engine stopped during it): the next try with the
+    /// same plan checks it where it is, every byte, instead of writing it again.
+    #[serde(default)]
+    written: bool,
 }
 
 fn record_file(data: &Path, id: &str, path: &str) -> PathBuf {
@@ -127,6 +136,7 @@ pub(crate) fn server_stamp(data: Option<&Path>, id: &str, path: &str) -> i64 {
             time: now,
             key: String::new(),
             owned: false,
+            written: false,
         },
     );
     now
@@ -178,12 +188,22 @@ impl ServerImage<'_> {
                 time,
                 key: key.to_string(),
                 owned,
+                written: false,
             },
         );
     }
 
     /// Our upload has made the partial file: a later try may go on from it, or write over it.
     fn own(&self, time: i64, key: &str) {
+        self.owned(time, key, false);
+    }
+
+    /// Our upload wrote the partial file to its end: a later try checks it where it is.
+    fn wrote(&self, time: i64, key: &str) {
+        self.owned(time, key, true);
+    }
+
+    fn owned(&self, time: i64, key: &str, written: bool) {
         save_record(
             self.data.as_deref(),
             &self.dest.id,
@@ -192,6 +212,7 @@ impl ServerImage<'_> {
                 time,
                 key: key.to_string(),
                 owned: true,
+                written,
             },
         );
     }
@@ -274,7 +295,9 @@ pub(crate) fn stream_to_server(
         ),
         wrapped.as_ref().map_or(String::new(), MeasuredFfpfsc::key)
     );
-    // A partial file is gone on from only when this engine wrote it for this very plan.
+    // A partial file is gone on from only when this engine wrote it for this very plan. One it
+    // wrote to its end and could not read back is only checked: nothing is written again.
+    let mut check_only = false;
     let mut skip = match dest.file_size(&*fs, &partial).map_err(|e| said(&e))? {
         None => 0,
         Some(held) => {
@@ -286,15 +309,28 @@ pub(crate) fn stream_to_server(
                         dest.label
                     ))
                 }
+                Some(r) if r.key == key && r.written && held == size => {
+                    check_only = true;
+                    0
+                }
                 Some(r) if r.key == key && fs.writes_from() => go_on_from(held, size),
                 // Ours, for another plan or a server that writes whole: written over.
                 Some(_) => 0,
             }
         }
     };
-    dest.room_check(&*fs, size - skip)?;
-    target.keep(time, &key);
+    if !check_only {
+        dest.room_check(&*fs, size - skip)?;
+        target.keep(time, &key);
+    }
     let first_skip = skip;
+    if check_only {
+        crate::log_at!(
+            Info,
+            "convert",
+            "to server: {partial} is there from an earlier try that was not checked; checking it"
+        );
+    }
     crate::log_at!(
         Info,
         "convert",
@@ -324,6 +360,10 @@ pub(crate) fn stream_to_server(
     let (summary, sent_at) = loop {
         // The write, tried again (on from what landed) when the connection drops.
         loop {
+            // An image there from an earlier try, written to its end: only checked.
+            if check_only {
+                break;
+            }
             let up = Upload::start(dest, Arc::clone(&fs), &partial, size, skip, cancel.clone());
             if up.is_ok() {
                 // The partial file there is ours from now on (made, or gone on from).
@@ -392,11 +432,13 @@ pub(crate) fn stream_to_server(
         let sent_at = started.elapsed();
         // Going on from what was there, every byte is read back: the plan cannot see what
         // happened to the bytes it did not write this time.
-        let mode = if skip > 0 || first_skip > 0 {
+        let mode = if skip > 0 || first_skip > 0 || check_only {
             VerifyMode::Full
         } else {
             mode
         };
+        // Written to its end: from here a try that cannot check it leaves it to be checked.
+        target.wrote(time, &key);
         if hashes.is_none() {
             match hashing.hashes_now(cancel) {
                 Ok(h) => hashes = Some(h),
@@ -423,12 +465,33 @@ pub(crate) fn stream_to_server(
             cancel,
             stage,
         );
+        // The read-back may have signed in again after a dropped connection.
+        if let Ok(f) = dest.fs() {
+            fs = f;
+        }
         match checked {
             Ok(s) => break (s, sent_at),
+            Err(VerifyFailure::Cancelled) => return Err(cancelled(dest, &*fs, &partial, target)),
             Err(_) if cancel.load(Ordering::Relaxed) => {
                 return Err(cancelled(dest, &*fs, &partial, target))
             }
-            Err(e) if round == 0 && (first_skip > 0 || skip > 0) => {
+            // Nothing is known against it, and it took hours to write: it stays, with its
+            // record, and the next try of this conversion checks it where it is.
+            Err(VerifyFailure::Unchecked(e)) => {
+                return Err(format!(
+                    "{partial} was written to {} but could not be checked ({e}). It is kept \
+                     there: {}",
+                    dest.label,
+                    if target.data.is_some() {
+                        "start the same conversion again to check it without writing it again"
+                    } else {
+                        "it was not checked"
+                    }
+                ));
+            }
+            Err(VerifyFailure::Mismatch(e))
+                if round == 0 && (first_skip > 0 || skip > 0 || check_only) =>
+            {
                 crate::log_at!(
                     Warn,
                     "convert",
@@ -438,11 +501,13 @@ pub(crate) fn stream_to_server(
                 round += 1;
                 skip = 0;
                 tries = 0;
+                check_only = false;
                 // The bytes went on from a partial file that was not what the plan said: gone.
                 let _ = dest.block_on(fs.remove_file(&partial));
+                target.own(time, &key);
                 continue;
             }
-            Err(e) => {
+            Err(VerifyFailure::Mismatch(e)) => {
                 let removed = dest.remove(&*fs, &partial);
                 // Ours still, if it could not be removed, but not one to go on from.
                 if removed.starts_with("removing") {
@@ -455,17 +520,22 @@ pub(crate) fn stream_to_server(
         }
     };
 
-    // Into its name, never over anything: a name taken meanwhile keeps what took it.
+    // Into its name, never over anything: a name taken meanwhile keeps what took it. The image
+    // is written and checked: a rename that fails (the connection dropped again, the name was
+    // taken) leaves it where it is, as a local build's does, and its record with it, so the same
+    // conversion started again only checks it and names it.
     if let Err(e) = dest.block_on(fs.rename(&partial, &path)) {
-        let removed = dest.remove(&*fs, &partial);
-        target.forget();
         return Err(match e {
             RemoteError::Exists(_) => format!(
-                "{path} appeared on {} while the image was written, and it was left as it is; \
-                 the new image was not kept: {removed}",
+                "{path} appeared on {} while the image was written, and it was left as it is. \
+                 The new image is checked and kept as {partial}: rename it there",
                 dest.label
             ),
-            e => format!("renaming {partial} to {path}: {}; {removed}", said(&e)),
+            e => format!(
+                "renaming {partial} to {path}: {}. The image is checked and kept as {partial}: \
+                 rename it there, or start the same conversion again",
+                said(&e)
+            ),
         });
     }
     target.forget();
@@ -525,28 +595,41 @@ fn read_back(
     verify_chunk: u64,
     cancel: &AtomicBool,
     stage: &mut dyn FnMut(&str, u64, u64),
-) -> Result<ps5upload_fpkg::sample::VerifySummary, String> {
-    let files = dest.files().map_err(|e| said(&e))?;
-    let (got, _) = files
-        .stat(partial)
-        .map_err(|e| format!("the image could not be read back on {}: {e}", dest.label))?;
-    if got != size {
-        return Err(format!(
-            "the image is {got} bytes on {} where {size} were written",
-            dest.label
-        ));
-    }
-    let mut image = ps5upload_fpkg::remote_source::open_remote_as(files, partial, size, ext)
-        .map_err(|e| format!("the image could not be read back on {}: {e}", dest.label))?;
-    verify(
-        &mut *image,
-        hashes,
-        want_sizes,
-        want_empty,
-        mode,
-        verify_chunk,
+) -> Result<ps5upload_fpkg::sample::VerifySummary, VerifyFailure> {
+    let what = format!("the image could not be read back on {}", dest.label);
+    super::check_there(
+        &|n| {
+            if n > 0 {
+                // After a dropped connection: signed in again.
+                dest.reconnect();
+            }
+            dest.files().map_err(|e| said(&e))
+        },
         cancel,
-        &mut |d, t| stage("verify", d, t),
+        &mut |files| {
+            let (got, _) = files
+                .stat(partial)
+                .map_err(|e| VerifyFailure::Unchecked(format!("{what}: {e}")))?;
+            if got != size {
+                return Err(VerifyFailure::Mismatch(format!(
+                    "the image is {got} bytes on {} where {size} were written",
+                    dest.label
+                )));
+            }
+            let mut image =
+                ps5upload_fpkg::remote_source::open_remote_as(files, partial, size, ext)
+                    .map_err(|e| VerifyFailure::reading(&what, e))?;
+            super::check(
+                &mut *image,
+                hashes,
+                want_sizes,
+                want_empty,
+                mode,
+                verify_chunk,
+                cancel,
+                &mut |d, t| stage("verify", d, t),
+            )
+        },
     )
 }
 
@@ -612,6 +695,7 @@ mod tests {
                 time: t1 - 100,
                 key: "k".into(),
                 owned: true,
+                written: false,
             },
         );
         assert_eq!(server_stamp(Some(&data), "c1", "/g/G.exfat"), t1 - 100);

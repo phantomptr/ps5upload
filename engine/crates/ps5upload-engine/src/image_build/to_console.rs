@@ -21,7 +21,11 @@
 //! Read-back. After the commit the image is opened on the console through its own reader over
 //! the helper's `fs.read` (`console_read::ConsoleFiles`, any [`RemoteFiles`] in tests), and the
 //! same check a local build makes runs against it (sampled, or every byte on request). An image
-//! that fails it is deleted from the console.
+//! whose bytes read back wrong is deleted from the console. One that could not be read back (the
+//! connection dropped during the check) is tried again, and if it still cannot be read it stays:
+//! nothing is known against it, and it took hours to send. A note of it is kept in the engine's
+//! data folder ([`console_written`]), and starting the same conversion again checks the image
+//! that is there instead of sending it again.
 //!
 //! Threads: the writer runs on the caller's thread; the AVA1 upload runs on a scoped thread
 //! that is always joined before this returns, and AVA1 joins its own decode thread, so a cancel
@@ -44,7 +48,8 @@ use ps5upload_fpkg::sample::VerifyMode;
 use ps5upload_fpkg::source::SourceTree;
 
 use super::{
-    resume_key, verify, FfpfscOut, HashingTree, ImageBuilt, ImageFormat, MeasuredFfpfsc, Planned,
+    resume_key, FfpfscOut, HashingTree, ImageBuilt, ImageFormat, MeasuredFfpfsc, Planned,
+    VerifyFailure,
 };
 
 /// What goes down the pipe at a time; also how often a stop is noticed.
@@ -343,6 +348,9 @@ pub(crate) struct ConsoleTarget<'a> {
     /// The room on the destination's drive, as the console reports it; `None` when it could not
     /// be asked (then AVA1's own check at the job's open still applies: nothing is guessed).
     pub room: Option<ps5upload_ava1::space::Room>,
+    /// The engine's data folder, where the note of an image that is written but not checked yet
+    /// is kept ([`console_written`]); `None` keeps none.
+    pub data: Option<std::path::PathBuf>,
 }
 
 /// What a conversion to the console did.
@@ -408,11 +416,67 @@ pub(crate) fn console_stamp(data: Option<&std::path::Path>, console: &str, path:
     now
 }
 
-/// The image is on the console and checked: its time is not needed again.
+/// The image is on the console and checked: its time is not needed again, nor the note that it
+/// was written.
 pub(crate) fn forget_console_stamp(data: Option<&std::path::Path>, console: &str, path: &str) {
     if let Some(data) = data {
         let _ = std::fs::remove_file(stamp_file(data, console, path));
     }
+    forget_written(data, console, path);
+}
+
+/// The note that this engine sent an image to `path` on `console` to its end and has not read it
+/// back yet: the plan it was made for and its size. Written when the console commits the image,
+/// removed when the image is checked or removed. What is left of it after a read-back that could
+/// not be made (or an engine that stopped during one) is what lets the same conversion check the
+/// image that is there instead of refusing a name that is taken.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Written {
+    key: String,
+    size: u64,
+}
+
+fn written_file(data: &std::path::Path, console: &str, path: &str) -> std::path::PathBuf {
+    stamp_file(data, console, path).with_extension("written")
+}
+
+fn load_written(data: Option<&std::path::Path>, console: &str, path: &str) -> Option<Written> {
+    let file = written_file(data?, console, path);
+    let fresh = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < super::RESUME_KEPT);
+    if !fresh {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(&file).ok()?).ok()
+}
+
+fn mark_written(data: Option<&std::path::Path>, console: &str, path: &str, note: &Written) {
+    let Some(data) = data else {
+        return;
+    };
+    let file = written_file(data, console, path);
+    let _ = std::fs::create_dir_all(file.parent().unwrap_or(data));
+    if let Ok(bytes) = serde_json::to_vec(note) {
+        let tmp = file.with_extension("written.tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &file);
+        }
+    }
+}
+
+fn forget_written(data: Option<&std::path::Path>, console: &str, path: &str) {
+    if let Some(data) = data {
+        let _ = std::fs::remove_file(written_file(data, console, path));
+    }
+}
+
+/// Whether this engine sent an image to `path` on `console` that it has not read back yet: the
+/// same conversion may then be started over a name that is taken, to check what is there.
+pub(crate) fn console_written(data: Option<&std::path::Path>, console: &str, path: &str) -> bool {
+    load_written(data, console, path).is_some()
 }
 
 fn hex(id: &[u8; 16]) -> String {
@@ -518,6 +582,18 @@ pub(crate) fn stream_to_console(
         wrapped.as_ref().map_or(String::new(), MeasuredFfpfsc::key)
     );
     let job = job_id(&target.console, &target.path, &key);
+    // An image this engine sent to its end and never read back (the connection dropped during
+    // the check, or the engine stopped): the one this very plan makes is checked where it is,
+    // every byte, and not sent again. Any other file under the name is left alone.
+    let note = load_written(target.data.as_deref(), &target.console, &target.path);
+    let recheck = match (&note, target.files.stat(&target.path)) {
+        (Some(n), Ok((there, false))) if n.key == key && n.size == size && there == size => true,
+        (Some(_), Ok(_)) => anyhow::bail!(
+            "{} already exists on the PS5: delete it there or give the image another name",
+            target.path
+        ),
+        _ => false,
+    };
     let name = target
         .path
         .rsplit('/')
@@ -545,37 +621,36 @@ pub(crate) fn stream_to_console(
         hex(&job)
     );
 
-    let sent = std::thread::scope(|s| {
-        let up = {
-            let seq = seq.clone();
-            let send = target.send;
-            std::thread::Builder::new()
-                .name("image-to-console".into())
-                .spawn_scoped(s, move || {
-                    let r = send(manifest, seq.clone(), seq.clone(), job);
-                    // Whatever happened, the writer stops waiting for another run.
-                    seq.close_runs();
-                    r
-                })
-        };
-        let up = match up {
-            Ok(h) => h,
-            Err(e) => {
-                seq.close_runs();
-                return Err(anyhow::anyhow!("could not start the upload: {e}"));
-            }
-        };
-        serve_runs(&runs_rx, &up, size, &mut |w| match &wrapped {
-            Some(m) => m.write(&planned, &mut hashing, w, 0, cancel, stage),
-            None => planned
-                .write(&mut hashing, w, 0, cancel, &mut |d, t| stage("write", d, t))
-                .map_err(|e| e.to_string()),
-        });
-        match up.join() {
-            Ok(r) => r,
-            Err(_) => Err(anyhow::anyhow!("the upload to the console panicked")),
-        }
-    });
+    let sent = if recheck {
+        crate::log_at!(
+            Info,
+            "convert",
+            "to console: {} is there from an earlier try that was not checked; checking it",
+            target.path
+        );
+        seq.close_runs();
+        Ok(TransferResult {
+            tx_id_hex: hex(&job),
+            files_sent: 0,
+            bytes_sent: 0,
+            dest: target.path.clone(),
+            commit_ack_body: "{}".into(),
+        })
+    } else {
+        send_image(
+            target,
+            &seq,
+            manifest,
+            job,
+            &runs_rx,
+            size,
+            &planned,
+            &wrapped,
+            &mut hashing,
+            cancel,
+            stage,
+        )
+    };
     let transfer = match sent {
         Ok(t) => t,
         Err(e) if cancel.load(Ordering::Relaxed) => {
@@ -584,6 +659,16 @@ pub(crate) fn stream_to_console(
         }
         Err(e) => return Err(e),
     };
+    // Committed on the console: from here the image is there whole, checked or not.
+    mark_written(
+        target.data.as_deref(),
+        &target.console,
+        &target.path,
+        &Written {
+            key: key.clone(),
+            size,
+        },
+    );
     let passes = seq.passes.load(Ordering::Relaxed);
     let sent_at = started.elapsed();
     let hashes = hashing.hashes(cancel).map_err(anyhow::Error::msg)?;
@@ -591,18 +676,20 @@ pub(crate) fn stream_to_console(
     // dropped connection) is read back whole, as a local build that resumes is: the job id can't
     // see a source file edited to the same size, and the console keeps the bytes it already holds
     // (the image's entry has no mtime), so a sample could miss old bytes next to new ones (#783).
-    let mode = if held > 0 || passes > 1 {
+    // So is an image from an earlier try that is only checked now.
+    let mode = if held > 0 || passes > 1 || recheck {
         VerifyMode::Full
     } else {
         mode
     };
 
-    // The read-back, on the console. A failure here removes the image: it is not what was built.
-    let checked = (|| -> Result<ps5upload_fpkg::sample::VerifySummary, String> {
+    // The read-back, on the console. Only bytes that read back wrong remove the image.
+    let checked = super::check_there(&|_| Ok(target.files.clone()), cancel, &mut |files| {
         let mut image =
-            ps5upload_fpkg::remote_source::open_remote(target.files.clone(), &target.path)
-                .map_err(|e| format!("the image could not be read back on the PS5: {e}"))?;
-        verify(
+            ps5upload_fpkg::remote_source::open_remote(files, &target.path).map_err(|e| {
+                VerifyFailure::reading("the image could not be read back on the PS5", e)
+            })?;
+        super::check(
             &mut *image,
             &hashes,
             &want_sizes,
@@ -612,19 +699,43 @@ pub(crate) fn stream_to_console(
             cancel,
             &mut |d, t| stage("verify", d, t),
         )
-    })();
+    });
+    let again = if target.data.is_some() {
+        "start the same conversion again to check it without sending it again"
+    } else {
+        "it was not checked"
+    };
     let summary = match checked {
         Ok(s) => s,
-        Err(e) => {
-            if cancel.load(Ordering::Relaxed) {
-                // Committed and whole, only not read back: it stays, and the job says so.
-                anyhow::bail!(
-                    "cancelled while reading {} back on the PS5; the image is there but was not checked",
-                    target.path
-                );
-            }
+        Err(VerifyFailure::Cancelled) => {
+            // Committed and whole, only not read back: it stays, and the job says so.
+            anyhow::bail!(
+                "cancelled while reading {} back on the PS5; the image is there but was not checked: {again}",
+                target.path
+            );
+        }
+        Err(VerifyFailure::Unchecked(e)) => {
+            // Nothing is known against it, and it took hours to send: it stays.
+            anyhow::bail!(
+                "{} was written to the PS5 but could not be checked ({e}). It is kept there: {again}",
+                target.path
+            );
+        }
+        Err(VerifyFailure::Mismatch(e)) if recheck => {
+            // Not removed: only this engine's note says the file is the one it sent.
+            forget_written(target.data.as_deref(), &target.console, &target.path);
+            anyhow::bail!(
+                "{} on the PS5 is not the image this conversion makes ({e}); it was left as it is: \
+                 delete it there or give the image another name",
+                target.path
+            );
+        }
+        Err(VerifyFailure::Mismatch(e)) => {
             let removed = match (target.remove)(&target.path) {
-                Ok(()) => "it was removed from the PS5".to_string(),
+                Ok(()) => {
+                    forget_written(target.data.as_deref(), &target.console, &target.path);
+                    "it was removed from the PS5".to_string()
+                }
                 Err(r) => format!("removing it from the PS5 failed too ({r:#}): delete it by hand"),
             };
             anyhow::bail!("{e}; {removed}");
@@ -644,12 +755,17 @@ pub(crate) fn stream_to_console(
         ),
     );
     let mut detail = format!(
-        "{}{}, {} files, {data} data bytes, streamed to the PS5, {}",
+        "{}{}, {} files, {data} data bytes, {}, {}",
         format.extension(),
         wrapped
             .as_ref()
             .map_or(String::new(), |m| format!(" {}", m.describe())),
         want_sizes.len(),
+        if recheck {
+            "already on the PS5 from an earlier try"
+        } else {
+            "streamed to the PS5"
+        },
         summary.describe()
     );
     if let Some(free) = planned.free_bytes() {
@@ -668,6 +784,55 @@ pub(crate) fn stream_to_console(
         },
         transfer,
         passes,
+    })
+}
+
+/// The upload itself: the writer runs on this thread for every pass AVA1 asks for, the AVA1
+/// job on a scoped thread that is joined before this returns.
+#[allow(clippy::too_many_arguments)]
+fn send_image(
+    target: &ConsoleTarget,
+    seq: &Arc<ImageSeq>,
+    manifest: Manifest,
+    job: [u8; 16],
+    runs_rx: &Receiver<Run>,
+    size: u64,
+    planned: &Planned,
+    wrapped: &Option<MeasuredFfpfsc>,
+    hashing: &mut HashingTree,
+    cancel: &AtomicBool,
+    stage: &mut dyn FnMut(&str, u64, u64),
+) -> anyhow::Result<TransferResult> {
+    std::thread::scope(|s| {
+        let up = {
+            let seq = seq.clone();
+            let send = target.send;
+            std::thread::Builder::new()
+                .name("image-to-console".into())
+                .spawn_scoped(s, move || {
+                    let r = send(manifest, seq.clone(), seq.clone(), job);
+                    // Whatever happened, the writer stops waiting for another run.
+                    seq.close_runs();
+                    r
+                })
+        };
+        let up = match up {
+            Ok(h) => h,
+            Err(e) => {
+                seq.close_runs();
+                return Err(anyhow::anyhow!("could not start the upload: {e}"));
+            }
+        };
+        serve_runs(runs_rx, &up, size, &mut |w| match wrapped {
+            Some(m) => m.write(planned, hashing, w, 0, cancel, stage),
+            None => planned
+                .write(hashing, w, 0, cancel, &mut |d, t| stage("write", d, t))
+                .map_err(|e| e.to_string()),
+        });
+        match up.join() {
+            Ok(r) => r,
+            Err(_) => Err(anyhow::anyhow!("the upload to the console panicked")),
+        }
     })
 }
 

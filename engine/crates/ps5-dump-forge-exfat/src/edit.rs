@@ -1017,10 +1017,20 @@ impl Volume {
         let held = node_bytes(&node);
         self.fits(held)?;
         self.changes.held = held;
+        // The folders listed so far, by first cluster. A damaged image can hold a folder that
+        // lists itself (its own cluster named again by an entry inside it): followed, the
+        // delete never ended, with no way to stop it.
+        let mut listed = std::collections::HashSet::new();
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
             self.changes.held -= node_bytes(&n).min(self.changes.held);
             if n.is_dir() {
+                if !listed.insert(n.stream.first_cluster) {
+                    return Err(bad(format!(
+                        "{path}: the folder {} holds itself; the image is damaged",
+                        n.name
+                    )));
+                }
                 let clusters = self.dir_chain(n.stream)?;
                 let listing = self.read_dir(image, &clusters)?;
                 for child in listing {
@@ -1341,8 +1351,13 @@ impl Volume {
         if !contiguous {
             s[1] &= !NO_FAT_CHAIN;
         }
-        s[8..16].copy_from_slice(&(n.valid_len + grown).to_le_bytes());
-        s[24..32].copy_from_slice(&(len + grown).to_le_bytes());
+        // A folder is valid to its end: the new length, not the old valid length plus the
+        // growth (a damaged one's valid length can be anything, and the sum overflowed).
+        let new_len = len
+            .checked_add(grown)
+            .ok_or_else(|| bad(format!("{to}: its folder's length is damaged")))?;
+        s[8..16].copy_from_slice(&new_len.to_le_bytes());
+        s[24..32].copy_from_slice(&new_len.to_le_bytes());
         let sum = crate::set_checksum(&owner);
         owner[2..4].copy_from_slice(&sum.to_le_bytes());
         self.write_entry(image, first, &owner[..ENTRY])?;

@@ -16,13 +16,96 @@ pub(crate) use ffpfsc_out::{FfpfscOut, MeasuredFfpfsc};
 #[cfg(test)]
 pub(crate) use to_console::tests as to_console_tests;
 pub(crate) use to_console::{
-    console_stamp, forget_console_stamp, stream_to_console, ConsoleTarget, Streamed,
+    console_stamp, console_written, forget_console_stamp, stream_to_console, ConsoleTarget,
+    Streamed,
 };
 pub(crate) use to_server::{server_stamp, stream_to_server, ServerImage, ToServer};
+
+/// Waits before a check on another machine that could not be made is tried again.
+const CHECK_AGAIN: [std::time::Duration; 3] = if cfg!(test) {
+    [
+        std::time::Duration::from_millis(10),
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_millis(200),
+    ]
+} else {
+    [
+        std::time::Duration::from_secs(2),
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(10),
+    ]
+};
+
+/// Where an image that was sent sits, for the checks made on it there.
+pub(crate) struct Sent<'a> {
+    pub files: &'a FilesThere<'a>,
+    /// The image's path on those files.
+    pub path: &'a str,
+}
+
+/// The files of another machine, opened for try `n` of a check (0 first): after a dropped
+/// connection, signed in again.
+pub(crate) type FilesThere<'a> =
+    dyn Fn(usize) -> Result<std::sync::Arc<dyn RemoteFiles>, String> + 'a;
+
+/// A check of what was written to another machine (the console, a server), with a typed end:
+/// passed, a mismatch, or a check that could not be made. `check` reads through the files it is
+/// given, which remember whether reaching them failed (`remote_source::Watched`): the image
+/// readers fold a failed read into their own "this image is damaged", and only a check that
+/// read every byte it asked for may call the bytes wrong. A check that could not be made is
+/// tried again ([`CHECK_AGAIN`]): a dropped connection is the usual reason, and what it is
+/// checking took hours to write.
+pub(crate) fn check_there<T>(
+    files: &FilesThere,
+    cancel: &AtomicBool,
+    check: &mut dyn FnMut(std::sync::Arc<dyn RemoteFiles>) -> Result<T, VerifyFailure>,
+) -> Result<T, VerifyFailure> {
+    let mut tries = 0;
+    loop {
+        let failure = match files(tries) {
+            Err(e) => VerifyFailure::Unchecked(e),
+            Ok(inner) => {
+                let watched = ps5upload_fpkg::remote_source::Watched::new(inner);
+                match check(watched.clone()) {
+                    Ok(v) => return Ok(v),
+                    Err(VerifyFailure::Cancelled) => return Err(VerifyFailure::Cancelled),
+                    Err(f) => match watched.trouble() {
+                        None => f,
+                        Some(t) if f.to_string().contains(&t) => {
+                            VerifyFailure::Unchecked(f.to_string())
+                        }
+                        Some(t) => VerifyFailure::Unchecked(format!("{f} ({t})")),
+                    },
+                }
+            }
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err(VerifyFailure::Cancelled);
+        }
+        if !failure.is_unchecked() || tries >= CHECK_AGAIN.len() {
+            return Err(failure);
+        }
+        crate::log_at!(
+            Warn,
+            "convert",
+            "read-back: {failure}; trying again in {} ms",
+            CHECK_AGAIN[tries].as_millis()
+        );
+        let until = std::time::Instant::now() + CHECK_AGAIN[tries];
+        while std::time::Instant::now() < until {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(VerifyFailure::Cancelled);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10).min(CHECK_AGAIN[tries]));
+        }
+        tries += 1;
+    }
+}
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ps5upload_fpkg::remote_source::RemoteFiles;
 use ps5upload_fpkg::sample::VerifyMode;
 use ps5upload_fpkg::source::SourceTree;
 
@@ -45,8 +128,9 @@ pub(crate) type SendPacked<'a, T> =
 /// stored on this computer and making them again gives the same bytes (the pack set's build ID
 /// goes into the job's id through the salt `send` gets); `send` streams the packed game and reads
 /// the image back there against it; then the game is read back through the packs of the copy
-/// there (`reopen`) against `source`. An image that fails that is removed (`remove` says how
-/// that went) from `place`. When a volume can't be made again as measured (the source changed,
+/// there (`there`) against `source`. An image whose packs read back wrong is removed (`remove`
+/// says how that went) from `place`; one whose packs could not be read back (the connection
+/// dropped, after [`check_there`]'s tries) stays, and the job says it was not checked. When a volume can't be made again as measured (the source changed,
 /// or a chunk compressed another way), it goes again with the packs made into `spool` on this
 /// computer first, which is removed whatever happens. Returns what `send` did and the line the
 /// job's detail gets.
@@ -61,14 +145,14 @@ pub(crate) fn stream_lz4<T>(
     cancel: &AtomicBool,
     stage: &mut dyn FnMut(&str, u64, u64),
     send: &mut SendPacked<T>,
-    reopen: &dyn Fn() -> Result<Box<dyn SourceTree>, String>,
+    there: &Sent,
     remove: &dyn Fn() -> String,
     place: &str,
 ) -> anyhow::Result<(T, String)> {
     // Ours (the job claimed it): what a killed engine left there goes.
     let _ = std::fs::remove_dir_all(spool);
     let streamed = stream_lz4_once(
-        packs, source, mtime, None, to, mode, cancel, stage, send, reopen, remove, place,
+        packs, source, mtime, None, to, mode, cancel, stage, send, there, remove, place,
     );
     match streamed {
         Err(e)
@@ -90,7 +174,7 @@ pub(crate) fn stream_lz4<T>(
                 cancel,
                 stage,
                 send,
-                reopen,
+                there,
                 remove,
                 place,
             )
@@ -112,7 +196,7 @@ fn stream_lz4_once<T>(
     cancel: &AtomicBool,
     stage: &mut dyn FnMut(&str, u64, u64),
     send: &mut SendPacked<T>,
-    reopen: &dyn Fn() -> Result<Box<dyn SourceTree>, String>,
+    there: &Sent,
     remove: &dyn Fn() -> String,
     place: &str,
 ) -> anyhow::Result<(T, String)> {
@@ -133,8 +217,10 @@ fn stream_lz4_once<T>(
         let salt = crate::lz4_packs::salt(&report);
         let streamed = send(&mut tree, &salt, stage)?;
         drop(tree);
-        let checked = reopen().and_then(|image| {
-            crate::lz4_packs::read_back(image, source, &config, mode, cancel, &mut |d, t| {
+        let checked = check_there(there.files, cancel, &mut |files| {
+            let image = ps5upload_fpkg::remote_source::open_remote(files, there.path)
+                .map_err(|e| VerifyFailure::reading("the image could not be read back", e))?;
+            crate::lz4_packs::check_back(image, source, &config, mode, cancel, &mut |d, t| {
                 stage("verify", d, t)
             })
         });
@@ -153,12 +239,17 @@ fn stream_lz4_once<T>(
             )),
             // A Stop leaves nothing: an image not checked through its packs doesn't stay there
             // looking like a good one.
-            Err(e) if cancel.load(Ordering::Relaxed) => {
+            Err(e) if e == VerifyFailure::Cancelled || cancel.load(Ordering::Relaxed) => {
                 let removed = remove();
                 anyhow::bail!(
                     "cancelled while reading the LZ4 packs back on {place} ({e}); {removed}"
                 )
             }
+            // Nothing is known against it, and it took hours to send: it stays.
+            Err(VerifyFailure::Unchecked(e)) => anyhow::bail!(
+                "{to} was written to {place}, but the game could not be read back through its \
+                 LZ4 packs ({e}). It is kept there, and was not checked through its packs"
+            ),
             Err(e) => {
                 let removed = remove();
                 anyhow::bail!("{e}, on {place}; {removed}")
@@ -302,9 +393,9 @@ mod tests {
                                 stage,
                             )
                         },
-                        &|| {
-                            ps5upload_fpkg::remote_source::open_remote(t.files.clone(), &t.path)
-                                .map_err(|e| e.to_string())
+                        &crate::image_build::Sent {
+                            files: &|_| Ok(t.files.clone()),
+                            path: &t.path,
                         },
                         &|| "removed".into(),
                         "the PS5",
@@ -382,10 +473,14 @@ mod tests {
                     )
                     .map_err(anyhow::Error::msg)
                 },
-                &|| {
-                    let files = dest.files().map_err(|e| crate::server_out::said(&e))?;
-                    ps5upload_fpkg::remote_source::open_remote(files, &path)
-                        .map_err(|e| e.to_string())
+                &crate::image_build::Sent {
+                    files: &|n| {
+                        if n > 0 {
+                            dest.reconnect();
+                        }
+                        dest.files().map_err(|e| crate::server_out::said(&e))
+                    },
+                    path: &path,
                 },
                 &|| "removed".into(),
                 "NAS",
@@ -434,9 +529,10 @@ mod tests {
                         stage,
                     )
                 };
-            let reopen = || {
-                ps5upload_fpkg::remote_source::open_remote(t.files.clone(), &t.path)
-                    .map_err(|e| e.to_string())
+            let files = |_: usize| Ok(t.files.clone());
+            let reopen = Sent {
+                files: &files,
+                path: &t.path,
             };
             let remove = || "removed".to_string();
             match spool {
@@ -562,9 +658,12 @@ mod tests {
             &mut |_, _, _| {},
             &mut |_, _, _| Ok(()),
             // The Stop comes as the image is opened for the read-back.
-            &|| {
-                cancel.store(true, Ordering::Relaxed);
-                Err("cancelled".into())
+            &Sent {
+                files: &|_| {
+                    cancel.store(true, Ordering::Relaxed);
+                    Err("cancelled".into())
+                },
+                path: "dst/C.exfat",
             },
             &|| {
                 removed.store(true, Ordering::Relaxed);
@@ -576,6 +675,61 @@ mod tests {
         assert!(removed.load(Ordering::Relaxed), "{e:#}");
         assert!(e.to_string().contains("removed"), "{e:#}");
         assert!(!spool.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The destination stops answering while the image there is read back through its packs:
+    /// nothing is known against the image, so it is not removed (it used to be), and the job
+    /// says it was written and not checked.
+    #[test]
+    fn a_pack_read_back_that_cannot_be_made_keeps_the_image() {
+        let root =
+            crate::test_tmp::temp_path(format!("ps5upload-lz4unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = ampr_game(&root);
+        let packs = Lz4Packs {
+            profile: Some(ps5upload_fpkg::ampr_pack::default_profile(9, 16)),
+            level: 9,
+            block_shift: 16,
+        };
+        let cancel = AtomicBool::new(false);
+        let removed = AtomicBool::new(false);
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let spool = root.join("c.lz4spool");
+        let mut tree = FolderSource::open(&src).unwrap();
+        let e = stream_lz4(
+            &packs,
+            &mut tree,
+            7,
+            &spool,
+            "dst/G.exfat",
+            VerifyMode::Full,
+            &cancel,
+            &mut |_, _, _| {},
+            &mut |_, _, _| Ok(()),
+            &Sent {
+                files: &|_| {
+                    tries.fetch_add(1, Ordering::Relaxed);
+                    Err("the connection dropped (test)".into())
+                },
+                path: "dst/G.exfat",
+            },
+            &|| {
+                removed.store(true, Ordering::Relaxed);
+                "the image there is removed".into()
+            },
+            "the PS5",
+        )
+        .unwrap_err();
+        assert!(!removed.load(Ordering::Relaxed), "{e:#}");
+        assert_eq!(tries.load(Ordering::Relaxed), 1 + CHECK_AGAIN.len());
+        let said = e.to_string();
+        assert!(
+            said.contains("was written to the PS5")
+                && said.contains("It is kept there")
+                && said.contains("the connection dropped (test)"),
+            "{said}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
