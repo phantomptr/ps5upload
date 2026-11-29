@@ -957,6 +957,8 @@ pub(crate) fn to_viewer(addr: &str, who: Sel) -> Result<u8, &'static str> {
         g.seat = None;
         g.seat_note = None;
         g.meta.me = false;
+        // "Let all from that PS5 in" was about its players.
+        g.group_ok = false;
         g.pause = None;
         g.watch_since = Some(now);
         if let Some(c) = &g.conn {

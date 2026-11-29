@@ -165,3 +165,34 @@ drops, and show letters.
 the new hub were not run end to end for this change (the rows marked "by reading"); the 13.0.0
 runs above cover the same paths without the new field. PS5Upload Play (`apps/play`) does not
 show covers on its Rooms list: out of scope here, it ignores the new list key.
+
+## 13.0.8: viewers in Play Rooms (`viewers` on the card, the list and the status)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, and no PS5 was
+used (the engine's tests use a fake helper, a fake stream and this hub in-process).
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `viewers: [in, max]` (max 0–8, in ≤ max; a wrong shape refuses the card as a
+  wrong `slots` does) and the capability `"viewers"`;
+- a room that takes viewers carries `"viewers":[in,max]` in `GET /rooms` and `GET /rooms/status`;
+- a knock may say `"role": "viewer"` (opaque to the hub: it is the host engine that reads it).
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `viewers`) | new hub | the card is taken as before; the list and status entries have no `viewers` key (no viewers) | `tests/rooms.rs` `a_card_is_created_listed_updated_renewed_and_delisted` (the first card), `rooms::tests::a_card_says_its_viewers_or_has_none` |
+| New engine (sends `viewers` and the `viewers` capability) | hub before 13.0.8 | the old hub ignores the unknown field and lists the card with its `slots`; the capability is one more word in `caps` (8 of at most 16). Nobody sees a viewers count, so no page offers "Watch" from the list; an invite link still lets a new page ask to watch | by reading `parse_card` before this change (it reads named fields only); `ps5upload-engine` `older_pages_apps_engines_and_hubs_work_as_before` parses the new card with the field taken away. Not run against an old hub binary |
+| App, website or PS5Upload Play before 13.0.8 | new hub, new engine | the extra `viewers` key in the list, the status, the preview (`room.viewers`) and the engine's messages is ignored; they join as players exactly as before (a hello or knock without `role`) | by reading `client/src/lib/room/rooms.ts` (`readCard` reads named fields only); `ps5upload-engine` `older_pages_apps_engines_and_hubs_work_as_before` (a hello with no `role`, `caps` or `proto`) |
+| New page or app | engine before 13.0.8 | that engine's card and hello answer have no `"viewers"` capability, so "Watch" is not offered. (13.0 engines list `"watch"`, which never admitted anyone: it is not the signal.) A `role` sent anyway is an unknown hello field there: the guest would be asked about as a **player**, which is why the capability must be checked first | by reading `join_room.rs` `CAPS` and `Hello` at `v13.0.6` |
+| A host's older app or web UI | new engine | `GET /api/join` keeps `guests` for players only (viewers are in the new `viewers` list), so nobody shows as "Player 0". The room still takes 2 viewers by default: someone who asks to watch shows in `pending` like any ask, and "Allow" lets them watch; the old UI then does not list them | `ps5upload-engine` `a_viewer_joins_a_full_room_and_nothing_of_theirs_reaches_the_console` (`guests` has the player only) |
+| A saved room from 13.0 (`watchers` 0–2) | new engine | read as the viewers' limit, as it is; the new engine writes the same key (0–4) | `older_pages_apps_engines_and_hubs_work_as_before` |
+| A room saved by the new engine with 3 or 4 | engine before 13.0.8 | that engine takes 0–2 only and falls back to its default (2) for that one field; nothing else is lost | by reading `RoomCfg::from_stored` at `v13.0.6` |
+| New engine, new hub | | a viewer knocks over the hub with `role`, the host answers, the answer says `role`, and the list shows `viewers` `[0,3]` then `[1,3]` beside unchanged `slots` | `ps5upload-engine` `a_viewer_knocks_over_the_hub_and_the_list_has_both_counts` |
+
+**Order.** Either order is safe (every row above). Deploy the hub first: until it is new, the
+Rooms list has no viewers count and pages cannot offer "Watch" on a card (links and codes work
+with any hub).
+
+**Not checked.** The new engine against the released hub binary, and the released apps against
+the new engine, were not run end to end (the rows marked "by reading"). The pages and apps that
+show "Watch" are not part of this change (the engine and the hub only).

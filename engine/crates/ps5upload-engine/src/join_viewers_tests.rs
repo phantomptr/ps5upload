@@ -250,8 +250,17 @@ async fn a_viewer_joins_a_full_room_and_nothing_of_theirs_reaches_the_console() 
     assert_eq!(st["room"]["viewers"][0]["name"], "Vic", "{st}");
     assert_eq!(st["room"]["viewers"][0]["you"], true, "{st}");
 
-    // A resume keeps the room's role whatever the hello says.
+    // A viewer's token is not "another controller of a PS5 already in": no way to a seat.
     let token = j["token"].as_str().unwrap().to_string();
+    let mut second = guest(
+        &url,
+        serde_json::json!({"hello": {"group": token, "name": "Vic 2", "media": false}}),
+    )
+    .await;
+    let r = next(&mut second).await;
+    assert_eq!((&r["stage"], &r["why"]), (&"refused".into(), &"expired".into()), "{r}");
+    assert!(host_state(console).await["pending"].as_array().unwrap().is_empty());
+    // A resume keeps the room's role whatever the hello says.
     drop(vic);
     let mut vic = guest(
         &url,

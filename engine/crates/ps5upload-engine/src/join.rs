@@ -49,6 +49,43 @@
 //!   free)}` (the socket then closes). The engine also sends a
 //!   WebSocket ping every second; the browser's automatic pong gives the guest's round trip.
 //!
+//! **Viewers** (13.0.8): a guest who watches and hears the game with no player's seat. A room
+//! has two limits that never count against each other: players (`max_players`, 1-3 guests) and
+//! viewers (`room.viewers`, 0-4, default 2; saved as `watchers`), so a room full of players still
+//! takes viewers. On the wire (every addition is a new key: an older page or app sends none and
+//! ignores them all):
+//! * the hello may say `"role": "viewer"` (a knock over the hub: `{"knock": {…, "role":
+//!   "viewer"}}`, join_net/lobby.rs). Only that word, only in a new guest's hello; anything else
+//!   is a player. A client sends it only to an engine whose capabilities list `"viewers"`
+//!   (`caps` in the preview, the card, "joined"): an older engine would take it for a player.
+//!   The door is a player's: the invite or code, the room's password, the friends rule, or the
+//!   host's answer (the ask shows `"role": "viewer"`, the TV says "wants to watch"); the lock,
+//!   blocks and visibility apply alike. Refusals carry `"role": "viewer"`; `full` then counts
+//!   the viewers' places (`allowed`, `in`), and `no_viewers` says the room takes none.
+//! * `{"stage": "joined", "role": "viewer", "player": 0, "viewer": {"paused": bool, "why": null
+//!   | "players" | "host", "talk": bool}, …}` (a player's has `"role": "player"`); a knock's
+//!   answer `{"stage": "knocked", "role": "viewer", …}`. A resume keeps the room's role.
+//! * engine → guest: `{"role": {"role": "viewer" | "player", "player": n, "was": n}}` when the
+//!   host moves them between a seat and watching (same socket, no reconnect; with `"viewer": {…}`
+//!   beside it when they now watch); `{"viewer": {"paused", "why", "talk"}}` whenever a pause or
+//!   the host's leave to talk changes (`why`: `"players"` = paused to keep the game smooth,
+//!   `"host"` = the host paused them). The status carries `role` and `viewer` every second, and
+//!   `room.viewers: [{name, id, you, paused}]`, `room.viewers_max` beside `room.players`.
+//! * guest → engine: a viewer's pad frames, `{"keyframe": true}`, `{"ready": …}` and
+//!   `{"release": …}` are dropped here ([`play`], [`Party::input_to`]; counted in
+//!   `viewers[].dropped`). Chat is theirs; their voice is refused (`comms_refused`, `why:
+//!   "viewer"`) unless the host lets them talk (join_comms.rs). No message from a guest changes
+//!   a role: only the host's side does (`POST /api/join/seat`, join_room_api.rs).
+//! * they never cost the players anything: one bounded queue per guest that only the stream's
+//!   `try_send` fills (a slow viewer skips to a later keyframe by itself), no keyframe asked of
+//!   the console on a viewer's behalf except one shared ask after
+//!   [`crate::rp_stream_api::VIEWER_KEY_WAIT`] with none, at most one per
+//!   [`crate::rp_stream_api::VIEWER_KEY_GAP`], and they are paused, newest first, while a
+//!   player's link shows trouble ([`Party::tick_viewers`], [`TROUBLE_RTT_MS`]).
+//! * the host's views: `GET /api/join` has `viewers` (never in `guests`), `viewers_in`,
+//!   `viewers_max`, `players_trouble`, and `role` on each of `pending`; the host acts on a
+//!   viewer by `id` (`/api/join/kick`, `/seat`, `/viewer`, `/mute`).
+//!
 //! **Internet guests** ([`crate::join_net`]) carry the same messages over a WebRTC data channel
 //! labelled `"join"` instead of the socket: the guest session ([`guest_session`]) runs over
 //! [`GuestSocket`], which both implement. Binary messages are cut into pieces there
@@ -2040,13 +2077,13 @@ impl Party {
     /// the group's first player's id (that player's own id when they are the first).
     fn group_by_token(&self, token: &str) -> Option<(String, u64)> {
         let id = self.by_token(token)?;
-        let lead = self
-            .guests
-            .iter()
-            .find(|g| g.id == id)
-            .and_then(|g| g.meta.group)
-            .unwrap_or(id);
-        Some((self.console.clone(), lead))
+        let g = self.guests.iter().find(|g| g.id == id)?;
+        // A viewer's token names no player to play beside: "another controller of a PS5 already
+        // in" is not a way from watching to a seat (nor past the password the Rooms door asks).
+        if g.viewer() {
+            return None;
+        }
+        Some((self.console.clone(), g.meta.group.unwrap_or(id)))
     }
 
     /// Many controllers: a further controller of group `lead`'s PS5 asks. Whether the host let

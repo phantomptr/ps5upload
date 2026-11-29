@@ -334,8 +334,8 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 {"listed": true, "locked": false, "name": "Couch chaos", "host": "Sam", "tag": "4F2A",
  "game": {"title": "It Takes Two", "id": "PPSA01234"},
  "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview", "chat", "voice"],
- "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west", "pk": "<base64url>",
- "art": "<blur code>"}
+ "slots": [1, 4], "viewers": [0, 2], "pw": true, "lang": "en", "region": "eu-west",
+ "pk": "<base64url>", "art": "<blur code>"}
 ```
 
 | Field | Rule |
@@ -350,6 +350,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `ver` | `N.N.N` |
 | `caps` | up to 16 strings `[a-z0-9_]{1,16}` |
 | `slots` | `[in, max]`, max 1–8, in ≤ max (full rooms stay listed) |
+| `viewers` | optional (13.0.8): `[in, max]`, the people who watch without a player's place; max 0–8, in ≤ max, both whole numbers. Absent or `null`: the room takes no viewers (what every engine before 13.0.8 sends). Anything else: `ad_refused` `bad`, as for a wrong `slots`. The players' `slots` and the `viewers` never count against each other: `"slots": [4, 4], "viewers": [1, 2]` is a full room that one more person may watch |
 | `pw` | a password is set (the password itself never reaches the hub) |
 | `lang` | one of the 21 app languages (`en`, `pt-BR`, `zh-CN` …) |
 | `region` | one of `na-west na-east central-am south-am eu-west eu-east middle-east africa asia-south asia-east asia-se oceania`; `"auto"` or absent: from the connection's country only; `"hidden"`: none shown |
@@ -360,6 +361,16 @@ Region shown: the hub looks up the host connection's country once at create (whe
 country table), keeps only the coarse region, and drops the address at once; the card's own
 region refines it within the same continent (a US host in Pacific time shows `na-west`). A VPN in
 another continent keeps the country's region: that is where the traffic goes.
+
+Viewers (`viewers`, 13.0.8): engines send it only for a room that takes viewers (their limit is
+0–4 today; the hub's bound of 8 leaves room), with the capability `"viewers"` in `caps`. A page
+or app offers "Watch" only for a card that has both: `caps` with `"viewers"` (the host engine
+can admit one) and `viewers[1] > 0` (the host allows any); `viewers[0] < viewers[1]` says a
+place is free. To watch, the guest's knock carries `"role": "viewer"` (the knock is opaque to
+the hub, see Knocks; the answer's `ok` then carries `"role": "viewer"` too, and a `no` for it
+carries `"role": "viewer"` with the usual `why`, `full` then counting the viewers' places, or
+`no_viewers`). An engine before 13.0.8 sends no `viewers` and no such capability, and reads a
+knock without `role`: nobody is offered watching there.
 
 Cover blur (`art`): the host engine reduces the cover it already has for the game to 24 bytes (the
 average colour and a few low-frequency components; the format is the engine's and the viewers',
@@ -417,8 +428,8 @@ app's own pages, and a built-in hub's own origin); the answer then carries
    "proto": {"min": 2, "latest": 2}, "app": {"latest": "13.0.0"},
    "rooms": [{"room": "<lobby id>", "name": "Couch chaos", "host": "Sam", "tag": "4F2A",
               "game": {"title": "It Takes Two", "id": "PPSA01234"}, "proto": 2, "ver": "13.0.0",
-              "caps": ["web"], "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west",
-              "est_ms": 30, "age_s": 120, "art": "<art id>"}],
+              "caps": ["web", "viewers"], "slots": [1, 4], "viewers": [0, 2], "pw": true,
+              "lang": "en", "region": "eu-west", "est_ms": 30, "age_s": 120, "art": "<art id>"}],
    "next": 8}
   ```
 
@@ -432,13 +443,16 @@ app's own pages, and a built-in hub's own origin); the answer then carries
     at most 480 rooms deep. `you` holds the viewer's country and region when known (never its
     address); `est_ms` only when both regions are known; `region` only when the host shows one;
     `art` (10 base64url characters, 19 bytes with its key) only when the card has a cover blur.
-    The blur code itself is never in the list.
+    The blur code itself is never in the list. `viewers` (`[in, max]`, 13.0.8, 17 bytes with its
+    key) only for a room that takes viewers (max above 0); none means nobody may watch. `free`
+    and the sorts still look at the players' `slots` only.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
 - `GET /rooms/status?r=<id>,<id>…` (at most 16 ids; more are ignored): only the ids with a card
   (listed or not), never addresses:
-  `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`.
+  `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`
+  (`viewers` only for a room that takes any, as in the list).
   `every_s` is how often to ask again (300 in cut-back mode). The room id is the capability: the
   host hands its lobby id to the people it let in (and a Public card shows it); ids are
   unguessable. Knowing an id only shows that the room is open and lets a device knock: who is a
