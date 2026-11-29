@@ -65,6 +65,7 @@ static void *job_main(void *arg) {
         memset(&o, 0, sizeof o);
         j->dialect = smbfs_dialect(&smb);
         o.overwrite = j->overwrite;
+        o.thread_start = smbd_name_thread; /* a big file's reader thread (smbd_copy.h) */
         if (j->kind == JOB_DOWN) {
             o.skip_mac_metadata = 1;
             o.space_margin = JOB_SPACE_MARGIN;

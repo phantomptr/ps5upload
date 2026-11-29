@@ -104,8 +104,12 @@ void cq_progress(uint32_t id, uint64_t done, uint64_t total);
 void cq_finish(uint32_t id, int state, const char *error, int64_t now);
 
 /* Item `id` could not start yet (another install runs on the console): back to pending, first in
- * line, not tried before `at_ms`; `why` is shown meanwhile. A cancel asked meanwhile wins. */
-void cq_wait(uint32_t id, const char *why, uint64_t at_ms);
+ * line, not tried before `at_ms`; `why` is shown meanwhile. A cancel asked meanwhile wins: 1 then
+ * (the item is cancelled, and what it had staged is the caller's to remove), else 0. */
+int cq_wait(uint32_t id, const char *why, uint64_t at_ms);
+
+/* Item `id` as it is now, copied to `out`: 1, or 0 when there is none. */
+int cq_get(uint32_t id, cq_item_t *out);
 
 /* Whether anything changed since the last cq_saved() (the caller writes the file then). */
 int cq_dirty(void);

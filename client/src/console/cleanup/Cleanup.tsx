@@ -164,7 +164,9 @@ export function CleanupView(p: CleanupViewProps) {
   const totals = selectionTotals(items, p.selected);
   const busy = p.scanning || p.applying !== null;
   const done = p.applying ? p.applying.done.length + p.applying.skipped.length + p.applying.failed.length : 0;
-  const finished = p.scan && p.scan.state !== "running";
+  // Only a scan that ran to its end: one that was stopped (or failed) has looked at part of the
+  // console, and "Nothing to clean up" or its half list with Remove would say otherwise.
+  const finished = p.scan && p.scan.state === "done";
 
   return (
     <div className="cw-cleanup">
@@ -351,8 +353,16 @@ export function Cleanup({ ctx, switcher }: { ctx: SectionContext; switcher?: Rea
       for (;;) {
         const s = await call<CleanupScan>("/api/cleanup/status", { scan_id });
         if (run !== live.current) return;
+        if (s.state !== "running" && s.state !== "done") {
+          // Stopped (or failed): what it found so far is not a list to remove from. The helper
+          // refuses a removal from it (scan_not_done), and Home's card must not count it.
+          setScan(null);
+          setSelected(new Set());
+          if (s.state === "failed") setMessage(t("cw_cleanup_failed"));
+          break;
+        }
         setScan(s);
-        if (s.state !== "running") {
+        if (s.state === "done") {
           setSelected(initialSelection(s.items ?? []));
           noteFound(s.items ?? []);
           break;

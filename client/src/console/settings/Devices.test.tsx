@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import { t } from "../strings";
-import { askLine, DeviceAsks, trustedDevices, viaLine } from "./Devices";
+import { askLine, DeviceAsks, HomeDeviceAsksView, meshErrLine, trustedDevices, viaLine } from "./Devices";
 
 describe("console page › Devices", () => {
   it("names the device asking, and offers Allow and Decline", () => {
@@ -19,6 +19,16 @@ describe("console page › Devices", () => {
     expect(en.cw_dev_allow).toBe("Allow");
     expect(en.cw_dev_decline).toBe("Decline");
     expect(renderToStaticMarkup(<DeviceAsks asks={[]} busy={false} onAnswer={() => {}} />)).toBe("");
+  });
+
+  it("says on Home why an answer was refused, under the ask that stays", () => {
+    const html = renderToStaticMarkup(
+      <HomeDeviceAsksView asks={[{ id: "ab", name: "Pixel 9" }]} busy={false} err={meshErrLine("self_allow")} onAnswer={() => {}} />,
+    );
+    expect(html).toContain('data-dev-ask="ab"');
+    expect(html).toContain("data-dev-error");
+    expect(html).toContain("Press Allow on the PS5");
+    expect(renderToStaticMarkup(<HomeDeviceAsksView asks={[]} busy={false} err={null} onAnswer={() => {}} />)).toBe("");
   });
 
   it("says how each device was let in", () => {

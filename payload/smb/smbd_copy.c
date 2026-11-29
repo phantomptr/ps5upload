@@ -1,6 +1,7 @@
 /* See smbd_copy.h. */
 #include "smbd_copy.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -40,6 +41,9 @@ static void set_current(copy_progress_t *pr, const char *path) {
     pr->current[n] = '\0';
 }
 
+/* Asked to stop: read by the copy's two threads while anyone may set it. */
+static int cancelled(const ctx_t *c) { return __atomic_load_n(&c->pr->cancel, __ATOMIC_RELAXED); }
+
 /* A failure worth a reconnect: the connection, not the request. */
 static int transient(int e) { return e == XE_DISCONNECTED || e == XE_TIMEOUT || e == XE_IO; }
 
@@ -52,15 +56,30 @@ static int recover(ctx_t *c, xfs_t *fs, int err, int *tries) {
         unsigned wait = 1u << *tries; /* 1, 2, 4 s */
         (*tries)++;
         nap(c->o, wait);
-        if (c->pr->cancel) return XE_CANCELLED;
+        if (cancelled(c)) return XE_CANCELLED;
         rc = fs->ops->reconnect(fs);
         if (rc == 0) {
-            c->pr->reconnects++;
+            /* both sides of a piped copy may recover at once, each on its own thread */
+            (void)__atomic_add_fetch(&c->pr->reconnects, 1, __ATOMIC_RELAXED);
             return 0;
         }
         if (!transient(rc) && rc != XE_UNREACHABLE) return rc;
     }
     return err;
+}
+
+/* A copy's own unfinished file ("x.ps5u-part"), left on the source by a copy that was cut off: it
+ * is not copied. It was: beside the file it belongs to ("x") it landed on the name that file's
+ * copy writes through, which then emptied it and renamed it away, and the folder was reported
+ * copied in full with one file fewer. Counted as left out, like a link (a move keeps the source). */
+static int is_part(const char *name) {
+    size_t n = strlen(name), k = sizeof SMBP_PART_SUFFIX - 1;
+    return n > k && strcmp(name + n - k, SMBP_PART_SUFFIX) == 0;
+}
+
+/* Left out of a folder copy; count_tree counts each once, the copy pass skips the same ones. */
+static int left_out(const ctx_t *c, const char *name, xkind_t kind) {
+    return kind == XK_OTHER || is_part(name) || (c->o->skip_mac_metadata && smbp_skip_download(name));
 }
 
 /* ---- counting ---- */
@@ -80,13 +99,13 @@ static int count_tree(ctx_t *c, const char *path, int depth) {
         }
     }
     for (;;) {
-        if (c->pr->cancel) {
+        if (cancelled(c)) {
             rc = XE_CANCELLED;
             break;
         }
         rc = c->src->ops->readdir(c->src, d, name, sizeof name, &st);
         if (rc <= 0) break;
-        if (st.kind == XK_OTHER || (c->o->skip_mac_metadata && smbp_skip_download(name))) {
+        if (left_out(c, name, st.kind)) {
             c->pr->skipped++; /* counted once, here: the copy pass skips the same entries */
             continue;
         }
@@ -118,12 +137,251 @@ static void drop_part(ctx_t *c, const char *part) {
         (void)c->dst->ops->unlink(c->dst, part);
 }
 
+/* One read from the source at `*off` into `buf`: the bytes read, 0 at the end, or < 0. A dropped
+ * source is reconnected and the file opened again (`*in` is NULL when that failed), then the same
+ * offset is read again: nothing is skipped and nothing is read twice into the copy. `stop` (may be
+ * NULL) ends the retries early with XE_CANCELLED: the other side of a piped copy gave up. */
+static long long read_at(ctx_t *c, const char *sp, void **in, uint8_t *buf, uint64_t off, int *stries, const int *stop) {
+    for (;;) {
+        long long got = c->src->ops->pread(c->src, *in, buf, c->chunk, off);
+        int rc;
+        if (got >= 0) return got;
+        rc = (int)got;
+        c->src->ops->close(c->src, *in);
+        *in = NULL;
+        if (stop && __atomic_load_n(stop, __ATOMIC_RELAXED)) return XE_CANCELLED;
+        if ((rc = recover(c, c->src, rc, stries)) != 0) return rc;
+        /* A reconnect of the source leaves the destination handle alone (another side). */
+        if ((rc = c->src->ops->open_read(c->src, sp, in)) != 0) {
+            *in = NULL;
+            return rc;
+        }
+    }
+}
+
+/* Writes all `n` bytes of `buf` at `off`. 0, or < 0 (`*out` is NULL when the handle went with a
+ * dropped destination that did not come back). A reconnect opens the part file again without
+ * truncating it and writes the rest at its own offset. */
+static int write_at(ctx_t *c, const char *part, void **out, const uint8_t *buf, size_t n, uint64_t off, int *dtries) {
+    size_t put = 0;
+    while (put < n) {
+        long long w;
+        int rc;
+        if (cancelled(c)) return XE_CANCELLED;
+        w = c->dst->ops->pwrite(c->dst, *out, buf + put, n - put, off + (uint64_t)put);
+        if (w < 0) {
+            rc = (int)w;
+            c->dst->ops->close(c->dst, *out);
+            *out = NULL;
+            if ((rc = recover(c, c->dst, rc, dtries)) != 0) return rc;
+            if ((rc = c->dst->ops->open_write(c->dst, part, 1, out)) != 0) {
+                *out = NULL;
+                return rc;
+            }
+            continue;
+        }
+        if (w == 0 || (unsigned long long)w > n - put) return XE_IO;
+        put += (size_t)w;
+    }
+    return 0;
+}
+
+/* One file's state while it is copied: both handles, how far it is, and each side's reconnect
+ * tries so far. */
+typedef struct {
+    const char *sp;
+    const char *part;
+    void *in;
+    void *out;
+    uint64_t off;
+    int stries;
+    int dtries;
+} file_t;
+
+/* Read a chunk, write it, on this thread. 0 = the whole file is copied, 1 = `limit` bytes (when
+ * not 0) were copied and there may be more, < 0 = an error. */
+static int pump_serial(ctx_t *c, file_t *f, uint64_t limit) {
+    uint64_t did = 0;
+    for (;;) {
+        long long got;
+        int rc;
+        if (cancelled(c)) return XE_CANCELLED;
+        if (limit && did >= limit) return 1;
+        got = read_at(c, f->sp, &f->in, c->buf, f->off, &f->stries, NULL);
+        if (got < 0) return (int)got;
+        if (got == 0) return 0;
+        if ((size_t)got > c->chunk) return XE_IO;
+        if ((rc = write_at(c, f->part, &f->out, c->buf, (size_t)got, f->off, &f->dtries)) != 0) return rc;
+        f->off += (uint64_t)got;
+        c->pr->bytes_done += (uint64_t)got;
+        did += (uint64_t)got;
+    }
+}
+
+/* ---- one file, piped (#1001) ----
+ *
+ * A big file is read by one thread and written by another, so the next read from the share is
+ * already on its way while a chunk goes to the disk (a copy was read, then write, then read: each
+ * waited for the other). The reader fills COPY_PIPE_DEPTH buffers of one chunk each, in file
+ * order, and waits when all are full: memory stays bounded however slow the destination is.
+ *
+ * Who owns what while the reader runs: the reader alone touches the source (its handle, its
+ * reconnects, its tries); the writer (the copy's own thread) alone touches the destination. The
+ * ring's bookkeeping is under `mu`. A slot is filled by the reader only while it is free and
+ * handed over by `count`; the writer gives it back only after its bytes are written, so a chunk
+ * is never overwritten before it is on the disk, and chunks are written in the order they were
+ * read, each at the offset it was read from. */
+
+typedef struct {
+    ctx_t *c;
+    file_t *f;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    uint8_t *buf[COPY_PIPE_DEPTH];
+    size_t len[COPY_PIPE_DEPTH];
+    uint64_t at[COPY_PIPE_DEPTH];
+    unsigned head;  /* the oldest filled slot */
+    unsigned count; /* filled slots */
+    int eof;        /* the reader reached the end of the file */
+    int rerr;       /* the reader's error */
+    int stop;       /* the writer is done or gave up: the reader ends */
+} pipe_t;
+
+static void *pipe_reader(void *arg) {
+    pipe_t *p = arg;
+    ctx_t *c = p->c;
+    file_t *f = p->f;
+    int err = 0;
+    if (c->o->thread_start) c->o->thread_start();
+    for (;;) {
+        unsigned slot;
+        long long got;
+        pthread_mutex_lock(&p->mu);
+        while (p->count == COPY_PIPE_DEPTH && !p->stop) pthread_cond_wait(&p->cv, &p->mu);
+        if (p->stop) {
+            pthread_mutex_unlock(&p->mu);
+            return NULL;
+        }
+        slot = (p->head + p->count) % COPY_PIPE_DEPTH;
+        pthread_mutex_unlock(&p->mu);
+        if (cancelled(c)) {
+            err = XE_CANCELLED;
+            break;
+        }
+        got = read_at(c, f->sp, &f->in, p->buf[slot], f->off, &f->stries, &p->stop);
+        if (got < 0) {
+            err = (int)got;
+            break;
+        }
+        if ((size_t)got > c->chunk) {
+            err = XE_IO;
+            break;
+        }
+        pthread_mutex_lock(&p->mu);
+        if (got == 0) {
+            p->eof = 1;
+        } else {
+            p->len[slot] = (size_t)got;
+            p->at[slot] = f->off;
+            p->count++;
+        }
+        pthread_cond_signal(&p->cv);
+        pthread_mutex_unlock(&p->mu);
+        if (got == 0) return NULL;
+        f->off += (uint64_t)got;
+    }
+    pthread_mutex_lock(&p->mu);
+    p->rerr = err;
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+    return NULL;
+}
+
+/* The rest of the file from f->off, read ahead by a second thread. 0 = the whole file is copied,
+ * < 0 = an error, 1 = the pipe could not be set up (no memory, no thread): nothing was read or
+ * written and the caller goes on by itself. */
+static int pump_piped(ctx_t *c, file_t *f) {
+    pipe_t *p;
+    pthread_attr_t at;
+    pthread_t th;
+    unsigned i;
+    int rc = 0, made;
+    p = calloc(1, sizeof *p);
+    if (!p) return 1;
+    p->c = c;
+    p->f = f;
+    p->buf[0] = c->buf; /* the copy's own chunk is one of the ring's */
+    for (i = 1; i < COPY_PIPE_DEPTH; i++) {
+        p->buf[i] = malloc(c->chunk);
+        if (!p->buf[i]) break;
+    }
+    if (i < COPY_PIPE_DEPTH || pthread_mutex_init(&p->mu, NULL) != 0) {
+        while (i-- > 1) free(p->buf[i]);
+        free(p);
+        return 1;
+    }
+    if (pthread_cond_init(&p->cv, NULL) != 0) {
+        pthread_mutex_destroy(&p->mu);
+        for (i = 1; i < COPY_PIPE_DEPTH; i++) free(p->buf[i]);
+        free(p);
+        return 1;
+    }
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, COPY_READER_STACK);
+    made = pthread_create(&th, &at, pipe_reader, p) == 0;
+    pthread_attr_destroy(&at);
+    if (!made) {
+        rc = 1;
+    } else {
+        for (;;) {
+            unsigned slot;
+            pthread_mutex_lock(&p->mu);
+            while (p->count == 0 && !p->eof && !p->rerr) pthread_cond_wait(&p->cv, &p->mu);
+            if (p->rerr) {
+                /* what was read before the failure is not worth writing: the part file goes */
+                rc = p->rerr;
+                pthread_mutex_unlock(&p->mu);
+                break;
+            }
+            if (p->count == 0) { /* the end, and every chunk before it is written */
+                pthread_mutex_unlock(&p->mu);
+                break;
+            }
+            slot = p->head;
+            pthread_mutex_unlock(&p->mu);
+            if (cancelled(c)) {
+                rc = XE_CANCELLED;
+                break;
+            }
+            /* len/at of a filled slot are the writer's until it gives the slot back */
+            if ((rc = write_at(c, f->part, &f->out, p->buf[slot], p->len[slot], p->at[slot], &f->dtries)) != 0) break;
+            c->pr->bytes_done += (uint64_t)p->len[slot];
+            pthread_mutex_lock(&p->mu);
+            p->head = (p->head + 1) % COPY_PIPE_DEPTH;
+            p->count--;
+            pthread_cond_signal(&p->cv);
+            pthread_mutex_unlock(&p->mu);
+        }
+        /* The reader ends at its next look (after the read it may be in: bounded by the
+         * share's own timeout), and only then is the source this thread's again. */
+        pthread_mutex_lock(&p->mu);
+        __atomic_store_n(&p->stop, 1, __ATOMIC_RELAXED);
+        pthread_cond_signal(&p->cv);
+        pthread_mutex_unlock(&p->mu);
+        pthread_join(th, NULL);
+    }
+    pthread_cond_destroy(&p->cv);
+    pthread_mutex_destroy(&p->mu);
+    for (i = 1; i < COPY_PIPE_DEPTH; i++) free(p->buf[i]);
+    free(p);
+    return rc;
+}
+
 static int copy_file(ctx_t *c, const char *sp, const char *dp) {
     char part[SMBP_PATH_MAX];
-    void *in = NULL, *out = NULL;
+    file_t f;
     xstat_t ds;
-    uint64_t off = 0;
-    int rc, existed = 0, stries = 0, dtries = 0;
+    int rc, existed = 0;
 
     set_current(c->pr, sp);
     rc = c->dst->ops->stat(c->dst, dp, &ds);
@@ -136,72 +394,39 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp) {
     }
     if (smbp_part_name(dp, part, sizeof part) != 0) return XE_BAD_NAME;
 
+    memset(&f, 0, sizeof f);
+    f.sp = sp;
+    f.part = part;
     for (;;) {
-        rc = c->src->ops->open_read(c->src, sp, &in);
+        rc = c->src->ops->open_read(c->src, sp, &f.in);
         if (rc == 0) break;
-        if ((rc = recover(c, c->src, rc, &stries)) != 0) return rc;
+        if ((rc = recover(c, c->src, rc, &f.stries)) != 0) return rc;
     }
     for (;;) {
-        rc = c->dst->ops->open_write(c->dst, part, 0, &out);
+        rc = c->dst->ops->open_write(c->dst, part, 0, &f.out);
         if (rc == 0) break;
-        if ((rc = recover(c, c->dst, rc, &dtries)) != 0) {
-            c->src->ops->close(c->src, in);
+        if ((rc = recover(c, c->dst, rc, &f.dtries)) != 0) {
+            c->src->ops->close(c->src, f.in);
             return rc;
         }
     }
 
-    for (;;) {
-        long long got, put = 0;
-        if (c->pr->cancel) {
-            rc = XE_CANCELLED;
-            goto fail;
-        }
-        got = c->src->ops->pread(c->src, in, c->buf, c->chunk, off);
-        if (got < 0) {
-            rc = (int)got;
-            c->src->ops->close(c->src, in);
-            in = NULL;
-            if ((rc = recover(c, c->src, rc, &stries)) != 0) goto fail;
-            /* A reconnect of the source leaves the destination handle alone (another side). */
-            if ((rc = c->src->ops->open_read(c->src, sp, &in)) != 0) {
-                in = NULL;
-                goto fail;
-            }
-            continue;
-        }
-        if (got == 0) break;
-        while (put < got) {
-            long long w;
-            if (c->pr->cancel) {
-                rc = XE_CANCELLED;
-                goto fail;
-            }
-            w = c->dst->ops->pwrite(c->dst, out, c->buf + put, (size_t)(got - put), off + (uint64_t)put);
-            if (w < 0) {
-                rc = (int)w;
-                c->dst->ops->close(c->dst, out);
-                out = NULL;
-                if ((rc = recover(c, c->dst, rc, &dtries)) != 0) goto fail;
-                if ((rc = c->dst->ops->open_write(c->dst, part, 1, &out)) != 0) {
-                    out = NULL;
-                    goto fail;
-                }
-                continue;
-            }
-            if (w == 0) {
-                rc = XE_IO;
-                goto fail;
-            }
-            put += w;
-        }
-        off += (uint64_t)got;
-        c->pr->bytes_done += (uint64_t)got;
+    /* A small file is copied here; one that goes on past its first chunks gets a reader of its
+     * own (a thread per small file would cost more than it saves). The two sides must be two
+     * connections: one connection is not shared between threads. */
+    if (c->o->no_pipe || c->src == c->dst) {
+        rc = pump_serial(c, &f, 0);
+    } else {
+        rc = pump_serial(c, &f, (uint64_t)c->chunk * COPY_PIPE_AFTER);
+        if (rc == 1) rc = pump_piped(c, &f);
+        if (rc == 1) rc = pump_serial(c, &f, 0);
     }
+    if (rc != 0) goto fail;
 
-    c->src->ops->close(c->src, in);
-    in = NULL;
-    rc = c->dst->ops->close(c->dst, out);
-    out = NULL;
+    c->src->ops->close(c->src, f.in);
+    f.in = NULL;
+    rc = c->dst->ops->close(c->dst, f.out);
+    f.out = NULL;
     if (rc != 0) goto fail;
     rc = c->dst->ops->rename(c->dst, part, dp, existed);
     if (rc != 0) goto fail;
@@ -209,8 +434,8 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp) {
     return 0;
 
 fail:
-    if (in) c->src->ops->close(c->src, in);
-    if (out) c->dst->ops->close(c->dst, out);
+    if (f.in) c->src->ops->close(c->src, f.in);
+    if (f.out) c->dst->ops->close(c->dst, f.out);
     drop_part(c, part);
     return rc;
 }
@@ -247,15 +472,17 @@ static int read_entries(ctx_t *c, const char *path, entry_t **out, size_t *count
     for (;;) {
         rc = c->src->ops->readdir(c->src, d, name, sizeof name, &st);
         if (rc <= 0) break;
-        if (st.kind == XK_OTHER) continue;
-        if (c->o->skip_mac_metadata && smbp_skip_download(name)) continue;
+        if (left_out(c, name, st.kind)) continue;
         if (n == cap) {
             size_t nc = cap ? cap * 2 : 64;
             entry_t *nv;
-            if (nc > COPY_DIR_ENTRIES_MAX) {
+            /* up to the limit itself: doubling stepped from 65 536 past 100 000, so a folder of
+             * 65 537 files was refused as "out of memory" */
+            if (cap >= COPY_DIR_ENTRIES_MAX) {
                 rc = XE_NOMEM;
                 break;
             }
+            if (nc > COPY_DIR_ENTRIES_MAX) nc = COPY_DIR_ENTRIES_MAX;
             nv = realloc(v, nc * sizeof *nv);
             if (!nv) {
                 rc = XE_NOMEM;
@@ -315,7 +542,7 @@ static int copy_dir(ctx_t *c, const char *sp, const char *dp, int depth) {
     }
     for (i = 0; i < n && rc == 0; i++) {
         char s2[SMBP_PATH_MAX], d2[SMBP_PATH_MAX];
-        if (c->pr->cancel) {
+        if (cancelled(c)) {
             rc = XE_CANCELLED;
             break;
         }

@@ -266,7 +266,6 @@ const view = (over: Partial<SavesViewProps> = {}): SavesViewProps => ({
   onBackUp: vi.fn(),
   onAsk: vi.fn(),
   onConfirm: vi.fn(),
-  onCloseGame: vi.fn(),
   ...over,
 });
 const html = (over: Partial<SavesViewProps> = {}) => renderToStaticMarkup(<SavesView {...view(over)} />);
@@ -299,6 +298,13 @@ describe("Saves section", () => {
     expect(h).toContain(t("cw_saves_running", { name: "Hogwarts Legacy" }));
     expect(h).toContain('data-action="save-close-game"');
     expect(h).toMatch(/data-action="save-restore" disabled/);
+  });
+
+  it("asks before closing the running game, with the Play Room warning, like Home does", () => {
+    const h = html({ open: "PPSA04609", running: { titleId: "PPSA04609", appId: 7 }, ask: { kind: "close", appId: 7 } });
+    expect(h).toContain(t("cw_home_confirm_close_title", { name: "Hogwarts Legacy" }));
+    expect(h).toContain(t("cw_home_confirm_close_body"));
+    expect(h).toContain('class="cw-dialog');
   });
 
   it("asks before a restore, naming the game, the user and the backup's time", () => {

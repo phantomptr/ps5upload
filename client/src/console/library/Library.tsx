@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, Download, FolderOpen, Gamepad2, HousePlus, Layers, Network, RefreshCw, Search, Square, Wrench, X } from "lucide-react";
+import { Check, Copy, Download, FolderOpen, Gamepad2, HardDrive, HousePlus, Layers, MapPin, Network, RefreshCw, Search, Square, Wrench, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError, call } from "../api";
 import { errorText, isDrive, volumeLabel, type Message, type Volume } from "../home/Home";
@@ -15,7 +15,24 @@ import { RateLine } from "../ui/rate";
 import { addToQueue, cancelQueued, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
 import { itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
-import { compareVersions, filterGroups, gameSize, groupEntries, newestUpdate, type Format, type GameGroup, type Part, type Role } from "./group";
+import {
+  ALL_PLACES,
+  compareVersions,
+  entriesIn,
+  filterGroups,
+  filterPlatform,
+  gameSize,
+  groupEntries,
+  newestUpdate,
+  placesOf,
+  platformOf,
+  type Format,
+  type GameGroup,
+  type Part,
+  type Place,
+  type PlatformFilter,
+  type Role,
+} from "./group";
 import {
   CONSOLE_SOURCE,
   LIB_DIR,
@@ -28,6 +45,7 @@ import {
   type LibScan,
   type LibSource,
 } from "./model";
+import { loadLibView, saveLibView, type LibView } from "./view";
 
 /** A running scan, copy or install: what the page shows, and whether Stop can end it. */
 interface Task {
@@ -129,6 +147,12 @@ export interface LibraryViewProps {
   scans: ReadonlyMap<string, LibScan | null>;
   loaded: boolean;
   query: string;
+  /** Which place is shown (#1003): ALL_PLACES, a share, this console or one of its drives. */
+  place?: string;
+  /** PS4 games, PS5 games, or both. */
+  platform?: PlatformFilter;
+  onPlace?: (place: string) => void;
+  onPlatform?: (platform: PlatformFilter) => void;
   task: Task | null;
   message: Message | null;
   /** The game whose detail is open (by group key), or null. */
@@ -358,6 +382,56 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   );
 }
 
+/** A drive of this console by its kind, with its folder when there can be several of the kind. */
+function driveText(path: string): string {
+  if (path === "/data") return t("cw_home_vol_internal");
+  const kind = /^\/mnt\/usb\d+$/.test(path) ? t("cw_home_vol_usb") : /^\/mnt\/ext\d+$/.test(path) ? t("cw_home_vol_ext") : "";
+  return kind ? `${kind} (${path})` : path;
+}
+
+export function placeText(pl: Place): string {
+  if (pl.kind === "all") return t("cw_lib_place_all");
+  if (pl.kind === "console") return t("cw_lib_this_console");
+  if (pl.kind === "drive") return driveText(pl.path);
+  return pl.name;
+}
+
+/** Which place the Library shows (#1003): a sheet, so ten shares are a list and not a row of buttons. */
+export function PlacePicker({ places, current, onPick, onClose }: { places: Place[]; current: string; onPick: (id: string) => void; onClose: () => void }) {
+  return (
+    <Modal label={t("cw_lib_place_pick")} className="cw-sheet" onBack={onClose}>
+      <h2 className="cw-sheet-title">{t("cw_lib_place_pick")}</h2>
+      <div className="cw-sheet-items">
+        {places.map((pl) => (
+          <button
+            key={pl.id}
+            type="button"
+            className={`cw-focusable cw-sheet-item${pl.kind === "drive" ? " cw-libplace-drive" : ""}`}
+            aria-pressed={pl.id === current}
+            data-place={pl.id}
+            data-nav-default={pl.id === current ? "" : undefined}
+            onClick={() => {
+              onClose();
+              onPick(pl.id);
+            }}
+          >
+            {pl.id === current ? <Check aria-hidden /> : pl.kind === "share" ? <Network aria-hidden /> : pl.kind === "all" ? <MapPin aria-hidden /> : <HardDrive aria-hidden />}
+            <span className="cw-libplace-name">{placeText(pl)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="cw-dialog-buttons">
+        <button type="button" className="cw-focusable cw-button" onClick={onClose}>
+          <X aria-hidden />
+          <span>{t("cw_dialog_cancel")}</span>
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+const PLATFORMS: PlatformFilter[] = ["all", "ps4", "ps5"];
+
 function GameCard({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const inst = g.titleId ? p.installed?.has(g.titleId) : false;
   const size = groupSize(g, p.sizes);
@@ -392,7 +466,17 @@ function GameCard({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
 
 /** The Library without state: everything comes in through props (tests render it directly). */
 export function LibraryView(p: LibraryViewProps) {
-  const all = useMemo(() => groupEntries(entriesOf(p.sources, p.scans)), [p.sources, p.scans]);
+  const [picking, setPicking] = useState(false);
+  const entries = useMemo(() => entriesOf(p.sources, p.scans), [p.sources, p.scans]);
+  const places = useMemo(() => placesOf(p.sources, entries), [p.sources, entries]);
+  // A remembered place that is gone (its share removed, its drive unplugged) shows everything.
+  const place = places.find((pl) => pl.id === p.place) ?? places[0];
+  const inPlace = useMemo(() => groupEntries(entriesIn(entries, place.id)), [entries, place.id]);
+  // The PS4 / PS5 choice is only offered, and only applied, where the place holds both: a
+  // remembered "PS4" never empties a place that has none without a button to undo it.
+  const mixed = useMemo(() => inPlace.some((g) => platformOf(g) === "ps4") && inPlace.some((g) => platformOf(g) === "ps5"), [inPlace]);
+  const platform: PlatformFilter = mixed ? (p.platform ?? "all") : "all";
+  const all = useMemo(() => filterPlatform(inPlace, platform), [inPlace, platform]);
   const shown = useMemo(() => filterGroups(all, p.query), [all, p.query]);
   const open = p.open ? all.find((g) => g.key === p.open) ?? null : null;
   const notes: string[] = [];
@@ -453,6 +537,23 @@ export function LibraryView(p: LibraryViewProps) {
           </button>
         ) : null}
       </div>
+      {p.loaded && (places.length > 2 || mixed) ? (
+        <div className="cw-toolbar cw-libfilter" role="group" aria-label={t("cw_lib_place_pick")}>
+          {places.length > 2 ? (
+            <button type="button" className="cw-focusable cw-button cw-libfilter-place" data-action="lib-place" aria-pressed={place.id !== ALL_PLACES} onClick={() => setPicking(true)}>
+              <MapPin aria-hidden />
+              <span>{placeText(place)}</span>
+            </button>
+          ) : null}
+          {mixed
+            ? PLATFORMS.map((f) => (
+                <button key={f} type="button" className="cw-focusable cw-button" data-action={`lib-platform-${f}`} aria-pressed={platform === f} onClick={() => p.onPlatform?.(f)}>
+                  <span>{f === "all" ? t("cw_lib_platform_all") : platformText(f)}</span>
+                </button>
+              ))
+            : null}
+        </div>
+      ) : null}
       <p className="cw-dim">{p.sources.length > 1 ? t("cw_lib_sources", { n: p.sources.length - 1 }) : t("cw_lib_no_shares")}</p>
       {p.task && !open ? <p className="cw-dim" role="status">{p.task.text}</p> : null}
       {notes.map((n) => (
@@ -467,6 +568,7 @@ export function LibraryView(p: LibraryViewProps) {
       ) : null}
       {body}
       {open ? <Detail g={open} p={p} /> : null}
+      {picking && !open ? <PlacePicker places={places} current={place.id} onPick={(id) => p.onPlace?.(id)} onClose={() => setPicking(false)} /> : null}
     </div>
   );
 }
@@ -670,10 +772,19 @@ export function Library({
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  // Which place and platform are shown: remembered by this browser (#1003).
+  const [view, setView] = useState<LibView>(loadLibView);
+  const changeView = useCallback((next: Partial<LibView>) => {
+    const merged = { ...viewNow.current, ...next };
+    viewNow.current = merged;
+    saveLibView(merged);
+    setView(merged);
+  }, []);
   const [drives, setDrives] = useState<Volume[] | null>(null);
   const live = useRef(true);
   const root = useRef<HTMLDivElement>(null);
   const stopCount = useRef<(() => void) | null>(null);
+  const viewNow = useRef<LibView>(view);
 
   // Opened to scan (a USB drive just connected): start one, unless one is running already.
   useEffect(() => {
@@ -732,6 +843,10 @@ export function Library({
         scans={lib.scans}
         loaded={lib.loaded}
         query={query}
+        place={view.place}
+        platform={view.platform}
+        onPlace={(place) => changeView({ place })}
+        onPlatform={(platform) => changeView({ platform })}
         task={lib.task}
         message={lib.message}
         open={open}

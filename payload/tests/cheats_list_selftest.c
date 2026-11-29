@@ -276,6 +276,19 @@ int main(void) {
     CHECK(cheats_list_build(&c, buf, sizeof buf, &w) == 0);
     CHECK(strstr(buf, "\"enabled\":1") != NULL);
 
+    /* a cheat file named in lower case: its switches are saved under the id in upper case
+     * (cheats.c), and are found there (on a drive that tells the two apart, as the console's does) */
+    clear_files();
+    put(dirs[0], "cusa20003_01.00.json", "x");
+    put(state_dir, "CUSA20003.json", "{\"0\":true,\"2\":true}");
+    CHECK(cheats_list_build(&c, buf, sizeof buf, &w) == 0);
+    CHECK(strstr(buf, "\"enabled\":2") != NULL);
+    {
+        char sp[700];
+        snprintf(sp, sizeof sp, "%s/CUSA20003.json", state_dir);
+        unlink(sp);
+    }
+
     /* invalid UTF-8 names are replaced, so the document parses */
     clear_files();
     put(dirs[0], "CUSA10001_01.00.json", "name=Caf\xE9 \x82\xA0 \xF0\x9F");

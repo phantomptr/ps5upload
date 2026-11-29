@@ -2653,3 +2653,23 @@ button {
 .cw-play-tip-ok {
   margin-inline-start: 0.4rem;
 }
+
+/* ---- Library: which place, which platform (#1003) ---- */
+.cw-libfilter {
+  margin-bottom: 0.2rem;
+}
+/* A long share name is cut, never wider than a phone. */
+.cw-libfilter-place {
+  max-width: 100%;
+  min-width: 0;
+}
+.cw-libfilter-place span,
+.cw-libplace-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cw-libplace-drive {
+  padding-inline-start: 2rem;
+}

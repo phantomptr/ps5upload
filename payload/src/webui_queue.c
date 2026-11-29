@@ -200,8 +200,10 @@ static void install_step(cq_item_t *it, char *reply) {
     char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
     int staged = it->dest[0] != '\0', rc;
     rc = start_install(staged ? it->dest : it->src, staged, job, reply, err);
-    if (rc == 1) cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
-    else if (rc < 0) {
+    if (rc == 1) {
+        /* stopped while it waited for the console: its staged package is not kept for nothing */
+        if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
+    } else if (rc < 0) {
         drop_stage(it);
         cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
     } else
@@ -287,7 +289,7 @@ static void watch(cq_item_t *it, char *reply) {
         if (cut) *cut = '\0';
     }
     if (it->kind == CQ_INSTALL && it->step == 1 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) {
-        cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
+        if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
         return;
     }
     if (it->step == 0) drop_stage(it);
@@ -398,15 +400,23 @@ done:
 }
 
 void webui_queue_cancel(const char *b, size_t n, uint8_t *out, int fd) {
+    cq_item_t *was;
     uint32_t id;
-    int rc;
+    int rc, staged;
     (void)out;
     if (id_of(b, n, &id) != 0) {
         send_err(fd, 400, "bad_id");
         return;
     }
+    /* An install from a share that waits for the console (another install runs) has its package
+     * staged already: removed with it. It was left behind: a whole package on the internal
+     * drive until the helper's next start found it a day old. */
+    was = malloc(sizeof *was);
+    staged = was && cq_get(id, was) && was->state == CQ_PENDING && was->dest[0];
     /* a running item's job is stopped by the runner on its next tick */
     rc = cq_cancel(id, NULL);
+    if (rc == 1 && staged) drop_stage(was);
+    free(was);
     if (rc == 0) send_err(fd, 404, "unknown_item");
     else if (rc < 0) send_err(fd, 409, "ended");
     else {

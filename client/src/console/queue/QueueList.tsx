@@ -43,7 +43,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
   const running = i.state === "running";
   const pos = i.state === "pending" ? linePosition(q, i.id) : 0;
   const pct = running && i.bytes_total > 0 ? Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100)) : null;
-  const act = (fn: () => Promise<void>) => () => void fn().catch(onError);
+  const act = acting(onError);
   return (
     <li className={`cw-task is-${running ? "running" : i.state === "pending" ? "running" : i.state === "done" ? "done" : "failed"}`} data-queue-item={i.id}>
       <div className="cw-focusable cw-task-main" tabIndex={0}>
@@ -89,7 +89,7 @@ export function QueueView({ q, onError }: { q: Queue; onError: (e: unknown) => v
   if (!q.items.length && !q.paused) return null;
   const ended = q.items.some((i) => !unfinished(i));
   const waiting = q.items.some(unfinished);
-  const act = (fn: () => Promise<void>) => () => void fn().catch(onError);
+  const act = acting(onError);
   return (
     <section className="cw-home-section" data-queue="">
       <h2 className="cw-h2">{t("cw_queue_title")}</h2>
@@ -126,13 +126,31 @@ export function QueueView({ q, onError }: { q: Queue; onError: (e: unknown) => v
   );
 }
 
+/** A button's action: the line of the action before it goes first (null), then its own error. */
+const acting = (onError: (e: unknown) => void) => (fn: () => Promise<void>) => () => {
+  onError(null);
+  void fn().catch(onError);
+};
+
+/**
+ * What a failed queue action says, or null for nothing. The item ended or started between the
+ * press and the helper's answer (Remove pressed twice, Move to top on one that just began): the
+ * list already shows that, and it is not a failure. The line used to stay under the queue for
+ * as long as Home was open, over later actions that worked.
+ */
+export function queueActionError(e: unknown): string | null {
+  if (e == null) return null;
+  if (e instanceof ApiError && (e.code === "ended" || e.code === "not_pending" || e.code === "unknown_item")) return null;
+  return filesErrorText(e);
+}
+
 /** Home's queue section, live. */
 export function QueueSection() {
   const { queue } = useQueue();
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      <QueueView q={queue} onError={(e) => setError(filesErrorText(e))} />
+      <QueueView q={queue} onError={(e) => setError(queueActionError(e))} />
       {error ? (
         <p className="cw-field-error" role="alert">
           {error}
