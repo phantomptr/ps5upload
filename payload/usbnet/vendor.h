@@ -40,8 +40,14 @@ struct vnd_counts {
     unsigned long tx_done, rx_done, errors[5];
 };
 void vnd_counts(struct vnd_counts *out);
-/* Room for one frame of at most MAX_FRAME bytes, or NULL if nothing could be
- * sent in time. A pointer returned here must go to vnd_tx_commit. */
+/* Large packets (PS5Upload; off unless asked for, before vnd_start): frames of up to LARGE_FRAME
+ * bytes go out, and received frames carry what the chip says of their checksums. The number of
+ * transfers in flight and their sizes do not change. */
+void vnd_set_large(int on);
+/* The largest bulk OUT transfer the console's USB layer gave (after vnd_open). */
+int vnd_tx_limit(void);
+/* Room for one frame of at most MAX_FRAME bytes (LARGE_FRAME with large packets), or NULL if
+ * nothing could be sent in time. A pointer returned here must go to vnd_tx_commit. */
 uint8_t *vnd_tx_reserve(void);
 void vnd_tx_commit(size_t len);
 /* Control requests and transfers never run at the same time. */
@@ -60,6 +66,16 @@ int vnd_regs_address_matches(const uint8_t mac[6]);
 /* The driver's bring-up without PHY, firmware or power writes. Stops at the first
  * failed request. */
 int vnd_regs_bring_up(const uint8_t mac[6]);
+/* Large packets (PS5Upload; off unless asked for after vnd_regs_attach and before the bring-up,
+ * which then also sets the chip's sizes for LARGE_MTU). vnd_regs_large: whether the chip has
+ * them now. If it did not take them the bring-up goes on with the sizes for 1500, and
+ * vnd_regs_large_why says so ("" otherwise). */
+void vnd_regs_want_large(int on);
+int vnd_regs_large(void);
+const char *vnd_regs_large_why(void);
+/* Back to the sizes for 1500 after a bring-up with large packets, for `why` (a string that
+ * stays). 0, or -1 if the chip kept its large sizes (it then only accepts more than is used). */
+int vnd_regs_small_packets(const char *why);
 /* The filter comes last, once bulk IN is pending. */
 int vnd_regs_open_filter(void);
 /* Says the chip's counters, then stops the MAC. Writes go only where bring-up already

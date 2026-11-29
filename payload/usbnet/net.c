@@ -7,6 +7,8 @@
  * lock per frame. PS5Upload: no web server here (fwd.c serves), a static address, and counters. */
 #include "net.h"
 
+#include "rtl.h"
+
 #include "lwip/autoip.h"
 #include "lwip/dhcp.h"
 #include "lwip/etharp.h"
@@ -28,13 +30,86 @@ static struct link_ops g_link;
 static uint8_t g_mac[6];
 static int g_up, g_static;
 static struct net_counts g_counts; /* rx under the core lock; tx under it too (lwIP outputs there) */
+/* Large packets: set before net_start, read-only after. */
+static int g_large;
+static u16_t g_mtu = 1500;
+static size_t g_frame_max = MAX_FRAME;
+
+void net_set_large(int on)
+{
+    g_large = on != 0;
+    g_mtu = on ? LARGE_MTU : 1500;
+    g_frame_max = on ? LARGE_FRAME : MAX_FRAME;
+}
+
+int net_mtu(void)
+{
+    return g_mtu;
+}
+
+/* Whether the chip's word can stand in for lwIP's TCP/UDP checksum of this frame: the chip says it
+ * checked that kind of packet and found it good, and the frame, read here, is that kind: plain
+ * IPv4, whole (no fragment), with a length that fits the frame. Anything else is verified in
+ * software as always. */
+static int chip_vouches(const struct frame *f)
+{
+    const uint8_t *ip = f->data + 14;
+    size_t header, total;
+
+    if (!f->csum || f->len < 14 + 20) return 0;
+    if (f->data[12] != 0x08 || f->data[13] != 0x00 || (ip[0] >> 4) != 4) return 0;
+    header = (size_t)(ip[0] & 15) * 4;
+    total = (size_t)ip[2] << 8 | ip[3];
+    if (header < 20 || total < header || 14 + total > f->len) return 0;
+    if (((unsigned)ip[6] << 8 | ip[7]) & 0x3fffu) return 0;
+    if (ip[9] == 6) return (f->csum & RTL_CSUM_TCP) != 0;
+    if (ip[9] == 17) return (f->csum & RTL_CSUM_UDP) != 0;
+    return 0;
+}
+
+/* lwIP's LWIP_HOOK_TCP_INPACKET_PCB (lwipopts.h has why): limits the segment size option of an
+ * arriving TCP segment to what the MTU carries, in place, before lwIP reads it. The options are
+ * walked as tcp_parseopt walks them (they may continue in a second buffer, `opt2`), and nothing
+ * else in them is touched. Always lets the segment through. Called under the core lock. */
+int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2)
+{
+#define OPT(i) (*((!opt2 || (i) < opt1len) ? &options[(i)] : &opt2[(i) - opt1len]))
+    unsigned limit = (unsigned)g_mtu - 40, i = 0;
+
+    while (i < optlen) {
+        unsigned kind = OPT(i), length;
+
+        i++;
+        if (kind == 0) break;
+        if (kind == 1) continue;
+        if (i >= optlen) break;
+        length = OPT(i);
+        i++;
+        if (kind == 2) {
+            unsigned mss;
+
+            if (length != 4 || i + 2 > optlen) break;
+            mss = (unsigned)OPT(i) << 8 | OPT(i + 1);
+            if (mss == 0 || mss > limit) {
+                OPT(i) = (unsigned char)(limit >> 8);
+                OPT(i + 1) = (unsigned char)limit;
+            }
+            i += 2;
+            continue;
+        }
+        if (length < 2) break;
+        i += length - 2;
+    }
+    return 0; /* ERR_OK */
+#undef OPT
+}
 
 static err_t link_output(struct netif *netif, struct pbuf *packet)
 {
     uint8_t *slot;
 
     (void)netif;
-    if (packet->tot_len > MAX_FRAME) return ERR_IF;
+    if (packet->tot_len > g_frame_max) return ERR_IF;
     slot = g_link.reserve();
     if (!slot) {
         g_counts.tx_drops++;
@@ -55,7 +130,7 @@ static err_t interface_init(struct netif *netif)
     netif->linkoutput = link_output;
     netif->hwaddr_len = ETH_HWADDR_LEN;
     memcpy(netif->hwaddr, g_mac, ETH_HWADDR_LEN);
-    netif->mtu = 1500;
+    netif->mtu = g_mtu;
     netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
     return ERR_OK;
 }
@@ -91,9 +166,16 @@ void net_frames(const struct frame *frames, int count)
     LOCK_TCPIP_CORE();
     for (i = 0; i < count; i++) {
         struct pbuf *packet;
+        int vouched;
 
         if (!g_up) {
             g_counts.rx_drops++;
+            continue;
+        }
+        /* Larger than the MTU allows (with a VLAN tag's four bytes, which the chip's own limit
+         * also leaves room for): dropped here, never handed on. */
+        if (g_large && frames[i].len > g_frame_max + 4) {
+            g_counts.rx_oversize++;
             continue;
         }
         packet = pbuf_alloc(PBUF_RAW, (u16_t)frames[i].len, PBUF_POOL);
@@ -103,8 +185,16 @@ void net_frames(const struct frame *frames, int count)
         }
         g_counts.rx_frames++;
         g_counts.rx_bytes += frames[i].len;
+        /* The frame is taken in right here, under the core lock, so the switch covers this frame
+         * and no other. Checksums lwIP makes for what it sends are not touched. */
+        vouched = g_large && chip_vouches(&frames[i]);
+        if (vouched) {
+            g_counts.rx_csum_chip++;
+            NETIF_SET_CHECKSUM_CTRL(&g_netif, NETIF_CHECKSUM_ENABLE_ALL & ~(NETIF_CHECKSUM_CHECK_TCP | NETIF_CHECKSUM_CHECK_UDP));
+        }
         if (pbuf_take(packet, frames[i].data, (u16_t)frames[i].len) != ERR_OK || g_netif.input(packet, &g_netif) != ERR_OK)
             pbuf_free(packet);
+        if (vouched) NETIF_SET_CHECKSUM_CTRL(&g_netif, NETIF_CHECKSUM_ENABLE_ALL);
     }
     UNLOCK_TCPIP_CORE();
 }

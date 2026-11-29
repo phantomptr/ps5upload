@@ -51536,7 +51536,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Turn the console's USB network adapter on or off, or set its address (experimental)",
+        "summary": "Turn the console's USB network adapter on or off, set its address, or turn its large packets on or off (experimental)",
         "tags": [
           "console-tools"
         ],

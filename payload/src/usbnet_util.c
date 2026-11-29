@@ -67,6 +67,12 @@ int usbnet_ipv4_ok(const char *s) {
     return *p == '\0';
 }
 
+/* The large packets file (USBNET_LARGE_PATH): on only if it starts with '1'. No file, an empty one
+ * or anything else is off. */
+int usbnet_parse_large(const char *text) {
+    return text && text[0] == '1';
+}
+
 /* Lines: "off" (or "on"), and "ip <a.b.c.d> <mask> <gateway>" with the gateway optional. Anything
  * else is malformed, and the defaults stand. */
 int usbnet_parse_settings(const char *text, int *enabled, char ip[16], char mask[16], char gw[16]) {

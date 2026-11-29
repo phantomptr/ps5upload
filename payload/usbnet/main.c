@@ -57,6 +57,10 @@ static struct {
     struct usbn_link link;
     struct net_lease lease;
     int have_lease;
+    /* large packets: asked for in the key file, read once at the start; in use or not, and why
+     * not, decided by the bring-up; mtu 0 until then */
+    int large_wanted, large, mtu;
+    const char *large_why;
     /* the helper's wishes (config op) */
     int minion, config_changed;
     char static_ip[16], static_mask[16], static_gw[16];
@@ -131,7 +135,8 @@ static void status_json(sj_buf_t *b)
     struct usbn_link link;
     struct net_lease lease;
     const char *state, *why;
-    int have_chip, net_started, have_lease, i;
+    int have_chip, net_started, have_lease, i, large_wanted, large, mtu;
+    const char *large_why;
     enum rtl_chip chip;
     uint16_t product, version;
     long long started;
@@ -148,6 +153,10 @@ static void status_json(sj_buf_t *b)
     have_lease = g.have_lease;
     net_started = g.net_started;
     started = g.started_ms;
+    large_wanted = g.large_wanted;
+    large = g.large;
+    mtu = g.mtu;
+    large_why = g.large_why;
     pthread_mutex_unlock(&g_mu);
     memset(&usb, 0, sizeof usb);
     memset(&net, 0, sizeof net);
@@ -170,6 +179,13 @@ static void status_json(sj_buf_t *b)
            (mono_ms() - started) / 1000, link.changes);
     sj_fmt(b, ",\"rx_frames\":%llu,\"tx_frames\":%llu,\"rx_bytes\":%llu,\"tx_bytes\":%llu,\"rx_drops\":%llu", net.rx_frames,
            net.tx_frames, net.rx_bytes, net.tx_bytes, net.rx_drops + net.tx_drops);
+    /* rx_csum_soft: every frame taken in that the chip did not vouch for (all of them with large
+     * packets off) had its checksums verified by lwIP. */
+    sj_fmt(b, ",\"mtu\":%d,\"large_wanted\":%s,\"large_packets\":%s", mtu, large_wanted ? "true" : "false",
+           large ? "true" : "false");
+    sj_kv_str(b, 1, "large_why", large_why ? large_why : "");
+    sj_fmt(b, ",\"rx_too_large\":%llu,\"rx_csum_chip\":%llu,\"rx_csum_soft\":%llu", net.rx_oversize, net.rx_csum_chip,
+           net.rx_frames - net.rx_csum_chip);
     sj_fmt(b, ",\"usb_errors\":{\"out\":%lu,\"in\":%lu,\"start\":%lu,\"complete\":%lu,\"scan\":%lu}", usb.errors[0], usb.errors[1],
            usb.errors[2], usb.errors[3], usb.errors[4]);
     sj_raw(b, ",\"forwards\":[");
@@ -321,7 +337,8 @@ static int ctl_start(void)
     return rc ? -1 : 0;
 }
 
-/* The key file: the key, then the helper's id of this build. */
+/* The key file: the key, then the helper's id of this build, then what the helper asks of this
+ * run (USBNET_LAUNCH_LARGE: large packets; no third line: nothing, as before there was one). */
 static int read_key(void)
 {
     char text[USBNET_KEY_HEX + 64];
@@ -338,6 +355,9 @@ static int read_key(void)
     g.key[USBNET_KEY_HEX] = '\0';
     nl = strchr(text, '\n');
     if (nl) snprintf(g.elf, sizeof g.elf, "%.*s", (int)strcspn(nl + 1, "\r\n"), nl + 1);
+    nl = nl ? strchr(nl + 1, '\n') : NULL;
+    g.large_wanted = nl && strcspn(nl + 1, "\r\n") == strlen(USBNET_LAUNCH_LARGE) &&
+                     !strncmp(nl + 1, USBNET_LAUNCH_LARGE, strlen(USBNET_LAUNCH_LARGE));
     memset(text, 0, sizeof text);
     return 0;
 }
@@ -494,6 +514,13 @@ static void run_network(void)
         usleep(TICK_MS * 1000);
     }
     say("serving ended: %s", vnd_gone() ? "the adapter was lost" : g_stop_why ? g_stop_why : "asked to stop");
+    if (g.large_wanted) {
+        struct net_counts net;
+
+        net_counts(&net);
+        say("packets: MTU %d, %llu too large and dropped, %llu checksums from the chip, %llu verified here", net_mtu(),
+            net.rx_oversize, net.rx_csum_chip, net.rx_frames - net.rx_csum_chip);
+    }
     set_state(USBNET_ST_STOPPING, vnd_gone() ? "the adapter stopped answering: unplug it and plug it back in" : g_stop_why);
     checkpoint();
     if (forwarding) fwd_stop();
@@ -529,7 +556,8 @@ static void run(struct adapter *a)
     uint16_t version;
     unsigned bulk_in = 0, bulk_out = 0;
     enum rtl_chip chip;
-    int vendor;
+    int vendor, large = 0;
+    const char *large_why = "";
 
     pthread_mutex_lock(&g_mu);
     g.product = a->product;
@@ -577,6 +605,10 @@ static void run(struct adapter *a)
         return;
     }
     vnd_regs_attach(a->fd, chip, version);
+    if (g.large_wanted) {
+        say("large packets asked for (experimental)");
+        vnd_regs_want_large(1);
+    }
     checkpoint();
     if (vnd_regs_bring_up(mac) != 0) {
         say("chip bring-up failed");
@@ -584,6 +616,24 @@ static void run(struct adapter *a)
         return;
     }
     if (vnd_open(a->fd, chip, bulk_in, bulk_out, &hooks) == 0) {
+        /* Large packets only if the chip took them and one fits a transfer the console gives;
+         * otherwise everything below runs as it does without them, and the status says why. */
+        large = vnd_regs_large();
+        large_why = vnd_regs_large_why();
+        if (large && vnd_tx_limit() < (int)(RTL_MAX_TX_HEADER + LARGE_FRAME)) {
+            large = 0;
+            large_why = "the console's USB transfers are too small for large packets";
+            (void)vnd_regs_small_packets(large_why);
+        }
+        vnd_set_large(large);
+        net_set_large(large);
+        pthread_mutex_lock(&g_mu);
+        g.large = large;
+        g.large_why = large_why;
+        g.mtu = net_mtu();
+        pthread_mutex_unlock(&g_mu);
+        if (g.large_wanted)
+            say("large packets %s, MTU %d%s%s", large ? "on" : "not in use", net_mtu(), large_why[0] ? ": " : "", large_why);
         if (net_start(mac, &link) != 0) {
             say("the network stack did not start: errno %d", errno);
             set_state(USBNET_ST_FAILED, "not enough memory for the adapter's network");
@@ -627,6 +677,7 @@ int main(void)
     usbn_log_open();
     g.state = USBNET_ST_STARTING;
     g.why = "";
+    g.large_why = "";
     g.started_ms = g.last_request_ms = mono_ms();
     if (read_key() != 0) {
         say("no key file: exit");

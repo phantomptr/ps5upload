@@ -71,6 +71,55 @@ Read from its source, README, commits and issues (v0.1.0 to 0.3.7, Nov 2026), no
   `/data/ps5upload/usbnet/usbnet.log` (never a MAC address). The helper shows it through the
   `usbnet` method (Settings › This PS5) and Minion's Settings.
 
+## Large packets (experimental, off unless the user turns it on)
+
+A tester with an RTL8159 and an RTL8157 on a PS5 Pro measured a steady 220 MB/s, far under the link
+(#986). The likely cost is work per packet: at an MTU of 1500 that is about 150,000 frames a second
+through one lwIP thread, each with a software checksum. "Large packets" (Settings › This PS5, and
+Minion's Settings) is one switch for two things, and **with it off nothing differs from before**:
+
+- **An MTU of 9000** (`LARGE_MTU`, `frame.h`). The chip gets the five values Linux's r8152 derives
+  from the MTU (`rtl8156_change_mtu`, `r8156_fc_parameter`, `r8153_set_rx_early_size`): the receive
+  size (PLA_RMS 9022), the two pause thresholds, the transmit FIFO's full threshold and the early
+  size, written after the tables' own values and before the MAC is enabled (`packet_sizes` in
+  `vendor_regs.c`). Linux allows these chips 16 KiB; 9000 is what a PC's "Jumbo Packet 9014" and
+  ordinary switches agree on, and it is under this codec's 9216-byte limit.
+- **The chip's receive checksums.** The receive descriptor says whether the chip checked the IPv4
+  header and the TCP or UDP checksum and found them good (`rtl_rx_csum` in `rtl.c`; the bits are
+  the ones Linux's `r8152_rx_csum` and `r8157_rx_csum` read). For such a frame, and only if the
+  frame read here really is an unfragmented IPv4 TCP or UDP packet of that kind, lwIP's TCP/UDP
+  check is skipped (`net.c`, `chip_vouches`). The IPv4 header is still verified in software, and
+  every other frame is verified exactly as before.
+
+What does not change: one bulk OUT transfer in flight, eight bulk IN pending, the transfer sizes,
+the threads and their priorities, and every buffer. A large frame arrives in six of the same
+1600-byte pool buffers a normal frame takes one of, so memory is what it was (`lwipopts.h`).
+
+- **A computer or switch that is not set up for it.** TCP uses the smaller of the two ends' segment
+  sizes, so a computer at 1500 gets 1460-byte segments and works as before (host-tested). The risk
+  that remains is a switch between two large-packet ends that drops large frames: transfers through
+  the adapter then stall, and the engine goes back to the console's own address when the session
+  through the adapter fails. The setting's help text says so.
+- **If the chip does not take the sizes** (a write fails, or the value does not read back), the
+  sizes for 1500 are written back and the run goes on as without the setting; the same if the
+  console's USB layer gives a bulk OUT transfer too small for one large frame. The status then says
+  large packets are not in use and why (`large_error`), and the log has a line.
+- **Changing the setting is a new run.** The sizes are set at bring-up, before a `config` op can
+  arrive, so the helper passes the setting in the key file's third line, and when it changes it
+  stops the daemon cleanly and starts it again (`usbnet.c`, the watcher). The link drops for a few
+  seconds; a transfer through the adapter is cut and goes on over the console's network.
+- **Status**: `mtu`, `large_packets` (the setting), `large_active`, `large_error`, `rx_too_large`
+  (frames dropped as larger than the MTU allows), `rx_csum_chip` (frames taken on the chip's word),
+  `rx_csum_soft` (frames verified in software). node.status's brief carries `mtu` and `large`, the
+  engine keeps the rest for a bug report (`/api/diag/features`), and the helper's log has a
+  `[usbnet] packets:` line per change.
+- **Known cost**: on the RTL8156B and RTL8157 a bulk OUT transfer is 16 KiB (Linux's size, and
+  nothing larger has been sent to them), which holds ten normal frames but one large one. Sending
+  from the console may therefore not gain, or may lose, on those two chips; receiving (uploads to
+  the PS5) is where the gain is expected. The RTL8159's 60 KiB transfer holds six large frames.
+
+None of it has run on a console (see below).
+
 Left out of the reference on purpose: its web file manager, NAS client, PKG install, port forwarding
 for other payloads' ports, FTP rewriting, and its own fallback page (PS5Upload has all of these
 already, on the console's network).
@@ -85,6 +134,16 @@ already, on the console's network).
   time that takes was not measured.
 - What the console does with the USB bus in rest mode.
 
+- Large packets, all of it: that the chips accept the five sizes on a console (Linux writes the same
+  values, but through its own bring-up, which this daemon only follows in part); that the receive
+  descriptor's checksum bits are filled in as on Linux in this configuration (if the chip marked a
+  damaged frame good, lwIP would no longer catch it; AVA1's own hashes would); that a second
+  bring-up right after a stop, which a change of the setting causes, works without a replug; and
+  whether it is faster at all. What a tester should look at first: the log line
+  `large packets on, MTU 9000`, then `rx_csum_chip` growing during an upload while `errors`,
+  `rx_too_large` and the chip's "errors/missed" counters in the log's last lines stay at zero, then
+  a 20 GB upload compared with the same upload with the switch off.
+
 Measured: with no adapter, the helper starts, the status says "none", transfers are unchanged.
 
 ## Build and test
@@ -93,4 +152,9 @@ Measured: with no adapter, the helper starts, the status says "none", transfers 
 Host tests (`make test-payload` at the root): `payload/tests/usbnet_selftest.c` (IDs, descriptors
 from a real adapter, bulk aggregates, register requests, the link debounce, the PROXY line) and
 `payload/tests/usbnet_dhcp_selftest.c` (this lwIP and `net.c` on the host, over a fake link, getting,
-reading back and releasing a DHCP lease, and a static address).
+reading back and releasing a DHCP lease, and a static address),
+`payload/tests/usbnet_regs_selftest.c` (`vendor_regs.c` against a fake chip: every register request
+of a run, byte for byte as before large packets existed, then the five sizes large packets add and
+what happens when the chip refuses them) and `payload/tests/usbnet_tcp_selftest.c` (TCP over the
+fake link with large packets off and on: segment sizes against a 1500 and a 9000 computer, the
+chip's checksum word taken or not, frames that are too large).
