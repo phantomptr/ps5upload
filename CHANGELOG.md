@@ -7,6 +7,21 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Remote Play: a camera that kept turning by itself.** A controller your computer does not recognize is played in the usual layout as a guess. On some of them the right stick's place is taken by a trigger, which rests all the way over, so the camera turned and never stopped; another device your computer lists as a controller could do the same, and your real controller could not stop it. Now such an axis is left out as the right stick after about two seconds. Play › Settings › Controls › Controllers says so and asks you to map the buttons, and shows for each controller what it reports (layout, buttons, each axis), which is also in bug reports. A worn stick that drifts is a different thing: set **Stick dead zones** there.
+- **Minion, games on drives and shares: pick one place, and PS4 or PS5 (#1003).** The library was one list of everything on every drive and share. Under the search there is now a button to show all places, this PS5, one of its drives, or one share (your browser remembers it), and **All / PS4 / PS5** buttons where a place holds both. A game the scan could not tell apart shows under All only.
+- **Minion, installs and copies from a share:**
+  - A big file is read from the share while the last piece is written to the PS5, instead of each waiting for the other, so a copy (and the copy before an install from a share, #1001) loses less time on a slow drive. Dropped connections, Stop and errors behave as before. Not yet timed on a PS5.
+  - A scan no longer forgets games when the share drops while it reads them: the last result is kept and the scan says it failed. It used to save a "complete" list with those games missing.
+  - A folder with more than 65,536 files copies (it was refused as out of memory), up to 100,000.
+  - A leftover of an unfinished copy on a share (`.ps5u-part`) is no longer copied along, where it could take the place of the real file.
+  - Removing a queued install that was waiting for another install to finish also removes the package it had already copied to the PS5.
+- **Minion, small fixes:**
+  - Saves: **Close game** asks first, and warns when friends are in your Play Room, like Home does. It used to close the game on one press.
+  - Saves: switching user no longer shows the last user's save size for a moment.
+  - Home: pressing Allow on the device that is itself asking now says why nothing happened.
+  - Queue: an error line under the queue goes away with your next action, and "already finished" is no longer shown as an error.
+  - Clean up: a scan you stopped no longer says "Nothing to clean up" or offers its half list for removal.
+  - Cheats: a cheat file named in lower case shows how many cheats are on.
+  - Shell: `cp -r` of a folder into itself by a short name (`cp -r /data/x copy` typed inside `/data/x`) is refused instead of filling the drive, and `mv` onto a link to the same file is refused instead of emptying it.
 - **Minion, games on drives and shares (#1001):**
   - An update or add-on kept in a subfolder of a game's folder is found now. The scan stopped six folders down, so a package seven folders into a share was missing and nothing said so. It now looks twelve folders down, and tells you when a share has folders deeper than that.
   - A game, its update and its add-ons are each listed under "What's here" as Game, Update or Add-on with their version. An update kept in a "backport" folder is shown as an update (with a Backport tag), not as a second copy of the game.

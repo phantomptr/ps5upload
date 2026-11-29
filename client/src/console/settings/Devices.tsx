@@ -142,10 +142,35 @@ export function DeviceAsks({
   );
 }
 
+/** Home's asks with why an answer was refused (Allow pressed on the very device that asks): Home
+ *  showed nothing, and the ask just stayed. */
+export function HomeDeviceAsksView({
+  asks,
+  busy,
+  err,
+  onAnswer,
+}: {
+  asks: ConsoleAsk[];
+  busy: boolean;
+  err: string | null;
+  onAnswer: (op: "allow" | "decline", id: string) => void;
+}) {
+  return (
+    <>
+      <DeviceAsks asks={asks} busy={busy} onAnswer={onAnswer} />
+      {err ? (
+        <p className="cw-msg is-error" role="alert" data-dev-error>
+          {err}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** Home's copy of the asks: someone at the TV sees them without opening Settings. */
 export function HomeDeviceAsks() {
-  const { mesh, busy, run } = useConsoleMesh();
-  return <DeviceAsks asks={mesh?.asks || []} busy={busy} onAnswer={(op, id) => void run(op, id)} />;
+  const { mesh, busy, err, run } = useConsoleMesh();
+  return <HomeDeviceAsksView asks={mesh?.asks || []} busy={busy} err={err} onAnswer={(op, id) => void run(op, id)} />;
 }
 
 /**

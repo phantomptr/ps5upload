@@ -150,10 +150,12 @@ export function SaveSyncCard({
       </div>
       <p className="cw-dim">{t("cw_sync_hint")}</p>
       <ul className="cw-sync-list">
-        {lines.map(({ game: g }) => {
+        {lines.map(({ game: g, entry }, n) => {
           const why = reasonText(g);
+          // Two apps (a PC and a phone) can keep the same game in step with the same console: the
+          // row's key names the app too, and its place, so no two rows ever share one.
           return (
-            <li key={`${g.title_id}|${g.other}`} className="cw-sync-item" data-sync-title={g.title_id}>
+            <li key={`${entry.device}|${g.title_id}|${g.other}|${n}`} className="cw-sync-item" data-sync-title={g.title_id}>
               <div>
                 <span className="cw-sync-name">{names.get(g.title_id) || g.title_id}</span>
                 <span className={`cw-tag${g.state === "in_step" ? " is-on" : ""}`}>{badgeText(g)}</span>

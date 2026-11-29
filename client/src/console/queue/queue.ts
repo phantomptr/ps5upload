@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, call } from "../api";
 import { latestOnly } from "../ui/latest";
-import { pollWhileVisible } from "../ui/visiblePoll";
+import { pollWhileSignedIn } from "../ui/tokenPoll";
 
 export type QueueKind = "copy" | "install";
 export type QueueState = "pending" | "running" | "done" | "failed" | "cancelled";
@@ -179,7 +179,7 @@ function schedule(): void {
   stopPoll?.();
   pollMs = want;
   let first = true;
-  stopPoll = pollWhileVisible(() => {
+  stopPoll = pollWhileSignedIn(() => {
     // pollWhileVisible runs at once: the read that scheduled this one just happened.
     if (first) {
       first = false;
