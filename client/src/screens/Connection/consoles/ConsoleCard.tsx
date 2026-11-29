@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 
 import { Badge, Button, OverflowMenu } from "../../../components";
-import { useConfirm, usePrompt } from "../../../components/ConfirmDialog";
+import { usePrompt } from "../../../components/ConfirmDialog";
+import { useRemoveConsole } from "../../../lib/useRemoveConsole";
 import { useTr, type Translator } from "../../../state/lang";
 import { useHostRuntime, useConnectionStore } from "../../../state/connection";
 import { useRosterStore, type PS5Profile } from "../../../state/roster";
@@ -703,7 +704,6 @@ export function ConsoleCard({
   const runtime = useHostRuntime(host);
   const rename = useRosterStore((s) => s.rename);
   const setNotes = useRosterStore((s) => s.setNotes);
-  const remove = useRosterStore((s) => s.remove);
   const updateHost = useRosterStore((s) => s.updateHost);
   const stopped = useHelperStopped(host);
   const send = useHelperSendStore((st) => helperSendFor(st, host));
@@ -712,7 +712,7 @@ export function ConsoleCard({
   const mesh = useMeshStore((s) => meshFor(s, host));
   const wake = useConsoleWake(host);
   const { guard, dialog: guardDialog } = useHelperReplaceGuard();
-  const { confirm, dialog: confirmDialog } = useConfirm();
+  const { askRemove, dialog: confirmDialog } = useRemoveConsole();
   const { prompt, dialog: promptDialog } = usePrompt();
   const [tst, setTst] = useState<TailnetStatus | null>(null);
   const [tsBusy, setTsBusy] = useState(false);
@@ -841,19 +841,7 @@ export function ConsoleCard({
           });
           if (notes !== null) setNotes(profile.id, notes);
         }}
-        onRemove={async () => {
-          const ok = await confirm({
-            title: tr("roster_remove_title", { name: profile.name }, `Remove "${profile.name}"?`),
-            message: tr(
-              "roster_remove_body",
-              undefined,
-              "Profile and notes are deleted from this app. The PS5 itself isn't touched.",
-            ),
-            destructive: true,
-            confirmLabel: tr("remove", undefined, "Remove"),
-          });
-          if (ok) remove(profile.id);
-        }}
+        onRemove={() => void askRemove(profile)}
         onSaveHome={(v) => updateHost(profile.id, v)}
         onTsSwitch={(on) => void ts(() => tailnetOp(host, on ? "enable" : "disable"))}
         onTsTest={() => {

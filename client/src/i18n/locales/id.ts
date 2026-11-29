@@ -10231,6 +10231,15 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "profile.np.slot_warn": "{user} adalah akun {slot}, bukan akun pertama PS5 ini. Alat masuk juga menulis pengaturannya ke akun 1 ({first}), dan di PS5 tempat ini pernah dicoba, {user} hilang setelah mulai ulang. Lebih aman: bermain sebagai pengguna pertama PS5 dan siapkan pengguna itu. Salinan pengaturan kedua akun disimpan lebih dulu, jadi Batalkan masuk mengembalikannya.",
 "profile.np.sent_verified": "np-fake-signin sudah berjalan, dan data masuknya ada di PS5 (sudah dibaca kembali). Mulai ulang PS5 sekarang: PS5 baru memakainya setelah dimulai ulang. Lalu jalankan jailbreak dan kirim helper lagi.",
 "profile.np.sent_unverified": "np-fake-signin sudah dikirim, tetapi data masuknya tidak muncul di PS5 ({facts}). Mungkin ia berhenti: lihat pesannya di layar PS5, pastikan {user} adalah pengguna yang masuk di sana, lalu coba sekali lagi. Jika tetap sama, simpan laporan di halaman Laporan bug.",
+"screenshots_bulk_convert": "Konversi {n} ke PNG",
+"screenshots_bulk_download_hint": "Mengunduh file apa adanya seperti di PS5. Tangkapan layar HDR tetap berupa file .jxr, yang tidak bisa dibuka kebanyakan aplikasi: gunakan Konversi untuk PNG.",
+"screenshots_bulk_done": "{n} diunduh.",
+"screenshots_bulk_done_converted": "{ok} diunduh, {converted} dikonversi ke PNG.",
+"screenshots_bulk_partial_converted": "{ok} diunduh, {converted} dikonversi ke PNG; {failed} gagal. Yang gagal tetap terpilih untuk dicoba lagi.",
+"console_tab_move_left": "Pindahkan ke kiri",
+"console_tab_move_right": "Pindahkan ke kanan",
+"console_tab_menu": "Opsi untuk {name}",
+"err_save_open_close_first": "Masih ada save yang terbuka di PS5. Save itu dibuka dengan tombol \"{open}\" di layar {screen} dan belum ditutup. Untuk menutupnya, buka {screen} lalu tekan \"{close}\" pada bilah di bagian atas halaman. Setelah itu coba lagi.",
 };
 
 export default id;

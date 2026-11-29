@@ -10176,6 +10176,15 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "profile.np.slot_warn": "{user} è l'account {slot}, non il primo account di questa PS5. Lo strumento di accesso scrive le sue impostazioni anche sull'account 1 ({first}), e su una PS5 dove è stato provato, {user} era sparito dopo il riavvio. Più sicuro: gioca con il primo utente della PS5 e configura quello. Prima viene salvata una copia delle impostazioni di entrambi gli account, quindi Annulla accesso le ripristina.",
 "profile.np.sent_verified": "np-fake-signin è stato eseguito e i suoi dati di accesso sono sulla PS5 (riletti). Riavvia la PS5 adesso: la PS5 li usa solo dopo un riavvio. Poi esegui il tuo jailbreak e invia di nuovo l'helper.",
 "profile.np.sent_unverified": "np-fake-signin è stato inviato, ma i suoi dati di accesso non sono comparsi sulla PS5 ({facts}). Potrebbe essersi fermato: guarda il suo messaggio sullo schermo della PS5, controlla che {user} sia l'utente connesso e riprova una volta. Se è uguale, salva una segnalazione dalla pagina Segnalazione bug.",
+"screenshots_bulk_convert": "Converti {n} in PNG",
+"screenshots_bulk_download_hint": "Scarica i file così come sono sulla PS5. Gli screenshot HDR restano file .jxr, che la maggior parte delle app non sa aprire: usa Converti per avere dei PNG.",
+"screenshots_bulk_done": "{n} scaricati.",
+"screenshots_bulk_done_converted": "{ok} scaricati, {converted} convertiti in PNG.",
+"screenshots_bulk_partial_converted": "{ok} scaricati, {converted} convertiti in PNG; {failed} non riusciti. Quelli non riusciti restano selezionati per riprovare.",
+"console_tab_move_left": "Sposta a sinistra",
+"console_tab_move_right": "Sposta a destra",
+"console_tab_menu": "Opzioni di {name}",
+"err_save_open_close_first": "Sulla PS5 c'è ancora un salvataggio aperto. È stato aperto con il pulsante \"{open}\" nella schermata {screen} e non è stato chiuso. Per chiuderlo, vai su {screen} e premi \"{close}\" nella barra in cima alla pagina. Poi riprova.",
 };
 
 export default it;

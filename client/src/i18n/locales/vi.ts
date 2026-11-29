@@ -10224,6 +10224,15 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "profile.np.slot_warn": "{user} là tài khoản {slot}, không phải tài khoản đầu tiên của PS5 này. Công cụ đăng nhập còn ghi cài đặt của nó vào tài khoản 1 ({first}), và trên một PS5 đã thử cách này, {user} đã biến mất sau khi khởi động lại. An toàn hơn: chơi bằng người dùng đầu tiên của PS5 và thiết lập người dùng đó. Bản sao cài đặt của cả hai tài khoản được giữ lại trước, nên Hoàn tác đăng nhập sẽ đưa chúng trở lại.",
 "profile.np.sent_verified": "np-fake-signin đã chạy và dữ liệu đăng nhập của nó đã có trên PS5 (đã đọc lại). Hãy khởi động lại PS5 ngay: PS5 chỉ dùng nó sau khi khởi động lại. Sau đó chạy jailbreak và gửi lại trình trợ giúp.",
 "profile.np.sent_unverified": "np-fake-signin đã được gửi, nhưng dữ liệu đăng nhập của nó không xuất hiện trên PS5 ({facts}). Có thể nó đã dừng: hãy xem thông báo của nó trên màn hình PS5, bảo đảm {user} là người dùng đang đăng nhập ở đó rồi thử thêm một lần. Nếu vẫn vậy, hãy lưu một báo lỗi ở trang Báo lỗi.",
+"screenshots_bulk_convert": "Chuyển {n} sang PNG",
+"screenshots_bulk_download_hint": "Tải các tệp đúng như trên PS5. Ảnh chụp màn hình HDR vẫn là tệp .jxr mà hầu hết ứng dụng không mở được: hãy dùng Chuyển đổi để có PNG.",
+"screenshots_bulk_done": "Đã tải {n}.",
+"screenshots_bulk_done_converted": "Đã tải {ok}, đã chuyển {converted} sang PNG.",
+"screenshots_bulk_partial_converted": "Đã tải {ok}, đã chuyển {converted} sang PNG; {failed} thất bại. Các mục lỗi vẫn được chọn để thử lại.",
+"console_tab_move_left": "Chuyển sang trái",
+"console_tab_move_right": "Chuyển sang phải",
+"console_tab_menu": "Tùy chọn cho {name}",
+"err_save_open_close_first": "Vẫn còn một bản lưu đang mở trên PS5. Nó được mở bằng nút \"{open}\" trên màn hình {screen} và chưa được đóng. Để đóng, hãy vào {screen} rồi nhấn \"{close}\" trên thanh ở đầu trang. Sau đó thử lại.",
 };
 
 export default vi;

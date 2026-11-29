@@ -136,6 +136,19 @@ export function humanizePs5Error(
   if (/register_system_title/.test(raw)) return te("err_register_system_title");
   if (/register_title_id_unsafe/.test(raw)) return te("err_register_title_id_unsafe");
 
+  // ─── A save left open on the Save Data screen ───────────────────────
+  // The engine refuses to copy, share or restore a save while one is open on the console
+  // (save_copy.rs OPEN_ERROR, save_backup.rs SAVE_OPEN_ERROR): "A save is open in Save Data.
+  // Close it first." Nobody knew what was open or where to close it. The names are the screen's
+  // and the button's own, in the language shown.
+  if (/A save is open in Save Data/i.test(raw)) {
+    return te("err_save_open_close_first", {
+      screen: te("saves_title"),
+      close: te("saves_close"),
+      open: te("saves_open_v2"),
+    });
+  }
+
   // ─── Remote Play pairing ───────────────────────────────────────────
   // The console refused the registration with "a pairing is pending" (rp_regist.rs), also when
   // Enable Remote Play on its own screen is not on, whatever the registry says: unpairing and

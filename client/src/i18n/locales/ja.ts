@@ -10241,6 +10241,15 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "profile.np.slot_warn": "{user} はこの PS5 の最初のアカウントではなく、アカウント {slot} です。サインインツールはアカウント 1（{first}）にも設定を書き込み、これを試した PS5 では再起動後に {user} がいなくなりました。より安全な方法：PS5 の最初のユーザーで遊び、そちらを設定してください。先に両方のアカウントの設定のコピーを保存するので、「サインインを元に戻す」で元に戻せます。",
 "profile.np.sent_verified": "np-fake-signin を実行し、そのサインインデータが PS5 にあることを読み戻して確認しました。今すぐ PS5 を再起動してください。PS5 が使い始めるのは再起動の後です。その後ジェイルブレイクを実行し、ヘルパーを送り直してください。",
 "profile.np.sent_unverified": "np-fake-signin を送りましたが、そのサインインデータは PS5 に現れませんでした（{facts}）。途中で止まった可能性があります。PS5 の画面に出たメッセージを確認し、PS5 でサインインしているユーザーが {user} であることを確かめて、もう一度試してください。同じ場合は、バグレポートのページでレポートを保存してください。",
+"screenshots_bulk_convert": "{n} 件を PNG に変換",
+"screenshots_bulk_download_hint": "PS5 上のファイルをそのままダウンロードします。HDR のスクリーンショットは .jxr ファイルのままで、ほとんどのアプリでは開けません。PNG にするには「変換」を使ってください。",
+"screenshots_bulk_done": "{n} 件をダウンロードしました。",
+"screenshots_bulk_done_converted": "{ok} 件をダウンロードし、{converted} 件を PNG に変換しました。",
+"screenshots_bulk_partial_converted": "{ok} 件をダウンロードし、{converted} 件を PNG に変換しました。{failed} 件が失敗しました。失敗した項目は再試行のため選択されたままです。",
+"console_tab_move_left": "左へ移動",
+"console_tab_move_right": "右へ移動",
+"console_tab_menu": "{name} のオプション",
+"err_save_open_close_first": "PS5 でセーブデータが開いたままになっています。{screen} 画面の「{open}」ボタンで開かれ、まだ閉じられていません。閉じるには {screen} を開き、ページ上部のバーにある「{close}」を押してください。そのあとでもう一度お試しください。",
 };
 
 export default ja;

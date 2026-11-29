@@ -10239,6 +10239,15 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "profile.np.slot_warn": "{user}은(는) 이 PS5의 첫 번째 계정이 아니라 계정 {slot}입니다. 로그인 도구는 계정 1({first})에도 설정을 기록하며, 이렇게 해 본 PS5에서는 다시 시작한 뒤 {user}이(가) 사라졌습니다. 더 안전한 방법: PS5의 첫 번째 사용자로 플레이하고 그 사용자를 설정하세요. 먼저 두 계정 설정의 사본을 보관하므로 '로그인 되돌리기'로 되돌릴 수 있습니다.",
 "profile.np.sent_verified": "np-fake-signin이 실행되었고 그 로그인 데이터가 PS5에 있습니다(다시 읽어 확인). 지금 PS5를 다시 시작하세요. PS5는 다시 시작한 뒤에야 이를 사용합니다. 그런 다음 탈옥을 실행하고 헬퍼를 다시 보내세요.",
 "profile.np.sent_unverified": "np-fake-signin을 보냈지만 그 로그인 데이터가 PS5에 나타나지 않았습니다({facts}). 중간에 멈췄을 수 있습니다. PS5 화면에 표시된 메시지를 확인하고, PS5에 로그인된 사용자가 {user}인지 확인한 뒤 한 번 더 시도하세요. 그래도 같으면 버그 신고 페이지에서 신고를 저장하세요.",
+"screenshots_bulk_convert": "{n}개를 PNG로 변환",
+"screenshots_bulk_download_hint": "PS5에 있는 파일을 그대로 다운로드합니다. HDR 스크린샷은 대부분의 앱에서 열 수 없는 .jxr 파일로 남습니다. PNG가 필요하면 변환을 사용하세요.",
+"screenshots_bulk_done": "{n}개를 다운로드했습니다.",
+"screenshots_bulk_done_converted": "{ok}개를 다운로드하고 {converted}개를 PNG로 변환했습니다.",
+"screenshots_bulk_partial_converted": "{ok}개를 다운로드하고 {converted}개를 PNG로 변환했습니다. {failed}개 실패. 실패한 항목은 재시도를 위해 선택된 상태로 둡니다.",
+"console_tab_move_left": "왼쪽으로 이동",
+"console_tab_move_right": "오른쪽으로 이동",
+"console_tab_menu": "{name} 옵션",
+"err_save_open_close_first": "PS5에 세이브가 아직 열려 있습니다. {screen} 화면의 \"{open}\" 버튼으로 열린 뒤 닫히지 않았습니다. 닫으려면 {screen}(으)로 가서 페이지 맨 위 막대의 \"{close}\"을(를) 누르세요. 그런 다음 다시 시도하세요.",
 };
 
 export default ko;
