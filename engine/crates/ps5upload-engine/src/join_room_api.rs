@@ -1553,6 +1553,7 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
                     | "near"
                     | "me"
                     | "page"
+                    | "net"
             ) && kv.len() <= 300 // a 32-character search, percent-encoded (CJK: 9 bytes each)
         })
         .collect();

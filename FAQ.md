@@ -376,8 +376,9 @@ link carries your app's fingerprint, so it can only ever reach you. Most home ro
 are; where yours allows it, the app opens a port on it while an invite is open (UPnP / NAT-PMP /
 PCP). Some strict
 networks (some offices, schools and mobile carriers) can't connect directly, and nothing relays the
-game: the room then says **Couldn't connect from their network**, and Tailscale is the way that
-always gets through. How smooth it is depends on both connections' upload speed (take 720p if it
+game: the room then says **Couldn't connect from their network** with the reason when it can tell
+(13.0.8), and Tailscale is the way that always gets through. "A friend can't connect to my room.
+What can I do?" has the steps. How smooth it is depends on both connections' upload speed (take 720p if it
 stutters). **Settings › App › Play Room** has the hub address, the router port and the other
 options; **Invites work: Only on my Wi-Fi** keeps links to your Wi-Fi (and your Tailscale network).
 
@@ -3676,7 +3677,9 @@ ping to it (**about … ms** from where you both are, **last time … ms**, or *
 **Details** shows who's playing, the game, the stream's quality, how long it's been going, and
 whether your connection can carry the stream; the host decides what it shows. Sort by **Best for
 you**, **Lowest latency**, **Game**, **Most players**, **Has space** or **Newest**, search a game, and
-filter by **No password**, **Works with my version**, **Near me** and language. **Ask to join**
+filter by **No password**, **Works with my version**, **Near me** and language (and, in the app
+when your own router is strict, **Works with my connection**: see "A friend can't connect to my
+room"). **Ask to join**
 sends your name (and the password, if needed); the host lets you in. **Hide this host** takes a
 host's rooms out of your list. A room needs PS5Upload 13.0.0 or newer on both sides, and the card
 says when one side has to update. Got an invite instead? **Join with a code/link**.
@@ -3722,6 +3725,65 @@ one in use stops answering or another stays clearly better ("Now playing over Ta
 your place. The host sees each player's way, word and delay, for example "Home network · Good ·
 12 ms". Over the internet nothing relays the game: when two networks can't reach each other, it
 says **Couldn't connect from their network**.
+
+**Q: A friend can't connect to my room. What can I do?**
+Over the internet the game goes straight between your computer and your friend's device. Nothing
+relays it, so the two networks have to let that connection through. When they don't, the room and
+your friend's page say why when they can tell (13.0.8): this network blocks the kind of connection
+games need, both routers are strict, a firewall on the computer, and so on. What to check, in
+order:
+
+1. **Run the connection check.** **Settings › App › Play Room › Connection check › Check my
+   connection** (it also runs by itself when a room opens). It says one word:
+   - **Open**: a port is open to the internet; anyone can connect.
+   - **Moderate**: most friends can connect; a friend behind a strict router can't.
+   - **Strict**: your router gives each connection a different address or port; only friends with
+     an open port can connect.
+   - **Not known**: the test servers didn't answer (or only one did, which isn't enough to tell
+     Moderate from Strict).
+
+   Under it: whether your router opens ports by itself, whether IPv6 works, what this computer's
+   firewall does with PS5Upload, and the port in use. The check only looks; it changes nothing on
+   your router or computer.
+2. **Turn on UPnP on your router** (some routers call it NAT-PMP or PCP), and leave **Open a port
+   on my router automatically (UPnP)** on in Settings › App › Play Room. PS5Upload asks for one
+   UDP port only while a room or an invite is open, and gives it back when the room closes or the
+   app quits.
+3. **Or forward the port by hand.** Settings › App › Play Room shows **Port for friends on other
+   networks (UDP)**; it stays the same every time. In your router's settings, forward that **UDP**
+   port to this computer, with the same number outside and inside. Run the check again: it says
+   Open when it can see the forward work (some routers can't be tested from inside your own
+   network; the forward still works for friends). Only this UDP port: never forward the app's own
+   page (port 19113), which has no password.
+4. **IPv6.** When you and your friend both have it, the connection uses it and the address your
+   provider shares between customers no longer matters. There is nothing to set up in the app; the
+   check says whether IPv6 works here. Where your router supports PCP, PS5Upload asks it to let the
+   game's port in over IPv6 while a room is open.
+5. **This computer's firewall.** The check says when it blocks PS5Upload or has no rule for it,
+   and names the program to allow (`ps5upload-engine`) and the UDP port. On Windows this is usually
+   the "allow this app?" question answered with Cancel: open **Windows Security › Firewall & network
+   protection › Allow an app through firewall** and tick PS5Upload's engine for the kind of network
+   you're on (Private or Public). On a Mac: **System Settings › Network › Firewall › Options**.
+   PS5Upload doesn't change these rules by itself.
+6. **Your provider shares your address** (the check says "Your router has no public address of
+   its own"). Opening or forwarding a port can't help then. IPv6 or Tailscale can.
+7. **Mobile data, office, school and hotel networks** are often strict, and some block the kind of
+   connection games need altogether ("This network blocks…"). A friend there can try another Wi-Fi;
+   on mobile data, IPv6 often works when you have it too.
+
+**One open side is enough.** A friend who joins with the PS5Upload app (or PS5Upload Play through
+the PS5Upload on their own network) has their router asked for a port too (13.0.8), so they can
+reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser
+can't do that part: a web page isn't allowed to ask the router.
+
+**When both sides are strict**, nothing above gets through. Tailscale does: you run the Tailscale
+app on the computer that hosts, your friend runs it on the device that joins, both in one
+Tailscale network. Send the same invite link again; it takes Tailscale by itself, and the player
+shows as **Tailscale**.
+
+**Looking for a room to join?** In the app, when your own check says Strict, the Rooms list shows
+**Works with my connection**: it keeps only rooms whose host is Open. A room's Details say
+**Host's connection** (Open, Moderate, Strict, or Not known for a host on an older version).
 
 **Q: What's the easiest way for a friend to join?**
 Most ways need no typing (13.0.0):

@@ -20,13 +20,13 @@
 // they all reach the same engine).
 
 import type { InternetInvite, TrackMedia } from "../lib/joinProtocol";
-import { netFailure } from "../lib/joinProtocol";
+import { isNoDirect, netFailure } from "../lib/joinProtocol";
 import type { NetPath } from "./netPath";
 import type { JoinSocket, JoinTransport, RtcTransportOptions } from "./rtcTransport";
 
 /** How a try connects: WebRTC signalled on the host's Wi-Fi, tailnet or the hub, or the plain
  *  WebSocket. */
-export type SignalVia = "lan" | "tailscale" | "hub" | "socket";
+export type SignalVia = "lan" | "tailscale" | "hub" | "bridge" | "socket";
 
 export interface PathTry {
   via: SignalVia;
@@ -41,6 +41,9 @@ export interface PathTry {
 export const LOCAL_HEAD_START_MS = 300;
 /** The plain socket starts this long after the WebRTC tries (sooner when they have all failed). */
 export const SOCKET_AFTER_MS = 3000;
+/** The app's own engine (`bridge`) is tried only once the hub's try found no direct path: this
+ *  is longer than that try can take, so in practice it starts the moment the try fails. */
+export const BRIDGE_AFTER_MS = 20_000;
 
 /** What the race exposes beyond a WebSocket (the session reads them when joined). */
 export interface RaceSocket extends JoinSocket {
@@ -79,6 +82,9 @@ export interface TryPlan {
   rtcMake: (inv: InternetInvite, o: Pick<RtcTransportOptions, "signalUrl" | "lan">) => JoinTransport;
   /** The plain WebSocket to `url`. */
   socket: (url: string) => JoinSocket;
+  /** The apps only: one try through this app's own engine (join/bridgeSocket), which can ask its
+   *  router for a port where a web view cannot. Tried when the hub's try found no direct path. */
+  bridge?: (inv: InternetInvite) => JoinSocket;
 }
 
 /** The ways to try, best first: WebRTC signalled on the host's Wi-Fi and tailnet pages (an
@@ -101,6 +107,11 @@ export function joinTries(p: TryPlan): PathTry[] {
       const H = p.rtcMake(p.net, {});
       out.push({ via: "hub", make: () => new H("") as unknown as JoinSocket, pinned: true });
     }
+  }
+  if (p.net && p.bridge) {
+    const { net, bridge } = p;
+    // Checked against the link's fingerprint by the engine, as the hub's try is by this page.
+    out.push({ via: "bridge", make: () => bridge(net), pinned: true });
   }
   const ws = p.lan ? socketBeside(p.lan, "api/join/ws") : null;
   if (ws) {
@@ -126,12 +137,14 @@ export function startPlan(
   last: SignalVia | null,
   headStart = LOCAL_HEAD_START_MS,
   socketAfter = SOCKET_AFTER_MS,
+  bridgeAfter = BRIDGE_AFTER_MS,
 ): number[] {
   const hasLocal = tries.some((v) => v === "lan" || v === "tailscale");
   const hasRtc = tries.some((v) => v !== "socket");
   return tries.map((v) => {
     if (v === last) return 0;
     if (v === "hub" && hasLocal) return headStart;
+    if (v === "bridge") return tries.some((t) => t === "hub") ? bridgeAfter : 0;
     if (v === "socket" && hasRtc) return socketAfter;
     return 0;
   });
@@ -143,9 +156,13 @@ export function startPlan(
  *  final on its own (a device at that address that is not the host's engine, or one pretending to
  *  be, only fails its own try). */
 export function finalClose(closes: ReadonlyArray<{ via: SignalVia; e: CloseEvent }>): CloseEvent | null {
+  // The app's own engine tried too and knows why no path was found (it knows this side's router,
+  // which the page does not): its reason is the better one.
+  const bridge = closes.find((c) => c.via === "bridge" && (netFailure(c.e) ?? "").startsWith("nd_"));
+  if (bridge) return bridge.e;
   const hub = closes.find((c) => c.via === "hub");
   const further = closes.find(
-    (c) => (c.via === "lan" || c.via === "tailscale") && ["no_direct", "net_full", "offer"].includes(netFailure(c.e) ?? ""),
+    (c) => (c.via === "lan" || c.via === "tailscale") && (isNoDirect(netFailure(c.e)) || ["net_full", "offer"].includes(netFailure(c.e) ?? "")),
   );
   if (hub && (netFailure(hub.e) !== "no_hub" || !further)) return hub.e;
   if (further) return further.e;
@@ -269,6 +286,12 @@ export function raceTransport(tries: () => PathTry[], o: RaceOptions): JoinTrans
       if (this.pinned.has(via) && netFailure(e) === "mismatch") {
         for (const w of this.waiting.filter((x) => x.via === "socket")) clearTimeout(w.timer);
         this.waiting = this.waiting.filter((x) => x.via !== "socket");
+      }
+      // The app's engine is worth a try only when the hub's try found no direct path: a room
+      // that is gone, full or not the link's would fail there the same way.
+      if (via === "hub" && !isNoDirect(netFailure(e))) {
+        for (const w of this.waiting.filter((x) => x.via === "bridge")) clearTimeout(w.timer);
+        this.waiting = this.waiting.filter((x) => x.via !== "bridge");
       }
       // Nothing left trying: the next waiting one now, rather than at its time.
       if (!this.live.length && this.waiting.length) {

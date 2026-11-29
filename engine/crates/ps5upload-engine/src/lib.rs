@@ -13926,6 +13926,9 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         )
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            // Ports this engine holds open on the router (Play Rooms over the internet) are
+            // given back now, while the connections drain.
+            tokio::spawn(join_net::nat::release_all());
             // An open MCP subscription would hold the drain up for as long as its client stays.
             mcp_state.begin_shutdown();
             spawn_drain_ceiling();
@@ -13937,10 +13940,13 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     } else {
         serve_rebindable(&bind, listener, app, async move {
             shutdown_signal().await;
+            tokio::spawn(join_net::nat::release_all());
             mcp_state.begin_shutdown();
         })
         .await
     };
+    // Whatever is still held on the router goes before the process does (nothing held: at once).
+    join_net::nat::release_all().await;
     let running = running_job_count(&jobs_at_stop);
     if cfg.exit_on_error {
         let unsaved = tokio::task::spawn_blocking(|| {
@@ -14744,6 +14750,8 @@ fn build_app_and_mcp(
         // and what the host and an agent read about each guest's way.
         .route("/api/join/probe", get(join_route::probe))
         .route("/api/join/routes", get(join::routes))
+        // The connection check for internet play (join_net/netcheck.rs): read-only.
+        .route("/api/join/netcheck", get(join_net::netcheck::route))
         .route("/api/join", get(join::get_state))
         .route("/api/join/open", post(join::open))
         .route("/api/join/close", post(join::close))
@@ -15736,6 +15744,7 @@ mod loopback_guard_tests {
             "/api/join/voice",
             "/api/join/relay",
             "/api/join/routes",
+            "/api/join/netcheck",
             "/api/join/probe/x",
             "/api/join/ws/x",
             "/api/join/wsx",

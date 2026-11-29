@@ -231,6 +231,114 @@ foreach ($n in 'Domain', 'Private', 'Public') {{ $fw[$n] = ([string](Get-NetFire
     )
 }
 
+/// The probe for Play Rooms' connection check (join_net/netcheck.rs): every enabled inbound rule
+/// for `exe` with its action, profiles and protocol, whether the firewall is on per profile, and
+/// the category of each network this computer is on. It only reads.
+pub(crate) fn udp_probe_script(exe: &str) -> String {
+    format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+$exe = {exe}
+$rules = @(Get-NetFirewallApplicationFilter -Program $exe | Get-NetFirewallRule | Where-Object {{ $_.Direction -eq 'Inbound' -and [string]$_.Enabled -eq 'True' }} | ForEach-Object {{
+  $pf = $_ | Get-NetFirewallPortFilter
+  [pscustomobject]@{{ action = [string]$_.Action; profile = [string]$_.Profile; proto = [string]$pf.Protocol }}
+}})
+$fw = @{{}}
+foreach ($n in 'Domain', 'Private', 'Public') {{ $fw[$n] = ([string](Get-NetFirewallProfile -Name $n).Enabled -eq 'True') }}
+$cats = @(Get-NetConnectionProfile | ForEach-Object {{ [string]$_.NetworkCategory }})
+[pscustomobject]@{{ rules = $rules; firewall = $fw; categories = $cats }} | ConvertTo-Json -Depth 4 -Compress"#,
+        exe = ps_quote(exe),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct UdpRule {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    profile: String,
+    #[serde(default)]
+    proto: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct UdpProbe {
+    rules: Option<OneOrMany<UdpRule>>,
+    #[serde(default)]
+    firewall: BTreeMap<String, bool>,
+    categories: Option<OneOrMany<String>>,
+}
+
+/// What Windows Firewall does with UDP coming in for this engine, on the networks the computer
+/// is on now: `off` (the firewall is off for each of them), `blocked` (a Block rule for the
+/// program covers one: what Windows writes when its "allow this app?" prompt is cancelled),
+/// `no_rule` (on, and no rule lets the program in on one of them: Windows drops it), `allowed`,
+/// or `unknown` (the answer cannot be read, or the computer is on no network).
+pub(crate) fn parse_udp_probe(json: &str) -> &'static str {
+    let Ok(probe) = serde_json::from_str::<UdpProbe>(json.trim().trim_start_matches('\u{feff}'))
+    else {
+        return "unknown";
+    };
+    let rules = flat(probe.rules);
+    let mut profiles: Vec<&'static str> = flat(probe.categories)
+        .iter()
+        .filter_map(|c| NetCategory::from_windows(c).profile())
+        .collect();
+    profiles.sort();
+    profiles.dedup();
+    if profiles.is_empty() {
+        return "unknown";
+    }
+    // A rule for every protocol, or for UDP (17).
+    let udp = |r: &&UdpRule| {
+        let p = r.proto.trim().to_ascii_lowercase();
+        p.is_empty() || p == "any" || p == "udp" || p == "17"
+    };
+    let mut worst = "off";
+    for p in profiles {
+        if probe.firewall.get(p) == Some(&false) {
+            continue;
+        }
+        let covering: Vec<&UdpRule> = rules
+            .iter()
+            .filter(udp)
+            .filter(|r| rule_covers(&r.profile, p))
+            .collect();
+        let state = if covering
+            .iter()
+            .any(|r| r.action.eq_ignore_ascii_case("block"))
+        {
+            "blocked"
+        } else if covering
+            .iter()
+            .any(|r| r.action.eq_ignore_ascii_case("allow"))
+        {
+            "allowed"
+        } else {
+            "no_rule"
+        };
+        // The worst network decides: blocked, then no rule, then allowed.
+        let rank = |s: &str| match s {
+            "blocked" => 3,
+            "no_rule" => 2,
+            "allowed" => 1,
+            _ => 0,
+        };
+        if rank(state) > rank(worst) {
+            worst = state;
+        }
+    }
+    worst
+}
+
+/// Reads what Windows Firewall does with this engine's UDP (blocking: one PowerShell call, a
+/// second or two). `None` when the read failed.
+#[cfg(windows)]
+pub(crate) fn udp_firewall_state() -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?.to_string_lossy().into_owned();
+    let (out, code) = win::powershell(&udp_probe_script(&exe), std::time::Duration::from_secs(7))?;
+    (code == 0).then(|| parse_udp_probe(&out))
+}
+
 /// The `netsh` arguments of the rule "Allow ps5upload on `profile` networks": inbound TCP for
 /// this engine's program only (not the whole firewall, not every program).
 pub(crate) fn allow_rule_args(exe: &str, profile: &str) -> String {
@@ -594,6 +702,48 @@ mod tests {
     fn settings_opens_at_the_adapters_page() {
         assert_eq!(settings_uri("Wi-Fi"), "ms-settings:network-wifi");
         assert_eq!(settings_uri("Ethernet 3"), "ms-settings:network-ethernet");
+    }
+
+    /// Play Rooms' connection check: what the firewall does with the engine's UDP on the networks
+    /// the computer is on.
+    #[test]
+    fn the_udp_probe_reads_allowed_blocked_no_rule_and_off() {
+        let probe = |rules: &str, fw: &str, cats: &str| {
+            parse_udp_probe(&format!(
+                r#"{{"rules":{rules},"firewall":{fw},"categories":{cats}}}"#
+            ))
+        };
+        let on = r#"{"Domain":true,"Private":true,"Public":true}"#;
+        // Windows' own prompt, allowed on Private: a rule for UDP and one for TCP.
+        let allowed = r#"[{"action":"Allow","profile":"Private","proto":"UDP"},{"action":"Allow","profile":"Private","proto":"TCP"}]"#;
+        assert_eq!(probe(allowed, on, r#"["Private"]"#), "allowed");
+        // The same rules on a Public network let nothing in.
+        assert_eq!(probe(allowed, on, r#""Public""#), "no_rule");
+        // On both a Private and a Public network: the worse one decides.
+        assert_eq!(probe(allowed, on, r#"["Private","Public"]"#), "no_rule");
+        // The prompt was cancelled: Windows wrote Block rules, which win over an Allow.
+        let blocked = r#"[{"action":"Block","profile":"Public","proto":"UDP"},{"action":"Allow","profile":"Any","proto":"Any"}]"#;
+        assert_eq!(probe(blocked, on, r#"["Public"]"#), "blocked");
+        assert_eq!(probe(blocked, on, r#"["Private"]"#), "allowed");
+        // A rule for TCP only says nothing about UDP.
+        let tcp = r#"{"action":"Allow","profile":"Any","proto":"TCP"}"#;
+        assert_eq!(probe(tcp, on, r#"["Private"]"#), "no_rule");
+        // No rule at all (a single object and `null` are how PowerShell prints one and none).
+        assert_eq!(probe("null", on, r#"["Private"]"#), "no_rule");
+        // The firewall is off for the network the computer is on.
+        let off = r#"{"Domain":true,"Private":false,"Public":true}"#;
+        assert_eq!(probe("null", off, r#"["Private"]"#), "off");
+        assert_eq!(probe("null", off, r#"["Private","Public"]"#), "no_rule");
+        // On no network, or an answer that is not one: nothing is claimed.
+        assert_eq!(probe(allowed, on, "null"), "unknown");
+        assert_eq!(parse_udp_probe("not json"), "unknown");
+        assert_eq!(parse_udp_probe(""), "unknown");
+        // The script only reads: it names no command that changes a rule.
+        let script = udp_probe_script(r"C:\Users\it's me\ps5upload-engine.exe");
+        assert!(script.contains("'C:\\Users\\it''s me\\ps5upload-engine.exe'"));
+        for word in ["New-", "Set-", "Remove-", "netsh", "Enable-", "Disable-"] {
+            assert!(!script.contains(word), "{word}");
+        }
     }
 
     #[cfg(not(windows))]

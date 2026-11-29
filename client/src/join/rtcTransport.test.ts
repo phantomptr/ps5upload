@@ -922,3 +922,113 @@ describe("the picture as a video track", () => {
     c.stop();
   });
 });
+
+// ── Why no direct path was found (lib/room/netWhy) ──────────────────────────────────────────────
+
+describe("a connection that could not be made says why", () => {
+  let stages: JoinStage[];
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetPrejoin();
+    FakeHub.all = [];
+    FakePC.all = [];
+    stages = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const HOST_SDP = (fp = FP) =>
+    `v=0\r\na=fingerprint:sha-256 ${fp}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 udp 2130706431 192.168.1.10 5000 typ host\r\na=candidate:2 1 udp 1694498815 203.0.113.5 40000 typ srflx raddr 192.168.1.10 rport 5000\r\n`;
+  const MDNS = "candidate:1 1 udp 2113937151 0f1e2d3c-aaaa-bbbb-cccc-000000000001.local 50000 typ host";
+  const SRFLX = "candidate:2 1 udp 1677729535 198.51.100.4 51234 typ srflx raddr 0.0.0.0 rport 0";
+
+  async function failed(o: { mine: string[]; hostNet?: string; myNet?: "open" | "moderate" | "strict" | "unknown"; logs?: string[] }) {
+    const T = rtcTransport(INV, {
+      WebSocketImpl: FakeHub as unknown as typeof WebSocket,
+      PeerConnection: FakePC as unknown as typeof RTCPeerConnection,
+      ...(o.myNet ? { myNet: () => o.myNet! } : {}),
+      log: (m) => o.logs?.push(m),
+    });
+    const c = new JoinClient({
+      url: "ws://127.0.0.1:8787/ws",
+      invite: KEY,
+      name: "Ben",
+      readPad: () => ({ ...IDLE_PAD }),
+      onStage: (s) => stages.push(s),
+      storage: null,
+      WebSocketImpl: T,
+      now: () => Date.now(),
+      raf: () => 0,
+      cancelRaf: () => {},
+    });
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const hub = FakeHub.all[FakeHub.all.length - 1];
+    hub.open();
+    hub.say({ t: "joined", gid: "G" });
+    await vi.advanceTimersByTimeAsync(0);
+    const pc = FakePC.all[FakePC.all.length - 1];
+    for (const candidate of o.mine) pc.onicecandidate?.({ candidate: { candidate, sdpMid: "0" } });
+    hub.say({ t: "signal", from: "host", data: { type: "answer", sdp: HOST_SDP(), ...(o.hostNet ? { net: o.hostNet } : {}) } });
+    await vi.advanceTimersByTimeAsync(ICE_TIMEOUT_MS + 100);
+    const end = stages[stages.length - 1];
+    c.stop();
+    return { end, hub };
+  }
+
+  it("this network gave no outside address: it blocks UDP", async () => {
+    const { end } = await failed({ mine: [MDNS] });
+    expect(end).toEqual({ kind: "ended", why: "nd_guest_udp" });
+  });
+
+  it("both routers strict (the app knows its own; the host says its own in the answer)", async () => {
+    const logs: string[] = [];
+    const { end, hub } = await failed({ mine: [MDNS, SRFLX], hostNet: "s", myNet: "strict", logs });
+    expect(end).toEqual({ kind: "ended", why: "nd_both_strict" });
+    // The app's offer told the host its own word.
+    expect((hub.signals("offer")[0].data as { net?: string }).net).toBe("s");
+    // The log has kinds and words for a bug report, and no address.
+    const line = logs.find((l) => l.startsWith("no direct path"))!;
+    expect(line).toContain("both_strict");
+    expect(line).toContain("stun4:1 hidden:1");
+    expect(line).not.toMatch(/203\.0\.113|198\.51\.100|192\.168/);
+  });
+
+  it("a host with an open port that nothing reached: its computer's firewall", async () => {
+    const { end } = await failed({ mine: [MDNS, SRFLX], hostNet: "o" });
+    expect(end).toEqual({ kind: "ended", why: "nd_host_firewall" });
+  });
+
+  it("a strict host and a browser that can't know its own router: the host's router", async () => {
+    const { end, hub } = await failed({ mine: [MDNS, SRFLX], hostNet: "s" });
+    expect(end).toEqual({ kind: "ended", why: "nd_host_strict" });
+    // A browser has no word of its own to send.
+    expect(hub.signals("offer")[0].data).toEqual({ type: "offer", sdp: "v=0\r\nOFFER\r\n" });
+  });
+
+  it("nothing known of either router (an older host's answer): the general message, as before", async () => {
+    const { end } = await failed({ mine: [MDNS, SRFLX] });
+    expect(end).toEqual({ kind: "ended", why: "no_direct" });
+  });
+
+  it("each reason has its own words for the guest, with what to do", () => {
+    const tr = ((_key: string, vars?: Record<string, string | number> | string, fallback?: string) => {
+      const text = typeof vars === "string" ? vars : (fallback ?? _key);
+      const v = typeof vars === "object" ? vars : {};
+      return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
+    }) as Parameters<typeof endText>[0];
+    const say = (why: string) => endText(tr, { kind: "ended", why } as Parameters<typeof endText>[1], "Ann");
+    expect(say("nd_guest_udp")).toContain("This network blocks");
+    expect(say("nd_host_udp")).toContain("Ann's network blocks");
+    expect(say("nd_both_strict")).toContain("both strict");
+    expect(say("nd_both_strict")).toContain("Tailscale");
+    expect(say("nd_host_firewall")).toContain("firewall");
+    expect(say("nd_guest_firewall")).toContain("this device");
+    expect(say("nd_host_strict")).toContain("Ann's router is strict");
+    expect(say("nd_guest_strict")).toContain("Your router is strict");
+    const all = ["nd_guest_udp", "nd_host_udp", "nd_both_strict", "nd_host_firewall", "nd_guest_firewall", "nd_host_strict", "nd_guest_strict"].map(say);
+    expect(new Set(all).size).toBe(7);
+    expect(all.every((t) => t.length > 20 && t !== say("no_direct"))).toBe(true);
+  });
+});

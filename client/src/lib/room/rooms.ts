@@ -4,6 +4,7 @@
 // (measured pings beat estimates, friends first), and decides what each card's button says.
 
 import { classify, type Tier } from "../../join/routeTier";
+import { tierFromLetter, type NetTier } from "./netWhy";
 import { nearRegion, readRegion, regionEstMs, type Region } from "./regions";
 
 /** This build's room protocol (design 10.5): 1 = 12.6 Play Together, 2 = rooms. */
@@ -42,6 +43,9 @@ export interface RoomCard {
    *  room takes none or the host's PS5Upload is from before viewers (nothing is then shown). */
   viewersIn: number;
   viewersMax: number;
+  /** How reachable the host's network is, as its own connection check found it (the list's
+   *  one-letter `net`); "unknown" from an older host or hub, or before the host has checked. */
+  net: NetTier;
 }
 
 export interface RoomList {
@@ -90,6 +94,7 @@ export function readCard(v: unknown): RoomCard | null {
     art: typeof o.art === "string" && /^[A-Za-z0-9_-]{10}$/.test(o.art) ? o.art : null,
     viewersIn,
     viewersMax,
+    net: tierFromLetter(o.net),
   };
 }
 
@@ -143,6 +148,9 @@ export interface RoomQuery {
   page: number;
   /** This device's own region (time zone), to refine the hub's guess. */
   me: Region | null;
+  /** "Works with my connection": only rooms whose host has an open port (for a viewer behind a
+   *  strict router). */
+  open: boolean;
 }
 
 export const DEFAULT_QUERY: RoomQuery = {
@@ -156,6 +164,7 @@ export const DEFAULT_QUERY: RoomQuery = {
   watch: false,
   page: 0,
   me: null,
+  open: false,
 };
 
 export function queryString(q: RoomQuery): string {
@@ -171,12 +180,20 @@ export function queryString(q: RoomQuery): string {
   if (q.near) p.set("near", "1");
   if (q.me) p.set("me", q.me);
   if (q.page > 0) p.set("page", String(q.page));
+  if (q.open) p.set("net", "o");
   return p.toString();
 }
 
 /** A filter hides something: "Clear filters" shows. */
 export function filtered(q: RoomQuery): boolean {
-  return !!q.game.trim() || q.nopw || q.lang != null || q.near || !q.free || q.watch;
+  return !!q.game.trim() || q.nopw || q.lang != null || q.near || !q.free || q.watch || q.open;
+}
+
+/** The cards a query's own-connection filter keeps: all of them, or (with `open`) only hosts
+ *  known to have an open port. A hub from before the filter sends every room; this drops the
+ *  rest here. */
+export function keepForConnection<T extends Pick<RoomCard, "net">>(cards: T[], q: Pick<RoomQuery, "open">): T[] {
+  return q.open ? cards.filter((c) => c.net === "open") : cards;
 }
 
 /** What a viewer knows of a host from before (by tag): the last 3 games' round trips. */

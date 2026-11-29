@@ -6,6 +6,8 @@ import { type HubMiss } from "../lib/room/hubRooms";
 import { hubMissText } from "../lib/room/hubRoomsText";
 import { regionLabel } from "../lib/room/regionText";
 import type { Expected, RoomCard, WatchAction } from "../lib/room/rooms";
+import type { NetTier } from "../lib/room/netWhy";
+import { netTierLabel } from "../lib/room/netWhyText";
 import { roomCounts } from "./RoomCardView";
 import { useTr } from "../state/lang";
 import { PingBars } from "./PingBars";
@@ -36,6 +38,7 @@ export function RoomDetails({
   load,
   downKbps = null,
   dark = false,
+  myNet = "unknown",
   onAsk,
   askLabel,
   askDisabled = false,
@@ -48,6 +51,8 @@ export function RoomDetails({
   /** This viewer's measured download (a direct way), for "Your connection can carry this stream". */
   downKbps?: number | null;
   dark?: boolean;
+  /** This device's own connection (the apps: their engine's check). */
+  myNet?: NetTier;
   onAsk: () => void;
   askLabel: string;
   /** Nothing to ask for (the room is full, or one side must update). */
@@ -99,6 +104,14 @@ export function RoomDetails({
           <span>—</span>
         )}
       </p>
+      <p className={`text-xs ${muted}`} data-testid="room-details-net" data-net={card.net}>
+        {tr("rooms_host_net", { word: netTierLabel(tr, card.net) }, `Host's connection: ${netTierLabel(tr, card.net)}`)}
+      </p>
+      {myNet === "strict" && (card.net === "moderate" || card.net === "strict") && (
+        <p className="text-xs text-amber-500" data-testid="room-details-net-warn">
+          {tr("rooms_host_net_warn", undefined, "Your router is strict and this host has no open port, so you may not get through.")}
+        </p>
+      )}
       {expected?.kind === "about" && card.region && (
         <p className={`text-xs ${muted}`}>{tr("rooms_estimate_note", undefined, "An estimate from where you both are. You see the real number once you're in.")}</p>
       )}

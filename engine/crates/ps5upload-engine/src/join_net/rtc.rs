@@ -23,7 +23,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
 use super::chunk::{self, Piece, Reassembler};
-use super::{nat, stun, Flow, Kind, PeerInfo, RtcSocket};
+use super::{nat, netcheck, stun, Flow, Kind, PeerInfo, RtcSocket};
 
 /// Peers being set up or connected at once, every room together.
 const MAX_PEERS: usize = 32;
@@ -657,6 +657,14 @@ pub(crate) enum Cmd {
         room: String,
         gid: String,
     },
+    /// What the guest's offer said about its own network (netcheck's letter: `o`, `m` or `s`).
+    PeerNet {
+        room: String,
+        gid: String,
+        net: String,
+    },
+    /// The driver's sockets, for the connection check (netcheck.rs).
+    Socks(tokio::sync::oneshot::Sender<Vec<(Arc<UdpSocket>, SocketAddr)>>),
     /// A guest session's message (its length as [`Flow`] counted it).
     Up(u64, Message, usize),
     /// The session's pictures (H.265 or not) go on the peer's video track, at this stream bitrate
@@ -804,6 +812,50 @@ pub(crate) static NET_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::At
 /// page says nothing about it.
 pub(crate) static NET_ASKED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The port in the settings was taken by another program when the driver started: it runs on
+/// another one until the engine starts again.
+static NET_PORT_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn port_taken() -> bool {
+    NET_PORT_TAKEN.load(Ordering::Relaxed)
+}
+
+/// What the router said about letting IPv6 in on the engine's port (PCP), while a room is open:
+/// 0 not asked (or no public IPv6 address), 1 it does, 2 it does not.
+static NET_PINHOLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(crate) fn pinhole() -> Option<bool> {
+    match NET_PINHOLE.load(Ordering::Relaxed) {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// Internet rooms open on the driver now.
+static INTERNET_ROOMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn internet_room_open() -> bool {
+    INTERNET_ROOMS.load(Ordering::Relaxed) > 0
+}
+
+/// The driver's sockets, when it runs (it is never started for this): the connection check asks
+/// from the engine's real port then.
+pub(crate) async fn driver_socks() -> Option<Vec<(Arc<UdpSocket>, SocketAddr)>> {
+    let net = NET
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .filter(|n| !n.cmd.is_closed())?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    net.cmd.send(Cmd::Socks(tx)).ok()?;
+    tokio::time::timeout(Duration::from_secs(1), rx)
+        .await
+        .ok()?
+        .ok()
+        .filter(|s| !s.is_empty())
+}
 
 /// What the host's page says about the router (#822): "off" (asking is off in the settings),
 /// "asking", "open" (a port is open to the internet), "shared" (a port is open, but on an address
@@ -1051,6 +1103,7 @@ async fn start() -> Option<Arc<Net>> {
             "together",
             "join: UDP port {wanted} for internet guests is taken by another program; using {port} this run"
         );
+        NET_PORT_TAKEN.store(true, Ordering::Relaxed);
     }
     let first = socks
         .first()
@@ -1156,6 +1209,10 @@ struct Peer {
     closing_at: Option<Instant>,
     /// Where its packets last came from (the guest's address, for the connect limit).
     last_src: Option<SocketAddr>,
+    /// The kinds of candidates the guest gave (counts only), and its own word for its network
+    /// when its offer carried one: what a connection that could not be made is explained with.
+    remote: netcheck::Kinds,
+    guest_tier: netcheck::Tier,
     /// The video track may be used (a Play Together room, the host's setting on).
     track_ok: bool,
     /// The video track, when the offer had one the engine can send on.
@@ -1299,6 +1356,10 @@ impl Driver {
         let Some(dest) = self.socks.get(i).map(|s| s.addr) else {
             return;
         };
+        // An answer the connection check waits for (it asks from these sockets while it runs).
+        if netcheck::take(dest, from, data) {
+            return;
+        }
         let Ok(contents) = data.try_into() else {
             return;
         };
@@ -1348,9 +1409,42 @@ impl Driver {
                 if mapped != Some(old) {
                     self.extra.retain(|c| c.addr() != old);
                 }
+                // Its forwarded-port guess goes with the last address at that outside IP.
+                let guess = SocketAddr::new(old.ip(), base.port());
+                if !kept.iter().any(|k| k.ip() == old.ip()) && mapped != Some(guess) {
+                    self.extra.retain(|c| c.addr() != guess);
+                }
             }
         }
         self.add_extra(Candidate::server_reflexive(addr, base, "udp").ok(), "stun");
+        // A port forwarded by hand: the router sends its outside port of the same number to this
+        // socket, whatever port it gave this request (a strict router gives each destination
+        // another). One more address to try; where nothing is forwarded it simply never answers.
+        if addr.is_ipv4() && addr.port() != base.port() {
+            let guess = SocketAddr::new(addr.ip(), base.port());
+            self.add_extra(
+                Candidate::server_reflexive(guess, base, "udp").ok(),
+                "a forwarded port",
+            );
+        }
+    }
+
+    /// The kinds of candidates this engine gives a guest now (counts only).
+    fn local_kinds(&self) -> netcheck::Kinds {
+        let mut k = netcheck::Kinds::default();
+        for s in &self.socks {
+            if let Ok(c) = Candidate::host(s.addr, "udp") {
+                k.note(&c, false);
+            }
+        }
+        let mapped = NET_MAPPED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|(a, _)| a);
+        for c in &self.extra {
+            k.note(c, Some(c.addr()) == mapped);
+        }
+        k
     }
 
     /// A new outside candidate: for new peers, and trickled to the ones there are.
@@ -1405,14 +1499,22 @@ impl Driver {
             }
             (None, true) => {
                 // The address the router sees: the first IPv4 socket's (the one toward the LAN).
-                // UPnP and NAT-PMP map IPv4 ports only; IPv6 needs no mapping.
-                let Some(local) = self.socks.iter().map(|s| s.addr).find(|a| a.is_ipv4()) else {
+                // UPnP and NAT-PMP map IPv4 ports only. IPv6 has no port to map, but the router's
+                // firewall is asked to let the engine's port in where it speaks PCP (nat.rs).
+                let v4 = self.socks.iter().map(|s| s.addr).find(|a| a.is_ipv4());
+                let v6: Vec<SocketAddr> = self
+                    .socks
+                    .iter()
+                    .map(|s| s.addr)
+                    .filter(|a| a.is_ipv6() && !outside_shared(a.ip()))
+                    .collect();
+                if v4.is_none() && v6.is_empty() {
                     return;
-                };
+                }
                 let (tx, rx) = tokio::sync::watch::channel(true);
                 self.nat_want = Some(tx);
                 NET_ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
-                tokio::spawn(keep_mapping(local, rx, self.cmd.clone()));
+                tokio::spawn(keep_mapping(v4, v6, rx, self.cmd.clone()));
             }
             _ => {}
         }
@@ -1424,6 +1526,9 @@ impl Driver {
                 self.rooms.insert(r, kind);
                 self.want_mapping(true);
                 self.want_stun(true);
+                INTERNET_ROOMS.store(self.rooms.len() - self.local_rooms.len(), Ordering::Relaxed);
+                // The connection check runs by itself once the router has had its time.
+                netcheck::kick();
             }
             Cmd::RoomOpenLocal(r, kind) => {
                 self.rooms.insert(r.clone(), kind);
@@ -1432,9 +1537,22 @@ impl Driver {
             Cmd::RoomClose(r) => {
                 self.rooms.remove(&r);
                 self.local_rooms.remove(&r);
+                INTERNET_ROOMS.store(self.rooms.len() - self.local_rooms.len(), Ordering::Relaxed);
                 if self.rooms.len() == self.local_rooms.len() {
                     self.want_mapping(false);
                     self.want_stun(false);
+                }
+            }
+            Cmd::Socks(tx) => {
+                let _ = tx.send(self.socks.iter().map(|s| (s.s.clone(), s.addr)).collect());
+            }
+            Cmd::PeerNet { room, gid, net } => {
+                if let Some(p) = self
+                    .peers
+                    .iter_mut()
+                    .find(|p| p.info.room == room && p.info.gid == gid && p.closing_at.is_none())
+                {
+                    p.guest_tier = netcheck::Tier::from_letter(&net);
                 }
             }
             Cmd::Offer {
@@ -1450,6 +1568,13 @@ impl Driver {
             } => {
                 let c = candidate.trim();
                 let c = c.strip_prefix("a=").unwrap_or(c);
+                if let Some(p) = self
+                    .peers
+                    .iter_mut()
+                    .find(|p| p.info.room == room && p.info.gid == gid && p.closing_at.is_none())
+                {
+                    p.remote.note_line(c);
+                }
                 if c.is_empty() || c.contains(".local ") {
                     return;
                 }
@@ -1465,11 +1590,18 @@ impl Driver {
                 }
             }
             Cmd::Left { room, gid } => {
+                let local = self.local_kinds();
+                let now = Instant::now();
                 for p in self
                     .peers
                     .iter_mut()
                     .filter(|p| p.info.room == room && p.info.gid == gid && !p.rtc.is_connected())
                 {
+                    // A guest that gave up after trying for a while could not get through (its
+                    // page waits 15 s): the reason is kept for the host's panel and a bug report.
+                    if p.closing_at.is_none() && now.duration_since(p.started) > GAVE_UP_AFTER {
+                        no_connection(p, local);
+                    }
                     fail(p, "left", "the guest left before connecting");
                 }
             }
@@ -1524,6 +1656,8 @@ impl Driver {
                 if let Some((ext, base, how)) = m {
                     self.add_extra(Candidate::server_reflexive(ext, base, "udp").ok(), how);
                 }
+                // The router's port came or went: this side's word may have changed with it.
+                netcheck::kick();
             }
         }
     }
@@ -1598,10 +1732,13 @@ impl Driver {
         info.with(|s| s.ice = "checking");
         let flow = Arc::new(Flow::default());
         let _ = info.flow.set(flow.clone());
-        let _ = signal.send((
-            gid.clone(),
-            serde_json::json!({"type": "answer", "sdp": answer.to_sdp_string()}),
-        ));
+        // `net`: this side's word from the connection check (netcheck's letter), when known. The
+        // guest explains a connection that could not be made with it.
+        let mut said = serde_json::json!({"type": "answer", "sdp": answer.to_sdp_string()});
+        if let Some(l) = netcheck::tier_now().letter() {
+            said["net"] = l.into();
+        }
+        let _ = signal.send((gid.clone(), said));
         crate::log_at!(Debug, "together", "join: internet guest {gid}: answered");
         self.peers.push(Peer {
             id: NEXT_PEER.fetch_add(1, Ordering::Relaxed),
@@ -1621,6 +1758,8 @@ impl Driver {
             disconnected_at: None,
             closing_at: None,
             last_src: None,
+            remote: netcheck::Kinds::of_sdp(&sdp),
+            guest_tier: netcheck::Tier::Unknown,
             track_ok: track,
             video: None,
             audio: None,
@@ -1629,12 +1768,19 @@ impl Driver {
 
     /// Ends what timed out, drains what is closing, forgets what is gone.
     fn housekeep(&mut self, now: Instant) {
-        for p in &mut self.peers {
-            if p.cid.is_none()
+        let timed_out = |p: &Peer| {
+            p.cid.is_none()
                 && p.closing_at.is_none()
                 && now.duration_since(p.started) > CONNECT_WAIT
-            {
+        };
+        // Reckoned only when a peer timed out (this runs on every turn of the driver).
+        let local = self.peers.iter().any(timed_out).then(|| self.local_kinds());
+        for p in &mut self.peers {
+            if timed_out(p) {
                 let ice = p.info.with(|s| s.ice);
+                if let Some(local) = local {
+                    no_connection(p, local);
+                }
                 fail(p, "timeout", &format!("no connection (ICE {ice})"));
             }
             if p.disconnected_at
@@ -1668,6 +1814,37 @@ impl Driver {
             keep
         });
     }
+}
+
+/// A guest that leaves the hub this long after its offer, still unconnected, could not connect.
+const GAVE_UP_AFTER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 8000 });
+
+/// ICE ended without a working pair: why (netcheck::why_failed), from the kinds of candidates
+/// each side had and each side's word for its network. For the host's panel, the log and a bug
+/// report: counts and words, never an address.
+fn no_connection(p: &mut Peer, local: netcheck::Kinds) {
+    if p.rtc.is_connected() {
+        return;
+    }
+    let reason = netcheck::why_failed(
+        local.side(netcheck::tier_now()),
+        p.remote.side(p.guest_tier),
+        Some(p.last_src.is_some()),
+    );
+    let cands = format!("host {}; guest {}", local.words(), p.remote.words());
+    crate::log_at!(
+        Info,
+        "together",
+        "join: internet guest {} could not connect: {reason} ({cands}; this side {:?}, the guest {:?}; its packets {})",
+        p.info.gid,
+        netcheck::tier_now(),
+        p.guest_tier,
+        if p.last_src.is_some() { "arrived" } else { "never arrived" }
+    );
+    p.info.with(|s| {
+        s.reason = Some(reason);
+        s.cands = Some(cands);
+    });
 }
 
 /// Ends a peer: the session (if any) hears its channel close, the panel says why.
@@ -2452,49 +2629,32 @@ pub(crate) fn track_au(au: &[u8], hevc: bool, header: Option<&[u8]>) -> Vec<u8> 
     }
 }
 
-/// Keeps the router mapping for `local` while `want` says so: made within the budget, renewed at
-/// half its lease, removed at the end.
+/// Keeps the router open for the engine's port while `want` says so (nat::keep): the IPv4 mapping
+/// made within the budget, the IPv6 sockets let through the router's firewall where it speaks PCP,
+/// both renewed at half the lease and removed at the end.
 async fn keep_mapping(
-    local: SocketAddr,
-    mut want: tokio::sync::watch::Receiver<bool>,
+    v4: Option<SocketAddr>,
+    v6: Vec<SocketAddr>,
+    want: tokio::sync::watch::Receiver<bool>,
     cmd: mpsc::UnboundedSender<Cmd>,
 ) {
-    let search = nat_search();
-    let Some(search) = search else { return };
-    let mut m = nat::map(local, &search).await;
-    NET_ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
-    if let Some(mm) = &m {
-        let _ = cmd.send(Cmd::Mapped(Some((mm.external, mm.local, mm.how()))));
-    }
-    loop {
-        tokio::select! {
-            r = want.changed() => {
-                if r.is_err() || !*want.borrow() {
-                    break;
-                }
-            }
-            _ = tokio::time::sleep(nat::LEASE / 2) => {
-                match &mut m {
-                    Some(mm) => {
-                        if !nat::renew(mm).await {
-                            m = None;
-                            let _ = cmd.send(Cmd::Mapped(None));
-                        }
-                    }
-                    None => {
-                        m = nat::map(local, &search).await;
-                        if let Some(mm) = &m {
-                            let _ = cmd.send(Cmd::Mapped(Some((mm.external, mm.local, mm.how()))));
-                        }
-                    }
-                }
-            }
+    let Some(search) = nat_search() else { return };
+    nat::keep(v4, v6, search, want, |c| match c {
+        nat::Change::Asked => NET_ASKED.store(true, Ordering::Relaxed),
+        nat::Change::Mapped {
+            external,
+            local,
+            how,
+        } => {
+            let _ = cmd.send(Cmd::Mapped(Some((external, local, how))));
         }
-    }
-    if let Some(mm) = m {
-        nat::remove(mm).await;
-    }
-    let _ = cmd.send(Cmd::Mapped(None));
+        nat::Change::Lost => {
+            let _ = cmd.send(Cmd::Mapped(None));
+        }
+        nat::Change::Pinhole(on) => NET_PINHOLE.store(if on { 1 } else { 2 }, Ordering::Relaxed),
+    })
+    .await;
+    NET_PINHOLE.store(0, Ordering::Relaxed);
 }
 
 /// STUN requests in flight, shared by [`keep_stun`] (which sends them) and the driver (which takes
@@ -2602,7 +2762,7 @@ async fn keep_stun(
 
 /// Where to look for the router: the LAN's SSDP and NAT-PMP, or (tests) the fake router a test
 /// names, never the real one.
-fn nat_search() -> Option<nat::Search> {
+pub(crate) fn nat_search() -> Option<nat::Search> {
     #[cfg(test)]
     {
         TEST_NAT.lock().unwrap_or_else(|e| e.into_inner()).clone()

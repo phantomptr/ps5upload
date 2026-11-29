@@ -196,3 +196,41 @@ with any hub).
 **Not checked.** The new engine against the released hub binary, and the released apps against
 the new engine, were not run end to end (the rows marked "by reading"). The pages and apps that
 show "Watch" are not part of this change (the engine and the hub only).
+
+## 13.0.8: the host's network letter (`net`, `GET /rooms?net=`)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, a real router or a
+PS5.
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `net`: `"o"` (open), `"m"` (moderate) or `"s"` (strict), the result of the host
+  engine's own connection check; anything else is dropped and the card is kept;
+- a listed room that said one carries `"net":"o"` in `GET /rooms` (10 bytes);
+- `GET /rooms?net=o` (or `m`, `s`) lists only rooms that said that letter; another value filters
+  nothing;
+- between engines and pages (through the hub's `signal`, which it never reads): an answer may
+  carry `"net":"<letter>"` beside `sdp`, and an app guest's offer may too.
+
+The hub code is in three small hunks of `src/rooms.rs` (the `Card` field with `NETS` and
+`valid_net`, the list query's `net`, the list entry) and one test at the end of `tests/rooms.rs`.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `net`) | new hub | the card is listed as before, with no `net`; viewers show "Not known"; `?net=o` leaves it out | `tests/rooms.rs` `the_list_carries_the_hosts_network_letter_and_filters_on_it` (the older room), `rooms::tests::a_host_network_word_is_one_letter_or_dropped_never_a_reason_to_refuse` |
+| New engine (sends `net`) | hub before 13.0.8 | the old hub ignores the unknown field; the list has no `net`; viewers show "Not known" | by reading `parse_card` at `v13.0.6`; not run against an old hub binary |
+| New engine whose check has not run or could not tell | any hub | no `net` on the card | `ps5upload-engine` `netcheck::tests::the_card_carries_the_letter_the_hub_takes` |
+| App or website before 13.0.8 | new hub | the list's extra `net` key is ignored (`readCard` reads named fields only) | by reading `client/src/lib/room/rooms.ts` at `v13.0.6` |
+| New app | hub before 13.0.8 | `?net=o` is an unknown key there and filters nothing; the app drops rooms that are not known to be open itself, so the filter shows no rooms rather than wrong ones | `client/src/lib/room/netWhy.test.ts` "Works with my connection…" |
+| New app | engine before 13.0.8 as its proxy (`/api/join/rooms`) | the old engine drops the unknown `net` key from the query; as the row above | by reading `rooms_path` at `v13.0.6`; the new one in `netcheck::tests::the_rooms_proxy_passes_the_network_filter_on` |
+| A card whose `net` is not one of the letters | new hub | dropped; the room is listed | hub tests above (markup as `net`) |
+| Page or engine before 13.0.8 | an answer or offer with `net` | the extra key beside `sdp` is ignored | by reading `rtcTransport.ts` `onSignal` and `hub.rs` at `v13.0.6` |
+| Engine before 13.0.8 as host | new page or app guest | no `net` in the answer: the guest's reason uses what it can see itself, else the general message | `client/src/join/rtcTransport.test.ts` "nothing known of either router…" |
+
+**Order.** Either order is safe (every row above). The filter and the Details line only say
+something once the host's engine (sends the letter), the hub (keeps it) and the viewer's app are
+all new.
+
+**Not checked.** No row was run against the released hub binary or the released apps. PS5Upload
+Play (`apps/play`) ignores the new list key and the bridge's new `"reason"` beside
+`{"bridge":"failed","why":"no_direct"}`: it shows its general message, as before.

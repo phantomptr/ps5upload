@@ -60,6 +60,16 @@ export type NetWhy =
   | "mismatch"
   /** ICE failed or did not finish in time: no direct path between the two networks. */
   | "no_direct"
+  /** The same, with the reason both ends worked out (lib/room/netWhy.ts): this network or the
+   *  host's blocks UDP, both routers are strict, one is and no side is open, or a port is open
+   *  and the computer's own firewall let nothing through. */
+  | "nd_guest_udp"
+  | "nd_host_udp"
+  | "nd_both_strict"
+  | "nd_host_firewall"
+  | "nd_guest_firewall"
+  | "nd_host_strict"
+  | "nd_guest_strict"
   /** The hub has no such room (the invite closed, or the host is away). */
   | "no_room"
   /** The room (hub) or the host's engine has no space for another guest now. */
@@ -71,7 +81,27 @@ export type NetWhy =
   /** This browser has no WebRTC. */
   | "no_webrtc";
 
-const NET_WHYS: readonly NetWhy[] = ["mismatch", "no_direct", "no_room", "net_full", "no_hub", "offer", "no_webrtc"];
+const NET_WHYS: readonly NetWhy[] = [
+  "mismatch",
+  "no_direct",
+  "nd_guest_udp",
+  "nd_host_udp",
+  "nd_both_strict",
+  "nd_host_firewall",
+  "nd_guest_firewall",
+  "nd_host_strict",
+  "nd_guest_strict",
+  "no_room",
+  "net_full",
+  "no_hub",
+  "offer",
+  "no_webrtc",
+];
+
+/** No direct path between the two networks, with or without a known reason. */
+export function isNoDirect(w: string | null | undefined): boolean {
+  return w === "no_direct" || (typeof w === "string" && w.startsWith("nd_"));
+}
 
 /** The close code a failed internet connection closes with (its reason `net:<why>`). */
 export const NET_CLOSE = 4100;

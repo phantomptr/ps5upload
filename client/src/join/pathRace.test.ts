@@ -5,6 +5,7 @@ import { NET_CLOSE } from "../lib/joinProtocol";
 import { IDLE_PAD } from "../lib/remotePlayStream";
 import { joinRelayUrl } from "../state/joinSession";
 import {
+  BRIDGE_AFTER_MS,
   finalClose,
   forgetPaths,
   joinTries,
@@ -492,6 +493,115 @@ describe("a try signalled through the host's engine", () => {
     expect(String(FakePeer.all[1].channel.sent[0])).toContain(KEY);
     expect(sig.sent.some((m) => JSON.stringify(m).includes(KEY))).toBe(false);
     expect(await (c.socket as unknown as RaceSocket).netPath()).toBe("lan");
+    c.stop();
+  });
+});
+
+// ── The app's own engine as the last way (join/bridgeSocket) ────────────────────────────────────
+
+describe("the app's own engine, when the page found no direct path", () => {
+  let stages: JoinStage[];
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeTry.all = [];
+    forgetPaths();
+    stages = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const client = (T: typeof WebSocket) =>
+    new JoinClient({
+      url: "ws://unused",
+      invite: KEY,
+      name: "Ben",
+      readPad: () => ({ ...IDLE_PAD }),
+      onStage: (s) => stages.push(s),
+      storage: null,
+      WebSocketImpl: T,
+      now: () => Date.now(),
+      raf: () => 0,
+      cancelRaf: () => {},
+    });
+
+  it("is a try only in the apps and only for an internet link; it waits for the hub's try to fail", () => {
+    const base: TryPlan = {
+      net: INV,
+      lan: null,
+      ts: null,
+      fp: FP,
+      rtc: true,
+      reach: (ws) => ws,
+      rtcMake: () => class {} as unknown as typeof WebSocket,
+      socket: () => ({}) as JoinSocket,
+    };
+    const asked: InternetInvite[] = [];
+    const bridge = (inv: InternetInvite) => {
+      asked.push(inv);
+      return {} as JoinSocket;
+    };
+    const tries = joinTries({ ...base, bridge });
+    expect(tries.map((t) => [t.via, !!t.pinned])).toEqual([
+      ["hub", true],
+      ["bridge", true],
+    ]);
+    tries[1].make();
+    expect(asked).toEqual([INV]);
+    // A browser page (no engine of its own), and a Wi-Fi link: no such try.
+    expect(joinTries(base).map((t) => t.via)).toEqual(["hub"]);
+    expect(joinTries({ ...base, net: null, lan: "http://192.168.1.20:19113/join", bridge }).map((t) => t.via)).toEqual(["lan", "socket"]);
+    expect(startPlan(["hub", "bridge"], null)).toEqual([0, BRIDGE_AFTER_MS]);
+    // What worked last time goes at once.
+    expect(startPlan(["hub", "bridge"], "bridge")).toEqual([0, 0]);
+  });
+
+  it("no direct path from the page: the engine's try starts at once and plays", async () => {
+    const c = client(raceTransport(tries(["hub", "bridge"]), { room: ROOM }));
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeTry.all.map((t) => t.via)).toEqual(["hub"]);
+    // While the page's own try runs, the engine is not asked.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(of("bridge")).toHaveLength(0);
+    of("hub")[0].fail("nd_both_strict");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(of("bridge")).toHaveLength(1);
+    expect(stages[stages.length - 1]).toEqual({ kind: "connecting" });
+    of("bridge")[0].open();
+    expect(of("bridge")[0].sent[0]).toBe(JSON.stringify({ hello: { name: "Ben", invite: KEY } }));
+    expect((c.socket as unknown as RaceSocket).via).toBe("bridge");
+    c.stop();
+  });
+
+  it("a room that is gone, full or not the link's: the engine is never asked", async () => {
+    for (const why of ["no_room", "net_full", "mismatch", "no_hub"]) {
+      FakeTry.all = [];
+      forgetPaths();
+      stages = [];
+      const c = client(raceTransport(tries(["hub", "bridge"]), { room: ROOM }));
+      c.start();
+      await vi.advanceTimersByTimeAsync(0);
+      of("hub")[0].fail(why);
+      await vi.advanceTimersByTimeAsync(BRIDGE_AFTER_MS + 1000);
+      expect(of("bridge"), why).toHaveLength(0);
+      expect(stages[stages.length - 1], why).toEqual({ kind: "ended", why });
+      c.stop();
+    }
+  });
+
+  it("both failed: the engine's reason is the one shown (it knows this side's router)", async () => {
+    const c = client(raceTransport(tries(["hub", "bridge"]), { room: ROOM }));
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    of("hub")[0].fail("no_direct");
+    await vi.advanceTimersByTimeAsync(0);
+    of("bridge")[0].fail("nd_host_strict");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stages[stages.length - 1]).toEqual({ kind: "ended", why: "nd_host_strict" });
+    // An engine that could not even try (no bridge, another hub) leaves the page's reason.
+    expect(finalClose([{ via: "hub", e: close("nd_guest_udp") }, { via: "bridge", e: close("no_hub") }])?.reason).toBe("net:nd_guest_udp");
+    expect(finalClose([{ via: "hub", e: close("no_direct") }, { via: "bridge", e: close("no_direct") }])?.reason).toBe("net:no_direct");
     c.stop();
   });
 });

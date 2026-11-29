@@ -335,7 +335,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
  "game": {"title": "It Takes Two", "id": "PPSA01234"},
  "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview", "chat", "voice"],
  "slots": [1, 4], "viewers": [0, 2], "pw": true, "lang": "en", "region": "eu-west",
- "pk": "<base64url>", "art": "<blur code>"}
+ "pk": "<base64url>", "art": "<blur code>", "net": "o"}
 ```
 
 | Field | Rule |
@@ -356,6 +356,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `region` | one of `na-west na-east central-am south-am eu-west eu-east middle-east africa asia-south asia-east asia-se oceania`; `"auto"` or absent: from the connection's country only; `"hidden"`: none shown |
 | `pk` | the room key (P-256 public key, base64url, 40–100 characters), for sealing knock secrets |
 | `art` | optional (13.0.8): the game's cover as a blur code, 1–48 base64url characters. Not one of those, or no `game`: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
+| `net` | optional (13.0.8): how reachable the host's network is, one letter: `o` open (a port is open to the internet), `m` moderate (hole punching works with most guests), `s` strict (only a guest with an open side gets in). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 
 Region shown: the hub looks up the host connection's country once at create (when it has a
 country table), keeps only the coarse region, and drops the address at once; the card's own
@@ -381,6 +382,15 @@ base64url(SHA-256(the code's characters)): the same picture gives the same code 
 so rooms on the same game share an id. Viewers ask for the codes by id (`GET /rooms/art`), once
 per game, and draw the blur with their own decoder; a code is never used as a picture or as
 markup. An engine before 13.0.8 sends no `art`; a hub before it ignores the field.
+
+Host network (`net`): the host engine's own connection check
+(`ps5upload-engine/src/join_net/netcheck.rs`) says whether friends on other networks can reach
+it, and the card carries the result as one letter. The hub never tests anything itself: it
+checks the letter, keeps it with the card, and passes it on in the list (`"net":"o"`, 10 bytes
+with its key) so a viewer behind a strict router can pick rooms whose host has an open port
+(`GET /rooms?net=o`). A card that says nothing (an engine before 13.0.8, or one whose check has
+not run or could not tell) has no `net` in the list: viewers show it as unknown, and the `net=`
+filter leaves it out. It says nothing about the address: no address, port or provider is in it.
 
 Names: invisible characters (zero-width, bidirectional overrides, variation selectors) are
 dropped and spaces collapsed; then only letters and digits of any script, spaces and
@@ -429,7 +439,8 @@ app's own pages, and a built-in hub's own origin); the answer then carries
    "rooms": [{"room": "<lobby id>", "name": "Couch chaos", "host": "Sam", "tag": "4F2A",
               "game": {"title": "It Takes Two", "id": "PPSA01234"}, "proto": 2, "ver": "13.0.0",
               "caps": ["web", "viewers"], "slots": [1, 4], "viewers": [0, 2], "pw": true,
-              "lang": "en", "region": "eu-west", "est_ms": 30, "age_s": 120, "art": "<art id>"}],
+              "lang": "en", "region": "eu-west", "est_ms": 30, "age_s": 120, "art": "<art id>",
+              "net": "o"}],
    "next": 8}
   ```
 
@@ -437,7 +448,8 @@ app's own pages, and a built-in hub's own origin); the answer then carries
     newest), `latency`, `game` (title A–Z), `players` (most in), `space` (most free seats),
     `newest`. Filters: `game` (a title id, exact; or text, part of the title, any case), `free`,
     `nopw`, `proto` (the viewer's: rooms within 2 protocols), `lang`, `region`, `near` (the
-    viewer's region or a neighbour). `me`: the viewer's own (time-zone) region, refining its
+    viewer's region or a neighbour), `net` (13.0.8: `o`, `m` or `s`: only rooms whose host said
+    that network word; anything else filters nothing). `me`: the viewer's own (time-zone) region, refining its
     country's. Unknown keys are ignored. `page`: the `next` of the previous page.
   - A page is at most 12 rooms and about 2 KiB (6 rooms in cut-back mode, with `"cutback":true`);
     at most 480 rooms deep. `you` holds the viewer's country and region when known (never its
@@ -446,6 +458,8 @@ app's own pages, and a built-in hub's own origin); the answer then carries
     The blur code itself is never in the list. `viewers` (`[in, max]`, 13.0.8, 17 bytes with its
     key) only for a room that takes viewers (max above 0); none means nobody may watch. `free`
     and the sorts still look at the players' `slots` only.
+    `net` (one letter, 10 bytes with its key) only
+    when the card said one.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).

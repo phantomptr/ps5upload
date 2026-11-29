@@ -413,12 +413,22 @@ async fn session(
                         }
                         match field("type").as_str() {
                             "offer" => {
+                                let net = field("net");
                                 let _ = cmd.send(Cmd::Offer {
                                     room: room.clone(),
-                                    gid,
+                                    gid: gid.clone(),
                                     sdp: field("sdp"),
                                     signal: sig_tx.clone(),
                                 });
+                                // The guest's own word for its network (netcheck's letter), when
+                                // its offer carries one.
+                                if !net.is_empty() && net.len() <= 2 {
+                                    let _ = cmd.send(Cmd::PeerNet {
+                                        room: room.clone(),
+                                        gid,
+                                        net,
+                                    });
+                                }
                             }
                             "candidate" => {
                                 let _ = cmd.send(Cmd::Remote {

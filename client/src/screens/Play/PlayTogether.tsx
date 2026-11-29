@@ -33,6 +33,7 @@ import {
 import { InternetHint, netInviteNote, NetworkChoice, routerNote, saveNetwork, savedNetwork, splitByNetwork, urlHost, type NetworkKind } from "./NetworkChoice";
 import { clock } from "../../lib/clockText";
 import { tierLabel } from "../../join/routeTier";
+import { hostWhyText } from "../../lib/room/netWhyText";
 import { PingBars } from "../../components/PingBars";
 import { RoomChatBox, type ChatBoxLine } from "../../components/RoomChatBox";
 import { askTrust, peopleIn, roomApi } from "../../lib/room/room";
@@ -533,6 +534,8 @@ export function PlayTogetherPanel({
   const roomSize = state.room.known ? state.room.size : 1 + state.settings.maxPlayers;
   // A viewer's place is free (never with an engine from before viewers).
   const watchPlace = state.room.viewersMax != null && viewersIn(state).length < state.room.viewersMax;
+  // Why the last friend could not connect, when the engine could tell.
+  const failedWhy = hostWhyText(tr, [...peers.failed].reverse().find((p) => p.reason && p.reason !== "unknown")?.reason ?? null);
   const slow = slowFriend(state);
   // A guest whose connection has stayed under the stream's rate: a lower rate that fits everyone,
   // offered once per guest (never applied on its own: every guest shares the PS5's one stream).
@@ -930,6 +933,11 @@ export function PlayTogetherPanel({
         >
           <span className="flex-1">
             {tr("pt_net_peer_failed", undefined, "Couldn't connect from their network")}
+            {failedWhy && (
+              <span className="mt-0.5 block" data-testid="pt-net-peer-failed-why">
+                {failedWhy}
+              </span>
+            )}
             <span className="mt-0.5 block text-[var(--color-muted)]" data-testid="pt-net-peer-failed-hint">
               {tr(
                 "pt_net_peer_failed_hint",

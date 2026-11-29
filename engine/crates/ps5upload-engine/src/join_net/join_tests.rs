@@ -1760,3 +1760,138 @@ async fn the_stun_candidate_survives_a_lost_request_and_follows_a_moved_mapping(
     net.cmd.send(Cmd::RoomClose("stun-room".into())).unwrap();
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
+
+/// A guest that could not get through: the host keeps why, in one word, and the kinds of
+/// candidates each side had (counts only, no address), for its panel and a bug report. The answer
+/// tells the guest this side's word, and a port forwarded by hand is offered as a candidate (the
+/// router's outside address with the engine's own port).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_that_could_not_connect_leaves_a_reason_and_no_address() {
+    use crate::join_net::netcheck::{self, Tier};
+    use crate::join_net::rtc::{self, Cmd};
+    let _turn = PARTY_TESTS.lock().await;
+    let stun = fake_stun("203.0.113.5:40000".parse().unwrap()).await;
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
+        stun: vec![stun.to_string()],
+        upnp: false,
+        ..Settings::default()
+    });
+    netcheck::set_last(Some(Tier::Strict));
+    let net = rtc::net().await.unwrap();
+    let port = rtc::NET_PORT.load(std::sync::atomic::Ordering::Relaxed);
+    let (sig, mut sig_rx) = tokio::sync::mpsc::unbounded_channel();
+    let room = "why-room";
+    net.cmd
+        .send(Cmd::RoomOpen(room.into(), crate::join_net::Kind::Join))
+        .unwrap();
+    // A guest behind a strict router too: its offer has an outside (STUN) address nobody answers
+    // on, and says so.
+    let mut g = str0m::Rtc::builder()
+        .set_crypto_provider(crate::join_net::crypto::provider())
+        .build(Instant::now());
+    let _ = g.add_local_candidate(
+        str0m::Candidate::server_reflexive(
+            ([198, 51, 100, 9], 41000).into(),
+            ([192, 0, 2, 9], 9).into(),
+            "udp",
+        )
+        .unwrap(),
+    );
+    let mut api = g.sdp_api();
+    api.add_channel("join".into());
+    let offer = api.apply().unwrap().0.to_sdp_string();
+    net.cmd
+        .send(Cmd::Offer {
+            room: room.into(),
+            gid: "g1".into(),
+            sdp: offer,
+            signal: sig.clone(),
+        })
+        .unwrap();
+    net.cmd
+        .send(Cmd::PeerNet {
+            room: room.into(),
+            gid: "g1".into(),
+            net: "s".into(),
+        })
+        .unwrap();
+    // The answer says this side's word; the forwarded-port guess comes with it or right after.
+    let guess = format!("203.0.113.5 {port} typ srflx");
+    let mut net_said = None;
+    let mut guessed = false;
+    let until = Instant::now() + Duration::from_secs(10);
+    while (net_said.is_none() || !guessed) && Instant::now() < until {
+        let Ok(Some((_, m))) = tokio::time::timeout(Duration::from_secs(10), sig_rx.recv()).await
+        else {
+            break;
+        };
+        if m["type"] == "answer" {
+            net_said = Some(m["net"].clone());
+        }
+        let line = m["candidate"].as_str().or(m["sdp"].as_str()).unwrap_or("");
+        guessed |= line.contains(&guess);
+    }
+    assert_eq!(net_said, Some(serde_json::json!("s")));
+    assert!(
+        guessed,
+        "the router's address with the engine's own port {port}"
+    );
+
+    // The guest gives up (its page waits 15 s; the tests' line is shorter) and leaves the hub.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    net.cmd
+        .send(Cmd::Left {
+            room: room.into(),
+            gid: "g1".into(),
+        })
+        .unwrap();
+    let mut peer = serde_json::Value::Null;
+    for _ in 0..200 {
+        peer = crate::join_net::peers_json(room)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if peer["reason"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(peer["reason"], "both_strict", "{peer}");
+    assert_eq!(peer["path"], "failed", "{peer}");
+    let cands = peer["cands"].as_str().unwrap();
+    assert!(cands.starts_with("host lan:"), "{cands}");
+    assert!(
+        cands.contains("stun4:") && cands.ends_with("guest stun4:1"),
+        "{cands}"
+    );
+    // Nothing in what a bug report carries looks like an address.
+    let text = peer.to_string();
+    for addr in ["203.0.113", "198.51.100", "192.0.2", "127.0.0.1"] {
+        assert!(!text.contains(addr), "{text}");
+    }
+    // A guest that left at once (it changed its mind) is given no reason.
+    net.cmd
+        .send(Cmd::Offer {
+            room: room.into(),
+            gid: "g2".into(),
+            sdp: data_offer(),
+            signal: sig.clone(),
+        })
+        .unwrap();
+    net.cmd
+        .send(Cmd::Left {
+            room: room.into(),
+            gid: "g2".into(),
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let g2 = crate::join_net::peers_json(room)
+        .into_iter()
+        .find(|p| p["gid"] == "g2")
+        .unwrap();
+    assert!(g2["reason"].is_null(), "{g2}");
+
+    net.cmd.send(Cmd::RoomClose(room.into())).unwrap();
+    netcheck::set_last(None);
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
