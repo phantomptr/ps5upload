@@ -28,6 +28,8 @@ export function payloadSendRefusalText(e: unknown): string {
       return translate(lang, "reconnect_why_restarted", undefined);
     case "different_console":
       return translate(lang, "reconnect_why_different_console", undefined);
+    case "helper_send_silence":
+      return translate(lang, "reconnect_why_silence", undefined);
     case "helper_version_mismatch":
       return translate(lang, "reconnect_why_stale_build", undefined);
     case "engine_unreachable":

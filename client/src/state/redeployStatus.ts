@@ -106,6 +106,13 @@ function limitText(tr: Translator, code: string, retryAt: number | null, now: nu
       "The PS5 restarted twice right after the helper was sent to it by itself, so it is no longer sent by itself. Check the console, then press Send helper.",
     );
   }
+  if (code === "helper_send_silence") {
+    return tr(
+      "reconnect_why_silence",
+      undefined,
+      "The PS5 stopped answering right after the helper was last sent, so it isn't sent by itself for now. Restart the PS5, run the jailbreak, then press Send helper.",
+    );
+  }
   if (code === "different_console") {
     return tr(
       "reconnect_why_different_console",

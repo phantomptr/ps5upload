@@ -14,6 +14,7 @@ import { useTailnet } from "../../../state/useTailnet";
 import { getAppVersion } from "../../../lib/appVersion";
 import { ConsoleCard, ConsoleMeshPoll } from "./ConsoleCard";
 import { AddConsoleSheet } from "./AddConsoleSheet";
+import { HelperSilenceNotice } from "./HelperSilenceNotice";
 import { TailnetFound } from "./TailnetFound";
 import { parseInvite } from "./model";
 import { TvJoinCard } from "../../Play/TvJoinCard";
@@ -163,6 +164,8 @@ export default function ConsolesScreen() {
           onResume={() => void setTailnetPaused(false)}
           resuming={tailnetBusy}
         />
+        {/* The PS5 stopped answering right after a helper send (#1006, #1016): what to do. */}
+        {shown ? <HelperSilenceNotice host={shown.host} /> : null}
         {shown ? (
           <ConsoleCard
             // A different console is a new card: nothing opened on one carries over to the next.

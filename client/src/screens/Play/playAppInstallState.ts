@@ -96,6 +96,8 @@ export function playAppErrorText(tr: Tr, reason: string | null, error: string | 
       return tr("pai_err_backup", undefined, "An earlier update left a copy behind on the PS5, so nothing was changed.");
     case "work_scanned":
       return tr("pai_err_scanned", undefined, "The PS5's game folders are set up so that the install's work folder would show up as a game. Nothing was changed.");
+    case "helper_not_running":
+      return tr("pai_err_send_helper", undefined, "The PS5 helper isn't running. Send the helper first (Connection screen), then try again.");
     case "not_included":
       return tr("pai_err_not_included", undefined, "This build of PS5Upload doesn't include PS5Upload Play.");
     case "launch":
