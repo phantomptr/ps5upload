@@ -18,6 +18,7 @@ import {
 import { Channel } from "@tauri-apps/api/core";
 import { getEngineUrl } from "../state/engine";
 import { hostOf } from "../lib/addr";
+import { LOADER_NOT_CHECKED, loaderCheckHeld } from "../lib/helperSendGate";
 import { kernelPatcherOf, rememberKernelSend } from "../lib/autoLoaderGuard";
 import { fetchConsoleStat } from "./consoleFiles";
 import { readWithRetries } from "../lib/pollRead";
@@ -5713,6 +5714,10 @@ export async function portProbe(
   ip: string,
   port: number,
 ): Promise<{ open: boolean; error: string | null }> {
+  // #1006: the loader is not connected to while a helper is being sent to it or is still
+  // starting. It took (or is taking) that send, so it reads as open; `error` says it was not
+  // looked at.
+  if (loaderCheckHeld(ip, port)) return { open: true, error: LOADER_NOT_CHECKED };
   const resp = await invoke<{ open?: boolean; error?: string }>("port_check", {
     ip,
     port,

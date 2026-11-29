@@ -4,17 +4,26 @@
 //! * `GET  /api/ps5/usbnet?addr=` -> the helper's adapter: `{ok, experimental, enabled, state,
 //!   error, adapter:{usb_id, chip, max_mbps}|null, link_mbps, ip, mask, gateway, source, static_ip,
 //!   port, minion, rx_bytes, tx_bytes, rx_frames, tx_frames, errors, link_changes, uptime_s,
-//!   restarts, seen:["vvvv:pppp"]}` plus the engine's own view, `route:{reachable, preferred,
+//!   restarts, large_packets, large_active, mtu, large_error, rx_too_large, rx_csum_chip,
+//!   rx_csum_soft, seen:["vvvv:pppp"]}` plus the engine's own view, `route:{reachable, preferred,
 //!   checked_ms_ago}`: `reachable` is this computer's last TCP probe of `ip:port` (it answered),
 //!   `preferred` whether transfers to this console go through the adapter now, `checked_ms_ago`
 //!   how old that probe is (null before the first). `state` is `off` (the setting), `none` (no
 //!   supported adapter plugged in), `paused` (rest mode), `starting`, `no_link`, `no_address`,
 //!   `ready` (it serves at `ip`), `failed` or `unsupported`; `source` is `dhcp`, `link-local`,
 //!   `static` or empty. `seen` lists the console's other USB devices (vendor:product), so an
-//!   adapter this feature does not know can be named in a report.
+//!   adapter this feature does not know can be named in a report. Large packets (experimental,
+//!   off unless turned on): `large_packets` is the setting, `large_active` whether the running
+//!   adapter uses them, `mtu` its MTU (1500, or 9000 with them; 0 while it does not run),
+//!   `large_error` why they are not in use although asked for (the adapter then runs as without
+//!   them); `rx_too_large` counts received frames dropped for being larger than the MTU allows,
+//!   `rx_csum_chip` frames whose checksum the adapter's chip had checked, `rx_csum_soft` frames
+//!   verified in software.
 //! * `POST /api/ps5/usbnet` `{addr, op, ip?, mask?, gateway?}`: `op` is `status`, `enable`,
-//!   `disable` (the setting, kept on the console) or `address` (`ip` a static IPv4 address with
-//!   optional `mask` and `gateway`; `ip` "" goes back to DHCP). Answers the same as the GET.
+//!   `disable` (the setting, kept on the console), `address` (`ip` a static IPv4 address with
+//!   optional `mask` and `gateway`; `ip` "" goes back to DHCP), or `large_on` / `large_off`
+//!   (large packets, kept on the console; the adapter stops and starts again, so a transfer
+//!   through it is cut and goes on over the console's own network). Answers the same as the GET.
 //!   Needs an explicit `addr`.
 //!
 //! The console's built-in network is never touched. Errors are `{error, reason}`; `unsupported`

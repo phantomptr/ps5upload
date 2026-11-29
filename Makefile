@@ -1478,6 +1478,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/helper_uninstall_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-helper-uninstall-selftest
 	@echo "✓ everything goes but a kept folder; links are removed, never followed; another filesystem is never entered"
+	@echo "Running home screen restart self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-DHOME_RESTART_HOST_TEST -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-home-restart-selftest \
+		$(PAYLOAD_DIR)/tests/home_restart_selftest.c $(PAYLOAD_DIR)/src/home_restart.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-home-restart-selftest
+	@echo "✓ home screen restart: only the one process with the exact name, never a second signal to a reused pid or an unreadable one, refusals send nothing, 30 s between two"
 	@echo "Running game frame count (/dev/dce) self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-fps-selftest \
@@ -1534,7 +1541,13 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-selftest $(PAYLOAD_DIR)/tests/usbnet_selftest.c $(PAYLOAD_DIR)/src/usbnet_util.c \
 		$(PAYLOAD_DIR)/src/webui_http.c $(PAYLOAD_DIR)/usbnet/rtl.c $(PAYLOAD_DIR)/usbnet/ncm.c $(PAYLOAD_DIR)/usbnet/link.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-selftest
-	@echo "✓ adapter IDs, descriptors, bulk aggregates, the link debounce and Minion's PROXY line"
+	@echo "✓ adapter IDs, descriptors, bulk aggregates, large frames, checksum flags, the link debounce and Minion's PROXY line"
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Dioctl=usbn_test_ioctl \
+		-Dusleep=usbn_test_usleep -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest $(PAYLOAD_DIR)/tests/usbnet_regs_selftest.c \
+		$(PAYLOAD_DIR)/usbnet/vendor_regs.c $(PAYLOAD_DIR)/usbnet/rtl.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest
+	@echo "✓ the adapter chip's register requests, byte for byte, and its large packet sizes, against a fake chip"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
@@ -1542,6 +1555,14 @@ test-payload: payload
 		$(wildcard third_party/lwip/src/api/*.c) third_party/lwip/src/netif/ethernet.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest
 	@echo "✓ the adapter's network layer gets, reads back and releases a DHCP lease, and takes a static address"
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
+		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest \
+		$(PAYLOAD_DIR)/tests/usbnet_tcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
+		$(wildcard third_party/lwip/src/core/*.c) $(wildcard third_party/lwip/src/core/ipv4/*.c) \
+		$(wildcard third_party/lwip/src/api/*.c) third_party/lwip/src/netif/ethernet.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest off
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest on
+	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served)"
 	@echo "Running save param.sfo self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-sfo-selftest \

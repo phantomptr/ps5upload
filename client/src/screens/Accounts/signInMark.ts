@@ -85,6 +85,17 @@ export type SignInPhase =
   | { kind: "gone"; mark: SignInMark }
   | { kind: "back"; mark: SignInMark };
 
+/** Every user the console knows: its registry (a newer helper), else the users it lists. An
+ *  empty or unread list says nothing, so nobody is called gone on it. */
+export function knownUids(
+  r: Pick<RemotePlayReadiness, "slots"> | null,
+  info: Pick<ProfileInfo, "users"> | null,
+): number[] {
+  return r?.slots && r.slots.length > 0
+    ? r.slots.map((s) => s.uid >>> 0)
+    : (info?.users ?? []).map((u) => u.uid >>> 0);
+}
+
 export function signInPhase(
   mark: SignInMark | null,
   r: Pick<RemotePlayReadiness, "boot_time_sec" | "slots"> | null,
@@ -97,12 +108,7 @@ export function signInPhase(
   if (mark.bootSec !== null && bootNow !== null && Math.abs(bootNow - mark.bootSec) <= SAME_BOOT_SLACK_S) {
     return { kind: "restart", mark };
   }
-  // Every user the console knows: its registry (a newer helper), else the users it lists. An
-  // empty or unread list says nothing, so nobody is called gone on it.
-  const known =
-    r.slots && r.slots.length > 0
-      ? r.slots.map((s) => s.uid >>> 0)
-      : (info?.users ?? []).map((u) => u.uid >>> 0);
+  const known = knownUids(r, info);
   if (known.length > 0 && !known.includes(mark.uid >>> 0)) return { kind: "gone", mark };
   return { kind: "back", mark };
 }

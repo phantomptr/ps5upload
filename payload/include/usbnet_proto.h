@@ -12,7 +12,11 @@
  * The helper finds the adapter (usbnet.c: the /dev/ugen nodes' device descriptors, nothing else),
  * launches the daemon through the console's ELF loader (:9021), and talks to it over loopback:
  * one connection per request, one JSON object and '\n' each way, every request carrying "key" (the
- * hex secret from USBNET_KEY_PATH, 0600, written by the helper). Ops:
+ * hex secret from USBNET_KEY_PATH, 0600, written by the helper). The key file's third line is what
+ * the helper asks of that run of the daemon, read once before the adapter is brought up:
+ * USBNET_LAUNCH_LARGE for large packets (experimental, off unless the user turns it on), nothing
+ * otherwise. The chip's sizes are set during bring-up, before any config op could arrive, so a
+ * change of that setting is a new run: the helper stops the daemon and starts it again. Ops:
  *
  *   {"key","op":"ping"}    -> {"ok":true,"elf":"<id>","pid":N}
  *   {"key","op":"status"}  -> USBNET status (below)
@@ -24,8 +28,15 @@
  * Status: {"ok":true,"elf","pid","state","why","chip","usb_id","chip_version","max_mbps",
  *          "link_mbps","ip","mask","gateway","source","lease_s","uptime_s","link_changes",
  *          "rx_frames","tx_frames","rx_bytes","tx_bytes","rx_drops",
+ *          "mtu","large_wanted","large_packets","large_why",
+ *          "rx_too_large","rx_csum_chip","rx_csum_soft",
  *          "usb_errors":{"out","in","start","complete","scan"},
  *          "forwards":[{"port","listening","links","bytes"}]}
+ * mtu is the adapter interface's (0 until bring-up decided it, then 1500, or 9000 with large
+ * packets); large_wanted is what this run was started with, large_packets whether they are in use,
+ * large_why why not when they were asked for and are not ("" otherwise). rx_too_large counts
+ * received frames dropped for being larger than the MTU allows, rx_csum_chip frames whose TCP/UDP
+ * checksum the chip had checked (large packets only), rx_csum_soft the frames verified in software.
  * state: USBNET_ST_* names below. The daemon also exits by itself when no helper has asked
  * anything for USBNET_HELPER_SILENT_S (an orphan never outlives its helper by long). */
 #ifndef PS5UPLOAD_USBNET_PROTO_H
@@ -42,6 +53,10 @@
 /* The helper's setting: "off" in this file turns the feature off; "ip a.b.c.d mask gateway" asks for a
  * static address (an isolated switch with no DHCP server). Absent: on, DHCP. */
 #define USBNET_SETTINGS_PATH USBNET_DIR "/settings"
+/* Large packets (experimental): this file exists while the setting is on. A file of its own, so a
+ * helper from before the setting reads its settings file as it always did. */
+#define USBNET_LARGE_PATH USBNET_DIR "/large-packets"
+#define USBNET_LAUNCH_LARGE "large"
 #define USBNET_KEY_HEX 64
 #define USBNET_REQ_MAX 1024u
 #define USBNET_REPLY_MAX (16u * 1024u)

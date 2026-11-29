@@ -100,6 +100,11 @@ int unregister_title(const char *title_id,
                      const char **err_reason_out,
                      unregister_outcome_t *out);
 
+/* How many register_title_from_path / unregister_title(_ex) / launch_title calls run now, from
+ * entry to return. 0 = none. Read-only; home_restart.c refuses a restart of the home screen
+ * while one runs. */
+int register_ops_in_flight(void);
+
 /* unregister_title, but when `registration_only` is set it refuses, before anything is touched,
  * a title the console's own installer has installed on any storage
  * ("unregister_title_installed:<where>", #884): a folder or image row removing its registration

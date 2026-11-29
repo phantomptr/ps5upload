@@ -51,6 +51,9 @@ static const char *const g_error_names[ERR_KINDS] = {"bulk OUT status", "bulk IN
 
 static size_t g_tx_align = 16, g_tx_header = 16;
 static enum rtl_chip g_chip = RTL_8159;
+/* Large packets: set before the receive thread starts, read-only after. */
+static size_t g_frame_max = MAX_FRAME;
+static int g_rx_csum;
 
 struct tx_transfer {
     int busy, frames;
@@ -273,6 +276,7 @@ static void deliver_transfer(int i, size_t len)
     for (k = 0; k < count; k++) {
         g_frames[k].data = g_views[k].data;
         g_frames[k].len = g_views[k].len;
+        g_frames[k].csum = g_rx_csum ? rtl_rx_csum(g_chip, &g_views[k]) : 0;
     }
     if (count) g.hooks.frames(g_frames, (int)count);
 }
@@ -442,6 +446,17 @@ static int clamp(int value, int low, int high)
     return value < low ? low : value > high ? high : value;
 }
 
+void vnd_set_large(int on)
+{
+    g_frame_max = on ? LARGE_FRAME : MAX_FRAME;
+    g_rx_csum = on != 0;
+}
+
+int vnd_tx_limit(void)
+{
+    return g.tx_limit;
+}
+
 void vnd_configure(const struct vnd_settings *wanted)
 {
     pthread_mutex_lock(&g_lock);
@@ -496,7 +511,7 @@ uint8_t *vnd_tx_reserve(void)
         if (g.fill >= 0) {
             size_t header = next_header(&g.tx[g.fill]);
 
-            if (header + g_tx_header + MAX_FRAME <= (size_t)g.set.tx_bytes)
+            if (header + g_tx_header + g_frame_max <= (size_t)g.set.tx_bytes)
                 return g_tx_data[g.fill] + header + g_tx_header;  /* the commit unlocks */
         }
         if (now_ns() >= deadline) break;

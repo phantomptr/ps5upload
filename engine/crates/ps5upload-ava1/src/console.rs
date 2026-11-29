@@ -45,7 +45,12 @@ pub const HELPER_DOWN_LOADER_DOWN_MESSAGE: &str = "Nothing on the PS5 answers: n
     ps5upload helper nor a payload loader on port 9021. Run your jailbreak's loader first \
     (etaHEN, elfldr or the loader you use), then send the helper: Send helper in the app, or \
     load ps5upload.elf yourself.";
-/// `helper_not_ava1` with the message that fits what was found: see the three constants.
+/// The helper's port is closed and a helper is being sent, or was less than a minute ago: the
+/// loader is not asked meanwhile (a second connection in the middle of a send, #1006).
+pub const HELPER_STARTING_MESSAGE: &str = "The ps5upload helper is being sent to this PS5 or \
+    is still starting, so it does not answer yet. The payload loader (port 9021) was not checked \
+    meanwhile. Give it a minute; if it still does not answer, send the helper again.";
+/// `helper_not_ava1` with the message that fits what was found: see the constants above.
 fn helper_not_ava1_because(detail: &'static str) -> UploadFailure {
     UploadFailure {
         reason: HELPER_NOT_AVA1.into(),
@@ -53,17 +58,44 @@ fn helper_not_ava1_because(detail: &'static str) -> UploadFailure {
     }
 }
 
+/// What is known of the loader on a console whose helper port is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoaderSeen {
+    Up,
+    Down,
+    /// Not asked: a helper is being sent or was a moment ago.
+    NotProbed,
+}
+
+/// [`loader_listening`], unless a helper is being sent to the console or was less than a minute
+/// ago (`ps5upload_core::loader_gate`): then the loader is left alone. `console` is the name the
+/// caller used and `addr` where its sessions go; a send is recorded under either.
+fn loader_seen(console: &str, addr: &str, loader_port: u16) -> LoaderSeen {
+    use ps5upload_core::loader_gate::quiet;
+    if quiet(console).or_else(|| quiet(addr)).is_some() {
+        return LoaderSeen::NotProbed;
+    }
+    if loader_listening(addr, loader_port) {
+        LoaderSeen::Up
+    } else {
+        LoaderSeen::Down
+    }
+}
+
 /// Whether a payload loader answers on the console's port 9021 (one connect, a second at
 /// most): tells "no helper, send it" from "no jailbreak loader up at all" (#447).
-fn loader_listening(addr: &str) -> bool {
+fn loader_listening(addr: &str, loader_port: u16) -> bool {
     // `host_of` keeps an IPv6 literal whole (`rsplit_once(':')` cut `[fe80::1]` to `[fe80:`).
-    let target = ps5upload_core::payload_lifecycle::join_host_port(
-        &crate::pool::host_of(addr),
-        ps5upload_core::payload_lifecycle::PS5_LOADER_PORT,
-    );
+    let host = crate::pool::host_of(addr);
+    let target = ps5upload_core::payload_lifecycle::join_host_port(&host, loader_port);
     let Ok(mut it) = std::net::ToSocketAddrs::to_socket_addrs(target.as_str()) else {
         return false;
     };
+    ps5upload_core::loader_gate::note_connect(
+        &host,
+        loader_port,
+        "is a loader up? (the helper's port is closed)",
+    );
     // Closed with a reset, never a plain close: a loader takes EOF on a connection as "run what
     // you read", and a listener that runs what it reads would run nothing at all, or crash on it.
     it.any(|a| {
@@ -242,7 +274,15 @@ pub fn require_in_traced(
         // Nothing on the helper's port: say whether the loader is up, which decides what the
         // person does next (#447: "not running or an old version" sent people in circles).
         Ok(Err(Ava1Error::Io(io))) if io.kind() == std::io::ErrorKind::ConnectionRefused => {
-            if loader_listening(&pool.addr_for(console)) {
+            let seen = loader_seen(
+                console,
+                &pool.addr_for(console),
+                ps5upload_core::payload_lifecycle::PS5_LOADER_PORT,
+            );
+            if seen == LoaderSeen::NotProbed {
+                // Power not claimed: nothing was asked.
+                (helper_not_ava1_because(HELPER_STARTING_MESSAGE), None)
+            } else if seen == LoaderSeen::Up {
                 (
                     helper_not_ava1_because(HELPER_DOWN_LOADER_UP_MESSAGE),
                     Some(Power::Awake),
@@ -361,12 +401,74 @@ mod tests {
         assert_eq!(f.reason, "helper_not_ava1");
         // No loader listens on this machine's 9021 either (the test would otherwise say the
         // app can send the helper, which is the other true answer).
-        if loader_listening("127.0.0.1:1") {
+        if loader_listening("127.0.0.1:1", 9021) {
             assert_eq!(f.detail, HELPER_DOWN_LOADER_UP_MESSAGE);
         } else {
             assert_eq!(f.detail, HELPER_DOWN_LOADER_DOWN_MESSAGE);
         }
         assert!(f.detail.contains("port 9021"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #1006: while a helper is being sent to the console, and for the minute after, a closed
+    /// helper port is not followed by a connection to the loader.
+    #[test]
+    fn the_loader_is_not_asked_while_a_helper_is_sent_or_starting() {
+        use ps5upload_core::loader_gate;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                if s.is_ok() {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let seen = || {
+            let s = loader_seen("gate-console.invalid", "localhost:1", port);
+            // The stand-in counts on its own thread.
+            std::thread::sleep(Duration::from_millis(100));
+            s
+        };
+        assert_eq!(seen(), LoaderSeen::Up);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Recorded under the address the sessions go to.
+        let mut send = loader_gate::begin_helper_send("localhost");
+        assert_eq!(seen(), LoaderSeen::NotProbed);
+        send.reached_console(true);
+        drop(send);
+        assert_eq!(seen(), LoaderSeen::NotProbed);
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "no second connection");
+        loader_gate::tests_age_last_send("localhost", loader_gate::SETTLE);
+        assert_eq!(seen(), LoaderSeen::Up);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // Or under the name the caller used for the console.
+        let send = loader_gate::begin_helper_send("gate-console.invalid");
+        assert_eq!(seen(), LoaderSeen::NotProbed);
+        // A send that never reached the console leaves nothing behind.
+        drop(send);
+        assert_eq!(seen(), LoaderSeen::Up);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    /// The whole check: a closed helper port during a send says the helper is starting, with
+    /// the reason the app keys on unchanged.
+    #[test]
+    fn a_closed_helper_port_during_a_send_reads_as_starting() {
+        let d = crate::test_tmp::temp_path(format!("p5a-console-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = Pool::new(d.join("ava")).with_addr("127.0.0.1:1");
+        let send = ps5upload_core::loader_gate::begin_helper_send("gate-starting.invalid");
+        let f = require_in(&p, "gate-starting.invalid", gen::CAP_DATA_PLANE).unwrap_err();
+        drop(send);
+        assert_eq!(f.reason, HELPER_NOT_AVA1);
+        assert_eq!(f.detail, HELPER_STARTING_MESSAGE);
+        assert!(f.detail.contains("was not checked"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -461,7 +563,7 @@ mod tests {
     fn refused_everywhere_and_ddp_620_is_rest_mode() {
         let (p, asked, d) = refusing("620", Some(620));
         // A loader on this machine's 9021 would make it the "send the helper" answer instead.
-        if loader_listening("127.0.0.1:1") {
+        if loader_listening("127.0.0.1:1", 9021) {
             return;
         }
         let f = require_in(&p, "c", gen::CAP_DATA_PLANE).unwrap_err();
@@ -477,7 +579,7 @@ mod tests {
 
     #[test]
     fn ddp_200_or_silence_keeps_the_old_refusal() {
-        if loader_listening("127.0.0.1:1") {
+        if loader_listening("127.0.0.1:1", 9021) {
             return;
         }
         for (tag, code, power) in [("200", Some(200), Some(Power::Awake)), ("none", None, None)] {
@@ -534,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_rest_verdict_is_remembered_past_the_client_poll() {
-        if loader_listening("127.0.0.1:1") {
+        if loader_listening("127.0.0.1:1", 9021) {
             return;
         }
         assert_eq!(crate::pool::PROBED_REFUSAL_TTL, Duration::from_secs(12));

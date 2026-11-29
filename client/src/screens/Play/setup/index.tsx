@@ -6,7 +6,7 @@ import { Check, ChevronDown, ChevronRight, CircleDot, MonitorPlay, Play as PlayI
 import { profileActivate, remoteplayEnable } from "../../../api/ps5";
 import { Button, Callout, PageHeader, Toggle } from "../../../components";
 import { mgmtAddr, transferAddr } from "../../../lib/addr";
-import { humanizePs5Error } from "../../../lib/humanizeError";
+import { humanizePs5Error, isPairPending } from "../../../lib/humanizeError";
 import { pairConsole } from "../../../lib/pairConsole";
 import { useConnectionStore } from "../../../state/connection";
 import { useTr } from "../../../state/lang";
@@ -15,8 +15,9 @@ import { blockerNames } from "../../../state/rpBlockers";
 import { payloadCardLink } from "../../Payloads/payloadTabs";
 import { NpSignInSection } from "../../Accounts/NpSignInSection";
 import { keptAccountId, keptIdLost, sameAccountId } from "../../Accounts/accountIdMemory";
+import { KeptUserGoneNote, LANGUAGE_CAUSE_EN } from "../../Accounts/KeptUserGoneNote";
 import { npBackupTarget } from "../../Accounts/npSignIn";
-import { clearSignInMark, npSignedIn, signInFacts } from "../../Accounts/signInMark";
+import { clearSignInMark, knownUids, npSignedIn, signInFacts } from "../../Accounts/signInMark";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
@@ -49,7 +50,9 @@ export default function PlaySetupScreen() {
     setOpened(pinPair ? "pair" : null);
   }
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ step: SetupKey; text: string } | null>(null);
+  // `account`: the console refused the pairing as 80108b03, which a user the PS5 removed after
+  // an account ID change also ends in (#971), so the account step is offered from there.
+  const [error, setError] = useState<{ step: SetupKey; text: string; account?: boolean } | null>(null);
   const open = opened === null ? s.next : opened === "none" ? null : opened;
   const addr = s.host ? mgmtAddr(s.host) : "";
 
@@ -62,8 +65,9 @@ export default function PlaySetupScreen() {
       await s.refresh();
     } catch (e) {
       // The app's own words go as they are; a console's error is put in words.
-      const text = e instanceof SetupStepError ? e.message : humanizePs5Error(e instanceof Error ? e.message : String(e));
-      setError({ step, text });
+      const raw = e instanceof Error ? e.message : String(e);
+      const text = e instanceof SetupStepError ? e.message : humanizePs5Error(raw);
+      setError({ step, text, account: step === "pair" && !(e instanceof SetupStepError) && isPairPending(raw) });
       if (step === "pair") setPinPair(true);
     } finally {
       setBusy(null);
@@ -148,6 +152,9 @@ export default function PlaySetupScreen() {
                     `This app set account ID ${lostId.id} for ${idTarget.username}, and the PS5 no longer has it (a restart can drop it). Put the same ID back: saves made under it are tied to it. Then pair again if Play asks.`,
                   )}
                 </p>
+                <p data-testid="play-setup-account-lost-language">
+                  {tr("profile.accountId.language_cause", undefined, LANGUAGE_CAUSE_EN)}
+                </p>
                 <Button
                   size="sm"
                   variant="primary"
@@ -174,6 +181,13 @@ export default function PlaySetupScreen() {
               </div>
             </Callout>
           )}
+          <p className="text-xs" data-testid="play-setup-account-region-language">
+            {tr(
+              "profile.accountId.region_language_warning",
+              undefined,
+              "If this PS5 is from a region-locked market (such as Japan) and its system language was changed with a plugin, switch it back to its original language before setting the ID. Otherwise the user can disappear from the PS5.",
+            )}
+          </p>
           <Button size="sm" variant="primary" onClick={() => navigate("/accounts")}>
             {tr("remotePlay_show_accounts", undefined, "Show accounts")}
           </Button>
@@ -333,6 +347,18 @@ export default function PlaySetupScreen() {
       always: s.profileId ? (
         <div className="space-y-2">
           <PairedUsers profileId={s.profileId} />
+          {/* The refusal's text names a user the PS5 removed after an ID change (#971): the step
+              where that shows, one press away. */}
+          {error?.step === "pair" && error.account && (
+            <button
+              type="button"
+              className="block text-xs font-medium text-[var(--color-accent)] hover:underline"
+              onClick={() => setOpened("account")}
+              data-testid="play-setup-pair-open-account"
+            >
+              {tr("play_setup_pair_check_account", undefined, "Open the account ID step")}
+            </button>
+          )}
           {error?.step === "pair" && (
             <p className="text-xs" data-testid="play-setup-pair-fallback">
               {tr(
@@ -503,6 +529,9 @@ export default function PlaySetupScreen() {
                       "Please save a report on the Bug Report page before trying again: it carries what the PS5 held for each user, which is what we need to see why.",
                     )}
               </p>
+              <p data-testid="play-setup-user-gone-language">
+                {tr("profile.accountId.language_cause", undefined, LANGUAGE_CAUSE_EN)}
+              </p>
               <Button
                 size="sm"
                 variant="secondary"
@@ -516,6 +545,10 @@ export default function PlaySetupScreen() {
               </Button>
             </div>
           </Callout>
+        )}
+        {/* A user this app set an account ID for is gone, and no sign-in run says so above. */}
+        {s.connected && s.signIn.kind !== "gone" && (
+          <KeptUserGoneNote host={s.host} knownUids={knownUids(r, s.info)} />
         )}
         <ol className="space-y-2">
           {SETUP_ORDER.map((key, i) => {

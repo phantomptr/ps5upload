@@ -37,11 +37,71 @@ pub enum Health {
     Absent,
 }
 
+/// The loader's state, and whether it was asked for it just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HealthAnswer {
+    pub health: Health,
+    /// False when the loader was not connected to: `health` is what is known without asking.
+    pub probed: bool,
+    /// Why it was not asked (`helper_send_settling`).
+    pub reason: Option<&'static str>,
+}
+
+/// What `GET /api/ps5/elfldr/health` answers. While a helper is being sent to the console, or
+/// was less than a minute ago, the loader is not asked (#1006: a second connection in the middle
+/// of a send): the answer is what that send learned, with `probed: false` and the reason.
+pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
+    let console = crate::install::console_id(host);
+    if let Some(q) = ps5upload_core::loader_gate::quiet(&console) {
+        // The send that went through Payload Manager found no loader; any other took it, or
+        // holds its connection now.
+        let health = if q.loader_answered == Some(false) {
+            Health::Absent
+        } else {
+            Health::Healthy
+        };
+        crate::log_info!(
+            "elfldr on {console}: not checked, {} (answering {health:?})",
+            q.why()
+        );
+        return HealthAnswer {
+            health,
+            probed: false,
+            reason: Some("helper_send_settling"),
+        };
+    }
+    let health = probe(
+        &console,
+        port,
+        Duration::from_secs(3),
+        Duration::from_secs(5),
+    );
+    HealthAnswer {
+        health,
+        probed: true,
+        reason: None,
+    }
+}
+
+/// The answer `ensure` gives instead of touching the loader while a helper is being sent or is
+/// still starting: the one a settling console gets, so the app asks again a little later.
+fn send_settling(host: &str) -> Option<Outcome> {
+    let q = ps5upload_core::loader_gate::quiet(host)?;
+    crate::log_info!("elfldr on {host}: left for later, {}", q.why());
+    Some(Outcome {
+        action: "skipped",
+        health: None,
+        reason: Some("console_settling"),
+        pid: None,
+    })
+}
+
 /// Ask the loader on `ip:port` the harmless request and classify what comes back.
 pub fn probe(ip: &str, port: u16, connect_timeout: Duration, reply_timeout: Duration) -> Health {
     // A console given with the helper's port (`<ip>:<port>`, as the other routes take it)
     // is still that console: joined as it was, it named no host and read as "absent".
     let ip = crate::install::console_id(ip);
+    ps5upload_core::loader_gate::note_connect(&ip, port, "loader check");
     let Ok(targets) = join_host_port(&ip, port).to_socket_addrs() else {
         return Health::Absent;
     };
@@ -270,6 +330,12 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
     let mgmt = crate::console_addr(host);
     // One spelling per console for the loader lock, the probe and what is remembered of it.
     let host = &crate::install::console_id(host);
+    // #1006: not while a helper is being sent or is still starting. Asked first, before anything
+    // is asked of the console and before the loader lock (the send holds it), and again once
+    // the lock is ours.
+    if let Some(later) = send_settling(host) {
+        return Ok(later);
+    }
     // #842: a swap kills a process and starts another; not while the console goes to rest or in
     // the minute after a wake (the helper's power phase). Answered at once, before the loader
     // lock (sends must not wait on it), and the app asks again a little later.
@@ -289,6 +355,10 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
     }
     let lock = loader_lock(host);
     let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+    // A send may have run while this waited for the lock.
+    if let Some(later) = send_settling(host) {
+        return Ok(later);
+    }
     let before = elfldr_pids(&mgmt)?;
     let mine = installed()
         .lock()

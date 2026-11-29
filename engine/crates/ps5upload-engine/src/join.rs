@@ -3918,6 +3918,27 @@ enum Admit {
 /// address or the name it gave: a bug report is posted in public).
 static GUEST_SOCKETS: AtomicU64 = AtomicU64::new(1);
 
+/// Whether a `{"leave": …}` is among the messages a closing socket had already delivered. Reads
+/// at most 64 of them and waits at most 100 ms in all.
+async fn said_leave<S: GuestSocket>(socket: &mut S) -> bool {
+    let until = tokio::time::Instant::now() + Duration::from_millis(100);
+    for _ in 0..64 {
+        match tokio::time::timeout_at(until, socket.recv()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                let leaves = serde_json::from_str::<serde_json::Value>(t.as_str())
+                    .ok()
+                    .is_some_and(|v| v.get("leave").is_some_and(|l| !l.is_null()));
+                if leaves {
+                    return true;
+                }
+            }
+            Ok(Some(Ok(_))) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
     let Some(hello) = read_hello(&mut socket).await else {
         let _ = socket.send(refused("hello")).await;
@@ -5753,6 +5774,12 @@ async fn play<S: GuestSocket>(
                 }
             },
         }
+    }
+    // A page says "leave" and closes at once. A send of ours that fails on the closed socket can
+    // end the loop before that message is read: look at what had already arrived, so a guest who
+    // left is not kept as "reconnecting" in their seat for a minute.
+    if !left {
+        left = said_leave(&mut socket).await;
     }
     crate::rp_stream_api::remove_spectator(spect);
     crate::log_at!(Debug, "together", 
@@ -12690,8 +12717,13 @@ mod tests {
         let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
         let j = next(&mut sam).await;
         let s = host_state(console).await;
-        assert_eq!(s["guests"][0]["name"], "Sam", "{s}");
-        assert!(s["guests"][0]["friend"].is_object(), "{s}");
+        // The guest who is in now: one who just left may still be listed ahead of them.
+        let here = s["guests"]
+            .as_array()
+            .and_then(|g| g.iter().find(|g| g["connected"] == true))
+            .unwrap_or_else(|| panic!("nobody is in: {s}"));
+        assert_eq!(here["name"], "Sam", "{s}");
+        assert!(here["friend"].is_object(), "{s}");
         assert_eq!(j["stage"], "joined", "{j}");
         assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
         sam.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();

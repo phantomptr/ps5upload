@@ -20,12 +20,23 @@
  *   {"op":"enable"} / {"op":"disable"}          the setting (kept in USBNET_SETTINGS_PATH)
  *   {"op":"address","ip":"a.b.c.d","mask":"255.255.255.0","gateway":"a.b.c.1"}   a static address
  *   {"op":"address","ip":""}                    back to DHCP
+ *   {"op":"large_on"} / {"op":"large_off"}      large packets, experimental (kept in USBNET_LARGE_PATH,
+ *                                               off unless turned on): a 9000-byte MTU and the chip's
+ *                                               receive checksums. The adapter is stopped and started
+ *                                               again for it (the chip's sizes are set at bring-up).
  * Answer:
  *   {"ok":true,"experimental":true,"enabled":bool,"state":S,"error":"…",
  *    "adapter":{"usb_id":"0bda:8156","chip":"RTL8156B","max_mbps":2500}|null,
  *    "link_mbps":N,"ip":"…","mask":"…","gateway":"…","source":"dhcp|link-local|static|",
  *    "static_ip":"…","port":9120,"minion":bool,"rx_bytes":N,"tx_bytes":N,"rx_frames":N,"tx_frames":N,
- *    "errors":N,"link_changes":N,"uptime_s":N,"restarts":N,"seen":["vvvv:pppp",…]}
+ *    "errors":N,"link_changes":N,"uptime_s":N,"restarts":N,
+ *    "large_packets":bool,"large_active":bool,"mtu":N,"large_error":"…",
+ *    "rx_too_large":N,"rx_csum_chip":N,"rx_csum_soft":N,"seen":["vvvv:pppp",…]}
+ * large_packets is the setting, large_active whether the running adapter uses them, mtu its MTU
+ * (1500 or 9000; 0 while it is not running), large_error why they are not in use although asked
+ * for (the adapter then runs as without them). rx_too_large: received frames dropped for being
+ * larger than the MTU allows; rx_csum_chip: frames whose checksum the chip had checked;
+ * rx_csum_soft: frames verified in software (all of them without large packets).
  * S: "off" (the setting), "none" (no supported adapter plugged in), "paused" (rest mode), "starting",
  *    "no_link", "no_address", "ready", "failed", "unsupported". "seen" lists the other USB devices'
  *    vendor:product IDs (hubs left out), so an adapter we do not know can be named in a report. */
@@ -50,7 +61,8 @@ void usbnet_shutdown(void);
 void usbnet_set_paused(int paused);
 /* The method's answer into out (NUL-terminated). Returns its length, or -1. */
 int usbnet_call(const char *body, size_t len, char *out, size_t cap);
-/* For node.status: {"ip":"…","port":9120,"mbps":N,"chip":"…"} while the adapter serves, else null. */
+/* For node.status: {"ip":"…","port":9120,"mbps":N,"chip":"…","mtu":N,"large":bool} while the adapter
+ * serves, else null. */
 int usbnet_status_brief(char *out, size_t cap);
 /* The adapter's address while it serves (for Minion's Host check), else "" . */
 void usbnet_current_ip(char out[16]);
@@ -67,6 +79,8 @@ int usbnet_parse_ugen(const char *name, int *bus, int *addr);
 /* The settings file's text -> enabled (1/0) and a static address ("" for DHCP). 0, or -1 if a line
  * is malformed (then DHCP; an "off" line still counts). */
 int usbnet_parse_settings(const char *text, int *enabled, char ip[16], char mask[16], char gw[16]);
+/* The large packets file's text -> 1 on, 0 off (no file, empty, anything but a leading '1'). */
+int usbnet_parse_large(const char *text);
 /* A dotted IPv4 address, nothing else (no leading zeros, no spaces). */
 int usbnet_ipv4_ok(const char *s);
 

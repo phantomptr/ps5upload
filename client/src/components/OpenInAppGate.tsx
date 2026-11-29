@@ -68,7 +68,7 @@ export function OpenInAppGate({ appLink, children }: { appLink: string; children
   };
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-testid="open-in-gate" data-join-ui="">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="open-in-gate" data-join-ui="">
       <div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-neutral-900 p-6">
         {phase === "ask" ? (
           <>

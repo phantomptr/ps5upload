@@ -21,9 +21,10 @@ export function layoutSupported(settings: LayoutSettings | null | undefined): bo
 }
 
 /** Where a backup goes in the folder, as an example path (what the engine writes; a user or game
- *  folder already there is used as it is). */
+ *  folder already there is used as it is). Each PS5's backups go in a folder of its own inside
+ *  the game's (`PS5-<its id>`), so two PS5s with one backup folder keep their versions apart. */
 export function layoutExample(layout: BackupLayout, gameNames: boolean): string {
-  const file = "PPSA01234_user1a2b3c4d_2026-11-17_101500.zip";
+  const file = `PS5-0123456789AB/PPSA01234_user1a2b3c4d_2026-11-17_101500.zip`;
   if (layout === "by_game") return `PPSA01234/${file}`;
   const game = gameNames ? "PPSA01234 - Game Name" : "PPSA01234";
   return `Alex_1a2b3c4d/Encrypted/PS5/${game}/${file}`;

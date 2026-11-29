@@ -138,7 +138,9 @@
 - **USB Ethernet adapter (experimental).** Plug a USB 2.5G, 5G or 10G adapter (Realtek RTL8156B,
   RTL8157, RTL8159) into the PS5 and transfers from your computer go through it when they can,
   through the PS5's own network otherwise. Not yet tried with an adapter on a PS5: use it at your
-  own risk.
+  own risk. A separate **Large packets** switch (off unless you turn it on, not yet tested on a
+  console) uses 9000-byte packets for more speed where your computer's network adapter and the
+  switch between them have jumbo frames turned on.
 - **Your PS5s on one page.** **Connection** shows each PS5 as a card: online or not, how this
   device reaches it, its helper and firmware. **Add a PS5** scans your home network and your
   Tailscale network, opens an invite, or takes an address. **Invite a device** gives a new phone
@@ -645,6 +647,7 @@ adapted file by file), **library** (a dependency the build pulls in), **fetched 
 * [ampr_emu](https://github.com/drakmor/ampr_emu) (drakmor) — the LZ4 asset packer is a Rust port of its `ampr_pack.py`, and "Measure how it plays" of `ampr_pack_profile.py`; the index writer follows the format `build_ampr_index.py` writes
 * [playactor](https://github.com/dhleong/playactor) (Daniel Leong) — Remote Play registration (with its key tables) and the control session that wakes a console and signs its user in, ported to Rust in `engine/crates/ps5upload-core/src/rp_regist*.rs` and `rp_session.rs`
 * [ProsperoSunshine](https://github.com/Darkatek7/ProsperoSunshine) (Darkatek7, from ps5-mcp's RemoteEye) — the `/dev/hid` requests that make Play Rooms' virtual controllers (add, insert, delete, output, and the state block layout), written anew in `payload/src/vpad.c` (GPL-3.0-only, as its source)
+* [ps5-restart-dashboard](https://github.com/gangouskhan/ps5-restart-dashboard) (gangouskhan) — "Restart home screen": its way of restarting the home screen (find the one home screen process in the process table, keep its pid and start time, ask it to quit, and end it only when it is still that same process), written anew in `payload/src/home_restart.c` with the helper's own locks and refusals (GPL-3.0-or-later, as its source files say)
 * [tom-ps5-usbnet](https://github.com/wujiezero/tom-ps5-usbnet) (wujiezero) — the user-space driver for USB 2.5G/5G/10G Ethernet adapters (Realtek RTL8156B/8157/8159, after Linux's `r8152`), its lwIP setup and connection joining, adapted file by file into the experimental adapter daemon `payload/usbnet/` (GPL-3.0-or-later; [NOTICE](payload/usbnet/NOTICE.md))
 * [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (Streetpea and the Chiaki authors) — Remote Play streaming: its session, control, Takion, crypto, FEC, video and audio receiving code, ported to Rust in `engine/crates/ps5upload-core/src/rp_stream/`
 * [Tailscale](https://github.com/tailscale/tailscale) (Tailscale Inc & contributors, BSD-3-Clause) and [wireguard-go](https://git.zx2c4.com/wireguard-go) (WireGuard LLC, MIT) — the tailnet core in `tailnet/` (its Noise IK client, control, netmap, DERP, disco and WireGuard handshake) ports their protocol code to C; no Go code is linked ([tailnet/NOTICE](tailnet/NOTICE))

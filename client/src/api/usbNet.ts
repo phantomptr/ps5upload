@@ -64,6 +64,21 @@ export interface UsbNetStatus {
   link_changes: number;
   uptime_s: number;
   restarts: number;
+  /** Large packets (experimental, off unless turned on): the setting. Absent from a helper older
+   *  than the setting, like the six fields below. */
+  large_packets?: boolean;
+  /** The running adapter uses them. */
+  large_active?: boolean;
+  /** The adapter's packet size: 1500, or 9000 with large packets; 0 while it is not running. */
+  mtu?: number;
+  /** Why large packets are not in use although turned on ("" otherwise). */
+  large_error?: string;
+  /** Received packets dropped for being larger than the packet size allows. */
+  rx_too_large?: number;
+  /** Received packets whose checksum the adapter's chip had checked. */
+  rx_csum_chip?: number;
+  /** Received packets the PS5 verified itself. */
+  rx_csum_soft?: number;
   /** The other USB devices' vendor:product IDs (hubs left out). */
   seen: string[];
   /** The engine's own look (absent from the helper's answer, e.g. on the console page). */
@@ -92,7 +107,8 @@ export function usbNetStatus(host: string): Promise<UsbNetStatus> {
   return call(`/api/ps5/usbnet?addr=${encodeURIComponent(consoleAddr(host))}`);
 }
 
-export type UsbNetOp = "enable" | "disable" | "address";
+/** "large_on" / "large_off": large packets (the adapter's connection restarts for it). */
+export type UsbNetOp = "enable" | "disable" | "address" | "large_on" | "large_off";
 
 /** op "address": a static address, or `ip: ""` for DHCP. */
 export interface UsbNetAddress {

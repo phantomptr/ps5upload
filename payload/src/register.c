@@ -1295,12 +1295,31 @@ int register_title_installed_by_console(const char *title_id, install_guard_hit_
 
 /* -- Public register / unregister / launch ----------------------------- */
 
+/* How many register / unregister / launch calls run now, start to finish: their sleeps between
+ * Sony calls too, which sony_api_lock does not cover. A restart of the home screen is refused
+ * while this is not 0 (home_restart.c). */
+static int g_ops_in_flight;
+
+int register_ops_in_flight(void) { return __atomic_load_n(&g_ops_in_flight, __ATOMIC_SEQ_CST); }
+
+static void ops_leave(int *counted) {
+    (void)counted;
+    (void)__atomic_sub_fetch(&g_ops_in_flight, 1, __ATOMIC_SEQ_CST);
+}
+
+/* First statement of a counted function: counts it now, and uncounts it on every way out (the
+ * compiler runs ops_leave when the variable leaves scope, so no return path can forget it). */
+#define OPS_IN_FLIGHT_SCOPE()                                                                \
+    int ops_in_flight_scope_ __attribute__((cleanup(ops_leave), unused)) =                  \
+        (int)__atomic_add_fetch(&g_ops_in_flight, 1, __ATOMIC_SEQ_CST)
+
 int register_title_from_path(const char *src_path,
                              int patch_drm_type,
                              char *out_title_id,
                              char *out_title_name,
                              int *out_used_nullfs,
                              const char **err_reason_out) {
+    OPS_IN_FLIGHT_SCOPE();
     register_module_init();
     if (!src_path || !out_title_id || !out_title_name) {
         if (err_reason_out) *err_reason_out = "register_args_invalid";
@@ -1605,6 +1624,7 @@ int unregister_title(const char *title_id, const char **err_reason_out,
 
 int unregister_title_ex(const char *title_id, int registration_only, const char **err_reason_out,
                         unregister_outcome_t *out) {
+    OPS_IN_FLIGHT_SCOPE();
     register_module_init();
     unregister_outcome_t local = {0};
     if (!out) out = &local;
@@ -2011,6 +2031,7 @@ static int launch_wait_for_fg_user(const char *title_id) {
 
 int launch_title(const char *title_id, const char **err_reason_out,
                  char *reason_buf, size_t reason_cap) {
+    OPS_IN_FLIGHT_SCOPE();
     register_module_init();
     if (!title_id || !is_safe_component(title_id)) {
         if (err_reason_out) *err_reason_out = "launch_title_id_invalid";

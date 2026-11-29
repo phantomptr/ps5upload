@@ -76,6 +76,7 @@ mod helper_copies_api;
 mod helper_mirror;
 mod helper_send;
 mod helper_stop;
+mod home_restart_api;
 mod host_guard;
 mod icon_cache;
 mod image_browse;
@@ -4570,19 +4571,22 @@ struct HostQuery {
 }
 
 /// GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took
-/// the connection and never answered (`stuck`), or isn't there (`absent`).
+/// the connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false
+/// when the loader was not asked because a helper is being sent or was a moment ago (`reason`).
 async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
-    let health = tokio::task::spawn_blocking(move || {
-        elfldr_guard::probe(
-            q.host.trim(),
-            9021,
-            std::time::Duration::from_secs(3),
-            std::time::Duration::from_secs(5),
-        )
-    })
-    .await;
+    let health =
+        tokio::task::spawn_blocking(move || elfldr_guard::health_answer(q.host.trim(), 9021)).await;
     match health {
-        Ok(h) => (StatusCode::OK, Json(serde_json::json!({ "health": h }))).into_response(),
+        Ok(a) => {
+            let health: elfldr_guard::Health = a.health;
+            let probed: bool = a.probed;
+            let reason: Option<&str> = a.reason;
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "health": health, "probed": probed, "reason": reason })),
+            )
+                .into_response()
+        }
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
     }
 }
@@ -13975,6 +13979,7 @@ fn build_app_and_mcp(
     let jobs_installs = pkg_state.clone();
     let helper_stop_installs = pkg_state.clone();
     let helper_uninstall_installs = pkg_state.clone();
+    let home_restart_installs = pkg_state.clone();
     let eject_installs = pkg_state.clone();
     let browser_payload_installs = pkg_state.clone();
     let health_fix_installs = pkg_state.clone();
@@ -14606,6 +14611,16 @@ fn build_app_and_mcp(
                       Query(confirm): Query<together_guard::ConfirmQuery>,
                       Json(req): Json<HelperUninstallReq>| {
                     ps5_helper_uninstall(helper_uninstall_installs.clone(), headers, confirm, req)
+                },
+            ),
+        )
+        .route(
+            "/api/ps5/home/restart",
+            post(
+                move |headers: HeaderMap,
+                      Query(confirm): Query<together_guard::ConfirmQuery>,
+                      Json(req): Json<home_restart_api::HomeRestartReq>| {
+                    home_restart_api::restart(home_restart_installs.clone(), headers, confirm, req)
                 },
             ),
         )

@@ -22,7 +22,7 @@ use ps5upload_core::save_archive::{cleanup_temp_dir, make_temp_dir, zip_folder_n
 use ps5upload_core::saves::SaveEntry;
 
 use crate::remote::{PutProgress, RemoteFs};
-use crate::save_backup::{self as local, done_key, Done};
+use crate::save_backup::{self as local, done_key, Done, Seen};
 use crate::save_backup_console::{Copies, Drive, Outcome};
 use crate::save_backup_run::{self as journal, Item, Place, Run, RunRef, Step};
 use crate::save_folders as folders;
@@ -518,6 +518,7 @@ impl Dest for LocalDest {
             owner.user,
             ps5upload_core::save_archive::backup_tag(&name),
             self.keep,
+            owner.console.as_deref(),
             &dest,
         );
         Sent::Verified(target.to_string())
@@ -978,10 +979,10 @@ impl Ctx<'_, '_> {
 
 // ── the record of what each place has ───────────────────────────────────
 
-/// What each place holds of each save: the save's time when it was last verified there.
+/// What each place holds of each save: what the save was when it was last verified there.
 pub(crate) trait Records {
     fn done(&self, place: Place) -> Done;
-    fn mark(&self, place: Place, key: &str, mtime: i64);
+    fn mark(&self, place: Place, key: &str, seen: Seen);
 }
 
 /// Records kept in memory (tests).
@@ -999,21 +1000,22 @@ impl Records for MemRecords {
             .cloned()
             .unwrap_or_default()
     }
-    fn mark(&self, place: Place, key: &str, mtime: i64) {
+    fn mark(&self, place: Place, key: &str, seen: Seen) {
         self.0
             .lock()
             .unwrap()
             .entry(place)
             .or_default()
-            .insert(key.to_string(), mtime);
+            .insert(key.to_string(), seen);
     }
 }
 
 // ── planning ────────────────────────────────────────────────────────────
 
-/// Whether `e` changed since its time in `done`.
+/// Whether `e` is not what `done` has of it (`save_backup::Seen`): changed, whichever way its
+/// time moved.
 pub(crate) fn changed(host: &str, e: &SaveEntry, done: &Done) -> bool {
-    e.mtime > done.get(&done_key(host, &e.path)).copied().unwrap_or(0)
+    local::changed_since(host, e, done)
 }
 
 /// Adds `items` (each with its save) to the run; the indices with their saves.
@@ -1250,13 +1252,13 @@ pub(crate) fn plan_folders(
         let e = folders::entry(path, sig);
         let key = done_key(host, &e.path);
         let mut places = Vec::new();
-        if done.get(&key) != Some(&sig) {
+        if changed(host, &e, &done) {
             places.push(main);
         }
         let mut away = None;
         if let Some(c) = copies.as_deref_mut() {
             let due = if drive_kept {
-                drive_done.get(&key) != Some(&sig)
+                changed(host, &e, &drive_done)
             } else {
                 !places.is_empty()
             };
@@ -1435,7 +1437,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
             dests.push(d);
         }
         let mut on_verified = |host: &str, e: &SaveEntry, place: Place| {
-            p.records.mark(place, &done_key(host, &e.path), e.mtime);
+            p.records.mark(place, &done_key(host, &e.path), Seen::of(e));
             if place == Place::Share {
                 (p.after_share)(host, e);
             }
@@ -1681,13 +1683,14 @@ mod tests {
             Owner {
                 title_id: e.title_id.clone(),
                 user: e.user_id as u32,
-                platform: Some(layout::Platform::Ps5),
+                platform: layout::platform_of(e),
                 name: by_user.then(|| format!("Player{}", e.user_id)),
                 game: None,
+                console: self.id.borrow().clone(),
             }
         }
-        fn note(&self, _host: &str, _user: u32) -> String {
-            String::new()
+        fn note(&self, _host: &str, user: u32) -> String {
+            local::backup_note(self.id.borrow().as_deref(), Some(user))
         }
         fn drive<'a>(&'a self, _host: &'a str) -> Box<dyn Drive + 'a> {
             Box::new(DriveRef(&self.drive))
@@ -2068,7 +2071,7 @@ mod tests {
                 layout: s.layout,
             };
             let mut on_verified = |h: &str, e: &SaveEntry, place: Place| {
-                records.mark(place, &done_key(h, &e.path), e.mtime);
+                records.mark(place, &done_key(h, &e.path), Seen::of(e));
             };
             let mut ctx = Ctx {
                 console: &c,
@@ -2620,5 +2623,189 @@ mod tests {
         let again = journal.begin(Which::Share, "continue").unwrap();
         assert_eq!(carry_over(&c, &again, &last, None).len(), 2);
         again.finish(None);
+    }
+
+    // ── 13.0.7: backups kept per PS5, and "changed" without the clocks ──────
+
+    /// A small PS5: one game's save of one user, and one Switch game's in the emulator (plain
+    /// files, the same profile and game on every console).
+    fn small_console(id: Option<&str>) -> FakeConsole {
+        let mut c = console(0, 0);
+        let game = c.saves[0].clone();
+        let switch = SaveEntry {
+            title_id: "0100000000010000".into(),
+            user_id: 0,
+            path: format!(
+                "{}/00000000000000000000000000000000/0100000000010000",
+                crate::emulator_saves::ROOT
+            ),
+            size: 4096,
+            mtime: 1_700_000_000,
+            kind: crate::emulator_saves::KIND.into(),
+        };
+        c.bytes.retain(|p, _| *p == game.path);
+        c.bytes.insert(switch.path.clone(), noise(7, 4096));
+        c.saves = vec![game, switch];
+        *c.id.borrow_mut() = id.map(String::from);
+        c
+    }
+
+    /// The save was played: new bytes, a new time.
+    fn play(c: &mut FakeConsole, i: usize, mtime: i64, seed: u64) {
+        c.saves[i].mtime = mtime;
+        let path = c.saves[i].path.clone();
+        c.bytes.insert(path, noise(seed, 8192));
+    }
+
+    /// The PS5 a backup on the share says it was made on (its note).
+    fn made_on(fs: &MemFs, path: &str) -> Option<String> {
+        let local = crate::test_tmp::temp_path(format!(
+            "ps5u-made-on-{}-{:?}.zip",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&local, fs.bytes(path).unwrap()).unwrap();
+        let id = local::backup_console(&local);
+        let _ = std::fs::remove_file(&local);
+        id
+    }
+
+    /// Two PS5s backing up into one folder (a NAS share), Versions to keep: 2. Each keeps its own
+    /// two versions of each save. Before 13.0.7 both wrote under one name and counted together:
+    /// one console's backup pushed the other's out (or wrote over it in the same second).
+    #[test]
+    fn two_ps5s_in_one_place_each_keep_their_own_versions() {
+        for how in [Layout::ByGame, Layout::ByUser] {
+            let fs = MemFs::new(&[]);
+            let s = ServerSettings {
+                keep: 2,
+                console_drive: String::new(),
+                layout: how,
+                ..settings()
+            };
+            let hosts = all_hosts();
+            let ids = ["F8461C0A0B01", "F8461C0A0B02"];
+            let mut consoles: Vec<FakeConsole> =
+                ids.iter().map(|id| small_console(Some(id))).collect();
+            // Each computer (or console entry) has its own record of what it backed up.
+            let records = [MemRecords::default(), MemRecords::default()];
+            for round in 0..3u64 {
+                if round > 0 {
+                    std::thread::sleep(Duration::from_millis(1100));
+                }
+                for (n, c) in consoles.iter_mut().enumerate() {
+                    for i in 0..2 {
+                        play(c, i, 1_700_000_000 + round as i64, round * 10 + n as u64);
+                    }
+                    let out = pass_with(
+                        &s,
+                        c,
+                        &fs,
+                        &records[n],
+                        &Retry::instant(),
+                        &Journal::open(None),
+                        "manual",
+                        Work::Hosts(&hosts, false),
+                    );
+                    assert_eq!(out.summary.total, 2, "{how:?}");
+                    assert_eq!(out.summary.verified, 2, "{how:?}");
+                }
+            }
+            // Whose each backup on the share is, by save.
+            let mut kept: BTreeMap<(String, String), usize> = BTreeMap::new();
+            for p in fs.paths().into_iter().filter(|p| p.ends_with(".zip")) {
+                let id = made_on(&fs, &p).expect("each backup notes its PS5");
+                let save = save_of(p.rsplit('/').next().unwrap());
+                *kept.entry((id, save)).or_default() += 1;
+            }
+            assert_eq!(kept.len(), 4, "{how:?}: {kept:?}");
+            for ((id, save), n) in &kept {
+                assert_eq!(
+                    *n, 2,
+                    "{how:?}: {id} keeps two versions of {save}: {kept:?}"
+                );
+            }
+        }
+    }
+
+    /// One pass over `c` with its own `records`; how many saves it backed up.
+    fn backed_up(c: &FakeConsole, fs: &MemFs, records: &MemRecords) -> u32 {
+        let s = ServerSettings {
+            console_drive: String::new(),
+            layout: Layout::ByGame,
+            ..settings()
+        };
+        let hosts = all_hosts();
+        let out = pass_with(
+            &s,
+            c,
+            fs,
+            records,
+            &Retry::instant(),
+            &Journal::open(None),
+            "manual",
+            Work::Hosts(&hosts, false),
+        );
+        assert_eq!(out.summary.verified, out.summary.total);
+        out.summary.total
+    }
+
+    /// The PS5's clock was a year ahead when a save was backed up, then set right. A save played
+    /// after that has an earlier time than the one on record: it is still a changed save. Before
+    /// 13.0.7 only a later time counted, so it was never backed up again.
+    #[test]
+    fn a_save_changed_after_the_clock_was_set_back_is_backed_up() {
+        let now = (local::now_ms() / 1000) as i64;
+        let mut c = small_console(Some(PS5_ID));
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        for i in 0..2 {
+            play(&mut c, i, now + 365 * 86_400, 1);
+        }
+        assert_eq!(backed_up(&c, &fs, &records), 2);
+        // Unchanged, whatever the clocks say: nothing to do, pass after pass.
+        for _ in 0..3 {
+            assert_eq!(backed_up(&c, &fs, &records), 0);
+        }
+        // The clock set right, and both saves played.
+        for i in 0..2 {
+            play(&mut c, i, now - 3600, 2);
+        }
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(backed_up(&c, &fs, &records), 2);
+        // Once: the record now matches, so it stays quiet.
+        for _ in 0..3 {
+            assert_eq!(backed_up(&c, &fs, &records), 0);
+        }
+    }
+
+    /// A PS5 whose clock is behind (a flat battery: years back), and falls further back.
+    #[test]
+    fn a_save_changed_with_the_clock_behind_is_backed_up() {
+        let mut c = small_console(Some(PS5_ID));
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        for i in 0..2 {
+            play(&mut c, i, 1_000_000, 1);
+        }
+        assert_eq!(backed_up(&c, &fs, &records), 2);
+        assert_eq!(backed_up(&c, &fs, &records), 0);
+        for i in 0..2 {
+            play(&mut c, i, 500_000, 2);
+        }
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(backed_up(&c, &fs, &records), 2);
+        assert_eq!(backed_up(&c, &fs, &records), 0);
+    }
+
+    /// The time did not move but the save did (a clock stuck or set to the same moment): its size
+    /// on the console differs from the one on record.
+    #[test]
+    fn a_save_whose_size_changed_at_the_same_time_is_backed_up() {
+        let mut c = small_console(Some(PS5_ID));
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        assert_eq!(backed_up(&c, &fs, &records), 2);
+        c.saves[0].size += 4096;
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(backed_up(&c, &fs, &records), 1);
+        assert_eq!(backed_up(&c, &fs, &records), 0);
     }
 }

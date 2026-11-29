@@ -618,6 +618,11 @@ value = 205
 name = "METHOD_USBNET"
 ty = "u16"
 value = 206
+# Restart the PS5's home screen, only when asked (payload/src/home_restart.c; MGMT_METHODS.md)
+[[const]]
+name = "METHOD_HOME_RESTART"
+ty = "u16"
+value = 207
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

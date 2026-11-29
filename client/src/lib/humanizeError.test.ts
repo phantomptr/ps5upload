@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { caughtText, humanizeCaught, humanizePs5Error, humanizeUninstallError } from "./humanizeError";
+import { caughtText, humanizeCaught, humanizePs5Error, humanizeUninstallError, isPairPending } from "./humanizeError";
 import en from "../i18n/locales/en";
 
 describe("humanizePs5Error", () => {
@@ -35,6 +35,29 @@ describe("humanizePs5Error", () => {
     // pairing with the PIN is the way left when it still refuses.
     expect(m).toContain("Users and Accounts");
     expect(m).toContain(en.play_setup_pair_with_pin);
+    // A user the PS5 removed after an account ID change is refused the same way (#971): the cause
+    // known and the way out are in the list.
+    expect(m).toContain("system language was changed");
+    expect(m).toContain("original language");
+    expect(isPairPending("registration failed (HTTP 403): x (reason 80108b03)")).toBe(true);
+    expect(isPairPending("registration failed (HTTP 403): x (reason 80108b09)")).toBe(false);
+  });
+
+  it("says the changed-language cause of a refused pairing in every language (#971)", () => {
+    const mods = import.meta.glob<{ default: Record<string, string> }>("../i18n/locales/*.ts", { eager: true });
+    const seen = Object.entries(mods).filter(([f]) => !f.endsWith("/types.ts"));
+    expect(seen.length).toBe(21);
+    // The sentence is the last one; a language left at the old text would be as short as before.
+    const japan = /jap[oaóá]n|japão|japoń|giappon|япон|日本|日版|일본|jepang|nhật|ญี่ปุ่น|जापान|জাপান|اليابان|ژاپن/i;
+    for (const [file, mod] of seen) {
+      const t = mod.default;
+      expect(t.err_pair_pending, file).toMatch(japan);
+      for (const key of ["profile.accountId.language_cause", "profile.accountId.user_gone_body"]) {
+        expect(t[key], `${file} ${key}`).toBeTruthy();
+      }
+      expect(t["profile.accountId.language_cause"], file).toMatch(japan);
+      expect(t["profile.accountId.user_gone_body"], file).toContain("{user}");
+    }
   });
 
   it("names the PIN pairing button the way each language's setup screen shows it", async () => {

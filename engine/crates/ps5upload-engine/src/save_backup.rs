@@ -209,8 +209,68 @@ pub struct Status {
     pub decrypted: Option<DecryptedStatus>,
 }
 
-/// Console and save path → the save's modification time when it was last backed up.
-pub type Done = BTreeMap<String, i64>;
+/// What a save was when it was last backed up to a place: the time and size the console gave for
+/// it then. A save is changed when what the console says now differs from this in any way, not
+/// only when its time is later: the PS5's clock can be set back (it was ahead and was set right,
+/// or its battery ran flat), and a save written after that has an earlier time than the record.
+/// Nothing here is compared with this computer's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Seen {
+    /// A record made before 13.0.7: the time alone. Read as it is, and replaced by a whole
+    /// record at the save's next backup.
+    Time(i64),
+    Save {
+        mtime: i64,
+        size: i64,
+    },
+}
+
+impl Seen {
+    /// The record of `e` as the console lists it now.
+    pub fn of(e: &SaveEntry) -> Seen {
+        Seen::Save {
+            mtime: e.mtime,
+            size: e.size,
+        }
+    }
+
+    /// Whether `e` is still what was backed up.
+    pub fn is(&self, e: &SaveEntry) -> bool {
+        match *self {
+            Seen::Time(mtime) => mtime == e.mtime,
+            Seen::Save { mtime, size } => mtime == e.mtime && size == e.size,
+        }
+    }
+}
+
+/// Console and save path → what the save was when it was last backed up.
+pub type Done = BTreeMap<String, Seen>;
+
+/// Whether `e` on `host` is not what `done` has of it (never backed up: changed).
+pub(crate) fn changed_since(host: &str, e: &SaveEntry, done: &Done) -> bool {
+    done.get(&done_key(host, &e.path)).is_none_or(|s| !s.is(e))
+}
+
+/// Whether `wait` ms went by since `then`, both by this computer's clock. A `then` that is still
+/// to come was written while the clock was ahead (it has been set right since): how long ago
+/// that was can't be told, and waiting for the clock to get back there could take years, so the
+/// wait is over. The next time written is by the right clock, so this happens once.
+pub(crate) fn waited(then: u64, now_ms: u64, wait: u64) -> bool {
+    then > now_ms || now_ms - then >= wait
+}
+
+/// A save's time this far ahead of this computer's clock says nothing about when it was written
+/// (the PS5's clock is, or was, wrong).
+pub const CLOCK_AHEAD_SECS: i64 = 86_400;
+
+/// Whether a save with the time `mtime` has been left alone long enough to copy: not written in
+/// the last few minutes. One stamped far in the future can't be told by its time, and waiting
+/// for this computer's clock to get there could take years: it goes now (its game is not
+/// running, which is asked apart).
+pub fn settled(now_secs: i64, mtime: i64) -> bool {
+    now_secs - mtime >= SETTLE_SECS || mtime - now_secs > CLOCK_AHEAD_SECS
+}
 
 pub(crate) fn done_key(host: &str, path: &str) -> String {
     format!("{host}|{path}")
@@ -218,8 +278,9 @@ pub(crate) fn done_key(host: &str, path: &str) -> String {
 
 /// The saves that need a backup: a game's (a PS5 game's, one in the Switch emulator, or a
 /// PlayStation or PlayStation 2 emulator's cards or saved states; not the console's own
-/// `sce_backup*` folders, which it lists among the saves, empty), changed since the
-/// last one, and not written to in the last few minutes. A save never backed up counts as changed.
+/// `sce_backup*` folders, which it lists among the saves, empty), not what was last backed up
+/// ([`Seen`]), and not written to in the last few minutes ([`settled`]). A save never backed up
+/// counts as changed.
 /// Not while its game (or emulator) runs (`running`, upper-case title IDs): the game may be
 /// writing it, and a long pause between writes looks settled. It is due again once the game
 /// closes, as nothing marks it done.
@@ -238,8 +299,8 @@ pub fn needing_backup<'a>(
                 .any(|a| running.contains(&a.to_ascii_uppercase()))
                 && crate::emulator_saves::backs_up(e)
                 && e.mtime > 0
-                && now_secs - e.mtime >= SETTLE_SECS
-                && e.mtime > done.get(&done_key(host, &e.path)).copied().unwrap_or(0)
+                && settled(now_secs, e.mtime)
+                && changed_since(host, e, done)
         })
         .collect()
 }
@@ -691,7 +752,16 @@ fn back_up_one_sparing(
         // counted in both layouts of the folder.
         let mut spared = vec![dest.as_path()];
         spared.extend(spare);
-        prune_local_sparing(dir, &entry.title_id, user, backup_tag(&st), keep, &spared);
+        let console = owner.console.as_deref();
+        prune_local_sparing(
+            dir,
+            &entry.title_id,
+            user,
+            backup_tag(&st),
+            keep,
+            console,
+            &spared,
+        );
         Ok(dest)
     })();
     let _ = cleanup_temp_dir(&tmp_s);
@@ -725,17 +795,72 @@ pub(crate) fn local_list(root: &str) -> impl Fn(&str) -> Result<layout::Entries,
     }
 }
 
-/// Deletes this save's oldest backups of kind `tag` in `dir` (either layout) so `keep` remain,
-/// never `just_made`. Only files named the way this app names its backups.
+/// Deletes the oldest backups of this save made on this PS5 (`console`: its id, None when it
+/// did not say) of kind `tag` in `dir` (either layout) so `keep` remain, never `just_made`. Only
+/// files named the way this app names its backups.
 pub(crate) fn prune_local(
     dir: &str,
     title_id: &str,
     user: u32,
     tag: Option<&str>,
     keep: u32,
+    console: Option<&str>,
     just_made: &Path,
 ) {
-    prune_local_sparing(dir, title_id, user, tag, keep, &[just_made]);
+    prune_local_sparing(dir, title_id, user, tag, keep, console, &[just_made]);
+}
+
+/// Whether the backup `zip` in the shared place (a game's own folder: made before backups were
+/// kept per PS5, or by a PS5 that did not say which it is) is this console's for certain. Its
+/// note says where it was made: a PS5 that says which it is owns the ones noting it, one that
+/// does not owns the ones noting no console. Any other is left as it is.
+pub(crate) fn shared_backup_is_mine(zip: &Path, console: Option<&str>) -> bool {
+    match (backup_console(zip), console) {
+        (Some(made), Some(me)) => layout::same_console_id(&made, me),
+        (None, None) => zip.is_file(),
+        _ => false,
+    }
+}
+
+/// Says once per save and place (not at every backup) that older backups there are left as they
+/// are: `console`, a PS5 that says which it is, deletes only what is known to be its own, and
+/// `left` of the save's backups in the shared place of `files` can't be told.
+pub(crate) fn note_shared_left(
+    place: &str,
+    files: &[layout::Found],
+    title_id: &str,
+    user: u32,
+    tag: Option<&str>,
+    console: Option<&str>,
+) {
+    if console.is_none() {
+        return;
+    }
+    note_left(
+        place,
+        title_id,
+        user,
+        layout::shared_count(files, title_id, user, tag),
+    );
+}
+
+fn note_left(place: &str, title_id: &str, user: u32, left: usize) {
+    static SAID: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    if left == 0 {
+        return;
+    }
+    let key = format!("{place}|{title_id}|{user:08x}");
+    let Ok(mut said) = SAID.get_or_init(Mutex::default).lock() else {
+        return;
+    };
+    if said.len() >= 4096 {
+        said.clear();
+    }
+    if said.insert(key) {
+        crate::log_info!(
+            "save backup: {left} older backup(s) of {title_id} in {place} were made before backups were kept per PS5 and are not known to be this PS5's, so \"Versions to keep\" leaves them as they are: they still list and restore, and can be deleted by hand"
+        );
+    }
 }
 
 /// [`prune_local`], never deleting any of `spared` (the backup just made, and the one a restore
@@ -746,17 +871,30 @@ fn prune_local_sparing(
     user: u32,
     tag: Option<&str>,
     keep: u32,
+    console: Option<&str>,
     spared: &[&Path],
 ) {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let spared: Vec<PathBuf> = spared.iter().map(|p| real(p)).collect();
     let list = local_list(dir);
     let files = layout::backup_files(&list, title_id);
-    for old in layout::to_prune(&files, title_id, user, tag, keep) {
+    // A backup here can be opened: whose a shared one is, is read from its note.
+    let left = std::cell::Cell::new(0usize);
+    let mine = |f: &layout::Found| {
+        let is = shared_backup_is_mine(&local_path(dir, &f.rel()), console);
+        if !is {
+            left.set(left.get() + 1);
+        }
+        is
+    };
+    for old in layout::to_prune(&files, title_id, user, tag, keep, console, &mine) {
         let p = local_path(dir, &old.rel());
         if !spared.contains(&real(&p)) {
             let _ = std::fs::remove_file(p);
         }
+    }
+    if console.is_some() {
+        note_left(dir, title_id, user, left.get());
     }
 }
 
@@ -814,6 +952,39 @@ fn game_name(host: &str, title_id: &str) -> Option<String> {
     name
 }
 
+/// [`console_identity`], saying once per console when it does not say which PS5 it is: its
+/// backups then can't be kept apart from those of another PS5 that does not say either.
+fn known_console(host: &str) -> Option<String> {
+    static SAID: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    // A PS5 that did not say is not asked again for each save of a pass (each ask waits).
+    static MISSED: OnceLock<Mutex<BTreeMap<String, std::time::Instant>>> = OnceLock::new();
+    let missed = MISSED.get_or_init(Mutex::default);
+    if let Ok(g) = missed.lock() {
+        if g.get(host)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+        {
+            return None;
+        }
+    }
+    let id = console_identity(host);
+    if let Ok(mut g) = missed.lock() {
+        match id {
+            Some(_) => g.remove(host),
+            None => g.insert(host.to_string(), std::time::Instant::now()),
+        };
+    }
+    if id.is_none() {
+        if let Ok(mut said) = SAID.get_or_init(Mutex::default).lock() {
+            if said.len() < 256 && said.insert(host.to_string()) {
+                crate::log_info!(
+                    "save backup: the PS5 at {host} did not say which console it is (it answers that only with Remote Play turned on), so its backups go in each game's own folder as before, not in a folder of this PS5's own. If another PS5 that does not say either backs up into the same folder, their \"Versions to keep\" are counted together"
+                );
+            }
+        }
+    }
+    id
+}
+
 /// Whose save `entry` is and what its folders are named after, for a place arranged `arrange`.
 /// The console is asked for the user's (and game's) name only when they go in a folder name.
 pub(crate) fn owner_of(host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner {
@@ -830,6 +1001,7 @@ pub(crate) fn owner_of(host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner
         } else {
             None
         },
+        console: known_console(host),
     }
 }
 
@@ -889,7 +1061,11 @@ pub(crate) fn export_decrypted_local(
         layout: Layout::ByUser,
         game_names,
     };
-    let owner = owner_of(host, entry, arrange);
+    let mut owner = owner_of(host, entry, arrange);
+    if auto_keep.is_none() {
+        // A file the person asked for is never deleted by the app: it goes where it always did.
+        owner.console = None;
+    }
     let list = local_list(dir);
     let rel = layout::place(&list, Layout::ByUser, Kind::Decrypted, &owner)?;
     let folder = local_path(dir, &rel);
@@ -906,12 +1082,15 @@ pub(crate) fn export_decrypted_local(
     if let Some(keep) = auto_keep {
         let files = layout::decrypted_files(&list, &entry.title_id);
         let user = entry.user_id as u32;
-        for old in layout::to_prune(
+        // A decrypted copy carries no note: one in the shared place can't be told to be this
+        // PS5's, unless the console does not say which it is (then it is where they always were).
+        for old in layout::to_prune_unread(
             &files,
             &entry.title_id,
             user,
             Some(layout::DECRYPTED_TAG),
             keep,
+            owner.console.as_deref(),
         ) {
             let p = local_path(dir, &old.rel());
             if p != dest {
@@ -1183,12 +1362,12 @@ impl crate::save_backup_pass::Records for LocalRecords {
         }
     }
 
-    fn mark(&self, place: Place, key: &str, mtime: i64) {
+    fn mark(&self, place: Place, key: &str, seen: Seen) {
         if place != Place::Local {
             return;
         }
         let mut done = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        done.insert(key.to_string(), mtime);
+        done.insert(key.to_string(), seen);
         let _ = save(DONE_FILE, &*done);
     }
 }
@@ -1306,7 +1485,7 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
             dests.push(d);
         }
         let mut on_verified = |host: &str, entry: &SaveEntry, place: Place| {
-            records.mark(place, &done_key(host, &entry.path), entry.mtime);
+            records.mark(place, &done_key(host, &entry.path), Seen::of(entry));
             // And a decrypted copy, when asked for; never a reason the backup failed.
             if place == Place::Local && wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
                 let r = export_decrypted_local(host, entry, &s.dir, s.game_names, Some(s.keep));
@@ -1676,6 +1855,10 @@ pub struct BackupFile {
     /// `snap`: taken while the game ran. None: an automatic (or before-restore) backup.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    /// The PS5 it was made on (its id), for one kept in that console's own folder. Left out for
+    /// one in the shared place: made before 13.0.7, or by a PS5 that did not say which it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_on: Option<String>,
 }
 
 /// Parses `<title>_user<8 hex>_<stamp>.zip`.
@@ -1735,6 +1918,7 @@ pub fn list_backups(dir: &str, title_id: &str) -> Vec<BackupFile> {
             let (user_id, stamp) = parse_backup_name(title_id, &f.name)?;
             Some(BackupFile {
                 tag: backup_tag(&f.name).map(String::from),
+                made_on: f.console().map(String::from),
                 file: f.name,
                 title_id: title_id.to_string(),
                 user_id,
@@ -1775,7 +1959,7 @@ pub(crate) fn mark_restored(host: &str, save_path: &str) {
         return;
     };
     let mut done: Done = load(DONE_FILE);
-    done.insert(done_key(host, save_path), entry.mtime);
+    done.insert(done_key(host, save_path), Seen::of(entry));
     let _ = save(DONE_FILE, &done);
 }
 
@@ -3081,6 +3265,37 @@ mod tests {
 
     /// The backup taken before a restore counts apart from the automatic ones, so restoring the
     /// oldest of a full set never deletes the backup being restored.
+    /// A save stamped in the future (the PS5's clock was ahead when it was written) can't be
+    /// told to be settled by its time, and its game is not running: it is backed up, not left
+    /// waiting until this computer's clock gets there.
+    #[test]
+    fn a_save_stamped_far_in_the_future_is_not_left_waiting() {
+        let now = 1_800_000_000;
+        let save = |mtime| SaveEntry {
+            title_id: "PPSA01234".into(),
+            user_id: 1,
+            path: "/a".into(),
+            size: 10,
+            mtime,
+            kind: "ps5".into(),
+        };
+        let due = |e: &SaveEntry| {
+            needing_backup(
+                "h",
+                std::slice::from_ref(e),
+                &Done::new(),
+                now,
+                &BTreeSet::new(),
+            )
+            .len()
+        };
+        assert_eq!(due(&save(now + 365 * 86_400)), 1);
+        // Written just now (or by a clock a little ahead): still settling.
+        assert_eq!(due(&save(now - 10)), 0);
+        assert_eq!(due(&save(now + 600)), 0);
+        assert_eq!(due(&save(now - SETTLE_SECS)), 1);
+    }
+
     #[test]
     fn the_backup_before_a_restore_does_not_prune_the_one_restored() {
         let dir = make_temp_dir("prunetest").unwrap();
@@ -3093,7 +3308,7 @@ mod tests {
         let st = format!("2026-02-01_000000_{tag}");
         let slot = title.join(format!("PPSA01234_user00000001_{st}.zip"));
         std::fs::write(&slot, b"z").unwrap();
-        prune_local(&d, "PPSA01234", 1, backup_tag(&st), 1, &slot);
+        prune_local(&d, "PPSA01234", 1, backup_tag(&st), 1, None, &slot);
         assert!(title.join(oldest).exists());
         assert!(slot.exists());
         let _ = cleanup_temp_dir(&d);
@@ -3124,6 +3339,7 @@ mod tests {
             1,
             Some(tag),
             1,
+            None,
             &[made.as_path(), spelled.as_path()],
         );
         assert!(restoring.exists(), "the backup being restored was pruned");
@@ -3197,7 +3413,7 @@ mod tests {
         assert_eq!(found, newest);
         assert!(find_backup(std::slice::from_ref(&d), "PPSA01234", "../x.zip").is_none());
         // Keep 2 across both layouts: only the oldest backup of ours goes.
-        prune_local(&d, "PPSA01234", 1, None, 2, &newest);
+        prune_local(&d, "PPSA01234", 1, None, 2, None, &newest);
         assert!(!local_path(&d, "PPSA01234/PPSA01234_user00000001_2026-10-01_000000.zip").exists());
         assert!(local_path(&d, "PPSA01234/PPSA01234_user00000001_2026-10-02_000000.zip").exists());
         assert!(newest.exists() && by_hand.exists() && notes.exists() && shared.exists());
@@ -3282,6 +3498,105 @@ mod tests {
         assert_eq!(backup_console(&old), None);
         assert!(same_console(&old, Some("5C843CA8AE72")).is_ok());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// Two PS5s with one backup folder (an emulator's save: the same game and profile on both),
+    /// Versions to keep: 2. Each console's keep counts its own backups only; the ones made before
+    /// 13.0.7 (in the game's folder itself) go only when their note says they are this PS5's, and
+    /// every one of them stays listed and found for a restore from either console.
+    #[test]
+    fn two_ps5s_in_one_backup_folder_prune_only_their_own() {
+        const GAME: &str = "0100000000010000";
+        const A: &str = "F8461C0A0B01";
+        const B: &str = "F8461C0A0B02";
+        let dir = make_temp_dir("perconsole").unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        let src = dir.join("src");
+        std::fs::create_dir_all(src.join(GAME)).unwrap();
+        std::fs::write(src.join(GAME).join("save.bin"), b"x").unwrap();
+        let name = |day: u32| format!("{GAME}_user00000000_2026-11-{day:02}_000000.zip");
+        let made = |rel: &str, day: u32, console: Option<&str>| {
+            let folder = local_path(&d, rel);
+            std::fs::create_dir_all(&folder).unwrap();
+            let z = folder.join(name(day));
+            zip_folder_noted(&src, GAME, &z, &backup_note(console, Some(0))).unwrap();
+            z
+        };
+        // Before 13.0.7, all in the game's folder: two noting A, two noting B, and two from
+        // before backups noted their PS5 at all (nobody's for certain).
+        let old_a = [made(GAME, 1, Some(A)), made(GAME, 3, Some(A))];
+        let old_b = [made(GAME, 2, Some(B)), made(GAME, 4, Some(B))];
+        let unknown = [made(GAME, 5, None), made(GAME, 6, None)];
+        // Since: where a new backup of each console goes.
+        let owner = |c: &str| Owner {
+            title_id: GAME.into(),
+            console: Some(c.into()),
+            ..Owner::default()
+        };
+        let rel = |c: &str| {
+            layout::place(&local_list(&d), Layout::ByGame, Kind::Encrypted, &owner(c)).unwrap()
+        };
+        assert_eq!(rel(A), format!("{GAME}/PS5-{A}"));
+        let mut new_a = Vec::new();
+        let mut new_b = Vec::new();
+        for (i, day) in [10, 12, 14].into_iter().enumerate() {
+            new_a.push(made(&rel(A), day, Some(A)));
+            prune_local(&d, GAME, 0, None, 2, Some(A), &new_a[i]);
+            new_b.push(made(&rel(B), day + 1, Some(B)));
+            prune_local(&d, GAME, 0, None, 2, Some(B), &new_b[i]);
+        }
+        // Each has its two newest; its older ones went, the ones made before 13.0.7 that note
+        // it among them.
+        for gone in old_a.iter().chain(&old_b).chain([&new_a[0], &new_b[0]]) {
+            assert!(!gone.exists(), "{} was to go", gone.display());
+        }
+        for kept in new_a[1..].iter().chain(&new_b[1..]) {
+            assert!(kept.exists(), "{} was to stay", kept.display());
+        }
+        // The ones that don't say which PS5 made them are nobody's to delete.
+        for left in &unknown {
+            assert!(
+                left.exists(),
+                "{} can't be told: left alone",
+                left.display()
+            );
+        }
+        // Keeping one: still only its own.
+        prune_local(&d, GAME, 0, None, 1, Some(A), &new_a[2]);
+        assert!(!new_a[1].exists() && new_a[2].exists());
+        assert!(new_b[1].exists() && new_b[2].exists() && unknown[0].exists());
+
+        // The backups to restore from: all of them, newest first, each with its PS5 when its
+        // folder says (a console can take another's emulator save, as it always could).
+        let listed: Vec<(String, Option<String>)> = list_backups(&d, GAME)
+            .into_iter()
+            .map(|b| (b.file, b.made_on))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (name(15), Some(B.to_string())),
+                (name(14), Some(A.to_string())),
+                (name(13), Some(B.to_string())),
+                (name(6), None),
+                (name(5), None),
+            ]
+        );
+        let dirs = std::slice::from_ref(&d);
+        assert_eq!(find_backup(dirs, GAME, &name(13)).unwrap(), new_b[1]);
+        assert_eq!(find_backup(dirs, GAME, &name(5)).unwrap(), unknown[0]);
+        assert_eq!(
+            latest_backups_in(dirs),
+            [(GAME.to_string(), 0, "2026-11-15_000000".to_string())]
+        );
+
+        // A PS5 that does not say which it is (Remote Play off) keeps its versions where they
+        // always were, in the game's folder, among the ones noting no PS5: never a console's own.
+        let mine = made(GAME, 20, None);
+        prune_local(&d, GAME, 0, None, 2, None, &mine);
+        assert!(!unknown[0].exists() && unknown[1].exists() && mine.exists());
+        assert!(new_a[2].exists() && new_b[1].exists() && new_b[2].exists());
+        let _ = cleanup_temp_dir(&d);
     }
 
     /// Save Data's "Backed up …" line: the newest of each game and user, tags left off.
@@ -3479,7 +3794,7 @@ mod tests {
             save("/d", 0),
         ];
         let mut done = Done::new();
-        done.insert(done_key("h", "/a"), 1000); // already backed up at this mtime
+        done.insert(done_key("h", "/a"), Seen::of(&saves[0])); // backed up as it is now
         let due: Vec<&str> = needing_backup("h", &saves, &done, 2000, &BTreeSet::new())
             .iter()
             .map(|e| e.path.as_str())
@@ -3491,6 +3806,50 @@ mod tests {
             needing_backup("other", &saves, &done, 2000, &BTreeSet::new()).len(),
             2
         );
+    }
+
+    /// "Changed" is "not what was backed up", whichever way the time moved, and a record made
+    /// before 13.0.7 (the time alone) still reads.
+    #[test]
+    fn a_save_is_changed_when_it_differs_from_its_record_either_way() {
+        let now = 1_800_000_000;
+        let s = save("/a", 1_700_000_000);
+        let due = |e: &SaveEntry, done: &Done| {
+            needing_backup("h", std::slice::from_ref(e), done, now, &BTreeSet::new()).len()
+        };
+        let mut done = Done::new();
+        done.insert(done_key("h", "/a"), Seen::of(&s));
+        assert_eq!(due(&s, &done), 0);
+        // Later, earlier (the PS5's clock was set back), or the same time and another size.
+        assert_eq!(due(&save("/a", 1_700_000_500), &done), 1);
+        assert_eq!(due(&save("/a", 1_600_000_000), &done), 1);
+        let mut grown = s.clone();
+        grown.size += 1;
+        assert_eq!(due(&grown, &done), 1);
+
+        // The state file of an earlier version: `{"<console>|<save>": <time>}`.
+        let old: Done = serde_json::from_str(r#"{"h|/a":1700000000,"h|/b":1900000000}"#).unwrap();
+        assert_eq!(old[&done_key("h", "/a")], Seen::Time(1_700_000_000));
+        // Same time as on record: not backed up again just for the update.
+        assert_eq!(due(&s, &old), 0);
+        assert_eq!(
+            due(&grown, &old),
+            0,
+            "an old record has no size to differ from"
+        );
+        // /b was recorded while the PS5's clock was ahead; played since, with the clock right.
+        assert_eq!(due(&save("/b", 1_750_000_000), &old), 1);
+        // Backed up once, the whole record is kept, and it is quiet from then on.
+        let b = save("/b", 1_750_000_000);
+        let mut new = old.clone();
+        new.insert(done_key("h", "/b"), Seen::of(&b));
+        assert_eq!(due(&b, &new), 0);
+        let text = serde_json::to_string(&new).unwrap();
+        assert_eq!(
+            text,
+            r#"{"h|/a":1700000000,"h|/b":{"mtime":1750000000,"size":1}}"#
+        );
+        assert_eq!(serde_json::from_str::<Done>(&text).unwrap(), new);
     }
 
     /// A running game's save waits (it may be mid-write); due again once the game closed.

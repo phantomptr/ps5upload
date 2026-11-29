@@ -44,6 +44,7 @@
 #include "content_db.h"
 #include "icon_keeper.h"
 #include "helper_uninstall.h"
+#include "home_restart.h"
 #include "webui_pkg.h"
 #include "console_convert.h"
 #include "archive_extract.h"
@@ -413,6 +414,9 @@
 /* the USB Ethernet adapter, experimental (usbnet.c) */
 #define MGMT_FRAME_USBNET 384u
 #define MGMT_FRAME_USBNET_ACK 385u
+/* restart the home screen, only when asked (home_restart.c) */
+#define MGMT_FRAME_HOME_RESTART 386u
+#define MGMT_FRAME_HOME_RESTART_ACK 387u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -9400,6 +9404,24 @@ static int handle_usbnet(runtime_state_t *state, const char *body, uint64_t body
     int rc = n > 0 ? mgmt_reply(MGMT_FRAME_USBNET_ACK, out, (uint64_t)n) : mgmt_reply(MGMT_FRAME_ERROR, "internal", 8);
     free(out);
     return rc;
+}
+
+/* home.restart: restart the PS5's home screen (home_restart.h). Takes no arguments; runs only when a
+ * person asked for it. MGMT_SONY: it holds sony_api_lock (and shellui_rpc's lock) for the whole
+ * sequence, so no Sony call of the helper's runs while the home screen restarts. No notification is
+ * shown: the process that draws them is the one being restarted. Up to about 15 s. */
+#define HOME_RESTART_OUT_MAX 512u
+static int handle_home_restart(runtime_state_t *state, const char *body, uint64_t body_len) {
+    char out[HOME_RESTART_OUT_MAX];
+    int n;
+    (void)body;
+    if (!state || body_len > 1024u) return mgmt_reply(MGMT_FRAME_ERROR, "bad_request", 11);
+    n = home_restart_now(out, sizeof out);
+    if (n <= 0) return mgmt_reply(MGMT_FRAME_ERROR, "internal", 8);
+    pthread_mutex_lock(&state->state_mtx);
+    state->command_count += 1;
+    pthread_mutex_unlock(&state->state_mtx);
+    return mgmt_reply(MGMT_FRAME_HOME_RESTART_ACK, out, (uint64_t)n);
 }
 
 /* ── The devices that use this console (mesh.c) ─────────────────────────

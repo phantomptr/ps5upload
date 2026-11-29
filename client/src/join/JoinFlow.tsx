@@ -226,7 +226,7 @@ export function JoinFlow({
 
   const shownHost = host ?? tr("join_host_fallback", undefined, "your friend");
   const nameStep = (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-testid="join-name-step" data-join-ui="">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="join-name-step" data-join-ui="">
       <form
         ref={form}
         className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-neutral-900 p-6"

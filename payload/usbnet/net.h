@@ -18,8 +18,8 @@ struct net_lease {
     unsigned long lease_seconds;
 };
 
-/* Where lwIP's frames go. reserve returns room for MAX_FRAME bytes or NULL, and what it returned
- * must go to commit. */
+/* Where lwIP's frames go. reserve returns room for MAX_FRAME bytes (LARGE_FRAME with large
+ * packets) or NULL, and what it returned must go to commit. */
 struct link_ops {
     uint8_t *(*reserve)(void);
     void (*commit)(size_t length);
@@ -27,8 +27,19 @@ struct link_ops {
 
 struct net_counts {
     unsigned long long rx_frames, tx_frames, rx_bytes, tx_bytes, rx_drops, tx_drops;
+    /* Large packets: frames dropped for being larger than the MTU allows, and frames whose TCP or
+     * UDP checksum the chip had checked, so that lwIP did not check it again. Both stay 0 with
+     * large packets off. Every other received frame was verified in software. */
+    unsigned long long rx_oversize, rx_csum_chip;
 };
 
+/* Large packets (PS5Upload; off unless asked for, before net_start): the interface's MTU is
+ * LARGE_MTU instead of 1500, received frames larger than that allows are dropped and counted, and
+ * a frame the chip vouches for (frame.csum) skips lwIP's TCP/UDP checksum; its IPv4 header is
+ * still verified here. */
+void net_set_large(int on);
+/* The interface's MTU: 1500, or LARGE_MTU. */
+int net_mtu(void);
 int net_start(const uint8_t mac[6], const struct link_ops *link);
 /* Frames from the adapter, in order. Called from the receive thread. */
 void net_frames(const struct frame *frames, int count);

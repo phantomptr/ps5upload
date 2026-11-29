@@ -50,7 +50,7 @@ const status = (over: Partial<UsbNetStatus> = {}): UsbNetStatus => ({
 const noop = () => {};
 const render = (over: Partial<UsbNetCardProps> = {}) =>
   renderToStaticMarkup(
-    <UsbNetCard st={status()} tooOld={false} busy={false} err="" onToggle={noop} onAddress={noop} {...over} />,
+    <UsbNetCard st={status()} tooOld={false} busy={false} err="" onToggle={noop} onAddress={noop} onLarge={noop} {...over} />,
   );
 
 describe("api/usbNet", () => {
@@ -79,6 +79,10 @@ describe("api/usbNet", () => {
     });
     await usbNetOp("192.168.1.20", "enable");
     expect(JSON.parse(String(f.mock.calls[1][1]?.body))).toEqual({ addr: "192.168.1.20", op: "enable" });
+    await usbNetOp("192.168.1.20", "large_on");
+    expect(JSON.parse(String(f.mock.calls[2][1]?.body))).toEqual({ addr: "192.168.1.20", op: "large_on" });
+    await usbNetOp("192.168.1.20", "large_off");
+    expect(JSON.parse(String(f.mock.calls[3][1]?.body))).toEqual({ addr: "192.168.1.20", op: "large_off" });
   });
 
   it("calls a helper without the method too old", async () => {
@@ -165,6 +169,69 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     expect(render({ st: status({ source: "link-local", ip: "169.254.3.4" }) })).toContain(
       "Address: 169.254.3.4 (automatic, no DHCP server)",
     );
+  });
+
+  const packets = (over: Partial<UsbNetStatus> = {}): UsbNetStatus =>
+    status({
+      large_packets: false,
+      large_active: false,
+      mtu: 1500,
+      large_error: "",
+      rx_too_large: 0,
+      rx_csum_chip: 0,
+      rx_csum_soft: 10,
+      ...over,
+    });
+
+  it("offers large packets, off, and says what they need, the risk, and that the adapter restarts", () => {
+    const html = render({ st: packets() });
+    expect(html).toContain('data-testid="usbnet-large"');
+    expect(html).toContain("Large packets (experimental)");
+    expect(html).toContain("2.5G, 5G and 10G adapters");
+    expect(html).toContain("“Jumbo Packet” or “Jumbo frames” (9000)");
+    expect(html).toContain("computer&#x27;s network adapter and on the switch between them");
+    expect(html).toContain("if a switch in between drops large packets, transfers through the adapter stall");
+    expect(html).toContain("we haven&#x27;t tested this on a console yet");
+    expect(html).toContain("Turn it off if transfers stall.");
+    expect(html).toContain("Changing this restarts the adapter&#x27;s connection.");
+    // The adapter's switch is on, this one is off.
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(html.match(/aria-checked="false"/g)).toHaveLength(1);
+    expect(html).toContain("Packet size (MTU): 1500");
+    expect(html).not.toContain("large packets on");
+    expect(html).not.toContain("usbnet-large-counts");
+    expect(html).not.toContain("usbnet-large-fallback");
+  });
+
+  it("shows large packets in use: the packet size and what was dropped or checked where", () => {
+    const html = render({
+      st: packets({ large_packets: true, large_active: true, mtu: 9000, rx_too_large: 3, rx_csum_chip: 900, rx_csum_soft: 12 }),
+    });
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(2);
+    expect(html).toContain("Packet size (MTU): 9000 · large packets on");
+    expect(html).toContain("Too large and dropped: 3 · Checked by the adapter: 900 · Checked by the PS5: 12");
+    expect(html).not.toContain("usbnet-large-fallback");
+  });
+
+  it("says so when large packets are on but the adapter could not use them", () => {
+    const html = render({
+      st: packets({ large_packets: true, mtu: 1500, large_error: "the adapter did not take the large packet sizes" }),
+    });
+    expect(html).toContain("Packet size (MTU): 1500");
+    expect(html).not.toContain("large packets on");
+    expect(html).toContain(
+      "Large packets couldn&#x27;t be turned on, so the adapter is using normal packets. Details: the adapter did not take the large packet sizes",
+    );
+  });
+
+  it("has no large packets switch on a helper without the setting, or while the adapter is off", () => {
+    expect(render()).not.toContain("usbnet-large");
+    expect(render()).not.toContain("Packet size");
+    expect(render({ st: packets({ enabled: false, state: "off" }) })).not.toContain("usbnet-large");
+    // Nothing running: no packet size to show, the switch stays.
+    const none = render({ st: packets({ state: "none", adapter: null, mtu: 0 }) });
+    expect(none).toContain('data-testid="usbnet-large"');
+    expect(none).not.toContain("Packet size");
   });
 
   it("asks for a newer helper when the helper has no USB adapter support", () => {

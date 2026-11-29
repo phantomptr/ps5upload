@@ -197,7 +197,7 @@ mod output {
             if e.kind() == cpal::ErrorKind::Xrun {
                 return;
             }
-            eprintln!("[pad-haptics] stream error: {e}");
+            crate::commands::pad_dualsense::note(&format!("[pad-haptics] stream error: {e}"));
             stop.store(true, Ordering::Relaxed);
         };
         fn cb<T: cpal::Sample + cpal::FromSample<f32>>(
@@ -220,7 +220,10 @@ mod output {
         match s {
             Ok(s) => s.play().ok().map(|_| s),
             Err(e) => {
-                eprintln!("[pad-haptics] cannot open {}: {e}", device_name(d));
+                crate::commands::pad_dualsense::note(&format!(
+                    "[pad-haptics] cannot open {}: {e}",
+                    device_name(d)
+                ));
                 None
             }
         }
@@ -231,11 +234,13 @@ mod output {
             .into_iter()
             .find_map(|d| build(&d, stop.clone()).map(|s| (s, device_name(&d))));
         let Some((stream, name)) = stream else {
-            eprintln!("[pad-haptics] no DualSense audio device with 4 channels at 48 kHz");
+            crate::commands::pad_dualsense::note(
+                "[pad-haptics] no DualSense audio device with 4 channels at 48 kHz",
+            );
             STATE.store(CLOSED, Ordering::Relaxed);
             return;
         };
-        eprintln!("[pad-haptics] playing haptics on {name}");
+        crate::commands::pad_dualsense::note(&format!("[pad-haptics] playing haptics on {name}"));
         STATE.store(PLAYING, Ordering::Relaxed);
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
@@ -258,7 +263,9 @@ mod output {
                 .name("pad-haptics".into())
                 .spawn(move || run(stop));
             if let Err(e) = spawned {
-                eprintln!("[pad-haptics] could not start: {e}");
+                crate::commands::pad_dualsense::note(&format!(
+                    "[pad-haptics] could not start: {e}"
+                ));
                 STATE.store(CLOSED, Ordering::Relaxed);
                 *cur = None;
             }
@@ -305,6 +312,12 @@ pub fn pad_haptics_set(on: bool) -> bool {
 /// pad's stream is still opening); false tells the page to make rumble of it instead.
 #[tauri::command]
 pub fn pad_haptics_push(pcm: Vec<u8>) -> bool {
+    let played = push(&pcm);
+    crate::commands::pad_dualsense::count_haptics(played);
+    played
+}
+
+fn push(pcm: &[u8]) -> bool {
     match STATE.load(Ordering::Relaxed) {
         PLAYING => {}
         OPENING => return true,
@@ -315,7 +328,7 @@ pub fn pad_haptics_push(pcm: Vec<u8>) -> bool {
         return true;
     }
     if let Some(q) = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        q.push(&pcm);
+        q.push(pcm);
     }
     true
 }

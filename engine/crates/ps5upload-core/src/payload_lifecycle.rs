@@ -283,6 +283,7 @@ pub fn port_is_open(addr: &str, timeout: Duration) -> bool {
     let Ok(targets) = resolve_connect_targets(addr) else {
         return false;
     };
+    crate::loader_gate::note_connect_addr(addr, "port check");
     // A reset, not a plain close: a loader may take an empty connection's EOF as "run it".
     targets.iter().any(|sa| {
         TcpStream::connect_timeout(sa, timeout)
@@ -305,6 +306,7 @@ pub fn probe_port(host: &str, port: u16, timeout: Duration) -> Result<(), String
     if targets.is_empty() {
         return Err(format!("resolve {host}: no addresses"));
     }
+    crate::loader_gate::note_connect(host, port, "port check");
     let mut last = String::from("no addresses to try");
     for sa in &targets {
         match TcpStream::connect_timeout(sa, timeout) {
@@ -428,6 +430,7 @@ fn connect_evict_stream(
 ) -> Result<u64, String> {
     let addr = join_host_port(ip, port);
     let targets = resolve_connect_targets(&addr).map_err(|e| format!("resolve {addr}: {e}"))?;
+    crate::loader_gate::note_connect(ip, port, "send a payload");
     let mut last_err = String::new();
     let mut stream = None;
     for sa in &targets {
@@ -639,6 +642,7 @@ fn stream_to_port(
     let give_up = std::time::Instant::now() + retry_refused;
     let mut stream = None;
     while stream.is_none() {
+        crate::loader_gate::note_connect(host, port, "send a payload");
         let mut last = format!("connect {addr}: no addresses to try");
         let mut was_refused = false;
         for sa in &targets {

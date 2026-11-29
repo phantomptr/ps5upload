@@ -128,7 +128,7 @@ fn digest(games: &[ConsoleGame]) -> String {
 pub fn due(last: Option<&(String, u64)>, digest: &str, now: u64) -> bool {
     match last {
         None => true,
-        Some((d, at)) => d != digest || now.saturating_sub(*at) >= REFRESH_MS,
+        Some((d, at)) => d != digest || crate::save_backup::waited(*at, now, REFRESH_MS),
     }
 }
 

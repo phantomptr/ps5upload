@@ -41,6 +41,59 @@ function fileName(d: Date): string {
   );
 }
 
+/** A 1x1 see-through PNG: what a picture that cannot be read again is drawn as. */
+const BLANK_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/**
+ * How the app is drawn.
+ *
+ * pixelRatio 1: capture at CSS-pixel size, not the 2–3× device ratio, which keeps the PNG to a
+ * few hundred KB instead of multiple MB on hi-dpi. skipFonts dodges a class of cross-origin
+ * font-inlining failures that can otherwise reject the whole capture in WebKit.
+ *
+ * Every <img> on screen is fetched again to be put into the capture. One that cannot be fetched
+ * (cover art from a console that went to rest, a picture the page may not read) used to end the
+ * whole capture: its copy got an empty address, its `error` event rejected the capture, and the
+ * log said "capture failed: [object Event]" (#1008). Such a picture is now drawn blank
+ * (imagePlaceholder), and one that still does not load is left out (onImageErrorHandler) while
+ * the rest of the screen is captured.
+ *
+ * No cacheBust: it adds "?<time>" to every address, which no `blob:` address survives, so every
+ * picture held in memory (a thumbnail, a preview) failed that way each time. What it was for
+ * (WebKit handing a script the copy it cached for an <img>, which a script may not read) is
+ * asked for without touching the address: `cache: "reload"`.
+ */
+export const CAPTURE_OPTIONS: NonNullable<Parameters<typeof toPng>[1]> = {
+  pixelRatio: 1,
+  skipFonts: true,
+  fetchRequestInit: { cache: "reload" },
+  imagePlaceholder: BLANK_PNG,
+  onImageErrorHandler: () => undefined,
+};
+
+/** A capture failure in words. What is thrown is an Error, a string, or the DOM `error` Event of
+ *  a picture (or of the finished drawing) that did not load, which prints "[object Event]". */
+export function captureErrorText(e: unknown): string {
+  if (e instanceof Error) return e.message || e.name;
+  if (typeof e === "string" && e) return e;
+  if (e && typeof e === "object") {
+    const o = e as { message?: unknown; type?: unknown; target?: unknown };
+    if (typeof o.message === "string" && o.message) return o.message;
+    if (typeof o.type === "string") {
+      const t = (o.target ?? null) as { tagName?: unknown; src?: unknown } | null;
+      const src = typeof t?.src === "string" ? t.src : "";
+      // A data: address is the whole picture: only its kind goes in the log.
+      const shown = src.startsWith("data:") ? `${src.split(/[;,]/, 1)[0]}…` : src.slice(0, 120);
+      const where = shown ? ` (${shown})` : "";
+      return typeof t?.tagName === "string" && t.tagName.toLowerCase() === "img"
+        ? `a picture on the screen could not be loaded${where}`
+        : `the page reported "${o.type}" while it was drawn${where}`;
+    }
+  }
+  return "unknown error";
+}
+
 /**
  * Capture the whole app (the #root subtree, falling back to body) and save it.
  * Throws on failure (the caller shows feedback); logs either way so the action
@@ -55,22 +108,12 @@ export async function captureAppScreenshot(): Promise<SavedShot> {
 
   let dataUrl: string;
   try {
-    // pixelRatio 1: capture at CSS-pixel size, not the 2–3× device ratio —
-    // keeps the PNG to a few hundred KB instead of multiple MB on hi-dpi.
-    // cacheBust avoids stale cached <img> bytes; skipFonts dodges a class of
-    // cross-origin font-inlining failures that can otherwise reject the whole
-    // capture in WebKit.
-    dataUrl = await toPng(node as HTMLElement, {
-      pixelRatio: 1,
-      cacheBust: true,
-      skipFonts: true,
-    });
+    dataUrl = await toPng(node as HTMLElement, CAPTURE_OPTIONS);
   } catch (e) {
-    log.error(
-      "screenshot",
-      `capture failed: ${e instanceof Error ? e.message : String(e)}`,
-    );
-    throw e;
+    const text = captureErrorText(e);
+    log.error("screenshot", `capture failed: ${text}`);
+    // What the drawing rejects with is often a picture's `error` Event, not an Error.
+    throw e instanceof Error ? e : new Error(text);
   }
 
   const base64 = dataUrl.split(",", 2)[1] ?? "";
@@ -91,10 +134,7 @@ export async function captureAppScreenshot(): Promise<SavedShot> {
     window.dispatchEvent(new CustomEvent<SavedShot>(SCREENSHOT_EVENT, { detail: shot }));
     return shot;
   } catch (e) {
-    log.error(
-      "screenshot",
-      `saving capture failed: ${e instanceof Error ? e.message : String(e)}`,
-    );
+    log.error("screenshot", `saving capture failed: ${captureErrorText(e)}`);
     throw e;
   }
 }

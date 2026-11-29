@@ -9,6 +9,13 @@
 //!           <name>_<8 hex>/Decrypted/PS5/<TITLE>[ - <game>]/…     (decrypted exports)
 //! ```
 //!
+//! Backups are kept per PS5: a new one goes in `PS5-<the console's id>/` inside the game's folder
+//! (`<TITLE>/PS5-<id>/<file>`, either layout), so two PS5s backing up into one place (a NAS share)
+//! never count or delete each other's "Versions to keep". Backups made before that, and those of a
+//! PS5 that does not say which console it is, sit in the game's folder itself: the shared place.
+//! Every console still lists and restores them, and they are deleted only by the console they are
+//! known to be from ([`to_prune`]).
+//!
 //! The file names are the same in both layouts, so a backup says whose and which game it is
 //! wherever it sits. The user's folder ends in the account ID, so it is unique and is found again
 //! by that ID after the user is renamed (a folder already there is used, whatever name it shows).
@@ -224,12 +231,49 @@ fn user_dirs(list: &List) -> Vec<(String, u32)> {
     out
 }
 
+/// The folder of one PS5's backups inside a game's folder: `PS5-<id>` (as its folder backups'
+/// one, `save_folders::console_dir`). None for an id with nothing usable in it.
+pub fn console_dir(id: &str) -> Option<String> {
+    crate::save_folders::console_dir(id)
+}
+
+/// The console a `PS5-<id>` folder is for; None for any other folder.
+pub fn console_of_dir(name: &str) -> Option<&str> {
+    let id = name.strip_prefix("PS5-")?;
+    (!id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
+    .then_some(id)
+}
+
+/// The console whose backups the folder `rel` (relative to the place) holds; None for a game's
+/// own folder, the shared place.
+pub fn console_of_rel(rel: &str) -> Option<&str> {
+    console_of_dir(rel.rsplit('/').next().unwrap_or(rel))
+}
+
+/// `dir` (a game's folder), then each PS5's folder in it.
+fn with_console_dirs(list: &List, dir: String) -> Vec<String> {
+    let mut consoles: Vec<String> = list(&dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(n, is_dir, _)| *is_dir && console_of_dir(n).is_some())
+        .map(|(n, _, _)| join(&dir, &n))
+        .collect();
+    consoles.sort();
+    let mut out = vec![dir];
+    out.extend(consoles);
+    out
+}
+
 /// Every folder of a place that may hold `kind` files of `title_id`, relative to the place: the
-/// by-game `<TITLE>` (for `Encrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`.
+/// by-game `<TITLE>` (for `Encrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`;
+/// after each, every PS5's own folder in it (`PS5-<id>`).
 pub fn title_dirs(list: &List, kind: Kind, title_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     if kind == Kind::Encrypted {
-        out.push(title_id.to_string());
+        out.extend(with_console_dirs(list, title_id.to_string()));
     }
     for (u, _) in user_dirs(list) {
         for p in [Platform::Ps5, Platform::Ps4] {
@@ -241,7 +285,9 @@ pub fn title_dirs(list: &List, kind: Kind, title_id: &str) -> Vec<String> {
                 .map(|(n, _, _)| join(&base, &n))
                 .collect();
             games.sort();
-            out.extend(games);
+            for g in games {
+                out.extend(with_console_dirs(list, g));
+            }
         }
     }
     out
@@ -260,6 +306,11 @@ impl Found {
     /// Its path relative to the place.
     pub fn rel(&self) -> String {
         join(&self.dir, &self.name)
+    }
+
+    /// The PS5 it is known to be from (it is in that console's folder); None in the shared place.
+    pub fn console(&self) -> Option<&str> {
+        console_of_rel(&self.dir)
     }
 }
 
@@ -289,12 +340,12 @@ pub fn find(list: &List, title_id: &str, file: &str) -> Option<Found> {
 }
 
 /// Every game folder of a place with the title it is for: the by-game `<TITLE>` folders and each
-/// user's `Encrypted/<PS5|PS4>/<TITLE>[ - <game>]`.
+/// user's `Encrypted/<PS5|PS4>/<TITLE>[ - <game>]`, each followed by the PS5s' own folders in it.
 pub fn all_title_dirs(list: &List) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for (name, dir, _) in list("").unwrap_or_default() {
         if dir && user_of_dir(&name).is_none() && crate::save_backup::plain(&name) {
-            out.push((name.clone(), name));
+            found.push((name.clone(), name));
         }
     }
     for (u, _) in user_dirs(list) {
@@ -303,33 +354,86 @@ pub fn all_title_dirs(list: &List) -> Vec<(String, String)> {
             for (n, dir, _) in list(&base).unwrap_or_default() {
                 let title = title_of_dir(&n).to_string();
                 if dir && crate::save_backup::plain(&title) {
-                    out.push((join(&base, &n), title));
+                    found.push((join(&base, &n), title));
                 }
             }
+        }
+    }
+    let mut out = Vec::new();
+    for (dir, title) in found {
+        for d in with_console_dirs(list, dir) {
+            out.push((d, title.clone()));
         }
     }
     out
 }
 
 /// Which backups to delete so `keep` of this save's (`title_id`, `user`) backups of kind `tag`
-/// remain, counted across every folder of the place in both layouts (`files`): the oldest, and
-/// only files named the way this app names its backups.
+/// made on this PS5 remain, counted across every folder of the place in both layouts (`files`):
+/// the oldest, and only files named the way this app names its backups.
+///
+/// Whose a backup is: one in a PS5's own folder is that console's, and only `console` (this
+/// PS5's id; None when it did not say) counts or deletes there. One in the shared place (made
+/// before backups were kept per PS5, or by a PS5 that did not say) counts and goes only when
+/// `shared_is_mine` says it is this console's; any other is left as it is, for good.
 pub fn to_prune(
     files: &[Found],
     title_id: &str,
     user: u32,
     tag: Option<&str>,
     keep: u32,
+    console: Option<&str>,
+    shared_is_mine: &dyn Fn(&Found) -> bool,
 ) -> Vec<Found> {
     let stem = auto_backup_stem(title_id, user);
     let mut mine: Vec<&Found> = files
         .iter()
         .filter(|f| ours(title_id, &f.name) && f.name.starts_with(&stem))
         .filter(|f| backup_tag(&f.name) == tag)
+        .filter(|f| match f.console() {
+            Some(c) => console.is_some_and(|me| same_console_id(me, c)),
+            None => shared_is_mine(f),
+        })
         .collect();
     mine.sort_by(|a, b| a.name.cmp(&b.name).then(a.dir.cmp(&b.dir)));
     let drop = mine.len().saturating_sub(keep.max(1) as usize);
     mine.into_iter().take(drop).cloned().collect()
+}
+
+/// Two spellings of one console's id (as a folder has it, as the console says it).
+pub fn same_console_id(a: &str, b: &str) -> bool {
+    match (console_dir(a), console_dir(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// [`to_prune`] where a backup can't be opened to see which PS5 made it (a server, a PS5 drive).
+/// A PS5 that says which it is leaves the shared place alone: nothing there can be told to be
+/// its own. One that does not say is where it always was, in the shared place, and keeps its
+/// versions there as before.
+pub fn to_prune_unread(
+    files: &[Found],
+    title_id: &str,
+    user: u32,
+    tag: Option<&str>,
+    keep: u32,
+    console: Option<&str>,
+) -> Vec<Found> {
+    to_prune(files, title_id, user, tag, keep, console, &|_| {
+        console.is_none()
+    })
+}
+
+/// How many of this save's backups of kind `tag` sit in the shared place of `files`: the ones a
+/// PS5 that says which it is never deletes (see [`to_prune_unread`]).
+pub fn shared_count(files: &[Found], title_id: &str, user: u32, tag: Option<&str>) -> usize {
+    let stem = auto_backup_stem(title_id, user);
+    files
+        .iter()
+        .filter(|f| ours(title_id, &f.name) && f.name.starts_with(&stem))
+        .filter(|f| backup_tag(&f.name) == tag && f.console().is_none())
+        .count()
 }
 
 /// Whose save a new file is for, and what its folders are named after.
@@ -343,17 +447,31 @@ pub struct Owner {
     pub name: Option<String>,
     /// The game's name, when known and wanted in its folder.
     pub game: Option<String>,
+    /// The PS5 the save is on (its id, the one a backup's note carries); None when it did not
+    /// say: its backups then go in the shared place, as before backups were kept per PS5.
+    pub console: Option<String>,
 }
 
-/// The folder, relative to the place, a new `kind` file of `owner` goes in. By game (or an
-/// emulator's save): `<TITLE>`. By user: the user's folder already there (found by its account
+impl Owner {
+    /// `folder` (a game's), or this PS5's own folder in it when the console is known.
+    fn in_console_dir(&self, folder: String) -> String {
+        match self.console.as_deref().and_then(console_dir) {
+            Some(c) => join(&folder, &c),
+            None => folder,
+        }
+    }
+}
+
+/// The folder, relative to the place, a new `kind` file of `owner` goes in: the game's, and in it
+/// the PS5's own (`PS5-<id>`) when the console is known. The game's, by game (or an emulator's
+/// save): `<TITLE>`. By user: the user's folder already there (found by its account
 /// ID, so a renamed user keeps theirs), else `<name>_<8 hex>`; in it `<kind>/<PS5|PS4>/`, then the
 /// game's folder already there, else `<TITLE>` or `<TITLE> - <game>`. Err for a decrypted file
 /// that has no user folder to go in.
 pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<String, String> {
     let platform = match (layout, owner.platform) {
         (Layout::ByUser, Some(p)) => p,
-        _ if kind == Kind::Encrypted => return Ok(owner.title_id.clone()),
+        _ if kind == Kind::Encrypted => return Ok(owner.in_console_dir(owner.title_id.clone())),
         _ => return Err("only a PS4 or PS5 game's save has a Decrypted folder".into()),
     };
     let user = user_dirs(list)
@@ -373,7 +491,7 @@ pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<S
         .into_iter()
         .next()
         .unwrap_or_else(|| title_dir(&owner.title_id, owner.game.as_deref()));
-    Ok(join(&base, &game))
+    Ok(owner.in_console_dir(join(&base, &game)))
 }
 
 /// The tag of a decrypted copy made with each automatic backup (`…_<stamp>_decrypted.zip`): its
@@ -471,6 +589,7 @@ pub(crate) mod tests {
             platform,
             name: name.map(String::from),
             game: None,
+            console: None,
         }
     }
 
@@ -675,7 +794,7 @@ pub(crate) mod tests {
         ]);
         let list = |r: &str| tree.list(r);
         let files = backup_files(&list, T);
-        let pruned: Vec<String> = to_prune(&files, T, 1, None, 2)
+        let pruned: Vec<String> = to_prune(&files, T, 1, None, 2, None, &|_| true)
             .into_iter()
             .map(|f| f.rel())
             .collect();
@@ -688,15 +807,126 @@ pub(crate) mod tests {
             ]
         );
         // Snapshots keep their own count; another user's are never touched.
-        assert!(to_prune(&files, T, 1, Some("snap"), 1).is_empty());
-        assert!(to_prune(&files, T, 2, None, 1).is_empty());
+        assert!(to_prune(&files, T, 1, Some("snap"), 1, None, &|_| true).is_empty());
+        assert!(to_prune(&files, T, 2, None, 1, None, &|_| true).is_empty());
         // Keep 1: only ours go, never a file named by hand or cut short.
-        let all: Vec<String> = to_prune(&files, T, 1, None, 1)
+        let all: Vec<String> = to_prune(&files, T, 1, None, 1, None, &|_| true)
             .into_iter()
             .map(|f| f.name)
             .collect();
         assert_eq!(all.len(), 3);
         assert!(all.iter().all(|n| ours(T, n)));
+    }
+
+    /// Backups are kept per PS5: each console's go in its own folder inside the game's, and its
+    /// "Versions to keep" counts and deletes there only. The ones in the game's folder itself
+    /// (made before 13.0.7) list for everyone and are deleted only when known to be this PS5's.
+    #[test]
+    fn each_ps5_keeps_and_prunes_its_own_backups() {
+        const A: &str = "F8461C0A0B01";
+        const B: &str = "F8461C0A0B02";
+        // A new backup's folder: the game's, then the console's (in either layout).
+        let empty = Tree::default();
+        let none = |r: &str| empty.list(r);
+        let on = |c: Option<&str>, platform| Owner {
+            console: c.map(String::from),
+            ..owner(1, Some("Alex"), platform)
+        };
+        let ps5 = Some(Platform::Ps5);
+        assert_eq!(
+            place(&none, Layout::ByGame, Kind::Encrypted, &on(Some(A), ps5)).unwrap(),
+            format!("PPSA01234/PS5-{A}")
+        );
+        assert_eq!(
+            place(&none, Layout::ByUser, Kind::Encrypted, &on(Some(A), ps5)).unwrap(),
+            format!("Alex_00000001/Encrypted/PS5/PPSA01234/PS5-{A}")
+        );
+        // An emulator's save (by game always) too; the id as the console says it, any case.
+        assert_eq!(
+            place(
+                &none,
+                Layout::ByUser,
+                Kind::Encrypted,
+                &on(Some("f8461c0a0b01"), None)
+            )
+            .unwrap(),
+            format!("PPSA01234/PS5-{A}")
+        );
+        // A PS5 that does not say which it is: the shared place, as before.
+        assert_eq!(
+            place(&none, Layout::ByGame, Kind::Encrypted, &on(None, ps5)).unwrap(),
+            "PPSA01234"
+        );
+        assert_eq!(console_of_rel(&format!("PPSA01234/PS5-{A}")), Some(A));
+        assert_eq!(console_of_rel("PPSA01234"), None);
+        assert_eq!(console_of_rel("PPSA01234/PS5-"), None);
+        assert_eq!(console_of_rel("PPSA01234/PS5-../x"), None);
+
+        let name = |day: u32| format!("PPSA01234_user00000001_2026-11-{day:02}_000000.zip");
+        let mut paths = Vec::new();
+        // Made before backups were kept per PS5: nobody's for certain.
+        for day in [1, 2, 3] {
+            paths.push(format!("PPSA01234/{}", name(day)));
+        }
+        // Three of each console's, by game; one more of A's by user.
+        for (c, days) in [(A, [10, 12, 14]), (B, [11, 13, 15])] {
+            for day in days {
+                paths.push(format!("PPSA01234/PS5-{c}/{}", name(day)));
+            }
+        }
+        paths.push(format!(
+            "Alex_00000001/Encrypted/PS5/PPSA01234/PS5-{A}/{}",
+            name(16)
+        ));
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let tree = Tree::with(&refs);
+        let list = |r: &str| tree.list(r);
+        // Every console lists and finds them all: the shared ones and each PS5's.
+        let files = backup_files(&list, T);
+        assert_eq!(files.len(), 10);
+        assert_eq!(files.iter().filter(|f| f.console().is_none()).count(), 3);
+        assert_eq!(files.iter().filter(|f| f.console() == Some(A)).count(), 4);
+        assert_eq!(files.iter().filter(|f| f.console() == Some(B)).count(), 3);
+        assert_eq!(find(&list, T, &name(13)).unwrap().console(), Some(B));
+        assert_eq!(find(&list, T, &name(2)).unwrap().console(), None);
+        let dirs: Vec<String> = all_title_dirs(&list).into_iter().map(|(d, _)| d).collect();
+        assert!(dirs.contains(&format!("PPSA01234/PS5-{B}")), "{dirs:?}");
+
+        let rels = |v: Vec<Found>| v.into_iter().map(|f| f.rel()).collect::<Vec<_>>();
+        // Keep 2. A has four of its own (both layouts): its two oldest go. Not one of B's, and
+        // not one of the shared ones, which can't be told to be A's.
+        assert_eq!(
+            rels(to_prune_unread(&files, T, 1, None, 2, Some(A))),
+            [
+                format!("PPSA01234/PS5-{A}/{}", name(10)),
+                format!("PPSA01234/PS5-{A}/{}", name(12)),
+            ]
+        );
+        assert_eq!(
+            rels(to_prune_unread(&files, T, 1, None, 2, Some(B))),
+            [format!("PPSA01234/PS5-{B}/{}", name(11))]
+        );
+        assert_eq!(shared_count(&files, T, 1, None), 3);
+        // Even keeping one, with far more than that in the place.
+        assert!(to_prune_unread(&files, T, 1, None, 1, Some(B))
+            .iter()
+            .all(|f| f.console() == Some(B)));
+        // A shared one known to be A's (its note says so) counts as A's, and goes first.
+        let noted = |f: &Found| f.name == name(1);
+        assert_eq!(
+            rels(to_prune(&files, T, 1, None, 2, Some(A), &noted)),
+            [
+                format!("PPSA01234/{}", name(1)),
+                format!("PPSA01234/PS5-{A}/{}", name(10)),
+                format!("PPSA01234/PS5-{A}/{}", name(12)),
+            ]
+        );
+        // A PS5 that does not say which it is keeps its versions in the shared place, as it
+        // always did, and never touches a console's own folder.
+        assert_eq!(
+            rels(to_prune_unread(&files, T, 1, None, 2, None)),
+            [format!("PPSA01234/{}", name(1))]
+        );
     }
 
     #[test]

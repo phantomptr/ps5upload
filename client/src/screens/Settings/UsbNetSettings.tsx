@@ -13,6 +13,7 @@ import {
   usbNetStatus,
   UsbNetUnsupportedError,
   type UsbNetAddress,
+  type UsbNetOp,
   type UsbNetState,
   type UsbNetStatus,
 } from "../../api/usbNet";
@@ -62,11 +63,13 @@ export interface UsbNetCardProps {
   err: string;
   onToggle: (on: boolean) => void;
   onAddress: (opts: UsbNetAddress) => void;
+  /** Large packets (experimental) on or off. */
+  onLarge: (on: boolean) => void;
 }
 
 /** Settings › This PS5 › USB Ethernet adapter: what the helper reports, the switch, and a static
  *  address for a network without a DHCP server. */
-export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress }: UsbNetCardProps) {
+export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge }: UsbNetCardProps) {
   const tr = useTr();
   const [staticOpen, setStaticOpen] = useState(false);
   const [ip, setIp] = useState("");
@@ -163,6 +166,31 @@ export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress }: UsbNe
               )}
             </div>
           )}
+          {live && !!st.mtu && (
+            <div className="text-xs text-[var(--color-muted)]" data-testid="usbnet-packets">
+              {st.large_active
+                ? tr("usbnet_packets_large", { mtu: st.mtu }, `Packet size (MTU): ${st.mtu} · large packets on`)
+                : tr("usbnet_packets", { mtu: st.mtu }, `Packet size (MTU): ${st.mtu}`)}
+            </div>
+          )}
+          {live && st.large_packets && !!st.mtu && (
+            <div className="text-xs text-[var(--color-muted)]" data-testid="usbnet-large-counts">
+              {tr(
+                "usbnet_large_counts",
+                { big: st.rx_too_large ?? 0, chip: st.rx_csum_chip ?? 0, soft: st.rx_csum_soft ?? 0 },
+                `Too large and dropped: ${st.rx_too_large ?? 0} · Checked by the adapter: ${st.rx_csum_chip ?? 0} · Checked by the PS5: ${st.rx_csum_soft ?? 0}`,
+              )}
+            </div>
+          )}
+          {live && st.large_packets && st.large_error && (
+            <div className="break-words text-xs text-[var(--color-warn)]" data-testid="usbnet-large-fallback">
+              {tr(
+                "usbnet_large_fallback",
+                { err: st.large_error },
+                `Large packets couldn't be turned on, so the adapter is using normal packets. Details: ${st.large_error}`,
+              )}
+            </div>
+          )}
           {route && (
             <div
               className={`text-xs ${route.preferred ? "text-[var(--color-good)]" : "text-[var(--color-muted)]"}`}
@@ -252,6 +280,28 @@ export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress }: UsbNe
             )}
           </div>
         )}
+        {st.enabled && st.large_packets !== undefined && (
+          <div className="grid gap-1" data-testid="usbnet-large">
+            <Toggle
+              checked={st.large_packets}
+              disabled={busy}
+              onChange={onLarge}
+              label={tr("usbnet_large_switch", undefined, "Large packets (experimental)")}
+            />
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "usbnet_large_help",
+                undefined,
+                "Faster transfers on 2.5G, 5G and 10G adapters. To get the speed, turn on “Jumbo Packet” or “Jumbo frames” (9000) for your computer's network adapter and on the switch between them. A computer without it still works at the normal packet size, but if a switch in between drops large packets, transfers through the adapter stall. Experimental: we haven't tested this on a console yet. Turn it off if transfers stall.",
+              )}{" "}
+              {tr(
+                "usbnet_large_restart",
+                undefined,
+                "Changing this restarts the adapter's connection. A transfer running through it is interrupted and continues over the console's own network.",
+              )}
+            </p>
+          </div>
+        )}
       </>
     );
   }
@@ -314,7 +364,7 @@ export function UsbNetSettings({ host }: { host: string }) {
     return () => window.clearInterval(t);
   }, [refresh, st?.enabled, down]);
 
-  const run = async (op: "enable" | "disable" | "address", opts: UsbNetAddress = {}) => {
+  const run = async (op: UsbNetOp, opts: UsbNetAddress = {}) => {
     setBusy(true);
     setErr("");
     try {
@@ -335,6 +385,7 @@ export function UsbNetSettings({ host }: { host: string }) {
       err={err}
       onToggle={(on) => void run(on ? "enable" : "disable")}
       onAddress={(opts) => void run("address", opts)}
+      onLarge={(on) => void run(on ? "large_on" : "large_off")}
     />
   );
 }
