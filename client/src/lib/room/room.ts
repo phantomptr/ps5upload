@@ -89,6 +89,8 @@ export interface RoomInfo {
   lang: string | null;
   region: Region | null;
   nearby: boolean;
+  /** Show the game's cover, blurred, on the card in the Rooms list. */
+  coverArt: boolean;
   game: RoomGame | null;
   listed: Listed;
   blocked: Blocked[];
@@ -141,6 +143,7 @@ export const DEFAULT_ROOM: RoomInfo = {
   lang: null,
   region: null,
   nearby: true,
+  coverArt: true,
   game: null,
   listed: { state: "off", why: null },
   blocked: [],
@@ -232,6 +235,7 @@ export function readRoom(v: unknown): RoomInfo {
     lang: str(o.lang),
     region: readRegion(o.region),
     nearby: o.nearby !== false,
+    coverArt: o.cover_art !== false,
     game: g && typeof g.title === "string" ? { title: g.title, id: str(g.id), from: g.from === "picked" || g.picked === true ? "picked" : "auto" } : null,
     listed: {
       // The engine says "not_listed" with why (join_room.rs Listed); "old_hub" is one of its whys.
@@ -390,6 +394,7 @@ export interface SavedRoom {
   /** A region, null (hidden), or undefined (the engine picks from the time zone). */
   region: Region | null | undefined;
   nearby: boolean;
+  coverArt: boolean;
   publicOk: boolean;
 }
 
@@ -413,6 +418,7 @@ export function readSavedRoom(v: unknown): SavedRoom | null {
     lang: str(o.lang),
     region: o.region === "hidden" ? null : (readRegion(o.region) ?? undefined),
     nearby: o.nearby !== false,
+    coverArt: o.cover_art !== false,
     publicOk: o.public_ok === true,
   };
 }
@@ -439,6 +445,8 @@ export interface RoomBody {
   lang?: string | null;
   region?: Region | null;
   nearby?: boolean;
+  /** Show the game's cover, blurred, in the Rooms list. */
+  cover_art?: boolean;
   lock?: boolean;
   /** What people see before joining, all of it (the engine's PreviewShows), with `check`:
    *  "Let people check their connection before asking". */

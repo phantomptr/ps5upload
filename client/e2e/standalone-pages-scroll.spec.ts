@@ -79,6 +79,125 @@ test("the website's Rooms page scrolls on a phone: the last room's button can be
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
 
+// Blur codes as a host's engine makes them (engine room_art.rs pins the same ones): a red to
+// blue cover and a flat (200, 30, 40) one.
+const ART = { AAAAAAAAAA: "AUmQpiLXZ4yXd2abdpmZKHKIiH6J6IiJ", "BBBBBBBB-_": "AVJo1ACIiIiIiIiIiIiIiIiIiIiIiIiI" };
+
+/** The Rooms page with a hub that lists three rooms (two with a cover, one of them a code that is
+ *  no code) and answers the cover lookup with `art` (a status: the hub has no lookup). */
+async function serveRoomsWithArt(page: Page, art: Record<string, string> | number) {
+  const html = await built("site/rooms/index.html");
+  await page.route(`${SITE}/**`, (route) =>
+    new URL(route.request().url()).pathname === "/rooms/" ? route.fulfill({ contentType: "text/html", body: html }) : route.fulfill({ status: 404, body: "" }),
+  );
+  const asked = { list: 0, art: [] as string[] };
+  const headers = { "content-type": "application/json", "access-control-allow-origin": SITE, "cache-control": "no-store" };
+  const rooms = [
+    { ...room(0), art: "AAAAAAAAAA" },
+    { ...room(1), art: "BBBBBBBB-_" },
+    { ...room(2), art: "CCCCCCCCCC" },
+    room(3),
+  ];
+  await page.route(`${HUB}/**`, (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === "/rooms/art") {
+      asked.art.push(u.search);
+      if (typeof art === "number") return route.fulfill({ status: art, headers, body: "" });
+      return route.fulfill({ status: 200, headers, body: JSON.stringify({ art }) });
+    }
+    asked.list++;
+    return route.fulfill({ status: 200, headers, body: JSON.stringify({ you: {}, proto: { min: 2, latest: 2 }, rooms, next: null }) });
+  });
+  return asked;
+}
+
+test("a room's card shows its game's cover as a blur, drawn on this device from the host's code", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  // The third room's code is not a code: nothing of it may reach the page.
+  const asked = await serveRoomsWithArt(page, { ...ART, CCCCCCCCCC: "<svg/onload=alert(1)>" });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${SITE}/rooms/`, { waitUntil: "domcontentloaded" });
+  const cards = page.getByTestId("room-card");
+  await expect(cards).toHaveCount(4, { timeout: 30_000 });
+  const art = page.getByTestId("room-card-art");
+  await expect(art).toHaveCount(2);
+  // One ask for the three ids the list gave.
+  expect(asked.art).toEqual(["?i=AAAAAAAAAA,BBBBBBBB-_,CCCCCCCCCC"]);
+  // A real picture, 32 pixels wide, made here: scaled up smoothly to the card's cover box.
+  const shown = await art.evaluateAll((els) =>
+    (els as HTMLImageElement[]).map((img) => {
+      const c = document.createElement("canvas");
+      c.width = 32;
+      c.height = 32;
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      const px = (x: number, y: number) => Array.from(g.getImageData(x, y, 1, 1).data.slice(0, 3));
+      const box = img.getBoundingClientRect();
+      return {
+        src: img.src.slice(0, 22),
+        natural: [img.naturalWidth, img.naturalHeight],
+        box: [Math.round(box.width), Math.round(box.height)],
+        rendering: getComputedStyle(img).imageRendering,
+        topLeft: px(1, 1),
+        bottomRight: px(30, 30),
+      };
+    }),
+  );
+  for (const s of shown) {
+    expect(s.src).toBe("data:image/bmp;base64,");
+    expect(s.natural).toEqual([32, 32]);
+    // The card's cover box (3.5rem square): larger than the picture, so it is scaled up.
+    expect(s.box[0]).toBe(s.box[1]);
+    expect(s.box[0]).toBeGreaterThanOrEqual(48);
+    expect(s.rendering).toBe("auto");
+  }
+  // The red to blue cover: red at the top left, blue at the bottom right. The flat one: its colour.
+  expect(shown[0].topLeft[0]).toBeGreaterThan(shown[0].topLeft[2] + 60);
+  expect(shown[0].bottomRight[2]).toBeGreaterThan(shown[0].bottomRight[0] + 60);
+  for (const [i, want] of [200, 30, 40].entries()) expect(Math.abs(shown[1].topLeft[i] - want)).toBeLessThanOrEqual(4);
+  // No letter over a cover; the rooms without one keep theirs.
+  await expect(cards.nth(0)).not.toContainText(/^G/);
+  await expect(cards.nth(2).locator("span.text-lg")).toHaveText("G");
+  await expect(cards.nth(3).locator("span.text-lg")).toHaveText("G");
+  await expect(cards.nth(0).locator("span.text-lg")).toHaveCount(0);
+  expect(await page.content()).not.toContain("onload=alert");
+
+  // A refresh reads the list again and asks for no cover: they are kept on this device.
+  const lists = asked.list;
+  await page.getByTestId("rooms-refresh").click();
+  await expect.poll(() => asked.list).toBeGreaterThan(lists);
+  await expect(art).toHaveCount(2);
+  expect(asked.art.length).toBe(1);
+  // …also after the page is opened again: the two covers are there without asking, and the one
+  // ask is for the id that had no usable code.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("room-card-art")).toHaveCount(2, { timeout: 30_000 });
+  await expect.poll(() => asked.art.length).toBe(2);
+  expect(asked.art[1]).toBe("?i=CCCCCCCCCC");
+  expect(errors).toEqual([]);
+});
+
+test("a rooms service without covers leaves the letters, quietly", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const asked = await serveRoomsWithArt(page, 404);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${SITE}/rooms/`, { waitUntil: "domcontentloaded" });
+  const cards = page.getByTestId("room-card");
+  await expect(cards).toHaveCount(4, { timeout: 30_000 });
+  await expect.poll(() => asked.art.length).toBe(1);
+  await expect(cards.locator("span.text-lg")).toHaveCount(4);
+  await expect(page.getByTestId("room-card-art")).toHaveCount(0);
+  await expect(page.getByTestId("rooms-miss")).toHaveCount(0);
+  // Not asked again on a refresh.
+  const lists = asked.list;
+  await page.getByTestId("rooms-refresh").click();
+  await expect.poll(() => asked.list).toBeGreaterThan(lists);
+  expect(asked.art.length).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 for (const [status, why, code] of [
   [503, "server", "http 503"],
   [403, "refused", "http 403"],

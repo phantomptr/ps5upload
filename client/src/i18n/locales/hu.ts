@@ -10203,6 +10203,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "room_watching_2": "Legfeljebb 2",
 "room_nearby": "Megjelenítés ezen a hálózaton",
 "room_nearby_hint": "A Wi-Fi-den lévő PS5-ök és telefonok kód nélkül is kérhetnek.",
+"room_cover_art": "A játék borítója (elmosva) látszódjon a szobák listájában",
+"room_cover_art_hint": "A borítónak csak egy kicsi, elmosott változatát küldjük el, és csak nyilvános szoba esetén.",
 "room_approval": "Kérdezz meg, mielőtt bárki csatlakozik, kivéve:",
 "room_approval_friends": "Akikkel már játszottál, kérés nélkül bejönnek",
 "room_approval_password": "A jelszóval kérés nélkül be lehet jönni",

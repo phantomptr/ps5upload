@@ -9876,6 +9876,8 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "room_watching_2": "最多 2 人",
 "room_nearby": "在此網路中顯示",
 "room_nearby_hint": "你 Wi-Fi 上的 PS5 和手機不需代碼即可申請。",
+"room_cover_art": "在房間清單中顯示遊戲封面（模糊處理）",
+"room_cover_art_hint": "只會傳送封面的一小張模糊圖，且僅限公開房間。",
 "room_approval": "有人加入前先問我，以下情況除外：",
 "room_approval_friends": "和你玩過的人無需詢問即可加入",
 "room_approval_password": "有密碼的人無需詢問即可加入",

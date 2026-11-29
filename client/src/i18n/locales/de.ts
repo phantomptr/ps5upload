@@ -9925,6 +9925,8 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "room_watching_2": "Bis zu 2",
 "room_nearby": "In diesem Netzwerk anzeigen",
 "room_nearby_hint": "PS5s und Handys in deinem Wi-Fi können ohne Code fragen.",
+"room_cover_art": "Cover des Spiels (unscharf) in der Raumliste zeigen",
+"room_cover_art_hint": "Es wird nur eine kleine, unscharfe Fassung des Covers gesendet, und nur bei einem öffentlichen Raum.",
 "room_approval": "Frag mich, bevor jemand beitritt, außer:",
 "room_approval_friends": "Leute, mit denen du gespielt hast, kommen ohne Fragen rein",
 "room_approval_password": "Mit dem Passwort kommen Leute ohne Fragen rein",

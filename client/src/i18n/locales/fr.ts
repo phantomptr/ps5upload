@@ -9927,6 +9927,8 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "room_watching_2": "Jusqu'à 2",
 "room_nearby": "Afficher sur ce réseau",
 "room_nearby_hint": "Les PS5 et téléphones sur votre Wi-Fi peuvent demander sans code.",
+"room_cover_art": "Afficher la jaquette du jeu (floutée) dans la liste des salles",
+"room_cover_art_hint": "Seule une petite version floutée de la jaquette est envoyée, et seulement pour une salle publique.",
 "room_approval": "Me demander avant que quelqu'un rejoigne, sauf :",
 "room_approval_friends": "Les personnes avec qui vous avez joué entrent sans demander",
 "room_approval_password": "Le mot de passe permet d'entrer sans demander",

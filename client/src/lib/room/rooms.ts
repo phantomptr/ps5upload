@@ -36,6 +36,8 @@ export interface RoomCard {
   ageS: number;
   /** The room's public key, for sealed knocks. */
   pk: string | null;
+  /** The id of the game's cover blur (lib/room/roomArt.ts), when the host shows one. */
+  art: string | null;
 }
 
 export interface RoomList {
@@ -79,6 +81,7 @@ export function readCard(v: unknown): RoomCard | null {
     estMs: num(o.est_ms),
     ageS: num(o.age_s) ?? 0,
     pk: str(o.pk),
+    art: typeof o.art === "string" && /^[A-Za-z0-9_-]{10}$/.test(o.art) ? o.art : null,
   };
 }
 

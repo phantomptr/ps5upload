@@ -9865,6 +9865,8 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "room_watching_2": "Fino a 2",
 "room_nearby": "Mostra su questa rete",
 "room_nearby_hint": "PS5 e telefoni sul tuo Wi-Fi possono chiedere senza codice.",
+"room_cover_art": "Mostra la copertina del gioco (sfocata) nell'elenco delle stanze",
+"room_cover_art_hint": "Viene inviata solo una piccola versione sfocata della copertina, e solo per una stanza pubblica.",
 "room_approval": "Chiedimi prima che qualcuno entri, tranne:",
 "room_approval_friends": "Chi ha già giocato con te entra senza chiedere",
 "room_approval_password": "La password fa entrare senza chiedere",

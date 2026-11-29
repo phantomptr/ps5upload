@@ -228,6 +228,12 @@ export function CreateRoomFields({
             label={tr("room_nearby", undefined, "Show on this network")}
             hint={tr("room_nearby_hint", undefined, "PS5s and phones on your Wi-Fi can ask without a code.")}
           />
+          <Toggle
+            checked={draft.cover_art ?? saved?.coverArt ?? true}
+            onChange={(on) => set({ cover_art: on })}
+            label={tr("room_cover_art", undefined, "Show the game's cover (blurred) in the Rooms list")}
+            hint={tr("room_cover_art_hint", undefined, "Only a small blur of the cover is sent, and only for a Public room.")}
+          />
         </div>
       )}
       <RulesLink onShow={notice.show} />

@@ -9918,6 +9918,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "room_watching_2": "En fazla 2",
 "room_nearby": "Bu ağda göster",
 "room_nearby_hint": "Wi-Fi'ındaki PS5'ler ve telefonlar kod olmadan istek gönderebilir.",
+"room_cover_art": "Oyunun kapağını (bulanık olarak) odalar listesinde göster",
+"room_cover_art_hint": "Kapağın yalnızca küçük, bulanık bir hali gönderilir; o da yalnızca herkese açık odalarda.",
 "room_approval": "Biri katılmadan önce bana sor, şunlar hariç:",
 "room_approval_friends": "Birlikte oynadığın kişiler sormadan girer",
 "room_approval_password": "Şifreyi bilen sormadan girer",

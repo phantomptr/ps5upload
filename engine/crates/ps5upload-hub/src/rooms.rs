@@ -115,9 +115,10 @@ pub struct RoomMetrics {
     pub ads_refused: Counters<11>,
     pub list: Counters<5>,
     pub status: Counters<4>,
+    pub art: Counters<4>,
     pub previews: Counters<8>,
     pub knocks: Counters<7>,
-    pub out_bytes: Counters<6>,
+    pub out_bytes: Counters<7>,
     pub throttled: Counters<6>,
     /// Test hook: a resident size to use instead of the real one (0: the real one).
     mem_override: AtomicU64,
@@ -136,6 +137,7 @@ impl Default for RoomMetrics {
             ]),
             list: Counters::new(["hit", "miss", "limited", "off", "blocked"]),
             status: Counters::new(["ok", "limited", "off", "blocked"]),
+            art: Counters::new(["ok", "limited", "off", "blocked"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
             ]),
@@ -148,7 +150,9 @@ impl Default for RoomMetrics {
                 "off",
                 "bad",
             ]),
-            out_bytes: Counters::new(["list", "status", "preview", "ws", "admin", "refused"]),
+            out_bytes: Counters::new([
+                "list", "status", "preview", "ws", "admin", "refused", "art",
+            ]),
             throttled: Counters::new(["list", "status", "preview", "knock", "connect", "socket"]),
             mem_override: AtomicU64::new(0),
         }
@@ -385,6 +389,44 @@ pub struct Card {
     pub lang: Option<&'static str>,
     region: RegionPref,
     pub pk: Option<String>,
+    /// The game's cover as a blur code (opaque here), with the short id the list carries.
+    pub art: Option<Art>,
+}
+
+/// A cover blur code as its host sent it, and its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Art {
+    pub code: String,
+    pub id: String,
+}
+
+/// The longest blur code a card may carry (base64url characters).
+pub const ART_MAX_LEN: usize = 48;
+/// The length of an art id.
+pub const ART_ID_LEN: usize = 10;
+/// The most ids one `/rooms/art` request is answered for.
+pub const ART_MAX_IDS: usize = 64;
+/// How long a complete `/rooms/art` answer may be kept by whoever asked (a code never changes
+/// for its id), and one with an id missing (its room may have just closed).
+const ART_MAX_AGE: u64 = 86_400;
+const ART_PARTIAL_MAX_AGE: u64 = 60;
+
+/// A blur code as the hub takes it: 1 to [`ART_MAX_LEN`] base64url characters. What is inside is
+/// the viewers' decoder's business; the hub only stores and returns these characters.
+pub fn valid_art(code: &str) -> bool {
+    (1..=ART_MAX_LEN).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The id of a blur code: the first [`ART_ID_LEN`] characters of base64url(SHA-256(code)), so
+/// rooms showing the same game share one.
+pub fn art_id(code: &str) -> String {
+    let h = Sha256::digest(code.as_bytes());
+    let mut id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(h);
+    id.truncate(ART_ID_LEN);
+    id
 }
 
 pub(crate) struct Ad {
@@ -527,6 +569,15 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }
         _ => return Err("bad"),
     };
+    // The cover's blur code is an extra: one that is not a short base64url string (or comes
+    // without a game) is dropped, never a reason to refuse the card.
+    let art = match (&game, text("art")) {
+        (Some(_), Some(code)) if valid_art(code) => Some(Art {
+            code: code.to_string(),
+            id: art_id(code),
+        }),
+        _ => None,
+    };
     Ok(Card {
         listed,
         locked,
@@ -542,6 +593,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         lang,
         region,
         pk,
+        art,
     })
 }
 
@@ -1722,6 +1774,10 @@ fn build_list(
         if let Some(ms) = est(a) {
             e.insert("est_ms".into(), json!(ms));
         }
+        // Only the id: the code itself is asked for once per game (`/rooms/art`).
+        if let Some(art) = &k.art {
+            e.insert("art".into(), json!(art.id));
+        }
         e.insert(
             "age_s".into(),
             json!(now.duration_since(a.created).as_secs()),
@@ -1916,6 +1972,104 @@ pub(crate) async fn status_handler(
     let body = json!({"every_s": every.as_secs(), "rooms": rooms}).to_string();
     m.out("status", body.len());
     json_response(StatusCode::OK, body, origin.as_ref(), 0)
+}
+
+/// The ids of a `/rooms/art` query (`i=<id>,<id>…`): each exactly an art id, no id twice, at most
+/// [`ART_MAX_IDS`] (more are ignored). An overlong query gives none.
+pub fn parse_art_query(q: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    // 64 ids of 10 characters and their commas are 705 characters.
+    if q.len() > 1024 {
+        return ids;
+    }
+    for id in q
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("i="))
+        .flat_map(|v| {
+            // A comma may arrive percent-encoded.
+            pct_decode(v)
+                .split(',')
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+    {
+        if ids.len() >= ART_MAX_IDS {
+            break;
+        }
+        if is_b64url(&id, ART_ID_LEN) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// `GET /rooms/art?i=<id>,<id>…`: the blur codes of listed rooms' covers by art id, for the ids
+/// the list gave. Unknown ids are left out. Nothing is kept for this beyond the cards themselves.
+pub(crate) async fn art_handler(
+    AxState(sh): AxState<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let m = &sh.rooms;
+    // The friends lookup's bucket: both are small lookups by id that an app makes now and then.
+    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+        Ok(x) => x,
+        Err(r) => {
+            m.art.inc(if r.status() == StatusCode::FORBIDDEN {
+                "blocked"
+            } else {
+                "limited"
+            });
+            return *r;
+        }
+    };
+    let ids = parse_art_query(q.as_deref().unwrap_or(""));
+    let st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    let lobby = &st.lobby;
+    if !lobby.control.rooms {
+        drop(st);
+        m.art.inc("off");
+        return json_response(
+            StatusCode::OK,
+            "{\"off\":true,\"art\":{}}".into(),
+            origin.as_ref(),
+            60,
+        );
+    }
+    let mut art = Map::new();
+    if !ids.is_empty() {
+        let c = &lobby.control;
+        // One pass over the cards (at most `max_ads`), only those the list shows.
+        for a in lobby.ads.values() {
+            let k = &a.card;
+            let Some(x) = &k.art else {
+                continue;
+            };
+            if k.listed
+                && !k.locked
+                && k.proto >= c.min_proto
+                && !c.tags.contains(&k.tag)
+                && !art.contains_key(&x.id)
+                && ids.contains(&x.id)
+            {
+                art.insert(x.id.clone(), json!(x.code));
+                if art.len() == ids.len() {
+                    break;
+                }
+            }
+        }
+    }
+    drop(st);
+    m.art.inc("ok");
+    let max_age = if art.len() == ids.len() {
+        ART_MAX_AGE
+    } else {
+        ART_PARTIAL_MAX_AGE
+    };
+    let body = json!({"art": art}).to_string();
+    m.out("art", body.len());
+    json_response(StatusCode::OK, body, origin.as_ref(), max_age)
 }
 
 /// `GET /rooms/<id>/preview`: the host engine's preview of a room with a card, relayed once per
@@ -2214,6 +2368,12 @@ pub(crate) fn render(sh: &Shared) -> String {
         "result",
         "Friends lookups.",
     );
+    m.art.render(
+        &mut s,
+        "hub_rooms_art_total",
+        "result",
+        "Cover blur code lookups.",
+    );
     m.previews
         .render(&mut s, "hub_previews_total", "result", "Relayed previews.");
     m.knocks.render(
@@ -2252,6 +2412,75 @@ mod tests {
                "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview"],
                "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west",
                "pk": "A".repeat(44)})
+    }
+
+    #[test]
+    fn a_cover_blur_code_is_kept_or_dropped_never_a_reason_to_refuse() {
+        let code = "AX6Af4h3d3d3d3d3d3d3d3d3d3d3d3d3";
+        let mut c = card();
+        c["art"] = json!(code);
+        let k = parse_card(&c, &[]).unwrap();
+        let art = k.art.expect("kept");
+        assert_eq!(art.code, code);
+        assert_eq!(art.id, art_id(code));
+        assert_eq!(art.id.len(), ART_ID_LEN);
+        assert!(is_b64url(&art.id, ART_ID_LEN));
+        // The same code gives the same id, another code another.
+        assert_eq!(art_id(code), art_id(code));
+        assert_ne!(art_id(code), art_id("AX6Af4h3d3d3d3d3d3d3d3d3d3d3d3d4"));
+        // An older engine sends none.
+        assert_eq!(parse_card(&card(), &[]).unwrap().art, None);
+        // Anything that is not 1-48 base64url characters is dropped; the card stays.
+        for bad in [
+            json!(""),
+            json!("A".repeat(49)),
+            json!("has space"),
+            json!("plus+slash/"),
+            json!("pad=="),
+            json!("<img src=x>"),
+            json!("é"),
+            json!(7),
+            json!(null),
+            json!(["AAAA"]),
+            json!({"code": "AAAA"}),
+        ] {
+            let mut c = card();
+            c["art"] = bad.clone();
+            let k = parse_card(&c, &[]).unwrap_or_else(|e| panic!("{bad}: refused ({e})"));
+            assert_eq!(k.art, None, "{bad}");
+            assert_eq!(k.name, "Couch chaos");
+        }
+        assert!(valid_art(&"A".repeat(48)));
+        assert!(valid_art("a-_9"));
+        // No game, no cover.
+        let mut c = card();
+        c["art"] = json!(code);
+        c.as_object_mut().unwrap().remove("game");
+        assert_eq!(parse_card(&c, &[]).unwrap().art, None);
+    }
+
+    #[test]
+    fn art_queries_take_only_ids_and_only_so_many() {
+        assert_eq!(
+            parse_art_query("i=AAAAAAAAAA,BBBBBBBBB-"),
+            ["AAAAAAAAAA", "BBBBBBBBB-"]
+        );
+        // Encoded commas, repeated keys and ids, other keys.
+        assert_eq!(
+            parse_art_query("x=1&i=AAAAAAAAAA%2CBBBBBBBBBB&i=AAAAAAAAAA,CCCCCCCCCC"),
+            ["AAAAAAAAAA", "BBBBBBBBBB", "CCCCCCCCCC"]
+        );
+        // Wrong length or characters: left out.
+        assert!(parse_art_query("i=short,AAAAAAAAAAA,AAAA%2FAAAAA,AAAA+AAAAA,,").is_empty());
+        assert!(parse_art_query("").is_empty());
+        assert!(parse_art_query("r=AAAAAAAAAA").is_empty());
+        let many: Vec<String> = (0..200).map(|i| format!("A{i:0>9}")).collect();
+        let q = format!("i={}", many[..70].join(","));
+        let got = parse_art_query(&q);
+        assert_eq!(got.len(), ART_MAX_IDS);
+        assert_eq!(got[63], many[63]);
+        // An overlong query is ignored whole.
+        assert!(parse_art_query(&format!("i={}", many.join(","))).is_empty());
     }
 
     #[test]

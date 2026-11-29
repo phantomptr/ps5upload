@@ -128,6 +128,7 @@ mod remote;
 mod remote_download;
 mod remote_pkg;
 mod remove_backport;
+mod room_art;
 mod room_seal;
 mod rp_dev_replay;
 mod rp_diag;
@@ -6448,30 +6449,63 @@ async fn fetch_icon(
     identity: String,
     remote_paths: Vec<String>,
 ) -> Result<Option<Vec<u8>>, anyhow::Error> {
-    tokio::task::spawn_blocking(move || {
-        let mut transport_err = None;
-        for p in &remote_paths {
-            match fs_read(&addr, p, 0, 2 * 1024 * 1024) {
-                Ok(bytes) if !bytes.is_empty() => {
-                    icon_cache::put(&addr, kind, &identity, &bytes);
-                    return Ok(Some(bytes));
-                }
-                Ok(_) => {}
-                Err(e) if icon_cache::is_console_said_no(&e) => {}
-                Err(e) => transport_err = Some(e),
+    tokio::task::spawn_blocking(move || fetch_icon_blocking(&addr, kind, &identity, &remote_paths))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|inner| inner)
+}
+
+/// [`fetch_icon`] on the calling (blocking) thread.
+fn fetch_icon_blocking(
+    addr: &str,
+    kind: &str,
+    identity: &str,
+    remote_paths: &[String],
+) -> Result<Option<Vec<u8>>, anyhow::Error> {
+    let mut transport_err = None;
+    for p in remote_paths {
+        match fs_read(addr, p, 0, 2 * 1024 * 1024) {
+            Ok(bytes) if !bytes.is_empty() => {
+                icon_cache::put(addr, kind, identity, &bytes);
+                return Ok(Some(bytes));
             }
+            Ok(_) => {}
+            Err(e) if icon_cache::is_console_said_no(&e) => {}
+            Err(e) => transport_err = Some(e),
         }
-        match transport_err {
-            Some(e) => Err(e),
-            None => {
-                icon_cache::put_missing(&addr, kind, &identity);
-                Ok(None)
-            }
+    }
+    match transport_err {
+        Some(e) => Err(e),
+        None => {
+            icon_cache::put_missing(addr, kind, identity);
+            Ok(None)
         }
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|inner| inner)
+    }
+}
+
+/// An installed title's full cover on the console at `console`, the very one
+/// `/api/ps5/app-icon` serves: from the artwork cache when it is there, else read from the
+/// console the same way (and cached). None: no cover, or the console could not be asked.
+/// Blocking (disk, and maybe the console).
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn app_cover_blocking(console: &str, title_id: &str) -> Option<Vec<u8>> {
+    let b = title_id.as_bytes();
+    if b.len() != 9
+        || !b[..4].iter().all(u8::is_ascii_uppercase)
+        || !b[4..].iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let addr = console_addr(&consoles_api::resolve(console));
+    match icon_cache::get(&addr, "app", title_id) {
+        icon_cache::Cached::Hit { bytes, .. } => Some(bytes),
+        icon_cache::Cached::KnownMissing => None,
+        icon_cache::Cached::Unknown => {
+            fetch_icon_blocking(&addr, "app", title_id, &app_icon_paths(title_id))
+                .ok()
+                .flatten()
+        }
+    }
 }
 
 /// The sizes a grid may ask an icon route for; any other `size` serves the full cover.
@@ -14726,6 +14760,7 @@ fn build_app_and_mcp(
         .route("/api/join/preview", get(join::preview))
         .route("/api/join/rooms", get(join::rooms_proxy))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
+        .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),

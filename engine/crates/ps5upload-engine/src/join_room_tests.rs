@@ -854,6 +854,10 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         ..ps5upload_hub::Config::default()
     };
     cfg.rooms.pow_bits = 8;
+    // The test reads the list over and over: a short cache, and no limit on a reader.
+    cfg.rooms.list_cache = Duration::from_millis(100);
+    cfg.rooms.throttle.0[ps5upload_hub::throttle::Class::List.index()] =
+        ps5upload_hub::throttle::Rule::new(10_000.0, 1_000.0);
     let hub = ps5upload_hub::Hub::start(cfg, std::sync::Arc::new(|_: &str| {}))
         .await
         .unwrap();
@@ -873,12 +877,28 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
     set_helper(console, f.clone());
     set_live(console, 1);
     open_room(console).await;
+    // The console has a cover for the game (the artwork the app shows).
+    let cover_png = {
+        let rgba = crate::room_art::tests::cover(128, 128, [220, 40, 30], [20, 30, 160]);
+        let img = image::RgbaImage::from_raw(128, 128, rgba).unwrap();
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    };
+    let art_code = crate::room_art::code_for_image(&cover_png).unwrap();
+    let art_id = ps5upload_hub::rooms::art_id(&art_code);
+    *crate::join_net::lobby::TEST_COVER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(cover_png);
     let (code, v) = set_room(
         console,
-        serde_json::json!({"visibility": "public", "name": "Couch chaos"}),
+        serde_json::json!({"visibility": "public", "name": "Couch chaos",
+            "game": {"title": "It Takes Two", "id": "PPSA01234"}}),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["room"]["cover_art"], true, "{v}");
     let lobby = crate::join_net::lobby::lobby_id().expect("the lobby runs");
 
     // The card shows in the hub's list.
@@ -906,6 +926,17 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(listed, "the card reached the hub");
+    // The card carries the cover's blur code: the list has its id, the lookup the code, and this
+    // engine's proxy passes the lookup on.
+    let (_, b) = get(format!("{hub_http}/rooms")).await;
+    assert!(b.contains(&format!("\"art\":\"{art_id}\"")), "{b}");
+    assert!(!b.contains(&art_code), "{b}");
+    let (code, b) = get(format!("{hub_http}/rooms/art?i={art_id}")).await;
+    assert_eq!(code, 200, "{b}");
+    let want = serde_json::json!({"art": {art_id.clone(): art_code.clone()}});
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&b).unwrap(), want);
+    let via = crate::join::room_api::rooms_art_proxy_for_test(&art_id).await;
+    assert_eq!(via, (200, want.to_string()));
     until("listed", || {
         with_party(&host_key(console), |p| {
             matches!(p.room.listed, jr::Listed::Until(_))
@@ -979,6 +1010,52 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(gone, "the card left the list");
+    // The host turns the cover off: the next card carries none.
+    let (code, v) = set_room(
+        console,
+        serde_json::json!({"visibility": "public", "cover_art": false}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["room"]["cover_art"], false, "{v}");
+    let mut body = String::new();
+    for _ in 0..100 {
+        body = get(format!("{hub_http}/rooms")).await.1;
+        if body.contains("Couch chaos") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(body.contains("Couch chaos"), "{body}");
+    assert!(body.contains("It Takes Two"), "{body}");
+    assert!(!body.contains("\"art\""), "{body}");
+    // …and no cover on the console means none either, with the setting on.
+    set_room(console, serde_json::json!({"visibility": "private"})).await;
+    for _ in 0..100 {
+        if !get(format!("{hub_http}/rooms")).await.1.contains("Couch chaos") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    *crate::join_net::lobby::TEST_COVER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    set_room(
+        console,
+        serde_json::json!({"visibility": "public", "cover_art": true,
+            "game": {"title": "Another Game", "id": "PPSA09999"}}),
+    )
+    .await;
+    for _ in 0..100 {
+        body = get(format!("{hub_http}/rooms")).await.1;
+        if body.contains("Another Game") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(body.contains("Another Game"), "{body}");
+    assert!(!body.contains("\"art\""), "{body}");
+    set_room(console, serde_json::json!({"visibility": "private"})).await;
     test_close_party(console);
     crate::join_net::lobby::changed();
     crate::join_net::lobby::TEST_LOBBY.store(false, Ordering::Relaxed);

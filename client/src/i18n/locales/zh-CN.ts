@@ -9882,6 +9882,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "room_watching_2": "最多 2 人",
 "room_nearby": "在此网络中显示",
 "room_nearby_hint": "你 Wi-Fi 上的 PS5 和手机无需代码即可申请。",
+"room_cover_art": "在房间列表中显示游戏封面（模糊处理）",
+"room_cover_art_hint": "只会发送封面的一小张模糊图，且仅限公开房间。",
 "room_approval": "有人加入前先问我，以下情况除外：",
 "room_approval_friends": "和你玩过的人无需询问即可加入",
 "room_approval_password": "有密码的人无需询问即可加入",

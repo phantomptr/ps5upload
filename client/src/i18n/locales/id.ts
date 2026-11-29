@@ -9920,6 +9920,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "room_watching_2": "Hingga 2",
 "room_nearby": "Tampilkan di jaringan ini",
 "room_nearby_hint": "PS5 dan ponsel di Wi-Fi Anda bisa minta bergabung tanpa kode.",
+"room_cover_art": "Tampilkan sampul game (diburamkan) di daftar Ruang",
+"room_cover_art_hint": "Hanya versi kecil dan buram dari sampul yang dikirim, dan hanya untuk ruang publik.",
 "room_approval": "Tanya saya sebelum ada yang bergabung, kecuali:",
 "room_approval_friends": "Orang yang pernah main dengan Anda masuk tanpa bertanya",
 "room_approval_password": "Kata sandi membuat orang masuk tanpa bertanya",

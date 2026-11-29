@@ -14216,6 +14216,13 @@
               }
             ]
           },
+          "cover_art": {
+            "description": "Show the game's cover, blurred, in the Rooms list.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "game": {
             "description": "`{title, id}` picked before playing, or null to follow the console."
           },
@@ -28749,6 +28756,85 @@
           }
         },
         "summary": "The hub's public list, from the hub in the settings, for this engine's own UIs (one place for the custom hub and caching)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/join/rooms/art": {
+      "get": {
+        "description": "`GET /api/join/rooms/art?i=<art ids>`: the hub's `/rooms/art` (the blur codes of the covers\non the list's cards, by the ids the list gave). 400 `bad` for anything that is not ids; a hub\nwithout it answers its own 404, passed on (the apps then show a letter).",
+        "parameters": [
+          {
+            "description": "Art ids from the list (comma separated, at most 64).",
+            "in": "query",
+            "name": "i",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "retry_s": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The hub's `/rooms/art` (the blur codes of the covers on the list's cards, by the ids the list gave)",
         "tags": [
           "play-together"
         ],

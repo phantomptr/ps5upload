@@ -480,8 +480,67 @@ fn pow_of(v: &Value) -> Option<(String, u32)> {
     (bits <= 28 && n.len() <= 64).then_some((n, bits))
 }
 
-/// The card now (None: none wanted, with why for the host's panel).
-fn card_now(card: &mut Card) -> Result<Value, Listed> {
+/// What is known of each title's cover code (room_art.rs), for every lobby session.
+static ART: Mutex<Option<crate::room_art::Memo>> = Mutex::new(None);
+/// A card waits this long for a cover's code the first time (a cover in the artwork cache takes
+/// a few milliseconds; one read from the console may take longer, and then joins a later update).
+const ART_WAIT: Duration = Duration::from_secs(2);
+
+/// Tests: the cover every title has (None: none).
+#[cfg(test)]
+pub(crate) static TEST_COVER: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+fn cover_bytes(console: &str, title_id: &str) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    {
+        let _ = (console, title_id);
+        TEST_COVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    #[cfg(not(test))]
+    crate::app_cover_blocking(console, title_id)
+}
+
+/// The blur code of the cover of `title_id` on `console` (None: no cover, or not known yet).
+/// Worked out once per title on the blocking pool; never holds the room's task for long.
+async fn art_code(console: &str, title_id: &str) -> Option<String> {
+    use crate::room_art::Want;
+    let key = format!("{console}\0{title_id}");
+    let memo = |f: &mut dyn FnMut(&mut crate::room_art::Memo)| {
+        f(ART
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(Default::default))
+    };
+    let mut want = Want::Known(None);
+    memo(&mut |m| want = m.want(&key, Instant::now()));
+    match want {
+        Want::Known(code) => code,
+        Want::Fetch => {
+            let (c, t, k) = (console.to_string(), title_id.to_string(), key.clone());
+            let task = tokio::task::spawn_blocking(move || {
+                let code = cover_bytes(&c, &t).and_then(|b| crate::room_art::code_for_image(&b));
+                if let Some(m) = ART.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    m.done(&k, code.clone(), Instant::now());
+                }
+                code
+            });
+            match tokio::time::timeout(ART_WAIT, task).await {
+                Ok(Ok(code)) => code,
+                // It did not finish: nothing to wait for.
+                Ok(Err(_)) => {
+                    memo(&mut |m| m.done(&key, None, Instant::now()));
+                    None
+                }
+                // Still reading: this card goes without; the next look (a few seconds) has it.
+                Err(_) => None,
+            }
+        }
+    }
+}
+
+/// The card now (None: none wanted, with why for the host's panel), and the console and title
+/// whose cover it may carry.
+fn card_now(card: &mut Card) -> Result<(Value, Option<(String, String)>), Listed> {
     let s = crate::join::settings();
     if s.room.visibility == Visibility::Private {
         return Err(Listed::Off);
@@ -520,6 +579,10 @@ fn card_now(card: &mut Card) -> Result<Value, Listed> {
         );
     }
     let pk = jr::with_secrets(|x| x.key.public()).unwrap_or_default();
+    let art = match &game {
+        Some(g) if jr::wants_art(&cfg) => Some((r.console.clone(), g.id.clone())),
+        _ => None,
+    };
     jr::ad(
         &cfg,
         &host,
@@ -531,6 +594,7 @@ fn card_now(card: &mut Card) -> Result<Value, Listed> {
         r.locked,
         &pk,
     )
+    .map(|ad| (ad, art))
     .ok_or(Listed::Off)
 }
 
@@ -564,7 +628,12 @@ async fn publish(ws: &mut super::hub::Ws, card: &mut Card, force: bool) -> Resul
             crate::join::room_api::set_listed(listed);
             Ok(())
         }
-        Ok(ad) => {
+        Ok((mut ad, art)) => {
+            if let Some((console, title)) = art {
+                if let Some(code) = art_code(&console, &title).await {
+                    jr::with_art(&mut ad, &code);
+                }
+            }
             if let Some((held, until)) = &card.held {
                 let still = *held == ad && until.is_none_or(|t| t > now);
                 if still {

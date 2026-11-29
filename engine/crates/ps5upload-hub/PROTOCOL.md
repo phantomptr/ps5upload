@@ -207,6 +207,7 @@ IPv6. It ignores every other message and does no TURN.
 ## Other endpoints
 
 - `GET /health`: `ok`.
+- `GET /rooms`, `/rooms/status`, `/rooms/art`, `/rooms/<id>/preview`: Play Rooms, below.
 - `/ws/` is `/ws`. A request to `/ws` that is not a WebSocket upgrade gets 400, 405 or 426.
 - `GET /robots.txt`: `User-agent: *` / `Disallow: /`.
 - Anything else: 404. The hub's name is public, so scanners and crawlers ask for `/`, `/.env`
@@ -235,7 +236,8 @@ In plain words, for the people who use it:
 - **What it sees.** The network address of each device that connects (needed to answer it and
   to stop floods), and what a host puts on a listed room's card: the room's name, the host's
   name and 4-character tag, the game, the player count, whether there is a password (never the
-  password), the language and, if the host shows it, a coarse region. Signalling messages pass
+  password), the language and, if the host shows them, a coarse region and a few bytes that
+  describe a blurred version of the game's cover (never the picture). Signalling messages pass
   through unread; they carry the network addresses the two devices use to connect, and in a
   lobby room they only start after the host lets the guest in.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
@@ -332,7 +334,8 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 {"listed": true, "locked": false, "name": "Couch chaos", "host": "Sam", "tag": "4F2A",
  "game": {"title": "It Takes Two", "id": "PPSA01234"},
  "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview", "chat", "voice"],
- "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west", "pk": "<base64url>"}
+ "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west", "pk": "<base64url>",
+ "art": "<blur code>"}
 ```
 
 | Field | Rule |
@@ -351,11 +354,22 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `lang` | one of the 21 app languages (`en`, `pt-BR`, `zh-CN` …) |
 | `region` | one of `na-west na-east central-am south-am eu-west eu-east middle-east africa asia-south asia-east asia-se oceania`; `"auto"` or absent: from the connection's country only; `"hidden"`: none shown |
 | `pk` | the room key (P-256 public key, base64url, 40–100 characters), for sealing knock secrets |
+| `art` | optional (13.0.8): the game's cover as a blur code, 1–48 base64url characters. Not one of those, or no `game`: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 
 Region shown: the hub looks up the host connection's country once at create (when it has a
 country table), keeps only the coarse region, and drops the address at once; the card's own
 region refines it within the same continent (a US host in Pacific time shows `na-west`). A VPN in
 another continent keeps the country's region: that is where the traffic goes.
+
+Cover blur (`art`): the host engine reduces the cover it already has for the game to 24 bytes (the
+average colour and a few low-frequency components; the format is the engine's and the viewers',
+`ps5upload-engine/src/room_art.rs`) and sends them as 32 base64url characters. The hub never
+looks inside: it checks the characters and the length, keeps the code with the card, and drops it
+with the card. The list carries only its **art id**, the first 10 characters of
+base64url(SHA-256(the code's characters)): the same picture gives the same code on every engine,
+so rooms on the same game share an id. Viewers ask for the codes by id (`GET /rooms/art`), once
+per game, and draw the blur with their own decoder; a code is never used as a picture or as
+markup. An engine before 13.0.8 sends no `art`; a hub before it ignores the field.
 
 Names: invisible characters (zero-width, bidirectional overrides, variation selectors) are
 dropped and spaces collapsed; then only letters and digits of any script, spaces and
@@ -404,7 +418,7 @@ app's own pages, and a built-in hub's own origin); the answer then carries
    "rooms": [{"room": "<lobby id>", "name": "Couch chaos", "host": "Sam", "tag": "4F2A",
               "game": {"title": "It Takes Two", "id": "PPSA01234"}, "proto": 2, "ver": "13.0.0",
               "caps": ["web"], "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west",
-              "est_ms": 30, "age_s": 120}],
+              "est_ms": 30, "age_s": 120, "art": "<art id>"}],
    "next": 8}
   ```
 
@@ -416,7 +430,9 @@ app's own pages, and a built-in hub's own origin); the answer then carries
     country's. Unknown keys are ignored. `page`: the `next` of the previous page.
   - A page is at most 12 rooms and about 2 KiB (6 rooms in cut-back mode, with `"cutback":true`);
     at most 480 rooms deep. `you` holds the viewer's country and region when known (never its
-    address); `est_ms` only when both regions are known; `region` only when the host shows one.
+    address); `est_ms` only when both regions are known; `region` only when the host shows one;
+    `art` (10 base64url characters, 19 bytes with its key) only when the card has a cover blur.
+    The blur code itself is never in the list.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
@@ -427,6 +443,19 @@ app's own pages, and a built-in hub's own origin); the answer then carries
   host hands its lobby id to the people it let in (and a Public card shows it); ids are
   unguessable. Knowing an id only shows that the room is open and lets a device knock: who is a
   friend is the host engine's to check (its friend pass, sealed in the knock), never the hub's.
+- `GET /rooms/art?i=<art id>,<art id>…` (13.0.8; at most 64 ids, each exactly 10 base64url
+  characters; others and any past 64 are ignored, a query over 1 KiB is ignored whole): the blur
+  codes of listed rooms' covers, `{"art":{"<art id>":"<blur code>",…}}`. Ids no listed room has
+  are simply absent (also Friends cards, locked rooms and blocked tags: only what the list shows).
+  `cache-control: public, max-age=86400` when every id asked for was found (a code never changes
+  for its id); `max-age=60` when one was missing (its room may have just closed, and a day of
+  "none" would outlive the next room on that game). Rooms switched off:
+  `{"off":true,"art":{}}`. Today's codes are 32 characters, so each id found adds 47 bytes: the
+  answer for one id is 57 bytes, for a page of 12 different games 585, for 64 ids about 3 KiB
+  (at most 4.2 KiB with 48-character codes). Nothing is stored for this route: the answer is
+  read from the cards (at most `HUB_MAX_ADS`), so memory is bounded by the rooms that are open.
+  A hub before 13.0.8 answers 404 (and, to a browser on another origin, without CORS headers:
+  either way the apps and the website show a card's letter and do not ask again for 10 minutes).
 - `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card);
   503 `{"why":"off"}` (previews off or cut-back mode: "Details need a direct connection");
   504 `{"why":"no_answer"}` (the host did not answer in 3 s; shared for 10 s); 502 (the answer was
@@ -443,7 +472,7 @@ hour; a blocked client gets an empty 429 and the connection closed.
 | Request | Burst | Then |
 |---|---|---|
 | `GET /rooms` | 30 | 1 a second |
-| `GET /rooms/status` | 20 | 1 every 3 s |
+| `GET /rooms/status` and `GET /rooms/art` (one bucket) | 20 | 1 every 3 s |
 | `GET /rooms/<id>/preview` | 10 | 1 every 6 s |
 | knocks, all rooms | 10 | 1 a minute |
 | knocks, one room | 5 | 1 every 2 minutes |
@@ -469,7 +498,8 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `HUB_MEM_CUTBACK_MIB` 200, `HUB_MEM_REFUSE_MIB` 220, `HUB_OUT_BUDGET_GB` 100, `HUB_GEO_FILE`.
 - Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`,
   `hub_ads_total{kind}`, `hub_ads_removed_total{why}`, `hub_ads_refused_total{why}`,
-  `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_previews_total{result}`,
+  `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_rooms_art_total{result}`,
+  `hub_previews_total{result}`,
   `hub_knocks_total{result}`, `hub_out_bytes_total{class}`, `hub_out_projected_bytes_month`,
   `hub_throttled_total{class}`, `hub_clients_blocked`, `hub_temp_blocks_total`, `hub_cutback`,
   `hub_resident_bytes`, `hub_rooms_list_cache_entries`, `hub_geo_ranges`, `hub_blocklist_tags`,

@@ -39,6 +39,7 @@ export function RoomCardView({
   onAction,
   onDetails,
   cover,
+  art,
   dark = false,
   extra,
   focused = false,
@@ -50,6 +51,9 @@ export function RoomCardView({
   onDetails?: () => void;
   /** The cover, drawn by this device from its own artwork (never from the hub). */
   cover?: ReactNode;
+  /** The game's cover as a blur, a picture this device made from the host's blur code
+   *  (lib/room/roomArt.ts `artImage`); shown when there is no `cover`. */
+  art?: string | null;
   dark?: boolean;
   /** A line under the facts (friends: "Locked"). */
   extra?: ReactNode;
@@ -78,7 +82,13 @@ export function RoomCardView({
       data-action={action}
     >
       <div className={`flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md ${dark ? "bg-white/10" : "bg-[var(--color-surface-3)]"}`}>
-        {cover ?? <span className="text-lg font-bold opacity-60">{(card.game?.title ?? card.name).slice(0, 1).toUpperCase()}</span>}
+        {cover ??
+          (art ? (
+            // 32 x 32 pixels scaled up smoothly: the blur is the point.
+            <img src={art} alt="" draggable={false} className="h-full w-full object-cover" data-testid="room-card-art" />
+          ) : (
+            <span className="text-lg font-bold opacity-60">{(card.game?.title ?? card.name).slice(0, 1).toUpperCase()}</span>
+          ))}
       </div>
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="truncate text-sm font-semibold" data-testid="room-card-title">

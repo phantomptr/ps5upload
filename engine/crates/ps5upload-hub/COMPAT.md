@@ -132,3 +132,36 @@ cargo test -p ps5upload-hub --release --test load -- --ignored --nocapture
 
 `E2E_SKIP_PICTURE` exists only in the container's copy of the 12.6.46 and 13.0 invite specs (a
 two-line guard around the picture step); the committed specs still check the picture.
+
+## 13.0.8: cover blurs on the Rooms list (`art`, `GET /rooms/art`)
+
+Added on 2026-11-29. Not deployed: nothing here was run against the Fly app, and no PS5 was
+used (the cover comes from the engine's artwork cache or the console; in the tests it is a
+generated picture).
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- a card may carry `art` (1–48 base64url characters; anything else is dropped, the card is kept);
+- a listed room with one carries `"art":"<10 characters>"` in `GET /rooms` (19 bytes);
+- `GET /rooms/art?i=<ids>` returns the codes for ids.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.8 (no `art`) | new hub | the card is listed as before, with no `art` in the list | `tests/rooms.rs` `the_list_carries_an_art_id_and_the_codes_are_asked_for_by_id` (room four), `rooms::tests::a_cover_blur_code_is_kept_or_dropped_never_a_reason_to_refuse` |
+| New engine (sends `art`) | hub before 13.0.8 | the old hub ignores the unknown field (PROTOCOL.md: "unknown fields ignored"); the card is listed without a cover | by reading `parse_card` at `v13.0.6`; not run against an old hub binary |
+| App or website before 13.0.8 | new hub | the list's extra `art` key is ignored (`readCard` reads named fields only); cards show a letter | by reading `client/src/lib/room/rooms.ts` at `v13.0.6`; `roomArt.test.ts` reads a list entry with and without `art` |
+| New app or website | hub before 13.0.8 | no card has an `art` id, so `/rooms/art` is never asked; if it is (a mixed fleet), the 404 is taken quietly, cards show a letter and the lookup rests for 10 minutes | `roomArt.test.ts` "falls back to the letter quietly…", `e2e/standalone-pages-scroll.spec.ts` "a rooms service without covers…" |
+| New phone app | computer's engine before 13.0.8 (no `/api/join/rooms/art`) | the engine's 404 sends the one ask to the hub itself (default hub only) | `roomArt.test.ts` "goes through the engine in the apps…" |
+| A card whose `art` is not a code | new hub | dropped; the room is listed | hub tests above (room five: markup as `art`) |
+| New engine, new hub, new page | | the code reaches the hub with the card, the list has the id, the lookup the code, the engine's proxy passes it on | `ps5upload-engine` `the_lobby_lists_the_room_and_runs_a_sealed_knock`; the page side with a mocked hub in `e2e/standalone-pages-scroll.spec.ts` |
+
+**Order.** Deploy the hub first, then release the apps and the website's Rooms page. Either order
+is safe (every row above), but covers only show once all three are new: a host's engine 13.0.8
+(sends the code), the hub (keeps it), and the viewer's page or app (asks and draws). A hub
+deployed first changes nothing for today's apps. Apps released first send a field today's hub
+drops, and show letters.
+
+**Not checked.** The new engine against the released hub binary and the released apps against
+the new hub were not run end to end for this change (the rows marked "by reading"); the 13.0.0
+runs above cover the same paths without the new field. PS5Upload Play (`apps/play`) does not
+show covers on its Rooms list: out of scope here, it ignores the new list key.

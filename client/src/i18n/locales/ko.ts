@@ -9928,6 +9928,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "room_watching_2": "최대 2명",
 "room_nearby": "이 네트워크에 표시",
 "room_nearby_hint": "내 Wi-Fi에 있는 PS5와 휴대폰은 코드 없이 요청할 수 있어요.",
+"room_cover_art": "룸 목록에 게임 커버(흐리게) 표시",
+"room_cover_art_hint": "커버를 작게 흐린 이미지만 전송되며, 공개 룸일 때만 전송돼요.",
 "room_approval": "누가 참여하기 전에 나에게 묻기. 단, 다음은 예외:",
 "room_approval_friends": "같이 플레이한 적 있는 사람은 묻지 않고 들어와요",
 "room_approval_password": "비밀번호가 있으면 묻지 않고 들어와요",

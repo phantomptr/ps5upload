@@ -9913,6 +9913,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "room_watching_2": "Tối đa 2",
 "room_nearby": "Hiện trên mạng này",
 "room_nearby_hint": "PS5 và điện thoại trên Wi-Fi của bạn có thể xin vào mà không cần mã.",
+"room_cover_art": "Hiện bìa trò chơi (làm mờ) trong danh sách phòng",
+"room_cover_art_hint": "Chỉ một bản mờ nhỏ của bìa được gửi đi, và chỉ khi phòng là công khai.",
 "room_approval": "Hỏi tôi trước khi có người vào, trừ khi:",
 "room_approval_friends": "Người đã chơi cùng bạn được vào mà không cần hỏi",
 "room_approval_password": "Có mật khẩu thì được vào mà không cần hỏi",

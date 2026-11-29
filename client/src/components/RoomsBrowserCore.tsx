@@ -23,6 +23,7 @@ import {
   type RoomSort,
 } from "../lib/room/rooms";
 import { minutesSince, missRetryDelayMs, refreshDelayMs } from "../lib/room/refresh";
+import { artImage, roomArt } from "../lib/room/roomArt";
 import { useLockPageScroll } from "../lib/pageFill";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useDocumentVisible } from "../lib/visibility";
@@ -90,6 +91,8 @@ export function RoomsBrowserCore({
   /** This build's version ("A newer PS5Upload is available"). */
   version: string;
   groups?: ReactNode;
+  /** This device's own sharp cover for a card's game, when it has one (the apps); otherwise the
+   *  card shows the host's blurred cover, or a letter. */
   cover?: (c: RoomCard) => ReactNode;
   dark?: boolean;
   defaultName: string;
@@ -120,6 +123,8 @@ export function RoomsBrowserCore({
   const [focus, setFocus] = useState<string | null>(null);
   const seq = useRef(0);
   const played = useMemo(() => playedHosts(), []);
+  // The covers' blur codes by art id: what this device keeps, then one ask per list for the rest.
+  const [art, setArt] = useState<Record<string, string>>({});
 
   // Tries in a row that got no list, when the last try ended and when a list was last read: the
   // quiet refresh waits on the first two, "Updated … ago" counts from the third.
@@ -143,6 +148,12 @@ export function RoomsBrowserCore({
       if (typeof r === "object") {
         setReadAt(Date.now());
         setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : r.rooms));
+        const ids = r.rooms.map((c) => c.art).filter(Boolean);
+        if (ids.length) {
+          void roomArt.load(source, ids).then((found) => {
+            setArt((old) => (Object.keys(found).every((id) => old[id] === found[id]) ? old : { ...old, ...found }));
+          });
+        }
       }
     },
     [source],
@@ -400,6 +411,7 @@ export function RoomsBrowserCore({
                   action={action}
                   dark={dark}
                   cover={cover?.(c)}
+                  art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
                   onAction={() => void ask(c)}
                   onDetails={() => setDetails(c)}
                   extra={

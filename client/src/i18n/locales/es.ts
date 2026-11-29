@@ -9865,6 +9865,8 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "room_watching_2": "Hasta 2",
 "room_nearby": "Mostrar en esta red",
 "room_nearby_hint": "Las PS5 y los teléfonos de tu Wi-Fi pueden pedir entrar sin código.",
+"room_cover_art": "Mostrar la carátula del juego (difuminada) en la lista de salas",
+"room_cover_art_hint": "Solo se envía una pequeña versión difuminada de la carátula, y solo si la sala es pública.",
 "room_approval": "Preguntarme antes de que alguien entre, excepto:",
 "room_approval_friends": "Quienes han jugado contigo entran sin preguntar",
 "room_approval_password": "La contraseña permite entrar sin preguntar",

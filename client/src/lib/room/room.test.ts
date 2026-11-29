@@ -293,6 +293,12 @@ describe("room state", () => {
     // Nothing set yet: the defaults, a region the engine picks.
     const fresh = readSavedRoom({ player_default: "Sunny Otter" })!;
     expect(fresh).toMatchObject({ visibility: "private", size: 4, password: false, region: undefined, nearby: true });
+    // The blurred cover is on unless the host turned it off (an engine before it says nothing).
+    expect(fresh.coverArt).toBe(true);
+    expect(s.coverArt).toBe(true);
+    expect(readSavedRoom({ cover_art: false })!.coverArt).toBe(false);
+    expect(readRoom({ cover_art: false }).coverArt).toBe(false);
+    expect(readRoom({}).coverArt).toBe(true);
     expect(savedIsOwn(fresh)).toBe(false);
     expect(savedIsOwn(null)).toBe(false);
   });

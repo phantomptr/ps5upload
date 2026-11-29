@@ -9926,6 +9926,8 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "room_watching_2": "Até 2",
 "room_nearby": "Mostrar nesta rede",
 "room_nearby_hint": "PS5s e celulares no seu Wi-Fi podem pedir para entrar sem código.",
+"room_cover_art": "Mostrar a capa do jogo (desfocada) na lista de salas",
+"room_cover_art_hint": "Só uma pequena versão desfocada da capa é enviada, e apenas para uma sala pública.",
 "room_approval": "Perguntar antes de qualquer pessoa entrar, exceto:",
 "room_approval_friends": "Quem já jogou com você entra sem pedir",
 "room_approval_password": "A senha deixa as pessoas entrarem sem pedir",

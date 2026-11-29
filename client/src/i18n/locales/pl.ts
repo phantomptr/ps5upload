@@ -10148,6 +10148,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "room_watching_2": "Do 2 osób",
 "room_nearby": "Pokazuj w tej sieci",
 "room_nearby_hint": "Konsole PS5 i telefony w twojej sieci Wi-Fi mogą poprosić bez kodu.",
+"room_cover_art": "Pokazuj okładkę gry (rozmytą) na liście pokojów",
+"room_cover_art_hint": "Wysyłana jest tylko mała, rozmyta wersja okładki i tylko dla pokoju publicznego.",
 "room_approval": "Pytaj mnie, zanim ktoś dołączy, z wyjątkiem:",
 "room_approval_friends": "Osoby, z którymi grałeś, wchodzą bez pytania",
 "room_approval_password": "Hasło wpuszcza bez pytania",

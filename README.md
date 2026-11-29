@@ -681,6 +681,7 @@ adapted file by file), **library** (a dependency the build pulls in), **fetched 
 * [TMDB](https://www.themoviedb.org/) — cover art in earlier versions (no longer used)
 * The PS5 [VLC port](https://github.com/ZiZc3/VLC) (GPL-2.0-or-later) — the libSceVideodec2 structure layouts and call order PS5Upload Play's decoder follows
 * [shadPS4](https://github.com/shadps4-emu/shadPS4) (GPL-2.0-or-later), renan-marcel's PS5_PayloadSDK pull request #1 and ThatRetiredDude's TokenStation5 pull request #19 — the libSceAudioIn call signatures behind PS5Upload Play's microphone (no code copied)
+* [BlurHash](https://github.com/woltapp/blurhash) (Wolt) and [ThumbHash](https://github.com/evanw/thumbhash) (Evan Wallace) — the idea behind the blurred game covers on Play Rooms cards: a picture described by its average colour and a few low-frequency cosine components, luminance apart from colour, in a couple of dozen bytes. Our code's layout, integer encoder and decoder are written anew (`engine/crates/ps5upload-engine/src/room_art.rs`, `client/src/lib/room/roomArt.ts`); no code taken, and the codes are not compatible with either
 * [ProsperoStore](https://github.com/darkxex/ProsperoStore) (darkxex) — how it installs a homebrew app, which PS5Upload follows so either one can update or remove the other's copy of PS5Upload Play
 
 License texts and the notices these projects require are in [`LICENSES/`](LICENSES/).

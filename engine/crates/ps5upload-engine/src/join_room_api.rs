@@ -4,7 +4,7 @@
 //! Host routes (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, like the rest of
 //! `/api/join`):
 //! * `POST /api/join/room {addr, name?, player?, visibility?, size?, password? ("" removes),
-//!   approval?, chat?, voice?, start_muted?, watchers?, lang?, region?, nearby?, preview?, lock?,
+//!   approval?, chat?, voice?, start_muted?, watchers?, lang?, region?, nearby?, preview?, cover_art?, lock?,
 //!   game?, public_ok?}` → the room (`room` of `GET /api/join`); 409 `size_below_players` (with
 //!   `in`), `public_needs_anywhere`, `password_short`, `password_long`, `name` (with `why`; also
 //!   for `player`, with `field: "player"`), 400 `bad`. `player` is the host's own name in rooms
@@ -169,6 +169,9 @@ pub struct RoomBody {
     nearby: Option<bool>,
     #[serde(default)]
     preview: Option<jr::PreviewShows>,
+    /// Show the game's cover, blurred, in the Rooms list.
+    #[serde(default)]
+    cover_art: Option<bool>,
     #[serde(default)]
     lock: Option<bool>,
     /// `{title, id}` picked before playing, or null to follow the console.
@@ -305,6 +308,9 @@ fn apply_room_checked(b: &RoomBody) -> Result<(), Response> {
     if let Some(p) = b.preview {
         room.preview = p;
     }
+    if let Some(c) = b.cover_art {
+        room.cover_art = c;
+    }
     if let Some(ok) = b.public_ok {
         room.public_ok = ok;
     }
@@ -423,6 +429,7 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
         "region": cfg.region,
         "nearby": cfg.nearby,
         "preview_shows": cfg.preview,
+        "cover_art": cfg.cover_art,
         "public_ok": cfg.public_ok,
         "game": p.room.game,
         "listed": p.room.listed.json(),
@@ -467,6 +474,7 @@ pub(crate) fn saved_view(s: &Settings) -> serde_json::Value {
         "region": cfg.region,
         "nearby": cfg.nearby,
         "preview_shows": cfg.preview,
+        "cover_art": cfg.cover_art,
         "public_ok": cfg.public_ok,
         // Blocked on this computer (kept); a room's own blocks end with the room.
         "blocked": jr::blocked_always_list().iter().map(Block::json).collect::<Vec<_>>(),
@@ -1109,6 +1117,20 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
     })
 }
 
+/// The hub path of the cover lookup for art `ids` (None: not ids): 1 to 64 ids of 10 base64url
+/// characters, comma separated, as the hub's list gives them.
+pub(crate) fn art_path(ids: &str) -> Option<String> {
+    use ps5upload_hub::rooms::{ART_ID_LEN, ART_MAX_IDS};
+    let ok = ids.len() <= ART_MAX_IDS * (ART_ID_LEN + 1)
+        && ids.split(',').all(|id| {
+            id.len() == ART_ID_LEN
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    ok.then(|| format!("/rooms/art?i={ids}"))
+}
+
 /// `GET /api/join/rooms?<the hub's /rooms query>`: the hub's public list, from the hub in the
 /// settings, for this engine's own UIs (one place for the custom hub and caching). The same paths
 /// as the hub's: `/api/join/rooms/status?r=<ids>` (friends lookup) and
@@ -1135,6 +1157,38 @@ pub async fn rooms_status_proxy(
         return r;
     }
     hub_proxy(q.r.as_deref().and_then(status_path)).await
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct RoomsArtQuery {
+    /// Art ids from the list (comma separated, at most 64).
+    #[serde(default)]
+    i: Option<String>,
+}
+
+/// `GET /api/join/rooms/art?i=<art ids>`: the hub's `/rooms/art` (the blur codes of the covers
+/// on the list's cards, by the ids the list gave). 400 `bad` for anything that is not ids; a hub
+/// without it answers its own 404, passed on (the apps then show a letter).
+pub async fn rooms_art_proxy(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<RoomsArtQuery>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    hub_proxy(q.i.as_deref().and_then(art_path)).await
+}
+
+/// Tests: the art lookup through this engine's proxy (status and body).
+#[cfg(test)]
+pub(crate) async fn rooms_art_proxy_for_test(ids: &str) -> (u16, String) {
+    let r = hub_proxy(art_path(ids)).await;
+    let code = r.status().as_u16();
+    let body = axum::body::to_bytes(r.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    (code, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// `GET /api/join/rooms/{id}/preview`: the hub's relayed preview of one room.
@@ -1362,7 +1416,36 @@ pub(crate) fn spawn_marker(key: String, console: String) {
 
 #[cfg(test)]
 mod hub_host_tests {
-    use super::hub_host;
+    use super::{art_path, hub_host};
+
+    #[test]
+    fn art_lookups_are_passed_on_only_for_ids() {
+        assert_eq!(
+            art_path("AAAAAAAAAA").as_deref(),
+            Some("/rooms/art?i=AAAAAAAAAA")
+        );
+        assert_eq!(
+            art_path("AAAAAAAAAA,bbbbbbbb-_").as_deref(),
+            Some("/rooms/art?i=AAAAAAAAAA,bbbbbbbb-_")
+        );
+        let many = vec!["AAAAAAAAAA"; 64].join(",");
+        assert!(art_path(&many).is_some());
+        let more = vec!["AAAAAAAAAA"; 65].join(",");
+        assert_eq!(art_path(&more), None);
+        for bad in [
+            "",
+            "short",
+            "AAAAAAAAAAA",
+            "AAAAAAAAAA,",
+            "AAAAAAAAA/",
+            "AAAAAAAAAA&x=1",
+            "AAAAAAAAA?",
+            "../status?r=",
+            "AAAAAAAAA%",
+        ] {
+            assert_eq!(art_path(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn host_of_hub_addresses() {

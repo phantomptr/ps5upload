@@ -12,6 +12,7 @@ import { APP_VERSION } from "../../../lib/room/version";
 import { linkFromSocket, type JoinLink } from "../../../lib/joinProtocol";
 import type { RoomCard } from "../../../lib/room/rooms";
 import { getEngineUrl } from "../../../state/engine";
+import { useInstalledTitles } from "../../../state/installedTitles";
 import { useConnectionStore } from "../../../state/connection";
 import { useJoinStore } from "../../../state/joinSession";
 import { deviceName, meshFor, nearbyJoins, useMeshStore } from "../../../state/mesh";
@@ -68,6 +69,10 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
   const { source, hub } = useRoomsSource();
   const console_ = useConnectionStore((s) => s.host) ?? "";
   const me = useMemo(() => ownRegion(), []);
+  // The viewer's own games: a card for one of them shows its sharp cover from this console, the
+  // way the Games list does. For any other game the card shows the host's blurred cover.
+  const titles = useInstalledTitles(console_ || undefined);
+  const owned = useMemo(() => new Set((titles ?? []).map((t) => t.titleId)), [titles]);
 
   const join = async (link: JoinLink, name: string) => {
     const clean = rememberName(name);
@@ -102,7 +107,7 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
         onCode={onCode}
         codeChip={false}
         onCreate={onCreate}
-        cover={(c) => (c.game?.id && console_ ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
+        cover={(c) => (c.game?.id && console_ && owned.has(c.game.id) ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
         groups={
           <>
             <FriendsRooms source={source} hub={hub} onJoin={(link) => void join(link, lastName())} />

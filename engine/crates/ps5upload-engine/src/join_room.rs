@@ -230,6 +230,9 @@ pub(crate) struct RoomCfg {
     pub nearby: bool,
     #[serde(default)]
     pub preview: PreviewShows,
+    /// Show the game's cover, blurred, on the card in the Rooms list (room_art.rs).
+    #[serde(default = "yes")]
+    pub cover_art: bool,
     /// The first time Public was confirmed (design 5.1): the UI asks only once.
     #[serde(default)]
     pub public_ok: bool,
@@ -254,6 +257,7 @@ impl Default for RoomCfg {
             region: None,
             nearby: true,
             preview: PreviewShows::default(),
+            cover_art: true,
             public_ok: false,
         }
     }
@@ -338,6 +342,9 @@ impl RoomCfg {
         }
         if let Some(v) = f(o, "preview") {
             c.preview = v;
+        }
+        if let Some(v) = f(o, "cover_art") {
+            c.cover_art = v;
         }
         if let Some(v) = f(o, "public_ok") {
             c.public_ok = v;
@@ -1521,6 +1528,32 @@ pub(crate) fn ad(
     }))
 }
 
+/// The most a card may be for the hub (its `ad_max_bytes`).
+const AD_MAX_BYTES: usize = 1024;
+
+/// Does this room's card carry its game's cover as a blur code? Only a Public room's (the list
+/// is where it shows), with the host's setting on.
+pub(crate) fn wants_art(cfg: &RoomCfg) -> bool {
+    cfg.cover_art && cfg.visibility == Visibility::Public
+}
+
+/// Puts a cover's blur code on a card that names a game. Left out when it is not a code the hub
+/// takes, or when the card would grow past the hub's limit with it (the card matters more).
+pub(crate) fn with_art(ad: &mut Value, code: &str) {
+    if !ps5upload_hub::rooms::valid_art(code) || !ad["game"].is_object() {
+        return;
+    }
+    let Some(o) = ad.as_object_mut() else {
+        return;
+    };
+    o.insert("art".into(), code.into());
+    if ad.to_string().len() > AD_MAX_BYTES {
+        if let Some(o) = ad.as_object_mut() {
+            o.remove("art");
+        }
+    }
+}
+
 /// This engine's 4-character host tag (from its engine id).
 pub(crate) fn host_tag() -> String {
     let id = crate::mesh_api::id_hex().unwrap_or_default();
@@ -1530,6 +1563,94 @@ pub(crate) fn host_tag() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_carries_a_cover_code_only_for_a_public_room_with_the_setting_on() {
+        let pk = "A".repeat(44);
+        let game = Game {
+            title: "It Takes Two".into(),
+            id: "PPSA01234".into(),
+            picked: true,
+        };
+        let code = "AUmQpiLXZ4yXd2abdpmZKHKIiH6J6IiJ";
+        let public = RoomCfg {
+            visibility: Visibility::Public,
+            ..RoomCfg::default()
+        };
+        // On by default, and only where the list shows it.
+        assert!(RoomCfg::default().cover_art);
+        assert!(wants_art(&public));
+        assert!(!wants_art(&RoomCfg {
+            cover_art: false,
+            ..public.clone()
+        }));
+        assert!(!wants_art(&RoomCfg {
+            visibility: Visibility::Friends,
+            ..RoomCfg::default()
+        }));
+        assert!(!wants_art(&RoomCfg::default()));
+        // A card never has the field by itself (an engine without a cover sends none)…
+        let plain = ad(&public, "Sam", "4F2A", Some(&game), 1, 4, false, false, &pk).unwrap();
+        assert!(plain.get("art").is_none());
+        // …a code is put on a card with a game…
+        let mut with = plain.clone();
+        with_art(&mut with, code);
+        assert_eq!(with["art"], code);
+        assert!(ps5upload_hub::rooms::parse_card(&with, &[])
+            .unwrap()
+            .art
+            .is_some());
+        // …never on one without, and never something the hub would not take.
+        let mut none = ad(&public, "Sam", "4F2A", None, 1, 4, false, false, &pk).unwrap();
+        with_art(&mut none, code);
+        assert!(none.get("art").is_none());
+        for bad in ["", "has space", "<b>", &"A".repeat(49)] {
+            let mut c = plain.clone();
+            with_art(&mut c, bad);
+            assert!(c.get("art").is_none(), "{bad}");
+        }
+        // A card at the hub's size limit stays without it.
+        let long = RoomCfg {
+            name: Some("名".repeat(32)),
+            ..public.clone()
+        };
+        let big_game = Game {
+            title: "漢".repeat(64),
+            id: "PPSA01234".into(),
+            picked: true,
+        };
+        let mut big = ad(
+            &long,
+            &"字".repeat(24),
+            "4F2A",
+            Some(&big_game),
+            1,
+            4,
+            true,
+            false,
+            &"A".repeat(100),
+        )
+        .unwrap();
+        // Padded to just under the limit (unknown fields are ignored by the hub).
+        let room = AD_MAX_BYTES - big.to_string().len();
+        assert!(room > 20, "{room}");
+        big["x"] = "y".repeat(room - 20).into();
+        assert!(big.to_string().len() <= AD_MAX_BYTES);
+        with_art(&mut big, code);
+        assert!(big.get("art").is_none());
+        assert!(big.to_string().len() <= AD_MAX_BYTES);
+        // The setting is kept, each field on its own, and absent means on (a 13.0.7 file).
+        let off = RoomCfg {
+            cover_art: false,
+            ..RoomCfg::default()
+        };
+        assert_eq!(off.stored(), Some(json!({"cover_art": false})));
+        assert!(!RoomCfg::from_stored(off.stored().as_ref()).cover_art);
+        assert!(RoomCfg::from_stored(Some(&json!({"nearby": false}))).cover_art);
+        assert!(RoomCfg::from_stored(Some(&json!({"cover_art": "yes"}))).cover_art);
+        let old: RoomCfg = serde_json::from_value(json!({})).unwrap();
+        assert!(old.cover_art);
+    }
 
     fn room() -> RoomNow {
         RoomNow {

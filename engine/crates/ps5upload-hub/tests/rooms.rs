@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use ps5upload_hub::geo::Geo;
 use ps5upload_hub::hub::room_for_secret;
-use ps5upload_hub::rooms::solve_pow;
+use ps5upload_hub::rooms::{art_id, solve_pow};
 use ps5upload_hub::{Config, Hub, LogSink};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1057,6 +1057,250 @@ async fn cors_allows_only_our_origins() {
     )
     .await;
     assert_eq!(a.status, 403);
+}
+
+const ART_A: &str = "AX6Af4h3d3d3d3d3d3d3d3d3d3d3d3d3";
+const ART_B: &str = "AUCAgIh3d3d3d3d3d3d3d3d3d3d3d3d3";
+
+fn card_with_art(name: &str, art: Value) -> Value {
+    let mut c = card(name);
+    c["art"] = art;
+    c
+}
+
+/// The list carries only a short id for a cover; `/rooms/art` gives the codes for ids, once per
+/// game; rooms without a code, and a hub asked by an older page, are as before.
+#[tokio::test]
+async fn the_list_carries_an_art_id_and_the_codes_are_asked_for_by_id() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(50);
+    let t = start(c).await;
+    // Two rooms on the same game (the same code), one on another, one from an older engine
+    // (no code), and one whose code is not a code (dropped, the room is listed all the same).
+    let (_h1, r1) = listed(&t, 1, &ip(1), card_with_art("Room one", json!(ART_A))).await;
+    let (_h2, r2) = listed(&t, 2, &ip(2), card_with_art("Room two", json!(ART_A))).await;
+    let (_h3, r3) = listed(&t, 3, &ip(3), card_with_art("Room three", json!(ART_B))).await;
+    let (_h4, r4) = listed(&t, 4, &ip(4), card("Room four")).await;
+    let (_h5, r5) = listed(
+        &t,
+        5,
+        &ip(5),
+        card_with_art("Room five", json!("<script>alert(1)</script>")),
+    )
+    .await;
+    let (ida, idb) = (art_id(ART_A), art_id(ART_B));
+    assert_eq!(ida.len(), 10);
+    assert_ne!(ida, idb);
+
+    let l = get(&t, "/rooms", &ip(50)).await;
+    assert_eq!(l.status, 200);
+    // Never the code itself.
+    assert!(
+        !l.body.contains(ART_A) && !l.body.contains(ART_B),
+        "{}",
+        l.body
+    );
+    assert!(!l.body.contains("script"), "{}", l.body);
+    let rooms = l.json()["rooms"].as_array().unwrap().clone();
+    assert_eq!(rooms.len(), 5);
+    let of = |r: &str| {
+        rooms
+            .iter()
+            .find(|x| x["room"] == r)
+            .unwrap_or_else(|| panic!("{r} listed"))
+            .clone()
+    };
+    assert_eq!(of(&r1)["art"], json!(ida));
+    assert_eq!(of(&r2)["art"], json!(ida));
+    assert_eq!(of(&r3)["art"], json!(idb));
+    assert!(of(&r4).get("art").is_none());
+    assert!(of(&r5).get("art").is_none());
+    // Exactly 19 more bytes for a room with a cover: `"art":"<10>",`.
+    let with = of(&r1).to_string().len();
+    let mut plain = of(&r1);
+    plain.as_object_mut().unwrap().remove("art");
+    assert_eq!(with - plain.to_string().len(), 19);
+    // The friends lookup is as it was.
+    let s = get(&t, &format!("/rooms/status?r={r1}"), &ip(50)).await;
+    assert!(s.json()["rooms"][&r1].get("art").is_none());
+
+    // The codes for ids, in one request; an unknown id is simply absent.
+    let a = get(&t, &format!("/rooms/art?i={ida},{idb},AAAAAAAAAA"), &ip(50)).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(
+        a.json(),
+        json!({"art": {ida.clone(): ART_A, idb.clone(): ART_B}})
+    );
+    assert_eq!(
+        a.header("content-type").as_deref(),
+        Some("application/json")
+    );
+    // An id was missing (its room may have just closed): not kept for a day.
+    assert_eq!(
+        a.header("cache-control").as_deref(),
+        Some("public, max-age=60")
+    );
+    no_address(&a.body);
+    // Every id found: kept for a day.
+    let a = get(&t, &format!("/rooms/art?i={ida},{idb}"), &ip(50)).await;
+    assert_eq!(a.json()["art"].as_object().unwrap().len(), 2);
+    assert_eq!(
+        a.header("cache-control").as_deref(),
+        Some("public, max-age=86400")
+    );
+    // Bad ids are ignored; no ids, no codes.
+    for q in [
+        "",
+        "?i=",
+        "?i=short",
+        "?i=../../etc/passwd",
+        "?i=%3Cscript%3E",
+        "?r=x",
+    ] {
+        let a = get(&t, &format!("/rooms/art{q}"), &ip(50)).await;
+        assert_eq!(a.status, 200, "{q}");
+        assert_eq!(a.json(), json!({"art": {}}), "{q}");
+    }
+    // At most 64 ids are looked at: the 65th is not answered.
+    let filler: Vec<String> = (0..64).map(|i| format!("Z{i:0>9}")).collect();
+    let a = get(
+        &t,
+        &format!("/rooms/art?i={},{ida}", filler.join(",")),
+        &ip(50),
+    )
+    .await;
+    assert_eq!(a.json(), json!({"art": {}}));
+    let a = get(
+        &t,
+        &format!("/rooms/art?i={},{ida}", filler[..63].join(",")),
+        &ip(50),
+    )
+    .await;
+    assert_eq!(a.json()["art"][&ida], json!(ART_A));
+
+    // A code goes with its room: the last room on a game closes, its code is gone.
+    drop(_h3);
+    eventually(|| !t.hub.shared.metrics_text().contains("hub_ads_listed 5")).await;
+    let a = get(&t, &format!("/rooms/art?i={ida},{idb}"), &ip(51)).await;
+    assert_eq!(a.json(), json!({"art": {ida.clone(): ART_A}}));
+    // One of two rooms on a game closes: the other still has it.
+    drop(_h1);
+    eventually(|| !t.hub.shared.metrics_text().contains("hub_ads_listed 4")).await;
+    let a = get(&t, &format!("/rooms/art?i={ida}"), &ip(51)).await;
+    assert_eq!(a.json()["art"][&ida], json!(ART_A));
+
+    let m = t.hub.shared.metrics_text();
+    assert!(metric(&m, "hub_rooms_art_total{result=\"ok\"}") >= 10);
+    assert!(metric(&m, "hub_out_bytes_total{class=\"art\"}") > 0);
+}
+
+/// A card's cover follows its updates, and only cards the list shows give their code.
+#[tokio::test]
+async fn a_cover_code_follows_the_card_and_hidden_cards_give_none() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(50);
+    let t = start(c).await;
+    let (mut h, r) = listed(&t, 1, &ip(1), card_with_art("Room one", json!(ART_A))).await;
+    let (ida, idb) = (art_id(ART_A), art_id(ART_B));
+    let art = |ids: String| {
+        let t = &t;
+        async move { get(t, &format!("/rooms/art?i={ids}"), &ip(60)).await.json()["art"].clone() }
+    };
+    assert_eq!(art(ida.clone()).await[&ida], json!(ART_A));
+    // The host changes game: the new code replaces the old one.
+    send(
+        &mut h,
+        json!({"t":"ad","ad":card_with_art("Room one", json!(ART_B))}),
+    )
+    .await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(
+        art(format!("{ida},{idb}")).await,
+        json!({idb.clone(): ART_B})
+    );
+    // The host turns the cover off (an update without the field): gone from the list too.
+    send(&mut h, json!({"t":"ad","ad":card("Room one")})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(art(format!("{ida},{idb}")).await, json!({}));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let l = get(&t, "/rooms", &ip(60)).await.json();
+    assert_eq!(l["rooms"][0]["room"], json!(r));
+    assert!(l["rooms"][0].get("art").is_none());
+    // A Friends card (not in the list) gives no code.
+    let mut friends = card_with_art("Room one", json!(ART_A));
+    friends["listed"] = json!(false);
+    send(&mut h, json!({"t":"ad","ad":friends})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(art(ida.clone()).await, json!({}));
+    // Rooms switched off: an empty answer that says so.
+    let mut c = cfg();
+    c.rooms.enabled = false;
+    let t = start(c).await;
+    let a = get(&t, &format!("/rooms/art?i={ida}"), &ip(60)).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(a.json(), json!({"off": true, "art": {}}));
+}
+
+/// The art lookup is behind the same gate as the list: our origins only, and a client's bucket.
+#[tokio::test]
+async fn the_art_lookup_is_gated_like_the_other_rooms_routes() {
+    let mut c = cfg();
+    c.rooms.blocklist = "ip 198.51.100.79/32".into();
+    let t = start(c).await;
+    let (_h, _r) = listed(&t, 1, &ip(1), card_with_art("Cors room", json!(ART_A))).await;
+    let path = format!("/rooms/art?i={}", art_id(ART_A));
+    for origin in [SITE, "tauri://localhost", "http://tauri.localhost"] {
+        let a = get_at(
+            t.hub.http_addr,
+            &path,
+            &[("origin", origin), ("x-forwarded-for", &ip(5))],
+        )
+        .await;
+        assert_eq!(a.status, 200, "{origin}");
+        assert_eq!(
+            a.header("access-control-allow-origin").as_deref(),
+            Some(origin)
+        );
+        assert!(a.header("vary").unwrap().contains("origin"));
+        assert_eq!(a.json()["art"][art_id(ART_A)], json!(ART_A));
+    }
+    for bad in ["https://evil.example", "null"] {
+        let a = get_at(
+            t.hub.http_addr,
+            &path,
+            &[("origin", bad), ("x-forwarded-for", &ip(5))],
+        )
+        .await;
+        assert_eq!(a.status, 403, "{bad}");
+        assert!(a.header("access-control-allow-origin").is_none());
+        assert!(!a.body.contains(ART_A));
+    }
+    let a = get(&t, &path, &ip(5)).await;
+    assert_eq!(a.status, 200);
+    assert!(a.header("access-control-allow-origin").is_none());
+
+    // A robot asking over and over is slowed down (429 with Retry-After); someone else is not.
+    let bot = "198.51.100.77";
+    let mut limited = 0;
+    let mut retry = None;
+    for _ in 0..60 {
+        let r = get(&t, &path, bot).await;
+        if r.status == 429 {
+            limited += 1;
+            retry = r.header("retry-after");
+            assert_eq!(r.json()["why"], "slow_down");
+            assert!(!r.body.contains(ART_A));
+        }
+    }
+    assert!(limited >= 30, "{limited}");
+    assert!(retry.unwrap().parse::<u64>().unwrap() >= 1);
+    assert_eq!(get(&t, &path, "198.51.100.78").await.status, 200);
+    let m = t.hub.shared.metrics_text();
+    assert!(metric(&m, "hub_rooms_art_total{result=\"limited\"}") >= 30);
+    // A blocked address gets nothing.
+    let a = get(&t, &path, "198.51.100.79").await;
+    assert_eq!(a.status, 403);
+    assert!(!a.body.contains(ART_A));
 }
 
 /// What people do never meets a limit: open the room list, pull to refresh a few times, page

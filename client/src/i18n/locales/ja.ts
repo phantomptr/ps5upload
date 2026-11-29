@@ -9930,6 +9930,8 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "room_watching_2": "2人まで",
 "room_nearby": "このネットワークに表示",
 "room_nearby_hint": "同じ Wi-Fi の PS5 やスマホからは、コードなしでリクエストできます。",
+"room_cover_art": "ルーム一覧にゲームのカバー画像（ぼかし）を表示する",
+"room_cover_art_hint": "送信されるのはカバー画像の小さなぼかしだけで、公開ルームのときに限られます。",
 "room_approval": "参加の前に毎回確認する。ただし次の場合を除く：",
 "room_approval_friends": "一緒に遊んだことのある人は確認なしで参加できる",
 "room_approval_password": "パスワードがあれば確認なしで参加できる",

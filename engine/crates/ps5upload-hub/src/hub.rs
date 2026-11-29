@@ -221,6 +221,7 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         // Play Rooms (rooms.rs): the list, the friends lookup and relayed previews.
         .route("/rooms", get(rooms::list_handler))
         .route("/rooms/status", get(rooms::status_handler))
+        .route("/rooms/art", get(rooms::art_handler))
         .route("/rooms/{id}/preview", get(rooms::preview_handler));
     let r = if with_metrics {
         r.route("/metrics", get(metrics_handler))
