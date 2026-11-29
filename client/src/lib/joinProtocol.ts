@@ -36,6 +36,8 @@ export type RefuseWhy =
   | "not_listed"
   | "old"
   | "name_taken"
+  /** Asked to watch a room that takes no viewers (13.0.8). */
+  | "no_viewers"
   | "refused";
 
 /** How a joined guest's game ended, from the engine (`{"bye": …}`). */
@@ -104,6 +106,26 @@ export interface JoinStatus {
   hostUser: string | null;
   /** The host's game ended while they picked a user: most likely they picked the host's. */
   tookHost: boolean;
+  /** Viewers (13.0.8): what this guest is now, when the engine says (null: an older engine). */
+  role: "player" | "viewer" | null;
+  viewer: ViewerInfo | null;
+}
+
+/** A viewer's own state (engine join.rs "Viewers"): watching and hearing with no seat. */
+export interface ViewerInfo {
+  paused: boolean;
+  /** Why the picture is held back: to keep the game smooth for the players, or by the host. */
+  why: "players" | "host" | null;
+  /** The host lets this viewer talk (the mic shows only then). */
+  talk: boolean;
+  /** Their ask for a seat still shows to the host. */
+  askedSeat: boolean;
+}
+
+/** `{"viewer": …}` as the engine sends it (a missing or odd one reads as plain watching). */
+export function readViewer(v: unknown): ViewerInfo {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return { paused: o.paused === true, why: o.why === "players" || o.why === "host" ? o.why : null, talk: o.talk === true, askedSeat: o.asked_seat === true };
 }
 
 /** The picture as an internet connection's video track (join/rtcTransport): the browser's own
@@ -120,8 +142,13 @@ export type ServerMessage =
   /** A resume held until the host plays again (`{"stage":"waiting","why":"host_stopped"}`). */
   | { kind: "waiting" }
   /** `track`: the pictures come on the internet connection's video track (join/rtcTransport). */
-  | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string }
+  | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string; viewer?: ViewerInfo }
   | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null }
+  /** Viewers: a pause or the leave to talk changed; the host moved this guest between a seat
+   *  and watching (same connection); the answer to this viewer's ask for a seat. */
+  | { kind: "viewer"; viewer: ViewerInfo }
+  | { kind: "role"; player: number; viewer: ViewerInfo | null }
+  | { kind: "seat_ask"; ok: boolean; why: string | null; retryS: number | null }
   | { kind: "status"; status: JoinStatus }
   | { kind: "feedback"; rumble: [number, number] | null; light: [number, number, number] | null }
   | { kind: "bye"; why: ByeWhy }
@@ -169,6 +196,8 @@ export interface VoicePerson {
   muted: boolean;
   paused: boolean;
   mic: boolean;
+  /** A viewer (no seat); they talk only when the host lets them. */
+  viewer: boolean;
 }
 
 /** `{"voice": …}`: the full state (`full`), or only who speaks. */
@@ -229,6 +258,8 @@ export interface GuestRoom {
   /** The hub's lobby id, kept with a friend pass for "Alex's room is open". */
   lobby: string | null;
   visibility: "private" | "friends" | "public" | null;
+  /** Who watches (no seat). Empty from a host before viewers. */
+  viewers: Array<{ name: string; you: boolean; paused: boolean }>;
 }
 
 const numOr = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -269,6 +300,10 @@ export function readGuestRoom(v: unknown): GuestRoom | null {
     caps: Array.isArray(o.caps) ? o.caps.filter((c): c is string => typeof c === "string") : [],
     lobby: strOr(o.lobby),
     visibility: vis,
+    viewers: (Array.isArray(o.viewers) ? o.viewers : [])
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === "object")
+      .slice(0, 8)
+      .map((p) => ({ name: typeof p.name === "string" ? p.name.slice(0, 32) : "", you: p.you === true, paused: p.paused === true })),
   };
 }
 
@@ -292,6 +327,7 @@ const REFUSE: ReadonlySet<string> = new Set([
   "not_listed",
   "old",
   "name_taken",
+  "no_viewers",
 ]);
 const BYE: Readonly<Record<string, ByeWhy>> = {
   kicked: "kicked",
@@ -307,21 +343,59 @@ const byte = (v: unknown) => Math.max(0, Math.min(255, Math.round(Number(v) || 0
 
 /** One text message from the engine, checked field by field (null: not one of ours). */
 export function readServerMessage(text: string): ServerMessage | null {
-  let v: Record<string, unknown>;
+  const v = parse(text);
+  return v && readValue(v);
+}
+
+/** Everything one text message says. The engine's every-second message is the status and the
+ *  room in one (`{"status": …, "room": …}`, join.rs guest_status): both are read. */
+export function readServerMessages(text: string): ServerMessage[] {
+  const v = parse(text);
+  if (!v) return [];
+  const { room, ...rest } = v;
+  const parts = v.status && room ? [rest, { room }] : [v];
+  return parts.map(readValue).filter((m): m is ServerMessage => !!m);
+}
+
+function parse(text: string): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object") return null;
-    v = parsed as Record<string, unknown>;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+function readValue(v: Record<string, unknown>): ServerMessage | null {
   if (typeof v.pong === "number") return { kind: "pong", t: v.pong };
   if (v.stage === "asking") return { kind: "asking" };
   if (v.stage === "waiting") return { kind: "waiting" };
   if (v.stage === "joined" && typeof v.player === "number" && typeof v.token === "string") {
     // `friend`: a friend pass for this device (the hello asked with `remember`), kept for next time.
     const friend = typeof v.friend === "string" && /^[A-Za-z0-9_-]{20,128}$/.test(v.friend) ? v.friend : null;
-    return { kind: "joined", player: v.player, token: v.token, hevc: v.hevc === true, track: v.track === true, audio: v.audio === true, ...(friend ? { friend } : {}) };
+    return {
+      kind: "joined",
+      player: v.player,
+      token: v.token,
+      hevc: v.hevc === true,
+      track: v.track === true,
+      audio: v.audio === true,
+      ...(friend ? { friend } : {}),
+      ...(v.role === "viewer" ? { viewer: readViewer(v.viewer) } : {}),
+    };
+  }
+  // The host moved this guest between a seat and watching: `{"role": {"role", "player", "was"}}`,
+  // with `"viewer": {…}` beside it when they now watch.
+  if (v.role && typeof v.role === "object") {
+    const r = v.role as Record<string, unknown>;
+    if (r.role === "viewer") return { kind: "role", player: 0, viewer: readViewer(v.viewer) };
+    if (r.role === "player" && typeof r.player === "number" && r.player > 0) return { kind: "role", player: r.player, viewer: null };
+    return null;
+  }
+  if (v.viewer && typeof v.viewer === "object") return { kind: "viewer", viewer: readViewer(v.viewer) };
+  if (v.seat_ask && typeof v.seat_ask === "object") {
+    const a = v.seat_ask as Record<string, unknown>;
+    return { kind: "seat_ask", ok: a.ok === true, why: strOr(a.why), retryS: numOr(a.retry_s) };
   }
   if (v.stage === "refused") {
     const why = String(v.why ?? "");
@@ -395,6 +469,7 @@ export function readServerMessage(text: string): ServerMessage | null {
             muted: p.muted === true,
             paused: p.paused === true || p.paused === "poor",
             mic: p.mic === true || p.mic === "on",
+            viewer: p.viewer === true,
           })),
       },
     };
@@ -426,6 +501,8 @@ export function readServerMessage(text: string): ServerMessage | null {
         moveFirst: s.move_first === true,
         hostUser: typeof s.host_user === "string" && s.host_user ? s.host_user : null,
         tookHost: s.took_host === true,
+        role: s.role === "viewer" || s.role === "player" ? s.role : null,
+        viewer: s.role === "viewer" ? readViewer(s.viewer) : null,
       },
     };
   }
@@ -593,6 +670,8 @@ export interface RoomJoin {
   pass?: string | null;
   /** The host's tag, for "last time" and hiding. */
   tag?: string;
+  /** Ask to watch, not to play (a room that takes viewers). */
+  watch?: boolean;
 }
 
 /** The link pasted into the app (or scanned), or null when it is not one. */
@@ -633,7 +712,7 @@ export function parseJoinLink(text: string): JoinLink | null {
       invite: null,
       name: room.host,
       code: null,
-      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag },
+      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag, ...(room.watch === "go" ? { watch: true } : {}) },
     };
   }
   const hash = new URLSearchParams(u.hash.replace(/^#/, ""));

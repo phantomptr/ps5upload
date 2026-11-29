@@ -10,7 +10,8 @@ import { playedHosts } from "../../../lib/room/played";
 import { ownRegion } from "../../../lib/room/regions";
 import { APP_VERSION } from "../../../lib/room/version";
 import { linkFromSocket, type JoinLink } from "../../../lib/joinProtocol";
-import type { RoomCard } from "../../../lib/room/rooms";
+import { canWatchNow, type RoomCard } from "../../../lib/room/rooms";
+import { roomCounts } from "../../../components/RoomCardView";
 import { getEngineUrl } from "../../../state/engine";
 import { useInstalledTitles } from "../../../state/installedTitles";
 import { useConnectionStore } from "../../../state/connection";
@@ -90,7 +91,7 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
       if (typeof st === "object") pk = st.rooms[card.room]?.pk ?? null;
     }
     await join(
-      { origin: "", invite: null, name: card.host, room: { lobby: card.room, hub, via: "rooms", pk, password: k.password, tag: card.tag } },
+      { origin: "", invite: null, name: card.host, room: { lobby: card.room, hub, via: "rooms", pk, password: k.password, tag: card.tag, ...(k.watch ? { watch: true } : {}) } },
       k.name,
     );
   };
@@ -165,11 +166,24 @@ function FriendsRooms({ source, hub, onJoin }: { source: RoomsSource | null; hub
                   {tr("rooms_friend_open", { name: f.host }, `${f.host}'s room is open`)}
                   <span className="ms-1 text-xs text-[var(--color-muted)]">
                     {s.game?.title ? `${s.game.title} · ` : ""}
-                    {s.inRoom}/{s.size}
+                    {roomCounts(tr, s).join(" · ")}
                     {s.locked ? ` · ${tr("room_locked", undefined, "Locked")}` : ""}
                   </span>
                 </span>
                 {f.rtts.length > 0 && <PingBars compact lastTime tier={null} ms={f.rtts[f.rtts.length - 1]} />}
+                {/* A viewer's place is free: watch (no seat), also when the seats are full. */}
+                {canWatchNow(s) && !s.locked && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJoin({ origin: "", invite: null, name: f.host, room: { lobby: f.lobby!, hub, via: "friends", pk: s.pk, password: null, tag: f.tag, watch: true } })
+                    }
+                    className="rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-semibold"
+                    data-testid="rooms-friend-watch"
+                  >
+                    {tr("rooms_watch_ask", undefined, "Ask to watch")}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={full || s.locked}

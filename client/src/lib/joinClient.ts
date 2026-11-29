@@ -8,13 +8,18 @@
 // Input: the pad is sent when it changes (checked every animation frame) and at least every
 // 100 ms; let go (neutral) while the page is hidden or loses the focus; never while the socket
 // is down.
+//
+// Viewers (13.0.8, engine join.rs "Viewers"): a guest who watches and hears with no seat. While
+// this guest is one, nothing a player sends leaves this file: no pad frame (the controller is
+// not even read), no keyframe ask, no ready answer, no release, and no voice unless the host
+// lets them talk. The engine drops all of it anyway; this does not lean on that.
 
 import {
   backoffMs,
   encodePadFrame,
   HOST_RESTART_WINDOW_MS,
   netFailure,
-  readServerMessage,
+  readServerMessages,
   RESUME_WINDOW_MS,
   type ByeWhy,
   type CommsMsg,
@@ -26,6 +31,8 @@ import {
   type NetWhy,
   type TrackMedia,
   type RefuseWhy,
+  type ServerMessage,
+  type ViewerInfo,
 } from "./joinProtocol";
 import { IDLE_PAD, type PadState } from "./remotePlayStream";
 import { samePad } from "./padClient";
@@ -74,6 +81,15 @@ export interface JoinClientOptions {
   readStats?: () => Record<string, unknown> | null;
   /** More for the hello (Play Rooms: `device`, `proto`, `caps`, a LAN `knock`). */
   helloExtra?: Record<string, unknown>;
+  /** Ask to watch, not to play (`"role": "viewer"` in the hello). Only for a host whose engine
+   *  lists `"viewers"`: an older one would let this guest in as a player (then this leaves). */
+  role?: "viewer";
+  /** This guest's viewer state whenever it changes; null: they have a seat. */
+  onViewer?: (v: ViewerInfo | null) => void;
+  /** The host moved this guest: to Player `player`, or to watching (0). */
+  onMoved?: (player: number) => void;
+  /** The answer to this viewer's ask for a seat. */
+  onSeatAsk?: (a: { ok: boolean; why: string | null; retryS: number | null }) => void;
   /** The host gave this device a friend pass (`joined.friend`): proof, next time, that it played
    *  there before. */
   onFriendPass?: (pass: string) => void;
@@ -137,6 +153,10 @@ export class JoinClient {
   private lastHeard = 0;
   /** The host stopped playing: the place waits for them until `deadline`. */
   private hostAway = false;
+  /** Watching (no seat): what the engine last said; null: a player. */
+  private watch: ViewerInfo | null = null;
+  /** This socket's hello came with a saved place: the room says what this guest is. */
+  private resumed = false;
   private readonly now: () => number;
   private readonly storage: JoinStorage | null;
   private readonly WS: typeof WebSocket;
@@ -166,6 +186,36 @@ export class JoinClient {
   /** The socket now (an internet invite's transport says which way it goes: join/pathRace). */
   get socket(): WebSocket | null {
     return this.ws;
+  }
+
+  /** This guest's viewer state while they watch; null: they have (or ask for) a seat. */
+  get viewer(): ViewerInfo | null {
+    return this.watch;
+  }
+
+  private setViewer(v: ViewerInfo | null): void {
+    const was = this.watch;
+    this.watch = v;
+    if (was === v || (was && v && was.paused === v.paused && was.why === v.why && was.talk === v.talk && was.askedSeat === v.askedSeat)) return;
+    this.o.onViewer?.(v);
+  }
+
+  /** The host moved this guest between a seat and watching, on this connection. */
+  private moved(player: number, viewer: ViewerInfo | null): void {
+    const change = !!viewer !== !!this.watch;
+    this.player = player;
+    this.setViewer(viewer);
+    if (this.stage.kind === "joined" && this.stage.player !== player) this.setStage({ ...this.stage, player });
+    if (!change) return;
+    this.o.onMoved?.(player);
+    // A seat: the controller is theirs from now.
+    if (!viewer) this.sendPad(true);
+  }
+
+  /** A viewer asks the host for a seat (the engine holds it to one in a while); false when it
+   *  couldn't go. */
+  askSeat(): boolean {
+    return !!this.watch && this.sendJson({ seat_ask: true });
   }
 
   /** The token this guest resumes with (tests). */
@@ -211,6 +261,8 @@ export class JoinClient {
       if (this.o.invite) hello.invite = this.o.invite;
       if (this.o.code) hello.code = this.o.code;
       if (this.token) hello.resume = this.token;
+      if (this.o.role) hello.role = this.o.role;
+      this.resumed = !!this.token;
       ws.send(JSON.stringify({ hello }));
     };
     ws.onmessage = (e: MessageEvent) => {
@@ -249,8 +301,10 @@ export class JoinClient {
   }
 
   private onText(text: string): void {
-    const m = readServerMessage(text);
-    if (!m) return;
+    for (const m of readServerMessages(text)) this.onMessage(m);
+  }
+
+  private onMessage(m: ServerMessage): void {
     switch (m.kind) {
       case "pong": {
         const rtt = this.now() - m.t;
@@ -271,6 +325,15 @@ export class JoinClient {
         this.setStage(this.reconnectingStage());
         return;
       case "joined":
+        if (this.o.role === "viewer" && !m.viewer && !this.resumed) {
+          // Asked to watch, let in as a player: an engine from before viewers. Not what was
+          // asked for: leave the seat at once, before anything is sent as a player.
+          this.ws?.send(JSON.stringify({ leave: 1 }));
+          this.forgetToken();
+          this.finish({ kind: "refused", why: "no_viewers" });
+          return;
+        }
+        this.setViewer(m.viewer ?? null);
         this.token = m.token;
         this.player = m.player;
         this.attempt = 0;
@@ -302,6 +365,16 @@ export class JoinClient {
             ...(m.triesLeft != null ? { triesLeft: m.triesLeft } : {}),
             ...(m.suggest ? { suggest: m.suggest } : {}),
           });
+        return;
+      case "viewer":
+        // (Whether their ask for a seat still shows is the status's to say.)
+        if (this.watch) this.setViewer({ ...m.viewer, askedSeat: this.watch.askedSeat });
+        return;
+      case "role":
+        this.moved(m.player, m.viewer);
+        return;
+      case "seat_ask":
+        this.o.onSeatAsk?.({ ok: m.ok, why: m.why, retryS: m.retryS });
         return;
       case "room":
         this.o.onRoom?.(m.room);
@@ -340,7 +413,11 @@ export class JoinClient {
       case "status":
         // Moved to another player while in (off the host's stream's controller onto a
         // controller of their own, #720): the place is the new one.
-        if (this.stage.kind === "joined" && m.status.player > 0 && m.status.player !== this.stage.player) {
+        if (this.stage.kind === "joined" && m.status.role) {
+          // The role as the room has it (a move's own message may have been missed).
+          if (m.status.viewer) this.moved(0, m.status.viewer);
+          else if (m.status.player > 0) this.moved(m.status.player, null);
+        } else if (this.stage.kind === "joined" && m.status.player > 0 && m.status.player !== this.stage.player) {
           this.player = m.status.player;
           this.setStage({ ...this.stage, player: m.status.player });
         }
@@ -469,7 +546,8 @@ export class JoinClient {
   /** Send the pad when it changed, the keepalive is due, or `force`. */
   sendPad(force: boolean): void {
     const ws = this.ws;
-    if (!ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return;
+    // A viewer has no controller: nothing is read, nothing is sent.
+    if (this.watch || !ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return;
     const p = this.neutral ? { ...IDLE_PAD, touch: null, motion: null } : this.o.readPad();
     const now = this.now();
     if (!force && samePad(p, this.last) && now - this.lastSent < KEEPALIVE_MS) return;
@@ -507,6 +585,8 @@ export class JoinClient {
   sendJson(m: Record<string, unknown>): boolean {
     const ws = this.ws;
     if (!ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return false;
+    // A viewer: nothing that is a player's to send, and the mic only when the host lets them talk.
+    if (this.watch && ("ready" in m || "release" in m || "keyframe" in m || ("mic" in m && !this.watch.talk))) return false;
     ws.send(JSON.stringify(m));
     return true;
   }
@@ -516,6 +596,7 @@ export class JoinClient {
   sendBinary(b: Uint8Array<ArrayBuffer>): boolean {
     const ws = this.ws;
     if (!ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return false;
+    if (this.watch && !this.watch.talk) return false;
     if ((ws.bufferedAmount ?? 0) > 16 * 1024) return false;
     ws.send(b);
     return true;
@@ -523,7 +604,8 @@ export class JoinClient {
 
   askKeyframe(): void {
     const ws = this.ws;
-    if (ws && ws.readyState === this.WS.OPEN && this.stage.kind === "joined") {
+    // A viewer waits for the next keyframe (the engine asks one for all who wait).
+    if (!this.watch && ws && ws.readyState === this.WS.OPEN && this.stage.kind === "joined") {
       ws.send(JSON.stringify({ keyframe: true }));
     }
   }
@@ -532,7 +614,7 @@ export class JoinClient {
   leave(): void {
     const ws = this.ws;
     if (ws && ws.readyState === this.WS.OPEN) {
-      if (this.stage.kind === "joined") {
+      if (this.stage.kind === "joined" && !this.watch) {
         this.seq = (this.seq + 1) >>> 0;
         ws.send(encodePadFrame(this.seq, IDLE_PAD));
       }
@@ -545,7 +627,7 @@ export class JoinClient {
   /** Stop without leaving (the page is going away): the place stays for a reload. */
   stop(): void {
     const ws = this.ws;
-    if (ws && ws.readyState === this.WS.OPEN && this.stage.kind === "joined") {
+    if (ws && ws.readyState === this.WS.OPEN && this.stage.kind === "joined" && !this.watch) {
       this.seq = (this.seq + 1) >>> 0;
       ws.send(encodePadFrame(this.seq, IDLE_PAD));
     }

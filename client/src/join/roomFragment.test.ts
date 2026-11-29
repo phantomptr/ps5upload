@@ -25,6 +25,22 @@ describe("a room in the join page's fragment", () => {
     expect(joinLinkFromAppLink(joinAppLink(url))).toBe(url);
   });
 
+  it("a room that takes viewers says so; watching picked on the website carries through", () => {
+    const f = { lobby: LOBBY, hub: "hub.phantomptr.com", host: "Sam", tag: "4F2A", pw: false, via: "rooms" as const };
+    expect(parseRoomFragment(roomFragment({ ...f, watch: "ask" }))).toEqual({ ...f, watch: "ask" });
+    expect(parseRoomFragment(roomFragment({ ...f, watch: "go" }))).toEqual({ ...f, watch: "go" });
+    expect(parseRoomFragment(roomFragment(f))?.watch).toBeUndefined();
+    const card = { room: LOBBY, host: "Sam", tag: "4F2A", pw: false };
+    // A room that takes none, or a host from before viewers: no word of watching.
+    expect(joinUrl(card, "hub.phantomptr.com")).not.toContain("watch=");
+    expect(joinUrl({ ...card, viewersMax: 2 }, "hub.phantomptr.com")).toContain("watch=1");
+    const go = joinUrl({ ...card, viewersMax: 2 }, "hub.phantomptr.com", undefined, true);
+    expect(go).toContain("watch=2");
+    // The app opening the same link asks to watch.
+    expect(parseJoinLink(go)?.room).toMatchObject({ lobby: LOBBY, watch: true });
+    expect(parseJoinLink(joinUrl({ ...card, viewersMax: 2 }, "hub.phantomptr.com"))?.room?.watch).toBeUndefined();
+  });
+
   it("a PS5's browser is told to use PS5Upload Play", () => {
     expect(onPs5Browser("Mozilla/5.0 (PlayStation 5 7.00) AppleWebKit/605.1.15")).toBe(true);
     expect(onPs5Browser("Mozilla/5.0 (iPhone)")).toBe(false);

@@ -75,6 +75,7 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
               pass: room.pass ?? passFor(keys),
               pk: room.pk,
               dropPass,
+              ...(room.watch ? { role: "viewer" as const } : {}),
             }),
           })
         : null
@@ -106,6 +107,7 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
       host: link.name,
       ...(link.room?.tag ? { hostTag: link.room.tag } : {}),
       friendKeys: keys,
+      ...(room?.watch ? { role: "viewer" as const } : {}),
       keysLive: () => useJoinPresence.getState().onScreen,
     });
     set({ session: s, link });

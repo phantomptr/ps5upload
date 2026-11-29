@@ -9,6 +9,7 @@ import { nameProblemText } from "../lib/room/nameText";
 import { hiddenRooms, historyFor, hideRoom, playedHosts } from "../lib/room/played";
 import type { Region } from "../lib/room/regions";
 import {
+  canWatchNow,
   cardAction,
   DEFAULT_QUERY,
   expectedFor,
@@ -17,6 +18,7 @@ import {
   olderVersion,
   refineOrder,
   ROOM_SORTS,
+  watchAction,
   type RoomCard,
   type RoomList,
   type RoomQuery,
@@ -57,10 +59,12 @@ function savedSort(): RoomSort {
   return (ROOM_SORTS as readonly string[]).includes(v ?? "") ? (v as RoomSort) : "best";
 }
 
-/** What the knock form hands over: the name to show and, for a locked room, the password. */
+/** What the knock form hands over: the name to show and, for a locked room, the password.
+ *  `watch`: they ask to watch (no seat), not to play. */
 export interface KnockInput {
   name: string;
   password: string | null;
+  watch: boolean;
 }
 
 /**
@@ -118,7 +122,7 @@ export function RoomsBrowserCore({
   const [pages, setPages] = useState<RoomCard[]>([]);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState<RoomCard | null>(null);
-  const [knock, setKnock] = useState<RoomCard | null>(null);
+  const [knock, setKnock] = useState<{ card: RoomCard; watch: boolean } | null>(null);
   const [hidden, setHidden] = useState(() => hiddenRooms());
   const [focus, setFocus] = useState<string | null>(null);
   const seq = useRef(0);
@@ -218,7 +222,8 @@ export function RoomsBrowserCore({
   useEffect(() => setNow(Date.now()), [pages]);
   const exp = useCallback((c: RoomCard) => expectedFor(c, me, historyFor(c.tag, played), now), [me, played, now]);
   const cards = refineOrder(
-    pages.filter((c) => !hiddenBy(c, hidden)),
+    // "Can watch" works on the rooms the list has: those with a viewer's place free.
+    pages.filter((c) => !hiddenBy(c, hidden) && (!q.watch || canWatchNow(c))),
     q.sort,
     exp,
     focus != null,
@@ -227,11 +232,11 @@ export function RoomsBrowserCore({
   const minProto = meta?.proto.min;
   const newer = meta?.appLatest && olderVersion(version, meta.appLatest) ? meta.appLatest : null;
 
-  const ask = async (c: RoomCard) => {
+  const ask = async (c: RoomCard, watch = false) => {
     if (!(await ensureNotice())) return;
     setDetails(null);
-    if (knockForm) setKnock(c);
-    else onJoin(c, { name: "", password: null });
+    if (knockForm) setKnock({ card: c, watch });
+    else onJoin(c, { name: "", password: null, watch });
   };
 
   const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
@@ -297,6 +302,9 @@ export function RoomsBrowserCore({
         </button>
         <button type="button" className={chip(q.near)} aria-pressed={q.near} disabled={!me} onClick={() => set({ near: !q.near })}>
           {tr("rooms_near_me", undefined, "Near me")}
+        </button>
+        <button type="button" className={chip(q.watch)} aria-pressed={q.watch} onClick={() => set({ watch: !q.watch })} data-testid={`${testId}-can-watch`}>
+          {tr("rooms_can_watch", undefined, "Can watch")}
         </button>
         <select
           value={q.lang ?? ""}
@@ -413,6 +421,8 @@ export function RoomsBrowserCore({
                   cover={cover?.(c)}
                   art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
                   onAction={() => void ask(c)}
+                  watch={watchAction(c, action)}
+                  onWatch={() => void ask(c, true)}
                   onDetails={() => setDetails(c)}
                   extra={
                     <button
@@ -448,18 +458,22 @@ export function RoomsBrowserCore({
             load={() => fetchHubPreview(source, details.room)}
             onAsk={() => void ask(details)}
             askLabel={cardActionText(tr, cardAction(details, { minProto }), details.proto)}
+            askDisabled={!["ask", "join"].includes(cardAction(details, { minProto }))}
+            watch={watchAction(details, cardAction(details, { minProto }))}
+            onWatch={() => void ask(details, true)}
           />
         </Sheet>
       )}
       {knock && (
         <Sheet dark={dark} onClose={() => setKnock(null)}>
           <KnockForm
-            card={knock}
+            card={knock.card}
+            watch={knock.watch}
             dark={dark}
             defaultName={defaultName}
             onGo={(k) => {
               setKnock(null);
-              onJoin(knock, k);
+              onJoin(knock.card, k);
             }}
           />
         </Sheet>
@@ -499,11 +513,14 @@ export function Sheet({ children, onClose, dark }: { children: ReactNode; onClos
 /** "Ask to join <room>": your name, the password if the room has one (design 7.1). */
 export function KnockForm({
   card,
+  watch = false,
   dark,
   defaultName,
   onGo,
 }: {
   card: Pick<RoomCard, "name" | "pw">;
+  /** They ask to watch (no seat), not to play. */
+  watch?: boolean;
   dark: boolean;
   defaultName: string;
   onGo: (k: KnockInput) => void;
@@ -521,11 +538,13 @@ export function KnockForm({
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onGo({ name: name.trim(), password: card.pw ? pw : null });
+        if (ok) onGo({ name: name.trim(), password: card.pw ? pw : null, watch });
       }}
       data-testid="room-knock"
     >
-      <h2 className="text-base font-semibold">{tr("rooms_ask_title", { room: card.name }, `Ask to join ${card.name}`)}</h2>
+      <h2 className="text-base font-semibold" data-testid="room-knock-title">
+        {watch ? tr("rooms_watch_title", { room: card.name }, `Ask to watch ${card.name}`) : tr("rooms_ask_title", { room: card.name }, `Ask to join ${card.name}`)}
+      </h2>
       <label className="block space-y-1">
         <span className="text-sm font-medium">{tr("join_name_label", undefined, "Your name")}</span>
         <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} autoComplete="nickname" className={field} data-testid="room-knock-name" />

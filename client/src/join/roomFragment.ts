@@ -1,6 +1,8 @@
 // Play Rooms on the guest page: a room handed over from the website's Rooms page or a friend's
 // lookup, in the address's fragment (never sent to a server):
 //   /join/#lobby=<hub lobby id>&hub=<hub host>&n=<host name>&tag=<host tag>&pw=1&via=rooms
+// and, for a room that takes viewers (its card said so), `&watch=1`: the page may offer
+// "Ask to watch"; `&watch=2`: watching is what was picked.
 // The same page then runs the same join as an invite: name → password if any → waiting → playing.
 
 import type { RoomJoin } from "../lib/joinProtocol";
@@ -12,6 +14,9 @@ export interface RoomFragment {
   tag: string;
   pw: boolean;
   via: RoomJoin["via"];
+  /** The room takes viewers (`ask`: the page may offer it; `go`: watching was picked). Never
+   *  set for a host from before viewers: asking one to watch would take a player's seat. */
+  watch?: "ask" | "go";
 }
 
 const VIAS: ReadonlyArray<RoomJoin["via"]> = ["rooms", "friends", "nearby", "again"];
@@ -27,7 +32,8 @@ export function parseRoomFragment(hash: string): RoomFragment | null {
   const via = (VIAS as readonly string[]).includes(p.get("via") ?? "") ? (p.get("via") as RoomJoin["via"]) : "rooms";
   const tag = (p.get("tag") ?? "").replace(/[^0-9A-Fa-f]/g, "").slice(0, 8).toUpperCase();
   const host = (p.get("n") ?? "").trim().slice(0, 32) || null;
-  return { lobby, hub, host, tag, pw: p.get("pw") === "1", via };
+  const w = p.get("watch");
+  return { lobby, hub, host, tag, pw: p.get("pw") === "1", via, ...(w === "1" || w === "2" ? { watch: w === "2" ? ("go" as const) : ("ask" as const) } : {}) };
 }
 
 /** The fragment for a room (the website's Rooms page links to the join page with it). */
@@ -36,5 +42,6 @@ export function roomFragment(r: RoomFragment): string {
   if (r.host) p.set("n", r.host);
   if (r.tag) p.set("tag", r.tag);
   if (r.pw) p.set("pw", "1");
+  if (r.watch) p.set("watch", r.watch === "go" ? "2" : "1");
   return `#${p.toString()}`;
 }

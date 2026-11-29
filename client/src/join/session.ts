@@ -8,7 +8,7 @@
 import { useSyncExternalStore } from "react";
 
 import { JoinClient, type JoinStage } from "../lib/joinClient";
-import type { JoinStatus } from "../lib/joinProtocol";
+import type { JoinStatus, ViewerInfo } from "../lib/joinProtocol";
 import { gamepadsOf } from "../lib/nativePad";
 import { deadzonesFor, profileFor } from "../lib/padProfiles";
 import {
@@ -52,6 +52,14 @@ export interface JoinSnapshot {
   /** How good it is (join/routeTier, apps/play/docs/ROUTES.md), from this page's round trips;
    *  null before the first. */
   tier: Tier | null;
+  /** Watching with no seat (engine join.rs "Viewers"): paused or not, may talk or not. Null: a
+   *  player. While it is set this device's controller, keyboard and touch are not the game's. */
+  viewer: ViewerInfo | null;
+  /** The host moved this guest just now: to Player `player`, or to watching (0). */
+  moved: { player: number; n: number } | null;
+  /** This viewer's ask for a seat: sent and showing to the host, or why it was not taken
+   *  (`full`: no seat is free; `slow_down`: again in `s` seconds). */
+  seatAsk: { ok: boolean; why: string | null; s: number | null; n: number } | null;
 }
 
 const MUTED_KEY = "ps5upload.join.muted";
@@ -68,6 +76,8 @@ export interface JoinSessionOptions {
   code?: string | null;
   name: string;
   host: string | null;
+  /** Ask to watch, not to play (only for a host whose engine lists `"viewers"`). */
+  role?: "viewer";
   /** The way a plain socket goes (the host's page on their Wi-Fi: join/netPath hostPath). An
    *  internet invite's transport says it itself once joined. */
   path?: NetPath | null;
@@ -207,6 +217,7 @@ export class JoinSession {
   private notedLobby = false;
   /** The friend pass the host gave in this session, if any. */
   private pass: string | null = null;
+  private notes = 0;
 
   constructor(readonly opts: JoinSessionOptions) {
     this.snap = {
@@ -221,6 +232,9 @@ export class JoinSession {
       muted: readMuted(),
       path: null,
       tier: null,
+      viewer: null,
+      moved: null,
+      seatAsk: null,
     };
     this.client = new JoinClient({
       url: opts.url,
@@ -228,6 +242,15 @@ export class JoinSession {
       code: opts.code ?? null,
       name: opts.name,
       helloExtra: roomHello(opts.knock ?? null, opts.friendKeys ?? []),
+      ...(opts.role ? { role: opts.role } : {}),
+      onViewer: (viewer) => {
+        // No controller while watching: let go of whatever was held.
+        if (viewer) this.dropInput();
+        this.room.onViewer(viewer);
+        this.set({ viewer, ...(viewer?.askedSeat === false && this.snap.seatAsk?.ok ? { seatAsk: null } : {}) });
+      },
+      onMoved: (player) => this.set({ moved: { player, n: ++this.notes }, seatAsk: null }),
+      onSeatAsk: (a) => this.set({ seatAsk: { ok: a.ok, why: a.why, s: a.retryS, n: ++this.notes } }),
       onFriendPass: (pass) => {
         try {
           keepPass(opts.friendKeys ?? [], pass);
@@ -357,7 +380,8 @@ export class JoinSession {
       // Command (macOS): the browser sends no key-up for a key let go while it is down, so a
       // held key would stay held in the game. Let go of everything, as on blur.
       if (e.code === "MetaLeft" || e.code === "MetaRight") return guestHeld.clear();
-      if (this.client.current.kind !== "joined" || !isPadKey(e)) return;
+      // A viewer's keyboard is not a controller: every key stays the page's.
+      if (this.client.current.kind !== "joined" || this.client.viewer || !isPadKey(e)) return;
       // The app's other screens are the user's own: the keyboard plays only on the game's.
       if (this.opts.keysLive && !this.opts.keysLive()) return;
       e.preventDefault();
@@ -422,13 +446,28 @@ export class JoinSession {
 
   private teardown(): void {
     for (const c of this.cleanups.splice(0)) c();
-    rpInput.touchPad = { buttons: 0, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 };
+    this.dropInput();
     const p = this.player;
     this.player = null;
     if (p) {
       p.stop();
       p.element.remove();
     }
+  }
+
+  /** A viewer asks the host for a seat. */
+  askSeat(): void {
+    this.client.askSeat();
+  }
+
+  /** A picture has been drawn in this session (a viewer may wait a few seconds for the first). */
+  get pictured(): boolean {
+    return (this.player?.stats.frames ?? 0) > 0;
+  }
+
+  private dropInput(): void {
+    guestHeld.clear();
+    rpInput.touchPad = { buttons: 0, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 };
   }
 
   /** What the on-screen controller calls on every touch. */
@@ -478,7 +517,8 @@ export function holdWhileJoined(session: JoinSession): () => void {
     const k = session.snapshot.stage.kind;
     const on = k !== "refused" && k !== "ended";
     setScreenWakeReason("play-together", on);
-    setPadForwardReason("play-together", on);
+    // A viewer has no controller: the device's own are left alone.
+    setPadForwardReason("play-together", on && !session.snapshot.viewer);
   };
   apply();
   const off = session.subscribe(apply);

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Lock } from "lucide-react";
 
 import { regionLabel } from "../lib/room/regionText";
-import { versionForProto, type CardAction, type Expected, type RoomCard } from "../lib/room/rooms";
+import { versionForProto, type CardAction, type Expected, type RoomCard, type WatchAction } from "../lib/room/rooms";
 import { languageName } from "../lib/languageNames";
 import { useTr } from "../state/lang";
 import { PingBars } from "./PingBars";
@@ -27,6 +27,16 @@ export function cardActionText(tr: Tr, a: CardAction, proto = 2): string {
   }
 }
 
+/** "2/4 players" and "1/2 viewers" for a room that takes viewers; the bare "2/4" (as before
+ *  viewers) for one that takes none. */
+export function roomCounts(tr: Tr, c: { inRoom: number; size: number; viewersIn: number; viewersMax: number }): string[] {
+  if (c.viewersMax <= 0) return [`${c.inRoom}/${c.size}`];
+  return [
+    tr("rooms_players_n", { n: c.inRoom, max: c.size }, `${c.inRoom}/${c.size} players`),
+    tr("rooms_viewers_n", { n: c.viewersIn, max: c.viewersMax }, `${c.viewersIn}/${c.viewersMax} viewers`),
+  ];
+}
+
 /**
  * One room card (design 7.0), never more than three lines of facts:
  * `[cover] Room name · Host · tag` / `Game · 2/4 · 🔒 · English · Europe West` / ping + buttons.
@@ -37,6 +47,8 @@ export function RoomCardView({
   expected,
   action,
   onAction,
+  watch = null,
+  onWatch,
   onDetails,
   cover,
   art,
@@ -48,6 +60,9 @@ export function RoomCardView({
   expected: Expected | null;
   action: CardAction;
   onAction: () => void;
+  /** Watching this room (no seat): offered when a viewer's place is free ("watch"). */
+  watch?: WatchAction;
+  onWatch?: () => void;
   onDetails?: () => void;
   /** The cover, drawn by this device from its own artwork (never from the hub). */
   cover?: ReactNode;
@@ -63,11 +78,15 @@ export function RoomCardView({
   const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
   const facts = [
     card.game?.title ?? null,
-    `${card.inRoom}/${card.size}`,
+    ...roomCounts(tr, card),
     languageName(card.lang),
     card.region ? regionLabel(tr, card.region) : null,
   ].filter(Boolean);
   const disabled = action === "full" || action === "update" || action === "host_old";
+  const canWatch = watch === "watch" && !!onWatch;
+  // No seat is free but a viewer's place is: watching is what this card offers.
+  const watchMain = canWatch && action === "full";
+  const watchLabel = tr("rooms_watch_ask", undefined, "Ask to watch");
   const btn = dark
     ? "rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
     : "rounded-full bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
@@ -76,10 +95,11 @@ export function RoomCardView({
     <li
       className={`flex gap-3 rounded-lg p-2.5 ${dark ? "bg-white/5" : "border border-[var(--color-border)] bg-[var(--color-surface)]"} ${
         focused ? "ring-2 ring-[var(--color-accent)]" : ""
-      } ${action === "full" ? "opacity-70" : ""}`}
+      } ${action === "full" && !watchMain ? "opacity-70" : ""}`}
       data-testid="room-card"
       data-room={card.room}
       data-action={action}
+      data-watch={watch ?? undefined}
     >
       <div className={`flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md ${dark ? "bg-white/10" : "bg-[var(--color-surface-3)]"}`}>
         {cover ??
@@ -106,7 +126,11 @@ export function RoomCardView({
               <Lock size={11} aria-label={tr("rooms_needs_password", undefined, "Needs a password")} />
             </span>
           )}
-          {action === "full" && <span className="font-medium">{tr("rooms_full", undefined, "Full")}</span>}
+          {action === "full" && (
+            <span className="font-medium" data-testid="room-card-full">
+              {watchMain ? tr("rooms_full_watch", undefined, "Full. You can still watch.") : tr("rooms_full", undefined, "Full")}
+            </span>
+          )}
         </p>
         {extra}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -129,9 +153,16 @@ export function RoomCardView({
                 {tr("rooms_details", undefined, "Details")}
               </button>
             )}
-            <button type="button" className={btn} disabled={disabled} onClick={onAction} data-testid="room-card-action">
-              {cardActionText(tr, action, card.proto)}
-            </button>
+            {canWatch && (
+              <button type="button" className={watchMain ? btn : ghost} onClick={onWatch} data-testid="room-card-watch">
+                {watchLabel}
+              </button>
+            )}
+            {!watchMain && (
+              <button type="button" className={btn} disabled={disabled} onClick={onAction} data-testid="room-card-action">
+                {cardActionText(tr, action, card.proto)}
+              </button>
+            )}
           </span>
         </div>
       </div>

@@ -42,6 +42,8 @@ const card: RoomCard = {
   ageS: 0,
   pk: null,
   art: null,
+  viewersIn: 0,
+  viewersMax: 0,
 };
 
 describe("Play Room screens", () => {

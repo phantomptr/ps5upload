@@ -120,6 +120,8 @@ describe("engine messages", () => {
         moveFirst: false,
         hostUser: null,
         tookHost: false,
+        role: null,
+        viewer: null,
       },
     });
     // Picking a user: ✕ waits for a move, the host's own PS5 user is named, and whether the host's

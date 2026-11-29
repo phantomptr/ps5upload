@@ -6,6 +6,7 @@
 import { readTier, type Tier } from "../../join/routeTier";
 import { readChatMode, type ChatMode } from "./chat";
 import { readRegion, type Region } from "./regions";
+import { readViewers } from "./rooms";
 
 export interface PreviewPlayer {
   name: string;
@@ -29,6 +30,8 @@ export interface RoomPreview {
     lang: string | null;
     region: Region | null;
     watchers: number;
+    /** Viewers in, and how many the room takes (0 of 0: none, or a host from before viewers). */
+    viewers: [number, number];
   };
   game: { id: string | null; title: string; players: string | null; genre: string | null } | null;
   stream: { res: string; fps: number | null; codec: string; kbps: number | null; hdr: boolean } | null;
@@ -53,9 +56,10 @@ export function readPreview(v: unknown): RoomPreview | null {
   const s = obj(o.stream);
   const hl = obj(o.host_link);
   const ap = r.approval;
+  const caps = Array.isArray(o.caps) ? o.caps.filter((c): c is string => typeof c === "string") : [];
   return {
     proto: num(o.proto) ?? 2,
-    caps: Array.isArray(o.caps) ? o.caps.filter((c): c is string => typeof c === "string") : [],
+    caps,
     host: {
       name: str(h.name) ?? "",
       tag: str(h.tag) ?? "",
@@ -72,6 +76,7 @@ export function readPreview(v: unknown): RoomPreview | null {
       lang: str(r.lang),
       region: readRegion(r.region),
       watchers: num(r.watchers) ?? 0,
+      viewers: readViewers(r.viewers, caps),
     },
     game: g && typeof g.title === "string" ? { id: str(g.id), title: g.title, players: str(g.players), genre: str(g.genre) } : null,
     stream: s

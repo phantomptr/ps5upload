@@ -5,7 +5,8 @@ import { carriesStream, streamParts, type RoomPreview } from "../lib/room/previe
 import { type HubMiss } from "../lib/room/hubRooms";
 import { hubMissText } from "../lib/room/hubRoomsText";
 import { regionLabel } from "../lib/room/regionText";
-import type { Expected, RoomCard } from "../lib/room/rooms";
+import type { Expected, RoomCard, WatchAction } from "../lib/room/rooms";
+import { roomCounts } from "./RoomCardView";
 import { useTr } from "../state/lang";
 import { PingBars } from "./PingBars";
 
@@ -37,6 +38,9 @@ export function RoomDetails({
   dark = false,
   onAsk,
   askLabel,
+  askDisabled = false,
+  watch = null,
+  onWatch,
 }: {
   card: RoomCard;
   expected: Expected | null;
@@ -46,6 +50,11 @@ export function RoomDetails({
   dark?: boolean;
   onAsk: () => void;
   askLabel: string;
+  /** Nothing to ask for (the room is full, or one side must update). */
+  askDisabled?: boolean;
+  /** Watching this room, as its card offers it. */
+  watch?: WatchAction;
+  onWatch?: () => void;
 }) {
   const tr = useTr();
   const [p, setP] = useState<RoomPreview | HubMiss | null>(null);
@@ -59,6 +68,14 @@ export function RoomDetails({
   const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
   const preview = p && typeof p === "object" ? p : null;
   const carries = preview?.stream ? carriesStream(downKbps, preview.stream.kbps) : null;
+  // Both counts, newest first: the host's own answer, else the card's.
+  const seen = preview && preview.room.viewers[1] > 0 ? preview.room.viewers : [card.viewersIn, card.viewersMax];
+  const counts = seen[1] > 0 ? roomCounts(tr, { inRoom: card.inRoom, size: card.size, viewersIn: seen[0], viewersMax: seen[1] }) : null;
+  const canWatch = watch === "watch" && !!onWatch;
+  const main = dark
+    ? "w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40"
+    : "w-full rounded-full bg-[var(--color-accent)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
+  const second = dark ? "w-full rounded-full bg-white/15 py-2.5 text-sm font-semibold" : "w-full rounded-full border border-[var(--color-border)] py-2 text-sm font-semibold";
   return (
     <div className="space-y-3 text-sm" data-testid="room-details">
       <div>
@@ -84,6 +101,12 @@ export function RoomDetails({
       </p>
       {expected?.kind === "about" && card.region && (
         <p className={`text-xs ${muted}`}>{tr("rooms_estimate_note", undefined, "An estimate from where you both are. You see the real number once you're in.")}</p>
+      )}
+      {counts && (
+        <p data-testid="room-details-counts">
+          {counts.join(" · ")}
+          {askDisabled && canWatch ? ` · ${tr("rooms_full_watch", undefined, "Full. You can still watch.")}` : ""}
+        </p>
       )}
       {p === null && <p className={muted}>{tr("rooms_details_loading", undefined, "Getting the details…")}</p>}
       {typeof p === "string" && (
@@ -141,18 +164,20 @@ export function RoomDetails({
           </p>
         </>
       )}
-      <button
-        type="button"
-        onClick={onAsk}
-        className={
-          dark
-            ? "w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black"
-            : "w-full rounded-full bg-[var(--color-accent)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)]"
-        }
-        data-testid="room-details-ask"
-      >
+      {/* No seat is free but a viewer's place is: watching comes first. */}
+      {canWatch && askDisabled && (
+        <button type="button" onClick={onWatch} className={main} data-testid="room-details-watch">
+          {tr("rooms_watch_ask", undefined, "Ask to watch")}
+        </button>
+      )}
+      <button type="button" onClick={onAsk} disabled={askDisabled} className={canWatch && askDisabled ? second : main} data-testid="room-details-ask">
         {askLabel}
       </button>
+      {canWatch && !askDisabled && (
+        <button type="button" onClick={onWatch} className={second} data-testid="room-details-watch">
+          {tr("rooms_watch_ask", undefined, "Ask to watch")}
+        </button>
+      )}
     </div>
   );
 }

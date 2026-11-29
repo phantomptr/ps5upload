@@ -5,7 +5,7 @@
 // (with a little jitter) and asks again, silently, a few times.
 
 import { readPreview, type RoomPreview } from "./preview";
-import { readRoomList, queryString, type RoomList, type RoomQuery } from "./rooms";
+import { readRoomList, readViewers, queryString, type RoomList, type RoomQuery } from "./rooms";
 
 /** One room in the friends lookup (`GET /rooms/status`). */
 export interface RoomStatus {
@@ -17,6 +17,9 @@ export interface RoomStatus {
   proto: number;
   game: { title: string; id: string | null } | null;
   pk: string | null;
+  /** Viewers in, and how many the room takes (the hub has it only from a host that takes any). */
+  viewersIn: number;
+  viewersMax: number;
 }
 
 export interface StatusAnswer {
@@ -38,6 +41,8 @@ export function readStatus(v: unknown): StatusAnswer {
       const s = x as Record<string, unknown>;
       const slots = Array.isArray(s.slots) ? s.slots : [];
       const g = s.game as Record<string, unknown> | null | undefined;
+      // Only an engine that admits viewers sends the count (PROTOCOL.md): it is its own proof.
+      const [viewersIn, viewersMax] = readViewers(s.viewers, ["viewers"]);
       rooms[id] = {
         listed: s.listed === true,
         locked: s.locked === true,
@@ -47,6 +52,8 @@ export function readStatus(v: unknown): StatusAnswer {
         proto: num(s.proto) ?? 2,
         game: g && typeof g.title === "string" ? { title: g.title, id: str(g.id) } : null,
         pk: str(s.pk),
+        viewersIn,
+        viewersMax,
       };
     }
   }

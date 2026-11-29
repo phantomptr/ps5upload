@@ -16,9 +16,9 @@
 import type { Via } from "./room";
 import { ROOM_CAPS, ROOM_PROTO } from "./rooms";
 
-export type KnockNo = "no" | "full" | "locked" | "password" | "locked_out" | "host_away" | "not_listed" | "old" | "name_taken" | "closed" | "not_playing";
+export type KnockNo = "no" | "full" | "locked" | "password" | "locked_out" | "host_away" | "not_listed" | "old" | "name_taken" | "closed" | "not_playing" | "no_viewers";
 
-const NOS: readonly KnockNo[] = ["no", "full", "locked", "password", "locked_out", "host_away", "not_listed", "old", "name_taken", "closed", "not_playing"];
+const NOS: readonly KnockNo[] = ["no", "full", "locked", "password", "locked_out", "host_away", "not_listed", "old", "name_taken", "closed", "not_playing", "no_viewers"];
 
 /** The host's answers to a knock. */
 export type KnockReply =
@@ -71,8 +71,10 @@ export function readKnockReply(data: unknown): KnockReply | null {
 }
 
 /** The first knock signal: who asks and how they found the room. */
-export function knockHello(o: { via: Via; name: string; device: string; client: string; ver: string }): Record<string, unknown> {
-  return { knock: { via: o.via, name: o.name, device: o.device, client: o.client, ver: o.ver, proto: ROOM_PROTO, caps: [...ROOM_CAPS] } };
+export function knockHello(o: { via: Via; name: string; device: string; client: string; ver: string; role?: "viewer" }): Record<string, unknown> {
+  return {
+    knock: { via: o.via, name: o.name, device: o.device, client: o.client, ver: o.ver, proto: ROOM_PROTO, caps: [...ROOM_CAPS], ...(o.role ? { role: o.role } : {}) },
+  };
 }
 
 /** A knock on a room's lobby: the first signal, what it seals, and (a knock that shows a friend
@@ -98,8 +100,10 @@ export function knockPlan(o: {
   pk: string | null;
   /** The host said the pass is not theirs any more. */
   dropPass?: (pass: string) => void;
+  /** Ask to watch, not to play (a room whose card lists `"viewers"`). */
+  role?: "viewer";
 }): KnockPlan {
-  const who = { name: o.name, device: o.device, client: o.client, ver: o.ver };
+  const who = { name: o.name, device: o.device, client: o.client, ver: o.ver, ...(o.role ? { role: o.role } : {}) };
   const pw: KnockSecret | null = o.password ? { pw: o.password } : null;
   const plain = (via: Via): KnockPlan => ({ hello: knockHello({ via, ...who }), secret: pw, pk: o.pk });
   if (!o.pass || (o.via !== "friends" && o.via !== "again")) return plain(o.via === "again" ? "friends" : o.via);

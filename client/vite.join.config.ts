@@ -45,7 +45,11 @@ import { pageCss } from "./vite.pageCss";
 // sees "Played with you before" for a browser guest too; about 2.8 KiB, no new words.
 // 912 (904.3 measured): first-use language from the whole device list, and a rejoin that keeps
 // its place in a Play Room (13.0.6); about 3 KiB, no new words.
-const RAW_BUDGET = 912 * 1024;
+// 936 (932.1 measured, was 907.4): viewers in Play Rooms (13.0.8): asking to watch, the viewer's
+// view (paused, moved to a seat, ask for a seat) with its words in 21 languages, about 15 KiB of
+// words and 9 KiB of code. Nothing shared could go: the words are the viewer's own, and one
+// ("The host sees that you'd like a seat") was cut for the shorter "Asked for a seat".
+const RAW_BUDGET = 936 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */
