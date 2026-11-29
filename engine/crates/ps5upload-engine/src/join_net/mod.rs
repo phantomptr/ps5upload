@@ -55,6 +55,7 @@ pub(crate) mod hub;
 pub(crate) mod lobby;
 pub(crate) mod local_signal;
 pub(crate) mod nat;
+pub(crate) mod netcheck;
 pub(crate) mod rtc;
 pub(crate) mod stun;
 
@@ -154,6 +155,10 @@ struct PeerSt {
     /// The selected candidate pair (this engine's socket, the guest's address), from the stats.
     pair: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
     why: Option<&'static str>,
+    /// A connection that could not be made: why, in one word (netcheck::why_failed), and the
+    /// kinds of candidates each side had (counts only, never an address).
+    reason: Option<&'static str>,
+    cands: Option<String>,
     /// What went out to the guest over the last stats second (every byte on the wire), kbit/s.
     sent_kbps: Option<u32>,
     /// `peer_bytes_tx` and its time at the last stats event.
@@ -483,6 +488,10 @@ impl PeerInfo {
                 "rtt_ms": s.rtt_ms,
                 "since_s": now.duration_since(self.started).as_secs(),
                 "why": s.why,
+                // Only for a connection that could not be made: the reason in one word and each
+                // side's candidate kinds (`host lan:1 stun4:1; guest hidden:2`), no address.
+                "reason": s.reason,
+                "cands": s.cands,
                 "link": link,
             })
         })

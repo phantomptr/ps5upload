@@ -634,6 +634,9 @@ async fn publish(ws: &mut super::hub::Ws, card: &mut Card, force: bool) -> Resul
                     jr::with_art(&mut ad, &code);
                 }
             }
+            // How reachable this host is, from the connection check (netcheck.rs): one letter,
+            // left out while it is not known. A guest behind a strict router filters on it.
+            super::netcheck::card_net(&mut ad, super::netcheck::tier_now());
             if let Some((held, until)) = &card.held {
                 let still = *held == ad && until.is_none_or(|t| t > now);
                 if still {
@@ -795,6 +798,15 @@ fn on_signal(
                 sdp: field("sdp"),
                 signal: sig.clone(),
             });
+            // The guest's own word for its network (netcheck's letter), when its offer has one.
+            let net = field("net");
+            if !net.is_empty() && net.len() <= 2 {
+                let _ = cmd.send(Cmd::PeerNet {
+                    room: room.to_string(),
+                    gid: gid.to_string(),
+                    net,
+                });
+            }
         }
         "candidate" => {
             let _ = cmd.send(Cmd::Remote {

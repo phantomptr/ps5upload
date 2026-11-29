@@ -391,6 +391,18 @@ pub struct Card {
     pub pk: Option<String>,
     /// The game's cover as a blur code (opaque here), with the short id the list carries.
     pub art: Option<Art>,
+    /// How reachable the host's network is, as its own engine's connection check found it: `o`
+    /// (a port is open), `m` (hole punching works with most guests) or `s` (strict). None: not
+    /// said (an engine before 13.0.8, or one that has not checked yet).
+    pub net: Option<&'static str>,
+}
+
+/// The host network words a card may carry ([`Card::net`]).
+pub const NETS: [&str; 3] = ["o", "m", "s"];
+
+/// A card's or a list query's `net`: one of [`NETS`], else none.
+pub fn valid_net(s: &str) -> Option<&'static str> {
+    NETS.iter().find(|n| **n == s).copied()
 }
 
 /// A cover blur code as its host sent it, and its id.
@@ -578,6 +590,8 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }),
         _ => None,
     };
+    // The host's network word is an extra too: anything but one of the three letters is dropped.
+    let net = text("net").and_then(valid_net);
     Ok(Card {
         listed,
         locked,
@@ -594,6 +608,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         region,
         pk,
         art,
+        net,
     })
 }
 
@@ -1570,6 +1585,9 @@ pub struct ListQuery {
     pub near: bool,
     pub me: Option<Region>,
     pub page: usize,
+    /// Only rooms whose host said this network word (`net=o`: an open port, for a viewer behind
+    /// a strict router). Rooms that said none are left out.
+    pub net: Option<&'static str>,
 }
 
 fn pct_decode(s: &str) -> String {
@@ -1638,6 +1656,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
             "region" => l.region = Region::parse(&v),
             "me" => l.me = Region::parse(&v),
             "page" => l.page = v.parse().unwrap_or(0),
+            "net" => l.net = valid_net(&v),
             _ => {}
         }
     }
@@ -1646,7 +1665,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
 
 fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
     format!(
-        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
         q.sort,
         q.game.as_deref().unwrap_or(""),
         q.free as u8,
@@ -1656,7 +1675,8 @@ fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
         q.region.map(Region::as_str).unwrap_or(""),
         q.near as u8,
         viewer.map(Region::as_str).unwrap_or(""),
-        q.page
+        q.page,
+        q.net.unwrap_or("")
     )
 }
 
@@ -1688,6 +1708,7 @@ fn build_list(
                 && !c.tags.contains(&k.tag)
                 && (!q.free || k.slots.0 < k.slots.1)
                 && (!q.nopw || !k.pw)
+                && (q.net.is_none() || k.net == q.net)
                 && compatible(a)
                 && (q.lang.is_none() || k.lang == q.lang)
                 && (q.region.is_none() || a.region == q.region)
@@ -1777,6 +1798,10 @@ fn build_list(
         // Only the id: the code itself is asked for once per game (`/rooms/art`).
         if let Some(art) = &k.art {
             e.insert("art".into(), json!(art.id));
+        }
+        // The host's network word, one letter (10 bytes with its key), when its engine said one.
+        if let Some(n) = k.net {
+            e.insert("net".into(), json!(n));
         }
         e.insert(
             "age_s".into(),
@@ -2412,6 +2437,48 @@ mod tests {
                "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview"],
                "slots": [1, 4], "pw": true, "lang": "en", "region": "eu-west",
                "pk": "A".repeat(44)})
+    }
+
+    #[test]
+    fn a_host_network_word_is_one_letter_or_dropped_never_a_reason_to_refuse() {
+        for n in NETS {
+            let mut c = card();
+            c["net"] = json!(n);
+            assert_eq!(parse_card(&c, &[]).unwrap().net, Some(n));
+        }
+        // An older engine sends none.
+        assert_eq!(parse_card(&card(), &[]).unwrap().net, None);
+        // Anything else is dropped; the card stays.
+        for bad in [
+            json!(""),
+            json!("O"),
+            json!("open"),
+            json!("x"),
+            json!("o "),
+            json!("<b>"),
+            json!(1),
+            json!(true),
+            json!(null),
+            json!(["o"]),
+            json!({"t": "o"}),
+        ] {
+            let mut c = card();
+            c["net"] = bad.clone();
+            let k = parse_card(&c, &[]).unwrap_or_else(|e| panic!("{bad}: refused ({e})"));
+            assert_eq!(k.net, None, "{bad}");
+            assert_eq!(k.name, "Couch chaos");
+        }
+        // The list's filter takes the same three letters and nothing else.
+        assert_eq!(parse_list_query("net=o").net, Some("o"));
+        assert_eq!(parse_list_query("net=s&free=1").net, Some("s"));
+        assert_eq!(parse_list_query("net=open").net, None);
+        assert_eq!(parse_list_query("net=").net, None);
+        assert_eq!(parse_list_query("free=1").net, None);
+        // A filtered list is cached apart from the plain one.
+        assert_ne!(
+            list_key(&parse_list_query("net=o"), None),
+            list_key(&parse_list_query(""), None)
+        );
     }
 
     #[test]

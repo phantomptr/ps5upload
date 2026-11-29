@@ -1410,3 +1410,65 @@ async fn logs_and_metrics_never_hold_addresses_or_names() {
         assert!(!all.contains(bad), "{bad} in logs/metrics");
     }
 }
+
+// ── The host's network word (`net`, 13.0.8) ─────────────────────────────────────────────────────
+
+/// A card may say how reachable its host is in one letter; the list passes it on (10 bytes) and
+/// filters on it; a card without one, or with something else there, is listed as before.
+#[tokio::test]
+async fn the_list_carries_the_hosts_network_letter_and_filters_on_it() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(50);
+    let t = start(c).await;
+    let with = |name: &str, net: Value| {
+        let mut c = card(name);
+        c["net"] = net;
+        c
+    };
+    let (_h1, open) = listed(&t, 1, &ip(1), with("Open room", json!("o"))).await;
+    let (_h2, moderate) = listed(&t, 2, &ip(2), with("Moderate room", json!("m"))).await;
+    let (_h3, strict) = listed(&t, 3, &ip(3), with("Strict room", json!("s"))).await;
+    // An older engine (no word), and one that sends something that is not a word.
+    let (_h4, old) = listed(&t, 4, &ip(4), card("Older room")).await;
+    let (_h5, odd) = listed(&t, 5, &ip(5), with("Odd room", json!("<b>open</b>"))).await;
+
+    let l = get(&t, "/rooms", &ip(50)).await;
+    assert_eq!(l.status, 200);
+    assert!(!l.body.contains("<b>"), "{}", l.body);
+    let rooms = l.json()["rooms"].as_array().unwrap().clone();
+    assert_eq!(rooms.len(), 5);
+    let of = |r: &str| {
+        rooms
+            .iter()
+            .find(|x| x["room"] == r)
+            .unwrap_or_else(|| panic!("{r} listed"))
+            .clone()
+    };
+    assert_eq!(of(&open)["net"], json!("o"));
+    assert_eq!(of(&moderate)["net"], json!("m"));
+    assert_eq!(of(&strict)["net"], json!("s"));
+    assert!(of(&old).get("net").is_none());
+    assert!(of(&odd).get("net").is_none());
+    // Exactly 10 more bytes for a room that says it: `"net":"o",`.
+    let said = of(&open).to_string().len();
+    let mut plain = of(&open);
+    plain.as_object_mut().unwrap().remove("net");
+    assert_eq!(said - plain.to_string().len(), 10);
+
+    // "Works with my connection": only the hosts that said open; a room that said nothing is
+    // not known to be open, so it is left out.
+    let only = get(&t, "/rooms?net=o", &ip(50)).await;
+    let ids: Vec<String> = only.json()["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["room"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, vec![open.clone()]);
+    // A value that is not a word filters nothing.
+    let junk = get(&t, "/rooms?net=zzz", &ip(50)).await;
+    assert_eq!(junk.json()["rooms"].as_array().unwrap().len(), 5);
+    // The friends lookup is as it was: no network word there.
+    let s = get(&t, &format!("/rooms/status?r={open}"), &ip(50)).await;
+    assert!(!s.body.contains("\"net\""), "{}", s.body);
+}

@@ -16,7 +16,15 @@
 //! `no_direct` (answered, but ICE did not connect within [`TRY_FOR`]), `mismatch` (the answer's
 //! certificate is not `fp`'s), `offer` (the host's engine refused the offer, or its answer could not
 //! be taken), `busy` (this engine's bridge limits). Before "open" nothing else from the app is read
-//! (its close ends the try).
+//! (its close ends the try). A `no_direct` carries `"reason"` too: why the two networks could not
+//! meet, in one word (netcheck.rs `why_failed`: `both_strict`, `guest_udp`, `host_firewall` …).
+//!
+//! **This side's router.** A browser cannot ask its router for a port; this engine can. While a
+//! bridge tries and for as long as its game lasts, the engine asks this network's router (UPnP,
+//! then PCP / NAT-PMP: nat.rs) for the bridge's own UDP port and offers the mapped address to the
+//! host as one more candidate, so a host behind a strict router is reached when this side's
+//! router can open a port. The mapping is renewed at half its lease and removed when the bridge
+//! ends (and when the engine stops). Off with "Open a port on my router" in the settings.
 //!
 //! **v2: a Play Room's lobby** (Rooms, Friends, Play again over the internet):
 //! `{"bridge":{"v":2,"lobby":"<22 base64url>","knock":{"via","name","device"?,"client"?,"ver"?,
@@ -66,7 +74,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
 use super::chunk::{self, Piece, Reassembler};
-use super::{hub, rtc, stun, Kind};
+use super::{hub, nat, netcheck, rtc, stun, Kind};
 
 /// The app's first message must come this soon.
 pub(crate) const FIRST_WAIT: Duration = Duration::from_secs(10);
@@ -229,6 +237,16 @@ pub(crate) fn sdp_fingerprint(sdp: &str) -> Option<String> {
     found
 }
 
+/// The offer as it is signalled: with this side's word for its network (netcheck's letter) when
+/// the connection check has run, so the host can say why a connection could not be made.
+fn offer_json(sdp: &str) -> serde_json::Value {
+    let mut v = serde_json::json!({"type": "offer", "sdp": sdp});
+    if let Some(l) = netcheck::tier_now().letter() {
+        v["net"] = l.into();
+    }
+    v
+}
+
 /// The `a=mid:` of an SDP's first section (the data channel's, in a data-only offer).
 fn first_mid(sdp: &str) -> String {
     sdp.lines()
@@ -288,6 +306,8 @@ impl Drop for Slot {
 pub(crate) struct Conf {
     pub hub_url: String,
     pub stun: Vec<String>,
+    /// Ask this network's router for the bridge's port (Settings::upnp).
+    pub upnp: bool,
 }
 
 /// The tests' hub and STUN servers, in place of the settings (which other tests change).
@@ -304,6 +324,7 @@ impl Conf {
         Conf {
             hub_url: s.hub_url,
             stun: s.stun,
+            upnp: s.upnp,
         }
     }
 }
@@ -475,6 +496,10 @@ async fn session(ws: WebSocket, ip: IpAddr, allowed: bool, conf: Conf) {
     let mut b = match Bridge::connect(&ask, &conf, &mut app_rx, &app).await {
         Ok(b) => b,
         Err(Fail::Why(why)) => return refuse(app, why).await,
+        Err(Fail::NoDirect(reason)) => {
+            app.say(serde_json::json!({"bridge": "failed", "why": "no_direct", "reason": reason}));
+            return app.finish().await;
+        }
         Err(Fail::Gone) => {
             crate::log_at!(
                 Debug,
@@ -508,6 +533,8 @@ async fn session(ws: WebSocket, ip: IpAddr, allowed: bool, conf: Conf) {
 enum Fail {
     /// Said to the app.
     Why(&'static str),
+    /// `no_direct` after the host answered, with the reason the two networks could not meet.
+    NoDirect(&'static str),
     /// The app closed its socket.
     Gone,
 }
@@ -625,6 +652,26 @@ struct Bridge {
     /// The open's ping: its 8 bytes and when it went.
     ping: Option<([u8; 8], Instant)>,
     rtt_ms: Option<u32>,
+    /// This network's router is kept open for the bridge's port while this lives (nat::keep ends
+    /// and removes the mapping when it is dropped), and what the router mapped arrives here.
+    _mapping: Option<tokio::sync::watch::Sender<bool>>,
+    mapped_rx: mpsc::UnboundedReceiver<(SocketAddr, SocketAddr)>,
+    /// The kinds of candidates each side had (counts only) and the host's word for its network:
+    /// what a connection that could not be made is explained with.
+    own: netcheck::Kinds,
+    theirs: netcheck::Kinds,
+    host_tier: netcheck::Tier,
+}
+
+/// What the last bridge offered the host (tests).
+#[cfg(test)]
+pub(crate) static LAST_OWN_KINDS: Mutex<Option<netcheck::Kinds>> = Mutex::new(None);
+
+#[cfg(test)]
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        *LAST_OWN_KINDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.own);
+    }
 }
 
 async fn read_socket(i: usize, s: Arc<UdpSocket>, tx: mpsc::Sender<(usize, SocketAddr, Vec<u8>)>) {
@@ -763,6 +810,38 @@ impl Bridge {
         rtc::game_ice(&mut cfg);
         let mut peer = cfg.build(Instant::now());
         rtc::add_host_candidates(&mut peer, socks.iter().map(|s| s.1));
+        let mut own = netcheck::Kinds::default();
+        for (_, a) in &socks {
+            if let Ok(c) = Candidate::host(*a, "udp") {
+                own.note(&c, false);
+            }
+        }
+        // This network's router, asked for the bridge's own port for as long as the bridge lives.
+        let (mapped_tx, mapped_rx) = mpsc::unbounded_channel();
+        let v4 = socks
+            .iter()
+            .map(|s| s.1)
+            .find(|a| a.is_ipv4() && rtc::reach_rank(a.ip()) != 1);
+        let v6: Vec<SocketAddr> = socks
+            .iter()
+            .map(|s| s.1)
+            .filter(|a| a.is_ipv6() && !rtc::outside_shared(a.ip()))
+            .collect();
+        let _mapping = match (conf.upnp, rtc::nat_search()) {
+            (true, Some(search)) if v4.is_some() || !v6.is_empty() => {
+                let (want, rx) = tokio::sync::watch::channel(true);
+                tokio::spawn(nat::keep(v4, v6, search, rx, move |c| {
+                    if let nat::Change::Mapped {
+                        external, local, ..
+                    } = c
+                    {
+                        let _ = mapped_tx.send((external, local));
+                    }
+                }));
+                Some(want)
+            }
+            _ => None,
+        };
         let mut api = peer.sdp_api();
         api.add_channel(Kind::Join.label().into());
         let Some((offer, pending)) = api.apply() else {
@@ -796,6 +875,11 @@ impl Bridge {
             broken: None,
             ping: None,
             rtt_ms: None,
+            _mapping,
+            mapped_rx,
+            own,
+            theirs: netcheck::Kinds::default(),
+            host_tier: netcheck::Tier::Unknown,
         };
 
         let deadline = tokio::time::Instant::now() + TRY_FOR;
@@ -864,7 +948,11 @@ impl Bridge {
                 return Err(Fail::Why("no_direct"));
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(Fail::Why(if answered { "no_direct" } else { "hub" }));
+                return Err(if answered {
+                    Fail::NoDirect(self.why_not())
+                } else {
+                    Fail::Why("hub")
+                });
             }
             tokio::select! {
                 m = hub.next() => match m {
@@ -880,7 +968,7 @@ impl Bridge {
                                 hub.signal(serde_json::json!({"knock": ask.knock.clone().unwrap_or_default()})).await;
                             }
                             "joined" if !offer_sent => {
-                                hub.signal(serde_json::json!({"type": "offer", "sdp": offer})).await;
+                                hub.signal(offer_json(offer)).await;
                                 offer_sent = true;
                                 for c in own_early.drain(..) {
                                     hub.signal(c).await;
@@ -921,7 +1009,7 @@ impl Bridge {
                                         app.say(d);
                                         knocking = false;
                                         deadline = tokio::time::Instant::now() + TRY_FOR;
-                                        hub.signal(serde_json::json!({"type": "offer", "sdp": offer})).await;
+                                        hub.signal(offer_json(offer)).await;
                                         offer_sent = true;
                                         for c in own_early.drain(..) {
                                             hub.signal(c).await;
@@ -951,13 +1039,17 @@ impl Bridge {
                                             return Err(Fail::Why("offer"));
                                         }
                                         answered = true;
+                                        self.theirs = netcheck::Kinds::of_sdp(&sdp);
+                                        self.host_tier = netcheck::Tier::from_letter(&field("net"));
                                         for c in early_remote.drain(..) {
+                                            self.theirs.note(&c, false);
                                             self.rtc.add_remote_candidate(c);
                                         }
                                     }
                                     "candidate" => {
                                         if let Some(c) = remote_candidate(&field("candidate")) {
                                             if answered {
+                                                self.theirs.note(&c, false);
                                                 self.rtc.add_remote_candidate(c);
                                             } else if early_remote.len() < EARLY_MAX {
                                                 early_remote.push(c);
@@ -995,6 +1087,7 @@ impl Bridge {
                 p = self.pkt_rx.recv() => match p {
                     Some((i, from, data)) => {
                         if let Some(c) = self.on_packet(i, from, data) {
+                            self.own.note(&c, false);
                             if trickled.len() < TRICKLE_MAX && trickled.insert(c.addr()) {
                                 let data = serde_json::json!({
                                     "type": "candidate",
@@ -1011,11 +1104,65 @@ impl Bridge {
                     }
                     None => return Err(Fail::Why("no_direct")),
                 },
+                // This network's router opened the bridge's port: one more address for the host
+                // to try (the way in when the host's own router is strict).
+                Some((external, base)) = self.mapped_rx.recv() => {
+                    let c = Candidate::server_reflexive(external, base, "udp")
+                        .ok()
+                        .and_then(|c| self.rtc.add_local_candidate(c).cloned());
+                    if let Some(c) = c {
+                        self.own.note(&c, true);
+                        if trickled.len() < TRICKLE_MAX && trickled.insert(c.addr()) {
+                            let data = serde_json::json!({
+                                "type": "candidate",
+                                "candidate": c.to_sdp_string(),
+                                "sdpMid": mid,
+                            });
+                            if offer_sent {
+                                hub.signal(data).await;
+                            } else {
+                                own_early.push(data);
+                            }
+                        }
+                    }
+                },
                 _ = app_gone(app_rx) => return Err(Fail::Gone),
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(next).min(deadline)) => {}
             }
             self.tick();
         }
+    }
+
+    /// Why no pair worked (netcheck::why_failed), with a log line of each side's candidate kinds
+    /// (counts and words only: a bug report is posted in public).
+    fn why_not(&self) -> &'static str {
+        let mine = netcheck::tier_now();
+        let reason = netcheck::why_failed(
+            netcheck::Side {
+                tier: self.host_tier,
+                outside: self.theirs.outside(),
+            },
+            netcheck::Side {
+                // A port this router opened for the bridge makes this side open, whatever the
+                // check said before.
+                tier: if self.own.router > 0 {
+                    netcheck::Tier::Open
+                } else {
+                    mine
+                },
+                outside: self.own.outside(),
+            },
+            None,
+        );
+        crate::log_at!(
+            Info,
+            "together",
+            "join bridge: could not connect: {reason} (this side {}, {mine:?}; the host {}, {:?})",
+            self.own.words(),
+            self.theirs.words(),
+            self.host_tier
+        );
+        reason
     }
 
     /// The open's ping: the round trip to the host's engine (it answers a guest's ping at once,
@@ -1625,6 +1772,7 @@ mod tests {
         *TEST_CONF.lock().unwrap() = Some(Conf {
             hub_url: hub_url.clone(),
             stun: vec![stun.to_string()],
+            upnp: true,
         });
 
         // The host: an internet room on the hub; the test holds its peers' session ends.
@@ -1772,5 +1920,137 @@ mod tests {
         *TEST_CONF.lock().unwrap() = None;
         drop(room);
         hub.shutdown();
+    }
+
+    /// The guest's side asks its own router too: the bridge's port is mapped while it tries and
+    /// plays, the mapped address is offered to the host as one more candidate, and the mapping is
+    /// taken off the router when the app leaves. With the setting off, the router is never asked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_bridge_maps_its_own_port_offers_it_and_removes_it_when_the_app_leaves() {
+        let _turn = TURN.lock().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hub = ps5upload_hub::Hub::start_on(
+            ps5upload_hub::Config::default(),
+            Arc::new(|_: &str| {}),
+            listener,
+            None,
+        )
+        .await
+        .unwrap();
+        let hub_url = format!("ws://{}/ws", hub.http_addr);
+        let stun = fake_stun("203.0.113.5:40000".parse().unwrap()).await;
+        let igd = nat::tests::FakeIgd::start("198.51.100.7").await;
+        *rtc::TEST_NAT.lock().unwrap() = Some(nat::Search {
+            ssdp: igd.ssdp,
+            pmp: false,
+        });
+        let conf = |upnp| Conf {
+            hub_url: hub_url.clone(),
+            stun: vec![stun.to_string()],
+            upnp,
+        };
+        *TEST_CONF.lock().unwrap() = Some(conf(true));
+
+        let room = hub::Room::start(Kind::Join, Box::new(|| true), hub_url.clone()).unwrap();
+        let id = room.id();
+        let mut sessions = rtc::hold_room(&id);
+        until("hosted", || room.json("K", None, None)["state"] == "hosted").await;
+        let url = serve().await;
+        let fp = super::super::fingerprint().unwrap();
+        // The host's own port (its engine asks the same fake router while its room is open).
+        let host_port = rtc::NET_PORT.load(Ordering::Relaxed);
+        let bridge_adds = |calls: &[String]| -> Vec<String> {
+            calls
+                .iter()
+                .filter(|c| {
+                    c.starts_with("add UDP ") && !c.starts_with(&format!("add UDP {host_port} "))
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut ps5 = app(
+            &url,
+            serde_json::json!({"bridge": {"v": 1, "room": id, "fp": fp}}),
+        )
+        .await;
+        assert_eq!(
+            app_text(&mut ps5).await,
+            serde_json::json!({"bridge": "connecting"})
+        );
+        assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+        let _host = tokio::time::timeout(Duration::from_secs(10), sessions.recv())
+            .await
+            .expect("the host's channel opened")
+            .unwrap();
+        // The router is asked while the bridge connects: its port is there soon after the open.
+        until("the bridge's port on the router", || {
+            bridge_adds(&igd.calls()).len() == 1
+        })
+        .await;
+        let add = bridge_adds(&igd.calls()).remove(0);
+        let port: u16 = add.split(' ').nth(2).unwrap().parse().unwrap();
+        assert!(
+            add.ends_with(&format!("127.0.0.1:{port} lease={}", nat::LEASE.as_secs())),
+            "the bridge's own UDP port, with a lease: {add}"
+        );
+        assert_ne!(port, host_port);
+        assert!(
+            !igd.calls().contains(&format!("delete UDP {port}")),
+            "kept while the game lasts"
+        );
+
+        // The app leaves: the mapping goes with the bridge.
+        ps5.close(None).await.unwrap();
+        until("the bridge gone", || count() == 0).await;
+        until("the mapping removed", || {
+            igd.calls().contains(&format!("delete UDP {port}"))
+        })
+        .await;
+        // What the bridge offered: its own addresses, what STUN saw, and the router's port
+        // (counts only: no address is kept).
+        let own = LAST_OWN_KINDS.lock().unwrap().unwrap();
+        assert_eq!(own.router, 1, "{own:?}");
+        assert!(own.outside(), "{own:?}");
+
+        // "Open a port on my router" off: this side's router is never asked.
+        let before = bridge_adds(&igd.calls()).len();
+        *TEST_CONF.lock().unwrap() = Some(conf(false));
+        let mut ps5 = app(
+            &url,
+            serde_json::json!({"bridge": {"v": 1, "room": id, "fp": fp}}),
+        )
+        .await;
+        assert_eq!(
+            app_text(&mut ps5).await,
+            serde_json::json!({"bridge": "connecting"})
+        );
+        assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        ps5.close(None).await.unwrap();
+        until("the bridge gone", || count() == 0).await;
+        assert_eq!(bridge_adds(&igd.calls()).len(), before);
+        assert_eq!(LAST_OWN_KINDS.lock().unwrap().unwrap().router, 0);
+
+        rtc::release_room(&id);
+        *TEST_CONF.lock().unwrap() = None;
+        *rtc::TEST_NAT.lock().unwrap() = None;
+        drop(room);
+        hub.shutdown();
+    }
+
+    #[test]
+    fn the_offer_says_this_sides_word_only_once_it_is_known() {
+        netcheck::set_last(None);
+        assert_eq!(
+            offer_json("v=0"),
+            serde_json::json!({"type": "offer", "sdp": "v=0"})
+        );
+        netcheck::set_last(Some(netcheck::Tier::Strict));
+        assert_eq!(
+            offer_json("v=0"),
+            serde_json::json!({"type": "offer", "sdp": "v=0", "net": "s"})
+        );
+        netcheck::set_last(None);
     }
 }

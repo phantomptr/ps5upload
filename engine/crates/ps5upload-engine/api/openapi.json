@@ -28184,6 +28184,51 @@
         }
       }
     },
+    "/api/join/netcheck": {
+      "get": {
+        "description": "`GET /api/join/netcheck?run=1`: Play Rooms' connection check, for friends on other networks\n(this computer only). Answers the last report: `{\"ran\": true, \"age_s\": n, \"tier\": \"open\" |\n\"moderate\" | \"strict\" | \"unknown\", \"open_by\", \"tell\", \"stun\", \"router\", \"ipv6\", \"firewall\",\n\"port\", \"room_open\"}`, or `{\"ran\": false}` before the first check. With `run=1` it checks first.\nRead-only: nothing is changed on the router or the computer, and no address is in the answer.",
+        "parameters": [
+          {
+            "description": "`1`: run the check now (a few seconds) and answer its report.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Play Rooms' connection check, for friends on other networks (this computer only)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/join/open": {
       "post": {
         "description": "`POST /api/join/open {addr}`: open Play Together for the session being played on `addr`,\nwith an invite ready (409 `not_playing` when none runs, with what the engine found instead:\n`asked`, `streaming` (the console it is streaming, or null) and `stopping`; 409 `old_helper`\nwhen the helper has\nno guest controllers: \"Update the helper to play together\"; 502 when the console does not\nanswer). Opening an open one changes nothing, also while its host's stream restarts (a new\nbitrate from the panel's \"Lower to\", #720): the party waits [`HOST_RESTART_WINDOW`] for them,\nso the panel opened again before the new session is up gets that party, not `not_playing`.\n(Nearby apps learn of it from the host app's mesh presence, which the app publishes from\n`GET /api/join`.)",
