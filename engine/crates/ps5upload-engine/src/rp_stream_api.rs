@@ -364,6 +364,96 @@ struct Live {
     /// The regist key (hex) the session was started with: which paired PS5 user it signed in
     /// (consoles_api's `rp_users`). Never shown or logged; `user_name` names it.
     regist_hex: std::sync::OnceLock<String>,
+    /// What the console sent for the controller's effects, and what of it the page never got.
+    pad_fx: PadFeedback,
+}
+
+/// The controller effects the console sent this session (rumble, light bar, adaptive triggers,
+/// its effect strength settings, haptics) and the ones that did not go to the page (its picture
+/// off here, or its queue full), for a bug report (#1009, #1013). Beside the page's own counts it
+/// says where effects stopped: the console sending none, the engine not passing them on, or the
+/// console's own settings (`haptics_setting` / `triggers_setting` "off": the pad is asked to do
+/// nothing with what comes).
+#[derive(Default)]
+struct PadFeedback {
+    rumble: AtomicU64,
+    light: AtomicU64,
+    /// The last light-bar colour, 0xRRGGBB, with bit 24 set once one came.
+    light_rgb: std::sync::atomic::AtomicU32,
+    triggers: AtomicU64,
+    /// Trigger effects with either trigger not free (`trigger_off`).
+    triggers_engaged: AtomicU64,
+    /// Pad infos with new effect strengths, and the last (haptics << 8 | triggers), bit 16 set
+    /// once one came.
+    intensity: AtomicU64,
+    intensity_last: std::sync::atomic::AtomicU32,
+    haptics: AtomicU64,
+    /// Effects not sent to the page: its picture is off here, no page attached, or its queue
+    /// was full.
+    not_sent_picture_off: AtomicU64,
+    not_sent_no_page: AtomicU64,
+    not_sent_queue_full: AtomicU64,
+}
+
+/// A trigger effect mode that leaves the trigger free (0x05 off, 0x00 no effect).
+fn trigger_off(mode: u8) -> bool {
+    matches!(mode, 0x00 | 0x05)
+}
+
+/// The console's effect strength setting by name, as its pad info gives it.
+fn effect_setting(v: u32) -> &'static str {
+    match v {
+        0 => "off",
+        1 => "strong",
+        2 => "medium",
+        3 => "weak",
+        _ => "unknown",
+    }
+}
+
+impl PadFeedback {
+    fn add(c: &AtomicU64) {
+        c.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// An effect for the page, counted when it does not go: the picture is off here, no page is
+    /// attached, or the page's queue was full.
+    fn to_page(&self, live: &Live, m: Message) {
+        if live.picture_off() {
+            Self::add(&self.not_sent_picture_off);
+        } else {
+            match live.ctl() {
+                None => Self::add(&self.not_sent_no_page),
+                Some(tx) => {
+                    if tx.try_send(m).is_err() {
+                        Self::add(&self.not_sent_queue_full);
+                    }
+                }
+            }
+        }
+    }
+
+    fn json(&self) -> serde_json::Value {
+        let get = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let rgb = self.light_rgb.load(Ordering::Relaxed);
+        let i = self.intensity_last.load(Ordering::Relaxed);
+        let set = i & 0x1_0000 != 0;
+        serde_json::json!({
+            "rumble": get(&self.rumble),
+            "light": get(&self.light),
+            "light_last": (rgb & 0x100_0000 != 0)
+                .then_some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]),
+            "triggers": get(&self.triggers),
+            "triggers_engaged": get(&self.triggers_engaged),
+            "intensity": get(&self.intensity),
+            "haptics_setting": set.then_some(effect_setting((i >> 8) & 0xff)),
+            "triggers_setting": set.then_some(effect_setting(i & 0xff)),
+            "haptics": get(&self.haptics),
+            "not_sent_picture_off": get(&self.not_sent_picture_off),
+            "not_sent_no_page": get(&self.not_sent_no_page),
+            "not_sent_queue_full": get(&self.not_sent_queue_full),
+        })
+    }
 }
 
 /// A watcher's queue. `need_key`: it cannot use a frame until the next keyframe (it just
@@ -668,6 +758,7 @@ pub(crate) fn diag_summary() -> serde_json::Value {
             "replay_on": l.replay.lock().map(|g| g.is_some()).unwrap_or(false),
             "live_feed_readers": l.feed.readers(),
             "passcode_waiting": l.passcode_ask.lock().map(|g| g.is_some()).unwrap_or(false),
+            "pad_feedback": l.pad_fx.json(),
         })
     });
     serde_json::json!({
@@ -1352,6 +1443,7 @@ impl Live {
             auto: Default::default(),
             feed: Arc::new(live_feed::LiveFeed::new(hevc)),
             regist_hex: std::sync::OnceLock::new(),
+            pad_fx: PadFeedback::default(),
         }
     }
 
@@ -1937,39 +2029,65 @@ impl StreamSink for Sink {
         true
     }
     fn rumble(&mut self, left: u8, right: u8) {
+        let fx = &self.live.pad_fx;
+        PadFeedback::add(&fx.rumble);
         let v = serde_json::json!({"rumble": [left, right]});
         crate::pad_link::broadcast(&v.to_string());
         crate::join::stream_rumble(&self.live.host, left, right);
-        if !self.live.picture_off() {
-            self.live.send_ctl(text(v));
-        }
+        fx.to_page(&self.live, text(v));
     }
     fn light_bar(&mut self, rgb: [u8; 3]) {
+        let fx = &self.live.pad_fx;
+        PadFeedback::add(&fx.light);
+        fx.light_rgb.store(
+            0x100_0000 | u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]),
+            Ordering::Relaxed,
+        );
         let v = serde_json::json!({"light": rgb});
         crate::pad_link::broadcast(&v.to_string());
         self.live.send_ctl(text(v));
     }
     fn trigger_effects(&mut self, left: (u8, [u8; 10]), right: (u8, [u8; 10])) {
+        let fx = &self.live.pad_fx;
+        PadFeedback::add(&fx.triggers);
+        if !trigger_off(left.0) || !trigger_off(right.0) {
+            PadFeedback::add(&fx.triggers_engaged);
+        }
         let side = |(mode, p): (u8, [u8; 10])| {
             let mut v = vec![mode];
             v.extend_from_slice(&p);
             v
         };
-        if !self.live.picture_off() {
-            self.live.send_ctl(text(
-                serde_json::json!({"triggers": {"left": side(left), "right": side(right)}}),
-            ));
-        }
+        fx.to_page(
+            &self.live,
+            text(serde_json::json!({"triggers": {"left": side(left), "right": side(right)}})),
+        );
     }
     fn dualsense_intensity(&mut self, haptics: u8, triggers: u8) {
+        let fx = &self.live.pad_fx;
+        PadFeedback::add(&fx.intensity);
+        fx.intensity_last.store(
+            0x1_0000 | (u32::from(haptics) << 8) | u32::from(triggers),
+            Ordering::Relaxed,
+        );
+        // Rare (once a session, or when changed on the console): the console's own settings
+        // decide whether the pad does anything with the effects that come.
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: the PS5's controller settings: vibration {}, trigger effects {}",
+            self.live.host,
+            effect_setting(u32::from(haptics)),
+            effect_setting(u32::from(triggers))
+        );
         self.live.send_ctl(text(
             serde_json::json!({"ds_intensity": [haptics, triggers]}),
         ));
     }
     fn haptics(&mut self, pcm: &[u8]) {
-        if !self.live.picture_off() {
-            self.live.send_ctl(bin(KIND_HAPTICS, pcm));
-        }
+        let fx = &self.live.pad_fx;
+        PadFeedback::add(&fx.haptics);
+        fx.to_page(&self.live, bin(KIND_HAPTICS, pcm));
     }
     fn input(&mut self) -> Option<ControllerState> {
         self.live.pad.lock().ok()?.pop_front()
@@ -2446,6 +2564,8 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
                 // Our stop: how long the console took to acknowledge our DISCONNECT (null:
                 // it never did, or the stream ended another way). #720.
                 "bye_acked_ms": rep.disconnect_acked_ms,
+                // The controller effects the console sent, and any the page did not get.
+                "pad_feedback": l.pad_fx.json(),
             }),
             Err(e) => slot_held_status(&l.host, &e).unwrap_or_else(|| error_status(&e)),
         };
@@ -4583,6 +4703,57 @@ mod tests {
         )
         .unwrap();
         assert!(s.dualsense);
+    }
+
+    /// #1009, #1013: what the console sent for the controller, the strengths its settings ask
+    /// for, and every effect that did not go to the page, by why.
+    #[test]
+    fn the_session_counts_the_controller_effects_the_console_sent() {
+        let live = Arc::new(Live::new("h".into(), false, Duration::from_secs(60)));
+        let mut sink = Sink {
+            live: live.clone(),
+            t0: Instant::now(),
+        };
+        // No page yet: the effects go nowhere.
+        sink.haptics(&[0u8; 120]);
+        let (vt, _vr) = mpsc::channel(8);
+        let (ct, mut cr) = mpsc::channel(3);
+        live.attach(vt, ct, false);
+        let _ = take_all(&mut cr);
+        sink.trigger_effects((0x21, [1; 10]), (0x05, [0; 10]));
+        sink.trigger_effects((0x05, [0; 10]), (0x00, [0; 10]));
+        sink.dualsense_intensity(1, 0);
+        sink.light_bar([0, 0, 64]);
+        sink.rumble(10, 20);
+        // The page's queue (3) is full by now: these are dropped.
+        sink.haptics(&[0u8; 120]);
+        sink.haptics(&[0u8; 120]);
+        let _ = take_all(&mut cr);
+        live.page_off.store(true, Ordering::Relaxed);
+        sink.haptics(&[0u8; 120]);
+        sink.trigger_effects((0x26, [2; 10]), (0x26, [2; 10]));
+        let v = live.pad_fx.json();
+        assert_eq!(v["triggers"], 3);
+        assert_eq!(v["triggers_engaged"], 2);
+        assert_eq!(v["haptics"], 4);
+        assert_eq!(v["rumble"], 1);
+        assert_eq!(v["light"], 1);
+        assert_eq!(v["light_last"], serde_json::json!([0, 0, 64]));
+        assert_eq!(v["intensity"], 1);
+        assert_eq!(v["haptics_setting"], "strong");
+        assert_eq!(v["triggers_setting"], "off");
+        assert_eq!(v["not_sent_no_page"], 1);
+        // Two triggers and the strengths filled the queue of 3; rumble and two haptics found it
+        // full (the light bar too, which is not counted: it is no effect on the pad's own).
+        assert_eq!(v["not_sent_queue_full"], 3);
+        assert_eq!(v["not_sent_picture_off"], 2);
+        // A fresh session says nothing came: no settings, no colour.
+        let fresh = Live::new("h".into(), false, Duration::from_secs(60))
+            .pad_fx
+            .json();
+        assert_eq!(fresh["triggers"], 0);
+        assert!(fresh["triggers_setting"].is_null());
+        assert!(fresh["light_last"].is_null());
     }
 
     #[test]

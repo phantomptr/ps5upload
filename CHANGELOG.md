@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play: bug reports say what the PS5 sent your DualSense (#1009, #1013).** For each Remote Play session the report now counts the trigger effects, haptics, rumble and light bar colour the PS5 sent, any that did not reach the app's page and why, and the PS5's own Vibration Intensity and Trigger Effect Intensity settings as it reports them (with these off, the controller is asked to do nothing with what comes). The app's log notes those settings too. This shows whether game effects are missing because the PS5 does not send them or because they get lost on the way.
 - **Linux: Play can use the graphics card from the `.zip` (AppImage) too (#996).** The AppImage carries its own video libraries, and their part that talks to the graphics card could not use the computer's own video driver on most systems (Arch, CachyOS, SteamOS-like PCs, Fedora), so Remote Play's picture was decoded on the processor even with everything installed. The app now uses the computer's own driver library when it has one, so the graphics card's decoder can be used. Set `PS5UPLOAD_SYSTEM_LIBVA=0` to go back to the old way.
   - The bug report now says which decoder really decoded the picture (graphics card or software, and its name), and the app's log says it when the picture starts. Before, it showed "hardware" whenever the graphics card had been asked for, even when the system had none to give.
   - The FAQ entry "Play on Linux decodes without the graphics card" says what to install for your system and how to check.
