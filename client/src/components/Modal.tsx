@@ -154,10 +154,11 @@ export function Modal({
           <header className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] px-6 py-4">
             <h2
               id={titleId}
-              className="flex min-w-0 items-center gap-2 truncate text-base font-semibold tracking-[-0.01em]"
+              className="flex min-w-0 items-center gap-2 text-base font-semibold leading-snug tracking-[-0.01em]"
             >
               {titleIcon}
-              {title}
+              {/* A long title wraps to a second line instead of being cut off mid-word. */}
+              <span className="line-clamp-2 min-w-0 break-words">{title}</span>
             </h2>
             <button
               type="button"
