@@ -8,6 +8,7 @@
 
 mod api;
 mod cheats;
+mod console;
 pub(crate) mod consoles;
 mod convert;
 mod disk;
@@ -111,6 +112,7 @@ fn all() -> &'static [ToolDef] {
             settings::tools(),
             mesh::tools(),
             rp::tools(),
+            console::tools(),
             together::tools(),
             share::tools(),
             notifications::tools(),

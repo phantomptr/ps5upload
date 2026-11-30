@@ -213,6 +213,7 @@ methods! {
     (PADS_LIST, 205, "PADS_LIST"),
     (USBNET, 206, "USBNET"),
     (HOME_RESTART, 207, "HOME_RESTART"),
+    (REG_READ, 208, "REG_READ"),
 }
 
 /// A management call the payload refused.
