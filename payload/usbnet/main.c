@@ -464,8 +464,8 @@ static void watch(long long now, long long *last_poll, int *forwarding, char ip[
 static void run_network(void)
 {
     static const struct vnd_settings joining = {8, 1, 16 * 1024};
-    static const struct vnd_settings serving = {8, 1, VND_TX_BYTES};
-    static const struct vnd_settings serving_linux = {8, 1, VND_LINUX_TX_BYTES};
+    static const struct vnd_settings serving = {VND_MAX_RX, 1, VND_TX_BYTES};
+    static const struct vnd_settings serving_linux = {VND_MAX_RX, 1, VND_LINUX_TX_BYTES};
     char ip[16] = "", sip[16], smask[16], sgw[16];
     long long last_poll = 0, wall = wall_s(), mono = mono_ms();
     int forwarding = 0;
@@ -497,9 +497,12 @@ static void run_network(void)
     g.net_started = 1;
     pthread_mutex_unlock(&g_mu);
     if (net_up(sip, smask, sgw) != 0) say("DHCP did not start");
-    /* One transfer at a time, eight receive transfers: on the console 3.2 Gbit/s up and 3.0 down
-     * (tom-ps5-usbnet's measurement). Linux's aggregate size for the RTL8156B and RTL8157: nothing
-     * larger has been sent to them. */
+    /* One transfer at a time out. In: every receive transfer vnd_open set up (32), not the eight
+     * the first builds kept pending: with eight, the receive thread's lwIP work on one burst left
+     * the chip with every transfer back and none waiting 19 times a second during a 190 MB/s upload
+     * (#986), and the chip counted frames it had nowhere to put ("missed") in every run. All 32 are already opened, so
+     * the console has the buffers; if it still refuses one, vendor.c falls back toward eight.
+     * Linux's aggregate size for the RTL8156B and RTL8157: nothing larger has been sent to them. */
     vnd_configure(g.chip == RTL_8159 ? &serving : &serving_linux);
     fwd_set_down_hook(on_network_down);
     set_state(USBNET_ST_NO_ADDRESS, "");
@@ -511,6 +514,12 @@ static void run_network(void)
         wall = w;
         mono = now;
         watch(now, &last_poll, &forwarding, ip);
+        {
+            struct net_counts net;
+
+            net_counts(&net);
+            __atomic_store_n(&g_perf.net_drops, (uint64_t)net.rx_drops, __ATOMIC_RELAXED);
+        }
         perf_tick(now);
         pthread_mutex_lock(&g_mu);
         if (now - g.last_request_ms > USBNET_HELPER_SILENT_S * 1000LL) {

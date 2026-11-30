@@ -1567,6 +1567,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/usbnet/vendor_regs.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest
 	@echo "✓ the adapter chip's register requests, byte for byte, and its large packet sizes, against a fake chip"
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-Dioctl=usbn_test_ioctl -Dpoll=usbn_test_poll -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest $(PAYLOAD_DIR)/tests/usbnet_vendor_selftest.c \
+		$(PAYLOAD_DIR)/usbnet/vendor.c $(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/usbnet/rtl.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest
+	@echo "✓ the adapter's receive depth: every transfer pending, and back toward eight if the console refuses more (#986)"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \

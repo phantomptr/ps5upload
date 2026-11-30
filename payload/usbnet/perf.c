@@ -71,6 +71,9 @@ void perf_summarize(const struct perf_counts *before, const struct perf_counts *
     out->fwd_read_pct = share(D(fwd_read), D(fwd_alive));
     out->fwd_write_pct = share(D(fwd_write), D(fwd_alive));
     out->fwd_read_kib = per((double)D(fwd_bytes) / 1024.0, (double)D(fwd_reads));
+    out->rx_depth = (unsigned)after->rx_depth;
+    out->ring_avg = per((double)D(ring_waiting), (double)D(ring_reaps));
+    out->drops_s = per((double)D(net_drops), secs);
 }
 
 #undef D
@@ -82,10 +85,12 @@ size_t perf_json(char *out, size_t cap, const struct perf_summary *s, double ago
                      "\"rx_lwip_pct\":%.1f,\"rx_poll_pct\":%.1f,\"rx_nap_pct\":%.1f,\"rx_usb_pct\":%.1f,"
                      "\"naps_s\":%.0f,\"nap_us\":%.1f,\"xfers_s\":%.0f,\"xfer_kib\":%.1f,\"frames_per_xfer\":%.1f,"
                      "\"ring_empty_s\":%.1f,\"batch_max\":%u,\"tx_wait_pct\":%.1f,\"tx_xfers_s\":%.0f,"
-                     "\"fwd_read_pct\":%.1f,\"fwd_write_pct\":%.1f,\"fwd_read_kib\":%.1f}",
+                     "\"fwd_read_pct\":%.1f,\"fwd_write_pct\":%.1f,\"fwd_read_kib\":%.1f,"
+                     "\"rx_depth\":%u,\"ring_avg\":%.1f,\"drops_s\":%.1f}",
                      s->secs, ago_s, s->rx_mb_s, s->fwd_mb_s, s->rx_lwip_pct, s->rx_poll_pct, s->rx_nap_pct, s->rx_usb_pct,
                      s->naps_s, s->nap_us, s->xfers_s, s->xfer_kib, s->frames_per_xfer, s->ring_empty_s, s->batch_max,
-                     s->tx_wait_pct, s->tx_xfers_s, s->fwd_read_pct, s->fwd_write_pct, s->fwd_read_kib);
+                     s->tx_wait_pct, s->tx_xfers_s, s->fwd_read_pct, s->fwd_write_pct, s->fwd_read_kib,
+                     s->rx_depth, s->ring_avg, s->drops_s);
 
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
@@ -96,11 +101,13 @@ size_t perf_line(char *out, size_t cap, const struct perf_summary *s)
     int n = snprintf(out, cap,
                      "%.0f s at %.0f MB/s in, %.0f MB/s to the helper; receive thread: %.0f%% lwIP, %.0f%% USB, %.0f%% in poll, "
                      "%.0f%% napping (%.0f naps/s, %.0f us each)\n"
-                     "USB: %.0f transfers/s of %.1f KiB (%.1f frames), none left waiting %.1f times/s, at most %u at once; "
+                     "USB: %.0f transfers/s of %.1f KiB (%.1f frames), %.1f of %u left waiting on average, none %.1f times/s, "
+                     "at most %u at once, %.1f dropped/s; "
                      "sends waited %.1f%% (%.0f transfers/s); forward: %.0f%% waiting for data, %.0f%% writing to the helper, "
                      "%.0f KiB a read",
                      s->secs, s->rx_mb_s, s->fwd_mb_s, s->rx_lwip_pct, s->rx_usb_pct, s->rx_poll_pct, s->rx_nap_pct, s->naps_s,
-                     s->nap_us, s->xfers_s, s->xfer_kib, s->frames_per_xfer, s->ring_empty_s, s->batch_max, s->tx_wait_pct,
+                     s->nap_us, s->xfers_s, s->xfer_kib, s->frames_per_xfer, s->ring_avg, s->rx_depth, s->ring_empty_s, s->batch_max,
+                     s->drops_s, s->tx_wait_pct,
                      s->tx_xfers_s, s->fwd_read_pct, s->fwd_write_pct, s->fwd_read_kib);
 
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
