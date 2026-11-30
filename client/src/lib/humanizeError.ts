@@ -155,6 +155,12 @@ export function humanizePs5Error(
   // pairing again changes nothing, so the step is on the console.
   if (isPairPending(raw)) return te("err_pair_pending");
 
+  // ─── macOS folder access (#1022) ───────────────────────────────────
+  {
+    const access = macFolderAccess(raw);
+    if (access) return macFolderAccessText(access);
+  }
+
   // ─── Source / local filesystem ─────────────────────────────────────
   // "can't read source folder: /Users/me/game" — the engine failed to
   // walk the user's local tree. We return verbatim because the path
@@ -753,6 +759,40 @@ export function humanizePs5Error(
   if (m) return te("err_payload_rejected", { reason: m[1] });
 
   return raw;
+}
+
+type MacPlace = "Desktop" | "Documents" | "Downloads" | "Volumes";
+
+/** A read on this computer that macOS holds behind its folder-access dialog, or refused (#1022).
+ *  The engine says it with a token (local_access.rs): `(mac_folder_access_waiting:Documents)`.
+ *  A refusal the engine did not word (one in the middle of a transfer, or from the app itself)
+ *  arrives as the OS error on a path in a guarded place: EPERM "Operation not permitted
+ *  (os error 1)" or EACCES "Permission denied (os error 13)". The PS5 has no /Users or /Volumes,
+ *  so a console's own permission errors never match. */
+function macFolderAccess(raw: string): { waiting: boolean; place: MacPlace } | null {
+  const token = /mac_folder_access_(waiting|denied):(Desktop|Documents|Downloads|Volumes)\b/.exec(raw);
+  if (token) return { waiting: token[1] === "waiting", place: token[2] as MacPlace };
+  if (!/Operation not permitted|Permission denied|os error (?:1|13)\b/i.test(raw)) return null;
+  const home = /\/Users\/[^/\s]+\/(Desktop|Documents|Downloads)(?=[/\s:'")]|$)/.exec(raw);
+  if (home) return { waiting: false, place: home[1] as MacPlace };
+  if (/(?:^|[\s:'"(])\/Volumes\/[^/\s]/.test(raw)) return { waiting: false, place: "Volumes" };
+  return null;
+}
+
+/** Each place's words, and the switch System Settings shows for it under Files and Folders. */
+const MAC_PLACE_KEYS: Record<MacPlace, { folder: string; switch: string }> = {
+  Desktop: { folder: "err_mac_place_desktop", switch: "err_mac_switch_desktop" },
+  Documents: { folder: "err_mac_place_documents", switch: "err_mac_switch_documents" },
+  Downloads: { folder: "err_mac_place_downloads", switch: "err_mac_switch_downloads" },
+  Volumes: { folder: "err_mac_place_volumes", switch: "err_mac_switch_volumes" },
+};
+
+function macFolderAccessText({ waiting, place }: { waiting: boolean; place: MacPlace }): string {
+  const keys = MAC_PLACE_KEYS[place];
+  const folder = te(keys.folder);
+  return waiting
+    ? te("err_mac_folder_waiting", { folder })
+    : te("err_mac_folder_denied", { folder, switch: te(keys.switch) });
 }
 
 /** The console refused a pairing with 80108b03: Remote Play is not ready for the user on it. */

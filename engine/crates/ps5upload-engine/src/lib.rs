@@ -99,6 +99,7 @@ mod join_voice;
 mod link;
 mod link_drops;
 mod link_lz4;
+mod local_access;
 mod local_fs;
 mod log_dedup;
 mod log_levels;
@@ -8330,6 +8331,16 @@ fn link_stall_verdict<T>(
     }
 }
 
+/// Refuses a transfer whose source on this computer macOS keeps behind its folder-access
+/// dialog, or has refused (#1022, local_access.rs): 403 with the sentence that says which
+/// folder and what to do, instead of a transfer that waits with nothing said.
+async fn source_access_refusal(paths: Vec<String>) -> Option<axum::response::Response> {
+    local_access::check_sources_async(paths)
+        .await
+        .err()
+        .map(|msg| json_err(StatusCode::FORBIDDEN, msg).into_response())
+}
+
 /// POST /api/transfer/file
 async fn transfer_file_handler(
     State(state): State<AppState>,
@@ -8338,6 +8349,10 @@ async fn transfer_file_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.src.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -8569,6 +8584,10 @@ async fn transfer_dir_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.src_dir.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -9255,6 +9274,10 @@ async fn transfer_zip_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.zip_path.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -10889,6 +10912,10 @@ async fn transfer_7z_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.archive_path.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -11176,6 +11203,10 @@ async fn transfer_tar_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.archive_path.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -11425,6 +11456,10 @@ async fn transfer_rar_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.archive_path.clone()]).await {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -12055,6 +12090,12 @@ async fn transfer_file_list_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) =
+        source_access_refusal(req.files.iter().map(|f| f.src.clone()).collect()).await
+    {
+        return refusal;
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -12892,6 +12933,10 @@ async fn transfer_dir_reconcile_handler(
     let Some(addr) = required_console_addr(req.addr.clone()) else {
         return missing_console_addr().into_response();
     };
+    // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
+    if let Some(refusal) = source_access_refusal(vec![req.src_dir.clone()]).await {
+        return refusal;
+    }
     let skip = match req.mode.as_deref().unwrap_or("fast") {
         "fast" => "fast",
         "safe" => "safe",
