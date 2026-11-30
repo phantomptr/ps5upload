@@ -15,6 +15,7 @@
 #include "fwd.h"
 #include "link.h"
 #include "net.h"
+#include "perf.h"
 #include "usbn_log.h"
 #include "vendor.h"
 
@@ -188,6 +189,12 @@ static void status_json(sj_buf_t *b)
            net.rx_frames - net.rx_csum_chip);
     sj_fmt(b, ",\"usb_errors\":{\"out\":%lu,\"in\":%lu,\"start\":%lu,\"complete\":%lu,\"scan\":%lu}", usb.errors[0], usb.errors[1],
            usb.errors[2], usb.errors[3], usb.errors[4]);
+    {
+        /* Where the last busy stretch's time went (perf.h), null before one. */
+        char perf[640];
+
+        if (perf_status(perf, sizeof perf, mono_ms())) sj_fmt(b, ",\"perf\":%s", perf);
+    }
     sj_raw(b, ",\"forwards\":[");
     for (i = 0; i < FWD_RULES; i++)
         sj_fmt(b, "%s{\"port\":%u,\"on\":%s,\"listening\":%s,\"links\":%u,\"bytes\":%llu}", i ? "," : "", fwd[i].port,
@@ -504,6 +511,7 @@ static void run_network(void)
         wall = w;
         mono = now;
         watch(now, &last_poll, &forwarding, ip);
+        perf_tick(now);
         pthread_mutex_lock(&g_mu);
         if (now - g.last_request_ms > USBNET_HELPER_SILENT_S * 1000LL) {
             pthread_mutex_unlock(&g_mu);

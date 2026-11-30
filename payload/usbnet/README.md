@@ -120,6 +120,44 @@ the threads and their priorities, and every buffer. A large frame arrives in six
 
 None of it has run on a console (see below).
 
+## Where an upload's time goes (#986)
+
+What the first hardware report (PS5 Pro, FW 13.20, 13.0.6 and 13.0.8) shows: uploads through the
+adapter hold at 200–250 MB/s whatever changes. Large packets on (3.76 million frames taken on the
+chip's checksum word, 1,033 verified here: the frames per byte fell sixfold and lwIP's checksum
+work went away) or off; RTL8159 or RTL8157; link at 10G or 5G; through a switch or straight to
+the PC (another NIC there); to the M.2 drive or the internal storage; 2 or 3 AVA1 lanes (3 were not
+faster). AVA1's receiver said its apply queue was empty ("network") in most ticks, so the console's
+drive and workers waited for data. Over the console's own gigabit port the same uploads ran at line
+rate. So the limit is a step that all of these share and that does not scale with packets: this
+daemon's one receive thread and its eight 48 KiB bulk IN transfers, lwIP's copies and pool
+buffers (a large frame still takes six 1600-byte buffers), or the splice into the helper. Which one
+the report could not say, so the daemon now times its steps (`perf.h`):
+
+- **The receive thread** (`rx_*_pct`, shares of its own time): `rx_poll_pct` waiting in poll() for a
+  USB transfer, `rx_nap_pct` the 50 µs nap after a drained batch (`naps_s`, and `nap_us`, how long
+  one really took: the console's timer decides), `rx_lwip_pct` handing frames to lwIP (copy, TCP,
+  the ACKs it sends), `rx_usb_pct` the rest (the ioctls that reap and re-arm transfers).
+- **The USB transfers**: `xfers_s`, `xfer_kib` (how full the chip packed them), `frames_per_xfer`,
+  `ring_empty_s` (every receive transfer had come back with none left waiting: the chip had nowhere
+  to put what arrived), `batch_max`.
+- **Sending**: `tx_wait_pct`, the share of time a frame waited for room in the one bulk OUT
+  transfer, and `tx_xfers_s`.
+- **The forward to the helper** (AVA1's port): `fwd_read_pct` waiting for data from lwIP,
+  `fwd_write_pct` writing to the helper's socket, `fwd_read_kib`.
+
+How to read them: a high `fwd_write_pct` puts the limit in the helper (AVA1's receive); a high
+`fwd_read_pct` puts it before the forward. Then, in the receive thread: high `rx_poll_pct` with few
+`ring_empty_s` means USB brings data no faster (the controller, the chip, or the eight transfers in
+flight); a `nap_us` far above 50 or a high `ring_empty_s` means the loop's own pauses leave the chip
+without buffers; a high `rx_lwip_pct` means lwIP's work per byte. Each stretch of at least 20 MB/s
+in (2 s windows) is kept: the status's `perf` shows the last one, running or ended (`ago_s`), and
+the log gets two `busy stretch:` lines when it ends. The helper passes `perf` on (numbers only), the
+engine reads the full status every minute while the adapter serves and keeps it for a bug report
+(`engine.features.usbnet`), and the report also carries this daemon's log. Each counter is one more
+monotonic clock read around a step, the call this daemon already makes for every frame it sends;
+nothing in the data path changed. Host-tested: `payload/tests/usbnet_perf_selftest.c`.
+
 Left out of the reference on purpose: its web file manager, NAS client, PKG install, port forwarding
 for other payloads' ports, FTP rewriting, and its own fallback page (PS5Upload has all of these
 already, on the console's network).
@@ -157,4 +195,6 @@ reading back and releasing a DHCP lease, and a static address),
 of a run, byte for byte as before large packets existed, then the five sizes large packets add and
 what happens when the chip refuses them) and `payload/tests/usbnet_tcp_selftest.c` (TCP over the
 fake link with large packets off and on: segment sizes against a 1500 and a 9000 computer, the
-chip's checksum word taken or not, frames that are too large).
+chip's checksum word taken or not, frames that are too large), and
+`payload/tests/usbnet_perf_selftest.c` (the step timings: shares and rates from the counters, the
+status's `perf` as the helper copies it, the busy stretches and their log lines).

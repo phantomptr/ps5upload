@@ -200,6 +200,26 @@ pub struct Packets {
     /// Received frames dropped as too large, frames whose checksum the chip had checked, and
     /// frames verified in software (`None`: the brief does not carry them).
     pub counts: Option<[u64; 3]>,
+    /// Where the adapter's last busy stretch spent its time, in the daemon's own figures
+    /// (`payload/usbnet/perf.h`: shares of the receive thread and the forward, USB transfers):
+    /// its numeric members only. `None` before a busy stretch, and from an older helper (#986).
+    pub perf: Option<Value>,
+}
+
+/// The status's `perf` object, numbers only: nothing else of it reaches a bug report.
+fn perf_numbers(v: Option<&Value>) -> Option<Value> {
+    let o = v?.as_object()?;
+    let kept: serde_json::Map<String, Value> = o
+        .iter()
+        .filter(|(k, v)| {
+            v.is_number()
+                && k.len() <= 32
+                && k.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// The `usbnet` method's answer. `None` from a helper older than large packets (no `mtu`).
@@ -215,6 +235,7 @@ pub fn packets_from_status(status: &Value) -> Option<Packets> {
             .unwrap_or("")
             .to_string(),
         counts: Some([n("rx_too_large"), n("rx_csum_chip"), n("rx_csum_soft")]),
+        perf: perf_numbers(status.get("perf")),
     })
 }
 
@@ -267,8 +288,23 @@ mod tests {
                 active: true,
                 error: String::new(),
                 counts: Some([2, 700, 31]),
+                perf: None,
             })
         );
+        // Where the last busy stretch's time went: numbers only, whatever else the object holds.
+        let p = packets_from_status(&json!({
+            "mtu": 1500, "perf": { "secs": 60, "rx_mb_s": 221.5, "rx_lwip_pct": 41.0,
+                "where": "/data/x", "nested": { "a": 1 }, "Odd Key": 3 },
+        }))
+        .unwrap();
+        assert_eq!(
+            p.perf,
+            Some(json!({ "secs": 60, "rx_mb_s": 221.5, "rx_lwip_pct": 41.0 }))
+        );
+        for none in [json!(null), json!({}), json!({ "a": "text" }), json!([1])] {
+            let p = packets_from_status(&json!({ "mtu": 1500, "perf": none })).unwrap();
+            assert_eq!(p.perf, None);
+        }
         // Asked for and not in use: the helper says why, and the MTU is the usual one.
         let fell_back = packets_from_status(&json!({
             "mtu": 1500, "large_packets": true, "large_active": false,
