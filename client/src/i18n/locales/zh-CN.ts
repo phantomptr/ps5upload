@@ -9855,6 +9855,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "在我的 PS5 上玩",
 "join_ps5_play_game": "在你的 PS5 上玩 {host} 的游戏",
+"join_ps5_watch_game": "在你的 PS5 上观看 {host} 的游戏",
 "join_ps5_open_link": "在这部手机上打开好友的邀请链接，然后在那里点按“在我的 PS5 上玩”。",
 "join_ps5_scan": "在 PS5 上打开 PS5Upload Play，用这部手机扫描屏幕上的二维码。",
 "join_ps5_sent": "已发送。请看电视。",

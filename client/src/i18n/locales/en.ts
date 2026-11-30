@@ -10488,6 +10488,7 @@ tv_stay: "Stay",
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Play on my PS5",
 "join_ps5_play_game": "Play {host}'s game on your PS5",
+"join_ps5_watch_game": "Watch {host}'s game on your PS5",
 "join_ps5_open_link": "Open your friend's invite link on this phone, then tap Play on my PS5 there.",
 "join_ps5_scan": "Open PS5Upload Play on your PS5 and scan the code on its screen with this phone.",
 "join_ps5_sent": "Sent. Look at your TV.",

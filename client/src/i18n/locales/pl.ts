@@ -10121,6 +10121,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Graj na mojej PS5",
 "join_ps5_play_game": "Graj w grę {host} na swojej PS5",
+"join_ps5_watch_game": "Oglądaj grę {host} na swojej PS5",
 "join_ps5_open_link": "Otwórz link z zaproszeniem od znajomego na tym telefonie i dotknij tam „Graj na mojej PS5”.",
 "join_ps5_scan": "Otwórz PS5Upload Play na swojej PS5 i zeskanuj tym telefonem kod z ekranu.",
 "join_ps5_sent": "Wysłano. Spójrz na telewizor.",

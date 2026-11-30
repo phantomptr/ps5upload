@@ -9838,6 +9838,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Gioca sulla mia PS5",
 "join_ps5_play_game": "Gioca la partita di {host} sulla tua PS5",
+"join_ps5_watch_game": "Guarda la partita di {host} sulla tua PS5",
 "join_ps5_open_link": "Apri il link di invito del tuo amico su questo telefono, poi tocca «Gioca sulla mia PS5».",
 "join_ps5_scan": "Apri PS5Upload Play sulla tua PS5 e scansiona con questo telefono il codice sullo schermo.",
 "join_ps5_sent": "Inviato. Guarda la TV.",

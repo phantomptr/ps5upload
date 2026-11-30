@@ -9891,6 +9891,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "เล่นบน PS5 ของฉัน",
 "join_ps5_play_game": "เล่นเกมของ {host} บน PS5 ของคุณ",
+"join_ps5_watch_game": "ดูเกมของ {host} บน PS5 ของคุณ",
 "join_ps5_open_link": "เปิดลิงก์คำเชิญของเพื่อนบนโทรศัพท์เครื่องนี้ แล้วแตะ \"เล่นบน PS5 ของฉัน\" ที่นั่น",
 "join_ps5_scan": "เปิด PS5Upload Play บน PS5 ของคุณ แล้วใช้โทรศัพท์เครื่องนี้สแกนโค้ดบนหน้าจอ",
 "join_ps5_sent": "ส่งแล้ว ดูที่ทีวีของคุณ",

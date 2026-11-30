@@ -9893,6 +9893,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Main di PS5 saya",
 "join_ps5_play_game": "Mainkan game {host} di PS5 Anda",
+"join_ps5_watch_game": "Tonton game {host} di PS5 Anda",
 "join_ps5_open_link": "Buka tautan undangan teman Anda di ponsel ini, lalu ketuk \"Main di PS5 saya\" di sana.",
 "join_ps5_scan": "Buka PS5Upload Play di PS5 Anda dan pindai kode di layarnya dengan ponsel ini.",
 "join_ps5_sent": "Terkirim. Lihat TV Anda.",
