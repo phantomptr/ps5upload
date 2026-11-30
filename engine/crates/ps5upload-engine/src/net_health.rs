@@ -150,10 +150,17 @@ pub(crate) fn reach_check(
                  PS5's Proxy Server to \"Do Not Use\".",
             );
             if in_container && !pinned {
-                remedy.push_str(
+                // The port the PS5 was given, not a fixed 19113: a container can run the engine
+                // on any port (PS5UPLOAD_ENGINE_PORT).
+                let port = origin
+                    .rsplit_once(':')
+                    .map(|(_, p)| p.trim_end_matches('/'))
+                    .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("19113");
+                remedy.push_str(&format!(
                     " This engine runs in a container: use host networking, or set \
-                     PS5UPLOAD_PKG_HOST_IP to the host's LAN address and publish port 19113.",
-                );
+                     PS5UPLOAD_PKG_HOST_IP to the host's LAN address and publish port {port}."
+                ));
             } else if pinned {
                 remedy.push_str(
                     " The address comes from PS5UPLOAD_PKG_HOST_IP: check it is this \
