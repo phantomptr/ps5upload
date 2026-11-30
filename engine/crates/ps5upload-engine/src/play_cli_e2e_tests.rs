@@ -19,11 +19,12 @@ use super::*;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// A play-cli run: its output lines as they come.
+/// A play-cli run: its output lines as they come, and the app's log (its stderr) beside them.
 struct Cli {
     name: &'static str,
     child: tokio::process::Child,
     lines: Arc<Mutex<Vec<String>>>,
+    logs: Arc<Mutex<Vec<String>>>,
 }
 
 impl Cli {
@@ -31,11 +32,12 @@ impl Cli {
         let mut child = tokio::process::Command::new(bin)
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .expect("play-cli starts");
         let lines = Arc::new(Mutex::new(Vec::new()));
+        let logs = Arc::new(Mutex::new(Vec::new()));
         let out = child.stdout.take().unwrap();
         let l = lines.clone();
         tokio::spawn(async move {
@@ -44,7 +46,25 @@ impl Cli {
                 l.lock().unwrap().push(line);
             }
         });
-        Cli { name, child, lines }
+        let err = child.stderr.take().unwrap();
+        let g = logs.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(err).lines();
+            while let Ok(Some(line)) = r.next_line().await {
+                g.lock().unwrap().push(line);
+            }
+        });
+        Cli {
+            name,
+            child,
+            lines,
+            logs,
+        }
+    }
+
+    /// The app's log so far.
+    fn log_text(&self) -> String {
+        self.logs.lock().unwrap().join("\n")
     }
 
     fn text(&self) -> String {
@@ -955,9 +975,20 @@ async fn play_cli_joins_a_room_over_the_internet_by_itself() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(seen["guests"][0]["route"], "internet", "{seen}");
+    let ria_log = ria.log_text();
     let out = ria.done(30).await;
     assert!(out.contains("route way=internet"), "{out}");
     assert!(out.contains("bridged=0"), "its own way, not a bridge: {out}");
+    // What the app asked of the hub (its log line), and how the channel opened: docs/ROUTES.md §5.
+    for l in ria_log.lines().filter(|l| {
+        l.contains("the internet from this PS5: the hub:") || l.contains("the internet from this PS5: open")
+    }) {
+        eprintln!("rtc: {l}");
+    }
+    assert!(
+        ria_log.contains("the internet from this PS5: open via lan"),
+        "the channel opened (loopback is the home network): {ria_log}"
+    );
     let n = |k: &str| {
         field(&out, "result", k)
             .and_then(|v| v.parse::<i64>().ok())
