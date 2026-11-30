@@ -1147,6 +1147,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest
 	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly"
+	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead's buffers and thread on every way out)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
+		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
+	@echo "✓ share copies with and without the read-ahead free what they hold however they end"
 	@echo "Running game library scan self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \

@@ -2503,7 +2503,7 @@ static void r_cleanup_cancel(const char *b, size_t n, uint8_t *out, int fd) {
 /* The live settings. g_set_mu is held across a save, so two /api/settings/set calls never write
  * the file at once and memory always matches what is on disk. */
 static pthread_mutex_t g_set_mu = PTHREAD_MUTEX_INITIALIZER;
-static webui_settings_t g_set = { 0, 1, 1, 0, 0, 0 };
+static webui_settings_t g_set = { 0, 1, 1, 0, 0, 0, 0 };
 /* Whether webui.json was on the console when the helper started, or has been saved since: a PC that
  * turned Minion off re-applies that when the file is gone (the folder was wiped), and only then. */
 static int g_saved = 0;
@@ -2523,6 +2523,7 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
     pthread_mutex_lock(&g_set_mu);
     g_set = *s;
     g_saved = saved ? 1 : 0;
+    webui_smb_set_read_ahead(s->smb_read_ahead);
     pthread_mutex_unlock(&g_set_mu);
 }
 
@@ -2537,7 +2538,8 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
  * stops right after). `start_cheats`: the page opens on Cheats instead of Home (#584).
  * `tz_min`: the time zone chosen by hand (minutes ahead of UTC), null for Automatic (#978);
  * `tz_auto` / `tz_auto_src`: what Automatic gives now and from where (null / "none": the console
- * does not say). */
+ * does not say). `smb_read_ahead`: copies from a network share read ahead on a second
+ * thread (#1017, experimental, off by default). */
 static void send_settings(int fd, const webui_settings_t *s) {
     char json[640], addr[INET_ADDRSTRLEN], tz[96];
     int busy, failed, k, auto_src;
@@ -2554,11 +2556,12 @@ static void send_settings(int fd, const webui_settings_t *s) {
     (void)k;
     if (!s->lan || !webui_lan_addr(addr)) addr[0] = '\0';
     k = snprintf(json, sizeof json,
-                 "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"tile_busy\":%s,\"tile_failed\":%s,"
+                 "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"smb_read_ahead\":%s,\"tile_busy\":%s,\"tile_failed\":%s,"
                  "\"tile_result\":\"%s\",\"tile_error\":\"%s\",\"version\":\"%s\",\"addr\":\"%s\",\"tz_min\":%s,"
                  "\"tz_auto_src\":\"%s\"}",
                  s->lan ? "true" : "false", s->tile ? "true" : "false", s->enabled ? "true" : "false",
-                 s->start_cheats ? "true" : "false", busy ? "true" : "false", failed ? "true" : "false",
+                 s->start_cheats ? "true" : "false", s->smb_read_ahead ? "true" : "false", busy ? "true" : "false",
+                 failed ? "true" : "false",
                  webui_tile_result_name(result), webui_tile_last_error(), PS5UPLOAD2_VERSION, addr, tz,
                  webui_tz_src_name(auto_src));
     if (k < 0 || (size_t)k >= sizeof json) {
@@ -2686,7 +2689,7 @@ static int apply_locked(const webui_settings_t *old, const webui_settings_t *s, 
     return s->enabled != old->enabled;
 }
 
-/* {lan?, tile?, enabled?, start_cheats?, tz_min?}: saved first (the file is the truth at the next start), then answered
+/* {lan?, tile?, enabled?, start_cheats?, smb_read_ahead?, tz_min?}: saved first (the file is the truth at the next start), then answered
  * with the new settings, then applied: a `lan` change rebinds the listener on a thread of its own,
  * a `tile` change (or tile:true again) registers or removes the tile on the tile thread, and
  * enabled:false (Settings -> Turn off PS5Upload Minion) removes the tile and then stops this
@@ -2695,6 +2698,7 @@ static int apply_locked(const webui_settings_t *old, const webui_settings_t *s, 
 static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     webui_settings_t old, s;
     int lan, tile, enabled, start_cheats, has_lan, has_tile, has_enabled, has_start, server, changed;
+    int read_ahead = 0, has_read_ahead;
     int has_tz = 0, tz_auto = 0;
     long long tz = 0;
     (void)out;
@@ -2728,18 +2732,24 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_start_cheats");
         return;
     }
+    has_read_ahead = webui_json_bool(b, n, "smb_read_ahead", &read_ahead);
+    if (has_read_ahead < 0) {
+        send_bad(fd, "bad_smb_read_ahead");
+        return;
+    }
     pthread_mutex_lock(&g_set_mu);
     old = s = g_set;
     if (has_lan) s.lan = lan;
     if (has_tile) s.tile = tile;
     if (has_enabled) s.enabled = enabled;
     if (has_start) s.start_cheats = start_cheats;
+    if (has_read_ahead) s.smb_read_ahead = read_ahead ? 1 : 0;
     if (has_tz) {
         s.tz_set = !tz_auto;
         s.tz_min = tz_auto ? 0 : (int)tz;
     }
     changed = s.lan != old.lan || s.tile != old.tile || s.enabled != old.enabled || s.start_cheats != old.start_cheats ||
-              s.tz_set != old.tz_set || s.tz_min != old.tz_min;
+              s.smb_read_ahead != old.smb_read_ahead || s.tz_set != old.tz_set || s.tz_min != old.tz_min;
     if (changed && webui_settings_save(WEBUI_SETTINGS_PATH, &s) != 0) {
         pthread_mutex_unlock(&g_set_mu);
         send_error(fd, 500, "save_failed", 11);
@@ -2747,6 +2757,9 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     }
     g_set = s;
     if (changed) g_saved = 1;
+    webui_smb_set_read_ahead(s.smb_read_ahead);
+    if (s.smb_read_ahead != old.smb_read_ahead)
+        fprintf(stderr, "webui: faster copy from network shares (read-ahead) %s\n", s.smb_read_ahead ? "on" : "off");
     if (s.tz_set != old.tz_set || s.tz_min != old.tz_min) {
         if (s.tz_set) fprintf(stderr, "webui: time zone set by hand to %+d min\n", s.tz_min);
         else fprintf(stderr, "webui: time zone set to Automatic\n");

@@ -649,11 +649,22 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         for (j = 0; j < n && !fakelib; j++) fakelib = v[j].kind == XK_DIR && strcmp(v[j].name, "fakelib") == 0;
         if (!try_dump(s, path, fakelib)) i = n;
     }
+    full = malloc(SMBP_PATH_MAX);
     if (i < n) {
+        /* A dump's own folders are its game data and are not walked, but a package or an image
+         * kept beside its sce_sys/ is listed (#1001): a backport folder holds the files laid over
+         * the game (sce_sys/, fakelib/) and, often, the backported update package next to them. */
+        for (i = 0; full && i < n && !over(s); i++) {
+            const lent_t *e = &v[i];
+            if (e->kind != XK_FILE || e->name[0] == '.') continue;
+            if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
+            if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
+            else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
+        }
+        free(full);
         free_ents(v, n);
         return;
     }
-    full = malloc(SMBP_PATH_MAX);
     for (i = 0; full && i < n && !over(s); i++) {
         const lent_t *e = &v[i];
         if (e->name[0] == '.') continue; /* hidden, and macOS "._x" metadata */

@@ -1200,6 +1200,8 @@
   "cw_settings_network": "네트워크",
   "cw_settings_off": "꺼짐",
   "cw_settings_on": "켜짐",
+  "cw_settings_smb_read_ahead": "네트워크 공유에서 더 빠르게 복사 (실험적)",
+  "cw_settings_smb_read_ahead_note": "새 기능: 이전 부분을 PS5에 쓰는 동안 공유에서 파일의 다음 부분을 읽어, 공유에서의 복사와 설치가 더 빨라질 수 있습니다. 복사가 멈추거나 본체가 이상하게 동작하면 이 기능을 끄세요.",
   "cw_settings_start": "시작 페이지",
   "cw_settings_start_note": "PS5에 저장됩니다. 치트를 고르면 PS5Upload Minion이 실행 중인 게임의 치트로 열립니다.",
   "cw_settings_text_size": "글자 크기",

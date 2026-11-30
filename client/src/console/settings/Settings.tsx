@@ -46,6 +46,9 @@ export interface WebSettings {
   enabled?: boolean;
   /** The page opens on Cheats instead of Home (#584); older helpers send none (Home). */
   start_cheats?: boolean;
+  /** Copies from a network share read ahead on a second thread (#1017, experimental, off by
+   *  default); older helpers send none and have no such setting. */
+  smb_read_ahead?: boolean;
   /** The page's time zone chosen by hand, minutes ahead of UTC; null: Automatic (#978). Older
    *  helpers send none and have no such setting. */
   tz_min?: number | null;
@@ -165,6 +168,8 @@ export interface SettingsViewProps {
   /** Choose the time zone (#978): minutes ahead of UTC, or null for Automatic. Absent, or a helper
    *  without the setting: hidden. */
   onTimeZone?: (min: number | null) => void;
+  /** Faster copy from network shares (#1017). Absent, or a helper without the setting: hidden. */
+  onToggleReadAhead?: () => void;
   onLanguage: (code: string) => void;
   /** The Full screen switch: whether the page is full screen now, or null where the browser cannot
    *  or refused (the switch is hidden). */
@@ -257,7 +262,7 @@ function ActionRow({ setting, label, note, onClick }: { setting: string; label: 
 /**
  * Settings without state: everything comes in through props (tests render it directly).
  * Order: Theme · Language · Full screen · Controls · Show tips again · Allow other devices ·
- * Show PS5Upload Minion on the home screen · Turn off PS5Upload Minion · Tailscale · About (each row carries
+ * Show PS5Upload Minion on the home screen · Faster copy from network shares · Turn off PS5Upload Minion · Tailscale · About (each row carries
  * data-setting).
  */
 export function SettingsView(p: SettingsViewProps) {
@@ -472,6 +477,18 @@ export function SettingsView(p: SettingsViewProps) {
                 note={tileNote(s)}
               />
             </div>
+            {typeof s.smb_read_ahead === "boolean" && p.onToggleReadAhead ? (
+              <div data-setting="smb-read-ahead">
+                <Switch
+                  action="smb-read-ahead"
+                  label={t("cw_settings_smb_read_ahead")}
+                  on={s.smb_read_ahead}
+                  disabled={p.busy}
+                  onClick={p.onToggleReadAhead}
+                  note={t("cw_settings_smb_read_ahead_note")}
+                />
+              </div>
+            ) : null}
             {canTurnOff(s) && p.onTurnOff ? (
               <ActionRow
                 setting="minion-off"
@@ -639,7 +656,7 @@ export function Settings({
       });
   }, []);
 
-  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "tz_min">>) => {
+  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "tz_min">>) => {
     setBusy(true);
     setError(null);
     call<WebSettings>("/api/settings/set", change)
@@ -697,6 +714,9 @@ export function Settings({
       }}
       onTimeZone={(min) => {
         if (settings && !busy && settings.tz_min !== min) save({ tz_min: min });
+      }}
+      onToggleReadAhead={() => {
+        if (settings && !busy && typeof settings.smb_read_ahead === "boolean") save({ smb_read_ahead: !settings.smb_read_ahead });
       }}
       onLanguage={(code) => {
         chooseLanguage(code);

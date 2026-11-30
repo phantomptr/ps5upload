@@ -1,7 +1,7 @@
 // #954: a convert started in the web UI keeps running in the engine when the page is closed or
 // reloaded. The reopened page follows the same job in the same task, never "Interrupted", and
 // shows its result when it ends. The engine here is a fake that answers the same routes.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 type StoredTask = { id: string; kind: string; status: string; engineJobId?: string };
 
@@ -13,13 +13,15 @@ async function convertTasks(page: Page): Promise<StoredTask[]> {
   });
 }
 
-test("a convert keeps going through a page reload and is followed again (#954)", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 1200 });
+type Job = { done: boolean; polls: number; startedAt: number };
+
+/** The fake engine, for every page of the context (a closed browser's next page too): one build
+ *  job, running until the test sets `job.done`. */
+async function fakeEngine(context: BrowserContext): Promise<{ builds: string[]; job: Job }> {
   const builds: string[] = [];
-  // The engine's one build job: running until the test lets it finish.
-  const job = { done: false, polls: 0, startedAt: Date.now() };
+  const job: Job = { done: false, polls: 0, startedAt: Date.now() };
   const json = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
-  await page.route(
+  await context.route(
     (u) => u.pathname.startsWith("/api/"),
     async (route) => {
       const req = route.request();
@@ -78,6 +80,11 @@ test("a convert keeps going through a page reload and is followed again (#954)",
       return route.fulfill(json({ error: "down" }, 503));
     },
   );
+  return { builds, job };
+}
+
+/** Starts the convert of /games/Astro on the Workshop page; its task, once it runs. */
+async function startConvert(page: Page, builds: string[]): Promise<StoredTask> {
   await page.goto("/workshop");
   const main = page.getByRole("main");
   await expect(main.getByText("① Game")).toBeVisible({ timeout: 30_000 });
@@ -92,6 +99,14 @@ test("a convert keeps going through a page reload and is followed again (#954)",
     ["running", "job-1"],
   ]);
   const [before] = await convertTasks(page);
+  return before;
+}
+
+test("a convert keeps going through a page reload and is followed again (#954)", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1400, height: 1200 });
+  const { builds, job } = await fakeEngine(context);
+  const before = await startConvert(page, builds);
+  const main = page.getByRole("main");
 
   // The page goes away mid-build and comes back: the engine's job never stopped.
   await page.reload();
@@ -109,5 +124,36 @@ test("a convert keeps going through a page reload and is followed again (#954)",
   job.done = true;
   await expect(main.getByRole("button", { name: "Convert another game" })).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => (await convertTasks(page)).map((t) => t.status)).toEqual(["done"]);
+  expect(builds).toEqual(["/games/Astro"]);
+});
+
+// The Docker web UI's way: the browser is closed while the build runs, and opened again later on
+// the Home page, not the Workshop. The build went on in the engine; the Activity list follows it
+// in its own task (never "Interrupted"), and says done when it ends, whichever page is open.
+test("a convert keeps going while the browser is closed and is followed from any page (#954)", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 1200 });
+  const { builds, job } = await fakeEngine(context);
+  const before = await startConvert(page, builds);
+
+  // The browser goes away (its storage stays, as a closed browser's does).
+  await page.close();
+  const back = await context.newPage();
+  await back.setViewportSize({ width: 1400, height: 1200 });
+  await back.goto("/");
+  await expect
+    .poll(async () => (await convertTasks(back)).map((t) => [t.id, t.status]), { timeout: 20_000 })
+    .toEqual([[before.id, "running"]]);
+  await expect(back.getByText("Interrupted")).toHaveCount(0);
+  const polls = job.polls;
+  await expect.poll(() => job.polls).toBeGreaterThan(polls);
+
+  // It ends while Home is open: the task says done, and nothing was built twice.
+  job.done = true;
+  await expect
+    .poll(async () => (await convertTasks(back)).map((t) => t.status), { timeout: 20_000 })
+    .toEqual(["done"]);
   expect(builds).toEqual(["/games/Astro"]);
 });

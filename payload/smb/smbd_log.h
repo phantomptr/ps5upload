@@ -1,4 +1,4 @@
-/* The daemon's log (/data/ps5upload/smb/smbd.log, one older generation kept) and thread naming.
+/* The daemon's log (/data/ps5upload/smbd.log, one older generation kept) and thread naming.
  * Nothing logged ever carries a password: requests are logged by op, host and share only. */
 #ifndef PS5UPLOAD_SMBD_LOG_H
 #define PS5UPLOAD_SMBD_LOG_H

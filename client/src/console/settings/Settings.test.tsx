@@ -252,6 +252,27 @@ describe("settings", () => {
     expect(startSection(null, true)).toBeNull();
   });
 
+  // #1017: a copy from a share was read, then written, then read: the read-ahead is opt-in.
+  it("faster_copy_from_shares_is_a_switch_off_by_default_and_only_with_a_helper_that_has_it", () => {
+    // An older helper sends no smb_read_ahead: no switch.
+    const old = elements(SettingsView(base({ onToggleReadAhead: vi.fn() })));
+    expect(old.some((e) => e.props.action === "smb-read-ahead")).toBe(false);
+
+    const onToggleReadAhead = vi.fn();
+    const settings: WebSettings = { lan: false, tile: true, smb_read_ahead: false, version: "13.0.9" };
+    const els = elements(SettingsView(base({ settings, onToggleReadAhead })));
+    const sw = els.find((e) => e.props.action === "smb-read-ahead");
+    expect(sw?.props.on).toBe(false);
+    expect(sw?.props.label).toBe(t("cw_settings_smb_read_ahead"));
+    expect(sw?.props.note).toBe(t("cw_settings_smb_read_ahead_note"));
+    expect(t("cw_settings_smb_read_ahead")).toContain("experimental");
+    (sw?.props.onClick as () => void)();
+    expect(onToggleReadAhead).toHaveBeenCalled();
+
+    const on = elements(SettingsView(base({ settings: { ...settings, smb_read_ahead: true }, onToggleReadAhead })));
+    expect(on.find((e) => e.props.action === "smb-read-ahead")?.props.on).toBe(true);
+  });
+
   // #978: backup times 3 hours ahead on a console in Recife. Settings › Time zone sets it by hand.
   it("time_zone_choice_shows_with_a_helper_that_has_it_and_steps_through_real_offsets", () => {
     // An older helper sends no tz_min: no section.

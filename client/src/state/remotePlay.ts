@@ -34,6 +34,7 @@ import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtSta
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
+import { comboToPs } from "../lib/psButton";
 import type { CodecPref } from "../lib/rpHdr";
 import { nextKeyboard, type RpKeyboardState } from "../lib/rpKeyboard";
 import { pushNotification } from "./notifications";
@@ -100,6 +101,9 @@ export interface RpPrefs {
   bitrateKbps: number;
   /** What each controller button sends (lib/rpButtonMap.ts); empty = each sends itself. */
   buttonMap: ButtonMap;
+  /** Create + Options held together send PS (for a controller whose own home button the system
+   *  takes). Off: games may use the two together. */
+  psCombo: boolean;
   /** While the PS5 has the keyboard and mouse, a small "⌃ ⌥ to release" over the picture. */
   kbmChip: boolean;
   /** Holding Esc gives the keyboard and mouse back too (besides the release shortcut). */
@@ -147,6 +151,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   codec: "auto",
   bitrateKbps: 0,
   buttonMap: DEFAULT_BUTTON_MAP,
+  psCombo: false,
   kbmChip: true,
   escHoldRelease: true,
   touchMode: "controller",
@@ -236,6 +241,7 @@ export function loadRpPrefs(): RpPrefs {
       touchpadSpeed,
       picture: readPicture(p.picture),
       buttonMap: readButtonMap(p.buttonMap),
+      psCombo: p.psCombo === true,
     };
   } catch {
     return DEFAULT_RP_PREFS;
@@ -367,9 +373,15 @@ function readPad(): PadState {
   // rule as its buttons, and the click is the touchpad button whatever the browser reports.
   const pt = live ? padTouchState() : null;
   // Controller buttons sent as Settings › Controller buttons says (the keyboard has its own map).
-  const pads = remapPad(pt?.click ? { ...read, buttons: read.buttons | PadButton.TOUCHPAD } : read, s.prefs.buttonMap);
+  const mapped = remapPad(pt?.click ? { ...read, buttons: read.buttons | PadButton.TOUCHPAD } : read, s.prefs.buttonMap);
+  // Create + Options together as PS, when turned on (a controller whose own home button never
+  // gets here: lib/psButton.ts).
+  const pads = s.prefs.psCombo ? { ...mapped, buttons: comboToPs(mapped.buttons, true) } : mapped;
+  const both = mergePads(mergePads(keys, pads), rpInput.touchPad);
   const merged = {
-    ...mergePads(mergePads(keys, pads), rpInput.touchPad),
+    ...both,
+    // The page's own PS button (the bar's, the menu's).
+    buttons: rpInput.ps ? both.buttons | PadButton.PS : both.buttons,
     touch: rpInput.touch ?? pt?.touch ?? rpInput.touchPad.touch ?? null,
     // A phone's motion, else a DualSense's (read with its touchpad, same rule).
     motion: rpInput.motion ?? (live ? padMotion() : null),

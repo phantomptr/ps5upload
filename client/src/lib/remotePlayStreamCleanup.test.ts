@@ -447,6 +447,38 @@ describe("RemotePlayStream at its end", () => {
     await flush();
   });
 
+  it("a PS tap let go before it went out is still sent, then let go a moment later", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const sent: string[] = [];
+      const o = options();
+      let buttons = 32768;
+      o.readPad = () => ({ buttons, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      const s = new RemotePlayStream(o);
+      await s.start();
+      const ws = sockets[0] as unknown as { readyState: number; send: (m: string) => void };
+      ws.readyState = 1;
+      ws.send = (m) => sent.push(m);
+      vi.stubGlobal("WebSocket", Object.assign(FakeSocket, { OPEN: 1 }));
+      const pads = () => sent.filter((m) => m.includes('"pad"')).map((m) => (JSON.parse(m) as { pad: { buttons: number } }).pad.buttons);
+      s.sendPad();
+      expect(pads()).toEqual([32768]);
+      // Up again 2 ms later: PS stays down a moment, nothing new goes out.
+      vi.advanceTimersByTime(2);
+      buttons = 0;
+      s.sendPad();
+      expect(pads()).toEqual([32768]);
+      // The latch lets go by itself (no frame needed).
+      vi.advanceTimersByTime(200);
+      expect(pads()).toEqual([32768, 0]);
+      vi.useRealTimers();
+      s.stop();
+      await flush();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets go when the page goes to the background, where no frame will read the pad", async () => {
     const o = options();
     let hidden = 0;

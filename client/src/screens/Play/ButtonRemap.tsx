@@ -1,4 +1,4 @@
-import { Button, Select } from "../../components";
+import { Button, Select, Toggle } from "../../components";
 import { isDefaultMap, PAD_CONTROLS, setMapping, type PadControl } from "../../lib/rpButtonMap";
 import { useTr } from "../../state/lang";
 import { useRemotePlayStore } from "../../state/remotePlay";
@@ -8,6 +8,7 @@ import { useRemotePlayStore } from "../../state/remotePlay";
 export function ButtonRemap() {
   const tr = useTr();
   const map = useRemotePlayStore((s) => s.prefs.buttonMap);
+  const psCombo = useRemotePlayStore((s) => s.prefs.psCombo);
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
   const name = (id: PadControl) => {
     const c = PAD_CONTROLS.find((x) => x.id === id)!;
@@ -44,6 +45,21 @@ export function ButtonRemap() {
             />
           </div>
         ))}
+      </div>
+      {/* For a controller whose own home button the system takes (an Xbox button on Windows). */}
+      <div data-testid="rp-ps-combo">
+        <Toggle
+          checked={psCombo}
+          onChange={(v) => setPrefs({ psCombo: v })}
+          label={tr("rp_ps_combo", undefined, "Create + Options together send PS")}
+        />
+        <p className="mt-1 text-xs text-[var(--color-muted)]">
+          {tr(
+            "rp_ps_combo_hint",
+            undefined,
+            "For a controller whose home button never reaches the PS5. Hold both for a long press. On an Xbox controller they are View and Menu. Off by default, as some games use the two together.",
+          )}
+        </p>
       </div>
       <Button size="sm" disabled={isDefaultMap(map)} onClick={() => setPrefs({ buttonMap: {} })}>
         {tr("rp_keys_reset", undefined, "Reset to defaults")}

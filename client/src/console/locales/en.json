@@ -1200,6 +1200,8 @@
   "cw_settings_network": "Network",
   "cw_settings_off": "Off",
   "cw_settings_on": "On",
+  "cw_settings_smb_read_ahead": "Faster copy from network shares (experimental)",
+  "cw_settings_smb_read_ahead_note": "New: reads the next part of a file from the share while the last part is written to the PS5, so copies and installs from a share can go faster. If a copy stalls or the console misbehaves, turn this off.",
   "cw_settings_start": "Start page",
   "cw_settings_start_note": "Kept on the PS5. With Cheats, PS5Upload Minion opens on the running game's cheats.",
   "cw_settings_text_size": "Text size",

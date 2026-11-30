@@ -16,8 +16,11 @@ typedef enum { JOB_DOWN = 1, JOB_UP = 2, JOB_REMOVE = 3, JOB_SCAN_SMB = 4, JOB_S
  * console -> share; REMOVE: `src` on the share, `dst` unused; SCAN_SMB: `src` the folder on the
  * share to walk, `dst` the library source id; SCAN_LOCAL: the console's drives, `c` unused,
  * `dst` the source id). A scan of a source that is being scanned is XE_BUSY. The password in `c` is copied and
- * wiped when the job ends. 0 with `id` (33 bytes) set, or a negative xerr_t (XE_BUSY: too many). */
-int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, char id[33]);
+ * wiped when the job ends. `read_ahead` (a copy only, #1017): a big file is read by a second thread
+ * while this one writes (smbd_copy.h); 0, the default, copies each file on the job's own thread.
+ * 0 with `id` (33 bytes) set, or a negative xerr_t (XE_BUSY: too many). */
+int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
+               char id[33]);
 /* Appends the job's status object to `b`; XE_NOT_FOUND when there is no such job. */
 int jobs_status(const char *id, sj_buf_t *b);
 /* {"jobs":[...]} of every listed job. */

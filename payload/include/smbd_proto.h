@@ -27,7 +27,11 @@
 /* What a scan of the console's own drives walks, and the folder it never walks into. */
 #define SMBD_LIB_CONSOLE_ROOTS "/data\n/mnt/usb0\n/mnt/usb1\n/mnt/usb2\n/mnt/usb3\n/mnt/ext0\n/mnt/ext1"
 #define SMBD_LIB_CONSOLE_SKIP "/data/ps5upload"
-#define SMBD_LOG_PATH SMBD_DIR "/smbd.log"
+/* The daemon's log sits beside the helper's own logs, outside SMBD_DIR: that folder holds the key and
+ * the saved shares and no route may read it, so a bug report could never collect a log kept there
+ * (#1001, #1017). The log never holds a password. */
+#define SMBD_LOG_PATH "/data/ps5upload/smbd.log"
+#define SMBD_LOG_PATH_BEFORE SMBD_DIR "/smbd.log" /* where 13.0.8 and older kept it */
 #define SMBD_KEY_HEX 64
 #define SMBD_REQ_MAX (64u * 1024u)    /* one request line */
 #define SMBD_REPLY_MAX (512u * 1024u) /* one reply line */

@@ -16,6 +16,7 @@ import {
   IDLE_PAD,
   mergePads,
   padFromGamepads,
+  PadButton,
   padFromKeys,
   playRumble,
   type KeyAction,
@@ -201,7 +202,9 @@ export function devicePad(): PadState {
   const pads = padFromGamepads(gamepadsOf(typeof navigator === "undefined" ? undefined : navigator), profileFor, deadzonesFor);
   const touch = rpInput.touchPad;
   const merged = mergePads(mergePads(pads, padFromKeys(guestHeld, GUEST_KEYMAP)), touch);
-  return { ...merged, touch: touch.touch ?? null, motion: rpInput.motion ?? null };
+  // The page's own PS button (the bar's, the guide's).
+  const buttons = rpInput.ps ? merged.buttons | PadButton.PS : merged.buttons;
+  return { ...merged, buttons, touch: touch.touch ?? null, motion: rpInput.motion ?? null };
 }
 
 export class JoinSession {
@@ -468,6 +471,7 @@ export class JoinSession {
   private dropInput(): void {
     guestHeld.clear();
     rpInput.touchPad = { buttons: 0, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 };
+    rpInput.ps = false;
   }
 
   /** What the on-screen controller calls on every touch. */

@@ -1200,6 +1200,8 @@
   "cw_settings_network": "Sieć",
   "cw_settings_off": "Wył.",
   "cw_settings_on": "Wł.",
+  "cw_settings_smb_read_ahead": "Szybsze kopiowanie z udziałów sieciowych (eksperymentalne)",
+  "cw_settings_smb_read_ahead_note": "Nowość: następna część pliku jest odczytywana z udziału, gdy poprzednia jest zapisywana na PS5, więc kopiowanie i instalowanie z udziału może być szybsze. Jeśli kopiowanie się zatrzyma lub konsola zacznie działać dziwnie, wyłącz tę opcję.",
   "cw_settings_start": "Strona startowa",
   "cw_settings_start_note": "Zapisywana na PS5. Przy opcji Kody PS5Upload Minion otwiera się na kodach uruchomionej gry.",
   "cw_settings_text_size": "Rozmiar tekstu",

@@ -250,6 +250,11 @@ async function fetchPayloadLogs(host: string): Promise<{
     // behaviour legitimately differs — without this a report filed mid-edit
     // looks like a bug.
     ["/data/ps5upload/editing/checkout.json", "edit_checkout.json"],
+    // The network share daemon's own log (Minion's shares, library scan and share copies): each
+    // package a scan could not read and why, how deep it went, and each copy job's end with its
+    // bytes and reconnects (#1001, #1017). It never holds a password.
+    ["/data/ps5upload/smbd.log.old", "smbd_old.log"],
+    ["/data/ps5upload/smbd.log", "smbd.log"],
   ];
 
   // Read only the files that exist. Most are absent on a healthy console, and

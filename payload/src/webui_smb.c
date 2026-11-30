@@ -478,6 +478,14 @@ void webui_smb_mkdir(const char *b, size_t n, uint8_t *out, int fd) {
     path_op("mkdir", b, n, fd);
 }
 
+/* Settings -> "Faster copy from network shares" (webui_settings.h smb_read_ahead): set at start
+ * and on every change, read by each copy as it starts. */
+static volatile int g_read_ahead;
+
+void webui_smb_set_read_ahead(int on) { __atomic_store_n(&g_read_ahead, on ? 1 : 0, __ATOMIC_RELAXED); }
+
+int webui_smb_read_ahead(void) { return __atomic_load_n(&g_read_ahead, __ATOMIC_RELAXED); }
+
 /* The helper's own policy for a console path: what its file routes may read / write. */
 static int local_allowed(const char *p, int write) {
     const ava1_data_cfg_t *cfg = ava1_data_cfg();
@@ -489,7 +497,7 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *src = malloc(SMBP_PATH_MAX + 32), *dst = malloc(SMBP_PATH_MAX + 32), *rel = malloc(SMBP_PATH_MAX);
     sj_buf_t req;
-    int overwrite = 0, down;
+    int overwrite = 0, down, read_ahead;
     (void)out;
     if (!s || !src || !dst || !rel) {
         fail(fd, "out_of_memory", NULL);
@@ -528,7 +536,12 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     sj_kv_str(&req, 1, "src", down ? rel : src);
     sj_kv_str(&req, 1, "dest", down ? dst : rel);
     sj_fmt(&req, ",\"overwrite\":%s", overwrite ? "true" : "false");
-    fprintf(stderr, "[smb] copy %s %s share %s\n", down ? "from" : "to", s->host, s->share);
+    /* A copy from a share reads ahead only when Settings says so (#1017); off, the request is
+     * exactly as before. */
+    read_ahead = down && webui_smb_read_ahead();
+    if (read_ahead) sj_raw(&req, ",\"read_ahead\":true");
+    fprintf(stderr, "[smb] copy %s %s share %s%s\n", down ? "from" : "to", s->host, s->share,
+            read_ahead ? " (read-ahead on)" : "");
     (void)ask(fd, &req, SMB_QUICK_MS, 0);
     leave();
 done:

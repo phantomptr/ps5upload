@@ -330,6 +330,17 @@ export function placesOf(sources: readonly { id: string; name: string }[], entri
   return out;
 }
 
+/**
+ * What Scan walks for `place` (#1001): only the share chosen, only this console for it or one of its
+ * drives (the console is scanned as one), and every source for ALL_PLACES or a place that is gone.
+ */
+export function sourcesToScan<S extends { id: string }>(sources: readonly S[], place: string): S[] {
+  if (place === ALL_PLACES) return [...sources];
+  const id = place === CONSOLE_SOURCE || place.startsWith(`${CONSOLE_SOURCE}:`) ? CONSOLE_SOURCE : place;
+  const one = sources.filter((s) => s.id === id);
+  return one.length ? one : [...sources];
+}
+
 /** The entries kept in `place` (all of them for ALL_PLACES). */
 export function entriesIn(entries: Entry[], place: string): Entry[] {
   if (place === ALL_PLACES) return entries;

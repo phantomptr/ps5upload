@@ -686,6 +686,50 @@ int main(void) {
         free(j);
     }
 
+    /* #1001: a backport folder laid over the game (sce_sys/, fakelib/) with the backported update
+     * package kept beside them. The folder is listed as a backport, and so is the package: the walk
+     * used to stop at a folder holding sce_sys/ and never list the package next to it. The dump's
+     * own subfolders are still not walked. */
+    {
+        static const char bp[] = "BP/PPSA36543-Game/backport (5.xx to 10.xx)";
+        static const char cid[] = "UP8103-PPSA36543_00-POPPYCHAPTERFIVE";
+        static const char pj[] = "{\"titleId\":\"PPSA36543\",\"contentId\":\"UP8103-PPSA36543_00-POPPYCHAPTERFIVE\","
+                                 "\"contentVersion\":\"02.000.000\",\"localizedParameters\":{\"defaultLanguage\":\"en-US\","
+                                 "\"en-US\":{\"titleName\":\"Backported Game\"}}}";
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
+        xfs_t share = { &k_share_ops, &sh };
+        char share_json[700], rel[512];
+        snprintf(share_json, sizeof share_json, "%s/share4.json", g_out);
+        put_pkg_as("BP/PPSA36543-Game/base.pkg", "01.00", "gd", "Backported Game", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/sce_sys/param.json", bp);
+        put(rel, pj, sizeof pj - 1);
+        snprintf(rel, sizeof rel, "%s/fakelib/libSceAgc.sprx", bp);
+        put(rel, "lib", 3);
+        snprintf(rel, sizeof rel, "%s/eboot.bin", bp);
+        put(rel, "elf", 3);
+        snprintf(rel, sizeof rel, "%s/Backported Game backport.pkg", bp);
+        put_pkg_as(rel, "02.00", "gp", "Backported Game", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/._Backported Game backport.pkg", bp);
+        put(rel, "junk", 4);
+        snprintf(rel, sizeof rel, "%s/data/never.pkg", bp);
+        put_pkg_as(rel, "03.00", "gp", "Backported Game", "PPSA36543", cid);
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share4", "BP", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(strstr(j, "\"complete\":true") != NULL);
+            CHECK(count_items(j) == 3);
+            CHECK(strstr(j, "\"path\":\"BP/PPSA36543-Game/base.pkg\"") != NULL);
+            CHECK(strstr(j, "\"kind\":\"folder\",\"path\":\"BP/PPSA36543-Game/backport (5.xx to 10.xx)\"") != NULL);
+            CHECK(strstr(j, "\"backport\":true") != NULL);
+            CHECK(strstr(j, "backport (5.xx to 10.xx)/Backported Game backport.pkg\"") &&
+                  strstr(j, "\"version\":\"02.00\",\"category\":\"gp\",\"type\":\"patch\""));
+            CHECK(!strstr(j, "never.pkg") && !strstr(j, "._Backported"));
+            free(j);
+        }
+    }
+
     /* a bad source id is refused before anything is read */
     memset(&pr, 0, sizeof pr);
     CHECK(lib_scan(&fs, "../x", roots, skip, g_out, NULL, &pr) == XE_BAD_REQUEST);

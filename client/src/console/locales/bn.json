@@ -1200,6 +1200,8 @@
   "cw_settings_network": "নেটওয়ার্ক",
   "cw_settings_off": "বন্ধ",
   "cw_settings_on": "চালু",
+  "cw_settings_smb_read_ahead": "নেটওয়ার্ক শেয়ার থেকে দ্রুত কপি (পরীক্ষামূলক)",
+  "cw_settings_smb_read_ahead_note": "নতুন: আগের অংশ PS5-এ লেখার সময় শেয়ার থেকে ফাইলের পরের অংশ পড়া হয়, তাই শেয়ার থেকে কপি ও ইনস্টল দ্রুত হতে পারে। কপি আটকে গেলে বা কনসোল অস্বাভাবিক আচরণ করলে এটি বন্ধ করুন।",
   "cw_settings_start": "শুরুর পাতা",
   "cw_settings_start_note": "PS5-এ রাখা থাকে। চিট বেছে নিলে PS5Upload Minion চলমান গেমের চিটে খোলে।",
   "cw_settings_text_size": "লেখার আকার",

@@ -26,6 +26,7 @@ typedef struct {
     char src[SMBP_PATH_MAX];
     char dst[SMBP_PATH_MAX];
     int overwrite;
+    int read_ahead; /* the copy reads ahead on a second thread (opt-in, #1017) */
     int err;
     char failed[SMBP_PATH_MAX];
     char detail[160];
@@ -54,6 +55,7 @@ static const char *state_name(job_state_t s) {
 static void *job_main(void *arg) {
     job_t *j = arg;
     xfs_t smb, local;
+    unsigned chunk = 0;
     int rc;
     smbd_name_thread();
     localfs_init(&local);
@@ -64,11 +66,13 @@ static void *job_main(void *arg) {
         copy_opts_t o;
         memset(&o, 0, sizeof o);
         j->dialect = smbfs_dialect(&smb);
+        chunk = smb.ops->chunk ? (unsigned)smb.ops->chunk(&smb) : 0;
         o.overwrite = j->overwrite;
         o.thread_start = smbd_name_thread; /* a big file's reader thread (smbd_copy.h) */
-        /* The reader thread is off until it has been run on a console: it is proven by the host
-         * self-test only, and it calls the share library from a second thread inside this daemon. */
-        o.no_pipe = 1;
+        /* The reader thread is off unless asked for (Minion's "Faster copy from network shares",
+         * #1017): it is proven by the host self-test only, and it calls the share library from a
+         * second thread inside this daemon. Off, each file is read and written on this thread. */
+        o.no_pipe = !j->read_ahead;
         if (j->kind == JOB_DOWN) {
             o.skip_mac_metadata = 1;
             o.space_margin = JOB_SPACE_MARGIN;
@@ -91,10 +95,21 @@ static void *job_main(void *arg) {
     j->err = rc;
     j->state = rc == 0 ? ST_DONE : (rc == XE_CANCELLED || j->pr.cancel) ? ST_CANCELLED : ST_FAILED;
     j->ended = time(NULL);
-    /* Logged before the lock goes: once ended, the slot may be handed to the next job. */
-    smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
-             state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "", j->failed,
-             (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects);
+    /* Logged before the lock goes: once ended, the slot may be handed to the next job. A copy also
+     * says how fast it went and how it read (#1017: which step of a slow install is slow). */
+    if (j->kind == JOB_DOWN || j->kind == JOB_UP) {
+        long long secs = (long long)(j->ended - j->started);
+        unsigned long long mib10 = secs > 0 ? (unsigned long long)(j->pr.bytes_done * 10ull / 1048576ull / (unsigned long long)secs) : 0;
+        smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects, %lld s, %llu.%llu MiB/s, SMB %x, %u KiB reads, "
+                 "read-ahead %s)",
+                 j->id, kind_name(j->kind), state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "",
+                 j->failed, (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects, secs,
+                 mib10 / 10, mib10 % 10, j->dialect, chunk / 1024u, j->read_ahead ? "on" : "off");
+    } else {
+        smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
+                 state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "", j->failed,
+                 (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects);
+    }
     pthread_mutex_unlock(&g_mu);
     return NULL;
 }
@@ -128,7 +143,8 @@ static job_t *slot_locked(void) {
     return best;
 }
 
-int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, char id[33]) {
+int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
+               char id[33]) {
     pthread_attr_t at;
     pthread_t th;
     job_t *j;
@@ -157,6 +173,7 @@ int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char 
     snprintf(j->src, sizeof j->src, "%s", src);
     snprintf(j->dst, sizeof j->dst, "%s", dst ? dst : "");
     j->overwrite = overwrite;
+    j->read_ahead = read_ahead ? 1 : 0;
     j->started = time(NULL);
     j->state = ST_RUNNING;
     memcpy(id, j->id, 33);

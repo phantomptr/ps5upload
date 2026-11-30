@@ -472,7 +472,7 @@ static void op_rename(const char *r, size_t n, sj_buf_t *b) {
 static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
     smbconn_t c;
     char dir[8], src[SMBP_PATH_MAX], dst[SMBP_PATH_MAX], id[33];
-    int rc, overwrite = 0;
+    int rc, overwrite = 0, read_ahead = 0;
     job_kind_t kind;
     if ((rc = conn_from(r, n, &c, 1)) != 0) goto bad;
     if (remove) {
@@ -489,6 +489,11 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
             goto bad;
         }
         if (sj_bool(r, n, "overwrite", &overwrite) < 0) {
+            rc = XE_BAD_REQUEST;
+            goto bad;
+        }
+        /* Minion's "Faster copy from network shares" (#1017); absent (older helpers) is off. */
+        if (sj_bool(r, n, "read_ahead", &read_ahead) < 0) {
             rc = XE_BAD_REQUEST;
             goto bad;
         }
@@ -516,7 +521,7 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
             goto bad;
         }
     }
-    rc = jobs_start(kind, &c, src, dst, overwrite, id);
+    rc = jobs_start(kind, &c, src, dst, overwrite, read_ahead, id);
     smbconn_clear(&c);
     if (rc != 0) {
         reply_err(b, rc, NULL);
@@ -547,7 +552,7 @@ static void op_scan(const char *r, size_t n, sj_buf_t *b) {
         reply_err(b, rc, NULL);
         return;
     }
-    rc = jobs_start(local ? JOB_SCAN_LOCAL : JOB_SCAN_SMB, &c, path, source, 0, id);
+    rc = jobs_start(local ? JOB_SCAN_LOCAL : JOB_SCAN_SMB, &c, path, source, 0, 0, id);
     smbconn_clear(&c);
     if (rc != 0) {
         reply_err(b, rc, NULL);
@@ -702,6 +707,9 @@ int main(void) {
     detach_stdio();
     mkdir("/data/ps5upload", 0777);
     mkdir(SMBD_DIR, 0700);
+    /* the log kept where no bug report could read it (smbd_proto.h) */
+    unlink(SMBD_LOG_PATH_BEFORE);
+    unlink(SMBD_LOG_PATH_BEFORE ".old");
     if (read_key(g_key, g_elf_id, sizeof g_elf_id) != 0) {
         smbd_log("no key at %s: not starting", SMBD_KEY_PATH);
         return 1;
