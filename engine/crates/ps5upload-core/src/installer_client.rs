@@ -19,7 +19,7 @@ use crate::payload_lifecycle::{
 const INSTALLER_ELF_NAME: &str = "ps5upload-installer.elf";
 
 /// Must match the daemon's INST_VERSION in payload/installer/main.c.
-pub const INSTALLER_VERSION: &str = "1.6.3";
+pub const INSTALLER_VERSION: &str = "1.6.4";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SHORT_TIMEOUT: Duration = Duration::from_secs(5); // hello / job / stop
@@ -523,40 +523,74 @@ pub fn hello(ip: &str) -> Result<Hello, String> {
     hello_at(&join_host_port(ip, INSTALLER_PORT))
 }
 
-pub fn install_url(ip: &str, url: &str, name_hint: &str) -> Result<InstallReply, String> {
-    let req = format!(
-        "{{\"op\":\"install\",\"url\":{},\"name_hint\":{}}}",
-        esc(url),
-        esc(name_hint)
-    );
-    install_at(&join_host_port(ip, INSTALLER_PORT), &req)
+/// The install's name and cover link on the PS5's Downloads list.
+///
+/// `kind_name` is the kind-only name ("PPSA01234 (Base)") every install sent before, and it is
+/// still what goes in `name_hint`: a daemon before 1.6.4 reads only that and installs exactly as
+/// it always did. `name` and `icon_url` travel in their own fields for daemon 1.6.4, which falls
+/// back to `name_hint` with no cover if Sony refuses them as a bad parameter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Card {
+    pub name: String,
+    pub icon_url: String,
+    pub kind_name: String,
 }
 
-pub fn install_path(ip: &str, path: &str, name_hint: &str) -> Result<InstallReply, String> {
-    let req = format!(
-        "{{\"op\":\"install\",\"path\":{},\"name_hint\":{}}}",
-        esc(path),
-        esc(name_hint)
+impl Card {
+    /// The kind-only name and nothing else: the request every install sent before 1.6.4.
+    pub fn named(name: impl Into<String>) -> Self {
+        Card {
+            kind_name: name.into(),
+            ..Card::default()
+        }
+    }
+}
+
+fn install_request(source: &str, value: &str, card: &Card, route: Option<&str>) -> String {
+    let mut req = format!(
+        "{{\"op\":\"install\",\"{source}\":{},\"name_hint\":{}",
+        esc(value),
+        esc(&card.kind_name)
     );
-    install_at(&join_host_port(ip, INSTALLER_PORT), &req)
+    if !card.name.is_empty() && card.name != card.kind_name {
+        req.push_str(&format!(",\"card_name\":{}", esc(&card.name)));
+    }
+    if !card.icon_url.is_empty() {
+        req.push_str(&format!(",\"icon_url\":{}", esc(&card.icon_url)));
+    }
+    if let Some(r) = route {
+        req.push_str(&format!(",\"route\":{}", esc(r)));
+    }
+    req.push('}');
+    req
+}
+
+pub fn install_url(ip: &str, url: &str, card: &Card) -> Result<InstallReply, String> {
+    install_at(
+        &join_host_port(ip, INSTALLER_PORT),
+        &install_request("url", url, card, None),
+    )
+}
+
+pub fn install_path(ip: &str, path: &str, card: &Card) -> Result<InstallReply, String> {
+    install_at(
+        &join_host_port(ip, INSTALLER_PORT),
+        &install_request("path", path, card, None),
+    )
 }
 
 /// Install the console's own file by its plain path, never over the daemon's loopback server
 /// (`"route":"path"`, daemon 1.3.0+). The engine's guarded last resort: see
 /// `install::path_fallback_allowed` for when it may be asked for.
-pub fn install_path_plain(ip: &str, path: &str, name_hint: &str) -> Result<InstallReply, String> {
+pub fn install_path_plain(ip: &str, path: &str, card: &Card) -> Result<InstallReply, String> {
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
-        &plain_path_request(path, name_hint),
+        &plain_path_request(path, card),
     )
 }
 
-fn plain_path_request(path: &str, name_hint: &str) -> String {
-    format!(
-        "{{\"op\":\"install\",\"path\":{},\"name_hint\":{},\"route\":\"path\"}}",
-        esc(path),
-        esc(name_hint)
-    )
+fn plain_path_request(path: &str, card: &Card) -> String {
+    install_request("path", path, card, Some("path"))
 }
 
 /// Ask the installer daemon to exit; the next `ensure` sends a fresh one.
@@ -701,9 +735,36 @@ mod tests {
     }
 
     #[test]
+    fn an_old_daemon_still_gets_only_the_kind_name_as_name_hint() {
+        // Daemons before 1.6.4 read name_hint alone, so the title and the cover travel in
+        // fields they ignore.
+        let card = Card {
+            name: "Ghost of Y\u{14d}tei \u{2605}".into(),
+            icon_url: "http://10.0.0.2:19113/pkg-host/icon/abc.png".into(),
+            kind_name: "PPSA26344 (Base)".into(),
+        };
+        let r = install_request("url", "http://10.0.0.2/x.pkg", &card, None);
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["name_hint"], "PPSA26344 (Base)");
+        assert_eq!(v["card_name"], "Ghost of Y\u{14d}tei \u{2605}");
+        assert_eq!(v["icon_url"], "http://10.0.0.2:19113/pkg-host/icon/abc.png");
+        // Non-ASCII goes as raw UTF-8: the daemon's JSON reader refuses \u escapes.
+        assert!(!r.contains("\\u"), "{r}");
+    }
+
+    #[test]
+    fn a_kind_only_card_sends_the_request_it_always_did() {
+        let r = install_request("path", "/data/a.pkg", &Card::named("PPSA1 (Base)"), None);
+        assert_eq!(
+            r,
+            "{\"op\":\"install\",\"path\":\"/data/a.pkg\",\"name_hint\":\"PPSA1 (Base)\"}"
+        );
+    }
+
+    #[test]
     fn the_plain_path_request_names_its_route() {
         // The daemon serves a path over loopback unless the route says otherwise.
-        let r = plain_path_request("/data/a \"b\".pkg", "PPSA1 (Base)");
+        let r = plain_path_request("/data/a \"b\".pkg", &Card::named("PPSA1 (Base)"));
         let v: serde_json::Value = serde_json::from_str(&r).unwrap();
         assert_eq!(v["op"], "install");
         assert_eq!(v["path"], "/data/a \"b\".pkg");
