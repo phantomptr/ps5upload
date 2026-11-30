@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+## 13.0.9
+
 - **Minion Games: a backport package kept in a backport folder is listed (#1001).** A backport folder often holds the files laid over the game (`sce_sys`, `fakelib`) and the backported package next to them. The scan listed that folder and stopped there, so the package beside it never showed. It is now listed too, as an update with its Backport tag. Send the helper again after updating, then press Scan.
 - **Minion Games: Scan reads only the place you picked (#1001).** With one share (or this PS5) chosen in "On drives and shares", Scan reads only that one instead of every share. With All chosen it reads everything, as before.
 - **Minion Settings: "Faster copy from network shares (experimental)" (#1017).** A copy from a share read a piece, wrote it to the PS5, then read the next one, so the network waited while the PS5 wrote. Turned on, the next piece is already read while the last one is written, which can make copies and installs from a share faster. It is new and off by default; turn it off again if a copy stalls or the console misbehaves. Tested on a computer only, not yet on a PS5.
