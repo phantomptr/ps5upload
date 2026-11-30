@@ -524,17 +524,24 @@ pub fn hello(ip: &str) -> Result<Hello, String> {
 }
 
 /// The install's name and cover link on the PS5's Downloads list.
+///
+/// `kind_name` is the kind-only name ("PPSA01234 (Base)") every install sent before, and it is
+/// still what goes in `name_hint`: a daemon before 1.6.4 reads only that and installs exactly as
+/// it always did. `name` and `icon_url` travel in their own fields for daemon 1.6.4, which falls
+/// back to `name_hint` with no cover if Sony refuses them as a bad parameter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub icon_url: String,
+    pub kind_name: String,
 }
 
 impl Card {
+    /// The kind-only name and nothing else: the request every install sent before 1.6.4.
     pub fn named(name: impl Into<String>) -> Self {
         Card {
-            name: name.into(),
-            icon_url: String::new(),
+            kind_name: name.into(),
+            ..Card::default()
         }
     }
 }
@@ -543,8 +550,11 @@ fn install_request(source: &str, value: &str, card: &Card, route: Option<&str>) 
     let mut req = format!(
         "{{\"op\":\"install\",\"{source}\":{},\"name_hint\":{}",
         esc(value),
-        esc(&card.name)
+        esc(&card.kind_name)
     );
+    if !card.name.is_empty() && card.name != card.kind_name {
+        req.push_str(&format!(",\"card_name\":{}", esc(&card.name)));
+    }
     if !card.icon_url.is_empty() {
         req.push_str(&format!(",\"icon_url\":{}", esc(&card.icon_url)));
     }
@@ -722,6 +732,33 @@ mod tests {
             }
         });
         (sa.ip().to_string(), sa.port(), reqs, stop)
+    }
+
+    #[test]
+    fn an_old_daemon_still_gets_only_the_kind_name_as_name_hint() {
+        // Daemons before 1.6.4 read name_hint alone, so the title and the cover travel in
+        // fields they ignore.
+        let card = Card {
+            name: "Ghost of Y\u{14d}tei \u{2605}".into(),
+            icon_url: "http://10.0.0.2:19113/pkg-host/icon/abc.png".into(),
+            kind_name: "PPSA26344 (Base)".into(),
+        };
+        let r = install_request("url", "http://10.0.0.2/x.pkg", &card, None);
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["name_hint"], "PPSA26344 (Base)");
+        assert_eq!(v["card_name"], "Ghost of Y\u{14d}tei \u{2605}");
+        assert_eq!(v["icon_url"], "http://10.0.0.2:19113/pkg-host/icon/abc.png");
+        // Non-ASCII goes as raw UTF-8: the daemon's JSON reader refuses \u escapes.
+        assert!(!r.contains("\\u"), "{r}");
+    }
+
+    #[test]
+    fn a_kind_only_card_sends_the_request_it_always_did() {
+        let r = install_request("path", "/data/a.pkg", &Card::named("PPSA1 (Base)"), None);
+        assert_eq!(
+            r,
+            "{\"op\":\"install\",\"path\":\"/data/a.pkg\",\"name_hint\":\"PPSA1 (Base)\"}"
+        );
     }
 
     #[test]

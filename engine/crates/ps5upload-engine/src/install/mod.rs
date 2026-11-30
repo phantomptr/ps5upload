@@ -1832,9 +1832,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 card::card_for_host_file(std::path::Path::new(&p), f, origin.as_deref())
             })
             .await
-            .unwrap_or_else(|_| ic::Card::named(card::card_name(&card_facts)))
+            .unwrap_or_else(|_| card::card_without_cover(&card_facts))
         }
-        _ => ic::Card::named(card::card_name(&card_facts)),
+        _ => card::card_without_cover(&card_facts),
     };
     crate::log_at!(
         Info,
