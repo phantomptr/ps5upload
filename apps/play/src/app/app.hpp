@@ -16,6 +16,7 @@
 #include "../ui/strings.hpp"
 #include "companion.hpp"
 #include "helper.hpp"
+#include "host_start.hpp"
 #include "guest.hpp"
 #include "rooms_net.hpp"
 #include "stay.hpp"
@@ -53,6 +54,7 @@ class App
         confirm,  // an ending or loosening action, said in words first
         menu,     // the host's player menu / blocked list
         terms,    // terms and privacy (from the notice's △)
+        host_start, // "Host a room": the room's settings, then Remote Play and the room in one go
     };
 
     App(const char *version, ui::Image bg, ui::Image logo) noexcept;
@@ -140,6 +142,14 @@ class App
     {
         fake_player_menu(viewer);
         menu_viewer_ = true;
+    }
+    // For screenshots: "Host a room" with these choices, the cursor on row `sel`.
+    void fake_host_start(const host_start::Plan &p, int sel, bool viewers_note_seen) noexcept
+    {
+        hs_ = p;
+        hs_sel_ = sel;
+        settings_.viewers_note = viewers_note_seen;
+        hs_note_ = !viewers_note_seen && p.viewers > 0;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
@@ -266,6 +276,7 @@ class App
         game,
         room_name,
         room_pw,
+        host_pw, // "Host a room"'s password (kept in the plan until Start)
     };
     void open_keyboard(Kb why, const char *title, const char *text, int max_chars, bool secret) noexcept;
     void done_keyboard() noexcept;
@@ -279,6 +290,7 @@ class App
         chat,
         make_public,
         chat_on,
+        host_start, // "Host a room"'s Start with a Public room
     };
     // True when the notice is accepted (or not needed); else it is shown, `then` waits for it.
     bool need_notice(int need, Pending then) noexcept;
@@ -298,6 +310,31 @@ class App
     void open_confirm_remove(const CompanionDoc::Guest &g) noexcept;
     void open_confirm_remove(const CompanionDoc::Viewer &v) noexcept;
     void open_confirm_close(const CompanionDoc &d) noexcept;
+    // room_host.cpp: "Host a room" (host_start.hpp). Rows: who can join, friends who play, people
+    // who can watch, the password, the PS5 user Remote Play signs in (when there is a choice),
+    // then Start.
+    enum HsRow : int
+    {
+        hs_who,
+        hs_players,
+        hs_viewers,
+        hs_pw,
+        hs_user,
+        hs_go,
+    };
+    int hs_rows(const CompanionDoc &d, int *out) const noexcept;
+    void open_host_start() noexcept;
+    void input_host_start(std::uint32_t p) noexcept;
+    void draw_host_start(ui::Canvas &c) noexcept;
+    void send_host_start() noexcept;
+    void host_start_frame(const CompanionView &v) noexcept; // a start's end: back to My room
+    // The PS5 users signed in here (this app's and the other controllers'): who plays on the couch.
+    int couch_users(const char **out, int cap) noexcept;
+    host_start::Plan hs_;
+    int hs_sel_ = 0;
+    bool hs_note_ = false;  // the viewers reminder is up on this visit (it stays until they leave)
+    bool hs_auto_ = false;  // from Home's Host: the wizard opens by itself once the room is known closed
+    char hs_names_[4][48] = {};
     // room_overlay.cpp: the in-game Room menu, chat lines over the game, voice
     void overlay_frame(std::uint64_t now) noexcept;
     void input_overlay(std::uint32_t p) noexcept;
@@ -359,6 +396,7 @@ class App
             room_mute_all,
             room_name,
             room_ready, // "Ready check" (everyone in gets "Ready?" for 30 s)
+            host_start, // "Host a room": Remote Play and the room from here (13.0.10)
             // viewers (13.0.8): one row per viewer (by id), how many may watch, pause / resume all
             viewer,
             room_viewers,
@@ -417,6 +455,7 @@ class App
             forget_all,  // Settings: every remembered computer, pairing and friend pass
             forget_host, // the pick screen's triangle: one remembered computer
             unblock,     // the blocked list: let someone ask again
+            host_public, // "Host a room" as Public, the first time: then Start
         } act = close_room;
         long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
         bool viewer = false; // remove: they watch (named by id; looked up among the viewers)

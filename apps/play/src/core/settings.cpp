@@ -174,6 +174,8 @@ std::size_t Settings::write(char *out, std::size_t cap) const noexcept
     add("welcome=%d\n", welcome_done ? 1 : 0);
     add("rooms_intro=%d\n", rooms_intro ? 1 : 0);
     add("public_ok=%d\n", public_ok ? 1 : 0);
+    if (viewers_note)
+        add("viewers_note=1\n");
     add("talk_open=%d\n", talk_open ? 1 : 0);
     add("duck=%d\n", duck);
     add("show_chat=%d\n", show_chat ? 1 : 0);
@@ -241,6 +243,8 @@ void Settings::parse(const char *text, std::size_t len) noexcept
             rooms_intro = std::atoi(v) != 0;
         else if (!std::strcmp(k, "public_ok"))
             public_ok = std::atoi(v) != 0;
+        else if (!std::strcmp(k, "viewers_note"))
+            viewers_note = std::atoi(v) != 0;
         else if (!std::strcmp(k, "talk_open"))
             talk_open = std::atoi(v) != 0;
         else if (!std::strcmp(k, "duck"))

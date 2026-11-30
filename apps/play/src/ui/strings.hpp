@@ -602,7 +602,37 @@ namespace play::ui
     X(reach_home, "Needs PS5Upload at home") \
     X(reach_footer, "Internet: %s") \
     X(code_watch, "Watch only") \
-    X(host_said_no, "PS5Upload didn't do that (%s).")
+    X(host_said_no, "PS5Upload didn't do that (%s).") \
+    X(hs_title, "Host a room") \
+    X(hs_row_sub, "Start Remote Play and open your room from here") \
+    X(hs_idle, "Not streaming. Host a room starts Remote Play on %s for you.") \
+    X(hs_who, "Who can join") \
+    X(hs_who_code, "Anyone with the code") \
+    X(hs_players, "Friends who play") \
+    X(hs_pw_kept, "The one you set before") \
+    X(hs_pw_set, "Set") \
+    X(hs_user, "Remote Play signs in as") \
+    X(hs_start_rp, "Start Remote Play on %s and open the room") \
+    X(hs_start, "Open the room") \
+    X(hs_same_user, "%s is playing on this PS5. If Remote Play signs in as the same user, using a controller here ends the stream (the PS5's own rule). Pick another user for Remote Play above.") \
+    X(hs_same_user_none, "%s is playing on this PS5, and Remote Play would sign in as the same user, so using a controller here would end the stream (the PS5's own rule). To play here too, pair a second PS5 user in PS5Upload, or play on the PS5 as another user.") \
+    X(hs_viewers_trust, "A viewer sees everything on your PS5's screen, including the home screen and messages. Only let in people you trust.") \
+    X(hs_starting, "Starting Remote Play on %s…") \
+    X(hs_passcode, "Remote Play asks for the PS5 user's passcode. Type it in PS5Upload on %s.") \
+    X(hs_opening, "Opening the room…") \
+    X(hs_open, "Your room is open.") \
+    X(hs_err_not_paired, "Remote Play isn't set up for this PS5 in PS5Upload on %s. Pair it there first.") \
+    X(hs_err_no_user, "That PS5 user isn't paired for Remote Play in PS5Upload.") \
+    X(hs_err_busy_other, "PS5Upload on %s is streaming another PS5. Stop that stream first.") \
+    X(hs_err_busy_user, "Remote Play already runs on this PS5 as another user. Stop it in PS5Upload first.") \
+    X(hs_err_busy, "The PS5 is still finishing the last stream. Try again in a moment.") \
+    X(hs_err_in_use, "Another device is using Remote Play on this PS5.") \
+    X(hs_err_asleep, "The PS5 is in rest mode.") \
+    X(hs_err_rp_off, "Remote Play is off on this PS5. Turn it on in the Remote Play tab.") \
+    X(hs_err_anywhere, "Friends and Public rooms need invites that work anywhere. Turn that on in the This PS5 tab, or pick Anyone with the code.") \
+    X(hs_err_timeout, "Remote Play didn't start in time. Look at PS5Upload on %s.") \
+    X(hs_err_helper, "The room didn't open: the PS5's helper isn't answering. Send it again from PS5Upload.") \
+    X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.")
 
 enum class S : int
 {

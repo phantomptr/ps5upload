@@ -567,5 +567,47 @@ int main(int argc, char **argv)
     app.fake(App::Screen::host, h);
     app.fake_confirm_close();
     shot("host-close", App::Screen::confirm, h);
+
+    // Host a room from the couch (13.0.10): My room with nothing streaming, then the wizard.
+    {
+        App::Fake k = h;
+        CompanionDoc &kd = k.host.doc;
+        kd.playing = kd.together_open = kd.together_playing = kd.has_invite = false;
+        kd.n_guests = kd.n_asks = kd.n_viewers = 0;
+        kd.can_host = true;
+        kd.viewers_max = 0;
+        kd.max_players = 1;
+        kd.n_rp_users = 2;
+        std::snprintf(kd.rp_users[0].name, sizeof kd.rp_users[0].name, "Tester");
+        kd.rp_users[0].chosen = true;
+        std::snprintf(kd.rp_users[1].name, sizeof kd.rp_users[1].name, "Couch Guest");
+        kd.stream_user[0] = 0;
+        std::snprintf(kd.console_owner, sizeof kd.console_owner, "Tester");
+        shot("host-idle-can-host", App::Screen::host, k);
+        // the user on the couch is the one Remote Play would sign in: said, with another to pick
+        host_start::Plan p;
+        p.vis = 1;
+        p.players = 2;
+        p.viewers = 2;
+        app.fake_host_start(p, 4, false);
+        shot("host-start", App::Screen::host_start, k);
+        // another user picked, and the start on its way
+        std::snprintf(p.user, sizeof p.user, "Couch Guest");
+        p.pw = 1;
+        std::snprintf(p.password, sizeof p.password, "hunter22");
+        app.fake_host_start(p, 5, true);
+        std::snprintf(k.host.hosting.stage, sizeof k.host.hosting.stage, "starting");
+        shot("host-start-starting", App::Screen::host_start, k);
+        // refused: invites only work at home, and the room was for friends
+        std::snprintf(k.host.hosting.stage, sizeof k.host.hosting.stage, "failed");
+        std::snprintf(k.host.hosting.error, sizeof k.host.hosting.error, "public_needs_anywhere");
+        shot("host-start-failed", App::Screen::host_start, k);
+        // only one paired user, and it is the one on the couch
+        kd.n_rp_users = 1;
+        k.host.hosting = CompanionView::Hosting{};
+        p = host_start::Plan{};
+        app.fake_host_start(p, 0, true);
+        shot("host-start-same-user", App::Screen::host_start, k);
+    }
     return 0;
 }

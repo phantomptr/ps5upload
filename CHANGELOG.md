@@ -17,6 +17,12 @@ What's new in ps5upload, written for humans.
   - **"Can watch" filter** in Rooms: only rooms with a free place to watch. A room full of players still shows when you can watch it.
   - **Room cards say how your PS5 gets there:** "Works from here" for a game on your network, "Through <name>" when a PS5Upload on your home network plays it for you, or "Needs PS5Upload at home". The bottom of the list shows the same for all internet rooms.
   - Messages that said a computer is needed at home now say a computer **or phone** with PS5Upload open.
+- **PS5Upload Play (the PS5 app): host a room from the couch.** Not yet tried on a PS5.
+  - **Host a room** in My room (and straight away from Home's Host when no room is open): pick who can join (anyone with the code, friends or public), how many friends play, how many people can watch and a password, then press Start. If Remote Play isn't running, Start reads "Start Remote Play on <your computer or phone> and open the room": PS5Upload starts Remote Play for this PS5 and opens the room in one go, and the TV shows each step, including when the PS5 asks for the user's passcode (you type it in PS5Upload). If it can't, it says why, for example Remote Play not set up for this PS5 yet, or another PS5 streaming.
+  - **Playing on the PS5 yourself:** a controller used at the PS5 ends a Remote Play stream signed in as the same user. When Remote Play would sign in as the user playing on the couch, the screen says so and lets you pick another PS5 user you paired in PS5Upload.
+  - The first time you let people watch, the app says once that a viewer sees everything on your PS5's screen.
+  - Only the console's owner (or the stream's user) can start a room from the TV, as with the other room settings that let more people in. Needs this PS5Upload version on your computer or phone.
+- **Play Rooms: a viewer asking for a seat now shows a PS5 notification**, the same way an ask to join does, so you see it while you play.
 - **Phone: "Watch on my PS5".** When you open a Play Room that takes viewers on your phone, the page that sends it to your PS5 now has **Watch on my PS5** next to Play. PS5Upload Play then joins to watch. Older PS5Upload Play versions still join as a player.
 - **PS5Upload Play: a Play Room sent from your phone no longer shows "couldn't take that invite"** when a PS5Upload on your home network plays it. The PS5 joined anyway, but the phone said it failed.
 

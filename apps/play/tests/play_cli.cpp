@@ -2,6 +2,7 @@
 //   play-cli discover
 //   play-cli join ADDR PORT [CODE] [--seconds N] [--dump FILE] [--leave-after N]
 //   play-cli companion ADDR PORT [TOKEN] [--pair] [--seconds N] [--invite] [--allow-first]
+//                     [--host-room]   (Host a room: Remote Play and the room in one go)
 //   play-cli room HUB_URL SECRET_FILE [--seconds N] [--invites N]
 //   play-cli handoff HUB_URL SECRET_FILE [--own PORT] [--seconds N]   (an invite from the phone, played)
 //   play-cli again ADDR PORT PASS [--link ROOM,FP,KEY] [--own PORT] [--no-direct] [--seconds N]
@@ -15,6 +16,7 @@
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
 #include "../src/app/helper.hpp"
+#include "../src/app/host_start.hpp"
 #include "../src/app/log.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/rooms_net.hpp"
@@ -418,6 +420,10 @@ int companion(int argc, char **argv)
     const bool group_first = has(argc, argv, "--allow-group-first");
     const bool me_first = has(argc, argv, "--its-me-first");
     const bool ready = has(argc, argv, "--ready-check");
+    // "Host a room" (13.0.10): friends, 2 playing, 1 watching, a password, as the second user
+    const bool host_room = has(argc, argv, "--host-room");
+    bool sent_host = false;
+    char host_stage[48] = {};
     bool sent_ready = false;
     bool sent_room = false;
     bool asked_pair = false, asked_invite = false;
@@ -441,6 +447,36 @@ int companion(int argc, char **argv)
             c.unblock("9C11");
             c.allow_group(7);
             c.chat_quick(5, 1);
+        }
+        if (host_room && !sent_host && v.phase == CompanionView::paired && v.doc.can_host)
+        {
+            host_start::Plan p = host_start::from_doc(v.doc);
+            p.vis = 1;
+            p.players = 2;
+            p.viewers = 1;
+            p.pw = 1;
+            std::snprintf(p.password, sizeof p.password, "hunter22");
+            const char *couch[] = {"play-cli"};
+            const int other = host_start::other_user(v.doc, couch, 1);
+            std::printf("host_users n=%d clash=%d other=%s\n", v.doc.n_rp_users,
+                        host_start::on_couch(host_start::rp_user(v.doc, p), couch, 1),
+                        other >= 0 ? v.doc.rp_users[other].name : "-");
+            if (other >= 0)
+                host_start::pick_user(v.doc, p, other);
+            char b[420];
+            sent_host = c.host_start(b, host_start::intent(b, sizeof b, p, v.doc.room.password));
+            std::printf("host_sent %d\n", sent_host);
+            std::fflush(stdout);
+        }
+        {
+            char now[48];
+            std::snprintf(now, sizeof now, "%s %s", v.hosting.stage, v.hosting.error[0] ? v.hosting.error : "-");
+            if (v.hosting.stage[0] && std::strcmp(now, host_stage))
+            {
+                std::snprintf(host_stage, sizeof host_stage, "%s", now);
+                std::printf("hosting %s\n", host_stage);
+                std::fflush(stdout);
+            }
         }
         static char last_err[32] = {};
         if (std::strcmp(v.last_error, last_err))

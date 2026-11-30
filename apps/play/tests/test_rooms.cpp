@@ -6,6 +6,7 @@
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
 #include "../src/app/host_menu.hpp"
+#include "../src/app/host_start.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/stay.hpp"
 #include "../src/app/waiting_room.hpp"
@@ -2272,8 +2273,82 @@ void test_handoff_role()
     CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && inv.viewer && inv.key[0] && !inv.watch_ok);
 }
 
+// "Host a room" (host_start.hpp, 13.0.10): the `host` intent, what the doc says about it, and the
+// second-user check.
+void test_host_start()
+{
+    // A PS5Upload that takes it says so, with the PS5 users Remote Play is paired as.
+    const char *doc = R"({"doc":{"paired":true,"engine":{"name":"Desk"},"session":{"state":"idle","user":null},
+        "console":{"owner":"Alex"},"together":{"open":false,"settings":{"max_players":2}},
+        "remote_play":{"paired":true,"host":true,"users":[{"name":"Alex","chosen":true},{"name":"Bea","chosen":false},
+        {"name":"","chosen":false}]}}})";
+    CompanionDoc d;
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d) && d.can_host && d.n_rp_users == 2);
+    CHECK(!std::strcmp(d.rp_users[0].name, "Alex") && d.rp_users[0].chosen && !d.rp_users[1].chosen);
+    // an older PS5Upload says neither: no "Host a room"
+    const char *old = R"({"doc":{"paired":true,"remote_play":{"paired":true}}})";
+    CompanionDoc o;
+    CHECK(parse_companion_doc(old, std::strlen(old), o) && !o.can_host && o.n_rp_users == 0);
+
+    // the room as it was is the first guess
+    host_start::Plan p = host_start::from_doc(d);
+    CHECK(p.vis == 0 && p.players == 2 && p.viewers == 0 && p.pw == 0 && !p.user[0]);
+    char b[420];
+    CHECK(host_start::intent(b, sizeof b, p, false) &&
+          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":3,"viewers":0}})"));
+    // friends, a password, two may watch, another user: all in one intent (the password escaped)
+    p.vis = 1;
+    p.players = 1;
+    p.viewers = 2;
+    p.pw = 1;
+    std::snprintf(p.password, sizeof p.password, "a\"b\\cd");
+    std::snprintf(p.user, sizeof p.user, "Bea");
+    CHECK(host_start::intent(b, sizeof b, p, false) &&
+          !std::strcmp(b, R"("host":{"set":{"visibility":"friends","size":2,"viewers":2,"password":"a\"b\\cd"},"user":"Bea"})"));
+    // no password: the room's old one is cleared only when it has one
+    p.pw = 2;
+    p.user[0] = 0;
+    p.vis = 2;
+    CHECK(host_start::intent(b, sizeof b, p, true) && std::strstr(b, R"("visibility":"public")") &&
+          std::strstr(b, R"("password":"")"));
+    CHECK(host_start::intent(b, sizeof b, p, false) && !std::strstr(b, "password"));
+    CHECK(!host_start::intent(b, 20, p, false)); // does not fit: nothing
+
+    // The second-user check: Remote Play would sign in Alex (the chosen user), who plays here.
+    const char *couch[] = {"alex ", "Kid"};
+    host_start::Plan q = host_start::from_doc(d);
+    CHECK(!std::strcmp(host_start::rp_user(d, q), "Alex") && host_start::on_couch(host_start::rp_user(d, q), couch, 2));
+    // Bea is paired too and not on the couch: offered, and once picked there is no clash
+    CHECK(host_start::other_user(d, couch, 2) == 1);
+    host_start::pick_user(d, q, host_start::next_user(d, q, 1));
+    CHECK(!std::strcmp(q.user, "Bea") && !host_start::on_couch(host_start::rp_user(d, q), couch, 2));
+    // round again: the chosen user is left to PS5Upload (nothing asked of it)
+    host_start::pick_user(d, q, host_start::next_user(d, q, 1));
+    CHECK(!q.user[0] && !std::strcmp(host_start::rp_user(d, q), "Alex"));
+    // nobody else paired: nothing to offer
+    const char *alone[] = {"Alex", "Bea"};
+    CHECK(host_start::other_user(d, alone, 2) == -1);
+    // a stream already running: its user is the one, whatever was picked
+    d.playing = true;
+    std::snprintf(d.stream_user, sizeof d.stream_user, "Bea");
+    std::snprintf(q.user, sizeof q.user, "Alex");
+    CHECK(!std::strcmp(host_start::rp_user(d, q), "Bea"));
+    // names that are no one never clash
+    CHECK(!host_start::on_couch("", couch, 2) && !host_start::same_name(" ", " "));
+
+    // the one-time viewers reminder is kept
+    Settings s;
+    s.viewers_note = true;
+    char text[8192];
+    const std::size_t n = s.write(text, sizeof text);
+    Settings back;
+    back.parse(text, n);
+    CHECK(back.viewers_note && !Settings{}.viewers_note);
+}
+
 int main()
 {
+    test_host_start();
     test_seat_ask_logic();
     test_seat_ask_guest();
     test_watch_code_old_engine();
