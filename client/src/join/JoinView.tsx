@@ -20,6 +20,8 @@ import { isWeak8BitDo, padPlatform, type PadKind } from "../lib/padMappings";
 import { padKind } from "../lib/padProfiles";
 import { EightBitDoHint } from "../screens/Play/PadHint";
 import { TouchControls } from "../screens/Play/TouchControls";
+import { PsButton } from "../screens/Play/PsButton";
+import { PS_GLYPH } from "../lib/psButton";
 import { useTr } from "../state/lang";
 import { devicePad, useJoinSession, type JoinSession, type JoinSnapshot } from "./session";
 import { useAutoHide, usePickHint } from "./autoHide";
@@ -946,6 +948,9 @@ export function JoinView({
   const playsAs = status?.playsAs ?? null;
   // Picking a user on the TV: never the host's own (it ends their game).
   const warn = !viewer && !onSeat && !playsAs ? pickWarning(tr, status, host) : null;
+  // The page's own PS button: players only (a viewer sends nothing), and not once the host took PS
+  // from them (they keep it while they pick a user on the TV, which needs it).
+  const canPs = !viewer && !reconnecting && !(status?.blockSystem && status.state === "playing");
   const askedSeat = !!viewer && (viewer.askedSeat || !!snap.seatAsk?.ok);
   const leftS = reconnecting ? (stage.deadline - now) / 1000 : 0;
   const toggleFull = () => setFullscreen(!full);
@@ -1078,6 +1083,16 @@ export function JoinView({
         >
           {full ? <Minimize size={13} /> : <Expand size={13} />}
         </button>
+      )}
+      {canPs && (
+        <PsButton
+          send={() => session.sendPad()}
+          label={tr("rp_ps_what", undefined, "PS button. Tap: control center. Hold: home screen.") + " (H)"}
+          testId="join-ps"
+          className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 font-bold hover:bg-white/25"
+        >
+          {PS_GLYPH}
+        </PsButton>
       )}
       {viewer ? (
         // The one thing a viewer may ask of the host: a seat. The host answers by giving one.
@@ -1360,8 +1375,15 @@ export function JoinView({
 
         {showGuide && !playsAs && (
           <div
-            className="absolute bottom-14 left-1/2 z-30 w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-white/10 bg-neutral-900/90 p-4 text-sm shadow-2xl backdrop-blur-md"
+            className={`absolute left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-white/10 bg-neutral-900/90 shadow-2xl backdrop-blur-md ${
+              showTouch
+                ? // Between the D-pad and the face buttons, under the touchpad strip, above PS and the
+                  // menu button: the controller stays usable while it shows.
+                  "top-[4.5rem] max-h-[calc(100%-11rem)] w-[min(20rem,calc(100%-24rem),calc(100%-2rem))] min-w-[min(14rem,calc(100%-2rem))] overflow-y-auto p-3 text-xs"
+                : "bottom-14 w-[min(22rem,calc(100%-2rem))] p-4 text-sm"
+            }`}
             data-testid="join-guide"
+            data-place={showTouch ? "middle" : "bottom"}
           >
             <p className="font-semibold">{tr("join_guide_title", undefined, "One more step on the TV")}</p>
             <p className="mt-1 text-white/75">
@@ -1386,17 +1408,30 @@ export function JoinView({
                 "Nothing moves on that screen? Ask the host to send a bug report from PS5Upload: it shows whether their PS5 takes your controller.",
               )}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                dismissGuide();
-                focusGame();
-              }}
-              className="mt-3 rounded-full bg-white px-3 py-1 text-xs font-medium text-black"
-              data-testid="join-guide-ok"
-            >
-              {tr("join_guide_ok", undefined, "Got it")}
-            </button>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {/* PS right here: whatever this device does with a controller's own home button. */}
+              {canPs && (
+                <PsButton
+                  send={() => session.sendPad()}
+                  label={tr("join_press_ps", undefined, "Press PS")}
+                  testId="join-guide-ps"
+                  className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold hover:bg-white/25"
+                >
+                  {tr("join_press_ps", undefined, "Press PS")}
+                </PsButton>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  dismissGuide();
+                  focusGame();
+                }}
+                className="rounded-full bg-white px-3 py-1 text-xs font-medium text-black"
+                data-testid="join-guide-ok"
+              >
+                {tr("join_guide_ok", undefined, "Got it")}
+              </button>
+            </div>
           </div>
         )}
 

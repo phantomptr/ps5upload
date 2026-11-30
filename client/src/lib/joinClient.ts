@@ -35,6 +35,7 @@ import {
   type ViewerInfo,
 } from "./joinProtocol";
 import { IDLE_PAD, type PadState } from "./remotePlayStream";
+import { PressLatch } from "./psButton";
 import { samePad } from "./padClient";
 
 export type JoinStage =
@@ -143,6 +144,8 @@ export class JoinClient {
   private last: PadState = { ...IDLE_PAD };
   private lastSent = 0;
   private neutral = false;
+  /** PS held a moment after a quick tap. */
+  private psLatch = new PressLatch();
   private stopped = false;
   private attempt = 0;
   private deadline = 0;
@@ -570,8 +573,19 @@ export class JoinClient {
     const ws = this.ws;
     // A viewer has no controller: nothing is read, nothing is sent.
     if (this.watch || !ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return;
-    const p = this.neutral ? { ...IDLE_PAD, touch: null, motion: null } : this.o.readPad();
     const now = this.now();
+    let p: PadState;
+    if (this.neutral) {
+      this.psLatch.reset();
+      p = { ...IDLE_PAD, touch: null, motion: null };
+    } else {
+      // A quick tap of PS (the TV's "Who's using this controller?" wants one) is kept down a
+      // moment, so it is sent and the console sees it (lib/psButton.ts). The animation-frame loop
+      // and the keepalive send the release.
+      const read = this.o.readPad();
+      const b = this.psLatch.apply(read.buttons, now).buttons;
+      p = b === read.buttons ? read : { ...read, buttons: b };
+    }
     if (!force && samePad(p, this.last) && now - this.lastSent < KEEPALIVE_MS) return;
     this.last = p;
     this.lastSent = now;

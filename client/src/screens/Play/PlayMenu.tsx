@@ -116,6 +116,7 @@ export function PlayMenu({
   onStop,
   onGame,
   onPsButton,
+  onPsHold,
   onTogether,
   onGoLive,
   goLiveHint,
@@ -130,6 +131,8 @@ export function PlayMenu({
   /** The Game panel (the running game, its cheats, the console). */
   onGame: () => void;
   onPsButton?: () => void;
+  /** Hold PS (a long press: the home screen). */
+  onPsHold?: () => void;
   /** Play Together (#641): friends as Player 2–4. */
   onTogether?: () => void;
   /** Stream (Go live): where the engine can, the web UI on a phone included (#731). */
@@ -222,6 +225,14 @@ export function PlayMenu({
             icon={<CircleDot size={18} />}
             onClick={onPsButton}
             testId="rp-menu-ps"
+          />
+        )}
+        {inFull && onPsHold && (
+          <Tile
+            label={tr("rp_ps_hold", undefined, "Hold PS (home screen)")}
+            icon={<CircleDot size={18} />}
+            onClick={onPsHold}
+            testId="rp-menu-ps-hold"
           />
         )}
         <Tile

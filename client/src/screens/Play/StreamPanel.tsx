@@ -100,6 +100,54 @@ import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subsc
 import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
+import { keysFor } from "../../lib/remotePlayStream";
+import { homeMayBeTaken, platformName, PS_GLYPH, PS_LONG_PRESS_MS } from "../../lib/psButton";
+import { gamepadsOf } from "../../lib/nativePad";
+import { keyLabel } from "./Settings";
+import { pressPagePs, PsButton } from "./PsButton";
+
+/** Set once the "your controller's home button goes to Windows" tip was closed. */
+const HOME_TIP_KEY = "ps5upload.rp.homeTip";
+
+/** A connected controller whose home button the system may take (lib/psButton.ts), checked when
+ *  the stream starts playing and when a controller connects; false once the tip was closed. */
+function useHomeTip(playing: boolean): [boolean, () => void] {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!playing || safeGetItem(HOME_TIP_KEY) === "1") return;
+    const check = () => {
+      const pads = typeof navigator === "undefined" ? [] : gamepadsOf(navigator);
+      const plat = platformName();
+      if (pads.some((g) => !!g?.connected && homeMayBeTaken(g.id, plat))) setShow(true);
+    };
+    check();
+    window.addEventListener("gamepadconnected", check);
+    return () => window.removeEventListener("gamepadconnected", check);
+  }, [playing]);
+  const close = useCallback(() => {
+    safeSetItem(HOME_TIP_KEY, "1");
+    setShow(false);
+  }, []);
+  return [show && playing, close];
+}
+
+/** The bar's PS button: tap for a short press, hold for a long one; its title names the key. */
+function PsBarButton({ send }: { send: () => void }) {
+  const tr = useTr();
+  const keymap = useRemotePlayStore((s) => s.keymap);
+  const keys = keysFor(keymap, { button: PadButton.PS }).map(keyLabel).join(", ");
+  const what = tr("rp_ps_what", undefined, "PS button. Tap: control center. Hold: home screen.");
+  return (
+    <PsButton
+      send={send}
+      label={keys ? `${what} (${keys})` : what}
+      testId="rp-ps"
+      className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-[11px] font-bold text-white transition-colors hover:bg-white/20"
+    >
+      {PS_GLYPH}
+    </PsButton>
+  );
+}
 import { KbmCaptureCard, KbmReleaseChip, KbmToast } from "./KbmHints";
 import { TouchModeToggle, TouchpadOverlay } from "./TouchpadOverlay";
 import { useKbmStore } from "../../state/kbm";
@@ -597,6 +645,7 @@ export function StreamPanel({
   const pictureHere = useRemotePlayStore((s) => s.pictureHere);
   const setPictureHere = useRemotePlayStore((s) => s.setPictureHere);
   const playing = sessionPlaying && pictureHere;
+  const [homeTip, closeHomeTip] = useHomeTip(playing);
   const goLive = goLiveAvailable({ tauri: isTauriEnv(), mobile: isMobile() });
   useGoLivePolling(running && goLive, goLiveOpen);
   // Play a title on the stream (from a game's page, or the Game panel): stream, helper, launch.
@@ -1219,12 +1268,12 @@ export function StreamPanel({
     // Always reachable, whatever the system does with a controller's own PS button (#675).
     onPsButton: () => {
       setMenuOpen(false);
-      rpInput.touchPad = { ...rpInput.touchPad, buttons: rpInput.touchPad.buttons | PadButton.PS };
-      stream?.sendPad();
-      window.setTimeout(() => {
-        rpInput.touchPad = { ...rpInput.touchPad, buttons: rpInput.touchPad.buttons & ~PadButton.PS };
-        stream?.sendPad();
-      }, 150);
+      pressPagePs(() => stream?.sendPad(), 150);
+    },
+    // A long press (the home screen) for a finger that can't hold a menu tile.
+    onPsHold: () => {
+      setMenuOpen(false);
+      pressPagePs(() => stream?.sendPad(), PS_LONG_PRESS_MS);
     },
     onPip: () => {
       setMenuOpen(false);
@@ -1335,6 +1384,29 @@ export function StreamPanel({
               <Button size="sm" variant="primary" onClick={() => stream?.takeOver()}>
                 {tr("rp_play_here", undefined, "Play here")}
               </Button>
+            </div>
+          )}
+          {homeTip && !settingsOpen && !pip && (
+            <div
+              className="absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-2xl bg-black/80 px-3 py-2 text-xs text-white/90"
+              onClick={(e) => e.stopPropagation()}
+              data-testid="rp-home-tip"
+            >
+              <span>
+                {tr(
+                  "rp_home_tip",
+                  undefined,
+                  "Your controller's own home button may go to Windows or a game launcher instead of the PS5. To press PS, use the PS button on the bar, the H key, or turn on Create + Options in Settings › Controller buttons.",
+                )}
+              </span>
+              <button
+                type="button"
+                className="shrink-0 rounded-full bg-white px-2.5 py-0.5 font-medium text-black"
+                onClick={closeHomeTip}
+                data-testid="rp-home-tip-ok"
+              >
+                {tr("join_guide_ok", undefined, "Got it")}
+              </button>
             </div>
           )}
           {playing && kbm.captureHint && !settingsOpen && !pip && (
@@ -1563,6 +1635,9 @@ export function StreamPanel({
                 </BarButton>
               )}
               {playing && <KbmBarButton mode={kbm.mode} title={controlsTitle} onCycle={kbm.cycle} captured={kbm.captured} />}
+              {/* Always on the bar while playing: whatever the system does with a controller's own
+                  home button, PS reaches the PS5 (#675). */}
+              {playing && <PsBarButton send={() => stream?.sendPad()} />}
               <BarButton
                 label={tr("rp_game_button", undefined, "Game")}
                 active={gameOpen}

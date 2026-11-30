@@ -446,7 +446,18 @@ export function TouchControls({
             left: SAFE_MIDDLE,
             translate: "-50% 0",
           })}>
-          {round("PS", PadButton.PS)}
+          <div className="relative">
+            {round("PS", PadButton.PS)}
+            {/* Held: what keeping it down does on the PS5 (a tap is the control center). */}
+            {pressed(PadButton.PS) && (
+              <span
+                className="pointer-events-none absolute bottom-full left-1/2 mb-1 w-max -translate-x-1/2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white"
+                data-testid="rp-touch-ps-held"
+              >
+                {tr("rp_ps_held", undefined, "Keep holding for the home screen")}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       {/* The menu: never fainter than this, so it can always be found. */}
