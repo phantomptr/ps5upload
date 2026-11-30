@@ -1,6 +1,6 @@
 /*
  * ps5-native-app-boilerplate - Intermediate PIE linker layout.
- * SPIKE COPY (apps/play/spike/rtc): the same, plus a PT_TLS header for the rustup standard
+ * COPY (apps/play/rtc): the same, plus a PT_TLS header for the rustup standard
  * library's native thread-locals. Untested on a console.
  * Copyright (C) 2026 BlackBearReloaded
  * SPDX-License-Identifier: GPL-3.0-or-later

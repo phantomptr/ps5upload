@@ -1,4 +1,4 @@
-/* Spike: a WebRTC data-channel peer (str0m, sans-IO) for the PS5 app. See ../README.md.
+/* A WebRTC data-channel peer (str0m, sans-IO) for the PS5 app. See ../README.md.
  * The app owns the UDP socket and the clock; nothing here blocks, sleeps or opens sockets.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef PS5RTC_H
@@ -21,7 +21,8 @@ enum {
     PRTC_EV_DATA = 4,     /* a message: buf[0..len), ev.binary */
     PRTC_EV_CLOSED = 5,
     PRTC_EV_ICE = 6,      /* ev.ice: 0 new, 1 checking, 2 connected, 3 completed, 4 disconnected */
-    PRTC_EV_CONNECTED = 7 /* ICE and DTLS are through */
+    PRTC_EV_CONNECTED = 7, /* ICE and DTLS are through */
+    PRTC_EV_PAIR = 8       /* the pair in use: ev.src this side's socket, ev.dst the other side */
 };
 
 typedef struct prtc prtc;
@@ -40,7 +41,9 @@ typedef struct {
 
 prtc *prtc_new(uint64_t now_us, const char *label);
 void prtc_free(prtc *p);
-int prtc_add_local(prtc *p, prtc_addr addr, int srflx, prtc_addr base);
+/* line (may be NULL): the candidate's SDP line, for a trickle. >=0 its length, PRTC_ERR not taken,
+ * other <0: minus the size needed. */
+int prtc_add_local(prtc *p, prtc_addr addr, int srflx, prtc_addr base, char *line, size_t cap);
 int prtc_add_remote(prtc *p, const char *candidate_line);
 int prtc_offer(prtc *p, char *out, size_t cap);              /* >=0 length, <0 minus the size needed */
 int prtc_accept_answer(prtc *p, const char *sdp);

@@ -1,0 +1,7 @@
+# Imports the app had before tools/preflight.py checked them, that resolve to neither libkernel nor
+# the app's libc.prx list (tooling/native/runtime/api-surface.txt). One name per line.
+# Not proven either way on a console: the app's UDP discovery (net.cpp discover) calls them and has
+# not been seen to fail, but nothing here shows where the console finds them. New code must not use
+# them (the WebRTC side finds its address with a connected UDP socket instead).
+getifaddrs
+freeifaddrs

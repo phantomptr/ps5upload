@@ -1,4 +1,5 @@
-//! Spike: a WebRTC data-channel peer for the PS5 app, as a C ABI over str0m (sans-IO).
+//! A WebRTC data-channel peer for the PS5 app, as a C ABI over str0m (sans-IO): how PS5Upload
+//! Play joins a Play Room over the internet by itself (src/net/rtc.cpp, docs/ROUTES.md).
 //!
 //! The app owns the UDP socket and the clock: it feeds each datagram in with `prtc_input`, calls
 //! `prtc_timeout` when the time `prtc_poll` gave comes, and sends what `prtc_poll` hands out. No
@@ -66,6 +67,13 @@ pub const PRTC_EV_DATA: c_int = 4;
 pub const PRTC_EV_CLOSED: c_int = 5;
 pub const PRTC_EV_ICE: c_int = 6;
 pub const PRTC_EV_CONNECTED: c_int = 7;
+/// The pair ICE uses now: `src` this side's address (the socket's), `dst` the other side's.
+pub const PRTC_EV_PAIR: c_int = 8;
+
+/// ICE timing for a game, as the engine's `join_net::rtc::game_ice` (a check every second at most,
+/// six tries): a path that stops answering is noticed in seconds, not half a minute.
+const ICE_MAX_RTO: Duration = Duration::from_millis(1000);
+const ICE_RETRANSMITS: usize = 6;
 
 /// An IPv4 address and port: `ip` in network order (a.b.c.d), `port` in host order.
 #[repr(C)]
@@ -118,6 +126,8 @@ pub struct Prtc {
     offer: String,
     chan: Option<ChannelId>,
     held: Option<Output>,
+    /// The last pair said (PRTC_EV_PAIR comes once per change).
+    pair: Option<(SocketAddr, SocketAddr)>,
 }
 
 impl Prtc {
@@ -158,11 +168,15 @@ pub unsafe extern "C" fn prtc_new(now_us: u64, label: *const c_char) -> *mut Prt
         return std::ptr::null_mut();
     };
     let base = Instant::now();
-    let rtc = Rtc::builder()
+    let mut cfg = Rtc::builder()
         .set_crypto_provider(crypto::provider())
         .set_dtls_cert(cert)
         .set_sctp_max_buffered_amount(SCTP_BUFFER)
-        .build(base);
+        // the selected pair comes with the stats (PRTC_EV_PAIR)
+        .set_stats_interval(Some(Duration::from_secs(1)));
+    cfg.set_max_stun_rto(ICE_MAX_RTO);
+    cfg.set_max_stun_retransmits(ICE_RETRANSMITS);
+    let rtc = cfg.build(base);
     Box::into_raw(Box::new(Prtc {
         rtc,
         base_us: now_us,
@@ -172,6 +186,7 @@ pub unsafe extern "C" fn prtc_new(now_us: u64, label: *const c_char) -> *mut Prt
         offer: String::new(),
         chan: None,
         held: None,
+        pair: None,
     }))
 }
 
@@ -183,13 +198,17 @@ pub unsafe extern "C" fn prtc_free(p: *mut Prtc) {
 }
 
 /// A local candidate: this socket's address as seen here (host) or by a STUN server (srflx, with
-/// `base` the socket's own). Call before the offer, or later to trickle.
+/// `base` the socket's own). Call before the offer, or later to trickle. `line` (may be null) gets
+/// the candidate as its SDP line ("candidate:…", what a trickle signal carries). Returns the line's
+/// length, PRTC_ERR when it was not taken (a duplicate, a bad address), or minus the size needed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prtc_add_local(
     p: *mut Prtc,
     addr: PrtcAddr,
     srflx: c_int,
     base: PrtcAddr,
+    line: *mut c_char,
+    cap: usize,
 ) -> c_int {
     let p = unsafe { &mut *p };
     let c = if srflx != 0 {
@@ -197,10 +216,13 @@ pub unsafe extern "C" fn prtc_add_local(
     } else {
         Candidate::host(addr.sock(), Protocol::Udp)
     };
-    match c {
-        Ok(c) if p.rtc.add_local_candidate(c.clone()).is_some() => PRTC_OK,
-        _ => PRTC_ERR,
+    let Some(added) = c.ok().and_then(|c| p.rtc.add_local_candidate(c).cloned()) else {
+        return PRTC_ERR;
+    };
+    if line.is_null() {
+        return 0;
     }
+    unsafe { put(&added.to_sdp_string(), line, cap) }
 }
 
 /// A remote candidate, as its SDP line ("candidate:…" or "a=candidate:…").
@@ -390,7 +412,20 @@ pub unsafe extern "C" fn prtc_poll(
                 };
                 return PRTC_OK;
             }
-            Output::Event(_) => continue, // stats and the like
+            Output::Event(Event::PeerStats(s)) => {
+                let pair = s
+                    .selected_candidate_pair
+                    .map(|c| (c.local.addr, c.remote.addr));
+                if let Some((l, r)) = pair.filter(|_| pair != p.pair) {
+                    p.pair = pair;
+                    ev.kind = PRTC_EV_PAIR;
+                    ev.src = PrtcAddr::of(l);
+                    ev.dst = PrtcAddr::of(r);
+                    return PRTC_OK;
+                }
+                continue;
+            }
+            Output::Event(_) => continue, // other stats and the like
         }
     }
 }
@@ -433,7 +468,12 @@ pub unsafe extern "C" fn prtc_alive(p: *mut Prtc) -> c_int {
     unsafe { &*p }.rtc.is_alive() as c_int
 }
 
+/// Ends the connection: the channel's SCTP shutdown and DTLS close_notify go out with the next
+/// `prtc_poll` (the engine's bridge does the same), else it is dropped at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prtc_close(p: *mut Prtc) {
-    unsafe { &mut *p }.rtc.disconnect();
+    let p = unsafe { &mut *p };
+    if p.rtc.is_alive() && p.rtc.close().is_err() {
+        p.rtc.disconnect();
+    }
 }

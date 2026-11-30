@@ -1,5 +1,5 @@
-# Spike: str0m (sans-IO WebRTC) as a static library with a small C ABI, for the PS5 app to join
-# Play Rooms over the internet by itself (one data channel, no media). Not part of any build.
+# str0m (sans-IO WebRTC) as a static library with a small C ABI, for the PS5 app to join
+# Play Rooms over the internet by itself (one data channel, no media). Built by apps/play/Makefile.
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "ps5rtc"
@@ -44,3 +44,10 @@ debug = false
 [profile.fast]
 inherits = "release"
 opt-level = 3
+
+# The computer's build for the app's host tests (apps/play/Makefile): quick to compile, still fast.
+[profile.host]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16

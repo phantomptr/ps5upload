@@ -13,6 +13,8 @@
 
 namespace play::net
 {
+class RtcChannel;
+
 void init() noexcept;
 std::uint64_t now_us() noexcept;
 // The console's clock (seconds since 1970), for what is kept across runs.
@@ -37,9 +39,15 @@ class WsClient
     bool open(const char *addr, std::uint16_t port, const char *path, unsigned timeout_ms,
               int *status = nullptr, CancelFn cancel = nullptr, void *cancel_arg = nullptr) noexcept;
     void close() noexcept;
-    bool is_open() const noexcept
+    bool is_open() const noexcept;
+    // Takes over an open WebRTC data channel (net/rtc.hpp: this app's own way across the
+    // internet) as this client's connection: the same messages as the guest socket, so the guest
+    // doesn't care which it has. The channel is this client's from now on (deleted here).
+    void attach(RtcChannel *rtc) noexcept;
+    // The connection is a WebRTC data channel (attach), not a socket.
+    bool is_rtc() const noexcept
     {
-        return fd_ >= 0;
+        return use_rtc_;
     }
     // Thread-safe (one send at a time). False when the socket is gone.
     bool send(ws::Op op, const void *data, std::size_t len) noexcept;
@@ -57,29 +65,19 @@ class WsClient
     };
     // Waits up to timeout_ms for the next message; answers pings itself. One reader thread.
     Got next(unsigned timeout_ms) noexcept;
-    ws::Op op() const noexcept
-    {
-        return reader_.op();
-    }
-    const std::uint8_t *data() const noexcept
-    {
-        return reader_.data();
-    }
-    std::size_t size() const noexcept
-    {
-        return reader_.size();
-    }
-    const char *error() const noexcept
-    {
-        return err_;
-    }
-    std::uint64_t bytes_in() const noexcept
-    {
-        return bytes_in_;
-    }
+    ws::Op op() const noexcept;
+    const std::uint8_t *data() const noexcept;
+    std::size_t size() const noexcept;
+    const char *error() const noexcept;
+    std::uint64_t bytes_in() const noexcept;
 
   private:
+    void drop_rtc() noexcept;
     int fd_ = -1;
+    // attach(): the data channel (kept, closed, until the next attach or open, so a reader still
+    // in next() on another thread never sees it freed)
+    RtcChannel *rtc_ = nullptr;
+    bool use_rtc_ = false;
     ws::Reader reader_;
     pthread_mutex_t send_lock_;
     std::uint8_t in_[64 * 1024];

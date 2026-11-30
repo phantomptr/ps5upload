@@ -2,7 +2,7 @@
 #   make -C apps/play           build dist/FAKE99261/ (Docker on macOS/Linux)
 #   make -C apps/play release   also dist/PS5Upload-Play-FAKE99261-<version>.zip
 #   make -C apps/play test      host unit tests + the app's network code against a stand-in
-#                               engine (host compiler and python3 only, no Docker)
+#                               engine (host compiler, cargo and python3, no Docker)
 #   make -C apps/play shots     every screen as a picture in build/host-tests/shots (after a build)
 #   make -C apps/play e2e-engine  the app's network code against the REAL engine (Play Rooms:
 #                               knocks, chat, voice, many controllers, the companion); needs cargo
@@ -20,7 +20,7 @@ CORE := src/core/json.cpp src/core/ws.cpp src/core/proto.cpp src/core/jitter.cpp
         src/core/rooms.cpp src/core/chat.cpp src/core/voice.cpp src/core/textkb.cpp src/core/resume.cpp \
         src/core/files.cpp
 NET := src/net/net.cpp src/net/hub.cpp src/net/tls.cpp src/net/seal.cpp src/net/route.cpp src/net/route_probe.cpp \
-       src/app/guest.cpp src/app/guest_route.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
+       src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
        src/app/log.cpp src/app/waiting_room.cpp src/app/rooms_net.cpp
 UI := src/app/app.cpp src/app/easy.cpp src/app/route_ui.cpp src/app/rooms_ui.cpp src/app/room_host.cpp \
       src/app/room_overlay.cpp src/app/seats_app.cpp src/ui/canvas.cpp src/ui/strings.cpp src/ui/i18n.cpp
@@ -29,6 +29,17 @@ BEARSSL := ../../third_party/bearssl
 TLS_INC := -I$(BEARSSL)/inc -I../../tailnet/src
 BR_SRCS := $(sort $(wildcard $(BEARSSL)/src/*/*.c))
 BR_LIB := $(T)/libbearssl.a
+# The app's WebRTC library (rtc/, Rust; docs/ROUTES.md), built for this computer with the stable
+# toolchain (the console's build is build-in-container.sh's). Its C header beside the TLS one.
+RTC_SRCS := $(wildcard rtc/src/*.rs) rtc/Cargo.toml rtc/Cargo.lock
+RTC_LIB := $(T)/rtc-target/host/libps5rtc.a
+TLS_INC += -Irtc/include
+ifeq ($(shell uname -s),Darwin)
+RTC_SYS :=
+else
+RTC_SYS := -ldl -lm
+endif
+HOST_LIBS := $(BR_LIB) $(RTC_LIB) $(RTC_SYS)
 
 .PHONY: all app release test unit e2e e2e-engine shots clean
 
@@ -42,10 +53,12 @@ release:
 
 test: unit e2e
 
-unit: $(T)/test_core $(T)/test_route $(T)/test_rooms
+unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc
 	$(T)/test_core
 	$(T)/test_route
 	$(T)/test_rooms
+	$(T)/rtc-loop && $(T)/rtc-loop 2
+	$(T)/test_rtc
 	$(PYTHON) -I tests/seal_check.py build/host-tests/seal-vector.txt
 	$(PYTHON) -I tools/i18n.py check
 
@@ -69,26 +82,41 @@ $(BR_LIB): $(BR_SRCS) src/net/tls_roots.c
 	$(HOST_CC) -O2 -w $(TLS_INC) -c src/net/tls_roots.c -o $(T)/bearssl/tls_roots.o
 	rm -f $@ && ar rcs $@ $(T)/bearssl/*.o
 
-# Play Rooms (docs/ROOMS.md): lists, chat, voice, seats, the sealed knock (BearSSL).
-$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(wildcard src/*/*.hpp)
+$(RTC_LIB): $(RTC_SRCS)
 	@mkdir -p $(T)
-	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB)
+	cargo build -q --locked --profile host --lib --manifest-path rtc/Cargo.toml --target-dir $(T)/rtc-target
+
+# The WebRTC library's C interface end to end: two peers on an in-memory network (2 % loss too).
+$(T)/rtc-loop: rtc/tests/loop.c rtc/include/ps5rtc.h $(RTC_LIB)
+	$(HOST_CC) -O2 -Irtc/include -o $@ rtc/tests/loop.c $(RTC_LIB) $(RTC_SYS) -lpthread
+
+# The app's own data channel (src/net/rtc.cpp): STUN, the SDP checks, the framing, and the channel
+# against a host peer over loopback UDP, clean and with loss and delay.
+$(T)/test_rtc: tests/test_rtc.cpp src/net/rtc.cpp src/net/rtc.hpp src/net/net.cpp src/net/hub.cpp src/net/tls.cpp \
+               $(CORE) $(BR_LIB) $(RTC_LIB)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rtc.cpp src/net/rtc.cpp \
+	    src/net/net.cpp src/net/hub.cpp src/net/tls.cpp $(CORE) $(HOST_LIBS)
+
+# Play Rooms (docs/ROOMS.md): lists, chat, voice, seats, the sealed knock (BearSSL).
+$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
+	@mkdir -p $(T)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
 
 # The way to the engine (src/net/route.cpp): tiers, meters, switch rules, the backups' budget.
 $(T)/test_route: tests/test_route.cpp src/net/route.cpp src/net/route.hpp
 	@mkdir -p $(T)
 	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_route.cpp src/net/route.cpp
 
-$(T)/play-cli: tests/play_cli.cpp $(CORE) $(NET) $(BR_LIB) $(wildcard src/*/*.hpp)
+$(T)/play-cli: tests/play_cli.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
 	@mkdir -p $(T)
-	$(HOST_CXX) $(HOST_FLAGS) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/play_cli.cpp $(CORE) $(NET) $(BR_LIB)
+	$(HOST_CXX) $(HOST_FLAGS) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/play_cli.cpp $(CORE) $(NET) $(HOST_LIBS)
 
 $(T)/qrcodegen.o: third_party/qrcodegen/qrcodegen.c
 	@mkdir -p $(T)
 	$(HOST_CC) -O2 -c -o $@ $<
 
-$(T)/ui-shot: tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(BR_LIB) $(wildcard src/*/*.hpp)
-	$(HOST_CXX) $(HOST_FLAGS) $(TLS_INC) -pthread -o $@ tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(BR_LIB)
+$(T)/ui-shot: tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
+	$(HOST_CXX) $(HOST_FLAGS) $(TLS_INC) -pthread -o $@ tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(HOST_LIBS)
 
 # LANG_CODE=ja make shots: the screens in that language
 shots: $(T)/ui-shot

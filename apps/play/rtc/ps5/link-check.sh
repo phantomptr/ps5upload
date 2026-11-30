@@ -12,7 +12,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-play=$(cd -- "$here/../.." && pwd)
+play=$(cd -- "$here/.." && pwd)
 native="$play/tooling/native"
 sdk=${PS5_PAYLOAD_SDK:-/opt/ps5-payload-sdk}
 clang=${CLANG:-clang}

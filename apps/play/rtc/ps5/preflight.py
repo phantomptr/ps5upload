@@ -18,7 +18,7 @@ import sys
 SDK = os.environ.get("PS5_PAYLOAD_SDK", "/opt/ps5-payload-sdk")
 NM = os.environ.get("LLVM_NM", "llvm-nm")
 HERE = os.path.dirname(os.path.abspath(__file__))
-SURFACE = os.path.join(HERE, "..", "..", "..", "tooling", "native", "runtime", "api-surface.txt")
+SURFACE = os.path.join(HERE, "..", "..", "tooling", "native", "runtime", "api-surface.txt")
 
 
 def nid(sym):

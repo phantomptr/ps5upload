@@ -1,13 +1,22 @@
-# Spike: WebRTC data channel in the PS5 app (str0m as a static library)
+# The app's WebRTC library (str0m as a static library)
 
-Question: can PS5Upload Play join a Play Room over the internet **by itself**, as a WebRTC
-data-channel peer, without a PS5Upload engine at home (today it goes through the engine's
-`/api/join/bridge`, `engine/crates/ps5upload-engine/src/join_net/bridge.rs`)?
+PS5Upload Play joins a Play Room over the internet **by itself**, as a WebRTC data-channel peer,
+with no PS5Upload engine at the guest's home (docs/ROUTES.md, "Internet, from this PS5"). This
+folder is that peer: str0m 0.25 (the engine's WebRTC library, sans-IO), with the engine's
+pure-Rust crypto, built for the console's CPU and ABI as a static library with a small C ABI
+(`include/ps5rtc.h`). The app's side of it (sockets, clock, thread, STUN, the guest socket's
+interface) is `src/net/rtc.cpp`; the hub signalling is `src/app/guest_rtc.cpp`.
 
-This folder answers the build half: str0m 0.25 (the engine's WebRTC library, sans-IO), with the
-engine's pure-Rust crypto, built for the console's CPU and ABI as a static library with a small C
-ABI, linked with the app's own link line, and checked against what the app has at run time. It is
-**not** part of the app's build and nothing here has run on a console.
+How it is built:
+
+- **The console:** `tools/build-in-container.sh` (`make -C apps/play`), with the nightly the Docker
+  image pins (`docker/Dockerfile`), std rebuilt as below; then `tools/preflight.py` checks every
+  import of the linked app against what the console has for it, on every build.
+- **This computer (tests):** `make -C apps/play unit` builds it with the stable toolchain (the
+  `host` profile) for the host tests, `play-cli` and the screen pictures, and runs `tests/loop.c`.
+
+It started as a feasibility spike (2026-11-30); the findings below are that spike's, kept as the
+record of why it is built this way. Nothing here has run on a console yet.
 
 | Path | What |
 |---|---|
@@ -15,7 +24,7 @@ ABI, linked with the app's own link line, and checked against what the app has a
 | `src/crypto.rs` | the engine's `join_net/crypto.rs`, with the DTLS certificate made by hand on `p256` instead of rcgen-on-ring (no C at all) |
 | `tests/loop.c` | two peers through the C ABI on an in-memory network: ICE, DTLS, SCTP, the `"join"` channel, a message each way, 64 MiB bulk (optionally with loss) |
 | `ps5/link-check.sh` | builds the library for the console and links it around `tests/loop.c` with the app's link line (`apps/play/tools/build-in-container.sh`), then lists the imports, the raw-syscall check and TLS |
-| `ps5/preflight.py` | each import of the linked ELF against libkernel's exports and the app's clean-room `libc.prx` (`tooling/native/runtime/api-surface.txt`, by NID) |
+| `ps5/preflight.py` | each import of the linked ELF against libkernel's exports and the app's clean-room `libc.prx` (`tooling/native/runtime/api-surface.txt`, by NID); the app's build uses `tools/preflight.py`, the same check over the whole app |
 | `ps5/unwind_stubs.c`, `ps5/ps5-pie-tls.ld` | only for the `std` variant (rustup's prebuilt standard library); the recommended `build-std` variant needs neither |
 | `bench/` | AES-GCM and ChaCha20-Poly1305 throughput with the RustCrypto versions dimpl uses |
 
@@ -27,7 +36,7 @@ the payload SDK at `PS5_PAYLOAD_SDK` (default `/opt/ps5-payload-sdk`; the app pi
 checked with the one in `/opt`). Keep the build out of the tree with `CARGO_TARGET_DIR`.
 
 ```sh
-cd apps/play/spike/rtc
+cd apps/play/rtc
 export CARGO_TARGET_DIR=/tmp/ps5rtc-target
 
 # On this computer: the C ABI end to end (0 and 2 % loss)

@@ -120,8 +120,8 @@ int main(int argc, char **argv) {
     if (argc > 1) loss_pct = atoi(argv[1]);
     side a = {prtc_new(now, "join"), "guest", 0, 0, 0, 0}, b = {prtc_new(now, "join"), "host", 0, 0, 0, 0};
     if (!a.p || !b.p) return 1;
-    prtc_add_local(a.p, A, 0, A);
-    prtc_add_local(b.p, B, 0, B);
+    prtc_add_local(a.p, A, 0, A, NULL, 0);
+    prtc_add_local(b.p, B, 0, B, NULL, 0);
     static char offer[16384], answer[16384];
     if (prtc_offer(a.p, offer, sizeof offer) < 0) return 2;
     if (prtc_answer(b.p, offer, answer, sizeof answer) < 0) return 3;
