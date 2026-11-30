@@ -501,8 +501,6 @@ const PAYLOAD_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// lock to wait on for that gap (the auto-loader, a playlist step).
 const LOADER_REFUSED_RETRY: Duration = Duration::from_secs(8);
 const LOADER_REFUSED_POLL: Duration = Duration::from_millis(500);
-/// How much of a file to read for the signature: `is_ps5upload_payload` sees this window.
-const PAYLOAD_PROBE_WINDOW: usize = 512 * 1024;
 
 fn memmem_ascii(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty()
@@ -510,28 +508,40 @@ fn memmem_ascii(haystack: &[u8], needle: &[u8]) -> bool {
         && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// True when the file about to be sent is a ps5upload helper, by file name or by the ASCII
-/// signature in its section headers. Only those bind :9120, so only those contend with a running
-/// helper and warrant evicting it. `head` is the leading part of the file.
-pub fn is_ps5upload_payload(path: &str, head: &[u8]) -> bool {
-    // Our installer daemon is a companion that runs alongside the helper, but it shares the name
-    // and carries "ps5upload" in its strings: rule it out first, by its name or its log marker.
+/// The AVA1 trust slot (`ava1::trust::MAGIC`) every helper since AVA1 carries.
+const AVA1_TRUST_MAGIC: &[u8] = b"AVA1TRUST";
+
+/// True when the file about to be sent is a ps5upload helper. Only those bind :9120, so only
+/// those contend with a running helper and warrant evicting it. `image` is the whole file: the
+/// helper's version marker sits megabytes in.
+///
+/// A helper is told by its own version marker ([`HELPER_VERSION_MARKER`]). A helper from before
+/// the marker (12.6.15) counts only under a helper's file name *and* with the AVA1 trust slot.
+/// Any other ELF is not the helper, whatever its strings say: a test payload that wrote to
+/// "/data/ps5upload-….txt" was taken for the helper by its "ps5upload" string, the running
+/// helper was stopped for it, and the console had none for minutes.
+pub fn is_ps5upload_payload(path: &str, image: &[u8]) -> bool {
+    // Only the helper carries the marker (it also carries the installer daemon whole, so the
+    // daemon's own strings say nothing about an image).
+    if helper_image_version(image).is_some() {
+        return true;
+    }
+    // Our installer daemon is a companion that runs alongside the helper, and the patched elfldr
+    // is the console's loader: neither is the helper under any name.
     let name = path.to_ascii_lowercase();
     let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-    if base.contains("installer") || memmem_ascii(head, b"PS5Upload installer") {
-        return false;
-    }
-    base.contains("ps5upload")
-        || memmem_ascii(head, b"ps5upload")
-        || memmem_ascii(head, b"PS5UPLOAD")
+    !base.contains("installer")
+        && !base.contains("elfldr")
+        && base.starts_with("ps5upload")
+        && base.ends_with(".elf")
+        && memmem_ascii(image, AVA1_TRUST_MAGIC)
 }
 
 /// Whether `send_payload_image` will send `image` (named `label`) as the helper: what a caller
 /// checks before the send (a running transfer the helper's restart would stop) must be decided
 /// the same way, or a helper slips past that check.
 pub fn image_is_helper(label: &str, image: &[u8]) -> bool {
-    is_ps5upload_payload(label, &image[..image.len().min(PAYLOAD_PROBE_WINDOW)])
-        || helper_image_version(image).is_some()
+    is_ps5upload_payload(label, image)
 }
 
 /// Orders two app/helper versions (`12.6.15`, `12.7.0-rc.1`) the way the client's
@@ -1585,16 +1595,36 @@ mod tests {
 
     #[test]
     fn ps5upload_detection_gates_eviction() {
+        // The helper is told by its version marker, under any name, however far in it sits.
+        let mut helper = b"\x7FELF\x00".to_vec();
+        helper.resize(3 * 1024 * 1024, 0);
+        helper.extend_from_slice(b"PS5UPLOAD_HELPER_VERSION=13.0.9;");
+        assert!(is_ps5upload_payload("/x/helper.elf", &helper));
+        assert!(image_is_helper("upload", &helper));
+        // An older helper without the marker: only under its own name and with the trust slot.
         assert!(is_ps5upload_payload(
+            "/x/PS5Upload-12.6.1.elf",
+            b"\x7FELF .... AVA1TRUST ...."
+        ));
+        assert!(!is_ps5upload_payload("/x/helper.elf", b"\x7FELF AVA1TRUST"));
+        assert!(!is_ps5upload_payload(
             "/x/ps5upload.elf",
             b"\x7FELF\x00garbage"
         ));
-        // A user-renamed copy is told by its signature, in either case.
-        assert!(is_ps5upload_payload(
-            "/x/helper.elf",
-            b"\x7FELF .... ps5upload v2 ...."
+        // Another payload that merely mentions ps5upload (a test ELF writing to
+        // /data/ps5upload-sleep-test.txt) leaves the running helper alone, by any name.
+        let mentions = b"\x7FELF\x00 /data/ps5upload-sleep-test.txt PS5UPLOAD ps5upload";
+        assert!(!image_is_helper("upload", mentions));
+        assert!(!is_ps5upload_payload("/x/sleep-test.elf", mentions));
+        assert!(!is_ps5upload_payload(
+            "/x/ps5upload-sleep-test.elf",
+            mentions
         ));
-        assert!(is_ps5upload_payload("/x/HELPER.ELF", b"\x7FELF PS5UPLOAD"));
+        // Nor the patched loader parked under our name.
+        assert!(!is_ps5upload_payload(
+            "/x/ps5upload-elfldr.elf",
+            b"\x7FELF AVA1TRUST"
+        ));
         // The installer daemon and other scene ELFs leave a running helper alone.
         assert!(!is_ps5upload_payload(
             "/x/ps5upload-installer.elf",
