@@ -1,6 +1,7 @@
 //! Installing packages: `install_pkg`, `install_status`, `install_wait`, `install_stop`,
-//! `install_preflight`, `install_sessions`, `install_history`, and a fake package's name before
-//! it is installed: `install_pkg_name`, `install_pkg_rename`.
+//! `install_preflight`, `install_sessions`, `install_history`, `install_watch` (why one failed,
+//! without anyone at the TV), and a fake package's name before it is installed:
+//! `install_pkg_name`, `install_pkg_rename`.
 //!
 //! An install is not a job of `/api/jobs`: it has its own status route and states, and the engine
 //! allows one per console at a time.
@@ -122,6 +123,35 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 &["job"],
             ),
             run: |ctx, args| Box::pin(wait(ctx, args)),
+        },
+        ToolDef {
+            name: "install_watch",
+            title: "Why an install ended as it did",
+            description: "Waits for an install to end (as install_wait), then gathers what a \
+                          person would read off the TV: the install's status and `hint`, the \
+                          console's error `code` in hex with what it is known to mean \
+                          (`code_meaning`, null when unknown), the free space on every drive \
+                          against the package's size (`space`), and, when a Remote Play stream \
+                          runs on that console, the TV's picture now as an image (`screen`), \
+                          which shows any error dialog. It starts no stream: without one, \
+                          `screen.why` says so.",
+            kind: Kind::Read,
+            schema: object(
+                json!({
+                    "job": job_argument(),
+                    "timeout_s": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": MAX_WAIT_S,
+                        "description": "Longest to wait for the end, in seconds. Default 30.",
+                    },
+                    "picture": flag(
+                        "Take the TV's picture from a running Remote Play stream. Default true.",
+                    ),
+                }),
+                &["job"],
+            ),
+            run: |ctx, args| Box::pin(watch(ctx, args)),
         },
         ToolDef {
             name: "install_stop",
@@ -347,6 +377,160 @@ async fn wait(ctx: ToolCtx, args: Args) -> ToolResult {
     }
 }
 
+/// What the console's install error codes are known to mean: only codes this engine has met and
+/// measured (install/mod.rs), never a guess.
+pub(crate) fn code_meaning(code: u32) -> Option<&'static str> {
+    Some(match code {
+        0 => return None,
+        0x8043_1084 => "The console's own proxy setting stopped it fetching the package.",
+        0x8043_1064 | 0x8043_1068 => {
+            "The console could not fetch the package from this computer: most often a firewall, \
+             a VPN, or another network; or the console's installer is stuck until it restarts."
+        }
+        0x80B2_116F | 0x80B2_150F => {
+            "The console refused the package from its own storage. The same package streamed \
+             from a computer installs: retry with Stream."
+        }
+        0x80A3_0003 => "The install source's path was too long for the console.",
+        c if (c & 0xFFFF_0000) == 0x8043_0000 => {
+            "The console's download of the package failed (an HTTP error on the console's side)."
+        }
+        _ => return None,
+    })
+}
+
+/// Free space on each drive against the package's size.
+fn space_report(volumes: &Value, package_bytes: u64) -> Value {
+    let list: Vec<Value> = volumes["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["writable"] == true && v["is_placeholder"] != true)
+        .map(|v| {
+            let fits = v["likely_fits_bytes"]
+                .as_u64()
+                .or_else(|| v["free_bytes"].as_u64())
+                .unwrap_or(0);
+            json!({
+                "path": v["path"],
+                "fs_type": v["fs_type"],
+                "free_bytes": v["free_bytes"],
+                "likely_fits_bytes": fits,
+                "fits_package": package_bytes == 0 || fits >= package_bytes,
+            })
+        })
+        .collect();
+    let any_fits = list.iter().any(|v| v["fits_package"] == true);
+    json!({
+        "package_bytes": package_bytes,
+        "volumes": list,
+        "any_drive_fits": any_fits,
+    })
+}
+
+/// The console's address without the port an install status may carry (`192.168.0.100:9114`).
+fn bare_host(addr: &str) -> String {
+    match addr.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => {
+            host.to_string()
+        }
+        _ => addr.to_string(),
+    }
+}
+
+async fn watch(ctx: ToolCtx, args: Args) -> ToolResult {
+    let job = args.required("job")?;
+    let limit = Duration::from_secs(
+        args.number("timeout_s")
+            .unwrap_or(DEFAULT_WAIT_S)
+            .min(MAX_WAIT_S),
+    );
+    let started = Instant::now();
+    let state = loop {
+        let state = read_state(&ctx, job).await?;
+        let waited = started.elapsed();
+        if is_over(&state) || waited >= limit {
+            break state;
+        }
+        tokio::time::sleep(POLL_EVERY.min(limit - waited)).await;
+    };
+    let finished = is_over(&state);
+    let addr = bare_host(state["ps5_addr"].as_str().unwrap_or_default());
+    let code = state["code"]
+        .as_u64()
+        .filter(|c| *c != 0)
+        .or_else(|| state["metrics"]["sony_rc"].as_u64())
+        .unwrap_or(0) as u32;
+    let package_bytes = state["metrics"]["total_bytes"].as_u64().unwrap_or(0);
+    let mut answer = json!({
+        "job": job,
+        "finished": finished,
+        "waited_s": started.elapsed().as_secs(),
+        "install": state,
+        "code_hex": (code != 0).then(|| format!("0x{code:08X}")),
+        "code_meaning": code_meaning(code),
+    });
+    // The drives and the picture are extras: when one cannot be had, it says why.
+    answer["space"] = if addr.is_empty() {
+        json!({ "why": "The install's status names no console." })
+    } else {
+        match ctx.get("/api/ps5/volumes", &[("addr", addr.clone())]).await {
+            Ok(volumes) => space_report(&volumes, package_bytes),
+            Err(_) => json!({ "why": "The console's drives could not be read." }),
+        }
+    };
+    let mut image = None;
+    answer["screen"] = if args.flag("picture") == Some(false) {
+        json!({ "why": "Not asked for." })
+    } else {
+        let running = ctx
+            .get("/api/ps5/rp/session", &[])
+            .await
+            .unwrap_or_default();
+        let streaming_here = !addr.is_empty()
+            && running["host"].as_str().is_some_and(|h| {
+                crate::console_snapshot::host_key(h) == crate::console_snapshot::host_key(&addr)
+            });
+        if !streaming_here {
+            json!({ "why": "No Remote Play stream runs on this console, so the TV cannot be \
+                            seen from here. rp_start, then rp_frame, shows it, if the user \
+                            wants a stream." })
+        } else {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let session = running["session"].as_u64();
+            match super::rp_auto::fetch_frame(&ctx, &addr, session, "jpeg", 1280, deadline).await {
+                Ok(frame) => {
+                    let meta = &frame.meta;
+                    let seen = json!({
+                        "frame_id": meta["frame_id"],
+                        "width": meta["width"],
+                        "height": meta["height"],
+                        "frame_age_ms": meta["frame_age_ms"],
+                    });
+                    image = Some((frame.image_base64, frame.mime_type));
+                    seen
+                }
+                Err(_) => json!({ "why": "The stream gave no picture just now: try rp_frame." }),
+            }
+        }
+    };
+    let mut summary = describe(job, &answer["install"]);
+    if !finished {
+        summary.push_str(" Still running: call again.");
+    }
+    if let (Some(hex), Some(meaning)) = (answer["code_hex"].as_str(), code_meaning(code)) {
+        summary.push_str(&format!(" {hex}: {meaning}"));
+    }
+    if answer["space"]["any_drive_fits"] == false {
+        summary.push_str(" No drive has room for the package.");
+    }
+    let out = ToolOutput::ok(summary, answer);
+    Ok(match image {
+        Some((data, mime)) => out.with_image(data, mime),
+        None => out,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +576,39 @@ mod tests {
             ),
             "Install j: failed. Verdict: failed. Try again."
         );
+    }
+    #[test]
+    fn known_codes_have_their_meaning_and_others_none() {
+        assert!(code_meaning(0x80B2_116F).unwrap().contains("Stream"));
+        assert!(code_meaning(0x8043_1084).unwrap().contains("proxy"));
+        assert!(code_meaning(0x8043_1064).unwrap().contains("firewall"));
+        assert!(code_meaning(0x8043_10FF).unwrap().contains("download"));
+        assert_eq!(code_meaning(0), None);
+        assert_eq!(code_meaning(0x8001_0001), None);
+    }
+
+    #[test]
+    fn the_space_report_weighs_each_writable_drive_against_the_package() {
+        let volumes = json!({"volumes": [
+            {"path": "/data", "writable": true, "free_bytes": 100, "likely_fits_bytes": 80},
+            {"path": "/mnt/ext1", "writable": true, "free_bytes": 500},
+            {"path": "/mnt/ro", "writable": false, "free_bytes": 9000},
+            {"path": "/mnt/img", "writable": true, "is_placeholder": true, "free_bytes": 9000},
+        ]});
+        let r = space_report(&volumes, 90);
+        let list = r["volumes"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["fits_package"], false);
+        assert_eq!(list[1]["fits_package"], true);
+        assert_eq!(r["any_drive_fits"], true);
+        assert_eq!(space_report(&volumes, 1000)["any_drive_fits"], false);
+    }
+
+    #[test]
+    fn the_status_address_loses_its_port() {
+        assert_eq!(bare_host("192.168.0.100:9114"), "192.168.0.100");
+        assert_eq!(bare_host("192.168.0.100"), "192.168.0.100");
+        assert_eq!(bare_host("fe80::1"), "fe80::1");
+        assert_eq!(bare_host(""), "");
     }
 }

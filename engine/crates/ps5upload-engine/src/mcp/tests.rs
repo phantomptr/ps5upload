@@ -2336,6 +2336,85 @@ async fn waiting_for_stillness_and_for_a_change_that_never_comes() {
     assert!(text_of(&result).contains("not one this server returned"));
 }
 
+#[tokio::test]
+async fn install_watch_says_why_with_the_code_the_drives_and_the_screen() {
+    let api = Router::new()
+        .route(
+            "/api/pkg/install/status",
+            get(|| async {
+                Json(json!({
+                    "job": "j9", "ps5_addr": "192.168.1.100:9114", "phase": "failed",
+                    "verdict": "failed", "code": 0x80B2_116Fu32, "reason": "staged_refused",
+                    "hint": "Retry with Stream.",
+                    "metrics": {"total_bytes": 5000, "sony_rc": 0x80B2_116Fu32},
+                }))
+            }),
+        )
+        .route(
+            "/api/ps5/volumes",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                // The port the status carries is not the console's address.
+                assert_eq!(q["addr"], "192.168.1.100");
+                Json(json!({"volumes": [
+                    {"path": "/data", "writable": true, "free_bytes": 1000},
+                    {"path": "/mnt/ext1", "writable": true, "free_bytes": 9000},
+                ]}))
+            }),
+        )
+        .route(
+            "/api/ps5/rp/session",
+            get(|| async { Json(json!({"host": "192.168.1.100", "session": 4})) }),
+        )
+        .route(
+            "/api/ps5/rp/frame",
+            get(|| async {
+                Json(
+                    json!({"host": "192.168.1.100", "session": 4, "format": "png",
+                    "width": 64, "height": 36, "frame_id": "1.1", "image_base64": grey_png(9)}),
+                )
+            }),
+        );
+    let result = server_with(api, false)
+        .tool("install_watch", json!({"job": "j9"}))
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    let s = &result["structuredContent"];
+    assert_eq!(s["finished"], true);
+    assert_eq!(s["code_hex"], "0x80B2116F");
+    assert!(s["code_meaning"].as_str().unwrap().contains("Stream"));
+    assert_eq!(s["space"]["package_bytes"], 5000);
+    assert_eq!(s["space"]["volumes"][0]["fits_package"], false);
+    assert_eq!(s["space"]["any_drive_fits"], true);
+    assert_eq!(s["screen"]["frame_id"], "1.1");
+    assert_eq!(result["content"][0]["type"], "image");
+    assert!(text_of(&result).contains("0x80B2116F"));
+
+    // No stream on that console: no picture, and it says so.
+    let api = Router::new()
+        .route(
+            "/api/pkg/install/status",
+            get(|| async {
+                Json(json!({"job": "j1", "ps5_addr": "10.0.0.5", "phase": "done",
+                    "verdict": "installed", "code": 0, "metrics": {"total_bytes": 1}}))
+            }),
+        )
+        .route(
+            "/api/ps5/volumes",
+            get(|| async { Json(json!({"volumes": []})) }),
+        )
+        .route(
+            "/api/ps5/rp/session",
+            get(|| async { Json(json!({"host": "192.168.1.100", "session": 4})) }),
+        );
+    let result = server_with(api, false)
+        .tool("install_watch", json!({"job": "j1"}))
+        .await;
+    let s = &result["structuredContent"];
+    assert_eq!(s["code_hex"], Value::Null);
+    assert!(s["screen"]["why"].as_str().unwrap().contains("rp_start"));
+    assert_eq!(result["content"][0]["type"], "text");
+}
+
 // ── Resources and prompts ───────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
