@@ -9,6 +9,9 @@
 //   play-cli join ... [--via rooms|friends|nearby] [--password PW] [--pk KEY] [--device D] [--name N]
 //                     [--quick ID] [--text T] [--talk N] [--group TOKEN --no-media] [--lobby PORT:ROOM]
 //                     [--watch] [--ask-seat N]   (ask to watch; a viewer asks for a seat N times)
+//   play-cli join "" 0 --hub HUB_WS_URL [--rtc ROOM,FP] [--rtc-lobby ROOM] ...
+//                     (over the internet by itself: the app's own WebRTC way, docs/ROUTES.md; on
+//                     loopback unless PLAY_RTC_REAL_IPS=1)
 //   play-cli rooms HUB_WS_URL [--friends LOBBY,...] [--details ROOM] [--seconds N]   (the Join list)
 // The same guest and companion code as the console's; pictures and sound are counted (and the
 // pictures optionally written out as an Annex-B file to check with ffmpeg).
@@ -293,10 +296,10 @@ int run_guest(Guest &guest, CountSinks &sinks, const char *addr, std::uint16_t p
             std::printf("chat %s q=%d t=%s mine=%d id=%lld\n", log.at(i).from, log.at(i).quick, log.at(i).text,
                         log.at(i).mine, log.at(i).id);
     }
-    std::printf("route way=%s tier=%s switches=%d backups=%d why=%s\n",
+    std::printf("route way=%s tier=%s switches=%d backups=%d why=%s bridged=%d\n",
                 v.route < 0 ? "none" : route::kind_word(static_cast<route::Kind>(v.route)),
                 route::tier_word(static_cast<route::Tier>(v.tier)), v.route_switches, v.backups,
-                v.route_why[0] ? v.route_why : "-");
+                v.route_why[0] ? v.route_why : "-", v.bridged ? 1 : 0);
     if (sinks.dump)
         std::fclose(sinks.dump);
     return 0;
@@ -333,6 +336,9 @@ int join(int argc, char **argv)
     x.no_media = has(argc, argv, "--no-media");
     // asks to watch (a code with "Watch only", a hand-off with role viewer)
     x.viewer = has(argc, argv, "--watch");
+    // the hub this app's own internet way signals through
+    if (const char *h = arg_str(argc, argv, "--hub"))
+        std::snprintf(x.hub, sizeof x.hub, "%s", h);
     guest.set_extras(x);
     // --way KIND:PORT (lan, tailscale, internet) on 127.0.0.1, any number: the ways to check and
     // keep (docs/ROUTES.md); --bridge PORT:ROOM:FP: an internet invite through a stand-in bridge.
@@ -370,6 +376,21 @@ int join(int argc, char **argv)
             std::snprintf(c.addr, sizeof c.addr, "127.0.0.1");
             c.port = static_cast<std::uint16_t>(std::atoi(argv[i + 1]));
             std::snprintf(c.room, sizeof c.room, "%s", colon + 1);
+            ways[n_ways++] = c;
+        }
+        else if (!std::strcmp(argv[i], "--rtc-lobby") || !std::strcmp(argv[i], "--rtc"))
+        {
+            // this app's own way across the internet: a room's lobby (knock first), or an
+            // internet invite's ROOM,FP
+            route::Candidate c;
+            c.kind = route::Kind::internet;
+            c.way = route::Way::rtc;
+            c.lobby = !std::strcmp(argv[i], "--rtc-lobby");
+            std::snprintf(c.room, sizeof c.room, "%s", argv[i + 1]);
+            if (char *comma = std::strchr(c.room, ','))
+                *comma = 0;
+            if (const char *comma = std::strchr(argv[i + 1], ','))
+                std::snprintf(c.fp, sizeof c.fp, "%s", comma + 1);
             ways[n_ways++] = c;
         }
         else if (!std::strcmp(argv[i], "--bridge"))

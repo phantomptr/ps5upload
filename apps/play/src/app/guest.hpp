@@ -11,6 +11,12 @@
 #include "../net/net.hpp"
 #include "../net/route.hpp"
 
+namespace play::json
+{
+class Doc;
+class Writer;
+} // namespace play::json
+
 #include <atomic>
 #include <cstdint>
 #include <pthread.h>
@@ -138,6 +144,9 @@ struct JoinExtras
     // Asks to watch, not to play (13.0.8). Set only for a room whose engine lists "viewers" (its
     // card or its preview said so): an older engine would seat the asker as a player.
     bool viewer = false;
+    // The hub this app's own way across the internet signals through (Way::rtc, docs/ROUTES.md):
+    // the waiting room's hub, ws:// or wss://. "" = none.
+    char hub[128] = {};
 };
 
 class Guest
@@ -224,6 +233,20 @@ class Guest
     // guest_route.cpp: the ways (docs/ROUTES.md)
     bool route_open(net::WsClient &ws, int way, int *status) noexcept;
     bool route_is_bridge(int way) noexcept; // -1: the one in use
+    // guest_rtc.cpp: this app's own way across the internet (the hub, the knock, the channel)
+    bool route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way) noexcept;
+    bool route_is_rtc(int way) noexcept; // -1: the one in use
+    // A failed join on the app's own internet way: the bridge to try next, -1 none (or the
+    // failure was one the bridge would meet too).
+    int route_rtc_fallback() noexcept;
+    // The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"), for the rtc way and the
+    // bridge's v2 ask: its JSON object into w.
+    void knock_json(json::Writer &w) noexcept;
+    // One knock answer from the host (data.knock): 0 keep going, 1 let in (token kept), -1 refused
+    // (why set). A challenge is sealed with `gid` and sent with send(); "wait" sets asking.
+    using KnockSend = bool (*)(void *arg, const char *json);
+    int knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend send, void *arg, char *why,
+                     std::size_t why_cap, bool *extend) noexcept;
     void route_pick() noexcept;
     void route_tick(std::uint64_t now) noexcept;
     void route_switch_step() noexcept; // the route thread's half of a change of way
@@ -300,6 +323,11 @@ class Guest
     // "old" (no /api/join/bridge there: older than 13.0.0) or "unreachable"
     char bridge_why_[16] = {};
     char bridge_at_[64] = {};
+    // why the last try over this app's own internet way failed ("" none): rtc's own reason
+    // (`hub`, `no_room`, `room_full`, `mismatch`, `offer`, `no_direct`, `udp`, `knock_<why>`,
+    // `password`)
+    char rtc_why_[24] = {};
+    std::size_t msg_cap_ = 0;
     // Play Rooms
     chat::Log chat_;
     chat::Rate chat_rate_;

@@ -20,7 +20,7 @@ CORE := src/core/json.cpp src/core/ws.cpp src/core/proto.cpp src/core/jitter.cpp
         src/core/rooms.cpp src/core/chat.cpp src/core/voice.cpp src/core/textkb.cpp src/core/resume.cpp \
         src/core/files.cpp
 NET := src/net/net.cpp src/net/hub.cpp src/net/tls.cpp src/net/seal.cpp src/net/route.cpp src/net/route_probe.cpp \
-       src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
+       src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/guest_rtc.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
        src/app/log.cpp src/app/waiting_room.cpp src/app/rooms_net.cpp
 UI := src/app/app.cpp src/app/easy.cpp src/app/route_ui.cpp src/app/rooms_ui.cpp src/app/room_host.cpp \
       src/app/room_overlay.cpp src/app/seats_app.cpp src/ui/canvas.cpp src/ui/strings.cpp src/ui/i18n.cpp
@@ -69,7 +69,7 @@ e2e: $(T)/play-cli
 # PS5 (engine/crates/ps5upload-engine/src/play_cli_e2e_tests.rs).
 e2e-engine: $(T)/play-cli
 	cd ../../engine && cargo build -q -p ps5upload-unrar && \
-	    PS5UPLOAD_PLAY_CLI=$(abspath $(T)/play-cli) cargo test -q -p ps5upload-engine --lib play_cli_rooms_end_to_end -- --ignored --nocapture
+	    PS5UPLOAD_PLAY_CLI=$(abspath $(T)/play-cli) cargo test -q -p ps5upload-engine --lib join::tests::play_cli:: -- --ignored --nocapture --test-threads 1
 
 $(T)/test_core: tests/test_core.cpp $(CORE) src/ui/i18n.cpp src/ui/strings.cpp $(wildcard src/core/*.hpp src/ui/*.hpp)
 	@mkdir -p $(T)

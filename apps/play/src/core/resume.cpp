@@ -73,7 +73,7 @@ bool parse(const char *text, Record &out) noexcept
     const unsigned kind = static_cast<unsigned>(std::strtoul(f[6], nullptr, 10));
     const unsigned way = static_cast<unsigned>(std::strtoul(f[7], nullptr, 10));
     const unsigned port = static_cast<unsigned>(std::strtoul(f[9], nullptr, 10));
-    if (kind > static_cast<unsigned>(route::Kind::internet) || way > static_cast<unsigned>(route::Way::bridge) ||
+    if (kind > static_cast<unsigned>(route::Kind::internet) || way > static_cast<unsigned>(route::Way::rtc) ||
         !f[8][0] || !port || port > 65535)
         return true; // the game, without a way that makes sense: start()'s address as before
     route::Candidate &w = out.way;
@@ -85,8 +85,9 @@ bool parse(const char *text, Record &out) noexcept
     copy(w.room, sizeof w.room, f[11]);
     copy(w.fp, sizeof w.fp, f[12]);
     w.lobby = f[13][0] == '1';
-    // a way through this home's PS5Upload needs the room it joins
-    out.has_way = w.way != route::Way::bridge || w.room[0];
+    // a way across the internet (this app's own, or through this home's PS5Upload) needs the
+    // room it joins
+    out.has_way = !route::through_hub(w.way) || w.room[0];
     return true;
 }
 } // namespace play::resume
