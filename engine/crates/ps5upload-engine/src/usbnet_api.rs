@@ -18,7 +18,13 @@
 //!   `large_error` why they are not in use although asked for (the adapter then runs as without
 //!   them); `rx_too_large` counts received frames dropped for being larger than the MTU allows,
 //!   `rx_csum_chip` frames whose checksum the adapter's chip had checked, `rx_csum_soft` frames
-//!   verified in software.
+//!   verified in software. `perf` (null before one, #986) is where the adapter's last busy
+//!   stretch spent its time: `secs`, `ago_s`, `rx_mb_s` in and `fwd_mb_s` on to the helper; the
+//!   receive thread's shares `rx_lwip_pct`, `rx_usb_pct`, `rx_poll_pct`, `rx_nap_pct`, with
+//!   `naps_s` and `nap_us`; USB transfers `xfers_s`, `xfer_kib`, `frames_per_xfer`,
+//!   `ring_empty_s` (every receive transfer back, none waiting), `batch_max`; sends
+//!   `tx_wait_pct`, `tx_xfers_s`; the forward's `fwd_read_pct` (waiting for data),
+//!   `fwd_write_pct` (writing to the helper) and `fwd_read_kib`.
 //! * `POST /api/ps5/usbnet` `{addr, op, ip?, mask?, gateway?}`: `op` is `status`, `enable`,
 //!   `disable` (the setting, kept on the console), `address` (`ip` a static IPv4 address with
 //!   optional `mask` and `gateway`; `ip` "" goes back to DHCP), or `large_on` / `large_off`

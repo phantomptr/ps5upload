@@ -85,6 +85,8 @@ static struct {
     int d_large_wanted, d_large;
     char large_why[96];
     unsigned long long rx_too_large, rx_csum_chip, rx_csum_soft;
+    /* where the daemon's last busy stretch spent its time (#986), as it said it; "" without one */
+    char perf[768];
     int minion_sent;
 } g;
 static pthread_t g_thread;
@@ -626,6 +628,7 @@ static void note_status(const char *j) {
     g.rx_too_large = u64_field(j, n, "rx_too_large");
     g.rx_csum_chip = u64_field(j, n, "rx_csum_chip");
     g.rx_csum_soft = u64_field(j, n, "rx_csum_soft");
+    (void)usbnet_perf_object(j, g.perf, sizeof g.perf);
     g.answered = 1;
     g.last_ok_ms = now_ms();
     if (!strcmp(state, USBNET_ST_READY)) g.restarts = 0;
@@ -855,6 +858,8 @@ static int status_json(char *out, size_t cap) {
                                                                                             : "the adapter was started without large packets");
         sj_fmt(&b, ",\"rx_too_large\":%llu,\"rx_csum_chip\":%llu,\"rx_csum_soft\":%llu", live ? g.rx_too_large : 0ULL,
                live ? g.rx_csum_chip : 0ULL, live ? g.rx_csum_soft : 0ULL);
+        /* Where the last busy stretch's time went, in the daemon's own figures (null: none yet). */
+        sj_fmt(&b, ",\"perf\":%s", live && g.perf[0] ? g.perf : "null");
     }
     sj_raw(&b, ",\"seen\":[");
     for (i = 0; i < g.n_seen; i++) sj_fmt(&b, "%s\"%s\"", i ? "," : "", g.seen[i]);

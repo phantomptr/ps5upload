@@ -237,6 +237,10 @@ async function fetchPayloadLogs(host: string): Promise<{
     // payload rolls it at 1 MiB into .old). It replaces the transaction logs of the helper's former protocol, which no longer exist.
     ["/data/ps5upload/ava/events.log.old", "ava_events_old.log"],
     ["/data/ps5upload/ava/events.log", "ava_events.log"],
+    // The USB Ethernet adapter's daemon (experimental): its bring-up, link changes, USB error
+    // counts and, after each busy stretch, where an upload's time went in it (#986). Never a MAC.
+    ["/data/ps5upload/usbnet/usbnet.log.old", "usbnet_old.log"],
+    ["/data/ps5upload/usbnet/usbnet.log", "usbnet.log"],
     // ShadowMount+ is third-party but owns mounting and registration for
     // disk images, so its log and config explain a whole class of "my game
     // didn't mount / didn't appear" reports that our own logs cannot. Its
