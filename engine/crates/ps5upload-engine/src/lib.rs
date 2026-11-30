@@ -4613,7 +4613,9 @@ async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
 }
 
 /// POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one
-/// (see `elfldr_guard`). Needs the helper up.
+/// (see `elfldr_guard`). One that already drops a silent connection is the patched build and is
+/// kept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the
+/// helper up.
 async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
     let r = tokio::task::spawn_blocking(move || elfldr_guard::ensure(q.host.trim())).await;
     match r {

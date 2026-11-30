@@ -41535,7 +41535,7 @@
     },
     "/api/ps5/elfldr/ensure": {
       "post": {
-        "description": "POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one\n(see `elfldr_guard`). Needs the helper up.",
+        "description": "POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one\n(see `elfldr_guard`). One that already drops a silent connection is the patched build and is\nkept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the\nhelper up.",
         "requestBody": {
           "content": {
             "application/json": {
