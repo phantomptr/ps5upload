@@ -79,6 +79,7 @@ payload/convert/ps5upload-convert.elf.txt
 *.so
 *.dylib
 tests/lab/elev_probe/*.elf
+payload/usbnet/tools/*/*.elf
 
 # ─── Bench artefacts (generated on demand) ───────────────────────────────
 bench/fixtures/

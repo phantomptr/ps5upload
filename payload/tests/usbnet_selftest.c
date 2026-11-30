@@ -14,6 +14,7 @@
 #include "../usbnet/link.h"
 #include "../usbnet/ncm.h"
 #include "../usbnet/rtl.h"
+#include "../usbnet/vendor.h"
 #include "usbnet_proto.h"
 
 #include <arpa/inet.h>
@@ -301,6 +302,23 @@ static void test_checksum_flags(void) {
           "RTL8159: the flags in the transfer's third word are read, the length is not disturbed");
 }
 
+/* The receive thread's spin guard (vendor.h, #986): no nap once a burst is reaped, a nap while a
+ * poll keeps saying ready with nothing to take. */
+static void test_rx_nap(void) {
+    int ready = 1;                      /* a poll woke for a transfer */
+
+    check(vnd_rx_next(&ready, 3) == VND_RX_REAP, "transfers taken: reap again, no poll");
+    check(vnd_rx_next(&ready, 0) == VND_RX_POLL, "the burst reaped: poll at once, no nap after it");
+    ready = 1;
+    check(vnd_rx_next(&ready, 0) == VND_RX_NAP_POLL, "ready with nothing to take: nap before polling");
+    ready = 1;
+    check(vnd_rx_next(&ready, 0) == VND_RX_NAP_POLL, "and again while the poll stays ready: it never spins");
+    ready = 0;
+    check(vnd_rx_next(&ready, 0) == VND_RX_POLL, "a poll that timed out: poll again, no nap");
+    ready = -1;
+    check(vnd_rx_next(&ready, 0) == VND_RX_POLL, "a poll that failed: poll again, no nap");
+}
+
 static void test_link(void) {
     struct usbn_link s;
     memset(&s, 0, sizeof s);
@@ -342,6 +360,7 @@ int main(void) {
     test_aggregates();
     test_large_frames();
     test_checksum_flags();
+    test_rx_nap();
     test_link();
     test_proxy();
     printf("%s (%d failed)\n", failures ? "FAILED" : "ok", failures);
