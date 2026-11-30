@@ -124,7 +124,7 @@ import {
   isFinishedPkg,
   pkgTypeForCategory,
   pkgRowInstalled,
-  installSpaceWarning,
+  withSpaceCause,
   installedLastResult,
   describeInstallSample,
   runPkgInstall,
@@ -725,22 +725,54 @@ describe("pkgTypeForCategory (patch data-loss guard input)", () => {
   });
 });
 
-describe("installSpaceWarning (#115 pre-install free-space check)", () => {
-  it("warns when the pkg is larger than free space", () => {
-    const w = installSpaceWarning("Big Game", 50_000_000_000, 10_000_000_000);
-    expect(w).toMatch(/needs about/);
-    expect(w).toMatch(/Big Game/);
+describe("withSpaceCause (0x80B21104 with a full install drive)", () => {
+  const GB = 1e9;
+  const vol = (path: string, free: number, fs_type = "bfs") => ({
+    path,
+    fs_type,
+    total_bytes: 2000 * GB,
+    free_bytes: free,
+    allocatable_bytes: free,
+    writable: true,
   });
-  it("does not warn when it fits", () => {
-    expect(
-      installSpaceWarning("Game", 5_000_000_000, 50_000_000_000),
-    ).toBeNull();
+  const failed = (code: number, total: number) =>
+    ({
+      phase: "failed",
+      verdict: "failed",
+      reason: "sony_refused",
+      code,
+      metrics: { total_bytes: total, served_bytes: 0 },
+    }) as unknown as InstallStatus;
+  const before = { installed: false, mayNotLaunch: false, errMessage: "package not accepted" };
+
+  afterEach(() => {
+    vi.mocked(listVolumes).mockReset().mockResolvedValue([]);
   });
-  it("never blocks when free space is unknown (null)", () => {
-    expect(installSpaceWarning("Game", 50_000_000_000, null)).toBeNull();
+
+  it("leads with space when the M.2 drive is short, even with room on internal (the reported case)", async () => {
+    vi.mocked(listVolumes).mockResolvedValue([vol("/data", 509 * GB, "nullfs"), vol("/mnt/ext1", 100 * GB)] as never);
+    const o = await withSpaceCause("192.168.1.2", failed(0x80b21104, 216 * GB), before);
+    expect(o.errMessage).toMatch(/^The PS5 would not install this package \(0x80B21104\), most likely for lack of space/);
+    expect(o.errMessage).toMatch(/M\.2 drive/);
+    expect(o.errMessage).not.toMatch(/Internal storage/);
+    expect(o.errMessage).toMatch(/Installation location/);
+    expect(o.installed).toBe(false);
   });
-  it("ignores a zero/unknown pkg size", () => {
-    expect(installSpaceWarning("Game", 0, 1)).toBeNull();
+
+  it("keeps the message when every install drive has room", async () => {
+    vi.mocked(listVolumes).mockResolvedValue([vol("/data", 509 * GB, "nullfs"), vol("/mnt/ext1", 900 * GB)] as never);
+    expect(await withSpaceCause("192.168.1.2", failed(0x80b21104, 216 * GB), before)).toEqual(before);
+  });
+
+  it("keeps the message when the drives can't be read", async () => {
+    vi.mocked(listVolumes).mockRejectedValue(new Error("offline"));
+    expect(await withSpaceCause("192.168.1.2", failed(0x80b21104, 216 * GB), before)).toEqual(before);
+  });
+
+  it("leaves codes that are not about space alone, and never asks the console", async () => {
+    vi.mocked(listVolumes).mockClear();
+    expect(await withSpaceCause("192.168.1.2", failed(0x80b2116f, 216 * GB), before)).toEqual(before);
+    expect(listVolumes).not.toHaveBeenCalled();
   });
 });
 

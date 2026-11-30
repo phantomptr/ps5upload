@@ -3060,7 +3060,18 @@ Firmware notes:
   it means, and how far the console got: refused before downloading anything (the package
   itself), stopped part-way (the connection), or refused after downloading it all (free space,
   or the content failed the PS5's checks). No code at all? Check the PS5's Notifications.
-- **`0x80B21104`.** The PS5's installer would not accept this particular
+- **`0x80B21104`.** Check free space first. The PS5 installs games to the
+  drive set in its own **Settings › Storage › Installation location**, not to
+  the drive with the most room, and it answers `0x80B21104` when that drive is
+  too full: a large game failed this way with an M.2 drive short of space and
+  509 GB free on internal storage. Free space on that drive, or set the
+  installation location to a drive with room, then install again. A big game
+  needs about 1.2 times its package size free there (players report 260 GB+ for
+  a 216 GB package). The app checks every drive a game can install to before an
+  install and after this error, and names a drive that looks too small; it
+  cannot read the PS5's setting, so check which drive it is.
+
+  With enough space, the PS5's installer would not accept this particular
   package; other packages install on the same console. Reported with recent
   PS5 games on older firmware (a 2026 game on FW 9.60). It is not the
   package's "required firmware" field: in our test a package demanding FW 14.00
