@@ -7643,7 +7643,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_action_create": "创建按钮",
 "rp_action_ps": "PS 按钮",
 "rp_ps_what": "PS 按钮。轻按：控制中心。按住：主屏幕。",
-"rp_ps_hold": "按住 PS（主屏幕）",
+"rp_ps_hold": "PS（按住：主屏幕）",
 "rp_ps_held": "继续按住进入主屏幕",
 "rp_ps_combo": "同时按 Create + Options 发送 PS",
 "rp_ps_combo_hint": "适用于主页键无法传到 PS5 的手柄。同时按住两键即为长按。在 Xbox 手柄上是 View 和 Menu。默认关闭，因为有些游戏会同时使用这两个键。",

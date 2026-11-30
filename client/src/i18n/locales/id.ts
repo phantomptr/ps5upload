@@ -7692,7 +7692,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_action_create": "Tombol Create",
 "rp_action_ps": "Tombol PS",
 "rp_ps_what": "Tombol PS. Ketuk: pusat kontrol. Tahan: layar beranda.",
-"rp_ps_hold": "Tahan PS (layar beranda)",
+"rp_ps_hold": "PS (tahan: layar beranda)",
 "rp_ps_held": "Terus tahan untuk layar beranda",
 "rp_ps_combo": "Create + Options bersamaan mengirim PS",
 "rp_ps_combo_hint": "Untuk kontroler yang tombol home-nya tidak pernah sampai ke PS5. Tahan keduanya untuk tekan lama. Di kontroler Xbox, keduanya adalah View dan Menu. Mati secara bawaan, karena beberapa game memakai keduanya bersamaan.",

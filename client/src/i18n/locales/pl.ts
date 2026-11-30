@@ -7920,7 +7920,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_action_create": "Przycisk Utwórz",
 "rp_action_ps": "Przycisk PS",
 "rp_ps_what": "Przycisk PS. Dotknięcie: centrum sterowania. Przytrzymanie: ekran główny.",
-"rp_ps_hold": "Przytrzymaj PS (ekran główny)",
+"rp_ps_hold": "PS (przytrzymaj: ekran główny)",
 "rp_ps_held": "Trzymaj dalej, by przejść do ekranu głównego",
 "rp_ps_combo": "Create + Options razem wysyłają PS",
 "rp_ps_combo_hint": "Dla kontrolera, którego przycisk home nigdy nie dociera do PS5. Przytrzymaj oba, by przytrzymać PS. Na kontrolerze Xbox to View i Menu. Domyślnie wyłączone, bo niektóre gry używają ich razem.",

@@ -144,6 +144,24 @@ describe("join client, the PS button", () => {
     expect(buttonsOf(ws.frames[ws.frames.length - 1]) & PS).toBe(0);
   });
 
+  it("two quick taps reach the console as two presses, not one", () => {
+    const c = client();
+    playNow(c);
+    const ws = last();
+    const from = ws.frames.length;
+    pad = { ...IDLE_PAD, buttons: PS };
+    c.sendPad(false);
+    now += 5;
+    pad = { ...IDLE_PAD };
+    c.sendPad(false);
+    // The second tap, 40 ms after the first, still inside the first one's shortest press.
+    now += 35;
+    pad = { ...IDLE_PAD, buttons: PS };
+    c.sendPad(false);
+    const ps = ws.frames.slice(from).map((f) => buttonsOf(f) & PS);
+    expect(ps).toEqual([PS, 0, PS]);
+  });
+
   it("held is held: every send carries it until it is let go (a long press)", () => {
     const c = client();
     playNow(c);

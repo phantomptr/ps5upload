@@ -75,6 +75,31 @@ test("the stream bar's PS button: a tap is a short press, holding is a long one;
   await expect.poll(() => (pads[pads.length - 1] ?? PS) & PS).toBe(0);
 });
 
+test.describe("a phone, sideways", () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+  test("the ⋯ menu's PS: held while the finger is on it, the menu closes when it is let go", async ({ page }) => {
+    const pads: number[] = [];
+    await startStream(page, pads);
+    await expect(page.getByTestId("rp-stage")).toHaveAttribute("data-full", "immersive", { timeout: 15_000 });
+    await page.getByTestId("rp-menu-handle").tap();
+    const ps = page.getByTestId("rp-menu-ps");
+    await expect(ps).toBeVisible();
+    pads.length = 0;
+    const b = (await ps.boundingBox())!;
+    const at = { pointerType: "touch", pointerId: 5, isPrimary: true, button: 0, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, bubbles: true };
+    await ps.dispatchEvent("pointerdown", at);
+    await expect.poll(() => pads.some((x) => (x & PS) !== 0)).toBe(true);
+    // Still open and still held while the finger stays.
+    await page.waitForTimeout(400);
+    await expect(ps).toBeVisible();
+    expect((pads[pads.length - 1] ?? 0) & PS).toBe(PS);
+    await ps.dispatchEvent("pointerup", at);
+    await expect.poll(() => (pads[pads.length - 1] ?? PS) & PS).toBe(0);
+    await expect(page.getByTestId("rp-menu")).toHaveCount(0);
+  });
+});
+
 test.describe("a friend's phone", () => {
   test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
 
@@ -137,7 +162,15 @@ test.describe("a friend's phone", () => {
 
     // The guide's own Press PS.
     frames.length = 0;
-    await page.getByTestId("join-guide-ps").tap();
+    // In sight in the card, not scrolled away under the controller.
+    const gp = page.getByTestId("join-guide-ps");
+    const gb = (await gp.boundingBox())!;
+    const inSight = await page.evaluate(
+      ([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-testid="join-guide-ps"]'),
+      [gb.x + gb.width / 2, gb.y + gb.height / 2] as const,
+    );
+    expect(inSight, "the guide's Press PS is out of sight").toBe(true);
+    await gp.tap();
     await expect.poll(() => frames.some((b) => (b & PS) !== 0)).toBe(true);
 
     // ✕ (the engine holds a first ✕ back until a move: that is its rule, not the page's).

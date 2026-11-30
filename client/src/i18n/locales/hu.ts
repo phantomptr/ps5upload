@@ -7975,7 +7975,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_action_create": "Create gomb",
 "rp_action_ps": "PS gomb",
 "rp_ps_what": "PS gomb. Koppintás: vezérlőközpont. Nyomva tartás: kezdőképernyő.",
-"rp_ps_hold": "PS nyomva tartása (kezdőképernyő)",
+"rp_ps_hold": "PS (nyomva tartva: kezdőképernyő)",
 "rp_ps_held": "Tartsd nyomva a kezdőképernyőhöz",
 "rp_ps_combo": "A Create + Options együtt PS-t küld",
 "rp_ps_combo_hint": "Olyan kontrollerhez, amelynek a kezdőgombja sosem jut el a PS5-ig. Hosszú nyomáshoz tartsd nyomva mindkettőt. Xbox kontrolleren ezek a View és a Menu. Alapból ki van kapcsolva, mert egyes játékok együtt használják a kettőt.",

@@ -101,10 +101,10 @@ import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
 import { keysFor } from "../../lib/remotePlayStream";
-import { homeMayBeTaken, platformName, PS_GLYPH, PS_LONG_PRESS_MS } from "../../lib/psButton";
+import { homeMayBeTaken, platformName, PS_GLYPH } from "../../lib/psButton";
 import { gamepadsOf } from "../../lib/nativePad";
 import { keyLabel } from "./Settings";
-import { pressPagePs, PsButton } from "./PsButton";
+import { PsButton } from "./PsButton";
 
 /** Set once the "your controller's home button goes to Windows" tip was closed. */
 const HOME_TIP_KEY = "ps5upload.rp.homeTip";
@@ -1266,15 +1266,7 @@ export function StreamPanel({
     onClose: () => setMenuOpen(false),
     onExitFull: exitFull,
     // Always reachable, whatever the system does with a controller's own PS button (#675).
-    onPsButton: () => {
-      setMenuOpen(false);
-      pressPagePs(() => stream?.sendPad(), 150);
-    },
-    // A long press (the home screen) for a finger that can't hold a menu tile.
-    onPsHold: () => {
-      setMenuOpen(false);
-      pressPagePs(() => stream?.sendPad(), PS_LONG_PRESS_MS);
-    },
+    onPsButton: { send: () => stream?.sendPad(), done: () => setMenuOpen(false) },
     onPip: () => {
       setMenuOpen(false);
       void togglePip();

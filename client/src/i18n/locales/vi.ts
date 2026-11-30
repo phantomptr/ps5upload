@@ -7685,7 +7685,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_action_create": "Nút Create",
 "rp_action_ps": "Nút PS",
 "rp_ps_what": "Nút PS. Chạm: trung tâm điều khiển. Giữ: màn hình chính.",
-"rp_ps_hold": "Giữ PS (màn hình chính)",
+"rp_ps_hold": "PS (giữ: màn hình chính)",
 "rp_ps_held": "Giữ tiếp để về màn hình chính",
 "rp_ps_combo": "Create + Options cùng lúc sẽ gửi PS",
 "rp_ps_combo_hint": "Dành cho tay cầm có nút home không bao giờ tới được PS5. Giữ cả hai để nhấn giữ. Trên tay cầm Xbox đó là View và Menu. Mặc định tắt, vì một số trò chơi dùng hai nút này cùng lúc.",

@@ -24,6 +24,18 @@ describe("PressLatch", () => {
     expect(l.apply(PadButton.CROSS, PS_LONG_PRESS_MS + 16)).toEqual({ buttons: PadButton.CROSS, again: null });
   });
 
+  it("a second tap while the first is still held out is a press of its own: let go first", () => {
+    const l = new PressLatch();
+    l.apply(PS, 0);
+    expect(l.apply(0, 5).buttons).toBe(PS);
+    // Down again at 30 ms: one send without PS (sent again at once), then the new press.
+    expect(l.apply(PS, 30)).toEqual({ buttons: 0, again: 0 });
+    expect(l.apply(PS, 31)).toEqual({ buttons: PS, again: null });
+    // And that one is held out from its own start.
+    expect(l.apply(0, 40)).toEqual({ buttons: PS, again: PS_MIN_HOLD_MS - 9 });
+    expect(l.apply(0, 31 + PS_MIN_HOLD_MS).buttons).toBe(0);
+  });
+
   it("other buttons pass through untouched, and reset lets go at once", () => {
     const l = new PressLatch();
     expect(l.apply(PadButton.CROSS, 0)).toEqual({ buttons: PadButton.CROSS, again: null });

@@ -1379,7 +1379,7 @@ export function JoinView({
               showTouch
                 ? // Between the D-pad and the face buttons, under the touchpad strip, above PS and the
                   // menu button: the controller stays usable while it shows.
-                  "top-[4.5rem] max-h-[calc(100%-11rem)] w-[min(20rem,calc(100%-24rem),calc(100%-2rem))] min-w-[min(14rem,calc(100%-2rem))] overflow-y-auto p-3 text-xs"
+                  "top-[4.5rem] max-h-[calc(100%-11rem)] w-[min(20rem,calc(100%-24rem),calc(100%-2rem))] min-w-[min(14rem,calc(100%-2rem))] touch-pan-y overflow-y-auto p-3 text-xs"
                 : "bottom-14 w-[min(22rem,calc(100%-2rem))] p-4 text-sm"
             }`}
             data-testid="join-guide"
@@ -1394,21 +1394,7 @@ export function JoinView({
               )}
             </p>
             {warn && <p className="mt-1 font-medium text-amber-300">{warn}</p>}
-            <p className="mt-1 text-white/60">
-              {tr(
-                "join_guide_menus",
-                undefined,
-                "On the PS5's home screen only the host controls the menus; your controller plays inside games.",
-              )}
-            </p>
-            <p className="mt-1 text-white/60" data-testid="join-guide-stuck">
-              {tr(
-                "join_guide_stuck",
-                undefined,
-                "Nothing moves on that screen? Ask the host to send a bug report from PS5Upload: it shows whether their PS5 takes your controller.",
-              )}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="my-3 flex flex-wrap items-center gap-2">
               {/* PS right here: whatever this device does with a controller's own home button. */}
               {canPs && (
                 <PsButton
@@ -1432,6 +1418,20 @@ export function JoinView({
                 {tr("join_guide_ok", undefined, "Got it")}
               </button>
             </div>
+            <p className="mt-1 text-white/60">
+              {tr(
+                "join_guide_menus",
+                undefined,
+                "On the PS5's home screen only the host controls the menus; your controller plays inside games.",
+              )}
+            </p>
+            <p className="mt-1 text-white/60" data-testid="join-guide-stuck">
+              {tr(
+                "join_guide_stuck",
+                undefined,
+                "Nothing moves on that screen? Ask the host to send a bug report from PS5Upload: it shows whether their PS5 takes your controller.",
+              )}
+            </p>
           </div>
         )}
 

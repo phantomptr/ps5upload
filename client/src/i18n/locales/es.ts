@@ -7637,7 +7637,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_action_create": "Botón Create",
 "rp_action_ps": "Botón PS",
 "rp_ps_what": "Botón PS. Toque: centro de control. Mantener: pantalla de inicio.",
-"rp_ps_hold": "Mantener PS (pantalla de inicio)",
+"rp_ps_hold": "PS (mantener: pantalla de inicio)",
 "rp_ps_held": "Sigue manteniendo para la pantalla de inicio",
 "rp_ps_combo": "Create + Options a la vez envían PS",
 "rp_ps_combo_hint": "Para un mando cuyo botón de inicio nunca llega a la PS5. Mantén ambos para una pulsación larga. En un mando Xbox son View y Menu. Desactivado por defecto, porque algunos juegos usan los dos a la vez.",

@@ -7702,7 +7702,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "rp_action_create": "クリエイトボタン",
 "rp_action_ps": "PS ボタン",
 "rp_ps_what": "PS ボタン。短く押す：コントロールセンター。長押し：ホーム画面。",
-"rp_ps_hold": "PS を長押し（ホーム画面）",
+"rp_ps_hold": "PS（長押し：ホーム画面）",
 "rp_ps_held": "長押しでホーム画面へ",
 "rp_ps_combo": "Create + Options の同時押しで PS を送る",
 "rp_ps_combo_hint": "ホームボタンが PS5 に届かないコントローラー向けです。長押しは両方を押し続けます。Xbox コントローラーでは View と Menu です。両方を同時に使うゲームもあるため、初期設定はオフです。",

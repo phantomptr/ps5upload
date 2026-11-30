@@ -3199,8 +3199,8 @@ When you play on your own PS5 (Play), with the stream playing and the app in fro
   button down for a long one. Its tooltip names the key.
 - **The H key.** Tap it or hold it. Change it under Play › Settings › Controls › Keyboard controls.
 - **Phone or tablet:** **PS** at the bottom middle of the on-screen controller (hold it for the
-  home screen: it says so while you hold), or in full screen the **⋯** menu's **PS button** and
-  **Hold PS (home screen)**.
+  home screen: it says so while you hold), or in full screen the **⋯** menu's **PS** (tap it, or hold it
+  for the home screen; the menu closes when you let go).
 - **Create + Options together**, once you turn on Play › Settings › Controls › Controller buttons ›
   **Create + Options together send PS** (on an Xbox controller: View + Menu). It is off by default
   because some games use the two together. Hold both for a long press.

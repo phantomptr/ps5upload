@@ -7698,7 +7698,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_action_create": "Botão Create",
 "rp_action_ps": "Botão PS",
 "rp_ps_what": "Botão PS. Toque: central de controle. Segurar: tela inicial.",
-"rp_ps_hold": "Segurar PS (tela inicial)",
+"rp_ps_hold": "PS (segurar: tela inicial)",
 "rp_ps_held": "Continue segurando para a tela inicial",
 "rp_ps_combo": "Create + Options juntos enviam PS",
 "rp_ps_combo_hint": "Para um controle cujo botão home nunca chega ao PS5. Segure os dois para um toque longo. Num controle Xbox, são View e Menu. Desligado por padrão, pois alguns jogos usam os dois juntos.",

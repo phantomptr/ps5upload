@@ -7637,7 +7637,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_action_create": "建立按鈕",
 "rp_action_ps": "PS 按鈕",
 "rp_ps_what": "PS 按鈕。輕按：控制中心。按住：主畫面。",
-"rp_ps_hold": "按住 PS（主畫面）",
+"rp_ps_hold": "PS（按住：主畫面）",
 "rp_ps_held": "繼續按住進入主畫面",
 "rp_ps_combo": "同時按 Create + Options 傳送 PS",
 "rp_ps_combo_hint": "適用於主頁鍵無法傳到 PS5 的控制器。同時按住兩鍵即為長按。在 Xbox 控制器上是 View 和 Menu。預設關閉，因為有些遊戲會同時使用這兩個鍵。",

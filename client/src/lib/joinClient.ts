@@ -575,6 +575,7 @@ export class JoinClient {
     if (this.watch || !ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return;
     const now = this.now();
     let p: PadState;
+    let again = false;
     if (this.neutral) {
       this.psLatch.reset();
       p = { ...IDLE_PAD, touch: null, motion: null };
@@ -583,14 +584,18 @@ export class JoinClient {
       // moment, so it is sent and the console sees it (lib/psButton.ts). The animation-frame loop
       // and the keepalive send the release.
       const read = this.o.readPad();
-      const b = this.psLatch.apply(read.buttons, now).buttons;
-      p = b === read.buttons ? read : { ...read, buttons: b };
+      const kept = this.psLatch.apply(read.buttons, now);
+      p = kept.buttons === read.buttons ? read : { ...read, buttons: kept.buttons };
+      // PS pressed again while the last tap was held out: this frame lets go, the next (now,
+      // while it is still down) presses again.
+      again = kept.again === 0;
     }
     if (!force && samePad(p, this.last) && now - this.lastSent < KEEPALIVE_MS) return;
     this.last = p;
     this.lastSent = now;
     this.seq = (this.seq + 1) >>> 0;
     ws.send(encodePadFrame(this.seq, p));
+    if (again) this.sendPad(false);
   }
 
   private clearTimers(): void {

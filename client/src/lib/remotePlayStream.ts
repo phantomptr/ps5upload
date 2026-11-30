@@ -2537,7 +2537,7 @@ export class RemotePlayStream {
     // moment (lib/psButton.ts), and sent again when it lets go.
     const kept = this.psLatch.apply(read.buttons, performance.now());
     const p = kept.buttons === read.buttons ? read : { ...read, buttons: kept.buttons };
-    if (kept.again !== null) {
+    if (kept.again !== null && kept.again > 0) {
       if (this.psTimer) clearTimeout(this.psTimer);
       this.psTimer = setTimeout(() => {
         this.psTimer = null;
@@ -2551,9 +2551,11 @@ export class RemotePlayStream {
     if (from && from.key !== this.lastPadFrom) {
       this.lastPadFrom = from.key;
       ws.send(JSON.stringify({ pad: p, pad_from: from.value }));
-      return;
+    } else {
+      ws.send(JSON.stringify({ pad: p }));
     }
-    ws.send(JSON.stringify({ pad: p }));
+    // PS pressed again while the last tap was held out: that went out let go, this presses again.
+    if (kept.again === 0) this.sendPad();
   }
 
   /** Native keyboard & mouse (lib/kbmInput.ts): `{"kbm": …}` or a binary `[8][report]`. False

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 
-import { PS_LONG_PRESS_MS } from "../../lib/psButton";
 import { rpInput } from "../../state/rpInput";
 
 /** Hold the page's PS button down (true) or let it go, and send the pad at once. */
@@ -8,16 +7,6 @@ export function setPagePs(down: boolean, send: () => void): void {
   if (rpInput.ps === down) return;
   rpInput.ps = down;
   send();
-}
-
-/** Press PS for `ms` (a tap, or PS_LONG_PRESS_MS for a long press), then let it go. */
-export function pressPagePs(send: () => void, ms: number = PS_LONG_PRESS_MS): () => void {
-  setPagePs(true, send);
-  const t = setTimeout(() => setPagePs(false, send), ms);
-  return () => {
-    clearTimeout(t);
-    setPagePs(false, send);
-  };
 }
 
 /** The page's PS button: down while a finger, the mouse or Enter / Space holds it, so a tap is a
@@ -29,6 +18,7 @@ export function PsButton({
   className,
   testId,
   children,
+  onRelease,
 }: {
   /** Send the pad now (the stream's or the friend's session's sendPad). */
   send: () => void;
@@ -37,6 +27,8 @@ export function PsButton({
   className: string;
   testId: string;
   children: React.ReactNode;
+  /** After it is let go (a menu closes then, not on the press). */
+  onRelease?: () => void;
 }) {
   const held = useRef(false);
   const sendRef = useRef(send);
@@ -47,6 +39,7 @@ export function PsButton({
     if (held.current === down) return;
     held.current = down;
     setPagePs(down, () => sendRef.current());
+    if (!down) onRelease?.();
   };
   // Gone while held (the bar hid, the stream stopped): let go.
   useEffect(

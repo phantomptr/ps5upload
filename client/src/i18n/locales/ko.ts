@@ -7700,7 +7700,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_action_create": "만들기 버튼",
 "rp_action_ps": "PS 버튼",
 "rp_ps_what": "PS 버튼. 짧게: 제어 센터. 길게: 홈 화면.",
-"rp_ps_hold": "PS 길게 누르기(홈 화면)",
+"rp_ps_hold": "PS(길게: 홈 화면)",
 "rp_ps_held": "계속 누르면 홈 화면",
 "rp_ps_combo": "Create + Options를 함께 누르면 PS 전송",
 "rp_ps_combo_hint": "홈 버튼이 PS5에 전달되지 않는 컨트롤러용입니다. 길게 누르려면 둘 다 계속 누르세요. Xbox 컨트롤러에서는 View와 Menu입니다. 둘을 함께 쓰는 게임도 있어 기본은 꺼짐입니다.",

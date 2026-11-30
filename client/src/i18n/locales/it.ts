@@ -7637,7 +7637,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_action_create": "Tasto Crea",
 "rp_action_ps": "Tasto PS",
 "rp_ps_what": "Tasto PS. Tocco: centro di controllo. Tieni premuto: schermata Home.",
-"rp_ps_hold": "Tieni premuto PS (schermata Home)",
+"rp_ps_hold": "PS (tieni premuto: schermata Home)",
 "rp_ps_held": "Continua a tenere premuto per la schermata Home",
 "rp_ps_combo": "Create + Options insieme inviano PS",
 "rp_ps_combo_hint": "Per un controller il cui tasto home non arriva mai alla PS5. Tienili premuti entrambi per una pressione lunga. Su un controller Xbox sono View e Menu. Disattivato di base, perché alcuni giochi usano i due insieme.",

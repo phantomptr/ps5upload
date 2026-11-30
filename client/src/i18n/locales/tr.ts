@@ -7690,7 +7690,7 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_action_create": "Create tuşu",
 "rp_action_ps": "PS tuşu",
 "rp_ps_what": "PS tuşu. Dokun: kontrol merkezi. Basılı tut: ana ekran.",
-"rp_ps_hold": "PS'yi basılı tut (ana ekran)",
+"rp_ps_hold": "PS (basılı tut: ana ekran)",
 "rp_ps_held": "Ana ekran için basılı tutmaya devam et",
 "rp_ps_combo": "Create + Options birlikte PS gönderir",
 "rp_ps_combo_hint": "Ana sayfa tuşu PS5'e hiç ulaşmayan bir kumanda için. Uzun basış için ikisini birden basılı tut. Xbox kumandasında bunlar View ve Menu'dür. Bazı oyunlar ikisini birlikte kullandığı için varsayılan olarak kapalı.",

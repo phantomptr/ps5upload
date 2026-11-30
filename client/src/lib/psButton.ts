@@ -18,7 +18,7 @@ const OPTIONS = 4096;
 
 /** The shortest press the console is sent: a quicker tap is held this long. */
 export const PS_MIN_HOLD_MS = 100;
-/** How long "Hold PS" holds it: a long press (the home screen) on the PS5. */
+/** Held about this long, PS is a long press on the PS5 (the home screen). */
 export const PS_LONG_PRESS_MS = 1200;
 /** The button's name on screen (the same in every language, as on the controller). */
 export const PS_GLYPH = "PS";
@@ -27,28 +27,43 @@ export const PS_GLYPH = "PS";
  *  between two sends (or a tap too short for the console to see) still reaches it. */
 export class PressLatch {
   private since: number | null = null;
+  /** Let go while kept down: the press is being held out to its shortest length. */
+  private kept = false;
 
   constructor(
     private readonly bit: number = PS,
     private readonly minMs: number = PS_MIN_HOLD_MS,
   ) {}
 
-  /** The buttons to send now, and in how many ms to send again (when a kept press ends). */
+  /** The buttons to send now, and in how many ms to send again (when a kept press ends, or at
+   *  once after the release that comes before a second press). */
   apply(buttons: number, now: number): { buttons: number; again: number | null } {
     if (buttons & this.bit) {
+      if (this.kept) {
+        // Pressed again while the last tap was still held out: let that one go first, or the
+        // two would reach the console as one press.
+        this.since = null;
+        this.kept = false;
+        return { buttons: buttons & ~this.bit, again: 0 };
+      }
       if (this.since === null) this.since = now;
       return { buttons, again: null };
     }
     if (this.since === null) return { buttons, again: null };
     const left = this.since + this.minMs - now;
-    if (left > 0) return { buttons: buttons | this.bit, again: left };
+    if (left > 0) {
+      this.kept = true;
+      return { buttons: buttons | this.bit, again: left };
+    }
     this.since = null;
+    this.kept = false;
     return { buttons, again: null };
   }
 
   /** Let go at once (the pad goes neutral: hidden page, lost focus, stream stopped). */
   reset(): void {
     this.since = null;
+    this.kept = false;
   }
 }
 

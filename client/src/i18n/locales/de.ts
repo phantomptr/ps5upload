@@ -7691,7 +7691,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_action_create": "Erstellen-Taste",
 "rp_action_ps": "PS-Taste",
 "rp_ps_what": "PS-Taste. Kurz drücken: Kontrollzentrum. Gedrückt halten: Startbildschirm.",
-"rp_ps_hold": "PS halten (Startbildschirm)",
+"rp_ps_hold": "PS (halten: Startbildschirm)",
 "rp_ps_held": "Weiter halten für den Startbildschirm",
 "rp_ps_combo": "Create + Options zusammen senden PS",
 "rp_ps_combo_hint": "Für einen Controller, dessen Home-Taste nie bei der PS5 ankommt. Beide halten für langes Drücken. Auf einem Xbox-Controller sind das View und Menu. Standardmäßig aus, da manche Spiele die beiden zusammen nutzen.",

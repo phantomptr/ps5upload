@@ -7699,7 +7699,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_action_create": "Touche Créer",
 "rp_action_ps": "Touche PS",
 "rp_ps_what": "Touche PS. Appui court : centre de contrôle. Maintenir : écran d'accueil.",
-"rp_ps_hold": "Maintenir PS (écran d'accueil)",
+"rp_ps_hold": "PS (maintenir : écran d'accueil)",
 "rp_ps_held": "Maintenez pour l'écran d'accueil",
 "rp_ps_combo": "Create + Options ensemble envoient PS",
 "rp_ps_combo_hint": "Pour une manette dont le bouton d'accueil n'atteint jamais la PS5. Maintenez les deux pour un appui long. Sur une manette Xbox, ce sont View et Menu. Désactivé par défaut, car certains jeux utilisent les deux ensemble.",
