@@ -341,11 +341,21 @@ fn resolve_slots(mgmt_addr: &str, users: Option<&RegistryUsers>) -> Result<Vec<u
     }
     let users = ps5upload_core::vpad::users(mgmt_addr)
         .map_err(|e| fail(StatusCode::BAD_GATEWAY, "console", format!("{e:#}")))?;
+    let chosen: Vec<&ps5upload_core::vpad::ConsoleUser> = if which == "signed_in" {
+        users.iter().collect()
+    } else {
+        console_pad::front_user(&users).into_iter().collect()
+    };
+    if chosen.is_empty() && !users.is_empty() {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "no_user",
+            "nobody is in front on the console and several users are signed in: pass users \
+             signed_in or the user slots",
+        ));
+    }
     let mut slots = Vec::new();
-    for u in users
-        .iter()
-        .filter(|u| which == "signed_in" || u.foreground)
-    {
+    for u in chosen {
         if let Some(s) = registry::slot_of_user(mgmt_addr, u.id).map_err(registry_error)? {
             slots.push(s);
         }

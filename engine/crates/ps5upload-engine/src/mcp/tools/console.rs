@@ -67,12 +67,12 @@ fn pad_schema() -> Value {
         "user": {
             "type": ["string", "integer"],
             "description": "The signed-in user the controller is for: a user id or name. Left \
-                            out, the user in front.",
+                            out, the user in front, or the only signed-in user while nobody is.",
         },
         "bind": flag(
-            "Seat the controller in that user at once, so the console does not ask who is using \
-             it when PS is pressed. When that cannot be done, the controller is made unseated \
-             and `bound` says false.",
+            "Seat the controller in that user at once. Without it the console asks who is using \
+             the controller at its first press, and that press does nothing else. When the seat \
+             cannot be made, the controller is made unseated and `bound` says false.",
         ),
         "keep_s": whole(
             "Keep the controller this many seconds after the last press, so the next one uses the \
@@ -184,8 +184,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "users": {
                         "type": ["string", "array"],
                         "items": { "type": "integer", "minimum": 1, "maximum": 16 },
-                        "description": "Whose settings: `foreground` (default), `signed_in`, or \
-                                        registry user slots 1-16.",
+                        "description": "Whose settings: `foreground` (default: the user in front, \
+                                        or the only signed-in user while nobody is), \
+                                        `signed_in`, or registry user slots 1-16.",
                     },
                     "sweep": flag("Sweep for keys no list names. Default true."),
                     "global": flag("Also the keys that are not per user. Default true."),

@@ -9,12 +9,14 @@
 //! hears nothing for 90 s, so a pad never stays connected.
 //!
 //! The user: the one in front by default, or a user id or name from the console's signed-in
-//! users. A new pad is made for that user; the console may still ask "Who's using this
-//! controller?" the first time PS is pressed on it. `bind: true` seats it in that user at once
+//! users (while nobody is in front, the only signed-in user). A new pad is made for that user;
+//! the console asks "Who's using this controller?" at its first press of any button (measured on
+//! the Fat, 13.60: a plain "down" brought the dialog up). `bind: true` seats it in that user at once
 //! through the helper's input companion, so the console does not ask (Play Together's "Guests
 //! play as"); when the seat cannot be made the pad is made unseated and `bound` says false.
 //!
-//! Not yet run on a console (the Fat went down before it could be, 2026-11-29).
+//! Run on the Fat (13.60, 2026-11-30): with `bind: true` down and up moved the home screen's
+//! focus, and after `release` the helper's vpad.status listed every guest place closed.
 
 // The helpers answer an HTTP refusal as their error, built once where the cause is known; a
 // Response is large, but these run once per request, never in a loop.
@@ -29,7 +31,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use ps5upload_core::vpad::{self, button, Bind, PadState, StateItem};
+use ps5upload_core::vpad::{self, button, Bind, ConsoleUser, PadState, StateItem};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -218,17 +220,44 @@ fn plan(req: &PadPressReq) -> Result<(Vec<(PadState, u64)>, u64), String> {
     Ok((out, gap))
 }
 
+/// The user in front or, while nobody is, the only signed-in user. A console nobody has used a
+/// controller on since the helper started has no user in front (measured on the Fat, 13.60:
+/// `user.list` answered `foreground: -1` with one user signed in, until a controller was used).
+pub(crate) fn front_user(users: &[ConsoleUser]) -> Option<&ConsoleUser> {
+    users.iter().find(|u| u.foreground).or(match users {
+        [only] => Some(only),
+        _ => None,
+    })
+}
+
+fn pick_user<'a>(users: &'a [ConsoleUser], want: Option<&PadUser>) -> Option<&'a ConsoleUser> {
+    match want {
+        None => front_user(users),
+        Some(PadUser::Name(n)) if n == "foreground" => front_user(users),
+        Some(PadUser::Id(id)) => users.iter().find(|u| u.id == *id),
+        Some(PadUser::Name(n)) => users.iter().find(|u| u.name.eq_ignore_ascii_case(n)),
+    }
+}
+
 fn resolve_user(addr: &str, want: Option<&PadUser>) -> Result<(u32, bool), Response> {
     let users = vpad::users(addr)
         .map_err(|e| fail(StatusCode::BAD_GATEWAY, "console", format!("{e:#}")))?;
-    let found = match want {
-        None => users.iter().find(|u| u.foreground),
-        Some(PadUser::Name(n)) if n == "foreground" => users.iter().find(|u| u.foreground),
-        Some(PadUser::Id(id)) => users.iter().find(|u| u.id == *id),
-        Some(PadUser::Name(n)) => users.iter().find(|u| u.name.eq_ignore_ascii_case(n)),
-    };
-    match found {
+    match pick_user(&users, want) {
         Some(u) => Ok((u.id, u.foreground)),
+        None if want.is_none() || matches!(want, Some(PadUser::Name(n)) if n == "foreground") => {
+            Err(fail(
+                StatusCode::CONFLICT,
+                "no_user",
+                format!(
+                    "nobody is in front on the console: name a user; signed in: {}",
+                    users
+                        .iter()
+                        .map(|u| format!("{} ({})", u.name, u.id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ))
+        }
         None => Err(fail(
             StatusCode::CONFLICT,
             "no_user",
@@ -531,6 +560,34 @@ mod tests {
 
     fn req(v: Value) -> PadPressReq {
         serde_json::from_value(v).unwrap()
+    }
+
+    fn user(id: u32, name: &str, foreground: bool) -> ConsoleUser {
+        ConsoleUser {
+            id,
+            name: name.into(),
+            foreground,
+        }
+    }
+
+    #[test]
+    fn nobody_in_front_falls_back_to_the_only_signed_in_user() {
+        // The Fat (13.60) answered user.list with one user and nobody in front until a controller
+        // was used; console_pad and registry_snapshot refused with no_user.
+        let one = [user(353, "Ann", false)];
+        assert_eq!(pick_user(&one, None).map(|u| u.id), Some(353));
+        let fg = PadUser::Name("foreground".into());
+        assert_eq!(pick_user(&one, Some(&fg)).map(|u| u.id), Some(353));
+        // Two users and nobody in front: no guess.
+        let two = [user(1, "Ann", false), user(2, "Bob", false)];
+        assert!(pick_user(&two, None).is_none());
+        // The one in front wins over the others.
+        let front = [user(1, "Ann", false), user(2, "Bob", true)];
+        assert_eq!(pick_user(&front, None).map(|u| u.id), Some(2));
+        // A named user is never replaced by the fallback.
+        let other = PadUser::Name("Cat".into());
+        assert!(pick_user(&one, Some(&other)).is_none());
+        assert!(front_user(&[]).is_none());
     }
 
     #[test]
