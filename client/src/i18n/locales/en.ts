@@ -2626,6 +2626,17 @@ upload_pkg_name_too_long: "This name is too long for this package. Bytes that fi
 upload_pkg_name_retail: "This is an official package, so its name can't be changed: the name is covered by its publisher's signature.",
 upload_pkg_name_refused: "This package's name can't be changed: {reason}",
 upload_pkg_name_failed: "The name was not changed: {reason}",
+// Each language its own name (#1024).
+upload_pkg_name_mode_one: "One name",
+upload_pkg_name_mode_each: "Per language",
+upload_pkg_name_lang_default: "Default",
+upload_pkg_name_lang_none: "Without a language",
+upload_pkg_name_each_left: "Bytes left for all names: {count}",
+upload_pkg_name_each_too_long: "These names don't fit in this package: all languages share the same room. Bytes over: {count}. Save is off until you make one of them shorter.",
+upload_pkg_name_each_one_too_long: "The name for {language} is too long. Bytes that fit: {limit}. Save is off until it is shorter.",
+upload_pkg_name_each_empty: "A language's name can't be empty. Save is off until every field has a name.",
+upload_pkg_name_each_save: "Save names",
+upload_pkg_name_each_hint: "Each language keeps its own name. Only the names you change are written; the others stay as they are.",
 upload_pkg_fw12_note:
   "FW 12+ package support depends on the jailbreak and Sony's AppInst/PlayGo path. ps5upload keeps the staged package and reports a verified result; if the console rejects it, use its Debug Settings Package Installer.",
 queue_will_install: "install after upload",

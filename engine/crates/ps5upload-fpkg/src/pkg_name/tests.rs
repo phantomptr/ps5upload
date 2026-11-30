@@ -537,6 +537,215 @@ fn a_ps4_package_another_writer_made_is_renamed() {
     }
 }
 
+// ─── One name per language (#1024) ──────────────────────────────────────────────────────
+
+/// A `param.json` with four languages, indented; the Traditional Chinese name is written with
+/// `\u` escapes, so a name kept byte for byte can be told from one written again.
+fn four_languages_param() -> String {
+    format!(
+        "{{\r\n  \"contentId\": \"{CONTENT_ID}\",\r\n  \"contentVersion\": \"01.001.000\",\r\n  \
+         \"localizedParameters\": {{\r\n    \"defaultLanguage\": \"en-US\",\r\n    \"en-US\": {{\r\n      \
+         \"titleName\": \"{MARKED}\"\r\n    }},\r\n    \"ja-JP\": {{\r\n      \"titleName\": \
+         \"{MARKED}\"\r\n    }},\r\n    \"zh-Hans\": {{\r\n      \"titleName\": \"{MARKED}\"\r\n    \
+         }},\r\n    \"zh-Hant\": {{\r\n      \"titleName\": \"\\u904a\\u6232\\u540d\\u7a31\"\r\n    \
+         }}\r\n  }},\r\n  \"titleId\": \"PPSA01234\"\r\n}}\r\n"
+    )
+}
+
+/// The `param.json` the package's container holds, as stored.
+fn stored_param(path: &Path) -> Vec<u8> {
+    let Loaded::Ps5(p) = load(path).unwrap() else {
+        panic!("a PS5 fake package");
+    };
+    let (range, _) = p.param.clone().unwrap();
+    p.cnt.bytes[range].to_vec()
+}
+
+fn by_key(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn file_hash(path: &Path) -> [u8; 32] {
+    sha256(&std::fs::read(path).unwrap())
+}
+
+#[test]
+fn each_language_gets_its_own_name_and_the_others_keep_theirs() {
+    let dir = TempDir::new("ps5-per-language");
+    let pkg = ps5_package(dir.path(), &four_languages_param());
+    let names = read(&pkg).unwrap();
+    assert_eq!(names.default_language.as_deref(), Some("en-US"));
+    let room = names.room.clone().unwrap();
+    let keys: Vec<&str> = room.languages.iter().map(|l| l.key.as_str()).collect();
+    assert_eq!(keys, ["en-US", "ja-JP", "zh-Hans", "zh-Hant"]);
+    // The escaped name takes its stored bytes: six per character.
+    assert_eq!(room.languages[3].used, 4 * 6);
+    assert!(room.shared.unwrap() >= room.languages.iter().map(|l| l.used).sum());
+
+    let before = std::fs::read(&pkg).unwrap();
+    let files = ps5_files(&pkg);
+    let p = plan_names(
+        &pkg,
+        &by_key(&[("ja-JP", " ゲームタイトル "), ("zh-Hans", "游戏名称")]),
+    )
+    .unwrap();
+    assert_eq!(p.changed, 2);
+    assert_eq!((p.previous.as_str(), p.name.as_str()), (MARKED, MARKED));
+    assert_eq!(
+        std::fs::read(&pkg).unwrap(),
+        before,
+        "a plan writes nothing"
+    );
+    apply(&pkg, &p);
+    check(&pkg, &p).unwrap();
+    only_the_patches_changed(&before, &std::fs::read(&pkg).unwrap(), &p);
+
+    let names = read(&pkg).unwrap();
+    let got: Vec<(&str, &str)> = names
+        .entries
+        .iter()
+        .map(|e| (e.key.as_str(), e.name.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("en-US", MARKED),
+            ("ja-JP", "ゲームタイトル"),
+            ("zh-Hans", "游戏名称"),
+            ("zh-Hant", "遊戲名稱"),
+        ]
+    );
+    assert_eq!(p.entries(), names.entries.as_slice());
+    let param = String::from_utf8(stored_param(&pkg)).unwrap();
+    assert!(
+        param.contains(r#""titleName": "\u904a\u6232\u540d\u7a31""#),
+        "a name not asked for keeps its bytes: {param}"
+    );
+    assert!(param.contains(&format!("\"titleName\": \"{MARKED}\"")));
+    assert_eq!(ps5upload_pkg::parse_pkg(&pkg).unwrap().title, MARKED);
+    let report = full_verify(&pkg);
+    assert!(report.ok(), "{report}");
+    assert_eq!(ps5_files(&pkg), files);
+
+    // The default language as well: the name the package shows by default follows it.
+    let p = plan_names(&pkg, &by_key(&[("en-US", "Game Title")])).unwrap();
+    assert_eq!(
+        (p.previous.as_str(), p.name.as_str()),
+        (MARKED, "Game Title")
+    );
+    apply(&pkg, &p);
+    check(&pkg, &p).unwrap();
+    let names = read(&pkg).unwrap();
+    assert_eq!(names.name, "Game Title");
+    assert_eq!(names.entries[1].name, "ゲームタイトル");
+    assert_eq!(ps5upload_pkg::parse_pkg(&pkg).unwrap().title, "Game Title");
+    assert!(full_verify(&pkg).ok());
+
+    // A name set to what it holds already is no change at all.
+    let p = plan_names(&pkg, &by_key(&[("zh-Hant", "遊戲名稱")])).unwrap();
+    assert_eq!((p.changed, p.patches.len()), (0, 0));
+}
+
+#[test]
+fn names_that_together_do_not_fit_are_refused_and_the_file_is_as_it_was() {
+    let dir = TempDir::new("ps5-per-language-budget");
+    // No whitespace at all: the names can only share the bytes they have.
+    let param = format!(
+        "{{\"contentId\":\"{CONTENT_ID}\",\"localizedParameters\":{{\"defaultLanguage\":\"en-US\",\
+         \"en-US\":{{\"titleName\":\"{MARKED}\"}},\"ja-JP\":{{\"titleName\":\"テストゲーム\"}}}},\
+         \"titleId\":\"PPSA01234\"}}"
+    );
+    let pkg = ps5_package(dir.path(), &param);
+    let room = read(&pkg).unwrap().room.unwrap();
+    let shared = room.shared.unwrap();
+    assert_eq!(shared, MARKED.len() + "テストゲーム".len());
+    let hash = file_hash(&pkg);
+
+    // Longer in English alone: refused.
+    let longer = format!("{MARKED}!!!");
+    let e = plan_names(&pkg, &by_key(&[("en-US", &longer)]))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("too long for this package"), "{e}");
+    assert_eq!(file_hash(&pkg), hash, "nothing was written");
+
+    // The same, with Japanese giving up three bytes (one character): it fits exactly.
+    let p = plan_names(
+        &pkg,
+        &by_key(&[("en-US", &longer), ("ja-JP", "テストゲー")]),
+    )
+    .unwrap();
+    assert_eq!(
+        stored_len(Platform::Ps5, &longer) + stored_len(Platform::Ps5, "テストゲー"),
+        shared
+    );
+    // One byte more than the pool: refused.
+    let e = plan_names(
+        &pkg,
+        &by_key(&[("en-US", &format!("{longer}!")), ("ja-JP", "テストゲー")]),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("too long for this package"), "{e}");
+    assert_eq!(file_hash(&pkg), hash);
+
+    apply(&pkg, &p);
+    check(&pkg, &p).unwrap();
+    assert!(full_verify(&pkg).ok());
+    assert_eq!(read(&pkg).unwrap().entries[1].name, "テストゲー");
+}
+
+#[test]
+fn per_language_names_are_checked_before_anything() {
+    let dir = TempDir::new("ps5-per-language-refusals");
+    let pkg = ps5_package(dir.path(), &pretty_param());
+    let hash = file_hash(&pkg);
+    for (names, why) in [
+        (by_key(&[]), "no names were given"),
+        (by_key(&[("de-DE", "Spiel")]), "can't be added"),
+        (by_key(&[("ja-JP", "two\nlines")]), "control character"),
+        (by_key(&[("ja-JP", "  ")]), "empty"),
+        (
+            by_key(&[("fr-FR", &"x".repeat(MAX_NAME_BYTES + 1))]),
+            "at most 127",
+        ),
+    ] {
+        let e = plan_names(&pkg, &names).unwrap_err().to_string();
+        assert!(e.contains(why), "{names:?}: {e}");
+    }
+    assert_eq!(file_hash(&pkg), hash);
+}
+
+#[test]
+fn a_ps4_package_gets_names_per_language_too() {
+    let dir = TempDir::new("ps4-per-language");
+    let pkg = ps4_package(dir.path());
+    let names = read(&pkg).unwrap();
+    let room = names.room.clone().unwrap();
+    assert_eq!(room.shared, None, "each PS4 name has its own room");
+    assert_eq!(names.default_language.as_deref(), Some("TITLE"));
+    let p = plan_names(&pkg, &by_key(&[("TITLE", "ゲーム")])).unwrap();
+    assert_eq!(p.changed, 1);
+    apply(&pkg, &p);
+    check(&pkg, &p).unwrap();
+    assert_eq!(read(&pkg).unwrap().name, "ゲーム");
+    let too_long = "n".repeat(room.languages[0].max + 1);
+    if room.languages[0].max < MAX_NAME_BYTES {
+        let e = plan_names(&pkg, &by_key(&[("TITLE", &too_long)]))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("too long for this package"), "{e}");
+    }
+}
+
+/// The same names, for the tests of `edit_param` below.
+fn same(which: &[usize], name: &str) -> Vec<(usize, String)> {
+    which.iter().map(|i| (*i, name.to_string())).collect()
+}
+
 // ─── The texts ──────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -549,7 +758,7 @@ fn a_param_json_keeps_its_length_and_everything_but_the_names() {
     assert_eq!(doc.close, text.rfind('}').unwrap());
 
     // Shorter: the spaces go in before the closing brace.
-    let short = edit_param(text.as_bytes(), &doc, &[0, 1], "X").unwrap();
+    let short = edit_param(text.as_bytes(), &doc, &same(&[0, 1], "X")).unwrap();
     assert_eq!(short.len(), text.len());
     let short = String::from_utf8(short).unwrap();
     assert!(short.ends_with("}\r\n"), "{short:?}");
@@ -558,7 +767,7 @@ fn a_param_json_keeps_its_length_and_everything_but_the_names() {
 
     // Longer: whitespace between tokens comes out, from the end.
     let name = format!("{MARKED} and \"so\" \\ on");
-    let long = edit_param(text.as_bytes(), &doc, &[0, 1, 2], &name).unwrap();
+    let long = edit_param(text.as_bytes(), &doc, &same(&[0, 1, 2], &name)).unwrap();
     assert_eq!(long.len(), text.len());
     let v: serde_json::Value = serde_json::from_slice(&long).unwrap();
     for language in ["en-US", "fr-FR", "ja-JP"] {
@@ -570,7 +779,7 @@ fn a_param_json_keeps_its_length_and_everything_but_the_names() {
     assert_eq!(v["contentId"], CONTENT_ID);
 
     // More than its whitespace holds.
-    let e = edit_param(text.as_bytes(), &doc, &[0, 1, 2], &"y".repeat(127))
+    let e = edit_param(text.as_bytes(), &doc, &same(&[0, 1, 2], &"y".repeat(127)))
         .unwrap_err()
         .to_string();
     assert!(e.contains("too long for this package"), "{e}");
@@ -596,7 +805,7 @@ fn a_param_json_with_a_mark_padding_and_a_top_level_name_reads() {
         "no default language: the top one"
     );
     // Shorter fits (it pads); the padding and the mark stay.
-    let out = edit_param(&bytes, &doc, &[0, 1], "Neu").unwrap();
+    let out = edit_param(&bytes, &doc, &same(&[0, 1], "Neu")).unwrap();
     assert_eq!(out.len(), bytes.len());
     assert!(out.starts_with(&[0xEF, 0xBB, 0xBF]) && out.ends_with(&[0; 5]));
     let again = scan_param(&out).unwrap();

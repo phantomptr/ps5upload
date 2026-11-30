@@ -18,7 +18,10 @@ export interface PkgNames {
   content_id: string;
   /** The name the console shows unless its language has another. */
   name: string;
-  /** One per language (PS5: `en-US`…; PS4: `TITLE`, `TITLE_03`…). */
+  /** The key of the entry that holds `name` (`en-US`; `TITLE` on PS4). From engine 13.0.10. */
+  default_language?: string | null;
+  /** One per language (PS5: `en-US`…, `""` for a name outside any language; PS4: `TITLE`,
+   *  `TITLE_03`…). */
   entries: { key: string; name: string }[];
   /** How many entries hold another name than `name`. */
   other_names: number;
@@ -28,7 +31,27 @@ export interface PkgNames {
   /** How long a name this package has room for, in UTF-8 bytes (a rename moves nothing in the
    *  package, so the room is its own): for the default name alone, and for every language.
    *  Absent when the name can't be changed, and from an engine older than 12.6.32. */
-  room?: { default_name: number; all_languages: number } | null;
+  room?: PkgNameRoom | null;
+}
+
+/** One language's share of the room, in stored bytes (PS5: a `"` or a backslash takes two). */
+export interface PkgNameLanguageRoom {
+  key: string;
+  /** What its name takes now. */
+  used: number;
+  /** The most its name may take on its own. */
+  max: number;
+}
+
+export interface PkgNameRoom {
+  default_name: number;
+  all_languages: number;
+  /** Names changed one by one (#1024, engine 13.0.10): how many bytes all of them may take
+   *  together. A PS5 package keeps them in one place, so one may grow by what another gives
+   *  up; null on PS4, where each has its own room. */
+  shared?: number | null;
+  /** Per name, in the order of `entries`. Absent from an older engine. */
+  languages?: PkgNameLanguageRoom[];
 }
 
 export interface PkgRenamed {
@@ -37,6 +60,8 @@ export interface PkgRenamed {
   name: string;
   /** Name entries changed; 0 when it already had this name. */
   changed: number;
+  /** Every name it holds now (engine 13.0.10 on). */
+  entries?: { key: string; name: string }[];
   written_bytes: number;
   warning?: string;
 }
@@ -82,6 +107,19 @@ export async function setPkgName(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ path, name, all_languages: allLanguages }),
+    timeoutMs: ENGINE_LONG_TIMEOUT_MS,
+  });
+  return answer<PkgRenamed>(res);
+}
+
+/** Gives each language in `names` (by the keys `readPkgName` lists) its own name, in the file
+ *  itself (#1024); every other language keeps its name. Throws with the engine's reason when it
+ *  can't; the file is then as it was. */
+export async function setPkgNames(path: string, names: Record<string, string>): Promise<PkgRenamed> {
+  const res = await engineFetch(`${getEngineUrl()}/api/pkg/name`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path, names }),
     timeoutMs: ENGINE_LONG_TIMEOUT_MS,
   });
   return answer<PkgRenamed>(res);

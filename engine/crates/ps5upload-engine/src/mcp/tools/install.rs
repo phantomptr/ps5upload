@@ -180,8 +180,11 @@ pub(super) fn tools() -> Vec<ToolDef> {
             description: "The names a .pkg on the engine's computer holds (one per language), \
                           and whether it can be renamed: `room` is how long a new name may be, in \
                           UTF-8 bytes (`default_name` for the default name only, `all_languages` \
-                          for every language); `refusal` says why not (retail: signed by its \
-                          publisher, patch, no_name, unsupported). Reads only.",
+                          for every language; `shared` for all names together when each \
+                          language gets its own, and `languages[]` with each one's `used` and \
+                          `max`); `default_language` is the key of the name shown by default; \
+                          `refusal` says why not (retail: signed by its publisher, patch, \
+                          no_name, unsupported). Reads only.",
             kind: Kind::Read,
             schema: object(
                 json!({ "path": text("The package, on the computer the engine runs on.") }),
@@ -198,18 +201,29 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           official package, a delta patch, a split package or a name longer than \
                           `room` is refused (400), and a package an install, upload or build still uses \
                           is refused (409) with what holds it. On any failure the file is as it \
-                          was.",
+                          was. Give `name` for one name, or `names` to give each language its \
+                          own: only the languages named change, every other keeps its name, \
+                          and a language the package has no name for can't be added.",
             kind: Kind::Destructive { idempotent: true },
             schema: object(
                 json!({
                     "path": text("The package, on the computer the engine runs on."),
                     "name": text("The new name: no line breaks, at most `room` bytes of UTF-8."),
                     "all_languages": flag(
-                        "Give every language this name. Otherwise only the entries that hold \
-                         the current default name change.",
+                        "With `name`: give every language this name. Otherwise only the \
+                         entries that hold the current default name change.",
                     ),
+                    "names": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Instead of `name`: a name per language, by the keys \
+                                        install_pkg_name lists, like {\"en-US\": \"Game Title\", \
+                                        \"ja-JP\": \"ゲームタイトル\"}. No line breaks; together \
+                                        they must fit `room.shared`, each its \
+                                        `room.languages[].max`.",
+                    },
                 }),
-                &["path", "name"],
+                &["path"],
             ),
             run: route!(method: "POST", path: "/api/pkg/name", done: "Renamed the package."),
         },

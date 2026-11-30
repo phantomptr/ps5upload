@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine.test:19113" }));
 
-import { readPkgName, setPkgName } from "./pkgName";
+import { readPkgName, setPkgName, setPkgNames } from "./pkgName";
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -30,6 +30,17 @@ describe("a package's name (#937)", () => {
       path: "/games/a.pkg",
       name: "A Game",
       all_languages: true,
+    });
+  });
+
+  it("gives each language its own name with `names` (#1024)", async () => {
+    const done = { platform: "ps5", previous: "A", name: "A", changed: 1, written_bytes: 900 };
+    const f = vi.fn().mockResolvedValue(reply(200, done));
+    vi.stubGlobal("fetch", f);
+    expect(await setPkgNames("/games/a.pkg", { "ja-JP": "ゲーム" })).toEqual(done);
+    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({
+      path: "/games/a.pkg",
+      names: { "ja-JP": "ゲーム" },
     });
   });
 
