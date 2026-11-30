@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.9
 
 - **Minion Games: a backport package kept in a backport folder is listed (#1001).** A backport folder often holds the files laid over the game (`sce_sys`, `fakelib`) and the backported package next to them. The scan listed that folder and stopped there, so the package beside it never showed. It is now listed too, as an update with its Backport tag. Send the helper again after updating, then press Scan.
 - **Minion Games: Scan reads only the place you picked (#1001).** With one share (or this PS5) chosen in "On drives and shares", Scan reads only that one instead of every share. With All chosen it reads everything, as before.
