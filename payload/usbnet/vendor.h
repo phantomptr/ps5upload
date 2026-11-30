@@ -10,6 +10,9 @@
 #include "rtl.h"
 
 #define VND_MAX_RX 32                   /* bulk IN transfers that can be pending */
+/* The receive depth that ran on consoles first (eight, the reference's). Serving now asks for all
+ * VND_MAX_RX (#986); if the console refuses one more, the depth falls back (vnd_rx_depth_after_refusal). */
+#define VND_RX_SAFE 8
 #define VND_MAX_QUEUE 4                 /* bulk OUT transfers that can be in flight */
 #define VND_RX_BYTES (48 * 1024)        /* Linux's rx_buf_sz for this chip */
 #define VND_TX_BYTES (60 * 1024)
@@ -68,6 +71,17 @@ static inline enum vnd_rx_next vnd_rx_next(int *ready, int taken)
         return VND_RX_REAP;
     }
     return *ready > 0 ? VND_RX_NAP_POLL : VND_RX_POLL;
+}
+
+/* The receive depth to keep after the console refused a receive transfer, with `pending` still
+ * waiting: a USB_FS_START that failed (pending: what it had taken) or a bulk IN that came back
+ * failed (pending 0). Above VND_RX_SAFE, back to what was taken but never below VND_RX_SAFE; at or
+ * below it the depth stays, since a failure there is not about how many are pending (#986). */
+static inline int vnd_rx_depth_after_refusal(int depth, int pending)
+{
+    if (depth <= VND_RX_SAFE) return depth;
+    if (pending <= VND_RX_SAFE) return VND_RX_SAFE;
+    return pending < depth ? pending : depth - 1;
 }
 
 /* ---- the chip ---- */

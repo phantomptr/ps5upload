@@ -77,6 +77,7 @@ static struct {
     pthread_t thread;
     int thread_running, opened, stop, gone;
     int tx_limit;
+    int rx_cap;                         /* the most receive transfers the console took (#986) */
     unsigned char rx_busy[VND_MAX_RX];
     int rx_pending, done[VND_MAX_RX], done_count;
     struct tx_transfer tx[TX_TRANSFERS];
@@ -130,6 +131,26 @@ static void lose(const char *why, int value)
 
 /* ---- transfers: the lock is held ----------------------------------------- */
 
+static void set_rx_depth(int depth)
+{
+    g.set.rx_depth = depth;
+    __atomic_store_n(&g_perf.rx_depth, (uint64_t)depth, __ATOMIC_RELAXED);
+}
+
+/* The console refused a receive transfer above the depth that ran before (vendor.h): stay at what
+ * it took from now on, for this run. */
+static void rx_refused(int pending, const char *what)
+{
+    int was = g.set.rx_depth, depth;
+
+    if (g.gone) return;
+    depth = vnd_rx_depth_after_refusal(was, pending);
+    if (depth == was) return;
+    g.rx_cap = depth;
+    set_rx_depth(depth);
+    say("receive transfers: %s with %d waiting, %d from now on (was %d)", what, pending, depth, was);
+}
+
 static int start_endpoint(int index)
 {
     struct usb_fs_start start;
@@ -152,7 +173,10 @@ static void start_rx(int i)
     ep->nFrames = 1;
     ep->aFrames = 0;
     ep->status = 0;
-    if (start_endpoint(i) != 0) return;
+    if (start_endpoint(i) != 0) {
+        rx_refused(g.rx_pending, "one more was refused");
+        return;
+    }
     g.rx_busy[i] = 1;
     g.rx_pending++;
 }
@@ -216,6 +240,7 @@ static void finish_rx(int i, unsigned status)
         g.rx_errors++;
         note_error(ERR_IN, (int)status);
         if (status == USB_STATUS_STALLED) g_endpoints[i].flags |= USB_FS_FLAG_CLEAR_STALL;
+        rx_refused(0, "a bulk IN failed");
         if (g.rx_errors >= MAX_RX_ERRORS) lose("bulk IN failures:", (int)g.rx_errors);
         return;
     }
@@ -245,7 +270,12 @@ static int reap(void)
             /* Every receive transfer came back and none is waiting: until the receive thread
              * re-arms one, the chip has nowhere to put what arrives (perf.h). */
             if (taken) {
-                if (g.rx_pending == 0 && g.done_count) perf_add(&g_perf.ring_empty, 1);
+                if (g.done_count) {
+                    if (g.rx_pending == 0) perf_add(&g_perf.ring_empty, 1);
+                    /* how many were still waiting for the chip when a batch came back */
+                    perf_add(&g_perf.ring_reaps, 1);
+                    perf_add(&g_perf.ring_waiting, (uint64_t)g.rx_pending);
+                }
                 perf_max(&g_perf.batch_max, (uint64_t)taken);
             }
             return taken;
@@ -395,7 +425,8 @@ int vnd_open(int fd, enum rtl_chip chip, unsigned bulk_in, unsigned bulk_out, co
     g.hooks = *hooks;
     g.fill = -1;
     g.tx_limit = VND_TX_BYTES;
-    g.set.rx_depth = 8;
+    g.rx_cap = VND_MAX_RX;
+    set_rx_depth(VND_RX_SAFE);
     g.set.queue = 1;
     g.set.tx_bytes = 16 * 1024;
     memset(g_endpoints, 0, sizeof g_endpoints);
@@ -489,7 +520,7 @@ int vnd_tx_limit(void)
 void vnd_configure(const struct vnd_settings *wanted)
 {
     pthread_mutex_lock(&g_lock);
-    g.set.rx_depth = clamp(wanted->rx_depth, 1, VND_MAX_RX);
+    set_rx_depth(clamp(wanted->rx_depth, 1, g.rx_cap));
     g.set.queue = clamp(wanted->queue, 1, VND_MAX_QUEUE);
     g.set.tx_bytes = clamp(wanted->tx_bytes, VND_MIN_TX, g.tx_limit);
     if (g.fill >= 0 && g.tx[g.fill].frames) launch();

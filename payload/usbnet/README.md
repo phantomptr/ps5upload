@@ -158,6 +158,31 @@ engine reads the full status every minute while the adapter serves and keeps it 
 monotonic clock read around a step, the call this daemon already makes for every frame it sends;
 nothing in the data path changed. Host-tested: `payload/tests/usbnet_perf_selftest.c`.
 
+What the second report (13.0.10, RTL8159, large packets on, one 16.6 GB upload at 190 MB/s) said:
+the receive thread was in poll() 60% of its time, in lwIP 23% and on the USB calls 17%, with no
+naps; the forward waited for data 94% of its time and wrote to the helper 6%. So neither the thread
+nor the hand-off to the helper was busy: data came in no faster. Transfers came back 4,670 times a
+second, 39 KiB each (4.5 large frames: a 48 KiB transfer holds five, so they were as full as they
+get), and 19 times a second every one of the eight was back with none waiting for the chip. Every
+earlier run's chip counters show frames the chip had nowhere to put (`missed`, 1,571 to 59,793 a
+run). The sender is a TCP stream whose rate falls each time frames are lost, and it sends in bursts
+at the link's full rate (about 1.1 GB/s at 10G): eight transfers hold about 390 KB, a third of a
+millisecond of such a burst, while the thread's lwIP work for those eight takes about 0.4 ms. The
+other 24 of the 32 transfers vnd_open sets up were never used.
+
+So serving now keeps all 32 pending (`main.c`): 1.5 MB, about 1.4 ms at 10G. vnd_open already opened
+all 32 with the console's USB layer on the tester's console, so the buffers exist; if the console
+still refuses one more (a failed USB_FS_START) the depth stays at what it took, and a bulk IN that
+comes back failed takes it back to eight; each is said once in the log (`receive transfers: ...`).
+Host-tested against a fake USB layer: `payload/tests/usbnet_vendor_selftest.c`. Not proven: that
+the missed frames are what holds the speed down (the 13.0.10 report has no chip counters for the
+run, since the daemon was still running), and that a deeper ring is faster on a console. Three
+more figures say it next time: `rx_depth` (the depth in use), `ring_avg` (how many transfers were
+still waiting when a batch came back: near zero means the ring ran dry) and `drops_s` (frames lwIP
+dropped, a full buffer pool). Next suspects if it does not help: one bulk OUT at a time for the
+ACKs (2,755 a second here, which delays them and makes the sender burstier) and lwIP's buffer pool
+(4,096 buffers of 1,600 bytes, about 680 large frames, against three lanes' 2 MiB windows).
+
 Left out of the reference on purpose: its web file manager, NAS client, PKG install, port forwarding
 for other payloads' ports, FTP rewriting, and its own fallback page (PS5Upload has all of these
 already, on the console's network).

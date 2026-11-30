@@ -28,6 +28,11 @@ struct perf_counts {
     uint64_t xfers, xfer_bytes, xfer_frames, ring_empty, batch_max;
     uint64_t tx_wait, tx_waits, tx_xfers;
     uint64_t fwd_alive, fwd_read, fwd_write, fwd_reads, fwd_bytes; /* toward the helper, AVA1's port */
+    /* #986, second report: how full the receive ring stayed. Each time receive transfers came
+     * back, how many were still waiting for the chip (summed, and the count of such times); the
+     * receive depth in use (a reading, not a sum); and lwIP's dropped received frames (a reading
+     * of net.c's count, which main.c copies here). */
+    uint64_t ring_reaps, ring_waiting, rx_depth, net_drops;
 };
 
 extern struct perf_counts g_perf;
@@ -58,6 +63,8 @@ struct perf_summary {
     unsigned batch_max;
     double tx_wait_pct, tx_xfers_s;
     double fwd_read_pct, fwd_write_pct, fwd_read_kib;
+    unsigned rx_depth;
+    double ring_avg, drops_s;
 };
 void perf_summarize(const struct perf_counts *before, const struct perf_counts *after, double secs, double ticks_per_us,
                     struct perf_summary *out);
