@@ -1126,6 +1126,36 @@ void test_kept_rows()
     CHECK(!stay::too_soon(5000000, 4000000)); // a clock that went back holds nothing up
 }
 
+// Back from the Join list's Filter: the cursor returns to the row it was on before, not to the first
+// card (where a careless ✕ watched a stranger's room); when the filter hid it, the fallback row,
+// and "found" is false so a Watch picked on the old row is not carried over.
+void test_back_from_filter()
+{
+    const auto keys = [](const char *const *rows) {
+        return [rows](int i, char *out, std::size_t cap) { std::snprintf(out, cap, "%s", rows[i]); };
+    };
+    const int rooms_screen = 7, other = 8;
+    const char *before[] = {"card|full", "card|r1", "card|r2", "row3", "row4"};
+    stay::Kept from;
+    bool found = true;
+    // on "card|r2" when Filter opened: back on it, wherever the list put it now
+    stay::mark_row(from, rooms_screen, 2, 5, keys(before));
+    CHECK(stay::back_to_row(from, rooms_screen, 5, 1, keys(before), &found) == 2 && found);
+    const char *moved[] = {"card|r2", "card|full", "row3", "row4"};
+    CHECK(stay::back_to_row(from, rooms_screen, 4, 1, keys(moved), &found) == 0 && found);
+    // the filter hid it: the fallback (the first card whose ✕ does not watch), never row 0 by default
+    const char *hidden[] = {"card|full", "card|r1", "row3", "row4"};
+    CHECK(stay::back_to_row(from, rooms_screen, 4, 1, keys(hidden), &found) == 1 && !found);
+    // on a fixed row ("Enter a code"): back on it
+    stay::mark_row(from, rooms_screen, 4, 5, keys(before));
+    CHECK(stay::back_to_row(from, rooms_screen, 4, 1, keys(hidden), &found) == 3 && found);
+    // nothing kept, or another screen's key: the fallback, clamped to the rows there are
+    CHECK(stay::back_to_row(stay::Kept{}, rooms_screen, 4, 1, keys(hidden), &found) == 1 && !found);
+    CHECK(stay::back_to_row(from, other, 4, 1, keys(hidden), &found) == 1 && !found);
+    CHECK(stay::back_to_row(stay::Kept{}, rooms_screen, 4, 9, keys(hidden), &found) == 3 && !found);
+    CHECK(stay::back_to_row(stay::Kept{}, rooms_screen, 0, 1, keys(hidden), &found) == 0 && !found);
+}
+
 void test_quiet()
 {
     Quiet q;
@@ -2371,6 +2401,7 @@ int main()
     test_can_watch_filter_and_reach();
     test_handoff_role();
     test_kept_rows();
+    test_back_from_filter();
     test_quiet();
     test_companion_computer_goes_quiet();
     test_guest_host_goes_quiet();

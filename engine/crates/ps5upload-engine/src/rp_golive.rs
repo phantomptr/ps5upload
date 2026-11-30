@@ -1154,7 +1154,7 @@ fn guard_with(
     allow: &[crate::AllowRule],
 ) -> Option<Response> {
     (!crate::host_guard::local_or_admitted(peer, headers, allow))
-        .then(crate::vinput_api::host_not_local)
+        .then(|| crate::host_guard::not_admitted(headers))
 }
 
 /// `POST /api/stream/start`.

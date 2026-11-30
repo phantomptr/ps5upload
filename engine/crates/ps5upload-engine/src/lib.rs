@@ -39,6 +39,7 @@ mod collection_tidy_api;
 mod console_automation_api;
 mod console_backup;
 mod console_cleanup_api;
+mod console_download;
 mod console_files_api;
 mod console_move;
 mod console_pad;
@@ -81,6 +82,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
+mod https_serve;
 mod icon_cache;
 mod image_browse;
 mod image_build;
@@ -4613,7 +4615,9 @@ async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
 }
 
 /// POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one
-/// (see `elfldr_guard`). Needs the helper up.
+/// (see `elfldr_guard`). One that already drops a silent connection is the patched build and is
+/// kept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the
+/// helper up.
 async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
     let r = tokio::task::spawn_blocking(move || elfldr_guard::ensure(q.host.trim())).await;
     match r {
@@ -13254,6 +13258,9 @@ async fn engine_version() -> impl IntoResponse {
                 .ok()
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty()),
+            // The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for
+            // the "Open the secure version" link and Settings. `null` when it is off.
+            "https": https_serve::info(),
         })),
     )
 }
@@ -13740,6 +13747,9 @@ pub struct EngineConfig {
     /// from `PS5UPLOAD_ALLOW_IP` (comma-separated IPs or CIDR ranges). Lets
     /// remote desktop clients reach the `/api/*` surface when self-hosting.
     pub allow_ips: Vec<AllowRule>,
+    /// Also serve over HTTPS on this port (`PS5UPLOAD_HTTPS`, `PS5UPLOAD_HTTPS_PORT`; see
+    /// https_serve.rs). `None`: plain HTTP alone.
+    pub https_port: Option<u16>,
 }
 
 /// Core server entry. Builds the router, binds, and serves until
@@ -14010,6 +14020,15 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     // middleware. Without this, axum hands handlers a generic ConnectInfo
     // and the middleware would have to fall back to header-based source
     // detection (less reliable, easier to spoof from a hostile LAN peer).
+    // The same router over HTTPS when asked (https_serve.rs); it stops with the HTTP server.
+    let (https_stop, https_stop_rx) = tokio::sync::watch::channel(false);
+    if let Some(port) = cfg.https_port {
+        let https_bind = match bind.rsplit_once(':') {
+            Some((host, _)) => format!("{host}:{port}"),
+            None => format!("0.0.0.0:{port}"),
+        };
+        tokio::spawn(https_serve::start(https_bind, app.clone(), https_stop_rx));
+    }
     let served = if cfg.exit_on_error {
         axum::serve(
             no_delay(listener),
@@ -14017,6 +14036,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         )
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            let _ = https_stop.send(true);
             // Ports this engine holds open on the router (Play Rooms over the internet) are
             // given back now, while the connections drain.
             tokio::spawn(join_net::nat::release_all());
@@ -14031,6 +14051,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     } else {
         serve_rebindable(&bind, listener, app, async move {
             shutdown_signal().await;
+            let _ = https_stop.send(true);
             tokio::spawn(join_net::nat::release_all());
             mcp_state.begin_shutdown();
         })
@@ -14549,6 +14570,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/move", post(ps5_fs_move))
         .route("/api/ps5/fs/unpack", post(ps5_fs_unpack))
         .route("/api/ps5/fs/extract", post(ps5_fs_extract))
+        .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))
         .route("/api/ps5/fs/op-status", get(ps5_fs_op_status))
@@ -15514,10 +15536,11 @@ pub async fn run_cli() {
     // log, rather than only after the first failed install.
     if pkg_install::bridged_container_without_pkg_host_ip() {
         eprintln!(
-            "[ps5upload-engine] WARNING: running in a container with bridge networking and no \
-             PS5UPLOAD_PKG_HOST_IP. Stream installs will fail: the PS5 would be told to fetch \
-             from the container's internal address. Use host networking (--network host), or \
-             set PS5UPLOAD_PKG_HOST_IP to this host's LAN IP."
+            "[ps5upload-engine] WARNING: running in a container that sees only its own address \
+             (bridge networking, or Docker Desktop on a Mac or Windows, even with host \
+             networking) and no PS5UPLOAD_PKG_HOST_IP. Stream installs and invite links would \
+             use an address the PS5 and other devices cannot reach. Set PS5UPLOAD_PKG_HOST_IP \
+             to this computer's LAN address (on Linux, host networking also works)."
         );
     }
     // A mounted folder the engine's user cannot write (or read) fails later as a vague error in
@@ -15564,6 +15587,7 @@ pub async fn run_cli() {
         parent_watch: true,
         exit_on_error: true,
         allow_ips,
+        https_port: https_serve::port_from_env(port),
     })
     .await;
 }
@@ -15581,6 +15605,7 @@ pub async fn serve_in_process(bind: &str, ps5_addr: String) -> anyhow::Result<()
         parent_watch: false,
         exit_on_error: false,
         allow_ips: Vec::new(),
+        https_port: None,
     })
     .await
 }

@@ -110,6 +110,15 @@ fn is_loopback_name(name: &str) -> bool {
         || name.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// A name public DNS never answers: one label (`nas`, a Tailscale machine name), or one under
+/// [`LOCAL_SUFFIXES`] (`box.tailnet.ts.net`, `nas.local`). A web page cannot re-point one at this
+/// computer, so a request carrying it is no DNS rebinding. Not an IP literal.
+pub(crate) fn is_private_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.parse::<IpAddr>().is_err()
+        && (!name.contains('.') || LOCAL_SUFFIXES.iter().any(|s| is_below(name, s)))
+}
+
 /// `Host` may reach this engine. See the module comment for why each kind of name is safe.
 pub(crate) fn host_allowed(host: &str, rules: &HostRules) -> bool {
     let name = name_of(host);
@@ -118,8 +127,7 @@ pub(crate) fn host_allowed(host: &str, rules: &HostRules) -> bool {
     }
     is_loopback_name(&name)
         || name.parse::<IpAddr>().is_ok()
-        || !name.contains('.')
-        || LOCAL_SUFFIXES.iter().any(|s| is_below(&name, s))
+        || is_private_name(&name)
         || rules.names(&name)
 }
 
@@ -152,11 +160,23 @@ fn host_is_admitted_ip(headers: &HeaderMap, allow: &[AllowRule]) -> bool {
         .is_some_and(|ip| crate::allow_rules_contain(allow, ip))
 }
 
+/// The request addressed this engine by a name public DNS never answers ([`is_private_name`]).
+fn host_is_private_name(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| is_private_name(&name_of(h)))
+}
+
 /// The routes that answer this computer and the peers `PS5UPLOAD_ALLOW_IP` admits, and nobody
 /// else (Go live, Play Together's host API). A loopback peer must also address the engine by a
-/// loopback name, a name the operator listed (a reverse proxy here) or an admitted address: a
-/// page whose own name was re-pointed at 127.0.0.1 carries that name. Any other peer must be in
-/// `allow` (loopback_guard checks that too; this does not lean on it).
+/// loopback name, a name the operator listed (a reverse proxy here), an admitted address, or a
+/// name public DNS never answers: a page whose own public name was re-pointed at 127.0.0.1 (DNS
+/// rebinding) carries that name, and none of these can be one. The last is how a browser
+/// elsewhere reaches an engine behind a forwarder that makes every peer look like this computer:
+/// Docker Desktop's host networking (Mac, Windows), `tailscale serve`, an SSH tunnel. It opens
+/// nothing the rest of the web UI does not already answer under the same name (host_allowed).
+/// Any other peer must be in `allow` (loopback_guard checks that too; this does not lean on it).
 pub(crate) fn local_or_admitted(peer: IpAddr, headers: &HeaderMap, allow: &[AllowRule]) -> bool {
     if !peer.to_canonical().is_loopback() {
         return crate::allow_rules_contain(allow, peer);
@@ -164,6 +184,23 @@ pub(crate) fn local_or_admitted(peer: IpAddr, headers: &HeaderMap, allow: &[Allo
     crate::vinput_api::host_is_local(headers)
         || host_named_by_operator(headers)
         || host_is_admitted_ip(headers, allow)
+        || host_is_private_name(headers)
+}
+
+/// The refusal of the routes [`local_or_admitted`] guards: the name the page used, and the one
+/// setting that admits it. A loopback peer with a public name is either a reverse proxy here or a
+/// forwarder that hides every peer (Docker Desktop on a Mac or Windows): either way the operator
+/// names it, as for a proxy.
+pub(crate) fn not_admitted(headers: &HeaderMap) -> Response {
+    let name = crate::vinput_api::refused_name(headers);
+    let message = format!(
+        "This engine was reached as {name}, which it cannot tell from a web page pointing its \
+         own name at it. If {name} is yours, restart the engine with PS5UPLOAD_ALLOW_HOST={name}. \
+         This happens behind a reverse proxy, and with an engine in Docker Desktop (Mac or \
+         Windows), which makes every device look like the engine's own computer. Tailscale names, \
+         .local names and one-word names work without it."
+    );
+    crate::vinput_api::refusal(&name, "PS5UPLOAD_ALLOW_HOST", message)
 }
 
 /// The refusal: what was refused, and the one setting that changes it.
@@ -470,6 +507,84 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("PS5UPLOAD_ALLOW_HOST=evil.example"));
+    }
+
+    fn with_host(h: &str) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        m.insert(header::HOST, h.parse().unwrap());
+        m
+    }
+
+    /// Docker Desktop (and `tailscale serve`, an SSH tunnel) hands every connection over from
+    /// 127.0.0.1: a browser on the tailnet then reaches Play Together's host API as a loopback
+    /// peer under the Tailscale name. Names public DNS never answers pass; a public name, which a
+    /// web page could have re-pointed at 127.0.0.1, still needs PS5UPLOAD_ALLOW_HOST.
+    #[test]
+    fn a_loopback_peer_by_a_name_no_web_page_can_repoint_is_admitted() {
+        let lo: IpAddr = "127.0.0.1".parse().unwrap();
+        for h in [
+            "127.0.0.1:19200",
+            "localhost:19200",
+            "my-mac.tail1234.ts.net:19200",
+            "MY-MAC.tail1234.ts.net.",
+            "my-mac:19200",
+            "nas.local:19200",
+            "host.docker.internal:19200",
+        ] {
+            assert!(local_or_admitted(lo, &with_host(h), &[]), "{h}");
+        }
+        for h in [
+            "evil.example:19200",
+            "127.0.0.1.nip.io:19200",
+            "ts.net.evil.example",
+            "evilts.net",
+            "local.evil.example",
+            // A LAN address is admitted only when PS5UPLOAD_ALLOW_IP has it.
+            "192.168.1.20:19200",
+        ] {
+            assert!(!local_or_admitted(lo, &with_host(h), &[]), "{h}");
+        }
+        assert!(!local_or_admitted(lo, &HeaderMap::new(), &[]));
+        // Another peer is judged by the allowlist alone, whatever name it uses.
+        let lan: IpAddr = "192.168.86.20".parse().unwrap();
+        assert!(!local_or_admitted(
+            lan,
+            &with_host("my-mac.tail1234.ts.net"),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn private_names_are_the_ones_public_dns_never_answers() {
+        for n in ["nas", "box.tail1.ts.net", "nas.local", "ps5.home.arpa"] {
+            assert!(is_private_name(n), "{n}");
+        }
+        for n in [
+            "",
+            "127.0.0.1",
+            "::1",
+            "ts.net",
+            "x.example",
+            "localhost.example",
+        ] {
+            assert!(!is_private_name(n), "{n}");
+        }
+    }
+
+    /// The refusal names what the page used and the exact setting, and says why it happens.
+    #[tokio::test]
+    async fn the_host_api_refusal_names_the_page_and_the_setting() {
+        let r = not_admitted(&with_host("ps5.example.com:19200"));
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["error"], "host_not_local");
+        assert_eq!(v["host"], "ps5.example.com");
+        assert_eq!(v["setting"], "PS5UPLOAD_ALLOW_HOST");
+        let m = v["message"].as_str().unwrap();
+        assert!(m.contains("PS5UPLOAD_ALLOW_HOST=ps5.example.com"), "{m}");
+        assert!(m.contains("Docker Desktop"), "{m}");
+        assert!(m.contains("Tailscale"), "{m}");
     }
 
     #[test]

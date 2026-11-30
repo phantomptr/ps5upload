@@ -41,6 +41,7 @@ import { askTrust, peopleIn, roomApi } from "../../lib/room/room";
 import { useLangStore } from "../../state/lang";
 import { PlayerMenu } from "./PlayRoom/PlayerMenu";
 import { PlayAppPairing } from "./PlayAppPairing";
+import { hostNotLocalText } from "../../lib/hostRefusalText";
 import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
@@ -628,11 +629,7 @@ export function PlayTogetherPanel({
       {failed && (
         <p className="text-sm text-[var(--color-warn)] [overflow-wrap:anywhere]" data-testid="pt-failed">
           {why === "host_not_local"
-            ? tr(
-                "pt_host_not_local",
-                undefined,
-                "A reverse proxy on the engine's computer is in the way. On the engine, set PS5UPLOAD_ALLOW_HOST to this page's name, and PS5UPLOAD_TRUSTED_PROXY to the proxy's address.",
-              )
+            ? hostNotLocalText(tr)
             : tr("pt_unavailable", undefined, "Your Play Room could not start. Check that the engine is up to date.")}
           {why && why !== "host_not_local" ? ` (${why})` : ""}
         </p>

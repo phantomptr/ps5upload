@@ -3020,6 +3020,49 @@
           }
         ]
       },
+      "ConsoleDownloadReq": {
+        "description": "`POST /api/ps5/fs/download-url` request.",
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "dest_dir": {
+            "description": "The console folder the file is saved in (absolute).",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "The file's name there. Left out: the last part of the link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "insecure_tls": {
+            "description": "The user accepted that HTTPS on this path is encrypted but not verified. Required for an\n`https://` link, and for a redirect from HTTPS to plain HTTP.",
+            "type": "boolean"
+          },
+          "overwrite": {
+            "description": "Replace a file of that name. Off: an existing file is refused.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "An `http://` or `https://` link.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "dest_dir"
+        ],
+        "type": "object"
+      },
       "ConsoleEntry": {
         "description": "One console's side of the game.",
         "properties": {
@@ -6754,6 +6797,32 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "HttpsInfo": {
+        "description": "What the UI and `/api/version` show while HTTPS is up.",
+        "properties": {
+          "names": {
+            "description": "The names and addresses the certificate covers.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "port": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "SHA-256 of the certificate, `AB:CD:...`, as browsers show it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "sha256",
+          "names"
+        ],
         "type": "object"
       },
       "Hub": {
@@ -19874,6 +19943,9 @@
               "console",
               "host"
             ]
+          },
+          "room": {
+            "description": "`POST /api/join/open` only: \"Create a Play Room\"'s choices (other routes ignore it)."
           }
         },
         "required": [
@@ -28884,7 +28956,7 @@
     },
     "/api/join/open": {
       "post": {
-        "description": "`POST /api/join/open {addr}`: open Play Together for the session being played on `addr`,\nwith an invite ready (409 `not_playing` when none runs, with what the engine found instead:\n`asked`, `streaming` (the console it is streaming, or null) and `stopping`; 409 `old_helper`\nwhen the helper has\nno guest controllers: \"Update the helper to play together\"; 502 when the console does not\nanswer). Opening an open one changes nothing, also while its host's stream restarts (a new\nbitrate from the panel's \"Lower to\", #720): the party waits [`HOST_RESTART_WINDOW`] for them,\nso the panel opened again before the new session is up gets that party, not `not_playing`.\n(Nearby apps learn of it from the host app's mesh presence, which the app publishes from\n`GET /api/join`.)",
+        "description": "`POST /api/join/open {addr, room?}`: open Play Together for the session being played on `addr`,\nwith an invite ready (409 `not_playing` when none runs, with what the engine found instead:\n`asked`, `streaming` (the console it is streaming, or null) and `stopping`; 409 `old_helper`\nwhen the helper has\nno guest controllers: \"Update the helper to play together\"; 502 when the console does not\nanswer). Opening an open one changes nothing, also while its host's stream restarts (a new\nbitrate from the panel's \"Lower to\", #720): the party waits [`HOST_RESTART_WINDOW`] for them,\nso the panel opened again before the new session is up gets that party, not `not_playing`.\n(Nearby apps learn of it from the host app's mesh presence, which the app publishes from\n`GET /api/join`.)\n\n`room` (13.0.12): the choices of \"Create a Play Room\", as `POST /api/join/room` takes them\n(`addr` is this body's). They are checked and kept before the room opens, so a room made\nPublic opens Public; a refusal answers as `/api/join/room` would and opens nothing. Before,\nthey were dropped: every new room opened with the last room's settings (Private by default),\nand a room the host made Public never reached the Rooms list.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28903,6 +28975,10 @@
               }
             },
             "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
           },
           "403": {
             "$ref": "#/components/responses/Error",
@@ -29984,25 +30060,7 @@
             "description": "Success."
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "404": {
@@ -30049,25 +30107,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "429": {
@@ -30120,25 +30160,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "404": {
@@ -30187,25 +30209,7 @@
             "description": "Success: JSON the engine does not describe field by field, often what the console sent."
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "404": {
@@ -41535,7 +41539,7 @@
     },
     "/api/ps5/elfldr/ensure": {
       "post": {
-        "description": "POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one\n(see `elfldr_guard`). Needs the helper up.",
+        "description": "POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one\n(see `elfldr_guard`). One that already drops a silent connection is the patched build and is\nkept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the\nhelper up.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -42588,6 +42592,90 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/fs/download-url": {
+      "post": {
+        "description": "POST /api/ps5/fs/download-url — the console downloads a link into a folder. 202 with\n`{job_id}`; follow it with `/api/job/{id}`, stop it with the job cancel.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleDownloadReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCreated"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The console downloads a link into a folder",
+        "tags": [
+          "console-files"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "long_running": {
+            "cancel": "/api/jobs/{id}/cancel",
+            "id_field": "job_id",
+            "status": "/api/jobs/{id}"
+          },
+          "response_schema": "struct"
         }
       }
     },
@@ -49238,6 +49326,15 @@
                       "properties": {
                         "error": {
                           "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -49447,6 +49544,15 @@
                       "properties": {
                         "error": {
                           "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -49551,6 +49657,15 @@
                       "properties": {
                         "error": {
                           "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -49648,25 +49763,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -49742,6 +49839,15 @@
                     {
                       "properties": {
                         "error": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
                           "type": "string"
                         }
                       },
@@ -49838,6 +49944,15 @@
                       "properties": {
                         "error": {
                           "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -49913,25 +50028,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -50427,25 +50524,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -50519,6 +50598,15 @@
                     {
                       "properties": {
                         "error": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
                           "type": "string"
                         }
                       },
@@ -50708,25 +50796,7 @@
             "description": "Success."
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "404": {
@@ -50846,25 +50916,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -51042,25 +51094,7 @@
             "description": "Success."
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "404": {
@@ -53796,25 +53830,7 @@
             "description": "Success: JSON the engine does not describe field by field, often what the console sent."
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "default": {
@@ -53880,25 +53896,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -54069,25 +54067,7 @@
             "description": "Bad request"
           },
           "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
+            "$ref": "#/components/responses/Error",
             "description": "Forbidden"
           },
           "409": {
@@ -54151,6 +54131,15 @@
                     {
                       "properties": {
                         "error": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "setting": {
                           "type": "string"
                         }
                       },
@@ -62079,6 +62068,16 @@
                       "type": "object"
                     },
                     "default_console": {},
+                    "https": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/HttpsInfo"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "version": {}
                   },
                   "type": "object"

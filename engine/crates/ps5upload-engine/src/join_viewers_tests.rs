@@ -14,6 +14,7 @@ async fn open_room(console: &str) -> serde_json::Value {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await,

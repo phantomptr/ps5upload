@@ -139,6 +139,33 @@ int keep_row(const Kept &k, int where, int sel, int n, KeyOf key_of, bool *lost)
     return at;
 }
 
+// Back on a list from a sheet opened over it (the Join list's Filter): the row the cursor was on
+// before the sheet opened (`before`, kept with mark_row then), found by its key. When that row is
+// gone (the filter hid it) or nothing was kept: `fallback`, and *found is false, so nothing picked on
+// the old row (watching instead of joining) is carried over to the row it lands on.
+template <class KeyOf>
+int back_to_row(const Kept &before, int where, int n, int fallback, KeyOf key_of, bool *found) noexcept
+{
+    *found = false;
+    if (n <= 0)
+        return 0;
+    if (before.where == where && before.key[0])
+    {
+        char key[sizeof before.key];
+        for (int i = 0; i < n; ++i)
+        {
+            key[0] = 0;
+            key_of(i, key, sizeof key);
+            if (!std::strcmp(key, before.key))
+            {
+                *found = true;
+                return i;
+            }
+        }
+    }
+    return fallback < 0 ? 0 : fallback >= n ? n - 1 : fallback;
+}
+
 // After the cursor's row went and another one slid under it, a press comes too soon to have been
 // meant for the new row: a thumb already on its way down takes about this long. Presses that do
 // something are not taken for this long (moving the cursor always is).

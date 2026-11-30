@@ -4277,9 +4277,11 @@ pub(crate) fn in_container() -> bool {
 
 /// True in a container that will hand the PS5 an address it cannot reach: no
 /// `PS5UPLOAD_PKG_HOST_IP` pin, and the routing guess lands on a container
-/// bridge address (Docker's 172.16.0.0/12, Podman's 10.88.0.0/16) rather than
-/// the host's LAN IP. With `--network host` the guess is the real LAN IP and
-/// this is false.
+/// bridge address (Docker's 172.16.0.0/12, Podman's 10.88.0.0/16) or Docker
+/// Desktop's own virtual machine (192.168.65.0/24) rather than the host's LAN
+/// IP. With `--network host` on Linux the guess is the real LAN IP and this is
+/// false; Docker Desktop (Mac, Windows) runs containers in a virtual machine,
+/// so even its host networking finds only the VM's address.
 pub(crate) fn bridged_container_without_pkg_host_ip() -> bool {
     if !in_container() {
         return false;
@@ -4291,11 +4293,16 @@ pub(crate) fn bridged_container_without_pkg_host_ip() -> bool {
     lan_ip_for_ps5("192.168.0.1").is_ok_and(is_container_bridge_ip)
 }
 
-fn is_container_bridge_ip(ip: IpAddr) -> bool {
+/// An address only the container (or Docker Desktop's virtual machine) has: Docker's bridges
+/// (172.16.0.0/12), Podman's (10.88.0.0/16), Docker Desktop's VM (192.168.65.0/24). Only asked
+/// inside a container.
+pub(crate) fn is_container_bridge_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
-            (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 10 && o[1] == 88)
+            (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 10 && o[1] == 88)
+                || (o[0] == 192 && o[1] == 168 && o[2] == 65)
         }
         IpAddr::V6(_) => false,
     }
@@ -6371,12 +6378,23 @@ mod container_ip_tests {
 
     #[test]
     fn container_bridge_addresses_are_recognised_and_lan_ones_are_not() {
-        for ip in ["172.17.0.2", "172.18.5.9", "172.31.255.1", "10.88.0.4"] {
+        // Docker Desktop's VM (192.168.65.x) is what its host networking finds on a Mac.
+        for ip in [
+            "172.17.0.2",
+            "172.18.5.9",
+            "172.31.255.1",
+            "10.88.0.4",
+            "192.168.65.3",
+            "192.168.65.254",
+        ] {
             assert!(is_container_bridge_ip(ip.parse().unwrap()), "{ip}");
         }
         // Real LAN addresses a homelab uses must not trip the warning.
         for ip in [
             "192.168.1.10",
+            "192.168.64.2",
+            "192.168.66.1",
+            "192.168.1.199",
             "10.0.0.168",
             "172.15.0.1",
             "172.32.0.1",

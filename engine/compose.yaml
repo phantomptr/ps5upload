@@ -3,6 +3,9 @@
 #   docker compose -f engine/compose.yaml up -d
 #   then open http://<this server's LAN IP>:19113 from a browser on your LAN,
 #   or point the desktop app at it: Settings → Engine URL.
+#   https://<this server's LAN IP>:19114 is the same page as a secure page, which browsers need
+#   for controllers, the microphone and Play's video (the browser warns once about the engine's
+#   own certificate; see the FAQ).
 #
 # Edit the three values marked EDIT first.
 
@@ -46,6 +49,9 @@ services:
       # you publish if it is not 19113 (`ports: ["8080:19113"]`).
       # PS5UPLOAD_PKG_HOST_IP: "192.168.1.10"
       # PS5UPLOAD_PKG_HOST_PORT: "8080"
+      # The web UI over HTTPS is on the engine port + 1 (19114). Another port, or off:
+      # PS5UPLOAD_HTTPS_PORT: "8443"
+      # PS5UPLOAD_HTTPS: "0"
       # Where packages uploaded from a browser wait for their install. By default
       # beside the engine's state in /data; point it at a bigger volume if needed.
       # PS5UPLOAD_STAGING_DIR: "/pkgs-staging"

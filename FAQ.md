@@ -158,7 +158,8 @@ Three ways, easiest first:
   the same Wi-Fi ("How do I use PS5Upload from my phone or another computer?" walks through it).
   The desktop app can't be used this way: its engine refuses other devices. Play in a browser
   needs a secure page (`https://`, or the computer running the engine): over plain
-  `http://<IP>:19113/` every browser on another device says it cannot play a stream, so play with
+  `http://<IP>:19113/` every browser on another device says it cannot play a stream. Open
+  `https://<its IP>:19114/` instead (see "Why does the web UI have an https address?"), play with
   the app, or put the engine behind an https proxy ([REVERSE_PROXY.md](REVERSE_PROXY.md)).
 - **The console's own page (PS5Upload Minion).** No computer needed: with the helper running,
   turn on **Settings → Allow other devices on the network** on the console's page, then open
@@ -257,7 +258,28 @@ for it. The engine only answers devices it was told to trust: add `100.64.0.0/10
 addresses) to `PS5UPLOAD_ALLOW_IP` in the compose file, for example
 `PS5UPLOAD_ALLOW_IP=192.168.1.0/24,100.64.0.0/10`, and restart the container. The engine at home
 still reaches the PS5 on the home network, so uploads, installs and the console's page all work
-from there. Play in the browser still needs an `https://` page.
+from there. Play in the browser still needs an `https://` page: `https://<the NAS's Tailscale
+address>:19114/`.
+
+**Q: Why does the web UI have an https address, and why does my browser warn about it?**
+Browsers only let a page use controllers, the microphone and fast video decoding when it is a
+secure page: `https://`, or the computer the page comes from. Over plain `http://<IP>:19113/`
+from a phone or another computer, a controller does nothing and Play can't show video. So the
+Docker web UI also answers on `https://<same address>:19114/` (the engine's port plus one).
+Settings › Secure connection on the plain page has an **Open the secure version** link.
+
+The engine makes its own certificate the first time it starts, so the browser warns once that it
+isn't trusted. Check that the fingerprint the browser shows (the certificate's SHA-256) matches the
+one in Settings › Secure connection, or in the engine log's `listening on https://` line, then
+continue: in Chrome and Edge **Advanced › Proceed**, in Safari **Show Details › visit this
+website**, in Firefox **Advanced › Accept the Risk and Continue**. After that the page is a secure
+page in every browser. Chrome asks again after a week, and doesn't keep the page in its cache;
+Firefox and Safari remember your choice. The certificate is made again (with a new warning) when
+the engine gets an address or name it doesn't cover yet, and about every two years.
+
+Plain http keeps working: the PS5 downloads packages from it, and the desktop app uses it. To use
+another port set `PS5UPLOAD_HTTPS_PORT` (with Docker's bridge network, publish it too); to turn
+it off, `PS5UPLOAD_HTTPS=0`. A standalone engine has it off unless `PS5UPLOAD_HTTPS=1` is set.
 
 **Q: How do I play with a friend as Player 2?**
 With a **Play Room** (13.0.0; before that it was called Play Together). Your friend uses their own
@@ -3188,6 +3210,8 @@ From 10.0.0, Remote Play is called **Play** and sits right under Home in the sid
 **Q: How do I set Play up? (np-fake-signin, pairing, and the rest)**
 Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads the console every few seconds and ticks each step by itself: connect to the PS5 (the helper running), sign in to a user, give that user an account ID (Accounts), sign the account in offline with np-fake-signin (run from the checklist; restart the PS5 afterwards and the step ticks once it is back), turn Remote Play on (one button, and allow it for the user on newer firmware), let the PS5 be woken from rest mode (only the console shows these settings, so you tick that one yourself), pair this app (one button), and play. The open step is always the next one to do.
 
+Need help setting up Remote Play on a jailbroken PS5? This video by Modded Warfare walks through it step by step: [Play Online with your friends via Remote Play on a Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc). The console side (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload, so the video is the best place to start for it. Play uses the PS5's own Remote Play, so that has to work on the console first; once it does, the checklist above takes care of the rest.
+
 **Q: How does Remote Play work on a phone?**
 Held upright, the picture is at the top and its controls are under it: **Full screen**, **Stop**
 and a **⋯** menu with Stats, Screenshot, Record a clip, Picture in picture, Settings and volume. In full screen held upright,
@@ -3501,6 +3525,28 @@ permission prompt). If you said no once, allow it there and press the button aga
 
 **Q: Which browser should I use for Play in the web UI?**
 Chrome or Edge (on Android, Chrome). Play is made and tested for them. In Firefox and Safari, Esc always leaves full screen, so it can't be the controller's ○ there; Firefox has no picture in picture, and Safari's shows the picture only. The web UI says so on the Play page in those browsers. On iPhone and iPad every browser is Safari underneath, and Play works there on a secure page (`https://`, or the computer itself): browsers keep the video decoder Play uses for secure pages, so over a plain `http://<IP>:19113/` address a phone's browser says it cannot play a stream; use the Android or iPhone app to play on a phone. The desktop and Android apps don't depend on your browser.
+
+**Q: In the web UI over `http://`, my controller does nothing and the picture is plainer. Why?**
+Browsers keep the controller (the Gamepad API) and their best video decoder for secure pages. A
+page opened as `http://<name or IP>:<port>` from another device is not one, so the browser hides
+every controller from it and the stream plays the simpler way; keyboard and mouse still work.
+The Play page says so when it happens. Any one of these fixes it:
+
+- Open the web UI as `https://`, for example with `tailscale serve` on the engine's computer.
+- On the engine's computer itself, open it as `http://localhost:<port>`.
+- In Chrome or Edge, add the page's address (for example `http://my-mac.tailnet.ts.net:19113`)
+  under `chrome://flags/#unsafely-treat-insecure-origin-as-secure` and restart the browser.
+
+The desktop, Android and iPhone apps are secure pages of their own and need none of this.
+
+**Q: Play Together in the Docker web UI says the engine refused this page's name.**
+The engine is in Docker Desktop (Mac or Windows) or behind a reverse proxy, which makes every
+device look like the engine's own computer, so the routes for Play Together and Go live check the
+name the page was opened by. Tailscale names (`….ts.net`), `.local` names and one-word names work
+from engine 13.0.12. For any other name, add it on the engine, for example
+`PS5UPLOAD_ALLOW_HOST=ps5.example.com`, and restart it. In Docker Desktop also set
+`PS5UPLOAD_PKG_HOST_IP` to the computer's LAN address: inside Docker Desktop the engine only sees
+its virtual machine's address (192.168.65.x), which the PS5 and your friends cannot reach.
 
 **Q: Does Play turn on Game Mode?**
 Where the system lets an app ask for it, yes, and only while the picture plays:

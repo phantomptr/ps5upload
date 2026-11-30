@@ -26,7 +26,7 @@ script to a version, and read the [changelog](CHANGELOG.md) when you update.
 | Where the engine runs | Address |
 |---|---|
 | The desktop app, on the same computer | `http://127.0.0.1:19113` while the app is open |
-| A standalone engine or Docker image | `http://<host>:19113`, see [engine/README.md](engine/README.md) |
+| A standalone engine or Docker image | `http://<host>:19113`, see [engine/README.md](engine/README.md). With HTTPS on (the web UI image), also `https://<host>:19114`: the same routes and guards, a self-signed certificate whose SHA-256 `GET /api/version` reports as `https.sha256` |
 | Behind a reverse proxy | Your proxy's address, see [REVERSE_PROXY.md](REVERSE_PROXY.md) |
 
 - **The port.** 19113 unless `PS5UPLOAD_ENGINE_PORT` says otherwise. If something else holds 19113

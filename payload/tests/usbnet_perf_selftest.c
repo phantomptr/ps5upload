@@ -63,6 +63,13 @@ static void test_summary(void) {
     b.fwd_write = 4000000000ULL;
     b.fwd_reads = 20000;
     b.fwd_bytes = 20000ULL * 100 * 1024;
+    /* the ring: 25,000 batches came back with 750,000 transfers still waiting in all (30 each), the
+     * depth now 32; lwIP dropped 40 frames in the 10 s */
+    b.ring_reaps = 25000;
+    b.ring_waiting = 750000;
+    b.rx_depth = 32;
+    a.net_drops = 100;
+    b.net_drops = 140;
     perf_summarize(&a, &b, 10.0, 1000.0, &s);
     check(s.rx_mb_s > 204.7 && s.rx_mb_s < 204.9 && s.fwd_mb_s > 204.7 && s.fwd_mb_s < 204.9, "MB/s in and to the helper");
     check(s.rx_lwip_pct == 40 && s.rx_poll_pct == 30 && s.rx_nap_pct == 10 && s.rx_usb_pct == 20,
@@ -72,9 +79,12 @@ static void test_summary(void) {
           "USB transfers: rate, fill, frames, none left waiting, the largest batch");
     check(s.tx_wait_pct == 5 && s.tx_xfers_s == 2000, "sends: the share of time spent waiting for room");
     check(s.fwd_read_pct == 75 && s.fwd_write_pct == 20 && s.fwd_read_kib == 100, "the forward: waiting for data, writing, a read");
+    check(s.ring_avg == 30 && s.rx_depth == 32 && s.drops_s == 4,
+          "the ring: transfers left waiting on average, the depth in use, lwIP's drops per second");
 
     check(perf_json(json, sizeof json, &s, 12) > 0 && field(json, "rx_mb_s") > 204 && field(json, "ago_s") == 12 &&
-              field(json, "rx_nap_pct") == 10 && field(json, "fwd_write_pct") == 20,
+              field(json, "rx_nap_pct") == 10 && field(json, "fwd_write_pct") == 20 && field(json, "rx_depth") == 32 &&
+              field(json, "ring_avg") == 30 && field(json, "drops_s") == 4,
           "the status's JSON carries the figures");
     check(usbnet_perf_object("{\"ok\":true,\"perf\":{\"a\":1}}", copy, sizeof copy) == 7 && !strcmp(copy, "{\"a\":1}"),
           "the helper copies the daemon's object");
@@ -100,6 +110,8 @@ static void test_summary(void) {
         big.rx_mb_s = big.fwd_mb_s = 99999;
         big.naps_s = big.xfers_s = big.tx_xfers_s = 9999999;
         big.batch_max = 4000000000u;
+        big.rx_depth = 4000000000u;
+        big.ring_avg = big.drops_s = 9999999;
         check(perf_line(line, sizeof line, &big) > 0 && (nl = strchr(line, '\n')) != NULL &&
                   (size_t)(nl - line) + sizeof "busy stretch: " < 500 && strlen(nl + 1) + sizeof "busy stretch: " < 500,
               "the log's two lines each fit a log line, even with large figures");

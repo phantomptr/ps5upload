@@ -447,8 +447,13 @@ static void startup_trace(const char *stage) { start_trace(stage); }
  *
  * Uses dup2 (async-safe, robust): if an open fails the corresponding
  * descriptor is left untouched. Unbuffered so a crash can't lose the tail.
- * One .old generation is kept so it can't grow without bound. */
-static void redirect_stdio_to_file(void) {
+ * One .old generation is kept so it can't grow without bound.
+ *
+ * Returns 0, or the open's errno when stderr is still the launcher's: then nothing this helper
+ * prints reaches the file, and startup.log says so (#1027: a start whose startup.log stages
+ * stopped early had no stderr.log section at all, and nothing told a failed open from a lost
+ * file). */
+static int redirect_stdio_to_file(void) {
     const char *path = PS5UPLOAD2_RUNTIME_ROOT "/stderr.log";
     struct stat st;
     if (stat(path, &st) == 0 && st.st_size > 512 * 1024) {
@@ -464,7 +469,7 @@ static void redirect_stdio_to_file(void) {
     }
 
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd < 0) return;
+    if (fd < 0) return errno ? errno : -1;
     dup2(fd, STDOUT_FILENO);
     dup2(fd, STDERR_FILENO);
     if (fd != STDOUT_FILENO && fd != STDERR_FILENO) close(fd);
@@ -493,6 +498,7 @@ static void redirect_stdio_to_file(void) {
     }
     fprintf(stderr, "=== ps5upload payload v%s stdio — session start %lld ===\n",
             PS5UPLOAD2_VERSION, (long long)ts.tv_sec);
+    return 0;
 }
 
 /* This helper's version where the app finds it in the ELF (12.6.15): the app and the engine read
@@ -641,8 +647,11 @@ int main(void) {
     /* Now that the runtime root exists, capture stdout+stderr to a fetchable
      * file and detach stdin so the helper's own error diagnostics survive for
      * bug reports. */
-    redirect_stdio_to_file();
-    startup_trace("STDIO_REDIRECTED");
+    int stdio_err = redirect_stdio_to_file();
+    if (stdio_err == 0)
+        startup_trace("STDIO_REDIRECTED");
+    else
+        start_tracef("STDIO_REDIRECT_FAILED errno=%d", stdio_err);
     /* Logged here, not at the lock: before the redirect stderr is the sender's socket, gone by now. */
     if (start_info.waited)
         fprintf(stderr, "[payload2] start lock: helper pid %d was starting; waited %lld ms for it\n",

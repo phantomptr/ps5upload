@@ -45,6 +45,7 @@ export function useRoomNotice(): {
       title={title}
       titleIcon={<ShieldCheck size={16} />}
       size="md"
+      bodyClassName="px-6 py-5"
       footer={
         open === "show" && accepted ? (
           <Button variant="primary" onClick={() => finish(false)} data-testid="room-notice-close">
@@ -63,7 +64,7 @@ export function useRoomNotice(): {
       }
     >
       <div data-testid="room-notice">
-        <RoomNoticeText />
+        <RoomNoticeText className="space-y-3 text-sm leading-relaxed text-[var(--color-muted)]" />
       </div>
     </Modal>
   ) : null;

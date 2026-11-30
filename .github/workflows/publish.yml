@@ -979,7 +979,21 @@ jobs:
         timeout-minutes: 25
         env:
           CARGO_PROFILE_RELEASE_STRIP: symbols
-        run: npx tauri android build --apk --split-per-abi --target aarch64 --target armv7
+        shell: bash
+        # 13.0.11's APK build died in Gradle's lint task while saving its configuration cache
+        # ("error writing value of type DefaultConfigurableFileCollection"): a Gradle-side
+        # flake, not our code. The cache is turned off for this one-shot build, and a failed
+        # build is tried again, since the compile is already done by then.
+        run: |
+          mkdir -p "$HOME/.gradle"
+          echo "org.gradle.configuration-cache=false" >> "$HOME/.gradle/gradle.properties"
+          for try in 1 2 3; do
+            if npx tauri android build --apk --split-per-abi --target aarch64 --target armv7; then exit 0; fi
+            [ "$try" = 3 ] && break
+            echo "::warning::Android build failed (try $try of 3), trying again"
+            sleep $((try * 20))
+          done
+          exit 1
 
       - name: Sign APK
         shell: bash

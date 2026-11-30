@@ -10,6 +10,11 @@
 //!   (`/api/join/ws`, join.rs); the internet one (`…/join/#room=…&k=…&fp=…&hub=…`) goes through
 //!   this engine's own bridge (`/api/join/bridge`, join_net/bridge.rs), which joins the room on
 //!   the hub and connects to the host peer to peer over WebRTC, as PS5Upload Play does. No relay.
+//!   A Rooms link (`…/join/#lobby=…&hub=…&via=rooms`, what the public Rooms list and the website's
+//!   Rooms page open) knocks on the room's lobby through the same bridge (v2), as a guest who
+//!   found the room in the list: the host is asked (`stage` "asking" until they answer), and once
+//!   let in the hello resumes the seat the knock got. A room with a password is not supported
+//!   (`why` "password").
 //! * `GET /api/join/test-guest?id=` its report (no `id`: every one kept);
 //!   `POST /api/join/test-guest/act {id, seat_ask?, pad?, leave?}` acts on a running one;
 //!   `POST /api/join/test-guest/stop {id}` leaves (`{"leave": 1}`) and closes.
@@ -45,6 +50,8 @@ const MAX_STAY: Duration = Duration::from_secs(900);
 /// Connecting, and the bridge's try (its own limit is 15 s).
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const BRIDGE_WAIT: Duration = Duration::from_secs(25);
+/// How long a knock on a listed room waits for the host to answer the ask.
+const KNOCK_WAIT: Duration = Duration::from_secs(90);
 /// Its own pings, for the round trip.
 const PING_EVERY: Duration = Duration::from_secs(1);
 /// Seat-ask answers and other events kept.
@@ -93,6 +100,12 @@ pub(crate) enum Target {
         hub: Option<String>,
         invite: String,
     },
+    /// Through this engine's bridge, knocking on a listed room's lobby (`via`: how it was found).
+    Lobby {
+        lobby: String,
+        hub: Option<String>,
+        via: String,
+    },
 }
 
 /// How the hello gets in.
@@ -100,6 +113,8 @@ pub(crate) enum Target {
 pub(crate) enum Door {
     Invite(String),
     Code(String),
+    /// The seat a let-in knock holds (its token).
+    Resume(String),
 }
 
 /// The fields after `#` (or `?`) of a link, decoded.
@@ -163,6 +178,25 @@ pub(crate) fn target_of(
 ) -> Result<Target, &'static str> {
     if let Some(link) = link.map(str::trim).filter(|l| !l.is_empty()) {
         let f = link_fields(link);
+        if let Some(lobby) = f.get("lobby") {
+            let ok = (16..=32).contains(&lobby.len())
+                && lobby
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if !ok {
+                return Err("bad_link");
+            }
+            let via = match f.get("via").map(String::as_str) {
+                None | Some("rooms") => "rooms",
+                Some("friends") => "friends",
+                Some(_) => return Err("bad_link"),
+            };
+            return Ok(Target::Lobby {
+                lobby: lobby.clone(),
+                hub: f.get("hub").cloned(),
+                via: via.into(),
+            });
+        }
         if let (Some(room), Some(fp), Some(k)) = (f.get("room"), f.get("fp"), f.get("k")) {
             return Ok(Target::Internet {
                 room: room.clone(),
@@ -531,6 +565,7 @@ fn hello(door: &Door, name: &str, viewer: bool) -> serde_json::Value {
     match door {
         Door::Invite(k) => h["invite"] = k.clone().into(),
         Door::Code(c) => h["code"] = c.clone().into(),
+        Door::Resume(t) => h["resume"] = t.clone().into(),
     }
     if viewer {
         h["role"] = "viewer".into();
@@ -593,6 +628,133 @@ async fn bridge(
     }
 }
 
+/// The knock a guest from the Rooms list makes (client/src/lib/room/knock.ts `knockHello`).
+pub(crate) fn lobby_knock(via: &str, name: &str, viewer: bool) -> serde_json::Value {
+    let mut k = serde_json::json!({
+        "via": via,
+        "name": name,
+        "device": device_id(),
+        "client": "test-guest",
+        "ver": env!("CARGO_PKG_VERSION"),
+        "proto": 2,
+        "caps": ["viewers", "ready"],
+    });
+    if viewer {
+        k["role"] = "viewer".into();
+    }
+    k
+}
+
+/// What one bridge message during a knock means for the test guest.
+#[derive(Debug, PartialEq)]
+pub(crate) enum KnockStep {
+    /// Keep reading (with an event to keep, if any).
+    Wait(Option<serde_json::Value>),
+    /// Let in: the token the hello resumes with.
+    Ok(String),
+    /// Refused by the host or the room (the `why`).
+    No(String),
+    /// The bridge's channel is open (its path).
+    Open(serde_json::Value),
+    /// The bridge gave up.
+    Failed(String),
+}
+
+/// Reads one message of the bridge while knocking.
+pub(crate) fn knock_step(v: &serde_json::Value) -> KnockStep {
+    match v["knock"].as_str() {
+        Some("ok") => {
+            return match v["token"].as_str().filter(|t| !t.is_empty()) {
+                Some(t) => KnockStep::Ok(t.to_string()),
+                None => KnockStep::Failed("no_token".into()),
+            }
+        }
+        Some("no") => return KnockStep::No(v["why"].as_str().unwrap_or("no").to_string()),
+        // A password: the test guest has none to seal.
+        Some("challenge") => return KnockStep::No("password".into()),
+        Some("wait") => return KnockStep::Wait(Some(serde_json::json!({"knock": "wait"}))),
+        _ => {}
+    }
+    match v["bridge"].as_str() {
+        Some("open") => KnockStep::Open(serde_json::json!({
+            "via": "bridge",
+            "lobby": true,
+            "path": v["path"],
+            "rtt_ms": v["rtt_ms"],
+        })),
+        Some("failed") => {
+            let why = v["why"].as_str().unwrap_or("failed");
+            let reason = v["reason"]
+                .as_str()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default();
+            KnockStep::Failed(format!("bridge_{why}{reason}"))
+        }
+        _ => KnockStep::Wait(None),
+    }
+}
+
+/// Through the bridge to a listed room: knocks, waits for the host, then for the channel. The
+/// token of the let-in knock and the path.
+async fn bridge_lobby(
+    g: &Running,
+    ws: &mut Ws,
+    lobby: &str,
+    hub: Option<&str>,
+    knock: serde_json::Value,
+) -> Result<(String, serde_json::Value), String> {
+    let mut ask = serde_json::json!({"bridge": {"v": 2, "lobby": lobby, "knock": knock}});
+    if let Some(h) = hub {
+        ask["bridge"]["hub"] = h.into();
+    }
+    ws.send(WsMsg::Text(ask.to_string().into()))
+        .await
+        .map_err(|e| format!("bridge_send: {e}"))?;
+    // The host may take a while to answer the ask (the bridge's own limit applies too).
+    let deadline = tokio::time::Instant::now() + BRIDGE_WAIT + KNOCK_WAIT;
+    let mut token: Option<String> = None;
+    loop {
+        let msg = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .map_err(|_| "bridge_timeout".to_string())?;
+        let Some(Ok(WsMsg::Text(t))) = msg else {
+            match msg {
+                Some(Ok(_)) => continue,
+                _ => return Err("bridge_closed".into()),
+            }
+        };
+        let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap_or_default();
+        match knock_step(&v) {
+            KnockStep::Wait(ev) => {
+                if let Some(ev) = ev {
+                    g.set(|s| {
+                        s.stage = "asking".into();
+                        s.event(ev);
+                    });
+                }
+            }
+            KnockStep::Ok(t) => {
+                g.set(|s| s.event(serde_json::json!({"knock": "ok"})));
+                token = Some(t);
+            }
+            KnockStep::No(why) => {
+                g.set(|s| {
+                    s.stage = "refused".into();
+                    s.why = Some(why.clone());
+                });
+                return Err(why);
+            }
+            KnockStep::Open(path) => {
+                return match token {
+                    Some(t) => Ok((t, path)),
+                    None => Err("open_without_ok".into()),
+                }
+            }
+            KnockStep::Failed(why) => return Err(why),
+        }
+    }
+}
+
 struct Plan {
     target: Target,
     name: String,
@@ -639,6 +801,14 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
             let path = bridge(&mut ws, room, fp, hub.as_deref()).await?;
             g.set(|s| s.path = path);
             (ws, Door::Invite(invite.clone()))
+        }
+        Target::Lobby { lobby, hub, via } => {
+            g.set(|s| s.stage = "bridging".into());
+            let mut ws = connect(&plan.bridge_url).await?;
+            let knock = lobby_knock(via, &plan.name, plan.viewer);
+            let (token, path) = bridge_lobby(g, &mut ws, lobby, hub.as_deref(), knock).await?;
+            g.set(|s| s.path = path);
+            (ws, Door::Resume(token))
         }
     };
     ws.send(WsMsg::Text(
@@ -746,7 +916,7 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Response {
 
 fn local_only(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
     if !crate::vinput_api::host_is_local(headers) {
-        return Some(crate::vinput_api::host_not_local());
+        return Some(crate::vinput_api::host_not_local(headers));
     }
     (!crate::vinput_api::local_allowed(peer.ip()))
         .then(|| fail(StatusCode::FORBIDDEN, "local_only", "This computer only."))
@@ -810,7 +980,7 @@ pub async fn start(
             let message = match code {
                 "no_door" => "With `engine`, pass `invite` (the link's key) or `code`.",
                 "no_target" => "Pass `link` (from together_invite) or `engine` with `invite` or `code`.",
-                _ => "The link is not a Play Together invite: http(s)://…/join#i=… or …#room=…&k=…&fp=….",
+                _ => "The link is not a Play Together invite or room: http(s)://…/join#i=…, …#room=…&k=…&fp=… or …#lobby=…&hub=….",
             };
             return fail(StatusCode::BAD_REQUEST, code, message);
         }
@@ -1064,8 +1234,81 @@ mod tests {
             target_of(Some("http://u@x/join#i=1"), None, None, None),
             Err("bad_link")
         );
+        // The Rooms list's link (client/src/join/roomFragment.ts).
+        assert_eq!(
+            target_of(
+                Some("https://ps5upload.example/join/#lobby=Ab3dEf6hIj9kLm2nOp5qRs&hub=hub.example&via=rooms&n=Host&tag=40FE"),
+                None,
+                None,
+                None
+            ),
+            Ok(Target::Lobby {
+                lobby: "Ab3dEf6hIj9kLm2nOp5qRs".into(),
+                hub: Some("hub.example".into()),
+                via: "rooms".into()
+            })
+        );
+        for bad in [
+            "https://x/join/#lobby=short&hub=h",
+            "https://x/join/#lobby=Ab3dEf6hIj9kLm2nOp5qRs&via=invite",
+            "https://x/join/#lobby=Ab3dEf6hIj9kLm2nOp%2Fqrs",
+        ] {
+            assert_eq!(
+                target_of(Some(bad), None, None, None),
+                Err("bad_link"),
+                "{bad}"
+            );
+        }
         assert_eq!(target_of(None, Some("x"), None, None), Err("no_door"));
         assert_eq!(target_of(None, None, Some("k"), None), Err("no_target"));
+    }
+
+    /// A knock from the Rooms list: the host's answers, then the bridge's.
+    #[test]
+    fn a_knock_reads_the_hosts_answers() {
+        use serde_json::json;
+        assert_eq!(
+            knock_step(&json!({"knock": "wait"})),
+            KnockStep::Wait(Some(json!({"knock": "wait"})))
+        );
+        assert_eq!(
+            knock_step(&json!({"knock": "ok", "token": "T1", "fp": "AA"})),
+            KnockStep::Ok("T1".into())
+        );
+        assert_eq!(
+            knock_step(&json!({"knock": "ok"})),
+            KnockStep::Failed("no_token".into())
+        );
+        assert_eq!(
+            knock_step(&json!({"knock": "no", "why": "full"})),
+            KnockStep::No("full".into())
+        );
+        assert_eq!(
+            knock_step(&json!({"knock": "challenge", "c": "x", "pk": "y"})),
+            KnockStep::No("password".into())
+        );
+        assert_eq!(
+            knock_step(&json!({"bridge": "failed", "why": "refused"})),
+            KnockStep::Failed("bridge_refused".into())
+        );
+        assert!(matches!(
+            knock_step(&json!({"bridge": "open", "path": "lan"})),
+            KnockStep::Open(_)
+        ));
+        assert_eq!(
+            knock_step(&json!({"bridge": "connecting"})),
+            KnockStep::Wait(None)
+        );
+        // What it knocks with: the Rooms way in, and a viewer says so.
+        let k = lobby_knock("rooms", "Tester", true);
+        assert_eq!(k["via"], "rooms");
+        assert_eq!(k["name"], "Tester");
+        assert_eq!(k["role"], "viewer");
+        assert!(lobby_knock("rooms", "Tester", false).get("role").is_none());
+        // Its hello resumes the seat and carries no invite.
+        let h = hello(&Door::Resume("T1".into()), "Tester", false);
+        assert_eq!(h["hello"]["resume"], "T1");
+        assert!(h["hello"].get("invite").is_none());
     }
 
     #[test]

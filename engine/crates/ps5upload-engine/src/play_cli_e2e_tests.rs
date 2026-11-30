@@ -239,6 +239,7 @@ async fn play_cli_rooms_end_to_end() {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
