@@ -26,6 +26,7 @@ mod power;
 mod queue;
 pub(crate) mod route;
 mod rp;
+mod rp_auto;
 mod saves;
 mod settings;
 mod share;
@@ -111,6 +112,7 @@ fn all() -> &'static [ToolDef] {
             settings::tools(),
             mesh::tools(),
             rp::tools(),
+            rp_auto::tools(),
             together::tools(),
             share::tools(),
             notifications::tools(),
