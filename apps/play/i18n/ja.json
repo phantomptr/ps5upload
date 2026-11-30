@@ -114,6 +114,8 @@
   "host_pair_left": "コードはあと %d:%02d 使えます。",
   "host_pair_gone": "コードの期限が切れました。新しいコードを表示してください。",
   "host_auth_dropped": "PS5Upload にこの PS5 のペアリングが残っていません。もう一度ペアリングしてください。",
+  "host_grant_failed": "PS5Upload はヘルパー経由でこの PS5 を確認できませんでした。コードでペアリングするか、PS5Upload でこの PS5 に接続してからこの画面を開き直してください。",
+  "host_address_hidden": "PS5Upload はコンテナ（Docker など）で動いているため、アドレスからこの PS5 を見分けられず、コードでのペアリングもできません。PS5Upload でこの PS5 に接続し（ヘルパーが起動します）、この画面を開き直してください。自動でペアリングされます。",
   "host_old_engine": "この PS5Upload はまだ PS5Upload Play に対応していません。そのコンピューターの PS5Upload を更新してください。",
   "host_retrying": "PS5Upload との接続が切れました。再試行しています…",
   "host_session": "リモートプレイ",

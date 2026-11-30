@@ -15,6 +15,7 @@ fn reset(dir: Option<PathBuf>) {
     *TEST_DIR.lock().unwrap() = dir;
     *HUB.lock().unwrap() = None;
     TEST_KEYS.lock().unwrap().clear();
+    TEST_IN_CONTAINER.store(false, Ordering::Relaxed);
 }
 
 /// The console at `addr` has the AVA1 key `key` (as if this engine pinned it there).
@@ -809,20 +810,20 @@ fn a_grant_is_renewed_while_handed_and_works_once_for_its_console() {
     assert_ne!(g, other);
     // From another console: refused, and used up all the same.
     assert_eq!(
-        h.take_grant(&other, "192.168.1.50", None, t),
+        h.take_grant(&other, Some("192.168.1.50"), None, t),
         Err(GrantErr::WrongConsole)
     );
     assert_eq!(
-        h.take_grant(&other, "192.168.1.60", None, t),
+        h.take_grant(&other, Some("192.168.1.60"), None, t),
         Err(GrantErr::Unknown)
     );
     // Its own console, after the first TTL (it was renewed): works, once.
     assert_eq!(
-        h.take_grant(&g, "192.168.1.50", None, near_end),
+        h.take_grant(&g, Some("192.168.1.50"), None, near_end),
         Ok("192.168.1.50".to_string())
     );
     assert_eq!(
-        h.take_grant(&g, "192.168.1.50", None, near_end),
+        h.take_grant(&g, Some("192.168.1.50"), None, near_end),
         Err(GrantErr::Unknown)
     );
     // Past its time: expired (and gone).
@@ -830,22 +831,22 @@ fn a_grant_is_renewed_while_handed_and_works_once_for_its_console() {
     assert_ne!(g3, g);
     let past = t + GRANT_TTL + Duration::from_secs(1);
     assert_eq!(
-        h.take_grant(&g3, "192.168.1.50", None, past),
+        h.take_grant(&g3, Some("192.168.1.50"), None, past),
         Err(GrantErr::Expired)
     );
     // The same console at another address (its tailnet one: the same AVA1 key) is it.
     let (g4, _) = h.grant_for("192.168.1.50", Some(KEY_A.into()), t).unwrap();
     assert_eq!(
-        h.take_grant(&g4, "100.64.0.9", Some(KEY_A), t),
+        h.take_grant(&g4, Some("100.64.0.9"), Some(KEY_A), t),
         Ok("192.168.1.50".to_string())
     );
     let (g5, _) = h.grant_for("192.168.1.50", Some(KEY_A.into()), t).unwrap();
     assert_eq!(
-        h.take_grant(&g5, "100.64.0.9", Some(KEY_B), t),
+        h.take_grant(&g5, Some("100.64.0.9"), Some(KEY_B), t),
         Err(GrantErr::WrongConsole)
     );
     assert_eq!(
-        h.take_grant("x".repeat(43).as_str(), "192.168.1.50", None, t),
+        h.take_grant("x".repeat(43).as_str(), Some("192.168.1.50"), None, t),
         Err(GrantErr::Unknown)
     );
 }
@@ -918,7 +919,7 @@ fn the_helper_is_handed_a_grant_only_for_a_console_on_the_list() {
     assert!(with_hub(|h| h.grant_due("10.0.0.7", t + GRANT_RENEW)));
     // The app on that console redeems it (from the hub's side).
     assert_eq!(
-        with_hub(|h| h.take_grant(&grant, "10.0.0.7", None, t)),
+        with_hub(|h| h.take_grant(&grant, Some("10.0.0.7"), None, t)),
         Ok("10.0.0.7".into())
     );
     // A helper too old for play.grant: noted, not asked again for a while, and a new session
@@ -972,6 +973,140 @@ async fn an_app_with_its_helpers_grant_is_paired_without_a_code() {
     let mut both = connect_hello(&url, json!({"token": "ab".repeat(32), "grant": g3})).await;
     let first = next_with(&mut both, "paired").await;
     assert!(first["paired"]["token"].is_string());
+    reset(None);
+}
+
+// ── An engine in a container (Docker Desktop: every app looks like loopback) ─────────────────────
+
+#[test]
+fn only_the_containers_own_translated_addresses_hide_the_console() {
+    let gw: Option<IpAddr> = Some("172.17.0.1".parse().unwrap());
+    let hides = |ip: &str| nat_address(ip.parse().unwrap(), gw);
+    // Loopback (Docker Desktop's host networking), its VM, the bridge's gateway, mapped or not.
+    assert!(hides("127.0.0.1"));
+    assert!(hides("::1"));
+    assert!(hides("192.168.65.1"));
+    assert!(hides("192.168.65.254"));
+    assert!(hides("::ffff:192.168.65.3"));
+    assert!(hides("172.17.0.1"));
+    // A console's real LAN address is its own, even in a container.
+    assert!(!hides("192.168.1.50"));
+    assert!(!hides("192.168.66.1"));
+    assert!(!hides("172.17.0.5"));
+    assert!(!hides("10.0.0.7"));
+    assert!(!nat_address("192.168.1.50".parse().unwrap(), None));
+    // Outside a container nothing hides it (this computer's own loopback included).
+    let _turn = TURN.blocking_lock();
+    reset(None);
+    assert!(!container_nat_peer("127.0.0.1".parse().unwrap()));
+    assert!(!container_nat_peer("192.168.65.1".parse().unwrap()));
+}
+
+#[test]
+fn the_containers_gateway_is_read_from_the_route_table() {
+    let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n\
+                 eth0\t0011AC00\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
+                 eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\n";
+    assert_eq!(default_gateway(table), Some("172.17.0.1".parse().unwrap()));
+    assert_eq!(default_gateway("Iface\tDestination\tGateway\n"), None);
+    assert_eq!(default_gateway("h\neth0\t00000000\t00000000\t0001\n"), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_a_container_the_helpers_grant_says_which_console_and_a_claim_does_not() {
+    let _turn = TURN.lock().await;
+    reset(None);
+    TEST_IN_CONTAINER.store(true, Ordering::Relaxed);
+    let url = serve().await;
+    // The PS5 at 192.168.1.50 reaches the engine as 127.0.0.1 (Docker Desktop): its helper's
+    // grant pairs that console, not the address it seems to come from (before: wrong_console).
+    let (g, _) = with_hub(|h| h.grant_for("192.168.1.50", None, Instant::now())).unwrap();
+    let mut app = connect_hello(&url, json!({"grant": g, "app_id": APP_ID})).await;
+    let token = next_with(&mut app, "paired").await["paired"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = next_with(&mut app, "doc").await;
+    assert_eq!(d["doc"]["paired"], true);
+    assert_eq!(d["doc"]["console"]["addr"], "192.168.1.50");
+    let a = with_hub(|h| h.store().check(&token).cloned()).unwrap();
+    assert_eq!(a.console, "192.168.1.50");
+    assert!(!with_hub(|h| h
+        .store()
+        .apps
+        .iter()
+        .any(|a| a.console == "127.0.0.1")));
+    // Its token, from the same translated address, acts on its own console.
+    let mut again = connect_hello(&url, json!({"token": token, "app_id": APP_ID})).await;
+    let d = next_with(&mut again, "doc").await;
+    assert_eq!(d["doc"]["paired"], true);
+    assert_eq!(d["doc"]["console"]["addr"], "192.168.1.50");
+
+    // Anything else from there gets nothing: a made-up grant, a made-up token, and a hello that
+    // names a console (the app's word is never taken for which console it is).
+    let mut forged = connect_hello(
+        &url,
+        json!({"grant": "x".repeat(43), "console": "192.168.1.50", "addr": "192.168.1.50"}),
+    )
+    .await;
+    assert_eq!(
+        next_with(&mut forged, "auth").await,
+        json!({"auth": "grant_invalid", "why": "unknown"})
+    );
+    let d = next_with(&mut forged, "doc").await;
+    assert_eq!(d["doc"]["paired"], false);
+    assert_eq!(d["doc"]["address_hidden"], true);
+    assert!(d["doc"].get("console").is_none());
+    let mut bad_token = connect_hello(&url, json!({"token": "ab".repeat(32)})).await;
+    assert_eq!(
+        next_with(&mut bad_token, "auth").await,
+        json!({"auth": "invalid"})
+    );
+    // No code either: it would pair whatever console the address names.
+    send(&mut forged, json!({"pair": {}, "req": 7})).await;
+    assert_eq!(
+        next_with(&mut forged, "done").await,
+        json!({"done": "pair", "ok": false, "error": "address_hidden", "req": 7})
+    );
+    assert!(with_hub(|h| h.pairing.pending.is_empty()));
+    // Still just one pairing, the real one.
+    assert_eq!(with_hub(|h| h.store().apps.len()), 1);
+    // A pairing an older engine made for the translated address itself names no console: its
+    // token stops working, so the app pairs again through its helper.
+    let old = paired_earlier("127.0.0.1", None, None);
+    let mut stale = connect_hello(&url, json!({"token": old})).await;
+    assert_eq!(
+        next_with(&mut stale, "auth").await,
+        json!({"auth": "invalid"})
+    );
+    assert_eq!(next_with(&mut stale, "doc").await["doc"]["paired"], false);
+    reset(None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outside_a_container_the_address_still_decides() {
+    let _turn = TURN.lock().await;
+    reset(None);
+    let url = serve().await;
+    // The same grant for 192.168.1.50 from 127.0.0.1 with the engine not in a container: the
+    // app is not on that console, as before.
+    let (g, _) = with_hub(|h| h.grant_for("192.168.1.50", None, Instant::now())).unwrap();
+    let mut app = connect_hello(&url, json!({"grant": g})).await;
+    assert_eq!(
+        next_with(&mut app, "auth").await,
+        json!({"auth": "grant_invalid", "why": "wrong_console"})
+    );
+    let d = next_with(&mut app, "doc").await;
+    assert!(d["doc"].get("address_hidden").is_none());
+    // A token paired on 192.168.1.50 does not act from another address (here: 127.0.0.1).
+    let token = paired_earlier("192.168.1.50", None, None);
+    let mut other = connect_hello(&url, json!({"token": token})).await;
+    assert_eq!(
+        next_with(&mut other, "auth").await,
+        json!({"auth": "other_console"})
+    );
+    // A code still pairs the address it comes from.
+    let (_app, _token) = paired_app(&url).await;
     reset(None);
 }
 

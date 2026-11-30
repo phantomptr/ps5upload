@@ -114,6 +114,8 @@
   "host_pair_left": "代碼還能用 %d:%02d。",
   "host_pair_gone": "代碼已過期。請顯示新代碼。",
   "host_auth_dropped": "PS5Upload 已不再記得這台 PS5 的配對。請重新配對。",
+  "host_grant_failed": "PS5Upload 無法透過助手確認這台 PS5。請用代碼配對，或在 PS5Upload 中連線這台 PS5 後重新開啟此畫面。",
+  "host_address_hidden": "PS5Upload 在容器（例如 Docker）中執行，無法從位址辨識這台 PS5，也無法用代碼配對。請在 PS5Upload 中連線這台 PS5（這會啟動助手），然後重新開啟此畫面：它會自動配對。",
   "host_old_engine": "這個 PS5Upload 還不支援 PS5Upload Play。請更新那台電腦上的 PS5Upload。",
   "host_retrying": "與 PS5Upload 的連線中斷。正在重試…",
   "host_session": "遙控遊玩",

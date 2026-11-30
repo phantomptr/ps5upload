@@ -114,6 +114,8 @@
   "host_pair_left": "O código vale por mais %d:%02d.",
   "host_pair_gone": "O código expirou. Mostre um novo.",
   "host_auth_dropped": "O PS5Upload não reconhece mais o pareamento deste PS5. Pareie de novo.",
+  "host_grant_failed": "O PS5Upload não conseguiu confirmar este PS5 pelo assistente. Pareie com um código, ou conecte este PS5 no PS5Upload e abra esta tela de novo.",
+  "host_address_hidden": "O PS5Upload roda em um contêiner (como o Docker), então não consegue reconhecer este PS5 pelo endereço nem parear com um código. Conecte este PS5 no PS5Upload (isso inicia o assistente) e abra esta tela de novo: o pareamento acontece sozinho.",
   "host_old_engine": "Este PS5Upload ainda não conhece o PS5Upload Play. Atualize o PS5Upload naquele computador.",
   "host_retrying": "PS5Upload perdido. Tentando de novo…",
   "host_session": "Remote Play",

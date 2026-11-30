@@ -114,6 +114,8 @@
   "host_pair_left": "Kod %d:%02d daha geçerli.",
   "host_pair_gone": "Kodun süresi doldu. Yeni bir tane göster.",
   "host_auth_dropped": "PS5Upload artık bu PS5'in eşleştirmesini tanımıyor. Yeniden eşleştir.",
+  "host_grant_failed": "PS5Upload bu PS5'i yardımcısı üzerinden doğrulayamadı. Bir kodla eşleştirin ya da bu PS5'e PS5Upload'da bağlanıp bu ekranı yeniden açın.",
+  "host_address_hidden": "PS5Upload bir kapsayıcıda (Docker gibi) çalışıyor, bu yüzden bu PS5'i adresinden tanıyamaz ve kodla eşleştiremez. Bu PS5'e PS5Upload'da bağlanın (bu yardımcıyı başlatır), sonra bu ekranı yeniden açın: kendiliğinden eşleşir.",
   "host_old_engine": "Bu PS5Upload henüz PS5Upload Play'i tanımıyor. O bilgisayardaki PS5Upload'ı güncelle.",
   "host_retrying": "PS5Upload bağlantısı koptu. Tekrar deneniyor…",
   "host_session": "Remote Play",

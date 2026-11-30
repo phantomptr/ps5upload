@@ -114,6 +114,8 @@
   "host_pair_left": "A kód még %d:%02d ideig érvényes.",
   "host_pair_gone": "A kód lejárt. Mutass újat.",
   "host_auth_dropped": "A PS5Upload már nem ismeri ennek a PS5-nek a párosítását. Párosítsd újra.",
+  "host_grant_failed": "A PS5Upload nem tudta megerősíteni ezt a PS5-öt a segédjén keresztül. Párosítsd kóddal, vagy csatlakozz ehhez a PS5-höz a PS5Uploadban, és nyisd meg újra ezt a képernyőt.",
+  "host_address_hidden": "A PS5Upload konténerben (például Dockerben) fut, ezért nem ismeri fel ezt a PS5-öt a címéről, és kóddal sem tud párosítani. Csatlakozz ehhez a PS5-höz a PS5Uploadban (ez elindítja a segédet), majd nyisd meg újra ezt a képernyőt: magától párosodik.",
   "host_old_engine": "Ez a PS5Upload még nem ismeri a PS5Upload Playt. Frissítsd a PS5Uploadot azon a számítógépen.",
   "host_retrying": "Megszakadt a kapcsolat a PS5Uploaddal. Újrapróbálás…",
   "host_session": "Remote Play",

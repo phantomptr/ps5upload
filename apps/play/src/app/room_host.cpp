@@ -172,7 +172,9 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
     };
     if (v.phase == CompanionView::unpaired || v.phase == CompanionView::pairing)
     {
-        add(Row::pair);
+        // A PS5Upload in a container can't take a code (it can't tell which PS5 typed it): no row.
+        if (!v.doc.address_hidden)
+            add(Row::pair);
         return n;
     }
     if (v.phase != CompanionView::paired)
@@ -1091,7 +1093,19 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     {
         c.text(Font::title, kLeft, 260, tr(S::host_pair_title), col::text);
         int y = 330;
-        if (v.auth[0])
+        if (d.address_hidden)
+        {
+            // PS5Upload runs in a container: only the helper's grant pairs (no code, no button).
+            y += c.text_wrap(Font::body, kLeft, y, 1500, tr(S::host_address_hidden), col::warn) + 10;
+            const int g[] = {G_CIRCLE};
+            const S l[] = {S::hint_back};
+            draw_hints(c, g, l, 1);
+            return;
+        }
+        // A grant the helper held didn't pair: not a pairing PS5Upload forgot.
+        if (!std::strcmp(v.auth, "grant_invalid"))
+            y += c.text_wrap(Font::body, kLeft, y, 1500, tr(S::host_grant_failed), col::warn) + 10;
+        else if (v.auth[0])
             y += c.text_wrap(Font::body, kLeft, y, 1500, tr(S::host_auth_dropped), col::warn) + 10;
         y += c.text_wrap(Font::body, kLeft, y, 1500, tr(S::host_pair_text), col::muted) + 30;
         if (v.phase == CompanionView::pairing && v.pair_left_s > 0)

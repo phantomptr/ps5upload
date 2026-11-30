@@ -114,6 +114,8 @@
   "host_pair_left": "El código vale %d:%02d más.",
   "host_pair_gone": "El código ha caducado. Muestra uno nuevo.",
   "host_auth_dropped": "PS5Upload ya no reconoce la vinculación de esta PS5. Vuelve a vincularla.",
+  "host_grant_failed": "PS5Upload no pudo confirmar esta PS5 a través de su ayudante. Vincúlala con un código, o conecta esta PS5 en PS5Upload y vuelve a abrir esta pantalla.",
+  "host_address_hidden": "PS5Upload se ejecuta en un contenedor (como Docker), así que no puede reconocer esta PS5 por su dirección ni vincularla con un código. Conecta esta PS5 en PS5Upload (eso inicia el ayudante) y vuelve a abrir esta pantalla: se vinculará sola.",
   "host_old_engine": "Este PS5Upload aún no conoce PS5Upload Play. Actualiza PS5Upload en ese ordenador.",
   "host_retrying": "Se perdió PS5Upload. Reintentando…",
   "host_session": "Remote Play",

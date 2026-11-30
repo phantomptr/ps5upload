@@ -114,6 +114,8 @@
   "host_pair_left": "代码还能用 %d:%02d。",
   "host_pair_gone": "代码已过期。请显示新代码。",
   "host_auth_dropped": "PS5Upload 已不再记得这台 PS5 的配对。请重新配对。",
+  "host_grant_failed": "PS5Upload 无法通过助手确认这台 PS5。请用代码配对，或在 PS5Upload 中连接这台 PS5 后重新打开此画面。",
+  "host_address_hidden": "PS5Upload 运行在容器（如 Docker）中，无法通过地址识别这台 PS5，也无法用代码配对。请在 PS5Upload 中连接这台 PS5（这会启动助手），然后重新打开此画面：它会自动配对。",
   "host_old_engine": "这个 PS5Upload 还不支持 PS5Upload Play。请更新那台电脑上的 PS5Upload。",
   "host_retrying": "与 PS5Upload 的连接中断。正在重试…",
   "host_session": "远程游玩",

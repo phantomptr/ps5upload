@@ -17,6 +17,9 @@ struct CompanionDoc
 {
     std::uint32_t rev = 0; // bumps on every doc received (for redraws)
     bool paired = false;
+    // Not paired, and PS5Upload can't tell this PS5 by its address (it runs in a container such as
+    // Docker): it pairs only through the helper's grant, never with a code (13.0.15).
+    bool address_hidden = false;
     char engine_name[65] = {};
     char engine_version[24] = {};
     char console_name[65] = {};

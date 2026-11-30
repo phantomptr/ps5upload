@@ -114,6 +114,8 @@
   "host_pair_left": "Mã còn dùng được %d:%02d nữa.",
   "host_pair_gone": "Mã đã hết hạn. Hãy hiện mã mới.",
   "host_auth_dropped": "PS5Upload không còn nhớ việc ghép đôi của PS5 này. Hãy ghép đôi lại.",
+  "host_grant_failed": "PS5Upload không xác nhận được PS5 này qua trình trợ giúp. Hãy ghép nối bằng mã, hoặc kết nối PS5 này trong PS5Upload rồi mở lại màn hình này.",
+  "host_address_hidden": "PS5Upload đang chạy trong container (như Docker) nên không thể nhận ra PS5 này qua địa chỉ và không thể ghép nối bằng mã. Hãy kết nối PS5 này trong PS5Upload (việc này khởi động trình trợ giúp), rồi mở lại màn hình này: nó sẽ tự ghép nối.",
   "host_old_engine": "PS5Upload này chưa biết PS5Upload Play. Hãy cập nhật PS5Upload trên máy tính đó.",
   "host_retrying": "Mất kết nối với PS5Upload. Đang thử lại…",
   "host_session": "Remote Play",

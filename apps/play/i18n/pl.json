@@ -114,6 +114,8 @@
   "host_pair_left": "Kod działa jeszcze przez %d:%02d.",
   "host_pair_gone": "Kod wygasł. Pokaż nowy.",
   "host_auth_dropped": "PS5Upload nie pamięta już parowania tej PS5. Sparuj ponownie.",
+  "host_grant_failed": "PS5Upload nie mógł potwierdzić tej PS5 przez pomocnika. Sparuj ją kodem albo połącz tę PS5 w PS5Upload i otwórz ten ekran ponownie.",
+  "host_address_hidden": "PS5Upload działa w kontenerze (np. Docker), więc nie rozpozna tej PS5 po adresie i nie sparuje jej kodem. Połącz tę PS5 w PS5Upload (to uruchamia pomocnika), a potem otwórz ten ekran ponownie: sparuje się sama.",
   "host_old_engine": "Ten PS5Upload nie zna jeszcze PS5Upload Play. Zaktualizuj PS5Upload na tamtym komputerze.",
   "host_retrying": "Utracono połączenie z PS5Upload. Ponawiam…",
   "host_session": "Remote Play",

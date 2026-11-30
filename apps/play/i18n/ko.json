@@ -114,6 +114,8 @@
   "host_pair_left": "코드는 %d:%02d 동안 더 쓸 수 있어요.",
   "host_pair_gone": "코드가 만료됐어요. 새 코드를 표시하세요.",
   "host_auth_dropped": "PS5Upload에 이 PS5의 페어링 정보가 없어요. 다시 페어링하세요.",
+  "host_grant_failed": "PS5Upload가 헬퍼를 통해 이 PS5를 확인하지 못했습니다. 코드로 페어링하거나, PS5Upload에서 이 PS5에 연결한 뒤 이 화면을 다시 여세요.",
+  "host_address_hidden": "PS5Upload가 컨테이너(Docker 등)에서 실행 중이라 주소로 이 PS5를 구별할 수 없고 코드로 페어링할 수도 없습니다. PS5Upload에서 이 PS5에 연결한 뒤(헬퍼가 시작됩니다) 이 화면을 다시 여세요. 자동으로 페어링됩니다.",
   "host_old_engine": "이 PS5Upload는 아직 PS5Upload Play를 지원하지 않아요. 그 컴퓨터의 PS5Upload를 업데이트하세요.",
   "host_retrying": "PS5Upload 연결이 끊겼어요. 다시 시도하는 중…",
   "host_session": "리모트 플레이",

@@ -114,6 +114,8 @@
   "host_pair_left": "Kode berlaku %d:%02d lagi.",
   "host_pair_gone": "Kode sudah tidak berlaku. Tampilkan yang baru.",
   "host_auth_dropped": "PS5Upload tidak lagi mengenali pemasangan PS5 ini. Pasangkan lagi.",
+  "host_grant_failed": "PS5Upload tidak bisa memastikan PS5 ini lewat helper-nya. Pasangkan dengan kode, atau sambungkan PS5 ini di PS5Upload lalu buka layar ini lagi.",
+  "host_address_hidden": "PS5Upload berjalan di dalam kontainer (seperti Docker), jadi tidak bisa mengenali PS5 ini dari alamatnya dan tidak bisa memasangkan dengan kode. Sambungkan PS5 ini di PS5Upload (itu menjalankan helper), lalu buka layar ini lagi: pemasangan terjadi sendiri.",
   "host_old_engine": "PS5Upload ini belum mengenal PS5Upload Play. Perbarui PS5Upload di komputer itu.",
   "host_retrying": "Koneksi ke PS5Upload terputus. Mencoba lagi…",
   "host_session": "Remote Play",
