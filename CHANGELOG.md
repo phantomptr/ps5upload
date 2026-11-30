@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Releases always include the Android app.** 13.0.11's Android build failed on a passing problem in the build tools, so it first came out without the Android download and in-app update; the files were added afterwards. The release build now tries again instead.
+
 - **The Play Rooms notice is easier to read.** Its text has room on both sides, like the other dialogs, and a long dialog title wraps onto a second line instead of being cut off.
 
 - **Play's setup guide links a video on setting up Remote Play on a jailbroken PS5.** Play › Set up has a **Watch the setup video** button for Modded Warfare's step-by-step video, and the FAQ links it too. Setting up the console itself (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload, and Play needs the PS5's own Remote Play working first.
