@@ -701,7 +701,7 @@ mod tests {
         });
         let _g = scoped_transport(fake.clone());
         let r = read(
-            "ps5:9114",
+            "ps5:9120",
             &[Item {
                 key: 0x07806c00,
                 count: 15,

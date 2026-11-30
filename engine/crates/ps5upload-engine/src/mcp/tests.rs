@@ -2343,7 +2343,7 @@ async fn install_watch_says_why_with_the_code_the_drives_and_the_screen() {
             "/api/pkg/install/status",
             get(|| async {
                 Json(json!({
-                    "job": "j9", "ps5_addr": "192.168.1.100:9114", "phase": "failed",
+                    "job": "j9", "ps5_addr": "192.168.1.100:9120", "phase": "failed",
                     "verdict": "failed", "code": 0x80B2_116Fu32, "reason": "staged_refused",
                     "hint": "Retry with Stream.",
                     "metrics": {"total_bytes": 5000, "sony_rc": 0x80B2_116Fu32},

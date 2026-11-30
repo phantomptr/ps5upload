@@ -442,7 +442,7 @@ fn space_report(volumes: &Value, package_bytes: u64) -> Value {
     })
 }
 
-/// The console's address without the port an install status may carry (`192.168.0.100:9114`).
+/// The console's address without the port an install status may carry (`192.168.0.100:9120`).
 fn bare_host(addr: &str) -> String {
     match addr.rsplit_once(':') {
         Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => {
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn the_status_address_loses_its_port() {
-        assert_eq!(bare_host("192.168.0.100:9114"), "192.168.0.100");
+        assert_eq!(bare_host("192.168.0.100:9120"), "192.168.0.100");
         assert_eq!(bare_host("192.168.0.100"), "192.168.0.100");
         assert_eq!(bare_host("fe80::1"), "fe80::1");
         assert_eq!(bare_host(""), "");
