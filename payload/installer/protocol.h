@@ -30,6 +30,7 @@ typedef struct {
     char       url[INST_URL_MAX];
     char       path[INST_PATH_MAX];
     char       name_hint[INST_HINT_MAX];
+    char       icon_url[INST_HINT_MAX];
     char       job[INST_JOBID_MAX];
     /* An install with `"route":"path"`: hand Sony the file's plain path and
      * never serve it over loopback. Only the engine's guarded last resort
@@ -47,6 +48,8 @@ typedef struct {
  * that does not carry exactly one of url/path sets req->error="bad_request".
  * Always fully initializes *req. */
 void inst_parse_request(const char *buf, size_t len, inst_request_t *req);
+
+int inst_icon_url_ok(const char *u);
 
 /* Reply builders. Each writes a single JSON object (no trailing newline;
  * the accept loop appends "\n"). Return bytes written excluding the NUL,

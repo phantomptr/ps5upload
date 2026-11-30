@@ -2,6 +2,7 @@
 //! delivery decision, and per-console history. See
 //! ps5upload-docs/superpowers/specs/2026-09-26-unified-install-module-design.md
 
+pub mod card;
 pub mod status;
 
 pub mod history;
@@ -919,7 +920,7 @@ async fn hand_over_url(
     job: &str,
     ip: &str,
     url: String,
-    hint_name: String,
+    hint_name: ic::Card,
     sid: &str,
 ) -> HandedOver {
     let call = {
@@ -1281,14 +1282,6 @@ pub fn correlation_tag(job: &str) -> String {
     format!("install[{short}]")
 }
 
-/// Kind-only content name for the daemon (never title-bearing).
-fn name_hint(title_id: Option<&str>) -> String {
-    match title_id {
-        Some(t) if !t.trim().is_empty() => format!("{t} (Base)"),
-        _ => String::new(),
-    }
-}
-
 /// `POST /api/pkg/install` — reserve the console, start the async state
 /// machine, return the job id. A 409 `busy` (with the active job) if an install
 /// is already running for that console.
@@ -1570,6 +1563,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // The package stays open for the serve session too, fingerprint and all: opening it there
     // again cost a second sign-in, open and sampled read of a file on a server.
     let mut remote_header = None;
+    let mut remote_title: Option<String> = None;
     let mut remote_opened = None;
     if let Source::Remote { connection, path } = &req.source {
         let remote = format!("remote://{connection}/{path}");
@@ -1587,6 +1581,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 &h.category,
                 &h.app_ver,
             );
+            remote_title = Some(h.title.clone()).filter(|t| !t.trim().is_empty());
             remote_header = Some(h.clone());
             remote_opened = Some((remote, opened));
         }
@@ -1821,7 +1816,37 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     }
 
     // build the install call per source.
-    let hint_name = name_hint(title_id.as_deref());
+    let card_facts = card::CardFacts {
+        title: remote_title.clone(),
+        title_id: title_id.clone(),
+        content_id: req.content_id.clone(),
+        category: category.clone(),
+        app_ver: req.package_app_ver.clone(),
+        ..card::CardFacts::default()
+    };
+    let hint_name = match &req.source {
+        Source::HostFile(path) => {
+            let origin = crate::pkg_install::engine_origin_for_ps5(&req.ps5_addr).ok();
+            let (p, f) = (path.clone(), card_facts.clone());
+            tokio::task::spawn_blocking(move || {
+                card::card_for_host_file(std::path::Path::new(&p), f, origin.as_deref())
+            })
+            .await
+            .unwrap_or_else(|_| ic::Card::named(card::card_name(&card_facts)))
+        }
+        _ => ic::Card::named(card::card_name(&card_facts)),
+    };
+    crate::log_at!(
+        Info,
+        "install",
+        "{tag}: card name {:?}, cover {}",
+        hint_name.name,
+        if hint_name.icon_url.is_empty() {
+            "none"
+        } else {
+            hint_name.icon_url.as_str()
+        }
+    );
     state.jobs.update(&job, |s| s.phase = Phase::Install);
     let mut served_from: Option<String> = None;
     let mut serve_failure: Option<FailReason> = None;
