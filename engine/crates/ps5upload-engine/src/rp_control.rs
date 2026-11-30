@@ -76,7 +76,7 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Response {
 /// Only this computer (or what the operator opened), as for the rest of the automation API.
 fn gate(peer: &SocketAddr, headers: &HeaderMap) -> Option<Response> {
     if !crate::vinput_api::host_is_local(headers) {
-        return Some(crate::vinput_api::host_not_local());
+        return Some(crate::vinput_api::host_not_local(headers));
     }
     if !crate::vinput_api::local_allowed(peer.ip()) {
         return Some(fail(

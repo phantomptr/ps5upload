@@ -15516,10 +15516,11 @@ pub async fn run_cli() {
     // log, rather than only after the first failed install.
     if pkg_install::bridged_container_without_pkg_host_ip() {
         eprintln!(
-            "[ps5upload-engine] WARNING: running in a container with bridge networking and no \
-             PS5UPLOAD_PKG_HOST_IP. Stream installs will fail: the PS5 would be told to fetch \
-             from the container's internal address. Use host networking (--network host), or \
-             set PS5UPLOAD_PKG_HOST_IP to this host's LAN IP."
+            "[ps5upload-engine] WARNING: running in a container that sees only its own address \
+             (bridge networking, or Docker Desktop on a Mac or Windows, even with host \
+             networking) and no PS5UPLOAD_PKG_HOST_IP. Stream installs and invite links would \
+             use an address the PS5 and other devices cannot reach. Set PS5UPLOAD_PKG_HOST_IP \
+             to this computer's LAN address (on Linux, host networking also works)."
         );
     }
     // A mounted folder the engine's user cannot write (or read) fails later as a vague error in

@@ -191,15 +191,15 @@ export const WORDING: Record<string, Wording> = {
   "container.bridged": {
     title: [
       "netdoctor.container.bridged.title",
-      "This engine runs in a container on a bridge network",
+      "This engine runs in a container that sees only its own address",
     ],
     detail: [
       "netdoctor.container.bridged.detail",
-      "The PS5 is handed a container address it cannot reach, so Stream installs fail, and the checks of this computer's connection only see the container.",
+      "The PS5 is handed an address it cannot reach (a container network, or Docker Desktop on a Mac or Windows, even with host networking), so Stream installs fail, and the checks of this computer's connection only see the container.",
     ],
     fix: [
       "netdoctor.container.bridged.fix",
-      "Run the container with host networking, or set PS5UPLOAD_PKG_HOST_IP to the host's LAN address and publish port 19113.",
+      "Set PS5UPLOAD_PKG_HOST_IP to this computer's LAN address (the one the PS5 reaches it at), and make sure the engine's port reaches the container. On Linux, host networking also works.",
     ],
   },
   "container.ok": {

@@ -81,6 +81,7 @@ import {
 import { MicBarButton } from "./MicControl";
 import { fitName, PlayMenu, VolumeSlider } from "./PlayMenu";
 import { rpBrowserAdvice } from "./browserAdvice";
+import { InsecurePageHint } from "./InsecurePageHint";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
@@ -1949,6 +1950,7 @@ export function StreamPanel({
         </Callout>
       )}
 
+      {!running && <InsecurePageHint />}
       {!running && browserAdvice && (
         <div data-testid="rp-browser-advice">
         <Callout

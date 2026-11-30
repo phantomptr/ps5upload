@@ -6562,7 +6562,7 @@ fn guard(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
         headers,
         crate::pkg_install::parse_allow_ips_env(),
     ))
-    .then(crate::vinput_api::host_not_local)
+    .then(|| crate::host_guard::not_admitted(headers))
 }
 
 /// What the host's request says about how guests reach this engine.
@@ -6984,6 +6984,42 @@ pub async fn routes(
 pub struct AddrBody {
     #[serde(alias = "console", alias = "host")]
     addr: String,
+    /// `POST /api/join/open` only: "Create a Play Room"'s choices (other routes ignore it).
+    #[serde(default)]
+    room: Option<serde_json::Value>,
+}
+
+/// The room choices of an open, as a room change for `addr` (None: none sent). A `room` that is
+/// not a room change is 400 `bad`, as `/api/join/room` answers it.
+#[allow(clippy::result_large_err)]
+fn open_choices(b: &AddrBody) -> Result<Option<room_api::RoomBody>, Response> {
+    let Some(serde_json::Value::Object(o)) = &b.room else {
+        return match &b.room {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(_) => Err(bad(StatusCode::BAD_REQUEST, "bad")),
+        };
+    };
+    let mut o = o.clone();
+    o.insert("addr".into(), b.addr.clone().into());
+    serde_json::from_value(serde_json::Value::Object(o))
+        .map(Some)
+        .map_err(|_| bad(StatusCode::BAD_REQUEST, "bad"))
+}
+
+/// The choices that need the room open (`game`, `lock`), applied once it is.
+fn open_only_choices(b: &AddrBody) -> Option<room_api::RoomBody> {
+    let o = b.room.as_ref()?.as_object()?;
+    let mut only = serde_json::Map::new();
+    for k in ["game", "lock"] {
+        if let Some(v) = o.get(k) {
+            only.insert(k.into(), v.clone());
+        }
+    }
+    if only.is_empty() {
+        return None;
+    }
+    only.insert("addr".into(), b.addr.clone().into());
+    serde_json::from_value(serde_json::Value::Object(only)).ok()
 }
 
 /// The host's request: how guests reach this engine now.
@@ -7031,7 +7067,7 @@ fn not_playing(asked: &str) -> Response {
     (StatusCode::CONFLICT, Json(v)).into_response()
 }
 
-/// `POST /api/join/open {addr}`: open Play Together for the session being played on `addr`,
+/// `POST /api/join/open {addr, room?}`: open Play Together for the session being played on `addr`,
 /// with an invite ready (409 `not_playing` when none runs, with what the engine found instead:
 /// `asked`, `streaming` (the console it is streaming, or null) and `stopping`; 409 `old_helper`
 /// when the helper has
@@ -7041,6 +7077,12 @@ fn not_playing(asked: &str) -> Response {
 /// so the panel opened again before the new session is up gets that party, not `not_playing`.
 /// (Nearby apps learn of it from the host app's mesh presence, which the app publishes from
 /// `GET /api/join`.)
+///
+/// `room` (13.0.12): the choices of "Create a Play Room", as `POST /api/join/room` takes them
+/// (`addr` is this body's). They are checked and kept before the room opens, so a room made
+/// Public opens Public; a refusal answers as `/api/join/room` would and opens nothing. Before,
+/// they were dropped: every new room opened with the last room's settings (Private by default),
+/// and a room the host made Public never reached the Rooms list.
 pub async fn open(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
@@ -7049,9 +7091,26 @@ pub async fn open(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
+    let choices = match open_choices(&b) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    // Only once a stream runs: until then the answer is not_playing, and the client asks again.
+    let playing = session_of(&b.addr).is_some() || with_party(&host_key(&b.addr), |_| ()).is_some();
+    if let (Some(c), true) = (choices, playing) {
+        match tokio::task::spawn_blocking(move || room_api::apply_room(&c)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(resp)) => return *resp,
+            Err(_) => return bad(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+        }
+    }
     match open_party(&b.addr).await {
         Ok(()) => {
             touch_reach(&b.addr, &headers);
+            // What belongs to the open room only (the game picked before playing, the lock).
+            if let Some(only) = open_only_choices(&b) {
+                let _ = tokio::task::spawn_blocking(move || room_api::apply_room(&only)).await;
+            }
             Json(state_json(&b.addr)).into_response()
         }
         Err(OpenErr::NotPlaying) => not_playing(&b.addr),
@@ -12401,6 +12460,7 @@ mod tests {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await;
@@ -12413,6 +12473,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -12600,6 +12661,7 @@ mod tests {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await;
@@ -12719,6 +12781,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -12806,6 +12869,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -12910,6 +12974,7 @@ mod tests {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await;
@@ -12924,6 +12989,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -12961,6 +13027,7 @@ mod tests {
             h,
             Json(AddrBody {
                 addr: "10.77.0.250:9295".into(),
+                room: None,
             }),
         )
         .await;
@@ -13178,6 +13245,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -13314,6 +13382,7 @@ mod tests {
                 h,
                 Json(AddrBody {
                     addr: console.into(),
+                    room: None,
                 }),
             )
             .await,
@@ -13439,6 +13508,7 @@ mod tests {
                     h,
                     Json(AddrBody {
                         addr: console.into(),
+                        room: None,
                     }),
                 )
                 .await,

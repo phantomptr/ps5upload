@@ -190,13 +190,16 @@ pub(crate) fn container_address_check(
             "container_address",
             "Engine address for the PS5 (container)",
             CheckStatus::Fail,
-            "This engine runs in a container on a bridge network and no address is pinned, so \
-             the PS5 is handed a container address it cannot reach.",
+            "This engine runs in a container that sees only its own address (a bridge \
+             network, or Docker Desktop on a Mac or Windows, even with host networking), and no \
+             address is pinned, so the PS5 is handed an address it cannot reach.",
         )
-        .with_remedy(
-            "Run the container with host networking, or set PS5UPLOAD_PKG_HOST_IP to the \
-             host's LAN address and publish port 19113.",
-        )
+        .with_remedy(format!(
+            "Set PS5UPLOAD_PKG_HOST_IP to this computer's LAN address (the one the PS5 and your \
+             phone reach it at, such as 192.168.1.20), and make sure port {} reaches the \
+             container. On Linux, host networking also works.",
+            engine_port()
+        ))
     } else {
         check(
             "container_address",
@@ -205,6 +208,14 @@ pub(crate) fn container_address_check(
             "This engine runs in a container and gives the PS5 a LAN address.",
         )
     })
+}
+
+/// The port this engine listens on (`PS5UPLOAD_ENGINE_PORT`, 19113 by default).
+fn engine_port() -> u16 {
+    std::env::var("PS5UPLOAD_ENGINE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(19113)
 }
 
 /// Middle of the measured reply times, in milliseconds. `None` when nothing was measured.

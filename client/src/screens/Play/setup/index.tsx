@@ -23,6 +23,7 @@ import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
 import { usePlaySetup } from "./usePlaySetup";
+import { InsecurePageHint } from "../InsecurePageHint";
 
 /** A step's failure in the app's own words (shown as it is, not read as a console error). */
 class SetupStepError extends Error {}
@@ -440,16 +441,9 @@ export default function PlaySetupScreen() {
         )}
         right={<TvHomeButton />}
       />
-      {/* Before anyone pairs a console for nothing: a browser cannot decode video on this page. */}
-      {typeof window !== "undefined" && window.isSecureContext === false && (
-        <Callout tone="warn" title={tr("rp_no_webcodecs", undefined, "This browser cannot play a stream")}>
-          {tr(
-            "play_setup_needs_https",
-            undefined,
-            "This page came over plain http, so Play cannot show video here. Browsers only decode video on https or on the computer running the engine. Open it through https (see REVERSE_PROXY.md), or use the desktop app.",
-          )}
-        </Callout>
-      )}
+      {/* Before anyone pairs a console: on plain http the browser hides controllers from the page
+          and keeps its best video path for secure pages (the stream still plays, the simpler way). */}
+      <InsecurePageHint />
       <div className="surface-panel space-y-4 p-5" data-testid="play-setup">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-sm">

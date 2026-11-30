@@ -222,7 +222,7 @@ pub async fn frame(
     Query(q): Query<FrameQuery>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     let ffmpeg = ffmpeg_tool::find();
     frame_with(peer.ip(), super::live(), q, ffmpeg).await
@@ -636,7 +636,7 @@ pub async fn input(
     Json(r): Json<InputReq>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     input_for(peer.ip(), super::live(), r)
 }
@@ -707,7 +707,7 @@ pub async fn picture(
     Json(r): Json<PictureReq>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     picture_for(peer.ip(), super::live(), r)
 }
@@ -740,7 +740,7 @@ pub async fn release(
     Json(r): Json<ReleaseReq>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     release_for(peer.ip(), super::live(), r)
 }

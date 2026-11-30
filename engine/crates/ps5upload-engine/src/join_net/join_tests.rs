@@ -30,6 +30,7 @@ async fn open_party(console: &str) -> serde_json::Value {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await,
