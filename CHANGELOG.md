@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.13
 
 - **USB Ethernet adapter: back to 8 receive buffers, which was more reliable (#986).** 13.0.12 kept 32 buffers ready for incoming data. On a 10G adapter the buffers then never ran out, but uploads were no faster, and more of them stopped part way through the adapter and finished over the PS5's own port. The driver keeps 8 again, as in 13.0.11. The new figures in the bug report stay. Send the helper again after updating. Not tested on a PS5 with an adapter.
 - **Saves backed up to USB can be restored after a factory reset.** A reset gives you a new user and account on the PS5, and **Restore from USB** only looked for backups of the current user, so it found none and said nothing. Save Data now has **Restore from a USB backup…**: it lists every backup on the drive, for every game and user, and marks those made by an account this PS5 no longer has as **From another account**. Pick one, pick the user to restore it to, and the save becomes that user's, even if they have no save of the game yet. If that user already has a save of the game, you are asked before it is replaced, and it is backed up first. The backup on the USB drive is never changed. **Restore from USB** on a game that has no backup of its own now opens this list for that game. The user must have saved any PS5 game once. Not yet tried on a PS5.
