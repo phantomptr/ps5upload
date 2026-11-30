@@ -244,6 +244,25 @@ static void watch_for_exit(int kq, pid_t pid) {
     (void)kevent(kq, &exit_event, 1, NULL, 0, NULL);
 }
 
+/* ShadowMount+ runs and its config.ini turns game libraries off (fakelib_overlay_paths.h, #1018).
+ * Only while it runs: a config left behind by one the player no longer uses says nothing. */
+#define SMP_CONFIG "/data/shadowmount/config.ini"
+static int smp_turned_fakelib_off(void) {
+    if (proc_find_pid_by_name("shadowmountplus.elf") <= 0) return 0;
+    FILE *f = fopen(SMP_CONFIG, "r");
+    if (!f) return 0;
+    char *text = malloc(64 * 1024 + 1);
+    int off = 0;
+    if (text) {
+        size_t n = fread(text, 1, 64 * 1024, f);
+        text[n] = '\0';
+        off = fakelib_overlay_smp_fakelib_off(text);
+        free(text);
+    }
+    fclose(f);
+    return off;
+}
+
 static void handle_exec(int kq, pid_t pid) {
     app_info_t info;
     char title_id[10];
@@ -279,11 +298,29 @@ static void handle_exec(int kq, pid_t pid) {
         watch_for_exit(kq, pid);
         return;
     }
-    if (mount_overlay(source, target) != 0) {
-        set_state("error", title_id, strerror(errno));
+    /* The player turned game libraries off in ShadowMount+: leave them off (#1018). Logged once
+     * per game process (a launch execs more than once). */
+    if (smp_turned_fakelib_off()) {
+        static pid_t told;
+        if (told != pid) {
+            fprintf(stderr, "[fakelib] %s: ShadowMount+ has game libraries (fakelib) turned off in %s; "
+                            "not mounting %s\n", title_id, SMP_CONFIG, source);
+            told = pid;
+        }
+        set_state("blocked", title_id, "ShadowMount+ has game libraries (fakelib) turned off");
         watch_for_exit(kq, pid);
         return;
     }
+    if (mount_overlay(source, target) != 0) {
+        int err = errno;
+        fprintf(stderr, "[fakelib] %s: mounting %s on %s failed (errno %d)\n", title_id, source, target, err);
+        set_state("error", title_id, strerror(err));
+        watch_for_exit(kq, pid);
+        return;
+    }
+    /* Said in the log: a game that misbehaves only while the helper runs starts with these. */
+    fprintf(stderr, "[fakelib] %s: mounted the game's %s over its system libraries (pid %d)\n", title_id,
+            source, (int)pid);
     pthread_mutex_lock(&g_overlay.mutex);
     snprintf(g_overlay.mounted_on, sizeof(g_overlay.mounted_on), "%s", target);
     g_overlay.mounted_pid = pid;
