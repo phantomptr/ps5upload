@@ -1,7 +1,9 @@
 /* The USB adapter daemon's receive depth (payload/usbnet/vendor.c, #986), on the host, with a fake
  * console USB layer behind ioctl() and poll():
- *   - serving asks for every receive transfer vnd_open set up, and a console that takes them all
- *     has all of them waiting for the chip;
+ *   - serving (main.c's VND_RX_SERVING) keeps eight waiting, as up to 13.0.11, even on a console
+ *     that would take all 32: 13.0.12's 32 made uploads through the adapter end early;
+ *   - asked for every receive transfer vnd_open set up, a console that takes them all has all of
+ *     them waiting for the chip;
  *   - a console that refuses one more past the eight that ran before: the depth stays at what it
  *     took, said once, the adapter is not counted as lost, and no further starts are tried;
  *   - a bulk IN that comes back failed with the deeper ring: back to eight;
@@ -158,9 +160,9 @@ static void reset(int take) {
     memset(&g_perf, 0, sizeof g_perf);
 }
 
-static int run_up(int take) {
+static int run_up_at(int take, int depth) {
     static const struct vnd_hooks hooks = {no_frames};
-    static const struct vnd_settings serving = {VND_MAX_RX, 1, VND_TX_BYTES};
+    const struct vnd_settings serving = {depth, 1, VND_TX_BYTES};
     reset(take);
     if (vnd_open(3, RTL_8159, 1, 2, &hooks) != 0 || vnd_start() != 0) return -1;
     settle();
@@ -168,6 +170,23 @@ static int run_up(int take) {
     vnd_configure(&serving);
     settle();
     return 0;
+}
+
+static int run_up(int take) {
+    return run_up_at(take, VND_MAX_RX);
+}
+
+static void test_serving_depth(void) {
+    printf("serving's depth on a console that would take every receive transfer\n");
+    check(VND_RX_SERVING == 8 && VND_RX_SERVING == VND_RX_SAFE, "serving asks for eight, as up to 13.0.11");
+    check(run_up_at(VND_MAX_RX, VND_RX_SERVING) == 0, "opens, starts with eight");
+    check(locked_read(&g_pending) == 8 && g_perf.rx_depth == 8, "eight waiting for the chip, not 32");
+    fail_one(0); /* status 0: one comes back fine */
+    settle();
+    check(locked_read(&g_pending) == 8, "a transfer that came back is started again: still eight, never more");
+    check(locked_read(&g_refusals) == 0 && !said("receive transfers:") && !vnd_gone(), "no refusal, no fallback, nothing said");
+    vnd_close();
+    check(!adapter_gone, "the adapter is not counted as lost");
 }
 
 static void test_rule(void) {
@@ -184,9 +203,9 @@ static void test_rule(void) {
 }
 
 static void test_all_taken(void) {
-    printf("a console that takes every receive transfer\n");
+    printf("a deeper ring (32) on a console that takes every receive transfer\n");
     check(run_up(VND_MAX_RX) == 0, "opens, starts with eight");
-    check(locked_read(&g_pending) == VND_MAX_RX, "serving: all 32 waiting for the chip");
+    check(locked_read(&g_pending) == VND_MAX_RX, "asked for 32: all 32 waiting for the chip");
     check(g_perf.rx_depth == VND_MAX_RX && !said("receive transfers:") && !vnd_gone(), "no fallback, nothing said");
     fail_one(5);
     settle();
@@ -200,9 +219,9 @@ static void test_all_taken(void) {
 
 static void test_refused(void) {
     int refusals;
-    printf("a console that takes twelve\n");
+    printf("a deeper ring (32) on a console that takes twelve\n");
     check(run_up(12) == 0, "opens, starts with eight");
-    check(locked_read(&g_pending) == 12, "serving: the twelve it took are waiting");
+    check(locked_read(&g_pending) == 12, "asked for 32: the twelve it took are waiting");
     check(said("receive transfers: one more was refused with 12 waiting, 12 from now on (was 32)") == 1 &&
               g_perf.rx_depth == 12,
           "the depth stays at twelve, said once");
@@ -216,6 +235,7 @@ static void test_refused(void) {
 
 int main(void) {
     test_rule();
+    test_serving_depth();
     test_all_taken();
     test_refused();
     if (failures) {

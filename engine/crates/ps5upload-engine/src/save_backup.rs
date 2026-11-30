@@ -2116,20 +2116,75 @@ pub(crate) fn restore_zip_any_user(
     let _op = save_op(&[host]);
     match restore_zip(host, title_id, zip, save_path, user_id) {
         Err(e) if e == OTHER_USER_ERROR || e == OTHER_CONSOLE_ERROR => {
-            let file = backup_file_name(zip, title_id);
-            let live = match beside {
-                Some(dir) => crate::save_copy::Live::keeping_in(host, dir),
-                None => crate::save_copy::Live::new(host),
-            };
-            crate::log_info!(
-                "save backup: {file} is another user's; restoring it into {user_id:08x}'s save"
-            );
-            crate::save_copy::restore_to_user(&live, title_id, &file, zip, user_id)
-                .map(|_| ())
-                .map_err(|e| e.msg)
+            let from = backup_user(zip, title_id);
+            restore_made_theirs(host, title_id, zip, from, user_id, beside)
         }
         r => r,
     }
+}
+
+/// Puts the backup `zip` into `user_id`'s save of `title_id` and makes it theirs (their account
+/// and user ID written into it, its row in their save database), the way Restore to another user
+/// does: for a backup of another user (`from`: whose it is, when known) or one going to a user
+/// with no save of the game.
+fn restore_made_theirs(
+    host: &str,
+    title_id: &str,
+    zip: &Path,
+    from: Option<u32>,
+    user_id: u32,
+    beside: Option<PathBuf>,
+) -> Result<(), String> {
+    let file = backup_file_name(zip, title_id, from);
+    let live = match beside {
+        Some(dir) => crate::save_copy::Live::keeping_in(host, dir),
+        None => crate::save_copy::Live::new(host),
+    };
+    crate::log_info!("save backup: restoring {file} into {user_id:08x}'s save, made theirs");
+    crate::save_copy::restore_backup_into(&live, title_id, &file, zip, user_id)
+        .map(|_| ())
+        .map_err(|e| e.msg)
+}
+
+/// Whether a backup put into `to_user`'s save must be made theirs rather than put in as it is.
+/// `owner`: whose save it is, from the zip's note or file name, else from where the caller found
+/// it (a USB backup's folder is named after the user). Made theirs: one of another user (a
+/// factory reset gives the same person a new user ID and account), and any going to a user with
+/// no save of the game, which the console only lists once it is in their save database. An
+/// emulator's save is plain files and always goes in as it is.
+pub(crate) fn must_make_theirs(
+    owner: Option<u32>,
+    to_user: u32,
+    emulator: bool,
+    target_has_save: bool,
+) -> bool {
+    !emulator && (!target_has_save || owner.is_some_and(|o| o != to_user))
+}
+
+/// `POST /api/save-backup/restore-file` with whose backup it is known to the caller (`from_user`,
+/// from a USB backup's folder): see [`must_make_theirs`]. Otherwise as [`restore_zip_any_user`].
+pub(crate) fn restore_file(
+    host: &str,
+    title_id: &str,
+    zip: &Path,
+    save_path: &str,
+    user_id: u32,
+    from_user: Option<u32>,
+    beside: Option<PathBuf>,
+) -> Result<(), String> {
+    let _op = save_op(&[host]);
+    let emulator = save_writer(save_path, title_id, user_id)?
+        .emulator
+        .is_some();
+    if !emulator {
+        let owner = backup_user(zip, title_id).or(from_user);
+        let has_save = list_saves(host)?.iter().any(|e| e.path == save_path);
+        if must_make_theirs(owner, user_id, emulator, has_save) {
+            // The game running or a save open is refused there before anything changes.
+            return restore_made_theirs(host, title_id, zip, owner, user_id, beside);
+        }
+    }
+    restore_zip_any_user(host, title_id, zip, save_path, user_id, beside)
 }
 
 /// Whether `zip` is a save backup this app made (its comment says so; from 10.6.0).
@@ -2915,14 +2970,19 @@ pub struct RestoreFileBody {
     pub title_id: String,
     /// The backup `.zip` on this computer.
     pub zip: String,
-    /// The save folder on the console (from the saves list).
+    /// The save folder on the console: the save's own from the saves list, or, for a user with
+    /// no save of the game yet, where theirs goes (`/user/home/<8 hex>/savedata_prospero/<TITLE>`).
     pub save_path: String,
     pub user_id: u32,
+    /// Whose save the backup is, when the caller knows and the zip may not say: a USB backup's
+    /// folder is named after the user (`<name>-<8 hex>`). An older app leaves it out.
+    #[serde(default)]
+    pub from_user: Option<u32>,
 }
 
-/// A backup's name as `restore_to_user` wants it: its own, or one built from the user it notes when
-/// the file was renamed.
-fn backup_file_name(zip: &Path, title_id: &str) -> String {
+/// A backup's name as `restore_to_user` wants it: its own, or one built from the user whose it is
+/// (`from`; 0 when nobody knows) when the file was renamed or is a USB backup's `<TITLE>.zip`.
+fn backup_file_name(zip: &Path, title_id: &str, from: Option<u32>) -> String {
     let own = zip
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
@@ -2930,10 +2990,7 @@ fn backup_file_name(zip: &Path, title_id: &str) -> String {
     if parse_backup_name(title_id, &own).is_some() && plain(&own) {
         return own;
     }
-    format!(
-        "{title_id}_user{:08x}_restored.zip",
-        backup_user(zip, title_id).unwrap_or(0)
-    )
+    format!("{title_id}_user{:08x}_restored.zip", from.unwrap_or(0))
 }
 
 /// `POST /api/save-backup/restore-file` — puts a backup `.zip` from this computer back, with the
@@ -2951,7 +3008,15 @@ pub async fn post_restore_file(Json(b): Json<RestoreFileBody>) -> Response {
         let host = b.addr.trim();
         let title_id = b.title_id.trim().to_ascii_uppercase();
         let beside = zip.parent().map(|d| d.join("before-restore"));
-        restore_zip_any_user(host, &title_id, &zip, b.save_path.trim(), b.user_id, beside)
+        restore_file(
+            host,
+            &title_id,
+            &zip,
+            b.save_path.trim(),
+            b.user_id,
+            b.from_user,
+            beside,
+        )
     })
     .await;
     match r {
@@ -3203,6 +3268,64 @@ mod tests {
             post_restore_file(Json(body)).await.status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    /// After a factory reset the same person is a new user with a new account: a backup of the old
+    /// user (named by its note, its file name or the USB folder it was found in) is made the
+    /// chosen user's, and so is any backup going to a user with no save of the game. An
+    /// emulator's save is plain files and goes in as it is.
+    #[test]
+    fn a_backup_of_a_user_gone_after_a_reset_is_made_the_new_users() {
+        const OLD: u32 = 0x1e24_b13c;
+        const NEW: u32 = 0x150c_71a1;
+        // Another user's, with or without a save of the game there.
+        assert!(must_make_theirs(Some(OLD), NEW, false, true));
+        assert!(must_make_theirs(Some(OLD), NEW, false, false));
+        // Their own, into their own save: as it is (the plain restore).
+        assert!(!must_make_theirs(Some(NEW), NEW, false, true));
+        // Not known whose: as it is into a save, made theirs where there is none.
+        assert!(!must_make_theirs(None, NEW, false, true));
+        assert!(must_make_theirs(None, NEW, false, false));
+        // An emulator's save never.
+        assert!(!must_make_theirs(Some(OLD), NEW, true, false));
+    }
+
+    /// A USB backup is `<TITLE>.zip` in a folder named after the user: the name handed on says
+    /// whose it is; a backup's own name is kept.
+    #[test]
+    fn a_usb_backup_is_named_after_the_user_its_folder_names() {
+        let usb = Path::new("/tmp/x/PPSA01234.zip");
+        assert_eq!(
+            backup_file_name(usb, "PPSA01234", Some(0x1e24_b13c)),
+            "PPSA01234_user1e24b13c_restored.zip"
+        );
+        assert_eq!(
+            backup_file_name(usb, "PPSA01234", None),
+            "PPSA01234_user00000000_restored.zip"
+        );
+        let own = Path::new("/tmp/x/PPSA01234_user100000aa_2026-10-24_101500.zip");
+        assert_eq!(
+            backup_file_name(own, "PPSA01234", Some(0x1e24_b13c)),
+            "PPSA01234_user100000aa_2026-10-24_101500.zip"
+        );
+    }
+
+    /// The app sends whose a USB backup is; an older app does not, and its request still reads.
+    #[test]
+    fn a_restore_file_request_may_say_whose_backup_it_is() {
+        let base = json!({
+            "addr": "192.0.2.1",
+            "title_id": "PPSA01234",
+            "zip": "/x/PPSA01234.zip",
+            "save_path": "/user/home/150c71a1/savedata_prospero/PPSA01234",
+            "user_id": 0x150c_71a1u32,
+        });
+        let old: RestoreFileBody = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(old.from_user, None);
+        let mut with = base;
+        with["from_user"] = json!(0x1e24_b13cu32);
+        let new: RestoreFileBody = serde_json::from_value(with).unwrap();
+        assert_eq!(new.from_user, Some(0x1e24_b13c));
     }
 
     /// A backup says whose save it is; one of another user's is refused, unknown never.

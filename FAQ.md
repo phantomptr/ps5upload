@@ -805,6 +805,18 @@ back. **Restore to another user…** puts a backup into another account's save o
 same PS5 instead (that account must have a save of the game; its current save is backed up
 first).
 
+**Q: Restoring saves after a factory reset**
+After a reset you sign in as a new user with a new account, so your old backups belong to a user
+the PS5 no longer has. Before restoring, sign in on the PS5, start any PS5 game once and save, then
+close it. Plug in the USB drive with your backups, open **Save Data** and press **Restore from a
+USB backup…**. Every backup on the drive is listed, by game and date; yours show as **From another
+account** with the name you had. Press **Restore to…** on the one you want and pick your user. The
+save is made yours (your user and account are written into it), even for a game you haven't
+played since the reset. If you already have a save of that game, you are asked first, and it is
+backed up before it is replaced. The backup on the drive is never changed or deleted. Close the
+game before you restore. Backups in a folder on your computer or on a server are listed under the
+game's save once you have one, and **Restore to another user…** works the same way there.
+
 The saves of ProsperoEden, the Switch emulator (PPSA99008, or PPSA99016 for "ProsperoEden
 (Mirror)" on ProsperoStore), are backed up too, locally and to a server, and "after a game
 closes" means after ProsperoEden closes. Each game's save of each

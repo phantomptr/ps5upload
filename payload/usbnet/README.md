@@ -183,6 +183,22 @@ dropped, a full buffer pool). Next suspects if it does not help: one bulk OUT at
 ACKs (2,755 a second here, which delays them and makes the sender burstier) and lwIP's buffer pool
 (4,096 buffers of 1,600 bytes, about 680 large frames, against three lanes' 2 MiB windows).
 
+What the third report (13.0.12, same adapter and setup) said, and why serving is back at eight
+(`VND_RX_SERVING`, 13.0.13): with 32 pending the ring never ran dry (29.5 to 29.9 of 32 still waiting
+each time a batch came back, "none" 0 times a second), yet the speed stayed at 190 to 225 MB/s, the
+chip still counted missed frames (3,500 to 27,063 a run), and lwIP now dropped 0.9 to 3.5 received
+frames a second for want of a buffer. The USB side was clean in every run: no failed transfer, no
+start or completion error, no fallback. What changed for the user: an upload through the adapter
+ended part way (the helper closed the session's lanes: "write to the console failed, errno 32" in
+this log, "the session ended" in the engine's, then the silent move to the console's own port) in
+3 of the 7 uploads in the report's logs (2 more were cancelled by hand), against 3 of 29 with eight
+in the same logs (7 cancelled by hand). The same ending happened
+with eight, so eight is not the whole fix; what makes the helper close the session is not in these
+logs (its AVA1 server does not say why a session ends). So the ring was not the cap, and missed
+frames come from somewhere other than a ring with nothing waiting. Still open: what the chip's
+missed counter stands for here, lwIP's buffer pool against three 2 MiB windows, and the single
+bulk OUT for the ACKs.
+
 Left out of the reference on purpose: its web file manager, NAS client, PKG install, port forwarding
 for other payloads' ports, FTP rewriting, and its own fallback page (PS5Upload has all of these
 already, on the console's network).

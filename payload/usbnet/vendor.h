@@ -10,9 +10,14 @@
 #include "rtl.h"
 
 #define VND_MAX_RX 32                   /* bulk IN transfers that can be pending */
-/* The receive depth that ran on consoles first (eight, the reference's). Serving now asks for all
- * VND_MAX_RX (#986); if the console refuses one more, the depth falls back (vnd_rx_depth_after_refusal). */
+/* The receive depth that ran on consoles first (eight, the reference's). A depth above it falls back
+ * if the console refuses one more (vnd_rx_depth_after_refusal). */
 #define VND_RX_SAFE 8
+/* The depth serving asks for (main.c): eight. 13.0.12 asked for all VND_MAX_RX; on the tester's
+ * RTL8159 the ring then never ran dry, but the speed stayed the same, the chip still counted
+ * missed frames, lwIP dropped frames for want of buffers, and uploads through the adapter ended
+ * early several times as often (#986, third report). */
+#define VND_RX_SERVING VND_RX_SAFE
 #define VND_MAX_QUEUE 4                 /* bulk OUT transfers that can be in flight */
 #define VND_RX_BYTES (48 * 1024)        /* Linux's rx_buf_sz for this chip */
 #define VND_TX_BYTES (60 * 1024)

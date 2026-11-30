@@ -105,3 +105,114 @@ export async function latestUsbBackup(
   const legacy = top.filter((n) => TIMESTAMP.test(n)).sort();
   return legacy.length ? legacy[legacy.length - 1] : null;
 }
+
+/** A user folder's name under `<base>/<title_id>/`: `<name>-<uid hex>` or just `<uid hex>`. */
+export function parseUsbUserDir(dir: string): { hex: string; name: string | null } | null {
+  const m = /^(?:(.*)-)?([0-9a-fA-F]{8})$/.exec(dir);
+  if (!m) return null;
+  const name = m[1]?.trim();
+  return { hex: m[2].toLowerCase(), name: name ? name : null };
+}
+
+/** A backup found on the USB drive: `<base>/<titleId>/<rel>/<titleId>.zip`. */
+export interface UsbBackup {
+  titleId: string;
+  /** Relative to `<base>/<titleId>/`: `<user dir>/<stamp>`, or `<stamp>` for one made before
+   *  backups had a folder per user. */
+  rel: string;
+  stamp: string;
+  /** The hex id of the user whose save it is, from its folder; null when nothing says. */
+  ownerHex: string | null;
+  /** The name that user had when the backup was made, from its folder. */
+  ownerName: string | null;
+}
+
+/** A title folder's name: four capitals and five digits (PPSA01234, CUSA01234). */
+const TITLE_DIR = /^[A-Z]{4}\d{5}$/;
+
+/**
+ * Every backup on the USB drive, of every game and every user, newest first within a game.
+ *
+ * `listDir(rel)` lists folder names under `<base>/<rel>` ("" = the base). Nothing here is
+ * filtered by the users the console has now: after a factory reset every user has a new id, so a
+ * backup's user is often one this console no longer has, and it still has to be found.
+ * `titleId` limits the search to one game.
+ */
+export async function listUsbBackups(
+  listDir: (rel: string) => Promise<string[]>,
+  titleId?: string,
+): Promise<UsbBackup[]> {
+  const titles = titleId ? [titleId] : (await listDir("")).filter((n) => TITLE_DIR.test(n)).sort();
+  const out: UsbBackup[] = [];
+  for (const t of titles) {
+    const found: UsbBackup[] = [];
+    for (const n of await listDir(t)) {
+      if (TIMESTAMP.test(n)) {
+        found.push({ titleId: t, rel: n, stamp: n, ownerHex: null, ownerName: null });
+        continue;
+      }
+      const who = parseUsbUserDir(n);
+      if (!who) continue;
+      for (const s of await listDir(`${t}/${n}`)) {
+        if (TIMESTAMP.test(s)) {
+          found.push({ titleId: t, rel: `${n}/${s}`, stamp: s, ownerHex: who.hex, ownerName: who.name });
+        }
+      }
+    }
+    found.sort((a, b) => (a.stamp < b.stamp ? 1 : a.stamp > b.stamp ? -1 : 0));
+    out.push(...found);
+  }
+  return out;
+}
+
+/** Whose a USB backup is, as far as this console can tell: a user it has now, a user it no
+ *  longer has (another account: a factory reset makes new ones), or nobody known. */
+export type UsbBackupOwner =
+  | { kind: "here"; uid: number; name: string | null }
+  | { kind: "other"; hex: string; name: string | null }
+  | { kind: "unknown" };
+
+export function usbBackupOwner(b: UsbBackup, users: readonly ProfileUser[]): UsbBackupOwner {
+  if (!b.ownerHex) return { kind: "unknown" };
+  const u = users.find((x) => userHex(x.uid) === b.ownerHex);
+  return u
+    ? { kind: "here", uid: u.uid, name: userName(u.uid, users) ?? b.ownerName }
+    : { kind: "other", hex: b.ownerHex, name: b.ownerName };
+}
+
+/** Where `uid`'s save of `titleId` goes when they have none yet. */
+export function newSavePath(uid: number, titleId: string): string {
+  const dir = titleId.toUpperCase().startsWith("CUSA") ? "savedata" : "savedata_prospero";
+  return `/user/home/${userHex(uid)}/${dir}/${titleId}`;
+}
+
+/** A user a USB backup can be restored to, with their save of the game if they have one. */
+export interface UsbRestoreTarget {
+  uid: number;
+  name: string | null;
+  save: SaveEntry | null;
+}
+
+/** The users a USB backup can be restored to: every local user (and any other owner of a save,
+ *  should the profile list miss one), each with their save of the game if they have one; those
+ *  with one first. Unlike Copy to another user, the backup's own user is a target too. */
+export function usbRestoreTargets(
+  users: readonly ProfileUser[],
+  saves: readonly SaveEntry[],
+  titleId: string,
+): UsbRestoreTarget[] {
+  const title = titleId.toUpperCase();
+  const onConsole = (s: SaveEntry) => s.kind === "ps5" || s.kind === "ps4";
+  const seen = new Map<string, UsbRestoreTarget>();
+  const add = (uid: number) => {
+    const hex = userHex(uid);
+    if (hex === "00000000" || seen.has(hex)) return;
+    const save =
+      saves.find((s) => onConsole(s) && userHex(s.user_id) === hex && s.title_id.toUpperCase() === title) ?? null;
+    seen.set(hex, { uid, name: userName(uid, users), save });
+  };
+  for (const u of users) add(u.uid);
+  for (const s of saves) if (onConsole(s)) add(s.user_id);
+  const all = [...seen.values()];
+  return [...all.filter((t) => t.save), ...all.filter((t) => !t.save)];
+}

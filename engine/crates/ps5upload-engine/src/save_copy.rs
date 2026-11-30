@@ -1101,6 +1101,24 @@ pub fn restore_to_user(
     put_backup(c, &title_id, file, zip, to_user)
 }
 
+/// `restore_to_user` for a backup whose owner is not asked: one from a user this console no
+/// longer has (a factory reset gives every user a new ID and account), one that does not say
+/// whose it is, or one going to a user with no save of the game, which only becomes theirs once
+/// it is made theirs (`restore_owned`). `file` names the backup in what is done.
+pub(crate) fn restore_backup_into(
+    c: &dyn Console,
+    title_id: &str,
+    file: &str,
+    zip: &Path,
+    to_user: u32,
+) -> Result<Done, Failed> {
+    let title_id = title_id.trim().to_ascii_uppercase();
+    if !plain(&title_id) || !plain(file) || !file.ends_with(".zip") {
+        return Err("unexpected backup name".into());
+    }
+    put_backup(c, &title_id, file, zip, to_user)
+}
+
 /// `restore_to_user` once the backup is known to be another user's (`title_id` checked
 /// already); `file` names the backup in what is done.
 fn put_backup(
@@ -3161,6 +3179,42 @@ mod tests {
                 format!("owner {}/{MAIN}", folder(B)),
             ]
         );
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// After a factory reset: the backup is of a user the console no longer has (A), the only user
+    /// now (B) has no save of the game. Its images go into B's folder whole and are made B's.
+    /// The same backup restored to the user it came from, with no save of the game there, is
+    /// made theirs too (Restore to another user refuses that one).
+    #[test]
+    fn a_backup_from_before_a_reset_becomes_the_new_users_save() {
+        let tmp = make_temp_dir("restoretest").unwrap();
+        let zip = backup_zip(&tmp, &[MAIN, STAR]);
+        // A USB backup's name, built from its folder's user.
+        let file = format!("{T}_user{A:08x}_restored.zip");
+        let c = Fake {
+            saves: vec![],
+            owner: true,
+            ..Fake::both(&[MAIN, STAR])
+        };
+        let done = restore_backup_into(&c, T, &file, &zip, B).unwrap();
+        assert_eq!(done.to, folder(B));
+        assert_eq!(
+            c.calls(),
+            vec![
+                format!("put_added {}", folder(B)),
+                format!("owner {}/{STAR}", folder(B)),
+                format!("owner {}/{MAIN}", folder(B)),
+            ]
+        );
+        let c = Fake {
+            saves: vec![],
+            owner: true,
+            ..Fake::both(&[MAIN, STAR])
+        };
+        assert!(restore_to_user(&c, T, &file, &zip, A).is_err());
+        assert!(restore_backup_into(&c, T, &file, &zip, A).is_ok());
+        assert!(c.calls().contains(&format!("owner {}/{MAIN}", folder(A))));
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 

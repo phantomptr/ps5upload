@@ -65,12 +65,17 @@ import {
   defaultUserFilter,
   filterSaves,
   latestUsbBackup,
+  listUsbBackups,
+  newSavePath,
   saveOwners,
   usbUserDir,
   userHex,
   userName,
+  type UsbBackup,
+  type UsbRestoreTarget,
   type UserFilter,
 } from "./saveUsers";
+import UsbBackupsDialog from "./UsbBackupsDialog";
 import { beginTask, type TaskHandle } from "../../state/trackTask";
 import { localFs } from "../../api/localFs";
 import { useConnectionStore } from "../../state/connection";
@@ -451,6 +456,8 @@ export default function SavesScreen() {
   const [bulkBackupBusy, setBulkBackupBusy] = useState(false);
   // Same pattern for "Restore all from USB".
   const [bulkRestoreBusy, setBulkRestoreBusy] = useState(false);
+  // Restore from a USB backup: open (every game, or `titleId`'s only), or closed.
+  const [usbPicker, setUsbPicker] = useState<{ titleId?: string } | null>(null);
   const isBusy = useCallback((path: string) => busy.has(path), [busy]);
   const markBusy = useCallback((path: string, on: boolean) => {
     setBusy((prev) => {
@@ -901,7 +908,12 @@ export default function SavesScreen() {
       // throwing so the bulk handler can skip quietly without incrementing
       // the failure count.
       const latestRel = await resolveLatestUsbBackup(addr, base, entry);
-      if (!latestRel) return "no-backup";
+      if (!latestRel) {
+        // None of this user's own: after a factory reset the backups are under the old user's
+        // folder. Show every backup of the game, whoever's, to pick from (not in a bulk run).
+        if (!opts?.skipConfirm) setUsbPicker({ titleId: entry.title_id });
+        return "no-backup";
+      }
       const latest = latestRel.split("/").pop() ?? latestRel;
       const zipName = `${entry.title_id}.zip`;
       const remoteZip = `${base}/${entry.title_id}/${latestRel}/${zipName}`;
@@ -960,6 +972,73 @@ export default function SavesScreen() {
       task?.done();
       if (tempDir) await saveArchiveCleanupTemp(tempDir).catch(() => {});
       markBusy(entry.path, false);
+    }
+  }
+
+  /** Every backup on the USB drive (or one game's), whoever's it is. */
+  const loadUsbBackups = useCallback(
+    async (titleId?: string): Promise<UsbBackup[]> => {
+      if (!host?.trim()) return [];
+      const addr = consoleAddr(host.trim());
+      const base = getSavePath();
+      return listUsbBackups(async (rel) => {
+        // No folder: no backup. Any other failure is not a fact about the backups.
+        const list = await fsListDir(addr, rel ? `${base}/${rel}` : base).catch((e) => {
+          if (isPathMissingError(e)) return [];
+          throw e;
+        });
+        return list.filter((e) => e.kind === "dir").map((e) => e.name);
+      }, titleId);
+    },
+    [host],
+  );
+
+  /**
+   * Restore from a USB backup: puts `b` into `t`'s save of the game, or makes it their save when
+   * they have none. The zip is copied to this computer and handed to the engine, which backs up
+   * the save there first and refuses while the game runs; the backup on the drive stays. A backup
+   * of another user (the folder names whose it is) is made `t`'s.
+   */
+  async function restoreUsbBackup(b: UsbBackup, t: UsbRestoreTarget): Promise<void> {
+    if (!host?.trim()) throw new Error(tr("saves_usb_restore_no_console", undefined, "No PS5 is selected."));
+    const restoreHost = host.trim();
+    const addr = consoleAddr(restoreHost);
+    const base = getSavePath();
+    const savePath = t.save?.path ?? newSavePath(t.uid, b.titleId);
+    const zipName = `${b.titleId}.zip`;
+    const remoteZip = `${base}/${b.titleId}/${b.rel}/${zipName}`;
+    markBusy(savePath, true);
+    let tempDir: string | null = null;
+    const task = beginTask({
+      kind: "save-restore",
+      origin: "saves",
+      label: tr("saves_task_restore_usb", { id: b.titleId }, "Save restore {id} from USB"),
+      consoleId: restoreHost,
+    });
+    try {
+      tempDir = await saveArchiveMakeTemp(b.titleId);
+      const jobId = await startTransferDownload(remoteZip, tempDir, addr, "file");
+      await waitForJob(jobId);
+      await saveBackupApi.restoreFile({
+        addr: hostOf(restoreHost),
+        title_id: b.titleId,
+        zip: `${tempDir}/${zipName}`,
+        save_path: savePath,
+        user_id: t.uid >>> 0,
+        ...(b.ownerHex ? { from_user: parseInt(b.ownerHex, 16) >>> 0 } : {}),
+      });
+      pushNotification(
+        "success",
+        withConsolePrefix(restoreHost, tr("saves_notif_restored_usb", { id: b.titleId }, "Restored {id} from USB")),
+        { body: tr("saves_notif_restored_usb_body", { from: remoteZip, to: savePath }, "Restored from {from} → {to}") },
+      );
+    } catch (e) {
+      task.fail(e);
+      throw e;
+    } finally {
+      task.done();
+      if (tempDir) await saveArchiveCleanupTemp(tempDir).catch(() => {});
+      markBusy(savePath, false);
     }
   }
 
@@ -1179,6 +1258,17 @@ export default function SavesScreen() {
                 >
                   {tr("saves_restore_usb_all", undefined, "Restore all from USB")}
                 </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<History size={12} />}
+                  onClick={() => setUsbPicker({})}
+                  // Also with no saves at all: a factory-reset console has none yet.
+                  disabled={loading || !host?.trim() || payloadStatus !== "up"}
+                  data-testid="saves-usb-restore-pick"
+                >
+                  {tr("saves_usb_restore_open", undefined, "Restore from a USB backup…")}
+                </Button>
               </>
             )}
             <Button
@@ -1321,6 +1411,20 @@ export default function SavesScreen() {
                 setExportOf(null);
                 void doExport(entry, d);
               }}
+            />
+          )}
+          {usbPicker && host?.trim() && (
+            <UsbBackupsDialog
+              base={getSavePath()}
+              titleId={usbPicker.titleId}
+              users={users}
+              saves={allSaves ?? []}
+              gameName={(id) => saveGameName(id, names) ?? id}
+              load={loadUsbBackups}
+              restore={restoreUsbBackup}
+              onShowAll={() => setUsbPicker({})}
+              onClose={() => setUsbPicker(null)}
+              onDone={() => void refresh()}
             />
           )}
           {copyToConsole && host?.trim() && (
