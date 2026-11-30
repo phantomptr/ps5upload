@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { backupAgo, backupKey, stampMs } from "./backupStatus";
+import { backupAgo, backupKey, nowStepText, stampMs } from "./backupStatus";
+
+describe("Back up now's step (#1039)", () => {
+  const tr = (_k: string, vars: Record<string, string> | undefined, fallback: string) =>
+    fallback.replace(/\{(\w+)\}/g, (_m, n: string) => vars?.[n] ?? "");
+  const label = (p: string) => (p.startsWith("/mnt/usb") ? `USB drive (${p})` : `M.2 drive (${p})`);
+  it("says what the button still waits for", () => {
+    expect(nowStepText({ step: "saving" }, tr, label)).toBe("Backing up from the PS5…");
+    expect(nowStepText({ step: "copying", drive: "/mnt/usb0" }, tr, label)).toBe(
+      "Copying the backup to the PS5's USB drive (/mnt/usb0)…",
+    );
+    expect(nowStepText({ step: "checking", drive: "/mnt/ext0" }, tr, label)).toBe(
+      "Checking the copy on the PS5's M.2 drive (/mnt/ext0)…",
+    );
+  });
+  it("says nothing it can't say right", () => {
+    expect(nowStepText(undefined, tr, label)).toBeNull();
+    expect(nowStepText({ step: "copying" }, tr, label)).toBeNull();
+    expect(nowStepText({ step: "tidying", drive: "/mnt/usb0" }, tr, label)).toBeNull();
+  });
+});
 
 describe("Backed up … line", () => {
   const now = Date.UTC(2026, 10, 1, 12, 0, 0);
