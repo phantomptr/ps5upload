@@ -215,7 +215,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
             title: "Check a console's health",
             description: "Runs every health check on a console: the helper, folders it needs, \
                           junk, Remote Play, the clock. Each check says what it found and which \
-                          repair applies; health_fix applies one.",
+                          repair applies; health_fix applies one. It changes one thing: when \
+                          ps5upload's package installer is not running, the scan starts it (every \
+                          install needs it); one serving an install is never replaced.",
             kind: Kind::Read,
             schema: object(json!({ "console": console_optional() }), &[]),
             run: route!(path: "/api/ps5/health/scan", done: "The health checks."),
