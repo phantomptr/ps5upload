@@ -734,7 +734,8 @@ fn build_mode(
         .file_name
         .clone()
         .unwrap_or_else(|| content_id.clone());
-    std::fs::create_dir_all(&request.output_dir)?;
+    std::fs::create_dir_all(&request.output_dir)
+        .map_err(|e| crate::Error::Format(crate::finish::write_error(&request.output_dir, &e)))?;
     let final_path = request.output_dir.join(format!("{stem}.pkg"));
     let partial = request.output_dir.join(format!("{stem}.pkg.partial"));
     if final_path.exists() || partial.exists() {
@@ -755,7 +756,8 @@ fn build_mode(
                 .read(true)
                 .write(true)
                 .create_new(true)
-                .open(&partial)?;
+                .open(&partial)
+                .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
             leftover.0 = Some(partial.clone());
             let mut read_range = |path: &str, offset: u64, len: usize| -> Result<Vec<u8>> {
                 if !sizes.contains_key(path) {
@@ -1001,7 +1003,8 @@ fn build_mode(
                 let mut out = std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .open(&partial)?;
+                    .open(&partial)
+                    .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
                 leftover.0 = Some(partial.clone());
                 out.write_all(&fih)?;
                 out.write_all(&outer.image)?;

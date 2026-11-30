@@ -86,6 +86,53 @@ pub fn kept_message(partial: &Path, target: &Path, e: &dyn std::fmt::Display) ->
     )
 }
 
+/// Whether the engine runs in its Docker image (`PS5UPLOAD_DOCKER=1`).
+fn in_docker() -> bool {
+    std::env::var("PS5UPLOAD_DOCKER").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// What a build says when it can't make its output `path` (or the folder for it): the exact
+/// path, and, for a read-only drive or a folder the engine may not write, what to change. Any
+/// other failure keeps its own text after the path.
+pub fn write_error(path: &Path, e: &io::Error) -> String {
+    write_error_in(path, e, in_docker())
+}
+
+fn write_error_in(path: &Path, e: &io::Error, docker: bool) -> String {
+    // EROFS is 30 on Linux and macOS alike.
+    let read_only = e.kind() == io::ErrorKind::ReadOnlyFilesystem
+        || (cfg!(unix) && e.raw_os_error() == Some(30));
+    let denied = e.kind() == io::ErrorKind::PermissionDenied;
+    if !read_only && !denied {
+        return format!("{}: {e}", path.display());
+    }
+    let why = if read_only {
+        "that folder is on a read-only drive or mount"
+    } else {
+        "the engine is not allowed to write there"
+    };
+    let fix = match (read_only, docker) {
+        (true, true) => {
+            "The folder is mounted into the container read-only (`:ro`, or Access Mode \
+             \"Read Only\" on Unraid): mount it read-write, or choose an Output folder under \
+             /data (not next to the source)"
+        }
+        (true, false) => {
+            "Choose another Output folder (not next to the source), or make that drive writable"
+        }
+        (false, true) => {
+            "Choose an Output folder under /data (not next to the source), or let the \
+             container's user write that folder (FAQ: \"Docker or a NAS says Permission \
+             denied\")"
+        }
+        (false, false) => {
+            "Choose another Output folder (not next to the source), or give your user write \
+             access to that folder"
+        }
+    };
+    format!("Cannot write {}: {why}. {fix}. ({e})", path.display())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +192,61 @@ mod tests {
         let msg = kept_message(partial, Path::new("/nowhere/kept-test.exfat"), &"denied");
         assert!(msg.contains("kept-test.exfat.partial"), "{msg}");
         assert!(is_kept(partial));
+    }
+
+    /// A build into a read-only mount said only "Read-only file system (os error 30)"; it names
+    /// the path and what to change, in Docker in Docker's words.
+    #[test]
+    fn a_read_only_output_names_the_path_and_the_fix() {
+        let path = Path::new("/pkgs/Game/UP0000-PPSA01234_00-X.pkg.partial");
+        let ro = io::Error::from(io::ErrorKind::ReadOnlyFilesystem);
+        let docker = write_error_in(path, &ro, true);
+        assert!(
+            docker.starts_with("Cannot write /pkgs/Game/UP0000"),
+            "{docker}"
+        );
+        assert!(docker.contains("read-only"), "{docker}");
+        assert!(docker.contains("mount it read-write"), "{docker}");
+        assert!(docker.contains("/data"), "{docker}");
+        let here = write_error_in(path, &ro, false);
+        assert!(here.contains("Choose another Output folder"), "{here}");
+        assert!(!here.contains("container"), "{here}");
+        #[cfg(unix)]
+        {
+            let raw = write_error_in(path, &io::Error::from_raw_os_error(30), true);
+            assert!(raw.contains("mount it read-write"), "{raw}");
+        }
+        let denied = write_error_in(
+            path,
+            &io::Error::from(io::ErrorKind::PermissionDenied),
+            true,
+        );
+        assert!(denied.contains("not allowed to write"), "{denied}");
+        assert!(denied.contains("Permission denied"), "{denied}");
+        // Anything else: its own text, after the path.
+        let full = write_error_in(path, &io::Error::other("disk full"), true);
+        assert_eq!(full, format!("{}: disk full", path.display()));
+    }
+
+    /// A real folder the engine can't write: the build's own message names it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_write_access_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fpkg-write-error-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let target = dir.join("out");
+        let r = std::fs::create_dir_all(&target);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Root writes anyway: nothing to see then.
+        if let Err(e) = r {
+            let msg = write_error_in(&target, &e, false);
+            assert!(msg.contains(&target.display().to_string()), "{msg}");
+            assert!(msg.contains("not allowed to write"), "{msg}");
+        }
     }
 
     #[cfg(not(windows))]
