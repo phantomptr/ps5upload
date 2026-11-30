@@ -377,7 +377,16 @@ export const saveBackupApi = {
     call<{ ok: boolean }>("/restore", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** Put a backup `.zip` on this computer back, with the same refusals, backup first and putting
    *  back on failure as `restore`. */
-  restoreFile: (req: { addr: string; title_id: string; zip: string; save_path: string; user_id: number }) =>
+  restoreFile: (req: {
+    addr: string;
+    title_id: string;
+    zip: string;
+    save_path: string;
+    user_id: number;
+    /** Whose save the backup is, when its USB folder says: one of another user (a factory reset
+     *  makes new ones), or any going to a user with no save of the game, is made theirs. */
+    from_user?: number;
+  }) =>
     call<{ ok: boolean }>("/restore-file", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** What to write in a backup zip the app makes itself, so a restore can tell which PS5 and user
    *  it came from. "" when that can't be said: a backup is never held up for it. */

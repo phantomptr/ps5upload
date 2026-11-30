@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Saves backed up to USB can be restored after a factory reset.** A reset gives you a new user and account on the PS5, and **Restore from USB** only looked for backups of the current user, so it found none and said nothing. Save Data now has **Restore from a USB backup…**: it lists every backup on the drive, for every game and user, and marks those made by an account this PS5 no longer has as **From another account**. Pick one, pick the user to restore it to, and the save becomes that user's, even if they have no save of the game yet. If that user already has a save of the game, you are asked before it is replaced, and it is backed up first. The backup on the USB drive is never changed. **Restore from USB** on a game that has no backup of its own now opens this list for that game. The user must have saved any PS5 game once. Not yet tried on a PS5.
+
 ## 13.0.12
 
 - **The Docker web UI also opens as a secure https page, so controllers, the microphone and Play's video work from a phone or another computer.** Over plain `http://<IP>:19113/`, browsers on other devices turn those off, so a controller did nothing. The engine now also answers on `https://<same address>:19114/` with a certificate it makes for itself. Your browser warns about that certificate once: check that its fingerprint matches the one in Settings › Secure connection, then continue. Settings › Secure connection on the plain page links to the secure one. Plain http keeps working for the PS5 and the desktop app. A standalone engine turns it on with `PS5UPLOAD_HTTPS=1`; `PS5UPLOAD_HTTPS_PORT` picks another port.

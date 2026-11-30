@@ -14236,8 +14236,16 @@
               "host"
             ]
           },
+          "from_user": {
+            "description": "Whose save the backup is, when the caller knows and the zip may not say: a USB backup's\nfolder is named after the user (`<name>-<8 hex>`). An older app leaves it out.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "save_path": {
-            "description": "The save folder on the console (from the saves list).",
+            "description": "The save folder on the console: the save's own from the saves list, or, for a user with\nno save of the game yet, where theirs goes (`/user/home/<8 hex>/savedata_prospero/<TITLE>`).",
             "type": "string"
           },
           "title_id": {
