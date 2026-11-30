@@ -2029,6 +2029,21 @@ void test_viewer_old_engine()
 
 // The seat ask's answers as the engine says them (join.rs Party::seat_ask, decline_seat_ask), and
 // the Room menu's row from them.
+// Seen on a PS5 Pro (13.0.10): a Friends room with nobody in said "make the room Friends or
+// Public so people can find it". Only a Private room is told that.
+void test_findable_hint()
+{
+    CompanionDoc d;
+    CHECK(!host_menu::suggest_findable(d)); // an older PS5Upload names no room
+    d.room.known = true;
+    std::strcpy(d.room.vis, "private");
+    CHECK(host_menu::suggest_findable(d));
+    std::strcpy(d.room.vis, "friends");
+    CHECK(!host_menu::suggest_findable(d));
+    std::strcpy(d.room.vis, "public");
+    CHECK(!host_menu::suggest_findable(d));
+}
+
 void test_seat_ask_logic()
 {
     // the writer and the parse
@@ -2349,6 +2364,7 @@ void test_host_start()
 int main()
 {
     test_host_start();
+    test_findable_hint();
     test_seat_ask_logic();
     test_seat_ask_guest();
     test_watch_code_old_engine();

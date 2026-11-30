@@ -1536,7 +1536,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             }
         }
         if (!d.n_guests)
-            c.text_wrap(Font::small, rx, 880, 520, tr(d.room.known ? S::room_none : S::host_no_guests), col::muted);
+            c.text_wrap(Font::small, rx, 880, 520, tr(host_menu::suggest_findable(d) ? S::room_none : S::host_no_guests), col::muted);
     }
     else if (host_tab_ == 0)
         c.text_wrap(Font::small, rx, 220, 520, tr(S::room_easier), col::muted);
