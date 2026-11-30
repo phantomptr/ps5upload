@@ -503,5 +503,20 @@ itself after the minutes given. See [API.md](API.md#log-levels) for the whole mo
 
 PS5Upload ships one, inside the engine: see [MCP.md](MCP.md). The `rp_session`, `rp_start`, `rp_stop`,
 `rp_frame` (the image plus its metadata), `rp_input` and `rp_input_release` tools are these endpoints,
-under the same rules, and the `play_session` prompt walks an agent through watching and pressing. The
+under the same rules, and the `play_session` prompt walks an agent through watching and pressing.
+`rp_sequence` (presses, waits and pictures in one call) and `rp_wait` (wait until the picture changes
+or holds still) are built on `GET /api/ps5/rp/frame` and `POST /api/ps5/rp/input`. The
 rest of the engine's routes are in [API.md](API.md) and `GET /api/openapi.json`.
+
+## A test guest for Play Together
+
+`POST /api/join/test-guest {link | engine + (invite | code), role?: "player" | "viewer", name?,
+seat_ask?, pad?: [{buttons, hold_ms}], stay_s?}` joins a room as a guest the engine runs, the way a
+friend's page or app does: the home network's invite link straight to that engine's guest socket, an
+internet link through this engine's own bridge (`/api/join/bridge`). `GET /api/join/test-guest?id=`
+is its report (stage, role, player, pictures and keyframes received, fps, round trip, seat ask
+answers, the host's last status; never a key or token), `POST /api/join/test-guest/act {id,
+seat_ask?, pad?, leave?}` acts on a running one and `POST /api/join/test-guest/stop {id}` leaves. This
+computer only, at most four at once. The MCP tools are `room_test_guest`, `room_test_guest_status`
+and `room_test_guest_stop`; [docs/AUTOMATION.md](docs/AUTOMATION.md) shows how an agent tests a room
+alone with them.

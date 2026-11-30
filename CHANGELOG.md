@@ -6,6 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Agents can test PS5Upload end to end on a real PS5 without anyone at the screen.** New tools for the built-in MCP server:
+  - `rp_sequence` runs a list of button presses, waits and pictures over Remote Play in one call, and stops when the stream ends.
+  - `rp_wait` waits until the PS5's picture changes or settles, instead of guessing how long a menu or a load takes.
+  - `room_test_guest` joins a Play Room as a test guest, as a player or a viewer, over your Wi-Fi or the internet link, and says what it got: pictures, frame rate, round trip, answers to a seat ask. With it one agent can host a room and test joining, watching and asking for a seat alone. `room_test_guest_status` and `room_test_guest_stop` follow and end it.
+  - `install_watch` says why an install ended as it did: the PS5's error code and what it means, free space on each drive, and a picture of the TV when Remote Play is on.
+  - `scripts/app-ui.mjs` opens the app's own screens in a headless browser, clicks and types, and returns screenshots and the text on screen.
+  - `docs/AUTOMATION.md` explains how to test each part this way, and what still needs a person.
+
 - **"Skip files already there (fast)" skips them again.** Files sent to the PS5 kept the time they were uploaded instead of their own, so the fast check (same size and same time) never matched and every file was sent again. Files now keep their own modified time on the PS5, and a second upload of the same folder skips them. A copy on the PS5 keeps the original's time too. Checked on a PS5 on firmware 13.60. Send the helper again after updating.
 - **Sending another payload no longer stops the PS5Upload helper.** A payload that only mentioned "ps5upload" somewhere inside (for example a file path) was taken for the helper: the running helper was stopped for it and the PS5 had none for a couple of minutes. Only the real helper replaces the running one now.
 - **The game check and game covers say when the PS5 can't be reached.** With the helper down, "Something wrong?" said everything was fine and covers counted as "no cover". Both now say the PS5 or its helper did not answer, and a cover is tried again later.
