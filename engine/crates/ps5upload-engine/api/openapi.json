@@ -6756,6 +6756,32 @@
         },
         "type": "object"
       },
+      "HttpsInfo": {
+        "description": "What the UI and `/api/version` show while HTTPS is up.",
+        "properties": {
+          "names": {
+            "description": "The names and addresses the certificate covers.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "port": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "SHA-256 of the certificate, `AB:CD:...`, as browsers show it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "sha256",
+          "names"
+        ],
+        "type": "object"
+      },
       "Hub": {
         "description": "Written by hand in the engine: the source has no field list for this.",
         "x-rust-type": "Hub"
@@ -62079,6 +62105,16 @@
                       "type": "object"
                     },
                     "default_console": {},
+                    "https": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/HttpsInfo"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "version": {}
                   },
                   "type": "object"

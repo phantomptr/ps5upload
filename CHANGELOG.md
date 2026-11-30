@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **The Docker web UI also opens as a secure https page, so controllers, the microphone and Play's video work from a phone or another computer.** Over plain `http://<IP>:19113/`, browsers on other devices turn those off, so a controller did nothing. The engine now also answers on `https://<same address>:19114/` with a certificate it makes for itself. Your browser warns about that certificate once: check that its fingerprint matches the one in Settings › Secure connection, then continue. Settings › Secure connection on the plain page links to the secure one. Plain http keeps working for the PS5 and the desktop app. A standalone engine turns it on with `PS5UPLOAD_HTTPS=1`; `PS5UPLOAD_HTTPS_PORT` picks another port.
 - **Releases always include the Android app.** 13.0.11's Android build failed on a passing problem in the build tools, so it first came out without the Android download and in-app update; the files were added afterwards. The release build now tries again instead.
 
 - **The Play Rooms notice is easier to read.** Its text has room on both sides, like the other dialogs, and a long dialog title wraps onto a second line instead of being cut off.
