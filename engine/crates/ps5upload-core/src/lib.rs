@@ -41,6 +41,7 @@ pub mod mgmt_proxy;
 pub mod net;
 pub mod notif;
 pub mod patch_verify;
+pub mod payload_known;
 pub mod payload_library;
 pub mod payload_lifecycle;
 pub mod payload_manager;
