@@ -1384,3 +1384,21 @@ async fn hosting_from_the_couch_starts_the_stream_and_opens_the_room_with_its_se
     crate::consoles_api::test_forget_keys(console);
     reset(None);
 }
+
+#[tokio::test]
+async fn behind_a_container_nobody_is_offered_its_me_for_seeming_local() {
+    let _turn = TURN.lock().await;
+    reset(None);
+    let local: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let anyone = crate::join::ClientInfo::default();
+    // On the engine's own computer, its own browser is the host's device.
+    assert!(crate::join::own_device(&anyone, local));
+    // In a container (Docker Desktop) every guest arrives as loopback: that proves nothing.
+    TEST_IN_CONTAINER.store(true, Ordering::Relaxed);
+    assert!(!crate::join::own_device(&anyone, local));
+    assert!(!crate::join::own_device(
+        &anyone,
+        "192.168.65.1".parse().unwrap()
+    ));
+    reset(None);
+}

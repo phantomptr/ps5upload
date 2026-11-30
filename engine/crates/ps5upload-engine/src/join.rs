@@ -4825,8 +4825,10 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
 
 /// The host's own device: this computer itself, or a PS5 whose PS5Upload Play is paired with this
 /// engine (the same owner's). Its ask may be answered "It's me" (Player 1).
-fn own_device(client: &ClientInfo, ip: IpAddr) -> bool {
-    ip.is_loopback()
+pub(crate) fn own_device(client: &ClientInfo, ip: IpAddr) -> bool {
+    // Behind a container's address rewriting (Docker Desktop: every guest arrives as loopback or
+    // 192.168.65.x) loopback says nothing about who asks, so nobody is offered "It's me" by it.
+    (ip.is_loopback() && !crate::play_app::container_nat_peer(ip))
         || (client.kind.as_deref() == Some("ps5")
             && crate::play_app::is_paired(&crate::play_app::console_of(ip)))
 }

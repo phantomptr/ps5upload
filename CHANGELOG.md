@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play Rooms in Docker: guests are no longer offered "It's me".** On Docker Desktop every guest seemed to come from the engine's own computer, so each was offered the host's own seat (the host still had to agree). It's now only offered when the request really comes from the host's device.
+
 - **PS5Upload Play pairs with PS5Upload running in Docker.** Docker Desktop on a Mac or Windows makes every device look like the engine's own computer, so the engine could not tell which PS5 the app was on: pairing through the helper failed, and the TV said PS5Upload no longer knew the pairing. In a container the engine now goes by what the app holds, not by its address: the helper's one-time pass says which PS5 it is, and the pairing it makes works from then on. Pairing codes can't be used there (the engine couldn't tell which PS5 typed one), so the TV says so and asks you to connect to the PS5 in PS5Upload, which starts the helper, and then open the screen again. A pass that didn't work is now said as that, not as a forgotten pairing. Not tested on a PS5 yet.
 - **PS5Upload Play: Back keeps your place.** Coming back from **Enter a code** to Join or watch put the cursor on the first room, where ✕ asks a stranger to let you join; it now goes back to **Enter a code**. Coming back from hosting to the main menu put it on **Join a friend's game**; it now goes back to **Host from this PS5**.
 - **Feature requests: what gets built.** The feature request form and CONTRIBUTING.md now say plainly that PS5Upload focuses on bug fixes and improvements that help many users, and that requests fitting only one setup, game or rare workflow may be declined.
