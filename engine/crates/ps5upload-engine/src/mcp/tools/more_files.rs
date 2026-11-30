@@ -126,6 +126,39 @@ pub(super) fn tools() -> Vec<ToolDef> {
             ),
         },
         ToolDef {
+            name: "files_download_url",
+            title: "Download a link to a console",
+            description: "The console downloads an http:// or https:// link itself, straight into \
+                          a folder on it; this computer can be off once it starts. HTTPS there is \
+                          encrypted but NOT verified (the console checks no certificate), so an \
+                          https:// link needs `insecure_tls` and the user's say-so; for a \
+                          verified download use link_download. Answers with a job_id: jobs_wait \
+                          follows it, jobs_cancel stops it.",
+            kind: Kind::Write { idempotent: false },
+            schema: object(
+                json!({
+                    "console": console_required(),
+                    "url": text("The http:// or https:// link."),
+                    "dest_dir": text("The console folder to save it in."),
+                    "file_name": text("The name to save it as. Left out: the link's last part."),
+                    "overwrite": flag(
+                        "Replace a file of that name. Left out, an existing file is refused. \
+                         Only when the user asked for it.",
+                    ),
+                    "insecure_tls": flag(
+                        "Allow HTTPS without certificate checks (required for https://, and for \
+                         a redirect from HTTPS to plain HTTP). Only when the user accepted it.",
+                    ),
+                }),
+                &["console", "url", "dest_dir"],
+            ),
+            run: route!(
+                method: "POST",
+                path: "/api/ps5/fs/download-url",
+                done: "Started the download on the console.",
+            ),
+        },
+        ToolDef {
             name: "files_mount",
             title: "Mount a disk image",
             description:

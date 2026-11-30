@@ -39,6 +39,7 @@ mod collection_tidy_api;
 mod console_automation_api;
 mod console_backup;
 mod console_cleanup_api;
+mod console_download;
 mod console_files_api;
 mod console_move;
 mod console_pad;
@@ -14551,6 +14552,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/move", post(ps5_fs_move))
         .route("/api/ps5/fs/unpack", post(ps5_fs_unpack))
         .route("/api/ps5/fs/extract", post(ps5_fs_extract))
+        .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))
         .route("/api/ps5/fs/op-status", get(ps5_fs_op_status))
