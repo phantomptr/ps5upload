@@ -8,6 +8,7 @@
 
 mod api;
 mod cheats;
+mod console;
 pub(crate) mod consoles;
 mod convert;
 mod disk;
@@ -26,10 +27,12 @@ mod power;
 mod queue;
 pub(crate) mod route;
 mod rp;
+mod rp_auto;
 mod saves;
 mod settings;
 mod share;
 mod sources;
+mod test_guest;
 mod together;
 mod transfer;
 
@@ -111,7 +114,10 @@ fn all() -> &'static [ToolDef] {
             settings::tools(),
             mesh::tools(),
             rp::tools(),
+            rp_auto::tools(),
+            console::tools(),
             together::tools(),
+            test_guest::tools(),
             share::tools(),
             notifications::tools(),
             api::tools(),

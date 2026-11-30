@@ -13408,6 +13408,7 @@ mod tests {
     mod viewers {
         include!("join_viewers_tests.rs");
         include!("join_viewers_bench.rs");
+        include!("join_test_guest_tests.rs");
     }
 
     // The real engine with PS5Upload Play's own network code (apps/play play-cli).

@@ -44,6 +44,56 @@ static void test_parse(void) {
     CHECK(r.src == INST_SRC_URL);
     CHECK(strcmp(r.url, "http://10.0.0.2:9300/a.pkg") == 0);
     CHECK(strcmp(r.name_hint, "CUSA1 (Base)") == 0);
+    /* No title or cover: the request every engine before 1.6.4 sent, installed as before. */
+    CHECK(r.card_name[0] == '\0' && r.icon_url[0] == '\0');
+    CHECK(strcmp(inst_card_name(&r), "CUSA1 (Base)") == 0);
+    CHECK(!inst_card_retry_plain(INST_SONY_ERROR_PARAM, &r));
+
+    /* The Downloads card: a raw UTF-8 title and an http:// cover. */
+    const char *ic = "{\"op\":\"install\",\"url\":\"http://10.0.0.2:9300/a.pkg\","
+                     "\"name_hint\":\"PPSA1 (Base)\",\"card_name\":\"\xe2\x98\x85 \xe6\xb8\xb8\","
+                     "\"icon_url\":\"http://10.0.0.2:9300/pkg-host/icon/0123abcd.png\"}";
+    inst_parse_request(ic, strlen(ic), &r);
+    CHECK(r.error == NULL);
+    CHECK(strcmp(r.name_hint, "PPSA1 (Base)") == 0);
+    CHECK(strcmp(inst_card_name(&r), "\xe2\x98\x85 \xe6\xb8\xb8") == 0);
+    CHECK(strcmp(r.icon_url, "http://10.0.0.2:9300/pkg-host/icon/0123abcd.png") == 0);
+    /* Refused as a bad parameter: once more with the plain name. Any other refusal is not
+     * about the card, and is answered as it is. */
+    CHECK(inst_card_retry_plain(INST_SONY_ERROR_PARAM, &r));
+    CHECK(!inst_card_retry_plain(0x80B2116Fu, &r));
+    CHECK(!inst_card_retry_plain(0, &r));
+
+    /* A cover that is not a plain http:// link is dropped; the install still goes. */
+    const char *bad_icons[] = {
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"file:///data/x.png\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"https://h/x.png\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"http://\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"http://h/a b.png\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"http://h/\xe2\x98\x85.png\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":\"http://h/a\\n.png\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"icon_url\":7}",
+    };
+    for (size_t i = 0; i < sizeof(bad_icons) / sizeof(bad_icons[0]); i++) {
+        inst_parse_request(bad_icons[i], strlen(bad_icons[i]), &r);
+        CHECK(r.error == NULL);
+        CHECK(r.src == INST_SRC_URL);
+        CHECK(r.icon_url[0] == '\0');
+    }
+    /* A title too long for the buffer is dropped, not cut mid-character. */
+    {
+        char big[INST_REQ_MAX];
+        char name[INST_HINT_MAX + 16];
+        memset(name, 'a', sizeof(name) - 1);
+        name[sizeof(name) - 1] = '\0';
+        snprintf(big, sizeof(big),
+                 "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"name_hint\":\"P (Base)\","
+                 "\"card_name\":\"%s\"}", name);
+        inst_parse_request(big, strlen(big), &r);
+        CHECK(r.error == NULL);
+        CHECK(r.card_name[0] == '\0');
+        CHECK(strcmp(inst_card_name(&r), "P (Base)") == 0);
+    }
 
     /* install by path */
     const char *ip = "{\"op\":\"install\",\"path\":\"/data/x.pkg\"}";

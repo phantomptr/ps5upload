@@ -30,6 +30,13 @@ struct Item
     int to = 0;
 };
 
+// With nobody in yet: tell the host to make the room findable only while it is not (Private).
+// A Friends or Public room already is, so the hint would ask for what is set.
+inline bool suggest_findable(const CompanionDoc &d) noexcept
+{
+    return d.room.known && std::strcmp(d.room.vis, "friends") != 0 && std::strcmp(d.room.vis, "public") != 0;
+}
+
 // The room takes viewers at all, as far as this PS5Upload says (an older one says nothing).
 inline bool viewers_known(const CompanionDoc &d) noexcept
 {

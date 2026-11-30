@@ -1,5 +1,6 @@
 //! Remote Play: `rp_session`, `rp_start`, `rp_stop`, `rp_settings`, `rp_passcode`, `rp_keyboard`,
-//! `rp_frame`, `rp_input`, `rp_input_release`, `rp_controller`, `rp_pair_attempts`. The routes and what they promise are in
+//! `rp_frame`, `rp_input`, `rp_input_release`, `rp_controller`, `rp_pair_attempts` (`rp_sequence`
+//! and `rp_wait` are in rp_auto.rs). The routes and what they promise are in
 //! `AUTOMATION.md`.
 //!
 //! A session id guards every route: the routes refuse a session that is not the one running, so
@@ -488,6 +489,14 @@ async fn frame(ctx: ToolCtx, args: Args) -> ToolResult {
             answer,
         ));
     };
+    // Kept small, so rp_wait can compare with this picture by its id.
+    let kept = super::rp_auto::Frame {
+        meta: answer,
+        image_base64: image,
+        mime_type: "image/jpeg",
+    };
+    super::rp_auto::remember(session, &kept);
+    let (answer, image) = (kept.meta, kept.image_base64);
     let number = |name: &str| answer.get(name).and_then(Value::as_u64).unwrap_or(0);
     let format = answer
         .get("format")

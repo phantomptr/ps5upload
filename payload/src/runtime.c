@@ -45,6 +45,7 @@
 #include "icon_keeper.h"
 #include "helper_uninstall.h"
 #include "home_restart.h"
+#include "reg_scan.h"
 #include "webui_pkg.h"
 #include "console_convert.h"
 #include "archive_extract.h"
@@ -417,6 +418,9 @@
 /* restart the home screen, only when asked (home_restart.c) */
 #define MGMT_FRAME_HOME_RESTART 386u
 #define MGMT_FRAME_HOME_RESTART_ACK 387u
+/* read registry keys, read-only, secrets redacted (reg_scan.c) */
+#define MGMT_FRAME_REG_READ 388u
+#define MGMT_FRAME_REG_READ_ACK 389u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -9422,6 +9426,24 @@ static int handle_home_restart(runtime_state_t *state, const char *body, uint64_
     state->command_count += 1;
     pthread_mutex_unlock(&state->state_mtx);
     return mgmt_reply(MGMT_FRAME_HOME_RESTART_ACK, out, (uint64_t)n);
+}
+
+/* ── Registry reads (reg_scan.c): read-only, secrets redacted; takes sony_api_lock itself in short
+ * chunks (reg_scan_console_ops). ───────────────────────────────────────── */
+static int handle_reg_read(runtime_state_t *state, const char *body, uint64_t body_len) {
+    char *out;
+    int n, rc;
+    if (!state || body_len > REG_SCAN_REQ_MAX) return mgmt_reply(MGMT_FRAME_ERROR, "bad_request", 11);
+    out = malloc(REG_SCAN_OUT_MAX);
+    if (!out) return mgmt_reply(MGMT_FRAME_ERROR, "out_of_memory", 13);
+    n = reg_scan_json(reg_scan_console_ops(), body, (size_t)body_len, out, REG_SCAN_OUT_MAX);
+    if (n <= 0) {
+        free(out);
+        return mgmt_reply(MGMT_FRAME_ERROR, "internal", 8);
+    }
+    rc = mgmt_reply(MGMT_FRAME_REG_READ_ACK, out, (uint64_t)n);
+    free(out);
+    return rc;
 }
 
 /* ── The devices that use this console (mesh.c) ─────────────────────────

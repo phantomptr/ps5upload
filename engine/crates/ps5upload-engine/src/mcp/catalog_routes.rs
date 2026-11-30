@@ -453,6 +453,10 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/join/seat"),
     ("POST", "/api/join/settings"),
     ("GET", "/api/join/signal"),
+    ("GET", "/api/join/test-guest"),
+    ("POST", "/api/join/test-guest"),
+    ("POST", "/api/join/test-guest/act"),
+    ("POST", "/api/join/test-guest/stop"),
     ("POST", "/api/join/unblock"),
     ("POST", "/api/join/viewer"),
     ("POST", "/api/join/voice"),
@@ -677,6 +681,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ps5/net/ports"),
     ("POST", "/api/ps5/notif/clear"),
     ("GET", "/api/ps5/notif/list"),
+    ("POST", "/api/ps5/pad/press"),
+    ("POST", "/api/ps5/pad/release"),
     ("POST", "/api/ps5/payload/load-console"),
     ("POST", "/api/ps5/peripheral"),
     ("GET", "/api/ps5/pkg/metadata"),
@@ -700,6 +706,10 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ps5/process/list"),
     ("GET", "/api/ps5/process/{pid}/modules"),
     ("GET", "/api/ps5/readiness"),
+    ("POST", "/api/ps5/registry/diff"),
+    ("POST", "/api/ps5/registry/read"),
+    ("POST", "/api/ps5/registry/snapshot"),
+    ("GET", "/api/ps5/registry/snapshots"),
     ("POST", "/api/ps5/remoteplay/cancel"),
     ("POST", "/api/ps5/remoteplay/enable"),
     ("GET", "/api/ps5/remoteplay/readiness"),
@@ -758,6 +768,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/time/sync"),
     ("GET", "/api/ps5/title-sdk-pair"),
     ("POST", "/api/ps5/toast"),
+    ("GET", "/api/ps5/ui/state"),
     ("POST", "/api/ps5/usb/eject"),
     ("GET", "/api/ps5/usbnet"),
     ("POST", "/api/ps5/usbnet"),
@@ -902,6 +913,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/join"),
     ("GET", "/join/lang/{name}"),
     ("GET", "/pad"),
+    ("GET", "/pkg-host/icon/{file}"),
     ("GET", "/pkg-host/link/{file}"),
     ("GET", "/pkg-host/{session}/{filename}"),
     ("GET", "/rp-player"),
@@ -1039,6 +1051,10 @@ mod tests {
             "pub fn router<",
         )));
         routes.extend(routes_in(function(
+            include_str!("../console_automation_api.rs"),
+            "pub fn router<",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../queue_api.rs"),
             "pub fn router<",
         )));
@@ -1086,6 +1102,7 @@ mod tests {
             .collect();
         let known = BTreeSet::from([
             "browser_payload::router",
+            "console_automation_api::router",
             "console_tools_api::router",
             "mcp::router",
             "ops_router",

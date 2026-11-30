@@ -23,13 +23,14 @@ More than 120 tools, all of them thin layers over [the engine's API](API.md):
 | Consoles | `consoles_*`, `tailnet_consoles` | The known ones, find them on the network or on Tailscale, how one stands and how its last status checks went, make sure the helper runs |
 | Files | `files_*` | List, read, write, copy, move, delete, hash, extract, mount, eject |
 | Moving things | `upload_*`, `queue_*`, `files_download`, `sources_*`, `jobs_*` | Send a file or folder or archive, line work up per console, follow it, pause or stop it, fetch from a NAS |
-| Installs | `install_*` | Install a package by the best route, check first, wait for it; read or change a fake package's name before it goes |
+| Installs | `install_*` | Install a package by the best route, check first, wait for it, read why one failed (`install_watch`: the error code, free space, the TV's picture); read or change a fake package's name before it goes |
 | Convert | `convert_*` | Whether an archive can give its space back while it unpacks; put the AMPR emulator on a console for Convert on the PS5 (a conversion itself goes through `api_request`) |
 | Games | `games_*`, `processes_*`, `saves_*`, `cheats_*` | Installed titles, launch and stop, back up saves, cheats |
 | Hardware | `hw_*`, `power_*`, `notifications_*`, `health_*`, `disk_usage_*`, `folder_sizes*`, `cleanup_*`, `shell_run` | Temperatures, rest and wake, health checks and repairs, what fills the drive, folder sizes |
 | Payloads | `payloads_*` | Catalogue, the payload sources you added (list, check for a new release, download its file), new-version checks and rollback, send (a file, or a copy already on the computer), store, autoload, Payload Manager sync. Built-in catalogue payloads are never downloaded, and only you can add a source, in the app |
-| Remote Play | `rp_*` | Start and stop a session, see the picture, press buttons, type, answer a passcode; see what the controller sends and how pairing went |
-| Friends and viewers | `together_*`, `golive_*`, `share_*` | Open a Play Room and invite; go live; share an app's things with a friend |
+| Remote Play | `rp_*` | Start and stop a session, see the picture, press buttons, type, answer a passcode; run presses, waits and pictures in one call (`rp_sequence`), wait for the screen to change or settle (`rp_wait`); see what the controller sends and how pairing went |
+| Friends and viewers | `together_*`, `room_test_guest*`, `golive_*`, `share_*` | Open a Play Room and invite; join it as a test guest (player or viewer) to test it alone; go live; share an app's things with a friend |
+| The console without Remote Play | `console_*`, `registry_*` | Press buttons on a virtual controller while Remote Play is busy or streams another console; which app has the screen and who is signed in; read registry settings, snapshot them, and see what a change on the console changed |
 | Everything else | `settings_*`, `devices_list`, `drive_*`, `api_catalog`, `api_describe`, `api_request` | Settings, Mesh Drive, and any route of the API |
 
 **A Play Room has one invite.** `together_invite` gives one link (`share.url`) that works on your
@@ -68,6 +69,10 @@ screenshots and clips, cheats, controls, stream settings and a note can go too).
 and asks; `share_decide` allows or declines each request, and only then do files go, directly from
 this computer to theirs. `share_status` shows the shares, requests, receives and history without
 the links; `share_cancel` stops one.
+
+**Testing without a person.** [docs/AUTOMATION.md](docs/AUTOMATION.md) says how an agent tests
+each part end to end with these tools (Remote Play, rooms and viewers, the PS5 app, installs,
+transfers, saves, the app's own screens) and what still needs a person.
 
 `api_catalog` finds a route, `api_describe` gives its fields and answers, and `api_request` calls it,
 so what the other tools don't cover is still reachable. The only exceptions hold console keys, and
@@ -293,6 +298,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `payloads_store`, `payloads_delete`, `payloads_autoload`, `payloads_pm_sync` | Change what the console keeps and runs at boot |
 | `cleanup_apply`, `health_fix` | Delete what a scan found, and apply repairs |
 | `rp_stop` | End the Remote Play session someone may be playing |
+| `console_pad` | Press buttons on the console, which can do anything a controller can (delete a game, change a setting) |
 | `together_kick`, `together_close` | Send friends out of the game |
 | `together_owner_access` | Let a friend play as your own PS5 profile (your saves and trophies): Player 1 on the stream's controller, or your profile for a guest player. `together_settings` refuses both |
 | `golive_start` | Stream your session in public |

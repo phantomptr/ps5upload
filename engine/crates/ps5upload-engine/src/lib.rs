@@ -36,10 +36,12 @@ mod collection;
 mod collection_api;
 mod collection_check_api;
 mod collection_tidy_api;
+mod console_automation_api;
 mod console_backup;
 mod console_cleanup_api;
 mod console_files_api;
 mod console_move;
+mod console_pad;
 mod console_payload;
 mod console_read;
 mod console_shares_api;
@@ -95,6 +97,7 @@ mod join_names;
 mod join_net;
 mod join_room;
 mod join_route;
+mod join_test_guest;
 mod join_voice;
 mod link;
 mod link_drops;
@@ -14843,6 +14846,13 @@ fn build_app_and_mcp(
         // The connection check for internet play (join_net/netcheck.rs): read-only.
         .route("/api/join/netcheck", get(join_net::netcheck::route))
         .route("/api/join", get(join::get_state))
+        // A test guest this engine runs for a local script or agent (join_test_guest.rs).
+        .route(
+            "/api/join/test-guest",
+            get(join_test_guest::status).post(join_test_guest::start),
+        )
+        .route("/api/join/test-guest/act", post(join_test_guest::act))
+        .route("/api/join/test-guest/stop", post(join_test_guest::stop))
         .route("/api/join/open", post(join::open))
         .route("/api/join/close", post(join::close))
         .route("/api/join/invite", post(join::invite))
@@ -14995,6 +15005,7 @@ fn build_app_and_mcp(
         .merge(browser_payload::router(browser_payload_installs))
         .merge(payloads_api::router())
         .merge(console_tools_api::router())
+        .merge(console_automation_api::router())
         .route("/api/remote/test", post(remote::api::test_form_handler))
         .route("/api/remote/list", post(remote::api::list_dir_handler))
         .route(

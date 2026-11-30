@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../state/lang", () => ({
+  useLangStore: (pick: (s: { lang: string }) => unknown) => pick({ lang: "en" }),
   useTr: () =>
     (key: string, vars?: Record<string, string | number>, fallback?: string) => {
       let s = fallback ?? key;
@@ -31,6 +32,8 @@ const state = (over: Partial<NameFlowState> = {}): NameFlowState => ({
   names: names(),
   value: "A Game-example.invalid",
   allLanguages: false,
+  mode: "one",
+  each: {},
   saving: false,
   saved: null,
   error: null,
@@ -39,6 +42,17 @@ const state = (over: Partial<NameFlowState> = {}): NameFlowState => ({
 const render = (s: NameFlowState, disabled = false) =>
   renderToStaticMarkup(
     <PackageNameView state={s} disabled={disabled} onValue={noop} onAllLanguages={noop} onSave={noop} />,
+  );
+const renderEach = (s: NameFlowState) =>
+  renderToStaticMarkup(
+    <PackageNameView
+      state={s}
+      onValue={noop}
+      onAllLanguages={noop}
+      onSave={noop}
+      onMode={noop}
+      onEachValue={noop}
+    />,
   );
 const saveButton = (html: string) => /<button[^>]*data-testid="pkg-name-save"[^>]*>/.exec(html)?.[0] ?? "";
 
@@ -117,5 +131,47 @@ describe("the Name on the PS5 card", () => {
     for (const code of ["patch", "no_name"]) {
       expect(render(state({ names: names({ name: "", refusal: { code, reason: "" } }) }))).toBe("");
     }
+  });
+});
+
+describe("Per language (#1024)", () => {
+  const three = names({
+    entries: [
+      { key: "en-US", name: "Game" },
+      { key: "ja-JP", name: "ゲーム" },
+      { key: "zh-Hans", name: "游戏" },
+    ],
+    other_names: 2,
+    name: "Game",
+    room: {
+      default_name: 20,
+      all_languages: 10,
+      shared: 30,
+      languages: [
+        { key: "en-US", used: 4, max: 127 },
+        { key: "ja-JP", used: 9, max: 127 },
+        { key: "zh-Hans", used: 6, max: 127 },
+      ],
+    },
+  });
+
+  it("offers the view, and shows one field per language, labelled and filled", () => {
+    expect(renderEach(state({ names: three, value: "Game" }))).toContain("Per language");
+    expect(render(state({ names: three, value: "Game" }))).not.toContain("Per language");
+    const html = renderEach(state({ names: three, value: "Game", mode: "each", each: {} }));
+    expect(html).toContain("Japanese (ja-JP)");
+    expect(html).toContain("Simplified Chinese (zh-Hans)");
+    expect(html).toContain('value="ゲーム"');
+    expect(html).toContain("Bytes left for all names: 11");
+    expect(saveButton(html)).toContain("disabled");
+  });
+
+  it("says why Save is off when the names do not fit", () => {
+    const html = renderEach(
+      state({ names: three, value: "Game", mode: "each", each: { "en-US": "A much longer game title" } }),
+    );
+    expect(html).toContain("pkg-name-each-over");
+    expect(html).toContain("Bytes over: 9");
+    expect(saveButton(html)).toContain("disabled");
   });
 });

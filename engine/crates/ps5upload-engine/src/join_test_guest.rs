@@ -1,0 +1,1161 @@
+//! A test guest for Play Together (rooms and viewers), run by this engine for a local script or
+//! agent: it joins a room the way a guest's page or app does, and says what it got. With it an
+//! agent can host a room on one console and test joining, watching, the seat ask and a player's
+//! pad alone, with no friend at another screen.
+//!
+//! * `POST /api/join/test-guest {link | engine + (invite | code), role?: "player" | "viewer",
+//!   name?, seat_ask?, pad?: [{buttons, hold_ms}], stay_s?}` starts one and answers its report.
+//!   `link` is the invite link as together_invite gives it: the home network's
+//!   (`http://<host>:<port>/join#i=<key>`) goes straight to that engine's guest socket
+//!   (`/api/join/ws`, join.rs); the internet one (`…/join/#room=…&k=…&fp=…&hub=…`) goes through
+//!   this engine's own bridge (`/api/join/bridge`, join_net/bridge.rs), which joins the room on
+//!   the hub and connects to the host peer to peer over WebRTC, as PS5Upload Play does. No relay.
+//! * `GET /api/join/test-guest?id=` its report (no `id`: every one kept);
+//!   `POST /api/join/test-guest/act {id, seat_ask?, pad?, leave?}` acts on a running one;
+//!   `POST /api/join/test-guest/stop {id}` leaves (`{"leave": 1}`) and closes.
+//!
+//! The report: `stage` (connecting, bridging, asking, joined, refused, ended), `why`, `role`,
+//! `player`, `path` (lan or internet, and the bridge's own words), `frames`, `keyframes`,
+//! `audio_frames`, `first_frame_ms` (after joining), `fps`, `max_gap_ms` between pictures,
+//! `rtt_ms` (its own pings: last, min, avg), the `seat_ask` answers, `pad_sent`, `bye`, and the
+//! last `status` the host sent. Never the invite key, the token or a password.
+//!
+//! This computer only (as the Remote Play automation routes, `vinput_api::local_allowed`). At most
+//! [`MAX_RUNNING`] at once; each leaves by itself after `stay_s` (at most [`MAX_STAY`]).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{ConnectInfo, Query};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Message as WsMsg;
+
+/// Test guests running at once.
+const MAX_RUNNING: usize = 4;
+/// Finished ones kept for their report.
+const MAX_KEPT: usize = 8;
+const DEFAULT_STAY: Duration = Duration::from_secs(120);
+const MAX_STAY: Duration = Duration::from_secs(900);
+/// Connecting, and the bridge's try (its own limit is 15 s).
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+const BRIDGE_WAIT: Duration = Duration::from_secs(25);
+/// Its own pings, for the round trip.
+const PING_EVERY: Duration = Duration::from_secs(1);
+/// Seat-ask answers and other events kept.
+const EVENTS_KEPT: usize = 40;
+/// Pad steps in one ask, and a press's longest hold.
+const MAX_PAD_STEPS: usize = 40;
+const MAX_HOLD_MS: u64 = 5000;
+/// A pad frame's kind (join.rs `KIND_PAD`).
+const KIND_PAD: u8 = 1;
+/// While a press is held, the frame goes again this often.
+const PAD_REPEAT: Duration = Duration::from_millis(50);
+
+const BUTTONS: [(&str, u32); 16] = {
+    use ps5upload_core::vpad::app_button as b;
+    [
+        ("cross", b::CROSS),
+        ("circle", b::CIRCLE),
+        ("square", b::SQUARE),
+        ("triangle", b::TRIANGLE),
+        ("left", b::LEFT),
+        ("right", b::RIGHT),
+        ("up", b::UP),
+        ("down", b::DOWN),
+        ("l1", b::L1),
+        ("r1", b::R1),
+        ("l3", b::L3),
+        ("r3", b::R3),
+        ("options", b::OPTIONS),
+        ("create", b::SHARE),
+        ("touchpad", b::TOUCHPAD),
+        ("ps", b::PS),
+    ]
+};
+
+// ── Where to join ───────────────────────────────────────────────────────────────────────────────
+
+/// Where the test guest goes, from the link or the parts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Target {
+    /// Straight to a host engine's guest socket.
+    Lan { ws_url: String, door: Door },
+    /// Through this engine's bridge, to an internet room.
+    Internet {
+        room: String,
+        fp: String,
+        hub: Option<String>,
+        invite: String,
+    },
+}
+
+/// How the hello gets in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Door {
+    Invite(String),
+    Code(String),
+}
+
+/// The fields after `#` (or `?`) of a link, decoded.
+fn link_fields(link: &str) -> HashMap<String, String> {
+    let tail = link
+        .split_once('#')
+        .map(|(_, t)| t)
+        .or_else(|| link.split_once('?').map(|(_, t)| t))
+        .unwrap_or("");
+    tail.split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), percent_decode(v)))
+        .collect()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(n) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(n);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `http(s)://host:port/…` → `ws(s)://host:port/api/join/ws`.
+fn guest_socket_of(origin: &str) -> Result<String, &'static str> {
+    let origin = origin.trim();
+    let (scheme, rest) = if let Some(r) = origin.strip_prefix("http://") {
+        ("ws", r)
+    } else if let Some(r) = origin.strip_prefix("https://") {
+        ("wss", r)
+    } else if let Some(r) = origin.strip_prefix("ws://") {
+        ("ws", r)
+    } else if let Some(r) = origin.strip_prefix("wss://") {
+        ("wss", r)
+    } else {
+        return Err("bad_link");
+    };
+    let authority = rest.split(['/', '#', '?']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains(char::is_whitespace) {
+        return Err("bad_link");
+    }
+    Ok(format!("{scheme}://{authority}/api/join/ws"))
+}
+
+/// Reads where to go: a link, or an engine with an invite key or a code.
+pub(crate) fn target_of(
+    link: Option<&str>,
+    engine: Option<&str>,
+    invite: Option<&str>,
+    code: Option<&str>,
+) -> Result<Target, &'static str> {
+    if let Some(link) = link.map(str::trim).filter(|l| !l.is_empty()) {
+        let f = link_fields(link);
+        if let (Some(room), Some(fp), Some(k)) = (f.get("room"), f.get("fp"), f.get("k")) {
+            return Ok(Target::Internet {
+                room: room.clone(),
+                fp: fp.clone(),
+                hub: f.get("hub").cloned(),
+                invite: k.clone(),
+            });
+        }
+        let door = match (f.get("i"), f.get("c").or(f.get("code"))) {
+            (Some(i), _) => Door::Invite(i.clone()),
+            (None, Some(c)) => Door::Code(c.clone()),
+            (None, None) => return Err("bad_link"),
+        };
+        return Ok(Target::Lan {
+            ws_url: guest_socket_of(link)?,
+            door,
+        });
+    }
+    let engine = engine
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .ok_or("no_target")?;
+    let door = match (
+        invite.map(str::trim).filter(|s| !s.is_empty()),
+        code.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(i), _) => Door::Invite(i.to_string()),
+        (None, Some(c)) => Door::Code(c.to_string()),
+        (None, None) => return Err("no_door"),
+    };
+    let origin = if engine.contains("://") {
+        engine.to_string()
+    } else {
+        format!("http://{engine}")
+    };
+    Ok(Target::Lan {
+        ws_url: guest_socket_of(&origin)?,
+        door,
+    })
+}
+
+// ── What it saw ─────────────────────────────────────────────────────────────────────────────────
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Whether an access unit holds a keyframe (an IDR picture; for HEVC an IRAP one).
+pub(crate) fn is_keyframe(au: &[u8], hevc: bool) -> bool {
+    let mut i = 0;
+    while i + 3 < au.len() {
+        if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 {
+            let h = au[i + 3];
+            let key = if hevc {
+                (16..=21).contains(&((h >> 1) & 0x3f))
+            } else {
+                h & 0x1f == 5
+            };
+            if key {
+                return true;
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// A pad frame as the guest page writes it, with sticks at rest.
+pub(crate) fn pad_frame(seq: u32, buttons: u32) -> Vec<u8> {
+    let mut b = vec![KIND_PAD];
+    b.extend_from_slice(&seq.to_le_bytes());
+    b.extend_from_slice(&buttons.to_le_bytes());
+    b.extend_from_slice(&[128, 128, 128, 128, 0, 0]);
+    b.push(0);
+    b
+}
+
+/// One press for a player's pad.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Press {
+    pub buttons: u32,
+    pub hold_ms: u64,
+}
+
+pub(crate) fn presses_of(v: Option<&serde_json::Value>) -> Result<Vec<Press>, String> {
+    let Some(v) = v.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = v.as_array().ok_or("`pad` must be a list of presses.")?;
+    if list.len() > MAX_PAD_STEPS {
+        return Err(format!("`pad` takes at most {MAX_PAD_STEPS} presses."));
+    }
+    let mut out = Vec::new();
+    for (i, p) in list.iter().enumerate() {
+        let mut bits = 0;
+        for name in p["buttons"].as_array().into_iter().flatten() {
+            let found = name
+                .as_str()
+                .and_then(|n| BUTTONS.iter().find(|(b, _)| *b == n));
+            match found {
+                Some((_, bit)) => bits |= bit,
+                None => return Err(format!("Press {}: {name} is not a button.", i + 1)),
+            }
+        }
+        let hold_ms = p["hold_ms"].as_u64().unwrap_or(100).clamp(1, MAX_HOLD_MS);
+        out.push(Press {
+            buttons: bits,
+            hold_ms,
+        });
+    }
+    Ok(out)
+}
+
+/// What a test guest saw, as its report says it.
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    stage: String,
+    why: Option<String>,
+    path: serde_json::Value,
+    role: Option<String>,
+    player: Option<u64>,
+    hevc: bool,
+    joined_at: Option<Instant>,
+    frames: u64,
+    keyframes: u64,
+    headers: u64,
+    audio_frames: u64,
+    video_bytes: u64,
+    first_frame_ms: Option<u64>,
+    first_frame_at: Option<Instant>,
+    last_frame_at: Option<Instant>,
+    max_gap_ms: u64,
+    rtt_last: Option<f64>,
+    rtt_min: Option<f64>,
+    rtt_sum: f64,
+    rtt_n: u64,
+    seat_asks: Vec<serde_json::Value>,
+    pad_sent: u64,
+    bye: Option<String>,
+    status: Option<serde_json::Value>,
+    events: VecDeque<serde_json::Value>,
+    ended_at: Option<Instant>,
+}
+
+impl Seen {
+    fn event(&mut self, v: serde_json::Value) {
+        self.events.push_back(v);
+        while self.events.len() > EVENTS_KEPT {
+            self.events.pop_front();
+        }
+    }
+
+    /// One text message from the host.
+    pub(crate) fn text(&mut self, v: &serde_json::Value, now: Instant) {
+        if let Some(stage) = v["stage"].as_str() {
+            self.stage = stage.to_string();
+            if let Some(why) = v["why"].as_str() {
+                self.why = Some(why.to_string());
+            }
+            if stage == "joined" {
+                self.joined_at = Some(now);
+                self.role = v["role"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or(Some("player".into()));
+                self.player = v["player"].as_u64();
+                self.hevc = v["hevc"] == true;
+            }
+            self.event(serde_json::json!({"stage": stage, "why": v["why"], "role": v["role"]}));
+        }
+        if let Some(r) = v.get("role").filter(|r| r.is_object()) {
+            self.role = r["role"].as_str().map(str::to_string);
+            self.player = r["player"].as_u64();
+            self.event(serde_json::json!({ "role": r }));
+        }
+        if let Some(a) = v.get("seat_ask") {
+            self.seat_asks.push(a.clone());
+            self.event(serde_json::json!({ "seat_ask": a }));
+        }
+        if let Some(p) = v.get("viewer").filter(|p| p.is_object()) {
+            self.event(serde_json::json!({ "viewer": p }));
+        }
+        if let Some(b) = v["bye"].as_str() {
+            self.bye = Some(b.to_string());
+            self.event(serde_json::json!({ "bye": b }));
+        }
+        if let Some(t) = v["pong"].as_u64() {
+            let rtt = now_ms().saturating_sub(t) as f64;
+            self.rtt_last = Some(rtt);
+            self.rtt_min = Some(self.rtt_min.map_or(rtt, |m| m.min(rtt)));
+            self.rtt_sum += rtt;
+            self.rtt_n += 1;
+        }
+        if let Some(s) = v.get("status") {
+            let mut s = serde_json::json!({ "status": s, "room": v.get("room") });
+            strip_secrets(&mut s);
+            self.status = Some(s);
+        }
+    }
+
+    /// One binary message from the host: the picture and sound as the watch party gets them.
+    pub(crate) fn binary(&mut self, b: &[u8], now: Instant) {
+        let Some((&kind, rest)) = b.split_first() else {
+            return;
+        };
+        let au = match kind {
+            0 => {
+                self.headers += 1;
+                return;
+            }
+            1 => rest,
+            7 if rest.len() >= 8 => &rest[8..],
+            4 => {
+                self.audio_frames += 1;
+                return;
+            }
+            _ => return,
+        };
+        self.frames += 1;
+        self.video_bytes += au.len() as u64;
+        if is_keyframe(au, self.hevc) {
+            self.keyframes += 1;
+        }
+        if self.first_frame_at.is_none() {
+            self.first_frame_at = Some(now);
+            self.first_frame_ms = self
+                .joined_at
+                .map(|j| now.duration_since(j).as_millis() as u64);
+        }
+        if let Some(last) = self.last_frame_at {
+            self.max_gap_ms = self
+                .max_gap_ms
+                .max(now.duration_since(last).as_millis() as u64);
+        }
+        self.last_frame_at = Some(now);
+    }
+
+    pub(crate) fn report(&self, now: Instant) -> serde_json::Value {
+        let fps = match (self.first_frame_at, self.last_frame_at) {
+            (Some(a), Some(b)) if self.frames > 1 && b > a => {
+                let s = b.duration_since(a).as_secs_f64();
+                ((self.frames - 1) as f64 / s * 10.0).round() / 10.0
+            }
+            _ => 0.0,
+        };
+        let round = |x: f64| (x * 10.0).round() / 10.0;
+        serde_json::json!({
+            "stage": self.stage,
+            "why": self.why,
+            "path": self.path,
+            "role": self.role,
+            "player": self.player,
+            "hevc": self.hevc,
+            "frames": self.frames,
+            "keyframes": self.keyframes,
+            "video_headers": self.headers,
+            "video_bytes": self.video_bytes,
+            "audio_frames": self.audio_frames,
+            "first_frame_ms": self.first_frame_ms,
+            "fps": fps,
+            "max_gap_ms": self.max_gap_ms,
+            "last_frame_ms_ago": self.last_frame_at.map(|t| now.duration_since(t).as_millis() as u64),
+            "rtt_ms": {
+                "last": self.rtt_last.map(round),
+                "min": self.rtt_min.map(round),
+                "avg": (self.rtt_n > 0).then(|| round(self.rtt_sum / self.rtt_n as f64)),
+                "count": self.rtt_n,
+            },
+            "seat_ask": self.seat_asks,
+            "pad_sent": self.pad_sent,
+            "bye": self.bye,
+            "status": self.status,
+            "events": self.events,
+        })
+    }
+}
+
+/// Tokens and keys never leave in a report.
+fn strip_secrets(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for k in [
+                "token", "friend", "invite", "key", "pass", "password", "code",
+            ] {
+                m.remove(k);
+            }
+            for (_, x) in m.iter_mut() {
+                strip_secrets(x);
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(strip_secrets),
+        _ => {}
+    }
+}
+
+// ── Running ─────────────────────────────────────────────────────────────────────────────────────
+
+enum Cmd {
+    SeatAsk,
+    Pad(Vec<Press>),
+    Leave,
+}
+
+struct Running {
+    id: u64,
+    name: String,
+    asked_role: &'static str,
+    started: Instant,
+    seen: Mutex<Seen>,
+    cmd: mpsc::Sender<Cmd>,
+}
+
+impl Running {
+    fn report(&self) -> serde_json::Value {
+        let now = Instant::now();
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = seen.report(now);
+        r["id"] = self.id.into();
+        r["name"] = self.name.clone().into();
+        r["asked_role"] = self.asked_role.into();
+        r["running"] = seen.ended_at.is_none().into();
+        r["elapsed_ms"] = (now.duration_since(self.started).as_millis() as u64).into();
+        r
+    }
+
+    fn set(&self, f: impl FnOnce(&mut Seen)) {
+        f(&mut self.seen.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+static GUESTS: Mutex<Vec<Arc<Running>>> = Mutex::new(Vec::new());
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn find(id: u64) -> Option<Arc<Running>> {
+    GUESTS.lock().ok()?.iter().find(|g| g.id == id).cloned()
+}
+
+fn is_running(g: &Running) -> bool {
+    g.seen.lock().map(|s| s.ended_at.is_none()).unwrap_or(false)
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A random device id for the hello (16 bytes, base64url), so the host sees "Name · TAG".
+fn device_id() -> String {
+    use base64::Engine as _;
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+fn hello(door: &Door, name: &str, viewer: bool) -> serde_json::Value {
+    let mut h = serde_json::json!({
+        "name": name,
+        "proto": 2,
+        "device": device_id(),
+        "caps": ["viewers", "ready"],
+        "client": {"kind": "test", "app": "test-guest", "v": env!("CARGO_PKG_VERSION")},
+    });
+    match door {
+        Door::Invite(k) => h["invite"] = k.clone().into(),
+        Door::Code(c) => h["code"] = c.clone().into(),
+    }
+    if viewer {
+        h["role"] = "viewer".into();
+    }
+    serde_json::json!({ "hello": h })
+}
+
+async fn connect(url: &str) -> Result<Ws, String> {
+    match tokio::time::timeout(CONNECT_WAIT, tokio_tungstenite::connect_async(url)).await {
+        Ok(Ok((ws, _))) => Ok(ws),
+        Ok(Err(e)) => Err(format!("connect_failed: {e}")),
+        Err(_) => Err("connect_timeout".into()),
+    }
+}
+
+/// Through the bridge: asks it for the room and waits for its channel to open.
+async fn bridge(
+    ws: &mut Ws,
+    room: &str,
+    fp: &str,
+    hub: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let mut ask = serde_json::json!({"bridge": {"v": 1, "room": room, "fp": fp}});
+    if let Some(h) = hub {
+        ask["bridge"]["hub"] = h.into();
+    }
+    ws.send(WsMsg::Text(ask.to_string().into()))
+        .await
+        .map_err(|e| format!("bridge_send: {e}"))?;
+    let deadline = tokio::time::Instant::now() + BRIDGE_WAIT;
+    loop {
+        let msg = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .map_err(|_| "bridge_timeout".to_string())?;
+        let Some(Ok(WsMsg::Text(t))) = msg else {
+            match msg {
+                Some(Ok(_)) => continue,
+                _ => return Err("bridge_closed".into()),
+            }
+        };
+        let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap_or_default();
+        match v["bridge"].as_str() {
+            Some("open") => {
+                return Ok(serde_json::json!({
+                    "via": "bridge",
+                    "path": v["path"],
+                    "rtt_ms": v["rtt_ms"],
+                }))
+            }
+            Some("failed") => {
+                let why = v["why"].as_str().unwrap_or("failed");
+                let reason = v["reason"]
+                    .as_str()
+                    .map(|r| format!(" ({r})"))
+                    .unwrap_or_default();
+                return Err(format!("bridge_{why}{reason}"));
+            }
+            _ => continue,
+        }
+    }
+}
+
+struct Plan {
+    target: Target,
+    name: String,
+    viewer: bool,
+    seat_ask: bool,
+    pad: Vec<Press>,
+    stay: Duration,
+    bridge_url: String,
+}
+
+async fn run(g: Arc<Running>, plan: Plan, mut cmds: mpsc::Receiver<Cmd>) {
+    let outcome = run_inner(&g, plan, &mut cmds).await;
+    g.set(|s| {
+        if let Err(e) = outcome {
+            if s.stage != "refused" {
+                s.why = Some(e);
+            }
+        }
+        if s.stage != "refused" {
+            s.stage = "ended".into();
+        }
+        s.ended_at = Some(Instant::now());
+    });
+    crate::log_at!(Info, "join", "test guest {} ended", g.id);
+}
+
+async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> Result<(), String> {
+    let (mut ws, door) = match &plan.target {
+        Target::Lan { ws_url, door } => {
+            g.set(|s| {
+                s.stage = "connecting".into();
+                s.path = serde_json::json!({"via": "lan"});
+            });
+            (connect(ws_url).await?, door.clone())
+        }
+        Target::Internet {
+            room,
+            fp,
+            hub,
+            invite,
+        } => {
+            g.set(|s| s.stage = "bridging".into());
+            let mut ws = connect(&plan.bridge_url).await?;
+            let path = bridge(&mut ws, room, fp, hub.as_deref()).await?;
+            g.set(|s| s.path = path);
+            (ws, Door::Invite(invite.clone()))
+        }
+    };
+    ws.send(WsMsg::Text(
+        hello(&door, &plan.name, plan.viewer).to_string().into(),
+    ))
+    .await
+    .map_err(|e| format!("send: {e}"))?;
+    g.set(|s| s.stage = "asking".into());
+
+    let leave_at = tokio::time::Instant::now() + plan.stay;
+    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut seq: u32 = 0;
+    let mut pending_seat_ask = plan.seat_ask;
+    let mut pending_pad: VecDeque<Press> = plan.pad.into();
+    // A press being held: its buttons and when it lets go.
+    let mut held: Option<(u32, tokio::time::Instant)> = None;
+    let mut repeat = tokio::time::interval(PAD_REPEAT);
+    repeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let joined = g.seen.lock().map(|s| s.stage == "joined").unwrap_or(false);
+        if joined && pending_seat_ask {
+            pending_seat_ask = false;
+            ws.send(WsMsg::Text(r#"{"seat_ask":true}"#.into()))
+                .await
+                .map_err(|e| format!("send: {e}"))?;
+        }
+        if joined && held.is_none() {
+            if let Some(p) = pending_pad.pop_front() {
+                seq = seq.wrapping_add(1);
+                ws.send(WsMsg::Binary(pad_frame(seq, p.buttons).into()))
+                    .await
+                    .map_err(|e| format!("send: {e}"))?;
+                g.set(|s| s.pad_sent += 1);
+                held = Some((
+                    p.buttons,
+                    tokio::time::Instant::now() + Duration::from_millis(p.hold_ms),
+                ));
+                // The next repeat a full period from now, not a backlog of missed ones.
+                repeat.reset();
+            }
+        }
+        tokio::select! {
+            msg = ws.next() => match msg {
+                Some(Ok(WsMsg::Text(t))) => {
+                    let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap_or_default();
+                    let now = Instant::now();
+                    g.set(|s| s.text(&v, now));
+                    let (stage, bye) = g.seen.lock().map(|s| (s.stage.clone(), s.bye.clone())).unwrap_or_default();
+                    if stage == "refused" {
+                        return Ok(());
+                    }
+                    if bye.is_some() {
+                        return Ok(());
+                    }
+                }
+                Some(Ok(WsMsg::Binary(b))) => {
+                    let now = Instant::now();
+                    g.set(|s| s.binary(&b, now));
+                }
+                Some(Ok(WsMsg::Close(_))) | None => return Err("closed_by_host".into()),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(format!("socket: {e}")),
+            },
+            _ = ping.tick() => {
+                let p = serde_json::json!({"ping": now_ms()});
+                ws.send(WsMsg::Text(p.to_string().into())).await.map_err(|e| format!("send: {e}"))?;
+            }
+            _ = repeat.tick(), if held.is_some() => {
+                let (buttons, until) = held.expect("guarded");
+                seq = seq.wrapping_add(1);
+                let now = tokio::time::Instant::now();
+                let frame = if now >= until { held = None; pad_frame(seq, 0) } else { pad_frame(seq, buttons) };
+                ws.send(WsMsg::Binary(frame.into())).await.map_err(|e| format!("send: {e}"))?;
+                g.set(|s| s.pad_sent += 1);
+            }
+            cmd = cmds.recv() => match cmd {
+                Some(Cmd::SeatAsk) => pending_seat_ask = true,
+                Some(Cmd::Pad(p)) => pending_pad.extend(p),
+                Some(Cmd::Leave) | None => {
+                    let _ = ws.send(WsMsg::Text(r#"{"leave":1}"#.into())).await;
+                    let _ = ws.close(None).await;
+                    g.set(|s| s.why = Some("left".into()));
+                    return Ok(());
+                }
+            },
+            _ = tokio::time::sleep_until(leave_at) => {
+                let _ = ws.send(WsMsg::Text(r#"{"leave":1}"#.into())).await;
+                let _ = ws.close(None).await;
+                g.set(|s| s.why = Some("stay_over".into()));
+                return Ok(());
+            }
+        }
+    }
+}
+
+// ── Routes ──────────────────────────────────────────────────────────────────────────────────────
+
+fn fail(status: StatusCode, code: &str, message: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({"error": code, "message": message})),
+    )
+        .into_response()
+}
+
+fn local_only(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
+    if !crate::vinput_api::host_is_local(headers) {
+        return Some(crate::vinput_api::host_not_local());
+    }
+    (!crate::vinput_api::local_allowed(peer.ip()))
+        .then(|| fail(StatusCode::FORBIDDEN, "local_only", "This computer only."))
+}
+
+/// This engine's own bridge, on the port the request came in on (loopback).
+fn bridge_url(headers: &HeaderMap) -> String {
+    let port = headers
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.rsplit_once(':'))
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+        .unwrap_or_else(|| {
+            std::env::var("PS5UPLOAD_ENGINE_PORT")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(19113)
+        });
+    format!("ws://127.0.0.1:{port}/api/join/bridge")
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct TestGuestStart {
+    #[serde(default)]
+    link: Option<String>,
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    invite: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    seat_ask: bool,
+    #[serde(default)]
+    pad: Option<serde_json::Value>,
+    #[serde(default)]
+    stay_s: Option<u64>,
+}
+
+/// `POST /api/join/test-guest`.
+pub async fn start(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<TestGuestStart>,
+) -> Response {
+    if let Some(r) = local_only(&peer, &headers) {
+        return r;
+    }
+    let target = match target_of(
+        b.link.as_deref(),
+        b.engine.as_deref(),
+        b.invite.as_deref(),
+        b.code.as_deref(),
+    ) {
+        Ok(t) => t,
+        Err(code) => {
+            let message = match code {
+                "no_door" => "With `engine`, pass `invite` (the link's key) or `code`.",
+                "no_target" => "Pass `link` (from together_invite) or `engine` with `invite` or `code`.",
+                _ => "The link is not a Play Together invite: http(s)://…/join#i=… or …#room=…&k=…&fp=….",
+            };
+            return fail(StatusCode::BAD_REQUEST, code, message);
+        }
+    };
+    let viewer = match b.role.as_deref() {
+        None | Some("player") => false,
+        Some("viewer") => true,
+        Some(_) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "`role` is player or viewer.",
+            )
+        }
+    };
+    let pad = match presses_of(b.pad.as_ref()) {
+        Ok(p) => p,
+        Err(m) => return fail(StatusCode::BAD_REQUEST, "bad_request", &m),
+    };
+    if viewer && !pad.is_empty() {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "A viewer has no controller: `pad` is for a player.",
+        );
+    }
+    let name: String = b
+        .name
+        .as_deref()
+        .unwrap_or("Test guest")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(32)
+        .collect();
+    let stay = b
+        .stay_s
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_STAY)
+        .clamp(Duration::from_secs(5), MAX_STAY);
+    let (tx, rx) = mpsc::channel(16);
+    let g = Arc::new(Running {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        name: name.clone(),
+        asked_role: if viewer { "viewer" } else { "player" },
+        started: Instant::now(),
+        seen: Mutex::new(Seen {
+            stage: "connecting".into(),
+            ..Seen::default()
+        }),
+        cmd: tx,
+    });
+    {
+        let Ok(mut all) = GUESTS.lock() else {
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", "");
+        };
+        if all.iter().filter(|g| is_running(g)).count() >= MAX_RUNNING {
+            return fail(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "Four test guests run already: stop one first.",
+            );
+        }
+        // Keep the newest finished ones only.
+        let mut finished = all.iter().filter(|g| !is_running(g)).count();
+        all.retain(|g| {
+            if finished >= MAX_KEPT && !is_running(g) {
+                finished -= 1;
+                false
+            } else {
+                true
+            }
+        });
+        all.push(g.clone());
+    }
+    let plan = Plan {
+        target,
+        name,
+        viewer,
+        seat_ask: b.seat_ask,
+        pad,
+        stay,
+        bridge_url: bridge_url(&headers),
+    };
+    crate::log_at!(Info, "join", "test guest {} starting", g.id);
+    tokio::spawn(run(g.clone(), plan, rx));
+    // A moment for the first answer, so the report already says something.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    Json(g.report()).into_response()
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct TestGuestQuery {
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+/// `GET /api/join/test-guest`.
+pub async fn status(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TestGuestQuery>,
+) -> Response {
+    if let Some(r) = local_only(&peer, &headers) {
+        return r;
+    }
+    match q.id {
+        Some(id) => match find(id) {
+            Some(g) => Json(g.report()).into_response(),
+            None => fail(
+                StatusCode::NOT_FOUND,
+                "no_guest",
+                "No test guest has that id.",
+            ),
+        },
+        None => {
+            let all: Vec<serde_json::Value> = GUESTS
+                .lock()
+                .map(|a| a.iter().map(|g| g.report()).collect())
+                .unwrap_or_default();
+            Json(serde_json::json!({ "guests": all })).into_response()
+        }
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct TestGuestAct {
+    id: u64,
+    #[serde(default)]
+    seat_ask: bool,
+    #[serde(default)]
+    pad: Option<serde_json::Value>,
+    #[serde(default)]
+    leave: bool,
+}
+
+/// `POST /api/join/test-guest/act`.
+pub async fn act(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<TestGuestAct>,
+) -> Response {
+    if let Some(r) = local_only(&peer, &headers) {
+        return r;
+    }
+    let Some(g) = find(b.id) else {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "no_guest",
+            "No test guest has that id.",
+        );
+    };
+    if !is_running(&g) {
+        return fail(StatusCode::CONFLICT, "ended", "That test guest has ended.");
+    }
+    let pad = match presses_of(b.pad.as_ref()) {
+        Ok(p) => p,
+        Err(m) => return fail(StatusCode::BAD_REQUEST, "bad_request", &m),
+    };
+    if b.seat_ask {
+        let _ = g.cmd.send(Cmd::SeatAsk).await;
+    }
+    if !pad.is_empty() {
+        let _ = g.cmd.send(Cmd::Pad(pad)).await;
+    }
+    if b.leave {
+        let _ = g.cmd.send(Cmd::Leave).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    Json(g.report()).into_response()
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct TestGuestStop {
+    id: u64,
+}
+
+/// `POST /api/join/test-guest/stop`.
+pub async fn stop(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<TestGuestStop>,
+) -> Response {
+    if let Some(r) = local_only(&peer, &headers) {
+        return r;
+    }
+    let Some(g) = find(b.id) else {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "no_guest",
+            "No test guest has that id.",
+        );
+    };
+    let _ = g.cmd.send(Cmd::Leave).await;
+    for _ in 0..30 {
+        if !is_running(&g) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Json(g.report()).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_says_where_and_how_to_join() {
+        assert_eq!(
+            target_of(
+                Some("http://192.168.1.5:19113/join#i=KEY123"),
+                None,
+                None,
+                None
+            ),
+            Ok(Target::Lan {
+                ws_url: "ws://192.168.1.5:19113/api/join/ws".into(),
+                door: Door::Invite("KEY123".into())
+            })
+        );
+        assert_eq!(
+            target_of(
+                Some("https://ps5upload.example/join/#room=R0&k=K1&fp=AA%3ABB&hub=hub.example"),
+                None,
+                None,
+                None
+            ),
+            Ok(Target::Internet {
+                room: "R0".into(),
+                fp: "AA:BB".into(),
+                hub: Some("hub.example".into()),
+                invite: "K1".into()
+            })
+        );
+        assert_eq!(
+            target_of(None, Some("10.0.0.2:19113"), None, Some("AB-CD")),
+            Ok(Target::Lan {
+                ws_url: "ws://10.0.0.2:19113/api/join/ws".into(),
+                door: Door::Code("AB-CD".into())
+            })
+        );
+        assert_eq!(
+            target_of(Some("ftp://x/join#i=1"), None, None, None),
+            Err("bad_link")
+        );
+        assert_eq!(
+            target_of(Some("http://x/join"), None, None, None),
+            Err("bad_link")
+        );
+        assert_eq!(
+            target_of(Some("http://u@x/join#i=1"), None, None, None),
+            Err("bad_link")
+        );
+        assert_eq!(target_of(None, Some("x"), None, None), Err("no_door"));
+        assert_eq!(target_of(None, None, Some("k"), None), Err("no_target"));
+    }
+
+    #[test]
+    fn keyframes_are_told_apart_in_both_codecs() {
+        // H.264: SPS (7), PPS (8), IDR (5).
+        assert!(is_keyframe(
+            &[0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3],
+            false
+        ));
+        assert!(!is_keyframe(&[0, 0, 0, 1, 0x41, 9, 9], false));
+        // HEVC: IDR_W_RADL is type 19 (0x26 >> 1); TRAIL_R is 1.
+        assert!(is_keyframe(&[0, 0, 1, 0x26, 1, 7], true));
+        assert!(!is_keyframe(&[0, 0, 1, 0x02, 1, 7], true));
+        assert!(!is_keyframe(&[], false));
+    }
+
+    #[test]
+    fn presses_take_button_names_and_bounded_holds() {
+        let p = presses_of(Some(&serde_json::json!([
+            {"buttons": ["cross", "up"], "hold_ms": 99_999},
+            {"buttons": []},
+        ])))
+        .unwrap();
+        use ps5upload_core::vpad::app_button as b;
+        assert_eq!(
+            p[0],
+            Press {
+                buttons: b::CROSS | b::UP,
+                hold_ms: MAX_HOLD_MS
+            }
+        );
+        assert_eq!(
+            p[1],
+            Press {
+                buttons: 0,
+                hold_ms: 100
+            }
+        );
+        assert!(presses_of(Some(&serde_json::json!([{"buttons": ["jump"]}]))).is_err());
+        assert!(presses_of(Some(&serde_json::json!("cross"))).is_err());
+        assert!(presses_of(None).unwrap().is_empty());
+        // The frame is the guest page's: kind, seq, buttons, sticks at rest, no touch.
+        let f = pad_frame(7, b::CROSS);
+        assert_eq!(f.len(), 1 + 4 + 4 + 6 + 1);
+        assert_eq!(f[0], KIND_PAD);
+        assert_eq!(&f[5..9], &b::CROSS.to_le_bytes());
+    }
+
+    #[test]
+    fn what_it_saw_reads_back_without_secrets() {
+        let t = Instant::now();
+        let mut s = Seen::default();
+        s.text(&serde_json::json!({"stage": "asking"}), t);
+        s.text(
+            &serde_json::json!({"stage": "joined", "role": "viewer", "player": 0, "token": "SECRET", "hevc": false}),
+            t,
+        );
+        s.binary(&[0, 0, 0, 1, 0x67], t);
+        s.binary(&[1, 0, 0, 0, 1, 0x65, 1], t + Duration::from_millis(40));
+        s.binary(&[1, 0, 0, 0, 1, 0x41, 1], t + Duration::from_millis(80));
+        s.binary(&[4, 1, 2], t);
+        s.text(
+            &serde_json::json!({"seat_ask": {"ok": false, "why": "full", "retry_s": 30}}),
+            t,
+        );
+        s.text(
+            &serde_json::json!({"status": {"role": "viewer", "token": "SECRET"}, "room": {"invite": {"key": "SECRET"}}}),
+            t,
+        );
+        s.text(&serde_json::json!({"bye": "kicked"}), t);
+        let r = s.report(t + Duration::from_millis(100));
+        assert_eq!(r["stage"], "joined");
+        assert_eq!(r["role"], "viewer");
+        assert_eq!(r["player"], 0);
+        assert_eq!(r["frames"], 2);
+        assert_eq!(r["keyframes"], 1);
+        assert_eq!(r["video_headers"], 1);
+        assert_eq!(r["audio_frames"], 1);
+        assert_eq!(r["max_gap_ms"], 40);
+        assert_eq!(r["fps"], 25.0);
+        assert_eq!(r["seat_ask"][0]["why"], "full");
+        assert_eq!(r["bye"], "kicked");
+        assert!(!r.to_string().contains("SECRET"), "{r}");
+    }
+
+    #[test]
+    fn percent_decoding_keeps_odd_input_as_it_is() {
+        assert_eq!(percent_decode("AA%3ABB"), "AA:BB");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+        assert_eq!(percent_decode("a+b"), "a+b");
+    }
+}

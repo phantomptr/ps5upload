@@ -2141,6 +2141,280 @@ async fn input_names_its_session_and_goes_as_the_route_wants_it() {
     assert!(text_of(&result).contains("at most 1"));
 }
 
+/// A plain PNG of one grey level, base64, as the frame route answers it.
+fn grey_png(level: u8) -> String {
+    use base64::Engine as _;
+    let img = image::GrayImage::from_pixel(64, 36, image::Luma([level]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageLuma8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    base64::engine::general_purpose::STANDARD.encode(png)
+}
+
+/// A frame route whose picture is `levels[n]` on the n-th call (the last one after that), and a
+/// log of every input and release it was sent.
+fn scripted_stream(levels: Vec<u8>, inputs: Arc<std::sync::Mutex<Vec<Value>>>) -> Router {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (log_in, log_release) = (inputs.clone(), inputs);
+    Router::new()
+        .route(
+            "/api/ps5/rp/session",
+            get(|| async { Json(json!({"host": "192.168.1.100", "session": 3})) }),
+        )
+        .route(
+            "/api/ps5/rp/frame",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let calls = calls.clone();
+                let levels = levels.clone();
+                async move {
+                    assert_eq!(q["host"], "192.168.1.100");
+                    assert_eq!(q["session"], "3");
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    // The second call is refused as too soon: it is waited out, not failed.
+                    if n == 1 {
+                        return (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            Json(json!({"error": "rate_limited", "retry_ms": 30})),
+                        )
+                            .into_response();
+                    }
+                    let level = levels[n.min(levels.len() - 1)];
+                    Json(json!({
+                        "host": "192.168.1.100",
+                        "session": 3,
+                        "format": "png",
+                        "width": 64,
+                        "height": 36,
+                        "frame_age_ms": 5,
+                        "frame_id": format!("1.{n}"),
+                        "image_base64": grey_png(level),
+                    }))
+                    .into_response()
+                }
+            }),
+        )
+        .route(
+            "/api/ps5/rp/input",
+            post(move |Json(body): Json<Value>| {
+                let log = log_in.clone();
+                async move {
+                    if body["buttons"] == json!(["ps"]) {
+                        return (StatusCode::NOT_FOUND, Json(json!({"error": "no_session"})))
+                            .into_response();
+                    }
+                    log.lock().unwrap().push(body);
+                    Json(json!({"ok": true})).into_response()
+                }
+            }),
+        )
+        .route(
+            "/api/ps5/rp/input/release",
+            post(move |Json(body): Json<Value>| {
+                let log = log_release.clone();
+                async move {
+                    log.lock().unwrap().push(json!({"release": body}));
+                    Json(json!({"ok": true}))
+                }
+            }),
+        )
+}
+
+#[tokio::test]
+async fn a_sequence_presses_waits_and_returns_its_pictures_in_order() {
+    let inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = server_with(scripted_stream(vec![10, 10, 200], inputs.clone()), false);
+    let result = server
+        .tool(
+            "rp_sequence",
+            json!({
+                "console": "192.168.1.100",
+                "session": 3,
+                "steps": [
+                    {"buttons": ["down"]},
+                    {"frame": true},
+                    {"buttons": ["cross"], "hold_ms": 50, "wait_ms": 20},
+                    {"frame": true},
+                ],
+            }),
+        )
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    // Two pictures first, in order, then the words.
+    assert_eq!(result["content"][0]["type"], "image");
+    assert_eq!(result["content"][1]["type"], "image");
+    assert_eq!(result["content"][2]["type"], "text");
+    let s = &result["structuredContent"];
+    assert_eq!(s["steps_done"], 4);
+    assert_eq!(s["frames"][0]["frame_id"], "1.0");
+    // The second picture came after a rate_limited answer was waited out.
+    assert_eq!(s["frames"][1]["frame_id"], "1.2");
+    assert_eq!(s["stopped"], Value::Null);
+    let sent = inputs.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0]["buttons"], json!(["down"]));
+    assert_eq!(sent[0]["duration_ms"], 100);
+    assert_eq!(sent[0]["session"], 3);
+    assert_eq!(sent[1]["duration_ms"], 50);
+
+    // rp_wait knows a picture the sequence returned: frame 1.0 was grey 10, the next is 200.
+    let result = server
+        .tool("rp_wait", json!({"frame_id": "1.0", "timeout_ms": 2000}))
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    assert_eq!(result["structuredContent"]["reached"], true);
+    assert_eq!(result["structuredContent"]["baseline"], "frame_id");
+    assert_eq!(result["content"][0]["type"], "image");
+}
+
+#[tokio::test]
+async fn a_sequence_stops_when_the_stream_is_gone_and_lets_go() {
+    let inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = server_with(scripted_stream(vec![10], inputs.clone()), false);
+    let result = server
+        .tool(
+            "rp_sequence",
+            json!({
+                "console": "192.168.1.100",
+                "session": 3,
+                "steps": [{"buttons": ["up"], "wait_ms": 0}, {"buttons": ["ps"]}, {"frame": true}],
+            }),
+        )
+        .await;
+    assert_eq!(result["isError"], true);
+    let s = &result["structuredContent"];
+    assert_eq!(s["steps_done"], 1);
+    assert_eq!(s["stopped"]["step"], 2);
+    assert_eq!(s["stopped"]["error"], "no_session");
+    assert!(text_of(&result).contains("rp_session"));
+    let sent = inputs.lock().unwrap().clone();
+    assert!(sent.last().unwrap().get("release").is_some(), "{sent:?}");
+
+    // A bad step is refused before anything is sent.
+    let before = inputs.lock().unwrap().len();
+    let result = server
+        .tool(
+            "rp_sequence",
+            json!({"console": "c", "session": 3, "steps": [{"buttons": ["up"]}, {"buttons": ["jump"]}]}),
+        )
+        .await;
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("Step 2"));
+    assert_eq!(inputs.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn waiting_for_stillness_and_for_a_change_that_never_comes() {
+    let inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    // A load that moves for a few pictures, then holds still.
+    let server = server_with(
+        scripted_stream(vec![10, 10, 90, 170, 250, 250], inputs.clone()),
+        false,
+    );
+    let result = server
+        .tool(
+            "rp_wait",
+            json!({"until": "stable", "stable_ms": 300, "timeout_ms": 5000}),
+        )
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    let s = &result["structuredContent"];
+    assert_eq!(s["reached"], true, "{s}");
+    assert_eq!(s["until"], "stable");
+    assert!(s["compared"].as_u64().unwrap() >= 3, "{s}");
+
+    let server = server_with(scripted_stream(vec![10], inputs), false);
+    let result = server
+        .tool("rp_wait", json!({"until": "change", "timeout_ms": 600}))
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    assert_eq!(result["structuredContent"]["reached"], false);
+    assert!(text_of(&result).contains("Not changed"));
+    // An id nobody returned is said so, not guessed.
+    let result = server.tool("rp_wait", json!({"frame_id": "9.999"})).await;
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("not one this server returned"));
+}
+
+#[tokio::test]
+async fn install_watch_says_why_with_the_code_the_drives_and_the_screen() {
+    let api = Router::new()
+        .route(
+            "/api/pkg/install/status",
+            get(|| async {
+                Json(json!({
+                    "job": "j9", "ps5_addr": "192.168.1.100:9120", "phase": "failed",
+                    "verdict": "failed", "code": 0x80B2_116Fu32, "reason": "staged_refused",
+                    "hint": "Retry with Stream.",
+                    "metrics": {"total_bytes": 5000, "sony_rc": 0x80B2_116Fu32},
+                }))
+            }),
+        )
+        .route(
+            "/api/ps5/volumes",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                // The port the status carries is not the console's address.
+                assert_eq!(q["addr"], "192.168.1.100");
+                Json(json!({"volumes": [
+                    {"path": "/data", "writable": true, "free_bytes": 1000},
+                    {"path": "/mnt/ext1", "writable": true, "free_bytes": 9000},
+                ]}))
+            }),
+        )
+        .route(
+            "/api/ps5/rp/session",
+            get(|| async { Json(json!({"host": "192.168.1.100", "session": 4})) }),
+        )
+        .route(
+            "/api/ps5/rp/frame",
+            get(|| async {
+                Json(
+                    json!({"host": "192.168.1.100", "session": 4, "format": "png",
+                    "width": 64, "height": 36, "frame_id": "1.1", "image_base64": grey_png(9)}),
+                )
+            }),
+        );
+    let result = server_with(api, false)
+        .tool("install_watch", json!({"job": "j9"}))
+        .await;
+    assert!(result.get("isError").is_none(), "{result}");
+    let s = &result["structuredContent"];
+    assert_eq!(s["finished"], true);
+    assert_eq!(s["code_hex"], "0x80B2116F");
+    assert!(s["code_meaning"].as_str().unwrap().contains("Stream"));
+    assert_eq!(s["space"]["package_bytes"], 5000);
+    assert_eq!(s["space"]["volumes"][0]["fits_package"], false);
+    assert_eq!(s["space"]["any_drive_fits"], true);
+    assert_eq!(s["screen"]["frame_id"], "1.1");
+    assert_eq!(result["content"][0]["type"], "image");
+    assert!(text_of(&result).contains("0x80B2116F"));
+
+    // No stream on that console: no picture, and it says so.
+    let api = Router::new()
+        .route(
+            "/api/pkg/install/status",
+            get(|| async {
+                Json(json!({"job": "j1", "ps5_addr": "10.0.0.5", "phase": "done",
+                    "verdict": "installed", "code": 0, "metrics": {"total_bytes": 1}}))
+            }),
+        )
+        .route(
+            "/api/ps5/volumes",
+            get(|| async { Json(json!({"volumes": []})) }),
+        )
+        .route(
+            "/api/ps5/rp/session",
+            get(|| async { Json(json!({"host": "192.168.1.100", "session": 4})) }),
+        );
+    let result = server_with(api, false)
+        .tool("install_watch", json!({"job": "j1"}))
+        .await;
+    let s = &result["structuredContent"];
+    assert_eq!(s["code_hex"], Value::Null);
+    assert!(s["screen"]["why"].as_str().unwrap().contains("rp_start"));
+    assert_eq!(result["content"][0]["type"], "text");
+}
+
 // ── Resources and prompts ───────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -3543,6 +3817,16 @@ async fn package_name_and_convert_tools_send_what_their_routes_read() {
     assert_eq!(asked["path"], "/api/pkg/name");
     reads_as::<crate::pkg_name_api::RenameRequest>(&asked["body"]);
     assert_eq!(asked["body"]["all_languages"], true);
+
+    let asked = route_of(
+        &server,
+        "install_pkg_rename",
+        json!({"path": "/g/a.pkg", "names": {"en-US": "Game", "ja-JP": "ゲーム"}}),
+    )
+    .await;
+    assert_eq!(asked["method"], "POST");
+    reads_as::<crate::pkg_name_api::RenameRequest>(&asked["body"]);
+    assert_eq!(asked["body"]["names"]["ja-JP"], "ゲーム");
 
     let asked = route_of(
         &server,

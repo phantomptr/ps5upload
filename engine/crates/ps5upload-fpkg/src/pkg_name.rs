@@ -104,12 +104,42 @@ impl Refusal {
 /// room of its `param.sfo` strings (PS4); never more than [`MAX_NAME_BYTES`]. A character that
 /// has to be written escaped (`"` and `\` in `param.json`; `&`, `<` and `>` in the manifest)
 /// takes more than its own bytes, so such a name can still be refused a few bytes earlier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Room {
     /// Changing only the entries that hold the current default name.
     pub default_name: usize,
     /// Giving every language the name.
     pub all_languages: usize,
+    /// Changing names one by one ([`plan_names`], #1024): how many bytes all the names may take
+    /// together, counted as stored (see [`stored_len`]). On a PS5 package every name lives in
+    /// the one `param.json`, so they share its bytes: a name may grow by what another gives up,
+    /// or by the whitespace the file can spare. `None` on a PS4 package, where each name has a
+    /// room of its own (`languages[].max`).
+    pub shared: Option<usize>,
+    /// Per name, in the order of [`Names::entries`]: what it takes now and the most it may take
+    /// on its own.
+    pub languages: Vec<LanguageRoom>,
+}
+
+/// One name's share of [`Room`], in stored bytes ([`stored_len`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LanguageRoom {
+    pub key: String,
+    /// What the name takes now.
+    pub used: usize,
+    /// The most it may take on its own: [`MAX_NAME_BYTES`], less for the default name when the
+    /// package's manifest repeats it and has less room, or a PS4 string's fixed room.
+    pub max: usize,
+}
+
+/// How many bytes `name` takes where a package stores it: in a PS5 `param.json` a `"` or a
+/// backslash is written with a backslash before it (a control character is refused anyway);
+/// a PS4 `param.sfo` stores the plain UTF-8.
+pub fn stored_len(platform: Platform, name: &str) -> usize {
+    match platform {
+        Platform::Ps5 => name.len() + name.chars().filter(|c| matches!(c, '"' | '\\')).count(),
+        Platform::Ps4 => name.len(),
+    }
 }
 
 /// A package's names as it holds them.
@@ -120,6 +150,9 @@ pub struct Names {
     /// The name the console shows unless its language has another: the default language's
     /// (`TITLE` on PS4).
     pub name: String,
+    /// The key of the entry that holds `name` (`en-US`; `TITLE` on PS4); `None` when there is
+    /// no name.
+    pub default_language: Option<String>,
     pub entries: Vec<NameEntry>,
     /// How many entries hold a name other than `name`.
     pub other_names: usize,
@@ -165,6 +198,11 @@ impl Plan {
     /// Bytes the change writes.
     pub fn write_bytes(&self) -> u64 {
         self.patches.iter().map(|p| p.data.len() as u64).sum()
+    }
+
+    /// The package's names as they read once the change is written.
+    pub fn entries(&self) -> &[NameEntry] {
+        &self.expect
     }
 }
 
@@ -235,6 +273,96 @@ fn targets(entries: &[NameEntry], default: &str, all: bool) -> Vec<usize> {
         .collect()
 }
 
+/// The single-name change as edits: `name` for every entry [`targets`] picks.
+fn edits_to(entries: &[NameEntry], default: &str, all: bool, name: &str) -> Vec<(usize, String)> {
+    targets(entries, default, all)
+        .into_iter()
+        .map(|i| (i, name.to_string()))
+        .collect()
+}
+
+/// The names-by-language change as edits (#1024): each key must be one the package holds (a
+/// name is changed, never added), and each name is cleaned as [`clean_name`] does.
+fn edits_by_key(
+    entries: &[NameEntry],
+    names: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<(usize, String)>> {
+    if names.is_empty() {
+        return refused("no names were given");
+    }
+    let mut out = Vec::new();
+    for (key, name) in names {
+        let name = clean_name(name).map_err(|e| Error::Format(format!("{}: {e}", label(key))))?;
+        let mut found = false;
+        for (i, e) in entries.iter().enumerate() {
+            if &e.key == key {
+                out.push((i, name.clone()));
+                found = true;
+            }
+        }
+        if !found {
+            return refused(format!(
+                "this package has no name for {}: a language's name can be changed, but a \
+                 language can't be added",
+                label(key)
+            ));
+        }
+    }
+    out.sort_by_key(|e| e.0);
+    Ok(out)
+}
+
+/// A key as a message names it.
+fn label(key: &str) -> String {
+    if key.is_empty() {
+        "the name outside any language".into()
+    } else {
+        format!("\"{key}\"")
+    }
+}
+
+/// A plan for `edits` (an entry's index and its new name) with nothing in it to write yet, and
+/// the edits that change anything: a name set to what it already holds is left alone, byte for
+/// byte.
+fn new_plan(
+    platform: Platform,
+    names: &Names,
+    edits: &[(usize, String)],
+    len: u64,
+    held: Vec<String>,
+) -> (Plan, Vec<(usize, String)>) {
+    let edits: Vec<(usize, String)> = edits
+        .iter()
+        .filter(|(i, n)| names.entries[*i].name != *n)
+        .cloned()
+        .collect();
+    let mut expect = names.entries.clone();
+    for (i, n) in &edits {
+        expect[*i].name = n.clone();
+    }
+    let default = names
+        .default_language
+        .as_ref()
+        .and_then(|k| names.entries.iter().position(|e| &e.key == k));
+    let name = default
+        .map(|i| expect[i].name.clone())
+        .unwrap_or_else(|| names.name.clone());
+    let plan = Plan {
+        platform,
+        previous: names.name.clone(),
+        name,
+        changed: edits.len(),
+        patches: Vec::new(),
+        len,
+        expect,
+        reader_reads_name: false,
+        held,
+        crc_blocks: Vec::new(),
+        zip_members: Vec::new(),
+    };
+    (plan, edits)
+}
+
 fn names_of(
     platform: Platform,
     content_id: &str,
@@ -242,15 +370,15 @@ fn names_of(
     default: Option<usize>,
     refusal: Option<Refusal>,
 ) -> Names {
-    let name = default
-        .and_then(|i| entries.get(i))
-        .map(|e| e.name.clone())
-        .unwrap_or_default();
+    let default_entry = default.and_then(|i| entries.get(i));
+    let name = default_entry.map(|e| e.name.clone()).unwrap_or_default();
+    let default_language = default_entry.map(|e| e.key.clone());
     let other_names = entries.iter().filter(|e| e.name != name).count();
     Names {
         platform,
         content_id: content_id.to_string(),
         name,
+        default_language,
         other_names,
         entries,
         refusal,
@@ -510,24 +638,23 @@ fn param_value(bytes: &[u8]) -> Option<serde_json::Value> {
     serde_json::from_slice(&bytes[..end]).ok()
 }
 
-/// `bytes` (a stored `param.json`, read as `doc`) with the names at `which` set to `name`, at
-/// the same length: spaces go in before the closing brace when it gets shorter, whitespace
-/// between tokens comes out (from the end backwards) when it gets longer. Checked: the result
+/// `bytes` (a stored `param.json`, read as `doc`) with each name in `edits` (an index into
+/// `doc.names` and its new text) set, at the same length: spaces go in before the closing brace
+/// when it gets shorter, whitespace between tokens comes out (from the end backwards) when it
+/// gets longer. Every other byte of a name not in `edits` stays as it was. Checked: the result
 /// parses to the same JSON as before but for those names.
-fn edit_param(bytes: &[u8], doc: &ParamDoc, which: &[usize], name: &str) -> Result<Vec<u8>> {
-    let literal = serde_json::to_string(name)
-        .map_err(|e| Error::Format(format!("the name can't be written as JSON: {e}")))?
-        .into_bytes();
-    let old: usize = which.iter().map(|i| doc.names[*i].span.len()).sum();
-    let new = literal.len() * which.len();
+fn edit_param(bytes: &[u8], doc: &ParamDoc, edits: &[(usize, String)]) -> Result<Vec<u8>> {
     // (where, how many bytes of the original it replaces, what goes there)
-    let mut steps: Vec<(usize, usize, Vec<u8>)> = which
-        .iter()
-        .map(|i| {
-            let span = &doc.names[*i].span;
-            (span.start, span.len(), literal.clone())
-        })
-        .collect();
+    let mut steps: Vec<(usize, usize, Vec<u8>)> = Vec::with_capacity(edits.len() + 1);
+    for (i, name) in edits {
+        let literal = serde_json::to_string(name)
+            .map_err(|e| Error::Format(format!("the name can't be written as JSON: {e}")))?
+            .into_bytes();
+        let span = &doc.names[*i].span;
+        steps.push((span.start, span.len(), literal));
+    }
+    let old: usize = steps.iter().map(|s| s.1).sum();
+    let new: usize = steps.iter().map(|s| s.2.len()).sum();
     if new < old {
         steps.push((doc.close, 0, vec![b' '; old - new]));
     } else {
@@ -541,9 +668,14 @@ fn edit_param(bytes: &[u8], doc: &ParamDoc, which: &[usize], name: &str) -> Resu
             need -= take;
         }
         if need > 0 {
+            let what = if edits.len() == 1 || edits.windows(2).all(|w| w[0].1 == w[1].1) {
+                "the new name is"
+            } else {
+                "the new names are"
+            };
             return refused(format!(
-                "the new name is {need} byte(s) too long for this package: its param.json has \
-                 no more room, and the package is changed without moving anything in it"
+                "{what} {need} byte(s) too long for this package: its param.json has no more \
+                 room, and the package is changed without moving anything in it"
             ));
         }
     }
@@ -563,7 +695,7 @@ fn edit_param(bytes: &[u8], doc: &ParamDoc, which: &[usize], name: &str) -> Resu
     // The same JSON but for the names: anything else means the edit went wrong.
     let mut want = param_value(bytes)
         .ok_or_else(|| Error::Format("the package's param.json does not parse".into()))?;
-    for i in which {
+    for (i, name) in edits {
         let slot = match doc.names[*i].key.as_str() {
             "" => want.get_mut("titleName"),
             language => want
@@ -572,7 +704,7 @@ fn edit_param(bytes: &[u8], doc: &ParamDoc, which: &[usize], name: &str) -> Resu
                 .and_then(|l| l.get_mut("titleName")),
         };
         match slot {
-            Some(v) => *v = serde_json::Value::String(name.to_string()),
+            Some(v) => *v = serde_json::Value::String(name.clone()),
             None => return refused("the param.json's names are not where they were read"),
         }
     }
@@ -990,9 +1122,29 @@ impl Ps5 {
                 .min(manifest)
                 .min(MAX_NAME_BYTES)
         };
+        // One by one: every name takes its stored bytes out of the one pool, which is all
+        // the names' bytes now and the whitespace the file can spare.
+        let spare: usize = doc.whitespace.iter().map(|r| r.len()).sum();
+        let default = doc.default_index();
+        let languages: Vec<LanguageRoom> = doc
+            .names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| LanguageRoom {
+                key: n.key.clone(),
+                used: n.span.len().saturating_sub(2),
+                max: if Some(i) == default {
+                    manifest.min(MAX_NAME_BYTES)
+                } else {
+                    MAX_NAME_BYTES
+                },
+            })
+            .collect();
         names.room = Some(Room {
             default_name: room(false),
             all_languages: room(true),
+            shared: Some(languages.iter().map(|l| l.used).sum::<usize>() + spare),
+            languages,
         });
         names
     }
@@ -1007,7 +1159,7 @@ impl Ps5 {
             .collect()
     }
 
-    fn plan(mut self, name: &str, all: bool, reader_reads_name: bool) -> Result<Plan> {
+    fn plan(mut self, edits: &[(usize, String)], reader_reads_name: bool) -> Result<Plan> {
         let names = self.names();
         if let Some(r) = &self.refusal {
             return refused(r.reason.clone());
@@ -1015,31 +1167,13 @@ impl Ps5 {
         let Some((range, doc)) = self.param.clone() else {
             return refused("the package has no param.json");
         };
-        let which = targets(&names.entries, &names.name, all);
-        let mut expect = names.entries.clone();
-        for i in &which {
-            expect[*i].name = name.to_string();
-        }
-        let mut plan = Plan {
-            platform: Platform::Ps5,
-            previous: names.name.clone(),
-            name: name.to_string(),
-            changed: which
-                .iter()
-                .filter(|i| names.entries[**i].name != name)
-                .count(),
-            patches: Vec::new(),
-            len: self.file.len(),
-            expect,
-            reader_reads_name,
-            held: self.held(),
-            crc_blocks: Vec::new(),
-            zip_members: Vec::new(),
-        };
+        let held = self.held();
+        let (mut plan, edits) = new_plan(Platform::Ps5, &names, edits, self.file.len(), held);
+        plan.reader_reads_name = reader_reads_name;
         if plan.changed == 0 {
             return Ok(plan);
         }
-        let new_param = edit_param(&self.cnt.bytes[range.clone()], &doc, &which, name)?;
+        let new_param = edit_param(&self.cnt.bytes[range.clone()], &doc, &edits)?;
 
         // Everything the change touches in the container, as it was.
         let cnt = &mut self.cnt;
@@ -1179,10 +1313,14 @@ impl Ps5 {
                 return refused("the package's manifest (pfsimage.xml) is too large to rewrite");
             }
             let old = file.read_at(m.offset, m.size as usize)?;
-            let mut new = match set_manifest_name(&old, &plan.previous, &plan.name)? {
-                Some(renamed) => renamed,
-                None => old.clone(),
+            // The manifest repeats the default name only: left as it is when another
+            // language's name is what changes.
+            let renamed = if plan.previous == plan.name {
+                None
+            } else {
+                set_manifest_name(&old, &plan.previous, &plan.name)?
             };
+            let mut new = renamed.unwrap_or_else(|| old.clone());
             for (tag, (was, now)) in [
                 ("param-digest", &digests.param),
                 ("package-digest", &digests.package),
@@ -1499,43 +1637,35 @@ impl Ps4 {
                 .unwrap_or(MAX_NAME_BYTES)
                 .min(MAX_NAME_BYTES)
         };
+        let languages = self
+            .names
+            .iter()
+            .map(|n| LanguageRoom {
+                key: n.key.clone(),
+                used: n.value.len(),
+                max: n.data.len().saturating_sub(1).min(MAX_NAME_BYTES),
+            })
+            .collect();
         names.room = Some(Room {
             default_name: room(false),
             all_languages: room(true),
+            shared: None,
+            languages,
         });
         names
     }
 
-    fn plan(mut self, name: &str, all: bool, reader_reads_name: bool) -> Result<Plan> {
+    fn plan(mut self, edits: &[(usize, String)], reader_reads_name: bool) -> Result<Plan> {
         let names = self.names();
         if let Some(r) = &self.refusal {
             return refused(r.reason.clone());
         }
-        let which = targets(&names.entries, &names.name, all);
-        let mut expect = names.entries.clone();
-        for i in &which {
-            expect[*i].name = name.to_string();
-        }
-        let mut plan = Plan {
-            platform: Platform::Ps4,
-            previous: names.name.clone(),
-            name: name.to_string(),
-            changed: which
-                .iter()
-                .filter(|i| names.entries[**i].name != name)
-                .count(),
-            patches: Vec::new(),
-            len: self.file.len(),
-            expect,
-            reader_reads_name,
-            held: Vec::new(),
-            crc_blocks: Vec::new(),
-            zip_members: Vec::new(),
-        };
+        let (mut plan, edits) = new_plan(Platform::Ps4, &names, edits, self.file.len(), Vec::new());
+        plan.reader_reads_name = reader_reads_name;
         if plan.changed == 0 {
             return Ok(plan);
         }
-        for i in &which {
+        for (i, name) in &edits {
             let room = self.names[*i].data.len();
             if name.len() + 1 > room {
                 return refused(format!(
@@ -1582,7 +1712,7 @@ impl Ps4 {
             .map(|r| cnt.bytes[r.clone()].to_vec())
             .collect();
 
-        for i in &which {
+        for (i, name) in &edits {
             let n = &self.names[*i];
             cnt.bytes[n.data.clone()].fill(0);
             cnt.bytes[n.data.start..n.data.start + name.len()].copy_from_slice(name.as_bytes());
@@ -1686,10 +1816,28 @@ pub fn read(path: &Path) -> Result<Names> {
 /// why it can't be done; a plan with no patches means it already has that name.
 pub fn plan(path: &Path, name: &str, all_languages: bool) -> Result<Plan> {
     let name = clean_name(name)?;
+    plan_with(path, |names| {
+        Ok(edits_to(&names.entries, &names.name, all_languages, &name))
+    })
+}
+
+/// Plans giving the languages `names` names (#1024): `{"en-US": "…", "ja-JP": "…"}` by the
+/// keys [`read`] lists (`""` for a PS5 package's name outside any language, `TITLE_03` on PS4).
+/// Only those entries change; every other name keeps its bytes. A key the package has no name
+/// for is refused (a name is changed, never added), and so are names that together do not fit
+/// ([`Room::shared`], [`LanguageRoom::max`]). Nothing is written.
+pub fn plan_names(path: &Path, names: &std::collections::BTreeMap<String, String>) -> Result<Plan> {
+    plan_with(path, |held| edits_by_key(&held.entries, names))
+}
+
+fn plan_with(
+    path: &Path,
+    edits: impl FnOnce(&Names) -> Result<Vec<(usize, String)>>,
+) -> Result<Plan> {
     let loaded = load(path)?;
-    let previous = match &loaded {
-        Loaded::Ps5(p) => p.names().name,
-        Loaded::Ps4(p) => p.names().name,
+    let names = match &loaded {
+        Loaded::Ps5(p) => p.names(),
+        Loaded::Ps4(p) => p.names(),
         Loaded::Refused(names) => {
             return refused(
                 names
@@ -1699,11 +1847,15 @@ pub fn plan(path: &Path, name: &str, all_languages: bool) -> Result<Plan> {
             )
         }
     };
+    if let Some(r) = &names.refusal {
+        return refused(r.reason.clone());
+    }
+    let edits = edits(&names)?;
     // Whether the app's package reader shows this name: then it must show the new one.
-    let reader_reads_name = ps5upload_pkg::parse_pkg(path).is_ok_and(|m| m.title == previous);
+    let reader_reads_name = ps5upload_pkg::parse_pkg(path).is_ok_and(|m| m.title == names.name);
     match loaded {
-        Loaded::Ps5(p) => p.plan(&name, all_languages, reader_reads_name),
-        Loaded::Ps4(p) => p.plan(&name, all_languages, reader_reads_name),
+        Loaded::Ps5(p) => p.plan(&edits, reader_reads_name),
+        Loaded::Ps4(p) => p.plan(&edits, reader_reads_name),
         Loaded::Refused(_) => unreachable!("returned above"),
     }
 }

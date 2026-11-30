@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { PkgNames, PkgRenamed } from "../../api/pkgName";
-import { createNameFlow, nameRoom, saveBlocked } from "./pkgNameFlow";
+import {
+  createNameFlow,
+  eachChanges,
+  eachOffered,
+  eachRoom,
+  languageLabel,
+  nameRoom,
+  saveBlocked,
+  storedLen,
+} from "./pkgNameFlow";
 
 const names = (over: Partial<PkgNames> = {}): PkgNames => ({
   platform: "ps5",
@@ -188,5 +197,131 @@ describe("the Name on the PS5 field", () => {
     first(names({ name: "First" }));
     await slow;
     expect(flow.get()).toMatchObject({ path: "/games/second.pkg", value: "Second" });
+  });
+});
+
+describe("Per language (#1024)", () => {
+  const three = (over: Partial<PkgNames> = {}) =>
+    names({
+      name: "Game",
+      entries: [
+        { key: "en-US", name: "Game" },
+        { key: "ja-JP", name: "ゲーム" },
+        { key: "zh-Hant", name: "遊戲" },
+      ],
+      other_names: 2,
+      room: {
+        default_name: 20,
+        all_languages: 10,
+        // The zh-Hant name is stored escaped: 12 bytes for 2 characters.
+        shared: 40,
+        languages: [
+          { key: "en-US", used: 4, max: 20 },
+          { key: "ja-JP", used: 9, max: 127 },
+          { key: "zh-Hant", used: 12, max: 127 },
+        ],
+      },
+      ...over,
+    });
+
+  it("counts stored bytes as the engine does", () => {
+    expect(storedLen("ps5", "Game")).toBe(4);
+    expect(storedLen("ps5", 'A "B" \\ C')).toBe(9 + 3);
+    expect(storedLen("ps4", 'A "B"')).toBe(5);
+    expect(storedLen("ps5", "ゲーム")).toBe(9);
+  });
+
+  it("is offered only for a package with several names, from an engine that says their room", () => {
+    expect(eachOffered(three())).toBe(true);
+    expect(eachOffered(names())).toBe(false);
+    expect(eachOffered(three({ room: { default_name: 20, all_languages: 10 } }))).toBe(false);
+    expect(eachOffered(three({ refusal: { code: "retail", reason: "" } }))).toBe(false);
+    expect(eachOffered(null)).toBe(false);
+  });
+
+  it("fills each field, counts the shared room live and sends only what changed", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(three())
+      .mockResolvedValueOnce(
+        three({
+          entries: [
+            { key: "en-US", name: "Game" },
+            { key: "ja-JP", name: "ゲームタイトル" },
+            { key: "zh-Hant", name: "遊戲" },
+          ],
+        }),
+      );
+    const setEach = vi.fn().mockResolvedValue(renamed("Game", 1));
+    const set = vi.fn();
+    const flow = createNameFlow({ read, set, setEach });
+    await flow.load("/games/a.pkg");
+    expect(flow.get().each).toEqual({ "en-US": "Game", "ja-JP": "ゲーム", "zh-Hant": "遊戲" });
+    flow.setMode("each");
+    // Nothing changed yet: the names take what they take now.
+    expect(eachRoom(flow.get())).toEqual({ shared: 40, used: 25, left: 15, over: [] });
+    expect(saveBlocked(flow.get())).toBe("same");
+
+    flow.setEachValue("ja-JP", " ゲームタイトル ");
+    expect(eachRoom(flow.get())?.left).toBe(40 - (4 + 21 + 12));
+    expect(eachChanges(flow.get())).toEqual({ "ja-JP": "ゲームタイトル" });
+    expect(saveBlocked(flow.get())).toBeNull();
+
+    // Past the shared room: Save is off; back within it: on.
+    flow.setEachValue("en-US", "Game!!!!");
+    expect(eachRoom(flow.get())?.left).toBe(-1);
+    expect(saveBlocked(flow.get())).toBe("too_long");
+    flow.setEachValue("en-US", "Game");
+
+    // A field left empty is no name.
+    flow.setEachValue("zh-Hant", "  ");
+    expect(saveBlocked(flow.get())).toBe("empty");
+    flow.setEachValue("zh-Hant", "遊戲");
+
+    await flow.save();
+    expect(set).not.toHaveBeenCalled();
+    expect(setEach).toHaveBeenCalledWith("/games/a.pkg", { "ja-JP": "ゲームタイトル" });
+    expect(flow.get()).toMatchObject({ mode: "each", saving: false, saved: { changed: 1 } });
+    expect(flow.get().each["ja-JP"]).toBe("ゲームタイトル");
+    expect(saveBlocked(flow.get())).toBe("same");
+  });
+
+  it("a name too long on its own is said for its language", async () => {
+    const flow = createNameFlow({ read: vi.fn().mockResolvedValue(three()), set: vi.fn(), setEach: vi.fn() });
+    await flow.load("/games/a.pkg");
+    flow.setMode("each");
+    // en-US may take 20 bytes alone (the package's manifest repeats the default name).
+    flow.setEachValue("en-US", "x".repeat(21));
+    flow.setEachValue("ja-JP", "y");
+    expect(eachRoom(flow.get())?.over).toEqual([{ key: "en-US", max: 20 }]);
+    expect(saveBlocked(flow.get())).toBe("too_long");
+  });
+
+  it("the one-name field still works beside it", async () => {
+    const set = vi.fn().mockResolvedValue(renamed("Other", 1));
+    const setEach = vi.fn();
+    const flow = createNameFlow({ read: vi.fn().mockResolvedValue(three()), set, setEach });
+    await flow.load("/games/a.pkg");
+    flow.setMode("each");
+    flow.setEachValue("ja-JP", "Z");
+    flow.setMode("one");
+    flow.setValue("Other");
+    await flow.save();
+    expect(set).toHaveBeenCalledWith("/games/a.pkg", "Other", false);
+    expect(setEach).not.toHaveBeenCalled();
+  });
+
+  it("labels each field with its language", () => {
+    expect(languageLabel("ja-JP", "en", "-")).toBe("Japanese (ja-JP)");
+    expect(languageLabel("zh-Hans", "en", "-")).toBe("Simplified Chinese (zh-Hans)");
+    expect(languageLabel("zh-Hant", "en", "-")).toBe("Traditional Chinese (zh-Hant)");
+    expect(languageLabel("en-US", "en", "-")).toBe("English (en-US)");
+    expect(languageLabel("ja-JP", "ja", "-")).toBe("日本語 (ja-JP)");
+    // PS4 keys by the console's numbering; a key with no language.
+    expect(languageLabel("TITLE_00", "en", "-")).toBe("Japanese (TITLE_00)");
+    expect(languageLabel("TITLE_11", "en", "-")).toBe("Simplified Chinese (TITLE_11)");
+    expect(languageLabel("TITLE", "en", "Default")).toBe("Default (TITLE)");
+    expect(languageLabel("", "en", "Without a language")).toBe("Without a language");
+    expect(languageLabel("xx-unknown-key", "en", "-")).toBe("xx-unknown-key");
   });
 });

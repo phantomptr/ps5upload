@@ -10,6 +10,7 @@
 //! puts the file back as it was. A journal a crash left is settled the next time the package is
 //! opened here, by these routes or by an install.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use axum::extract::{Query, State};
@@ -34,12 +35,20 @@ pub(crate) struct NameQuery {
 pub(crate) struct RenameRequest {
     /// The package, on the engine's computer.
     path: String,
-    /// The new name: at most 127 bytes of UTF-8, no line breaks.
-    name: String,
-    /// Give every language this name. Otherwise only the entries that hold the package's
-    /// current default name change, and a language with its own name keeps it.
+    /// The new name: at most 127 bytes of UTF-8, no line breaks. Give this or `names`.
+    #[serde(default)]
+    name: Option<String>,
+    /// With `name`: give every language this name. Otherwise only the entries that hold the
+    /// package's current default name change, and a language with its own name keeps it.
     #[serde(default)]
     all_languages: bool,
+    /// A name per language, by the keys `GET` lists in `entries` (`{"en-US": "…", "ja-JP":
+    /// "…"}`; `""` is a PS5 package's name outside any language, `TITLE_03` a PS4 one's).
+    /// Only these change; every other name keeps its bytes. A key the package has no name for
+    /// is refused: a language's name can be changed, but a language can't be added. Together
+    /// the names must fit `room.shared`, and each its `room.languages[].max`.
+    #[serde(default)]
+    names: Option<BTreeMap<String, String>>,
 }
 
 /// What `GET /api/pkg/name` answers.
@@ -61,6 +70,8 @@ pub(crate) struct RenameResponse {
     name: String,
     /// How many of its name entries changed (0: it already had this name).
     changed: usize,
+    /// Every name it holds now, one per language.
+    entries: Vec<pkg_name::NameEntry>,
     /// Bytes written into the package.
     written_bytes: u64,
     /// Set when the change is in the package and checked, but the removal of its undo journal
@@ -121,9 +132,15 @@ fn whole(path: &Path) -> Result<(), String> {
 }
 
 /// `GET /api/pkg/name?path=`: the names a package on this computer holds (one per language)
-/// and whether they can be changed. `room` is how long a new name may be in this package, in
-/// UTF-8 bytes (`default_name`: changing the default name only; `all_languages`). `refusal` is set when they can't: `code` is `retail` for an
-/// official package, `patch` for a delta update, `no_name`, or `unsupported` with the reason.
+/// and whether they can be changed. `default_language` is the key of the one shown by default.
+/// `room` is how long a new name may be in this package, in UTF-8 bytes (`default_name`:
+/// changing the default name only; `all_languages`). Changing names one by one, `room.shared`
+/// is how many bytes all of them may take together (a PS5 package keeps them in one place, so
+/// one may grow by what another gives up; `null` on PS4, where each has its own room) and
+/// `room.languages` what each takes now (`used`) and may take on its own (`max`), counted as
+/// stored: a `"` or a backslash takes two bytes in a PS5 package. `refusal` is set when they
+/// can't: `code` is `retail` for an official package, `patch` for a delta update, `no_name`, or
+/// `unsupported` with the reason.
 pub(crate) async fn get_handler(Query(q): Query<NameQuery>) -> Response {
     let read = tokio::task::spawn_blocking(move || -> Result<NameResponse, Failure> {
         let path = local_package(&q.path).map_err(bad)?;
@@ -149,8 +166,9 @@ pub(crate) async fn get_handler(Query(q): Query<NameQuery>) -> Response {
     }
 }
 
-/// `POST /api/pkg/name` `{path, name, all_languages}`: gives a fake package on this computer
-/// another name, in place. 409 while the package is in use (an install of it has not finished,
+/// `POST /api/pkg/name` `{path, name, all_languages}` or `{path, names: {"<language>":
+/// "<name>"}}`: gives a fake package on this computer another name, or each named language its
+/// own (#1024), in place. 409 while the package is in use (an install of it has not finished,
 /// however long ago the PS5 last read from it; an upload or a build reads it, or another program
 /// has it open), with what holds it and how to free it; 400 with the reason when it can't be done (an
 /// official package, a name that does not fit). On any failure the file is as it was.
@@ -173,7 +191,24 @@ pub(crate) async fn set_handler(
 fn rename(state: &PkgInstallState, req: &RenameRequest) -> Result<RenameResponse, Failure> {
     let path = local_package(&req.path).map_err(bad)?;
     whole(&path).map_err(bad)?;
-    let name = pkg_name::clean_name(&req.name).map_err(|e| bad(e.to_string()))?;
+    enum Change {
+        One(String, bool),
+        Each(BTreeMap<String, String>),
+    }
+    let change = match (&req.name, &req.names) {
+        (Some(_), Some(_)) => return Err(bad("give either `name` or `names`, not both")),
+        (None, None) => return Err(bad("no name was given (`name`, or `names` by language)")),
+        (Some(name), None) => Change::One(
+            pkg_name::clean_name(name).map_err(|e| bad(e.to_string()))?,
+            req.all_languages,
+        ),
+        (None, Some(_)) if req.all_languages => {
+            return Err(bad(
+                "`all_languages` goes with `name`; `names` says each language's name",
+            ))
+        }
+        (None, Some(names)) => Change::Each(names.clone()),
+    };
     let renamed = image_edit_in_place::patch_checked(
         &path,
         || {
@@ -182,8 +217,11 @@ fn rename(state: &PkgInstallState, req: &RenameRequest) -> Result<RenameResponse
             if let Some(why) = crate::pkg_install::serving(state, &path) {
                 return Err(Refusal::busy(why));
             }
-            let plan = pkg_name::plan(&path, &name, req.all_languages)
-                .map_err(|e| Refusal::new(e.to_string()))?;
+            let plan = match &change {
+                Change::One(name, all) => pkg_name::plan(&path, name, *all),
+                Change::Each(names) => pkg_name::plan_names(&path, names),
+            }
+            .map_err(|e| Refusal::new(e.to_string()))?;
             let writes = plan
                 .patches
                 .iter()
@@ -220,6 +258,7 @@ fn rename(state: &PkgInstallState, req: &RenameRequest) -> Result<RenameResponse
         platform: plan.platform,
         written_bytes: plan.write_bytes(),
         changed: plan.changed,
+        entries: plan.entries().to_vec(),
         previous: plan.previous,
         name: plan.name,
         warning,
