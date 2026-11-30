@@ -19,9 +19,10 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / "third_party/jetbrains-mono"
 SIZES = [24, 32, 44, 72, 112]
-# Beyond ASCII for the text sizes: Latin-1 and the punctuation and arrows the strings use.
+# Beyond ASCII for the text sizes: Latin-1, the punctuation and arrows the strings use, and the
+# trade mark sign game names carry (a room's game showed "EA SPORTS? UFC® 6" without it).
 EXTRA = list(range(0xA0, 0x100)) + [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026,
-                                    0x2039, 0x203A, 0x2190, 0x2191, 0x2192, 0x2193, 0x2713, 0x2715,
+                                    0x2039, 0x203A, 0x2122, 0x2190, 0x2191, 0x2192, 0x2193, 0x2713, 0x2715,
                                     0x25A1, 0x25B3, 0x25CB, 0x25CF]
 
 
