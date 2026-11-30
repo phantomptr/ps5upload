@@ -3020,6 +3020,49 @@
           }
         ]
       },
+      "ConsoleDownloadReq": {
+        "description": "`POST /api/ps5/fs/download-url` request.",
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "dest_dir": {
+            "description": "The console folder the file is saved in (absolute).",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "The file's name there. Left out: the last part of the link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "insecure_tls": {
+            "description": "The user accepted that HTTPS on this path is encrypted but not verified. Required for an\n`https://` link, and for a redirect from HTTPS to plain HTTP.",
+            "type": "boolean"
+          },
+          "overwrite": {
+            "description": "Replace a file of that name. Off: an existing file is refused.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "An `http://` or `https://` link.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "dest_dir"
+        ],
+        "type": "object"
+      },
       "ConsoleEntry": {
         "description": "One console's side of the game.",
         "properties": {
@@ -42523,6 +42566,90 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/fs/download-url": {
+      "post": {
+        "description": "POST /api/ps5/fs/download-url — the console downloads a link into a folder. 202 with\n`{job_id}`; follow it with `/api/job/{id}`, stop it with the job cancel.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleDownloadReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCreated"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The console downloads a link into a folder",
+        "tags": [
+          "console-files"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "long_running": {
+            "cancel": "/api/jobs/{id}/cancel",
+            "id_field": "job_id",
+            "status": "/api/jobs/{id}"
+          },
+          "response_schema": "struct"
         }
       }
     },

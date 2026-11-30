@@ -633,6 +633,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/fs/chmod"),
     ("POST", "/api/ps5/fs/copy"),
     ("POST", "/api/ps5/fs/delete"),
+    ("POST", "/api/ps5/fs/download-url"),
     ("POST", "/api/ps5/fs/extract"),
     ("POST", "/api/ps5/fs/hash"),
     ("POST", "/api/ps5/fs/mkdir"),

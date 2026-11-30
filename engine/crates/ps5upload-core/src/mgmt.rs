@@ -403,6 +403,7 @@ job_ops! {
     (APP_DUMP, 13, "APP_DUMP", "app_dump"),
     (CONSOLE_CONVERT, 14, "CONSOLE_CONVERT", "console_convert"),
     (TREE_SIZE, 15, "FS_SIZE", "fs_size"),
+    (CONSOLE_DOWNLOAD, 16, "CONSOLE_DOWNLOAD", "console_download"),
 }
 
 /// How one long operation is run and followed.
