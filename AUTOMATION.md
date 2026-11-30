@@ -263,11 +263,14 @@ must be named (`addr`); none falls back to a default one.
 Holds buttons, `left`/`right` sticks ([x, y], -1 to 1), `l2`/`r2` (0 to 1) for `duration_ms`
 (default 100, at most 5000), then lets go; `steps` is a sequence (at most 64 steps, 60 s). The
 controller is one of the helper's guest places (players 4, 3, then 2, the free one), made for
-`user` (a user id or name; default the user in front). `bind: true` seats it in that user so the
-console does not ask "Who's using this controller?" when PS is pressed. It is kept `keep_s`
+`user` (a user id or name; default the user in front, or the only signed-in user while nobody is
+in front, as on a console nobody has used a controller on yet). Without `bind`, the console asks
+"Who's using this controller?" at the first press of any button, and that press does nothing
+else; `bind: true` seats it in that user so the console does not ask. It is kept `keep_s`
 (default 15, at most 90) after the last press and then removed; if the engine stops, the helper
 removes it after 90 s without input. `409 no_free_pad` while Play Together guests hold all three
-places. Not yet checked on a console.
+places. Checked on a PS5 (firmware 13.60) on 2026-11-30: with `bind: true`, down then up moved the
+home screen's focus down and back up, and after a release the helper listed no controller.
 
 ### `POST /api/ps5/pad/release`
 
@@ -301,6 +304,12 @@ A snapshot reads every known key plus a sweep of the user's whole settings block
 and accessibility settings (about 200,000 keys, a few seconds) and keeps it in the engine's memory
 (at most 16). A diff reads the same keys again and lists `added`, `removed` and `changed` keys with
 `before` and `after`; `against` compares two kept snapshots; `update` keeps the new read.
+`users` is `foreground` (default: the user in front, or the only signed-in user while nobody is),
+`signed_in`, or registry user slots 1-16.
+
+Checked on a PS5 (firmware 13.60) on 2026-11-30: two snapshots a few seconds apart differed in
+nothing (792 keys), and turning Custom Button Assignments on showed as one changed key
+(`USER1.ACCESSIBILITY_keyremap_enable` 0 to 1).
 
 There is no screenshot without Remote Play: the console's own screenshot call answers an error
 (0x80be0001) when the helper makes it. `rp_frame` is the way to see the screen.

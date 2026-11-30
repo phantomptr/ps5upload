@@ -981,6 +981,12 @@ pub const USER_KEYS: &[(u32, ValueType, u16, &str)] = &[
     (0x6501, Int, 4, "CAPTUREMENU_status"),
     (0x6601, Bin, 64, "CONTROL_CENTER_function_control_settings"),
     (0x6c01, Int, 4, "ACCESSIBILITY_zoom"),
+    // Settings › Accessibility › Controllers › Custom Button Assignments (#988), measured on the
+    // Fat (13.60, 2026-11-30) by toggling it on the console: keyremap_enable 0/1 is "Enable
+    // Custom Button Assignments". keyremap_data: bytes 0-13 are a table, one byte per button
+    // giving the button it now does (identity 00 01 .. 0d; L1 and L2 are entries 0 and 2:
+    // swapping them gave 02 01 00 03 ..), byte 15 is "Switch the Left and Right Sticks" (0/1).
+    // All zeros until the user first changes a mapping; Reset writes the identity table.
     (0x6c02, Int, 4, "ACCESSIBILITY_keyremap_enable"),
     (0x6c03, Bin, 16, "ACCESSIBILITY_keyremap_data"),
     (0x6c04, Int, 4, "ACCESSIBILITY_long_press_time"),
