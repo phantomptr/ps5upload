@@ -94,6 +94,8 @@ class App
     {
         fake_ = f;
         screen_ = s;
+        sel_ = 0;
+        depth_ = 0;
         kept_ = stay::Kept{};
         kept_lost_us_ = 0;
         dirty_ = true;
@@ -155,6 +157,15 @@ class App
     void fake_press(std::uint32_t pressed, std::uint64_t now) noexcept
     {
         on_input(pressed, 0, now);
+    }
+    // For screenshots and their checks: where the cursor is.
+    Screen fake_screen() const noexcept
+    {
+        return screen_;
+    }
+    int fake_sel() const noexcept
+    {
+        return sel_;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
@@ -240,6 +251,8 @@ class App
     void input_details(std::uint32_t p) noexcept;
     void input_filter(std::uint32_t p) noexcept;
     void back_from_filter() noexcept;
+    // back() landed on home or the Join list: the cursor goes to the row `was` (kept there).
+    void settle_back(const stay::Kept &was) noexcept;
     void input_keyboard(std::uint32_t p, std::uint32_t held) noexcept;
     void input_notice(std::uint32_t p) noexcept;
     void input_thanks(std::uint32_t p) noexcept;
@@ -421,6 +434,8 @@ class App
     Companion *host_ = nullptr;
     Screen screen_ = Screen::home;
     Screen stack_[8];
+    // The row the cursor was on (kept_) on each screen in stack_, to come back to it (back()).
+    stay::Kept stack_kept_[8];
     int depth_ = 0;
     int sel_ = 0;
     // The row the cursor is on in a list the network changes under it (home, the computers, the

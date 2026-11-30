@@ -1225,8 +1225,7 @@ void App::input_filter(std::uint32_t p) noexcept
         save();
         if (!fake_.on)
             rooms_net_->refresh(sort_, filter_);
-        back();
-        back_from_filter();
+        back(); // the row Filter opened from (settle_back: back_from_filter)
         return;
     }
     if (p & pad::kSquare)
@@ -1267,9 +1266,41 @@ void App::input_filter(std::uint32_t p) noexcept
     }
 }
 
-// Back on the Join list from Filter: the cursor goes to the row it was on (with its Watch pick).
-// When the filter hid that row: the first card whose ✕ does not watch, with nothing picked, so a
-// careless ✕ never watches a stranger's room (else the first row that is not a card).
+// Back on a list from a screen opened from it: the cursor goes to the row it was on, never to row
+// 0 by default. Home: "Host from this PS5" after Host, not "Join a friend's game"; when its row
+// went (a game nearby that closed): the first of home's own rows, never a game. The Join list: as
+// from Filter.
+void App::settle_back(const stay::Kept &was) noexcept
+{
+    if (screen_ == Screen::home)
+    {
+        EasyRow easy[kEasyRows];
+        const int ne = easy_rows(easy, kEasyRows);
+        const int n = ne + 5;
+        const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
+        bool found = false;
+        // nothing kept (no press there yet): the top row, as before
+        const int fallback = was.where == static_cast<int>(Screen::home) && was.key[0] ? ne : 0;
+        sel_ = stay::back_to_row(was, static_cast<int>(Screen::home), n, fallback, key_of, &found);
+        stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, n, key_of);
+    }
+    else if (screen_ == Screen::rooms)
+    {
+        // From Filter, filter_from_ says where (and whether Watch was picked); from anywhere else
+        // (Enter a code, Details), the row kept when it opened, with nothing picked.
+        if (!filter_from_.key[0])
+        {
+            filter_from_ = was;
+            filter_from_watch_ = false;
+        }
+        back_from_filter();
+    }
+}
+
+// Back on the Join list from Filter (or another screen opened from it): the cursor goes to the
+// row it was on (with its Watch pick). When the filter hid that row: the first card whose ✕ does
+// not watch, with nothing picked, so a careless ✕ never watches a stranger's room (else the first
+// row that is not a card).
 void App::back_from_filter() noexcept
 {
     if (screen_ != Screen::rooms)

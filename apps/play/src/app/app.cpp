@@ -259,7 +259,11 @@ void App::take_tokens() noexcept
 void App::go(Screen s) noexcept
 {
     if (depth_ < 8)
+    {
+        // the row the cursor is on here, to come back to it (settle_back)
+        stack_kept_[depth_] = kept_;
         stack_[depth_++] = screen_;
+    }
     screen_ = s;
     sel_ = 0;
     kept_ = stay::Kept{};
@@ -275,14 +279,20 @@ void App::back() noexcept
     if (screen_ == Screen::host)
         stop_host();
     // (discovery runs while the home or pick screen is up: easy_frame)
+    stay::Kept was;
     if (depth_ > 0)
-        screen_ = stack_[--depth_];
+    {
+        --depth_;
+        screen_ = stack_[depth_];
+        was = stack_kept_[depth_];
+    }
     else
         screen_ = Screen::home;
     sel_ = 0;
     kept_ = stay::Kept{};
     kept_lost_us_ = 0;
     dirty_ = true;
+    settle_back(was);
     if (screen_ == Screen::pick)
         start_discovery();
 }

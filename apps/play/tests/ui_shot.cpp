@@ -208,9 +208,29 @@ int main(int argc, char **argv)
         app.fake(s, f);
         snap(name);
     };
+    // A check that failed: said, and the run fails (make shots).
+    auto fail = [](const char *what) {
+        std::fprintf(stderr, "ui-shot: %s\n", what);
+        return 1;
+    };
     App::Fake f;
     f.on = true;
     shot("home", App::Screen::home, f);
+    {
+        // Back from hosting: on "Host from this PS5" again, not on "Join a friend's game". (No
+        // helper and no computer found here: Host opens the computer's list first.)
+        std::uint64_t t = 1000000;
+        app.fake(App::Screen::home, f);
+        app.fake_press(proto::pad::kDown, t += 200000); // "Host from this PS5"
+        const int host_row = app.fake_sel();
+        app.fake_press(proto::pad::kCross, t += 200000);
+        if (app.fake_screen() != App::Screen::pick && app.fake_screen() != App::Screen::host)
+            return fail("Host from this PS5 did not open");
+        app.fake_press(proto::pad::kCircle, t += 200000);
+        if (app.fake_screen() != App::Screen::home || app.fake_sel() != host_row)
+            return fail("back from hosting: not on Host from this PS5");
+        snap("home-back-from-host");
+    }
     // Easy join (docs/EASY_JOIN.md): a game open nearby, and the phone code.
     {
         App::Fake e = f;
@@ -280,6 +300,17 @@ int main(int argc, char **argv)
     std::snprintf(f.host.pair_display, sizeof f.host.pair_display, "PQR-STU");
     f.host.pair_left_s = 251;
     shot("host-pair", App::Screen::host, f);
+    {
+        // The helper's pass didn't pair: said as that, not as a pairing PS5Upload forgot.
+        App::Fake g = f;
+        g.host.phase = CompanionView::unpaired;
+        std::snprintf(g.host.auth, sizeof g.host.auth, "grant_invalid");
+        shot("host-grant-failed", App::Screen::host, g);
+        // PS5Upload in a container (Docker): no code, only the helper pairs.
+        g.host.auth[0] = 0;
+        g.host.doc.address_hidden = true;
+        shot("host-address-hidden", App::Screen::host, g);
+    }
     f.host.phase = CompanionView::paired;
     CompanionDoc &d = f.host.doc;
     d.paired = d.playing = d.together_open = d.together_playing = d.has_invite = d.rp_paired = true;
@@ -397,6 +428,19 @@ int main(int argc, char **argv)
         app.fake_press(proto::pad::kTriangle, t += 200000);
         app.fake_press(proto::pad::kCircle, t += 200000);
         snap("rooms-back-from-filter");
+        // Back from "Enter a code" (the computer's list, then the code): on "Enter a code" again,
+        // never on the first public room, where ✕ asks a stranger to join.
+        app.fake(App::Screen::rooms, r);
+        app.fake_press(proto::pad::kUp, t += 200000); // "Type an address" (the last row)
+        app.fake_press(proto::pad::kUp, t += 200000); // "Enter a code"
+        const int code_row = app.fake_sel();
+        app.fake_press(proto::pad::kCross, t += 200000);
+        if (app.fake_screen() != App::Screen::pick)
+            return fail("Enter a code did not open the computer's list");
+        app.fake_press(proto::pad::kCircle, t += 200000);
+        if (app.fake_screen() != App::Screen::rooms || app.fake_sel() != code_row)
+            return fail("back from Enter a code: not on Enter a code");
+        snap("rooms-back-from-code");
     }
     {
         App::Fake e = r;
