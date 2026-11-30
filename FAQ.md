@@ -3184,6 +3184,64 @@ full screen or stop the stream. Back leaves full screen and keeps playing; **Sto
 menu. The screen stays awake while you play, and Settings has the controller's size and opacity.
 In the Android app, full screen hides the status and navigation bars (swipe from an edge to see them) and holds the phone in landscape.
 
+**Q: How do I press the PS button?**
+On the PS5, a short press of PS opens the control center (the cards along the bottom), and holding
+it for about a second goes to the home screen. On a controller the PS5 hasn't seen before, PS
+brings up "Who's using this controller?". Every way below sends both: a tap is a short press, and
+holding is a long press for as long as you hold.
+
+When you play on your own PS5 (Play), with the stream playing and the app in front:
+
+- **Your controller's PS button** (DualSense or DualShock 4, by USB or Bluetooth), or the home
+  button of another controller (Xbox, Switch Pro, 8BitDo, Stadia), where the system lets it
+  through (see below).
+- **The PS button on the stream's bar** (computer): click it for a short press, keep the mouse
+  button down for a long one. Its tooltip names the key.
+- **The H key.** Tap it or hold it. Change it under Play › Settings › Controls › Keyboard controls.
+- **Phone or tablet:** **PS** at the bottom middle of the on-screen controller (hold it for the
+  home screen: it says so while you hold), or in full screen the **⋯** menu's **PS button** and
+  **Hold PS (home screen)**.
+- **Create + Options together**, once you turn on Play › Settings › Controls › Controller buttons ›
+  **Create + Options together send PS** (on an Xbox controller: View + Menu). It is off by default
+  because some games use the two together. Hold both for a long press.
+
+When the controller's own home button does nothing:
+
+- **Windows with an Xbox controller:** Windows' Game Bar takes the Xbox button. Turn that off in
+  Windows Settings › Gaming › Game Bar ("Open Game Bar using this button on a controller"). Even
+  then the app may never be given the Xbox button, so the app shows a tip once and the bar's PS
+  button, H, or Create + Options are the sure ways.
+- **Steam running:** with Steam Input on for your controller, Steam takes the home button. Turn
+  Steam Input off for that controller in Steam's controller settings, or close Steam while you play.
+- **Mac, iPhone and iPad:** while a stream plays, the app asks the system to leave the PS button to
+  the game instead of its Games overlay. On an iPhone or iPad the system only agrees when the
+  controller's Home button setting (Settings › General › Game Controller) lets apps use it; if not,
+  use the on-screen PS or the **⋯** menu.
+- **Android:** the app takes the PS button from Android's Home while a stream plays. In a browser on
+  Android, PS is Android's Home: use the page's PS button.
+- **A TV remote** has no PS button: connect a controller, or a keyboard and press H.
+
+The app never uses the PS button for itself (no menu, no leaving full screen), so a press only ever
+goes to the PS5. While Play's Settings or a box (passcode, typing) is open over the stream, the
+controller is the app's and the PS5 gets nothing.
+
+**A friend joining your Play Room** (in a browser, in the app, or on a phone) sees "Who's using this
+controller?" on your TV after their first press. To answer it:
+
+1. Press **PS**: their controller's PS button, the **Press PS** button in the page's "One more step
+   on the TV" card, the **PS** button on the page's bar, **H** on a keyboard, or **PS** on the
+   on-screen controller.
+2. Move to **Quick Play** (or their own user) with the D-pad, the left stick or the arrow keys.
+   Never the host's user: that ends the host's game.
+3. Press **✕** (Enter on a keyboard). A first ✕ counts only after a move, so the host's user can't
+   be picked by accident.
+
+If the host has **Block PS & Create for friends** on (the default), friends have PS only while they pick a user;
+after that their PS does nothing and the page says so. Someone watching (a viewer) has no
+controller: nothing they press reaches the PS5. On PS5Upload Play (a friend's PS5), hold **OPTIONS +
+TOUCHPAD** for the PS button. With a phone as the controller for Play on your computer, use **PS** on
+the phone's on-screen controller.
+
 **Q: What is Hush, and why does Play ask to pause it?**
 Hush is a third-party payload that stops the console recording gameplay. It also turns off the
 encoder Remote Play needs, so with Hush on a stream has no picture. When you start Play, the app
@@ -3951,7 +4009,7 @@ friends at most.
 **Q: Which buttons does PS5Upload Play use?**
 - D-pad or left stick: move. ✕ choose, ○ back, △ help, OPTIONS settings.
 - L1 / R1: tabs and sorts.
-- In a game, hold **OPTIONS + TOUCHPAD** for your friend's PS button.
+- In a game, hold **OPTIONS + TOUCHPAD** for your friend's PS button (about a second; it sends one short press. "How do I press the PS button?" under Play has every other device).
 - Hold **OPTIONS + TOUCHPAD** and press △ for the **Room menu**: chat, mic, volume.
 - With your mic on, hold **Create** to talk.
 - Hold **L1 + R1 + OPTIONS + TOUCHPAD** to leave the game.

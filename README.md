@@ -73,7 +73,10 @@
   - Play with a controller connected to this device, the keyboard (keys you can remap) or an
     on-screen controller on phones and tablets; the controller vibrates with the game.
     Third-party controllers (8BitDo, Switch Pro, Logitech and more) are mapped for you, and
-    **Check your controller** sets up the buttons of any other.
+    **Check your controller** sets up the buttons of any other. There is always a way to press PS,
+    even when the system takes a controller's home button: the PS button on the stream's bar, the
+    H key, or PS on the on-screen controller (tap for the control center, hold for the home
+    screen).
   - **Away from home:** Tailscale is built in. Put the PS5 on your tailnet from its card in
     **Connection** and sign in on each device under **Settings › Tailscale**, with no Tailscale
     app needed. A phone that was never at home finds the PS5 on Tailscale by itself; only
