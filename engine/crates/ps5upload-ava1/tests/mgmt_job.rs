@@ -274,6 +274,7 @@ fn the_operation_table_matches_the_schema() {
         (ops::APP_DUMP, gen::JOB_OP_APP_DUMP),
         (ops::CONSOLE_CONVERT, gen::JOB_OP_CONSOLE_CONVERT),
         (ops::TREE_SIZE, gen::JOB_OP_TREE_SIZE),
+        (ops::CONSOLE_DOWNLOAD, gen::JOB_OP_CONSOLE_DOWNLOAD),
     ];
     assert_eq!(want.len(), ops::ALL.len(), "every op is pinned here");
     for (op, id) in want {

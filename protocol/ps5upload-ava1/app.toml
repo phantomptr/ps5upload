@@ -688,6 +688,10 @@ value = 14
 name = "JOB_OP_TREE_SIZE"       # a folder's recursive size on the console: files' bytes and what they take on disk (#974)
 ty = "u8"
 value = 15
+[[const]]
+name = "JOB_OP_CONSOLE_DOWNLOAD" # "Download to PS5": the helper downloads an http(s) link into a console folder
+ty = "u8"
+value = 16
 # fs.* entry kinds (FsEntry.kind, FsStat.kind): ENTRY_FILE (0) and ENTRY_DIR (1) above, plus:
 [[const]]
 name = "ENTRY_LINK"       # a symbolic link (not followed)
