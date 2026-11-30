@@ -1178,6 +1178,10 @@ pub fn host_router(state: PkgInstallStateHandle) -> Router {
         // the one prefix the console is allowed to reach. See
         // `shorten_for_installer`.
         .route("/pkg-host/link/{file}", get(link_redirect_handler))
+        .route(
+            "/pkg-host/icon/{file}",
+            get(crate::install::card::icon_handler),
+        )
         .with_state(state)
 }
 
