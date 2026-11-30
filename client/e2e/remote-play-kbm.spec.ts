@@ -225,11 +225,12 @@ test("the bar button shows the mode and cycles it like Ctrl+Alt+M", async ({ pag
   const engine = await mockConsole(page, { mouse: true, keyboard: true }, { companion: "idle" });
   await start(page);
   const b = await barButton(page);
-  // Right before Game on the toolbar.
+  // Right before the PS button and Game on the toolbar (13.0.9 put the PS button between them).
   const order = await page
     .getByTestId("rp-toolbar")
     .evaluate((bar) => [...bar.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
-  expect(order.indexOf("rp-game") - order.indexOf("rp-kbm-button")).toBe(2); // the button, its icon, Game
+  const at = order.indexOf("rp-kbm-button");
+  expect(order.slice(at, at + 4)).toEqual(["rp-kbm-button", "rp-kbm-button-icon", "rp-ps", "rp-game"]);
   await expect(b).toHaveAttribute("aria-label", "Controller — applies to the home screen");
   await expect(b).not.toHaveAttribute("aria-disabled", "true");
   await expect(iconOf(page)).toHaveAttribute("data-kbm-icon", "controller");
