@@ -650,10 +650,11 @@ export default function WorkshopScreen() {
     try {
       const picked = !isTauriEnv()
         ? await pickLocalPath({
+            purpose: "workshop-output",
             mode: "folder",
             title: tr("fpkg.pickOutputHost", undefined, "Choose an output folder on the engine host"),
           })
-        : await pickPath({ mode: "folder", title: tr("fpkg.pickOutput", undefined, "Choose an output folder") });
+        : await pickPath({ purpose: "workshop-output", mode: "folder", title: tr("fpkg.pickOutput", undefined, "Choose an output folder") });
       return picked || null;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -977,6 +978,7 @@ export default function WorkshopScreen() {
   }, [src]);
   const browseMerge = async () => {
     const picked = await pickPath({
+      purpose: "workshop-source",
       mode: "any",
       title:
         role === "patch"
@@ -1017,8 +1019,8 @@ export default function WorkshopScreen() {
       const title = tr("workshop_to_folder_where", undefined, "Choose where to put the folder");
       try {
         const picked = !isTauriEnv()
-          ? await pickLocalPath({ mode: "folder", title })
-          : await pickPath({ mode: "folder", title });
+          ? await pickLocalPath({ purpose: "workshop-output", mode: "folder", title })
+          : await pickPath({ purpose: "workshop-output", mode: "folder", title });
         if (!picked) return;
         dest = picked;
       } catch (e) {

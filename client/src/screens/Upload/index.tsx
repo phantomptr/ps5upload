@@ -1281,6 +1281,7 @@ function Step1Picker({
           {/* Drag-drop needs no choice at all (it stats the path and works out what it is);
               the ▾ on each button picks from a saved server instead. */}
           <AddSources
+            purpose="upload"
             className="justify-start!"
             onFiles={onFiles}
             onFolders={onFolders}
@@ -1300,6 +1301,7 @@ function Step1Picker({
             </div>
           </div>
           <AddSources
+            purpose="upload"
             className="relative mt-3"
             onFiles={onFiles}
             onFolders={onFolders}

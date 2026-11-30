@@ -99,6 +99,7 @@ export default function UsbAutoloaderModal({
   async function addLocalFiles() {
     // pickPaths: real paths on every platform (Android's dialog would hand back content:// URIs).
     const paths = await pickPaths({
+      purpose: "payloads",
       filters: [{ name: tr("usb_wizard_payload_filter", undefined, "Payload"), extensions: ["elf", "bin"] }],
     }).catch(() => [] as string[]);
     if (paths.length === 0) return;

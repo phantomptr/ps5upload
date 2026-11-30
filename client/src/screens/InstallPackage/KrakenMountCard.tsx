@@ -6,6 +6,7 @@ import { Button } from "../../components";
 import { krakenIsTheMounter, krakenRuns } from "../../lib/mounter";
 import { isMobile } from "../../lib/platform";
 import { pickPath } from "../../lib/pickPath";
+import { pickerStartFolder, rememberPickerFolder } from "../../lib/pickerLastFolder";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
 import { placePkgForMount, type MountNameClash } from "../../state/pkgMount";
@@ -65,9 +66,10 @@ export function KrakenMountCard({ host }: { host: string }) {
     const filters = [{ name: tr("install.kraken.filter", undefined, "PS5 package"), extensions: ["pkg"] }];
     try {
       const sel = isMobile()
-        ? await pickPath({ mode: "file", filters })
-        : await openDialog({ multiple: true, filters });
+        ? await pickPath({ purpose: "install-package", mode: "file", filters })
+        : await openDialog({ multiple: true, filters, defaultPath: pickerStartFolder("install-package") });
       const paths = (Array.isArray(sel) ? sel : sel ? [sel] : []) as string[];
+      if (!isMobile()) rememberPickerFolder("install-package", paths, "file");
       // One at a time: each waits for its upload, so the results line up with the picks.
       for (const p of paths) {
         if (!live()) break;

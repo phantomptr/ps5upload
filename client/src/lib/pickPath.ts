@@ -18,6 +18,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { isIOS, isMobile } from "./platform";
 import { engineIsOnThisDevice } from "../state/engine";
 import { pickLocalPath, pickLocalPaths } from "../state/localPicker";
+import { pickerStartFolder, rememberPickerFolder, type PickPurpose } from "./pickerLastFolder";
 
 export interface PickPathOptions {
   /** "any" (in-app browser only): a file, or the open folder. */
@@ -31,6 +32,9 @@ export interface PickPathOptions {
   /** The file is read here in the app, not by the engine (a settings backup, say), so a remote
    *  engine must not change which machine is browsed. */
   thisDevice?: boolean;
+  /** What the pick is for (#1040): the dialog opens in the folder this purpose last used
+   *  instead of wherever any picker last was. Without one, the shared default is kept. */
+  purpose?: PickPurpose;
 }
 
 /** The system file sheet is used for files on iOS while the engine runs in the app. */
@@ -79,6 +83,7 @@ export async function pickPath(opts: PickPathOptions): Promise<string | null> {
       title: opts.title,
       filters: opts.filters,
       source: opts.source,
+      purpose: opts.purpose,
     });
   }
   const sel = await openDialog({
@@ -87,8 +92,11 @@ export async function pickPath(opts: PickPathOptions): Promise<string | null> {
     // (mode "any" never reaches the system dialog: it browses in-app, above.)
     title: opts.title,
     filters: opts.filters,
+    defaultPath: pickerStartFolder(opts.purpose),
   });
-  return typeof sel === "string" ? sel : null;
+  const path = typeof sel === "string" ? sel : null;
+  rememberPickerFolder(opts.purpose, [path], opts.mode);
+  return path;
 }
 
 /**
@@ -106,16 +114,26 @@ export async function pickPaths(
     if (got) return got;
   }
   if (opts.source || isMobile() || !engineIsOnThisDevice()) {
-    return pickLocalPaths({ mode, title: opts.title, filters: opts.filters, source: opts.source });
+    return pickLocalPaths({
+      mode,
+      title: opts.title,
+      filters: opts.filters,
+      source: opts.source,
+      purpose: opts.purpose,
+    });
   }
   const sel = await openDialog({
     directory: mode === "folder",
     multiple: true,
     title: opts.title,
     filters: opts.filters,
+    defaultPath: pickerStartFolder(opts.purpose),
   });
-  if (Array.isArray(sel)) {
-    return sel.filter((s): s is string => typeof s === "string");
-  }
-  return typeof sel === "string" ? [sel] : [];
+  const paths = Array.isArray(sel)
+    ? sel.filter((s): s is string => typeof s === "string")
+    : typeof sel === "string"
+      ? [sel]
+      : [];
+  rememberPickerFolder(opts.purpose, paths, mode);
+  return paths;
 }

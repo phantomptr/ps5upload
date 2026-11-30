@@ -30,6 +30,8 @@ export interface BrowseButtonProps {
   mode: "file" | "folder";
   title?: string;
   filters?: PickPathOptions["filters"];
+  /** What the pick is for: the dialog reopens in the folder this purpose last used (#1040). */
+  purpose?: PickPathOptions["purpose"];
   /** This screen can read from a saved server. */
   remote?: boolean;
   label?: string;
@@ -218,6 +220,7 @@ export function BrowseButton(props: BrowseButtonProps) {
         title: props.title,
         filters: props.filters,
         source,
+        purpose: props.purpose,
       });
       if (paths.length) props.onPickMany(paths);
       return;
@@ -227,6 +230,7 @@ export function BrowseButton(props: BrowseButtonProps) {
       title: props.title,
       filters: props.filters,
       source,
+      purpose: props.purpose,
     });
     if (path) props.onPick(path);
   };

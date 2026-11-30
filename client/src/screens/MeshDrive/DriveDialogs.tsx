@@ -103,6 +103,7 @@ function useLocalPick() {
   const [path, setPath] = useState("");
   const pick = async () => {
     const p = await pickPath({
+      purpose: "mesh-drive",
       mode: "folder",
       title: tr("drive_pick_folder", undefined, "Choose a folder for this drive"),
     });

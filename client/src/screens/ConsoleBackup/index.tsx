@@ -311,6 +311,7 @@ function BackupPane({
             disabled={busy}
             onClick={async () => {
               const p = await pickPath({
+                purpose: "console-backup",
                 mode: "folder",
                 title: tr("cb_pick_dest", undefined, "Folder to keep the backup in"),
               });
@@ -357,6 +358,7 @@ function RestorePane({
   const choose = async () => {
     setError(null);
     const p = await pickPath({
+      purpose: "console-backup",
       mode: "folder",
       title: tr("cb_pick_source", undefined, "The backup folder (it has a backup.json)"),
     });
