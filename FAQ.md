@@ -515,6 +515,9 @@ Things to know:
   24 hours. To try it privately, set the stream to Unlisted or Private in YouTube Studio.
 - **Twitch**: **Test without going public** (on by default when you add Twitch) sends a
   bandwidth test that nobody sees. Turn it off to go live for real.
+- **Playing on the console while you stream**: a controller connected to the PS5 ends the Remote
+  Play stream, and the broadcast with it. Start Play as a second PS5 user and play on the console
+  as your main one: see "Can I play on the PS5 itself while Play (Remote Play) runs?".
 - **A refused key**: "refused the stream" almost always means the key is wrong or was reset
   on the site: copy it again.
 - **Docker image**: it can't run the ffmpeg download (the image has no system libraries), and the
@@ -3213,6 +3216,28 @@ no keys or controller presses while you type. It is experimental.
 
 **Q: A game says Remote Play isn't available, or the picture goes black.**
 Some games and apps forbid Remote Play: the stream is refused when they start, a "can't be streamed" notice appears during the stream, or the picture turns black. That is the game's own setting, not a fault in the app. **Remote Play Unlock** (by earthonion) patches the PS5's Remote Play service so those games stream: open **Payloads**, find Remote Play Unlock and load it; the PS5 shows "Remote Play prohibition patch applied". It works on firmware 3.20, 10.01, 12.00, 12.70 and 13.60 and refuses others by itself. The patch lives in memory only, so load it again after every reboot (it is not needed per game); to have it loaded each boot, add it to your autoloader (in Payload Manager, **Load at boot**). It runs once and exits, so it never shows as running. A black picture with every game is something else: see "What is Hush, and why does Play ask to pause it?"
+
+**Q: Can I play on the PS5 itself while Play (Remote Play) runs, for example to stream it?**
+Not as the same user. When a controller connected to the PS5 is used while Remote Play runs, the
+PS5 ends the stream, and Play says: "The PS5 ended the stream because something else took it
+over: a controller at the console was used, another device started Remote Play, or the PS5 was
+turned off. Press Start to play here again." That is the PS5's own rule; the app can't turn it
+off.
+
+A way players use, if you have a second user on the PS5 (an extra account, signed in to PSN and
+with Remote Play allowed, like the first):
+
+1. Sign in to the PS5 as the second user and start Play from PS5Upload as that user.
+2. Turn on the controller connected to the PS5. The PS5 asks who is using it: pick your main
+   user.
+3. Play on the PS5 with that controller as your main user. The stream keeps running.
+
+Don't use a controller at this computer or phone at the same time, and mute the TV or the stream
+if you hear the sound twice.
+
+**Go live** works the same way: it sends the Remote Play stream to the site, so it is under the
+same rule. To stream while you play on the console, start Play as the second user as above, then
+press **Stream** › **Go live**.
 
 **Q: Part of the Play picture is cut off, or it looks stretched.**
 **Picture size** decides how the picture fits the screen: **Fit** shows the whole picture with black bars where the shapes differ (the default), **Fill** fills the screen and crops the edges, **Stretch** stretches the picture to the whole screen. It shows in full screen: on the page the picture's box is the picture's own shape, so all three look the same there. **Fit** never cuts anything off: like a video player, the whole picture always shows, with black bars at the sides or top and bottom when the shapes differ. On a 16:9 screen (the picture's own shape) all three look the same. Change it in full screen without leaving it: the **Picture size** menu on the bar (desktop), or the Fit / Fill / Stretch row in the **⋯** menu (phones). It's also in Play › Settings, and it applies at once. Before 9.2.0, the Windows app could show the picture enlarged with its right and bottom cut off (#538); update to fix it.
