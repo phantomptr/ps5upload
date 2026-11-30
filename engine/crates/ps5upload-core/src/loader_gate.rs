@@ -223,6 +223,27 @@ impl TestLoader {
     }
 }
 
+/// How long after a send ended a helper's answer is not taken for the new helper's: one asked
+/// just before the old one stopped may still be on its way.
+const ANSWER_FLOOR: Duration = Duration::from_secs(2);
+
+/// The helper on `host` answered its status: the one just sent is up, so the loader is free
+/// before [`SETTLE`] runs out (a port check said "a helper is being sent" for 20 s more). Nothing
+/// changes while a send runs, or right after one ended.
+pub fn helper_answered(host: &str) {
+    let mut map = states();
+    let k = key(host);
+    let Some(s) = map.get_mut(&k) else {
+        return;
+    };
+    if s.sending == 0
+        && s.reached
+            .is_some_and(|(at, _)| at.elapsed() >= ANSWER_FLOOR)
+    {
+        map.remove(&k);
+    }
+}
+
 /// Test seam: makes the last send to `host` look `by` older, to step past [`SETTLE`].
 #[doc(hidden)]
 pub fn tests_age_last_send(host: &str, by: Duration) {
@@ -262,6 +283,26 @@ mod tests {
         assert!(quiet(host).is_some());
         tests_age_last_send(host, Duration::from_secs(3));
         assert_eq!(quiet(host), None);
+    }
+
+    /// The new helper's first status answer ends the quiet time; an answer while the send runs,
+    /// or in the moment after it, does not.
+    #[test]
+    fn the_new_helpers_answer_ends_the_quiet_time() {
+        let host = "gate-answer.invalid";
+        let mut s = begin_helper_send(host);
+        helper_answered(host);
+        assert!(quiet(host).is_some_and(|q| q.sending));
+        s.reached_console(true);
+        drop(s);
+        helper_answered(host);
+        assert!(quiet(host).is_some(), "too soon after the send");
+        tests_age_last_send(host, ANSWER_FLOOR);
+        helper_answered("GATE-ANSWER.invalid:9120");
+        assert_eq!(quiet(host), None);
+        // A console no send went to: nothing to do.
+        helper_answered("gate-none.invalid");
+        assert_eq!(quiet("gate-none.invalid"), None);
     }
 
     #[test]
