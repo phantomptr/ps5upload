@@ -151,6 +151,9 @@ pub struct Facts {
     /// The console did not answer everything within [`BUDGET`]: what could not be read is
     /// "can't tell (timed out)".
     pub timed_out: bool,
+    /// Neither the hardware info nor the helper's status answered: the console or its helper is
+    /// down, and nothing else was asked. The doctor then answers an error, not "all fine".
+    pub unreachable: bool,
 }
 
 impl Default for Facts {
@@ -173,6 +176,7 @@ impl Default for Facts {
             free_internal: None,
             app_mount: None,
             timed_out: false,
+            unreachable: false,
         }
     }
 }
@@ -940,22 +944,33 @@ fn gather_facts(addr: &str, title_id: &str) -> Facts {
         ..Facts::default()
     };
 
-    if let Ok(hw) = ps5upload_core::hw::hw_info(addr) {
-        f.firmware = firmware_from(hw.kernel_fw_version, &hw.os);
-        if hw.kernel_fw_version != 0 {
-            f.kernel_access = Some(true);
+    let hw_answered = match ps5upload_core::hw::hw_info(addr) {
+        Ok(hw) => {
+            f.firmware = firmware_from(hw.kernel_fw_version, &hw.os);
+            if hw.kernel_fw_version != 0 {
+                f.kernel_access = Some(true);
+            }
+            true
         }
-    }
+        Err(_) => false,
+    };
     // On 13.60 the hardware info gives kernel word 0 and "FreeBSD 0.0-prototype"; the helper's
     // status carries the kernel's own version text (`.../releases/13.60 ...`), so read it there.
     if f.firmware.is_none() {
-        if let Ok(body) = ps5upload_core::mgmt::call_with(
+        let status = ps5upload_core::mgmt::call_with(
             addr,
             ps5upload_core::mgmt::m::NODE_STATUS,
             ps5upload_core::mgmt::m::NODE_STATUS.label,
             b"",
             Some(ps5upload_ava1::mgmt::STATUS_TIMEOUT),
-        ) {
+        );
+        // Neither answered: every read below would fail the same way, and each check would say
+        // "pass" or "can't tell" for a console that is not there.
+        if !hw_answered && status.is_err() {
+            f.unreachable = true;
+            return f;
+        }
+        if let Ok(body) = status {
             if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&body) {
                 if let Some(kernel) = json.get("ps5_kernel").and_then(|v| v.as_str()) {
                     f.firmware = firmware_from(0, kernel);
@@ -1109,6 +1124,10 @@ pub async fn doctor_handler(Query(q): Query<DoctorQuery>) -> Response {
                 .into_response()
         }
     };
+    if facts.unreachable {
+        crate::log_info!("app/doctor {id}: the console or its helper did not answer");
+        return crate::console_unreachable_response();
+    }
     let checks = evaluate(&facts);
     let first_problem = checks
         .iter()
@@ -1673,6 +1692,44 @@ mod tests {
             ..Facts::default()
         };
         assert!(evaluate(&f).iter().all(|c| c.reason != "timed_out"));
+    }
+
+    /// A helper that refuses every call at once: the console is there but its helper is not.
+    struct Refused;
+
+    impl ps5upload_core::mgmt::MgmtTransport for Refused {
+        fn call(
+            &self,
+            _addr: &str,
+            _method: ps5upload_core::mgmt::Method,
+            label: &str,
+            _body: &[u8],
+            _timeout: std::time::Duration,
+        ) -> anyhow::Result<Option<Vec<u8>>> {
+            anyhow::bail!("{label}: connection refused")
+        }
+    }
+
+    /// With the helper down, the doctor says it could not reach the console (503
+    /// console_unreachable) instead of "ok" with every check passed or unknown.
+    #[tokio::test]
+    async fn a_down_helper_is_not_a_healthy_game() {
+        let f = {
+            let _t = ps5upload_core::mgmt::scoped_transport(std::sync::Arc::new(Refused));
+            gather("192.0.2.10", "PPSA00001")
+        };
+        assert!(f.unreachable);
+        assert!(!f.timed_out);
+        let r = doctor_handler(Query(DoctorQuery {
+            addr: "127.0.0.1:9".into(),
+            title_id: "PPSA00001".into(),
+        }))
+        .await;
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"], "console_unreachable");
     }
 
     /// The app words every reason itself (`doctor_<id>_<reason>` in the client's en.ts); its

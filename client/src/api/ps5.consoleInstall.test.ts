@@ -11,6 +11,9 @@ vi.mock("./consoleFiles", () => ({
     if (onConsole.has(path)) return { kind: "file", size: 1, mtime: 0, mode: 0, dev: 0 };
     throw new Error("fs_stat_errno_2");
   }),
+  fetchConsoleStatOrMissing: vi.fn(async (_host: string, path: string) =>
+    onConsole.has(path) ? { kind: "file", size: 1, mtime: 0, mode: 0, dev: 0 } : null,
+  ),
 }));
 
 const mockedInvoke = vi.mocked(invoke);

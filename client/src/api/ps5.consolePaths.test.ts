@@ -57,6 +57,15 @@ describe("is a path there", () => {
     await expect(fsPathPresent("10.0.0.5", "/data/x")).rejects.toThrow("timed out");
   });
 
+  it("asks with missing_ok, so a path that is not there is an answer, not a logged error", async () => {
+    const fetcher = vi.fn(async (_i: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ exists: false }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await expect(fsPathPresent("10.0.0.5", "/data/hush")).resolves.toBe(false);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).missing_ok).toBe(true);
+  });
+
   it("stays best effort in fsPathExists, and finds a file past the first page", async () => {
     stats("file");
     await expect(fsPathExists("10.0.0.5", "/data/x")).resolves.toBe(true);

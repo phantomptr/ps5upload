@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "ava1_data.h"
@@ -579,7 +580,7 @@ int fsj_copy_atomic(const char *src, const char *dst, const fsj_hooks_t *h) {
     enum { BLK = 64 * 1024 };
     char tmp[1100];
     struct stat st;
-    struct timespec times[2];
+    struct timeval times[2];
     char *buf;
     int sfd, dfd, rc = 0;
     ssize_t n;
@@ -646,11 +647,14 @@ int fsj_copy_atomic(const char *src, const char *dst, const fsj_hooks_t *h) {
         if (m != 0 && chmod(tmp, m) != 0) rc = -1;
     }
     if (rc == 0) {
+        /* utimes, not utimensat: the SDK's utimensat is a bare system call stub, and the PS5
+         * kept the write time with it (the file then never matched a size-and-time check). */
         times[0].tv_sec = st.st_atime;
-        times[0].tv_nsec = 0;
+        times[0].tv_usec = 0;
         times[1].tv_sec = st.st_mtime;
-        times[1].tv_nsec = 0;
-        (void)utimensat(AT_FDCWD, tmp, times, 0);
+        times[1].tv_usec = 0;
+        if (utimes(tmp, times) != 0)
+            PLOG(PLOG_WARN, PLOG_FILES, "[fs_jobs] keep time %s: errno %d", tmp, errno);
         if (rename(tmp, dst) != 0) rc = -1; /* same folder: never a cross-device rename */
     }
     if (rc != 0) unlink(tmp); /* only the temporary file; dst was never touched */

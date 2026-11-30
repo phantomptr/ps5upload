@@ -412,10 +412,10 @@ async fn send(
     if host.is_empty() || port == 0 || !bytes.starts_with(b"\x7fELF") {
         return bad_request("Choose an ELF payload and a valid loader address and port.");
     }
-    // As the send below decides it (it then stops the running helper): the AVA1 marker alone
-    // missed a helper the send recognised by its name string, and the refusal that keeps a
-    // running transfer from being cut was skipped.
-    let helper = image_is_helper(UPLOAD_LABEL, &bytes) || crate::console_payload::is_helper(&bytes);
+    // Exactly as the send below decides it (it then stops the running helper), so the refusal
+    // that keeps a running transfer from being cut sees the same answer. Not the AVA1 trust slot
+    // alone: any program built on AVA1 carries one.
+    let helper = image_is_helper(UPLOAD_LABEL, &bytes);
     if helper && port == PS5_LOADER_PORT {
         return send_helper_gated(
             installs,
@@ -507,27 +507,21 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
         }
         _ => return bad_request("give either path or payload_id"),
     };
-    // A file that cannot be read says so when the send opens it.
-    let probed = path.clone();
-    let helper = tokio::task::spawn_blocking(move || {
-        use std::io::Read;
-        let mut head = Vec::new();
-        std::fs::File::open(&probed)
-            .and_then(|f| f.take(512 * 1024).read_to_end(&mut head))
-            .is_ok()
-            && is_ps5upload_payload(&probed, &head)
-    })
-    .await
-    .unwrap_or(false);
+    // The whole file, as the send reads it: the helper's version marker sits megabytes in. A
+    // file that cannot be read says so when the send opens it.
+    let read = path.clone();
+    let image = tokio::task::spawn_blocking(move || read_payload_file(&read).ok())
+        .await
+        .ok()
+        .flatten();
+    let helper = image
+        .as_deref()
+        .is_some_and(|image| is_ps5upload_payload(&path, image));
     if helper && port == PS5_LOADER_PORT {
         // Every helper send goes through the gate (helper_send), the desktop app's included.
-        let read = path.clone();
-        let image = tokio::task::spawn_blocking(move || read_payload_file(&read)).await;
-        return match image {
-            Ok(Ok(image)) => send_helper_gated(installs, host, path, image, opts, confirmed).await,
-            Ok(Err(e)) => sent_response(Ok(Err(e))),
-            Err(e) => sent_response(Err(e.to_string())),
-        };
+        if let Some(image) = image {
+            return send_helper_gated(installs, host, path, image, opts, confirmed).await;
+        }
     }
     if let Some(refused) = send_refused(&installs, &host, port, helper) {
         return refused;
@@ -842,12 +836,12 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    /// A helper sent as bytes from the browser is known as the send knows it (its name string),
-    /// not only by the AVA1 marker: a running transfer then refuses it.
+    /// A helper sent as bytes from the browser is known as the send knows it (its version
+    /// marker): a running transfer then refuses it.
     #[tokio::test]
     async fn a_browser_sent_helper_waits_for_a_running_transfer() {
         let busy = crate::helper_stop::enter("127.0.0.1");
-        let image = Bytes::from_static(b"\x7fELF\x02\x01\x01 ps5upload helper build");
+        let image = Bytes::from_static(b"\x7fELF\x02\x01\x01 x PS5UPLOAD_HELPER_VERSION=13.0.9;");
         let r = send(
             Default::default(),
             query(Some(PS5_LOADER_PORT)),
@@ -858,6 +852,27 @@ mod tests {
         assert_eq!(r.status(), StatusCode::CONFLICT);
         assert_eq!(body_json(r).await["error"], "helper_busy");
         drop(busy);
+    }
+
+    /// Another payload that only mentions ps5upload in its strings (a test ELF that writes to
+    /// /data/ps5upload-sleep-test.txt) is not the helper: it goes beside the running helper,
+    /// never in its place, so a running transfer does not hold it back either.
+    #[tokio::test]
+    async fn a_payload_that_mentions_ps5upload_is_not_the_helper() {
+        let image: &'static [u8] =
+            b"\x7fELF\x02\x01\x01 /data/ps5upload-sleep-test.txt PS5UPLOAD AVA1TRUST";
+        assert!(!image_is_helper(UPLOAD_LABEL, image));
+        let busy = crate::helper_stop::enter("127.0.0.1");
+        let r = send(
+            Default::default(),
+            query(Some(PS5_LOADER_PORT)),
+            octet(),
+            Bytes::from_static(image),
+        )
+        .await;
+        drop(busy);
+        assert_ne!(r.status(), StatusCode::CONFLICT);
+        assert_ne!(body_json(r).await["error"], "helper_busy");
     }
 
     #[test]

@@ -531,7 +531,7 @@ pub async fn payload_send_check(ip: String, path: String, port: Option<u16>) -> 
             return serde_json::json!({ "ok": false, "status": code });
         }
     }
-    // Only a payload file is opened: the probe reads its first 512 KiB.
+    // Only a payload file is opened, and read whole (up to the send's 128 MiB cap).
     let helper = payload_file && file_is_helper(&path).await;
     let url = format!("{}/api/payload/send-check", crate::engine::url());
     let Ok(client) = crate::engine_http::engine_client_builder()
@@ -567,9 +567,10 @@ async fn known_wrong_build(path: &str) -> Option<&'static str> {
     ps5upload_core::payload_known::known_wrong(&bytes).map(|k| k.why.code())
 }
 
-/// Whether the file at `path` is a ps5upload helper, from the same window `payload_send` reads.
+/// Whether the file at `path` is a ps5upload helper, read whole as the engine's send reads it
+/// (the helper's version marker sits megabytes in; the send's own cap is 128 MiB).
 async fn file_is_helper(path: &str) -> bool {
-    const PROBE_WINDOW: u64 = 512 * 1024;
+    const PROBE_WINDOW: u64 = 128 * 1024 * 1024;
     let Ok(file) = tokio::fs::File::open(path).await else {
         return false;
     };
@@ -1041,7 +1042,7 @@ mod payload_send_tests {
         // have evicted the running ps5upload. Checked under its own name and
         // a neutral one.
         let elf = include_bytes!("../../../../payload/installer/ps5upload-installer.elf");
-        let head = &elf[..elf.len().min(512 * 1024)];
+        let head = &elf[..];
         assert!(!is_ps5upload_payload("/x/ps5upload-installer.elf", head));
         assert!(!is_ps5upload_payload("/x/daemon.elf", head));
     }

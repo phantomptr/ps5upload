@@ -145,7 +145,10 @@ pub(crate) async fn handoff_take_handler(Json(req): Json<HandoffTakeReq>) -> imp
     answer(move || handoff_take(&addr, req.side)).await
 }
 
-/// File metadata for the desktop/browser properties dialog.
+/// File metadata for the desktop/browser properties dialog. With `missing_ok`, a path that is not
+/// there (or under a file) is a normal answer, `200 {exists: false}`, not a failure: a check that
+/// only asks whether something is there (Remote Play's Hush check, every few seconds) filled the
+/// log with "fs_stat_failed_errno_2" on every console without it.
 pub(crate) async fn stat_handler(
     State(state): State<AppState>,
     Json(req): Json<StatReq>,
@@ -155,6 +158,10 @@ pub(crate) async fn stat_handler(
     }
     let addr = console_addr_or_default(req.addr, &state.default_ps5_addr);
     answer(move || {
+        if req.missing_ok {
+            return stat_answer(&addr, &req.path, true);
+        }
+        // Written out (not through stat_answer) so the API docs can see the answer's shape.
         Ok(serde_json::to_value(ps5upload_core::fs_ops::fs_stat(
             &addr, &req.path,
         )?)?)
@@ -162,11 +169,35 @@ pub(crate) async fn stat_handler(
     .await
 }
 
+fn stat_answer(addr: &str, path: &str, missing_ok: bool) -> anyhow::Result<Value> {
+    match ps5upload_core::fs_ops::fs_stat(addr, path) {
+        Ok(st) => Ok(serde_json::to_value(st)?),
+        Err(e) if missing_ok && path_missing(&format!("{e:#}")) => {
+            Ok(serde_json::json!({ "exists": false }))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The helper said the path is not there: ENOENT, or ENOTDIR (a file where a folder would be).
+fn path_missing(message: &str) -> bool {
+    ps5upload_core::fs_ops::is_not_found(message)
+        || message.split("_errno_").skip(1).any(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                == "20"
+        })
+}
+
 #[derive(Deserialize)]
 pub(crate) struct StatReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
     path: String,
+    /// A path that is not there answers `{exists: false}` instead of an error.
+    #[serde(default)]
+    missing_ok: bool,
 }
 
 #[cfg(test)]
@@ -244,6 +275,45 @@ mod tests {
         assert_eq!(prefs_set("h", PrefsOp::Visit, "/data").unwrap(), no);
         assert_eq!(handoff_put("h", Side::Console, "/data").unwrap(), no);
         assert_eq!(handoff_take("h", Side::Pc).unwrap(), no);
+    }
+
+    /// A helper whose FS_STAT finds nothing at the path.
+    struct NoSuchPath;
+
+    impl MgmtTransport for NoSuchPath {
+        fn call(
+            &self,
+            _addr: &str,
+            _method: Method,
+            label: &str,
+            _body: &[u8],
+            _timeout: Duration,
+        ) -> anyhow::Result<Option<Vec<u8>>> {
+            Err(MgmtError {
+                label: label.into(),
+                status: 2,
+                cause: "fs_stat_failed_errno_2".into(),
+            }
+            .into())
+        }
+    }
+
+    /// Asked with missing_ok, a path that is not there is `{exists: false}`; asked without, it is
+    /// still the error it was (the properties dialog says what went wrong).
+    #[test]
+    fn a_missing_path_is_an_answer_when_asked_so() {
+        let _g = mgmt::scoped_transport(Arc::new(NoSuchPath));
+        assert_eq!(
+            stat_answer("10.0.0.2", "/data/hush", true).unwrap(),
+            json!({ "exists": false })
+        );
+        let e = stat_answer("10.0.0.2", "/data/hush", false).unwrap_err();
+        assert!(format!("{e:#}").contains("errno_2"), "{e:#}");
+        assert!(path_missing("fs_stat_failed_errno_20"));
+        assert!(!path_missing("fs_stat_failed_errno_13"));
+        assert!(!path_missing("fs_stat_failed_errno_21"));
+        let r: StatReq = serde_json::from_str(r#"{"path":"/data/x"}"#).unwrap();
+        assert!(!r.missing_ok);
     }
 
     #[test]

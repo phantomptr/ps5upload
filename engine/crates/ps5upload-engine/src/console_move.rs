@@ -18,6 +18,8 @@ pub(crate) trait MoveOps {
     /// The console-side move: copy to `to`, then delete `from` once the copy is known whole.
     /// With `overwrite`, colliding files are replaced and everything else in `to` stays.
     fn copy_then_delete(&self, from: &str, to: &str, overwrite: bool) -> Result<()>;
+    /// `mkdir -p` on the console.
+    fn make_dir(&self, path: &str) -> Result<()>;
 }
 
 /// The refusal for a destination that is already there. The client keys on the token.
@@ -63,6 +65,15 @@ pub(crate) fn run(ops: &impl MoveOps, from: &str, to: &str, overwrite: bool) -> 
     if msg.contains("cross_mount") || msg.contains("EXDEV") {
         return ops.copy_then_delete(from, to, overwrite);
     }
+    // The payload cannot tell the destination's drive when its folder is not there yet (it fails
+    // closed: a rename across drives panics this kernel). A copy makes the missing folders, so a
+    // move does too, then renames again: the drive is known once the folder is there.
+    if msg.contains("fs_move_device_unknown") {
+        if let Some(parent) = parent_to_make(ops, from, to)? {
+            ops.make_dir(&parent)?;
+            return run(ops, from, to, overwrite);
+        }
+    }
     if msg.contains("fs_move_exists") {
         if is_case_only_rename(from, to) {
             let (dir, name) = split_parent(to);
@@ -83,6 +94,28 @@ pub(crate) fn run(ops: &impl MoveOps, from: &str, to: &str, overwrite: bool) -> 
         }
     }
     Err(e)
+}
+
+/// The destination's folder, when it is missing and may be made: the source is there, and the
+/// nearest folder that is there is not `/` or `/mnt` (a drive that is not plugged in has no
+/// folder under `/mnt`, and making one there would put files on the console's own disk).
+fn parent_to_make(ops: &impl MoveOps, from: &str, to: &str) -> Result<Option<String>> {
+    let (parent, _) = split_parent(to);
+    if parent.is_empty() || ops.kind(from)?.is_none() || ops.kind(parent)?.is_some() {
+        return Ok(None);
+    }
+    let mut up = parent;
+    loop {
+        let (above, _) = split_parent(up);
+        if above.is_empty() || above == "/" || above == "/mnt" {
+            return Ok(None);
+        }
+        match ops.kind(above)?.as_deref() {
+            Some("dir") => return Ok(Some(parent.to_string())),
+            Some(_) => return Ok(None),
+            None => up = above,
+        }
+    }
 }
 
 /// The console behind [`run`].
@@ -137,6 +170,10 @@ impl MoveOps for Console<'_> {
         crate::require_console_ready(self.addr)?;
         ps5upload_ava1::copy::console_copy(self.addr, from, to, self.op_id, true, overwrite)
     }
+
+    fn make_dir(&self, path: &str) -> Result<()> {
+        ps5upload_core::fs_ops::fs_mkdir(self.addr, path)
+    }
 }
 
 #[cfg(test)]
@@ -153,7 +190,10 @@ mod tests {
         full: Vec<&'static str>,
         insensitive: bool,
         cross: bool,
+        /// Answer like the payload for a destination whose folder is not there.
+        parents_checked: bool,
         copied: RefCell<Vec<(String, String, bool)>>,
+        made: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -183,6 +223,9 @@ mod tests {
         fn rename(&self, from: &str, to: &str, replace: bool) -> Result<()> {
             if self.cross {
                 return Err(anyhow!("payload rejected FS_MOVE: fs_move_cross_mount"));
+            }
+            if self.parents_checked && !self.has(split_parent(to).0) {
+                return Err(anyhow!("payload rejected FS_MOVE: fs_move_device_unknown"));
             }
             if !replace && self.has(to) {
                 return Err(anyhow!("payload rejected FS_MOVE: fs_move_exists"));
@@ -214,6 +257,43 @@ mod tests {
                 .push((from.to_string(), to.to_string(), overwrite));
             Ok(())
         }
+        fn make_dir(&self, path: &str) -> Result<()> {
+            self.made.borrow_mut().push(path.to_string());
+            let mut p = path;
+            while !p.is_empty() && p != "/" {
+                self.paths
+                    .borrow_mut()
+                    .entry(p.to_string())
+                    .or_insert_with(|| "dir".to_string());
+                p = split_parent(p).0;
+            }
+            Ok(())
+        }
+    }
+
+    /// A move into a folder that is not there makes it, as a copy does, then renames: before,
+    /// the payload's "fs_move_device_unknown" reached the user as it was.
+    #[test]
+    fn a_move_into_a_missing_folder_makes_it_and_renames() {
+        let mut f = Fake::with(&[("/data", "dir"), ("/data/t", "dir"), ("/data/t/a", "dir")]);
+        f.parents_checked = true;
+        run(&f, "/data/t/a", "/data/t/moved/deeper/b", false).unwrap();
+        assert_eq!(*f.made.borrow(), ["/data/t/moved/deeper".to_string()]);
+        assert!(f.has("/data/t/moved/deeper/b") && !f.has("/data/t/a"));
+        assert!(f.copied.borrow().is_empty());
+    }
+
+    /// Never a folder made on the console's own disk for a drive that is not there, nor for a
+    /// source that is gone: the payload's refusal stands.
+    #[test]
+    fn a_missing_drive_or_source_is_not_made_up() {
+        let mut f = Fake::with(&[("/data", "dir"), ("/data/a", "file"), ("/mnt", "dir")]);
+        f.parents_checked = true;
+        let e = run(&f, "/data/a", "/mnt/usb0/games/a", false).unwrap_err();
+        assert!(e.to_string().contains("fs_move_device_unknown"), "{e}");
+        let e = run(&f, "/data/gone", "/data/new/a", false).unwrap_err();
+        assert!(e.to_string().contains("fs_move_device_unknown"), "{e}");
+        assert!(f.made.borrow().is_empty());
     }
 
     #[test]

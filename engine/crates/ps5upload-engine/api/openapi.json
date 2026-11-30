@@ -16776,6 +16776,10 @@
               "host"
             ]
           },
+          "missing_ok": {
+            "description": "A path that is not there answers `{exists: false}` instead of an error.",
+            "type": "boolean"
+          },
           "path": {
             "type": "string"
           }
@@ -36505,6 +36509,34 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
@@ -36637,6 +36669,34 @@
               }
             },
             "description": "Engine error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unavailable"
           },
           "default": {
             "$ref": "#/components/responses/Error",
@@ -42392,7 +42452,7 @@
     },
     "/api/ps5/fs/stat": {
       "post": {
-        "description": "File metadata for the desktop/browser properties dialog.",
+        "description": "File metadata for the desktop/browser properties dialog. With `missing_ok`, a path that is not\nthere (or under a file) is a normal answer, `200 {exists: false}`, not a failure: a check that\nonly asks whether something is there (Remote Play's Hush check, every few seconds) filled the\nlog with \"fs_stat_failed_errno_2\" on every console without it.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -42785,6 +42845,34 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unavailable"
           },
           "default": {
             "$ref": "#/components/responses/Error",
@@ -59508,7 +59596,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -59596,7 +59684,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -59782,7 +59870,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -60057,7 +60145,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -60141,7 +60229,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -60412,7 +60500,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -60500,7 +60588,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -60584,7 +60672,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
+            "description": "Forbidden"
           },
           "409": {
             "content": {

@@ -538,6 +538,10 @@ pub fn call_with(
     let timeout = within_deadline(label, timeout.unwrap_or(DEFAULT_TIMEOUT))?;
     if let Some(t) = current() {
         if let Some(reply) = t.call(addr, method, label, body, timeout)? {
+            // A helper that answers its status is up: a helper just sent there has started.
+            if method.id == m::NODE_STATUS.id {
+                crate::loader_gate::helper_answered(addr);
+            }
             return Ok(reply);
         }
         return Err(helper_not_ava1(label));

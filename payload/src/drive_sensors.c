@@ -123,9 +123,12 @@ fs_usage_for_device(const char *devpath, uint64_t *total,
         if (c != '\0' && (c >= '0' && c <= '9')) continue;
         uint64_t bs = (uint64_t)mnt[k].f_bsize;
         uint64_t t  = (uint64_t)mnt[k].f_blocks * bs;
-        uint64_t f  = (uint64_t)mnt[k].f_bfree  * bs;
+        /* Free is what a writer can take (f_bavail), as the volume list counts it: f_bfree
+         * also counts the blocks the system holds back. Used is what is really in use. */
+        uint64_t all = (uint64_t)mnt[k].f_bfree * bs;
+        uint64_t f  = mnt[k].f_bavail > 0 ? (uint64_t)mnt[k].f_bavail * bs : 0;
         if (t == 0) continue;
-        *total = t; *freeb = f; *used = (t > f) ? (t - f) : 0;
+        *total = t; *freeb = f; *used = (t > all) ? (t - all) : 0;
         if (mnt_out && mnt_sz) snprintf(mnt_out, mnt_sz, "%s", mnt[k].f_mntonname);
         free(mnt);
         return 0;
@@ -308,8 +311,11 @@ drive_sensors_get_json(char *out, size_t out_cap, size_t *out_written,
         struct statvfs sv;
         if (statvfs(fixed[j].path, &sv) != 0 || sv.f_blocks == 0) continue;
         uint64_t total = (uint64_t)sv.f_blocks * sv.f_frsize;
-        uint64_t freeb = (uint64_t)sv.f_bfree  * sv.f_frsize;
-        uint64_t used  = (total > freeb) ? (total - freeb) : 0;
+        /* Free as the volume list and the storage check count it (f_bavail): the internal SSD
+         * holds back about 150 GB for the system, which f_bfree counted as free. */
+        uint64_t all   = (uint64_t)sv.f_bfree  * sv.f_frsize;
+        uint64_t freeb = (uint64_t)sv.f_bavail * sv.f_frsize;
+        uint64_t used  = (total > all) ? (total - all) : 0;
         pos = append_fixed_json(out, out_cap, pos, storage_count == 0,
                                 fixed[j].label, total, used, freeb);
         storage_count++;
