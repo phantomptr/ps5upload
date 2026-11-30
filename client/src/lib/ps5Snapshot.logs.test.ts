@@ -74,14 +74,16 @@ describe("helper log collection", () => {
    * tx/ is listed or read (a console without the directory used to cost a failed list). */
   it("collects the AVA1 event log and reads nothing under tx/", async () => {
     const reads = consoleWith({
-      "/data/ps5upload": ["stderr.log", "stderr.log.old", "crash.log"],
+      "/data/ps5upload": ["stderr.log", "stderr.log.old", "crash.log", "ava1_events.log", "ava1_events.log.old"],
       "/data/ps5upload/ava": ["events.log", "events.log.old", "identity", "peers"],
     });
     const { payload_logs } = await buildPs5Snapshot({ redact: true });
-    expect(reads).toContain("/data/ps5upload/ava/events.log");
-    expect(reads).toContain("/data/ps5upload/ava/events.log.old");
+    expect(reads).toContain("/data/ps5upload/ava1_events.log");
+    expect(reads).toContain("/data/ps5upload/ava1_events.log.old");
     expect(reads.some((p) => p.includes("/tx/"))).toBe(false);
-    // never the identity or the peer list: they are secrets, not logs
+    // nothing in the trust store's folder: the console refuses those reads, and the identity
+    // and the peer list are secrets, not logs
+    expect(reads.some((p) => p.startsWith("/data/ps5upload/ava/"))).toBe(false);
     expect(reads.some((p) => p.endsWith("/identity") || p.endsWith("/peers"))).toBe(false);
     const names = payload_logs.map((f) => f.name);
     expect(names).toContain("ava_events.log");

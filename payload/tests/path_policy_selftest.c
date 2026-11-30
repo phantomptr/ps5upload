@@ -32,6 +32,8 @@ int main(void) {
     static const char *const in[] = {
         "/data/ps5upload/ava",
         "/data/ps5upload/ava/identity",
+        "/data/ps5upload/ava/peers",
+        "/data/ps5upload/ava/events.log",
         "/data/ps5upload/smb/shares.key",
         "/user/data/ps5upload/ava",
         "/user/data/ps5upload/ava/identity",
@@ -45,6 +47,11 @@ int main(void) {
     static const char *const out[] = {
         "/data/ps5upload/avatars/a.png",
         "/data/ps5upload/stderr.log",
+        /* the AVA1 logs a bug report reads sit beside the trust store, not in it */
+        "/data/ps5upload/ava1_events.log",
+        "/data/ps5upload/ava1_events.log.old",
+        "/data/ps5upload/ava1_ends.log",
+        "/user/data/ps5upload/ava1_events.log",
         "/user/data/ps5upload/pkg_temp/a.pkg",
         "/user/data/ps5upload/smbx",
         "/user/app/PPSA00000/eboot.bin",

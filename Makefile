@@ -1280,6 +1280,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/ava1_ends_selftest.c $(PAYLOAD_DIR)/src/ava1_ends.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest
 	@echo "✓ the newest 50 connection ends are kept across a restart, one line each, in a file a bug report reads"
+	@echo "Running Download to PS5 leftover clean-up self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest \
+		$(PAYLOAD_DIR)/tests/dl_inflight_selftest.c $(PAYLOAD_DIR)/src/dl_inflight.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest
+	@echo "✓ a .part left by a helper that stopped is removed at the next start; nothing else is ever deleted"
 	@echo "Running Show on TV / Show on PC handoff self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-files-handoff-selftest \

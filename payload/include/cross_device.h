@@ -78,7 +78,7 @@
  *                                   <drive>/ps5upload/restore/<id> and back: safe_move, only on
  *                                   XDEV_SAME and never over an entry, #961), 1 dir (restore.txt: tmp -> final)
  *   src/ava1_ends.c       1  dir    the AVA1 connection-end ring: ava1_ends.log.tmp -> ava1_ends.log (#986)
- *   ava1/ava1_events.c    1  dir    events.log -> events.log.old
+ *   ava1/ava1_events.c    1  dir    ava1_events.log -> ava1_events.log.old
  *   ava1/ava1_apply.c     3  guard  file and folder commit (same_device hook, only a definite 1 renames);
  *                                   held param.json/param.sfo: name.ava-hold -> name, same dir
  *   ava1/ava1_journal.c   1  dir    journal: tmp -> final

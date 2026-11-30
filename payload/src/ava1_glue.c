@@ -16,6 +16,7 @@
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "ava1_aead.h"
 #include "ava1_data.h"
@@ -41,6 +42,10 @@
 
 #define AVA1_DIR "/data/ps5upload/ava"
 #define AVA1_JOBS AVA1_DIR "/jobs"
+/* The job event log a bug report reads with fs.read, so outside AVA1_DIR: fs.read refuses the
+ * trust store's folder, and the log's old place there (AVA1_DIR "/events.log") could never be
+ * read. ava1_events.c rolls it at 1 MiB into ".old" beside it, like the helper's other logs. */
+#define AVA1_EVENTS_PATH "/data/ps5upload/ava1_events.log"
 
 /* Set once, before the server starts (so before any rpc call): the data layer is running.
  * Without it the data plane's methods are unknown here, matching the missing CAP. */
@@ -269,7 +274,11 @@ int ava1_payload_start(void) {
             on_log("ava1: cannot create the jobs folder; transfers are unavailable");
         } else {
             /* The human-readable job event log a bug report reads (SPEC section 7.3 / Task 9). */
-            ava1_events_set_path(AVA1_DIR "/events.log");
+            ava1_events_set_path(AVA1_EVENTS_PATH);
+            /* The copies at the old place stopped growing and nothing can read them: removed by
+             * their exact names, nothing else in the trust store's folder is touched. */
+            (void)unlink(AVA1_DIR "/events.log");
+            (void)unlink(AVA1_DIR "/events.log.old");
             ava1_log_event("payload start: data layer up");
             /* Wall time only here: GC compares file mtimes, which are wall-clock. */
             rc = ava1_jobs_gc(AVA1_JOBS, (int64_t)time(NULL), 7 * 86400);

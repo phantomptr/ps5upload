@@ -1,6 +1,8 @@
 /* JOB_OP_CONSOLE_DOWNLOAD: "Download to PS5". The helper downloads a link itself
  * (http_download.c) into a hidden .part file beside the destination, and renames it into place
- * only when the whole body arrived. A failure or a cancel deletes the .part.
+ * only when the whole body arrived. A failure or a cancel deletes the .part. Each .part is
+ * recorded before it is created (dl_inflight.h), so one left by a helper that stopped part way
+ * is removed at the next start or before the next download.
  *
  * Request (JSON): {"url", "path", "overwrite": bool, "insecure": bool}
  *   path       the file to create, absolute; the same write rule as every other helper write
@@ -12,6 +14,7 @@
  * Based on the first version contributed by @toovoo (#1028). */
 
 #include "console_download.h"
+#include "dl_inflight.h"
 #include "http_download.h"
 
 #include <errno.h>
@@ -22,6 +25,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "ava1_app_gen.h"
@@ -179,9 +183,13 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
     }
     download d = {.op = op, .dir = dir, .fd = -1, .status = AVA1_ERR_IO};
     if (stopped(&d)) return AVA1_ERR_CANCELLED;
+    /* An earlier run's leftovers first, then this .part, recorded before it exists. */
+    (void)dl_inflight_sweep(time(NULL));
+    (void)dl_inflight_add(tmp);
     d.fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
     if (d.fd < 0) {
         int e = errno;
+        dl_inflight_remove(tmp);
         ava1_op_message(op, "Could not create the download file on the PS5");
         return e == ENOSPC || e == EDQUOT ? AVA1_ERR_NO_SPACE : AVA1_ERR_IO;
     }
@@ -196,6 +204,7 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
             st.st_ino == mine.st_ino)
             (void)unlink(tmp);
         close(d.fd);
+        dl_inflight_remove(tmp);
         if (err == HTTP_DL_CANCELLED || stopped(&d)) {
             ava1_op_message(op, "cancelled");
             return AVA1_ERR_CANCELLED;
@@ -205,6 +214,7 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         return d.status;
     }
     close(d.fd);
+    dl_inflight_remove(tmp);
     char result[64];
     len = snprintf(result, sizeof result, "{\"bytes\":%llu}", (unsigned long long)d.written);
     if (len > 0 && (size_t)len < sizeof result) (void)ava1_op_set_result(op, result, (size_t)len);
@@ -213,5 +223,8 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
 }
 
 void console_download_register(void) {
+    const ava1_data_cfg_t *cfg = ava1_data_cfg();
+    /* Before the operation exists, so no download of this run is in the record yet. */
+    dl_inflight_open(DL_INFLIGHT_PATH, cfg ? cfg->may_write : NULL, time(NULL));
     (void)ava1_op_register_ex(AVA1_JOB_OP_CONSOLE_DOWNLOAD, console_download_op, NULL, AVA1_OP_ONCE);
 }

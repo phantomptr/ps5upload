@@ -35,7 +35,7 @@ Related files in this directory:
 | what | path | set by |
 |------|------|--------|
 | job directories (SPEC §14.3) | `/data/ps5upload/ava/jobs/` | `ava1_data_cfg_t.jobs_dir` in `payload/src/ava1_glue.c` |
-| job event log | `/data/ps5upload/ava/events.log` (one line per job open, resume, done and fail with status, bytes, files and lanes; 1 MiB, rolled to `events.log.old`), read with `fs.read` like the other log files | `ava1_events_set_path` in `ava1_glue.c` |
+| job event log | `/data/ps5upload/ava1_events.log` (one line per job open, resume, done and fail with status, bytes, files and lanes; 1 MiB, rolled to `ava1_events.log.old`), read with `fs.read` like the other log files (outside `/data/ps5upload/ava`, which `fs.read` refuses) | `ava1_events_set_path` in `ava1_glue.c` |
 | timing flag (CLIENT_CONTRACT §4.2.1) | `/data/ps5upload/debug/ava1-timing` | `-DAVA1_TIMING_FLAG` in `payload/Makefile` |
 | durable-by-log off flag | `/data/ps5upload/debug/ava1-log-small-off` | `-DAVA1_LOG_SMALL_OFF_FLAG` in `payload/Makefile` |
 | read-back (#783) | none: the engine asks per upload with `JF_READBACK` when the helper advertises `CAP_READBACK` and the app's `verify_writes` setting is on (default). Each mismatch is a `readback-mismatch` line in the helper's stderr.log and in events.log | `payload/src/ava1_glue.c` (caps) |

@@ -41,7 +41,7 @@ MGMT_OP0(AVA1_JOB_OP_SDK_SCAN, MGMT_FRAME_SDK_SCAN, MGMT_FRAME_SDK_SCAN_ACK, 0, 
 /* ---- P3 Task 9: bug-report log reads and diagnostics probes (log.*, net.*, proc.modules) ----
  * log.klog and log.syslog answer a clamped tail (mgmt_call_tail: the newest bytes that fit one reply, `more` = 1
  * when older text was left out); net.reach is a probe whose negative answer is data (mgmt_call_probe). The files
- * a bug report also reads (stderr.log, stderr.log.old, crash.log, ava/events.log) go through fs.list + fs.read. */
+ * a bug report also reads (stderr.log, stderr.log.old, crash.log, ava1_events.log) go through fs.list + fs.read. */
 MGMT_H1(AVA1_METHOD_LOG_KLOG, MGMT_FRAME_KLOG_READ, MGMT_FRAME_KLOG_READ_ACK, 0, handle_klog_read, mgmt_call_tail)
 MGMT_H0(AVA1_METHOD_LOG_SYSLOG, MGMT_FRAME_SYSLOG_TAIL, MGMT_FRAME_SYSLOG_TAIL_ACK, 0, handle_syslog_tail, mgmt_call_tail)
 MGMT_H0(AVA1_METHOD_NET_INTERFACES, MGMT_FRAME_NET_INTERFACES, MGMT_FRAME_NET_INTERFACES_ACK, MGMT_SONY, handle_net_interfaces, mgmt_call_text)

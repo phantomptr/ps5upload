@@ -6,6 +6,9 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Bug reports include the PS5's transfer job log again.** The helper's log of each transfer job (opened, resumed, finished, failed) sat in a folder the PS5 never lets anyone read, because it also holds the console's pairing keys, so bug reports came without it. The log now sits next to the helper's other logs and rolls over at 1 MiB like them; the copy in the old place is removed. The pairing keys stay unreadable. Send the helper again after updating. Not tested on a PS5 yet.
+- **Download to PS5 no longer leaves hidden half-finished files behind when the helper stops.** If the helper stopped during a download (a crash, a restart, the PS5 turned off), the hidden `.part` file it was writing stayed in the folder for good. The helper now notes each download's `.part` file while it runs, and removes the ones a stopped helper left the next time it starts or starts a download, once they have not changed for 10 minutes. Only those exact files are removed. Send the helper again after updating. Not tested on a PS5 yet.
+
 ## 13.0.14
 
 - **Bug reports say why the PS5 ended a transfer connection (#986).** When an upload through a USB Ethernet adapter stopped part way and finished over the PS5's own port, nothing recorded why the PS5 had closed the connection. The helper now notes why each of its transfer connections ends (the computer stopped answering, the connection was reset, a sender that stopped reading, a broken or unexpected message, a refused device, a limit reached, a new connection replacing it, or a normal finish) and keeps the last 50 in a small file that the bug report includes. When a connection drops during an upload and PS5Upload reconnects, its log now says how the PS5 ended the old one, and so does the error if the upload then gives up. Send the helper again after updating. Not tested on a PS5 yet.
