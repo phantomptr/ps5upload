@@ -33,3 +33,27 @@ export function backupAgo(stamp: string, now: number, lang: string): string | nu
   if (abs < 86400 * 365) return rtf.format(Math.round(secs / (86400 * 30)), "month");
   return rtf.format(Math.round(secs / (86400 * 365)), "year");
 }
+
+type Tr = (key: string, vars: Record<string, string> | undefined, fallback: string) => string;
+
+/** What a Back up now still waits for, as the save's row says it (#1039: the backup in the folder
+ *  was made, and the button kept spinning while its copy went to the PS5's USB drive). Null when
+ *  there is nothing to say: no step known (an older engine), or one this app doesn't know. */
+export function nowStepText(
+  step: { step: string; drive?: string | null } | undefined,
+  tr: Tr,
+  driveLabel: (path: string) => string,
+): string | null {
+  if (!step) return null;
+  const drive = step.drive ? driveLabel(step.drive) : "";
+  switch (step.step) {
+    case "saving":
+      return tr("saves_now_saving", undefined, "Backing up from the PS5…");
+    case "copying":
+      return drive ? tr("saves_now_copying", { drive }, "Copying the backup to the PS5's {drive}…") : null;
+    case "checking":
+      return drive ? tr("saves_now_checking", { drive }, "Checking the copy on the PS5's {drive}…") : null;
+    default:
+      return null;
+  }
+}

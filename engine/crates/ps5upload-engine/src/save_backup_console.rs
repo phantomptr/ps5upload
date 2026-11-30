@@ -118,6 +118,56 @@ impl Drive for Live<'_> {
     }
 }
 
+/// Where a copy to the PS5 drive is, for a Back up now that waits on it (#1039).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyStep {
+    /// The backup is being sent to the drive.
+    Copying,
+    /// The copy on the drive is being read back and compared.
+    Checking,
+}
+
+impl CopyStep {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CopyStep::Copying => "copying",
+            CopyStep::Checking => "checking",
+        }
+    }
+}
+
+/// `inner`, telling `note` when a copy starts going to the drive and when it is checked there.
+pub(crate) struct Noting<'a> {
+    pub inner: &'a dyn Drive,
+    pub note: &'a dyn Fn(CopyStep),
+}
+
+impl Drive for Noting<'_> {
+    fn volumes(&self) -> Result<Vec<Volume>, String> {
+        self.inner.volumes()
+    }
+    fn list(&self, dir: &str) -> Result<Vec<(String, bool, u64)>, String> {
+        self.inner.list(dir)
+    }
+    fn mkdir(&self, dir: &str) -> Result<(), String> {
+        self.inner.mkdir(dir)
+    }
+    fn upload(&self, src: &Path, dest: &str) -> Result<(), String> {
+        (self.note)(CopyStep::Copying);
+        self.inner.upload(src, dest)
+    }
+    fn hash(&self, path: &str) -> Result<String, String> {
+        (self.note)(CopyStep::Checking);
+        self.inner.hash(path)
+    }
+    fn delete(&self, path: &str) -> Result<(), String> {
+        self.inner.delete(path)
+    }
+    fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String> {
+        self.inner.download(src, dest_dir)
+    }
+}
+
 /// The internal storage, as a drive the copies may go to.
 pub const INTERNAL: &str = "/data";
 
@@ -1108,6 +1158,38 @@ pub(crate) mod tests {
             Outcome::Failed(_)
         ));
         assert_eq!(*fake.uploads.borrow(), 0);
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    #[test]
+    fn a_copy_tells_when_it_is_sent_and_when_it_is_checked() {
+        // Back up now waits on the copy to the PS5 drive (#1039): the row says which step it is
+        // on, in order, and a drive that is away says nothing.
+        let fake = with_m2();
+        let steps = RefCell::new(Vec::new());
+        let note = |s: CopyStep| steps.borrow_mut().push(s);
+        let noting = Noting {
+            inner: &fake,
+            note: &note,
+        };
+        let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
+        let ok = check_drive(&noting, "/mnt/ext0");
+        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        assert!(matches!(got, Outcome::Copied(_)), "{got:?}");
+        assert_eq!(*steps.borrow(), [CopyStep::Copying, CopyStep::Checking]);
+        steps.borrow_mut().clear();
+        let away = Fake {
+            vols: vec![vol("/data", "/dev/ssd0.user")],
+            ..Fake::default()
+        };
+        let noting = Noting {
+            inner: &away,
+            note: &note,
+        };
+        let ok = check_drive(&noting, "/mnt/ext0");
+        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        assert!(matches!(got, Outcome::Skipped(_)), "{got:?}");
+        assert!(steps.borrow().is_empty());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 

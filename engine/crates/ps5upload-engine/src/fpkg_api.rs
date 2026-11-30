@@ -1452,14 +1452,15 @@ async fn ps4_package_build(
         );
         sweep_output_leftovers(&out);
         let outcome = (|| -> Result<ps4w::Written, String> {
-            std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+            std::fs::create_dir_all(&out)
+                .map_err(|e| ps5upload_fpkg::finish::write_error(&out, &e))?;
             let mut file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .create(true)
                 .truncate(true)
                 .open(&partial_path)
-                .map_err(|e| format!("{}: {e}", partial_path.display()))?;
+                .map_err(|e| ps5upload_fpkg::finish::write_error(&partial_path, &e))?;
             // Writing, then hashing the image for the container's digests: one stage.
             let image_bytes = std::cell::Cell::new(0u64);
             let written = ps4w::write(
@@ -2726,7 +2727,7 @@ pub(crate) async fn exfat_build_handler(
     } else if let Err(e) = tokio::fs::create_dir_all(&out_dir).await {
         return json_err(
             StatusCode::BAD_REQUEST,
-            format!("{}: {e}", out_dir.display()),
+            ps5upload_fpkg::finish::write_error(&out_dir, &e),
         )
         .into_response();
     }
@@ -3951,7 +3952,7 @@ pub(crate) async fn folder_build_handler(
     } else if let Err(e) = tokio::fs::create_dir_all(&out_dir).await {
         return json_err(
             StatusCode::BAD_REQUEST,
-            format!("{}: {e}", out_dir.display()),
+            ps5upload_fpkg::finish::write_error(&out_dir, &e),
         )
         .into_response();
     }
@@ -4775,8 +4776,11 @@ pub(crate) async fn fpkg_extract_handler(
     }
     let out = output_dir(req.output_dir.as_deref());
     if let Err(e) = tokio::fs::create_dir_all(&out).await {
-        return json_err(StatusCode::BAD_REQUEST, format!("{}: {e}", out.display()))
-            .into_response();
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            ps5upload_fpkg::finish::write_error(&out, &e),
+        )
+        .into_response();
     }
     let password = req.password.filter(|p| !p.is_empty());
     // The archive given up as it unpacks: checked and claimed whole before anything starts.

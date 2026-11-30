@@ -56544,13 +56544,17 @@
     },
     "/api/save-backup/latest": {
       "get": {
-        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}]}`, the newest backup of\neach game and user in the backup folder (Save Data's \"Backed up …\" line).",
+        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,\nuser_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save\nData's \"Backed up …\" line), and what each open Back up now still does (`now_busy`).",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
+                    "busy": {
+                      "items": {},
+                      "type": "array"
+                    },
                     "latest": {}
                   },
                   "type": "object"

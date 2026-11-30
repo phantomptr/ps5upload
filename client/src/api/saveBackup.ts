@@ -54,6 +54,15 @@ export interface ConsoleCopyStatus {
   note: string | null;
 }
 
+/** A Back up now still open on the engine: `saving` (into the backup folder), then, with a PS5
+ *  drive chosen for copies, `copying` and `checking` on that `drive` (#1039). */
+export interface NowStep {
+  title_id: string;
+  user_id: number;
+  step: string;
+  drive?: string | null;
+}
+
 /** A PS5 drive a copy of each backup can go to (never the internal storage). */
 export interface ConsoleDrive {
   /** `/data`, `/mnt/ext0`, `/mnt/usb1` … */
@@ -422,9 +431,15 @@ export const saveBackupApi = {
   /** Put a backup copy on the PS5 drive back, as `restore` does (the save there now kept first). */
   consoleRestore: (req: { addr: string; title_id: string; file: string; save_path: string; user_id: number }) =>
     call<{ ok: boolean }>("/console/restore", { ...LONG, method: "POST", body: JSON.stringify(req) }),
-  /** The newest backup of each game and user in the backup folder. */
-  latest: async () =>
-    (await call<{ latest: Array<{ title_id: string; user_id: number; stamp: string }> }>("/latest")).latest,
+  /** The newest backup of each game and user in the backup folder, and what each Back up now
+   *  still open on the engine is doing (none from an older engine). */
+  latest: async () => {
+    const r = await call<{
+      latest: Array<{ title_id: string; user_id: number; stamp: string }>;
+      busy?: NowStep[];
+    }>("/latest");
+    return { latest: r.latest, busy: r.busy ?? [] };
+  },
   /** Switch emulators' saves on a console (bare IP): none when neither has saved. */
   switchSaves: (addr: string) =>
     call<{ saves: SwitchSave[]; running: boolean | null }>(`/switch?addr=${encodeURIComponent(addr)}`),

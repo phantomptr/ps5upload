@@ -507,6 +507,47 @@ fn a_build_never_overwrites_an_existing_package() {
     assert_eq!(std::fs::read(&first.path).unwrap(), original);
 }
 
+/// An Output folder the engine can't write (a read-only Docker mount, a folder of another
+/// user): the build stops at its plan with the package's exact path and what to change, not a
+/// bare "Read-only file system (os error 30)", and the source is never written.
+#[cfg(unix)]
+#[test]
+fn an_output_folder_it_cannot_write_is_named_with_the_fix() {
+    use std::os::unix::fs::PermissionsExt;
+    let source_dir = TempDir::new("locked-source");
+    let output_dir = TempDir::new("locked-out");
+    write_tree(source_dir.path());
+    let before: Vec<_> = std::fs::read_dir(source_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let locked = output_dir.path();
+    std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root writes anyway: nothing to prove then.
+    let probe = locked.join("probe");
+    let as_root = std::fs::write(&probe, b"x").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    let request = BuildRequest::new(source_dir.path(), locked);
+    let result = build::build(&request, &mut |_| {});
+    std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if as_root {
+        return;
+    }
+    let error = result.err().expect("the build must fail").to_string();
+    assert!(error.starts_with("Cannot write "), "{error}");
+    assert!(
+        error.contains(&locked.join(CONTENT_ID).display().to_string()),
+        "{error}"
+    );
+    assert!(error.contains(".pkg.partial"), "{error}");
+    assert!(error.contains("Output folder"), "{error}");
+    let after: Vec<_> = std::fs::read_dir(source_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after, "nothing was written into the source");
+}
+
 /// A file takes the package's name while the package is being made: the finished, checked
 /// package is kept under its `.partial` name (hours of work), not removed with the error.
 #[test]

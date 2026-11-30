@@ -781,6 +781,15 @@ else owns, the engine names the folder, its own UID:GID and the folder's owner. 
 in the compose file to the folder's owner (`ls -ln` shows the numbers), or run
 `chown -R 65532:65532 <host folder>`. `PS5UPLOAD_DATA_DIR` does not fix this.
 
+**Q: Docker says "Read-only file system" (os error 30) when I make a package or image.**
+The package is written into the Output folder, or next to the source when that is chosen, and
+that folder is mounted into the container read-only. Folder permissions on the host don't change
+this: a read-only mount (`:ro` in the compose file, or Access Mode **Read Only** on Unraid) can't
+be written by anyone in the container. The error names the exact file. Either mount that folder
+read-write (drop `:ro`, or set it to Read/Write), or leave the game folders read-only and choose
+an Output folder the container can write, such as `/data/Downloads/fpkgs` (the default) or another
+folder you mount read-write. Reading the source never needs write access.
+
 **Q: I added consoles in the web UI on one computer. Why doesn't another computer see them?**
 Since 7.4.2 it does: the web UI keeps your consoles (names, addresses, order, notes and Wake
 keys) in the container's `/data`, so every browser that opens it sees the same list, and a change
