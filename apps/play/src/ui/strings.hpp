@@ -30,7 +30,7 @@ namespace play::ui
     X(hint_phone, "Phone code")                                                                                 \
     X(inv_got, "%s sent you an invite.")                                                                        \
     X(inv_unreachable, "This PS5 can't reach %s's game. It needs to be on this network or on Tailscale.")       \
-    X(inv_bridge_need, "To play %s's game over the internet, this PS5 needs PS5Upload 13.0.0 or later open on a computer on your home network, with \"PS5Upload Play can find this computer\" on in PS5Upload › Settings › App › Play Room.") \
+    X(inv_bridge_need, "To play %s's game over the internet, this PS5 needs PS5Upload 13.0.0 or later open on a computer or phone on your home network, with \"PS5Upload Play can find this computer\" on in PS5Upload › Settings › App › Play Room.") \
     X(why_friend, "Your friend's PS5Upload doesn't remember this PS5 any more. Join once with a code, then Play again works.") \
     X(hint_choose, "Choose")                                                                                    \
     X(hint_back, "Back")                                                                                        \
@@ -263,7 +263,7 @@ namespace play::ui
     X(rooms_more, "More rooms") \
     X(friends_none, "None of the people you've played with has a room open.") \
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \
-    X(rooms_need_home, "To join rooms over the internet, keep PS5Upload open on a computer at home.") \
+    X(rooms_need_home, "To join rooms over the internet, keep PS5Upload open on a computer or phone at home.") \
     X(rooms_is_full, "The room is full.") \
     X(rooms_update, "Needs PS5Upload %s or newer. Update PS5Upload Play in PS5Upload or ProsperoStore.") \
     X(rooms_no_ps5, "This host doesn't take guests on a PS5 yet.") \
@@ -309,6 +309,7 @@ namespace play::ui
     X(flt_game, "Game") \
     X(flt_game_any, "Any game") \
     X(flt_clear, "Clear filters") \
+    X(flt_watch, "Can watch") \
     X(kb_title_pw, "Password for %s") \
     X(kb_title_name, "Your name") \
     X(kb_title_chat, "Say something") \
@@ -590,6 +591,17 @@ namespace play::ui
     X(vw_state_asks_seat, "Asks for a seat") \
     X(vw_hint_give_seat, "Give a seat") \
     X(vw_hint_not_now, "Not now") \
+    X(vw_why_old, "Your friend's PS5Upload is too old for watching. Join to play instead.") \
+    X(vw_seat_ask, "Ask for a seat") \
+    X(vw_seat_asked, "Asked. Your friend sees it.") \
+    X(vw_seat_none, "No seat free") \
+    X(vw_seat_wait, "Ask again in %d s") \
+    X(vw_seat_not_now, "Your friend said not now. You can ask again later.") \
+    X(reach_here, "Works from here") \
+    X(reach_through, "Through %s") \
+    X(reach_home, "Needs PS5Upload at home") \
+    X(reach_footer, "Internet: %s") \
+    X(code_watch, "Watch only") \
     X(host_said_no, "PS5Upload didn't do that (%s).")
 
 enum class S : int

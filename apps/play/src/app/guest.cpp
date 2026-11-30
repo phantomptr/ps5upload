@@ -131,10 +131,16 @@ void Guest::take_role(const proto::GuestEvent &e) noexcept
     m.talk = e.v_talk;
     pthread_mutex_lock(&lock_);
     const std::uint32_t rev = view_.role.rev;
+    const bool was_viewer = view_.role.viewer();
     role::apply(view_.role, m);
     const role::State now = view_.role;
     if (now.known)
         view_.player = now.player;
+    // a seat given, or moved to watching: the last ask for a seat is over
+    if (now.viewer() != was_viewer)
+        role::seat_reset(view_.seat);
+    else if (now.viewer() && e.has_asked_seat)
+        role::seat_status(view_.seat, e.v_asked_seat, net::now_us());
     pthread_mutex_unlock(&lock_);
     watching_ = now.viewer();
     may_talk_ = now.viewer() && now.talk;
@@ -460,6 +466,18 @@ bool Guest::send_ready() noexcept
     return joined_.load() && !released_.load() && may(role::Up::ready) && ws_.send_text("{\"ready\":true}");
 }
 
+bool Guest::ask_seat() noexcept
+{
+    // Only a viewer asks, and only an engine that named the role takes it (one from before
+    // viewers has no such message). The engine answers {"seat_ask": …} (handle_text).
+    pthread_mutex_lock(&lock_);
+    const bool ok = view_.engine_viewers && view_.role.known && view_.role.viewer();
+    pthread_mutex_unlock(&lock_);
+    char m[24];
+    const std::size_t n = proto::seat_ask(m, sizeof m);
+    return ok && n && joined_.load() && watching_.load() && ws_.send_text(m);
+}
+
 bool Guest::send_flag(int sid) noexcept
 {
     char m[48];
@@ -648,7 +666,18 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
             copy(view_.lobby, sizeof view_.lobby, e.lobby);
         copy(view_.token, sizeof view_.token, token_);
         view_.engine_viewers = e.cap_viewers || e.role_word[0] != 0;
+        const bool watch_unknown = view_.asked_watch && !view_.engine_viewers;
         pthread_mutex_unlock(&lock_);
+        if (watch_unknown)
+        {
+            // Asked to watch (a code, or a hand-off from the phone), and the host's engine is
+            // from before viewers: it gave a player's seat. Leave before the controller could
+            // reach the game, and say why.
+            ws_.send_text("{\"leave\":1}");
+            log("guest: asked to watch, and the host's engine has no viewers: leaving");
+            set_phase(GuestView::refused, "watch_old");
+            break;
+        }
         host_restarting_ = false;
         // Before the first pad frame could go: a viewer's controller never reaches the game.
         take_role(e);
@@ -672,6 +701,14 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         // The host moved this guest between a seat and watching, or a viewer's picture is
         // paused or back: on this same socket, nothing to reconnect.
         take_role(e);
+        break;
+    case proto::GuestEvent::seat_ask:
+        // the host's engine answered this viewer's ask for a seat
+        pthread_mutex_lock(&lock_);
+        role::seat_answer(view_.seat, e.sa_ok, e.sa_shown_s, e.sa_why, e.sa_retry_s, net::now_us());
+        pthread_mutex_unlock(&lock_);
+        log("guest: seat ask answered %s (%s, shown %d s, retry %d s)", e.sa_ok ? "ok" : "no", e.sa_why, e.sa_shown_s,
+            e.sa_retry_s);
         break;
     case proto::GuestEvent::status:
         route_status(t, n);

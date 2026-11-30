@@ -2024,8 +2024,261 @@ void test_viewer_old_engine()
     eng.stop();
 }
 
+// ---- 13.0.10: asking for a seat, "Can watch", the reach badge, watch by code / hand-off -------
+
+// The seat ask's answers as the engine says them (join.rs Party::seat_ask, decline_seat_ask), and
+// the Room menu's row from them.
+void test_seat_ask_logic()
+{
+    // the writer and the parse
+    char m[32];
+    CHECK(proto::seat_ask(m, sizeof m) == 17 && !std::strcmp(m, "{\"seat_ask\":true}"));
+    CHECK(proto::seat_ask(m, 8) == 0);
+    proto::GuestEvent e;
+    const char *ok = R"({"seat_ask":{"ok":true,"shown_s":120,"later":[1]}})";
+    CHECK(proto::parse_guest(ok, std::strlen(ok), e) && e.type == proto::GuestEvent::seat_ask && e.sa_ok &&
+          e.sa_shown_s == 120 && e.sa_retry_s == -1);
+    const char *slow = R"({"seat_ask":{"ok":false,"why":"slow_down","retry_s":17}})";
+    CHECK(proto::parse_guest(slow, std::strlen(slow), e) && !e.sa_ok && !std::strcmp(e.sa_why, "slow_down") &&
+          e.sa_retry_s == 17);
+    const char *full = R"({"seat_ask":{"ok":false,"why":"full"}})";
+    CHECK(proto::parse_guest(full, std::strlen(full), e) && !std::strcmp(e.sa_why, "full") && e.sa_retry_s == -1);
+    const char *empty = R"({"seat_ask":{}})";
+    CHECK(!proto::parse_guest(empty, std::strlen(empty), e));
+    // the status's viewer block says whether the ask still shows
+    const char *st = R"({"status":{"player":0,"role":"viewer","viewer":{"paused":false,"why":null,"talk":false,"asked_seat":true}}})";
+    CHECK(proto::parse_guest(st, std::strlen(st), e) && e.has_asked_seat && e.v_asked_seat);
+    const char *st_old = R"({"status":{"player":0,"role":"viewer","viewer":{"paused":false,"why":null,"talk":false}}})";
+    CHECK(proto::parse_guest(st_old, std::strlen(st_old), e) && !e.has_asked_seat && !e.v_asked_seat);
+
+    // the row
+    role::State viewer;
+    viewer.known = true;
+    viewer.role = role::Role::viewer;
+    role::State player;
+    player.known = true;
+    role::SeatAsk a;
+    const std::uint64_t t0 = 100000000;
+    CHECK(role::seat_row(a, player, true, 1, t0).row == role::SeatRow::hidden);
+    CHECK(role::seat_row(a, role::State{}, true, 1, t0).row == role::SeatRow::hidden); // no role said: old engine
+    CHECK(role::seat_row(a, viewer, false, 1, t0).row == role::SeatRow::hidden);       // engine without viewers
+    CHECK(role::seat_row(a, viewer, true, 1, t0).can_press());
+    CHECK(role::seat_row(a, viewer, true, -1, t0).can_press()); // seats not known: may ask
+    CHECK(role::seat_row(a, viewer, true, 0, t0).row == role::SeatRow::no_seat);
+    // ok: "Asked" while the host sees it (or until the status says it no longer shows)
+    role::seat_answer(a, true, 120, "", -1, t0);
+    CHECK(a.said == role::SeatAsk::Said::ok && a.rev == 1);
+    CHECK(role::seat_row(a, viewer, true, 1, t0 + 5000000).row == role::SeatRow::asked);
+    CHECK(role::seat_row(a, viewer, true, 1, t0 + 121000000).can_press());
+    role::seat_status(a, false, t0 + 1000000); // a status from before the ask: not taken
+    CHECK(a.said == role::SeatAsk::Said::ok);
+    role::seat_status(a, true, t0 + 3000000);
+    CHECK(a.said == role::SeatAsk::Said::ok);
+    role::seat_status(a, false, t0 + 3000000); // the host no longer sees it
+    CHECK(a.said == role::SeatAsk::Said::none && role::seat_row(a, viewer, true, 1, t0 + 3000000).can_press());
+    // not now / slow down: "Ask again in N s", counting down, then the ask again
+    role::seat_answer(a, false, 0, "not_now", 25, t0);
+    CHECK(a.rev == 2 && !std::strcmp(a.why, "not_now"));
+    role::SeatRowState r = role::seat_row(a, viewer, true, 1, t0);
+    CHECK(r.row == role::SeatRow::wait && r.left_s == 25 && !r.can_press());
+    r = role::seat_row(a, viewer, true, 1, t0 + 10500000);
+    CHECK(r.row == role::SeatRow::wait && r.left_s == 15);
+    CHECK(role::seat_row(a, viewer, true, 1, t0 + 25000000).can_press());
+    role::seat_answer(a, false, 0, "not_now", 0, t0); // no wait left
+    CHECK(role::seat_row(a, viewer, true, 1, t0).can_press());
+    role::seat_answer(a, false, 0, "slow_down", 3, t0);
+    CHECK(role::seat_row(a, viewer, true, 1, t0 + 1000000).left_s == 2);
+    // full: "No seat free" for a while, unless the room push shows a free seat
+    role::seat_answer(a, false, 0, "full", -1, t0);
+    CHECK(role::seat_row(a, viewer, true, -1, t0 + 2000000).row == role::SeatRow::no_seat);
+    CHECK(role::seat_row(a, viewer, true, 1, t0 + 2000000).can_press());
+    CHECK(role::seat_row(a, viewer, true, -1, t0 + 11000000).can_press());
+    CHECK(role::seat_row(a, viewer, true, 0, t0 + 11000000).row == role::SeatRow::no_seat);
+    // an answer that says there is nothing to ask (old_client, player): no row
+    role::seat_answer(a, false, 0, "old_client", -1, t0);
+    CHECK(role::seat_row(a, viewer, true, 1, t0).row == role::SeatRow::hidden);
+    role::seat_reset(a);
+    CHECK(a.said == role::SeatAsk::Said::none && a.rev == 6 && role::seat_row(a, viewer, true, 1, t0).can_press());
+}
+
+// A viewer asks for a seat over the socket; a player, or an engine from before viewers, never does.
+void test_seat_ask_guest()
+{
+    static Recorder eng;
+    CHECK(eng.start(R"({"stage":"joined","role":"viewer","player":0,"token":"vs-1","hevc":false,)"
+                    R"("viewer":{"paused":false,"why":null,"talk":false},"caps":["chat","viewers"]})"));
+    static std::uint8_t buf[64 * 1024];
+    static NoSinks sinks;
+    static Guest g(sinks, buf, sizeof buf);
+    JoinExtras x;
+    x.viewer = true;
+    g.set_extras(x);
+    CHECK(g.start("127.0.0.1", eng.port, "", "Mia", "13.0.10"));
+    CHECK(within_ms(2000, [] { return g.view().phase == GuestView::joined; }));
+    CHECK(g.ask_seat());
+    CHECK(within_ms(1000, [] { return eng.sent("{\"seat_ask\":true}"); }));
+    eng.say(R"({"seat_ask":{"ok":true,"shown_s":120}})");
+    CHECK(within_ms(1000, [] { return g.view().seat.said == role::SeatAsk::Said::ok; }));
+    CHECK(g.view().seat.shown_s == 120 && g.view().seat.rev == 1);
+    // the host says not now
+    eng.say(R"({"seat_ask":{"ok":false,"why":"not_now","retry_s":28}})");
+    CHECK(within_ms(1000, [] { return g.view().seat.rev == 2; }));
+    CHECK(g.view().seat.said == role::SeatAsk::Said::wait && g.view().seat.retry_s == 28);
+    // given a seat: the ask is over, and a player asks nothing
+    eng.say(R"({"role":{"role":"player","player":2,"was":0}})");
+    CHECK(within_ms(1000, [] { return !g.view().role.viewer(); }));
+    CHECK(g.view().seat.said == role::SeatAsk::Said::none);
+    eng.forget_texts();
+    CHECK(!g.ask_seat());
+    net::sleep_ms(200);
+    CHECK(!eng.sent("seat_ask"));
+    g.leave();
+    g.join();
+    eng.stop();
+
+    // an engine from before viewers: no ask
+    static Recorder old;
+    CHECK(old.start(R"({"stage":"joined","player":2,"token":"t-3","hevc":false})"));
+    static Guest g2(sinks, buf, sizeof buf);
+    CHECK(g2.start("127.0.0.1", old.port, "", "Sam", "13.0.10"));
+    CHECK(within_ms(2000, [] { return g2.view().phase == GuestView::joined; }));
+    CHECK(!g2.ask_seat());
+    net::sleep_ms(200);
+    CHECK(!old.sent("seat_ask"));
+    g2.leave();
+    g2.join();
+    old.stop();
+}
+
+// Asked to watch (a code with "Watch only", a hand-off) and the host's engine is from before
+// viewers: it seats a player, so the guest leaves before the controller could reach the game.
+void test_watch_code_old_engine()
+{
+    static Recorder eng;
+    CHECK(eng.start(R"({"stage":"joined","player":2,"token":"t-4","hevc":false,"codec_warning":null})"));
+    static std::uint8_t buf[64 * 1024];
+    static NoSinks sinks;
+    static Guest g(sinks, buf, sizeof buf);
+    JoinExtras x;
+    x.viewer = true;
+    g.set_extras(x);
+    CHECK(g.start("127.0.0.1", eng.port, "ABCDEF", "Mia", "13.0.10"));
+    CHECK(within_ms(2000, [] { return g.view().phase == GuestView::refused; }));
+    const GuestView v = g.view();
+    CHECK(v.asked_watch && !std::strcmp(v.why, "watch_old"));
+    CHECK(eng.hello_has("\"role\":\"viewer\"") && eng.hello_has("\"code\":\"ABCDEF\""));
+    proto::PadState ps;
+    CHECK(!g.send_pad(ps));
+    CHECK(within_ms(1000, [] { return eng.sent("{\"leave\":1}"); }));
+    CHECK(eng.pads_now() == 0);
+    g.join();
+    eng.stop();
+}
+
+// "Can watch" as the desktop's Rooms apply it (client/src/lib/room/rooms.ts matchesFilters): only
+// a free viewer's place, and "Has space" no longer hides a room full of players; the hub gets no
+// `free` then. The reach badge.
+void test_can_watch_filter_and_reach()
+{
+    rooms::Card open_seat, full_watch, full_all, no_viewers;
+    open_seat.proto = full_watch.proto = full_all.proto = no_viewers.proto = rooms::kProto;
+    open_seat.cap_ps5app = full_watch.cap_ps5app = full_all.cap_ps5app = no_viewers.cap_ps5app = true;
+    open_seat.in = 1, open_seat.max = 4, open_seat.cap_viewers = true, open_seat.v_in = 0, open_seat.v_max = 2;
+    full_watch.in = 4, full_watch.max = 4, full_watch.cap_viewers = true, full_watch.v_in = 1, full_watch.v_max = 2;
+    full_all.in = 4, full_all.max = 4, full_all.cap_viewers = true, full_all.v_in = 2, full_all.v_max = 2;
+    no_viewers.in = 1, no_viewers.max = 4;
+    rooms::Filter f;
+    f.space = true;
+    CHECK(rooms::passes(open_seat, f) && !rooms::passes(full_watch, f) && rooms::passes(no_viewers, f));
+    f.watch = true;
+    CHECK(f.any());
+    CHECK(rooms::passes(open_seat, f) && rooms::passes(full_watch, f));
+    CHECK(!rooms::passes(full_all, f) && !rooms::passes(no_viewers, f));
+    f.nopw = true;
+    full_watch.pw = true;
+    CHECK(!rooms::passes(full_watch, f)); // the other filters still hold
+    char q[256];
+    rooms::Filter g;
+    g.space = true;
+    CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, g, 0) && std::strstr(q, "&free=1"));
+    g.watch = true;
+    CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, g, 0) && !std::strstr(q, "free="));
+    CHECK(!rooms::Filter{}.any());
+
+    // kept with the other filters, on its own line (an older app reads the filter line as it was)
+    Settings s;
+    s.f_watch = true;
+    char text[8192];
+    const std::size_t n = s.write(text, sizeof text);
+    CHECK(n && std::strstr(text, "filter_watch=1\n"));
+    Settings back;
+    back.parse(text, n);
+    CHECK(back.f_watch);
+    Settings none;
+    none.parse("filter=1|0|1|0|\n", 16);
+    CHECK(!none.f_watch && none.f_space);
+
+    // how this PS5 gets there
+    rooms::Card k;
+    k.group = rooms::Group::nearby;
+    CHECK(rooms::reach_of(k, false) == rooms::Reach::here && rooms::reach_of(k, true) == rooms::Reach::here);
+    k.group = rooms::Group::pub;
+    CHECK(rooms::reach_of(k, true) == rooms::Reach::through && rooms::reach_of(k, false) == rooms::Reach::home);
+    k.group = rooms::Group::friends;
+    CHECK(rooms::reach_of(k, true) == rooms::Reach::through && rooms::reach_of(k, false) == rooms::Reach::home);
+    k.group = rooms::Group::shared;
+    CHECK(rooms::reach_of(k, true) == rooms::Reach::unknown && rooms::reach_of(k, false) == rooms::Reach::unknown);
+    CHECK(rooms::internet_reach(true) == rooms::Reach::through && rooms::internet_reach(false) == rooms::Reach::home);
+
+    // this home's PS5Upload by its name (the badge's "Through <name>"), its address when it has none
+    net::Answer a[2] = {};
+    a[0].ip_be = htonl(0xC0A80105); // 192.168.1.5
+    a[0].info.port = 19113;
+    std::snprintf(a[0].info.version, sizeof a[0].info.version, "%s", "13.0.9");
+    std::snprintf(a[0].info.name, sizeof a[0].info.name, "%s", "Living room phone");
+    char addr[64], name[72];
+    std::uint16_t port = 0;
+    CHECK(own_engine(a, 1, addr, sizeof addr, &port, name, sizeof name) && !std::strcmp(name, "Living room phone") &&
+          !std::strcmp(addr, "192.168.1.5") && port == 19113);
+    a[0].info.name[0] = 0;
+    CHECK(own_engine(a, 1, addr, sizeof addr, &port, name, sizeof name) && !std::strcmp(name, "192.168.1.5"));
+    CHECK(own_engine(a, 1, addr, sizeof addr, &port)); // no name asked
+}
+
+// The phone's hand-off carries an optional role: "viewer" (Watch on my PS5); none is a player.
+void test_handoff_role()
+{
+    invite::Invite inv;
+    const char *lobby = "https://ps5upload.phantomptr.com/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=hub.phantomptr.com&n=Sam&watch=1";
+    char msg[600];
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","t":"abcdefgh","role":"viewer"}})", lobby);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && inv.viewer && inv.watch_ok && inv.lobby[0]);
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","t":"abcdefgh"}})", lobby);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && !inv.viewer && inv.watch_ok);
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","role":"referee"}})", lobby);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && !inv.viewer);
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","role":7}})", lobby);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && !inv.viewer);
+    // watch=2 (watching was picked) also says the room takes viewers; no watch: it doesn't say
+    const char *picked = "https://ps5upload.phantomptr.com/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=hub.phantomptr.com&watch=2";
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","role":"viewer"}})", picked);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && inv.viewer && inv.watch_ok);
+    const char *plain = "https://ps5upload.phantomptr.com/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=hub.phantomptr.com&watch=9";
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","role":"viewer"}})", plain);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && inv.viewer && !inv.watch_ok);
+    // an invite link (a key): the role is read the same way
+    const char *key = "http://192.168.1.20:19113/join#i=abcdefgh123&n=Desk";
+    std::snprintf(msg, sizeof msg, R"({"invite":{"link":"%s","role":"viewer"}})", key);
+    CHECK(invite::parse_handoff(msg, std::strlen(msg), inv) && inv.viewer && inv.key[0] && !inv.watch_ok);
+}
+
 int main()
 {
+    test_seat_ask_logic();
+    test_seat_ask_guest();
+    test_watch_code_old_engine();
+    test_can_watch_filter_and_reach();
+    test_handoff_role();
     test_kept_rows();
     test_quiet();
     test_companion_computer_goes_quiet();

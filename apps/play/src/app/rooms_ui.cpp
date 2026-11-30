@@ -113,6 +113,29 @@ std::uint32_t bar_colour(int bars) noexcept
 {
     return bars >= 3 ? col::good : bars == 2 ? col::warn : bars == 1 ? col::bad : col::muted;
 }
+
+// The words and colour for how this PS5 reaches a room (rooms::Reach); false: nothing to say.
+bool reach_text(rooms::Reach r, const char *home, char *out, std::size_t cap, std::uint32_t *colour) noexcept
+{
+    switch (r)
+    {
+    case rooms::Reach::here:
+        std::snprintf(out, cap, "%s", tr(S::reach_here));
+        *colour = col::good;
+        return true;
+    case rooms::Reach::through:
+        std::snprintf(out, cap, tr(S::reach_through), home && *home ? home : "PS5Upload");
+        *colour = col::muted;
+        return true;
+    case rooms::Reach::home:
+        std::snprintf(out, cap, "%s", tr(S::reach_home));
+        *colour = col::warn;
+        return true;
+    case rooms::Reach::unknown: break;
+    }
+    out[0] = 0;
+    return false;
+}
 } // namespace
 
 // ---- small pieces -----------------------------------------------------------------------------
@@ -463,6 +486,7 @@ void App::open_rooms() noexcept
     filter_.nopw = settings_.f_nopw;
     filter_.myver = settings_.f_myver;
     filter_.near = settings_.f_near;
+    filter_.watch = settings_.f_watch;
     std::snprintf(filter_.lang, sizeof filter_.lang, "%s", settings_.f_lang);
     if (!fake_.on)
     {
@@ -788,7 +812,7 @@ void App::input_rooms(std::uint32_t p) noexcept
     }
 }
 
-void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept
+void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k, const char *home) noexcept
 {
     // What ✕ does here: a seat, or watching (the person's pick on this card, or by itself when
     // the seats are full and a place to watch is free).
@@ -867,20 +891,33 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
         std::snprintf(ms, sizeof ms, tr(S::card_about_ms), e);
     const int rw = 340;
     const int rx = x + w - rw;
-    c.text(Font::title, x + 32, y + 22, line1, tc, w - rw - 64);
+    // how this PS5 gets there (top right, as wide as its words need: the room's name gives way),
+    // the round trip below it, then what ✕ does
+    char reach[120];
+    std::uint32_t reach_col = col::muted;
+    int title_w = w - rw - 64;
+    if (reach_text(rooms::reach_of(k, home != nullptr), home, reach, sizeof reach, &reach_col))
+    {
+        int bw = Canvas::text_width(Font::small, reach);
+        bw = bw > 460 ? 460 : bw;
+        const int bx = x + w - 24 - bw < rx ? x + w - 24 - bw : rx;
+        c.text(Font::small, bx, y + 12, reach, reach_col, bw);
+        title_w = bx - x - 56 < title_w ? bx - x - 56 : title_w;
+    }
+    c.text(Font::title, x + 32, y + 22, line1, tc, title_w);
     c.text(Font::body, x + 32, y + 22 + ui::font_height(Font::title) + 8, line2, col::muted, w - rw - 64);
     if (e >= 0)
     {
-        draw_bars(c, rx, y + 24, rooms::bars_for_ms(e), !measured);
-        c.text(Font::small, rx + 66, y + 28, ms, col::muted, rw - 80);
+        draw_bars(c, rx, y + 44, rooms::bars_for_ms(e), !measured);
+        c.text(Font::small, rx + 66, y + 48, ms, col::muted, rw - 80);
     }
     if (sel)
     {
-        const int bw = c.button(Canvas::Glyph::cross, rx, y + h - 64, 40);
-        c.text(Font::body, rx + bw + 12, y + h - 64 + 20 - ui::font_height(Font::body) / 2, act, dim ? col::muted : col::text);
+        const int bw = c.button(Canvas::Glyph::cross, rx, y + h - 46, 40);
+        c.text(Font::body, rx + bw + 12, y + h - 46 + 20 - ui::font_height(Font::body) / 2, act, dim ? col::muted : col::text);
     }
     else
-        c.text(Font::small, rx, y + h - 54, act, col::muted, rw - 24);
+        c.text(Font::small, rx, y + h - 40, act, col::muted, rw - 24);
 }
 
 void App::draw_rooms(Canvas &c) noexcept
@@ -894,6 +931,10 @@ void App::draw_rooms(Canvas &c) noexcept
     c.button(Canvas::Glyph::r1, x, kTop + 6, 40);
     if (filter_.any())
         c.text(Font::small, 1340, kTop + 16, tr(S::flt_title), col::accent);
+    // this home's PS5Upload (a computer or a phone), which plays rooms over the internet for this PS5
+    char home_addr[64] = {}, home_name[72] = {};
+    std::uint16_t home_port = 0;
+    const bool home = own_ps5upload(home_addr, sizeof home_addr, &home_port, home_name, sizeof home_name);
     JoinItem items[64];
     const int n = join_items(items, 64);
     {
@@ -939,7 +980,7 @@ void App::draw_rooms(Canvas &c) noexcept
                 c.text(Font::small, kLeft + 6, y, tr(group_label(it.c.group)), col::muted, w - 12);
                 y += 38;
             }
-            draw_card(c, kLeft, y, w, ch, sel_ == i, it.c);
+            draw_card(c, kLeft, y, w, ch, sel_ == i, it.c, home ? home_name : nullptr);
             y += ch + 14;
             continue;
         }
@@ -998,6 +1039,20 @@ void App::draw_rooms(Canvas &c) noexcept
     }
     else
         focus_key_[0] = 0;
+    // bottom right: how rooms over the internet are played from this PS5
+    {
+        char what[120], chip[160];
+        std::uint32_t colour = col::muted;
+        if (reach_text(rooms::internet_reach(home), home_name, what, sizeof what, &colour))
+        {
+            std::snprintf(chip, sizeof chip, tr(S::reach_footer), what);
+            const int cw = Canvas::text_width(Font::small, chip) + 36;
+            const int cwm = cw > 680 ? 680 : cw;
+            const int cx = 1840 - cwm;
+            c.round_rect(cx, 988, cwm, 48, 24, col::panel, 230);
+            c.text(Font::small, cx + 18, 988 + (48 - ui::font_height(Font::small)) / 2, chip, colour, cwm - 36);
+        }
+    }
     // ← → on a room with both ways in: the other one (✕ does the one on the card)
     const rooms::Doors cur_doors = cur.kind == JoinItem::card ? rooms::doors(cur.c) : rooms::Doors{};
     if (cur_doors.join && cur_doors.watch)
@@ -1152,11 +1207,11 @@ void App::draw_details(Canvas &c) noexcept
 // ---- the filter sheet -------------------------------------------------------------------------
 void App::input_filter(std::uint32_t p) noexcept
 {
-    constexpr int kRows = 6;
+    constexpr int kRows = 7;
     if (p & (pad::kCircle | pad::kTriangle))
     {
         settings_.f_space = filter_.space, settings_.f_nopw = filter_.nopw, settings_.f_myver = filter_.myver;
-        settings_.f_near = filter_.near;
+        settings_.f_near = filter_.near, settings_.f_watch = filter_.watch;
         std::snprintf(settings_.f_lang, sizeof settings_.f_lang, "%s", filter_.lang);
         save();
         if (!fake_.on)
@@ -1183,7 +1238,8 @@ void App::input_filter(std::uint32_t p) noexcept
     case 1: filter_.nopw = !filter_.nopw; break;
     case 2: filter_.myver = !filter_.myver; break;
     case 3: filter_.near = !filter_.near; break;
-    case 4:
+    case 4: filter_.watch = !filter_.watch; break;
+    case 5:
     {
         const int n = ui::i18n::count();
         int at = filter_.lang[0] ? ui::i18n::find(filter_.lang) : -1;
@@ -1191,7 +1247,7 @@ void App::input_filter(std::uint32_t p) noexcept
         std::snprintf(filter_.lang, sizeof filter_.lang, "%s", at < 0 ? "" : ui::i18n::code(at));
         break;
     }
-    case 5:
+    case 6:
         if (p & pad::kCross)
             open_keyboard(Kb::game, tr(S::kb_title_game), filter_.game, 40, false);
         else
@@ -1203,15 +1259,15 @@ void App::input_filter(std::uint32_t p) noexcept
 void App::draw_filter(Canvas &c) noexcept
 {
     draw_frame(c, tr(S::flt_title));
-    const S rows[] = {S::flt_space, S::flt_nopw, S::flt_myver, S::flt_near};
-    const bool vals[] = {filter_.space, filter_.nopw, filter_.myver, filter_.near};
-    int y = 220;
-    for (int i = 0; i < 4; ++i, y += 106)
+    const S rows[] = {S::flt_space, S::flt_nopw, S::flt_myver, S::flt_near, S::flt_watch};
+    const bool vals[] = {filter_.space, filter_.nopw, filter_.myver, filter_.near, filter_.watch};
+    int y = 200;
+    for (int i = 0; i < 5; ++i, y += 100)
         draw_row(c, kLeft, y, 1100, 90, sel_ == i, tr(rows[i]), nullptr, tr(vals[i] ? S::on : S::off));
     const int li = filter_.lang[0] ? ui::i18n::find(filter_.lang) : -1;
-    draw_row(c, kLeft, y, 1100, 90, sel_ == 4, tr(S::flt_lang), nullptr, li >= 0 ? ui::i18n::name(li) : tr(S::flt_any));
-    y += 106;
-    draw_row(c, kLeft, y, 1100, 90, sel_ == 5, tr(S::flt_game), nullptr, filter_.game[0] ? filter_.game : tr(S::flt_game_any));
+    draw_row(c, kLeft, y, 1100, 90, sel_ == 5, tr(S::flt_lang), nullptr, li >= 0 ? ui::i18n::name(li) : tr(S::flt_any));
+    y += 100;
+    draw_row(c, kLeft, y, 1100, 90, sel_ == 6, tr(S::flt_game), nullptr, filter_.game[0] ? filter_.game : tr(S::flt_game_any));
     const int g[] = {G_CROSS, G_SQUARE, G_CIRCLE};
     const S l[] = {S::hint_change, S::hint_clear, S::hint_back};
     draw_hints(c, g, l, 3);

@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS5Upload Play (the PS5 app): watching gets easier.** Not yet tried on a PS5.
+  - **Ask for a seat while you watch.** The Room menu has **Ask for a seat** at the top. Your friend sees the ask and can give you a seat. It is greyed out with "No seat free" when every seat is taken, and with "Ask again in N s" after your friend says not now or you asked a moment ago.
+  - **Watch with a code.** On the enter-code screen, △ turns **Watch only** on or off. With it on, the code lets you watch instead of play. If your friend's PS5Upload is too old for watching, the app leaves straight away and says so, so you never take a seat by mistake.
+  - **"Can watch" filter** in Rooms: only rooms with a free place to watch. A room full of players still shows when you can watch it.
+  - **Room cards say how your PS5 gets there:** "Works from here" for a game on your network, "Through <name>" when a PS5Upload on your home network plays it for you, or "Needs PS5Upload at home". The bottom of the list shows the same for all internet rooms.
+  - Messages that said a computer is needed at home now say a computer **or phone** with PS5Upload open.
+- **Phone: "Watch on my PS5".** When you open a Play Room that takes viewers on your phone, the page that sends it to your PS5 now has **Watch on my PS5** next to Play. PS5Upload Play then joins to watch. Older PS5Upload Play versions still join as a player.
+- **PS5Upload Play: a Play Room sent from your phone no longer shows "couldn't take that invite"** when a PS5Upload on your home network plays it. The PS5 joined anyway, but the phone said it failed.
+
 ## 13.0.9
 
 - **Minion Games: a backport package kept in a backport folder is listed (#1001).** A backport folder often holds the files laid over the game (`sce_sys`, `fakelib`) and the backported package next to them. The scan listed that folder and stopped there, so the package beside it never showed. It is now listed too, as an update with its Backport tag. Send the helper again after updating, then press Scan.

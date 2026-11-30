@@ -85,6 +85,8 @@ class App
         bool overlay = false; // the in-game Room menu open
         bool mic_on = false;
         int notice_accepted = -1; // -1: as the settings say
+        bool code_watch = false;   // the enter-code screen's "Watch only"
+        bool filter_watch = false; // the Rooms filter's "Can watch"
     };
     void fake(Screen s, const Fake &f) noexcept
     {
@@ -97,6 +99,8 @@ class App
         ov_sel_ = f.overlay && ready_pending(f.guest.room) ? kOvReady : 0;
         rv_ = f.rooms;
         mic_on_ = f.mic_on;
+        code_watch_ = f.code_watch;
+        filter_.watch = f.filter_watch;
         if (f.notice_accepted >= 0)
             settings_.notice = f.notice_accepted;
     }
@@ -229,7 +233,9 @@ class App
     void input_confirm(std::uint32_t p) noexcept;
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
-    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
+    // home: the name of this home's PS5Upload that plays rooms over the internet (nullptr: none found)
+    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k,
+                   const char *home = nullptr) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
@@ -397,6 +403,7 @@ class App
     // Watching (13.0.8): what waits with pending_card_ / goes with join_card_, and the Join
     // list's choice on the card under the cursor (← Join, → Watch), kept only for that card.
     bool pending_watch_ = false, join_watch_ = false;
+    bool code_watch_ = false; // the enter-code screen's "Watch only" (△)
     bool pick_watch_ = false;
     char pick_key_[72] = {};
     struct Confirm
@@ -439,8 +446,11 @@ class App
     // keep: put the cursor back on what it was on first. True: that person is gone.
     bool ov_sync(const rooms::RoomState &rs, bool keep) noexcept;
     static constexpr int kOvReady = -1;     // the Room menu's "I'm ready" row (a ready check)
+    static constexpr int kOvSeat = -2;      // a viewer's "Ask for a seat" row (13.0.10)
     std::uint64_t ov_leave_until_ = 0;      // "Leave room" pressed once: ✕ again before this leaves
     std::uint32_t ready_rev_seen_ = 0;      // the last ready check asked
+    std::uint32_t seat_rev_seen_ = 0;       // the last answer to an ask for a seat, said
+    int ov_seat_key_ = -1;                  // the seat row as last drawn (its countdown redraws)
     bool ready_sent_ = false;               // this PS5 answered it
     bool ready_pending(const rooms::RoomState &rs) const noexcept
     {
@@ -578,7 +588,8 @@ class App
     void start_join_how(const char *code, const JoinExtras &x, const route::Candidate *ways = nullptr,
                         int n_ways = 0) noexcept;
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.
-    bool own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port) noexcept;
+    bool own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port, char *name = nullptr,
+                       std::size_t name_cap = 0) noexcept;
     void join_invite(const invite::Invite &inv) noexcept;
     void join_again(const Friend &f) noexcept;
     Friends friends_;
