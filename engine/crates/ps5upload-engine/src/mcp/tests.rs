@@ -3820,6 +3820,16 @@ async fn package_name_and_convert_tools_send_what_their_routes_read() {
 
     let asked = route_of(
         &server,
+        "install_pkg_rename",
+        json!({"path": "/g/a.pkg", "names": {"en-US": "Game", "ja-JP": "ゲーム"}}),
+    )
+    .await;
+    assert_eq!(asked["method"], "POST");
+    reads_as::<crate::pkg_name_api::RenameRequest>(&asked["body"]);
+    assert_eq!(asked["body"]["names"]["ja-JP"], "ゲーム");
+
+    let asked = route_of(
+        &server,
         "convert_archive_free_check",
         json!({"source": "/g/a.7z", "output_dir": "/out"}),
     )

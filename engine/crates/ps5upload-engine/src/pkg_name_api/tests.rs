@@ -187,6 +187,99 @@ async fn a_package_is_renamed_through_the_routes() {
     no_journal(&pkg);
 }
 
+/// #1024: each language its own name, through the routes; the others keep theirs, and a
+/// refusal leaves the file as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_language_is_renamed_on_its_own_through_the_routes() {
+    use sha2::Digest;
+    let dir = TempDir::new("per-language");
+    let pkg = package(&dir.0);
+    let path = pkg.to_string_lossy().into_owned();
+    let hash = || -> Vec<u8> { sha2::Sha256::digest(std::fs::read(&pkg).unwrap()).to_vec() };
+
+    let (status, names) = get(&pkg).await;
+    assert_eq!(status, StatusCode::OK, "{names}");
+    assert_eq!(names["default_language"], "en-US");
+    let languages = names["room"]["languages"].as_array().unwrap();
+    let keys: Vec<&str> = languages
+        .iter()
+        .map(|l| l["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["en-US", "fr-FR", "ja-JP"]);
+    assert_eq!(languages[2]["used"], "テストゲーム".len());
+    let shared = names["room"]["shared"].as_u64().unwrap() as usize;
+    let used: usize = languages
+        .iter()
+        .map(|l| l["used"].as_u64().unwrap() as usize)
+        .sum();
+    assert!(shared >= used);
+    let long_name = "x".repeat(shared / 3 + 1);
+    assert!(long_name.len() <= 127, "{shared}");
+
+    // Refused, and the file is byte for byte as it was.
+    let before = hash();
+    for (body, why) in [
+        (
+            json!({ "path": path, "names": { "de-DE": "Spiel" } }),
+            "can't be added",
+        ),
+        (
+            json!({ "path": path, "names": { "ja-JP": "a\nb" } }),
+            "control character",
+        ),
+        (
+            // Each fits alone; together they are one byte or more over the shared room.
+            json!({ "path": path, "names": {
+                "en-US": long_name.clone(), "fr-FR": long_name.clone(), "ja-JP": long_name.clone(),
+            } }),
+            "too long for this package",
+        ),
+        (
+            json!({ "path": path, "name": "A", "names": { "ja-JP": "B" } }),
+            "not both",
+        ),
+        (
+            json!({ "path": path, "names": { "ja-JP": "B" }, "all_languages": true }),
+            "goes with `name`",
+        ),
+        (json!({ "path": path }), "no name was given"),
+    ] {
+        let (status, done) = post(body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {done}");
+        let error = done["error"].as_str().unwrap();
+        assert!(error.contains(why), "{body}: {error}");
+        assert_eq!(hash(), before, "{body}: the file is as it was");
+        no_journal(&pkg);
+    }
+
+    let (status, done) = post(json!({
+        "path": path,
+        "names": { "fr-FR": "Un Jeu", "ja-JP": "ゲームタイトル" },
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["changed"], 2);
+    assert_eq!(
+        (&done["previous"], &done["name"]),
+        (&json!(NAME), &json!(NAME))
+    );
+    assert_eq!(
+        done["entries"],
+        json!([
+            { "key": "en-US", "name": NAME },
+            { "key": "fr-FR", "name": "Un Jeu" },
+            { "key": "ja-JP", "name": "ゲームタイトル" },
+        ])
+    );
+    no_journal(&pkg);
+    let (_, names) = get(&pkg).await;
+    assert_eq!(names["entries"], done["entries"]);
+    let report =
+        ps5upload_fpkg::verify::verify_streaming(&pkg, DEFAULT_PASSCODE, &mut |_, _| {}).unwrap();
+    assert!(report.ok(), "{report}");
+    assert_eq!(ps5upload_pkg::parse_pkg(&pkg).unwrap().title, NAME);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_package_in_use_is_not_renamed() {
     let dir = TempDir::new("busy");
@@ -233,8 +326,9 @@ async fn an_install_served_from_the_package_refuses_the_rename() {
     let state = state();
     let request = RenameRequest {
         path: pkg.to_string_lossy().into_owned(),
-        name: "Other".into(),
+        name: Some("Other".into()),
         all_languages: false,
+        names: None,
     };
     let len = std::fs::metadata(&pkg).unwrap().len();
     let session = crate::pkg_install::tests::dummy_session(vec![(pkg.clone(), len)]);
