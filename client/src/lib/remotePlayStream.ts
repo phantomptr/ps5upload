@@ -591,6 +591,7 @@ export function playRumble(
 export { avcCodecString, isKeyframe, supportedHevc } from "./rpCodec";
 import { avcCodecString, isKeyframe, noPictureStep, supportedHevc } from "./rpCodec";
 import { avcDescription, lengthPrefixed } from "./fmp4";
+import { PressLatch } from "./psButton";
 import { HOST_MSE_EDGE, MsePlayer, MseSound, mseJumpsText, mseOpusSupported } from "../pad/watchPlayer";
 import {
   beginRpClientSession,
@@ -1306,6 +1307,9 @@ export class RemotePlayStream {
   private volume = 1;
   private lastPad = "";
   private lastPadFrom = "";
+  /** PS held a moment after a quick tap (lib/psButton.ts). */
+  private psLatch = new PressLatch();
+  private psTimer: ReturnType<typeof setTimeout> | null = null;
   private raf = 0;
   /** The window whose animation frames poll the pad: this page's, or a picture-in-picture
    *  window's, which keeps them coming while this page is hidden or minimized. */
@@ -2528,7 +2532,18 @@ export class RemotePlayStream {
   sendPad(): void {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN || !this.pictureOn) return;
-    const p = this.o.readPad();
+    const read = this.o.readPad();
+    // A tap of PS shorter than the console can see, or let go before it went out: kept down a
+    // moment (lib/psButton.ts), and sent again when it lets go.
+    const kept = this.psLatch.apply(read.buttons, performance.now());
+    const p = kept.buttons === read.buttons ? read : { ...read, buttons: kept.buttons };
+    if (kept.again !== null && kept.again > 0) {
+      if (this.psTimer) clearTimeout(this.psTimer);
+      this.psTimer = setTimeout(() => {
+        this.psTimer = null;
+        this.sendPad();
+      }, kept.again + 1);
+    }
     const s = JSON.stringify(p);
     if (s === this.lastPad) return;
     this.lastPad = s;
@@ -2536,9 +2551,11 @@ export class RemotePlayStream {
     if (from && from.key !== this.lastPadFrom) {
       this.lastPadFrom = from.key;
       ws.send(JSON.stringify({ pad: p, pad_from: from.value }));
-      return;
+    } else {
+      ws.send(JSON.stringify({ pad: p }));
     }
-    ws.send(JSON.stringify({ pad: p }));
+    // PS pressed again while the last tap was held out: that went out let go, this presses again.
+    if (kept.again === 0) this.sendPad();
   }
 
   /** Native keyboard & mouse (lib/kbmInput.ts): `{"kbm": …}` or a binary `[8][report]`. False
@@ -2662,6 +2679,9 @@ export class RemotePlayStream {
     window.clearInterval(this.stallTimer);
     window.clearTimeout(this.reconnectTimer);
     window.clearTimeout(this.glLostTimer);
+    if (this.psTimer) clearTimeout(this.psTimer);
+    this.psTimer = null;
+    this.psLatch.reset();
     if (this.decoded) {
       log.info(
         "remote-play",

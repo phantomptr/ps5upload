@@ -21,6 +21,8 @@ export const rpInput = {
   touch: null as [number, number] | null,
   /** The on-screen controller. */
   touchPad: IDLE_PAD as PadState,
+  /** The page's own PS button (the stream's bar, its menu, a friend's page) is held down. */
+  ps: false,
   /** A controller is being mapped: its presses are answers, not play. */
   mapping: false,
   /** Remote Play's settings or a box are open over the stream: keys, controllers and touch are

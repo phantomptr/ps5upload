@@ -23,6 +23,7 @@ import { soundToggle, useRemotePlayStore } from "../../state/remotePlay";
 import { CaptureRow } from "./CaptureControls";
 import { GoLiveBarIcon } from "./GoLivePanel";
 import { useTouchFirst } from "./TouchControls";
+import { PsButton } from "./PsButton";
 
 /** Volume, on the picture's bar and in the player menu (Settings has it too). Keys and presses
  *  on it never reach the pad. */
@@ -129,7 +130,8 @@ export function PlayMenu({
   onStop: () => void;
   /** The Game panel (the running game, its cheats, the console). */
   onGame: () => void;
-  onPsButton?: () => void;
+  /** The PS button: `send` sends the pad, `done` closes the menu once it is let go. */
+  onPsButton?: { send: () => void; done: () => void };
   /** Play Together (#641): friends as Player 2–4. */
   onTogether?: () => void;
   /** Stream (Go live): where the engine can, the web UI on a phone included (#731). */
@@ -217,12 +219,17 @@ export function PlayMenu({
           />
         )}
         {inFull && onPsButton && (
-          <Tile
-            label={tr("rp_action_ps", undefined, "PS button")}
-            icon={<CircleDot size={18} />}
-            onClick={onPsButton}
+          // Held while the finger is on it: a tap is a short press, holding is the home screen.
+          <PsButton
+            send={onPsButton.send}
+            onRelease={onPsButton.done}
+            label={tr("rp_ps_what", undefined, "PS button. Tap: control center. Hold: home screen.")}
             testId="rp-menu-ps"
-          />
+            className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-xl bg-white/10 px-1 py-2 text-center text-xs font-medium leading-tight text-white transition-colors hover:bg-white/20"
+          >
+            <CircleDot size={18} />
+            <span className="line-clamp-2 break-words">{tr("rp_ps_hold", undefined, "PS (hold: home screen)")}</span>
+          </PsButton>
         )}
         <Tile
           label={tr("rp_game_button", undefined, "Game")}

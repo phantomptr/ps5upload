@@ -777,6 +777,13 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
       <Section title={tr("rp_pads_title", undefined, "Controllers")}>
         <ControllerSetup />
         <WebHidTouchpad />
+        <Hint>
+          {tr(
+            "rp_ps_help",
+            undefined,
+            "PS button: tap it for the control center, hold it for the home screen. If your controller's own home button does nothing, use the PS button on the stream's bar or the H key.",
+          )}
+        </Hint>
       </Section>
 
       <Section title={tr("rp_buttons_title", undefined, "Controller buttons")}>
