@@ -19,6 +19,7 @@
 
 #include "ava1_aead.h"
 #include "ava1_data.h"
+#include "ava1_ends.h"
 #include "ava1_events.h"
 #include "ava1_app_gen.h"
 #include "ava1_journal.h"
@@ -79,6 +80,17 @@ static void on_pair_request(const char *peer_name, uint32_t code) {
 }
 
 static void on_log(const char *msg) { fprintf(stderr, "%s\n", msg); }
+
+/* Why a connection the server served ended (#986): every one goes to stderr.log, and the ring a
+ * bug report reads keeps them too, except a lane that ended only because its session already had
+ * (the session's own record, kept, says why). */
+static void on_end(const ava1_end_t *e) {
+    char line[AVA1_ENDS_LINE];
+    (void)ava1_end_format(e, line, sizeof line);
+    fprintf(stderr, "[ava1] connection ended: %s\n", line);
+    if (e->lane != 0 && e->reason == AVA1_END_SESSION_ENDED) return;
+    ava1_ends_add(line);
+}
 
 /* The mesh (mesh.c) answers who may connect and keeps the device list; it reaches the server through
  * these. */
@@ -241,6 +253,8 @@ int ava1_payload_start(void) {
     cfg.refused = mesh_refused;
     cfg.rpc = rpc;
     cfg.log = on_log;
+    ava1_ends_open(AVA1_ENDS_PATH);
+    cfg.on_end = on_end;
     {
         ava1_data_cfg_t dc;
         int rc;

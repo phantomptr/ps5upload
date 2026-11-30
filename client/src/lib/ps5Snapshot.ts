@@ -237,6 +237,10 @@ async function fetchPayloadLogs(host: string): Promise<{
     // payload rolls it at 1 MiB into .old). It replaces the transaction logs of the helper's former protocol, which no longer exist.
     ["/data/ps5upload/ava/events.log.old", "ava_events_old.log"],
     ["/data/ps5upload/ava/events.log", "ava_events.log"],
+    // Why each of the last 50 AVA1 sessions and lanes ended on the console (a timeout, a reset,
+    // a protocol error, a stall, a limit, a normal finish...): an upload that stopped part way
+    // and finished on another link names its cause here (#986). One line per end, no secrets.
+    ["/data/ps5upload/ava1_ends.log", "ava1_ends.log"],
     // The USB Ethernet adapter's daemon (experimental): its bring-up, link changes, USB error
     // counts and, after each busy stretch, where an upload's time went in it (#986). Never a MAC.
     ["/data/ps5upload/usbnet/usbnet.log.old", "usbnet_old.log"],

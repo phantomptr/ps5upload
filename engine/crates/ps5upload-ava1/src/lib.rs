@@ -39,6 +39,7 @@ pub mod progress;
 pub mod rar_source;
 pub mod relay;
 pub mod seq;
+pub mod session_ends;
 pub mod source;
 pub mod space;
 pub mod tar_source;

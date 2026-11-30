@@ -104,6 +104,14 @@ describe("helper log collection", () => {
     expect(names).toContain("usbnet_old.log");
   });
 
+  /* #986: why the console's AVA1 server ended each of its last sessions and lanes. */
+  it("collects the AVA1 connection-end ring", async () => {
+    const reads = consoleWith({ "/data/ps5upload": ["stderr.log", "ava1_ends.log"] });
+    const { payload_logs } = await buildPs5Snapshot({ redact: true });
+    expect(reads).toContain("/data/ps5upload/ava1_ends.log");
+    expect(payload_logs.map((f) => f.name)).toContain("ava1_ends.log");
+  });
+
   /* Reads go through the engine's ranged fs.read (48 KiB pages joined behind one call), capped
    * at 256 KiB. A log longer than the cap is read from its END with an offset. */
   it("bundle_reads_logs_through_fs_read_pages: a short log from 0, a long one as its tail", async () => {
