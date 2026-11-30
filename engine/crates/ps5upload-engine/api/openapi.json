@@ -1742,6 +1742,54 @@
         ],
         "type": "object"
       },
+      "Change": {
+        "description": "One key that differs between two snapshots.",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Entry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Entry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "description": "`added`, `removed` or `changed`.",
+            "type": "string"
+          },
+          "key": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_hex": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "key_hex",
+          "change"
+        ],
+        "type": "object"
+      },
       "ChatBody": {
         "properties": {
           "addr": {
@@ -4188,6 +4236,39 @@
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      "Entry": {
+        "description": "One key found.",
+        "properties": {
+          "key": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_hex": {
+            "description": "The key as hex, for reading.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The known name, `USER1.ACCESSIBILITY_keyremap_enable` style, when a list names it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/ValueType"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Value"
+          }
+        },
+        "required": [
+          "key",
+          "key_hex",
+          "type",
+          "value"
         ],
         "type": "object"
       },
@@ -11044,6 +11125,131 @@
         ],
         "type": "object"
       },
+      "PadPressReq": {
+        "allOf": [
+          {
+            "properties": {
+              "addr": {
+                "type": "string",
+                "x-aliases": [
+                  "console",
+                  "host"
+                ]
+              },
+              "bind": {
+                "type": "boolean"
+              },
+              "gap_ms": {
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "keep_s": {
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "steps": {
+                "description": "Or a sequence: each step held for its time, then released for `gap_ms`.",
+                "items": {
+                  "$ref": "#/components/schemas/PadStep"
+                },
+                "type": "array"
+              },
+              "user": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PadUser"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/PadStep"
+          }
+        ]
+      },
+      "PadReleaseReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PadStep": {
+        "properties": {
+          "buttons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "duration_ms": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "l2": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "left": {
+            "items": {
+              "type": "number"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "r2": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "right": {
+            "items": {
+              "type": "number"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PadUser": {
+        "description": "A user by id, by name, or `foreground`.",
+        "oneOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "PairBody": {
         "properties": {
           "code": {
@@ -13258,6 +13464,164 @@
           "used_nullfs"
         ],
         "type": "object"
+      },
+      "RegistryDiffReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "against": {
+            "description": "Diff against this other snapshot instead of reading the console now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update": {
+            "description": "Keep the new read as `name`, so the next diff starts from here.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "RegistryKey": {
+        "description": "A key as a number or as `\"0x…\"` text.",
+        "oneOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "RegistryRange": {
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "description": "A string's buffer, or a binary key's exact size (auto: try binary of this size too).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "$ref": "#/components/schemas/RegistryKey"
+          },
+          "step": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "description": "`auto` (default), `int`, `str` or `bin`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "RegistryReadReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "keys": {
+            "description": "Keys read as `auto`.",
+            "items": {
+              "$ref": "#/components/schemas/RegistryKey"
+            },
+            "type": "array"
+          },
+          "misses": {
+            "description": "Also say what the console answered for keys that do not exist.",
+            "type": "boolean"
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/RegistryRange"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RegistrySnapshotReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "global": {
+            "description": "Also read the keys that exist once, and sweep the system and accessibility settings\n(default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sweep": {
+            "description": "Probe the users' whole blocks for keys no list names (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "users": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegistryUsers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RegistryUsers": {
+        "description": "Which users' blocks: `foreground` (default), `signed_in`, or a list of slots 1-16.",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        ]
       },
       "ReleaseBody": {
         "properties": {
@@ -18354,6 +18718,58 @@
       "Users": {
         "description": "Written by hand in the engine: the source has no field list for this.",
         "x-rust-type": "Users"
+      },
+      "Value": {
+        "description": "One key's value as the helper answered it.",
+        "oneOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "description": "Binary, as hex.",
+            "properties": {
+              "hex": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "hex"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A secret: only its size and a hash of it.",
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "redacted": {
+                "type": "boolean"
+              },
+              "size": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "redacted",
+              "size",
+              "hash"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ValueType": {
+        "enum": [
+          "int",
+          "str",
+          "bin"
+        ],
+        "type": "string"
       },
       "Verdict": {
         "enum": [
@@ -45964,6 +46380,170 @@
         }
       }
     },
+    "/api/ps5/pad/press": {
+      "post": {
+        "description": "POST /api/ps5/pad/press",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PadPressReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "bound": {},
+                    "new_pad": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "player": {},
+                    "slot": {},
+                    "steps": {
+                      "type": "integer"
+                    },
+                    "took_ms": {},
+                    "user": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not implemented"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/pad/release": {
+      "post": {
+        "description": "POST /api/ps5/pad/release",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PadReleaseReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "removed": {
+                          "type": "boolean"
+                        },
+                        "slot": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/ps5/payload/load-console": {
       "post": {
         "description": "POST /api/ps5/payload/load-console {host, path} → {bytes} | {error}.",
@@ -47828,6 +48408,262 @@
             "name": "addr",
             "required": false
           },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/registry/diff": {
+      "post": {
+        "description": "POST /api/ps5/registry/diff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryDiffReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "after_unix_ms": {},
+                    "before_unix_ms": {},
+                    "changes": {
+                      "items": {
+                        "$ref": "#/components/schemas/Change"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "keys_after": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "keys_before": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/registry/read": {
+      "post": {
+        "description": "POST /api/ps5/registry/read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryReadReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not implemented"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/registry/snapshot": {
+      "post": {
+        "description": "POST /api/ps5/registry/snapshot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrySnapshotReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/registry/snapshots": {
+      "get": {
+        "description": "GET /api/ps5/registry/snapshots",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "snapshots": {
+                      "items": {},
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
           "response_schema": "literal"
         }
       }
@@ -52276,6 +53112,71 @@
             "required": true
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/ui/state": {
+      "get": {
+        "description": "GET /api/ps5/ui/state?addr=",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

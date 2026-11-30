@@ -36,10 +36,12 @@ mod collection;
 mod collection_api;
 mod collection_check_api;
 mod collection_tidy_api;
+mod console_automation_api;
 mod console_backup;
 mod console_cleanup_api;
 mod console_files_api;
 mod console_move;
+mod console_pad;
 mod console_payload;
 mod console_read;
 mod console_shares_api;
@@ -15003,6 +15005,7 @@ fn build_app_and_mcp(
         .merge(browser_payload::router(browser_payload_installs))
         .merge(payloads_api::router())
         .merge(console_tools_api::router())
+        .merge(console_automation_api::router())
         .route("/api/remote/test", post(remote::api::test_form_handler))
         .route("/api/remote/list", post(remote::api::list_dir_handler))
         .route(

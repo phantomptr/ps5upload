@@ -623,6 +623,11 @@ value = 206
 name = "METHOD_HOME_RESTART"
 ty = "u16"
 value = 207
+# Read registry keys, read-only, secrets redacted (payload/src/reg_scan.c; MGMT_METHODS.md)
+[[const]]
+name = "METHOD_REG_READ"
+ty = "u16"
+value = 208
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

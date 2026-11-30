@@ -1492,6 +1492,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/home_restart_selftest.c $(PAYLOAD_DIR)/src/home_restart.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-home-restart-selftest
 	@echo "✓ home screen restart: only the one process with the exact name, never a second signal to a reused pid or an unreadable one, refusals send nothing, 30 s between two"
+	@echo "Running registry read self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-DREG_SCAN_HOST_TEST -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-reg-scan-selftest \
+		$(PAYLOAD_DIR)/tests/reg_scan_selftest.c $(PAYLOAD_DIR)/src/reg_scan.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-reg-scan-selftest
+	@echo "✓ registry reads: typed, auto and ranged reads, secrets only as a hash, the probe cap, the lock in short chunks, resume after the time budget"
 	@echo "Running game frame count (/dev/dce) self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-fps-selftest \

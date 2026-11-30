@@ -248,6 +248,63 @@ replaces the held one (its own timer then decides the release).
 Lets go of everything the script holds. Your own controller is not touched. When the stream ends,
 everything is let go with it.
 
+## Without Remote Play: a controller, the screen's app, the registry
+
+These need no stream, so they work while Remote Play is busy or streams another console. A console
+must be named (`addr`); none falls back to a default one.
+
+### `POST /api/ps5/pad/press`: a virtual controller
+
+```json
+{"addr": "192.168.1.100", "buttons": ["cross"], "duration_ms": 100}
+{"addr": "192.168.1.100", "steps": [{"buttons": ["down"]}, {"buttons": ["cross"]}], "gap_ms": 150}
+```
+
+Holds buttons, `left`/`right` sticks ([x, y], -1 to 1), `l2`/`r2` (0 to 1) for `duration_ms`
+(default 100, at most 5000), then lets go; `steps` is a sequence (at most 64 steps, 60 s). The
+controller is one of the helper's guest places (players 4, 3, then 2, the free one), made for
+`user` (a user id or name; default the user in front). `bind: true` seats it in that user so the
+console does not ask "Who's using this controller?" when PS is pressed. It is kept `keep_s`
+(default 15, at most 90) after the last press and then removed; if the engine stops, the helper
+removes it after 90 s without input. `409 no_free_pad` while Play Together guests hold all three
+places. Not yet checked on a console.
+
+### `POST /api/ps5/pad/release`
+
+`{"addr": "192.168.1.100"}` removes the controller now.
+
+### `GET /api/ps5/ui/state?addr=`
+
+The app that has the screen (`focus`: title id, app id, pid), `home_screen` (true when that is the
+home screen, null when the console did not say), `running_game`, `users`, `foreground_user`.
+
+### `POST /api/ps5/registry/read`: read keys
+
+```json
+{"addr": "192.168.1.100", "keys": ["0x07806c02"], "ranges": [{"start": "0x07806c00", "count": 16}]}
+```
+
+Read only. A key is read as whatever it is (int, then string, then binary of the size the console
+accepts), or as `type` with `size`. Answers the keys that exist, with known names
+(`USER1.ACCESSIBILITY_keyremap_enable`). Passwords, tokens, account ids, the sign-in email and
+network and Remote Play keys come back as `{"redacted": true, "hash"}` only. Per-user settings are
+0x10000 apart per registry user slot from 0x07800000; a slot's key 0x0100 holds its user id.
+
+### `POST /api/ps5/registry/snapshot`, `POST /api/ps5/registry/diff`, `GET /api/ps5/registry/snapshots`
+
+```json
+{"addr": "192.168.1.100", "name": "before", "users": "foreground"}
+{"addr": "192.168.1.100", "name": "before"}
+```
+
+A snapshot reads every known key plus a sweep of the user's whole settings block and the system
+and accessibility settings (about 200,000 keys, a few seconds) and keeps it in the engine's memory
+(at most 16). A diff reads the same keys again and lists `added`, `removed` and `changed` keys with
+`before` and `after`; `against` compares two kept snapshots; `update` keeps the new read.
+
+There is no screenshot without Remote Play: the console's own screenshot call answers an error
+(0x80be0001) when the helper makes it. `rp_frame` is the way to see the screen.
+
 ## Errors
 
 Every error is JSON. The endpoints' own refusals are `{"error": "<code>"}`:

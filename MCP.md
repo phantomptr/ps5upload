@@ -30,6 +30,8 @@ More than 120 tools, all of them thin layers over [the engine's API](API.md):
 | Payloads | `payloads_*` | Catalogue, the payload sources you added (list, check for a new release, download its file), new-version checks and rollback, send (a file, or a copy already on the computer), store, autoload, Payload Manager sync. Built-in catalogue payloads are never downloaded, and only you can add a source, in the app |
 | Remote Play | `rp_*` | Start and stop a session, see the picture, press buttons, type, answer a passcode; run presses, waits and pictures in one call (`rp_sequence`), wait for the screen to change or settle (`rp_wait`); see what the controller sends and how pairing went |
 | Friends and viewers | `together_*`, `room_test_guest*`, `golive_*`, `share_*` | Open a Play Room and invite; join it as a test guest (player or viewer) to test it alone; go live; share an app's things with a friend |
+| The console without Remote Play | `console_*`, `registry_*` | Press buttons on a virtual controller while Remote Play is busy or streams another console; which app has the screen and who is signed in; read registry settings, snapshot them, and see what a change on the console changed |
+| Friends and viewers | `together_*`, `golive_*`, `share_*` | Open a Play Room and invite; go live; share an app's things with a friend |
 | Everything else | `settings_*`, `devices_list`, `drive_*`, `api_catalog`, `api_describe`, `api_request` | Settings, Mesh Drive, and any route of the API |
 
 **A Play Room has one invite.** `together_invite` gives one link (`share.url`) that works on your
@@ -297,6 +299,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `payloads_store`, `payloads_delete`, `payloads_autoload`, `payloads_pm_sync` | Change what the console keeps and runs at boot |
 | `cleanup_apply`, `health_fix` | Delete what a scan found, and apply repairs |
 | `rp_stop` | End the Remote Play session someone may be playing |
+| `console_pad` | Press buttons on the console, which can do anything a controller can (delete a game, change a setting) |
 | `together_kick`, `together_close` | Send friends out of the game |
 | `together_owner_access` | Let a friend play as your own PS5 profile (your saves and trophies): Player 1 on the stream's controller, or your profile for a guest player. `together_settings` refuses both |
 | `golive_start` | Stream your session in public |
