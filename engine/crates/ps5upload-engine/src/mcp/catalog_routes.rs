@@ -902,6 +902,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/join"),
     ("GET", "/join/lang/{name}"),
     ("GET", "/pad"),
+    ("GET", "/pkg-host/icon/{file}"),
     ("GET", "/pkg-host/link/{file}"),
     ("GET", "/pkg-host/{session}/{filename}"),
     ("GET", "/rp-player"),

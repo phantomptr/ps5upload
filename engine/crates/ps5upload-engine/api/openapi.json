@@ -61200,6 +61200,52 @@
         }
       }
     },
+    "/pkg-host/icon/{file}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentEncoding": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "lan-open",
+          "response_schema": "binary"
+        }
+      }
+    },
     "/pkg-host/link/{file}": {
       "get": {
         "description": "GET/HEAD /pkg-host/link/{id}.pkg — redirect to the link the alias stands for.",
