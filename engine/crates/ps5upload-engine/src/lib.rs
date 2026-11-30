@@ -81,6 +81,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
+mod https_serve;
 mod icon_cache;
 mod image_browse;
 mod image_build;
@@ -13256,6 +13257,9 @@ async fn engine_version() -> impl IntoResponse {
                 .ok()
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty()),
+            // The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for
+            // the "Open the secure version" link and Settings. `null` when it is off.
+            "https": https_serve::info(),
         })),
     )
 }
@@ -13742,6 +13746,9 @@ pub struct EngineConfig {
     /// from `PS5UPLOAD_ALLOW_IP` (comma-separated IPs or CIDR ranges). Lets
     /// remote desktop clients reach the `/api/*` surface when self-hosting.
     pub allow_ips: Vec<AllowRule>,
+    /// Also serve over HTTPS on this port (`PS5UPLOAD_HTTPS`, `PS5UPLOAD_HTTPS_PORT`; see
+    /// https_serve.rs). `None`: plain HTTP alone.
+    pub https_port: Option<u16>,
 }
 
 /// Core server entry. Builds the router, binds, and serves until
@@ -14012,6 +14019,15 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     // middleware. Without this, axum hands handlers a generic ConnectInfo
     // and the middleware would have to fall back to header-based source
     // detection (less reliable, easier to spoof from a hostile LAN peer).
+    // The same router over HTTPS when asked (https_serve.rs); it stops with the HTTP server.
+    let (https_stop, https_stop_rx) = tokio::sync::watch::channel(false);
+    if let Some(port) = cfg.https_port {
+        let https_bind = match bind.rsplit_once(':') {
+            Some((host, _)) => format!("{host}:{port}"),
+            None => format!("0.0.0.0:{port}"),
+        };
+        tokio::spawn(https_serve::start(https_bind, app.clone(), https_stop_rx));
+    }
     let served = if cfg.exit_on_error {
         axum::serve(
             no_delay(listener),
@@ -14019,6 +14035,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         )
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            let _ = https_stop.send(true);
             // Ports this engine holds open on the router (Play Rooms over the internet) are
             // given back now, while the connections drain.
             tokio::spawn(join_net::nat::release_all());
@@ -14033,6 +14050,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     } else {
         serve_rebindable(&bind, listener, app, async move {
             shutdown_signal().await;
+            let _ = https_stop.send(true);
             tokio::spawn(join_net::nat::release_all());
             mcp_state.begin_shutdown();
         })
@@ -15566,6 +15584,7 @@ pub async fn run_cli() {
         parent_watch: true,
         exit_on_error: true,
         allow_ips,
+        https_port: https_serve::port_from_env(port),
     })
     .await;
 }
@@ -15583,6 +15602,7 @@ pub async fn serve_in_process(bind: &str, ps5_addr: String) -> anyhow::Result<()
         parent_watch: false,
         exit_on_error: false,
         allow_ips: Vec::new(),
+        https_port: None,
     })
     .await
 }
