@@ -159,7 +159,7 @@ describe("statusToOutcome — maps the unified verdict to the UI outcome", () =>
     // naming PS5UPLOAD_PKG_HOST_IP; the app's static firewall wording used to
     // replace it, hiding the one thing that fixes it.
     const hint =
-      "The PS5 never reached the engine at http://172.17.0.2:19113 to fetch the package (0x80431064). The engine is running in a container… set PS5UPLOAD_PKG_HOST_IP to the Docker host's LAN IP";
+      "The PS5 never reached the engine at http://172.17.0.2:19113 to fetch the package (0x80431064). The engine is running in a container… set PS5UPLOAD_PKG_HOST_IP=<the Docker host's LAN IP>";
     const o = statusToOutcome(
       status({
         phase: "failed",
