@@ -163,6 +163,28 @@ check({"mute": {"player": 2, "voice": True, "chat": False}} in it and {"kick": {
       and {"unblock": {"tag": "9C11"}} in it, "mute, remove + block, unblock")
 check({"decide": {"ask": 7, "allow": "group"}} in it and {"chat": {"quick": 5, "notice": 1}} in it, "let a PS5's group in; a quick message")
 
+# 8d. Host a room from the couch (13.0.10): the wizard's one intent starts Remote Play and opens the
+# room; the user on the couch is not the one Remote Play signs in.
+p, port, rep = engine("host-room", "--lifetime", "10", "--host")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--host-room", "--seconds", "3")
+r = finish(p, rep)
+it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
+hosts = [i["host"] for i in it if "host" in i]
+check("host_users n=2 clash=1 other=Bea" in out, "the couch's user would be Remote Play's: another paired user offered")
+check(hosts == [{"set": {"visibility": "friends", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
+      "one host intent: who can join, players, viewers, password, the other user")
+check("hosting starting -" in out and "hosting room -" in out and "hosting open -" in out,
+      "the TV follows it: starting, opening the room, open")
+check("together=1" in out, "the room is open after")
+
+# 8e. Refused (Remote Play not paired here): said once, nothing else sent.
+p, port, rep = engine("host-refused", "--lifetime", "10", "--host", "--host-refuse", "no_credentials")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--host-room", "--seconds", "2")
+r = finish(p, rep)
+check("hosting failed no_credentials" in out and "intent_error" not in out,
+      "a refusal is the wizard's to say, not the generic error line")
+check(len([i for i in r["intents"] if "host" in i]) == 1, "asked once")
+
 # 9. Easy join (docs/EASY_JOIN.md): a pass for Play again, and asking again with it.
 p, port, rep = engine("friend", "--seconds", "3")
 out = run("join", "127.0.0.1", str(port), "--remember", "--invite", "abcdefgh123", "--seconds", "2")

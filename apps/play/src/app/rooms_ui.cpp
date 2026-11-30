@@ -400,6 +400,10 @@ void App::run_pending() noexcept
     case Pending::chat:
         open_keyboard(Kb::chat, tr(S::kb_title_chat), "", chat::kTextMax, false);
         break;
+    case Pending::host_start:
+        if (screen_ == Screen::host_start)
+            send_host_start();
+        break;
     case Pending::make_public:
     case Pending::chat_on:
     case Pending::none: break;
@@ -1400,6 +1404,24 @@ void App::done_keyboard() noexcept
         w.str(t);
         if (w.ok())
             host_->room_set("password", js);
+        kb_.reset("", 1, true);
+        return;
+    }
+    case Kb::host_pw:
+    {
+        // kept in the plan until Start (nothing typed: as it was)
+        if (!*t)
+            return;
+        if (!rooms::password_ok(t))
+        {
+            std::snprintf(note_, sizeof note_, "%s", tr(S::pw_short));
+            note_until_ = net::now_us() + 4000000;
+            platform::blip(platform::Blip::bad);
+            kb_.reset("", 1, true);
+            return;
+        }
+        std::snprintf(hs_.password, sizeof hs_.password, "%s", t);
+        hs_.pw = 1;
         kb_.reset("", 1, true);
         return;
     }

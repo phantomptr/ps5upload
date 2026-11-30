@@ -3075,6 +3075,16 @@ pub(crate) mod test_live {
             self.0.want_key.swap(false, Ordering::Relaxed)
         }
 
+        /// The first picture came (the console streams).
+        pub(crate) fn set_playing(&self) {
+            self.0.playing.store(true, Ordering::Relaxed);
+        }
+
+        /// Whether its picture is off on this device.
+        pub(crate) fn picture_off(&self) -> bool {
+            self.0.picture_off()
+        }
+
         /// The host's page left (no page attached since now).
         pub(crate) fn page_left(&self) {
             *self.0.alone_since.lock().unwrap() = Some(Instant::now());

@@ -1472,6 +1472,17 @@ async fn a_viewers_ask_for_a_seat_shows_to_the_host_who_answers_with_the_seat_mo
     say(&mut vic, serde_json::json!({"seat_ask": true})).await;
     let a = next_with(&mut vic, "seat_ask").await;
     assert_eq!(a["seat_ask"], serde_json::json!({"ok": true, "shown_s": 120}), "{a}");
+    // The host may be in the game: their PS5 shows the ask too (the ask to watch a moment ago
+    // does not hold this one back).
+    let seat_toasts = || {
+        f.toasts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, _)| t == "Vic is watching and asks for a seat")
+            .count()
+    };
+    until("the TV notice for the seat ask", || seat_toasts() == 1).await;
     let s = host_state(console).await;
     assert_eq!(s["viewers"][0]["asks_seat"], true, "{s}");
     assert_eq!((&s["players_in"], &s["viewers_in"]), (&0.into(), &1.into()), "{s}");
@@ -1484,6 +1495,9 @@ async fn a_viewers_ask_for_a_seat_shows_to_the_host_who_answers_with_the_seat_mo
         (&false.into(), &"slow_down".into()),
         "{a}"
     );
+    // An ask that was not taken is not noticed either.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(seat_toasts(), 1);
 
     // The host says "not now": the ask stops showing (here and in the PS5 app's view), and the
     // viewer is told, with when they may ask again (the ask's own gap still holds).

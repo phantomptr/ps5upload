@@ -41,6 +41,23 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
   player's menu (△) mutes voice or chat, moves them to a free Player, gives Player 1 (the owner
   only, never to people from Rooms) or takes it back, and removes them. What PS5Upload refused
   (one ready check a minute, …) is said under the list for a few seconds.
+- **Host a room from the couch** (13.0.10): with a PS5Upload that takes it (`remote_play.host`
+  in the doc), My room with the room closed has **Host a room**, and Home's Host opens it by
+  itself once (the owner only, like every loosening action). Four rows (who can join: Anyone
+  with the code / Friends / Public; friends who play 1-3; people who can watch: nobody to 4; a
+  password, typed on the app's keyboard, □ for none), a fifth when Remote Play is paired as more
+  than one PS5 user (who it signs in), then Start: "Start Remote Play on <name> and open the
+  room" when nothing streams, else "Open the room". Public asks the notice and the first-time
+  confirm as My room does. The first time anyone may watch, "A viewer sees everything on your
+  PS5's screen…" shows (once on this PS5, kept up for that visit). **The second-user check**: a
+  controller used at the PS5 ends a Remote Play stream signed in as the same user, so when the
+  user Remote Play would sign in is signed in here (this app's user or another controller's), the
+  screen says so and offers another paired user; with none it says to pair a second PS5 user
+  (the FAQ entry "Can I play on the PS5 itself while Play (Remote Play) runs?"). Start's progress
+  (starting, the passcode to type in PS5Upload, opening the room) shows under the rows; a refusal
+  says why in words; once the room is open the app goes back to My room.
+- **Seat asks while the host plays**: a viewer's ask for a seat also shows as a PS5 notification
+  ("<name> is watching and asks for a seat"), as an ask to get in does, a few a minute at most.
 - **Ready check as a guest**: the host's "Ready?" shows over the game with the seconds left;
   "I'm ready" is first in the Room menu and answers for every player of this PS5.
 - **Talking where Create is the game's** (the host lets guests use Create): the mic itself is
@@ -116,7 +133,14 @@ room's card.
    `{"chat": {"quick"}}`. The doc carries `room` (as `GET /api/join`), each guest's `tag`,
    `from_rooms`, `muted`, `group`, each ask's `came`, `tag`, `password_ok`, `rtt_hint`, `players`
    (a group), and `session.user` / `console.owner`. Chat and voice modes and mutes must reach
-   `join_comms`.
+   `join_comms`. **Hosting** (13.0.10): `{"host": {"set": {"visibility", "size", "viewers",
+   "password"?}, "user"?}}` applies the room's settings, starts Remote Play for this console with
+   no page (the start route's refusals: `no_credentials`, `no_such_user`, `busy_other`,
+   `busy_user`, `busy`; one at a time: `starting`), answers `{"done": "host", "ok", "stage",
+   "started", "user"}`, then `{"hosting": {"req", "stage": "passcode" | "room" | "open" |
+   "failed", "error"?}}` (`error`: the start's end code such as `asleep`, `rp_off`, `in_use`, or
+   `timeout`, `old_helper`, `unreachable`). The doc's `remote_play` has `users: [{name, chosen}]`
+   and `host: true`.
 5. **Many controllers**: a seat's hello has `"media": false` and `"group": "<first player's
    token>"`; `{"release": 1}` frees the first player's place while the others play on.
 6. **Discovery** answers `you: {known, streaming, paired, name}`; `joined` names the host's
@@ -134,11 +158,14 @@ room's card.
   (`tests/fake_engine.py`): sealed knocks (direct and through the bridge), wrong password, name
   taken, chat before/after the notice, history, ids, voice up/down, groups, the hub list with a
   429, friends' rooms, Details with a measured round trip, room controls from the TV, helper
-  grants and intent.
+  grants and intent, Host a room (one `host` intent with the other paired user, its progress, a
+  refusal).
 - `make -C apps/play shots`: every new screen (`rooms`, `rooms-details`, `rooms-filter`,
   `rooms-offline`, `keyboard`, `notice`, `thanks`, `welcome`, `help`, `name-taken`,
   `wrong-password`, `asking-ping`, `asking-seats`, `playing-chat`, `playing-room-menu`,
-  `host-room`, `host-this-ps5`, `host-close`); `LANG_CODE=xx` for each language.
+  `host-room`, `host-this-ps5`, `host-close`, `host-idle-can-host`, `host-start`,
+  `host-start-starting`, `host-start-failed`, `host-start-same-user`); `LANG_CODE=xx` for each
+  language.
 
 ## On hardware (Pro, FW 13.60, 2026-11-27, helper 12.6.45, test install removed afterwards)
 

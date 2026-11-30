@@ -601,6 +601,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::terms: input_terms(p); break;
     case Screen::confirm: input_confirm(p); break;
     case Screen::menu: input_menu(p); break;
+    case Screen::host_start: input_host_start(p); break;
     }
 }
 
@@ -650,6 +651,7 @@ void App::input_home(std::uint32_t p) noexcept
         case 0: for_host_ = false, open_rooms(); break;
         case 1:
             for_host_ = true;
+            hs_auto_ = true; // "Host a room" opens by itself when the room is closed
             if (!host_auto())
                 go(Screen::pick);
             break;
@@ -1327,19 +1329,32 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
         rv_ = fake_.rooms;
     // Keep the console awake while playing or hosting (every 10 s).
-    if ((streaming_ || screen_ == Screen::host) && now - last_tick_ >= 10000000)
+    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start;
+    if ((streaming_ || hosting_screen) && now - last_tick_ >= 10000000)
     {
         last_tick_ = now;
         platform::power_tick();
     }
-    const CompanionView hv = screen_ == Screen::host ? host_view() : CompanionView{};
-    if (screen_ == Screen::host && (hv.doc.rev != last_doc_rev_ || hv.phase == CompanionView::pairing))
+    const CompanionView hv = hosting_screen ? host_view() : CompanionView{};
+    if (hosting_screen && (hv.doc.rev != last_doc_rev_ || hv.phase == CompanionView::pairing))
     {
         last_doc_rev_ = hv.doc.rev;
         dirty_ = true;
     }
+    // From Home's Host: once the room is known to be closed, "Host a room" opens by itself (once
+    // per visit; ○ there is the host screen, as before).
+    if (screen_ == Screen::host && hs_auto_ && hv.phase == CompanionView::paired && !fake_.on)
+    {
+        hs_auto_ = false;
+        if (hv.doc.can_host && !hv.doc.together_open && owner_here(hv.doc))
+            open_host_start();
+    }
+    else if (screen_ == Screen::home)
+        hs_auto_ = false;
+    if (!fake_.on)
+        host_start_frame(hv);
     // Animated or live screens redraw a few times a second; the rest only when something changed.
-    const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || screen_ == Screen::host ||
+    const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || hosting_screen ||
                              screen_ == Screen::pick || screen_ == Screen::rooms || screen_ == Screen::keyboard;
     if (!dirty_ && !(live_screen && now - last_draw_ > 250000))
         return;
@@ -1383,6 +1398,7 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::terms: draw_terms(c); break;
     case Screen::confirm: draw_confirm(c); break;
     case Screen::menu: draw_menu(c); break;
+    case Screen::host_start: draw_host_start(c); break;
     case Screen::playing:
     {
         const GuestView v = guest_view();

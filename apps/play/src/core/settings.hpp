@@ -34,6 +34,7 @@ struct Settings
     bool welcome_done = false; // the first-run guide was seen
     bool rooms_intro = false;  // "Rooms are open games you can ask to join..." was seen
     bool public_ok = false;    // the first-time "Make public" confirm was said yes to
+    bool viewers_note = false; // "A viewer sees everything on your PS5's screen…" was shown (once)
     bool talk_open = false;  // open mic instead of push-to-talk (only where the room allows it)
     int duck = 1;            // the game's sound while others talk: 0 off, 1 a little, 2 more
     bool show_chat = true;   // chat lines over the game
