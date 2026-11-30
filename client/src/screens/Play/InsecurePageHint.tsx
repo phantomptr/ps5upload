@@ -6,6 +6,7 @@
 import { Callout } from "../../components";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
+import { SecureVersionLink, useEngineHttps } from "../Settings/SecureConnection";
 
 interface WinLike {
   isSecureContext?: boolean;
@@ -29,6 +30,8 @@ export function insecurePageNeedsHint(win: WinLike | undefined = typeof window =
 /** The hint, or nothing on a secure page (or with a controller that works). */
 export function InsecurePageHint() {
   const tr = useTr();
+  // The engine's own HTTPS address (Docker web UI), when it has one: the one-click fix.
+  const https = useEngineHttps();
   if (!insecurePageNeedsHint()) return null;
   const origin = typeof location === "undefined" ? "" : location.origin;
   return (
@@ -41,6 +44,11 @@ export function InsecurePageHint() {
             `This page came over plain http (${origin}), so the browser hides controllers from it and plays the stream the simpler way. Keyboard and mouse still work.`,
           )}
         </p>
+        {https ? (
+          <p className="mt-1">
+            <SecureVersionLink https={https} />
+          </p>
+        ) : null}
         <ul className="mt-1 list-disc space-y-0.5 ps-5">
           <li>{tr("rp_insecure_fix_https", undefined, "Open it as https, for example with tailscale serve on the engine's computer.")}</li>
           <li>{tr("rp_insecure_fix_localhost", undefined, "Or open it as http://localhost on the engine's computer.")}</li>

@@ -4,7 +4,7 @@ import { fetchEngineHttps, secureVersionUrl, type EngineHttps } from "../../lib/
 import { Section } from "./SettingsLayout";
 
 /** The engine's HTTPS, as `/api/version` reports it: undefined while asking, null when it is off. */
-function useEngineHttps(): EngineHttps | null | undefined {
+export function useEngineHttps(): EngineHttps | null | undefined {
   const [https, setHttps] = useState<EngineHttps | null | undefined>(undefined);
   useEffect(() => {
     const ac = new AbortController();
@@ -20,7 +20,7 @@ function useEngineHttps(): EngineHttps | null | undefined {
 
 /** "Open the secure version": the same page over the engine's HTTPS, for a page that came over
  *  plain http from another device. Nothing when there is no such page to open. */
-function SecureVersionLink({ https }: { https: EngineHttps | null | undefined }) {
+export function SecureVersionLink({ https }: { https: EngineHttps | null | undefined }) {
   const tr = useTr();
   const url = typeof window === "undefined" ? null : secureVersionUrl(window.location, https ?? null);
   if (!url) return null;
