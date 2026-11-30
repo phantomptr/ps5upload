@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rtc.hpp"
 
+#include "../core/thread.hpp"
 #include "hub.hpp"
 #include "net.hpp"
 #include "tls.hpp"
@@ -386,7 +387,7 @@ bool RtcChannel::start(const char *const *stun_names, int n_stun) noexcept
         if (stun_names && stun_names[k] && stun_names[k][0])
             std::snprintf(stun_names_[n_stun_names_++], sizeof stun_names_[0], "%s", stun_names[k]);
     run_ = true;
-    if (pthread_create(&thread_, nullptr, entry, this) != 0)
+    if (start_thread(&thread_, entry, this) != 0)
     {
         run_ = false;
         err_ = "thread";

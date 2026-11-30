@@ -2538,8 +2538,8 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
  * stops right after). `start_cheats`: the page opens on Cheats instead of Home (#584).
  * `tz_min`: the time zone chosen by hand (minutes ahead of UTC), null for Automatic (#978);
  * `tz_auto` / `tz_auto_src`: what Automatic gives now and from where (null / "none": the console
- * does not say). `smb_read_ahead`: copies from a network share read ahead on a second
- * thread (#1017, experimental, off by default). */
+ * does not say). `smb_read_ahead`: copies from a network share keep several reads in flight on a
+ * second thread (#1017, on by default; off reads one part at a time). */
 static void send_settings(int fd, const webui_settings_t *s) {
     char json[640], addr[INET_ADDRSTRLEN], tz[96];
     int busy, failed, k, auto_src;

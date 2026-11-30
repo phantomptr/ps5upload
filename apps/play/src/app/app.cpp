@@ -1092,6 +1092,8 @@ void App::command(const char *line) noexcept
     }
     if (!std::strcmp(verb, "leave"))
         leave_game();
+    else if (!std::strcmp(verb, "seat"))
+        log("app: seat ask %s", guest_->ask_seat() ? "sent" : "not sent (not watching, or an engine without it)");
     else if (!std::strcmp(verb, "drop"))
         guest_->drop_socket();
     else if (!std::strcmp(verb, "home"))
@@ -1112,6 +1114,24 @@ void App::command(const char *line) noexcept
             open_rooms();
         else
             go(!std::strcmp(verb, "thanks") ? Screen::thanks : Screen::notice);
+    }
+    else if (!std::strcmp(verb, "card") && screen_ == Screen::rooms)
+    {
+        // `card N [watch]`: ✕ on the Join list's Nth room (from 1), as the controller would (the
+        // console tests drive a join with no controller)
+        JoinItem items[64];
+        const int k = join_items(items, 64);
+        int want = std::atoi(a), seen = 0;
+        for (int i = 0; i < k; ++i)
+            if (items[i].kind == JoinItem::card && ++seen == want)
+            {
+                log("app: card %d: %s", want, items[i].c.name[0] ? items[i].c.name : items[i].c.host);
+                choose_card(items[i].c, !std::strcmp(num, "watch"));
+                want = -1;
+                break;
+            }
+        if (want >= 0)
+            log("app: card %d: no such room (%d listed)", want, seen);
     }
     else if (!std::strcmp(verb, "pick") || !std::strcmp(verb, "pickhost"))
     {

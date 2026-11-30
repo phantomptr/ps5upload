@@ -191,7 +191,12 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
     if (screen_ != Screen::joining)
         go(Screen::joining);
     log("app: joining %s:%u (%s; %d way(s)%s%s)", addr_, static_cast<unsigned>(port_),
-        code_[0] ? "code" : x.invite[0] ? "invite" : x.again[0] ? "again" : "nearby", n_ways,
+        code_[0]    ? "code"
+        : x.invite[0] ? "invite"
+        : x.again[0]  ? "again"
+        : x.via[0]    ? x.via // a room from a list: "rooms", "friends", "group" or "nearby"
+                      : "nearby",
+        n_ways,
         bridge_only ? ", only over the internet" : own_way ? ", over the internet from this PS5 if nothing direct answers" : "",
         bridge ? ", this home's PS5Upload as the last" : "");
 }

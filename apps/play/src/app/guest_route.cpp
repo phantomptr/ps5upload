@@ -13,6 +13,7 @@
 // while they are not in use.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../core/json.hpp"
+#include "../core/thread.hpp"
 #include "../net/route_probe.hpp"
 #include "guest.hpp"
 
@@ -344,7 +345,7 @@ void Guest::route_pick() noexcept
     pthread_mutex_unlock(&route_lock_);
     log("%s", line);
     route_view();
-    if (!route_run_.exchange(true) && pthread_create(&route_thread_, nullptr, route_entry, this) != 0)
+    if (!route_run_.exchange(true) && start_thread(&route_thread_, route_entry, this) != 0)
     {
         route_thread_ = {};
         route_run_ = false;

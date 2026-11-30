@@ -3,6 +3,7 @@
 // interface (as the engine answers: one "join" channel, pieces with a header byte, its pings) over
 // real UDP on loopback, clean and with loss and delay in both directions.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/core/thread.hpp"
 #include "../src/net/net.hpp"
 #include "../src/net/rtc.hpp"
 
@@ -516,6 +517,55 @@ void test_no_answer()
     CHECK(!ch->next_local(line, sizeof line));
     delete ch;
 }
+// How deep the library's calls go on the thread that makes them. A thread made with no attributes
+// has 64 KiB on the console (core/thread.hpp): making a peer alone went past that, and the app
+// died the moment it took its own way across the internet. The guest's threads get kBigStack.
+std::uint8_t *g_stack = nullptr;
+bool g_stack_ok = false;
+
+void *stack_work(void *) noexcept
+{
+    prtc *a = prtc_new(net::now_us(), "join");
+    prtc *b = prtc_new(net::now_us(), "join");
+    if (a && b)
+    {
+        const prtc_addr x{{127, 0, 0, 1}, 4000}, y{{127, 0, 0, 1}, 4001};
+        prtc_add_local(a, x, 0, x, nullptr, 0);
+        prtc_add_local(b, y, 0, y, nullptr, 0);
+        static char offer[16384], answer[16384];
+        g_stack_ok = prtc_offer(a, offer, sizeof offer) > 0 && prtc_answer(b, offer, answer, sizeof answer) > 0 &&
+                     prtc_accept_answer(a, answer) == PRTC_OK;
+    }
+    prtc_free(a);
+    prtc_free(b);
+    return nullptr;
+}
+
+void test_stack()
+{
+    constexpr std::size_t kSize = 4 * kBigStack; // room to measure past kBigStack
+    CHECK(posix_memalign(reinterpret_cast<void **>(&g_stack), 16384, kSize) == 0);
+    if (!g_stack)
+        return;
+    std::memset(g_stack, 0xCD, kSize);
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstack(&a, g_stack, kSize);
+    pthread_t t;
+    CHECK(pthread_create(&t, &a, stack_work, nullptr) == 0);
+    pthread_join(t, nullptr);
+    pthread_attr_destroy(&a);
+    std::size_t untouched = 0;
+    while (untouched < kSize && g_stack[untouched] == 0xCD)
+        ++untouched;
+    const std::size_t used = kSize - untouched;
+    std::printf("rtc: a peer, its offer and an answer take %zu KiB of stack (the guest's threads have %zu KiB, a "
+                "thread made with no attributes 64 KiB on the console)\n",
+                used / 1024, kBigStack / 1024);
+    CHECK(g_stack_ok);
+    CHECK(used * 2 < kBigStack); // at least twice what is measured
+    std::free(g_stack);
+}
 } // namespace
 
 int main()
@@ -524,6 +574,7 @@ int main()
     test_stun();
     test_sdp();
     test_no_answer();
+    test_stack();
     run_channel(0, 0);
     run_channel(2, 20);
     std::printf("rtc: %d checks, %d failed\n", g_checks, g_failed);

@@ -3,6 +3,7 @@
 #include "guest.hpp"
 
 #include "../core/json.hpp"
+#include "../core/thread.hpp"
 #include "../core/voice.hpp"
 #include "../net/seal.hpp"
 #include "log.hpp"
@@ -68,7 +69,7 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
     view_.asked_watch = extras_.viewer && !extras_.no_media && !extras_.group[0] && !extras_.resume[0];
     pthread_mutex_unlock(&lock_);
     running_ = true;
-    if (pthread_create(&thread_, nullptr, entry, this) != 0)
+    if (start_thread(&thread_, entry, this) != 0)
     {
         running_ = false;
         return false;
@@ -186,7 +187,12 @@ bool Guest::connect_and_hello(bool resume) noexcept
         ws_.close();
         return false;
     }
-    log("guest: hello sent (%s, %s)", resume ? "resume" : code_[0] ? "code" : "nearby", addr_);
+    log("guest: hello sent (%s, %s)",
+        resume       ? "resume"
+        : token_[0]  ? "let in" // a knock the host answered: the hello carries its token
+        : code_[0]   ? "code"
+                     : "nearby",
+        addr_);
     return true;
 }
 

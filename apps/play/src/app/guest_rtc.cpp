@@ -200,24 +200,32 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
         fail("memory");
         goto done;
     }
+    // Each step said as it ends: when the app stops in one, the log shows which.
+    log("route: the internet from this PS5: making the peer (its key and certificate)");
     if (!ch->start(stun, n_stun))
     {
         log("route: the internet from this PS5: no UDP socket (%s)", ch->error());
         fail("udp");
         goto done;
     }
+    log("route: the internet from this PS5: peer ready in %llu ms",
+        static_cast<unsigned long long>((net::now_us() - t0) / 1000));
     if (!ch->offer(offer, kSdp))
     {
         fail("offer");
         goto done;
     }
     net::sdp::first_mid(offer, mid, sizeof mid);
+    log("route: the internet from this PS5: offer made (%zu bytes); to the hub",
+        std::strlen(offer));
     if (!hub->open(extras_.hub, kHubOpenMs))
     {
         log("route: the internet from this PS5: the hub: %s", hub->error());
         fail("hub");
         goto done;
     }
+    log("route: the internet from this PS5: the hub is open after %llu ms",
+        static_cast<unsigned long long>((net::now_us() - t0) / 1000));
     {
         char j[96];
         json::Writer w(j, sizeof j);
@@ -361,6 +369,8 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
                 break;
             }
             answered = true;
+            log("route: the internet from this PS5: the host answered after %llu ms",
+                static_cast<unsigned long long>((net::now_us() - t0) / 1000));
             for (int i = 0; i < n_early; ++i)
                 ch->add_remote(early[i]);
             n_early = 0;
