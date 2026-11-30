@@ -3997,8 +3997,8 @@ order:
 
 **One open side is enough.** A friend who joins with the PS5Upload app (or PS5Upload Play through
 the PS5Upload on their own network) has their router asked for a port too (13.0.8), so they can
-reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser
-can't do that part: a web page isn't allowed to ask the router.
+reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser,
+or PS5Upload Play on its own, can't do that part: only PS5Upload asks the router.
 
 **When both sides are strict**, nothing above gets through. Tailscale does: you run the Tailscale
 app on the computer that hosts, your friend runs it on the device that joins, both in one
@@ -4089,11 +4089,23 @@ with …**. Otherwise **Join a friend's game** lists **Your friends' rooms**, **
 sort, △ opens the filters, □ opens a room's details. Then type a name (and a password, on the
 keyboard, if the room has one), wait while the host lets you in, and play.
 
-What it needs: your friend has PS5Upload open with a Play Room, and you're on the same network, on
-Tailscale (with the helper running on your PS5), or have their invite on your phone (see "What's
-the easiest way for a friend to join?"). A friend somewhere else over the internet is played
-through a PS5Upload (13.0.0 or newer) open on a computer at your home, with **PS5Upload Play can
-find this computer** on; without one, it says what to turn on.
+What it needs: your friend has PS5Upload open with a Play Room. You can be on the same network, on
+Tailscale (with the helper running on your PS5), or anywhere on the internet: PS5Upload Play joins
+a friend's room over the internet by itself (13.0.15; see "Do I need PS5Upload to join a room from
+my PS5?").
+
+**Q: Do I need PS5Upload to join a room from my PS5?**
+No (13.0.15). PS5Upload Play joins Public rooms, your friends' rooms, internet invites and Play
+again over the internet by itself: the rooms show **Works from here**. Only the person hosting
+needs PS5Upload.
+
+The one exception is a network that won't let a direct connection through on either side (both
+routers strict, or a network that blocks the kind of connection games use). Then the PS5 says it
+couldn't connect, and two things get through: PS5Upload open on a computer or phone on your home
+network (with **PS5Upload Play can find this computer** on in Settings › App › Play Room), which
+plays it for your PS5 and can open a port on your router, or Tailscale. PS5Upload Play tries that
+PS5Upload by itself when one is there. Nothing is ever relayed through a server: the game goes
+straight between your PS5 and your friend's computer.
 
 **Q: Can I host my Play Room from my PS5 with PS5Upload Play?**
 Yes, once it's paired (see "How does PS5Upload Play pair with PS5Upload?"). Start Remote Play in

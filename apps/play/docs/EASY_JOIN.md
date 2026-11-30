@@ -21,7 +21,7 @@ Press counts start with PS5Upload Play open on its home screen ("✕" = one pres
 | 7 | **Short code** | Join a friend's game › computer (✕) › "Enter a code" (✕) › 6 characters on the code keyboard (≈ 4 moves + ✕ each, ≈ 30 presses) | the host's engine reachable | the fallback. The keyboard only has the code's 31 characters in a big 8 × 4 grid and jumps to Join after the 6th. |
 | 8 | **Typed engine address** | address keypad (12–21 presses) | — | last resort; kept. |
 | 9 | **Guest's own PS5Upload pushes to its PS5** ("Play on my PS5" in the guest's desktop app) | 1 click on the computer | the guest's engine would need the app's waiting-room id | not built: the phone page covers the same need (the link usually arrives on the phone). Later: the app can tell nearby engines its room. |
-| 10 | **Internet invite played by the app itself** | as way 3, 4 or 5 (the invite arrives the same way) | PS5Upload 13.0.0 or later on the guest's own home network (the bridge, ROUTES.md §6) | the app tries the link's `lan` / `ts` pages first; when none answers it plays through this home's PS5Upload, which joins the host's room peer to peer. Without one it says plainly what to turn on. |
+| 10 | **Internet invite played by the app itself** | as way 3, 4 or 5 (the invite arrives the same way) | nothing more (13.0.15); PS5Upload on the guest's own home network only for a network the app can't cross (the bridge, ROUTES.md §6) | the app tries the link's `lan` / `ts` pages first; when none answers it joins the host's room peer to peer itself (WebRTC, the hub only to introduce), then through this home's PS5Upload if that fails on this network's side. A strict network says plainly what would get through. |
 
 ### What each needs and what crosses the network
 
@@ -57,11 +57,11 @@ An invite link is `http://<engine>:<port>/join#i=<key>` (the home network's) or 
 everywhere, `https://ps5upload.phantomptr.com/join/#room=…&k=<key>&fp=…&hub=…[&lan=<page>][&ts=<page>]`.
 The app tries, in order: the home network's page (`lan`, or the link itself) with the key on
 `/api/join/ws`; the Tailscale page (`ts`) through the helper's forward; then, for the one link,
-the bridge: this home's PS5Upload joins the host's room (`#room`, `#fp`) and the key goes in the
-hello inside it (ROUTES.md §6, `App::join_invite`). With no PS5Upload on this network the app says
-what it needs: PS5Upload 13.0.0 or later open on a computer at home, with "PS5Upload Play can find
-this computer" on in PS5Upload › Settings › App › Play Together. A home-network link that doesn't
-answer still says the host must be on the same network or on Tailscale.
+the app's own way: it joins the host's room (`#room`) on the hub, checks the host engine's
+certificate (`#fp`), and the key goes in the hello inside the data channel; then the bridge, when
+that can't cross this network: this home's PS5Upload does the same for it (ROUTES.md §6,
+`App::join_invite`). A home-network link that doesn't answer still says the host must be on the
+same network or on Tailscale.
 
 ## Flows (as built)
 
@@ -99,9 +99,9 @@ joins that room on the hub and sends the current invite (the one link). The frie
 
 ### App: hub client (`src/net/hub.hpp`)
 
-A small JSON-over-WebSocket client for the hub, TLS by BearSSL (`src/net/tls.hpp`). It is the
-app's only hub connection, and the waiting room is its only user: playing an internet invite goes
-through this home's PS5Upload, which talks to the hub for the bridge (ROUTES.md §6).
+A small JSON-over-WebSocket client for the hub, TLS by BearSSL (`src/net/tls.hpp`). The waiting
+room holds the app's one long-lived hub connection; the app's own internet way opens a second one
+for the introduction only and leaves it when its channel opens (ROUTES.md §6).
 
 ```cpp
 namespace play::net {

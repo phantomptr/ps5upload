@@ -630,8 +630,9 @@ class App
     void save_friends() noexcept;
     JoinExtras default_extras() const noexcept;
     // Starts the guest. `ways`: the ways a handed join already has (the invite's or the remembered
-    // host's address, and the bridge last); null: start()'s address. Discovery adds the engine's
-    // other addresses either way, unless the join goes only through this home's PS5Upload.
+    // host's address, then the app's own internet way and the bridge last); null: start()'s
+    // address. Discovery adds the engine's other addresses either way, unless the join goes only
+    // over the internet.
     void start_join_how(const char *code, const JoinExtras &x, const route::Candidate *ways = nullptr,
                         int n_ways = 0) noexcept;
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.

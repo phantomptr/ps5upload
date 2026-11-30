@@ -369,7 +369,7 @@ bool add_link(const char *link, Invite &inv) noexcept
         if (!frag_get(u.frag, "k", k, sizeof k) || !set_key(inv, k))
             return false;
         inv.internet = true;
-        // The room and the certificate, for the bridge through this home's PS5Upload.
+        // The room and the certificate, for the app's own internet way (and the bridge).
         char fp[sizeof inv.fp];
         if (!inv.room[0] && room_ok(v) && frag_get(u.frag, "fp", fp, sizeof fp) && fp_ok(fp))
         {

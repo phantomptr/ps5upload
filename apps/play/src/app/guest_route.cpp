@@ -8,8 +8,9 @@
 // so (a better tier held for a while, the way in use Poor for a few seconds, or gone) the guest
 // joins again on the new way with its resume token beside the old socket; the engine hands it the
 // seat (the old socket is told "replaced") and the picture starts again at the next keyframe.
-// The hub is never used for any of this: a way through this home's PS5Upload (the bridge) is
-// opened only when nothing direct answers, and never checked while it is not in use.
+// The hub is never used for any of this: the ways across the internet (the app's own, then
+// through this home's PS5Upload) are opened only when nothing direct answers, and never checked
+// while they are not in use.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../core/json.hpp"
 #include "../net/route_probe.hpp"
