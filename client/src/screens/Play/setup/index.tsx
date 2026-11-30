@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { TvHomeButton } from "../../../layout/TvModeFrame";
-import { Check, ChevronDown, ChevronRight, CircleDot, MonitorPlay, Play as PlayIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, MonitorPlay, Play as PlayIcon } from "lucide-react";
 
 import { profileActivate, remoteplayEnable } from "../../../api/ps5";
 import { Button, Callout, PageHeader, Toggle } from "../../../components";
 import { mgmtAddr, transferAddr } from "../../../lib/addr";
+import { openExternalUrl } from "../../../lib/openExternalUrl";
 import { humanizePs5Error, isPairPending } from "../../../lib/humanizeError";
 import { pairConsole } from "../../../lib/pairConsole";
 import { useConnectionStore } from "../../../state/connection";
@@ -23,6 +24,9 @@ import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
 import { usePlaySetup } from "./usePlaySetup";
+
+/** A step-by-step video on getting Remote Play going on a jailbroken PS5 (by Modded Warfare). */
+const SETUP_VIDEO_URL = "https://youtu.be/Q5JqpK48Bjc";
 
 /** A step's failure in the app's own words (shown as it is, not read as a console error). */
 class SetupStepError extends Error {}
@@ -470,6 +474,25 @@ export default function PlaySetupScreen() {
               style={{ width: `${(done / total) * 100}%` }}
             />
           </div>
+        </div>
+        {/* The console side (jailbreak, kernel patcher, sign-in payload) is set up outside the app. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--color-muted)]" data-testid="play-setup-video">
+          <span>
+            {tr(
+              "play_setup_video_note",
+              undefined,
+              "Play needs the PS5's own Remote Play working first. Setting up the console (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload; this video walks through it step by step.",
+            )}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={<ExternalLink size={14} />}
+            onClick={() => void openExternalUrl(SETUP_VIDEO_URL)}
+            data-testid="play-setup-video-link"
+          >
+            {tr("play_setup_video_link", undefined, "Watch the setup video")}
+          </Button>
         </div>
         {showStock && (
           <Callout

@@ -7246,6 +7246,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "play_setup_needs_https": "Cette page est arrivée en http simple, Play ne peut donc pas afficher de vidéo ici. Les navigateurs ne décodent la vidéo qu'en https ou sur l'ordinateur qui exécute le moteur. Ouvre-la en https (voir REVERSE_PROXY.md) ou utilise l'application de bureau.",
 "play_setup_description": "Jouer diffuse ta PS5 dans cette app via Remote Play. Ces étapes y amènent une console une fois ; chacune se coche toute seule quand elle est faite.",
 "play_setup_from_accounts": "Tu configures Jouer ? Jouer › Configurer passe par chaque étape et les coche toutes seules.",
+"play_setup_video_note": "Jouer a d'abord besoin que le Remote Play de la PS5 fonctionne. La préparation de la console (le jailbreak, le patcheur de noyau et le payload de connexion) ne fait pas partie de PS5Upload ; cette vidéo la montre étape par étape.",
+"play_setup_video_link": "Voir la vidéo d'installation",
 "play_setup_stock_title": "PS5 non jailbreakée ? Remote Play fonctionne quand même",
 "play_setup_stock_body": "Sur une PS5 connectée au PSN, activez Paramètres › Système › Lecture à distance › Activer la lecture à distance, puis appairez avec le code PIN affiché sous Lier un appareil. Les étapes ci-dessous qui ont besoin de l'assistant peuvent rester ouvertes. La Salle de jeu, lancer un jeu d'ici et les vérifications de la console elle-même demandent une PS5 jailbreakée avec l'assistant.",
 "rp_pin_pair_account_hint": "Avec l'assistant en marche, l'app le remplit. Sans lui, saisissez l'ID de compte PSN de l'utilisateur avec lequel vous jouez : hex (0x…), décimal ou base64.",

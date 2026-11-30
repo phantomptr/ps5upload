@@ -7237,6 +7237,8 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "play_setup_needs_https": "Bu sayfa düz http üzerinden geldi, bu yüzden Play burada video gösteremez. Tarayıcılar videoyu yalnızca https'te veya motoru çalıştıran bilgisayarda çözer. Sayfayı https ile açın (bkz. REVERSE_PROXY.md) veya masaüstü uygulamasını kullanın.",
 "play_setup_description": "Oyna, PS5'ini Remote Play üzerinden bu uygulamaya yayınlar. Bu adımlar bir konsolu bir kez oraya getirir; her biri bitince kendiliğinden işaretlenir.",
 "play_setup_from_accounts": "Oyna'yı mı kuruyorsun? Oyna › Kurulum her adımı gösterir ve kendiliğinden işaretler.",
+"play_setup_video_note": "Oyna için önce PS5'in kendi Remote Play'i çalışmalı. Konsolun hazırlanması (jailbreak, çekirdek yamalayıcı ve oturum açma payload'ı) PS5Upload'ın parçası değildir; bu video adım adım anlatır.",
+"play_setup_video_link": "Kurulum videosunu izle",
 "play_setup_stock_title": "PS5 jailbreak'li değil mi? Remote Play yine de çalışır",
 "play_setup_stock_body": "PSN'de oturum açmış bir PS5'te Ayarlar › Sistem › Remote Play › Remote Play'i Etkinleştir'i açın, sonra Cihaz Bağla altında görünen PIN ile eşleştirin. Aşağıdaki yardımcı gerektiren adımlar açık kalabilir. Oyun Odası, oyunu buradan başlatma ve konsolun kendi kontrolleri, yardımcıyla jailbreak'li bir PS5 gerektirir.",
 "rp_pin_pair_account_hint": "Yardımcı çalışırken uygulama bunu doldurur. Çalışmıyorsa, oynadığın kullanıcının PSN hesap kimliğini yaz: hex (0x…), ondalık veya base64.",

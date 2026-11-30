@@ -7247,6 +7247,8 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "play_setup_needs_https": "이 페이지는 일반 http로 열렸기 때문에 Play에서 영상을 표시할 수 없습니다. 브라우저는 https 또는 엔진을 실행하는 컴퓨터에서만 영상을 디코딩합니다. https로 여세요(REVERSE_PROXY.md 참고). 또는 데스크톱 앱을 사용하세요.",
 "play_setup_description": "플레이는 Remote Play로 PS5를 이 앱에 스트리밍합니다. 이 단계들로 콘솔을 한 번 준비하면 되고, 각 단계는 끝나면 자동으로 표시됩니다.",
 "play_setup_from_accounts": "플레이를 설정 중인가요? 플레이 › 설정이 단계마다 안내하고 자동으로 표시합니다.",
+"play_setup_video_note": "플레이를 쓰려면 먼저 PS5 자체의 Remote Play가 작동해야 합니다. 콘솔 준비(탈옥, 커널 패처, 로그인 페이로드)는 PS5Upload에 포함되지 않으며, 이 영상이 단계별로 안내합니다.",
+"play_setup_video_link": "설정 영상 보기",
 "play_setup_stock_title": "탈옥하지 않은 PS5인가요? 리모트 플레이는 그래도 됩니다",
 "play_setup_stock_body": "PSN에 로그인한 PS5에서 설정 › 시스템 › 리모트 플레이 › 리모트 플레이 활성화를 켠 다음, 기기 연결에 표시되는 PIN으로 페어링하세요. 헬퍼가 필요한 아래 단계는 열린 채로 두어도 됩니다. 플레이 룸, 여기서 게임 시작, 콘솔 자체 점검에는 헬퍼가 실행 중인 탈옥한 PS5가 필요합니다.",
 "rp_pin_pair_account_hint": "헬퍼가 실행 중이면 앱이 채웁니다. 없으면 플레이할 사용자의 PSN 계정 ID를 입력하세요: 16진수(0x…), 10진수 또는 base64.",

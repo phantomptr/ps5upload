@@ -40,7 +40,7 @@ enum : int
     G_CIRCLE = static_cast<int>(Canvas::Glyph::circle),
     G_SQUARE = static_cast<int>(Canvas::Glyph::square),
     G_TRIANGLE = static_cast<int>(Canvas::Glyph::triangle),
-    G_L1 = static_cast<int>(Canvas::Glyph::l1),
+    G_L1R1 = static_cast<int>(Canvas::Glyph::l1r1),
 };
 
 int clampi(int v, int lo, int hi) noexcept
@@ -1554,26 +1554,26 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             draw_hints(c, g, l, 4);
         else
         {
-            const int g2[] = {G_CROSS, G_SQUARE, G_L1, G_CIRCLE};
+            const int g2[] = {G_CROSS, G_SQUARE, G_L1R1, G_CIRCLE};
             const S l2[] = {S::hint_allow, S::hint_deny, S::hint_tabs, S::hint_back};
             draw_hints(c, g2, l2, 4);
         }
     }
     else if (r && r->kind == Row::seat_ask)
     {
-        const int g[] = {G_CROSS, G_SQUARE, G_L1, G_CIRCLE};
+        const int g[] = {G_CROSS, G_SQUARE, G_L1R1, G_CIRCLE};
         const S l[] = {S::vw_hint_give_seat, S::vw_hint_not_now, S::hint_tabs, S::hint_back};
         draw_hints(c, g, l, 4);
     }
     else if (r && (r->kind == Row::guest || r->kind == Row::viewer))
     {
-        const int g[] = {G_TRIANGLE, G_L1, G_CIRCLE};
+        const int g[] = {G_TRIANGLE, G_L1R1, G_CIRCLE};
         const S l[] = {r->kind == Row::viewer ? S::vw_hint_menu_host : S::hint_menu, S::hint_tabs, S::hint_back};
         draw_hints(c, g, l, 3);
     }
     else
     {
-        const int g[] = {G_CROSS, G_L1, G_CIRCLE};
+        const int g[] = {G_CROSS, G_L1R1, G_CIRCLE};
         const S l[] = {r && r->kind >= Row::sw_block && r->kind != Row::close && r->kind != Row::new_code &&
                                r->kind != Row::room_ready && r->kind != Row::room_pause_all &&
                                r->kind != Row::host_start
