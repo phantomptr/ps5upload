@@ -128,10 +128,12 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
     uint64_t overwrite = 0, insecure = 0;
     struct stat st;
     (void)unused;
-    /* The arguments are NUL-terminated by AVA1; refuse anything that is not. */
-    if (!args || n == 0 || memchr(args, '\0', n) == NULL) {
+    /* AVA1 puts a NUL after the n argument bytes (ava1_op.c), so they read as C text. An
+     * embedded NUL only shortens the JSON. ERR_PATH, not ERR_PROTOCOL: the engine reads that
+     * one as an older helper that does not know this operation. */
+    if (!args || n == 0) {
         ava1_op_message(op, "Invalid download request");
-        return AVA1_ERR_PROTOCOL;
+        return AVA1_ERR_PATH;
     }
     (void)fsj_json_u64(json, "overwrite", &overwrite);
     (void)fsj_json_u64(json, "insecure", &insecure);
