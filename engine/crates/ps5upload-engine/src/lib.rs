@@ -6449,8 +6449,23 @@ async fn serve_cached_icon(
             icon_response(bytes, &etag)
         }
         Ok(None) => (StatusCode::NOT_FOUND, "no icon").into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "no icon").into_response(),
+        Err(_) => console_unreachable_response(),
     }
+}
+
+/// `503 {ok:false, error:"console_unreachable"}`: the console or its helper did not answer, so
+/// nothing is known. A client must not keep this as a result ("no cover", "no problem"): it is a
+/// moment, and the next try may answer.
+pub(crate) fn console_unreachable_response() -> axum::response::Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({
+            "ok": false,
+            "error": "console_unreachable",
+            "message": "The PS5 or its helper did not answer. Check that it is on and the helper runs, then try again.",
+        })),
+    )
+        .into_response()
 }
 
 /// The full cover from the console, written to the cache. Ok(Some) = found; Ok(None) = every
@@ -6613,7 +6628,8 @@ async fn serve_icon_thumbnail(
                 Err(_) => (StatusCode::NOT_FOUND, "no icon").into_response(),
             }
         }
-        _ => (StatusCode::NOT_FOUND, "no icon").into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "no icon").into_response(),
+        Err(_) => console_unreachable_response(),
     }
 }
 
@@ -17979,4 +17995,36 @@ pub(crate) fn test_scratch(path: std::path::PathBuf) -> std::path::PathBuf {
     return test_tmp::remove_at_exit(path);
     #[cfg(not(test))]
     path
+}
+
+#[cfg(test)]
+mod icon_unreachable_tests {
+    use super::*;
+
+    /// A console whose helper does not answer is "can't reach it" (503), never "this game has no
+    /// cover" (404): the app then tries again instead of showing the glyph, and nothing is kept.
+    #[tokio::test]
+    async fn an_unreachable_console_is_not_a_missing_cover() {
+        // Nothing listens on port 9 here: every read is refused at once.
+        let addr = "127.0.0.1:9".to_string();
+        for thumb in [None, Some(256)] {
+            let r = serve_cached_icon(
+                addr.clone(),
+                "app",
+                "PPSA99901".into(),
+                app_icon_paths("PPSA99901"),
+                None,
+                thumb,
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{thumb:?}");
+            let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(v["error"], "console_unreachable");
+        }
+        assert!(matches!(
+            icon_cache::get(&addr, "app", "PPSA99901"),
+            icon_cache::Cached::Unknown
+        ));
+    }
 }

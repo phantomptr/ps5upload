@@ -159,6 +159,9 @@ describe("humanizePs5Error", () => {
         /Can't reach your PS5/i,
       );
     });
+    it("words the engine's console_unreachable (game check, covers) as the reachability hint", () => {
+      expect(humanizePs5Error("console_unreachable")).toBe(en.err_connect_mgmt);
+    });
     it("maps transfer-port refused → transfer hint", () => {
       expect(
         humanizePs5Error("connect to 192.168.1.5:9113: refused"),
