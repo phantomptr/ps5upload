@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.11
 
 - **A fake package can have a different name in each language (#1024).** "Name on the PS5" on Upload & Install has a new **Per language** view: one field per language the package has, labelled with the language (for example "Japanese (ja-JP)") and filled with its current name. Change any of them and press **Save names**: only the names you changed are written into the package, and every other language keeps its own. The names in all languages share the space the package has for them, so a counter shows how many bytes are left, and Save stays off, with the reason, while they don't fit (make one shorter to make room for another). Languages the package doesn't have can't be added. The one-name field works as before. Not yet tried on a PS5.
 - **The PS5's Downloads list shows the game's name and cover.** A package installed from this computer showed up there as "PPSA01234 (Base)" with a grey box. It now shows the game's own name ("Title (Update 01.08)" for an update) and its cover; from a saved server, the name only. A package already on the PS5 still shows its ID and kind, without a cover. If the PS5 does not take the name, the install goes ahead with the ID as before. Checked on a PS5 on firmware 13.60. Thanks @asylumexp01.
