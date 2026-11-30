@@ -690,8 +690,16 @@ jobs:
         env:
           RUST_TARGET: ${{ matrix.rust_target }}
         run: |
-          app="$(find "client/src-tauri/target/$RUST_TARGET/release/bundle/macos" -maxdepth 1 -name '*.app' | head -n1)"
-          [ -n "$app" ] || { echo "::error::no .app produced by tauri"; exit 1; }
+          # The app as it ships: the one inside the .dmg (the bundle targets build only the
+          # .dmg, so no .app is left under bundle/macos). Read-only, never shown in Finder.
+          bundle="client/src-tauri/target/$RUST_TARGET/release/bundle"
+          dmg="$(find "$bundle" -type f -name '*.dmg' | head -n1)"
+          [ -n "$dmg" ] || { echo "::error::no .dmg produced by tauri"; exit 1; }
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
+          trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
+          app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -n1)"
+          [ -n "$app" ] || { echo "::error::no .app inside $dmg"; exit 1; }
           scripts/release/macos-sign.sh check "$app"
 
       - name: Remove the signing keychain (macOS)
