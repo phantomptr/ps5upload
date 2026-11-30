@@ -171,6 +171,23 @@ int rtl_identify_target(const struct rtl_usb_device *d,uint16_t ver,
     else return RTL_EUNSUPPORTED;
     return 0;
 }
+const char *rtl_version_chip(uint16_t ver)
+{
+    /* PLA_TCR0's version as Linux's r8152 (r8152_get_version, rtl_ops_init) reads it. Neither it
+     * nor Realtek's own driver has a value for the RTL8156BG or BL apart from these: they take the
+     * RTL8156B's path (or, if one reports 0x7020/0x7030, the first RTL8156's). */
+    switch (ver&0x7cf0u) {
+    case 0x4c00: case 0x4c10: case 0x4800: return "RTL8152";
+    case 0x5c00: case 0x5c10: case 0x5c20: case 0x5c30: return "RTL8153";
+    case 0x6000: case 0x6010: return "RTL8153B";
+    case 0x6400: return "RTL8153C";
+    case 0x7020: case 0x7030: return "RTL8156 (the first, without the B)";
+    case 0x7400: case 0x7410: case 0x7420: return "RTL8156B";
+    case 0x1030: return "RTL8157";
+    case 0x2020: return "RTL8159";
+    default: return NULL;
+    }
+}
 int rtl_version_request(uint8_t setup[8])
 {
     static const uint8_t bytes[8]={0xc0,0x05,0x10,0xe6,0x00,0x01,0x04,0x00};

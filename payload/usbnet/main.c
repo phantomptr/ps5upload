@@ -583,8 +583,16 @@ static void run(struct adapter *a)
     g.version = version;
     pthread_mutex_unlock(&g_mu);
     if (rtl_identify_target(&device, version, &chip) != 0) {
+        /* Which chip it is, so the status names it: "adapter found but not supported". */
+        static char why[128];
+        const char *found = rtl_version_chip(version);
         say("chip version %#06x on 0bda:%04x is not supported", version, a->product);
-        set_state(USBNET_ST_UNSUPPORTED, "this adapter's chip revision is not one PS5Upload drives yet");
+        if (found)
+            snprintf(why, sizeof why, "found an %s, chip version 0x%04x; PS5Upload drives the RTL8156B, RTL8157 and RTL8159",
+                     found, version);
+        else
+            snprintf(why, sizeof why, "found chip version 0x%04x, which PS5Upload does not know yet", version);
+        set_state(USBNET_ST_UNSUPPORTED, why);
         a->unusable = 1;
         return;
     }
