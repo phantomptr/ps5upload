@@ -345,8 +345,8 @@ static void *receive_thread(void *unused)
         if (!g.done_count) refill_rx();
         pthread_mutex_unlock(&g_lock);
         deliver_frames();
-        if (!taken) {
-            if (ready > 0) {            /* a poll that stays ready must not spin */
+        if (vnd_rx_next(&ready, taken) != VND_RX_REAP) {
+            if (ready > 0) {            /* a poll that stays ready must not spin (vendor.h) */
                 t1 = perf_ticks();
                 usleep(50);
                 perf_add(&g_perf.rx_nap, perf_ticks() - t1);

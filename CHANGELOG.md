@@ -19,6 +19,7 @@ What's new in ps5upload, written for humans.
   - Messages that said a computer is needed at home now say a computer **or phone** with PS5Upload open.
 - **Phone: "Watch on my PS5".** When you open a Play Room that takes viewers on your phone, the page that sends it to your PS5 now has **Watch on my PS5** next to Play. PS5Upload Play then joins to watch. Older PS5Upload Play versions still join as a player.
 - **PS5Upload Play: a Play Room sent from your phone no longer shows "couldn't take that invite"** when a PS5Upload on your home network plays it. The PS5 joined anyway, but the phone said it failed.
+- **USB Ethernet adapter: no more pause after each batch of received data (#986).** The adapter's driver paused briefly after it had taken each batch of data from the adapter, before it waited for the next one. Measured on a PS5, that short pause really lasts about 160 µs, three times what was meant, and it came after every batch. The driver now waits for the next batch straight away and pauses only when the console keeps waking it with nothing to take. This may raise upload speed through a 5G or 10G adapter; it has not been tried with an adapter yet, so please send a bug report after a large upload.
 
 ## 13.0.9
 

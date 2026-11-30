@@ -54,6 +54,22 @@ void vnd_tx_commit(size_t len);
 void vnd_lock(void);
 void vnd_unlock(void);
 
+/* The receive thread's next step (vendor.c), after a reap that took `taken` transfers. `ready` is
+ * what the last poll answered. It naps before the next poll only when that poll said ready and the
+ * reap after it found nothing, so a poll that stays ready cannot spin. A reap that took something
+ * clears `ready`: once that burst is reaped, the thread polls straight away and wakes with the
+ * next transfer. It used to nap after every burst, and a 50 µs nap takes about 160 µs on the
+ * console (#986). */
+enum vnd_rx_next { VND_RX_REAP, VND_RX_POLL, VND_RX_NAP_POLL };
+static inline enum vnd_rx_next vnd_rx_next(int *ready, int taken)
+{
+    if (taken) {
+        *ready = 0;
+        return VND_RX_REAP;
+    }
+    return *ready > 0 ? VND_RX_NAP_POLL : VND_RX_POLL;
+}
+
 /* ---- the chip ---- */
 /* `version` is PLA_TCR0's, as rtl_version_reply gives it. */
 void vnd_regs_attach(int fd, enum rtl_chip chip, uint16_t version);
