@@ -62,8 +62,9 @@ int inst_icon_url_ok(const char *u);
 const char *inst_card_name(const inst_request_t *req);
 
 /* 1 when a refusal with `code` should be tried once more with name_hint and no cover: Sony
- * refused the call as a bad parameter and a title or a cover was in it. Titles in the content
- * name were once refused that way, so the card must never cost an install. */
+ * refused the call as a bad parameter and a title or a cover was in it. A content name of 128
+ * bytes or more is refused that way (127 accepted; FW 13.60), so the card must never cost an
+ * install. */
 int inst_card_retry_plain(uint32_t code, const inst_request_t *req);
 
 /* Reply builders. Each writes a single JSON object (no trailing newline;

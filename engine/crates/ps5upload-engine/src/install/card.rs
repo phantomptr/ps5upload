@@ -10,6 +10,8 @@ use axum::{
 use ps5upload_core::installer_client::Card;
 use ps5upload_pkg::kind::Kind;
 
+/// Sony refuses a content name of 128 bytes or more with 0x80A30003 (127 accepted; measured on
+/// FW 13.60). Daemon 1.6.4 falls back to the kind-only name then, but the cap keeps the title.
 const MAX_NAME_BYTES: usize = 120;
 const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
 
@@ -199,8 +201,9 @@ pub fn card_for_host_file(path: &Path, mut f: CardFacts, origin: Option<&str>) -
     }
 }
 
-/// Sony refuses an install link of 128 bytes or more as a bad parameter; a cover link is held
-/// to the same limit, so a long address only costs the cover.
+/// Sony takes a longer cover link than an install link (202 bytes was accepted on FW 13.60,
+/// where an install link or a content name of 128 is refused). Ours are about 70; held to 127
+/// anyway, so an unusual address costs only the cover and never a refusal.
 const MAX_ICON_URL_BYTES: usize = 127;
 const ICON_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
