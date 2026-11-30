@@ -10,7 +10,7 @@ What's new in ps5upload, written for humans.
 - **Sending another payload no longer stops the PS5Upload helper.** A payload that only mentioned "ps5upload" somewhere inside (for example a file path) was taken for the helper: the running helper was stopped for it and the PS5 had none for a couple of minutes. Only the real helper replaces the running one now.
 - **The game check and game covers say when the PS5 can't be reached.** With the helper down, "Something wrong?" said everything was fine and covers counted as "no cover". Both now say the PS5 or its helper did not answer, and a cover is tried again later.
 - **Moving into a folder that does not exist yet works.** It failed with "fs_move_device_unknown"; the folder is now made first, the same as a copy does. Never for a drive that is not plugged in.
-- **Less noise in the log while Play is set up.** On a PS5 without Hush, the check for it logged an error twice every 5 seconds. It is now a normal answer, and the check runs every 30 seconds.
+- **Less noise in the log while Play is set up.** On a PS5 without Hush, the check for it logged an error twice every 5 seconds. It is now a normal answer, and the check runs every 10 seconds instead of 5.
 - **Power records on firmware 13.60:** a run time or boot count of 0 shows as not available instead of 0.
 - **Drive sensors count the internal storage's free space the same way as the rest of the app**, without the space the PS5 keeps for itself (about 150 GB). Send the helper again after updating.
 - **The port check runs as soon as a newly sent helper answers**, instead of saying "a helper is being sent" for about 20 seconds more.

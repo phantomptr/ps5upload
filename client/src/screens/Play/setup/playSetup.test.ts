@@ -213,11 +213,11 @@ describe("Play setup", () => {
 });
 
 describe("blockersDue", () => {
-  it("looks for blockers on the first poll, then every 30 s, and always when asked", () => {
+  it("looks for blockers on the first poll, then every 10 s, and always when asked", () => {
     expect(blockersDue(1_000, 0, false)).toBe(true);
     expect(blockersDue(6_000, 1_000, false)).toBe(false);
-    expect(blockersDue(30_999, 1_000, false)).toBe(false);
-    expect(blockersDue(31_000, 1_000, false)).toBe(true);
+    expect(blockersDue(10_999, 1_000, false)).toBe(false);
+    expect(blockersDue(11_000, 1_000, false)).toBe(true);
     expect(blockersDue(6_000, 1_000, true)).toBe(true);
   });
 });
