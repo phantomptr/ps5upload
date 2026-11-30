@@ -203,7 +203,7 @@ static int l_free_space(xfs_t *fs, const char *path, uint64_t *out) {
 
 static const xfs_ops_t k_local_ops = {
     l_stat, l_opendir, l_readdir, l_closedir, l_mkdir, l_open_read, l_open_write, l_pread, l_pwrite, l_close,
-    l_rename, l_unlink, l_rmdir, l_free_space, NULL, NULL,
+    l_rename, l_unlink, l_rmdir, l_free_space, NULL, NULL, NULL, NULL, NULL, NULL,
 };
 
 void localfs_init(xfs_t *fs) {

@@ -480,7 +480,7 @@ void webui_smb_mkdir(const char *b, size_t n, uint8_t *out, int fd) {
 
 /* Settings -> "Faster copy from network shares" (webui_settings.h smb_read_ahead): set at start
  * and on every change, read by each copy as it starts. */
-static volatile int g_read_ahead;
+static volatile int g_read_ahead = 1; /* the setting's default until the settings are read */
 
 void webui_smb_set_read_ahead(int on) { __atomic_store_n(&g_read_ahead, on ? 1 : 0, __ATOMIC_RELAXED); }
 
@@ -536,8 +536,8 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     sj_kv_str(&req, 1, "src", down ? rel : src);
     sj_kv_str(&req, 1, "dest", down ? dst : rel);
     sj_fmt(&req, ",\"overwrite\":%s", overwrite ? "true" : "false");
-    /* A copy from a share reads ahead only when Settings says so (#1017); off, the request is
-     * exactly as before. */
+    /* A copy from a share reads ahead unless Settings turned it off (#1017); off, the request is
+     * exactly as before 13.0.9 (no key: the daemon copies one read at a time). */
     read_ahead = down && webui_smb_read_ahead();
     if (read_ahead) sj_raw(&req, ",\"read_ahead\":true");
     fprintf(stderr, "[smb] copy %s %s share %s%s\n", down ? "from" : "to", s->host, s->share,
