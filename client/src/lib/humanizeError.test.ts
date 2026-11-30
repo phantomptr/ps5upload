@@ -18,6 +18,51 @@ describe("humanizePs5Error", () => {
     ).toBe(en.err_link_changed);
   });
 
+  it("says which folder macOS is holding behind its dialog, and to click Allow (#1022)", () => {
+    // The engine's 403 when the first read waited past its patience (local_access.rs).
+    const m = humanizePs5Error(
+      "engine HTTP 403: PS5Upload is still waiting to read your Documents folder (/Users/me/Documents/game). macOS is probably asking … (mac_folder_access_waiting:Documents)",
+    );
+    expect(m).toBe(en.err_mac_folder_waiting.replace("{folder}", en.err_mac_place_documents));
+    expect(m).toContain("hidden behind other windows");
+    expect(m).toContain("click Allow");
+  });
+
+  it("says where in System Settings to allow a folder macOS refused (#1022)", () => {
+    const want = (place: string, sw: string) =>
+      en.err_mac_folder_denied.replace("{folder}", place).replace("{switch}", sw);
+    // The engine's own sentence, by its token.
+    expect(humanizePs5Error("engine HTTP 403: macOS is not letting … (mac_folder_access_denied:Desktop)")).toBe(
+      want(en.err_mac_place_desktop, en.err_mac_switch_desktop),
+    );
+    // A refusal mid-transfer, as the OS words it (EPERM and EACCES).
+    expect(
+      humanizePs5Error("open /Users/me/Downloads/game/eboot.bin: Operation not permitted (os error 1)"),
+    ).toBe(want(en.err_mac_place_downloads, en.err_mac_switch_downloads));
+    expect(humanizePs5Error("read_dir /Users/me/Documents: Permission denied (os error 13)")).toBe(
+      want(en.err_mac_place_documents, en.err_mac_switch_documents),
+    );
+    expect(humanizePs5Error("cannot read source /Volumes/NAS/games/x.pkg: Operation not permitted (os error 1)")).toBe(
+      want(en.err_mac_place_volumes, en.err_mac_switch_volumes),
+    );
+    expect(want(en.err_mac_place_documents, en.err_mac_switch_documents)).toContain(
+      "Privacy & Security › Files and Folders, turn on Documents Folder under PS5Upload",
+    );
+  });
+
+  it("leaves permission errors outside macOS's guarded folders alone", () => {
+    // The console's own paths, and a folder of the home that macOS does not guard.
+    const ps5 = "open /mnt/usb0/game/x: Permission denied (os error 13)";
+    expect(humanizePs5Error(ps5)).not.toBe(
+      en.err_mac_folder_denied.replace("{folder}", en.err_mac_place_volumes).replace("{switch}", en.err_mac_switch_volumes),
+    );
+    expect(humanizePs5Error("open /Users/me/Games/x: Permission denied (os error 13)")).not.toContain("System Settings");
+    // A guarded folder's name, but no refusal.
+    expect(humanizePs5Error("source directory not found or not a directory: /Users/me/Documents/x")).not.toContain(
+      "System Settings",
+    );
+  });
+
   it("says in words why a folder's title ID is not put on the home screen", () => {
     // The helper's codes (install_guard.h) reached the user as they are.
     expect(humanizePs5Error("engine HTTP 502: register_system_title")).toBe(en.err_register_system_title);
@@ -113,6 +158,9 @@ describe("humanizePs5Error", () => {
       expect(humanizePs5Error("connect to 192.168.1.5:9120: refused")).toMatch(
         /Can't reach your PS5/i,
       );
+    });
+    it("words the engine's console_unreachable (game check, covers) as the reachability hint", () => {
+      expect(humanizePs5Error("console_unreachable")).toBe(en.err_connect_mgmt);
     });
     it("maps transfer-port refused → transfer hint", () => {
       expect(

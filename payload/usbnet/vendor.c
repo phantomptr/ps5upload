@@ -18,6 +18,7 @@
  * since a host controller halts an endpoint on a transaction error as it does on a
  * stall. If they keep failing the adapter counts as lost. */
 #include "adapter.h"
+#include "perf.h"
 #include "usbn_log.h"
 #include "vendor.h"
 
@@ -198,6 +199,7 @@ static void finish_tx(int i, unsigned status)
         if (g.tx_failed_run) say("bulk OUT works again after %u failures", g.tx_failed_run);
         g.tx_failed_run = 0;
         g.tx_done++;
+        perf_add(&g_perf.tx_xfers, 1);
     }
     t->busy = 0;
     t->frames = 0;
@@ -240,6 +242,12 @@ static int reap(void)
                 note_error(ERR_COMPLETE, code);
                 if (dead_errno(code)) lose("USB_FS_COMPLETE errno", code);
             }
+            /* Every receive transfer came back and none is waiting: until the receive thread
+             * re-arms one, the chip has nowhere to put what arrives (perf.h). */
+            if (taken) {
+                if (g.rx_pending == 0 && g.done_count) perf_add(&g_perf.ring_empty, 1);
+                perf_max(&g_perf.batch_max, (uint64_t)taken);
+            }
             return taken;
         }
         taken++;
@@ -278,7 +286,15 @@ static void deliver_transfer(int i, size_t len)
         g_frames[k].len = g_views[k].len;
         g_frames[k].csum = g_rx_csum ? rtl_rx_csum(g_chip, &g_views[k]) : 0;
     }
-    if (count) g.hooks.frames(g_frames, (int)count);
+    perf_add(&g_perf.xfers, 1);
+    perf_add(&g_perf.xfer_bytes, len);
+    perf_add(&g_perf.xfer_frames, count);
+    if (count) {
+        uint64_t t0 = perf_ticks();
+
+        g.hooks.frames(g_frames, (int)count);
+        perf_add(&g_perf.rx_lwip, perf_ticks() - t0);
+    }
 }
 
 static void deliver_frames(void)
@@ -313,10 +329,12 @@ static void refill_rx(void)
 static void *receive_thread(void *unused)
 {
     int ready = 0;
+    uint64_t t0 = perf_ticks();
 
     (void)unused;
     for (;;) {
         int taken;
+        uint64_t t1;
 
         pthread_mutex_lock(&g_lock);
         if (g.stop || g.gone) {
@@ -327,9 +345,20 @@ static void *receive_thread(void *unused)
         if (!g.done_count) refill_rx();
         pthread_mutex_unlock(&g_lock);
         deliver_frames();
-        if (taken) continue;
-        if (ready > 0) usleep(50);      /* a poll that stays ready must not spin */
-        ready = wait_for_completion(POLL_MS);
+        if (vnd_rx_next(&ready, taken) != VND_RX_REAP) {
+            if (ready > 0) {            /* a poll that stays ready must not spin (vendor.h) */
+                t1 = perf_ticks();
+                usleep(50);
+                perf_add(&g_perf.rx_nap, perf_ticks() - t1);
+                perf_add(&g_perf.naps, 1);
+            }
+            t1 = perf_ticks();
+            ready = wait_for_completion(POLL_MS);
+            perf_add(&g_perf.rx_poll, perf_ticks() - t1);
+        }
+        t1 = perf_ticks();
+        perf_add(&g_perf.rx_loop, t1 - t0);
+        t0 = t1;
     }
 }
 
@@ -496,6 +525,7 @@ static size_t next_header(const struct tx_transfer *t)
 uint8_t *vnd_tx_reserve(void)
 {
     long long deadline = now_ns() + RESERVE_TIMEOUT_MS * 1000000LL;
+    uint64_t waited = 0;
 
     pthread_mutex_lock(&g_lock);
     for (;;) {
@@ -511,15 +541,25 @@ uint8_t *vnd_tx_reserve(void)
         if (g.fill >= 0) {
             size_t header = next_header(&g.tx[g.fill]);
 
-            if (header + g_tx_header + g_frame_max <= (size_t)g.set.tx_bytes)
+            if (header + g_tx_header + g_frame_max <= (size_t)g.set.tx_bytes) {
+                if (waited) {
+                    perf_add(&g_perf.tx_wait, perf_ticks() - waited);
+                    perf_add(&g_perf.tx_waits, 1);
+                }
                 return g_tx_data[g.fill] + header + g_tx_header;  /* the commit unlocks */
+            }
         }
+        if (!waited) waited = perf_ticks();
         if (now_ns() >= deadline) break;
         if (!reap()) {
             pthread_mutex_unlock(&g_lock);
             wait_for_completion(1);
             pthread_mutex_lock(&g_lock);
         }
+    }
+    if (waited) {
+        perf_add(&g_perf.tx_wait, perf_ticks() - waited);
+        perf_add(&g_perf.tx_waits, 1);
     }
     pthread_mutex_unlock(&g_lock);
     return NULL;

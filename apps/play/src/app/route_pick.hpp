@@ -30,8 +30,10 @@ bool route_bridge(const char *bridge_addr, std::uint16_t bridge_port, const char
 // This home's PS5Upload, for the bridge: an engine discovery found on this console's own network
 // (not one over Tailscale, and not the helper's forward), one that says 13.0.0 or later first.
 // An older one is still given (it answers /api/join/bridge with 404, which the join says plainly).
+// `name` (optional): what it calls itself on the network (its address when it says no name).
 // False: none on this network.
-bool own_engine(const net::Answer *found, int n_found, char *addr, std::size_t cap, std::uint16_t *port) noexcept;
+bool own_engine(const net::Answer *found, int n_found, char *addr, std::size_t cap, std::uint16_t *port,
+                char *name = nullptr, std::size_t name_cap = 0) noexcept;
 
 // The ways for a join the app was handed (an invite from the phone or a host, or Play again with a
 // remembered host; docs/ROUTES.md §6), appended to out[n..cap): the host's own address when there

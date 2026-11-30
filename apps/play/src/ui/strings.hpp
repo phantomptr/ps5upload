@@ -30,7 +30,7 @@ namespace play::ui
     X(hint_phone, "Phone code")                                                                                 \
     X(inv_got, "%s sent you an invite.")                                                                        \
     X(inv_unreachable, "This PS5 can't reach %s's game. It needs to be on this network or on Tailscale.")       \
-    X(inv_bridge_need, "To play %s's game over the internet, this PS5 needs PS5Upload 13.0.0 or later open on a computer on your home network, with \"PS5Upload Play can find this computer\" on in PS5Upload › Settings › App › Play Room.") \
+    X(inv_bridge_need, "To play %s's game over the internet, this PS5 needs PS5Upload 13.0.0 or later open on a computer or phone on your home network, with \"PS5Upload Play can find this computer\" on in PS5Upload › Settings › App › Play Room.") \
     X(why_friend, "Your friend's PS5Upload doesn't remember this PS5 any more. Join once with a code, then Play again works.") \
     X(hint_choose, "Choose")                                                                                    \
     X(hint_back, "Back")                                                                                        \
@@ -263,7 +263,7 @@ namespace play::ui
     X(rooms_more, "More rooms") \
     X(friends_none, "None of the people you've played with has a room open.") \
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \
-    X(rooms_need_home, "To join rooms over the internet, keep PS5Upload open on a computer at home.") \
+    X(rooms_need_home, "To join rooms over the internet, keep PS5Upload open on a computer or phone at home.") \
     X(rooms_is_full, "The room is full.") \
     X(rooms_update, "Needs PS5Upload %s or newer. Update PS5Upload Play in PS5Upload or ProsperoStore.") \
     X(rooms_no_ps5, "This host doesn't take guests on a PS5 yet.") \
@@ -309,6 +309,7 @@ namespace play::ui
     X(flt_game, "Game") \
     X(flt_game_any, "Any game") \
     X(flt_clear, "Clear filters") \
+    X(flt_watch, "Can watch") \
     X(kb_title_pw, "Password for %s") \
     X(kb_title_name, "Your name") \
     X(kb_title_chat, "Say something") \
@@ -590,7 +591,48 @@ namespace play::ui
     X(vw_state_asks_seat, "Asks for a seat") \
     X(vw_hint_give_seat, "Give a seat") \
     X(vw_hint_not_now, "Not now") \
-    X(host_said_no, "PS5Upload didn't do that (%s).")
+    X(vw_why_old, "Your friend's PS5Upload is too old for watching. Join to play instead.") \
+    X(vw_seat_ask, "Ask for a seat") \
+    X(vw_seat_asked, "Asked. Your friend sees it.") \
+    X(vw_seat_none, "No seat free") \
+    X(vw_seat_wait, "Ask again in %d s") \
+    X(vw_seat_not_now, "Your friend said not now. You can ask again later.") \
+    X(reach_here, "Works from here") \
+    X(reach_through, "Through %s") \
+    X(reach_home, "Needs PS5Upload at home") \
+    X(reach_footer, "Internet: %s") \
+    X(code_watch, "Watch only") \
+    X(host_said_no, "PS5Upload didn't do that (%s).") \
+    X(hs_title, "Host a room") \
+    X(hs_row_sub, "Start Remote Play and open your room from here") \
+    X(hs_idle, "Not streaming. Host a room starts Remote Play on %s for you.") \
+    X(hs_who, "Who can join") \
+    X(hs_who_code, "Anyone with the code") \
+    X(hs_players, "Friends who play") \
+    X(hs_pw_kept, "The one you set before") \
+    X(hs_pw_set, "Set") \
+    X(hs_user, "Remote Play signs in as") \
+    X(hs_start_rp, "Start Remote Play on %s and open the room") \
+    X(hs_start, "Open the room") \
+    X(hs_same_user, "%s is playing on this PS5. If Remote Play signs in as the same user, using a controller here ends the stream (the PS5's own rule). Pick another user for Remote Play above.") \
+    X(hs_same_user_none, "%s is playing on this PS5, and Remote Play would sign in as the same user, so using a controller here would end the stream (the PS5's own rule). To play here too, pair a second PS5 user in PS5Upload, or play on the PS5 as another user.") \
+    X(hs_viewers_trust, "A viewer sees everything on your PS5's screen, including the home screen and messages. Only let in people you trust.") \
+    X(hs_starting, "Starting Remote Play on %s…") \
+    X(hs_passcode, "Remote Play asks for the PS5 user's passcode. Type it in PS5Upload on %s.") \
+    X(hs_opening, "Opening the room…") \
+    X(hs_open, "Your room is open.") \
+    X(hs_err_not_paired, "Remote Play isn't set up for this PS5 in PS5Upload on %s. Pair it there first.") \
+    X(hs_err_no_user, "That PS5 user isn't paired for Remote Play in PS5Upload.") \
+    X(hs_err_busy_other, "PS5Upload on %s is streaming another PS5. Stop that stream first.") \
+    X(hs_err_busy_user, "Remote Play already runs on this PS5 as another user. Stop it in PS5Upload first.") \
+    X(hs_err_busy, "The PS5 is still finishing the last stream. Try again in a moment.") \
+    X(hs_err_in_use, "Another device is using Remote Play on this PS5.") \
+    X(hs_err_asleep, "The PS5 is in rest mode.") \
+    X(hs_err_rp_off, "Remote Play is off on this PS5. Turn it on in the Remote Play tab.") \
+    X(hs_err_anywhere, "Friends and Public rooms need invites that work anywhere. Turn that on in the This PS5 tab, or pick Anyone with the code.") \
+    X(hs_err_timeout, "Remote Play didn't start in time. Look at PS5Upload on %s.") \
+    X(hs_err_helper, "The room didn't open: the PS5's helper isn't answering. Send it again from PS5Upload.") \
+    X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.")
 
 enum class S : int
 {

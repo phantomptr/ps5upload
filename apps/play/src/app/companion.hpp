@@ -149,6 +149,16 @@ struct CompanionDoc
     int max_guests = 3;
     // around
     bool rp_paired = false;
+    // The PS5 users Remote Play is paired as on that PS5Upload (names only; `chosen`: the one a
+    // start uses), and whether it takes the `host` intent (13.0.10: Remote Play and the room
+    // started from the TV). An older PS5Upload says neither.
+    struct RpUser
+    {
+        char name[48] = {};
+        bool chosen = false;
+    } rp_users[4];
+    int n_rp_users = 0;
+    bool can_host = false;
     int helper_present = -1; // -1 unknown, 0 no, 1 yes
     char keep_awake[16] = {};
 };
@@ -172,6 +182,15 @@ struct CompanionView
     char auth[16] = {}; // "invalid", "other_console", "revoked" (the token stopped working)
     char last_error[32] = {}; // the last intent's error
     std::uint64_t last_error_us = 0; // when it came (the TV says it for a few seconds)
+    // Hosting from the couch (the `host` intent): how far it got. `stage`: "" nothing asked,
+    // "asked" (sent), "starting" (Remote Play), "passcode" (the PS5 user's passcode, typed in
+    // PS5Upload), "room" (opening it), "open", or "failed" with `error` (the engine's word).
+    struct Hosting
+    {
+        std::uint32_t req = 0;
+        char stage[12] = {};
+        char error[32] = {};
+    } hosting;
     CompanionDoc doc;
 };
 
@@ -246,6 +265,10 @@ class Companion
     bool kick_viewer(long long viewer, const char *block) noexcept; // block: "room", "always" or null
     bool mute_viewer(long long viewer, bool voice, bool chat) noexcept;
     bool seat_ask_no(long long viewer) noexcept; // "not now" to their ask for a seat
+    // Host a room from the couch (13.0.10): `body` from host_start::intent. Sent only to a
+    // PS5Upload that takes it (the doc's `can_host`); the view's `hosting` follows it.
+    bool host_start(const char *body, std::size_t len) noexcept;
+    void host_forget() noexcept; // the view's `hosting` back to nothing asked
 
   private:
     // What one start() asked for. `next_` is the owner's (under lock_); the thread works on its
@@ -267,7 +290,7 @@ class Companion
     void handle(const char *t, std::size_t n) noexcept;
     bool intent(const char *body) noexcept;
     bool viewer_intent(const char *body, std::size_t len) noexcept;
-    bool send_intent(const char *body) noexcept;
+    bool send_intent(const char *body, std::uint32_t req = 0) noexcept; // req 0: the next one
     bool send_app_state(bool foreground, const char *version) noexcept;
     // The thread's: wanted, and still the session it was started for.
     bool live() const noexcept

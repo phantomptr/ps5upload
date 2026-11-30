@@ -1549,6 +1549,11 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/webui_http.c $(PAYLOAD_DIR)/usbnet/rtl.c $(PAYLOAD_DIR)/usbnet/ncm.c $(PAYLOAD_DIR)/usbnet/link.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-selftest
 	@echo "✓ adapter IDs, descriptors, bulk aggregates, large frames, checksum flags, the link debounce and Minion's PROXY line"
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-usbnet-perf-selftest $(PAYLOAD_DIR)/tests/usbnet_perf_selftest.c \
+		$(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/src/usbnet_util.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-perf-selftest
+	@echo "✓ where an upload's time goes in the adapter's daemon: shares, the status's figures as the helper passes them on, the log line (#986)"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Dioctl=usbn_test_ioctl \
 		-Dusleep=usbn_test_usleep -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest $(PAYLOAD_DIR)/tests/usbnet_regs_selftest.c \

@@ -117,6 +117,7 @@ struct GuestEvent
         name_taken, // {"name_taken": {"suggest": "Sam (2)"}}
         role,       // {"role": {"role", "player", "was"}}: the host moved this guest (seat <-> watching)
         viewer,     // {"viewer": {"paused", "why", "talk"}}: a viewer's picture paused or back
+        seat_ask,   // {"seat_ask": {"ok", "shown_s" | "why", "retry_s"}}: the answer to Guest::ask_seat()
     } type = none;
     char why[24] = {};      // refused / waiting / bye
     char token[80] = {};    // joined
@@ -153,12 +154,22 @@ struct GuestEvent
     bool has_viewer = false, v_paused = false, v_talk = false;
     char v_why[8] = {};
     bool cap_viewers = false;
+    // A viewer's ask for a seat (13.0.10). status: the viewer's block says `asked_seat` (the host
+    // still sees the ask; has_asked_seat: it was said). seat_ask: the answer (sa_retry_s -1: not
+    // said).
+    bool has_asked_seat = false, v_asked_seat = false;
+    bool sa_ok = false;
+    int sa_shown_s = 0, sa_retry_s = -1;
+    char sa_why[12] = {};
     // pong
     double pong_t = 0;
     bool has_engine_us = false;
     double engine_us = 0;
 };
 bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept;
+
+// A viewer asks the host for a seat: `{"seat_ask":true}` (engine join.rs `Party::seat_ask`).
+std::size_t seat_ask(char *out, std::size_t cap) noexcept;
 
 // Plain words for the host's answers (i18n string ids live in ui/strings.hpp).
 const char *refusal_key(const char *why) noexcept;

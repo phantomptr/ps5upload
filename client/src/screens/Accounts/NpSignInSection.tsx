@@ -246,7 +246,7 @@ export function NpSignInSection({
             tr(
               "profile.np.payload_crashed",
               { what },
-              "The sign-in payload (np-fake-signin) crashed on this PS5 ({what}), so nothing was signed in. What you can try: run it with only one kernel patcher loaded on the PS5, or restart the PS5, run your jailbreak and try again. If it crashes again, save a report on the Bug Report page.",
+              "The sign-in payload (np-fake-signin) crashed on this PS5 ({what}), so nothing was signed in. Make sure the file is the latest PS5 build from its project page (not the PS4 build or an older copy), then restart the PS5, run your jailbreak and try again. If it crashes again, save a report on the Bug Report page.",
             ),
           );
           onChanged?.();

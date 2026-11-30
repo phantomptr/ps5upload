@@ -785,6 +785,22 @@ pub(crate) fn rp_paired(host: &str) -> bool {
     rp_keys_for(host, None).is_ok()
 }
 
+/// The PS5 users `host` is paired as here, by name only (`[{name, chosen}]`, as `rp_users` in
+/// `GET /api/consoles`): PS5Upload Play offers another one than the user playing on the couch.
+pub(crate) fn rp_users_brief(host: &str) -> Value {
+    migrate();
+    lock_keys()
+        .get(host)
+        .map(users_view)
+        .unwrap_or_else(|| json!([]))
+}
+
+/// Forgets `host`'s keys, for other modules' tests (they pair with [`remember_pairing`]).
+#[cfg(test)]
+pub(crate) fn test_forget_keys(host: &str) {
+    lock_keys().set(host, Creds::default());
+}
+
 // ── For the rest of the engine ──────────────────────────────────────────────────────────────────
 
 /// What a route was given to name a console: a console's id or name on the list means its address;

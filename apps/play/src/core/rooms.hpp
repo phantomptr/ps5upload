@@ -113,11 +113,12 @@ struct Filter
     bool nopw = false;   // No password
     bool myver = true;   // Works with my version (and takes PS5 app guests)
     bool near = false;   // Near me (expected round trip within Playable)
+    bool watch = false;  // Can watch: a free viewer's place (applied here; the hub has no such filter)
     char lang[8] = {};   // "" = any
     char game[72] = {};  // a title (or part of it) or a title id; "" = any
     bool any() const noexcept
     {
-        return space || nopw || !myver || near || lang[0] || game[0];
+        return space || nopw || !myver || near || watch || lang[0] || game[0];
     }
 };
 // Can this app join it at all (protocol window, PS5 app guests welcome)?
@@ -157,6 +158,28 @@ struct Doors
 Doors doors(const Card &c) noexcept;
 // The door for what the person picked: watching when they asked for it and it is offered.
 Door door_for(const Doors &d, bool picked_watch) noexcept;
+
+// How this PS5 gets to a card's room (13.0.10), for the badge on the card and the Join list's
+// "Internet:" chip. The app has no WebRTC of its own: a game on this network is reached straight
+// ("Works from here"); a room on the hub (public, a friend's) only through a PS5Upload on this home
+// network, a computer or a phone, that plays it for this PS5 (the bridge, docs/ROUTES.md §6):
+// "Through <its name>", or "Needs PS5Upload at home" when discovery found none. A pushed invite
+// ("Shared with you") can name the host's own addresses: nothing is said until it is tried.
+// The card's `net` (how open the host's router is) is not used: it says nothing about whether
+// this home's PS5Upload gets through, so it can't make a badge more true.
+enum class Reach : std::uint8_t
+{
+    unknown, // no badge
+    here,
+    through,
+    home,
+};
+Reach reach_of(const Card &c, bool home_engine) noexcept;
+// The chip under the list: rooms over the internet go through this home's PS5Upload, or need one.
+inline Reach internet_reach(bool home_engine) noexcept
+{
+    return home_engine ? Reach::through : Reach::home;
+}
 
 // The host engine's preview (the design's 6.4), what Details shows.
 struct Preview

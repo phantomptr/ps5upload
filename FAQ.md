@@ -3060,7 +3060,18 @@ Firmware notes:
   it means, and how far the console got: refused before downloading anything (the package
   itself), stopped part-way (the connection), or refused after downloading it all (free space,
   or the content failed the PS5's checks). No code at all? Check the PS5's Notifications.
-- **`0x80B21104`.** The PS5's installer would not accept this particular
+- **`0x80B21104`.** Check free space first. The PS5 installs games to the
+  drive set in its own **Settings › Storage › Installation location**, not to
+  the drive with the most room, and it answers `0x80B21104` when that drive is
+  too full: a large game failed this way with an M.2 drive short of space and
+  509 GB free on internal storage. Free space on that drive, or set the
+  installation location to a drive with room, then install again. A big game
+  needs about 1.2 times its package size free there (players report 260 GB+ for
+  a 216 GB package). The app checks every drive a game can install to before an
+  install and after this error, and names a drive that looks too small; it
+  cannot read the PS5's setting, so check which drive it is.
+
+  With enough space, the PS5's installer would not accept this particular
   package; other packages install on the same console. Reported with recent
   PS5 games on older firmware (a 2026 game on FW 9.60). It is not the
   package's "required firmware" field: in our test a package demanding FW 14.00
@@ -3296,6 +3307,15 @@ if you hear the sound twice.
 **Go live** works the same way: it sends the Remote Play stream to the site, so it is under the
 same rule. To stream while you play on the console, start Play as the second user as above, then
 press **Stream** › **Go live**.
+
+**Q: I share the PS5Upload window on Discord, but my friends don't hear the game.**
+On Windows, the app's sound comes from a helper process that draws the app, not from the PS5Upload
+window itself, so a window share on Discord may send only the picture. Three ways that work:
+
+- Share your **whole screen** on Discord instead of the window: that sends the computer's sound.
+- Let friends watch through PS5Upload: open a **Play Room** and let them join as **viewers**. They
+  get the picture and the game's sound straight from you, in their browser, phone or PS5.
+- Use **Stream** › **Go live** to send the stream, sound included, to a streaming site.
 
 **Q: Part of the Play picture is cut off, or it looks stretched.**
 **Picture size** decides how the picture fits the screen: **Fit** shows the whole picture with black bars where the shapes differ (the default), **Fill** fills the screen and crops the edges, **Stretch** stretches the picture to the whole screen. It shows in full screen: on the page the picture's box is the picture's own shape, so all three look the same there. **Fit** never cuts anything off: like a video player, the whole picture always shows, with black bars at the sides or top and bottom when the shapes differ. On a 16:9 screen (the picture's own shape) all three look the same. Change it in full screen without leaving it: the **Picture size** menu on the bar (desktop), or the Fit / Fill / Stretch row in the **⋯** menu (phones). It's also in Play › Settings, and it applies at once. Before 9.2.0, the Windows app could show the picture enlarged with its right and bottom cut off (#538); update to fix it.

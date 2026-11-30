@@ -214,6 +214,12 @@ pub async fn start(
     if let Some(r) = gate(&peer, &headers) {
         return r;
     }
+    start_checked(b).await
+}
+
+/// The start itself, once the caller is let in: the route from this computer, or PS5Upload Play's
+/// `host` intent for its own console ([`start_for_couch`]).
+async fn start_checked(b: StartBody) -> Response {
     let host = crate::console_addr(&crate::consoles_api::resolve(&b.host));
     if host.is_empty() {
         return fail(StatusCode::BAD_REQUEST, "bad_request", "host is required");
@@ -375,6 +381,110 @@ pub async fn start(
         "user": live.user_name(),
     }))
     .into_response()
+}
+
+/// A start for PS5Upload Play's `host` intent (play_app.rs): the session it started or joined.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CouchStart {
+    pub(crate) session: u64,
+    /// Started now (false: one already ran for that console, and was joined).
+    pub(crate) started: bool,
+    /// The paired PS5 user it signs in (None: keys typed in by hand, no name known).
+    pub(crate) user: Option<String>,
+}
+
+/// How long a session started for the couch waits for a use with nothing holding it (the most a
+/// start may ask for): Play Together holds it from the moment the room opens.
+const COUCH_KEEP_ALIVE_S: u64 = 600;
+
+/// Starts Remote Play for `host` with no page anywhere, for PS5Upload Play on that very console
+/// (the app's token already scopes it to its console, so the local-only gate of
+/// `POST /api/ps5/rp/start` does not apply). As the route, with the default picture and `user`
+/// (a paired user's name) or the chosen user. A session it started has its picture off here
+/// (nobody watches it on this device), so Play Together holds it while the room needs it
+/// ([`Live::held_without_page`]); a session that already ran is joined as it is. Err: the route's
+/// error code (`no_credentials`, `no_such_user`, `busy_other`, `busy_user`, `busy`, `bad_request`)
+/// and its answer.
+pub(crate) async fn start_for_couch(
+    host: &str,
+    user: Option<&str>,
+) -> Result<CouchStart, (String, Value)> {
+    let b: StartBody = serde_json::from_value(json!({
+        "host": host,
+        "user": user,
+        "keep_alive_s": COUCH_KEEP_ALIVE_S,
+    }))
+    .map_err(|_| ("bad_request".to_string(), Value::Null))?;
+    let r = start_checked(b).await;
+    let ok = r.status().is_success();
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 16)
+        .await
+        .unwrap_or_default();
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if !ok {
+        let code = v["error"].as_str().unwrap_or("start_failed").to_string();
+        return Err((code, v));
+    }
+    let session = v["session"].as_u64().unwrap_or(0);
+    let started = v["started"].as_bool().unwrap_or(false);
+    if started {
+        if let Some(l) = super::live().filter(|l| l.session == session) {
+            l.set_picture(false);
+        }
+    }
+    Ok(CouchStart {
+        session,
+        started,
+        user: v["user"].as_str().map(str::to_string),
+    })
+}
+
+/// Where a session started for the couch is (polled by play_app.rs while the TV shows it).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CouchProgress {
+    /// Connecting, waking the console, signing the user in.
+    Starting,
+    /// The console asks for the PS5 user's sign-in passcode (typed in PS5Upload).
+    Passcode,
+    /// The first picture came: the stream runs.
+    Playing,
+    /// It ended before it ran: the end's `code` (`asleep`, `rp_off`, `in_use`, `busy`, …), or
+    /// "ended".
+    Ended(String),
+}
+
+/// Ends session `session` on `host`, a couch start that came to nothing (no picture in time, or
+/// the room did not open): the console's one Remote Play slot is not held for nobody. Only the
+/// session [`start_for_couch`] started (never one a page or a script runs).
+pub(crate) fn stop_couch(host: &str, session: u64) {
+    if API_SESSION.load(Ordering::Relaxed) != session {
+        return;
+    }
+    if let Some(l) = super::live().filter(|l| l.session == session && same_console(&l.host, host)) {
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: stopped: the room from the couch did not open (session {session})",
+            l.host
+        );
+        l.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How session `session` on `host` is doing now.
+pub(crate) fn couch_progress(host: &str, session: u64) -> CouchProgress {
+    match super::live().filter(|l| l.session == session && same_console(&l.host, host)) {
+        Some(l) if l.playing.load(Ordering::Relaxed) => CouchProgress::Playing,
+        Some(l) if l.passcode_ask.lock().map(|g| g.is_some()).unwrap_or(false) => {
+            CouchProgress::Passcode
+        }
+        Some(l) if !l.stop.load(Ordering::Relaxed) => CouchProgress::Starting,
+        _ => CouchProgress::Ended(
+            last_end()
+                .and_then(|e| e.get("code").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| "ended".to_string()),
+        ),
+    }
 }
 
 fn same_console(a: &str, b: &str) -> bool {
@@ -973,6 +1083,32 @@ mod tests {
         assert!(live.alone_since.lock().unwrap().unwrap().elapsed() >= Duration::from_secs(30));
         let _ = super::super::current(local, ask(None)).await;
         assert!(live.alone_since.lock().unwrap().unwrap().elapsed() < Duration::from_secs(5));
+        *LIVE.lock().unwrap() = None;
+    }
+
+    /// A couch start that came to nothing ends its own session, never one a page runs, nor one on
+    /// another console.
+    #[tokio::test]
+    async fn a_couch_start_that_came_to_nothing_ends_only_its_own_session() {
+        let _g = super::super::LIVE_TEST_LOCK.lock().await;
+        let live = std::sync::Arc::new(session());
+        *LIVE.lock().unwrap() = Some(live.clone());
+        API_SESSION.store(live.session.wrapping_add(1), Ordering::Relaxed);
+        stop_couch("10.0.0.9", live.session);
+        assert!(!live.stop.load(Ordering::Relaxed), "a page's session");
+        API_SESSION.store(live.session, Ordering::Relaxed);
+        stop_couch("10.0.0.8", live.session);
+        assert!(!live.stop.load(Ordering::Relaxed), "another console");
+        assert_eq!(
+            couch_progress("10.0.0.9", live.session),
+            CouchProgress::Starting
+        );
+        stop_couch("10.0.0.9", live.session);
+        assert!(live.stop.load(Ordering::Relaxed));
+        assert!(matches!(
+            couch_progress("10.0.0.9", live.session),
+            CouchProgress::Ended(_)
+        ));
         *LIVE.lock().unwrap() = None;
     }
 

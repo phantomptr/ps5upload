@@ -78,11 +78,11 @@ JoinExtras App::default_extras() const noexcept
     return x;
 }
 
-bool App::own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port) noexcept
+bool App::own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port, char *name, std::size_t name_cap) noexcept
 {
     pthread_mutex_lock(&disc_lock_);
-    const bool ok = fake_.on ? own_engine(fake_.answers, fake_.found, addr, cap, port)
-                             : own_engine(found_, n_found_, addr, cap, port);
+    const bool ok = fake_.on ? own_engine(fake_.answers, fake_.found, addr, cap, port, name, name_cap)
+                             : own_engine(found_, n_found_, addr, cap, port, name, name_cap);
     pthread_mutex_unlock(&disc_lock_);
     return ok;
 }
@@ -206,8 +206,18 @@ void App::join_invite(const invite::Invite &inv) noexcept
         k.proto = rooms::kProto;
         k.cap_ps5app = true; // the link came from a page that plays rooms with this app
         k.cap_knock = true;
-        log("app: a room handed over from the phone");
-        choose_card(k);
+        // "Watch on my PS5": only for a room whose card said it takes viewers (the link's `watch`);
+        // how many watch is not in the link, so one free place is assumed and the host's engine
+        // says "full" when there is none.
+        const bool watch = inv.viewer && inv.watch_ok;
+        if (watch)
+        {
+            k.cap_viewers = true;
+            k.v_in = 0;
+            k.v_max = 1;
+        }
+        log("app: a room handed over from the phone%s", watch ? ", to watch" : inv.viewer ? " (to watch, but the link doesn't say the room takes viewers: as a player)" : "");
+        choose_card(k, watch);
         return;
     }
     const char *who = inv.name[0] ? inv.name : tr(S::host_friend);
@@ -232,6 +242,9 @@ void App::join_invite(const invite::Invite &inv) noexcept
     target_ = JoinTarget{};
     JoinExtras x = default_extras();
     std::snprintf(x.invite, sizeof x.invite, "%s", inv.key);
+    // "Watch on my PS5" with an invite: asks to watch (an engine from before viewers seats a
+    // player; the guest then leaves and says so, guest.cpp).
+    x.viewer = inv.viewer;
     if (inv.n_routes)
     {
         const invite::Route &r = inv.routes[0];

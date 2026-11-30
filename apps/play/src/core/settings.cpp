@@ -174,12 +174,16 @@ std::size_t Settings::write(char *out, std::size_t cap) const noexcept
     add("welcome=%d\n", welcome_done ? 1 : 0);
     add("rooms_intro=%d\n", rooms_intro ? 1 : 0);
     add("public_ok=%d\n", public_ok ? 1 : 0);
+    if (viewers_note)
+        add("viewers_note=1\n");
     add("talk_open=%d\n", talk_open ? 1 : 0);
     add("duck=%d\n", duck);
     add("show_chat=%d\n", show_chat ? 1 : 0);
     add("hide_rude=%d\n", hide_rude);
     add("sort=%s\n", sort);
     add("filter=%d|%d|%d|%d|%s\n", f_space ? 1 : 0, f_nopw ? 1 : 0, f_myver ? 1 : 0, f_near ? 1 : 0, f_lang);
+    if (f_watch)
+        add("filter_watch=1\n");
     for (const auto &h : hosts)
         if (h.addr[0])
             add("host=%s|%u|%u|%s|%s\n", h.addr, static_cast<unsigned>(h.port), h.seen, h.token, h.name);
@@ -239,6 +243,8 @@ void Settings::parse(const char *text, std::size_t len) noexcept
             rooms_intro = std::atoi(v) != 0;
         else if (!std::strcmp(k, "public_ok"))
             public_ok = std::atoi(v) != 0;
+        else if (!std::strcmp(k, "viewers_note"))
+            viewers_note = std::atoi(v) != 0;
         else if (!std::strcmp(k, "talk_open"))
             talk_open = std::atoi(v) != 0;
         else if (!std::strcmp(k, "duck"))
@@ -271,6 +277,8 @@ void Settings::parse(const char *text, std::size_t len) noexcept
                 std::snprintf(f_lang, sizeof f_lang, "%s", lang);
             }
         }
+        else if (!std::strcmp(k, "filter_watch"))
+            f_watch = !std::strcmp(v, "1");
         else if (!std::strcmp(k, "host_id"))
         {
             // addr|port|id: applied once every host line is read (below)

@@ -155,3 +155,14 @@ export function setupProgress(s: Record<SetupKey, SetupState>): { done: number; 
 export function playReady(s: Record<SetupKey, SetupState>): boolean {
   return s.pair === "ok";
 }
+
+/** How often the poll looks for Remote Play blockers again (Hush): what it finds changes only when
+ *  someone sends or removes one, and each look is several reads of the console. An explicit
+ *  refresh (after the user did something) always looks. 10 s: Hush switched off on the console
+ *  itself still ticks the step soon after, with a third of the reads of every poll. */
+const BLOCKERS_POLL_MS = 10_000;
+
+/** Whether a poll at `now` looks for blockers again, after the last look at `last` (0: never). */
+export function blockersDue(now: number, last: number, force: boolean): boolean {
+  return force || last === 0 || now - last >= BLOCKERS_POLL_MS;
+}

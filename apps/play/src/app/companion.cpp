@@ -240,6 +240,18 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
     static const char *const kRp[] = {"remote_play", "paired"};
     static const char *const kHelper[] = {"helper", "present"};
     doc.rp_paired = d.boolean(d.path(root, kRp, 2));
+    const int rp = d.get(root, "remote_play");
+    doc.can_host = d.boolean(d.get(rp, "host"));
+    const int us = d.get(rp, "users");
+    for (std::uint32_t i = 0; i < d.count(us) && doc.n_rp_users < 4; ++i)
+    {
+        const int u = d.item(us, i);
+        auto &x = doc.rp_users[doc.n_rp_users];
+        jname(d, d.get(u, "name"), x.name, sizeof x.name);
+        x.chosen = d.boolean(d.get(u, "chosen"));
+        if (x.name[0])
+            ++doc.n_rp_users;
+    }
     const int hp = d.path(root, kHelper, 2);
     doc.helper_present = d.type(hp) == json::Type::boolean ? (d.boolean(hp) ? 1 : 0) : -1;
     const int ka = d.get(root, "keep_awake");
@@ -495,9 +507,43 @@ void Companion::handle(const char *t, std::size_t n) noexcept
         if (cur_.token_fn)
             cur_.token_fn(cur_.addr, cur_.port, "", cur_.ctx);
     }
+    else if ((v = d.get(0, "hosting")) >= 0)
+    {
+        // Hosting from the couch, as it goes (only the start this app asked for last).
+        const long long req = d.integer(d.get(v, "req"));
+        char stage[12], err[32];
+        jstr(d, d.get(v, "stage"), stage, sizeof stage);
+        jstr(d, d.get(v, "error"), err, sizeof err);
+        if (lock_mine() && view_.hosting.req && req == static_cast<long long>(view_.hosting.req) && stage[0])
+        {
+            copy(view_.hosting.stage, sizeof view_.hosting.stage, stage);
+            copy(view_.hosting.error, sizeof view_.hosting.error, err);
+        }
+        pthread_mutex_unlock(&lock_);
+        log("companion: hosting %s %s", stage, err);
+    }
     else if ((v = d.get(0, "done")) >= 0)
     {
-        if (!d.boolean(d.get(0, "ok"), true))
+        char kind[16];
+        jstr(d, v, kind, sizeof kind);
+        const bool ok = d.boolean(d.get(0, "ok"), true);
+        if (!std::strcmp(kind, "host"))
+        {
+            const long long req = d.integer(d.get(0, "req"));
+            char stage[12], err[32];
+            jstr(d, d.get(0, "stage"), stage, sizeof stage);
+            jstr(d, d.get(0, "error"), err, sizeof err);
+            if (lock_mine() && view_.hosting.req && req == static_cast<long long>(view_.hosting.req) &&
+                !std::strcmp(view_.hosting.stage, "asked"))
+            {
+                copy(view_.hosting.stage, sizeof view_.hosting.stage, ok ? (stage[0] ? stage : "starting") : "failed");
+                copy(view_.hosting.error, sizeof view_.hosting.error, ok ? "" : err);
+            }
+            pthread_mutex_unlock(&lock_);
+            log("companion: host %s %s", ok ? "taken" : "refused", ok ? stage : err);
+            return; // its words are the host screen's, never the "PS5Upload said no" line
+        }
+        if (!ok)
         {
             char err[32];
             jstr(d, d.get(0, "error"), err, sizeof err);
@@ -536,11 +582,45 @@ bool Companion::intent(const char *body) noexcept
     return send_intent(body);
 }
 
-bool Companion::send_intent(const char *body) noexcept
+bool Companion::send_intent(const char *body, std::uint32_t req) noexcept
 {
     char m[512];
-    std::snprintf(m, sizeof m, "{%s,\"req\":%u}", body, req_.fetch_add(1));
-    return ws_.send_text(m);
+    const int n = std::snprintf(m, sizeof m, "{%s,\"req\":%u}", body, req ? req : req_.fetch_add(1));
+    return n > 0 && static_cast<std::size_t>(n) < sizeof m && ws_.send_text(m);
+}
+
+bool Companion::host_start(const char *body, std::size_t len) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool known = view_.doc.can_host;
+    pthread_mutex_unlock(&lock_);
+    if (!known || !len || len > 400 || !work_.wanted() || open_gen_.load() != gen_.load() || !ws_.is_open())
+        return false;
+    // The view says "asked", with the req it waits for, before the answer can come.
+    const std::uint32_t req = req_.fetch_add(1);
+    pthread_mutex_lock(&lock_);
+    view_.last_error[0] = 0;
+    view_.hosting = CompanionView::Hosting{};
+    view_.hosting.req = req;
+    copy(view_.hosting.stage, sizeof view_.hosting.stage, "asked");
+    pthread_mutex_unlock(&lock_);
+    char b[420];
+    std::snprintf(b, sizeof b, "%.*s", static_cast<int>(len), body);
+    const bool sent = send_intent(b, req);
+    if (!sent)
+    {
+        pthread_mutex_lock(&lock_);
+        view_.hosting = CompanionView::Hosting{};
+        pthread_mutex_unlock(&lock_);
+    }
+    return sent;
+}
+
+void Companion::host_forget() noexcept
+{
+    pthread_mutex_lock(&lock_);
+    view_.hosting = CompanionView::Hosting{};
+    pthread_mutex_unlock(&lock_);
 }
 
 void Companion::set_hello(const char *grant, const char *app_id) noexcept

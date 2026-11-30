@@ -274,6 +274,9 @@ jobs:
       # "true" once the Azure Artifact Signing secrets are set (scripts/release/azure-sign.ps1).
       # A step cannot read secrets in its `if`, so the switch is here.
       WINDOWS_SIGNING: ${{ secrets.AZURE_SIGNING_ACCOUNT != '' }}
+      # "true" once the project's own macOS signing certificate is a secret (#1022,
+      # scripts/release/macos-sign.sh). Without it the Mac app stays ad-hoc signed as before.
+      MACOS_SIGNING: ${{ secrets.MACOS_SIGNING_P12_BASE64 != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -539,6 +542,32 @@ jobs:
           [ "$RUNNER_OS" = "Windows" ] && helper="$helper.exe"
           "$helper" --version || [ "$RUST_TARGET" = x86_64-apple-darwin ]
 
+      # macOS signing with the project's own certificate (#1022) — only when the secret exists;
+      # otherwise releases are ad-hoc signed exactly as before. Signed with the same certificate
+      # every release, an update is the same app to macOS, so the folder access users allowed
+      # stays (an ad-hoc signature is pinned to one build's hash). No Apple account: the
+      # certificate is self-made, and nothing is notarized (scripts/release/macos-sign.sh).
+      # The engine and the RAR helper are signed here because the app embeds them.
+      - name: Set up macOS signing (when signing is set up)
+        if: runner.os == 'macOS' && env.MACOS_SIGNING == 'true'
+        shell: bash
+        env:
+          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: scripts/release/macos-sign.sh setup
+
+      - name: Sign the engine (macOS, when signing is set up)
+        if: runner.os == 'macOS' && env.MACOS_SIGNING == 'true'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          root="engine/target/$RUST_TARGET/release"
+          scripts/release/macos-sign.sh binary "$root/ps5upload-engine" com.phantomptr.ps5upload.engine
+          scripts/release/macos-sign.sh binary "$root/ps5upload-unrar" com.phantomptr.ps5upload.unrar
+          # Still runs once signed (not on the x64 leg, cross-built: see above).
+          "$root/ps5upload-unrar" --version || [ "$RUST_TARGET" = x86_64-apple-darwin ]
+
       # Windows signing (Azure Artifact Signing) — only when the secrets exist; otherwise
       # releases ship unsigned exactly as before. The engine exe and the RAR helper exe are signed
       # here because the app embeds them; the app exe and the installer are signed by Tauri's
@@ -608,7 +637,8 @@ jobs:
           AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          APPLE_SIGNING_IDENTITY: "-"
+          # The project's certificate (set by "Set up macOS signing"), else ad-hoc.
+          APPLE_SIGNING_IDENTITY: ${{ env.MACOS_SIGNING_IDENTITY || '-' }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           RUST_TARGET: ${{ matrix.rust_target }}
           PLATFORM: ${{ matrix.platform }}
@@ -651,6 +681,23 @@ jobs:
             sleep $((try * 30))
           done
           exit 1
+
+      # A release signed with the certificate must carry its designated requirement (identifier
+      # and certificate), never a fallback to ad-hoc: that would reset every user's grants again.
+      - name: Check the macOS signature (when signing is set up)
+        if: runner.os == 'macOS' && env.MACOS_SIGNING == 'true'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          app="$(find "client/src-tauri/target/$RUST_TARGET/release/bundle/macos" -maxdepth 1 -name '*.app' | head -n1)"
+          [ -n "$app" ] || { echo "::error::no .app produced by tauri"; exit 1; }
+          scripts/release/macos-sign.sh check "$app"
+
+      - name: Remove the signing keychain (macOS)
+        if: always() && runner.os == 'macOS' && env.MACOS_SIGNING == 'true'
+        shell: bash
+        run: scripts/release/macos-sign.sh cleanup
 
       - name: Compile cache stats
         if: always()

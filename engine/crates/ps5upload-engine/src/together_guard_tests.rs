@@ -165,7 +165,7 @@ fn together_guard_party(console: &str) {
 fn helper_elf() -> Vec<u8> {
     let mut b = b"\x7fELF".to_vec();
     b.resize(256, 0);
-    b.extend_from_slice(b"ps5upload helper");
+    b.extend_from_slice(b"PS5UPLOAD_HELPER_VERSION=13.0.9;");
     b.resize(1024, 0);
     b
 }

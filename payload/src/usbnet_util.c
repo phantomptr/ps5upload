@@ -108,3 +108,23 @@ int usbnet_parse_settings(const char *text, int *enabled, char ip[16], char mask
     }
     return 0;
 }
+
+size_t usbnet_perf_object(const char *status, char *out, size_t cap) {
+    const char *p = status ? strstr(status, "\"perf\":{") : NULL, *q;
+    size_t n;
+    if (cap) out[0] = '\0';
+    if (!p || !cap) return 0;
+    p += 7; /* at the '{' */
+    for (q = p + 1; *q && *q != '}'; q++) {
+        char c = *q;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '"' || c == ':' || c == ',' || c == '.' ||
+              c == '-'))
+            return 0;
+    }
+    if (*q != '}') return 0;
+    n = (size_t)(q - p) + 1;
+    if (n >= cap) return 0;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return n;
+}

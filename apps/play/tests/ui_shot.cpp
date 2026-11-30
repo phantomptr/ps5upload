@@ -230,6 +230,11 @@ int main(int argc, char **argv)
     shot("pick", App::Screen::pick, f);
     shot("way", App::Screen::way, f);
     shot("code", App::Screen::code, f);
+    {
+        App::Fake cw = f;
+        cw.code_watch = true; // △: Watch only
+        shot("code-watch", App::Screen::code, cw);
+    }
     shot("address", App::Screen::address, f);
     f.guest.phase = GuestView::asking;
     std::snprintf(f.guest.engine, sizeof f.guest.engine, "192.168.86.20:19113");
@@ -368,6 +373,16 @@ int main(int argc, char **argv)
     shot("rooms-details", App::Screen::details, r);
     shot("rooms-filter", App::Screen::filter, r);
     {
+        App::Fake fw = r;
+        fw.filter_watch = true;
+        shot("rooms-filter-watch", App::Screen::filter, fw);
+        shot("rooms-can-watch", App::Screen::rooms, fw);
+        // no PS5Upload on this network: rooms over the internet need one at home
+        App::Fake nh = r;
+        nh.found = 0;
+        shot("rooms-no-home", App::Screen::rooms, nh);
+    }
+    {
         App::Fake e = r;
         e.rooms = RoomsNet::View{};
         e.rooms.state = RoomsNet::State::unreachable;
@@ -454,6 +469,18 @@ int main(int argc, char **argv)
         w.overlay = true;
         shot("watching-room-menu", App::Screen::playing, w);
         w.overlay = false;
+        // Ask for a seat (13.0.10): in the Room menu while watching, then "Ask again in N s"
+        w.guest.engine_viewers = true;
+        w.guest.room.size = 4;
+        w.overlay = true;
+        shot("watching-ask-seat", App::Screen::playing, w);
+        role::seat_answer(w.guest.seat, false, 0, "not_now", 25, net::now_us());
+        shot("watching-ask-again", App::Screen::playing, w);
+        w.guest.seat = role::SeatAsk{};
+        w.guest.room.size = 2; // every seat taken
+        shot("watching-no-seat", App::Screen::playing, w);
+        w.overlay = false;
+        w.guest.room.size = 0;
         w.picture = false;
         w.guest.role.paused = true;
         std::snprintf(w.guest.role.why, sizeof w.guest.role.why, "players");
@@ -540,5 +567,47 @@ int main(int argc, char **argv)
     app.fake(App::Screen::host, h);
     app.fake_confirm_close();
     shot("host-close", App::Screen::confirm, h);
+
+    // Host a room from the couch (13.0.10): My room with nothing streaming, then the wizard.
+    {
+        App::Fake k = h;
+        CompanionDoc &kd = k.host.doc;
+        kd.playing = kd.together_open = kd.together_playing = kd.has_invite = false;
+        kd.n_guests = kd.n_asks = kd.n_viewers = 0;
+        kd.can_host = true;
+        kd.viewers_max = 0;
+        kd.max_players = 1;
+        kd.n_rp_users = 2;
+        std::snprintf(kd.rp_users[0].name, sizeof kd.rp_users[0].name, "Tester");
+        kd.rp_users[0].chosen = true;
+        std::snprintf(kd.rp_users[1].name, sizeof kd.rp_users[1].name, "Couch Guest");
+        kd.stream_user[0] = 0;
+        std::snprintf(kd.console_owner, sizeof kd.console_owner, "Tester");
+        shot("host-idle-can-host", App::Screen::host, k);
+        // the user on the couch is the one Remote Play would sign in: said, with another to pick
+        host_start::Plan p;
+        p.vis = 1;
+        p.players = 2;
+        p.viewers = 2;
+        app.fake_host_start(p, 4, false);
+        shot("host-start", App::Screen::host_start, k);
+        // another user picked, and the start on its way
+        std::snprintf(p.user, sizeof p.user, "Couch Guest");
+        p.pw = 1;
+        std::snprintf(p.password, sizeof p.password, "hunter22");
+        app.fake_host_start(p, 5, true);
+        std::snprintf(k.host.hosting.stage, sizeof k.host.hosting.stage, "starting");
+        shot("host-start-starting", App::Screen::host_start, k);
+        // refused: invites only work at home, and the room was for friends
+        std::snprintf(k.host.hosting.stage, sizeof k.host.hosting.stage, "failed");
+        std::snprintf(k.host.hosting.error, sizeof k.host.hosting.error, "public_needs_anywhere");
+        shot("host-start-failed", App::Screen::host_start, k);
+        // only one paired user, and it is the one on the couch
+        kd.n_rp_users = 1;
+        k.host.hosting = CompanionView::Hosting{};
+        p = host_start::Plan{};
+        app.fake_host_start(p, 0, true);
+        shot("host-start-same-user", App::Screen::host_start, k);
+    }
     return 0;
 }

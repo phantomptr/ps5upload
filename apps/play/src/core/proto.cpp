@@ -174,8 +174,18 @@ void read_viewer(const json::Doc &d, int v, GuestEvent &ev) noexcept
     ev.v_paused = d.boolean(d.get(v, "paused"));
     ev.v_talk = d.boolean(d.get(v, "talk"));
     copy(ev.v_why, sizeof ev.v_why, d, d.get(v, "why"));
+    const int as = d.get(v, "asked_seat");
+    ev.has_asked_seat = d.type(as) == json::Type::boolean;
+    ev.v_asked_seat = d.boolean(as);
 }
 } // namespace
+
+std::size_t seat_ask(char *out, std::size_t cap) noexcept
+{
+    json::Writer w(out, cap);
+    w.raw("{\"seat_ask\":true}");
+    return w.ok() ? w.len() : 0;
+}
 
 bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
 {
@@ -268,6 +278,18 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.type = GuestEvent::viewer;
         read_viewer(d, v, ev);
         return true;
+    }
+    // The answer to a viewer's ask for a seat: {"seat_ask": {"ok": true, "shown_s": n}} or
+    // {"seat_ask": {"ok": false, "why", "retry_s"?}}.
+    if (d.type(v = d.get(0, "seat_ask")) == json::Type::object)
+    {
+        ev.type = GuestEvent::seat_ask;
+        ev.sa_ok = d.boolean(d.get(v, "ok"));
+        ev.sa_shown_s = static_cast<int>(d.integer(d.get(v, "shown_s")));
+        copy(ev.sa_why, sizeof ev.sa_why, d, d.get(v, "why"));
+        const int r = d.get(v, "retry_s");
+        ev.sa_retry_s = d.type(r) == json::Type::number ? static_cast<int>(d.integer(r)) : -1;
+        return ev.sa_ok || ev.sa_why[0];
     }
     const int ru = d.get(0, "rumble"), li = d.get(0, "light");
     if (ru >= 0 || li >= 0)

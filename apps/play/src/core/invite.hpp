@@ -46,6 +46,11 @@ struct Invite
     char tag[8] = {};
     char via[12] = {}; // "rooms" or "friends"
     bool pw = false;
+    // The room takes viewers (the link's `watch=1` or `watch=2`, from a card that said so).
+    bool watch_ok = false;
+    // The phone asked this PS5 to watch, not to play (the hand-off's `"role": "viewer"`, 13.0.10; no
+    // role = a player, as before).
+    bool viewer = false;
 };
 
 // A Play Together link: `http://<engine>:<port>[/prefix]/join[/]#i=<key>[&n=<name>]`, or the one
@@ -56,7 +61,7 @@ struct Invite
 bool add_link(const char *link, Invite &inv) noexcept;
 
 // The hand-off's data (a hub signal from a guest of the app's room):
-// {"invite": {"link", "links"?: [...], "name"?, "t"?}}. False when it is not one, or has no key.
+// {"invite": {"link", "links"?: [...], "name"?, "t"?, "role"?: "viewer"}}. False when it is not one, or has no key.
 bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept;
 
 // Private (10/8, 172.16/12, 192.168/16) or Tailscale (100.64/10) IPv4: where the app goes directly.

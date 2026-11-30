@@ -2,11 +2,13 @@
 //   play-cli discover
 //   play-cli join ADDR PORT [CODE] [--seconds N] [--dump FILE] [--leave-after N]
 //   play-cli companion ADDR PORT [TOKEN] [--pair] [--seconds N] [--invite] [--allow-first]
+//                     [--host-room]   (Host a room: Remote Play and the room in one go)
 //   play-cli room HUB_URL SECRET_FILE [--seconds N] [--invites N]
 //   play-cli handoff HUB_URL SECRET_FILE [--own PORT] [--seconds N]   (an invite from the phone, played)
 //   play-cli again ADDR PORT PASS [--link ROOM,FP,KEY] [--own PORT] [--no-direct] [--seconds N]
 //   play-cli join ... [--via rooms|friends|nearby] [--password PW] [--pk KEY] [--device D] [--name N]
 //                     [--quick ID] [--text T] [--talk N] [--group TOKEN --no-media] [--lobby PORT:ROOM]
+//                     [--watch] [--ask-seat N]   (ask to watch; a viewer asks for a seat N times)
 //   play-cli rooms HUB_WS_URL [--friends LOBBY,...] [--details ROOM] [--seconds N]   (the Join list)
 // The same guest and companion code as the console's; pictures and sound are counted (and the
 // pictures optionally written out as an Annex-B file to check with ffmpeg).
@@ -14,6 +16,7 @@
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
 #include "../src/app/helper.hpp"
+#include "../src/app/host_start.hpp"
 #include "../src/app/log.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/rooms_net.hpp"
@@ -135,7 +138,7 @@ int run_guest(Guest &guest, CountSinks &sinks, const char *addr, std::uint16_t p
 {
     const char *name = arg_str(argc, argv, "--name");
     guest.start(addr, port, code, name ? name : "play-cli", "13.0.0");
-    bool told_friend = false, told_token = false;
+    bool told_friend = false, told_token = false, told_role = false;
     // Play Rooms: a quick message, a typed line, and N voice frames (push-to-talk held) once in
     const int quick = arg_int(argc, argv, "--quick", 0);
     const char *text = arg_str(argc, argv, "--text");
@@ -150,6 +153,10 @@ int run_guest(Guest &guest, CountSinks &sinks, const char *addr, std::uint16_t p
     // many controllers: the first player leaves after N s, the others from this PS5 play on
     const int release_after = arg_int(argc, argv, "--release-after", -1);
     bool released = false;
+    // a viewer asks for a seat (13.0.10): --ask-seat N asks, 0.4 s apart
+    int seat_asks = arg_int(argc, argv, "--ask-seat", 0);
+    std::uint32_t seat_rev = 0;
+    std::uint64_t seat_last = 0;
     const std::uint64_t t0 = net::now_us();
     int last_phase = -1;
     std::uint32_t tick = 0;
@@ -235,6 +242,26 @@ int run_guest(Guest &guest, CountSinks &sinks, const char *addr, std::uint16_t p
             guest.send_pad(s);
             ++tick;
         }
+        if (v.phase == GuestView::joined && v.role.known && !told_role)
+        {
+            told_role = true;
+            std::printf("role %s engine_viewers=%d\n", v.role.viewer() ? "viewer" : "player", v.engine_viewers ? 1 : 0);
+            std::fflush(stdout);
+        }
+        if (v.seat.rev != seat_rev)
+        {
+            seat_rev = v.seat.rev;
+            std::printf("seat_ask said=%d why=%s shown=%d retry=%d\n", static_cast<int>(v.seat.said),
+                        v.seat.why[0] ? v.seat.why : "-", v.seat.shown_s, v.seat.retry_s);
+            std::fflush(stdout);
+        }
+        if (seat_asks > 0 && v.phase == GuestView::joined && v.role.known && net::now_us() - seat_last > 400000)
+        {
+            seat_last = net::now_us();
+            --seat_asks;
+            std::printf("seat_ask sent %d\n", guest.ask_seat() ? 1 : 0);
+            std::fflush(stdout);
+        }
         if (release_after >= 0 && t >= release_after && !released && v.phase == GuestView::joined)
         {
             released = true;
@@ -304,6 +331,8 @@ int join(int argc, char **argv)
     if (const char *p = arg_str(argc, argv, "--group"))
         std::snprintf(x.group, sizeof x.group, "%s", p);
     x.no_media = has(argc, argv, "--no-media");
+    // asks to watch (a code with "Watch only", a hand-off with role viewer)
+    x.viewer = has(argc, argv, "--watch");
     guest.set_extras(x);
     // --way KIND:PORT (lan, tailscale, internet) on 127.0.0.1, any number: the ways to check and
     // keep (docs/ROUTES.md); --bridge PORT:ROOM:FP: an internet invite through a stand-in bridge.
@@ -391,6 +420,10 @@ int companion(int argc, char **argv)
     const bool group_first = has(argc, argv, "--allow-group-first");
     const bool me_first = has(argc, argv, "--its-me-first");
     const bool ready = has(argc, argv, "--ready-check");
+    // "Host a room" (13.0.10): friends, 2 playing, 1 watching, a password, as the second user
+    const bool host_room = has(argc, argv, "--host-room");
+    bool sent_host = false;
+    char host_stage[48] = {};
     bool sent_ready = false;
     bool sent_room = false;
     bool asked_pair = false, asked_invite = false;
@@ -414,6 +447,36 @@ int companion(int argc, char **argv)
             c.unblock("9C11");
             c.allow_group(7);
             c.chat_quick(5, 1);
+        }
+        if (host_room && !sent_host && v.phase == CompanionView::paired && v.doc.can_host)
+        {
+            host_start::Plan p = host_start::from_doc(v.doc);
+            p.vis = 1;
+            p.players = 2;
+            p.viewers = 1;
+            p.pw = 1;
+            std::snprintf(p.password, sizeof p.password, "hunter22");
+            const char *couch[] = {"play-cli"};
+            const int other = host_start::other_user(v.doc, couch, 1);
+            std::printf("host_users n=%d clash=%d other=%s\n", v.doc.n_rp_users,
+                        host_start::on_couch(host_start::rp_user(v.doc, p), couch, 1),
+                        other >= 0 ? v.doc.rp_users[other].name : "-");
+            if (other >= 0)
+                host_start::pick_user(v.doc, p, other);
+            char b[420];
+            sent_host = c.host_start(b, host_start::intent(b, sizeof b, p, v.doc.room.password));
+            std::printf("host_sent %d\n", sent_host);
+            std::fflush(stdout);
+        }
+        {
+            char now[48];
+            std::snprintf(now, sizeof now, "%s %s", v.hosting.stage, v.hosting.error[0] ? v.hosting.error : "-");
+            if (v.hosting.stage[0] && std::strcmp(now, host_stage))
+            {
+                std::snprintf(host_stage, sizeof host_stage, "%s", now);
+                std::printf("hosting %s\n", host_stage);
+                std::fflush(stdout);
+            }
         }
         static char last_err[32] = {};
         if (std::strcmp(v.last_error, last_err))
@@ -538,7 +601,7 @@ int discover()
 }
 
 // The waiting room (docs/EASY_JOIN.md) against a hub: play-cli room URL SECRET_FILE [--seconds N]
-// [--invites N]. --invites: done once that many invites came (else at --seconds), so a test waits
+// [--invites N] [--bridge-here]. --invites: done once that many invites came (else at --seconds), so a test waits
 // for what it checks rather than a fixed time a busy computer may not keep to.
 int room(int argc, char **argv)
 {
@@ -546,6 +609,9 @@ int room(int argc, char **argv)
         return 2;
     static WaitingRoom r;
     r.init(argv[3], argv[2]);
+    // --bridge-here: this home has a PS5Upload that plays rooms over the internet (App sets it from
+    // discovery)
+    r.set_bridge(has(argc, argv, "--bridge-here"));
     r.arm();
     const int seconds = arg_int(argc, argv, "--seconds", 20);
     const int want = arg_int(argc, argv, "--invites", 0);
@@ -569,7 +635,8 @@ int room(int argc, char **argv)
             if (inv.n_routes)
                 std::printf(" route=%s:%u path=%s", inv.routes[0].dial_addr, inv.routes[0].dial_port,
                             inv.routes[0].path);
-            std::printf(" from_tv=%d internet=%d\n", inv.nonce[0] != 0, inv.internet);
+            std::printf(" from_tv=%d internet=%d viewer=%d watch_ok=%d\n", inv.nonce[0] != 0, inv.internet, inv.viewer,
+                        inv.watch_ok);
             std::fflush(stdout);
             ++invites;
         }

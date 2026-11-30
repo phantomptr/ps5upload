@@ -190,8 +190,15 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
                 add(Row::seat_ask, d.viewers[i].id);
         if (!d.together_open)
         {
-            add(Row::open);
-            add(Row::tab_hint);
+            // "Host a room" starts Remote Play too (a PS5Upload that takes it); a plain open
+            // needs the stream running already.
+            if (d.can_host)
+                add(Row::host_start);
+            if (!d.can_host || d.playing)
+                add(Row::open);
+            // ("Start Remote Play in PS5Upload first" is not true any more where Host a room is)
+            if (!d.can_host || d.playing)
+                add(Row::tab_hint);
             break;
         }
         for (int i = 0; i < d.n_guests; ++i)
@@ -382,6 +389,16 @@ void App::input_host(std::uint32_t p) noexcept
     case Row::open:
         if (cross)
             ok(host_->invite(false));
+        break;
+    case Row::host_start:
+        if (cross)
+        {
+            // opening a room is the stream user's or the owner's, like every loosening action
+            if (!owner)
+                return host_action_denied(d);
+            platform::blip(platform::Blip::choose);
+            open_host_start();
+        }
         break;
     case Row::new_code:
         if (cross)
@@ -936,6 +953,14 @@ void App::input_confirm(std::uint32_t p) noexcept
         save();
         sent = host_->room_set("visibility", "\"public\"");
         break;
+    case Confirm::host_public:
+        // said yes once: back on "Host a room", and Start goes on from there
+        settings_.public_ok = true;
+        save();
+        platform::blip(platform::Blip::choose);
+        back();
+        send_host_start();
+        return;
     case Confirm::remove_pw: sent = host_->room_set("password", "\"\""); break;
     case Confirm::forget_all:
         for (auto &h : settings_.hosts)
@@ -976,7 +1001,7 @@ void App::draw_confirm(Canvas &c) noexcept
         y += 126;
         go_label = S::rm_go, cancel_label = S::cancel;
     }
-    else if (confirm_.act == Confirm::make_public)
+    else if (confirm_.act == Confirm::make_public || confirm_.act == Confirm::host_public)
         go_label = S::make_public, cancel_label = S::cancel;
     else if (confirm_.act == Confirm::remove_pw)
         go_label = S::remove_pw_go, cancel_label = S::cancel;
@@ -1157,7 +1182,11 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         else
         {
             c.circle(kLeft + 10, y + 18, 9, col::muted);
-            c.text(Font::small, kLeft + 34, y + 4, tr(S::host_idle), col::muted, 1060);
+            if (d.can_host)
+                std::snprintf(buf, sizeof buf, tr(S::hs_idle), name);
+            else
+                std::snprintf(buf, sizeof buf, "%s", tr(S::host_idle));
+            c.text(Font::small, kLeft + 34, y + 4, buf, col::muted, 1060);
             y += 44;
         }
     }
@@ -1277,6 +1306,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             }
             break;
         case Row::open: std::snprintf(title, sizeof title, "%s", tr(d.room.known ? S::host_open_room : S::host_together_open)); break;
+        case Row::host_start: std::snprintf(title, sizeof title, "%s", tr(S::hs_title)); break;
         case Row::new_code: std::snprintf(title, sizeof title, "%s", tr(S::host_new_code)); break;
         case Row::close: std::snprintf(title, sizeof title, "%s", tr(d.room.known ? S::room_close : S::host_close)); break;
         case Row::guest:
@@ -1545,7 +1575,8 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     {
         const int g[] = {G_CROSS, G_L1, G_CIRCLE};
         const S l[] = {r && r->kind >= Row::sw_block && r->kind != Row::close && r->kind != Row::new_code &&
-                               r->kind != Row::room_ready && r->kind != Row::room_pause_all
+                               r->kind != Row::room_ready && r->kind != Row::room_pause_all &&
+                               r->kind != Row::host_start
                            ? S::hint_change
                            : S::hint_choose,
                        S::hint_tabs, S::hint_back};
@@ -1579,5 +1610,347 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     }
     else
         c.text(Font::small, kLeft, 940, tr(S::host_game_note), col::muted);
+}
+
+// ---- "Host a room" (host_start.hpp) --------------------------------------------------------------
+namespace
+{
+bool hosting_busy(const CompanionView::Hosting &h) noexcept
+{
+    return !std::strcmp(h.stage, "asked") || !std::strcmp(h.stage, "starting") || !std::strcmp(h.stage, "passcode") ||
+           !std::strcmp(h.stage, "room");
+}
+
+// Why a start did not go, in words (`err`: the engine's, play_app.rs `host`).
+void hs_error_text(const char *err, const char *engine, char *buf, std::size_t cap) noexcept
+{
+    struct Word
+    {
+        const char *err;
+        S s;
+        bool named; // takes the engine's name
+    };
+    static const Word words[] = {
+        {"no_credentials", S::hs_err_not_paired, true}, {"no_such_user", S::hs_err_no_user, false},
+        {"busy_other", S::hs_err_busy_other, true},    {"busy_user", S::hs_err_busy_user, false},
+        {"busy", S::hs_err_busy, false},                {"starting", S::hs_err_busy, false},
+        {"in_use", S::hs_err_in_use, false},            {"held", S::hs_err_in_use, false},
+        {"asleep", S::hs_err_asleep, false},            {"rp_off", S::hs_err_rp_off, false},
+        {"public_needs_anywhere", S::hs_err_anywhere, false},
+        {"password_short", S::pw_short, false},         {"timeout", S::hs_err_timeout, true},
+        {"old_helper", S::hs_err_helper, false},        {"unreachable", S::hs_err_helper, false},
+    };
+    for (const Word &w : words)
+        if (!std::strcmp(err, w.err))
+        {
+            if (w.named)
+                std::snprintf(buf, cap, tr(w.s), engine);
+            else
+                std::snprintf(buf, cap, "%s", tr(w.s));
+            return;
+        }
+    std::snprintf(buf, cap, tr(S::hs_err_other), err[0] ? err : "?", engine);
+}
+} // namespace
+
+int App::couch_users(const char **out, int cap) noexcept
+{
+    int n = 0;
+    const char *me = platform::user_name();
+    if (me && *me && n < cap)
+        out[n++] = me;
+    platform::LocalPad pads[platform::kLocalPads];
+    platform::local_pads(pads);
+    for (int i = 0; i < platform::kLocalPads && n < cap && n < 4; ++i)
+        if (pads[i].user >= 0 && pads[i].name[0])
+        {
+            std::snprintf(hs_names_[n], sizeof hs_names_[n], "%s", pads[i].name);
+            out[n] = hs_names_[n];
+            ++n;
+        }
+    return n;
+}
+
+int App::hs_rows(const CompanionDoc &d, int *out) const noexcept
+{
+    int n = 0;
+    out[n++] = hs_who;
+    out[n++] = hs_players;
+    if (d.viewers_max >= 0)
+        out[n++] = hs_viewers; // a PS5Upload that knows viewers
+    out[n++] = hs_pw;
+    // a choice of who Remote Play signs in, before it starts
+    if (!d.playing && d.n_rp_users > 1)
+        out[n++] = hs_user;
+    out[n++] = hs_go;
+    return n;
+}
+
+void App::open_host_start() noexcept
+{
+    const CompanionDoc d = host_view().doc;
+    hs_ = host_start::from_doc(d);
+    hs_sel_ = 0;
+    // viewers already on from the last room: what a viewer sees, said once on this PS5
+    hs_note_ = hs_.viewers > 0 && !settings_.viewers_note;
+    if (hs_note_)
+    {
+        settings_.viewers_note = true;
+        save();
+    }
+    host_->host_forget();
+    go(Screen::host_start);
+    hs_sel_ = 0;
+}
+
+void App::send_host_start() noexcept
+{
+    const CompanionView v = host_view();
+    const CompanionDoc &d = v.doc;
+    if (!owner_here(d))
+        return host_action_denied(d);
+    if (hosting_busy(v.hosting))
+    {
+        platform::blip(platform::Blip::bad);
+        return;
+    }
+    // Public: the notice, and the first time one confirm (as My room's "Make public")
+    if (hs_.vis == 2)
+    {
+        if (!need_notice(static_cast<int>(notice::Need::public_room), Pending::host_start))
+            return;
+        if (!settings_.public_ok)
+        {
+            confirm_ = Confirm{};
+            confirm_.act = Confirm::host_public;
+            std::snprintf(confirm_.title, sizeof confirm_.title, "%s", tr(S::public_first));
+            go(Screen::confirm);
+            return;
+        }
+    }
+    char b[420];
+    const std::size_t n = host_start::intent(b, sizeof b, hs_, d.room.password);
+    const bool sent = host_->host_start(b, n);
+    std::memset(b, 0, sizeof b);
+    log("app: host a room from the couch (%s, %d friends, %d watching, user %s): %s", host_start::vis_word(hs_.vis),
+        hs_.players, hs_.viewers, hs_.user[0] ? "picked" : "default", sent ? "asked" : "not sent");
+    platform::blip(sent ? platform::Blip::choose : platform::Blip::bad);
+}
+
+void App::host_start_frame(const CompanionView &v) noexcept
+{
+    if (screen_ != Screen::host_start)
+        return;
+    // The channel went (another computer, the socket dropped): back to the host screen, which says so.
+    if (v.phase != CompanionView::paired)
+        return back();
+    if (!std::strcmp(v.hosting.stage, "open"))
+    {
+        // the room is open: My room shows it (and the password typed here is gone)
+        host_->host_forget();
+        std::memset(hs_.password, 0, sizeof hs_.password);
+        back();
+        host_tab_ = 0;
+        host_sel_id_ = -1;
+        std::snprintf(note_, sizeof note_, "%s", tr(S::hs_open));
+        note_until_ = net::now_us() + 4000000;
+    }
+}
+
+void App::input_host_start(std::uint32_t p) noexcept
+{
+    if (p & pad::kCircle)
+    {
+        std::memset(hs_.password, 0, sizeof hs_.password);
+        return back();
+    }
+    const CompanionView v = host_view();
+    const CompanionDoc &d = v.doc;
+    int rows[8];
+    const int n = hs_rows(d, rows);
+    if (p & kUp)
+        hs_sel_ = (hs_sel_ + n - 1) % n, platform::blip(platform::Blip::move);
+    if (p & kDown)
+        hs_sel_ = (hs_sel_ + 1) % n, platform::blip(platform::Blip::move);
+    hs_sel_ = clampi(hs_sel_, 0, n - 1);
+    const bool cross = p & pad::kCross, left = p & kLeftB, right = p & kRight;
+    const int dir = left ? -1 : 1;
+    if (!(cross || left || right || (p & pad::kSquare)))
+        return;
+    // nothing changes under a start on its way
+    if (hosting_busy(v.hosting))
+    {
+        platform::blip(platform::Blip::bad);
+        return;
+    }
+    switch (rows[hs_sel_])
+    {
+    case hs_who:
+        if (cross || left || right)
+            hs_.vis = (hs_.vis + 3 + dir) % 3, platform::blip(platform::Blip::move);
+        break;
+    case hs_players:
+        if (cross || left || right)
+            hs_.players = (hs_.players - 1 + 3 + dir) % 3 + 1, platform::blip(platform::Blip::move);
+        break;
+    case hs_viewers:
+        if (cross || left || right)
+        {
+            hs_.viewers = (hs_.viewers + 5 + dir) % 5;
+            platform::blip(platform::Blip::move);
+            // the first time anyone may watch: what a viewer sees, said once on this PS5 (and kept up
+            // for this visit while viewers are on)
+            if (hs_.viewers > 0 && !settings_.viewers_note)
+            {
+                settings_.viewers_note = true;
+                hs_note_ = true;
+                save();
+            }
+        }
+        break;
+    case hs_pw:
+        if (cross)
+        {
+            platform::blip(platform::Blip::choose);
+            open_keyboard(Kb::host_pw, tr(S::kb_title_newpw), "", 64, true);
+        }
+        else if (p & pad::kSquare)
+        {
+            // none (a room's old password is cleared at Start)
+            std::memset(hs_.password, 0, sizeof hs_.password);
+            hs_.pw = 2;
+            platform::blip(platform::Blip::back);
+        }
+        break;
+    case hs_user:
+        if (cross || left || right)
+        {
+            host_start::pick_user(d, hs_, host_start::next_user(d, hs_, dir));
+            platform::blip(platform::Blip::move);
+        }
+        break;
+    case hs_go:
+        if (cross)
+            send_host_start();
+        break;
+    default: break;
+    }
+}
+
+void App::draw_host_start(Canvas &c) noexcept
+{
+    const CompanionView v = host_view();
+    const CompanionDoc &d = v.doc;
+    draw_frame(c, tr(S::hs_title));
+    const char *engine = d.engine_name[0] ? d.engine_name : engine_name_[0] ? engine_name_ : addr_;
+    // (a shaped language's text is longer in bytes than it reads: each word is a run reference)
+    char buf[2048];
+    std::snprintf(buf, sizeof buf, tr(S::host_from), engine);
+    c.text(Font::small, kLeft, kTop + 66, buf, col::muted);
+    int rows[8];
+    const int n = hs_rows(d, rows);
+    hs_sel_ = clampi(hs_sel_, 0, n - 1);
+    const char *rp_user = host_start::rp_user(d, hs_);
+    int y = 200;
+    for (int i = 0; i < n; ++i)
+    {
+        const bool s = hs_sel_ == i;
+        char title[512], val[96];
+        const char *sub = nullptr, *value = nullptr;
+        title[0] = val[0] = 0;
+        switch (rows[i])
+        {
+        case hs_who:
+            std::snprintf(title, sizeof title, "%s", tr(S::hs_who));
+            value = hs_.vis == 2 ? tr(S::vis_public) : hs_.vis == 1 ? tr(S::vis_friends) : tr(S::hs_who_code);
+            sub = tr(hs_.vis == 2 ? S::vis_public_sub : hs_.vis == 1 ? S::vis_friends_sub : S::vis_private_sub);
+            break;
+        case hs_players:
+            std::snprintf(title, sizeof title, "%s", tr(S::hs_players));
+            std::snprintf(val, sizeof val, "%d", hs_.players);
+            value = val;
+            break;
+        case hs_viewers:
+            std::snprintf(title, sizeof title, "%s", tr(S::vw_set_max));
+            if (hs_.viewers > 0)
+                std::snprintf(val, sizeof val, "%d", hs_.viewers);
+            else
+                std::snprintf(val, sizeof val, "%s", tr(S::vw_nobody));
+            value = val;
+            break;
+        case hs_pw:
+            std::snprintf(title, sizeof title, "%s", tr(S::set_password));
+            value = tr(hs_.pw == 1 ? S::hs_pw_set : hs_.pw == 0 && d.room.password ? S::hs_pw_kept : S::pw_none);
+            break;
+        case hs_user:
+            std::snprintf(title, sizeof title, "%s", tr(S::hs_user));
+            std::snprintf(val, sizeof val, "%s", rp_user[0] ? rp_user : "-");
+            value = val;
+            break;
+        case hs_go:
+            if (d.playing)
+                std::snprintf(title, sizeof title, "%s", tr(S::hs_start));
+            else
+                std::snprintf(title, sizeof title, tr(S::hs_start_rp), engine);
+            break;
+        default: break;
+        }
+        const int h = sub ? 96 : 80;
+        // wide: Start names the computer, and some languages say it at length
+        draw_row(c, kLeft, y, 1500, h, s, title, sub, value);
+        y += h + 12;
+    }
+    y += 10;
+    // The second-user check: the user Remote Play would sign in plays on the couch.
+    const char *couch[4];
+    const int nc = couch_users(couch, 4);
+    if (host_start::on_couch(rp_user, couch, nc))
+    {
+        const bool can_pick = !d.playing && host_start::other_user(d, couch, nc) >= 0;
+        std::snprintf(buf, sizeof buf, tr(can_pick ? S::hs_same_user : S::hs_same_user_none), rp_user);
+        y += c.text_wrap(Font::small, kLeft, y, 1500, buf, col::warn) + 12;
+    }
+    if (hs_note_ && hs_.viewers > 0)
+        y += c.text_wrap(Font::small, kLeft, y, 1500, tr(S::hs_viewers_trust), col::warn) + 12;
+    // how far a start got
+    const auto &hs = v.hosting;
+    buf[0] = 0;
+    bool warn = false;
+    if (!std::strcmp(hs.stage, "asked") || !std::strcmp(hs.stage, "starting"))
+        std::snprintf(buf, sizeof buf, tr(d.playing ? S::hs_opening : S::hs_starting), engine);
+    else if (!std::strcmp(hs.stage, "passcode"))
+        std::snprintf(buf, sizeof buf, tr(S::hs_passcode), engine);
+    else if (!std::strcmp(hs.stage, "room"))
+        std::snprintf(buf, sizeof buf, "%s", tr(S::hs_opening));
+    else if (!std::strcmp(hs.stage, "failed"))
+        hs_error_text(hs.error, engine, buf, sizeof buf), warn = true;
+    if (buf[0])
+    {
+        if (!warn)
+        {
+            const float t = static_cast<float>(net::now_us() % 1200000) / 1200000.0f;
+            c.ring(kLeft + 24, y + 22, 18, 5, col::accent, t, 0.3f);
+        }
+        c.text_wrap(Font::body, warn ? kLeft : kLeft + 60, y, 1440, buf, warn ? col::warn : col::text);
+    }
+    const bool on_pw = rows[hs_sel_] == hs_pw;
+    if (on_pw)
+    {
+        const int g[] = {G_CROSS, G_SQUARE, G_CIRCLE};
+        const S l[] = {S::hint_type, S::hint_clear, S::hint_back};
+        draw_hints(c, g, l, 3);
+    }
+    else if (rows[hs_sel_] == hs_go)
+    {
+        const int g[] = {G_CROSS, G_CIRCLE};
+        const S l[] = {!std::strcmp(hs.stage, "failed") ? S::hint_retry : S::hint_choose, S::hint_back};
+        draw_hints(c, g, l, 2);
+    }
+    else
+    {
+        const int g[] = {static_cast<int>(Canvas::Glyph::dpad), G_CIRCLE};
+        const S l[] = {S::hint_change, S::hint_back};
+        draw_hints(c, g, l, 2);
+    }
 }
 } // namespace play

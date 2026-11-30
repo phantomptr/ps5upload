@@ -5147,8 +5147,42 @@ fn ask_notice_text(name: &str, viewer: bool) -> (String, String) {
 /// be in a game, with PS5Upload out of sight). Once per ask, within [`NoticeLimit`]; best effort:
 /// it never holds up or fails the ask.
 fn notice_ask(console: &str, name: &str, ip: IpAddr, viewer: bool) {
+    let (title, body) = ask_notice_text(name, viewer);
+    send_notice(&NOTICES, console, ip, title, body);
+}
+
+/// Viewers' asks for a seat, noticed within limits of their own (an ask to get in a moment
+/// before does not hold back the ask for a seat that follows it).
+static SEAT_NOTICES: Mutex<Option<NoticeLimit>> = Mutex::new(None);
+
+/// The words for a viewer's ask for a seat on the TV.
+fn seat_notice_text(name: &str) -> (String, String) {
+    let who = if name.is_empty() { "A friend" } else { name };
+    (
+        format!("{who} is watching and asks for a seat"),
+        "Answer in PS5Upload or PS5Upload Play".to_string(),
+    )
+}
+
+/// A viewer asks the host for a seat ([`Party::seat_ask`] said yes): a notification on the
+/// console's screen too, as for an ask to get in ([`notice_ask`]): the host may be in the game.
+/// Once per ask, within the same kind of limits; best effort.
+fn notice_seat_ask(console: &str, name: &str, ip: IpAddr) {
+    let (title, body) = seat_notice_text(name);
+    send_notice(&SEAT_NOTICES, console, ip, title, body);
+}
+
+/// One notice on `console`'s screen through its helper (`toast.send`), unless `limits` say too
+/// many. Never holds anything up.
+fn send_notice(
+    limits: &Mutex<Option<NoticeLimit>>,
+    console: &str,
+    ip: IpAddr,
+    title: String,
+    body: String,
+) {
     let now = Instant::now();
-    let ok = NOTICES
+    let ok = limits
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(NoticeLimit::default)
@@ -5161,7 +5195,6 @@ fn notice_ask(console: &str, name: &str, ip: IpAddr, viewer: bool) {
         );
         return;
     }
-    let (title, body) = ask_notice_text(name, viewer);
     let c = console.to_string();
     let Ok(h) = tokio::runtime::Handle::try_current() else {
         return;
@@ -6314,7 +6347,14 @@ async fn play<S: GuestSocket>(
                             with_party(&key, |p| p.room.ready_answer(id, Instant::now()));
                         }
                         if m.seat_ask == Some(true) {
-                            if let Some(a) = with_party(&key, |p| p.seat_ask(id, Instant::now())) {
+                            if let Some((a, who)) = with_party(&key, |p| {
+                                let a = p.seat_ask(id, Instant::now());
+                                (a, p.guest_mut(id).map(|g| g.name.clone()).unwrap_or_default())
+                            }) {
+                                // The host may be in the game: their PS5 shows the ask too.
+                                if a["ok"] == true {
+                                    notice_seat_ask(&console, &who, ip);
+                                }
                                 if socket.send(say(serde_json::json!({"seat_ask": a}))).await.is_err() {
                                     break;
                                 }
@@ -9263,6 +9303,14 @@ mod tests {
         assert_eq!(
             ask_notice_text("Sam", true).0,
             "Sam wants to watch Play Together"
+        );
+        // A viewer's ask for a seat (the host may be in the game).
+        let (title, body) = seat_notice_text("Vic");
+        assert_eq!(title, "Vic is watching and asks for a seat");
+        assert_eq!(body, "Answer in PS5Upload or PS5Upload Play");
+        assert_eq!(
+            seat_notice_text("").0,
+            "A friend is watching and asks for a seat"
         );
     }
 

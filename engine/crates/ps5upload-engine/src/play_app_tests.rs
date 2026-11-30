@@ -974,3 +974,278 @@ async fn an_app_with_its_helpers_grant_is_paired_without_a_code() {
     assert!(first["paired"]["token"].is_string());
     reset(None);
 }
+
+// ── Hosting from the couch (`host`) ──────────────────────────────────────────────────────────────
+
+/// A helper that is there and has guest controllers, for `open_party` (nothing else is asked).
+struct HelperHere;
+
+impl crate::join::link::Port for HelperHere {
+    fn open(
+        &self,
+        _host: &str,
+        _slot: u8,
+        _token: &str,
+        _bind: Option<ps5upload_core::vpad::Bind>,
+    ) -> anyhow::Result<Option<ps5upload_core::vpad::Opened>> {
+        Ok(None)
+    }
+    fn states(
+        &self,
+        _host: &str,
+        _items: &[ps5upload_core::vpad::StateItem],
+    ) -> anyhow::Result<Option<ps5upload_core::vpad::Ack>> {
+        Ok(None)
+    }
+    fn hb(
+        &self,
+        _host: &str,
+        _slot: u8,
+        _token: &str,
+        _live: bool,
+    ) -> anyhow::Result<Option<ps5upload_core::vpad::Ack>> {
+        Ok(None)
+    }
+    fn close(
+        &self,
+        _host: &str,
+        _slot: u8,
+        _token: &str,
+    ) -> anyhow::Result<Option<ps5upload_core::vpad::Ack>> {
+        Ok(None)
+    }
+    fn output(
+        &self,
+        _host: &str,
+        _slot: u8,
+    ) -> anyhow::Result<Option<ps5upload_core::vpad::Output>> {
+        Ok(None)
+    }
+    fn status(&self, _host: &str) -> anyhow::Result<Option<Value>> {
+        Ok(Some(json!({"ok": true})))
+    }
+}
+
+fn helper_here(console: &str, on: bool) {
+    let mut g = crate::join::link::TEST_PORTS.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if on {
+        m.insert(host_key(console), std::sync::Arc::new(HelperHere));
+    } else {
+        m.remove(&host_key(console));
+    }
+}
+
+/// This console paired for Remote Play here as `name` (with keys good enough to start).
+fn rp_pair(console: &str, name: &str) {
+    crate::consoles_api::remember_pairing(
+        console,
+        &ps5upload_core::rp_regist::PairResult {
+            regist_key: "31613262336334640000000000000000".into(),
+            rp_key: "ffeeddccbbaa99887766554433221100".into(),
+            user_name: name.into(),
+            account_id_b64: "QUFBQUFBQUE=".into(),
+            ..Default::default()
+        },
+    );
+}
+
+/// The answer to intent `req`, skipping the status pushed meanwhile.
+async fn answer(app: &mut App, req: u64) -> Value {
+    loop {
+        let r = next_with(app, "done").await;
+        if r["req"] == req {
+            return r;
+        }
+    }
+}
+
+/// The next `hosting` step for intent `req`.
+async fn hosting(app: &mut App, req: u64) -> Value {
+    loop {
+        let h = next_with(app, "hosting").await;
+        if h["hosting"]["req"] == req {
+            return h["hosting"].clone();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hosting_from_the_couch_is_refused_in_plain_words_before_anything_starts() {
+    let _turn = TURN.lock().await;
+    let _live = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    reset(None);
+    let console = "127.0.0.1";
+    crate::consoles_api::test_forget_keys(console);
+    crate::join::test_close_party(console);
+    let url = serve().await;
+    let (mut app, _token) = paired_app(&url).await;
+    // The status says this engine takes it, and which PS5 users Remote Play is paired as.
+    let d = next_with(&mut app, "doc").await;
+    assert_eq!(d["doc"]["remote_play"]["host"], true, "{d}");
+    assert_eq!(d["doc"]["remote_play"]["users"], json!([]), "{d}");
+
+    // Settings that are not the room's: nothing starts.
+    send(&mut app, json!({"host": {"set": "public"}, "req": 1})).await;
+    assert_eq!(answer(&mut app, 1).await["error"], "set");
+    send(&mut app, json!({"host": {"set": {"size": 900}}, "req": 2})).await;
+    assert_eq!(answer(&mut app, 2).await["error"], "set");
+    send(&mut app, json!({"host": {"user": 5}, "req": 3})).await;
+    assert_eq!(answer(&mut app, 3).await["error"], "user");
+    // Remote Play not paired with this console here: the start route's own word.
+    send(&mut app, json!({"host": {"set": {"viewers": 1}}, "req": 4})).await;
+    let r = answer(&mut app, 4).await;
+    assert_eq!(
+        (&r["ok"], &r["error"]),
+        (&false.into(), &"no_credentials".into()),
+        "{r}"
+    );
+    assert!(crate::rp_stream_api::live_session(console).is_none());
+
+    // Paired now (as Bob): the status lists Bob as the user Start uses.
+    rp_pair(console, "Bob");
+    let mut users = Value::Null;
+    for _ in 0..30 {
+        send(&mut app, json!({"ping": 1})).await;
+        let d = next_with(&mut app, "doc").await;
+        users = d["doc"]["remote_play"]["users"].clone();
+        if users != json!([]) {
+            break;
+        }
+    }
+    assert_eq!(users, json!([{"name": "Bob", "chosen": true}]));
+    // A user this console is not paired as.
+    send(&mut app, json!({"host": {"user": "Carol"}, "req": 5})).await;
+    assert_eq!(answer(&mut app, 5).await["error"], "no_such_user");
+    // Remote Play busy with another console.
+    {
+        let _other = crate::rp_stream_api::test_live::Session::start("10.0.0.50");
+        send(&mut app, json!({"host": {}, "req": 6})).await;
+        assert_eq!(answer(&mut app, 6).await["error"], "busy_other");
+    }
+    // Streaming this console already, as someone else than the user asked for.
+    {
+        let _here = crate::rp_stream_api::test_live::Session::start(console);
+        send(&mut app, json!({"host": {"user": "Bob"}, "req": 7})).await;
+        assert_eq!(answer(&mut app, 7).await["error"], "busy_user");
+    }
+    // Every refusal gave the console back: nothing is left "starting".
+    assert!(with_hub(|h| h.hosting.is_empty()));
+    assert_eq!(crate::join::app_view(console, false)["open"], false);
+    crate::consoles_api::test_forget_keys(console);
+    reset(None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hosting_from_the_couch_starts_the_stream_and_opens_the_room_with_its_settings() {
+    let _turn = TURN.lock().await;
+    let _live = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    reset(None);
+    let console = "127.0.0.1";
+    crate::join::test_close_party(console);
+    rp_pair(console, "Bob");
+    helper_here(console, true);
+    let before = crate::join::settings().max_players;
+    let url = serve().await;
+    let (mut app, _token) = paired_app(&url).await;
+    // The session already running here (nothing in a test reaches a console): joined, not
+    // started again, so its picture stays as it was.
+    let s = crate::rp_stream_api::test_live::Session::start(console);
+    send(
+        &mut app,
+        json!({"host": {"set": {"visibility": "private", "size": 3, "viewers": 2,
+            "password": "hunter22"}}, "req": 11}),
+    )
+    .await;
+    let r = answer(&mut app, 11).await;
+    assert_eq!(
+        (&r["ok"], &r["stage"], &r["started"]),
+        (&true.into(), &"starting".into(), &false.into()),
+        "{r}"
+    );
+    assert!(
+        !s.picture_off(),
+        "a session that ran already keeps its picture"
+    );
+    // Only one at a time per console.
+    send(&mut app, json!({"host": {}, "req": 12})).await;
+    assert_eq!(answer(&mut app, 12).await["error"], "starting");
+    // The first picture: the room opens, with an invite and the settings asked for.
+    s.set_playing();
+    assert_eq!(
+        hosting(&mut app, 11).await,
+        json!({"stage": "room", "req": 11})
+    );
+    assert_eq!(
+        hosting(&mut app, 11).await,
+        json!({"stage": "open", "req": 11})
+    );
+    let v = crate::join::app_view(console, true);
+    assert_eq!(v["open"], true, "{v}");
+    assert!(v["invite"]["code"].is_string(), "{v}");
+    assert_eq!(
+        (
+            &v["settings"]["max_players"],
+            &v["viewers_max"],
+            &v["room"]["password"]
+        ),
+        (&2.into(), &2.into(), &true.into()),
+        "{v}"
+    );
+    for _ in 0..50 {
+        if with_hub(|h| h.hosting.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(with_hub(|h| h.hosting.is_empty()));
+
+    // Its settings back as they were, and the room closed.
+    send(
+        &mut app,
+        json!({"room": {"size": before + 1, "viewers": 0, "password": ""}, "req": 13}),
+    )
+    .await;
+    assert_eq!(answer(&mut app, 13).await["ok"], true);
+    crate::join::test_close_party(console);
+    drop(s);
+
+    // A start that ends before its first picture (the console in rest, Remote Play off…): the
+    // TV is told how it ended.
+    let s = crate::rp_stream_api::test_live::Session::start(console);
+    send(&mut app, json!({"host": {}, "req": 14})).await;
+    assert_eq!(answer(&mut app, 14).await["ok"], true);
+    drop(s);
+    let h = hosting(&mut app, 14).await;
+    assert_eq!(h["stage"], "failed", "{h}");
+    assert!(h["error"].is_string(), "{h}");
+    assert_eq!(crate::join::app_view(console, false)["open"], false);
+    for _ in 0..50 {
+        if with_hub(|h| h.hosting.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // And one with no picture in time.
+    let s = crate::rp_stream_api::test_live::Session::start(console);
+    send(&mut app, json!({"host": {}, "req": 15})).await;
+    assert_eq!(answer(&mut app, 15).await["ok"], true);
+    let h = hosting(&mut app, 15).await;
+    assert_eq!(
+        (&h["stage"], &h["error"]),
+        (&"failed".into(), &"timeout".into()),
+        "{h}"
+    );
+    drop(s);
+    for _ in 0..50 {
+        if with_hub(|h| h.hosting.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(with_hub(|h| h.hosting.is_empty()));
+    helper_here(console, false);
+    crate::consoles_api::test_forget_keys(console);
+    reset(None);
+}

@@ -394,7 +394,11 @@ void App::start_join(const char *code) noexcept
 {
     // Asks to be remembered (Play again) and names the waiting room (easy.cpp).
     // Every address discovery found for this engine is a way to it (docs/ROUTES.md), easy.cpp.
-    start_join_how(code, default_extras());
+    // A code with "Watch only" asks to watch (an engine from before viewers seats a player: the
+    // guest leaves then and says so, guest.cpp).
+    JoinExtras x = default_extras();
+    x.viewer = code && *code && code_watch_;
+    start_join_how(code, x);
 }
 
 void App::start_host() noexcept
@@ -597,6 +601,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::terms: input_terms(p); break;
     case Screen::confirm: input_confirm(p); break;
     case Screen::menu: input_menu(p); break;
+    case Screen::host_start: input_host_start(p); break;
     }
 }
 
@@ -646,6 +651,7 @@ void App::input_home(std::uint32_t p) noexcept
         case 0: for_host_ = false, open_rooms(); break;
         case 1:
             for_host_ = true;
+            hs_auto_ = true; // "Host a room" opens by itself when the room is closed
             if (!host_auto())
                 go(Screen::pick);
             break;
@@ -768,6 +774,7 @@ void App::input_way(std::uint32_t p) noexcept
         if (sel_ == 0)
         {
             code_[0] = 0;
+            code_watch_ = false;
             go(Screen::code);
         }
         else
@@ -797,7 +804,14 @@ void App::input_code(std::uint32_t p) noexcept
     if (p & kDown)
         sel_ = sel_ == kKeys ? 3 : (sel_ + kCols >= kKeys ? kKeys : sel_ + kCols), platform::blip(platform::Blip::move);
     const bool full = len == static_cast<std::size_t>(proto::kCodeLen);
-    if ((p & pad::kTriangle) || ((p & pad::kCross) && sel_ == kKeys))
+    // △: "Watch only" on or off (the join then asks to watch, not for a seat)
+    if (p & pad::kTriangle)
+    {
+        code_watch_ = !code_watch_;
+        platform::blip(platform::Blip::choose);
+        return;
+    }
+    if ((p & pad::kCross) && sel_ == kKeys)
     {
         if (full)
         {
@@ -1315,19 +1329,32 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
         rv_ = fake_.rooms;
     // Keep the console awake while playing or hosting (every 10 s).
-    if ((streaming_ || screen_ == Screen::host) && now - last_tick_ >= 10000000)
+    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start;
+    if ((streaming_ || hosting_screen) && now - last_tick_ >= 10000000)
     {
         last_tick_ = now;
         platform::power_tick();
     }
-    const CompanionView hv = screen_ == Screen::host ? host_view() : CompanionView{};
-    if (screen_ == Screen::host && (hv.doc.rev != last_doc_rev_ || hv.phase == CompanionView::pairing))
+    const CompanionView hv = hosting_screen ? host_view() : CompanionView{};
+    if (hosting_screen && (hv.doc.rev != last_doc_rev_ || hv.phase == CompanionView::pairing))
     {
         last_doc_rev_ = hv.doc.rev;
         dirty_ = true;
     }
+    // From Home's Host: once the room is known to be closed, "Host a room" opens by itself (once
+    // per visit; ○ there is the host screen, as before).
+    if (screen_ == Screen::host && hs_auto_ && hv.phase == CompanionView::paired && !fake_.on)
+    {
+        hs_auto_ = false;
+        if (hv.doc.can_host && !hv.doc.together_open && owner_here(hv.doc))
+            open_host_start();
+    }
+    else if (screen_ == Screen::home)
+        hs_auto_ = false;
+    if (!fake_.on)
+        host_start_frame(hv);
     // Animated or live screens redraw a few times a second; the rest only when something changed.
-    const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || screen_ == Screen::host ||
+    const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || hosting_screen ||
                              screen_ == Screen::pick || screen_ == Screen::rooms || screen_ == Screen::keyboard;
     if (!dirty_ && !(live_screen && now - last_draw_ > 250000))
         return;
@@ -1371,6 +1398,7 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::terms: draw_terms(c); break;
     case Screen::confirm: draw_confirm(c); break;
     case Screen::menu: draw_menu(c); break;
+    case Screen::host_start: draw_host_start(c); break;
     case Screen::playing:
     {
         const GuestView v = guest_view();
@@ -1598,10 +1626,19 @@ void App::draw_code(Canvas &c) noexcept
     const int jy = ky + 4 * (kh + kg), jw = 8 * kw + 7 * kg;
     c.round_rect(kLeft, jy, jw, kh, 14, sel_ == 32 ? col::accent : full ? col::accent_dim : col::panel,
                  full || sel_ == 32 ? 255 : 160);
-    c.text_center(Font::title, kLeft + jw / 2, jy + (kh - ui::font_height(Font::title)) / 2, tr(S::code_join),
-                  sel_ == 32 ? col::on_accent : full ? col::text : col::muted);
+    c.text_center(Font::title, kLeft + jw / 2, jy + (kh - ui::font_height(Font::title)) / 2,
+                  tr(code_watch_ ? S::vw_watch : S::code_join), sel_ == 32 ? col::on_accent : full ? col::text : col::muted);
+    // "Watch only" (△): beside the boxes, on or off
+    {
+        char wl[120];
+        std::snprintf(wl, sizeof wl, "%s: %s", tr(S::code_watch), tr(code_watch_ ? S::on : S::off));
+        const int wx = kLeft + jw + 60;
+        const int bw2 = c.button(Canvas::Glyph::triangle, wx, 240 + bh / 2 - 22, 44);
+        c.text(Font::body, wx + bw2 + 14, 240 + bh / 2 - ui::font_height(Font::body) / 2, wl,
+               code_watch_ ? col::text : col::muted, 1840 - wx - bw2 - 14);
+    }
     const int g[] = {G_CROSS, G_SQUARE, G_TRIANGLE, G_CIRCLE};
-    const S l[] = {S::hint_type, S::hint_delete, S::hint_join, S::hint_back};
+    const S l[] = {S::hint_type, S::hint_delete, S::code_watch, S::hint_back};
     draw_hints(c, g, l, 4);
 }
 
@@ -1657,7 +1694,7 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
         {"seat_taken", S::why_seat_taken}, {"hello", S::why_hello},
         {"friend", S::why_friend},     {"password", S::why_password_plain}, {"locked_out", S::why_locked_out},
         {"locked", S::why_locked},     {"host_away", S::why_host_away},     {"not_listed", S::why_not_listed},
-        {"old", S::why_old},           {"no", S::why_denied},
+        {"old", S::why_old},           {"no", S::why_denied},      {"watch_old", S::vw_why_old},
     };
     static const Why ended[] = {
         {"left", S::end_left},           {"kicked", S::end_kicked},     {"closed", S::end_closed},

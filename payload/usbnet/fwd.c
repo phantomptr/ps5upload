@@ -9,6 +9,7 @@
  * Minion, and the going-to-rest errno reported to the main loop. */
 #include "fwd.h"
 #include "fwd_lwip.h"
+#include "perf.h"
 #include "usbn_log.h"
 #include "usbnet_proto.h"
 
@@ -176,6 +177,40 @@ static int inner_send(struct link *l, const char *p, size_t n)
     return 0;
 }
 
+/* Where a forward toward the helper spends its time (perf.h): AVA1's port only, and only the
+ * half-seconds in which it carried at least a MiB, so AVA1's control connection and an idle lane
+ * (mostly waiting, by design) do not count as a data lane waiting for the network. */
+#define PERF_SPAN_NS 500000000ULL
+#define PERF_SPAN_MIN_BYTES (1024 * 1024)
+
+struct outward_perf {
+    uint64_t since, read, write, reads, bytes;
+};
+
+static void outward_time(int rule, struct outward_perf *p, uint64_t read_ticks, uint64_t write_ticks, long n, int last)
+{
+    uint64_t now;
+
+    if (rule != 0) return;
+    p->read += read_ticks;
+    p->write += write_ticks;
+    if (n > 0) {
+        p->reads++;
+        p->bytes += (uint64_t)n;
+    }
+    now = perf_ticks();
+    if (!last && now - p->since < PERF_SPAN_NS) return;
+    if (p->bytes >= PERF_SPAN_MIN_BYTES) {
+        perf_add(&g_perf.fwd_alive, now - p->since);
+        perf_add(&g_perf.fwd_read, p->read);
+        perf_add(&g_perf.fwd_write, p->write);
+        perf_add(&g_perf.fwd_reads, p->reads);
+        perf_add(&g_perf.fwd_bytes, p->bytes);
+    }
+    memset(p, 0, sizeof *p);
+    p->since = now;
+}
+
 static void *outward_main(void *opaque)
 {
     struct link *l = opaque;
@@ -183,18 +218,30 @@ static void *outward_main(void *opaque)
     int idle = 0;
     uint16_t port = g_rules[l->rule].port;
 
+    struct outward_perf perf = {perf_ticks(), 0, 0, 0, 0};
+
     while (buffer) {
+        uint64_t t0 = perf_ticks(), t1;
         long n = fwd_lwip_read(l->outer, buffer, BUFFER_BYTES);
 
+        t1 = perf_ticks();
         if (n > 0) {
+            int sent;
+
             idle = 0;
-            if (inner_send(l, buffer, (size_t)n) != 0) {
+            sent = inner_send(l, buffer, (size_t)n);
+            outward_time(l->rule, &perf, t1 - t0, perf_ticks() - t1, n, sent != 0);
+            if (sent != 0) {
                 if (!gone(l)) note_drop(port, "write to the console", errno);
                 break;
             }
             account(l->rule, (uint64_t)n, 0);
             continue;
         }
+        /* Nothing came (a timeout, the end, an error): the span so far is closed without this
+         * read, which was an idle wait, not a data lane waiting for the network. */
+        perf.since += t1 - t0;
+        outward_time(l->rule, &perf, 0, 0, 0, 1);
         if (n == FWD_LWIP_TIMEOUT) {
             if (gone(l)) break;
             if (__atomic_load_n(&l->inner_done, __ATOMIC_ACQUIRE) && ++idle > HALF_OPEN_TICKS) break;

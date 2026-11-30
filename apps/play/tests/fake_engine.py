@@ -17,7 +17,8 @@ GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 report = {"hellos": [], "pads": [], "keyframes": 0, "pings": 0, "stats": [], "leaves": 0,
           "app_hellos": [], "intents": [], "bad_pads": 0, "connections": 0, "hub_hosts": [], "hub_host_msgs": [],
           "probe_sockets": 0, "probe_checks": [], "bursts": [], "replaced": 0, "muted_resumes": 0, "bridges": [],
-          "chats": [], "mics": [], "voice_up": [], "knocks": [], "http": [], "notices": [], "flags": []}
+          "chats": [], "mics": [], "voice_up": [], "knocks": [], "http": [], "notices": [], "flags": [],
+          "seat_asks": 0}
 T0 = time.monotonic()
 lock = threading.Lock()
 
@@ -274,6 +275,12 @@ def guest(ws, args, state, via=None):
     rooms = h.get("proto") == 2 and not args.old
     if rooms:
         joined["lobby"] = "lobbyF"
+    # Viewers (join.rs 13.0.8): a new guest's hello may ask to watch; an engine from before viewers
+    # (--old) seats a player whatever the hello says.
+    viewer = h.get("role") == "viewer" and not resume and not args.old
+    if viewer:
+        joined.update({"role": "viewer", "player": 0, "caps": ["chat", "viewers"],
+                       "viewer": {"paused": False, "why": None, "talk": False}})
     ws.text(joined)
     if rooms:
         ws.text({"room": {"name": "Couch chaos", "size": 4,
@@ -329,6 +336,9 @@ def guest(ws, args, state, via=None):
                     ws.text({"chat": {"id": 2, "sid": 3, "from": "Mia", "player": 3, "host": False, "t": 2, "quick": 3}})
                 if "flag" in m:
                     rec("flags", m["flag"])
+                if m.get("seat_ask") is True:
+                    rec("seat_asks")
+                    seat_ask(m)
                 if "chat" in m:
                     rec("chats", m["chat"])
                     if not comms["accepted"]:
@@ -347,6 +357,26 @@ def guest(ws, args, state, via=None):
             stop.set()
 
     comms = {"accepted": False, "id": 10, "mic": "off"}
+
+    asks = {"n": 0}
+
+    def seat_ask(_m):
+        # join.rs Party::seat_ask: a player has a seat already; else what --seat-ask says. "not_now"
+        # answers ok, then the host says not now (Party::decline_seat_ask) a moment later.
+        asks["n"] += 1
+        if not viewer:
+            ws.text({"seat_ask": {"ok": False, "why": "player"}})
+            return
+        mode = args.seat_ask or "ok"
+        if asks["n"] > 1 and mode in ("ok", "not_now"):
+            ws.text({"seat_ask": {"ok": False, "why": "slow_down", "retry_s": 29}})
+        elif mode == "full":
+            ws.text({"seat_ask": {"ok": False, "why": "full"}})
+        else:
+            ws.text({"seat_ask": {"ok": True, "shown_s": 120}})
+            if mode == "not_now":
+                time.sleep(0.3)
+                ws.text({"seat_ask": {"ok": False, "why": "not_now", "retry_s": 27}})
 
     def voice_state():
         return {"mode": "ptt", "you": 2, "mic": comms["mic"], "ptt": False, "paused": None, "stepped": False,
@@ -479,6 +509,14 @@ def app(ws, args, state):
                                  "max_guests": 3},
                     "remote_play": {"paired": True}, "helper": {"present": None},
                     "keep_awake": "transfers", "app": {}}}
+    if args.host:
+        # Host a room from the couch (play_app.rs `host`): nothing streams, the room is closed, and
+        # Remote Play is paired as the couch's user and a second one.
+        d = full["doc"]
+        d["session"] = {"state": "idle", "user": None}
+        d["together"] = {"open": False, "settings": d["together"]["settings"], "max_guests": 3}
+        d["remote_play"] = {"paired": True, "host": True,
+                            "users": [{"name": "play-cli", "chosen": True}, {"name": "Bea", "chosen": False}]}
     if h.get("token") and not good:
         ws.text({"auth": "invalid"})
     ws.text(full if good else {"doc": {"engine": True, "version": "13.0.0", "paired": False}})
@@ -498,6 +536,26 @@ def app(ws, args, state):
             ws.text({"pong": m["ping"]})
             continue
         kind = next(iter(k for k in m if k != "req"))
+        if kind == "host":
+            if args.host_refuse:
+                ws.text({"done": "host", "req": req, "ok": False, "error": args.host_refuse})
+                continue
+            # answered at once, then each step as play_app.rs host_follow says it
+            ws.text({"done": "host", "req": req, "ok": True, "stage": "starting", "started": True,
+                     "user": m["host"].get("user") or "play-cli"})
+            time.sleep(0.2)
+            ws.text({"hosting": {"stage": "room", "req": req}})
+            d = full["doc"]
+            d["session"] = {"state": "playing", "codec": "h265", "bitrate_kbps": 15000,
+                            "user": m["host"].get("user") or "play-cli"}
+            d["together"] = {"open": True, "playing": True,
+                             "invite": {"code": "ABCDEF", "code_display": "ABC-DEF", "url": "http://x/join#i=k",
+                                        "works": "anywhere", "expires_in_s": 1700},
+                             "pending": [], "guests": [], "settings": d["together"]["settings"], "max_guests": 3}
+            time.sleep(0.2)
+            ws.text(full)
+            ws.text({"hosting": {"stage": "open", "req": req}})
+            continue
         ws.text({"done": kind, "req": req, "ok": True})
         if kind == "decide":
             full["doc"]["together"]["pending"] = []
@@ -752,6 +810,11 @@ def main():
     ap.add_argument("--no-probe", action="store_true", help="an engine without the checks socket")
     ap.add_argument("--room-pw", help="knocks need this password (sealed to the room key)")
     ap.add_argument("--name-taken", help="a guest with this name is told it is taken")
+    ap.add_argument("--seat-ask", choices=["ok", "full", "not_now"],
+                    help="how a viewer's ask for a seat is answered (default ok; a second ask: slow_down)")
+    ap.add_argument("--host", action="store_true",
+                    help="the app channel takes the host intent: idle, room closed, two paired PS5 users")
+    ap.add_argument("--host-refuse", help="the host intent is refused with this word")
     ap.add_argument("--rooms-429", type=int, default=0, help="the first N GET /rooms answer 429 Retry-After 1")
     ap.add_argument("--resume-mute", type=int, default=0,
                     help="the first N changes of way take the seat and never say joined")

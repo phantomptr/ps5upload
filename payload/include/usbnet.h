@@ -83,5 +83,9 @@ int usbnet_parse_settings(const char *text, int *enabled, char ip[16], char mask
 int usbnet_parse_large(const char *text);
 /* A dotted IPv4 address, nothing else (no leading zeros, no spaces). */
 int usbnet_ipv4_ok(const char *s);
+/* The daemon status's "perf" member (where the last busy stretch's time went, #986), copied as it
+ * is: a flat object of plain names and numbers, nothing nested and no other character. Its
+ * length, or 0 (out = "") when there is none, it is null, or it is anything else. */
+size_t usbnet_perf_object(const char *status, char *out, size_t cap);
 
 #endif

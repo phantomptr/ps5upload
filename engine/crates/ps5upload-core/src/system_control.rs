@@ -197,8 +197,11 @@ fn parse_power_telemetry(body: &[u8]) -> PowerTelemetry {
             map.insert(k.trim(), v.trim());
         }
     }
-    let operating_seconds = parse_u32_or_err(map.get("operating_seconds").copied());
-    let boot_cycles = parse_u32_or_err(map.get("boot_cycles").copied());
+    // A console that is on has run for some time and booted at least once: a 0 is a call that
+    // answered without reading anything (FW 13.60 does that for both), not a value.
+    let operating_seconds =
+        parse_u32_or_err(map.get("operating_seconds").copied()).filter(|&v| v != 0);
+    let boot_cycles = parse_u32_or_err(map.get("boot_cycles").copied()).filter(|&v| v != 0);
     let thermal_alert_flags = parse_u16_or_err(map.get("thermal_alert_flags").copied());
     let power_up_cause = parse_u8_or_err(map.get("power_up_cause").copied());
 
@@ -360,5 +363,20 @@ mod telemetry_parse_tests {
         let body = b"operating_seconds=err\nboot_cycles=err\nthermal_alert_flags=err\npower_up_cause=err\nsymbols_resolved=0\nvalues_ok=0\nstatus=unsupported_firmware\n";
         let t = parse_power_telemetry(body);
         assert_eq!(t.status.as_deref(), Some("unsupported_firmware"));
+    }
+
+    /// FW 13.60: both calls succeed and leave 0. Those are "not available", and are not counted
+    /// as values read.
+    #[test]
+    fn a_zero_run_time_or_boot_count_is_not_a_value() {
+        let body = b"operating_seconds=0\nboot_cycles=0\nthermal_alert_flags=0\npower_up_cause=0\nsymbols_resolved=4\nvalues_ok=4\nstatus=ok\n";
+        let t = parse_power_telemetry(body);
+        assert_eq!(t.operating_seconds, None);
+        assert_eq!(t.boot_cycles, None);
+        // No alert (0) and a cause code 0 stay values.
+        assert_eq!(t.thermal_alert_flags, Some(0));
+        assert_eq!(t.power_up_cause, Some(0));
+        assert_eq!(t.values_ok, Some(2));
+        assert_eq!(t.status.as_deref(), Some("partial"));
     }
 }

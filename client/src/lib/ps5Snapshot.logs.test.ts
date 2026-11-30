@@ -89,6 +89,21 @@ describe("helper log collection", () => {
     expect(names.some((n) => n.startsWith("tx_") || n.startsWith("shards_"))).toBe(false);
   });
 
+  /* #986: the USB adapter daemon's log says where an upload's time went in it after each busy
+   * stretch; it comes with its earlier part, and the daemon's key file never does. */
+  it("collects the USB adapter daemon's log, never its key", async () => {
+    const reads = consoleWith({
+      "/data/ps5upload/usbnet": ["usbnet.log", "usbnet.log.old", "daemon.key", "usbnet.pid", "settings"],
+    });
+    const { payload_logs } = await buildPs5Snapshot({ redact: true });
+    expect(reads).toContain("/data/ps5upload/usbnet/usbnet.log");
+    expect(reads).toContain("/data/ps5upload/usbnet/usbnet.log.old");
+    expect(reads.some((p) => p.endsWith("/daemon.key"))).toBe(false);
+    const names = payload_logs.map((f) => f.name);
+    expect(names).toContain("usbnet.log");
+    expect(names).toContain("usbnet_old.log");
+  });
+
   /* Reads go through the engine's ranged fs.read (48 KiB pages joined behind one call), capped
    * at 256 KiB. A log longer than the cap is read from its END with an offset. */
   it("bundle_reads_logs_through_fs_read_pages: a short log from 0, a long one as its tail", async () => {

@@ -39,7 +39,13 @@
 //!   changes (round trips and the invite's time left refresh every 10 s at most). `helper` is
 //!   `{"present", "version", "app_api"}`: the helper's version from its hello answer, and whether
 //!   it serves the app's loopback API (what it said, else version 13.0.0 or newer); null when not
-//!   known.
+//!   known. `remote_play` is `{"paired", "users": [{"name", "chosen"}], "host": true}`: the PS5
+//!   users Remote Play is paired as here (names only), and that the `host` intent is taken.
+//! * **Hosting from the couch:** `{"host": {"set"?: {…the `room` intent's fields}, "user"?}}`
+//!   applies the room's settings, starts Remote Play for this console with no page anywhere (as
+//!   `POST /api/ps5/rp/start`, its refusals by the same words) and opens Play Together with an
+//!   invite once the first picture comes. Answered at once; then `{"hosting": {"req", "stage":
+//!   "passcode" | "room" | "open" | "failed", "error"?}}` as it goes (see [`host`]).
 //! * intents, each with an optional `"req"` number echoed in the answer `{"done": kind, "req",
 //!   "ok", "error"?}`: `{"decide": {"ask", "allow"}}` (the first answer to an ask wins, from here
 //!   or PS5Upload: a later one gets `already_answered`), `{"kick": {"player"}}`, `{"invite":
@@ -432,6 +438,8 @@ enum ToApp {
     },
     /// PS5Upload said the console at the new address is not the one that paired.
     MoveRefused,
+    /// A message for the app from work its intent started (the `host` intent's progress).
+    Say(Value),
 }
 
 /// A paired app's console at a new address that nothing proved (no AVA1 key to compare), waiting
@@ -632,6 +640,8 @@ struct Hub {
     grants: HashMap<String, Grant>,
     /// By console: its helper is too old for `play.grant` (asked again after this).
     grant_old_helper: HashMap<String, Instant>,
+    /// Consoles (`host_key`) whose app's `host` intent is still on its way (one at a time).
+    hosting: HashSet<String>,
 }
 
 /// A one-time grant this engine handed a console's helper: the console's PS5Upload Play sends it
@@ -904,7 +914,13 @@ fn status(console: &str, secrets: bool) -> Value {
         "session": session,
         "together": crate::join::app_view(console, secrets),
         // Remote Play paired with this console on this engine; the helper heard from lately.
-        "remote_play": {"paired": crate::consoles_api::rp_paired(console)},
+        // `users`: the PS5 users it is paired as (`[{name, chosen}]`, names only), and `host`:
+        // this engine takes the `host` intent (starting Remote Play and the room from the TV).
+        "remote_play": {
+            "paired": crate::consoles_api::rp_paired(console),
+            "users": crate::consoles_api::rp_users_brief(console),
+            "host": true,
+        },
         // `version` and `app_api` (it serves the app's 127.0.0.1:9181) from its last hello
         // answer, null when not known: the app tells "no helper" from "an older helper".
         "helper": {
@@ -1305,6 +1321,13 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
                         break;
                     }
                 }
+                Some(ToApp::Say(v)) => {
+                    if socket.send(say(v)).await.is_err() {
+                        break;
+                    }
+                    force = true;
+                    tick.reset_immediately();
+                }
                 Some(ToApp::Revoked) => {
                     paired = None;
                     last = None;
@@ -1469,8 +1492,182 @@ async fn handle(
     if !paired {
         return Some(done(kind, req, Err("not_paired".into())));
     }
+    if kind == "host" {
+        let r = host(body, console, req.filter(|r| r.is_u64()).cloned(), tx).await;
+        return Some(done(kind, req, r));
+    }
     let r = act(kind, body, console).await;
     Some(done(kind, req, r))
+}
+
+/// How long a couch start waits for the first picture (or the passcode typed in PS5Upload)
+/// before it gives up and says so.
+const HOST_START_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 90 });
+
+/// `{"host": {"set": {…}, "user"?}}`: hosting from the couch in one go. The room's settings
+/// (`set`, the `room` intent's fields: `visibility`, `size`, `viewers`, `password`, …) are applied
+/// first, so a refusal there (`public_needs_anywhere`, `password_short`) comes before anything
+/// starts. Then Remote Play for this console with no page anywhere (`user`: a paired user's name
+/// from `remote_play.users`, else the chosen one; refusals as `POST /api/ps5/rp/start`:
+/// `no_credentials`, `no_such_user`, `busy_other`, `busy_user`, `busy`), or the session that
+/// already runs here. Answered at once with `{"stage": "starting" | "room", "started", "user"}`;
+/// then `{"hosting": {"req", "stage"}}` as it goes: `passcode` (type the PS5 user's passcode in
+/// PS5Upload), `room` (the stream runs: opening Play Together), `open` (the room is open, with an
+/// invite), or `failed` with `error`: the start's end code (`asleep`: the console is in rest
+/// mode, `rp_off`, `in_use`, `busy`, …, or `timeout`) or why the room did not open
+/// (`old_helper`, `unreachable`, `not_playing`).
+async fn host(
+    b: &Value,
+    console: &str,
+    req: Option<Value>,
+    tx: &mpsc::Sender<ToApp>,
+) -> Result<Value, String> {
+    let mut set = b.get("set").cloned().unwrap_or_else(|| json!({}));
+    if !set.is_object() {
+        return Err("set".into());
+    }
+    let user = match b.get("user") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(u)) if !u.trim().is_empty() && u.len() <= 64 => Some(u.clone()),
+        Some(_) => return Err("user".into()),
+    };
+    set["addr"] = console.into();
+    let body: crate::join::room_api::RoomBody =
+        serde_json::from_value(set).map_err(|_| "set".to_string())?;
+    let key = host_key(console);
+    if !with_hub(|h| h.hosting.insert(key.clone())) {
+        return Err("starting".into());
+    }
+    // From here on the console's `hosting` mark is taken: every way out gives it back.
+    let give_back = |k: &str| with_hub(|h| h.hosting.remove(k));
+    let applied =
+        tokio::task::spawn_blocking(move || crate::join::room_api::apply_room(&body)).await;
+    match applied {
+        Ok(Ok(())) => {}
+        Ok(Err(r)) => {
+            give_back(&key);
+            return Err(outcome(*r).await.err().unwrap_or_else(|| "refused".into()));
+        }
+        Err(_) => {
+            give_back(&key);
+            return Err("failed".into());
+        }
+    }
+    let s = match crate::rp_stream_api::control::start_for_couch(console, user.as_deref()).await {
+        Ok(s) => s,
+        Err((code, _)) => {
+            give_back(&key);
+            crate::log_at!(
+                Info,
+                "together",
+                "play app: hosting from the couch on {console} refused: {code}"
+            );
+            return Err(code);
+        }
+    };
+    crate::log_at!(
+        Info,
+        "together",
+        "play app: hosting from the couch on {console}: Remote Play {} (session {})",
+        if s.started {
+            "starting"
+        } else {
+            "already running"
+        },
+        s.session
+    );
+    let (c, tx) = (console.to_string(), tx.clone());
+    let (session, started) = (s.session, s.started);
+    tokio::spawn(async move {
+        host_follow(&c, session, started, req, &tx).await;
+        with_hub(|h| h.hosting.remove(&host_key(&c)));
+    });
+    let stage = if crate::rp_stream_api::control::couch_progress(console, session)
+        == crate::rp_stream_api::control::CouchProgress::Playing
+    {
+        "room"
+    } else {
+        "starting"
+    };
+    Ok(json!({"stage": stage, "started": s.started, "user": s.user}))
+}
+
+/// The rest of a `host` intent: waits for the stream, opens Play Together with an invite, and
+/// tells the app each step. A stream it `started` that comes to nothing is ended again.
+async fn host_follow(
+    console: &str,
+    session: u64,
+    started: bool,
+    req: Option<Value>,
+    tx: &mpsc::Sender<ToApp>,
+) {
+    use crate::rp_stream_api::control::{couch_progress, stop_couch, CouchProgress};
+    let give_up = || {
+        if started {
+            stop_couch(console, session);
+        }
+    };
+    let tell = |stage: &str, error: Option<&str>| {
+        let mut v = json!({"stage": stage});
+        if let Some(e) = error {
+            v["error"] = e.into();
+        }
+        if let Some(r) = &req {
+            v["req"] = r.clone();
+        }
+        json!({ "hosting": v })
+    };
+    let until = Instant::now() + HOST_START_WAIT;
+    let mut asked = false;
+    loop {
+        match couch_progress(console, session) {
+            CouchProgress::Playing => break,
+            CouchProgress::Passcode if !asked => {
+                asked = true;
+                let _ = tx.send(ToApp::Say(tell("passcode", None))).await;
+            }
+            CouchProgress::Ended(code) => {
+                crate::log_at!(
+                    Info,
+                    "together",
+                    "play app: hosting from the couch on {console}: Remote Play ended first ({code})"
+                );
+                let _ = tx.send(ToApp::Say(tell("failed", Some(&code)))).await;
+                return;
+            }
+            _ => {}
+        }
+        if Instant::now() >= until {
+            give_up();
+            let _ = tx.send(ToApp::Say(tell("failed", Some("timeout")))).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let _ = tx.send(ToApp::Say(tell("room", None))).await;
+    let opened = match crate::join::open_party(console).await {
+        Ok(()) => outcome(crate::join::make_invite(console, false, false, true))
+            .await
+            .map(|_| ()),
+        Err(crate::join::OpenErr::NotPlaying) => Err("not_playing".into()),
+        Err(crate::join::OpenErr::Refused(_, why)) => {
+            Err(why.split(':').next().unwrap_or("failed").to_string())
+        }
+    };
+    match opened {
+        Ok(()) => {
+            crate::log_at!(
+                Info,
+                "together",
+                "play app: hosting from the couch on {console}: the room is open"
+            );
+            let _ = tx.send(ToApp::Say(tell("open", None))).await;
+        }
+        Err(e) => {
+            give_up();
+            let _ = tx.send(ToApp::Say(tell("failed", Some(&e)))).await;
+        }
+    }
 }
 
 /// An intent from a paired app on `console`.

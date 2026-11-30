@@ -31,9 +31,9 @@ CFLAGS := -Wall -Wextra -Werror -g -O2 -ffunction-sections -fdata-sections $(POR
 LDFLAGS := -Wl,--gc-sections
 LIBS := -lpthread
 
-SRCS := main.c usbn_log.c adapter.c ncm.c rtl.c vendor.c vendor_regs.c net.c fwd.c fwd_lwip.c link.c sys_arch.c \
+SRCS := main.c usbn_log.c adapter.c ncm.c rtl.c vendor.c vendor_regs.c net.c fwd.c fwd_lwip.c link.c perf.c sys_arch.c \
         ../smb/smbd_json.c
-HEADERS := adapter.h ncm.h rtl.h vendor.h frame.h net.h fwd.h fwd_lwip.h link.h usbn_log.h lwipopts.h arch/cc.h \
+HEADERS := adapter.h ncm.h rtl.h vendor.h frame.h net.h fwd.h fwd_lwip.h link.h perf.h usbn_log.h lwipopts.h arch/cc.h \
            arch/sys_arch.h ../smb/smbd_json.h ../include/usbnet_proto.h
 
 all: $(ELF)

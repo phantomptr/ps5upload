@@ -186,6 +186,26 @@ mod tests {
         assert_eq!(Image::Elfldr.file_name(), "elfldr-ps5.elf");
     }
 
+    /// Only the real helper replaces the running one: the loader and the installer daemon are
+    /// never taken for it, under our names or any other.
+    #[test]
+    fn only_the_real_helper_counts_as_the_helper() {
+        use ps5upload_core::payload_lifecycle::{image_is_helper, is_ps5upload_payload};
+        let elfldr = Image::Elfldr.embedded().expect("elfldr embedded");
+        assert!(!image_is_helper("upload", elfldr));
+        assert!(!is_ps5upload_payload("/x/ps5upload-elfldr.elf", elfldr));
+        if let Some(installer) = EMBEDDED_INSTALLER {
+            assert!(!image_is_helper("upload", installer));
+            assert!(!is_ps5upload_payload("/x/daemon.elf", installer));
+        }
+        // The built helper (embedded when `make payload` ran first), under any name.
+        if let Some(helper) = EMBEDDED_PAYLOAD {
+            assert!(image_is_helper("upload", helper));
+            assert!(is_ps5upload_payload("/x/renamed.elf", helper));
+            assert!(is_ps5upload_payload("/x/ps5upload.elf", helper));
+        }
+    }
+
     #[test]
     fn installer_is_found_in_a_flat_dir_or_a_make_payload_tree() {
         let flat = dir_candidates("/opt/elf", Image::Installer);

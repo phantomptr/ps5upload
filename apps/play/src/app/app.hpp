@@ -16,6 +16,7 @@
 #include "../ui/strings.hpp"
 #include "companion.hpp"
 #include "helper.hpp"
+#include "host_start.hpp"
 #include "guest.hpp"
 #include "rooms_net.hpp"
 #include "stay.hpp"
@@ -53,6 +54,7 @@ class App
         confirm,  // an ending or loosening action, said in words first
         menu,     // the host's player menu / blocked list
         terms,    // terms and privacy (from the notice's △)
+        host_start, // "Host a room": the room's settings, then Remote Play and the room in one go
     };
 
     App(const char *version, ui::Image bg, ui::Image logo) noexcept;
@@ -85,6 +87,8 @@ class App
         bool overlay = false; // the in-game Room menu open
         bool mic_on = false;
         int notice_accepted = -1; // -1: as the settings say
+        bool code_watch = false;   // the enter-code screen's "Watch only"
+        bool filter_watch = false; // the Rooms filter's "Can watch"
     };
     void fake(Screen s, const Fake &f) noexcept
     {
@@ -97,6 +101,8 @@ class App
         ov_sel_ = f.overlay && ready_pending(f.guest.room) ? kOvReady : 0;
         rv_ = f.rooms;
         mic_on_ = f.mic_on;
+        code_watch_ = f.code_watch;
+        filter_.watch = f.filter_watch;
         if (f.notice_accepted >= 0)
             settings_.notice = f.notice_accepted;
     }
@@ -136,6 +142,14 @@ class App
     {
         fake_player_menu(viewer);
         menu_viewer_ = true;
+    }
+    // For screenshots: "Host a room" with these choices, the cursor on row `sel`.
+    void fake_host_start(const host_start::Plan &p, int sel, bool viewers_note_seen) noexcept
+    {
+        hs_ = p;
+        hs_sel_ = sel;
+        settings_.viewers_note = viewers_note_seen;
+        hs_note_ = !viewers_note_seen && p.viewers > 0;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
@@ -229,7 +243,9 @@ class App
     void input_confirm(std::uint32_t p) noexcept;
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
-    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
+    // home: the name of this home's PS5Upload that plays rooms over the internet (nullptr: none found)
+    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k,
+                   const char *home = nullptr) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
@@ -260,6 +276,7 @@ class App
         game,
         room_name,
         room_pw,
+        host_pw, // "Host a room"'s password (kept in the plan until Start)
     };
     void open_keyboard(Kb why, const char *title, const char *text, int max_chars, bool secret) noexcept;
     void done_keyboard() noexcept;
@@ -273,6 +290,7 @@ class App
         chat,
         make_public,
         chat_on,
+        host_start, // "Host a room"'s Start with a Public room
     };
     // True when the notice is accepted (or not needed); else it is shown, `then` waits for it.
     bool need_notice(int need, Pending then) noexcept;
@@ -292,6 +310,31 @@ class App
     void open_confirm_remove(const CompanionDoc::Guest &g) noexcept;
     void open_confirm_remove(const CompanionDoc::Viewer &v) noexcept;
     void open_confirm_close(const CompanionDoc &d) noexcept;
+    // room_host.cpp: "Host a room" (host_start.hpp). Rows: who can join, friends who play, people
+    // who can watch, the password, the PS5 user Remote Play signs in (when there is a choice),
+    // then Start.
+    enum HsRow : int
+    {
+        hs_who,
+        hs_players,
+        hs_viewers,
+        hs_pw,
+        hs_user,
+        hs_go,
+    };
+    int hs_rows(const CompanionDoc &d, int *out) const noexcept;
+    void open_host_start() noexcept;
+    void input_host_start(std::uint32_t p) noexcept;
+    void draw_host_start(ui::Canvas &c) noexcept;
+    void send_host_start() noexcept;
+    void host_start_frame(const CompanionView &v) noexcept; // a start's end: back to My room
+    // The PS5 users signed in here (this app's and the other controllers'): who plays on the couch.
+    int couch_users(const char **out, int cap) noexcept;
+    host_start::Plan hs_;
+    int hs_sel_ = 0;
+    bool hs_note_ = false;  // the viewers reminder is up on this visit (it stays until they leave)
+    bool hs_auto_ = false;  // from Home's Host: the wizard opens by itself once the room is known closed
+    char hs_names_[4][48] = {};
     // room_overlay.cpp: the in-game Room menu, chat lines over the game, voice
     void overlay_frame(std::uint64_t now) noexcept;
     void input_overlay(std::uint32_t p) noexcept;
@@ -353,6 +396,7 @@ class App
             room_mute_all,
             room_name,
             room_ready, // "Ready check" (everyone in gets "Ready?" for 30 s)
+            host_start, // "Host a room": Remote Play and the room from here (13.0.10)
             // viewers (13.0.8): one row per viewer (by id), how many may watch, pause / resume all
             viewer,
             room_viewers,
@@ -397,6 +441,7 @@ class App
     // Watching (13.0.8): what waits with pending_card_ / goes with join_card_, and the Join
     // list's choice on the card under the cursor (← Join, → Watch), kept only for that card.
     bool pending_watch_ = false, join_watch_ = false;
+    bool code_watch_ = false; // the enter-code screen's "Watch only" (△)
     bool pick_watch_ = false;
     char pick_key_[72] = {};
     struct Confirm
@@ -410,6 +455,7 @@ class App
             forget_all,  // Settings: every remembered computer, pairing and friend pass
             forget_host, // the pick screen's triangle: one remembered computer
             unblock,     // the blocked list: let someone ask again
+            host_public, // "Host a room" as Public, the first time: then Start
         } act = close_room;
         long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
         bool viewer = false; // remove: they watch (named by id; looked up among the viewers)
@@ -439,8 +485,11 @@ class App
     // keep: put the cursor back on what it was on first. True: that person is gone.
     bool ov_sync(const rooms::RoomState &rs, bool keep) noexcept;
     static constexpr int kOvReady = -1;     // the Room menu's "I'm ready" row (a ready check)
+    static constexpr int kOvSeat = -2;      // a viewer's "Ask for a seat" row (13.0.10)
     std::uint64_t ov_leave_until_ = 0;      // "Leave room" pressed once: ✕ again before this leaves
     std::uint32_t ready_rev_seen_ = 0;      // the last ready check asked
+    std::uint32_t seat_rev_seen_ = 0;       // the last answer to an ask for a seat, said
+    int ov_seat_key_ = -1;                  // the seat row as last drawn (its countdown redraws)
     bool ready_sent_ = false;               // this PS5 answered it
     bool ready_pending(const rooms::RoomState &rs) const noexcept
     {
@@ -578,7 +627,8 @@ class App
     void start_join_how(const char *code, const JoinExtras &x, const route::Candidate *ways = nullptr,
                         int n_ways = 0) noexcept;
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.
-    bool own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port) noexcept;
+    bool own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port, char *name = nullptr,
+                       std::size_t name_cap = 0) noexcept;
     void join_invite(const invite::Invite &inv) noexcept;
     void join_again(const Friend &f) noexcept;
     Friends friends_;

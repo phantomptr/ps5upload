@@ -569,6 +569,12 @@ as modes and counts, never lines) and `session.user` (the PS5 user in front); in
 {…}}` (or the fields themselves), `kick {player, block?}`, `mute {player | all, voice?, chat?}`,
 `seat {player, to}`, `unblock {tag}`, `chat {quick | text, notice?}`, `decide {ask, allow: true |
 false | "group"}`, and `close {confirm_friends}` (with friends in, without it: `friends_playing`).
+Hosting from the couch: `host {set?: {…the room fields}, user?}` applies the room's settings,
+starts Remote Play for that console with no page (refused as `POST /api/ps5/rp/start` is:
+`no_credentials`, `no_such_user`, `busy_other`, `busy_user`, `busy`; `starting` while one is on
+its way) and opens Play Together with an invite once the first picture comes; answered at once,
+then `{"hosting": {req, stage: "passcode" | "room" | "open" | "failed", error?}}`. The status's
+`remote_play` lists `users: [{name, chosen}]` (names only) and says `host: true`.
 On the guest socket a knock that needs the password and didn't say it gets `{"knock":
 "challenge", "c", "pk"}` and answers `{"knock": "sealed", "blob"}`. PS5Upload Play reaches an
 internet room's lobby through this home's engine: `GET /api/join/bridge` with `{"bridge": {"v": 2,

@@ -523,9 +523,16 @@ pub async fn payload_send_check(ip: String, path: String, port: Option<u16>) -> 
     if port.unwrap_or(PS5_LOADER_PORT) != PS5_LOADER_PORT {
         return serde_json::json!({ "ok": true });
     }
-    // Only a payload file is opened: the probe reads its first 512 KiB.
-    let helper = ps5upload_core::payload_lifecycle::is_payload_file_name(&path)
-        && file_is_helper(&path).await;
+    let payload_file = ps5upload_core::payload_lifecycle::is_payload_file_name(&path);
+    // A file known not to run on a PS5 (a PS4 build, an old release): said before it is sent,
+    // instead of a crash on the console (#990).
+    if payload_file {
+        if let Some(code) = known_wrong_build(&path).await {
+            return serde_json::json!({ "ok": false, "status": code });
+        }
+    }
+    // Only a payload file is opened, and read whole (up to the send's 128 MiB cap).
+    let helper = payload_file && file_is_helper(&path).await;
     let url = format!("{}/api/payload/send-check", crate::engine::url());
     let Ok(client) = crate::engine_http::engine_client_builder()
         .timeout(Duration::from_secs(20))
@@ -549,9 +556,21 @@ pub async fn payload_send_check(ip: String, path: String, port: Option<u16>) -> 
     serde_json::json!({ "ok": false, "status": reason })
 }
 
-/// Whether the file at `path` is a ps5upload helper, from the same window `payload_send` reads.
+/// The refusal code for a file known not to run on a PS5 (`payload_known`), or None. Only a file
+/// of a listed size is read whole.
+async fn known_wrong_build(path: &str) -> Option<&'static str> {
+    let len = tokio::fs::metadata(path).await.ok()?.len();
+    if !ps5upload_core::payload_known::may_be_known_wrong(len) {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    ps5upload_core::payload_known::known_wrong(&bytes).map(|k| k.why.code())
+}
+
+/// Whether the file at `path` is a ps5upload helper, read whole as the engine's send reads it
+/// (the helper's version marker sits megabytes in; the send's own cap is 128 MiB).
 async fn file_is_helper(path: &str) -> bool {
-    const PROBE_WINDOW: u64 = 512 * 1024;
+    const PROBE_WINDOW: u64 = 128 * 1024 * 1024;
     let Ok(file) = tokio::fs::File::open(path).await else {
         return false;
     };
@@ -1023,7 +1042,7 @@ mod payload_send_tests {
         // have evicted the running ps5upload. Checked under its own name and
         // a neutral one.
         let elf = include_bytes!("../../../../payload/installer/ps5upload-installer.elf");
-        let head = &elf[..elf.len().min(512 * 1024)];
+        let head = &elf[..];
         assert!(!is_ps5upload_payload("/x/ps5upload-installer.elf", head));
         assert!(!is_ps5upload_payload("/x/daemon.elf", head));
     }
