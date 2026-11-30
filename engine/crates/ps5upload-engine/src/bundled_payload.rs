@@ -192,8 +192,8 @@ mod tests {
     fn only_the_real_helper_counts_as_the_helper() {
         use ps5upload_core::payload_lifecycle::{image_is_helper, is_ps5upload_payload};
         let elfldr = Image::Elfldr.embedded().expect("elfldr embedded");
-        assert!(!image_is_helper("upload", &elfldr));
-        assert!(!is_ps5upload_payload("/x/ps5upload-elfldr.elf", &elfldr));
+        assert!(!image_is_helper("upload", elfldr));
+        assert!(!is_ps5upload_payload("/x/ps5upload-elfldr.elf", elfldr));
         if let Some(installer) = EMBEDDED_INSTALLER {
             assert!(!image_is_helper("upload", installer));
             assert!(!is_ps5upload_payload("/x/daemon.elf", installer));

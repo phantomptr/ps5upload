@@ -19,6 +19,10 @@ vi.mock("../api/consoleFiles", () => ({
     if (taken.has(path)) return { kind: "file", size: 1, mtime: 0, mode: 0, dev: 0 };
     throw new Error("fs_stat_errno_2");
   }),
+  fetchConsoleStatOrMissing: vi.fn(async (_host: string, path: string) => {
+    if (statFails) throw statFails;
+    return taken.has(path) ? { kind: "file", size: 1, mtime: 0, mode: 0, dev: 0 } : null;
+  }),
 }));
 vi.mock("../lib/invokeLogged", () => ({
   invoke: vi.fn(async () => ({ parts: ["x"], head: { content_id: "UP0000-PPSA00000_00-X", title: "Game" } })),
