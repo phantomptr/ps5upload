@@ -31,6 +31,7 @@ mod saves;
 mod settings;
 mod share;
 mod sources;
+mod test_guest;
 mod together;
 mod transfer;
 
@@ -114,6 +115,7 @@ fn all() -> &'static [ToolDef] {
             rp::tools(),
             rp_auto::tools(),
             together::tools(),
+            test_guest::tools(),
             share::tools(),
             notifications::tools(),
             api::tools(),

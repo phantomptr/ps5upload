@@ -95,6 +95,7 @@ mod join_names;
 mod join_net;
 mod join_room;
 mod join_route;
+mod join_test_guest;
 mod join_voice;
 mod link;
 mod link_drops;
@@ -14843,6 +14844,13 @@ fn build_app_and_mcp(
         // The connection check for internet play (join_net/netcheck.rs): read-only.
         .route("/api/join/netcheck", get(join_net::netcheck::route))
         .route("/api/join", get(join::get_state))
+        // A test guest this engine runs for a local script or agent (join_test_guest.rs).
+        .route(
+            "/api/join/test-guest",
+            get(join_test_guest::status).post(join_test_guest::start),
+        )
+        .route("/api/join/test-guest/act", post(join_test_guest::act))
+        .route("/api/join/test-guest/stop", post(join_test_guest::stop))
         .route("/api/join/open", post(join::open))
         .route("/api/join/close", post(join::close))
         .route("/api/join/invite", post(join::invite))
