@@ -137,6 +137,7 @@ export function ImageBrowser({
       const picked =
         path ??
         (await pickPath({
+          purpose: "disk-image",
           mode: "file",
           title: tr("imgbrowse_pick", undefined, "Choose an image or package to look inside"),
           filters: [
@@ -214,6 +215,7 @@ export function ImageBrowser({
     async (entry: string, label: string) => {
       if (!image) return;
       const dest = await pickPath({
+        purpose: "extract",
         mode: "folder",
         title: tr("imgbrowse_save_where", { name: label }, `Save ${label} into…`),
       });
@@ -297,6 +299,7 @@ export function ImageBrowser({
   const putFrom = useCallback(
     async (mode: "file" | "folder", at?: string) => {
       const from = await pickPath({
+        purpose: "disk-image",
         mode,
         title:
           mode === "folder"

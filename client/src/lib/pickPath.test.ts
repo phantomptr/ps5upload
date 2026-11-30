@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { installWindowStub } from "../test-utils/storage";
 
 // Mock the three boundaries pickPath dispatches across: platform
 // detection, the in-app picker (Android), and the native dialog (desktop).
@@ -199,5 +201,61 @@ describe("pickPath on iOS (#644)", () => {
     mockOpenDialog.mockRejectedValue(new Error("no sheet"));
     await pickPath({ mode: "file" });
     expect(mockPickLocal).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("each picker purpose opens in its own last folder (#1040)", () => {
+  let storage: Storage;
+  beforeEach(() => {
+    mockIsAndroid.mockReturnValue(false);
+    storage = installWindowStub();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("a payload pick, then a game pick: each dialog opens where that kind last was", async () => {
+    mockOpenDialog.mockResolvedValueOnce("/home/u/payloads/etaHEN.bin");
+    await pickPath({ mode: "file", purpose: "payloads" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: undefined }));
+
+    // The game picker has no folder of its own yet: the shared default, not the payload folder.
+    mockOpenDialog.mockResolvedValueOnce(["/mnt/games/a.pkg", "/mnt/games/b.pkg"]);
+    await pickPaths({ mode: "file", purpose: "upload" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: undefined }));
+
+    mockOpenDialog.mockResolvedValueOnce(null);
+    await pickPath({ mode: "file", purpose: "payloads" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/home/u/payloads" }));
+
+    mockOpenDialog.mockResolvedValueOnce([]);
+    await pickPaths({ mode: "folder", purpose: "upload" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ directory: true, defaultPath: "/mnt/games" }),
+    );
+  });
+
+  it("a cancel keeps the folder; a picker without a purpose keeps the shared default", async () => {
+    mockOpenDialog.mockResolvedValueOnce("/a/x.zip");
+    await pickPath({ mode: "file", purpose: "archive" });
+    mockOpenDialog.mockResolvedValueOnce(null);
+    await pickPath({ mode: "file", purpose: "archive" });
+    mockOpenDialog.mockResolvedValueOnce(null);
+    await pickPath({ mode: "file", purpose: "archive" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/a" }));
+    mockOpenDialog.mockResolvedValueOnce(null);
+    await pickPath({ mode: "file" });
+    expect(mockOpenDialog).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: undefined }));
+  });
+
+  it("the in-app browser is told the purpose (it remembers the folder itself)", async () => {
+    mockIsAndroid.mockReturnValue(true);
+    mockPickLocal.mockResolvedValue("/storage/emulated/0/P/a.elf");
+    await pickPath({ mode: "file", purpose: "payloads" });
+    expect(mockPickLocal).toHaveBeenCalledWith(expect.objectContaining({ purpose: "payloads" }));
+    mockPickLocalMany.mockResolvedValue([]);
+    await pickPaths({ purpose: "upload" });
+    expect(mockPickLocalMany).toHaveBeenCalledWith(expect.objectContaining({ purpose: "upload" }));
+    expect(storage.length).toBe(0);
   });
 });

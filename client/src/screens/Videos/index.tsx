@@ -157,6 +157,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   async function downloadOne(item: ScreenshotEntry) {
     if (!host?.trim()) return;
     const dest = await pickPath({
+      purpose: "videos",
       mode: "folder",
       title: tr("videos_dest_pick", undefined, "Pick a folder to download into"),
     });
@@ -184,6 +185,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   async function downloadSelected() {
     if (!host?.trim() || selected.size === 0) return;
     const dest = await pickPath({
+      purpose: "videos",
       mode: "folder",
       title: tr(
         "videos_bulk_dest",

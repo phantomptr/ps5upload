@@ -65,6 +65,7 @@ export default function FfpkgInspectorPanel({ path }: { path: string }) {
   async function runExtract(innerPath: string, displayName: string) {
     if (extractBusy) return;
     const dest = await pickPath({
+      purpose: "extract",
       mode: "folder",
       title: tr(
         "ffpkg_extract_picker",

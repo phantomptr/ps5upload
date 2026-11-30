@@ -140,6 +140,7 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
     const mode = pngMode;
     const addr = consoleAddr(host.trim());
     const dest = await pickPath({
+      purpose: "screenshots",
       mode: "folder",
       title: tr(
         "screenshots_bulk_dest",
@@ -247,6 +248,7 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
   async function downloadOne(item: ScreenshotEntry) {
     if (!host?.trim()) return;
     const dest = await pickPath({
+      purpose: "screenshots",
       mode: "folder",
       title: tr(
         "screenshots_dest_pick",
@@ -287,6 +289,7 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
     const mode = pngMode;
     if (!host?.trim()) return;
     const dest = await pickPath({
+      purpose: "screenshots",
       mode: "folder",
       title: tr(
         "screenshots_convert_dest",

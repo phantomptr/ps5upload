@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { pickLocalPath, pickLocalPaths, useLocalPickerStore } from "./localPicker";
+import { pickerStartFolder } from "../lib/pickerLastFolder";
+import { installWindowStub } from "../test-utils/storage";
 
 beforeEach(() => {
   useLocalPickerStore.setState({ pending: null });
@@ -40,6 +42,25 @@ describe("localPicker store", () => {
     expect(useLocalPickerStore.getState().pending?.title).toBe("Pick a .pkg");
     useLocalPickerStore.getState().settle("/storage/emulated/0/game.pkg");
     await expect(p).resolves.toBe("/storage/emulated/0/game.pkg");
+  });
+
+  it("a pick on this computer becomes its purpose's last folder (#1040); a server pick does not", async () => {
+    installWindowStub();
+    const a = pickLocalPath({ mode: "file", purpose: "payloads" });
+    useLocalPickerStore.getState().settle("/srv/payloads/a.elf");
+    await a;
+    const b = pickLocalPaths({ mode: "folder", purpose: "upload" });
+    useLocalPickerStore.getState().settleMany(["/srv/games/G1", "/srv/games/G2"]);
+    await b;
+    const c = pickLocalPath({ mode: "file", purpose: "payloads", source: { connectionId: "nas" } });
+    useLocalPickerStore.getState().settle("remote://nas/elsewhere/b.elf");
+    await c;
+    const d = pickLocalPath({ mode: "file", purpose: "upload" });
+    useLocalPickerStore.getState().settle(null);
+    await d;
+    expect(pickerStartFolder("payloads")).toBe("/srv/payloads");
+    expect(pickerStartFolder("upload")).toBe("/srv/games");
+    vi.unstubAllGlobals();
   });
 
   it("pickLocalPaths() asks for several and resolves every one picked", async () => {

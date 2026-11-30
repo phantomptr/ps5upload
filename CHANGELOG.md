@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Each file picker remembers its own folder (#1040).** Picking a payload and then a game on Upload & Install opened the game picker in the payload folder, and the other way round. Payloads, Upload & Install, Files, the Workshop (games and output folder), Save Data, Games folders, Settings and the other places that pick files now each open in the folder they last used. A picker you haven't used yet opens where it did before.
 - **Play Rooms in Docker: guests are no longer offered "It's me".** On Docker Desktop every guest seemed to come from the engine's own computer, so each was offered the host's own seat (the host still had to agree). It's now only offered when the request really comes from the host's device.
 
 - **USB Ethernet adapter: an adapter the PS5 can't use is named, not missed.** A USB network adapter with a Realtek chip PS5Upload doesn't drive (a gigabit RTL8153, the first RTL8156, or a 2.5G adapter that uses its maker's own USB ID instead of Realtek's) read "No adapter plugged in". Settings › This PS5 › USB Ethernet adapter now says it isn't supported and names the chip or the USB ID under Details. RTL8156BL and RTL8156BG adapters with Realtek's own ID (`0bda:8156`) are driven like the RTL8156B, as before. The FAQ now lists the supported chips. Send the helper again after updating. Not tested on a PS5 yet.

@@ -116,6 +116,7 @@ export function GameCard(props: GameCardProps) {
           {props.canBrowse && (
             <>
               <AddSources
+                purpose="workshop-source"
                 className="justify-start!"
                 fileFilters={GAME_FILE_FILTERS}
                 disabled={props.checking}

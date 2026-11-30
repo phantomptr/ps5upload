@@ -689,6 +689,7 @@ export default function SavesScreen() {
       if (!ok) return;
 
       const localZip = await pickPath({
+        purpose: "saves",
         mode: "file",
         filters: [{ name: "ZIP archive", extensions: ["zip"] }],
         title: tr(

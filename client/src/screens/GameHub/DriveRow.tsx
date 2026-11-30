@@ -1283,6 +1283,7 @@ function LibraryRowImpl({
    *  and surfaces the engine's error verbatim. */
   const runDownload = async () => {
     const picked = await pickPath({
+      purpose: "game-drive",
       mode: "folder",
       title: tr(
         "library_download_dialog_title",
@@ -1834,6 +1835,7 @@ function LibraryRowImpl({
     if (entry.kind !== "game") return;
     try {
       const dest = await pickPath({
+        purpose: "game-drive",
         mode: "folder",
         title: tr(
           "library_backup_picker",

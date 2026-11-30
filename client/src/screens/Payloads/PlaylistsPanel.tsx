@@ -134,7 +134,7 @@ export function PlaylistsPanel({ host, port }: { host: string; port: number }) {
       const { readTextFileFromPath } = await import("../../lib/saveTextFile");
       const { pickPath } = await import("../../lib/pickPath");
       // Not the system dialog directly: on Android it answers with a content:// URI.
-      const src = await pickPath({ mode: "file", thisDevice: true, filters: [{ name: "JSON", extensions: ["json"] }] });
+      const src = await pickPath({ purpose: "playlists", mode: "file", thisDevice: true, filters: [{ name: "JSON", extensions: ["json"] }] });
       if (!src) return;
       await applyImport(await readTextFileFromPath(src));
     } catch (e) {
@@ -237,6 +237,7 @@ export function PlaylistsPanel({ host, port }: { host: string; port: number }) {
 
   const handleFromFiles = async () => {
     const picked = await pickPaths({
+      purpose: "payloads",
       filters: [
         { name: "Payload", extensions: ["elf", "bin", "js", "lua", "jar"] },
         { name: "All files", extensions: ["*"] },
@@ -301,6 +302,7 @@ export function PlaylistsPanel({ host, port }: { host: string; port: number }) {
             </Button>
           )}
           <BrowseButton
+            purpose="payloads"
             mode="file"
             remote
             icon={<FilePlus size={12} />}
@@ -799,6 +801,7 @@ function PlaylistCard({
     // Multi-select: pick several payloads at once and append them all as
     // steps (each with no post-send sleep — the user tunes timing after).
     const picked = await pickPaths({
+      purpose: "payloads",
       filters: [
         { name: "Payload", extensions: ["elf", "bin", "js", "lua", "jar"] },
         { name: "All files", extensions: ["*"] },
@@ -811,6 +814,7 @@ function PlaylistCard({
    *  stay). */
   const chooseStepFile = async (index: number) => {
     const [path] = await pickPaths({
+      purpose: "payloads",
       filters: [
         { name: "Payload", extensions: ["elf", "bin", "js", "lua", "jar"] },
         { name: "All files", extensions: ["*"] },
