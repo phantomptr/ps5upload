@@ -157,7 +157,16 @@ pub(crate) async fn stat_handler(
         return json_err(StatusCode::BAD_REQUEST, "bad_path").into_response();
     }
     let addr = console_addr_or_default(req.addr, &state.default_ps5_addr);
-    answer(move || stat_answer(&addr, &req.path, req.missing_ok)).await
+    answer(move || {
+        if req.missing_ok {
+            return stat_answer(&addr, &req.path, true);
+        }
+        // Written out (not through stat_answer) so the API docs can see the answer's shape.
+        Ok(serde_json::to_value(ps5upload_core::fs_ops::fs_stat(
+            &addr, &req.path,
+        )?)?)
+    })
+    .await
 }
 
 fn stat_answer(addr: &str, path: &str, missing_ok: bool) -> anyhow::Result<Value> {
