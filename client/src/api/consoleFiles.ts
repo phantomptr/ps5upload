@@ -88,11 +88,26 @@ export interface ConsolePathStat {
   dev: number;
 }
 
+/** A stat that answers null for a path that is not there, instead of failing: the engine says
+ *  `{exists: false}` (no error logged), and an older engine's ENOENT error counts the same. Any
+ *  other failure rejects. */
+export async function fetchConsoleStatOrMissing(
+  host: string,
+  path: string,
+): Promise<ConsolePathStat | null> {
+  const b = await post("/api/ps5/fs/stat", { addr: consoleAddr(host), path, missing_ok: true });
+  if (b.exists === false) return null;
+  return checkedStat(b);
+}
+
 export async function fetchConsoleStat(
   host: string,
   path: string,
 ): Promise<ConsolePathStat> {
-  const b = await post("/api/ps5/fs/stat", { addr: consoleAddr(host), path });
+  return checkedStat(await post("/api/ps5/fs/stat", { addr: consoleAddr(host), path }));
+}
+
+function checkedStat(b: Record<string, unknown>): ConsolePathStat {
   if (
     typeof b.kind !== "string" ||
     ![b.size, b.mtime, b.mode, b.dev].every(

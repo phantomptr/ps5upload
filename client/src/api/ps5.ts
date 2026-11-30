@@ -20,7 +20,7 @@ import { getEngineUrl } from "../state/engine";
 import { hostOf } from "../lib/addr";
 import { LOADER_NOT_CHECKED, loaderCheckHeld } from "../lib/helperSendGate";
 import { kernelPatcherOf, rememberKernelSend } from "../lib/autoLoaderGuard";
-import { fetchConsoleStat } from "./consoleFiles";
+import { fetchConsoleStat, fetchConsoleStatOrMissing } from "./consoleFiles";
 import { readWithRetries } from "../lib/pollRead";
 import { ENGINE_LONG_TIMEOUT_MS, ENGINE_TIMEOUT_MS, engineFetch, engineLongPost } from "../lib/engineFetch";
 import { WORDED_ERROR_CODES } from "../lib/payloadErrors";
@@ -1712,8 +1712,9 @@ export function isPathMissingError(e: unknown): boolean {
  *  when the console could not answer, for decisions where "don't know" must not read as "no". */
 export async function fsPathPresent(transferAddr: string, path: string): Promise<boolean> {
   try {
-    await fetchConsoleStat(transferAddr, path);
-    return true;
+    // missing_ok: "not there" is an answer, not an error the engine logs (the Hush check asks
+    // every few seconds on consoles without it).
+    return (await fetchConsoleStatOrMissing(transferAddr, path)) !== null;
   } catch (e) {
     if (isPathMissingError(e)) return false;
     throw e;

@@ -21,7 +21,7 @@ import { usePlaySetupMarks } from "../../../state/playSetup";
 import { useRosterStore } from "../../../state/roster";
 import { npBackupTarget } from "../../Accounts/npSignIn";
 import { clearSignInMark, signInFacts, signInMark, signInPhase } from "../../Accounts/signInMark";
-import { SETUP_ORDER, nextStep, playReady, setupProgress, setupStates } from "./playSetup";
+import { SETUP_ORDER, blockersDue, nextStep, playReady, setupProgress, setupStates } from "./playSetup";
 
 /** How often the console is asked again while setting up. */
 const POLL_MS = 5000;
@@ -45,15 +45,20 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
   // steps done (and close a form with a PIN half typed).
   const [readError, setReadError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  const blockersAt = useRef<{ host: string; at: number }>({ host: "", at: 0 });
+  const read = useCallback(async (force: boolean) => {
     if (!host || !connected) return;
+    const now = Date.now();
+    const last = blockersAt.current.host === host ? blockersAt.current.at : 0;
+    const lookForBlockers = blockersDue(now, last, force);
+    if (lookForBlockers) blockersAt.current = { host, at: now };
     const [r, i, b] = await Promise.all([
       remoteplayReadiness(transferAddr(host)).catch((e: unknown) => {
         setReadError(e instanceof Error ? e.message : String(e));
         return null;
       }),
       profileInfo(mgmtAddr(host)).catch(() => null),
-      detectBlockers(blockerCtx(host)).catch(() => null),
+      lookForBlockers ? detectBlockers(blockerCtx(host)).catch(() => null) : Promise.resolve(undefined),
     ]);
     if (r && r.registry_err === 0) {
       setReadiness(r);
@@ -62,10 +67,13 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
       setReadError(`registry error ${r.registry_err}`);
     }
     setInfo(i);
-    setBlockers(b ? b.map((x) => x.id) : null);
+    // undefined: not looked at this time, the last answer stands.
+    if (b !== undefined) setBlockers(b ? b.map((x) => x.id) : null);
     const t = npBackupTarget(i);
     setNp(t ? await profileNpState(t.slot, t.uid, mgmtAddr(host)).catch(() => null) : null);
   }, [host, connected]);
+  const refresh = useCallback(() => read(true), [read]);
+  const pollRead = useCallback(() => read(false), [read]);
 
   // A different console starts from nothing. Only a different one: this effect also runs again
   // each time the screen is shown again, and dropping the last read then put every step back to
@@ -83,10 +91,10 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
 
   useEffect(() => {
     if (!poll || !visible || !connected || !host) return;
-    void refresh();
-    const t = window.setInterval(() => void refresh(), POLL_MS);
+    void pollRead();
+    const t = window.setInterval(() => void pollRead(), POLL_MS);
     return () => window.clearInterval(t);
-  }, [poll, visible, connected, host, refresh]);
+  }, [poll, visible, connected, host, pollRead]);
 
   // The offline sign-in this app last ran here, and what became of it (signInMark.ts). Read from
   // this device's storage on each render: the sign-in section writes it, then asks for a refresh.
