@@ -7522,6 +7522,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "play_setup_needs_https": "Ez az oldal sima http-n érkezett, ezért a Play itt nem tud videót megjeleníteni. A böngészők csak https-en vagy a motort futtató számítógépen dekódolnak videót. Nyisd meg https-en (lásd REVERSE_PROXY.md), vagy használd az asztali alkalmazást.",
 "play_setup_description": "A Játék Remote Playen keresztül streameli a PS5-öt ebbe az alkalmazásba. Ezek a lépések egyszer odajuttatnak egy konzolt; mindegyik magától kipipálódik, ha kész.",
 "play_setup_from_accounts": "Beállítod a Játékot? Játék › Beállítás végigvezet minden lépésen, és magától kipipálja őket.",
+"play_setup_video_note": "A Játékhoz előbb a PS5 saját Remote Playjének kell működnie. A konzol beállítása (a jailbreak, a kernelpatcher és a bejelentkező payload) nem része a PS5Uploadnak; ez a videó lépésről lépésre végigvezet rajta.",
+"play_setup_video_link": "Beállítási videó megnézése",
 "play_setup_stock_title": "Nincs jailbreakelve a PS5? A Remote Play így is működik",
 "play_setup_stock_body": "PSN-be bejelentkezett PS5-ön kapcsold be a Beállítások › Rendszer › Remote Play › Remote Play engedélyezése opciót, majd párosíts az Eszköz összekapcsolása alatt látható PIN-kóddal. Az alábbi, segédet igénylő lépések nyitva maradhatnak. A Játékszobához, egy játék innen indításához és a konzol saját ellenőrzéseihez jailbreakelt PS5 és a segéd kell.",
 "rp_pin_pair_account_hint": "Ha fut a segéd, az app kitölti. Nélküle írd be annak a felhasználónak a PSN-fiókazonosítóját, akivel játszol: hex (0x…), decimális vagy base64.",

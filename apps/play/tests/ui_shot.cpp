@@ -173,8 +173,8 @@ int main(int argc, char **argv)
     if (argc > 3)
         app.set_language(argv[3]);
     static std::uint32_t ui_px[ui::kW * ui::kH], layer[ui::kW * ui::kH], out[ui::kW * ui::kH];
-    auto shot = [&](const char *name, App::Screen s, const App::Fake &f) {
-        app.fake(s, f);
+    // the screen as it is now (after fake(), and any presses since)
+    auto snap = [&](const char *name) {
         bool show = true;
         int top = 0, bottom = 0;
         app.draw(ui_px, layer, 1000000, &show, &top, &bottom);
@@ -203,6 +203,10 @@ int main(int argc, char **argv)
         std::snprintf(path, sizeof path, "%s/%s.bmp", argv[2], name);
         write_bmp(path, out);
         std::printf("%s\n", path);
+    };
+    auto shot = [&](const char *name, App::Screen s, const App::Fake &f) {
+        app.fake(s, f);
+        snap(name);
     };
     App::Fake f;
     f.on = true;
@@ -381,6 +385,18 @@ int main(int argc, char **argv)
         App::Fake nh = r;
         nh.found = 0;
         shot("rooms-no-home", App::Screen::rooms, nh);
+    }
+    {
+        // Back from Filter: the cursor is on the room it was on (the third public room), not on the
+        // first card
+        app.fake(App::Screen::rooms, r);
+        snap("rooms-before-filter");
+        std::uint64_t t = 1000000;
+        for (int i = 0; i < 3; ++i)
+            app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_press(proto::pad::kTriangle, t += 200000);
+        app.fake_press(proto::pad::kCircle, t += 200000);
+        snap("rooms-back-from-filter");
     }
     {
         App::Fake e = r;

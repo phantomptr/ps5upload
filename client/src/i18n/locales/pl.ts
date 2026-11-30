@@ -7467,6 +7467,8 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "play_setup_needs_https": "Ta strona przyszła przez zwykłe http, więc Play nie pokaże tu obrazu. Przeglądarki dekodują wideo tylko na https lub na komputerze, na którym działa silnik. Otwórz ją przez https (zobacz REVERSE_PROXY.md) albo użyj aplikacji na komputer.",
 "play_setup_description": "Graj przesyła twoją PS5 do tej aplikacji przez Remote Play. Te kroki raz przygotowują konsolę; każdy odhacza się sam, gdy jest gotowy.",
 "play_setup_from_accounts": "Konfigurujesz Graj? Graj › Konfiguracja prowadzi przez każdy krok i sama je odhacza.",
+"play_setup_video_note": "Graj wymaga najpierw działającego Remote Play samej PS5. Przygotowanie konsoli (jailbreak, patcher jądra i payload logowania) nie jest częścią PS5Upload; ten film pokazuje je krok po kroku.",
+"play_setup_video_link": "Obejrzyj film o konfiguracji",
 "play_setup_stock_title": "PS5 bez jailbreaka? Remote Play i tak działa",
 "play_setup_stock_body": "Na PS5 zalogowanej do PSN włącz Ustawienia › System › Remote Play › Włącz Remote Play, a potem sparuj kodem PIN widocznym w Połącz urządzenie. Kroki poniżej, które wymagają pomocnika, mogą zostać otwarte. Pokój gry, uruchamianie gry stąd i własne kontrole konsoli wymagają PS5 z jailbreakiem i pomocnikiem.",
 "rp_pin_pair_account_hint": "Gdy działa pomocnik, aplikacja wypełni to sama. Bez niego wpisz ID konta PSN użytkownika, którym grasz: hex (0x…), dziesiętnie lub base64.",

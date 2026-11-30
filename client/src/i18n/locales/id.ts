@@ -7239,6 +7239,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "play_setup_needs_https": "Halaman ini datang lewat http biasa, jadi Play tidak dapat menampilkan video di sini. Browser hanya mendekode video di https atau di komputer yang menjalankan mesin. Buka lewat https (lihat REVERSE_PROXY.md), atau gunakan aplikasi desktop.",
 "play_setup_description": "Main men-stream PS5-mu ke aplikasi ini lewat Remote Play. Langkah-langkah ini menyiapkan konsol sekali; tiap langkah tercentang sendiri saat selesai.",
 "play_setup_from_accounts": "Sedang menyiapkan Main? Main › Siapkan memandu tiap langkah dan mencentangnya sendiri.",
+"play_setup_video_note": "Main butuh Remote Play bawaan PS5 berjalan dulu. Menyiapkan konsol (jailbreak, patcher kernel, dan payload masuk) bukan bagian dari PS5Upload; video ini menunjukkannya langkah demi langkah.",
+"play_setup_video_link": "Tonton video penyiapan",
 "play_setup_stock_title": "PS5 belum di-jailbreak? Remote Play tetap berfungsi",
 "play_setup_stock_body": "Di PS5 yang masuk ke PSN, nyalakan Pengaturan › Sistem › Remote Play › Aktifkan Remote Play, lalu pasangkan dengan PIN yang tampil di Tautkan Perangkat. Langkah di bawah yang butuh helper boleh tetap terbuka. Ruang Main, memulai game dari sini, dan pemeriksaan konsol sendiri butuh PS5 yang di-jailbreak dengan helper.",
 "rp_pin_pair_account_hint": "Saat helper berjalan, aplikasi mengisinya. Tanpa helper, ketik ID akun PSN pengguna yang kamu mainkan: hex (0x…), desimal, atau base64.",

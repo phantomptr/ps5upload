@@ -7184,6 +7184,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "play_setup_needs_https": "此頁面透過一般 http 開啟,因此 Play 無法在此顯示影片。瀏覽器只在 https 或執行引擎的電腦上解碼影片。請透過 https 開啟(見 REVERSE_PROXY.md),或使用桌面應用程式。",
 "play_setup_description": "暢玩透過 Remote Play 把你的 PS5 串流到本應用程式。這些步驟讓主機一次就緒；每一步完成後會自動打勾。",
 "play_setup_from_accounts": "在設定暢玩？暢玩 › 設定會帶你走完每一步，並自動打勾。",
+"play_setup_video_note": "暢玩需要 PS5 本身的 Remote Play 先能運作。主機的準備(越獄、核心修補程式和登入 payload)不屬於 PS5Upload;這部影片會一步步說明。",
+"play_setup_video_link": "觀看設定影片",
 "play_setup_stock_title": "PS5 沒有越獄？遙控遊玩照樣能用",
 "play_setup_stock_body": "在登入了 PSN 的 PS5 上，開啟 設定 › 系統 › 遙控遊玩 › 啟用遙控遊玩，然後用 連結裝置 下顯示的 PIN 配對。下面需要助手的步驟可以先不管。暢玩房間、從這裡啟動遊戲以及主機本身的檢查需要已越獄並執行助手的 PS5。",
 "rp_pin_pair_account_hint": "助手執行時，應用程式會自動填寫。沒有助手時，請輸入你要用來玩的使用者的 PSN 帳號 ID：十六進位（0x…）、十進位或 base64。",

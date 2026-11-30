@@ -151,6 +151,11 @@ class App
         settings_.viewers_note = viewers_note_seen;
         hs_note_ = !viewers_note_seen && p.viewers > 0;
     }
+    // For screenshots: a button press, as the controller gives it.
+    void fake_press(std::uint32_t pressed, std::uint64_t now) noexcept
+    {
+        on_input(pressed, 0, now);
+    }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
 
@@ -234,6 +239,7 @@ class App
     void input_rooms(std::uint32_t p) noexcept;
     void input_details(std::uint32_t p) noexcept;
     void input_filter(std::uint32_t p) noexcept;
+    void back_from_filter() noexcept;
     void input_keyboard(std::uint32_t p, std::uint32_t held) noexcept;
     void input_notice(std::uint32_t p) noexcept;
     void input_thanks(std::uint32_t p) noexcept;
@@ -444,6 +450,10 @@ class App
     bool code_watch_ = false; // the enter-code screen's "Watch only" (△)
     bool pick_watch_ = false;
     char pick_key_[72] = {};
+    // The Join list's row (and its Watch pick) when the Filter sheet opened: the cursor goes back
+    // there, not to the first card on whatever that card offers (back_from_filter).
+    stay::Kept filter_from_;
+    bool filter_from_watch_ = false;
     struct Confirm
     {
         enum Act : std::uint8_t

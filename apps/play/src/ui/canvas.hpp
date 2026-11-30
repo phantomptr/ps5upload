@@ -89,6 +89,7 @@ class Canvas
         touchpad,
         l1,
         r1,
+        l1r1, // "L1/R1": one hint for a pair that both do it (L1 back, R1 on)
         dpad,
     };
     int button(Glyph g, int x, int y, int size) noexcept; // returns its width

@@ -7232,6 +7232,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "play_setup_needs_https": "Trang này mở qua http thường nên Play không thể hiện video ở đây. Trình duyệt chỉ giải mã video trên https hoặc trên máy chạy engine. Hãy mở qua https (xem REVERSE_PROXY.md) hoặc dùng ứng dụng máy tính.",
 "play_setup_description": "Chơi truyền PS5 của bạn vào ứng dụng này qua Remote Play. Các bước này đưa máy tới đó một lần; mỗi bước tự đánh dấu khi xong.",
 "play_setup_from_accounts": "Đang thiết lập Chơi? Chơi › Thiết lập hướng dẫn từng bước và tự đánh dấu.",
+"play_setup_video_note": "Chơi cần Remote Play của chính PS5 hoạt động trước. Việc chuẩn bị máy (jailbreak, trình vá kernel và payload đăng nhập) không thuộc PS5Upload; video này hướng dẫn từng bước.",
+"play_setup_video_link": "Xem video hướng dẫn cài đặt",
 "play_setup_stock_title": "PS5 chưa jailbreak? Remote Play vẫn hoạt động",
 "play_setup_stock_body": "Trên PS5 đã đăng nhập PSN, bật Cài đặt › Hệ thống › Remote Play › Bật Remote Play, rồi ghép đôi bằng mã PIN hiện ở Liên kết thiết bị. Các bước bên dưới cần trình trợ giúp có thể để mở. Phòng chơi, mở game từ đây và các kiểm tra của chính máy cần PS5 đã jailbreak có trình trợ giúp.",
 "rp_pin_pair_account_hint": "Khi trình trợ giúp đang chạy, ứng dụng tự điền. Nếu không, hãy nhập ID tài khoản PSN của người dùng bạn chơi: hex (0x…), thập phân hoặc base64.",

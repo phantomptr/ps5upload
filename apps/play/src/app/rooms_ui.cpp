@@ -733,6 +733,11 @@ void App::input_rooms(std::uint32_t p) noexcept
     }
     if (p & pad::kTriangle)
     {
+        // Where the cursor is (and whether Watch is picked there), to come back to it.
+        filter_from_ = stay::Kept{};
+        stay::mark_row(filter_from_, static_cast<int>(Screen::rooms), sel_, n,
+                       [&](int i, char *out, std::size_t cap) { join_key(items[i], out, cap); });
+        filter_from_watch_ = pick_watch_ && filter_from_.key[0] && !std::strcmp(pick_key_, filter_from_.key);
         platform::blip(platform::Blip::choose);
         go(Screen::filter);
         return;
@@ -1220,7 +1225,9 @@ void App::input_filter(std::uint32_t p) noexcept
         save();
         if (!fake_.on)
             rooms_net_->refresh(sort_, filter_);
-        return back();
+        back();
+        back_from_filter();
+        return;
     }
     if (p & pad::kSquare)
     {
@@ -1258,6 +1265,38 @@ void App::input_filter(std::uint32_t p) noexcept
             filter_.game[0] = 0;
         break;
     }
+}
+
+// Back on the Join list from Filter: the cursor goes to the row it was on (with its Watch pick).
+// When the filter hid that row: the first card whose ✕ does not watch, with nothing picked, so a
+// careless ✕ never watches a stranger's room (else the first row that is not a card).
+void App::back_from_filter() noexcept
+{
+    if (screen_ != Screen::rooms)
+        return;
+    JoinItem items[64];
+    const int n = join_items(items, 64);
+    const auto key_of = [&](int i, char *out, std::size_t cap) { join_key(items[i], out, cap); };
+    int fallback = -1, first_row = -1;
+    for (int i = 0; i < n && fallback < 0; ++i)
+    {
+        if (items[i].kind != JoinItem::card)
+            first_row = first_row < 0 ? i : first_row;
+        else if (rooms::doors(items[i].c).first != rooms::Door::watch)
+            fallback = i;
+    }
+    bool found = false;
+    sel_ = stay::back_to_row(filter_from_, static_cast<int>(Screen::rooms), n, fallback >= 0 ? fallback : first_row,
+                             key_of, &found);
+    kept_ = stay::Kept{};
+    stay::mark_row(kept_, static_cast<int>(Screen::rooms), sel_, n, key_of);
+    char key[sizeof pick_key_] = {};
+    if (n > 0)
+        join_key(items[sel_], key, sizeof key);
+    std::snprintf(pick_key_, sizeof pick_key_, "%s", key);
+    pick_watch_ = found && filter_from_watch_;
+    filter_from_ = stay::Kept{};
+    filter_from_watch_ = false;
 }
 
 void App::draw_filter(Canvas &c) noexcept
