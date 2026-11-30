@@ -85,7 +85,8 @@ bool route_bridge(const char *bridge_addr, std::uint16_t bridge_port, const char
     return true;
 }
 
-bool own_engine(const net::Answer *found, int n_found, char *addr, std::size_t cap, std::uint16_t *port) noexcept
+bool own_engine(const net::Answer *found, int n_found, char *addr, std::size_t cap, std::uint16_t *port, char *name,
+                std::size_t name_cap) noexcept
 {
     int best = -1;
     std::uint32_t best_v = 0;
@@ -109,6 +110,8 @@ bool own_engine(const net::Answer *found, int n_found, char *addr, std::size_t c
     net::ip_text(found[best].ip_be, ip);
     std::snprintf(addr, cap, "%s", ip);
     *port = found[best].info.port;
+    if (name && name_cap)
+        std::snprintf(name, name_cap, "%s", found[best].info.name[0] ? found[best].info.name : ip);
     return true;
 }
 

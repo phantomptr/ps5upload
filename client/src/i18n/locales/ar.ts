@@ -9896,6 +9896,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "العب على جهاز PS5 الخاص بي",
 "join_ps5_play_game": "العب لعبة {host} على جهاز PS5 الخاص بك",
+"join_ps5_watch_game": "شاهد لعبة {host} على جهاز PS5 الخاص بك",
 "join_ps5_open_link": "افتح رابط دعوة صديقك على هذا الهاتف، ثم اضغط على \"العب على جهاز PS5 الخاص بي\" هناك.",
 "join_ps5_scan": "افتح PS5Upload Play على جهاز PS5 الخاص بك وامسح الرمز الظاهر على شاشته بهذا الهاتف.",
 "join_ps5_sent": "تم الإرسال. انظر إلى التلفاز.",

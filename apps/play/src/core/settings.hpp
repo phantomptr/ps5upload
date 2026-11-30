@@ -40,6 +40,7 @@ struct Settings
     int hide_rude = -1;      // -1: on in Public rooms only, 0 off, 1 on
     char sort[12] = {};      // the Join list's sort ("" = best)
     bool f_space = false, f_nopw = false, f_myver = true, f_near = false;
+    bool f_watch = false; // "Can watch" (its own line: an older app reads the filter line as it was)
     char f_lang[8] = {};
 
     // The remembered computer at addr:port, or null.

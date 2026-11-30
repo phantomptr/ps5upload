@@ -394,7 +394,11 @@ void App::start_join(const char *code) noexcept
 {
     // Asks to be remembered (Play again) and names the waiting room (easy.cpp).
     // Every address discovery found for this engine is a way to it (docs/ROUTES.md), easy.cpp.
-    start_join_how(code, default_extras());
+    // A code with "Watch only" asks to watch (an engine from before viewers seats a player: the
+    // guest leaves then and says so, guest.cpp).
+    JoinExtras x = default_extras();
+    x.viewer = code && *code && code_watch_;
+    start_join_how(code, x);
 }
 
 void App::start_host() noexcept
@@ -768,6 +772,7 @@ void App::input_way(std::uint32_t p) noexcept
         if (sel_ == 0)
         {
             code_[0] = 0;
+            code_watch_ = false;
             go(Screen::code);
         }
         else
@@ -797,7 +802,14 @@ void App::input_code(std::uint32_t p) noexcept
     if (p & kDown)
         sel_ = sel_ == kKeys ? 3 : (sel_ + kCols >= kKeys ? kKeys : sel_ + kCols), platform::blip(platform::Blip::move);
     const bool full = len == static_cast<std::size_t>(proto::kCodeLen);
-    if ((p & pad::kTriangle) || ((p & pad::kCross) && sel_ == kKeys))
+    // △: "Watch only" on or off (the join then asks to watch, not for a seat)
+    if (p & pad::kTriangle)
+    {
+        code_watch_ = !code_watch_;
+        platform::blip(platform::Blip::choose);
+        return;
+    }
+    if ((p & pad::kCross) && sel_ == kKeys)
     {
         if (full)
         {
@@ -1598,10 +1610,19 @@ void App::draw_code(Canvas &c) noexcept
     const int jy = ky + 4 * (kh + kg), jw = 8 * kw + 7 * kg;
     c.round_rect(kLeft, jy, jw, kh, 14, sel_ == 32 ? col::accent : full ? col::accent_dim : col::panel,
                  full || sel_ == 32 ? 255 : 160);
-    c.text_center(Font::title, kLeft + jw / 2, jy + (kh - ui::font_height(Font::title)) / 2, tr(S::code_join),
-                  sel_ == 32 ? col::on_accent : full ? col::text : col::muted);
+    c.text_center(Font::title, kLeft + jw / 2, jy + (kh - ui::font_height(Font::title)) / 2,
+                  tr(code_watch_ ? S::vw_watch : S::code_join), sel_ == 32 ? col::on_accent : full ? col::text : col::muted);
+    // "Watch only" (△): beside the boxes, on or off
+    {
+        char wl[120];
+        std::snprintf(wl, sizeof wl, "%s: %s", tr(S::code_watch), tr(code_watch_ ? S::on : S::off));
+        const int wx = kLeft + jw + 60;
+        const int bw2 = c.button(Canvas::Glyph::triangle, wx, 240 + bh / 2 - 22, 44);
+        c.text(Font::body, wx + bw2 + 14, 240 + bh / 2 - ui::font_height(Font::body) / 2, wl,
+               code_watch_ ? col::text : col::muted, 1840 - wx - bw2 - 14);
+    }
     const int g[] = {G_CROSS, G_SQUARE, G_TRIANGLE, G_CIRCLE};
-    const S l[] = {S::hint_type, S::hint_delete, S::hint_join, S::hint_back};
+    const S l[] = {S::hint_type, S::hint_delete, S::code_watch, S::hint_back};
     draw_hints(c, g, l, 4);
 }
 
@@ -1657,7 +1678,7 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
         {"seat_taken", S::why_seat_taken}, {"hello", S::why_hello},
         {"friend", S::why_friend},     {"password", S::why_password_plain}, {"locked_out", S::why_locked_out},
         {"locked", S::why_locked},     {"host_away", S::why_host_away},     {"not_listed", S::why_not_listed},
-        {"old", S::why_old},           {"no", S::why_denied},
+        {"old", S::why_old},           {"no", S::why_denied},      {"watch_old", S::vw_why_old},
     };
     static const Why ended[] = {
         {"left", S::end_left},           {"kicked", S::end_kicked},     {"closed", S::end_closed},

@@ -9896,6 +9896,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "আমার PS5-এ খেলুন",
 "join_ps5_play_game": "{host}-এর গেম আপনার PS5-এ খেলুন",
+"join_ps5_watch_game": "{host}-এর গেম আপনার PS5-এ দেখুন",
 "join_ps5_open_link": "আপনার বন্ধুর আমন্ত্রণ লিংক এই ফোনে খুলুন, তারপর সেখানে \"আমার PS5-এ খেলুন\" ট্যাপ করুন।",
 "join_ps5_scan": "আপনার PS5-এ PS5Upload Play খুলুন এবং এর স্ক্রিনের কোডটি এই ফোন দিয়ে স্ক্যান করুন।",
 "join_ps5_sent": "পাঠানো হয়েছে। আপনার টিভির দিকে তাকান।",

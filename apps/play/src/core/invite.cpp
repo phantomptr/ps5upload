@@ -355,6 +355,7 @@ bool add_link(const char *link, Invite &inv) noexcept
         if (frag_get(u.frag, "tag", t, sizeof t) && std::strlen(t) <= 4)
             std::snprintf(inv.tag, sizeof inv.tag, "%s", t);
         inv.pw = frag_get(u.frag, "pw", t, sizeof t) && !std::strcmp(t, "1");
+        inv.watch_ok = frag_get(u.frag, "watch", t, sizeof t) && (!std::strcmp(t, "1") || !std::strcmp(t, "2"));
         std::snprintf(inv.via, sizeof inv.via, "%s",
                       frag_get(u.frag, "via", t, sizeof t) && !std::strcmp(t, "friends") ? "friends" : "rooms");
         inv.internet = true;
@@ -422,6 +423,9 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     char t[40];
     if (d.str(d.get(o, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))
         std::snprintf(inv.nonce, sizeof inv.nonce, "%s", t);
+    // "Watch on my PS5": the phone asks this PS5 to watch. Anything else (or nothing) is a player.
+    char role[12];
+    inv.viewer = d.str(d.get(o, "role"), role, sizeof role) && !std::strcmp(role, "viewer");
     return true;
 }
 

@@ -556,5 +556,72 @@ m = [l for l in out.splitlines() if l.startswith("details ")]
 check(m and m[0].startswith("details ok host=Sam players=2 measured=") and not m[0].endswith("measured=-1"),
       "Details of a nearby game: the engine's preview and a measured round trip")
 
+# V1. Watch with a code (13.0.10): the hello asks to watch, the engine says viewer, no pad goes;
+# the viewer asks for a seat, the host sees it, and a second ask is told to wait.
+p, port, rep = engine("watch-code", "--seconds", "5")
+out = run("join", "127.0.0.1", str(port), "abc-def", "--watch", "--ask-seat", "2", "--seconds", "3")
+r = finish(p, rep)
+h = r["hellos"][0] if r["hellos"] else {}
+check(h.get("code") == "abc-def" and h.get("role") == "viewer", "a code join with Watch only asks to watch")
+check("role viewer engine_viewers=1" in out and r["pads"] == [] and r["keyframes"] == 0,
+      "joined as a viewer: no pad frame, no keyframe ask")
+check(r["seat_asks"] == 2 and "seat_ask said=1 why=- shown=120" in out, "Ask for a seat: the host sees it")
+check("seat_ask said=3 why=slow_down shown=0 retry=29" in out, "asked again too soon: Ask again in N s")
+
+# V2. The host says not now.
+p, port, rep = engine("watch-not-now", "--seconds", "5", "--seat-ask", "not_now")
+out = run("join", "127.0.0.1", str(port), "abc-def", "--watch", "--ask-seat", "1", "--seconds", "3")
+r = finish(p, rep)
+check(r["seat_asks"] == 1 and "seat_ask said=3 why=not_now shown=0 retry=27" in out,
+      "the host's not now: Ask again in N s")
+
+# V3. No seat free.
+p, port, rep = engine("watch-full", "--seconds", "5", "--seat-ask", "full")
+out = run("join", "127.0.0.1", str(port), "abc-def", "--watch", "--ask-seat", "1", "--seconds", "3")
+finish(p, rep)
+check("seat_ask said=2 why=full" in out, "No seat free")
+
+# V4. An engine from before viewers seats a player: the guest leaves at once and says why.
+p, port, rep = engine("watch-old", "--old", "--seconds", "5")
+out = run("join", "127.0.0.1", str(port), "abc-def", "--watch", "--seconds", "3")
+r = finish(p, rep)
+check("phase refused watch_old" in out and r["pads"] == [] and r["leaves"] == 1,
+      "watching an engine from before viewers: refused with words, the controller never sent")
+
+# V5. The phone's hand-off of a Play Room with a role: "Watch on my PS5" says viewer; without a
+# role, a player. A room is played through this home's PS5Upload: with one here the phone hears
+# yes, without one "route".
+def room_handoffs(name, bridge, datas):
+    p, port, rep = engine(name, "--lifetime", "40")
+    secret = os.path.join(work, name + ".txt")
+    if os.path.exists(secret):
+        os.remove(secret)
+    cmd = [cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "30", "--invites", str(len(datas))]
+    room_cli = subprocess.Popen(cmd + (["--bridge-here"] if bridge else []), stdout=subprocess.PIPE, text=True)
+    qr = None
+    for line in room_cli.stdout:
+        if line.startswith("state ready"):
+            qr = line.split("qr=", 1)[1].strip()
+            break
+    frag = dict(kv.split("=", 1) for kv in qr.split("#", 1)[1].split("&")) if qr else {}
+    answers = []
+    for d in datas:
+        link = d["link"].replace("HUB", f"127.0.0.1:{port}")
+        answers.append(phone(port, frag.get("ps5"), {"invite": dict(d, link=link, t=frag.get("t"))}))
+    rest = room_cli.communicate(timeout=60)[0]
+    finish(p, rep)
+    return answers, [l for l in rest.splitlines() if l.startswith("invite ")]
+
+
+lobby5 = f"https://ps5upload.phantomptr.com/join/#lobby={'C' * 21}h&hub=HUB&n=Sam&watch=1"
+ans, lines = room_handoffs("room-role", True, [{"link": lobby5, "role": "viewer"}, {"link": lobby5}])
+check(all(a.get("data") == {"invite_ok": True} for a in ans) and len(ans) == 2,
+      "a room handed over is taken when this home has a PS5Upload")
+check(len(lines) == 2 and "viewer=1 watch_ok=1" in lines[0] and "viewer=0 watch_ok=1" in lines[1],
+      "the hand-off's role viewer is read; no role is a player")
+ans, lines = room_handoffs("room-none", False, [{"link": lobby5, "role": "viewer"}])
+check(ans and ans[0].get("data") == {"invite_ok": False, "why": "route"},
+      "a room handed over with no PS5Upload here: the phone hears route")
+
 print("e2e:", "all passed" if not failures else f"{failures} failed")
 sys.exit(1 if failures else 0)

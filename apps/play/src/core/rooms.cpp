@@ -307,6 +307,18 @@ Door door_for(const Doors &d, bool picked_watch) noexcept
     return picked_watch && d.watch ? Door::watch : d.first;
 }
 
+Reach reach_of(const Card &c, bool home_engine) noexcept
+{
+    switch (c.group)
+    {
+    case Group::nearby: return Reach::here;
+    case Group::friends:
+    case Group::pub: return internet_reach(home_engine);
+    case Group::shared: return Reach::unknown;
+    }
+    return Reach::unknown;
+}
+
 void viewers_from_preview(Card &c, const Preview &p) noexcept
 {
     if (!p.ok || p.v_max < 0)
@@ -329,7 +341,11 @@ int expected_ms(const Card &c, bool *measured) noexcept
 
 bool passes(const Card &c, const Filter &f) noexcept
 {
-    if (f.space && full(c))
+    // "Can watch" is about the viewers' places: a room full of players may still be watched, so
+    // "Has space" does not hide it then (as the desktop's Rooms do, client/src/lib/room/rooms.ts).
+    if (f.watch && !watch_free(c))
+        return false;
+    if (f.space && !f.watch && full(c))
         return false;
     if (f.nopw && c.pw)
         return false;
@@ -437,7 +453,7 @@ std::size_t list_query(char *out, std::size_t cap, Sort s, const Filter &f, int 
     if (page > 0)
         std::snprintf(pg, sizeof pg, "&page=%d", page);
     const int n = std::snprintf(out, cap, "/rooms?sort=%s%s%s%s%s&proto=%d%s%s%s%s", sort_param(s),
-                                f.game[0] ? "&game=" : "", game, f.space ? "&free=1" : "", f.nopw ? "&nopw=1" : "",
+                                f.game[0] ? "&game=" : "", game, f.space && !f.watch ? "&free=1" : "", f.nopw ? "&nopw=1" : "",
                                 kProto, f.lang[0] ? "&lang=" : "", f.lang, f.near ? "&near=1" : "", pg);
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }

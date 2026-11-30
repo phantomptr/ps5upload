@@ -9898,6 +9898,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Chơi trên PS5 của tôi",
 "join_ps5_play_game": "Chơi game của {host} trên PS5 của bạn",
+"join_ps5_watch_game": "Xem game của {host} trên PS5 của bạn",
 "join_ps5_open_link": "Mở liên kết mời của bạn bè trên điện thoại này, rồi nhấn \"Chơi trên PS5 của tôi\" ở đó.",
 "join_ps5_scan": "Mở PS5Upload Play trên PS5 của bạn và quét mã trên màn hình bằng điện thoại này.",
 "join_ps5_sent": "Đã gửi. Hãy nhìn lên TV.",

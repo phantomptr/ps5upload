@@ -104,6 +104,7 @@ struct GuestView
     bool asked_watch = false;
     role::State role;
     bool engine_viewers = false;
+    role::SeatAsk seat; // the last answer to ask_seat() (13.0.10)
 };
 
 // How a join goes beyond the code (docs/EASY_JOIN.md): an invite link's key, a friend pass, asking
@@ -204,6 +205,9 @@ class Guest
     bool release() noexcept;
     bool send_flag(int sid) noexcept;
     bool send_ready() noexcept; // {"ready": true} in the host's ready check
+    // {"seat_ask": true}: a viewer asks the host for a seat (13.0.10). False unless this guest
+    // watches in a room whose engine named the role. The answer lands in view().seat.
+    bool ask_seat() noexcept;
     // A copy of the chat (the guest thread adds to it).
     void chat_copy(chat::Log &out) noexcept;
     void chat_read() noexcept;

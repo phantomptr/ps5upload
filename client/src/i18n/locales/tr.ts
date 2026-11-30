@@ -9903,6 +9903,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "PS5'imde oyna",
 "join_ps5_play_game": "{host} adlı kişinin oyununu PS5'inde oyna",
+"join_ps5_watch_game": "{host} adlı kişinin oyununu PS5'inde izle",
 "join_ps5_open_link": "Arkadaşının davet bağlantısını bu telefonda aç, sonra orada \"PS5'imde oyna\"ya dokun.",
 "join_ps5_scan": "PS5'inde PS5Upload Play'i aç ve ekrandaki kodu bu telefonla tara.",
 "join_ps5_sent": "Gönderildi. Televizyonuna bak.",

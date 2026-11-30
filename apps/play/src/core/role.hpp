@@ -154,4 +154,126 @@ inline bool may_send(const State &s, Up what) noexcept
     default: return true;
     }
 }
+
+// Asking the host for a seat while watching (13.0.10; engine join.rs `Party::seat_ask`): the
+// app sends `{"seat_ask": true}` and the engine answers on the same socket `{"seat_ask": {"ok":
+// true, "shown_s": n}}` (the host sees the ask that long) or `{"ok": false, "why": "full" |
+// "slow_down" | "not_now" | "old_client" | "player", "retry_s"?: n}`. The status's viewer block
+// says `asked_seat` while the ask still shows. This keeps the last answer and says what the Room
+// menu's "Ask for a seat" row shows. Times are the caller's microseconds.
+struct SeatAsk
+{
+    enum class Said : std::uint8_t
+    {
+        none,
+        ok,   // the host sees it
+        full, // no player's seat is free
+        wait, // slow_down or not_now: ask again in retry_s
+        no,   // old_client / player / a word not known: nothing to ask now
+    } said = Said::none;
+    std::uint64_t at_us = 0; // when the answer came
+    int shown_s = 0, retry_s = 0;
+    char why[12] = {};
+    std::uint32_t rev = 0; // bumps with every answer (the screen says it once)
+};
+
+// The engine's answer. retry_s <= 0: not said.
+inline void seat_answer(SeatAsk &a, bool ok, int shown_s, const char *why, int retry_s, std::uint64_t now_us) noexcept
+{
+    a.at_us = now_us ? now_us : 1;
+    a.shown_s = ok && shown_s > 0 ? shown_s : 0;
+    a.retry_s = retry_s > 0 ? retry_s : 0;
+    std::snprintf(a.why, sizeof a.why, "%s", ok || !why ? "" : why);
+    if (ok)
+        a.said = SeatAsk::Said::ok;
+    else if (!std::strcmp(a.why, "full"))
+        a.said = SeatAsk::Said::full;
+    else if ((!std::strcmp(a.why, "slow_down") || !std::strcmp(a.why, "not_now")) && a.retry_s > 0)
+        a.said = SeatAsk::Said::wait;
+    else if (!std::strcmp(a.why, "not_now") || !std::strcmp(a.why, "slow_down"))
+        a.said = SeatAsk::Said::none; // no wait left: may ask again at once
+    else
+        a.said = SeatAsk::Said::no;
+    ++a.rev;
+}
+
+// The status said whether the ask still shows to the host. An ask the host no longer sees (its
+// time ran out, or the host answered) ends the "asked" state; one said in the first two seconds
+// after the answer may be a status the engine built before the ask, and is not taken.
+inline void seat_status(SeatAsk &a, bool asked_seat, std::uint64_t now_us) noexcept
+{
+    if (a.said == SeatAsk::Said::ok && !asked_seat && now_us >= a.at_us + 2000000)
+        a.said = SeatAsk::Said::none;
+}
+
+// A new role (a seat given, or watching again): the last ask is over.
+inline void seat_reset(SeatAsk &a) noexcept
+{
+    const std::uint32_t rev = a.rev;
+    a = SeatAsk{};
+    a.rev = rev;
+}
+
+// The row in the Room menu: hidden (not watching, or the engine can't take the ask), the ask,
+// "Asked" (the host sees it), "No seat free", or "Ask again in N s" (left_s).
+enum class SeatRow : std::uint8_t
+{
+    hidden,
+    ask,
+    asked,
+    no_seat,
+    wait,
+};
+struct SeatRowState
+{
+    SeatRow row = SeatRow::hidden;
+    int left_s = 0;
+    bool can_press() const noexcept
+    {
+        return row == SeatRow::ask;
+    }
+};
+// `engine_viewers`: the host's engine knows viewers (it named a role). `seats_free`: what the room
+// push says of the players' seats (1 one is free, 0 all taken, -1 not known). A "full" answer
+// holds for 10 s unless the room push shows a free seat.
+inline SeatRowState seat_row(const SeatAsk &a, const State &s, bool engine_viewers, int seats_free,
+                             std::uint64_t now_us) noexcept
+{
+    SeatRowState r;
+    if (!s.known || !s.viewer() || !engine_viewers)
+        return r;
+    const std::uint64_t since = now_us > a.at_us ? now_us - a.at_us : 0;
+    switch (a.said)
+    {
+    case SeatAsk::Said::ok:
+        if (since < static_cast<std::uint64_t>(a.shown_s) * 1000000u)
+        {
+            r.row = SeatRow::asked;
+            return r;
+        }
+        break;
+    case SeatAsk::Said::wait:
+    {
+        const std::uint64_t wait_us = static_cast<std::uint64_t>(a.retry_s) * 1000000u;
+        if (since < wait_us)
+        {
+            r.row = SeatRow::wait;
+            r.left_s = static_cast<int>((wait_us - since + 999999u) / 1000000u);
+            return r;
+        }
+        break;
+    }
+    case SeatAsk::Said::full:
+        if (since < 10000000u && seats_free != 1)
+        {
+            r.row = SeatRow::no_seat;
+            return r;
+        }
+        break;
+    case SeatAsk::Said::no: return r;
+    case SeatAsk::Said::none: break;
+    }
+    r.row = seats_free == 0 ? SeatRow::no_seat : SeatRow::ask;
+    return r;
+}
 } // namespace play::role

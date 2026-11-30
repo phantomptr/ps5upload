@@ -9915,6 +9915,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "自分のPS5で遊ぶ",
 "join_ps5_play_game": "{host}さんのゲームを自分のPS5で遊ぶ",
+"join_ps5_watch_game": "{host}さんのゲームを自分のPS5で観戦",
 "join_ps5_open_link": "フレンドの招待リンクをこのスマホで開き、そこで「自分のPS5で遊ぶ」をタップしてください。",
 "join_ps5_scan": "PS5でPS5Upload Playを開き、画面のコードをこのスマホでスキャンしてください。",
 "join_ps5_sent": "送信しました。テレビを見てください。",

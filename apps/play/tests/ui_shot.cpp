@@ -230,6 +230,11 @@ int main(int argc, char **argv)
     shot("pick", App::Screen::pick, f);
     shot("way", App::Screen::way, f);
     shot("code", App::Screen::code, f);
+    {
+        App::Fake cw = f;
+        cw.code_watch = true; // △: Watch only
+        shot("code-watch", App::Screen::code, cw);
+    }
     shot("address", App::Screen::address, f);
     f.guest.phase = GuestView::asking;
     std::snprintf(f.guest.engine, sizeof f.guest.engine, "192.168.86.20:19113");
@@ -368,6 +373,16 @@ int main(int argc, char **argv)
     shot("rooms-details", App::Screen::details, r);
     shot("rooms-filter", App::Screen::filter, r);
     {
+        App::Fake fw = r;
+        fw.filter_watch = true;
+        shot("rooms-filter-watch", App::Screen::filter, fw);
+        shot("rooms-can-watch", App::Screen::rooms, fw);
+        // no PS5Upload on this network: rooms over the internet need one at home
+        App::Fake nh = r;
+        nh.found = 0;
+        shot("rooms-no-home", App::Screen::rooms, nh);
+    }
+    {
         App::Fake e = r;
         e.rooms = RoomsNet::View{};
         e.rooms.state = RoomsNet::State::unreachable;
@@ -454,6 +469,18 @@ int main(int argc, char **argv)
         w.overlay = true;
         shot("watching-room-menu", App::Screen::playing, w);
         w.overlay = false;
+        // Ask for a seat (13.0.10): in the Room menu while watching, then "Ask again in N s"
+        w.guest.engine_viewers = true;
+        w.guest.room.size = 4;
+        w.overlay = true;
+        shot("watching-ask-seat", App::Screen::playing, w);
+        role::seat_answer(w.guest.seat, false, 0, "not_now", 25, net::now_us());
+        shot("watching-ask-again", App::Screen::playing, w);
+        w.guest.seat = role::SeatAsk{};
+        w.guest.room.size = 2; // every seat taken
+        shot("watching-no-seat", App::Screen::playing, w);
+        w.overlay = false;
+        w.guest.room.size = 0;
         w.picture = false;
         w.guest.role.paused = true;
         std::snprintf(w.guest.role.why, sizeof w.guest.role.why, "players");

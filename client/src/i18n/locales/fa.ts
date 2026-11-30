@@ -10174,6 +10174,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "بازی روی PS5 من",
 "join_ps5_play_game": "بازی {host} را روی PS5 خودتان بازی کنید",
+"join_ps5_watch_game": "بازی {host} را روی PS5 خودتان تماشا کنید",
 "join_ps5_open_link": "لینک دعوت دوستتان را روی همین گوشی باز کنید، سپس آنجا روی «بازی روی PS5 من» بزنید.",
 "join_ps5_scan": "PS5Upload Play را روی PS5 خود باز کنید و کد روی صفحه را با همین گوشی اسکن کنید.",
 "join_ps5_sent": "ارسال شد. به تلویزیون نگاه کنید.",

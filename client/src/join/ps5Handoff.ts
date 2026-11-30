@@ -7,6 +7,7 @@
 import { parseJoinLink, parsePs5Fragment, type JoinLink, type Ps5Target } from "../lib/joinProtocol";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { hubSocketUrl } from "./rtcTransport";
+import { parseRoomFragment } from "./roomFragment";
 
 /** The hub the app's QR code names unless it was set up with another one. */
 export const DEFAULT_HUB = "hub.phantomptr.com";
@@ -66,6 +67,15 @@ export function saveInvite(link: string, now = Date.now()): SavedInvite | null {
   return inv;
 }
 
+/** "Watch on my PS5" is offered only for a Play Room whose card said it takes viewers (the link's
+ *  `watch=1` or `watch=2`): an invite link says nothing about viewers, and a PS5Upload from before
+ *  them would seat someone who asked to watch as a player. */
+export function canWatchOnPs5(link: string): boolean {
+  if (!handoffLink(link)?.room) return false;
+  const hash = link.trim().split("#")[1];
+  return !!hash && !!parseRoomFragment(hash)?.watch;
+}
+
 /** The invite opened on this phone in the last 30 minutes, or null. */
 export function freshInvite(now = Date.now()): SavedInvite | null {
   const v = load(INVITE_KEY);
@@ -84,11 +94,12 @@ export function hubAllowed(target: Ps5Target, link: string): boolean {
 /** `hint`: no PS5 to send to (or a hub it may not use): scan the TV's code. */
 export type HandoffResult = "ok" | "expired" | "refused" | "unreachable" | "hint";
 
-/** Sends an invite to the PS5's room on the hub: join, one signal, the app's answer, leave. */
+/** Sends an invite to the PS5's room on the hub: join, one signal, the app's answer, leave. With
+ *  `role: "viewer"` the app joins to watch (PS5Upload Play 13.0.10 on; an older app plays). */
 export function sendToPs5(
   target: Ps5Target | null,
   invite: SavedInvite,
-  o: { WebSocketImpl?: typeof WebSocket; answerMs?: number } = {},
+  o: { WebSocketImpl?: typeof WebSocket; answerMs?: number; role?: "viewer" } = {},
 ): Promise<HandoffResult> {
   const WS = o.WebSocketImpl ?? (typeof WebSocket === "undefined" ? undefined : WebSocket);
   if (!target || !hubAllowed(target, invite.link)) return Promise.resolve("hint");
@@ -131,7 +142,10 @@ export function sendToPs5(
         return;
       }
       if (m.t === "joined") {
-        const data = { invite: { link: invite.link, ...(invite.name ? { name: invite.name } : {}), t: target.t } };
+        // `role: "viewer"` only for "Watch on my PS5": no role is a player (what every app version reads).
+        const data = {
+          invite: { link: invite.link, ...(invite.name ? { name: invite.name } : {}), t: target.t, ...(o.role ? { role: o.role } : {}) },
+        };
         s.send(JSON.stringify({ v: 1, t: "signal", to: "host", data }));
         wait();
       } else if (m.t === "error") end(m.why === "no_room" ? "expired" : "unreachable");

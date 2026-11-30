@@ -127,13 +127,20 @@ reconnects with backoff.
 ### Hand-off message (in a hub `signal`'s `data`, guest → the app's room)
 
 ```json
-{"invite": {"link": "<join link>", "name": "<host name, optional>", "t": "<nonce, phone only>"}}
+{"invite": {"link": "<join link>", "name": "<host name, optional>", "t": "<nonce, phone only>", "role": "viewer"}}
 ```
 
+`role` (13.0.10, optional): `"viewer"` when the phone's **Watch on my PS5** sent it; missing (or any
+other value) is a player, as before, so an older app plays. The phone offers it only for a Play
+Room whose link says it takes viewers (`watch=1` or `watch=2`); the app joins such a room as a
+viewer, and for an invite link asks to watch and leaves at once if the host's PS5Upload is from
+before viewers (it would seat a player).
+
 Answer (app → that guest): `{"invite_ok": true}` or `{"invite_ok": false, "why": "link" | "busy" | "route"}`.
-`route`: none of the link's routes answers from this PS5, and (for an internet link) this home has
-no PS5Upload to play it through. An internet link this PS5 can only play through its home's
-PS5Upload is answered `true` (ROUTES.md §6).
+`route`: none of the link's routes answers from this PS5, and (for an internet link or a Play Room)
+this home has no PS5Upload to play it through. An internet link or a Play Room this PS5 can only
+play through its home's PS5Upload is answered `true` (ROUTES.md §6; a Play Room was answered
+`route` before 13.0.10 even with one).
 `t` equal to the nonce in the QR on the TV means "the person in front of this TV sent it": the app
 joins at once. Without it (a host's push) the app asks first. Data is capped at 2 KiB by the app
 (the hub caps it at 12 KiB); a link that is not a Play Together link is answered `link`.

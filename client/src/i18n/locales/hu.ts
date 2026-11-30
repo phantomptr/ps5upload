@@ -10188,6 +10188,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 // Easy join: Play on my PS5 (join page) and Friends' PS5s (Play Together)
 "join_ps5_play": "Játék a saját PS5-ömön",
 "join_ps5_play_game": "Játssz {host} játékával a PS5-ödön",
+"join_ps5_watch_game": "Nézd {host} játékát a PS5-ödön",
 "join_ps5_open_link": "Nyisd meg a barátod meghívólinkjét ezen a telefonon, majd koppints ott a „Játék a saját PS5-ömön” gombra.",
 "join_ps5_scan": "Nyisd meg a PS5Upload Playt a PS5-ödön, és olvasd be ezzel a telefonnal a képernyőn lévő kódot.",
 "join_ps5_sent": "Elküldve. Nézz a tévére.",
