@@ -3504,6 +3504,28 @@ permission prompt). If you said no once, allow it there and press the button aga
 **Q: Which browser should I use for Play in the web UI?**
 Chrome or Edge (on Android, Chrome). Play is made and tested for them. In Firefox and Safari, Esc always leaves full screen, so it can't be the controller's ○ there; Firefox has no picture in picture, and Safari's shows the picture only. The web UI says so on the Play page in those browsers. On iPhone and iPad every browser is Safari underneath, and Play works there on a secure page (`https://`, or the computer itself): browsers keep the video decoder Play uses for secure pages, so over a plain `http://<IP>:19113/` address a phone's browser says it cannot play a stream; use the Android or iPhone app to play on a phone. The desktop and Android apps don't depend on your browser.
 
+**Q: In the web UI over `http://`, my controller does nothing and the picture is plainer. Why?**
+Browsers keep the controller (the Gamepad API) and their best video decoder for secure pages. A
+page opened as `http://<name or IP>:<port>` from another device is not one, so the browser hides
+every controller from it and the stream plays the simpler way; keyboard and mouse still work.
+The Play page says so when it happens. Any one of these fixes it:
+
+- Open the web UI as `https://`, for example with `tailscale serve` on the engine's computer.
+- On the engine's computer itself, open it as `http://localhost:<port>`.
+- In Chrome or Edge, add the page's address (for example `http://my-mac.tailnet.ts.net:19113`)
+  under `chrome://flags/#unsafely-treat-insecure-origin-as-secure` and restart the browser.
+
+The desktop, Android and iPhone apps are secure pages of their own and need none of this.
+
+**Q: Play Together in the Docker web UI says the engine refused this page's name.**
+The engine is in Docker Desktop (Mac or Windows) or behind a reverse proxy, which makes every
+device look like the engine's own computer, so the routes for Play Together and Go live check the
+name the page was opened by. Tailscale names (`….ts.net`), `.local` names and one-word names work
+from engine 13.0.12. For any other name, add it on the engine, for example
+`PS5UPLOAD_ALLOW_HOST=ps5.example.com`, and restart it. In Docker Desktop also set
+`PS5UPLOAD_PKG_HOST_IP` to the computer's LAN address: inside Docker Desktop the engine only sees
+its virtual machine's address (192.168.65.x), which the PS5 and your friends cannot reach.
+
 **Q: Does Play turn on Game Mode?**
 Where the system lets an app ask for it, yes, and only while the picture plays:
 - **Mac** (macOS 14 and later): the app counts as a game, so full screen turns on Game Mode (the Mac shows it in the menu bar) and leaving full screen turns it off. The computer and screen also stay awake while you play.

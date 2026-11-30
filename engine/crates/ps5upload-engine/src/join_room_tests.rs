@@ -14,6 +14,7 @@ async fn open_room(console: &str) -> serde_json::Value {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await,
@@ -134,6 +135,68 @@ async fn room_settings_stay_for_the_next_room() {
     assert_eq!(v["room"]["player_custom"], false);
     assert_eq!(v["room"]["name"], format!("{nick}'s room"));
     close_party(console);
+    fresh_settings();
+    let _ = f;
+}
+
+async fn open_with(console: &str, room: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let (ci, h) = local();
+    let r = open(
+        ci,
+        h,
+        Json(AddrBody {
+            addr: console.into(),
+            room: Some(room),
+        }),
+    )
+    .await;
+    let code = r.status();
+    (code, body(r).await)
+}
+
+/// "Create a Play Room" sends its choices with the open (`room`): the room opens with them. They
+/// were dropped, so a room the host made Public opened Private and never reached the Rooms list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_room_opens_with_the_choices_it_was_created_with() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh_settings();
+    let console = "10.77.0.148";
+    let f = Arc::new(FakeHelper::default());
+    set_helper(console, f.clone());
+
+    // No stream yet: not_playing, and nothing kept (the client asks again once it is up).
+    let (code, v) = open_with(console, serde_json::json!({"visibility": "public"})).await;
+    assert_eq!((code, v["error"].as_str()), (StatusCode::CONFLICT, Some("not_playing")), "{v}");
+    assert_eq!(host_state(console).await["room_saved"]["visibility"], "private");
+
+    set_live(console, 1);
+    // A refused choice opens nothing, and says why as a room change does.
+    let (code, v) = open_with(console, serde_json::json!({"name": "PS5Upload night"})).await;
+    assert_eq!((code, v["error"].as_str()), (StatusCode::CONFLICT, Some("name")), "{v}");
+    assert_eq!(host_state(console).await["open"], false);
+    let (code, _) = open_with(console, serde_json::json!("public")).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+
+    // What the client sends (CreateRoom.tsx createBody, room.ts engineBody).
+    let (code, s) = open_with(
+        console,
+        serde_json::json!({"name": "Couch night", "visibility": "public", "public_ok": true,
+            "size": 3, "lang": "en", "region": "hidden", "unknown_later_field": 1}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{s}");
+    assert_eq!(s["open"], true, "{s}");
+    let r = &s["room"];
+    assert_eq!(
+        (&r["visibility"], &r["name"], &r["size"], &r["public_ok"]),
+        (&"public".into(), &"Couch night".into(), &3.into(), &true.into()),
+        "{s}"
+    );
+    // Opening the open room again with nothing changes nothing.
+    let s = open_room(console).await;
+    assert_eq!(s["room"]["visibility"], "public");
+    test_close_party(console);
+    set_live(console, 0);
     fresh_settings();
     let _ = f;
 }

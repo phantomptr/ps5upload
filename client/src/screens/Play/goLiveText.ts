@@ -4,6 +4,7 @@
 import type { LiveRun, PresetId } from "../../lib/goLive";
 import type { ConfirmOptions } from "../../components/ConfirmDialog";
 import type { useTr } from "../../state/lang";
+import { hostNotLocalText } from "../../lib/hostRefusalText";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -70,9 +71,12 @@ export function problemText(tr: Tr, code: string, fallback: string, site?: strin
       return tr("golive_err_unpack", undefined, "The download could not be unpacked. Try again.");
     case "network":
       return tr("golive_no_engine", undefined, "Can't reach the engine.");
-    // The engine answered, and refused this device: Go live's guard (rp_golive.rs), or the
-    // address guard in front of every route (a plain-text 403 that names the address).
+    // The engine answered, and refused the name this page was opened by (rp_golive.rs guard):
+    // a reverse proxy or Docker Desktop in between. The fix names this page.
     case "host_not_local":
+      return hostNotLocalText(tr);
+    // The engine answered, and refused this device: the address guard in front of every route (a
+    // plain-text 403 that names the address).
     case "local_only":
     case "http_403":
       return tr(

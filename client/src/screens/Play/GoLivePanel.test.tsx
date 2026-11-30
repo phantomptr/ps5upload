@@ -332,8 +332,11 @@ describe("The Stream panel", () => {
   it("says what a refusal means, and keeps Can't reach the engine for no answer at all", () => {
     set({ status: null, loadError: "host_not_local" });
     let out = html(<GoLivePanel onClose={() => {}} />);
-    expect(out).toContain("Go live works only from the computer the engine runs on, or from a device the engine&#x27;s PS5UPLOAD_ALLOW_IP lets in.");
+    expect(out).toContain("PS5UPLOAD_ALLOW_HOST=");
     expect(out).not.toContain("reach the engine");
+    set({ status: null, loadError: "local_only" });
+    out = html(<GoLivePanel onClose={() => {}} />);
+    expect(out).toContain("Go live works only from the computer the engine runs on, or from a device the engine&#x27;s PS5UPLOAD_ALLOW_IP lets in.");
     set({ status: null, loadError: "host_not_allowed" });
     expect(html(<GoLivePanel onClose={() => {}} />)).toContain("PS5UPLOAD_ALLOW_HOST");
     set({ status: null, loadError: "http_500" });
@@ -404,7 +407,9 @@ describe("engine error codes", () => {
 
   it("maps a load refusal to what it means, never to an unreachable engine", () => {
     const device = "Go live works only from the computer the engine runs on, or from a device the engine's PS5UPLOAD_ALLOW_IP lets in.";
-    expect(loadErrorText(tr, "host_not_local")).toBe(device);
+    // The name refused, and the one setting that admits it (a proxy, or Docker Desktop).
+    expect(loadErrorText(tr, "host_not_local")).toContain("PS5UPLOAD_ALLOW_HOST=");
+    expect(loadErrorText(tr, "host_not_local")).toContain("Docker Desktop");
     expect(loadErrorText(tr, "local_only")).toBe(device);
     expect(loadErrorText(tr, "http_403")).toBe(device);
     expect(loadErrorText(tr, "host_not_allowed")).toContain("PS5UPLOAD_ALLOW_HOST");

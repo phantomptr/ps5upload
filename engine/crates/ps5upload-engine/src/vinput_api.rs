@@ -684,11 +684,39 @@ pub(crate) fn host_is_local(headers: &axum::http::HeaderMap) -> bool {
             ))
 }
 
-/// The refusal of a request that does not address this computer by a loopback name.
-pub(crate) fn host_not_local() -> Response {
+/// The refusal of a request that does not address this computer by a loopback name, for the
+/// routes that act as the user (automation, keyboard and mouse): a name the operator lists opens
+/// them only together with `PS5UPLOAD_ALLOW_AUTOMATION=1`.
+pub(crate) fn host_not_local(headers: &axum::http::HeaderMap) -> Response {
+    let name = refused_name(headers);
+    let message = format!(
+        "This works only from the computer the engine runs on, addressed as localhost or \
+         127.0.0.1. This request came in as {name}. To use it from another device, restart the \
+         engine with PS5UPLOAD_ALLOW_AUTOMATION=1 and PS5UPLOAD_ALLOW_HOST={name}."
+    );
+    refusal(&name, "PS5UPLOAD_ALLOW_AUTOMATION", message)
+}
+
+/// The name a refused request used (`Host`, no port), "" when it sent none.
+pub(crate) fn refused_name(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(crate::host_guard::name_of)
+        .unwrap_or_default()
+}
+
+/// `{"error": "host_not_local", "host", "setting", "message"}`: what was refused and the setting
+/// that changes it. `error` is the word every client already knows.
+pub(crate) fn refusal(name: &str, setting: &str, message: String) -> Response {
     (
         StatusCode::FORBIDDEN,
-        axum::Json(serde_json::json!({"error": "host_not_local"})),
+        axum::Json(serde_json::json!({
+            "error": "host_not_local",
+            "host": name,
+            "setting": setting,
+            "message": message,
+        })),
     )
         .into_response()
 }
@@ -702,7 +730,7 @@ pub async fn ws(
     Query(q): Query<WsQuery>,
 ) -> Response {
     if !host_is_local(&headers) {
-        return host_not_local();
+        return host_not_local(&headers);
     }
     if !local_allowed(peer.ip()) {
         return (
@@ -801,7 +829,7 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Response {
 
 fn http_gate(peer: std::net::IpAddr, headers: &axum::http::HeaderMap) -> Option<Response> {
     if !host_is_local(headers) {
-        return Some(host_not_local());
+        return Some(host_not_local(headers));
     }
     if !local_allowed(peer) {
         return Some(fail(
@@ -1163,7 +1191,10 @@ mod tests {
             assert!(!host_is_local(&with_host(Some(h))), "{h}");
         }
         assert!(!host_is_local(&with_host(None)));
-        assert_eq!(host_not_local().status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            host_not_local(&with_host(None)).status(),
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[derive(Default)]

@@ -381,13 +381,23 @@ pub(crate) fn lan_ips(console: Option<&str>) -> Vec<std::net::IpAddr> {
             return out;
         }
     }
-    if let Some(ip) = toward.as_deref().and_then(lan_ip_toward) {
+    // In a container the guesses may find only an address of the container's own (Docker
+    // Desktop's virtual machine, 192.168.65.x, even with host networking): nobody outside reaches
+    // it, so it is no choice. The page's own name (join.rs `bases`) is then the way in.
+    let own = |ip: &std::net::IpAddr| {
+        crate::pkg_install::in_container() && crate::pkg_install::is_container_bridge_ip(*ip)
+    };
+    if let Some(ip) = toward
+        .as_deref()
+        .and_then(lan_ip_toward)
+        .filter(|ip| !own(ip))
+    {
         if !out.contains(&ip) {
             out.push(ip);
         }
     }
     // Any outside address picks the default route's interface; nothing is sent.
-    if let Some(ip) = lan_ip_toward("1.1.1.1").filter(|ip| is_home_lan(*ip)) {
+    if let Some(ip) = lan_ip_toward("1.1.1.1").filter(|ip| is_home_lan(*ip) && !own(ip)) {
         if !out.contains(&ip) {
             out.push(ip);
         }

@@ -246,6 +246,7 @@ async fn four_talkers_leave_the_pads_latency_alone_and_fit_the_budget() {
             h,
             Json(AddrBody {
                 addr: console.into(),
+                room: None,
             }),
         )
         .await,

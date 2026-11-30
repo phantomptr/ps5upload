@@ -651,7 +651,7 @@ pub async fn live_ts(
     Query(q): Query<LiveQuery>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     if !crate::vinput_api::local_allowed(peer.ip()) {
         return fail(
@@ -711,7 +711,7 @@ pub async fn status(
     Query(q): Query<LiveQuery>,
 ) -> Response {
     if !crate::vinput_api::host_is_local(&headers) {
-        return crate::vinput_api::host_not_local();
+        return crate::vinput_api::host_not_local(&headers);
     }
     if !crate::vinput_api::local_allowed(peer.ip()) {
         return fail(
