@@ -276,7 +276,7 @@ static int sh_close(xfs_t *fs, void *fh) { return SH(fs)->local->ops->close(SH(f
 static size_t sh_chunk(xfs_t *fs) { return SH(fs)->local->ops->chunk ? SH(fs)->local->ops->chunk(SH(fs)->local) : 0; }
 
 static const xfs_ops_t k_share_ops = { sh_stat, sh_opendir, sh_readdir, sh_closedir, NULL,    sh_open_read, NULL, sh_pread,
-                                       NULL,    sh_close,   NULL,       NULL,        NULL,    NULL,         NULL, sh_chunk };
+                                       NULL,    sh_close,   NULL,       NULL,        NULL,    NULL,         NULL, sh_chunk, NULL, NULL, NULL, NULL };
 
 static void title_ids(void) {
     char t[10];

@@ -377,10 +377,284 @@ static int pump_piped(ctx_t *c, file_t *f) {
     return rc;
 }
 
-static int copy_file(ctx_t *c, const char *sp, const char *dp) {
+/* ---- one file, many reads at once (#1017) ----
+ *
+ * One read at a time leaves the line idle between reads (a round trip, and the server's own disk),
+ * however the writes overlap. A source that can (read_window) gets up to COPY_WIN_BLOCKS reads in
+ * flight on its one connection, each one block long at its own offset, from a second thread;
+ * answers come back in any order and the copy's own thread writes the blocks front to back.
+ *
+ * Blocks are numbered from where the window starts, never wrapping: block n lives in ring slot
+ * n % COPY_WIN_BLOCKS and covers [start + n * bs, start + (n + 1) * bs). The reader owns every block
+ * from `rready` on (state, fill, its read); the writer owns [whead, rready), handed over complete
+ * and in order (only the file's last block may be short). Block n is started only once block
+ * n - COPY_WIN_BLOCKS is written, so the ring is all the memory however slow either side is.
+ *
+ * A short answer asks again for the rest of that block at its own offset; an answer of 0 is the
+ * end of the file there (later blocks are dropped). A failed read stops new ones; once the reads in
+ * flight are in, a dropped connection is reconnected, the file opened again, and every block not
+ * yet complete is asked for again: nothing is skipped and nothing is written twice. */
+
+enum { WB_TODO = 0, WB_FLIGHT, WB_FULL };
+
+typedef struct {
+    ctx_t *c;
+    file_t *f;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    uint8_t *mem; /* COPY_WIN_BLOCKS blocks of bs bytes */
+    size_t bs;
+    uint64_t start;               /* the offset of block 0 */
+    int st[COPY_WIN_BLOCKS];      /* the reader's */
+    size_t fill[COPY_WIN_BLOCKS]; /* the reader's; the writer reads it once the block is handed over */
+    int last[COPY_WIN_BLOCKS];    /* likewise: the file ends with this block */
+    xread_t rq[COPY_WIN_BLOCKS];  /* the reader's */
+    uint64_t rready;              /* under mu: blocks handed to the writer */
+    uint64_t whead;               /* under mu: blocks written */
+    int rerr;                     /* under mu: the reader's error */
+    int rdone;                    /* under mu: the reader has ended */
+    int stop;                     /* under mu: the writer is done or gave up */
+} win_t;
+
+static int win_start(win_t *w, uint64_t n) {
+    unsigned b = (unsigned)(n % COPY_WIN_BLOCKS);
+    xread_t *r = &w->rq[b];
+    int rc;
+    r->buf = w->mem + (size_t)b * w->bs + w->fill[b];
+    r->len = w->bs - w->fill[b];
+    r->off = w->start + n * (uint64_t)w->bs + w->fill[b];
+    r->got = 0;
+    r->done = 0;
+    rc = w->c->src->ops->read_start(w->c->src, w->f->in, r);
+    if (rc == 0) w->st[b] = WB_FLIGHT;
+    return rc;
+}
+
+static void *win_reader(void *arg) {
+    win_t *w = arg;
+    ctx_t *c = w->c;
+    file_t *f = w->f;
+    xfs_t *src = c->src;
+    uint64_t first = 0, tail = 0, eofn = UINT64_MAX, n;
+    unsigned inflight = 0;
+    int err = 0, rc;
+    if (c->o->thread_start) c->o->thread_start();
+    for (;;) {
+        uint64_t whead, nf;
+        int stop, busy = 0;
+        pthread_mutex_lock(&w->mu);
+        stop = w->stop;
+        whead = w->whead;
+        pthread_mutex_unlock(&w->mu);
+        if (!err && (stop || cancelled(c))) err = XE_CANCELLED;
+        if (!err) {
+            /* what came back short or failed first, oldest first; then new blocks while the ring
+             * has room */
+            for (n = first; n < tail && n < eofn && !busy && !err; n++) {
+                if (w->st[n % COPY_WIN_BLOCKS] != WB_TODO) continue;
+                rc = win_start(w, n);
+                if (rc == 1) busy = 1;
+                else if (rc < 0) err = rc;
+                else inflight++;
+            }
+            while (!busy && !err && eofn == UINT64_MAX && tail - whead < COPY_WIN_BLOCKS) {
+                unsigned b = (unsigned)(tail % COPY_WIN_BLOCKS);
+                w->st[b] = WB_TODO;
+                w->fill[b] = 0;
+                w->last[b] = 0;
+                rc = win_start(w, tail);
+                tail++;
+                if (rc == 1) busy = 1;
+                else if (rc < 0) err = rc;
+                else inflight++;
+            }
+        }
+        if (inflight == 0) {
+            if (err) {
+                /* Everything asked for is in. A dropped connection: back, the file open again,
+                 * and the blocks not yet complete are asked for again at their own offsets. */
+                if (err == XE_CANCELLED || !transient(err)) break;
+                c->src->ops->close(c->src, f->in);
+                f->in = NULL;
+                pthread_mutex_lock(&w->mu);
+                stop = w->stop;
+                pthread_mutex_unlock(&w->mu);
+                if (stop) {
+                    err = XE_CANCELLED;
+                    break;
+                }
+                if ((rc = recover(c, src, err, &f->stries)) != 0) {
+                    err = rc;
+                    break;
+                }
+                if ((rc = src->ops->open_read(src, f->sp, &f->in)) != 0) {
+                    f->in = NULL;
+                    err = rc;
+                    break;
+                }
+                err = 0;
+                continue;
+            }
+            if (eofn != UINT64_MAX && first > eofn) break; /* the last block is handed over */
+            if (busy) {
+                err = XE_IO; /* "not now" with nothing in flight would never change */
+                continue;
+            }
+            /* every slot holds a block the writer has not written yet */
+            pthread_mutex_lock(&w->mu);
+            while (!w->stop && tail - w->whead >= COPY_WIN_BLOCKS) pthread_cond_wait(&w->cv, &w->mu);
+            pthread_mutex_unlock(&w->mu);
+            continue;
+        }
+        rc = src->ops->read_wait(src);
+        for (n = first; n < tail; n++) {
+            unsigned b = (unsigned)(n % COPY_WIN_BLOCKS);
+            xread_t *r = &w->rq[b];
+            if (w->st[b] != WB_FLIGHT || !r->done) continue;
+            inflight--;
+            w->st[b] = WB_TODO;
+            if (r->got < 0) {
+                if (!err) err = (int)r->got;
+            } else if ((unsigned long long)r->got > r->len) {
+                if (!err) err = XE_IO;
+            } else if (r->got == 0) {
+                if (n < eofn) eofn = n; /* the file ends in this block, after what it holds */
+            } else {
+                w->fill[b] += (size_t)r->got;
+                if (w->fill[b] == w->bs) w->st[b] = WB_FULL;
+            }
+        }
+        if (rc < 0 && !err) err = rc;
+        /* the complete blocks go to the writer in order, up to and with the last one */
+        for (nf = first; nf < tail; nf++) {
+            unsigned b = (unsigned)(nf % COPY_WIN_BLOCKS);
+            if (nf == eofn) {
+                w->last[b] = 1;
+                nf++;
+                break;
+            }
+            if (w->st[b] != WB_FULL) break;
+        }
+        if (nf != first) {
+            first = nf;
+            pthread_mutex_lock(&w->mu);
+            w->rready = first;
+            pthread_cond_broadcast(&w->cv);
+            pthread_mutex_unlock(&w->mu);
+        }
+    }
+    pthread_mutex_lock(&w->mu);
+    if (err) w->rerr = err;
+    w->rdone = 1;
+    pthread_cond_broadcast(&w->cv);
+    pthread_mutex_unlock(&w->mu);
+    return NULL;
+}
+
+/* The rest of the file from f->off, with up to COPY_WIN_BLOCKS reads of `bs` bytes in flight.
+ * 0 = the whole file is copied, < 0 = an error, 1 = it could not be set up (no memory, no thread):
+ * nothing was read or written and the caller goes on another way. */
+static int pump_window(ctx_t *c, file_t *f, size_t bs) {
+    win_t *w;
+    pthread_attr_t at;
+    pthread_t th;
+    int rc = 0, made;
+    if (bs == 0 || bs > SIZE_MAX / COPY_WIN_BLOCKS) return 1;
+    w = calloc(1, sizeof *w);
+    if (!w) return 1;
+    w->c = c;
+    w->f = f;
+    w->bs = bs;
+    w->start = f->off;
+    w->mem = malloc(bs * COPY_WIN_BLOCKS);
+    if (!w->mem || pthread_mutex_init(&w->mu, NULL) != 0) {
+        free(w->mem);
+        free(w);
+        return 1;
+    }
+    if (pthread_cond_init(&w->cv, NULL) != 0) {
+        pthread_mutex_destroy(&w->mu);
+        free(w->mem);
+        free(w);
+        return 1;
+    }
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, COPY_READER_STACK);
+    made = pthread_create(&th, &at, win_reader, w) == 0;
+    pthread_attr_destroy(&at);
+    if (!made) {
+        rc = 1;
+    } else {
+        for (;;) {
+            uint64_t n, k = 1;
+            unsigned b;
+            size_t len;
+            int last;
+            pthread_mutex_lock(&w->mu);
+            while (w->whead == w->rready && !w->rerr && !w->rdone) pthread_cond_wait(&w->cv, &w->mu);
+            if (w->rerr) {
+                /* what was read before the failure is not worth writing: the part file goes */
+                rc = w->rerr;
+                pthread_mutex_unlock(&w->mu);
+                break;
+            }
+            if (w->whead == w->rready) { /* the reader ended short of the file's end: never expected */
+                rc = XE_IO;
+                pthread_mutex_unlock(&w->mu);
+                break;
+            }
+            /* blocks side by side in the ring go to the disk in one write, up to a chunk */
+            n = w->whead;
+            b = (unsigned)(n % COPY_WIN_BLOCKS);
+            len = w->fill[b];
+            last = w->last[b];
+            while (!last && n + k < w->rready && b + k < COPY_WIN_BLOCKS && len + bs <= c->chunk) {
+                len += w->fill[b + k];
+                last = w->last[b + k];
+                k++;
+            }
+            pthread_mutex_unlock(&w->mu);
+            if (cancelled(c)) {
+                rc = XE_CANCELLED;
+                break;
+            }
+            rc = write_at(c, f->part, &f->out, w->mem + (size_t)b * bs, len, w->start + n * (uint64_t)bs, &f->dtries);
+            if (rc != 0) break;
+            c->pr->bytes_done += (uint64_t)len;
+            pthread_mutex_lock(&w->mu);
+            w->whead += k;
+            pthread_cond_broadcast(&w->cv);
+            pthread_mutex_unlock(&w->mu);
+            if (last) break;
+        }
+        /* The reader stops asking, waits for what it asked for (bounded by the share's own
+         * timeout) and ends; only then are the source and the ring this thread's again. */
+        pthread_mutex_lock(&w->mu);
+        w->stop = 1;
+        pthread_cond_broadcast(&w->cv);
+        pthread_mutex_unlock(&w->mu);
+        pthread_join(th, NULL);
+    }
+    pthread_cond_destroy(&w->cv);
+    pthread_mutex_destroy(&w->mu);
+    free(w->mem);
+    free(w);
+    return rc;
+}
+
+/* The block size of a source that reads several blocks at once (0: it cannot). */
+static size_t win_block(xfs_t *src) {
+    if (!src->ops->read_window || !src->ops->read_start || !src->ops->read_wait) return 0;
+    return src->ops->read_window(src);
+}
+
+/* `size`: the source's size as listed (it only picks the way the file is read; the copy goes on
+ * to the file's real end whatever it says). */
+static int copy_file(ctx_t *c, const char *sp, const char *dp, uint64_t size) {
     char part[SMBP_PATH_MAX];
     file_t f;
     xstat_t ds;
+    size_t bs;
     int rc, existed = 0;
 
     set_current(c->pr, sp);
@@ -411,19 +685,26 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp) {
         }
     }
 
-    /* A small file is copied here; one that goes on past its first chunks gets a reader of its
-     * own (a thread per small file would cost more than it saves). The two sides must be two
-     * connections: one connection is not shared between threads. */
+    /* A file longer than one block of a source that reads several at once is read that way from
+     * its first byte (#1017). Otherwise a small file is copied here, and one that goes on past its
+     * first chunks gets a reader of its own (a thread per small file would cost more than it
+     * saves). The two sides must be two connections: one connection is not shared between
+     * threads. A window or a reader that cannot be set up (1) leaves the file to the next way. */
     if (c->o->no_pipe || c->src == c->dst) {
         rc = pump_serial(c, &f, 0);
     } else {
-        rc = pump_serial(c, &f, (uint64_t)c->chunk * COPY_PIPE_AFTER);
+        rc = 1;
+        if (!c->o->no_window && (bs = win_block(c->src)) != 0 && size > bs) rc = pump_window(c, &f, bs);
+        if (rc == 1) rc = pump_serial(c, &f, (uint64_t)c->chunk * COPY_PIPE_AFTER);
         if (rc == 1) rc = pump_piped(c, &f);
         if (rc == 1) rc = pump_serial(c, &f, 0);
     }
     if (rc != 0) goto fail;
 
-    c->src->ops->close(c->src, f.in);
+    /* every byte is read: the source's answer to its close changes nothing (turned off with the
+     * rest: no_pipe is the copy exactly as it was) */
+    if (c->src->ops->close_read && !c->o->no_pipe) c->src->ops->close_read(c->src, f.in);
+    else c->src->ops->close(c->src, f.in);
     f.in = NULL;
     rc = c->dst->ops->close(c->dst, f.out);
     f.out = NULL;
@@ -445,6 +726,7 @@ fail:
 typedef struct {
     char *name;
     xkind_t kind;
+    uint64_t size; /* as listed (copy_file) */
 } entry_t;
 
 static void free_entries(entry_t *v, size_t n) {
@@ -497,6 +779,7 @@ static int read_entries(ctx_t *c, const char *path, entry_t **out, size_t *count
             break;
         }
         v[n].kind = st.kind;
+        v[n].size = st.size;
         n++;
     }
     c->src->ops->closedir(c->src, d);
@@ -554,7 +837,7 @@ static int copy_dir(ctx_t *c, const char *sp, const char *dp, int depth) {
         if (v[i].kind == XK_DIR) {
             rc = copy_dir(c, s2, d2, depth + 1);
         } else {
-            rc = copy_file(c, s2, d2);
+            rc = copy_file(c, s2, d2, v[i].size);
             if (rc != 0) note_failed(c, s2);
         }
     }
@@ -613,7 +896,7 @@ int copy_run(xfs_t *src, const char *src_path, xfs_t *dst, const char *dst_path,
     if (st.kind == XK_DIR) {
         rc = copy_dir(&c, src_path, dst_path, 0);
     } else {
-        rc = copy_file(&c, src_path, dst_path);
+        rc = copy_file(&c, src_path, dst_path, st.size);
         if (rc != 0) note_failed(&c, src_path);
     }
     free(c.buf);

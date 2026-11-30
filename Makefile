@@ -1151,8 +1151,8 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest
-	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly"
-	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead's buffers and thread on every way out)..."
+	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly, with several reads in flight answered out of order, one read ahead, or one at a time"
+	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead and window buffers and threads on every way out)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \

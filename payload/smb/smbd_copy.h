@@ -15,7 +15,12 @@
  * - Links and other special entries are skipped. Folder trees deeper than COPY_MAX_DEPTH are refused.
  * - Buffers are bounded: COPY_PIPE_DEPTH chunks of at most COPY_CHUNK_MAX each, on the heap.
  * - A file longer than COPY_PIPE_AFTER chunks is read by a second thread while this one writes
- *   (#1001); the same rules hold, and a copy that cannot have that thread goes on without it. */
+ *   (#1001); the same rules hold, and a copy that cannot have that thread goes on without it.
+ * - A source that can have several reads in flight at once (read_window: a share whose server
+ *   takes large multi-credit reads) has every file longer than one of its blocks read that way
+ *   (#1017): a second thread keeps up to COPY_WIN_BLOCKS block-sized reads going, takes their
+ *   answers in any order, and this thread writes them front to back. COPY_WIN_BLOCKS blocks are
+ *   all the memory it holds. A copy that cannot have the thread or the memory goes on as above. */
 #ifndef PS5UPLOAD_SMBD_COPY_H
 #define PS5UPLOAD_SMBD_COPY_H
 
@@ -29,6 +34,7 @@
 #define COPY_PIPE_AFTER 4u  /* a file is piped once this many chunks of it are copied */
 #define COPY_READER_STACK (512u * 1024u)
 #define COPY_DIR_ENTRIES_MAX 100000u /* one folder's entries, read before it is copied */
+#define COPY_WIN_BLOCKS 8u  /* a windowed file's ring: reads in flight and blocks waiting to be written */
 
 typedef enum { XK_FILE = 1, XK_DIR = 2, XK_OTHER = 3 } xkind_t;
 
@@ -39,6 +45,16 @@ typedef struct {
 } xstat_t;
 
 typedef struct xfs xfs_t;
+
+/* One read of a window (read_start / read_wait). The caller sets buf, len and off and keeps all
+ * three, and the buffer, untouched until `done`; the side sets got and done. */
+typedef struct {
+    uint8_t *buf;
+    size_t len;
+    uint64_t off;
+    long long got; /* when done: the bytes read (fewer than len is allowed; 0 = the end), or < 0 */
+    int done;
+} xread_t;
 
 /* One side of a copy. Every call returns 0 / a count, or a negative xerr_t. */
 typedef struct {
@@ -69,6 +85,19 @@ typedef struct {
     int (*reconnect)(xfs_t *fs);
     /* The largest read or write the side does in one call (0: COPY_CHUNK_MAX). */
     size_t (*chunk)(xfs_t *fs);
+    /* Optional (NULL, or 0 returned: one read at a time). Several reads of one file in flight at
+     * once on this one connection (#1017). read_window: the size of each read (a window block).
+     * read_start: queue `r`; 0 = queued, 1 = not now (the server's credits are in use by the
+     * reads in flight: wait for one first; never answered with none in flight), < 0 = refused
+     * (nothing queued). read_wait: wait until at least one queued read is done (0 at once when
+     * none is queued). 0, or < 0 when the connection failed: every queued read is then done,
+     * failed, and no buffer of one is touched again. Only the thread that queued reads waits. */
+    size_t (*read_window)(xfs_t *fs);
+    int (*read_start)(xfs_t *fs, void *fh, xread_t *r);
+    int (*read_wait)(xfs_t *fs);
+    /* Optional (NULL: close). Releases a handle that was only read from without waiting for the
+     * server to answer (a round trip less per file on a share); nothing to report. */
+    void (*close_read)(xfs_t *fs, void *fh);
 } xfs_ops_t;
 
 struct xfs {
@@ -100,8 +129,11 @@ typedef struct {
     uint64_t space_margin;
     /* Waits between reconnect tries; tests pass a no-op. NULL = sleep(seconds). */
     void (*sleep_s)(unsigned seconds);
-    /* Read and write every file on the calling thread only. */
+    /* Read and write every file on the calling thread only (Minion's "Faster copy from network
+     * shares" turned off: one read at a time, the copy as it was before #1001). */
     int no_pipe;
+    /* Never several reads in flight (read_window): a second thread reads one chunk at a time. */
+    int no_window;
     /* Called first on the reader thread a big file gets (to name it); NULL = nothing. */
     void (*thread_start)(void);
 } copy_opts_t;

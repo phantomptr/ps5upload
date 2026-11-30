@@ -34,8 +34,8 @@ void webui_smb_list(const char *b, size_t n, uint8_t *out, int fd);
 void webui_smb_stat(const char *b, size_t n, uint8_t *out, int fd);
 void webui_smb_mkdir(const char *b, size_t n, uint8_t *out, int fd);
 void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd);
-/* Settings -> "Faster copy from network shares" (#1017, off by default): every copy from a share started
- * after this asks the daemon to read ahead on a second thread (smb/smbd_copy.h). */
+/* Settings -> "Faster copy from network shares" (#1017, on by default): every copy from a share started
+ * after this asks the daemon to read ahead, several reads at once (smb/smbd_copy.h); off, one at a time. */
 void webui_smb_set_read_ahead(int on);
 int webui_smb_read_ahead(void);
 void webui_smb_delete(const char *b, size_t n, uint8_t *out, int fd);

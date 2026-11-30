@@ -1,7 +1,8 @@
 /* Host self-test: the SMB daemon's copy state machine (payload/smb/smbd_copy.c) between an
  * in-memory "share" that can drop its connection on cue and the real local filesystem
- * (smbd_localfs.c) under a temp folder. Every case runs twice: with a big file read by a second
- * thread (#1001), and with everything on one thread. */
+ * (smbd_localfs.c) under a temp folder. Every case runs three times: with a share that reads several
+ * blocks at once, answered out of order (#1017); with a big file read by a second thread one chunk at
+ * a time (#1001); and with everything on one thread. */
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -63,6 +64,20 @@ typedef struct {
     uint64_t next_off;     /* where the next write must start: a file is written front to back */
     int gaps;              /* writes that did not start there */
     int counts;            /* this side feeds g_read_bytes / g_written_bytes */
+    int64_t size_lie;      /* stat and listings say the size is this much more (or less) */
+    /* the window (#1017) */
+    int async;             /* read_window answers: several reads at once */
+    int credits;           /* reads queued at once; 0 = WQ_MAX */
+    int start_fail_at;     /* that read_start is refused with fail_code */
+    size_t win_bs;         /* the window's block; 0 = chunk */
+    int starts, busy, misuse, max_np, ooo, closes_nowait;
+    unsigned rng;
+#define WQ_MAX 64
+    xread_t *q[WQ_MAX];
+    void *qfh[WQ_MAX];
+    unsigned qseq[WQ_MAX];
+    unsigned seq;
+    int np;
 } mem_t;
 
 /* How far the reads are ahead of the writes, over both sides of one copy (the test's own count:
@@ -129,6 +144,7 @@ static int m_stat(xfs_t *fs, const char *p, xstat_t *st) {
     if (!x) return XE_NOT_FOUND;
     st->kind = x->kind;
     st->size = x->size;
+    if (x->kind == XK_FILE) st->size = (uint64_t)((int64_t)x->size + M(fs)->size_lie);
     st->mtime = 0;
     return 0;
 }
@@ -167,6 +183,7 @@ static int m_readdir(xfs_t *fs, void *d, char *name, size_t cap, xstat_t *st) {
         snprintf(name, cap, "%s", smbp_base(x->path));
         st->kind = x->kind;
         st->size = x->size;
+        if (x->kind == XK_FILE) st->size = (uint64_t)((int64_t)x->size + m->size_lie);
         md->at++;
         return 1;
     }
@@ -335,16 +352,92 @@ static int m_reconnect(xfs_t *fs) {
 
 static size_t m_chunk(xfs_t *fs) { return M(fs)->chunk; }
 
+/* ---- the share's window (#1017): reads queued, then answered in a shuffled order ----
+ * Each answer goes through m_pread, so every fault above (drops, failures, short reads, delays,
+ * cancels) lands on window reads as well. A drop fails every queued read at once, like a closed
+ * socket. `credits` caps the reads queued at once ("not now" past it). */
+
+static size_t m_read_window(xfs_t *fs) {
+    mem_t *m = M(fs);
+    return m->async ? (m->win_bs ? m->win_bs : m->chunk) : 0;
+}
+
+static int m_read_start(xfs_t *fs, void *fh, xread_t *r) {
+    mem_t *m = M(fs);
+    mfh_t *h = fh;
+    if (!m->connected || h->gen != m->gen) return XE_DISCONNECTED;
+    m->starts++;
+    if (m->start_fail_at && m->starts == m->start_fail_at) return m->fail_code;
+    if (!r->len || r->done) m->misuse++;
+    if (m->np >= (m->credits ? m->credits : WQ_MAX)) {
+        m->busy++;
+        return 1;
+    }
+    m->q[m->np] = r;
+    m->qfh[m->np] = fh;
+    m->qseq[m->np] = m->seq++;
+    m->np++;
+    if (m->np > m->max_np) m->max_np = m->np;
+    return 0;
+}
+
+static int m_read_wait(xfs_t *fs) {
+    mem_t *m = M(fs);
+    int k, i, done = 0;
+    if (m->np == 0) return 0;
+    /* one or two answers per wait, picked at random among those queued */
+    for (k = 0; k < 2 && m->np > 0; k++) {
+        long long got;
+        xread_t *r;
+        int oldest = 0;
+        m->rng = m->rng * 1103515245u + 12345u;
+        i = (int)((m->rng >> 16) % (unsigned)m->np);
+        for (oldest = 0; oldest < m->np; oldest++)
+            if (m->qseq[oldest] < m->qseq[i]) break;
+        if (oldest < m->np) m->ooo++; /* answered before one queued earlier */
+        r = m->q[i];
+        got = m_pread(fs, m->qfh[i], r->buf, r->len, r->off);
+        m->np--;
+        m->q[i] = m->q[m->np];
+        m->qfh[i] = m->qfh[m->np];
+        m->qseq[i] = m->qseq[m->np];
+        r->got = got;
+        r->done = 1;
+        done++;
+        if (got == XE_DISCONNECTED) {
+            while (m->np > 0) {
+                m->np--;
+                m->q[m->np]->got = XE_DISCONNECTED;
+                m->q[m->np]->done = 1;
+            }
+            return XE_DISCONNECTED;
+        }
+        if ((m->rng >> 8) & 1) break;
+    }
+    return done ? 0 : XE_IO;
+}
+
+static void m_close_read(xfs_t *fs, void *fh) {
+    M(fs)->closes_nowait++;
+    (void)m_close(fs, fh);
+}
+
 static const xfs_ops_t k_mem = {
     m_stat, m_opendir, m_readdir, m_closedir, m_mkdir, m_open_read, m_open_write, m_pread, m_pwrite, m_close,
-    m_rename, m_unlink, m_rmdir, m_free, m_reconnect, m_chunk,
+    m_rename, m_unlink, m_rmdir, m_free, m_reconnect, m_chunk, m_read_window, m_read_start, m_read_wait,
+    m_close_read,
 };
+
+/* 1: shares read with a window (the first pass of every case). */
+static int g_window;
 
 static void mem_init(xfs_t *fs, mem_t *m) {
     memset(m, 0, sizeof *m);
     m->connected = 1;
     m->gen = 1;
     m->chunk = 7; /* tiny chunks: many reads per file */
+    m->async = g_window;
+    m->rng = 12345u;
     fs->ops = &k_mem;
     fs->impl = m;
 }
@@ -850,7 +943,7 @@ static void t_big_order_and_bound(void) {
             CHECK(mem_parts(&t.md) == 0);
             CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0);
             CHECK(g_read_bytes == BIG_LEN && g_written_bytes == BIG_LEN);
-            CHECK(g_max_ahead <= (uint64_t)COPY_PIPE_DEPTH * chunk);
+            CHECK(g_max_ahead <= (uint64_t)(g_window ? COPY_WIN_BLOCKS : COPY_PIPE_DEPTH) * chunk);
             if (g_no_pipe) CHECK(g_max_ahead <= chunk);
             /* a slow destination: the reader really was ahead of it, by more than one chunk */
             else if (slow == 1 && chunk <= 4096) CHECK(g_max_ahead > chunk);
@@ -1134,7 +1227,7 @@ static int n_unlink(xfs_t *fs, const char *p) {
 }
 static const xfs_ops_t k_many = {
     n_stat, n_opendir, n_readdir, n_closedir, n_mkdir, n_open_read, n_open_write, n_pread, n_pwrite, n_close,
-    n_rename, n_unlink, NULL, NULL, NULL, NULL,
+    n_rename, n_unlink, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 };
 
 /* A folder holds up to COPY_DIR_ENTRIES_MAX files, not only up to the last doubling below it. */
@@ -1191,6 +1284,176 @@ static void t_part_on_source(void) {
     mem_free(&md);
 }
 
+/* ---- the window (#1017) ---- */
+
+/* A big file through the window: answers out of order, short ones asked again, never more in
+ * flight than the ring holds, and the bytes written whole, in order, once. */
+static void t_window_order(void) {
+    static const size_t chunks[] = { 1000, 1, 4096 };
+    size_t k;
+    for (k = 0; k < sizeof chunks / sizeof chunks[0]; k++) {
+        int slow;
+        for (slow = 0; slow < 3; slow++) {
+            static big_t t; /* static: two in-memory shares are too big for the stack once inlined */
+            if (chunks[k] == 1 && slow) continue;
+            big_init(&t, chunks[k]);
+            t.ms.short_reads = 1;
+            if (slow == 1) t.md.write_delay_us = 100;
+            if (slow == 2) t.ms.read_delay_us = 100;
+            CHECK(big_run(&t) == 0);
+            CHECK(big_same(&t, "big.bin") && t.md.gaps == 0);
+            CHECK(t.pr.bytes_done == BIG_LEN && g_read_bytes == BIG_LEN && g_written_bytes == BIG_LEN);
+            CHECK(t.ms.starts > 0 && t.ms.ooo > 0); /* it really was the window, out of order */
+            CHECK(t.ms.max_np > 1 && t.ms.max_np <= (int)COPY_WIN_BLOCKS);
+            CHECK(t.ms.misuse == 0 && t.ms.np == 0);
+            CHECK(g_max_ahead <= (uint64_t)COPY_WIN_BLOCKS * chunks[k]);
+            CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0);
+            CHECK(t.ms.closes_nowait == 1);
+            big_done(&t);
+        }
+    }
+}
+
+/* A server that grants few credits: never more reads queued than it allows ("not now" waits for
+ * an answer), and the copy still whole. */
+static void t_window_credits(void) {
+    int cr;
+    for (cr = 1; cr <= 3; cr++) {
+        static big_t t;
+        big_init(&t, 1000);
+        t.ms.credits = cr;
+        t.ms.short_reads = 1;
+        CHECK(big_run(&t) == 0);
+        CHECK(big_same(&t, "big.bin") && t.md.gaps == 0);
+        CHECK(t.ms.max_np <= cr && t.ms.busy > 0);
+        CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0);
+        big_done(&t);
+    }
+}
+
+/* Failures with other reads in flight: a timeout (not a drop) is waited out, the share
+ * reconnected and the file finished; a drop fails every queued read at once and is one reconnect;
+ * a refused read_start fails the copy cleanly. */
+static void t_window_errors(void) {
+    static big_t t;
+    big_init(&t, 1000);
+    t.ms.fail_at_read = 150;
+    t.ms.fail_code = XE_TIMEOUT;
+    CHECK(big_run(&t) == 0);
+    CHECK(t.pr.reconnects == 1 && big_same(&t, "big.bin") && t.md.gaps == 0);
+    CHECK(t.pr.bytes_done == BIG_LEN);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0);
+    big_done(&t);
+
+    /* a drop with reads queued: all of them fail at once, one reconnect, the rest asked again */
+    big_init(&t, 1000);
+    t.ms.drop_at_read = 60;
+    CHECK(big_run(&t) == 0);
+    CHECK(t.pr.reconnects == 1 && big_same(&t, "big.bin") && t.md.gaps == 0);
+    CHECK(t.pr.bytes_done == BIG_LEN);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0);
+    big_done(&t);
+
+    big_init(&t, 1000);
+    t.ms.start_fail_at = 50;
+    t.ms.fail_code = XE_NOMEM;
+    CHECK(big_run(&t) == XE_NOMEM);
+    CHECK(!find(&t.md, "big.bin") && mem_parts(&t.md) == 0);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && t.ms.np == 0);
+    CHECK(strcmp(t.failed, "big.bin") == 0);
+    big_done(&t);
+
+    /* the source drops mid-file and never comes back, while the writer is slow */
+    big_init(&t, 1000);
+    t.ms.drop_at_read = 100;
+    t.ms.reconnect_fails = -1;
+    t.md.write_delay_us = 50;
+    CHECK(big_run(&t) == XE_DISCONNECTED);
+    CHECK(!find(&t.md, "big.bin") && mem_parts(&t.md) == 0);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0);
+    big_done(&t);
+}
+
+/* The size a listing gives only picks the way: the copy ends where the file does. */
+static void t_window_sizes(void) {
+    static const size_t lens[] = { 999, 1000, 1001, 7999, 8000, 8001, 16000 };
+    static big_t t;
+    node_t *x;
+    size_t k;
+    /* said far bigger than it is: a window on 3 bytes, and on an empty file */
+    big_init(&t, 1000);
+    t.ms.size_lie = 100000;
+    add(&t.ms, "three", XK_FILE, "abc", 3);
+    add(&t.ms, "none", XK_FILE, "", 0);
+    CHECK(copy_run(&t.src, "three", &t.dst, "three", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
+    x = find(&t.md, "three");
+    CHECK(x && x->size == 3 && memcmp(x->data, "abc", 3) == 0);
+    CHECK(t.ms.starts > 0);
+    memset(&t.pr, 0, sizeof t.pr);
+    CHECK(copy_run(&t.src, "none", &t.dst, "none", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
+    x = find(&t.md, "none");
+    CHECK(x && x->size == 0);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0);
+    big_done(&t);
+    /* said smaller than one block: no window, the whole file all the same */
+    big_init(&t, 1000);
+    t.ms.size_lie = -(int64_t)(BIG_LEN - 10);
+    CHECK(big_run(&t) == 0 && big_same(&t, "big.bin"));
+    CHECK(t.ms.starts == 0);
+    big_done(&t);
+    /* lengths around a block and around the ring */
+    for (k = 0; k < sizeof lens / sizeof lens[0]; k++) {
+        big_init(&t, 1000);
+        t.ms.short_reads = 1;
+        add(&t.ms, "edge.bin", XK_FILE, (const char *)t.big, lens[k]);
+        CHECK(copy_run(&t.src, "edge.bin", &t.dst, "edge.bin", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
+        x = find(&t.md, "edge.bin");
+        CHECK(x && x->size == lens[k] && memcmp(x->data, t.big, lens[k]) == 0);
+        CHECK(t.md.gaps == 0 && t.pr.bytes_done == lens[k]);
+        CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0);
+        big_done(&t);
+    }
+}
+
+/* Blocks smaller than a chunk: those side by side in the ring go to the disk in one write. */
+static void t_window_runs(void) {
+    static big_t t;
+    int blocks = (int)((BIG_LEN + 999) / 1000);
+    big_init(&t, 4096);
+    t.ms.win_bs = 1000;
+    t.md.write_delay_us = 30; /* blocks pile up while a write is on its way */
+    CHECK(big_run(&t) == 0 && big_same(&t, "big.bin") && t.md.gaps == 0);
+    CHECK(t.md.writes < blocks);
+    CHECK(g_max_ahead <= (uint64_t)COPY_WIN_BLOCKS * 1000u);
+    big_done(&t);
+}
+
+/* no_window: one read at a time on a second thread. no_pipe (Minion's setting off): no window, no
+ * thread, and the source closed the way it always was. */
+static void t_window_off(void) {
+    static big_t t;
+    big_init(&t, 1000);
+    t.o.no_window = 1;
+    CHECK(copy_run(&t.src, "big.bin", &t.dst, "big.bin", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
+    CHECK(big_same(&t, "big.bin") && t.ms.starts == 0 && t.ms.closes_nowait == 1);
+    big_done(&t);
+    big_init(&t, 1000);
+    t.o.no_pipe = 1;
+    CHECK(copy_run(&t.src, "big.bin", &t.dst, "big.bin", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
+    CHECK(big_same(&t, "big.bin") && t.ms.starts == 0 && t.ms.closes_nowait == 0 && g_readers == 0);
+    big_done(&t);
+}
+
+static void t_window(void) {
+    if (!g_window) return; /* the other passes' shares have no window */
+    t_window_order();
+    t_window_credits();
+    t_window_errors();
+    t_window_sizes();
+    t_window_runs();
+    t_window_off();
+}
+
 static void run_all(void) {
     t_download_file();
     t_download_tree();
@@ -1209,13 +1472,19 @@ static void run_all(void) {
     t_same_side();
     t_many_entries();
     t_part_on_source();
+    t_window();
 }
 
 int main(void) {
+    int mode;
     snprintf(g_tmp, sizeof g_tmp, "/tmp/ps5upload-smbd-copy-%d", (int)getpid());
     rm_rf(g_tmp);
     mkdir(g_tmp, 0777);
-    for (g_no_pipe = 0; g_no_pipe < 2; g_no_pipe++) run_all();
+    for (mode = 0; mode < 3; mode++) {
+        g_window = mode == 0;
+        g_no_pipe = mode == 2;
+        run_all();
+    }
     rm_rf(g_tmp);
     if (g_fail) {
         fprintf(stderr, "%d check(s) failed\n", g_fail);
