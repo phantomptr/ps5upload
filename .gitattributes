@@ -9,3 +9,7 @@ scripts/ps5-sdk/prospero-nid text eol=lf
 
 # The verbatim GPL text: scripts/check-scripts.mjs pins its SHA-256.
 LICENSE text eol=lf
+
+# Generated from curl's Mozilla CA extract by scripts/update-download-roots.sh (--check verifies
+# it); GitHub collapses it in diffs and leaves it out of the language stats.
+tailnet/src/download_roots.h linguist-generated=true

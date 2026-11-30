@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!-- Trimmed from a real file host's share page (2026-11-29): the links and attributes as the
+     page has them, the rest of the markup removed and the download token replaced. Used by
+     link_extract.rs tests: the download button must come first and the decoys stay out. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>test.txt - Example share page</title>
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<header>
+  <a href="/"><img src="/images/logo.svg" alt="Home"></a>
+  <a href="/upgrade">Upgrade</a>
+  <a href="/login/">Log in</a>
+</header>
+<main>
+  <div class="dl-info">
+    <a id="shareButton" class="nopop g-Icon g-Icon--white g-Icon--share" href="https://www.mediafire.com/file/0abcdefghijklmn/test.txt/file" title="Share"></a>
+    <a id="copyShareURL" class="nopop g-Icon g-Icon--white g-Icon--copy" href="https://www.mediafire.com/file/0abcdefghijklmn/test.txt/file" title="Copy link"></a>
+    <a href id="saveButton" class="g-Icon g-Icon--white g-Icon--add" aria-labelledby="save-tooltip" title="Save file to My Files"></a>
+    <div class="filename">test.txt</div>
+    <ul class="details"><li>File size: <span>23B</span></li><li>Uploaded: <span>2026-11-29</span></li></ul>
+  </div>
+  <div class="download_link">
+    <a class="preparing" href="#"><span>Preparing your download...</span></a>
+    <a class="input popsok"
+       aria-label="Download file"
+       href="https://download850.mediafire.com/FAKETOKEN0123456789abcdefghijklmnopqrstuvwxyz/0abcdefghijklmn/test.txt"           id="downloadButton"
+       rel="nofollow">
+      Download (23B)
+    </a>
+    <a class="starting" href="#"><span>Your download is starting...</span></a>
+    <a class="retry" href="https://www.mediafire.com/download_repair.php?qkey=0abcdefghijklmn&amp;dkey=FAKETOKEN0&amp;template=59&amp;origin=click_button"> <span class="notranslate">Download Started. <em>Repair your download</em></span> </a>
+  </div>
+  <a href="/customer_diagnosis/questionnaire.php?url=https%3A%2F%2Fwww.mediafire.com%2Ffile%2F0abcdefghijklmn%2Ftest.txt%2Ffile" class="download_test_link"> Download Diagnostic Tool </a>
+  <div class="mobile">
+    <a id="shareButtonMobile" class="nopop" href="#share">Share</a>
+    <a id="copyShareURLMobile" class="nopop" href="https://www.mediafire.com/file/0abcdefghijklmn/test.txt/file">Copy link</a>
+    <a id="facebookShareButtonMobile" class="nopop" href="https://facebook.com/share.php?u=https://www.mediafire.com/file/0abcdefghijklmn/test.txt/file">Facebook</a>
+  </div>
+  <aside class="promo">
+    <a class="nopop" href="https://www.mediafire.com/dynamic/af_link.php?a=16" target="_blank" rel="noreferrer" title="Microsoft 365"> Microsoft 365 </a>
+    <a class="nopop" href="https://www.mediafire.com/dynamic/af_link.php?a=17" target="_blank" rel="noreferrer" title="Antivirus"> Antivirus </a>
+    <a class="nopop" href="/upgrade/">Get more storage</a>
+  </aside>
+</main>
+<footer>
+  <a href="/about/">About</a>
+  <a href="/about/jobs.php">Careers</a>
+  <a href="/press/">Press</a>
+  <a href="http://blog.mediafire.com/">Blog</a>
+  <a href="/software/mobile/">Download our mobile app</a>
+  <a href="/upgrade/index.php?plan=Pro">Pro</a>
+  <a href="https://mediafire.zendesk.com/hc/en-us">Help</a>
+  <a href="https://fast.io/?utm_source=mfftr_file">fast.io</a>
+  <a href="/advertising/">Advertising</a>
+  <a href="/policies/terms_of_service.php">Terms</a>
+  <a href="/policies/privacy_policy.php">Privacy</a>
+  <a href="/policy_violation/copyright.php">Copyright</a>
+  <a class="footerIcnTw" href="https://twitter.com/#!/mediafire">Twitter</a>
+  <a class="footerIcnFb" href="https://www.facebook.com/mediafire">Facebook</a>
+  <a class="CookieAcceptance-accept" href="#">Accept</a>
+</footer>
+<script src="/js/site.js"></script>
+</body>
+</html>

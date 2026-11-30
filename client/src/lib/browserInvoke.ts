@@ -1175,6 +1175,8 @@ export async function browserInvoke<T>(
       });
     case "link_download":
       return postJson<T>("/api/link/download", args["req"], /*long=*/ true);
+    case "link_page_links":
+      return postJson<T>("/api/link/page-links", { url: args["url"] }, /*long=*/ true);
 
     // R6 (#370): the packages inside a RAR, and a package already on the console.
     case "rar_packages":

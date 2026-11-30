@@ -5,7 +5,7 @@
 #
 # Installs:
 #   - Xcode Command Line Tools (system WebKit framework + clang)
-#   - Homebrew (if missing) → node, llvm, python, openssl@3, pkg-config, cmake, file
+#   - Homebrew (if missing) → node, llvm, lld, python, openssl@3, pkg-config, cmake, file
 #     (the Makefile discovers Homebrew's current LLVM prefix automatically)
 #   - Rust toolchain (rustup, stable, default profile)
 #   - Repository-pinned PS5 Payload SDK → $PS5_PAYLOAD_SDK
@@ -28,6 +28,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BREW_DEPS=(
   node
   llvm
+  lld
   python
   openssl@3
   pkg-config
@@ -85,6 +86,10 @@ if [ -n "$LLVM_PREFIX" ] && [ -x "$LLVM_PREFIX/bin/llvm-config" ]; then
   ok "LLVM at $LLVM_PREFIX ($("$LLVM_PREFIX/bin/llvm-config" --version))"
 else
   die "Homebrew LLVM was installed but llvm-config is not available"
+fi
+LLD_PREFIX="$(brew --prefix lld 2>/dev/null || true)"
+if [ -z "$LLD_PREFIX" ] || [ ! -x "$LLD_PREFIX/bin/ld.lld" ]; then
+  die "Homebrew LLD is missing. Run: brew install lld"
 fi
 
 # ─── 4. Rust toolchain ─────────────────────────────────────────────────────────

@@ -44,6 +44,7 @@ const SettingsScreen = lazyWithReload(() => import("./screens/Settings"));
 
 const MoreScreen = lazyWithReload(() => import("./screens/More"));
 const SendScreen = lazyWithReload(() => import("./screens/Send"));
+const DownloadScreen = lazyWithReload(() => import("./screens/Download"));
 const WorkshopScreen = lazyWithReload(() => import("./screens/FpkgConvert"));
 const GamesScreen = lazyWithReload(() => import("./screens/Games"));
 const VolumesScreen = lazyWithReload(() => import("./screens/Volumes"));
@@ -314,6 +315,14 @@ function AppRoutes({ location }: { location: Location }) {
         {/* Upload and Install Package are one Send to PS5 screen now. */}
         <Route path="/upload" element={<MovedTo to="/send" />} />
         <Route path="/install-package" element={<MovedTo to="/send" />} />
+        <Route
+          path="/download"
+          element={
+            <Suspense fallback={<ScreenLoader />}>
+              <DownloadScreen />
+            </Suspense>
+          }
+        />
         <Route
           path="/workshop"
           element={

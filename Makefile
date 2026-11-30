@@ -304,6 +304,10 @@ ifeq ($(shell uname -s),Darwin)
 		exit 1; \
 	fi
 	@echo "✓ LLVM found: $(LLVM_CONFIG) ($$($(LLVM_CONFIG) --version))"
+	@if ! "$(PS5_PAYLOAD_SDK)/bin/prospero-lld" --version >/dev/null 2>&1; then \
+		echo "ERROR: The PS5 SDK could not run ld.lld. Install it with: brew install lld"; \
+		exit 1; \
+	fi
 endif
 
 setup-engine:
@@ -1021,6 +1025,11 @@ test-payload: payload
 	done
 	@echo "✓ Main payload and PS5Upload installer are PS5 ELFs with gzip resources"
 	@mkdir -p $(SELFTEST_DIR)
+	@echo "Running the direct download HTTP self-test (host build)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -Itailnet/include \
+		-o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
+		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."

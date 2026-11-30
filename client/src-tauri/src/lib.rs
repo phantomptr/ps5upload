@@ -530,6 +530,7 @@ pub fn run() {
             commands::pkg_remote_probe,
             commands::link_probe,
             commands::link_download,
+            commands::link_page_links,
             commands::rar_packages,
             commands::speed_test_prepare,
             commands::speed_test_cleanup,

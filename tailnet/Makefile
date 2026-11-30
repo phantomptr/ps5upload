@@ -101,6 +101,8 @@ $(BUILD)/%.o: src/%.c include/tailnet.h src/tn.h src/os.h src/crypto.h src/json.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_OURS) -c -o $@ $<
 
+$(BUILD)/net.o: include/tailnet_stream.h src/isrg_roots.h src/download_roots.h
+
 $(BUILD)/3p/monocypher.o: $(MONO_DIR)/monocypher.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_3P) -c -o $@ $<

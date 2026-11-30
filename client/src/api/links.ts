@@ -39,6 +39,23 @@ export interface LinkLz4 {
   unsupported: string | null;
 }
 
+/** A download link found on a web page (engine `link_extract::PageLink`). */
+export interface PageLink {
+  url: string;
+  /** What the page called it: the button's or link's text. */
+  label: string;
+  file_name: string | null;
+  host: string;
+  /** On another site than the page: worth a look before choosing it. */
+  other_site: boolean;
+}
+
+/** The download links on the web page a link opened, most likely first. Only the page is read:
+ *  nothing is downloaded until the user picks a link. */
+export async function findPageLinks(url: string): Promise<{ page_url: string; links: PageLink[] }> {
+  return invoke("link_page_links", { url });
+}
+
 export async function linkProbe(
   url: string,
   insecureTls = false,
@@ -49,15 +66,15 @@ export async function linkProbe(
   });
 }
 
-/** Stream a link's file to `destDir` on the console over AVA1 (no local copy). Returns the
- *  job id; follow it with `waitForJob`/`jobStatus`. The engine probes the link again and
- *  refuses anything that is not a real file download. */
+/** Save a URL to the console. The default relays the file through the engine. With `direct`,
+ *  the PS5 fetches the URL itself and saves the original bytes under `fileName`. */
 export async function startLinkDownload(opts: {
   url: string;
   destDir: string;
   addr: string;
   fileName?: string | null;
   insecureTls?: boolean;
+  direct?: boolean;
   /** An `.lz4` link is unpacked on the way unless this is false. */
   unpack?: boolean;
 }): Promise<string> {
@@ -69,6 +86,7 @@ export async function startLinkDownload(opts: {
       file_name: opts.fileName ?? null,
       insecure_tls: opts.insecureTls ?? false,
       unpack: opts.unpack ?? true,
+      ...(opts.direct ? { direct: true } : {}),
     },
   });
   return res.job_id;

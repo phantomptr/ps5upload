@@ -45,8 +45,13 @@ describe("NAV_ITEMS", () => {
     expect(grouped).toHaveLength(NAV_ITEMS.length);
   });
 
-  it("keeps Upload & Install directly reachable", () => {
-    expect(NAV_ITEMS.map((item) => item.to)).toContain("/send");
+  it("places Download beside Upload & Install", () => {
+    const paths = NAV_ITEMS.map((item) => item.to);
+    const uploadIndex = paths.indexOf("/send");
+    expect(uploadIndex).toBeGreaterThanOrEqual(0);
+    expect(paths[uploadIndex + 1]).toBe("/download");
+    const group = groupNavItems(NAV_ITEMS).find((g) => g.items.some((item) => item.to === "/send"));
+    expect(group?.items.map((item) => item.to)).toContain("/download");
   });
 
   it("keeps every screen reachable from More", () => {

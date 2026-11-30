@@ -3,6 +3,8 @@
 #include "tn.h"
 #include "crypto.h"
 #include "isrg_roots.h"
+#include "download_roots.h"
+#include "tailnet_stream.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -264,8 +266,15 @@ static int low_write(void *ctx, const unsigned char *buf, size_t len)
 	return r;
 }
 
-int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *tls, int wake_fd,
-	       int64_t deadline)
+static int download_ip_allowed(uint32_t ip)
+{
+	/* LAN file servers are supported. Exclude local console services, link-local
+	 * endpoints and non-unicast destinations. */
+	return ip >> 24 != 0 && ip >> 24 != 127 && ip >> 16 != 0xa9fe && ip >> 28 < 14;
+}
+
+static int tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *tls, int wake_fd,
+		   int64_t deadline, int for_download)
 {
 	struct sockaddr_in sa = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
 	memset(tr, 0, sizeof *tr);
@@ -273,14 +282,26 @@ int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *
 	tr->wake_fd = wake_fd;
 	tr->deadline = deadline;
 	if (inet_pton(AF_INET, host, &sa.sin_addr) != 1) {
-		/* Not wakeable; only the control host is ever looked up (DERP nodes carry IPs). */
+		/* The system resolver is synchronous. DERP nodes normally carry IPs. */
 		struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *res = NULL;
 		if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
-			sa.sin_addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+			const struct addrinfo *candidate = res;
+			if (for_download) {
+				while (candidate && !download_ip_allowed(ntohl(((const struct sockaddr_in *)candidate->ai_addr)->sin_addr.s_addr)))
+					candidate = candidate->ai_next;
+			}
+			sa.sin_addr = ((const struct sockaddr_in *)(candidate ? candidate : res)->ai_addr)->sin_addr;
 			freeaddrinfo(res);
 		} else if (!addr || !*addr || inet_pton(AF_INET, addr, &sa.sin_addr) != 1) {
 			return TN_E_DNS;
 		}
+	}
+	uint32_t ip = ntohl(sa.sin_addr.s_addr);
+	if (for_download && !download_ip_allowed(ip)) {
+		char numeric[INET_ADDRSTRLEN];
+		if (inet_ntop(AF_INET, &sa.sin_addr, numeric, sizeof numeric))
+			fprintf(stderr, "download: %s has no permitted IPv4 address (first address %s)\n", host, numeric);
+		return TN_E_ARG;
 	}
 	tr->fd = tn_sock_open(SOCK_STREAM);
 	if (tr->fd < 0) {
@@ -290,7 +311,7 @@ int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *
 	tn_sock_setint(tr->fd, IPPROTO_TCP, TCP_NODELAY, 1);
 	tn_sock_nosigpipe(tr->fd);
 	tn_sock_nonblock(tr->fd);
-	int cr = tn_sock_connect(tr->fd, ntohl(sa.sin_addr.s_addr), (uint16_t)port);
+	int cr = tn_sock_connect(tr->fd, ip, (uint16_t)port);
 	if (cr < 0) {
 		tr->sys_err = tn_sock_raw_errno();
 		tn_tr_close(tr);
@@ -305,11 +326,17 @@ int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *
 			return w < 0 ? w : TN_E_IO;
 		}
 	}
-	tr->ip = ntohl(sa.sin_addr.s_addr);
+	tr->ip = ip;
 	if (tls) {
 		uint8_t seed[32];
 		tr->tls = tls;
-		tn_tls_client_setup(&tls->sc, &tls->xc, tls->tas, tls->n_tas);
+		const br_x509_trust_anchor *anchors = for_download ? tn_download_tas : tls->tas;
+		size_t count = for_download ? TN_DOWNLOAD_TAS_NUM : tls->n_tas;
+		tn_tls_client_setup(&tls->sc, &tls->xc, anchors, count);
+		if (for_download) {
+			br_ssl_engine_set_hash(&tls->sc.eng, br_sha512_ID, &br_sha512_vtable);
+			br_x509_minimal_set_hash(&tls->xc, br_sha512_ID, &br_sha512_vtable);
+		}
 		br_ssl_engine_set_buffer(&tls->sc.eng, tls->iobuf, sizeof tls->iobuf, 1);
 		tn_random(seed, sizeof seed);
 		br_ssl_engine_inject_entropy(&tls->sc.eng, seed, sizeof seed);
@@ -320,11 +347,20 @@ int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *
 		br_sslio_init(&tr->ioc, &tls->sc.eng, low_read, tr, low_write, tr);
 		if (br_sslio_flush(&tr->ioc) < 0) { /* runs the handshake */
 			int r = tr->err ? tr->err : TN_E_TLS;
+			if (for_download)
+				fprintf(stderr, "download: TLS handshake with %s failed (BearSSL %d, transport %d)\n",
+					host, br_ssl_engine_last_error(&tls->sc.eng), tr->err);
 			tn_tr_close(tr);
 			return r;
 		}
 	}
 	return TN_OK;
+}
+
+int tn_tr_dial(tn_tr *tr, const char *host, const char *addr, int port, tn_tls *tls, int wake_fd,
+	       int64_t deadline)
+{
+	return tr_dial(tr, host, addr, port, tls, wake_fd, deadline, 0);
 }
 
 static int tls_err(tn_tr *tr)
@@ -391,6 +427,56 @@ void tn_tr_close(tn_tr *tr)
 	tr->fd = -1;
 	tr->tls = NULL;
 	tr->pre_pos = tr->pre_len = 0;
+}
+
+struct tn_stream {
+	tn_tr transport;
+	tn_tls *tls;
+	int timeout_ms;
+};
+
+int tn_stream_open(tn_stream **out, const char *host, int port, int https, int timeout_ms)
+{
+	tn_stream *s = calloc(1, sizeof *s);
+	if (!s)
+		return TN_E_NOMEM;
+	s->transport.fd = -1;
+	s->timeout_ms = timeout_ms;
+	if (https) {
+		s->tls = calloc(1, sizeof *s->tls);
+		if (!s->tls) {
+			free(s);
+			return TN_E_NOMEM;
+		}
+	}
+	/* A download resolves its host with the console's own DNS settings. */
+	int rc = tr_dial(&s->transport, host, NULL, port, s->tls, -1, tn_now_ms() + timeout_ms, 1);
+	if (rc < 0) {
+		tn_stream_close(s);
+		return rc;
+	}
+	*out = s;
+	return TN_OK;
+}
+
+int tn_stream_write(tn_stream *s, const void *buf, size_t len)
+{
+	s->transport.deadline = tn_now_ms() + s->timeout_ms;
+	return tn_tr_write(&s->transport, buf, len);
+}
+
+int tn_stream_read(tn_stream *s, void *buf, size_t len)
+{
+	s->transport.deadline = tn_now_ms() + s->timeout_ms;
+	return tn_tr_read(&s->transport, buf, len);
+}
+
+void tn_stream_close(tn_stream *s)
+{
+	if (s->transport.fd >= 0)
+		tn_tr_close(&s->transport);
+	free(s->tls);
+	free(s);
 }
 
 int tn_http_read_header(tn_tr *tr, char *hdr, size_t cap)

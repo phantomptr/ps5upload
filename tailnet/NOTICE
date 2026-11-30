@@ -10,8 +10,13 @@ Monocypher 4.0.2 — CC0-1.0 or BSD-2-Clause
 
 BearSSL — MIT
   https://www.bearssl.org, Thomas Pornin. Git submodule ../third_party/bearssl (LICENSE.txt).
-  TLS 1.2 client and X.509 validation for /key, the TLS fallback to control, and DERP.
+  TLS 1.2 client and X.509 validation for downloads, /key, the TLS fallback to control, and DERP.
   src/isrg_roots.h was generated with BearSSL's "brssl ta".
+
+Mozilla public TLS roots — MPL-2.0 (https://mozilla.org/MPL/2.0/).
+  src/download_roots.h is generated with BearSSL's "brssl ta" from curl's Mozilla CA extract
+  (https://curl.se/docs/caextract.html). The dated PEM source and checksum are in the header;
+  scripts/update-download-roots.sh regenerates it (--check verifies it is unchanged).
 
 Tailscale — BSD-3-Clause, Copyright (c) Tailscale Inc & contributors
   https://github.com/tailscale/tailscale. No Go code is linked. Ported or derived from it:

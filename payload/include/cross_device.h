@@ -45,6 +45,7 @@
  *                                 (same folder), for runtime.c's save close and the copies of a save an
  *                                 earlier helper left open
  *   src/fs_jobs.c         1  dir    chmod/copy tmp inside the destination folder
+ *   src/console_download.c 1 guard  download tmp inside the destination folder, checked again before publication
  *   src/icon_keeper.c     1  dir    hidden_icons.txt: tmp -> final
  *   src/smp_meta.c        1  dir    restored tile art / param.json: <file>.tmp-<pid> -> file, same appmeta folder
  *   src/register.c        2  dir    param.json: tmp -> final; a staged metadata copy: <dst>.tmp sibling -> <dst>

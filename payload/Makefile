@@ -271,7 +271,7 @@ SRCS :=src/main.c src/runtime.c src/shell_builtin.c src/takeover.c src/takeover_
         src/app_dump.c src/app_dump_core.c src/app_dump_pkg.c src/app_dump_fself.c src/app_dump_self.c src/app_dump_sha256.c $(WEBUI_TILE_ICON_C) $(EXTRACTOR_ELF_C) \
         src/pkg_info.c src/webui_pkg.c $(WEBUI_INSTALLER_C) \
         src/webui_smb.c src/smb_shares.c src/smb_client.c smb/smbd_json.c smb/smbd_path.c $(SMBD_ELF_C) \
-        src/tailnet_node.c src/usbnet.c src/usbnet_util.c $(USBNET_ELF_C) src/app_api.c src/app_api_server.c src/play_app.c src/play_host.c src/rate_gate.c \
+        src/tailnet_node.c src/console_download.c src/http_download.c src/usbnet.c src/usbnet_util.c $(USBNET_ELF_C) src/app_api.c src/app_api_server.c src/play_app.c src/play_host.c src/rate_gate.c \
         src/save_sfo.c src/save_owner.c src/trophy_fix.c src/title_restore.c \
         src/helper_uninstall.c src/home_restart.c \
         src/file_compare.c \
@@ -283,7 +283,7 @@ SRCS :=src/main.c src/runtime.c src/shell_builtin.c src/takeover.c src/takeover_
 # is belt-and-braces given the recipe below re-compiles every .c every
 # time, but it guards against the one case where the build system
 # otherwise misses: `touch include/foo.h` alone, with no .c change.
-HEADERS := $(wildcard include/*.h) smb/smbd_json.h smb/smbd_path.h $(wildcard $(BLAKE3_DIR)/*.h) $(wildcard $(AVA1)/*.h) $(wildcard $(AVA1)/gen/*.h) $(wildcard gen/*.h)
+HEADERS := $(wildcard include/*.h) smb/smbd_json.h smb/smbd_path.h $(wildcard $(BLAKE3_DIR)/*.h) $(wildcard $(AVA1)/*.h) $(wildcard $(AVA1)/gen/*.h) $(wildcard gen/*.h) $(TAILNET_DIR)/include/tailnet_stream.h
 
 all: $(ELF) $(ELF).gz
 

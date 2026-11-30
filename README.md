@@ -59,6 +59,17 @@
   video clips; register, launch, stop and uninstall games; copy, move (Move to…), delete, set
   permissions. On a phone, Files keeps one compact bar on top, a long press starts selecting,
   and Copy, Move, Rename and Delete sit in a bar at the bottom.
+- **Download.** Paste a URL and choose a folder on the PS5. The console fetches the file directly.
+  Direct downloads support HTTP and TLS 1.2 HTTPS. For HTTPS the helper verifies the server's
+  hostname and certificate chain against the public root bundle from curl and Mozilla.
+  The PS5 looks up the server and follows redirects itself, with its own DNS settings, so a
+  DNS block set on the console (for example for Sony's servers) applies to downloads too.
+  A link that opens a web page instead of a file (a share page, a sign-in page) is not
+  saved: the Download page lists the download links found on that page instead, and the
+  one you pick is downloaded. Nothing on the page is downloaded until you choose it. A
+  link a page only builds with scripts, sends through a form, or keeps behind a captcha or
+  a wait is out of reach:
+  copy it from the browser. A refusal from the server names its HTTP status.
 - **Save Data.** Automatic backups to a folder (or a server), **Back up now** and **Restore…**;
   **Save sync** keeps a game's save in step between two PS5s by itself (after you close the game
   on one, it's copied to the other; if both changed, you choose, and nothing is overwritten

@@ -17,6 +17,7 @@ import {
   Heart,
   Plug,
   Cable,
+  Download,
   Send as SendIcon,
   Gamepad2,
   FolderTree,
@@ -95,6 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
     fallback: "Upload & Install",
     icon: SendIcon,
   },
+  { to: "/download", key: "download", fallback: "Download", icon: Download },
   // Everything done to a game on this computer: convert it (package, image, folder), look
   // inside an image or package and edit it, or open an image as a drive. Offered everywhere:
   // the engine does the work; only "Open as a Drive" needs a macOS or Linux desktop, and the

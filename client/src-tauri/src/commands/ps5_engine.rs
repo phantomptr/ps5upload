@@ -3221,6 +3221,14 @@ pub async fn link_probe(url: String, insecure_tls: Option<bool>) -> Result<JsonV
     .await
 }
 
+/// The download links on a web page, for a direct download whose link opened a page (a file
+/// host's share page). Only the page is read. Proxies `/api/link/page-links`.
+#[tauri::command]
+pub async fn link_page_links(url: String) -> Result<JsonValue, String> {
+    let endpoint = format!("{}/api/link/page-links", engine::url());
+    post_json_long(&endpoint, &serde_json::json!({ "url": url })).await
+}
+
 /// Download a link's file to a console folder over AVA1 (R4, #368). `req` is the engine's
 /// `/api/link/download` body (url, dest_dir, addr, file_name, insecure_tls, ...).
 #[tauri::command]

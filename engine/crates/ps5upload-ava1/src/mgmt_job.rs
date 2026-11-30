@@ -146,10 +146,13 @@ fn cancelled(label: &str) -> anyhow::Error {
     .into()
 }
 
-/// May a job the console has forgotten be started again? A backup snapshot makes a new
-/// snapshot each time; every other operation gives the same outcome when repeated.
+/// May a job the console has forgotten be started again? Starting a fresh download could
+/// re-fetch a one-use URL or fail because the original already published its file.
 fn reissuable(op: JobOp) -> bool {
-    op.id != gen::JOB_OP_BACKUP_SNAPSHOT
+    !matches!(
+        op.id,
+        gen::JOB_OP_BACKUP_SNAPSHOT | gen::JOB_OP_CONSOLE_DOWNLOAD
+    )
 }
 
 /// The deadline of a hash that just reported more bytes done: `limit` from now, never sooner
@@ -442,11 +445,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_snapshot_is_not_repeatable() {
+    fn only_a_snapshot_and_a_download_are_not_repeatable() {
         for op in ps5upload_core::mgmt::ops::ALL {
             assert_eq!(
                 reissuable(*op),
-                op.id != gen::JOB_OP_BACKUP_SNAPSHOT,
+                op.id != gen::JOB_OP_BACKUP_SNAPSHOT && op.id != gen::JOB_OP_CONSOLE_DOWNLOAD,
                 "{}",
                 op.label
             );

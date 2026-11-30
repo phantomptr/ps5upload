@@ -38,6 +38,7 @@ mod collection_check_api;
 mod collection_tidy_api;
 mod console_backup;
 mod console_cleanup_api;
+mod console_download;
 mod console_files_api;
 mod console_move;
 mod console_payload;
@@ -98,6 +99,7 @@ mod join_route;
 mod join_voice;
 mod link;
 mod link_drops;
+mod link_extract;
 mod link_lz4;
 mod local_access;
 mod local_fs;
@@ -2584,6 +2586,9 @@ struct LinkDownloadReq {
     addr: Option<String>,
     tx_id: Option<String>,
     url: String,
+    /// The console fetches the URL itself and saves its bytes as-is.
+    #[serde(default)]
+    direct: bool,
     /// Absolute console folder the file lands in.
     dest_dir: String,
     /// Overrides the name the link supplies.
@@ -11818,6 +11823,36 @@ async fn link_probe_handler(Json(req): Json<LinkProbeReq>) -> impl IntoResponse 
     }
 }
 
+/// `/api/link/page-links` request.
+#[derive(Deserialize)]
+struct LinkPageLinksReq {
+    url: String,
+}
+
+/// POST /api/link/page-links — the download links on a web page, for a direct download the PS5
+/// refused because its link opened a page (a file host's share page). Only the page is read,
+/// never a file (link_extract::fetch_and_extract); the user picks a link, and the PS5 makes the
+/// first request to it as a new direct download.
+async fn link_page_links_handler(Json(req): Json<LinkPageLinksReq>) -> impl IntoResponse {
+    let url = req.url.trim().to_string();
+    if !valid_link_url(&url) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "url must be an http(s) link with no fragment or control characters",
+        )
+        .into_response();
+    }
+    match tokio::task::spawn_blocking(move || link_extract::fetch_and_extract(&url)).await {
+        Ok(Ok(found)) => (StatusCode::OK, Json(found)).into_response(),
+        Ok(Err(e)) => json_err(StatusCode::BAD_GATEWAY, e).into_response(),
+        Err(e) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("page links task: {e}"),
+        )
+        .into_response(),
+    }
+}
+
 pub(crate) fn valid_link_url(url: &str) -> bool {
     url.len() <= 4093
         && !url.bytes().any(|b| b < 0x20 || b == 0x7f)
@@ -11851,6 +11886,16 @@ async fn link_download_handler(
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
+    if req.direct {
+        return console_download::start(
+            state,
+            addr,
+            url,
+            dest_dir,
+            req.file_name.as_deref(),
+            req.insecure_tls,
+        );
+    }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
     let Some(busy) = helper_stop::try_enter(&addr) else {
@@ -15093,6 +15138,7 @@ fn build_app_and_mcp(
         .route("/api/archive/entries", post(archive_entries_handler))
         .route("/api/link/probe", post(link_probe_handler))
         .route("/api/link/download", post(link_download_handler))
+        .route("/api/link/page-links", post(link_page_links_handler))
         .route("/api/transfer/file-list", post(transfer_file_list_handler))
         .route("/api/transfer/download", post(transfer_download_handler))
         .route(

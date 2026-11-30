@@ -115,6 +115,10 @@ sha1 = "0.11"
 # The router's port for those guests (join_net/nat.rs): UPnP-IGD, then NAT-PMP/PCP.
 igd-next = { version = "0.17.1", default-features = false, features = ["aio_tokio"] }
 crab_nat = { version = "0.8.1", default-features = false }
+# The download links on a share page, for a direct download whose link opened a web page
+# (link_extract.rs): an HTML5 parser, and URL joining for relative links.
+scraper = "0.29"
+url = "2.5"
 
 # The Collection's "Move to Trash": the OS trash on macOS, Windows and Linux desktops.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
