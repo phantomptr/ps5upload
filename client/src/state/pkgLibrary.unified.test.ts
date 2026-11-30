@@ -129,12 +129,13 @@ describe("statusToOutcome — maps the unified verdict to the UI outcome", () =>
     expect(o.errMessage).toContain("0x80A30002");
   });
 
-  it("0x80B21104 says it is this package and what to do instead", () => {
+  it("0x80B21104 names a full install drive and the package as the causes, and what to do", () => {
     const o = statusToOutcome(
       status({ phase: "failed", verdict: "failed", reason: "sony_refused", code: 0x80b21104 }),
     );
     expect(o.errMessage).toMatch(/0x80B21104/);
-    expect(o.errMessage).toMatch(/other packages install/i);
+    expect(o.errMessage).toMatch(/Settings › Storage › Installation location/);
+    expect(o.errMessage).toMatch(/backport/);
   });
 
   it("a stream the PS5 never reached gets the app's guidance and the code, not the engine's English", () => {

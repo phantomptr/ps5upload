@@ -18,7 +18,6 @@ import {
   fsOpStatus,
   pkgMetadataConsole,
   toastPush,
-  installFreeBytes,
   consoleReadiness,
   pkgInstalledInventory,
   pkgInstallPreflight,
@@ -34,6 +33,13 @@ import {
   type Volume,
 } from "../api/ps5";
 import { formatBytes } from "../lib/format";
+import {
+  installDrives,
+  installSpaceFailureText,
+  installSpaceWarningText,
+  SPACE_SUSPECT_CODES,
+  type InstallDrive,
+} from "../lib/installSpace";
 import { spacePlanLink } from "../lib/spacePlan";
 import {
   startLinkDownload,
@@ -381,7 +387,7 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
         : sony1104
         ? trStatic(
             "pkg.sony_80b21104",
-            "The PS5 would not accept this package (0x80B21104). When other packages install on this console, it is this file: most often a recent game whose package was made with tools newer than this console's firmware understands, or a package that is not a fake-signed (FPKG) build. Use a package made for your firmware (a backport), or install the game another way that skips the installer: copy its game folder, or a game image (.exfat or .ffpfsc) for ShadowMount+, with Upload.",
+            "The PS5 would not accept this package (0x80B21104). Either the drive your PS5 installs games to (Settings › Storage › Installation location) is too full, even with room on another drive, or it is this file: most often a recent game whose package was made with tools newer than this console's firmware understands, or a package that is not a fake-signed (FPKG) build. For the file, use a package made for your firmware (a backport), or install the game another way that skips the installer: copy its game folder, or a game image (.exfat or .ffpfsc) for ShadowMount+, with Upload.",
           )
         : preferred
         ? st.code
@@ -442,35 +448,30 @@ export function sampleFromStatus(st: InstallStatus): InstallSample {
   };
 }
 
-/** A warning when a pkg likely won't fit, else null. `neededBytes` is the pkg
- *  size (a lower bound on the installed size — PS5-native pkgs decompress
- *  larger, PS4 backports install ~1:1); `freeBytes` is free space across
- *  installable volumes, or null when it couldn't be read (then we never block —
- *  return null). Surfaced BEFORE the install so the user isn't left waiting
- *  through a doomed install only to hit a late out-of-space error (issue #115).
- *  Exported for unit testing. */
-export function installSpaceWarning(
-  label: string,
-  neededBytes: number,
-  freeBytes: number | null,
-): string | null {
-  if (freeBytes == null || neededBytes <= 0) return null;
-  if (neededBytes <= freeBytes) return null;
-  return tx(
-    "pkg.space_warning",
-    { label, need: formatBytes(neededBytes), free: formatBytes(freeBytes) },
-    "{label} needs about {need} to install, but the roomiest drive on the PS5 has {free} free. This is an estimate, so it may still fit. If not, free up space (uninstall a game, or clear staged packages) and try again.",
-  );
+/** The PS5's install drives and their free space; null when the volumes can't be read (then
+ *  nothing is said: a check that can't run never stands in the way of an install). */
+async function readInstallDrives(host: string): Promise<InstallDrive[] | null> {
+  try {
+    const drives = installDrives(await listVolumes(transferAddr(host)));
+    return drives.length > 0 ? drives : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Whether to go on with an install that looks too big: the person decides, since the size is an
- *  estimate. Returns the warning when the answer is no (or nobody answered), else null. */
+/** Whether to go on with an install that may not fit on the drive the PS5 installs to (its own
+ *  Settings › Storage › Installation location, which the helper can't read, so every install
+ *  drive is checked): the person decides, since the size is an estimate. Returns the warning when
+ *  the answer is no (or nobody answered), else null. `extraInternalBytes` is a copy staged on
+ *  internal storage first. */
 async function declinedForSpace(
   host: string,
   label: string,
-  neededBytes: number,
+  pkgBytes: number,
+  extraInternalBytes = 0,
 ): Promise<string | null> {
-  const warning = installSpaceWarning(label, neededBytes, await installFreeBytes(transferAddr(host)));
+  const drives = await readInstallDrives(host);
+  const warning = drives ? installSpaceWarningText(label, drives, pkgBytes, extraInternalBytes) : null;
   if (!warning) return null;
   const go = await askInstall({
     title: tx("pkg.space_ask_title", { label }, "Not enough space for {label}?"),
@@ -478,6 +479,21 @@ async function declinedForSpace(
     confirmLabel: trStatic("pkglib.baseMissing.installAnyway", "Install anyway"),
   });
   return go ? null : warning;
+}
+
+/** A failed install's outcome, led by the space explanation when Sony's code is one a full
+ *  install drive gives and a drive the PS5 can install to is short of the package. Otherwise the
+ *  outcome as it was. Exported for unit testing. */
+export async function withSpaceCause(
+  host: string,
+  st: InstallStatus,
+  outcome: PkgInstallOutcome,
+): Promise<PkgInstallOutcome> {
+  if (outcome.installed || outcome.unverified || st.reason !== "sony_refused") return outcome;
+  if (!SPACE_SUSPECT_CODES.has(st.code >>> 0) || !(st.metrics.total_bytes > 0)) return outcome;
+  const drives = await readInstallDrives(host);
+  const text = drives ? installSpaceFailureText(st.code, drives, st.metrics.total_bytes) : null;
+  return text ? { ...outcome, errMessage: text } : outcome;
 }
 
 export type PkgStatus = "idle" | "queued" | "uploading" | "installing";
@@ -2474,7 +2490,7 @@ export async function runPkgInstall(
       },
     );
 
-    const result = statusToOutcome(terminal);
+    const result = await withSpaceCause(host, terminal, statusToOutcome(terminal));
     if (result.installed) {
       useTaskStore.getState().finishTask(taskId, "done", {
         progress: latestProgress
@@ -4031,7 +4047,7 @@ const makePkgLibraryStore = () =>
           return finishStreamTask({ ok: false, message: pkgError(e) });
         }
 
-        const outcome = statusToOutcome(terminal);
+        const outcome = await withSpaceCause(host, terminal, statusToOutcome(terminal));
         if (outcome.installed) {
           const installedId = titleIdFromContentId(contentId);
           pushNotification("success", tx("pkg.notify_installed", { label }, "{label} installed"), {
@@ -4163,8 +4179,8 @@ const makePkgLibraryStore = () =>
         feed(sample);
       };
       try {
-        // The copy and the install both land here, so twice the package has to fit.
-        const spaceWarning = await declinedForSpace(host, label, (pkg.size ?? 0) * 2);
+        // The copy lands on internal storage first, then the install on the PS5's install drive.
+        const spaceWarning = await declinedForSpace(host, label, pkg.size ?? 0, pkg.size ?? 0);
         if (spaceWarning) return { ok: false, message: spaceWarning };
         // Copy USB → internal, then install from there. We do NOT install
         // directly from the USB path: handing Sony's installer a `/mnt/usb…`
