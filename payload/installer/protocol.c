@@ -117,6 +117,14 @@ int inst_icon_url_ok(const char *u) {
     return 1;
 }
 
+const char *inst_card_name(const inst_request_t *req) {
+    return req->card_name[0] ? req->card_name : req->name_hint;
+}
+
+int inst_card_retry_plain(uint32_t code, const inst_request_t *req) {
+    return code == INST_SONY_ERROR_PARAM && (req->card_name[0] || req->icon_url[0]);
+}
+
 void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
     memset(req, 0, sizeof(*req));
     req->op = INST_OP_UNKNOWN;
@@ -158,6 +166,9 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
         if (json_get_string(buf, len, "name_hint", req->name_hint,
                             sizeof(req->name_hint)) != 1)
             req->name_hint[0] = '\0';
+        if (json_get_string(buf, len, "card_name", req->card_name,
+                            sizeof(req->card_name)) != 1)
+            req->card_name[0] = '\0';
         if (json_get_string(buf, len, "icon_url", req->icon_url,
                             sizeof(req->icon_url)) != 1
             || !inst_icon_url_ok(req->icon_url))

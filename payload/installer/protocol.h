@@ -30,6 +30,10 @@ typedef struct {
     char       url[INST_URL_MAX];
     char       path[INST_PATH_MAX];
     char       name_hint[INST_HINT_MAX];
+    /* The Downloads list's title and cover (1.6.4). Optional: name_hint stays the kind-only
+     * name ("PPSA01234 (Base)") older daemons read, and the one fallen back to, with no cover,
+     * when Sony refuses these as a bad parameter. */
+    char       card_name[INST_HINT_MAX];
     char       icon_url[INST_HINT_MAX];
     char       job[INST_JOBID_MAX];
     /* An install with `"route":"path"`: hand Sony the file's plain path and
@@ -50,6 +54,17 @@ typedef struct {
 void inst_parse_request(const char *buf, size_t len, inst_request_t *req);
 
 int inst_icon_url_ok(const char *u);
+
+/* SCE_APP_INSTALLER_ERROR_PARAM: Sony's refusal of a parameter it will not take. */
+#define INST_SONY_ERROR_PARAM 0x80A30003u
+
+/* The content name for the first call: the title when one came, else name_hint. */
+const char *inst_card_name(const inst_request_t *req);
+
+/* 1 when a refusal with `code` should be tried once more with name_hint and no cover: Sony
+ * refused the call as a bad parameter and a title or a cover was in it. Titles in the content
+ * name were once refused that way, so the card must never cost an install. */
+int inst_card_retry_plain(uint32_t code, const inst_request_t *req);
 
 /* Reply builders. Each writes a single JSON object (no trailing newline;
  * the accept loop appends "\n"). Return bytes written excluding the NUL,
