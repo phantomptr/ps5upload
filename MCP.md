@@ -31,7 +31,6 @@ More than 120 tools, all of them thin layers over [the engine's API](API.md):
 | Remote Play | `rp_*` | Start and stop a session, see the picture, press buttons, type, answer a passcode; run presses, waits and pictures in one call (`rp_sequence`), wait for the screen to change or settle (`rp_wait`); see what the controller sends and how pairing went |
 | Friends and viewers | `together_*`, `room_test_guest*`, `golive_*`, `share_*` | Open a Play Room and invite; join it as a test guest (player or viewer) to test it alone; go live; share an app's things with a friend |
 | The console without Remote Play | `console_*`, `registry_*` | Press buttons on a virtual controller while Remote Play is busy or streams another console; which app has the screen and who is signed in; read registry settings, snapshot them, and see what a change on the console changed |
-| Friends and viewers | `together_*`, `golive_*`, `share_*` | Open a Play Room and invite; go live; share an app's things with a friend |
 | Everything else | `settings_*`, `devices_list`, `drive_*`, `api_catalog`, `api_describe`, `api_request` | Settings, Mesh Drive, and any route of the API |
 
 **A Play Room has one invite.** `together_invite` gives one link (`share.url`) that works on your
