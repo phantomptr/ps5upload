@@ -15,6 +15,33 @@ enum usbnet_chip_id usbnet_supported(uint16_t vid, uint16_t pid) {
     return USBNET_CHIP_NONE;
 }
 
+const char *usbnet_unsupported_why(uint16_t vid, uint16_t pid) {
+    /* The rest of Linux r8152's device table (drivers/net/usb/r8152.c, rtl8152_table): Realtek's
+     * own IDs of its 100M and gigabit chips, and the adapter makers' own IDs, whose chip only its
+     * version register tells (and that is read only once the adapter is driven). */
+    static const struct {
+        uint16_t vid, pid;
+    } maker[] = {
+        {0x045e, 0x07ab}, {0x045e, 0x07c6}, {0x045e, 0x0927}, {0x045e, 0x0c5e}, {0x04e8, 0xa101},
+        {0x17ef, 0x304f}, {0x17ef, 0x3052}, {0x17ef, 0x3054}, {0x17ef, 0x3057}, {0x17ef, 0x3062},
+        {0x17ef, 0x3069}, {0x17ef, 0x3082}, {0x17ef, 0x3098}, {0x17ef, 0x7205}, {0x17ef, 0x720a},
+        {0x17ef, 0x720b}, {0x17ef, 0x720c}, {0x17ef, 0x7214}, {0x17ef, 0x721e}, {0x17ef, 0x8153},
+        {0x17ef, 0xa359}, {0x17ef, 0xa387}, {0x13b1, 0x0041}, {0x0955, 0x09ff}, {0x2357, 0x0601},
+        {0x2357, 0x0602}, {0x2001, 0xb301}, {0x413c, 0xb097}, {0x0b05, 0x1976}, {0x0b05, 0x1d91},
+        {0x20f4, 0xe02b}, {0x20f4, 0xe02c}, {0x2baf, 0x0012},
+    };
+    size_t i;
+    if (usbnet_supported(vid, pid) != USBNET_CHIP_NONE) return NULL;
+    if (vid == 0x0bda && pid == 0x8152) return "a 100 Mbit RTL8152 adapter, which PS5Upload does not drive";
+    if (vid == 0x0bda && (pid == 0x8050 || pid == 0x8053 || pid == 0x8153 || pid == 0x8155))
+        return "a gigabit RTL8153 adapter, which PS5Upload does not drive";
+    for (i = 0; i < sizeof maker / sizeof maker[0]; i++)
+        if (maker[i].vid == vid && maker[i].pid == pid)
+            return "a Realtek-based adapter with its maker's own USB ID; PS5Upload drives only Realtek's own IDs "
+                   "(0bda:8156, 0bda:8157, 0bda:815a) so far";
+    return NULL;
+}
+
 const char *usbnet_chip_name(enum usbnet_chip_id chip) {
     switch (chip) {
     case USBNET_CHIP_8156B: return "RTL8156B";

@@ -1749,10 +1749,23 @@ and every transfer afterwards goes over the direct cable.
 
 **Q: Can I use a USB 2.5G, 5G or 10G network adapter on the PS5 for faster transfers?**
 
-Yes, as an experiment (13.0.0). The adapter needs a Realtek RTL8156B (2.5G), RTL8157 (5G) or RTL8159 (10G)
-chip with Realtek's own USB ID (`0bda:8156`, `0bda:8157`, `0bda:815a`); the first RTL8156 (without
-the B) and gigabit RTL8153 adapters are not supported. Plug it into the PS5, connect it to the same
-network as your computer, and leave the PS5's own network as it is.
+Yes, as an experiment (13.0.0). Plug it into the PS5, connect it to the same network as your
+computer, and leave the PS5's own network as it is.
+
+Supported adapters, by the chip inside (the box or the shop page usually names it):
+
+| Chip | Speed | USB ID |
+| --- | --- | --- |
+| Realtek RTL8156B, RTL8156BG, RTL8156BL | 2.5G | `0bda:8156` |
+| Realtek RTL8157 | 5G | `0bda:8157` |
+| Realtek RTL8159 | 10G | `0bda:815a` |
+
+Not supported: the first RTL8156 (without the B), gigabit and 100M chips (RTL8153, RTL8152), and
+adapters of other chip makers. An adapter with a supported chip but its maker's own USB ID (not
+`0bda:…`) is not driven yet either. When the PS5 finds an adapter it can't use, **Settings › This
+PS5 › USB Ethernet adapter** says so and names the chip (or the USB ID) under **Details**; with no
+adapter found, it lists the other USB devices' IDs. Send us that line if your adapter is not
+listed here.
 
 - The helper starts the adapter by itself and gets it an address from your router (or a fixed one
   you set in **Settings › This PS5 › USB Ethernet adapter**, for a switch with no router).
