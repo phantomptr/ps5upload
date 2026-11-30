@@ -108,6 +108,8 @@ if-addrs = "0.15"
 str0m = { version = "0.25", default-features = false }
 dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+# The HTTPS certificate's dates (https_serve.rs). Already in the tree through rcgen.
+time = { version = "0.3", default-features = false }
 aes = "0.9"
 ctr = "0.10"
 hmac = "0.13"

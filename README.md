@@ -436,8 +436,9 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Android:** the `.apk` from Releases.
 - **iPhone:** the unsigned `.ipa` from Releases, sideloaded with AltStore or Sideloadly (see the
   FAQ). New and not yet widely tested.
-- **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play in a
-  browser needs an `https://` page, so over plain `http://` play with an app instead.
+- **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
+  controllers and the microphone in a browser need an `https://` page: open
+  `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
 - **PS5 firmware:** 1.00 through 14.10 on every model; one payload binary for all. Tested on
   5.10, 9.60 and 13.60 (14.00 and 14.10 are new in SDK v0.45 and not tested yet). In practice the limit is your jailbreak's ELF loader on port 9021.
 

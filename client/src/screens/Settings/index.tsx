@@ -95,6 +95,7 @@ import { apkUpdaterAvailable } from "../../state/apkUpdate";
 import { ApkProgress, ApkUpdateStatus } from "../../layout/ApkUpdateStatus";
 import { useApkInstallGuard } from "../../layout/useApkInstallGuard";
 import { settingsVisibility } from "./visibility";
+import { SecureConnectionSection } from "./SecureConnection";
 import type { LanguageCode } from "../../i18n";
 // Static imports for stores already pulled into the main bundle by
 // AppShell / Connection — the prior dynamic `import()` form here
@@ -749,6 +750,9 @@ function AppSettingsTab() {
         )}
 
         {show.engineUrl && <EngineUrlSection />}
+        {/* The browser web UI: the engine's HTTPS (a page over plain http from another device
+            gets no controllers, microphone or video decoding). */}
+        {!tauri && <SecureConnectionSection />}
         {show.engineBuiltIn && (
           <Section title={tr("settings_card_engine", undefined, "Engine")}>
             <p className="text-xs text-[var(--color-muted)]">

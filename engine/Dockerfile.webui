@@ -142,11 +142,16 @@ COPY --from=builder --chown=65532:65532 /rootfs-data/ /
 # licences are in /usr/share/doc.
 COPY --from=glibc /rootfs-glibc/ /
 ENV HOME=/data TMPDIR=/tmp PS5UPLOAD_DOCKER=1 PS5UPLOAD_BASE_URL=$PS5UPLOAD_BASE_URL
+# The web UI over HTTPS too, on the engine port + 1 (19114; PS5UPLOAD_HTTPS_PORT moves it), with a
+# self-signed certificate kept in /data/.ps5upload/https. A browser on another device needs it for
+# controllers, the microphone and video decoding. PS5UPLOAD_HTTPS=0 turns it off.
+ENV PS5UPLOAD_HTTPS=1
 # Saved servers (with their encrypted credentials), install history, the
 # artwork cache and the backport library live here. Mount a volume on it so
 # they survive a container upgrade: `-v ps5upload-data:/data`.
 VOLUME ["/data"]
 EXPOSE 19113
+EXPOSE 19114
 # PS5Upload Play finds the engine on the LAN (UDP probe; reaches the container with host networking).
 EXPOSE 19261/udp
 # Run as an unprivileged user (65532 = nobody in distroless convention).

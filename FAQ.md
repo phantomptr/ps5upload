@@ -158,7 +158,8 @@ Three ways, easiest first:
   the same Wi-Fi ("How do I use PS5Upload from my phone or another computer?" walks through it).
   The desktop app can't be used this way: its engine refuses other devices. Play in a browser
   needs a secure page (`https://`, or the computer running the engine): over plain
-  `http://<IP>:19113/` every browser on another device says it cannot play a stream, so play with
+  `http://<IP>:19113/` every browser on another device says it cannot play a stream. Open
+  `https://<its IP>:19114/` instead (see "Why does the web UI have an https address?"), play with
   the app, or put the engine behind an https proxy ([REVERSE_PROXY.md](REVERSE_PROXY.md)).
 - **The console's own page (PS5Upload Minion).** No computer needed: with the helper running,
   turn on **Settings → Allow other devices on the network** on the console's page, then open
@@ -257,7 +258,28 @@ for it. The engine only answers devices it was told to trust: add `100.64.0.0/10
 addresses) to `PS5UPLOAD_ALLOW_IP` in the compose file, for example
 `PS5UPLOAD_ALLOW_IP=192.168.1.0/24,100.64.0.0/10`, and restart the container. The engine at home
 still reaches the PS5 on the home network, so uploads, installs and the console's page all work
-from there. Play in the browser still needs an `https://` page.
+from there. Play in the browser still needs an `https://` page: `https://<the NAS's Tailscale
+address>:19114/`.
+
+**Q: Why does the web UI have an https address, and why does my browser warn about it?**
+Browsers only let a page use controllers, the microphone and fast video decoding when it is a
+secure page: `https://`, or the computer the page comes from. Over plain `http://<IP>:19113/`
+from a phone or another computer, a controller does nothing and Play can't show video. So the
+Docker web UI also answers on `https://<same address>:19114/` (the engine's port plus one).
+Settings › Secure connection on the plain page has an **Open the secure version** link.
+
+The engine makes its own certificate the first time it starts, so the browser warns once that it
+isn't trusted. Check that the fingerprint the browser shows (the certificate's SHA-256) matches the
+one in Settings › Secure connection, or in the engine log's `listening on https://` line, then
+continue: in Chrome and Edge **Advanced › Proceed**, in Safari **Show Details › visit this
+website**, in Firefox **Advanced › Accept the Risk and Continue**. After that the page is a secure
+page in every browser. Chrome asks again after a week, and doesn't keep the page in its cache;
+Firefox and Safari remember your choice. The certificate is made again (with a new warning) when
+the engine gets an address or name it doesn't cover yet, and about every two years.
+
+Plain http keeps working: the PS5 downloads packages from it, and the desktop app uses it. To use
+another port set `PS5UPLOAD_HTTPS_PORT` (with Docker's bridge network, publish it too); to turn
+it off, `PS5UPLOAD_HTTPS=0`. A standalone engine has it off unless `PS5UPLOAD_HTTPS=1` is set.
 
 **Q: How do I play with a friend as Player 2?**
 With a **Play Room** (13.0.0; before that it was called Play Together). Your friend uses their own

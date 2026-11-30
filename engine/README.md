@@ -104,6 +104,8 @@ For a self-hosted engine (Docker, a NAS, or a standalone program). None is neede
 | `PS5_ADDR` | The console's address, for calls that don't name one | none |
 | `PS5UPLOAD_ALLOW_IP` | Who else may use the engine: addresses and CIDR ranges, comma-separated | loopback only |
 | `PS5UPLOAD_ENGINE_PORT` | The port it listens on | `19113` |
+| `PS5UPLOAD_HTTPS` | `1` also serves everything over HTTPS, with a self-signed certificate kept in `<data dir>/https` (its SHA-256 is in the log and in Settings), so browsers on other devices get controllers, the microphone and video decoding. `0` turns it off. Plain HTTP keeps working | on in the web UI image, else off |
+| `PS5UPLOAD_HTTPS_PORT` | The HTTPS port (setting it also turns HTTPS on) | the engine port + 1 |
 | `PS5UPLOAD_BROWSE_ROOTS` | Folders the web UI's file picker opens on, comma-separated | the engine's home folder |
 | `PS5UPLOAD_PKG_HOST_IP` | The address the PS5 is told to download packages from, when the engine can't work it out (Docker bridge networking, several networks) | detected |
 | `PS5UPLOAD_BASE_URL` | URL path prefix, such as `/ps5/`. The web page is built with it ([REVERSE_PROXY.md](../REVERSE_PROXY.md)) | none |
