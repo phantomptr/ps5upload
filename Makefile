@@ -1274,6 +1274,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/plog_selftest.c $(PAYLOAD_DIR)/src/plog.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-plog-selftest
 	@echo "✓ per-category levels gate lines, a raise ends on time, bad settings change nothing"
+	@echo "Running AVA1 connection-end ring self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest \
+		$(PAYLOAD_DIR)/tests/ava1_ends_selftest.c $(PAYLOAD_DIR)/src/ava1_ends.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest
+	@echo "✓ the newest 50 connection ends are kept across a restart, one line each, in a file a bug report reads"
 	@echo "Running Show on TV / Show on PC handoff self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-files-handoff-selftest \

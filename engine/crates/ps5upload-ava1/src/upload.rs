@@ -939,6 +939,8 @@ pub fn upload_with_seq_in(
         let mut gate = SessionGate::default();
         let mut busy = 0u32;
         let (mut last_at, mut last_durable) = (Instant::now(), 0u64);
+        // A session that dropped mid-job, and what the console said about how it ended (#986).
+        let (mut dropped_sid, mut console_end): (Option<[u8; 16]>, Option<String>) = (None, None);
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(anyhow!("transfer_cancelled"));
@@ -950,7 +952,10 @@ pub fn upload_with_seq_in(
                 return Err(SessionGate::stalled(
                     pool,
                     console,
-                    format!("no durable progress for {STALL_LIMIT:?}; giving up"),
+                    with_console_end(
+                        format!("no durable progress for {STALL_LIMIT:?}; giving up"),
+                        console_end.as_deref(),
+                    ),
                 ));
             }
             let session = match pool.session(console).await {
@@ -971,6 +976,29 @@ pub fn upload_with_seq_in(
                 hex(&job_id),
                 progress.bytes_durable.load(Ordering::Relaxed)
             );
+            // The last session dropped under this job: now that the console answers again, ask it
+            // why it ended that one (its side of the drop; the engine saw only a closed link).
+            if let Some(sid) = dropped_sid.take() {
+                console_end = crate::session_ends::fetch(console, sid).await;
+                let short: String = sid[..8].iter().map(|b| format!("{b:02x}")).collect();
+                match &console_end {
+                    Some(why) => ps5upload_core::clog!(
+                        Warn,
+                        "transfer",
+                        "ava1 send {} to {console}: the session that dropped (id {}): {why}",
+                        hex(&job_id),
+                        short
+                    ),
+                    None => ps5upload_core::clog!(
+                        Info,
+                        "transfer",
+                        "ava1 send {} to {console}: the console has no record of how the dropped \
+                         session (id {}) ended (an older helper, or it had not noticed yet)",
+                        hex(&job_id),
+                        short
+                    ),
+                }
+            }
             progress.telemetry.lock().unwrap().peer_key = Some(session.peer_key());
             readback = Readback::choose(cfg.verify_writes, opts.kind, session.peer_caps());
             if readback == Readback::Unsupported && !told_unsupported {
@@ -1090,6 +1118,7 @@ pub fn upload_with_seq_in(
                 }
                 Ok(r) => return Err(refusal(r.status, r.message.unwrap_or_default()).into()),
                 Err(SendError::Disconnected(why)) => {
+                    dropped_sid = Some(crate::session_ends::session_id(&session));
                     let durable = progress.bytes_durable.load(Ordering::Relaxed);
                     // Whatever ended the session (a dead control link, a lane refused because the
                     // console already dropped the session, a replayed join), a fresh handshake is
@@ -1177,6 +1206,14 @@ pub fn upload_with_seq_in(
         ),
     }
     outcome
+}
+
+/// A failure's text, with how the console said the last dropped session ended (#986) when it did.
+fn with_console_end(bare: String, console_end: Option<&str>) -> String {
+    match console_end {
+        Some(why) => format!("{bare} (after a dropped session: {why})"),
+        None => bare,
+    }
 }
 
 /// The first wait after a connection that was doing real work.
@@ -2180,5 +2217,20 @@ mod tests {
             "ava1_no_identity"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod console_end_tests {
+    use super::with_console_end;
+
+    #[test]
+    fn a_stall_after_a_drop_says_how_the_console_ended_the_session() {
+        let bare = "no durable progress for 600s; giving up".to_string();
+        assert_eq!(with_console_end(bare.clone(), None), bare);
+        assert_eq!(
+            with_console_end(bare, Some("the console ended lane 2: peer-reset")),
+            "no durable progress for 600s; giving up (after a dropped session: the console ended lane 2: peer-reset)"
+        );
     }
 }

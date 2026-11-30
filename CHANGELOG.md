@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Bug reports say why the PS5 ended a transfer connection (#986).** When an upload through a USB Ethernet adapter stopped part way and finished over the PS5's own port, nothing recorded why the PS5 had closed the connection. The helper now notes why each of its transfer connections ends (the computer stopped answering, the connection was reset, a sender that stopped reading, a broken or unexpected message, a refused device, a limit reached, a new connection replacing it, or a normal finish) and keeps the last 50 in a small file that the bug report includes. When a connection drops during an upload and PS5Upload reconnects, its log now says how the PS5 ended the old one, and so does the error if the upload then gives up. Send the helper again after updating. Not tested on a PS5 yet.
+
 ## 13.0.13
 
 - **USB Ethernet adapter: back to 8 receive buffers, which was more reliable (#986).** 13.0.12 kept 32 buffers ready for incoming data. On a 10G adapter the buffers then never ran out, but uploads were no faster, and more of them stopped part way through the adapter and finished over the PS5's own port. The driver keeps 8 again, as in 13.0.11. The new figures in the bug report stay. Send the helper again after updating. Not tested on a PS5 with an adapter.
