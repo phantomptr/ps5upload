@@ -4,10 +4,14 @@
 //! same guards hold: this computer only, and a session named or the running one.
 //!
 //! Comparing pictures is cheap on purpose: each one is turned grey and shrunk to [`THUMB_W`] x
-//! [`THUMB_H`], and the difference is the share of those cells whose brightness moved by more than
-//! [`CELL_DELTA`]. A menu's highlight that moves one row changes a few percent; the stream's own
-//! noise stays well under one. The last few pictures any of these tools returned are kept that
-//! small ([`RECENT_MAX`] of them), so `rp_wait` can compare with a `frame_id` an earlier call gave.
+//! [`THUMB_H`], cut into a grid of [`CELL`] x [`CELL`] squares, and the difference is the share of
+//! squares where any point's brightness moved by more than [`CELL_DELTA`]. Measured on a PS5's
+//! home screen (FW 13.60, 1280 wide): the focus ring moving from a game to the Games tab, a thin
+//! outline, changed 1.1% of the squares; a still screen 0.2% and the animated background 0.3%
+//! between pictures. A plain shrink to a small grid averaged the ring away (0%), hence the squares.
+//! The default threshold, [`DEFAULT_THRESHOLD`], sits between. The last few pictures any of these
+//! tools returned are kept that small ([`RECENT_MAX`] of them), so `rp_wait` can compare with a
+//! `frame_id` an earlier call gave.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -18,13 +22,14 @@ use serde_json::{json, Value};
 
 use super::{object, without_nulls, Args, Kind, ToolCtx, ToolDef, ToolOutput, ToolResult};
 
-/// The grid a picture is compared on.
-const THUMB_W: u32 = 64;
-const THUMB_H: u32 = 36;
-/// A cell counts as changed past this much brightness (0-255).
-const CELL_DELTA: u8 = 24;
-/// Shrunk pictures kept for `frame_id` lookups.
-const RECENT_MAX: usize = 64;
+/// The size a picture is compared at, and the squares counted (64 x 36 of them).
+const THUMB_W: u32 = 320;
+const THUMB_H: u32 = 180;
+const CELL: u32 = 5;
+/// A square counts as changed when a point in it moved past this much brightness (0-255).
+const CELL_DELTA: u8 = 32;
+/// Shrunk pictures kept for `frame_id` lookups (56 KiB each).
+const RECENT_MAX: usize = 32;
 /// Steps in one sequence, pictures it may return, and the longest it may take.
 const MAX_STEPS: usize = 60;
 const MAX_FRAMES: usize = 10;
@@ -35,7 +40,7 @@ const DEFAULT_GAP_MS: u64 = 150;
 const MAX_HOLD_MS: u64 = 5_000;
 const MAX_STEP_WAIT_MS: u64 = 30_000;
 /// rp_wait's defaults and limits.
-const DEFAULT_THRESHOLD: f64 = 1.0;
+const DEFAULT_THRESHOLD: f64 = 0.5;
 const DEFAULT_STABLE_MS: u64 = 1_000;
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 const MAX_TIMEOUT_MS: u64 = 60_000;
@@ -283,17 +288,24 @@ pub(crate) fn thumbnail(image: &[u8]) -> Option<Vec<u8>> {
     Some(small.into_raw())
 }
 
-/// How much of the picture changed between two thumbnails, in percent of the cells.
+/// How much of the picture changed between two thumbnails, in percent of the squares.
 pub(crate) fn difference(a: &[u8], b: &[u8]) -> f64 {
-    if a.len() != b.len() || a.is_empty() {
+    let (w, h) = (THUMB_W as usize, THUMB_H as usize);
+    if a.len() != w * h || b.len() != w * h {
         return 100.0;
     }
-    let changed = a
-        .iter()
-        .zip(b)
-        .filter(|(x, y)| x.abs_diff(**y) > CELL_DELTA)
-        .count();
-    changed as f64 * 100.0 / a.len() as f64
+    let cell = CELL as usize;
+    let (cols, rows) = (w.div_ceil(cell), h.div_ceil(cell));
+    let mut changed = vec![false; cols * rows];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if a[i].abs_diff(b[i]) > CELL_DELTA {
+                changed[(y / cell) * cols + x / cell] = true;
+            }
+        }
+    }
+    changed.iter().filter(|c| **c).count() as f64 * 100.0 / changed.len() as f64
 }
 
 fn thumb_of(frame: &Frame) -> Option<Vec<u8>> {
@@ -891,14 +903,19 @@ mod tests {
     #[test]
     fn the_difference_counts_cells_that_moved_past_noise() {
         let a = grey(100);
-        let mut b = grey(110); // noise: under CELL_DELTA everywhere
+        let mut b = grey(120); // noise: under CELL_DELTA everywhere
         assert_eq!(difference(&a, &b), 0.0);
-        // A highlight over a tenth of the cells.
-        for cell in b.iter_mut().take(a.len() / 10) {
-            *cell = 200;
+        // A band across the top four rows of squares.
+        for p in b.iter_mut().take((THUMB_W * CELL * 4) as usize) {
+            *p = 200;
         }
         let d = difference(&a, &b);
-        assert!((d - 10.0).abs() < 0.1, "{d}");
+        assert!((d - 400.0 / 36.0).abs() < 0.01, "{d}");
+        // A one-point outline still counts its square: a thin focus ring is a change.
+        let mut c = grey(100);
+        c[(THUMB_W * 7 + 7) as usize] = 160;
+        let d = difference(&a, &c);
+        assert!((d - 100.0 / (64.0 * 36.0)).abs() < 0.001, "{d}");
         assert_eq!(difference(&a, &[]), 100.0);
     }
 
