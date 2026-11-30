@@ -16,6 +16,9 @@ Code:
 | On screen | `apps/play/src/app/route_ui.{hpp,cpp}` |
 | Engine: checks socket, tiers, per-guest way and tier, `/api/join/routes` | `engine/crates/ps5upload-engine/src/join_route.rs` |
 | Engine: the bridge for internet invites | `engine/crates/ps5upload-engine/src/join_net/bridge.rs` |
+| The app's own way across the internet: the hub, the knock, offer and answer, the certificate check | `apps/play/src/app/guest_rtc.cpp` |
+| Its data channel: UDP sockets, STUN, the framing, the guest socket's interface | `apps/play/src/net/rtc.{hpp,cpp}`, tests `apps/play/tests/test_rtc.cpp` |
+| The WebRTC library in the app (str0m, the engine's, as a static library) | `apps/play/rtc/` (`include/ps5rtc.h`, README) |
 | Browser page and host panel | `client/src/join/routeTier.ts`, `join/session.ts`, `screens/Play/PlayTogether.tsx` |
 | Stand-in engine with slow and dark ways | `apps/play/tests/fake_engine.py --proxy`, `tests/e2e_host.py` §11 |
 
@@ -149,7 +152,8 @@ every guest, including those on a plain socket.
 |---|---|---|---|
 | `lan` | Home network | The engine's LAN address | UDP discovery, the helper's mesh, remembered or typed |
 | `tailscale` | Tailscale | The helper's forward on `127.0.0.1` (helper `/v1/tailnet/forward`), or a 100.x address the console can reach directly | The helper's mesh (tailnet engines) |
-| `internet` | Internet, through your PS5Upload | This home's own PS5Upload engine (`/api/join/bridge`) | An internet invite's room and certificate (see §6) |
+| `internet` | Internet | The app itself: a WebRTC data channel to the host's engine, introduced by the hub (`Way::rtc`) | An internet invite's room and certificate, a room's lobby from Rooms, Play again's kept invite (see §6) |
+| `internet` | Internet, through your PS5Upload | This home's own PS5Upload engine (`/api/join/bridge`): the fallback when the app's own way can't cross this network | The same |
 
 - The **shortest kind wins ties**: `lan` before `tailscale` before `internet`.
 - A **better tier always beats a shorter kind**. A Poor home network, such as a far Wi-Fi
@@ -157,11 +161,25 @@ every guest, including those on a plain socket.
 - **Every address discovery found for the picked engine** (the same engine id, or the same name
   when an answer has no id) **becomes a way** (`route_candidates`).
 
-**Internet direct (without the bridge) is not built, on purpose.** The guest socket is plain
-WebSocket with no TLS. Over the internet it would carry the invite key and resume token in the
-clear. A router port for it would also open the engine's listener to the world.
+**The plain guest socket never goes across the internet, on purpose.** It is plain WebSocket with
+no TLS: over the internet it would carry the invite key and resume token in the clear, and a router
+port for it would open the engine's listener to the world. Across the internet the app speaks
+WebRTC instead, as the browser guest page does:
 
-The bridge gives the internet the same protection WebRTC does:
+- **Its own way (`Way::rtc`, 13.0.15).** The app joins the host's room on the hub, knocks when the
+  room is a lobby, offers one reliable, ordered data channel labelled `"join"` (`track: false`: the
+  pictures come over the channel), and checks the answer's DTLS certificate against the invite's
+  fingerprint (a lobby's comes with the host's `ok`, as for the bridge). The guest protocol then
+  goes over the channel unchanged, binary messages in the engine's `join_net/chunk.rs` pieces, the
+  host's pings answered at once. Its outside address comes from STUN: the hub's own
+  (`<hub>:3478`, `ps5upload-hub/src/stun.rs`) and the engine's two public defaults. The peer is
+  str0m, the engine's own WebRTC library, built into the app (`apps/play/rtc`).
+- **The bridge (fallback).** This home's PS5Upload does the same for the app, and can also ask
+  this home's router for a port (UPnP / NAT-PMP), which the app can't. It is tried only when the
+  app's own way failed on this network's side (`no_direct`, `hub`, `udp`, a channel error), so a
+  strict network with a PS5Upload at home still plays.
+
+Both give the internet the same protection:
 
 - DTLS, checked against the link's certificate fingerprint;
 - peer to peer;
@@ -198,8 +216,10 @@ A guest whose network can't be crossed directly is told so ("couldn't connect"),
    - the highest tier;
    - then the shortest kind;
    - then the lowest round trip.
-4. **The bridge is never raced.** It would cost a hub introduction. It is used only when no
-   direct way answered.
+4. **The internet ways are never raced.** Each try costs a hub introduction. When no direct way
+   answered, the app's own way is tried first; the bridge only after it failed on this network's
+   side (`route_rtc_fallback`: a refusal, a password, an ended room or a certificate that doesn't
+   match end the join, because the bridge would meet the same).
 5. **An engine without the checks socket still gets a reading.** This is an engine older than
    13.0.0, or one where Play Together is closed: it answers the upgrade with 404 or 409. The time
    that answer took gives one round-trip reading, and the join goes ahead.
@@ -223,7 +243,7 @@ The checks sockets of the ways not chosen stay open as warm backups.
   160 bytes; a reopen counts as 600.
 - **Never a burst.** The engine refuses bursts after a socket's first 30 s as well.
 - **A dark backup** is reopened at most every 30 s.
-- **The bridge** is never checked while it is not in use.
+- **The internet ways** (the app's own and the bridge) are never checked while not in use.
 
 **When to change way** (`Selector::decide`):
 
@@ -287,7 +307,8 @@ media.
 | Browser guest join | join, offer, 5–11 candidates out; joined, answer, a few candidates in; leave | 2–6 KB | Until the data channel opens (seconds), at most 3 min (the hub removes it) |
 | Host (engine) | host, hosted; then one signal per guest message; a WebSocket ping every 20 s | Tens of bytes a minute while idle | While an internet invite is open |
 | Changing way, a backup check, stats | none | 0 | 0 |
-| The app itself | only easy join's waiting room (EASY_JOIN.md, "Hub load per join"); nothing more for an internet invite | 0 more | 0 more |
+| The app's own internet way, measured in `play_cli_joins_a_room_over_the_internet_by_itself` (loopback, a lobby, no STUN) | 4 out (join, knock, offer, leave), 4 in (joined, wait, ok, answer); add one per trickled STUN address (at most 10) on the internet | 1.3 KB out, 1.3 KB in | 182 ms on loopback with the host's yes at once; across the internet the knock's wait plus ICE, ≤ 15 s after the yes |
+| The app's waiting room | easy join only (EASY_JOIN.md, "Hub load per join") | | |
 
 Per game session with one internet guest, that comes to about 10–20 messages, a few kilobytes
 and a few seconds of a guest socket.
@@ -305,12 +326,13 @@ Limits already in place (PROTOCOL.md):
 - idle sockets closed after 60 s;
 - 10 s to say `host` or `join`.
 
-## 6. Easy join's internet invites go through the bridge
+## 6. Easy join's internet invites: the app's own way, then the bridge
 
-**One hub connection.** The app's only connection to the hub is easy join's waiting room
+**Hub connections.** The app's long-lived hub connection is easy join's waiting room
 (`net::HubLink`, `app/waiting_room.cpp`): its room for the phone's "Play on my PS5" and a host's
-"Send invite". Playing an internet invite never opens another one: this home's PS5Upload talks to
-the hub for the bridge.
+"Send invite". Playing over the internet opens one more, short-lived: the app's own way joins the
+host's room on the same hub for the introduction and leaves it the moment the channel opens (or
+the try fails). Through the bridge, this home's PS5Upload talks to the hub instead.
 
 **Where the invites come from.** An invite reaches the app three ways:
 
@@ -318,9 +340,10 @@ the hub for the bridge.
 - a host's push ("Send invite to <friend>'s PS5");
 - Play again with a remembered host.
 
-**When an invite is internet-only** (none of its direct routes answers), the app joins it through
-the bridge, exactly as below (`App::join_invite`, `App::join_again` in `app/easy.cpp`, with the
-pure parts in `app/route_pick.cpp`):
+**When an invite is internet-only** (none of its direct routes answers), the app joins it over the
+internet itself, and through this home's PS5Upload when that can't get through, exactly as below
+(`App::join_invite`, `App::join_again` in `app/easy.cpp`, `App::join_card` in `app/rooms_ui.cpp`
+for a room from Rooms, with the pure parts in `app/route_pick.cpp`):
 
 ```cpp
 #include "app/route_pick.hpp"
@@ -328,7 +351,8 @@ char own[64]; std::uint16_t own_port;
 const bool can_bridge = inv.room[0] && own_engine(found, n_found, own, sizeof own, &own_port);
 route::Candidate ways[route::Selector::kMax];
 // The invite's direct route (the waiting room kept the one that answered), then
-// route_bridge(own, own_port, inv.room, inv.fp) last: used only when no direct way answers.
+// route_rtc(inv.room, inv.fp) (the app's own), then route_bridge(own, own_port, inv.room, inv.fp)
+// when this home has a PS5Upload: used only when no direct way answers, in that order.
 int n = invite_ways(inv, can_bridge ? own : nullptr, own_port, ways, route::Selector::kMax);
 guest->set_routes(ways, n);   // the app adds discovery's other addresses for the same engine
 guest->start(direct ? route_addr : own, direct ? route_port : own_port, "", name, version);
@@ -340,13 +364,28 @@ guest->start(direct ? route_addr : own, direct ? route_port : own_port, "", name
   from the helper's mesh that is on this network (not over Tailscale). One that says 13.0.0 or
   later is preferred. An older one is still tried: it answers `/api/join/bridge` with 404, and
   the app says to update it.
-- **The waiting room says yes** to an internet-only hand-off when this home has a PS5Upload
-  (`WaitingRoom::set_bridge`), so the phone hears at once that the PS5 will play it.
-- **No PS5Upload on this network:** the waiting room answers `invite_ok: false, why: route`. The TV
-  then says what is needed (`inv_bridge_need`): "To play Alex's game over the internet, this PS5
-  needs PS5Upload 13.0.0 or later open on a computer on your home network, with "PS5Upload Play
-  can find this computer" on in PS5Upload › Settings › App › Play Together." It never fails
-  quietly.
+- **The waiting room says yes** to an internet-only hand-off or a room's lobby, with or without a
+  PS5Upload here, so the phone hears at once that the PS5 will play it.
+- **No PS5Upload on this network** is fine: the app's own way plays it. Only when that way can't
+  cross this network (both sides strict, UDP blocked) does the TV name PS5Upload at home, as the
+  fix (`fail_rtc_direct`): "This PS5 couldn't connect to your friend's game over the internet: a
+  router on one side lets no direct connection through. PS5Upload open on a computer or phone on
+  this home network can play it for this PS5, or use Tailscale."
+- **The app's own way's failures** arrive in the log as `route: the internet from this PS5:
+  failed (<why>)`. The reasons are `hub` (the hub out of reach, or the host didn't answer in
+  15 s), `no_room`, `room_full`, `mismatch`, `offer`, `no_direct` (answered, but ICE didn't
+  connect in 15 s), `udp` (no socket), `knock_<why>` and `password`. A join that fails there and
+  has no bridge to try ends as `failed` with why `rtc_<why>`:
+
+| Why | What the TV says |
+|---|---|
+| `no_direct`, `udp` | This PS5 couldn't connect over the internet: a strict router; PS5Upload at home can play it, or Tailscale |
+| `hub` | This PS5 couldn't reach the Play Room service: check its internet connection |
+| `no_room`, `mismatch` | Your friend's internet invite isn't open any more: ask for a new one |
+| `room_full` | The game is full |
+| `knock_<why>`, `password` | the room's own refusal, as for any join |
+| any other | This PS5 couldn't connect to your friend's game over the internet (`<why>`) |
+
 - **Bridge failures** arrive in the log as `failed (<why>)`. The reasons are `hub`, `no_room`,
   `room_full`, `no_direct`, `mismatch`, `bad`, `offer` and `busy` (join_net/bridge.rs). The app
   adds `old` (404) and `unreachable`. A join that fails there ends as `failed`, with why
@@ -376,9 +415,9 @@ pages naming that host.
 Play again then uses:
 
 - the host's own address (through the helper for Tailscale);
-- the bridge with that room and certificate, last (`again_ways`).
+- the app's own way with that room and certificate, then the bridge, last (`again_ways`).
 
-The hello carries the pass on every way. On the bridge way only, it also carries the kept
+The hello carries the pass on every way. On the internet ways only, it also carries the kept
 invite's key (`JoinExtras::bridge_invite`), because the key is what asks there.
 
 This works while that invite is open: rooms and certificates change with each invite and engine
@@ -391,6 +430,9 @@ forward fails goes straight to the bridge when it has one.
 The owner's rule: logs, API and a read-only MCP tool.
 
 - **The app's log** (`/data/ps5upload-play/…`):
+  - `route: the internet from this PS5: open via lan|internet in N ms, round trip N ms`, or
+    `… failed (<why>) after N ms`, and `… the hub: N messages (B bytes) out, N (B bytes) in, N ms`;
+  - `route: the internet from this PS5 failed (<why>); trying this home's PS5Upload`;
   - `route: picked <kind> after N ms; lan excellent rtt 2 jitter 0 head 900 …`, with every way's
     reading at connect;
   - `route: upgrade|rescue|lost from X to Y`;
@@ -443,7 +485,24 @@ The owner's rule: logs, API and a read-only MCP tool.
   - a join with a friend pass changes way mid-game: resumed with the token, no reconnect screen,
     no refusal, no second pass.
 - **Unit tests** (`test_core`): an invite's room, certificate and the host's first page; a host's
-  kept invite read back from `friends.txt`.
+  kept invite read back from `friends.txt`; a game played over the app's own way kept in
+  `resume.txt` with no start address.
+- **The app's own way** (`make -C apps/play unit`):
+  - `test_rtc`: STUN (request, XOR-MAPPED-ADDRESS), the answer's certificate (one SHA-256, two
+    that differ, another hash), candidates (UDP over IPv4 only), the framing, and the channel
+    itself through `net::WsClient` against a host peer made with the library's C interface over
+    loopback UDP: open, round trip, text, a 200 KiB picture in pieces, the host's ping answered,
+    pads of several pieces, a message larger than the app takes skipped, the close; clean, and
+    again with 2 % loss and 20 ms each way (opens in about 3 s then);
+  - `rtc-loop`: the library's C interface, two peers on an in-memory network, 64 MiB at 0 and 2 %
+    loss;
+  - `test_rooms`: the ways for an invite and Play again (the app's own before the bridge, and
+    without a PS5Upload here), the badge.
+- **The real engine** (`make -C apps/play e2e-engine`,
+  `play_cli_joins_a_room_over_the_internet_by_itself`): a real hub on loopback and the engine's
+  public room; play-cli with no PS5Upload of its own joins as a player (pictures, pads, a quick
+  chat message) and as a viewer (the seat ask shown to the host), falls back to the bridge when its
+  hub is out of reach, and ends on the host's refusal of a wrong password.
 - **Engine tests:**
   - `join_route` (the table, the engine's reading, checks socket limits and bursts, the routes
     document);
@@ -452,12 +511,71 @@ The owner's rule: logs, API and a read-only MCP tool.
 - **Hub:** `joins_from_apps_and_guest_time_are_counted`.
 - **Page:** `routeTier.test.ts`, `session.test.ts` (`withRoute`), `playTogetherState.test.ts`.
 
-## 9. Not done, and why
+## 9. Hardware test plan for the app's own way (not run yet)
+
+Nothing of the app's own internet way has run on a console. Run these with the release build
+(`make -C apps/play release`) on a PS5 with PS5Upload Play installed and **no PS5Upload open on
+the PS5's own network** unless a step says so. Each step says what to read back. The app's log is
+`/data/ps5upload-play/play.log` (fetch it over FTP or Minion); the host's side is PS5Upload's Play
+Room panel and `GET /api/join/routes?addr=` on the host computer.
+
+Before anything: the app starts and reaches its home screen (the import check is necessary, not
+sufficient). Then:
+
+1. **Away from home, on a phone hotspot.** Host: a PC at home, PS5Upload open, a Play Room with
+   Public visibility. Guest: the PS5 joined to a phone's hotspot (mobile data), PS5Upload Play
+   open. On the PS5: Join a friend's game › Public rooms › the room › ✕.
+   - The card's badge says **Works from here** and the chip **Internet: Works from here**.
+   - The host is asked; after **Let in**, the PS5 shows the game within a few seconds.
+   - Log: `route: the internet from this PS5: open via internet in N ms, round trip R ms` (note N
+     and R), and `… the hub: N messages … out` (expect 4 plus the trickled addresses, at most 14).
+   - Host panel: the guest's way says **Internet** (not "through your PS5Upload"), with a tier.
+   - Play 5 minutes: pad, rumble, sound, chat and voice (hold Create) both ways.
+2. **NAT types** (the host's side is the one that varies; the PS5 stays on the hotspot, which is
+   usually symmetric/strict). For each, set the home router and run the PS5Upload connection check
+   on the host first (Open / Moderate / Strict), then join as in 1:
+   - **Open** (UPnP on, or a forwarded port): expect it to connect.
+   - **Moderate** (UPnP off, a normal home router): expect it to connect (one side cone NAT).
+   - **Strict** (both sides symmetric: e.g. the host behind a second router or CGNAT, UPnP off):
+     expect `failed (no_direct)` after about 15 s and the TV's strict-network message (it names
+     PS5Upload at home and Tailscale). Record the host's `join bridge`/`netcheck` words.
+   - Repeat Strict with **PS5Upload open on a computer on the hotspot side** (a laptop on the same
+     hotspot, "PS5Upload Play can find this computer" on): the log says `… failed (no_direct);
+     trying this home's PS5Upload`, then `route: through this home's PS5Upload: open`; the host
+     panel says **Internet, through your PS5Upload**. Note: the host is asked a second time (the
+     bridge knocks again).
+3. **1080p60 and the stream rate.** Host streams 1080p60 at 15 Mbit/s, then 30 Mbit/s (HEVC),
+   guest on home Wi-Fi of another house (not the hotspot, to have the bandwidth). Watch for 10
+   minutes each: the host panel's skipped-to-keyframe count, the guest's tier, and the app's
+   `pictures` per second in the log. Expect no steady skipping at 15 Mbit/s on a link that carries
+   more than 19 Mbit/s (the 1.25× headroom).
+4. **One-hour soak.** As 3 at 15 Mbit/s for 60 minutes with a game that moves a lot. Read back:
+   no "Connection lost", the log shows no `the internet from this PS5` reconnect, the host's
+   `join: Player N … left` line at the end (its rtt avg / max, pictures skipped, datagrams lost),
+   the console's free memory before and after (Minion), and that the app's thread count is stable.
+5. **Viewer.** Join as a viewer (the room has a viewer's place): picture and sound, no controller,
+   **Ask for a seat** shows on the host's panel.
+6. **Leaving and dropping.** Leave from the Room menu: the host sees the guest leave at once.
+   Turn the hotspot off for 20 s mid-game: the PS5 shows the last picture, then comes back with
+   its token over the same way within the resume window (a new hub introduction and knock).
+7. **The PS5 at home on LAN** with the host on the same network: the direct way still wins (the
+   log says `route: picked lan`) and the hub is not used.
+
+Write down for each: the NAT words on both sides, the time to open, the round trip, and pass/fail.
+
+## 10. Not done, and why
 
 - **The browser page doesn't change way mid-game by itself.** Its WebRTC connection already
   picks the shortest pair ICE has, and reconnects race the ways again (pathRace). Moving a live
   page from the plain socket to WebRTC would need the same make-before-break as the app; that is
   a small follow-up if wanted.
-- **IPv6 for the app's own ways.** The PS5 side is IPv4 only today (`net::resolve`).
+- **IPv6 for the app's own ways.** The PS5 side is IPv4 only today (`net::resolve`, and the app's
+  own internet way takes IPv4 candidates only): a host reachable only over IPv6 (CGNAT on IPv4)
+  needs the bridge.
+- **The app's own way asks no router for a port.** The bridge does (UPnP / NAT-PMP); the app has
+  no UPnP client. A strict home on the guest's side is therefore crossed only through the bridge.
+- **No relay (TURN)**, on purpose: see "Why no relay".
+- **Hosting from the PS5 over the internet.** Hosting stays on the engine; the app's own way is a
+  guest only.
 - **System Tailscale on the PS5 itself doesn't exist.** A `tailscale` way dialled directly only
   works if the guest's router routes 100.x addresses. The helper's forward is the normal path.

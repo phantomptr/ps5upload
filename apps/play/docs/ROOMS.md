@@ -120,12 +120,21 @@ room's card.
    `0x01 ‖ ephemeral P-256 point (65) ‖ nonce (12) ‖ AES-128-GCM(ciphertext ‖ tag)`, key =
    HKDF-SHA256(ECDH x, salt = the challenge's bytes, info = "ps5upload room knock v1", 16 B),
    plaintext `{"secret","gid","challenge"}` (gid "" on the guest socket, the hub's gid on a lobby).
-3. **Public and friends' rooms through this home's PS5Upload** (no WebRTC in the app yet):
-   `/api/join/bridge` with `{"bridge": {"v": 2, "lobby": "<id>", "knock": {"via", "name",
-   "device", "client": "ps5", "ver"}}}`; the bridge relays the lobby's knock answers
-   (`challenge` with `pk` and `gid`, `wait`, `no`) and takes the app's `{"knock": "sealed"}`, so the
-   password never reaches the bridge in the clear; then `{"bridge": "open"}` and the usual hello.
-   Without a PS5Upload at home the card says to keep one open (the fallback rule).
+3. **Public and friends' rooms from the PS5 itself** (13.0.15, `src/app/guest_rtc.cpp`,
+   ROUTES.md §2): the app joins the room's lobby on the hub (`{"v":1,"t":"join","room":"<id>"}`)
+   and knocks with `{"knock": {"via", "name", "device", "proto", "caps", "role"?, "client":
+   "ps5", "ver"}}` (`role: "viewer"` to watch). The lobby answers `challenge` (`c`, `pk`: the app
+   seals the password with its own `gid` from `joined`), `wait`, `no` (`why`, `left`) or `ok`
+   (`token`, the engine's certificate `fp`). After `ok` the app offers WebRTC (one `"join"` data
+   channel), checks the answer's certificate against `fp`, trickles what STUN finds, leaves the
+   hub once the channel opens, and says the usual hello with the token. Cards show **Works from
+   here**.
+   **Through this home's PS5Upload** (the fallback, when the app's own way can't cross this
+   network): `/api/join/bridge` with `{"bridge": {"v": 2, "lobby": "<id>", "knock": {…the same…}}}`;
+   the bridge relays the lobby's knock answers (`challenge` with `pk` and `gid`, `wait`, `no`) and
+   takes the app's `{"knock": "sealed"}`, so the password never reaches the bridge in the clear;
+   then `{"bridge": "open"}` and the usual hello. With no PS5Upload at home a strict network's
+   failure says that PS5Upload at home (or Tailscale) would get through.
 4. **Host controls on the companion socket** (`/api/play/app`, token-scoped): `{"room": {key:
    value}}` (visibility, password, approval, chat, voice, start_muted, lock, name),
    `{"kick": {"player", "block": "room"|"always"}}`, `{"unblock": {"tag"}}`, `{"mute": {"player",

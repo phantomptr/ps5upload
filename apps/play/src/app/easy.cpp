@@ -72,6 +72,8 @@ JoinExtras App::default_extras() const noexcept
 {
     JoinExtras x;
     x.remember = true;
+    // The hub this app's own internet way signals through: the waiting room's (docs/ROUTES.md).
+    std::snprintf(x.hub, sizeof x.hub, "%s", room_.url());
     // The waiting room, so the host's PS5Upload can send an invite here later.
     std::snprintf(x.inbox_room, sizeof x.inbox_room, "%s", room_.room());
     std::snprintf(x.inbox_hub, sizeof x.inbox_hub, "%s", room_.hub_host());
@@ -117,9 +119,10 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
     char code_copy[8];
     std::snprintf(code_copy, sizeof code_copy, "%s", code);
     std::snprintf(code_, sizeof code_, "%s", code_copy);
-    // Only through this home's PS5Upload: start()'s address is that PS5Upload, not the host's
-    // computer, so it is not remembered as one, and discovery has nothing to add.
-    const bool bridge_only = n_handed > 0 && handed[0].way == route::Way::bridge;
+    // Only across the internet (this app's own way, or through this home's PS5Upload): start()'s
+    // address is not the host's computer, so it is not remembered as one, and discovery has
+    // nothing to add.
+    const bool bridge_only = n_handed > 0 && route::through_hub(handed[0].way);
     if (!bridge_only)
         remember_current();
     guest_->join(); // its thread has ended (not running): returns at once
@@ -137,7 +140,7 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
     int n_ways = 0;
     // A handed join's own address first (it keeps its socket's path).
     for (int i = 0; i < n_handed && n_ways < kMax; ++i)
-        if (handed[i].way != route::Way::bridge)
+        if (!route::through_hub(handed[i].way))
             ways[n_ways++] = handed[i];
     if (!bridge_only)
     {
@@ -166,15 +169,17 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
             ways[n_ways++] = found[i];
         }
     }
-    // The bridge last: used only when nothing direct answers (docs/ROUTES.md §6).
-    bool bridge = false;
+    // The ways across the internet last, this app's own before the bridge: used only when nothing
+    // direct answers (docs/ROUTES.md §6).
+    bool bridge = false, own_way = false;
     for (int i = 0; i < n_handed; ++i)
-        if (handed[i].way == route::Way::bridge)
+        if (route::through_hub(handed[i].way))
         {
             if (n_ways == kMax)
                 --n_ways; // the last discovered way makes room
             ways[n_ways++] = handed[i];
-            bridge = true;
+            bridge = bridge || handed[i].way == route::Way::bridge;
+            own_way = own_way || handed[i].way == route::Way::rtc;
         }
     guest_->set_routes(ways, n_ways);
     // the name the host sees ("Pick another name" changes it for this join), and this PS5's tag
@@ -185,9 +190,10 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
     last_phase_ = -1;
     if (screen_ != Screen::joining)
         go(Screen::joining);
-    log("app: joining %s:%u (%s; %d way(s)%s)", addr_, static_cast<unsigned>(port_),
+    log("app: joining %s:%u (%s; %d way(s)%s%s)", addr_, static_cast<unsigned>(port_),
         code_[0] ? "code" : x.invite[0] ? "invite" : x.again[0] ? "again" : "nearby", n_ways,
-        bridge_only ? ", only through this home's PS5Upload" : bridge ? ", this home's PS5Upload as the last" : "");
+        bridge_only ? ", only over the internet" : own_way ? ", over the internet from this PS5 if nothing direct answers" : "",
+        bridge ? ", this home's PS5Upload as the last" : "");
 }
 
 void App::join_invite(const invite::Invite &inv) noexcept
@@ -221,20 +227,19 @@ void App::join_invite(const invite::Invite &inv) noexcept
         return;
     }
     const char *who = inv.name[0] ? inv.name : tr(S::host_friend);
-    // An internet invite (room and certificate) can go through this home's PS5Upload (the bridge,
-    // docs/ROUTES.md §6) when nothing direct answers.
+    // An internet invite (room and certificate) is played by this app over the internet when
+    // nothing direct answers, and through this home's PS5Upload (the bridge, docs/ROUTES.md §6) if
+    // that can't get through.
     char own[64] = {};
     std::uint16_t own_port = 0;
     const bool can_bridge = inv.room[0] && own_ps5upload(own, sizeof own, &own_port);
-    if (!inv.n_routes && !can_bridge)
+    if (!inv.n_routes && !inv.room[0])
     {
-        // Nothing direct answers, and no PS5Upload here to play it through: say what it needs
-        // (the PS5Upload screen to look at), never fail quietly.
-        std::snprintf(note_, sizeof note_, tr(inv.room[0] ? S::inv_bridge_need : S::inv_unreachable), who);
-        note_until_ = net::now_us() + (inv.room[0] ? 15000000 : 8000000);
+        // Nothing direct answers, and no internet invite: say what it needs, never fail quietly.
+        std::snprintf(note_, sizeof note_, tr(S::inv_unreachable), who);
+        note_until_ = net::now_us() + 8000000;
         platform::blip(platform::Blip::bad);
-        log("app: an invite this PS5 can't play: %s", inv.room[0] ? "internet only, and no PS5Upload on this network"
-                                                                    : "no way to the host");
+        log("app: an invite this PS5 can't play: no way to the host");
         return;
     }
     route::Candidate ways[route::Selector::kMax];
@@ -258,10 +263,10 @@ void App::join_invite(const invite::Invite &inv) noexcept
     }
     else
     {
-        // Over the internet only: start()'s address is this home's PS5Upload. The host as the link
-        // names it, so a remembered host keeps this invite for Play again.
-        std::snprintf(addr_, sizeof addr_, "%s", own);
-        port_ = own_port;
+        // Over the internet only: start()'s address is this home's PS5Upload, or none. The host as
+        // the link names it, so a remembered host keeps this invite for Play again.
+        std::snprintf(addr_, sizeof addr_, "%s", can_bridge ? own : "");
+        port_ = can_bridge ? own_port : 0;
         std::snprintf(target_.addr, sizeof target_.addr, "%s", inv.home_addr);
         target_.port = inv.home_port;
     }
@@ -279,11 +284,13 @@ void App::join_invite(const invite::Invite &inv) noexcept
 
 void App::join_again(const Friend &f) noexcept
 {
-    // The host's last internet invite, through this home's PS5Upload, when the host's own address
-    // doesn't answer (docs/ROUTES.md §6).
+    // The host's last internet invite, over the internet from here (and through this home's
+    // PS5Upload if that can't get through), when the host's own address doesn't answer
+    // (docs/ROUTES.md §6).
     char own[64] = {};
     std::uint16_t own_port = 0;
-    const bool can_bridge = f.room[0] && f.key[0] && own_ps5upload(own, sizeof own, &own_port);
+    const bool internet = f.room[0] && f.key[0];
+    const bool can_bridge = internet && own_ps5upload(own, sizeof own, &own_port);
     bool direct = true;
     std::snprintf(addr_, sizeof addr_, "%s", f.addr);
     port_ = f.port;
@@ -296,10 +303,10 @@ void App::join_again(const Friend &f) noexcept
             std::snprintf(addr_, sizeof addr_, "%s", "127.0.0.1");
             port_ = local;
         }
-        else if (can_bridge)
+        else if (internet)
         {
             direct = false;
-            log("app: Tailscale to %s: %s; through this home's PS5Upload", f.name[0] ? f.name : f.addr, err);
+            log("app: Tailscale to %s: %s; over the internet instead", f.name[0] ? f.name : f.addr, err);
         }
         else
         {
@@ -313,8 +320,8 @@ void App::join_again(const Friend &f) noexcept
     const int n = again_ways(f, direct, can_bridge ? own : nullptr, own_port, ways, route::Selector::kMax);
     if (!direct)
     {
-        std::snprintf(addr_, sizeof addr_, "%s", own);
-        port_ = own_port;
+        std::snprintf(addr_, sizeof addr_, "%s", can_bridge ? own : "");
+        port_ = can_bridge ? own_port : 0;
     }
     std::snprintf(engine_name_, sizeof engine_name_, "%s", f.name);
     std::snprintf(join_id_, sizeof join_id_, "%s", f.id); // the pass is this engine's
@@ -328,8 +335,8 @@ void App::join_again(const Friend &f) noexcept
     x.remember = false; // it has its pass
     std::snprintf(x.again, sizeof x.again, "%s", f.pass);
     std::snprintf(x.path, sizeof x.path, "%s", f.path);
-    // On the bridge the engine takes no pass: the last internet invite's key asks there.
-    if (can_bridge)
+    // Over the internet the engine takes no pass: the last internet invite's key asks there.
+    if (internet)
         std::snprintf(x.bridge_invite, sizeof x.bridge_invite, "%s", f.key);
     for_host_ = false;
     start_join_how("", x, ways, n);
@@ -469,7 +476,9 @@ bool App::easy_choose(const EasyRow &r) noexcept
         if (way)
         {
             log("app: back to the game the way it was played (%s%s)", route::kind_word(w.kind),
-                w.way == route::Way::bridge ? ", through this home's PS5Upload" : "");
+                w.way == route::Way::bridge ? ", through this home's PS5Upload"
+                : w.way == route::Way::rtc  ? ", from this PS5"
+                                            : "");
             start_join_how("", x, &w, 1);
         }
         else
@@ -509,8 +518,8 @@ void App::easy_frame(std::uint64_t now) noexcept
         // The waiting room while the home screen is up (and nothing is being played).
         const bool busy = streaming_ || guest_->running();
         room_.set_busy(busy);
-        // An internet invite nothing direct reaches is still taken when this home has a
-        // PS5Upload to play it through (docs/ROUTES.md §6).
+        // An internet invite nothing direct reaches is played from here; this home's PS5Upload is
+        // the fallback (docs/ROUTES.md §6).
         char own[64];
         std::uint16_t own_port = 0;
         room_.set_bridge(own_ps5upload(own, sizeof own, &own_port));

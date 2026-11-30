@@ -60,8 +60,11 @@ bool parse(const char *text, Record &out) noexcept
             *bar = 0;
         p = bar ? bar + 1 : nullptr;
     }
-    if (nf < 6 || !f[0][0] || !f[2][0])
+    // A game played over the internet from this PS5 alone (Way::rtc) has no start address: its
+    // way is all there is.
+    if (nf < 6 || !f[2][0])
         return false;
+    const bool has_addr = f[0][0] != 0;
     copy(out.addr, sizeof out.addr, f[0]);
     out.port = static_cast<std::uint16_t>(std::strtoul(f[1], nullptr, 10));
     copy(out.token, sizeof out.token, f[2]);
@@ -69,13 +72,15 @@ bool parse(const char *text, Record &out) noexcept
     copy(out.name, sizeof out.name, f[4]);
     out.at = std::strtoull(f[5], nullptr, 10);
     if (nf < 14)
-        return true; // written before the way was kept
+        return has_addr; // written before the way was kept
     const unsigned kind = static_cast<unsigned>(std::strtoul(f[6], nullptr, 10));
     const unsigned way = static_cast<unsigned>(std::strtoul(f[7], nullptr, 10));
     const unsigned port = static_cast<unsigned>(std::strtoul(f[9], nullptr, 10));
-    if (kind > static_cast<unsigned>(route::Kind::internet) || way > static_cast<unsigned>(route::Way::bridge) ||
-        !f[8][0] || !port || port > 65535)
-        return true; // the game, without a way that makes sense: start()'s address as before
+    // this app's own way across the internet dials nothing itself: the room is its address
+    const bool own_way = way == static_cast<unsigned>(route::Way::rtc);
+    if (kind > static_cast<unsigned>(route::Kind::internet) || way > static_cast<unsigned>(route::Way::rtc) ||
+        port > 65535 || (own_way ? !f[11][0] : (!f[8][0] || !port)))
+        return has_addr; // the game, without a way that makes sense: start()'s address as before
     route::Candidate &w = out.way;
     w.kind = static_cast<route::Kind>(kind);
     w.way = static_cast<route::Way>(way);
@@ -85,8 +90,9 @@ bool parse(const char *text, Record &out) noexcept
     copy(w.room, sizeof w.room, f[11]);
     copy(w.fp, sizeof w.fp, f[12]);
     w.lobby = f[13][0] == '1';
-    // a way through this home's PS5Upload needs the room it joins
-    out.has_way = w.way != route::Way::bridge || w.room[0];
-    return true;
+    // a way across the internet (this app's own, or through this home's PS5Upload) needs the
+    // room it joins
+    out.has_way = !route::through_hub(w.way) || w.room[0];
+    return has_addr || out.has_way;
 }
 } // namespace play::resume

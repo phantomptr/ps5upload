@@ -2267,14 +2267,41 @@ void test_can_watch_filter_and_reach()
     // how this PS5 gets there
     rooms::Card k;
     k.group = rooms::Group::nearby;
-    CHECK(rooms::reach_of(k, false) == rooms::Reach::here && rooms::reach_of(k, true) == rooms::Reach::here);
+    CHECK(rooms::reach_of(k) == rooms::Reach::here);
     k.group = rooms::Group::pub;
-    CHECK(rooms::reach_of(k, true) == rooms::Reach::through && rooms::reach_of(k, false) == rooms::Reach::home);
+    CHECK(rooms::reach_of(k) == rooms::Reach::here); // over the internet from this PS5 itself
     k.group = rooms::Group::friends;
-    CHECK(rooms::reach_of(k, true) == rooms::Reach::through && rooms::reach_of(k, false) == rooms::Reach::home);
+    CHECK(rooms::reach_of(k) == rooms::Reach::here); // over the internet from this PS5 itself
     k.group = rooms::Group::shared;
-    CHECK(rooms::reach_of(k, true) == rooms::Reach::unknown && rooms::reach_of(k, false) == rooms::Reach::unknown);
-    CHECK(rooms::internet_reach(true) == rooms::Reach::through && rooms::internet_reach(false) == rooms::Reach::home);
+    CHECK(rooms::reach_of(k) == rooms::Reach::unknown);
+    CHECK(rooms::internet_reach() == rooms::Reach::here);
+
+    // the ways for an internet invite: this app's own first, the bridge after it (docs/ROUTES.md)
+    {
+        invite::Invite inv;
+        std::snprintf(inv.room, sizeof inv.room, "%s", "AbCdEfGhIjKlMnOpQrSt_-");
+        std::snprintf(inv.fp, sizeof inv.fp, "%s", "AB:CD:EF");
+        route::Candidate w[route::Selector::kMax];
+        int nw = invite_ways(inv, "192.168.1.9", 19113, w, route::Selector::kMax);
+        CHECK(nw == 2 && w[0].way == route::Way::rtc && w[0].kind == route::Kind::internet && !w[0].lobby &&
+              !std::strcmp(w[0].room, inv.room) && !std::strcmp(w[0].fp, inv.fp) && w[1].way == route::Way::bridge);
+        nw = invite_ways(inv, nullptr, 0, w, route::Selector::kMax);
+        CHECK(nw == 1 && w[0].way == route::Way::rtc); // no PS5Upload here: still playable
+        Friend fr;
+        std::snprintf(fr.addr, sizeof fr.addr, "%s", "10.0.0.5");
+        fr.port = 19113;
+        Friends::set_link(fr, inv.room, inv.fp, "key12");
+        nw = again_ways(fr, false, nullptr, 0, w, route::Selector::kMax);
+        CHECK(nw == 1 && w[0].way == route::Way::rtc && !std::strcmp(w[0].room, inv.room));
+        nw = again_ways(fr, true, "192.168.1.9", 19113, w, route::Selector::kMax);
+        CHECK(nw == 3 && w[0].way == route::Way::direct && w[1].way == route::Way::rtc && w[2].way == route::Way::bridge);
+        route::Candidate c;
+        CHECK(route_rtc(inv.room, "", true, c) && c.lobby && c.way == route::Way::rtc);
+        CHECK(!route_rtc(inv.room, "", false, c)); // an invite needs the certificate it is checked with
+        CHECK(!route_rtc("short", "AB:CD", false, c));
+        CHECK(route::through_hub(route::Way::rtc) && route::through_hub(route::Way::bridge) &&
+              !route::through_hub(route::Way::direct) && !route::through_hub(route::Way::helper));
+    }
 
     // this home's PS5Upload by its name (the badge's "Through <name>"), its address when it has none
     net::Answer a[2] = {};

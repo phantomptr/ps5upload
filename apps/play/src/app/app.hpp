@@ -262,9 +262,7 @@ class App
     void input_confirm(std::uint32_t p) noexcept;
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
-    // home: the name of this home's PS5Upload that plays rooms over the internet (nullptr: none found)
-    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k,
-                   const char *home = nullptr) noexcept;
+    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
@@ -647,8 +645,9 @@ class App
     void save_friends() noexcept;
     JoinExtras default_extras() const noexcept;
     // Starts the guest. `ways`: the ways a handed join already has (the invite's or the remembered
-    // host's address, and the bridge last); null: start()'s address. Discovery adds the engine's
-    // other addresses either way, unless the join goes only through this home's PS5Upload.
+    // host's address, then the app's own internet way and the bridge last); null: start()'s
+    // address. Discovery adds the engine's other addresses either way, unless the join goes only
+    // over the internet.
     void start_join_how(const char *code, const JoinExtras &x, const route::Candidate *ways = nullptr,
                         int n_ways = 0) noexcept;
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.

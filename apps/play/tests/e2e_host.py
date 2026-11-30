@@ -418,10 +418,13 @@ def handoff(name, own):
     return ans, out, finish(p, rep)
 
 
-# 12a. The phone hands over an internet invite: the app says yes (this home has a PS5Upload), joins
-# through the bridge with the invite's room and certificate, and asks with the invite's key.
+# 12a. The phone hands over an internet invite: the app says yes, tries its own way across the
+# internet first (here it has no hub to signal through, so that way fails at once: "hub"), then
+# joins through this home's PS5Upload with the invite's room and certificate, asking with its key.
 ans, out, r = handoff("handoff_bridge", True)
-check(ans.get("data") == {"invite_ok": True}, "an internet-only invite is taken when this home has a PS5Upload")
+check(ans.get("data") == {"invite_ok": True}, "an internet-only invite is taken")
+check("way internet :0 rtc" in out and out.index(" rtc") < out.index(" bridge"),
+      "the app's own way first, the bridge after it")
 check(f"invite key={key12} routes=0 internet=1 room={room12} fp={fp12} home=127.0.0.1:1" in out,
       "the hand-off keeps the room, the certificate and the host's page")
 check("way internet" in out and " bridge" in out and route_line(out).get("way") == "internet" and "phase joined" in out,
@@ -430,10 +433,11 @@ check(r["bridges"] == [{"v": 1, "room": room12, "fp": fp12}], "the bridge gets t
 bh = [h for h in r["hellos"] if h.get("_via") == "bridge"]
 check(bh and bh[0].get("invite") == key12 and "friend " not in out, "the hello asks with the key; no pass over the internet")
 
-# 12b. No PS5Upload on this network: the phone hears no, and the app says what it needs.
+# 12b. No PS5Upload on this network: the phone still hears yes (the app plays it over the
+# internet itself); when its own way can't get through, the join fails with that way's reason.
 ans, out, r = handoff("handoff_none", False)
-check(ans.get("data") == {"invite_ok": False, "why": "route"} and "cannot play: needs PS5Upload on this network" in out
-      and r["bridges"] == [], "no PS5Upload here: refused, and the app says what is needed")
+check(ans.get("data") == {"invite_ok": True} and "phase failed rtc_hub" in out and r["bridges"] == [],
+      "no PS5Upload here: taken, tried from this PS5, and its own reason when that fails")
 
 # 12c. Play again over the bridge: the remembered host's address doesn't answer, so its last
 # internet invite goes through this home's PS5Upload; there the key asks (no pass from an internet room).
@@ -611,8 +615,8 @@ check("phase refused watch_old" in out and r["pads"] == [] and r["leaves"] == 1,
       "watching an engine from before viewers: refused with words, the controller never sent")
 
 # V5. The phone's hand-off of a Play Room with a role: "Watch on my PS5" says viewer; without a
-# role, a player. A room is played through this home's PS5Upload: with one here the phone hears
-# yes, without one "route".
+# role, a player. A room is played over the internet by the app itself: the phone hears yes with
+# or without a PS5Upload here.
 def room_handoffs(name, bridge, datas):
     p, port, rep = engine(name, "--lifetime", "40")
     secret = os.path.join(work, name + ".txt")
@@ -642,8 +646,8 @@ check(all(a.get("data") == {"invite_ok": True} for a in ans) and len(ans) == 2,
 check(len(lines) == 2 and "viewer=1 watch_ok=1" in lines[0] and "viewer=0 watch_ok=1" in lines[1],
       "the hand-off's role viewer is read; no role is a player")
 ans, lines = room_handoffs("room-none", False, [{"link": lobby5, "role": "viewer"}])
-check(ans and ans[0].get("data") == {"invite_ok": False, "why": "route"},
-      "a room handed over with no PS5Upload here: the phone hears route")
+check(ans and ans[0].get("data") == {"invite_ok": True},
+      "a room handed over with no PS5Upload here: taken (the app plays it itself)")
 
 print("e2e:", "all passed" if not failures else f"{failures} failed")
 sys.exit(1 if failures else 0)

@@ -13,7 +13,8 @@ namespace play::resume
 {
 struct Record
 {
-    char addr[64] = {}; // the join's start address (start())
+    char addr[64] = {}; // the join's start address (start()); "" for a game over the internet from
+                        // this PS5 alone (its way, Way::rtc, has the room)
     std::uint16_t port = 0;
     char token[80] = {};
     char path[80] = {};

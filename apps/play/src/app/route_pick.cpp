@@ -69,6 +69,19 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
     return n;
 }
 
+bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &out) noexcept
+{
+    if (!room || std::strlen(room) != 22 || (!lobby && (!fp || !fp[0])) || (fp && std::strlen(fp) >= sizeof out.fp))
+        return false;
+    out = route::Candidate{};
+    out.kind = route::Kind::internet;
+    out.way = route::Way::rtc;
+    out.lobby = lobby;
+    std::snprintf(out.room, sizeof out.room, "%s", room);
+    std::snprintf(out.fp, sizeof out.fp, "%s", fp ? fp : "");
+    return true;
+}
+
 bool route_bridge(const char *bridge_addr, std::uint16_t bridge_port, const char *room, const char *fp,
                   route::Candidate &out) noexcept
 {
@@ -130,6 +143,8 @@ int handed_ways(const char *addr, std::uint16_t port, bool tailnet, const char *
         out[n++] = c;
     }
     route::Candidate b;
+    if (n < cap && room && room[0] && route_rtc(room, fp, false, b))
+        out[n++] = b;
     if (n < cap && room && room[0] && route_bridge(own_addr, own_port, room, fp, b))
         out[n++] = b;
     return n;

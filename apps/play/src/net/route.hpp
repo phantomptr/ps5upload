@@ -14,7 +14,8 @@ enum class Kind : std::uint8_t
 {
     lan,       // the host's engine on this console's home network
     tailscale, // over Tailscale (the helper's forward on this console, or a 100.x address directly)
-    internet,  // straight across the internet: through this home's PS5Upload (the bridge)
+    internet,  // straight across the internet: this app's own WebRTC channel, or through this
+               // home's PS5Upload (the bridge)
     // No relay: the hub only introduces the two sides (docs/ROUTES.md, "Why no relay").
 };
 const char *kind_word(Kind k) noexcept;
@@ -25,7 +26,14 @@ enum class Way : std::uint8_t
     direct,  // addr:port as it is
     helper,  // the helper's Tailscale forward on 127.0.0.1 (addr = the engine's tailnet address)
     bridge,  // this home's PS5Upload engine (addr:port) joins the host's internet room for us
+    rtc,     // this app joins the host's internet room itself (net/rtc.hpp, app/guest_rtc.cpp)
 };
+// A way across the internet through the hub (rtc, bridge): never raced or checked as a backup
+// (each try costs a hub introduction), used only when no direct way answers.
+inline bool through_hub(Way w) noexcept
+{
+    return w == Way::bridge || w == Way::rtc;
+}
 
 // Better is larger. `down`: no answer.
 enum class Tier : std::uint8_t
@@ -150,11 +158,13 @@ struct Candidate
     // The guest socket's path when the engine is served under a prefix (an invite link's
     // `/prefix/join`): "" = /api/join/ws. Its checks socket is beside it (`…/api/join/probe`).
     char path[80] = {};
-    // An internet invite this way joins (Way::bridge): the room and the engine's certificate.
+    // An internet invite this way joins (Way::rtc, Way::bridge): the room and the engine's
+    // certificate.
     char room[24] = {};
     char fp[100] = {};
     // Play Rooms (docs/ROOMS.md): `room` is the host's lobby on the hub (a public or a friend's
-    // room): this home's PS5Upload knocks there for us and joins once the host lets us in.
+    // room): the app (Way::rtc) or this home's PS5Upload (Way::bridge) knocks there and joins
+    // once the host lets us in; the certificate comes with the host's answer to the knock.
     bool lobby = false;
 };
 
