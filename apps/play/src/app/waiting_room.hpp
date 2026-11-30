@@ -27,6 +27,11 @@ class WaitingRoom
   public:
     static constexpr std::uint64_t kOpenForUs = 5ull * 60 * 1000000; // per stretch
     static constexpr const char *kHubUrl = "wss://hub.phantomptr.com/ws";
+    // The hub it uses (the app's own internet way signals through the same one).
+    const char *url() const noexcept
+    {
+        return url_;
+    }
     static constexpr const char *kPage = "https://ps5upload.phantomptr.com/join/";
 
     struct View

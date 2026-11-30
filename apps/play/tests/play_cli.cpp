@@ -4,8 +4,8 @@
 //   play-cli companion ADDR PORT [TOKEN] [--pair] [--seconds N] [--invite] [--allow-first]
 //                     [--host-room]   (Host a room: Remote Play and the room in one go)
 //   play-cli room HUB_URL SECRET_FILE [--seconds N] [--invites N]
-//   play-cli handoff HUB_URL SECRET_FILE [--own PORT] [--seconds N]   (an invite from the phone, played)
-//   play-cli again ADDR PORT PASS [--link ROOM,FP,KEY] [--own PORT] [--no-direct] [--seconds N]
+//   play-cli handoff HUB_URL SECRET_FILE [--own PORT] [--hub URL] [--seconds N]   (an invite from the phone, played)
+//   play-cli again ADDR PORT PASS [--link ROOM,FP,KEY] [--own PORT] [--hub URL] [--no-direct] [--seconds N]
 //   play-cli join ... [--via rooms|friends|nearby] [--password PW] [--pk KEY] [--device D] [--name N]
 //                     [--quick ID] [--text T] [--talk N] [--group TOKEN --no-media] [--lobby PORT:ROOM]
 //                     [--watch] [--ask-seat N]   (ask to watch; a viewer asks for a seat N times)
@@ -725,17 +725,21 @@ int handoff(int argc, char **argv)
     const int n = invite_ways(inv, have_own ? own : nullptr, own_port, ways, route::Selector::kMax);
     if (!n)
     {
-        // App::join_invite says what it needs (S::inv_bridge_need / S::inv_unreachable).
-        std::printf("cannot play: %s\n", inv.room[0] ? "needs PS5Upload on this network" : "unreachable");
+        // App::join_invite says what it needs (S::inv_unreachable).
+        std::printf("cannot play: unreachable\n");
         return 0;
     }
     for (int i = 0; i < n; ++i)
         std::printf("way %s %s:%u%s\n", route::kind_word(ways[i].kind), ways[i].addr, static_cast<unsigned>(ways[i].port),
-                    ways[i].way == route::Way::bridge ? " bridge" : "");
+                    ways[i].way == route::Way::bridge ? " bridge" : ways[i].way == route::Way::rtc ? " rtc" : "");
     CountSinks sinks;
     static Guest guest(sinks, big, sizeof big);
     JoinExtras x;
     x.remember = true;
+    // the hub this app's own internet way signals through (none given: that way fails at once,
+    // "hub", and the bridge is tried when there is one)
+    if (const char *h = arg_str(argc, argv, "--hub"))
+        std::snprintf(x.hub, sizeof x.hub, "%s", h);
     std::snprintf(x.invite, sizeof x.invite, "%s", inv.key);
     if (inv.n_routes)
         std::snprintf(x.path, sizeof x.path, "%s", inv.routes[0].path);
@@ -743,7 +747,7 @@ int handoff(int argc, char **argv)
     guest.set_routes(ways, n);
     const bool direct = inv.n_routes > 0;
     return run_guest(guest, sinks, direct ? inv.routes[0].dial_addr : own,
-                     direct ? inv.routes[0].dial_port : own_port, "", argc, argv);
+                     direct ? inv.routes[0].dial_port : have_own ? own_port : 0, "", argc, argv);
 }
 
 // Play again with a remembered host as App::join_again does: play-cli again ADDR PORT PASS
@@ -779,7 +783,10 @@ int again(int argc, char **argv)
     JoinExtras x;
     x.remember = false;
     std::snprintf(x.again, sizeof x.again, "%s", f.pass);
-    if (have_own)
+    if (const char *h = arg_str(argc, argv, "--hub"))
+        std::snprintf(x.hub, sizeof x.hub, "%s", h);
+    // over the internet (this app's own way or the bridge) the key asks: no pass from there
+    if (f.key[0])
         std::snprintf(x.bridge_invite, sizeof x.bridge_invite, "%s", f.key);
     guest.set_extras(x);
     guest.set_routes(ways, n);

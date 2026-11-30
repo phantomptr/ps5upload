@@ -1746,6 +1746,22 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
     case GuestView::name_taken:
     case GuestView::password: return "";
     case GuestView::failed:
+        if (!std::strncmp(v.why, "rtc_", 4))
+        {
+            // This app's own way across the internet (docs/ROUTES.md): what went wrong, plainly.
+            // A network it can't cross is the one place PS5Upload at home is worth saying.
+            const char *r = v.why + 4;
+            if (!std::strcmp(r, "no_direct") || !std::strcmp(r, "udp"))
+                return tr(S::fail_rtc_direct);
+            if (!std::strcmp(r, "hub"))
+                return tr(S::fail_rtc_hub);
+            if (!std::strcmp(r, "no_room") || !std::strcmp(r, "mismatch"))
+                return tr(S::fail_bridge_room);
+            if (!std::strcmp(r, "room_full"))
+                return tr(S::why_full);
+            std::snprintf(buf, cap, tr(S::fail_rtc_other), r);
+            return buf;
+        }
         if (!std::strncmp(v.why, "bridge_", 7))
         {
             // Through this home's PS5Upload (docs/ROUTES.md §6): what went wrong, plainly.

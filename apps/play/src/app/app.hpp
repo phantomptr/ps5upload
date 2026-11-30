@@ -249,9 +249,7 @@ class App
     void input_confirm(std::uint32_t p) noexcept;
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
-    // home: the name of this home's PS5Upload that plays rooms over the internet (nullptr: none found)
-    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k,
-                   const char *home = nullptr) noexcept;
+    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
