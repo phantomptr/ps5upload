@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **USB Ethernet adapter: back to 8 receive buffers, which was more reliable (#986).** 13.0.12 kept 32 buffers ready for incoming data. On a 10G adapter the buffers then never ran out, but uploads were no faster, and more of them stopped part way through the adapter and finished over the PS5's own port. The driver keeps 8 again, as in 13.0.11. The new figures in the bug report stay. Send the helper again after updating. Not tested on a PS5 with an adapter.
+
 ## 13.0.12
 
 - **The Docker web UI also opens as a secure https page, so controllers, the microphone and Play's video work from a phone or another computer.** Over plain `http://<IP>:19113/`, browsers on other devices turn those off, so a controller did nothing. The engine now also answers on `https://<same address>:19114/` with a certificate it makes for itself. Your browser warns about that certificate once: check that its fingerprint matches the one in Settings › Secure connection, then continue. Settings › Secure connection on the plain page links to the secure one. Plain http keeps working for the PS5 and the desktop app. A standalone engine turns it on with `PS5UPLOAD_HTTPS=1`; `PS5UPLOAD_HTTPS_PORT` picks another port.

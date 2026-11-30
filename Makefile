@@ -1577,7 +1577,7 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest $(PAYLOAD_DIR)/tests/usbnet_vendor_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/vendor.c $(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest
-	@echo "✓ the adapter's receive depth: every transfer pending, and back toward eight if the console refuses more (#986)"
+	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more (#986)"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
