@@ -105,6 +105,7 @@ fn settings_body() -> SettingsBody {
 async fn an_internet_guest_joins_over_webrtc_plays_and_gets_the_picture() {
     let _turn = PARTY_TESTS.lock().await;
     let _live_turn = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    let _router_turn = crate::join_net::rtc::ROUTER_TURN.lock().await;
     let hub = FakeHub::start().await;
     let igd = crate::join_net::nat::tests::FakeIgd::start("198.51.100.7").await;
     *crate::join_net::rtc::TEST_NAT.lock().unwrap() = Some(crate::join_net::nat::Search {
