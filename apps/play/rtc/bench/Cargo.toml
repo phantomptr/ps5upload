@@ -1,0 +1,11 @@
+# AES-GCM and ChaCha20-Poly1305 throughput, with the RustCrypto versions dimpl 0.9 uses.
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "ps5rtc-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }

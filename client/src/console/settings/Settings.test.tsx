@@ -252,8 +252,9 @@ describe("settings", () => {
     expect(startSection(null, true)).toBeNull();
   });
 
-  // #1017: a copy from a share was read, then written, then read: the read-ahead is opt-in.
-  it("faster_copy_from_shares_is_a_switch_off_by_default_and_only_with_a_helper_that_has_it", () => {
+  // #1017: a copy from a share was read, then written, then read. The helper now reads several parts
+  // at once by default; the switch (shown as the helper reports it) turns that off.
+  it("faster_copy_from_shares_is_a_switch_only_with_a_helper_that_has_it", () => {
     // An older helper sends no smb_read_ahead: no switch.
     const old = elements(SettingsView(base({ onToggleReadAhead: vi.fn() })));
     expect(old.some((e) => e.props.action === "smb-read-ahead")).toBe(false);
@@ -265,7 +266,8 @@ describe("settings", () => {
     expect(sw?.props.on).toBe(false);
     expect(sw?.props.label).toBe(t("cw_settings_smb_read_ahead"));
     expect(sw?.props.note).toBe(t("cw_settings_smb_read_ahead_note"));
-    expect(t("cw_settings_smb_read_ahead")).toContain("experimental");
+    expect(t("cw_settings_smb_read_ahead")).not.toContain("experimental");
+    expect(t("cw_settings_smb_read_ahead_note")).toContain("On by default");
     (sw?.props.onClick as () => void)();
     expect(onToggleReadAhead).toHaveBeenCalled();
 

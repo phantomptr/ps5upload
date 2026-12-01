@@ -7,8 +7,9 @@
 // kOpenFor at a stretch), the app sends nothing but `host`, its answers and `leave`, and the hub's
 // pings keep it; the link closes when the screen goes or the time is up.
 //
-// This is the app's only connection to the hub (net::HubLink). Playing an internet invite never
-// opens another: this home's PS5Upload talks to the hub for the bridge (docs/ROUTES.md §6).
+// This is the app's only long-lived connection to the hub (net::HubLink). Playing over the
+// internet opens a second one for the introduction only (app/guest_rtc.cpp), or, through the
+// bridge, this home's PS5Upload talks to the hub (docs/ROUTES.md §6).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../core/invite.hpp"
@@ -27,6 +28,11 @@ class WaitingRoom
   public:
     static constexpr std::uint64_t kOpenForUs = 5ull * 60 * 1000000; // per stretch
     static constexpr const char *kHubUrl = "wss://hub.phantomptr.com/ws";
+    // The hub it uses (the app's own internet way signals through the same one).
+    const char *url() const noexcept
+    {
+        return url_;
+    }
     static constexpr const char *kPage = "https://ps5upload.phantomptr.com/join/";
 
     struct View

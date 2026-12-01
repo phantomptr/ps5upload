@@ -475,7 +475,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     "Choose the folder that holds your games",
   );
   async function addFolder() {
-    const path = await pickPath({ mode: "folder", title: pickFolderTitle });
+    const path = await pickPath({ purpose: "sources", mode: "folder", title: pickFolderTitle });
     if (path) await addCollectionRoot(path);
   }
   /** "Add a folder", with a ▾ for a folder on a saved server (NAS, FTP, SFTP, WebDAV). The
@@ -483,6 +483,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
    *  until the Collection already had a folder (#534). */
   const addFolderButton = (primary: boolean) => (
     <BrowseButton
+      purpose="sources"
       mode="folder"
       remote
       primary={primary}

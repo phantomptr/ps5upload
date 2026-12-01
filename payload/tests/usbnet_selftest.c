@@ -60,6 +60,21 @@ static void test_helper_parts(void) {
     check(usbnet_supported(0x0bda, 0x815a) == USBNET_CHIP_8159, "0bda:815a is the RTL8159");
     check(usbnet_supported(0x0bda, 0x8153) == USBNET_CHIP_NONE, "the gigabit RTL8153 is not driven");
     check(usbnet_supported(0x2357, 0x8156) == USBNET_CHIP_NONE, "an OEM vendor ID is not guessed at");
+    /* An adapter found but not driven is named, so the status does not read "no adapter". */
+    check(usbnet_unsupported_why(0x0bda, 0x8156) == NULL && usbnet_unsupported_why(0x0bda, 0x815a) == NULL,
+          "a supported adapter is not called unsupported");
+    check(usbnet_unsupported_why(0x0bda, 0x8153) && strstr(usbnet_unsupported_why(0x0bda, 0x8153), "RTL8153"),
+          "0bda:8153: found, named a gigabit RTL8153");
+    check(usbnet_unsupported_why(0x0bda, 0x8152) && strstr(usbnet_unsupported_why(0x0bda, 0x8152), "RTL8152"),
+          "0bda:8152: found, named an RTL8152");
+    check(usbnet_unsupported_why(0x17ef, 0x721e) && strstr(usbnet_unsupported_why(0x17ef, 0x721e), "maker's own USB ID") &&
+              usbnet_unsupported_why(0x2357, 0x0601) && usbnet_unsupported_why(0x20f4, 0xe02c) &&
+              usbnet_unsupported_why(0x0b05, 0x1d91),
+          "a Realtek-based adapter under its maker's own ID (Linux r8152's table): found, not supported");
+    check(usbnet_unsupported_why(0x046d, 0xc52b) == NULL && usbnet_unsupported_why(0x2357, 0x8156) == NULL &&
+              usbnet_unsupported_why(0x0bda, 0x5411) == NULL,
+          "a keyboard receiver, an ID no driver lists, and a Realtek hub are not adapters");
+    check(strlen(usbnet_unsupported_why(0x17ef, 0x721e)) + 11 < 160, "the reason fits the status's error field");
     check(usbnet_chip_max_mbps(USBNET_CHIP_8157) == 5000 && !strcmp(usbnet_chip_name(USBNET_CHIP_8159), "RTL8159"),
           "names and top rates");
     check(usbnet_parse_ugen("ugen0.3", &bus, &addr) == 0 && bus == 0 && addr == 3, "ugen0.3");
@@ -104,6 +119,19 @@ static void test_descriptors(void) {
     check(rtl_parse_config(captured_vendor_hs, sizeof captured_vendor_hs - 1, 0, 0, &iface) != 0, "a cut descriptor is refused");
     check(rtl_identify_target(&dev, 0x7410, &chip) == 0 && chip == RTL_8156B, "8156 + version 0x7410: RTL8156B");
     check(rtl_identify_target(&dev, 0x7030, &chip) != 0, "the first RTL8156 (0x7030) is not driven");
+    /* The RTL8156B, BG and BL: every value Linux's r8152 and Realtek's own driver take for the
+     * RTL8156B's path (RTL_VER_12, 13, 15) is driven. */
+    check(rtl_identify_target(&dev, 0x7400, &chip) == 0 && chip == RTL_8156B && rtl_identify_target(&dev, 0x7420, &chip) == 0 &&
+              chip == RTL_8156B,
+          "8156 + 0x7400 / 0x7420 (the other RTL8156B revisions): RTL8156B");
+    check(rtl_identify_target(&dev, 0x7410 | 0x000f, &chip) == 0 && chip == RTL_8156B, "the version's low bits are masked off");
+    check(!strcmp(rtl_version_chip(0x7410), "RTL8156B") && !strcmp(rtl_version_chip(0x7420), "RTL8156B") &&
+              strstr(rtl_version_chip(0x7030), "first") && strstr(rtl_version_chip(0x7020), "RTL8156") &&
+              !strcmp(rtl_version_chip(0x5c20), "RTL8153") && !strcmp(rtl_version_chip(0x6400), "RTL8153C") &&
+              !strcmp(rtl_version_chip(0x1030), "RTL8157") && !strcmp(rtl_version_chip(0x2020), "RTL8159") &&
+              !strcmp(rtl_version_chip(0x4c10), "RTL8152"),
+          "a rejected adapter's chip is named from its version (r8152's table)");
+    check(rtl_version_chip(0x7440) == NULL && rtl_version_chip(0) == NULL, "a version no driver knows is not named");
     dev.pid = 0x815a;
     check(rtl_identify_target(&dev, 0x2020, &chip) == 0 && chip == RTL_8159, "815a + 0x2020: RTL8159");
     dev.pid = 0x8157;

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net.hpp"
 
+#include "rtc.hpp"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdio>
@@ -251,13 +253,68 @@ WsClient::WsClient(std::uint8_t *buf, std::size_t cap) noexcept : reader_{buf, c
 WsClient::~WsClient()
 {
     close();
+    drop_rtc();
     pthread_mutex_destroy(&send_lock_);
+}
+
+bool WsClient::is_open() const noexcept
+{
+    return use_rtc_ ? rtc_ && rtc_->state() == RtcChannel::State::open : fd_ >= 0;
+}
+
+void WsClient::drop_rtc() noexcept
+{
+    pthread_mutex_lock(&send_lock_);
+    RtcChannel *r = rtc_;
+    rtc_ = nullptr;
+    use_rtc_ = false;
+    pthread_mutex_unlock(&send_lock_);
+    delete r;
+}
+
+void WsClient::attach(RtcChannel *rtc) noexcept
+{
+    close();
+    drop_rtc();
+    pthread_mutex_lock(&send_lock_);
+    rtc_ = rtc;
+    use_rtc_ = rtc != nullptr;
+    pthread_mutex_unlock(&send_lock_);
+    reader_.reset();
+    in_at_ = in_len_ = 0;
+    err_ = "";
+}
+
+ws::Op WsClient::op() const noexcept
+{
+    return use_rtc_ && rtc_ ? rtc_->op() : reader_.op();
+}
+
+const std::uint8_t *WsClient::data() const noexcept
+{
+    return use_rtc_ && rtc_ ? rtc_->data() : reader_.data();
+}
+
+std::size_t WsClient::size() const noexcept
+{
+    return use_rtc_ && rtc_ ? rtc_->size() : reader_.size();
+}
+
+const char *WsClient::error() const noexcept
+{
+    return use_rtc_ && rtc_ && rtc_->error()[0] ? rtc_->error() : err_;
+}
+
+std::uint64_t WsClient::bytes_in() const noexcept
+{
+    return use_rtc_ && rtc_ ? rtc_->bytes_in() : bytes_in_;
 }
 
 bool WsClient::open(const char *addr, std::uint16_t port, const char *path, unsigned timeout_ms,
                     int *status, CancelFn cancel, void *cancel_arg) noexcept
 {
     close();
+    drop_rtc();
     if (status)
         *status = 0;
     std::uint32_t ip = 0;
@@ -331,6 +388,8 @@ bool WsClient::open(const char *addr, std::uint16_t port, const char *path, unsi
 
 void WsClient::close() noexcept
 {
+    if (use_rtc_ && rtc_)
+        rtc_->close(); // kept until the next attach or open: see net.hpp
     if (fd_ >= 0)
     {
         pthread_mutex_lock(&send_lock_);
@@ -346,7 +405,9 @@ bool WsClient::send(ws::Op op, const void *data, std::size_t len) noexcept
 {
     pthread_mutex_lock(&send_lock_);
     bool ok = false;
-    if (fd_ >= 0)
+    if (use_rtc_)
+        ok = rtc_ && rtc_->send(op, data, len);
+    else if (fd_ >= 0)
     {
         std::uint8_t mask[4];
         random_bytes(mask, 4);
@@ -365,6 +426,19 @@ bool WsClient::send_text(const char *s) noexcept
 void WsClient::adopt(WsClient &other) noexcept
 {
     close();
+    if (other.use_rtc_)
+    {
+        // a way over this app's own data channel: the channel itself moves (what it has read
+        // waits inside it)
+        pthread_mutex_lock(&other.send_lock_);
+        RtcChannel *r = other.rtc_;
+        other.rtc_ = nullptr;
+        other.use_rtc_ = false;
+        pthread_mutex_unlock(&other.send_lock_);
+        attach(r);
+        return;
+    }
+    drop_rtc();
     const std::size_t rest = other.in_len_ > other.in_at_ ? other.in_len_ - other.in_at_ : 0;
     std::memcpy(in_, other.in_ + other.in_at_, rest);
     in_at_ = 0;
@@ -384,6 +458,18 @@ void WsClient::adopt(WsClient &other) noexcept
 
 WsClient::Got WsClient::next(unsigned timeout_ms) noexcept
 {
+    if (use_rtc_)
+    {
+        if (!rtc_)
+            return Got::closed;
+        switch (rtc_->next(timeout_ms))
+        {
+        case RtcChannel::Got::message: return Got::message;
+        case RtcChannel::Got::timeout: return Got::timeout;
+        case RtcChannel::Got::closed: break;
+        }
+        return Got::closed;
+    }
     const std::uint64_t until = now_us() + timeout_ms * 1000ull;
     for (;;)
     {

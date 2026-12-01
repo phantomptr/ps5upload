@@ -34,6 +34,8 @@ export interface AddSourcesProps {
   onRemote: (path: string, isDir: boolean) => void;
   /** The folder picked for "Add games from a folder…": the screen finds the games in it. */
   onScanFolder: (folder: string) => void;
+  /** What the picks are for: each screen keeps its own last folder (#1040). */
+  purpose?: PickPathOptions["purpose"];
   /** The file dialog's types; all files when absent. */
   fileFilters?: PickPathOptions["filters"];
   disabled?: boolean;
@@ -80,6 +82,7 @@ export function AddSources(p: AddSourcesProps) {
           ? tr("add_sources_pick_folders", undefined, "Choose one or more folders")
           : tr("add_sources_pick_files", undefined, "Choose one or more files"),
       filters: mode === "file" ? p.fileFilters : undefined,
+      purpose: p.purpose,
     }), [] as string[], report);
     if (!picked.length) return;
     if (mode === "folder") p.onFolders(picked);
@@ -92,6 +95,7 @@ export function AddSources(p: AddSourcesProps) {
         pickPath({
           mode: "folder",
           title: tr("batch_scan_pick", undefined, "Choose the folder that holds your games"),
+          purpose: p.purpose,
         }),
       null,
       report,

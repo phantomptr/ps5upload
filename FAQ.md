@@ -781,6 +781,15 @@ else owns, the engine names the folder, its own UID:GID and the folder's owner. 
 in the compose file to the folder's owner (`ls -ln` shows the numbers), or run
 `chown -R 65532:65532 <host folder>`. `PS5UPLOAD_DATA_DIR` does not fix this.
 
+**Q: Docker says "Read-only file system" (os error 30) when I make a package or image.**
+The package is written into the Output folder, or next to the source when that is chosen, and
+that folder is mounted into the container read-only. Folder permissions on the host don't change
+this: a read-only mount (`:ro` in the compose file, or Access Mode **Read Only** on Unraid) can't
+be written by anyone in the container. The error names the exact file. Either mount that folder
+read-write (drop `:ro`, or set it to Read/Write), or leave the game folders read-only and choose
+an Output folder the container can write, such as `/data/Downloads/fpkgs` (the default) or another
+folder you mount read-write. Reading the source never needs write access.
+
 **Q: I added consoles in the web UI on one computer. Why doesn't another computer see them?**
 Since 7.4.2 it does: the web UI keeps your consoles (names, addresses, order, notes and Wake
 keys) in the container's `/data`, so every browser that opens it sees the same list, and a change
@@ -1749,10 +1758,23 @@ and every transfer afterwards goes over the direct cable.
 
 **Q: Can I use a USB 2.5G, 5G or 10G network adapter on the PS5 for faster transfers?**
 
-Yes, as an experiment (13.0.0). The adapter needs a Realtek RTL8156B (2.5G), RTL8157 (5G) or RTL8159 (10G)
-chip with Realtek's own USB ID (`0bda:8156`, `0bda:8157`, `0bda:815a`); the first RTL8156 (without
-the B) and gigabit RTL8153 adapters are not supported. Plug it into the PS5, connect it to the same
-network as your computer, and leave the PS5's own network as it is.
+Yes, as an experiment (13.0.0). Plug it into the PS5, connect it to the same network as your
+computer, and leave the PS5's own network as it is.
+
+Supported adapters, by the chip inside (the box or the shop page usually names it):
+
+| Chip | Speed | USB ID |
+| --- | --- | --- |
+| Realtek RTL8156B, RTL8156BG, RTL8156BL | 2.5G | `0bda:8156` |
+| Realtek RTL8157 | 5G | `0bda:8157` |
+| Realtek RTL8159 | 10G | `0bda:815a` |
+
+Not supported: the first RTL8156 (without the B), gigabit and 100M chips (RTL8153, RTL8152), and
+adapters of other chip makers. An adapter with a supported chip but its maker's own USB ID (not
+`0bda:…`) is not driven yet either. When the PS5 finds an adapter it can't use, **Settings › This
+PS5 › USB Ethernet adapter** says so and names the chip (or the USB ID) under **Details**; with no
+adapter found, it lists the other USB devices' IDs. Send us that line if your adapter is not
+listed here.
 
 - The helper starts the adapter by itself and gets it an address from your router (or a fixed one
   you set in **Settings › This PS5 › USB Ethernet adapter**, for a switch with no router).
@@ -3997,8 +4019,8 @@ order:
 
 **One open side is enough.** A friend who joins with the PS5Upload app (or PS5Upload Play through
 the PS5Upload on their own network) has their router asked for a port too (13.0.8), so they can
-reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser
-can't do that part: a web page isn't allowed to ask the router.
+reach you even when your router is strict, as long as theirs has UPnP on. A friend in a browser,
+or PS5Upload Play on its own, can't do that part: only PS5Upload asks the router.
 
 **When both sides are strict**, nothing above gets through. Tailscale does: you run the Tailscale
 app on the computer that hosts, your friend runs it on the device that joins, both in one
@@ -4089,11 +4111,23 @@ with …**. Otherwise **Join a friend's game** lists **Your friends' rooms**, **
 sort, △ opens the filters, □ opens a room's details. Then type a name (and a password, on the
 keyboard, if the room has one), wait while the host lets you in, and play.
 
-What it needs: your friend has PS5Upload open with a Play Room, and you're on the same network, on
-Tailscale (with the helper running on your PS5), or have their invite on your phone (see "What's
-the easiest way for a friend to join?"). A friend somewhere else over the internet is played
-through a PS5Upload (13.0.0 or newer) open on a computer at your home, with **PS5Upload Play can
-find this computer** on; without one, it says what to turn on.
+What it needs: your friend has PS5Upload open with a Play Room. You can be on the same network, on
+Tailscale (with the helper running on your PS5), or anywhere on the internet: PS5Upload Play joins
+a friend's room over the internet by itself (13.0.15; see "Do I need PS5Upload to join a room from
+my PS5?").
+
+**Q: Do I need PS5Upload to join a room from my PS5?**
+No (13.0.15). PS5Upload Play joins Public rooms, your friends' rooms, internet invites and Play
+again over the internet by itself: the rooms show **Works from here**. Only the person hosting
+needs PS5Upload.
+
+The one exception is a network that won't let a direct connection through on either side (both
+routers strict, or a network that blocks the kind of connection games use). Then the PS5 says it
+couldn't connect, and two things get through: PS5Upload open on a computer or phone on your home
+network (with **PS5Upload Play can find this computer** on in Settings › App › Play Room), which
+plays it for your PS5 and can open a port on your router, or Tailscale. PS5Upload Play tries that
+PS5Upload by itself when one is there. Nothing is ever relayed through a server: the game goes
+straight between your PS5 and your friend's computer.
 
 **Q: Can I host my Play Room from my PS5 with PS5Upload Play?**
 Yes, once it's paired (see "How does PS5Upload Play pair with PS5Upload?"). Start Remote Play in

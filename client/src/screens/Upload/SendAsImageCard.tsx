@@ -45,10 +45,11 @@ export function SendAsImageCard({
     try {
       const picked = !isTauriEnv()
         ? await pickLocalPath({
+            purpose: "workshop-output",
             mode: "folder",
             title: tr("fpkg.pickOutputHost", undefined, "Choose an output folder on the engine host"),
           })
-        : await pickPath({ mode: "folder", title: tr("fpkg.pickOutput", undefined, "Choose an output folder") });
+        : await pickPath({ purpose: "workshop-output", mode: "folder", title: tr("fpkg.pickOutput", undefined, "Choose an output folder") });
       if (picked) setOutputDir(picked);
     } catch {
       // Closed, or no picker here: the folder stays as it was.

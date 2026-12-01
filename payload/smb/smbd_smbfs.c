@@ -1,10 +1,12 @@
-/* xfs_t over libsmb2's synchronous API. One context per connection, used by one thread at a time.
+/* xfs_t over libsmb2's synchronous API, plus its asynchronous READ for a copy's window (#1017). One
+ * context per connection, used by one thread at a time.
  *
  * libsmb2 keeps one process-wide list of live contexts (init.c active_contexts), changed only by
  * smb2_init_context and smb2_destroy_context: those two are serialized here. Everything else
  * touches only its own context, so connections on different threads run in parallel. */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +20,10 @@
 #include <smb2/libsmb2-raw.h>
 #include <smb2/libsmb2-share-enum.h>
 #include <smb2/smb2-errors.h>
+/* The context's credits, whether the server takes multi-credit (large) reads, and the requests not
+ * yet sent: the window (s_read_start) must not ask for more than the server granted, which the
+ * public API does not tell. The vendored library is pinned (third_party/libsmb2/README.md). */
+#include <libsmb2-private.h>
 
 #include "smbd_fs.h"
 
@@ -26,13 +32,23 @@ static pthread_mutex_t g_lib_mu = PTHREAD_MUTEX_INITIALIZER;
 /* libsmb2 keeps the last NT status it saw until another error replaces it, and a failed compound
  * (unlink, rename) reports the CLOSE's errno, not the CREATE's: the status is the only reliable
  * account of what the server said. It is cleared before every call so it never describes an
- * earlier one. (A library function without a public declaration: libsmb2-private.h.) */
-void smb2_set_nterror(struct smb2_context *smb2, int nterror, const char *error_string, ...);
+ * earlier one. */
 #define FRESH(ctx) smb2_set_nterror((ctx), 0, "%s", "")
 
-typedef struct {
+/* A window read on its way (#1017). Freed by its callback, which libsmb2 always calls: with the
+ * answer, a timeout, or SMB2_STATUS_SHUTDOWN when the context is destroyed. `r` is NULL once the
+ * read was given up (the connection failed): the callback then only frees it. */
+typedef struct sread {
+    struct sread *next;
+    struct smbfs *s;
+    xread_t *r;
+} sread_t;
+
+typedef struct smbfs {
     struct smb2_context *ctx;
     smbconn_t conn;
+    sread_t *reads;     /* window reads on their way */
+    unsigned completed; /* window reads done so far (read_wait) */
 } smbfs_t;
 
 typedef struct {
@@ -331,10 +347,24 @@ static long long s_pwrite(xfs_t *fs, void *fh, const void *buf, size_t n, uint64
     return rc < 0 ? map_rc(SFS(fs)->ctx, rc) : rc;
 }
 
+static void s_noop_cb(struct smb2_context *ctx, int status, void *data, void *priv) {
+    (void)ctx;
+    (void)status;
+    (void)data;
+    (void)priv;
+}
+
 static int s_close(xfs_t *fs, void *fh) {
     int rc;
     if (!fh) return 0;
     if (!SFS(fs)->ctx) return XE_DISCONNECTED;
+    /* A connection that is already closed (a failed window, #1017) cannot answer: the CLOSE is
+     * only queued, and libsmb2 frees the handle when the context goes (s_reconnect, smbfs_close)
+     * instead of a synchronous close waiting out the timeout for nothing. */
+    if (smb2_get_fd(SFS(fs)->ctx) < 0) {
+        (void)smb2_close_async(SFS(fs)->ctx, fh, s_noop_cb, NULL);
+        return XE_DISCONNECTED;
+    }
     FRESH(SFS(fs)->ctx);
     rc = smb2_close(SFS(fs)->ctx, fh);
     return rc < 0 ? map_rc(SFS(fs)->ctx, rc) : 0;
@@ -413,9 +443,143 @@ static int s_free_space(xfs_t *fs, const char *path, uint64_t *out) {
     return 0;
 }
 
+/* ---- the window: several reads in flight on this connection (#1017) ---- */
+
+/* One window read: 16 credits of 64 KiB. Eight in flight (COPY_WIN_BLOCKS) is 8 MiB on its way,
+ * enough to keep a gigabit line busy across a round trip and the server's own disk. */
+#define WIN_READ (1024u * 1024u)
+
+/* The window's reads are given up: each is done with XE_DISCONNECTED and forgotten. Only called
+ * once nothing can land in their buffers any more (the socket is closed, or the context is about
+ * to go); libsmb2 still calls each one's callback later, which then only frees it. */
+static void give_up_reads(smbfs_t *s) {
+    sread_t *q = s->reads;
+    while (q) {
+        sread_t *nx = q->next;
+        q->r->got = XE_DISCONNECTED;
+        q->r->done = 1;
+        q->r = NULL;
+        q->next = NULL;
+        s->completed++;
+        q = nx;
+    }
+    s->reads = NULL;
+}
+
+/* A read's failure, from the status libsmb2 kept for it. */
+static int read_err(struct smb2_context *ctx, int status) {
+    uint32_t nt = (uint32_t)smb2_get_nterror(ctx);
+    int e;
+    if (nt == SMB2_STATUS_SHUTDOWN || smb2_get_fd(ctx) < 0) return XE_DISCONNECTED;
+    if (nt && (e = map_nt(nt)) != 0) return e;
+    return map_rc(ctx, status == -1 ? -EIO : status);
+}
+
+static void s_read_cb(struct smb2_context *ctx, int status, void *data, void *priv) {
+    sread_t *q = priv, **pp;
+    (void)data;
+    if (q->r) {
+        q->r->got = status >= 0 ? status : read_err(ctx, status);
+        q->r->done = 1;
+        for (pp = &q->s->reads; *pp; pp = &(*pp)->next) {
+            if (*pp == q) {
+                *pp = q->next;
+                break;
+            }
+        }
+        q->s->completed++;
+    }
+    free(q);
+}
+
+/* A server that takes multi-credit reads (SMB 2.1 and later with large MTU): blocks of WIN_READ, or
+ * of its own largest read when that is smaller. One that does not (SMB 2.0.2: 64 KiB per request)
+ * gets no window and is read one chunk at a time, as before. */
+static size_t s_read_window(xfs_t *fs) {
+    smbfs_t *s = SFS(fs);
+    size_t bs;
+    if (!s->ctx || !s->ctx->supports_multi_credit) return 0;
+    bs = s->ctx->max_read_size;
+    if (bs > WIN_READ) bs = WIN_READ;
+    return bs & ~(size_t)0xffff;
+}
+
+/* The credits the requests waiting in libsmb2's queue will take when they go out (a request is
+ * sent at once while the server's credits last, then waits there). */
+static int unsent_credits(struct smb2_context *ctx) {
+    struct smb2_pdu *p, *q;
+    int n = 0;
+    for (p = ctx->outqueue; p; p = p->next)
+        for (q = p; q; q = q->next_compound) n += q->header.credit_charge ? q->header.credit_charge : 1;
+    return n;
+}
+
+static int s_read_start(xfs_t *fs, void *fh, xread_t *r) {
+    smbfs_t *s = SFS(fs);
+    struct smb2_context *ctx = s->ctx;
+    sread_t *q;
+    uint32_t len;
+    int need, avail, rc;
+    if (!ctx || smb2_get_fd(ctx) < 0) return XE_DISCONNECTED;
+    if (!r->len) return XE_IO;
+    len = r->len > ctx->max_read_size ? ctx->max_read_size : (uint32_t)r->len;
+    if (!ctx->supports_multi_credit && len > 65536u) len = 65536u;
+    /* Never more than the server granted: libsmb2 would cut a request to the credits it knows of
+     * when it is queued, down to nothing at all, and an empty answer reads as the file's end. */
+    need = (int)((len - 1u) / 65536u + 1u);
+    avail = ctx->credits - unsent_credits(ctx);
+    if (avail < need) {
+        if (s->reads) return 1; /* the answers on their way bring more */
+        if (avail < 1) return XE_IO;
+        len = (uint32_t)avail * 65536u; /* fewer bytes: the window asks for the rest next */
+    }
+    q = calloc(1, sizeof *q);
+    if (!q) return XE_NOMEM;
+    q->s = s;
+    q->r = r;
+    FRESH(ctx);
+    rc = smb2_pread_async(ctx, fh, r->buf, len, r->off, s_read_cb, q);
+    if (rc < 0) {
+        free(q);
+        return map_rc(ctx, rc);
+    }
+    q->next = s->reads;
+    s->reads = q;
+    return 0;
+}
+
+static int s_read_wait(xfs_t *fs) {
+    smbfs_t *s = SFS(fs);
+    unsigned seen = s->completed;
+    while (s->reads && s->completed == seen) {
+        struct pollfd p;
+        int rc;
+        memset(&p, 0, sizeof p);
+        p.fd = smb2_get_fd(s->ctx);
+        if (p.fd < 0) goto failed;
+        p.events = (short)smb2_which_events(s->ctx);
+        rc = poll(&p, 1, 1000);
+        if (rc < 0 && errno != EINTR) goto failed;
+        if (rc > 0 && p.revents) {
+            if (smb2_service(s->ctx, p.revents) < 0) goto failed;
+        } else {
+            smb2_timeout_pdus(s->ctx); /* a read that never comes back ends as XE_TIMEOUT */
+        }
+    }
+    return 0;
+failed:
+    /* Closed first, so no answer can land in a window buffer again; then every read is given up.
+     * The handles of this connection are dead (s_close only queues their CLOSE). */
+    smb2_close_context(s->ctx);
+    give_up_reads(s);
+    return XE_DISCONNECTED;
+}
+
 static int s_reconnect(xfs_t *fs) {
     smbfs_t *s = SFS(fs);
     int err = 0;
+    if (s->ctx) smb2_close_context(s->ctx);
+    give_up_reads(s);
     ctx_free(s->ctx);
     s->ctx = connect_share(&s->conn, s->conn.share, &err, NULL, 0);
     return s->ctx ? 0 : err;
@@ -431,9 +595,19 @@ static size_t s_chunk(xfs_t *fs) {
     return r ? r : w;
 }
 
+/* The CLOSE of a file that was only read goes out now and its answer is taken by whatever call
+ * waits next (the next file's open): one round trip less per file in a folder of small files.
+ * libsmb2 frees the handle when the answer comes, or when the context goes. */
+static void s_close_read(xfs_t *fs, void *fh) {
+    smbfs_t *s = SFS(fs);
+    if (!fh || !s->ctx) return;
+    if (smb2_close_async(s->ctx, fh, s_noop_cb, NULL) < 0) (void)s_close(fs, fh);
+}
+
 static const xfs_ops_t k_smb_ops = {
     s_stat, s_opendir, s_readdir, s_closedir, s_mkdir, s_open_read, s_open_write, s_pread, s_pwrite, s_close,
-    s_rename, s_unlink, s_rmdir, s_free_space, s_reconnect, s_chunk,
+    s_rename, s_unlink, s_rmdir, s_free_space, s_reconnect, s_chunk, s_read_window, s_read_start, s_read_wait,
+    s_close_read,
 };
 
 int smbfs_open(xfs_t *fs, const smbconn_t *c, char *detail, size_t detail_cap) {
@@ -457,7 +631,10 @@ void smbfs_close(xfs_t *fs) {
     smbfs_t *s = fs->impl ? SFS(fs) : NULL;
     if (!s) return;
     if (s->ctx) {
-        (void)smb2_disconnect_share(s->ctx);
+        /* a connection a failed window closed has nothing to sign off from */
+        if (smb2_get_fd(s->ctx) >= 0 && !s->reads) (void)smb2_disconnect_share(s->ctx);
+        smb2_close_context(s->ctx);
+        give_up_reads(s);
         ctx_free(s->ctx);
     }
     smbconn_clear(&s->conn);

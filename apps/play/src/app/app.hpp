@@ -94,6 +94,8 @@ class App
     {
         fake_ = f;
         screen_ = s;
+        sel_ = 0;
+        depth_ = 0;
         kept_ = stay::Kept{};
         kept_lost_us_ = 0;
         dirty_ = true;
@@ -155,6 +157,15 @@ class App
     void fake_press(std::uint32_t pressed, std::uint64_t now) noexcept
     {
         on_input(pressed, 0, now);
+    }
+    // For screenshots and their checks: where the cursor is.
+    Screen fake_screen() const noexcept
+    {
+        return screen_;
+    }
+    int fake_sel() const noexcept
+    {
+        return sel_;
     }
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
@@ -240,6 +251,8 @@ class App
     void input_details(std::uint32_t p) noexcept;
     void input_filter(std::uint32_t p) noexcept;
     void back_from_filter() noexcept;
+    // back() landed on home or the Join list: the cursor goes to the row `was` (kept there).
+    void settle_back(const stay::Kept &was) noexcept;
     void input_keyboard(std::uint32_t p, std::uint32_t held) noexcept;
     void input_notice(std::uint32_t p) noexcept;
     void input_thanks(std::uint32_t p) noexcept;
@@ -249,9 +262,7 @@ class App
     void input_confirm(std::uint32_t p) noexcept;
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
-    // home: the name of this home's PS5Upload that plays rooms over the internet (nullptr: none found)
-    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k,
-                   const char *home = nullptr) noexcept;
+    void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
@@ -421,6 +432,8 @@ class App
     Companion *host_ = nullptr;
     Screen screen_ = Screen::home;
     Screen stack_[8];
+    // The row the cursor was on (kept_) on each screen in stack_, to come back to it (back()).
+    stay::Kept stack_kept_[8];
     int depth_ = 0;
     int sel_ = 0;
     // The row the cursor is on in a list the network changes under it (home, the computers, the
@@ -632,8 +645,9 @@ class App
     void save_friends() noexcept;
     JoinExtras default_extras() const noexcept;
     // Starts the guest. `ways`: the ways a handed join already has (the invite's or the remembered
-    // host's address, and the bridge last); null: start()'s address. Discovery adds the engine's
-    // other addresses either way, unless the join goes only through this home's PS5Upload.
+    // host's address, then the app's own internet way and the bridge last); null: start()'s
+    // address. Discovery adds the engine's other addresses either way, unless the join goes only
+    // over the internet.
     void start_join_how(const char *code, const JoinExtras &x, const route::Candidate *ways = nullptr,
                         int n_ways = 0) noexcept;
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.

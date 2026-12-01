@@ -307,13 +307,13 @@ Door door_for(const Doors &d, bool picked_watch) noexcept
     return picked_watch && d.watch ? Door::watch : d.first;
 }
 
-Reach reach_of(const Card &c, bool home_engine) noexcept
+Reach reach_of(const Card &c) noexcept
 {
     switch (c.group)
     {
     case Group::nearby: return Reach::here;
     case Group::friends:
-    case Group::pub: return internet_reach(home_engine);
+    case Group::pub: return internet_reach();
     case Group::shared: return Reach::unknown;
     }
     return Reach::unknown;

@@ -115,21 +115,13 @@ std::uint32_t bar_colour(int bars) noexcept
 }
 
 // The words and colour for how this PS5 reaches a room (rooms::Reach); false: nothing to say.
-bool reach_text(rooms::Reach r, const char *home, char *out, std::size_t cap, std::uint32_t *colour) noexcept
+bool reach_text(rooms::Reach r, char *out, std::size_t cap, std::uint32_t *colour) noexcept
 {
     switch (r)
     {
     case rooms::Reach::here:
         std::snprintf(out, cap, "%s", tr(S::reach_here));
         *colour = col::good;
-        return true;
-    case rooms::Reach::through:
-        std::snprintf(out, cap, tr(S::reach_through), home && *home ? home : "PS5Upload");
-        *colour = col::muted;
-        return true;
-    case rooms::Reach::home:
-        std::snprintf(out, cap, "%s", tr(S::reach_home));
-        *colour = col::warn;
         return true;
     case rooms::Reach::unknown: break;
     }
@@ -681,34 +673,37 @@ void App::join_card(const rooms::Card &k, const char *password, bool watch) noex
         start_join_how("", x);
         return;
     }
-    // A room on the hub (public, or a friend's): this home's PS5Upload knocks on its lobby and
-    // plays it (no WebRTC in the app yet). Without one: say what is needed (the fallback rule).
+    // A room on the hub (public, or a friend's): this app knocks on its lobby and plays it over
+    // the internet itself (app/guest_rtc.cpp); this home's PS5Upload, when there is one, is the
+    // fallback for a network the app's own way can't cross (docs/ROUTES.md).
     char own[64] = {};
     std::uint16_t own_port = 0;
-    if (!own_ps5upload(own, sizeof own, &own_port))
-    {
-        std::snprintf(note_, sizeof note_, "%s", tr(S::rooms_need_home));
-        note_until_ = net::now_us() + 10000000;
-        platform::blip(platform::Blip::bad);
-        log("app: a room over the internet, and no PS5Upload on this network to play it through");
-        return;
-    }
+    const bool can_bridge = own_ps5upload(own, sizeof own, &own_port);
     std::snprintf(x.via, sizeof x.via, "%s", k.group == rooms::Group::friends ? "friends" : "rooms");
-    route::Candidate way;
-    way.kind = route::Kind::internet;
-    way.way = route::Way::bridge;
-    way.lobby = true;
-    std::snprintf(way.addr, sizeof way.addr, "%s", own);
-    way.port = own_port;
-    std::snprintf(way.room, sizeof way.room, "%s", k.room);
-    std::snprintf(addr_, sizeof addr_, "%s", own);
-    port_ = own_port;
+    route::Candidate ways[2];
+    int n_ways = 0;
+    if (route_rtc(k.room, "", true, ways[n_ways]))
+        ++n_ways;
+    if (can_bridge)
+    {
+        route::Candidate &way = ways[n_ways++];
+        way = route::Candidate{};
+        way.kind = route::Kind::internet;
+        way.way = route::Way::bridge;
+        way.lobby = true;
+        std::snprintf(way.addr, sizeof way.addr, "%s", own);
+        way.port = own_port;
+        std::snprintf(way.room, sizeof way.room, "%s", k.room);
+    }
+    std::snprintf(addr_, sizeof addr_, "%s", can_bridge ? own : "");
+    port_ = can_bridge ? own_port : 0;
     std::snprintf(engine_name_, sizeof engine_name_, "%s", k.host);
     join_id_[0] = 0;
     target_ = JoinTarget{};
     std::snprintf(target_.name, sizeof target_.name, "%s", k.host);
     x.remember = true;
-    start_join_how("", x, &way, 1);
+    log("app: a room over the internet, from this PS5%s", can_bridge ? " (this home's PS5Upload as the fallback)" : "");
+    start_join_how("", x, ways, n_ways);
 }
 
 void App::input_rooms(std::uint32_t p) noexcept
@@ -821,7 +816,7 @@ void App::input_rooms(std::uint32_t p) noexcept
     }
 }
 
-void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k, const char *home) noexcept
+void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept
 {
     // What ✕ does here: a seat, or watching (the person's pick on this card, or by itself when
     // the seats are full and a place to watch is free).
@@ -905,7 +900,7 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
     char reach[120];
     std::uint32_t reach_col = col::muted;
     int title_w = w - rw - 64;
-    if (reach_text(rooms::reach_of(k, home != nullptr), home, reach, sizeof reach, &reach_col))
+    if (reach_text(rooms::reach_of(k), reach, sizeof reach, &reach_col))
     {
         int bw = Canvas::text_width(Font::small, reach);
         bw = bw > 460 ? 460 : bw;
@@ -940,10 +935,6 @@ void App::draw_rooms(Canvas &c) noexcept
     c.button(Canvas::Glyph::r1, x, kTop + 6, 40);
     if (filter_.any())
         c.text(Font::small, 1340, kTop + 16, tr(S::flt_title), col::accent);
-    // this home's PS5Upload (a computer or a phone), which plays rooms over the internet for this PS5
-    char home_addr[64] = {}, home_name[72] = {};
-    std::uint16_t home_port = 0;
-    const bool home = own_ps5upload(home_addr, sizeof home_addr, &home_port, home_name, sizeof home_name);
     JoinItem items[64];
     const int n = join_items(items, 64);
     {
@@ -989,7 +980,7 @@ void App::draw_rooms(Canvas &c) noexcept
                 c.text(Font::small, kLeft + 6, y, tr(group_label(it.c.group)), col::muted, w - 12);
                 y += 38;
             }
-            draw_card(c, kLeft, y, w, ch, sel_ == i, it.c, home ? home_name : nullptr);
+            draw_card(c, kLeft, y, w, ch, sel_ == i, it.c);
             y += ch + 14;
             continue;
         }
@@ -1052,7 +1043,7 @@ void App::draw_rooms(Canvas &c) noexcept
     {
         char what[120], chip[160];
         std::uint32_t colour = col::muted;
-        if (reach_text(rooms::internet_reach(home), home_name, what, sizeof what, &colour))
+        if (reach_text(rooms::internet_reach(), what, sizeof what, &colour))
         {
             std::snprintf(chip, sizeof chip, tr(S::reach_footer), what);
             const int cw = Canvas::text_width(Font::small, chip) + 36;
@@ -1225,8 +1216,7 @@ void App::input_filter(std::uint32_t p) noexcept
         save();
         if (!fake_.on)
             rooms_net_->refresh(sort_, filter_);
-        back();
-        back_from_filter();
+        back(); // the row Filter opened from (settle_back: back_from_filter)
         return;
     }
     if (p & pad::kSquare)
@@ -1267,9 +1257,41 @@ void App::input_filter(std::uint32_t p) noexcept
     }
 }
 
-// Back on the Join list from Filter: the cursor goes to the row it was on (with its Watch pick).
-// When the filter hid that row: the first card whose ✕ does not watch, with nothing picked, so a
-// careless ✕ never watches a stranger's room (else the first row that is not a card).
+// Back on a list from a screen opened from it: the cursor goes to the row it was on, never to row
+// 0 by default. Home: "Host from this PS5" after Host, not "Join a friend's game"; when its row
+// went (a game nearby that closed): the first of home's own rows, never a game. The Join list: as
+// from Filter.
+void App::settle_back(const stay::Kept &was) noexcept
+{
+    if (screen_ == Screen::home)
+    {
+        EasyRow easy[kEasyRows];
+        const int ne = easy_rows(easy, kEasyRows);
+        const int n = ne + 5;
+        const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
+        bool found = false;
+        // nothing kept (no press there yet): the top row, as before
+        const int fallback = was.where == static_cast<int>(Screen::home) && was.key[0] ? ne : 0;
+        sel_ = stay::back_to_row(was, static_cast<int>(Screen::home), n, fallback, key_of, &found);
+        stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, n, key_of);
+    }
+    else if (screen_ == Screen::rooms)
+    {
+        // From Filter, filter_from_ says where (and whether Watch was picked); from anywhere else
+        // (Enter a code, Details), the row kept when it opened, with nothing picked.
+        if (!filter_from_.key[0])
+        {
+            filter_from_ = was;
+            filter_from_watch_ = false;
+        }
+        back_from_filter();
+    }
+}
+
+// Back on the Join list from Filter (or another screen opened from it): the cursor goes to the
+// row it was on (with its Watch pick). When the filter hid that row: the first card whose ✕ does
+// not watch, with nothing picked, so a careless ✕ never watches a stranger's room (else the first
+// row that is not a card).
 void App::back_from_filter() noexcept
 {
     if (screen_ != Screen::rooms)

@@ -38,7 +38,8 @@
  * larger than the MTU allows; rx_csum_chip: frames whose checksum the chip had checked;
  * rx_csum_soft: frames verified in software (all of them without large packets).
  * S: "off" (the setting), "none" (no supported adapter plugged in), "paused" (rest mode), "starting",
- *    "no_link", "no_address", "ready", "failed", "unsupported". "seen" lists the other USB devices'
+ *    "no_link", "no_address", "ready", "failed", "unsupported" (an adapter found that this does not drive:
+ *    "error" names its chip, or why not). "seen" lists the other USB devices'
  *    vendor:product IDs (hubs left out), so an adapter we do not know can be named in a report. */
 #ifndef PS5UPLOAD_USBNET_H
 #define PS5UPLOAD_USBNET_H
@@ -72,6 +73,9 @@ void usbnet_current_ip(char out[16]);
 enum usbnet_chip_id { USBNET_CHIP_NONE = 0, USBNET_CHIP_8156B, USBNET_CHIP_8157, USBNET_CHIP_8159 };
 /* A vendor:product this feature drives (the chip is told apart by its revision in the daemon). */
 enum usbnet_chip_id usbnet_supported(uint16_t vid, uint16_t pid);
+/* A USB network adapter with a Realtek chip this feature does not drive (one Linux's r8152 would),
+ * as the status's error says it; NULL for anything else, a supported adapter included. */
+const char *usbnet_unsupported_why(uint16_t vid, uint16_t pid);
 const char *usbnet_chip_name(enum usbnet_chip_id chip);
 unsigned usbnet_chip_max_mbps(enum usbnet_chip_id chip);
 /* "ugen<bus>.<addr>" -> 0 with bus and addr, else -1. */

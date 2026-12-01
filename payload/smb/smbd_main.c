@@ -492,7 +492,8 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
             rc = XE_BAD_REQUEST;
             goto bad;
         }
-        /* Minion's "Faster copy from network shares" (#1017); absent (older helpers) is off. */
+        /* Minion's "Faster copy from network shares" (#1017); absent (turned off, or an older
+         * helper) is off. */
         if (sj_bool(r, n, "read_ahead", &read_ahead) < 0) {
             rc = XE_BAD_REQUEST;
             goto bad;

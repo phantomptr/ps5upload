@@ -22,6 +22,7 @@ export function LocalCheatImport({
     setSaved(null);
     try {
       const selected = await pickPath({
+        purpose: "cheats",
         mode: "file",
         title: tr("cheats_import", undefined, "Import local JSON cheat"),
         filters: [{ name: "JSON / XML", extensions: ["json", "xml"] }],

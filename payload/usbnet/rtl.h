@@ -84,6 +84,9 @@ int rtl_parse_config(const uint8_t *data, size_t len,
  * closed. */
 int rtl_identify_target(const struct rtl_usb_device *device,
     uint16_t chip_version, enum rtl_chip *out);
+/* The chip a PLA_TCR0 version names (any Realtek USB Ethernet chip Linux's r8152 knows), for
+ * saying which one was found; NULL for a version no driver knows. */
+const char *rtl_version_chip(uint16_t chip_version);
 /* Pure 8-byte USB SETUP data for the upstream read-only PLA_TCR0 version
  * request (c0 05 10 e6 00 01 04 00). Does not issue the request. Reply helper
  * requires all four bytes and extracts (little-endian word >> 16) & 0x7cf0. */

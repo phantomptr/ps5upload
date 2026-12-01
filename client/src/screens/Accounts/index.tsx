@@ -252,6 +252,7 @@ function AvatarEditor({
     // `pickPath` sends Android to the in-app real-path browser and keeps the
     // native dialog (filters and all) on desktop.
     const sel = await pickPath({
+      purpose: "accounts",
       mode: "file",
       filters: [
         {

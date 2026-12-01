@@ -307,16 +307,16 @@ void WaitingRoom::session() noexcept
                 inv.nonce[0] = 0; // a push: the screen asks first
             // The routes before answering: the phone hears at once whether this PS5 can play it.
             // An internet invite nothing direct reaches, or a Play Room (a knock on its lobby), is
-            // played through this home's PS5Upload (the bridge, docs/ROUTES.md §6) when there is one
-            // on this network.
+            // played over the internet by this app itself, with this home's PS5Upload (the bridge,
+            // docs/ROUTES.md §6) as the fallback when there is one on this network.
             const bool reach = pick_route(inv);
-            const bool bridged = !reach && (inv.room[0] || inv.lobby[0]) && bridge_.load();
-            answer(link, gid, reach || bridged, reach || bridged ? nullptr : "route");
+            const bool internet = !reach && (inv.room[0] || inv.lobby[0]);
+            answer(link, gid, reach || internet, reach || internet ? nullptr : "route");
             log("room: an invite (%s, %s)", from_tv ? "the phone in front of this TV" : "sent by a host",
-                reach     ? "reachable"
-                : bridged ? "over the internet, through this home's PS5Upload"
-                : inv.room[0] || inv.lobby[0] ? "over the internet, and no PS5Upload on this network to play it through"
-                              : "not reachable from here");
+                reach                       ? "reachable"
+                : internet && bridge_.load() ? "over the internet, this home's PS5Upload as the fallback"
+                : internet                   ? "over the internet, from this PS5"
+                                             : "not reachable from here");
             pthread_mutex_lock(&lock_);
             if (queued_ == 2)
             {

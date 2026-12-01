@@ -129,15 +129,32 @@ if [[ ! -f $br_lib ]]; then
     llvm-ar rcs "$br_lib" "${objs[@]}"
 fi
 
+# --- the WebRTC library (rtc/, Rust: str0m as a static library, docs/ROUTES.md) ---
+# x86_64-unknown-freebsd stands in for the console's target; std is rebuilt with emulated TLS (as
+# the app's C++) and immediate-abort panics, so the library needs nothing the app does not have
+# (the preflight below checks every import). Random bytes come from the app (prtc_platform_random).
+# The toolchain is pinned (docker/Dockerfile installs the same one).
+rust_toolchain=${PLAY_RUST_TOOLCHAIN:-nightly-2026-11-29}
+rtc_dir="$root/rtc"
+rtc_target="$build/rtc"
+rtc_lib="$rtc_target/x86_64-unknown-freebsd/release/libps5rtc.a"
+if [[ ! -f $rtc_lib || -n $(find "$rtc_dir/src" "$rtc_dir/Cargo.toml" "$rtc_dir/Cargo.lock" "$rtc_dir/.cargo" -newer "$rtc_lib" -print -quit) ]]; then
+    (cd "$rtc_dir" && CARGO_HOME="$deps/cargo" RUSTUP_TOOLCHAIN="$rust_toolchain" \
+        RUSTFLAGS='-Z tls-model=emulated -Z unstable-options -C panic=immediate-abort --cfg getrandom_backend="custom"' \
+        cargo build --locked -q --release --lib --target x86_64-unknown-freebsd \
+        -Z build-std=std,panic_abort -Z panic-immediate-abort --target-dir "$rtc_target" \
+        --config 'profile.release.panic="immediate-abort"')
+fi
+
 # --- the app ---
 common=(-O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti
         -fno-threadsafe-statics -fno-use-cxa-atexit -fno-math-errno -mavx2 -mfma
-        -DPLAY_PS5 "-DPLAY_VERSION=\"$version\"" -I"$opus_src/include" -I"$bearssl/inc")
+        -DPLAY_PS5 "-DPLAY_VERSION=\"$version\"" -I"$opus_src/include" -I"$bearssl/inc" -I"$rtc_dir/include")
 objs=()
 for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/ps5/*.cpp \
          "$root"/src/app/app.cpp "$root"/src/app/guest.cpp "$root"/src/app/companion.cpp "$root"/src/app/helper.cpp "$root"/src/app/log.cpp \
          "$root"/src/app/easy.cpp "$root"/src/app/waiting_room.cpp "$root"/src/app/rooms_net.cpp \
-         "$root"/src/app/guest_route.cpp "$root"/src/app/route_pick.cpp "$root"/src/app/route_ui.cpp \
+         "$root"/src/app/guest_route.cpp "$root"/src/app/guest_rtc.cpp "$root"/src/app/route_pick.cpp "$root"/src/app/route_ui.cpp \
          "$root"/src/app/rooms_ui.cpp "$root"/src/app/room_host.cpp "$root"/src/app/room_overlay.cpp "$root"/src/app/seats_app.cpp; do
     o="$build/obj/$(basename "$(dirname "$s")")_$(basename "${s%.cpp}").o"
     "${cc[@]}" -std=c++20 "${common[@]}" -c "$s" -o "$o"
@@ -173,7 +190,7 @@ bash "$root/tools/make-stub.sh" "$build/stubs/libSceAudioIn.so" libSceAudioIn.sp
 
 "$sdk/bin/prospero-lld" -T "$native/ps5-pie.ld" --eh-frame-hdr --gc-sections \
     --version-script "$native/app-symbols.map" -e _start -o "$build/llvm-pie.elf" \
-    "$build/obj/app_crt.o" "$build/obj/app_cpp_runtime.o" "${objs[@]}" "$opus_lib" "$br_lib" \
+    "$build/obj/app_crt.o" "$build/obj/app_cpp_runtime.o" "${objs[@]}" "$opus_lib" "$br_lib" "$rtc_lib" \
     "$build/libps5_kernel_api.a" "$sdk/target/lib/libc.a" \
     --as-needed "$sdk/target/lib/libkernel.so" "$sdk"/target/lib/*.so "$build/stubs/libSceVideodec2.so" \
     "$build/stubs/libSceAudioIn.so"
@@ -182,6 +199,11 @@ bash "$root/tools/make-stub.sh" "$build/stubs/libSceAudioIn.so" libSceAudioIn.sp
 raw=$(llvm-objdump -d --no-show-raw-insn "$build/llvm-pie.elf" |
     awk '/^[0-9a-f]+ <.*>:$/ {fn=$2} /[[:space:]]syscall$/ {print fn}' | sort -u | tr '\n' ' ')
 [[ -z $raw ]] || { echo "raw syscall instructions in: $raw" >&2; exit 2; }
+# Every import against what the console has for this app (libkernel, its own libc.prx, the system
+# modules it links): a missing one stops the app at start, which no computer test shows.
+python3 "$root/tools/preflight.py" "$build/llvm-pie.elf" "$sdk" "$native/runtime/api-surface.txt" \
+    "$build/stubs/libSceVideodec2.so" "$build/stubs/libSceAudioIn.so" --rust "$rtc_lib" \
+    --known "$root/tools/preflight-known.txt"
 
 "$tool" link --in "$build/llvm-pie.elf" --out "$build/eboot.elf" \
     --stub "$build/stubs/libSceVideodec2.so" --stub "$build/stubs/libSceAudioIn.so" --stub-dir "$sdk/target/lib" \

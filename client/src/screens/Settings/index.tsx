@@ -1303,6 +1303,7 @@ function BackupRestorePanel() {
       // Not the system dialog directly: on Android it answers with a content:// URI, which
       // cannot be read as a file.
       const src = await pickPath({
+        purpose: "settings",
         mode: "file",
         thisDevice: true,
         filters: [{ name: "JSON", extensions: ["json"] }],

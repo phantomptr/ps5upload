@@ -288,6 +288,7 @@ export default function AutoBackupCard({
 
   async function chooseFolder() {
     const picked = await pickPath({
+      purpose: "saves",
       mode: "folder",
       title: tr("saves_auto_pick", undefined, "Folder for automatic save backups"),
     });

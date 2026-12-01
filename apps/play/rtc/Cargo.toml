@@ -1,0 +1,53 @@
+# str0m (sans-IO WebRTC) as a static library with a small C ABI, for the PS5 app to join
+# Play Rooms over the internet by itself (one data channel, no media). Built by apps/play/Makefile.
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "ps5rtc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+# staticlib only: with an rlib beside it, rustc skips LTO and the archive keeps every unused part
+# of std (and its unwinder and backtrace imports).
+crate-type = ["staticlib"]
+
+# Standalone: not a member of the engine's workspace.
+[workspace]
+members = ["bench"]
+
+[dependencies]
+# The same versions the engine uses (engine/Cargo.lock), so a guest here and the engine agree.
+str0m = { version = "=0.25.0", default-features = false }
+dimpl = { version = "=0.9.0", default-features = false, features = ["rust-crypto"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+aes = "0.9"
+ctr = "0.10"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+# The DTLS certificate, made here in pure Rust (the engine uses rcgen on ring, which is C/asm).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
+getrandom = "0.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# opt-level 3, for the throughput numbers (the library's size is measured at "s").
+[profile.fast]
+inherits = "release"
+opt-level = 3
+
+# The computer's build for the app's host tests (apps/play/Makefile): quick to compile, still fast.
+[profile.host]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16

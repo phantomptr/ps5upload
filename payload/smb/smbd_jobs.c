@@ -26,7 +26,7 @@ typedef struct {
     char src[SMBP_PATH_MAX];
     char dst[SMBP_PATH_MAX];
     int overwrite;
-    int read_ahead; /* the copy reads ahead on a second thread (opt-in, #1017) */
+    int read_ahead; /* the copy reads ahead on a second thread (#1017; Minion's setting, on by default) */
     int err;
     char failed[SMBP_PATH_MAX];
     char detail[160];
@@ -55,7 +55,7 @@ static const char *state_name(job_state_t s) {
 static void *job_main(void *arg) {
     job_t *j = arg;
     xfs_t smb, local;
-    unsigned chunk = 0;
+    unsigned chunk = 0, win = 0;
     int rc;
     smbd_name_thread();
     localfs_init(&local);
@@ -67,11 +67,14 @@ static void *job_main(void *arg) {
         memset(&o, 0, sizeof o);
         j->dialect = smbfs_dialect(&smb);
         chunk = smb.ops->chunk ? (unsigned)smb.ops->chunk(&smb) : 0;
+        /* 0: the server takes no multi-credit reads, so no window (one read at a time) */
+        win = smb.ops->read_window && j->read_ahead ? (unsigned)smb.ops->read_window(&smb) : 0;
         o.overwrite = j->overwrite;
         o.thread_start = smbd_name_thread; /* a big file's reader thread (smbd_copy.h) */
-        /* The reader thread is off unless asked for (Minion's "Faster copy from network shares",
-         * #1017): it is proven by the host self-test only, and it calls the share library from a
-         * second thread inside this daemon. Off, each file is read and written on this thread. */
+        /* Minion's "Faster copy from network shares" (#1017, on unless turned off): a second thread
+         * reads each file, with several reads in flight from a share that takes multi-credit reads
+         * (smbd_copy.h). Off (the kill switch), each file is read and written on this thread, one
+         * read at a time, as before 13.0.9. */
         o.no_pipe = !j->read_ahead;
         if (j->kind == JOB_DOWN) {
             o.skip_mac_metadata = 1;
@@ -101,10 +104,11 @@ static void *job_main(void *arg) {
         long long secs = (long long)(j->ended - j->started);
         unsigned long long mib10 = secs > 0 ? (unsigned long long)(j->pr.bytes_done * 10ull / 1048576ull / (unsigned long long)secs) : 0;
         smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects, %lld s, %llu.%llu MiB/s, SMB %x, %u KiB reads, "
-                 "read-ahead %s)",
+                 "read-ahead %s, window %u x %u KiB)",
                  j->id, kind_name(j->kind), state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "",
                  j->failed, (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects, secs,
-                 mib10 / 10, mib10 % 10, j->dialect, chunk / 1024u, j->read_ahead ? "on" : "off");
+                 mib10 / 10, mib10 % 10, j->dialect, chunk / 1024u, j->read_ahead ? "on" : "off",
+                 j->kind == JOB_DOWN && win ? (unsigned)COPY_WIN_BLOCKS : 0u, j->kind == JOB_DOWN ? win / 1024u : 0u);
     } else {
         smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
                  state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "", j->failed,

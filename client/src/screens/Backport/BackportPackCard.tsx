@@ -88,7 +88,7 @@ export function BackportPackCard({
     // path, and the engine needs one. The web build types it instead.
     // pickPath, not the system dialog: a phone has no folder dialog at all.
     const { pickPath } = await import("../../lib/pickPath");
-    const picked = await pickPath({ mode: "folder" });
+    const picked = await pickPath({ purpose: "backport", mode: "folder" });
     if (picked) setPath(picked);
   }, []);
 

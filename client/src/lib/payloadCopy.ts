@@ -53,7 +53,7 @@ export function usePayloadCopy(
   }, [id]);
   const { title, filters } = pick;
   const choose = useCallback(async () => {
-    const c = pickedCopy(await pickPath({ mode: "file", title, filters }));
+    const c = pickedCopy(await pickPath({ purpose: "payloads", mode: "file", title, filters }));
     if (c) setChosen(c);
     return c;
     // The filters are a constant at each call site.

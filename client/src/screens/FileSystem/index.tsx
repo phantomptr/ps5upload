@@ -1613,6 +1613,7 @@ export default function FileSystemScreen() {
   /** Toolbar: pick one or more local files and copy them into this folder. */
   const addFilesHere = async () => {
     const picked = await pickPaths({
+      purpose: "files-upload",
       title: tr(
         "fs_add_files_dialog_title",
         undefined,
@@ -1625,6 +1626,7 @@ export default function FileSystemScreen() {
 
   const addFolderHere = async () => {
     const picked = await pickPath({
+      purpose: "files-upload",
       mode: "folder",
       title: tr(
         "fs_add_folder_dialog_title",
@@ -1775,6 +1777,7 @@ export default function FileSystemScreen() {
   /** Row action: overwrite one existing file with a local one. */
   const replaceEntry = async (entry: DirEntry) => {
     const picked = await pickPath({
+      purpose: "files-upload",
       mode: "file",
       title: tr(
         "fs_replace_dialog_title",
@@ -3012,6 +3015,7 @@ export default function FileSystemScreen() {
             ),
           })
         : await pickPath({
+            purpose: "files-download",
             mode: "folder",
             title: !isTauriEnv()
               ? tr(
@@ -4015,6 +4019,7 @@ export default function FileSystemScreen() {
               />
             </form>
             <BrowseButton
+              purpose="files-upload"
               mode="file"
               remote
               icon={<Upload size={12} />}
@@ -4048,6 +4053,7 @@ export default function FileSystemScreen() {
               </Button>
             ) : (
               <BrowseButton
+                purpose="files-upload"
                 mode="folder"
                 icon={<FolderUp size={12} />}
                 label={tr("fs_add_folder", undefined, "Add folder")}

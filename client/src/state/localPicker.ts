@@ -12,6 +12,8 @@
 
 import { create } from "zustand";
 
+import { rememberPickerFolder, type PickPurpose } from "../lib/pickerLastFolder";
+
 export interface LocalPickOptions {
   /** "any": pick a file, or use the open folder (a game is either). */
   mode: "file" | "folder" | "any";
@@ -24,6 +26,9 @@ export interface LocalPickOptions {
   source?: "local" | { connectionId: string } | { console: string };
   /** Opened to look around (Connections → Browse): each file row gets Install / Send to PS5. */
   actions?: { onInstall: (path: string) => void; onSend: (path: string) => void };
+  /** What the pick is for (#1040): browsing this computer starts in the folder this purpose
+   *  last used, and the pick becomes that folder. Servers and the console ignore it. */
+  purpose?: PickPurpose;
 }
 
 interface PendingReq extends LocalPickOptions {
@@ -59,10 +64,15 @@ export const useLocalPickerStore = create<LocalPickerState>((set, get) => {
       set({ pending: null });
     }
   };
+  const remember = (opts: LocalPickOptions, paths: string[] | null) => {
+    if (paths?.length && (!opts.source || opts.source === "local"))
+      rememberPickerFolder(opts.purpose, paths, opts.mode);
+    return paths;
+  };
   return {
     pending: null,
-    open: (opts) => request(opts, false).then((r) => r?.[0] ?? null),
-    openMany: (opts) => request(opts, true).then((r) => r ?? []),
+    open: (opts) => request(opts, false).then((r) => remember(opts, r)?.[0] ?? null),
+    openMany: (opts) => request(opts, true).then((r) => remember(opts, r) ?? []),
     settle: (path) => settleMany(path === null ? null : [path]),
     settleMany,
   };

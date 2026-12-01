@@ -23,9 +23,9 @@ import {
   AlertTriangle,
   Info,
 } from "lucide-react";
-import { saveBackupApi } from "../../api/saveBackup";
+import { saveBackupApi, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
-import { backupAgo, backupKey } from "./backupStatus";
+import { backupAgo, backupKey, nowStepText } from "./backupStatus";
 import { useLangStore } from "../../state/lang";
 import {
   copySaveToUser,
@@ -114,7 +114,7 @@ import { useServerBackupStore } from "../../state/serverSaveBackup";
 import { exportDests, type ExportDest } from "./BackupLayoutChoice";
 import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
-import AutoBackupCard from "./AutoBackupCard";
+import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
 import ServerBackupCard from "./ServerBackupCard";
 import SaveSyncCard from "./SaveSyncCard";
 import MoveFromPs4 from "./MoveFromPs4";
@@ -171,10 +171,13 @@ export default function SavesScreen() {
   const [backingUp, setBackingUp] = useState<Set<string>>(() => new Set());
   // When the list was read: "2 hours ago" is counted from it.
   const [latestAt, setLatestAt] = useState(() => Date.now());
+  // What each Back up now still open on the engine is doing, by game and user (#1039).
+  const [nowSteps, setNowSteps] = useState<Map<string, NowStep>>(() => new Map());
   const loadLatest = useCallback(async () => {
     try {
-      const list = await saveBackupApi.latest();
+      const { latest: list, busy } = await saveBackupApi.latest();
       setLatest(new Map(list.map((b) => [backupKey(b.title_id, b.user_id), b.stamp])));
+      setNowSteps(new Map(busy.map((s) => [backupKey(s.title_id, s.user_id), s])));
       setLatestAt(Date.now());
     } catch {
       // An older engine, or no backup folder: every save reads "Not backed up yet".
@@ -183,6 +186,14 @@ export default function SavesScreen() {
   useEffect(() => {
     void loadLatest();
   }, [loadLatest]);
+  // While a Back up now runs, its row follows it: the backup can be in the folder minutes before
+  // its copy on the PS5 drive is made and checked, and the button waits for both.
+  const backingUpAny = backingUp.size > 0;
+  useEffect(() => {
+    if (!backingUpAny) return;
+    const t = window.setInterval(() => void loadLatest(), 2000);
+    return () => window.clearInterval(t);
+  }, [backingUpAny, loadLatest]);
   const [howHidden, setHowHidden] = useState(() => {
     try {
       return window.localStorage.getItem(HOW_KEY) === "1";
@@ -678,6 +689,7 @@ export default function SavesScreen() {
       if (!ok) return;
 
       const localZip = await pickPath({
+        purpose: "saves",
         mode: "file",
         filters: [{ name: "ZIP archive", extensions: ["zip"] }],
         title: tr(
@@ -1542,6 +1554,9 @@ export default function SavesScreen() {
                           ` · ${tr("saves_changed", { when: formatDate(e.mtime * 1000, "date") }, "changed {when}")}`}
                       </div>
                       <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
+                      {backingUp.has(e.path) && (
+                        <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
                       <Button
@@ -1952,6 +1967,18 @@ function BackupStatus({ stamp, now }: { stamp: string | null; now: number }) {
     <div className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-good)]" data-testid="save-backup-status" data-backed-up="true">
       <CheckCircle2 size={11} aria-hidden />
       {tr("saves_backed_up_ago", { when: ago }, "Backed up {when}")}
+    </div>
+  );
+}
+
+/** Under a save whose Back up now is still open: what the button waits for (#1039). */
+function BackupWaiting({ step }: { step: NowStep | undefined }) {
+  const tr = useTr();
+  const text = nowStepText(step, tr, (p) => consoleDriveLabel(p, tr));
+  if (!text) return null;
+  return (
+    <div className="mt-0.5 text-xs text-[var(--color-muted)]" data-testid="save-backup-waiting" role="status">
+      {text}
     </div>
   );
 }

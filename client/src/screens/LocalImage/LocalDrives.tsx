@@ -86,6 +86,7 @@ export function useLocalDrives(): LocalDrives {
       const path =
         given ??
         (await pickPath({
+          purpose: "disk-image",
           mode: "file",
           title: tr("localimage_pick", undefined, "Choose a game image"),
           filters: [

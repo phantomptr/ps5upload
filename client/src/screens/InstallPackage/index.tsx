@@ -40,6 +40,7 @@ import {
 
 import { isMobile } from "../../lib/platform";
 import { pickPath, pickPaths } from "../../lib/pickPath";
+import { pickerStartFolder, rememberPickerFolder } from "../../lib/pickerLastFolder";
 import { isTauriEnv, safeUnlisten } from "../../lib/tauriEnv";
 import { engineIsOnThisDevice } from "../../state/engine";
 import {
@@ -892,6 +893,7 @@ export default function InstallPackageScreen({
     try {
       const sel = isMobile()
         ? await pickPath({
+            purpose: "install-package",
             mode: "file",
             filters: [
               { name: "PlayStation Package", extensions: ["pkg", "fpkg"] },
@@ -902,8 +904,10 @@ export default function InstallPackageScreen({
             filters: [
               { name: "PlayStation Package", extensions: ["pkg", "fpkg"] },
             ],
+            defaultPath: pickerStartFolder("install-package"),
           });
       const paths = Array.isArray(sel) ? sel : sel ? [sel] : [];
+      if (!isMobile()) rememberPickerFolder("install-package", paths, "file");
       for (const pth of paths) uploadRef.current(pth as string);
     } catch (e) {
       setPickError(`${e}`);
@@ -1058,6 +1062,7 @@ export default function InstallPackageScreen({
       // the old upload path.
       try {
         const picked = await pickLocalPaths({
+          purpose: "install-package",
           mode: "file",
           title: tr(
             "pkglib.stream.pickServer",
@@ -1091,6 +1096,7 @@ export default function InstallPackageScreen({
       // in-app browser on Android.
       await queueStreamPaths(
         await pickPaths({
+          purpose: "install-package",
           mode: "file",
           filters: [
             { name: "PlayStation Package", extensions: ["pkg", "fpkg"] },
@@ -2117,6 +2123,7 @@ export default function InstallPackageScreen({
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <BrowseButton
+                  purpose="install-package"
                   mode="file"
                   remote
                   primary

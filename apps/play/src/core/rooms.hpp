@@ -159,26 +159,22 @@ Doors doors(const Card &c) noexcept;
 // The door for what the person picked: watching when they asked for it and it is offered.
 Door door_for(const Doors &d, bool picked_watch) noexcept;
 
-// How this PS5 gets to a card's room (13.0.10), for the badge on the card and the Join list's
-// "Internet:" chip. The app has no WebRTC of its own: a game on this network is reached straight
-// ("Works from here"); a room on the hub (public, a friend's) only through a PS5Upload on this home
-// network, a computer or a phone, that plays it for this PS5 (the bridge, docs/ROUTES.md §6):
-// "Through <its name>", or "Needs PS5Upload at home" when discovery found none. A pushed invite
+// How this PS5 gets to a card's room, for the badge on the card and the Join list's "Internet:"
+// chip. A game on this network is reached straight, and a room on the hub (public, a friend's)
+// over the internet by the app itself (its own WebRTC channel, docs/ROUTES.md): both "Works from
+// here". PS5Upload on this home network is only the fallback for a network the app's own way can't
+// cross, which no badge can know beforehand (the join says so when it happens). A pushed invite
 // ("Shared with you") can name the host's own addresses: nothing is said until it is tried.
-// The card's `net` (how open the host's router is) is not used: it says nothing about whether
-// this home's PS5Upload gets through, so it can't make a badge more true.
 enum class Reach : std::uint8_t
 {
     unknown, // no badge
     here,
-    through,
-    home,
 };
-Reach reach_of(const Card &c, bool home_engine) noexcept;
-// The chip under the list: rooms over the internet go through this home's PS5Upload, or need one.
-inline Reach internet_reach(bool home_engine) noexcept
+Reach reach_of(const Card &c) noexcept;
+// The chip under the list: rooms over the internet are played from here.
+inline Reach internet_reach() noexcept
 {
-    return home_engine ? Reach::through : Reach::home;
+    return Reach::here;
 }
 
 // The host engine's preview (the design's 6.4), what Details shows.

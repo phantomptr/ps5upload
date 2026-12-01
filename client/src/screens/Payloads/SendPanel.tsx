@@ -212,6 +212,7 @@ export default function SendPanel() {
     let picked: string | string[] | null;
     try {
       picked = await pickPath({
+        purpose: "payloads",
         mode: "file",
         filters: [
           { name: "Payload", extensions: ["elf", "bin", "js", "lua", "jar"] },
@@ -512,6 +513,7 @@ export default function SendPanel() {
           </label>
           <div className="mt-2 flex items-center gap-2">
             <BrowseButton
+              purpose="payloads"
               mode="file"
               remote
               className="shrink-0"

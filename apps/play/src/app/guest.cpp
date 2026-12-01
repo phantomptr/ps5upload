@@ -3,6 +3,7 @@
 #include "guest.hpp"
 
 #include "../core/json.hpp"
+#include "../core/thread.hpp"
 #include "../core/voice.hpp"
 #include "../net/seal.hpp"
 #include "log.hpp"
@@ -27,7 +28,7 @@ void copy(char *dst, std::size_t cap, const char *src) noexcept
 } // namespace
 
 Guest::Guest(GuestSinks &sinks, std::uint8_t *msg_buf, std::size_t msg_cap) noexcept
-    : sinks_{sinks}, ws_{msg_buf, msg_cap}
+    : sinks_{sinks}, ws_{msg_buf, msg_cap}, msg_cap_{msg_cap}
 {
     pthread_mutex_init(&lock_, nullptr);
     pthread_mutex_init(&route_lock_, nullptr);
@@ -61,13 +62,14 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
     last_skipped_ = -1;
     lost_tries_ = 0;
     bridge_why_[0] = 0;
+    rtc_why_[0] = 0;
     pthread_mutex_lock(&lock_);
     view_ = GuestView{};
     std::snprintf(view_.engine, sizeof view_.engine, "%s:%u", addr, static_cast<unsigned>(port));
     view_.asked_watch = extras_.viewer && !extras_.no_media && !extras_.group[0] && !extras_.resume[0];
     pthread_mutex_unlock(&lock_);
     running_ = true;
-    if (pthread_create(&thread_, nullptr, entry, this) != 0)
+    if (start_thread(&thread_, entry, this) != 0)
     {
         running_ = false;
         return false;
@@ -185,7 +187,12 @@ bool Guest::connect_and_hello(bool resume) noexcept
         ws_.close();
         return false;
     }
-    log("guest: hello sent (%s, %s)", resume ? "resume" : code_[0] ? "code" : "nearby", addr_);
+    log("guest: hello sent (%s, %s)",
+        resume       ? "resume"
+        : token_[0]  ? "let in" // a knock the host answered: the hello carries its token
+        : code_[0]   ? "code"
+                     : "nearby",
+        addr_);
     return true;
 }
 
@@ -199,7 +206,7 @@ std::size_t Guest::make_hello(char *out, std::size_t cap, bool resume, int way) 
     x.invite = extras_.invite;
     // Play again through this home's PS5Upload: the host's engine takes no pass from an internet
     // room, so the last internet invite's key asks there (the pass still goes with it).
-    if (!extras_.invite[0] && extras_.bridge_invite[0] && route_is_bridge(way))
+    if (!extras_.invite[0] && extras_.bridge_invite[0] && (route_is_bridge(way) || route_is_rtc(way)))
         x.invite = extras_.bridge_invite;
     x.again = extras_.again;
     x.remember = extras_.remember;
@@ -237,6 +244,32 @@ void Guest::run() noexcept
             if (!ever_joined)
             {
                 const char *e = ws_.error();
+                if (rtc_why_[0] && route_is_rtc(-1))
+                {
+                    // This app's own way across the internet: on a failure of this network's
+                    // side (a strict router, UDP blocked), this home's PS5Upload when there is one.
+                    char failed_why[24];
+                    std::snprintf(failed_why, sizeof failed_why, "%s", rtc_why_);
+                    if (route_rtc_fallback() >= 0)
+                    {
+                        log("route: the internet from this PS5 failed (%s); trying this home's PS5Upload", failed_why);
+                        continue;
+                    }
+                    if (!std::strncmp(failed_why, "knock_", 6))
+                    {
+                        set_phase(GuestView::refused, failed_why + 6);
+                        break;
+                    }
+                    if (!std::strcmp(failed_why, "password"))
+                    {
+                        set_phase(GuestView::password, "");
+                        break;
+                    }
+                    char why[24];
+                    std::snprintf(why, sizeof why, "rtc_%s", failed_why);
+                    set_phase(GuestView::failed, why);
+                    break;
+                }
                 if (bridge_why_[0] && route_is_bridge(-1))
                 {
                     // A knock from Rooms that the host answered no (or a wrong password): the

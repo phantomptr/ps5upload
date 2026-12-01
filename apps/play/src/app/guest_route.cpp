@@ -8,10 +8,12 @@
 // so (a better tier held for a while, the way in use Poor for a few seconds, or gone) the guest
 // joins again on the new way with its resume token beside the old socket; the engine hands it the
 // seat (the old socket is told "replaced") and the picture starts again at the next keyframe.
-// The hub is never used for any of this: a way through this home's PS5Upload (the bridge) is
-// opened only when nothing direct answers, and never checked while it is not in use.
+// The hub is never used for any of this: the ways across the internet (the app's own, then
+// through this home's PS5Upload) are opened only when nothing direct answers, and never checked
+// while they are not in use.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../core/json.hpp"
+#include "../core/thread.hpp"
 #include "../net/route_probe.hpp"
 #include "guest.hpp"
 
@@ -21,6 +23,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 namespace play
 {
@@ -151,6 +154,8 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
     pthread_mutex_unlock(&route_lock_);
     if (!have)
         return ws.open(addr_, port_, extras_.path[0] ? extras_.path : "/api/join/ws", 4000, status);
+    if (c.way == route::Way::rtc)
+        return route_open_rtc(ws, c, i);
     if (c.way != route::Way::bridge)
     {
         char addr[64];
@@ -179,15 +184,9 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
         // A room from Rooms (docs/ROOMS.md): the bridge knocks on the host's lobby for us; the
         // knock's answers come back here (a challenge is sealed here, the password never goes
         // to the bridge in the clear), then "open".
-        w.raw("{\"bridge\":{\"v\":2,\"lobby\":").str(c.room);
-        w.raw(",\"knock\":{\"via\":").str(extras_.via[0] ? extras_.via : "rooms");
-        w.raw(",\"name\":").str(name_).raw(",\"device\":").str(extras_.device);
-        // what this app can do (the host may move someone between a seat and watching only when
-        // their app lists "viewers"), and the ask to watch
-        w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
-        if (extras_.viewer)
-            w.raw(",\"role\":\"viewer\"");
-        w.raw(",\"client\":\"ps5\",\"ver\":").str(version_).raw("}}}");
+        w.raw("{\"bridge\":{\"v\":2,\"lobby\":").str(c.room).raw(",\"knock\":");
+        knock_json(w);
+        w.raw("}}");
     }
     else
         w.raw("{\"bridge\":{\"v\":1,\"room\":").str(c.room).raw(",\"fp\":").str(c.fp).raw("}}");
@@ -215,53 +214,19 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
         const int k = d.get(0, "knock");
         if (k >= 0)
         {
-            // the lobby knock's answers, relayed (PROTOCOL.md "Knocks")
+            // the lobby knock's answers, relayed (PROTOCOL.md "Knocks"); a challenge is sealed with
+            // the bridge's own id on the hub (`gid`)
             char gid[40] = {};
             d.str(d.get(0, "gid"), gid, sizeof gid);
-            if (d.str_is(k, "challenge"))
+            bool extend = false;
+            const auto send = [](void *arg, const char *m) { return static_cast<net::WsClient *>(arg)->send_text(m); };
+            if (knock_answer(d, 0, gid, send, &ws, bridge_why_, sizeof bridge_why_, &extend) < 0)
             {
-                d.str(d.get(0, "c"), challenge_, sizeof challenge_);
-                char pk[100] = {};
-                if (d.str(d.get(0, "pk"), pk, sizeof pk) && pk[0])
-                    std::snprintf(room_pk_, sizeof room_pk_, "%s", pk);
-                char blob[1024];
-                if (!extras_.password[0] || !seal::seal(room_pk_, challenge_, gid, extras_.password, blob, sizeof blob))
-                {
-                    std::snprintf(bridge_why_, sizeof bridge_why_, "%s", extras_.password[0] ? "seal" : "password");
-                    ws.close();
-                    return false;
-                }
-                char sm[1100];
-                json::Writer sw(sm, sizeof sm);
-                sw.raw("{\"knock\":\"sealed\",\"blob\":").str(blob).raw("}");
-                ws.send_text(sm);
-            }
-            else if (d.str_is(k, "wait"))
-            {
-                // the host is being asked: up to the ask's 90 s
-                set_phase(GuestView::asking, "");
-                until = net::now_us() + 100000000ull;
-            }
-            else if (d.str_is(k, "ok"))
-            {
-                // Let in: seated (or watching) on the host's engine, which waits for this guest's
-                // hello with the token (join.rs "knocked"). A hello without it is nobody's there.
-                char tok[80] = {};
-                if (!token_[0] && d.str(d.get(0, "token"), tok, sizeof tok) && tok[0])
-                    std::snprintf(token_, sizeof token_, "%s", tok);
-            }
-            else if (d.str_is(k, "no"))
-            {
-                char why[24] = {};
-                d.str(d.get(0, "why"), why, sizeof why);
-                const int left = d.get(0, "left");
-                pthread_mutex_lock(&lock_);
-                view_.tries_left = left >= 0 && !d.is_null(left) ? static_cast<int>(d.integer(left)) : -1;
-                pthread_mutex_unlock(&lock_);
-                std::snprintf(bridge_why_, sizeof bridge_why_, "knock_%s", why[0] ? why : "no");
                 ws.close();
                 return false;
             }
+            if (extend)
+                until = net::now_us() + 100000000ull;
             continue;
         }
         if (d.str_is(b, "open"))
@@ -312,7 +277,7 @@ void Guest::route_pick() noexcept
     for (int i = 0; i < n && i < kProbes; ++i)
     {
         g_race_started[i] = false;
-        if (sel_.at(i).way == route::Way::bridge)
+        if (route::through_hub(sel_.at(i).way))
             continue;
         RaceArg &a = g_race[i];
         a.guest = this;
@@ -349,7 +314,12 @@ void Guest::route_pick() noexcept
     const char *why = "start";
     if (pick < 0)
     {
-        // Nothing direct answered: this home's PS5Upload, else the first way (its connect says why).
+        // Nothing direct answered: this app's own way across the internet, then this home's
+        // PS5Upload (when the first fails on this network's side: route_rtc_fallback), else the
+        // first way (its connect says why).
+        for (int i = 0; i < n && pick < 0; ++i)
+            if (sel_.at(i).way == route::Way::rtc)
+                pick = i, why = "rtc";
         for (int i = 0; i < n && pick < 0; ++i)
             if (sel_.at(i).way == route::Way::bridge)
                 pick = i, why = "bridge";
@@ -365,14 +335,17 @@ void Guest::route_pick() noexcept
         const route::Reading r = sel_.meter(i).reading(now);
         k += std::snprintf(line + k, sizeof line - static_cast<std::size_t>(k), " %s%s %s rtt %d jitter %d head %d%s",
                            kind_text(static_cast<int>(sel_.at(i).kind)),
-                           sel_.at(i).way == route::Way::helper ? "(helper)" : sel_.at(i).way == route::Way::bridge ? "(bridge)" : "",
+                           sel_.at(i).way == route::Way::helper   ? "(helper)"
+                           : sel_.at(i).way == route::Way::bridge ? "(bridge)"
+                           : sel_.at(i).way == route::Way::rtc    ? "(this PS5)"
+                                                                  : "",
                            route::tier_word(classify(r)), r.rtt_ms, r.jitter_ms, r.headroom_pct,
                            i < kProbes && g_no_socket[i] ? " old-engine" : "");
     }
     pthread_mutex_unlock(&route_lock_);
     log("%s", line);
     route_view();
-    if (!route_run_.exchange(true) && pthread_create(&route_thread_, nullptr, route_entry, this) != 0)
+    if (!route_run_.exchange(true) && start_thread(&route_thread_, route_entry, this) != 0)
     {
         route_thread_ = {};
         route_run_ = false;
@@ -415,7 +388,7 @@ void Guest::route_main() noexcept
         for (int i = 0; i < n; ++i)
         {
             route::Probe &p = g_probes[i];
-            if (cs[i].way == route::Way::bridge)
+            if (route::through_hub(cs[i].way))
                 continue;
             if (i == active)
             {
@@ -513,7 +486,7 @@ void Guest::route_tick(std::uint64_t now) noexcept
         ws_.adopt(g_next);
         pthread_mutex_lock(&route_lock_);
         const int from = sel_.active();
-        if (from >= 0 && sel_.at(from).way == route::Way::bridge)
+        if (from >= 0 && route::through_hub(sel_.at(from).way))
             sel_.meter(from).lost_connection(now); // not checked while not in use
         sel_.use(sw_to_, now, sw_why_);
         sw_backoff_.ok();
@@ -662,9 +635,10 @@ void Guest::route_lost(const char *why) noexcept
     if (from >= 0)
         sel_.meter(from).lost_connection(now);
     int to = sel_.best(now, from);
-    if (to < 0)
+    // nothing direct: this app's own way across the internet, then this home's PS5Upload
+    for (route::Way w : {route::Way::rtc, route::Way::bridge})
         for (int i = 0; i < n_routes_ && to < 0; ++i)
-            if (i != from && sel_.at(i).way == route::Way::bridge)
+            if (i != from && sel_.at(i).way == w)
                 to = i;
     // nothing else either: try the same way again every other time
     if (to < 0 || (++lost_tries_ % 3 == 0))

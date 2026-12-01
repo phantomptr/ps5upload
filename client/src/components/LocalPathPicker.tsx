@@ -28,6 +28,7 @@ import { activateFocusTrap } from "../lib/focusTrap";
 import { useTr } from "../state/lang";
 import { humanizeCaught } from "../lib/humanizeError";
 import { childToReveal, REVEAL_MS } from "../lib/revealChild";
+import { pickerStartFolder } from "../lib/pickerLastFolder";
 
 /**
  * Global in-app file/folder browser. Mounted once at the app root; driven
@@ -413,6 +414,7 @@ export function LocalPathPicker() {
   const connections = useConnectionsStore((s) => s.connections);
 
   const source = pending?.source;
+  const purpose = pending?.purpose;
   const connectionId = source && source !== "local" && "connectionId" in source ? source.connectionId : null;
   const consoleHost = source && source !== "local" && "console" in source ? source.console : null;
   const connection = connectionId ? connections.find((c) => c.id === connectionId) : undefined;
@@ -437,7 +439,7 @@ export function LocalPathPicker() {
   }, [revealed]);
 
   const loadDir = useCallback(
-    async (path: string, more?: string) => {
+    async (path: string, more?: string): Promise<boolean> => {
       const from = cwdRef.current;
       setLoading(true);
       setError(null);
@@ -455,12 +457,14 @@ export function LocalPathPicker() {
         setCwd(path);
         if (!more) setRevealed(childToReveal(from, path));
         cwdRef.current = path;
+        return true;
       } catch (e) {
         setError(humanizeCaught(e));
         setHint(e instanceof RemoteApiError ? (e.hint ?? null) : null);
         setCwd(path);
         setRevealed(null);
         cwdRef.current = path;
+        return false;
       } finally {
         setLoading(false);
       }
@@ -494,6 +498,9 @@ export function LocalPathPicker() {
       }
       const rs = await localFs.storageRoots();
       setRoots(rs);
+      // The folder this kind of pick last used (#1040); one that is gone falls back to the root.
+      const last = pickerStartFolder(purpose);
+      if (last && (await loadDir(last))) return;
       if (rs.length) await loadDir(rs[0]);
       else setLoading(false);
     } catch (e) {
@@ -501,7 +508,7 @@ export function LocalPathPicker() {
       setGranted(true); // don't trap the user on a probe failure
       setLoading(false);
     }
-  }, [connectionId, consoleHost, connection?.start_path, loadDir]);
+  }, [connectionId, consoleHost, connection?.start_path, loadDir, purpose]);
 
   // Each time a new request opens, (re)start the browser.
   useEffect(() => {

@@ -19,11 +19,12 @@ use super::*;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// A play-cli run: its output lines as they come.
+/// A play-cli run: its output lines as they come, and the app's log (its stderr) beside them.
 struct Cli {
     name: &'static str,
     child: tokio::process::Child,
     lines: Arc<Mutex<Vec<String>>>,
+    logs: Arc<Mutex<Vec<String>>>,
 }
 
 impl Cli {
@@ -31,11 +32,12 @@ impl Cli {
         let mut child = tokio::process::Command::new(bin)
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .expect("play-cli starts");
         let lines = Arc::new(Mutex::new(Vec::new()));
+        let logs = Arc::new(Mutex::new(Vec::new()));
         let out = child.stdout.take().unwrap();
         let l = lines.clone();
         tokio::spawn(async move {
@@ -44,7 +46,25 @@ impl Cli {
                 l.lock().unwrap().push(line);
             }
         });
-        Cli { name, child, lines }
+        let err = child.stderr.take().unwrap();
+        let g = logs.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(err).lines();
+            while let Ok(Some(line)) = r.next_line().await {
+                g.lock().unwrap().push(line);
+            }
+        });
+        Cli {
+            name,
+            child,
+            lines,
+            logs,
+        }
+    }
+
+    /// The app's log so far.
+    fn log_text(&self) -> String {
+        self.logs.lock().unwrap().join("\n")
     }
 
     fn text(&self) -> String {
@@ -798,4 +818,330 @@ async fn play_cli_rooms_end_to_end() {
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = crate::join_room::set_password(None);
     crate::join_room::test_clear_blocks();
+}
+
+const DEV_RIA: &str = "BgECAwQFBgcICQoLDA0ODw";
+const DEV_VIC: &str = "BwECAwQFBgcICQoLDA0ODw";
+const DEV_BEA: &str = "CAECAwQFBgcICQoLDA0ODw";
+
+/// PS5Upload Play joins a public Play Room over the internet **by itself** (apps/play
+/// src/app/guest_rtc.cpp, docs/ROUTES.md "Internet, from this PS5"): a real hub on loopback, this
+/// engine's room and lobby as the host, and play-cli with no PS5Upload of its own. It joins the
+/// lobby on the hub, knocks, waits for the host, offers WebRTC, checks the engine's certificate,
+/// and plays over the data channel: as a player (pictures, pads, chat), as a viewer (the seat
+/// ask), and, when its own way can't get through, through this home's PS5Upload (the bridge).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs apps/play's play-cli: make -C apps/play e2e-engine"]
+async fn play_cli_joins_a_room_over_the_internet_by_itself() {
+    let Ok(bin) = std::env::var("PS5UPLOAD_PLAY_CLI") else {
+        eprintln!("PS5UPLOAD_PLAY_CLI is not set: nothing to run");
+        return;
+    };
+    let bin = bin.as_str();
+    let _turn = PARTY_TESTS.lock().await;
+    let _live_turn = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    let mut cfg = ps5upload_hub::Config {
+        http_listen: "127.0.0.1:0".parse().unwrap(),
+        stun_listen: Vec::new(),
+        ..ps5upload_hub::Config::default()
+    };
+    cfg.rooms.pow_bits = 8;
+    let hub = ps5upload_hub::Hub::start(cfg, Arc::new(|_: &str| {}))
+        .await
+        .unwrap();
+    let hub_ws = format!("ws://{}/ws", hub.http_addr);
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
+        hub_url: hub_ws.clone(),
+        stun: Vec::new(),
+        upnp: false,
+        internet_invites: true,
+        ..Settings::default()
+    });
+    let _ = crate::join_room::set_password(None);
+    crate::join_room::test_clear_blocks();
+    crate::join_history::test_clear();
+    crate::join_net::lobby::TEST_LOBBY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let console = "127.0.0.1";
+    let f = Arc::new(FakeHelper::default());
+    *f.signed_in.lock().unwrap() = vec![0x1000];
+    *f.foreground.lock().unwrap() = 0x1000;
+    set_helper(console, f.clone());
+    set_live(console, 1);
+    let live = Arc::new(crate::rp_stream_api::test_live::Session::start(console));
+    live.console_rtt(2.4);
+    let feed_live = live.clone();
+    let feed = tokio::spawn(async move {
+        let mut n = 0u32;
+        loop {
+            if n.is_multiple_of(60) {
+                feed_live.send(0, &[0, 0, 0, 1, 0x67, 1, 2, 3], true);
+            }
+            feed_live.picture(&[0, 0, 0, 1, 0x65, 9, 9, 9], true);
+            n += 1;
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+    });
+    // The engine's routes: also this home's PS5Upload for the bridge step.
+    let app = router::<()>();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(
+            l,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
+    });
+    let s = {
+        let (ci, h) = local();
+        body(
+            open(
+                ci,
+                h,
+                Json(AddrBody {
+                    addr: console.into(),
+                    room: None,
+                }),
+            )
+            .await,
+        )
+        .await
+    };
+    assert_eq!(s["open"], true, "{s}");
+    // A public room with a viewer's place: its lobby on the hub.
+    let (code, v) = http(
+        port,
+        "POST",
+        "/api/join/room",
+        Some(serde_json::json!({"addr": console, "visibility": "public", "name": "Night shift",
+            "viewers": 1, "game": {"title": "It Takes Two", "id": "PPSA01234"}})),
+    )
+    .await;
+    assert_eq!(code, 200, "{v}");
+    let mut lobby = None;
+    for _ in 0..200 {
+        lobby = crate::join_net::lobby::lobby_id();
+        if lobby.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let lobby = lobby.expect("the lobby runs");
+    // the lobby is hosted on the hub before anyone knocks
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // 1. A player, with no PS5Upload of its own: the knock, the host's yes, the channel, the game.
+    let t0 = Instant::now();
+    let ria = Cli::start(
+        bin,
+        "ria",
+        &[
+            "join",
+            "",
+            "0",
+            "--hub",
+            &hub_ws,
+            "--rtc-lobby",
+            &lobby,
+            "--via",
+            "rooms",
+            "--name",
+            "Ria",
+            "--device",
+            DEV_RIA,
+            "--quick",
+            "2",
+            "--seconds",
+            "14",
+        ],
+    );
+    let (id, ask) = next_ask(console).await;
+    assert_eq!(ask["came"], "rooms", "{ask}");
+    assert_eq!(decide_http(id, true.into()).await["ok"], true);
+    ria.until("phase joined", 20).await;
+    eprintln!(
+        "rtc: the knock answered and the channel open in {} ms",
+        t0.elapsed().as_millis()
+    );
+    let tok = ria.until("token ", 10).await;
+    assert!(tok.ends_with("player 2"), "{tok}");
+    // the host's panel: Ria plays over the internet
+    let mut seen = serde_json::Value::Null;
+    for _ in 0..100 {
+        seen = host_state(console).await;
+        if seen["guests"][0]["route"] == "internet" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(seen["guests"][0]["route"], "internet", "{seen}");
+    let ria_log = ria.log_text();
+    let out = ria.done(30).await;
+    assert!(out.contains("route way=internet"), "{out}");
+    assert!(out.contains("bridged=0"), "its own way, not a bridge: {out}");
+    // What the app asked of the hub (its log line), and how the channel opened: docs/ROUTES.md §5.
+    for l in ria_log.lines().filter(|l| {
+        l.contains("the internet from this PS5: the hub:") || l.contains("the internet from this PS5: open")
+    }) {
+        eprintln!("rtc: {l}");
+    }
+    assert!(
+        ria_log.contains("the internet from this PS5: open via lan"),
+        "the channel opened (loopback is the home network): {ria_log}"
+    );
+    let n = |k: &str| {
+        field(&out, "result", k)
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(-1)
+    };
+    assert!(n("pictures") > 50, "pictures came over the channel: {out}");
+    assert!(n("keyframes") > 0, "{out}");
+    assert!(n("pads") > 50, "pads went over the channel: {out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("chat Ria q=2")),
+        "the quick message went and came back: {out}"
+    );
+    assert!(out.contains("phase ended left"), "{out}");
+
+    // 2. A viewer: asks to watch, is let in to watch, and asks the host for a seat.
+    let vic = Cli::start(
+        bin,
+        "vic",
+        &[
+            "join",
+            "",
+            "0",
+            "--hub",
+            &hub_ws,
+            "--rtc-lobby",
+            &lobby,
+            "--via",
+            "rooms",
+            "--name",
+            "Vic",
+            "--device",
+            DEV_VIC,
+            "--watch",
+            "--ask-seat",
+            "1",
+            "--seconds",
+            "12",
+        ],
+    );
+    let (id, ask) = next_ask(console).await;
+    assert_eq!(ask["role"], "viewer", "{ask}");
+    assert_eq!(decide_http(id, true.into()).await["ok"], true);
+    vic.until("phase joined", 20).await;
+    vic.until("role viewer engine_viewers=1", 10).await;
+    vic.until("seat_ask sent 1", 10).await;
+    let said = vic.until("seat_ask said=", 10).await;
+    assert!(said.contains("shown=120"), "the host was shown the ask: {said}");
+    let mut s = serde_json::Value::Null;
+    for _ in 0..100 {
+        s = host_state(console).await;
+        if s["viewers"][0]["asks_seat"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(s["viewers"][0]["asks_seat"], true, "{s}");
+    let out = vic.done(30).await;
+    assert!(out.contains("route way=internet"), "{out}");
+    assert!(
+        field(&out, "result", "pictures")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+            > 30,
+        "a viewer sees the game: {out}"
+    );
+
+    // 3. Its own way fails on this side (here: its hub is out of reach): this home's PS5Upload
+    //    plays it instead, with the same knock.
+    let bridge_lobby = format!("{port}:{lobby}");
+    let bea = Cli::start(
+        bin,
+        "bea",
+        &[
+            "join",
+            "",
+            "0",
+            "--hub",
+            "ws://127.0.0.1:1/ws",
+            "--rtc-lobby",
+            &lobby,
+            "--lobby",
+            &bridge_lobby,
+            "--via",
+            "rooms",
+            "--name",
+            "Bea",
+            "--device",
+            DEV_BEA,
+            "--seconds",
+            "10",
+        ],
+    );
+    let (id, _) = next_ask(console).await;
+    assert_eq!(decide_http(id, true.into()).await["ok"], true);
+    bea.until("phase joined", 25).await;
+    let out = bea.done(30).await;
+    assert!(out.contains("bridged=1"), "through this home's PS5Upload: {out}");
+
+    // 4. A refusal on its own way ends the join with the host's word (no bridge tried).
+    let (code, v) = http(
+        port,
+        "POST",
+        "/api/join/room",
+        Some(serde_json::json!({"addr": console, "password": "hunter22"})),
+    )
+    .await;
+    assert_eq!(code, 200, "{v}");
+    let wes = Cli::start(
+        bin,
+        "wes",
+        &[
+            "join",
+            "",
+            "0",
+            "--hub",
+            &hub_ws,
+            "--rtc-lobby",
+            &lobby,
+            "--via",
+            "rooms",
+            "--password",
+            "wrong-one",
+            "--name",
+            "Wes",
+            "--device",
+            DEV_WES,
+            "--seconds",
+            "6",
+        ],
+    );
+    let out = wes.done(30).await;
+    assert!(out.contains("phase refused password"), "{out}");
+
+    feed.abort();
+    {
+        let (ci, h) = local();
+        let _ = close(
+            ci,
+            h,
+            Query(Default::default()),
+            Json(CloseBody {
+                addr: console.into(),
+                confirm_friends: true,
+            }),
+        )
+        .await;
+    }
+    crate::join_net::lobby::changed();
+    crate::join_net::lobby::TEST_LOBBY.store(false, std::sync::atomic::Ordering::Relaxed);
+    set_live(console, 0);
+    drop(live);
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let _ = crate::join_room::set_password(None);
+    crate::join_room::test_clear_blocks();
+    hub.shutdown();
 }

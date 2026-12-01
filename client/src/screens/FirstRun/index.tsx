@@ -118,6 +118,7 @@ export default function FirstRunScreen() {
   const pickChainFile = async (id: string) => {
     try {
       const p = await pickPath({
+        purpose: "payloads",
         mode: "file",
         filters: [
           { name: "Payload", extensions: ["elf", "bin"] },

@@ -598,7 +598,7 @@ async fn a_bug_report_bundle_collects_logs_probes_and_job_events_from_the_c_serv
                                   // marker, and the AVA1 event log written by the real C code
     let console = dir("bundle-console");
     let rt = console.join("data/ps5upload");
-    std::fs::create_dir_all(rt.join("ava")).unwrap();
+    std::fs::create_dir_all(&rt).unwrap();
     let stderr = numbered_log(600_000);
     std::fs::write(rt.join("stderr.log"), &stderr).unwrap();
     std::fs::write(
@@ -608,7 +608,8 @@ async fn a_bug_report_bundle_collects_logs_probes_and_job_events_from_the_c_serv
     .unwrap();
     std::fs::write(rt.join("crash.log"), "FATAL sig=11 frame=0x42\n").unwrap();
     let _ev = EVENTS.lock().unwrap_or_else(|e| e.into_inner());
-    events::set(Some(&rt.join("ava/events.log")), 0);
+    // beside the trust store's folder, not in it: the console refuses reads under ava/
+    events::set(Some(&rt.join("ava1_events.log")), 0);
     events::log("open job=0a0b0c0d kind=1 status=0 files=0/3 bytes=0/90 lanes=0");
     events::log("done job=0a0b0c0d kind=1 status=0 files=3/3 bytes=90/90 lanes=4");
     events::set(None, 0);
@@ -644,18 +645,10 @@ async fn a_bug_report_bundle_collects_logs_probes_and_job_events_from_the_c_serv
             };
             out.push((leaf.into(), text));
         }
-        let ava =
-            ps5upload_core::fs_ops::list_dir(CONSOLE, "/data/ps5upload/ava", Default::default())
-                .unwrap();
-        let sz = ava
-            .entries
-            .iter()
-            .find(|e| e.name == "events.log")
-            .unwrap()
-            .size as usize;
+        let sz = size("ava1_events.log").expect("ava1_events.log listed");
         out.push((
             "ava_events.log".into(),
-            read_log(CONSOLE, "/data/ps5upload/ava/events.log", sz).0,
+            read_log(CONSOLE, "/data/ps5upload/ava1_events.log", sz).0,
         ));
         // 2. then the probes, one at a time, hardware-free ones first
         out.push((

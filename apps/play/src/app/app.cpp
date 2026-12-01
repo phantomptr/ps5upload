@@ -259,7 +259,11 @@ void App::take_tokens() noexcept
 void App::go(Screen s) noexcept
 {
     if (depth_ < 8)
+    {
+        // the row the cursor is on here, to come back to it (settle_back)
+        stack_kept_[depth_] = kept_;
         stack_[depth_++] = screen_;
+    }
     screen_ = s;
     sel_ = 0;
     kept_ = stay::Kept{};
@@ -275,14 +279,20 @@ void App::back() noexcept
     if (screen_ == Screen::host)
         stop_host();
     // (discovery runs while the home or pick screen is up: easy_frame)
+    stay::Kept was;
     if (depth_ > 0)
-        screen_ = stack_[--depth_];
+    {
+        --depth_;
+        screen_ = stack_[depth_];
+        was = stack_kept_[depth_];
+    }
     else
         screen_ = Screen::home;
     sel_ = 0;
     kept_ = stay::Kept{};
     kept_lost_us_ = 0;
     dirty_ = true;
+    settle_back(was);
     if (screen_ == Screen::pick)
         start_discovery();
 }
@@ -1082,6 +1092,8 @@ void App::command(const char *line) noexcept
     }
     if (!std::strcmp(verb, "leave"))
         leave_game();
+    else if (!std::strcmp(verb, "seat"))
+        log("app: seat ask %s", guest_->ask_seat() ? "sent" : "not sent (not watching, or an engine without it)");
     else if (!std::strcmp(verb, "drop"))
         guest_->drop_socket();
     else if (!std::strcmp(verb, "home"))
@@ -1102,6 +1114,24 @@ void App::command(const char *line) noexcept
             open_rooms();
         else
             go(!std::strcmp(verb, "thanks") ? Screen::thanks : Screen::notice);
+    }
+    else if (!std::strcmp(verb, "card") && screen_ == Screen::rooms)
+    {
+        // `card N [watch]`: ✕ on the Join list's Nth room (from 1), as the controller would (the
+        // console tests drive a join with no controller)
+        JoinItem items[64];
+        const int k = join_items(items, 64);
+        int want = std::atoi(a), seen = 0;
+        for (int i = 0; i < k; ++i)
+            if (items[i].kind == JoinItem::card && ++seen == want)
+            {
+                log("app: card %d: %s", want, items[i].c.name[0] ? items[i].c.name : items[i].c.host);
+                choose_card(items[i].c, !std::strcmp(num, "watch"));
+                want = -1;
+                break;
+            }
+        if (want >= 0)
+            log("app: card %d: no such room (%d listed)", want, seen);
     }
     else if (!std::strcmp(verb, "pick") || !std::strcmp(verb, "pickhost"))
     {
@@ -1746,6 +1776,22 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
     case GuestView::name_taken:
     case GuestView::password: return "";
     case GuestView::failed:
+        if (!std::strncmp(v.why, "rtc_", 4))
+        {
+            // This app's own way across the internet (docs/ROUTES.md): what went wrong, plainly.
+            // A network it can't cross is the one place PS5Upload at home is worth saying.
+            const char *r = v.why + 4;
+            if (!std::strcmp(r, "no_direct") || !std::strcmp(r, "udp"))
+                return tr(S::fail_rtc_direct);
+            if (!std::strcmp(r, "hub"))
+                return tr(S::fail_rtc_hub);
+            if (!std::strcmp(r, "no_room") || !std::strcmp(r, "mismatch"))
+                return tr(S::fail_bridge_room);
+            if (!std::strcmp(r, "room_full"))
+                return tr(S::why_full);
+            std::snprintf(buf, cap, tr(S::fail_rtc_other), r);
+            return buf;
+        }
         if (!std::strncmp(v.why, "bridge_", 7))
         {
             // Through this home's PS5Upload (docs/ROUTES.md §6): what went wrong, plainly.

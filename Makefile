@@ -1151,8 +1151,8 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest
-	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly"
-	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead's buffers and thread on every way out)..."
+	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly, with several reads in flight answered out of order, one read ahead, or one at a time"
+	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead and window buffers and threads on every way out)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
@@ -1280,6 +1280,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/ava1_ends_selftest.c $(PAYLOAD_DIR)/src/ava1_ends.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest
 	@echo "✓ the newest 50 connection ends are kept across a restart, one line each, in a file a bug report reads"
+	@echo "Running Download to PS5 leftover clean-up self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest \
+		$(PAYLOAD_DIR)/tests/dl_inflight_selftest.c $(PAYLOAD_DIR)/src/dl_inflight.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest
+	@echo "✓ a .part left by a helper that stopped is removed at the next start; nothing else is ever deleted"
 	@echo "Running Show on TV / Show on PC handoff self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-files-handoff-selftest \

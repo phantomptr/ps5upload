@@ -1550,16 +1550,30 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
 }
 
 /// Copies the backups `made` of the saves `entries` from `host` (Back up now, a snapshot) to the
-/// PS5 drive, when one is chosen, and notes what happened in the status.
-fn copy_made(host: &str, entries: &[&SaveEntry], made: &[PathBuf], s: &Settings) {
+/// PS5 drive, when one is chosen, and notes what happened in the status. `note`: told when a copy
+/// is sent and when it is checked, with the drive.
+fn copy_made(
+    host: &str,
+    entries: &[&SaveEntry],
+    made: &[PathBuf],
+    s: &Settings,
+    note: &dyn Fn(crate::save_backup_console::CopyStep, &str),
+) {
     let Some(mut copies) =
         crate::save_backup_console::Copies::new(&s.console_drive, s.keep, s.arrange())
     else {
         return;
     };
+    let drive = copies.drive().to_string();
+    let tell = |step| note(step, &drive);
+    let live = crate::save_backup_console::Live(host);
+    let noting = crate::save_backup_console::Noting {
+        inner: &live,
+        note: &tell,
+    };
     for (entry, zip) in entries.iter().zip(made) {
         let owner = owner_of(host, entry, s.arrange());
-        copies.copy(&crate::save_backup_console::Live(host), host, &owner, zip);
+        copies.copy(&noting, host, &owner, zip);
     }
     set_status(|st| st.console_copy = Some(copies.status));
 }
@@ -1674,7 +1688,13 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
     for entry in &saves {
         made.push(snapshot_one(host, entry, &s)?);
     }
-    copy_made(host, &saves.iter().collect::<Vec<_>>(), &made, &s);
+    copy_made(
+        host,
+        &saves.iter().collect::<Vec<_>>(),
+        &made,
+        &s,
+        &|_, _| {},
+    );
     crate::log_info!(
         "save backup: snapshot of {title_id} on {host} ({} file(s))",
         made.len()
@@ -1708,6 +1728,57 @@ fn snapshot_one(host: &str, entry: &SaveEntry, s: &Settings) -> Result<PathBuf, 
     ))
 }
 
+/// What each Back up now still does while its request is open, by game and user: the step and,
+/// for a copy, the PS5 drive. The backup in the folder is made first, and its copy on a PS5 drive
+/// can take minutes after it (#1039), so Save Data says what the button still waits for.
+type NowSteps = BTreeMap<(String, u32), (&'static str, Option<String>)>;
+
+fn now_steps() -> &'static Mutex<NowSteps> {
+    static STEPS: OnceLock<Mutex<NowSteps>> = OnceLock::new();
+    STEPS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// One Back up now in flight, listed in `now_steps` until it is dropped.
+struct NowRun((String, u32));
+
+impl NowRun {
+    /// Starts at "saving": reading the save off the PS5 into the backup folder.
+    fn begin(title_id: &str, user_id: u32) -> NowRun {
+        let run = NowRun((title_id.to_ascii_uppercase(), user_id));
+        run.step("saving", None);
+        run
+    }
+
+    fn step(&self, step: &'static str, drive: Option<&str>) {
+        if let Ok(mut m) = now_steps().lock() {
+            m.insert(self.0.clone(), (step, drive.map(str::to_string)));
+        }
+    }
+}
+
+impl Drop for NowRun {
+    fn drop(&mut self) {
+        if let Ok(mut m) = now_steps().lock() {
+            m.remove(&self.0);
+        }
+    }
+}
+
+/// The Back up now runs still open: `[{title_id, user_id, step, drive}]`, `step` one of
+/// `saving`, `copying`, `checking`.
+fn now_busy() -> Vec<Value> {
+    now_steps()
+        .lock()
+        .map(|m| {
+            m.iter()
+                .map(|((t, u), (step, drive))| {
+                    json!({ "title_id": t, "user_id": u, "step": step, "drive": drive })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Back up one user's save of `title_id` now (Save Data › Back up now): the whole save folder,
 /// every part of it, as one backup. While the game runs it is a snapshot (taken while the save
 /// sits still); otherwise an ordinary backup, counted with the automatic ones.
@@ -1716,6 +1787,7 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
     if s.dir.trim().is_empty() {
         return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
     }
+    let run = NowRun::begin(title_id, user_id);
     let entry = list_saves(host)?
         .into_iter()
         .find(|e| e.title_id.eq_ignore_ascii_case(title_id) && e.user_id as u32 == user_id)
@@ -1727,7 +1799,14 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
     } else {
         back_up_one(host, &entry, &s.dir, s.keep, None, &|| Ok(()))?
     };
-    copy_made(host, &[&entry], std::slice::from_ref(&made), &s);
+    copy_made(
+        host,
+        &[&entry],
+        std::slice::from_ref(&made),
+        &s,
+        &|step, drive| run.step(step.as_str(), Some(drive)),
+    );
+    drop(run);
     crate::log_info!(
         "save backup: {title_id} of user {user_id:08x} backed up now on {host} ({})",
         made.display()
@@ -1800,8 +1879,9 @@ fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
     }
 }
 
-/// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}]}`, the newest backup of
-/// each game and user in the backup folder (Save Data's "Backed up …" line).
+/// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,
+/// user_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save
+/// Data's "Backed up …" line), and what each open Back up now still does (`now_busy`).
 pub async fn get_latest() -> Response {
     let dirs = settings().read_dirs();
     match tokio::task::spawn_blocking(move || latest_backups_in(&dirs)).await {
@@ -1810,6 +1890,7 @@ pub async fn get_latest() -> Response {
                 .into_iter()
                 .map(|(t, u, s)| json!({ "title_id": t, "user_id": u, "stamp": s }))
                 .collect::<Vec<_>>(),
+            "busy": now_busy(),
         }))
         .into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -3720,6 +3801,41 @@ mod tests {
         assert!(!unknown[0].exists() && unknown[1].exists() && mine.exists());
         assert!(new_a[2].exists() && new_b[1].exists() && new_b[2].exists());
         let _ = cleanup_temp_dir(&d);
+    }
+
+    /// A Back up now lists what it still waits for, step by step, and nothing once it is over,
+    /// even when it fails (#1039: the button span on while the copy to the PS5 drive went).
+    #[test]
+    fn back_up_now_lists_its_step_until_it_ends() {
+        let mine = |b: &[Value]| -> Vec<(String, Option<String>)> {
+            b.iter()
+                .filter(|v| v["title_id"] == "PPSA91039" && v["user_id"] == 7)
+                .map(|v| {
+                    (
+                        v["step"].as_str().unwrap().to_string(),
+                        v["drive"].as_str().map(str::to_string),
+                    )
+                })
+                .collect()
+        };
+        {
+            let run = NowRun::begin("ppsa91039", 7);
+            assert_eq!(mine(&now_busy()), [("saving".to_string(), None)]);
+            run.step(
+                crate::save_backup_console::CopyStep::Copying.as_str(),
+                Some("/mnt/usb0"),
+            );
+            assert_eq!(
+                mine(&now_busy()),
+                [("copying".to_string(), Some("/mnt/usb0".to_string()))]
+            );
+            run.step(
+                crate::save_backup_console::CopyStep::Checking.as_str(),
+                Some("/mnt/usb0"),
+            );
+            assert_eq!(mine(&now_busy())[0].0, "checking");
+        }
+        assert!(mine(&now_busy()).is_empty());
     }
 
     /// Save Data's "Backed up …" line: the newest of each game and user, tags left off.

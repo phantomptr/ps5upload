@@ -20,7 +20,7 @@ void webui_settings_defaults(webui_settings_t *out) {
     out->start_cheats = 0;
     out->tz_set = 0;
     out->tz_min = 0;
-    out->smb_read_ahead = 0;
+    out->smb_read_ahead = 1;
 }
 
 int webui_settings_tile_wanted(const webui_settings_t *s) { return s->enabled && s->tile; }
@@ -95,10 +95,11 @@ int webui_settings_save(const char *path, const webui_settings_t *s) {
 
     k = snprintf(tmp, sizeof tmp, "%s.tmp", path); /* same directory as `path`: the rename never crosses a mount */
     if (k < 0 || (size_t)k >= sizeof tmp) return -1;
-    /* smb_read_ahead is written only when on: the file of anyone who never turned it on stays as it was */
+    /* smb_read_ahead is written only when off (on by default since #1017's window): the file of
+     * anyone who never turned it off stays as it was */
     k = snprintf(text, sizeof text, "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s%s",
                  s->lan ? "true" : "false", s->tile ? "true" : "false", s->enabled ? "true" : "false",
-                 s->start_cheats ? "true" : "false", s->smb_read_ahead ? ",\"smb_read_ahead\":true" : "");
+                 s->start_cheats ? "true" : "false", s->smb_read_ahead ? "" : ",\"smb_read_ahead\":false");
     if (k < 0 || (size_t)k >= sizeof text) return -1;
     len = (size_t)k;
     if (s->tz_set && webui_tz_setting_ok(s->tz_min)) k = snprintf(text + len, sizeof text - len, ",\"tz_min\":%d}", s->tz_min);

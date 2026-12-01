@@ -117,6 +117,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
 
   async function choose() {
     const picked = await pickPath({
+      purpose: "archive",
       mode: "file",
       title: tr("arcpkg.pick", undefined, "Choose an archive"),
       filters: noRar

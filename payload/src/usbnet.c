@@ -71,6 +71,8 @@ static struct {
     uint16_t vid, pid;
     char seen[MAX_SEEN][10];
     int n_seen;
+    /* no supported adapter, but a Realtek one this does not drive: "vvvv:pppp: why" (else "") */
+    char other_why[160];
     /* the daemon */
     int pid_daemon, alive, answered, restarts, latched;
     long long launched_ms, last_ok_ms, next_try_ms;
@@ -198,6 +200,7 @@ static int scan_bus(void) {
     static ino_t last_adapter_ino;
     char seen[MAX_SEEN][10];
     int n_seen = 0;
+    char other_why[160] = "";
     DIR *d = opendir("/dev");
     struct dirent *e;
     if (!d) return 0;
@@ -242,6 +245,9 @@ static int scan_bus(void) {
             adapter_ino = now[i].ino;
         } else if (c == USBNET_CHIP_NONE && now[i].cls != 0x09 && n_seen < MAX_SEEN) { /* hubs left out */
             char id[10];
+            const char *why = usbnet_unsupported_why(now[i].vid, now[i].pid);
+            if (why && !other_why[0])
+                snprintf(other_why, sizeof other_why, "%04x:%04x: %s", now[i].vid, now[i].pid, why);
             snprintf(id, sizeof id, "%04x:%04x", now[i].vid, now[i].pid);
             for (j = 0; j < n_seen; j++)
                 if (!strcmp(seen[j], id)) break;
@@ -260,6 +266,10 @@ static int scan_bus(void) {
     g.pid = pid;
     memcpy(g.seen, seen, sizeof seen);
     g.n_seen = n_seen;
+    if (!present && other_why[0] && strcmp(other_why, g.other_why))
+        fprintf(stderr, "[usbnet] adapter found but not supported: %s\n", other_why);
+    memcpy(g.other_why, other_why, sizeof other_why);
+    if (present) g.other_why[0] = '\0';
     pthread_mutex_unlock(&g_mu);
     return changed && present;
 #else
@@ -806,7 +816,8 @@ void usbnet_set_paused(int paused) {
 
 static const char *state_locked(void) {
     if (!g.enabled) return "off";
-    if (!g.present) return USBNET_ST_NONE;
+    /* An adapter found but not one this drives is named (its chip), not "no adapter". */
+    if (!g.present) return g.other_why[0] ? USBNET_ST_UNSUPPORTED : USBNET_ST_NONE;
     if (g.paused || power_phase_current() != PP_NORMAL) return "paused";
     if (g.latched) return g.state[0] && !strcmp(g.state, USBNET_ST_UNSUPPORTED) ? USBNET_ST_UNSUPPORTED : USBNET_ST_FAILED;
     if (!g.alive || !g.state[0]) return g.error[0] ? USBNET_ST_FAILED : USBNET_ST_STARTING;
@@ -823,7 +834,9 @@ static int status_json(char *out, size_t cap) {
     sj_fmt(&b, "{\"ok\":true,\"experimental\":true,\"enabled\":%s", g.enabled ? "true" : "false");
     sj_kv_str(&b, 1, "state", state);
     sj_kv_str(&b, 1, "error",
-              !strcmp(state, USBNET_ST_FAILED) || !strcmp(state, USBNET_ST_UNSUPPORTED) ? (g.error[0] ? g.error : g.why) : "");
+              !strcmp(state, USBNET_ST_FAILED) || !strcmp(state, USBNET_ST_UNSUPPORTED)
+                  ? (!g.present ? g.other_why : g.error[0] ? g.error : g.why)
+                  : "");
     if (g.present)
         sj_fmt(&b, ",\"adapter\":{\"usb_id\":\"%04x:%04x\",\"chip\":\"%s\",\"max_mbps\":%u}", g.vid, g.pid,
                g.d_chip[0] ? g.d_chip : usbnet_chip_name(g.chip), g.max_mbps ? g.max_mbps : usbnet_chip_max_mbps(g.chip));

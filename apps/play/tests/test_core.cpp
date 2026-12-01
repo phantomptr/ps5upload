@@ -709,6 +709,25 @@ void test_resume_record()
     CHECK(!std::strcmp(back.way.room, r.way.room) && !std::strcmp(back.way.fp, "AB:CD:EF"));
     CHECK(!std::strcmp(back.way.addr, "192.168.1.20") && back.way.port == 19113 && !back.way.lobby);
     CHECK(!std::strcmp(back.token, r.token) && !std::strcmp(back.name, "Alex's PC") && back.at == r.at);
+    // over the internet from this PS5 alone: no start address, the way is the room (a lobby)
+    {
+        resume::Record o = r;
+        o.addr[0] = 0;
+        o.port = 0;
+        o.way = route::Candidate{};
+        o.way.kind = route::Kind::internet;
+        o.way.way = route::Way::rtc;
+        o.way.lobby = true;
+        std::snprintf(o.way.room, sizeof o.way.room, "%s", "BBBBBBBBBBBBBBBBBBBBBh");
+        const std::size_t on = resume::write(o, text, sizeof text);
+        resume::Record ob;
+        CHECK(on > 0 && resume::parse(text, ob));
+        CHECK(ob.has_way && ob.way.way == route::Way::rtc && ob.way.lobby && !std::strcmp(ob.way.room, o.way.room));
+        CHECK(!ob.addr[0] && !ob.way.addr[0] && !std::strcmp(ob.token, r.token));
+        // the same with no room: nothing to go back to
+        o.way.room[0] = 0;
+        CHECK(resume::write(o, text, sizeof text) > 0 && !resume::parse(text, ob));
+    }
     // a Tailscale way through the helper, with the invite's path
     r.way = route::Candidate{};
     r.way.kind = route::Kind::tailscale;

@@ -5,6 +5,14 @@ the standard **fork + pull request** flow — the repository doesn't grant
 direct push access, so everyone (including regulars) proposes changes the
 same way.
 
+## What gets worked on
+
+PS5Upload focuses on bug fixes and on improvements that help many users. Feature
+requests and pull requests that only fit one setup, one game or a rare workflow
+may be declined, even when they're good ideas, so that time goes where it helps
+the most people. If you're planning a larger change, open an issue first so we can
+agree it fits before you spend time on it.
+
 ## How to contribute
 
 1. **Fork** the repo to your own account.

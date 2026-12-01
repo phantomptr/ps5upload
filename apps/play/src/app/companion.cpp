@@ -51,6 +51,7 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
     doc = CompanionDoc{};
     doc.rev = rev + 1;
     doc.paired = d.boolean(d.get(root, "paired"));
+    doc.address_hidden = !doc.paired && d.boolean(d.get(root, "address_hidden"));
     const int eng = d.get(root, "engine");
     if (d.type(eng) == json::Type::object)
     {
