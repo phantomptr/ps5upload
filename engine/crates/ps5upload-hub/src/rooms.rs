@@ -216,6 +216,10 @@ pub struct ControlInput {
     pub latest_proto: Option<u32>,
     pub app_latest: Option<String>,
     pub cutback: Option<CutbackMode>,
+    pub client_gate: Option<crate::client::Gate>,
+    /// `Some(None)`: `min_engine off` (any version).
+    pub min_engine: Option<Option<crate::client::Version>>,
+    pub min_play: Option<Option<crate::client::Version>>,
     pub tags: Vec<String>,
     pub ips: Vec<Cidr>,
     pub words: Vec<String>,
@@ -223,7 +227,8 @@ pub struct ControlInput {
 
 /// Parses control lines (`key value`, separated by new lines or `;`, `#` comments):
 /// `rooms on|off`, `preview on|off`, `knocks on|off`, `min_proto N`, `latest_proto N`,
-/// `app_latest 13.0.0`, `cutback auto|on|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
+/// `app_latest 13.0.0`, `cutback auto|on|off`, `client_gate off|report|enforce`,
+/// `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
 /// Returns the input and how many lines were not understood (never their text).
 pub fn parse_control(text: &str) -> (ControlInput, usize) {
     let mut c = ControlInput::default();
@@ -262,6 +267,21 @@ pub fn parse_control(text: &str) -> (ControlInput, usize) {
                 };
                 m.map(|m| c.cutback = Some(m)).is_some()
             }
+            "client_gate" => crate::client::Gate::parse(v)
+                .map(|g| c.client_gate = Some(g))
+                .is_some(),
+            "min_engine" | "min_play" => {
+                let ver = match v {
+                    "off" => Some(None),
+                    _ => crate::client::Version::parse(v).map(Some),
+                };
+                let slot = if k.eq_ignore_ascii_case("min_engine") {
+                    &mut c.min_engine
+                } else {
+                    &mut c.min_play
+                };
+                ver.map(|x| *slot = Some(x)).is_some()
+            }
             "tag" => {
                 let ok = v.len() == 4 && v.bytes().all(|b| b.is_ascii_hexdigit());
                 if ok {
@@ -296,6 +316,8 @@ pub struct Control {
     pub latest_proto: u32,
     pub app_latest: Option<String>,
     pub cutback: CutbackMode,
+    /// The client gate (`client.rs`).
+    pub client: crate::client::Policy,
     pub tags: HashSet<String>,
     pub ips: Vec<Cidr>,
     pub words: Vec<String>,
@@ -311,6 +333,11 @@ impl Control {
             latest_proto: cfg.latest_proto,
             app_latest: cfg.app_latest.clone(),
             cutback: CutbackMode::Auto,
+            client: crate::client::Policy {
+                gate: cfg.client_gate,
+                min_engine: cfg.client_min_engine,
+                min_play: cfg.client_min_play,
+            },
             tags: HashSet::new(),
             ips: Vec::new(),
             words: Vec::new(),
@@ -336,6 +363,15 @@ impl Control {
             }
             if let Some(v) = i.cutback {
                 c.cutback = v;
+            }
+            if let Some(v) = i.client_gate {
+                c.client.gate = v;
+            }
+            if let Some(v) = i.min_engine {
+                c.client.min_engine = v;
+            }
+            if let Some(v) = i.min_play {
+                c.client.min_play = v;
             }
             c.tags.extend(i.tags.iter().cloned());
             c.ips.extend(i.ips.iter().copied());
@@ -1381,6 +1417,7 @@ fn apply_overlay(
             ("preview", Field::S(if c.preview { "on" } else { "off" })),
             ("knocks", Field::S(if c.knocks { "on" } else { "off" })),
             ("min_proto", Field::N(c.min_proto.into())),
+            ("client_gate", Field::S(c.client.gate.as_str())),
             ("tags", Field::N(c.tags.len() as u64)),
             ("ips", Field::N(c.ips.len() as u64)),
             ("words", Field::N(c.words.len() as u64)),
@@ -1562,8 +1599,9 @@ fn too_many(retry: u64, origin: Option<&HeaderValue>) -> Response {
     r
 }
 
-/// Who asks and whether they may: CORS (only our origins; no Origin = an app), the blocklist,
-/// then the client's bucket for `class`. Nothing heavier runs before these.
+/// Who asks and whether they may: CORS (only our origins; no Origin = an app), the client gate
+/// (an app must name itself, under `enforce`), the blocklist, then the client's bucket for
+/// `class`. Nothing heavier runs before these.
 fn gate(
     sh: &Shared,
     peer: SocketAddr,
@@ -1588,6 +1626,11 @@ fn gate(
     };
     let ip = IpKey::of(client_ip(&sh.config, peer.ip(), headers));
     let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    // Who asks (client.rs): counted in every mode, refused under `enforce` only, after the
+    // blocklist and the bucket (so a flood of refused asks still escalates to a block).
+    let policy = st.lobby.control.client;
+    let kind = policy.kind(crate::client::identify(headers));
+    sh.clients.seen(crate::client::Via::Http, kind);
     if st.lobby.control.ip_blocked(ip) {
         sh.rooms.out("refused", 20);
         return Err(Box::new(json_response(
@@ -1600,7 +1643,19 @@ fn gate(
     let v = st.lobby.throttle.check(ip, class, Instant::now());
     drop(st);
     match v {
-        Verdict::Ok => Ok((ip, origin)),
+        Verdict::Ok => match policy.refusal(kind) {
+            None => Ok((ip, origin)),
+            Some(why) => {
+                sh.clients.refused(why);
+                sh.rooms.out("refused", 30);
+                Err(Box::new(json_response(
+                    StatusCode::FORBIDDEN,
+                    json!({"why": why.as_str()}).to_string(),
+                    origin.as_ref(),
+                    0,
+                )))
+            }
+        },
         Verdict::Wait(_) => {
             sh.rooms.throttled.inc(class.as_str());
             sh.rooms.out("refused", 40);
@@ -2323,6 +2378,9 @@ fn control_view(st: &State) -> String {
         "min_proto": c.min_proto, "latest_proto": c.latest_proto,
         "cutback": match c.cutback { CutbackMode::Auto => "auto", CutbackMode::On => "on", CutbackMode::Off => "off" },
         "cutback_active": st.lobby.cutback.map(Cutback::as_str),
+        "client_gate": c.client.gate.as_str(),
+        "min_engine": c.client.min_engine.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
+        "min_play": c.client.min_play.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
         "blocked_tags": c.tags.len(), "blocked_ips": c.ips.len(), "words": c.words.len(),
         "overlay": st.lobby.overlay.is_some(),
     })
@@ -2811,6 +2869,33 @@ mod tests {
             r#"{"ver":"13.0.0","res":"1080p","t":"12:30"}"#
         ));
         assert!(!has_address(r#"{"rtt_ms":34,"name":"Sam"}"#));
+    }
+
+    #[test]
+    fn the_client_gate_parses_from_control_lines() {
+        use crate::client::{Gate, Version};
+        let (c, bad) =
+            parse_control("client_gate enforce; min_engine 13.0.17; min_play off; client_gate x");
+        assert_eq!(bad, 1, "client_gate x");
+        assert_eq!(c.client_gate, Some(Gate::Enforce));
+        assert_eq!(c.min_engine, Some(Some(Version(13, 0, 17))));
+        assert_eq!(c.min_play, Some(None));
+        let mut cfg = RoomsConfig {
+            client_gate: Gate::Report,
+            client_min_play: Some(Version(1, 0, 0)),
+            ..RoomsConfig::default()
+        };
+        let base = ControlInput::default();
+        let m = Control::merge(&cfg, &base, None);
+        assert_eq!(m.client.gate, Gate::Report);
+        assert_eq!(m.client.min_play, Some(Version(1, 0, 0)));
+        let m = Control::merge(&cfg, &base, Some(&c));
+        assert_eq!(m.client.gate, Gate::Enforce);
+        assert_eq!(m.client.min_engine, Some(Version(13, 0, 17)));
+        assert_eq!(m.client.min_play, None, "off clears the config's");
+        cfg.client_gate = Gate::Off;
+        assert_eq!(Control::merge(&cfg, &base, None).client.gate, Gate::Off);
+        assert_eq!(parse_control("min_engine 13.0").1, 1);
     }
 
     #[test]

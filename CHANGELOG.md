@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS5Upload and PS5Upload Play now name themselves to the Play Together hub.** The hub can then tell our apps and the website from other programs, which will later be kept off it. Nothing changes for you now; keep the app updated so internet invites and Play Rooms keep working once the hub starts checking.
 - **The install queue shows free space on every drive a game can install to (#1042).** Upload & Install showed "free on internal storage" next to your installs even when the PS5 installs games to its M.2 drive, so a Stream & Install that went to the M.2 drive showed the wrong drive's space. The PS5 installs to the drive set in its Settings › Storage › Installation location, which PS5Upload can't read, so the queue now names each drive with its free space (for example "Internal storage (80 GB free), M.2 drive (900 GB free)") and says which drives the installs won't fit on. This is the same check each install already makes before it starts.
 - **Closing the window keeps PS5Upload running in the menu bar or tray again.** Since 13.0.0, with "Keep running in the menu bar when the window is closed" (or "Close to the system tray") on, the red close button quit the whole app and the icon went away. Closing now hides the window, and on a Mac its Dock icon too, as the setting says; Show from the icon brings it back, and Quit there (or Cmd+Q) quits. Cmd+H still hides the app the usual Mac way, with the Dock icon kept.
 

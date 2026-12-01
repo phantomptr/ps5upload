@@ -164,6 +164,11 @@ pub(crate) struct Peer {
     conn: u64,
     tx: mpsc::Sender<Out>,
     kill: Arc<Notify>,
+    /// A browser page (it came with an Origin): it joins, it does not host (client.rs).
+    browser: bool,
+    /// The client gate as the socket opened: false under `enforce` (a browser's `host` is
+    /// refused).
+    browser_may_host: bool,
 }
 
 impl Peer {
@@ -315,6 +320,15 @@ async fn ws_handler(
     // A socket without an Origin is an app's own client (an engine hosting, or joining as the
     // bridge for PS5Upload Play), not a browser page: counted apart (Metrics::guest_joined).
     let app = !headers.contains_key(header::ORIGIN);
+    // Which app (client.rs): counted in every mode; under `enforce` one that does not name
+    // itself as ours is told why and closed once the socket is open.
+    let policy = shared.client_policy();
+    let kind = policy.kind(crate::client::identify(&headers));
+    let who = Who {
+        app,
+        browser_may_host: policy.browser_may_host(),
+        refuse: policy.refusal(kind),
+    };
     let client = client_ip(&shared.config, peer.ip(), &headers);
     let slot = match ConnSlot::take(&shared, IpKey::of(client), v6_site(client)) {
         Ok(s) => s,
@@ -328,13 +342,23 @@ async fn ws_handler(
             return (status, "too many connections\n").into_response();
         }
     };
+    shared.clients.seen(crate::client::Via::Ws, kind);
     let hard = shared.config.max_frame_bytes * HARD_FRAME_FACTOR;
     // The slot moves into the callback: it is given back when the connection ends, or when the
     // upgrade fails and the callback is dropped without running.
     ws.max_message_size(hard)
         .max_frame_size(hard)
         .read_buffer_size(READ_BUFFER)
-        .on_upgrade(move |socket| connection(socket, slot, app))
+        .on_upgrade(move |socket| connection(socket, slot, who))
+}
+
+/// What the upgrade learnt about a socket's client.
+struct Who {
+    /// No Origin: an app's own client.
+    app: bool,
+    browser_may_host: bool,
+    /// Refused by the client gate: told why, then closed.
+    refuse: Option<ErrorKind>,
 }
 
 /// One open connection, counted against the hub's and its client's limits until dropped.
@@ -462,17 +486,33 @@ async fn send_all(sink: &mut Sink, lines: Vec<String>) -> Result<(), ()> {
     Ok(())
 }
 
-async fn connection(socket: WebSocket, slot: ConnSlot, app: bool) {
+async fn connection(socket: WebSocket, slot: ConnSlot, who: Who) {
     let shared = slot.shared.clone();
     let ip = slot.ip;
+    let app = who.app;
     let conn = shared.next_conn.fetch_add(1, Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
+    if let Some(kind) = who.refuse {
+        // The same answer as any protocol error (error, then close 4000 with the kind), so an
+        // app shows the reason; nothing it sent is read.
+        shared.metrics.error(kind);
+        shared.clients.refused(kind);
+        let _ = send_frame(&mut sink, Message::Text(error_text(kind).into())).await;
+        let _ = send_frame(&mut sink, close_msg(CLOSE_PROTOCOL, kind.as_str())).await;
+        let _ = tokio::time::timeout(SEND_TIMEOUT, sink.close()).await;
+        drop(stream);
+        disconnect(&shared, Role::None, conn);
+        drop(slot);
+        return;
+    }
     let (tx, mut rx) = mpsc::channel::<Out>(PEER_QUEUE);
     let kill = Arc::new(Notify::new());
     let me = Peer {
         conn,
         tx,
         kill: kill.clone(),
+        browser: !app,
+        browser_may_host: who.browser_may_host,
     };
     let mut role = Role::None;
     let mut last_seen = Instant::now();
@@ -709,6 +749,14 @@ fn handle_msg(
         _ => {}
     }
     match t {
+        // A browser page joins; hosting is the apps' (client.rs). Counted in every mode.
+        "host" if me.browser => {
+            shared.clients.browser_host(!me.browser_may_host);
+            if !me.browser_may_host {
+                return Err(ErrorKind::UnknownClient);
+            }
+            on_host(shared, role, me, ip, &msg)
+        }
         "host" => on_host(shared, role, me, ip, &msg),
         "join" => on_join(shared, role, me, ip, &msg),
         "signal" => on_signal(shared, role, &msg),
@@ -1137,7 +1185,9 @@ pub(crate) async fn sweeper(shared: Arc<Shared>, stun_table: Arc<Mutex<RateTable
     let mut tick = tokio::time::interval(cfg.sweep_interval);
     let mut shutdown = shared.shutdown.subscribe();
     let mut last_summary = Instant::now();
-    let mut last_activity = shared.metrics.activity();
+    // Unknown clients count as activity: report mode is read from these lines too.
+    let activity_now = || shared.metrics.activity() + shared.clients.unknown_total();
+    let mut last_activity = activity_now();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -1173,7 +1223,7 @@ pub(crate) async fn sweeper(shared: Arc<Shared>, stun_table: Arc<Mutex<RateTable
         if !cfg.summary_interval.is_zero() && last_summary.elapsed() >= cfg.summary_interval {
             last_summary = now;
             let m = &shared.metrics;
-            let activity = m.activity();
+            let activity = activity_now();
             // Nothing happened since the last one: no line (an idle hub logs nothing).
             if activity != last_activity {
                 last_activity = activity;
@@ -1191,6 +1241,13 @@ pub(crate) async fn sweeper(shared: Arc<Shared>, stun_table: Arc<Mutex<RateTable
                         ("errors", Field::N(m.errors_total())),
                         ("refused", Field::N(m.refused_total())),
                         ("strays", Field::N(m.strays_total())),
+                        // Not our apps or pages, as far as the hub can tell (client.rs): what
+                        // report mode is for. The gate says whether they were refused.
+                        (
+                            "client_gate",
+                            Field::S(shared.client_policy().gate.as_str()),
+                        ),
+                        ("unknown_clients", Field::N(shared.clients.unknown_total())),
                     ],
                 );
             }
@@ -1242,6 +1299,7 @@ mod tests {
             state: Mutex::new(State::new(&c)),
             metrics: Metrics::default(),
             rooms: rooms::RoomMetrics::default(),
+            clients: crate::client::ClientMetrics::default(),
             shutdown,
             next_conn: AtomicU64::new(1),
             connections: AtomicUsize::new(0),
@@ -1256,6 +1314,8 @@ mod tests {
             conn,
             tx,
             kill: Arc::new(Notify::new()),
+            browser: false,
+            browser_may_host: true,
         };
         (p, rx)
     }

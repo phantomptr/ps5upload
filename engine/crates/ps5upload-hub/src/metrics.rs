@@ -49,10 +49,15 @@ pub enum ErrorKind {
     SlowPeer,
     /// This client already has its maximum of open connections (HTTP 429 before the upgrade).
     TooManyConnections,
+    /// Not one of our apps or pages (client gate, `enforce`): no client header and no Origin, a
+    /// header that names no app of ours, or a browser page asking to host.
+    UnknownClient,
+    /// An app below the hub's minimum version (client gate, `enforce`).
+    UpdateApp,
 }
 
 impl ErrorKind {
-    pub const ALL: [ErrorKind; 21] = [
+    pub const ALL: [ErrorKind; 23] = [
         ErrorKind::BadJson,
         ErrorKind::BadVersion,
         ErrorKind::UnknownType,
@@ -74,6 +79,8 @@ impl ErrorKind {
         ErrorKind::BadOrigin,
         ErrorKind::SlowPeer,
         ErrorKind::TooManyConnections,
+        ErrorKind::UnknownClient,
+        ErrorKind::UpdateApp,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -99,6 +106,8 @@ impl ErrorKind {
             ErrorKind::BadOrigin => "bad_origin",
             ErrorKind::SlowPeer => "slow_peer",
             ErrorKind::TooManyConnections => "too_many_connections",
+            ErrorKind::UnknownClient => "unknown_client",
+            ErrorKind::UpdateApp => "update_app",
         }
     }
 

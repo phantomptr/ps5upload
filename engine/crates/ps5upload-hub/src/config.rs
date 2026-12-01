@@ -176,6 +176,14 @@ pub struct RoomsConfig {
     pub blocklist: String,
     /// `HUB_CONTROL_FILE`: control lines re-read whenever the file changes.
     pub control_file: Option<std::path::PathBuf>,
+    /// `HUB_CLIENT_GATE` (`off`, `report`, `enforce`): whether clients that are not our apps or
+    /// pages are counted or refused (`client.rs`). Off by default (a hub built into an engine);
+    /// the public hub's fly.toml sets it.
+    pub client_gate: crate::client::Gate,
+    /// `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY`: app versions refused below, under
+    /// `enforce` (counted as `old` in every mode). Unset: any version.
+    pub client_min_engine: Option<crate::client::Version>,
+    pub client_min_play: Option<crate::client::Version>,
     /// `HUB_ADMIN_TOKEN`: enables `GET/POST /admin/control` on the private metrics listener.
     pub admin_token: Option<String>,
     /// `HUB_GEO_FILE`: IP → country ranges (CSV `start,end,CC`); unset: no countries.
@@ -242,6 +250,9 @@ impl Default for RoomsConfig {
             blocklist: String::new(),
             control_file: None,
             admin_token: None,
+            client_gate: crate::client::Gate::Off,
+            client_min_engine: None,
+            client_min_play: None,
             geo_file: None,
             max_ads: 500,
             max_ads_per_ip: 2,
@@ -507,6 +518,25 @@ fn rooms_from_lookup(
     }
     r.control_file = path("HUB_CONTROL_FILE").or(r.control_file.take());
     r.geo_file = path("HUB_GEO_FILE").or(r.geo_file.take());
+    if let Some(v) = get("HUB_CLIENT_GATE").filter(|v| !v.trim().is_empty()) {
+        r.client_gate =
+            crate::client::Gate::parse(&v).ok_or("HUB_CLIENT_GATE: off, report or enforce")?;
+    }
+    for (key, slot) in [
+        ("HUB_CLIENT_MIN_ENGINE", &mut r.client_min_engine),
+        ("HUB_CLIENT_MIN_PLAY", &mut r.client_min_play),
+    ] {
+        if let Some(v) = get(key).map(|v| v.trim().to_string()) {
+            *slot = if v.is_empty() {
+                None
+            } else {
+                Some(
+                    crate::client::Version::parse(&v)
+                        .ok_or_else(|| format!("{key}: a version like 13.0.17"))?,
+                )
+            };
+        }
+    }
     if let Some(v) = get("HUB_ADMIN_TOKEN").map(|v| v.trim().to_string()) {
         // A token too short to stand guessing is no token.
         if v.len() < 16 {
@@ -564,9 +594,21 @@ mod rooms_tests {
             "HUB_OUT_BUDGET_GB" => Some("5".into()),
             "HUB_MEM_CUTBACK_MIB" => Some("100".into()),
             "HUB_BLOCKLIST" => Some("tag 4F2A".into()),
+            "HUB_CLIENT_GATE" => Some("report".into()),
+            "HUB_CLIENT_MIN_ENGINE" => Some("13.0.17".into()),
             _ => None,
         })
         .unwrap();
+        assert_eq!(c.rooms.client_gate, crate::client::Gate::Report);
+        assert_eq!(
+            c.rooms.client_min_engine,
+            Some(crate::client::Version(13, 0, 17))
+        );
+        assert_eq!(c.rooms.client_min_play, None);
+        assert_eq!(
+            Config::default().rooms.client_gate,
+            crate::client::Gate::Off
+        );
         assert!(!c.rooms.enabled && c.rooms.previews);
         assert_eq!(c.rooms.min_proto, 1);
         assert_eq!(c.rooms.out_budget_month, 5_000_000_000);
@@ -577,6 +619,8 @@ mod rooms_tests {
             ("HUB_MIN_PROTO", "9"),
             ("HUB_ADMIN_TOKEN", "short"),
             ("HUB_AD_POW_BITS", "40"),
+            ("HUB_CLIENT_GATE", "strict"),
+            ("HUB_CLIENT_MIN_PLAY", "1.2"),
         ] {
             assert!(
                 Config::from_lookup(|x| (x == k).then(|| v.to_string())).is_err(),
