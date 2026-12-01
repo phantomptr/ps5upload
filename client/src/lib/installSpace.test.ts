@@ -3,9 +3,11 @@ import type { Volume } from "../api/ps5";
 import {
   installDrives,
   installNeedBytes,
+  appSizeHintText,
   installSpaceFailureText,
   installSpaceWarningText,
   shortInstallDrives,
+  spaceCheckLogLine,
 } from "./installSpace";
 
 const GB = 1e9;
@@ -129,5 +131,52 @@ describe("installSpaceFailureText", () => {
   it("says nothing when the drives have room, or for another code", () => {
     expect(installSpaceFailureText(0x80b21104, drives, 50 * GB)).toBeNull();
     expect(installSpaceFailureText(0x80b2116f, drives, 216 * GB)).toBeNull();
+  });
+});
+
+// #1050: a 286 GB game the PS5 refused with 0x80B22410 ("not enough storage space" on its own
+// screen) while internal storage had 340 GB free and the M.2 drive 5.8 GB. Its param.json declared
+// appSizeInGib 320 (343.6 GB).
+describe("#1050: the PS5's own no-space code and the game's declared size", () => {
+  const drives = installDrives([vol("/user", 340 * GB), vol("/mnt/ext1", 5.8 * GB)]);
+  const pkg = 221.6 * GB;
+
+  it("explains 0x80B22410 as space, naming the short drive", () => {
+    const t = installSpaceFailureText(0x80b22410, drives, pkg);
+    expect(t).toMatch(/^The PS5 says there isn't enough space to install this package \(0x80B22410\)/);
+    expect(t).toMatch(/Settings › Storage › Installation location/);
+    expect(t).toMatch(/Not enough on: M\.2 drive \(.+\)\.$/);
+    expect(t).not.toMatch(/Internal storage/);
+  });
+
+  it("explains 0x80B22410 even when no drive looks short to us, or the size is unknown", () => {
+    const roomy = installDrives([vol("/user", 900 * GB)]);
+    expect(installSpaceFailureText(0x80b22410, roomy, pkg)).toMatch(/^The PS5 says there isn't enough space/);
+    expect(installSpaceFailureText(0x80b22410, [], 0)).not.toMatch(/Not enough on/);
+  });
+
+  it("notes a declared size larger than a drive's free space", () => {
+    const t = appSizeHintText("GTA", drives, 320);
+    expect(t).toMatch(/^GTA asks the PS5 for up to 320 GiB; the PS5 may refuse it with less free space than that/);
+    expect(t).toMatch(/Less than that on: Internal storage \(.+\), M\.2 drive \(.+\)\.$/);
+  });
+
+  it("says nothing when every drive has the declared size free, or none is declared", () => {
+    const roomy = installDrives([vol("/user", 900 * GB)]);
+    expect(appSizeHintText("GTA", roomy, 320)).toBeNull();
+    expect(appSizeHintText("GTA", drives, undefined)).toBeNull();
+    expect(appSizeHintText("GTA", drives, 0)).toBeNull();
+  });
+
+  it("logs the figures, the prompt's answer and the hint", () => {
+    const line = spaceCheckLogLine("GTA", pkg, drives, 320, "install_anyway", true);
+    expect(line).toContain(`pkg=${pkg}`);
+    expect(line).toContain("app_size_gib=320");
+    expect(line).toContain(`internal /user usable=${340 * GB}`);
+    expect(line).toContain("m2 /mnt/ext1");
+    expect(line).toContain("space prompt install_anyway; app size hint shown");
+    expect(spaceCheckLogLine("GTA", 0, null, undefined, "not_shown", false)).toContain(
+      "pkg=? estimate=? app_size_gib=? drives: unreadable; space prompt not_shown; app size hint not shown",
+    );
   });
 });

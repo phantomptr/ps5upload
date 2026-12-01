@@ -11,6 +11,8 @@ pub mod deliver;
 
 pub mod reach;
 
+pub mod space;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -902,6 +904,36 @@ fn reach_block_message_for(
     )
 }
 
+/// Says that the console read only the package's header and has gone quiet, or that it reads
+/// again (`HeaderQuiet::observe`'s change): in the log, and as what the job waits for. Never stops
+/// the install: the console may be waiting for another install to finish.
+fn note_header_quiet(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    (quiet, idle_ms): (bool, u64),
+    covered: u64,
+    total: u64,
+) {
+    let tag = correlation_tag(job);
+    if quiet {
+        crate::log_at!(
+            Warn,
+            "install",
+            "{tag}: the PS5 read only the package's header ({covered} of {total} bytes) and has asked for nothing for {} s: it may be refusing the install (check its screen; often not enough space) or waiting for another install to finish",
+            idle_ms / 1000
+        );
+    } else {
+        crate::log_at!(
+            Info,
+            "install",
+            "{tag}: the PS5 is reading the package again ({covered} of {total} bytes)"
+        );
+    }
+    state.jobs.update(job, |s| {
+        s.waiting = quiet.then_some(reach::Waiting::HeaderOnly);
+    });
+}
+
 /// What a link handed to the console's installer came to.
 enum HandedOver {
     /// The daemon's answer (or why none came).
@@ -940,10 +972,29 @@ async fn hand_over_url(
         }
         asked
     };
+    // Sony's call stays in flight while the console works on the install, and a console that
+    // refuses it (#1050: not enough space, on its own screen) reads the header and then nothing,
+    // with the call still unanswered: said here, as it is once the call has answered.
+    let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
+    let watch = || {
+        let seen = {
+            let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            s.get(sid)
+                .map(|x| (x.bytes_served, x.transfer.bytes(), x.total_size))
+        };
+        if let Some((served, covered, total)) = seen {
+            if let Some(change) =
+                header_quiet.observe(served, covered, total, std::time::Instant::now())
+            {
+                note_header_quiet(state, job, change, covered, total);
+            }
+        }
+    };
     let out = reach::watch_handover(
         call,
         state.jobs.stop_requested(job),
         asked,
+        watch,
         reach::NO_FETCH_GIVE_UP,
         std::time::Duration::from_secs(1),
     )
@@ -1404,9 +1455,11 @@ pub async fn install_stop_handler(
 /// `GET /api/pkg/install/status?job=`: how an install job stands. While it runs, `phase` says
 /// where it is, and `waiting` what it waits for before the console has moved a byte:
 /// `previous_install` (an earlier install's call has to end first), `reach_check` (asking the
-/// helper whether the console reaches this computer) or `console_fetch` (the console has the
-/// link and has not asked for the package yet). A failed job has `reason`: `stream_unreachable`
-/// when the console could not fetch from this computer, with `reach` saying where it was sent
+/// helper whether the console reaches this computer), `console_fetch` (the console has the
+/// link and has not asked for the package yet) or `header_only` (it read the package's header
+/// and has asked for nothing since: it may be refusing the install, or waiting for another).
+/// A failed job has `reason`: `stream_unreachable` when the console could not fetch from this
+/// computer, with `reach` saying where it was sent
 /// (`origin`), at which `stage` it was found (`check` before the link was handed over, or
 /// `no_fetch` after the console never asked for it), how its connect ended (`cause`) and how
 /// long it was waited for (`waited_s`), and `hint` the message; `cancelled` when it was
@@ -1505,6 +1558,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let tag = correlation_tag(&job);
     let ip = console_id(&req.ps5_addr);
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&req.ps5_addr);
+    // The package's header, from whichever read below happened: kept for the category check and
+    // the space line, so neither reads it again.
+    let mut known_header: Option<ps5upload_pkg::ReaderMetadata> = None;
     // A console-side package (upload queue, USB, File System) often arrives
     // without its category/version: read them off the package's own header
     // so the destructive-reinstall guard and the patch version check work.
@@ -1531,6 +1587,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     &h.category,
                     &h.app_ver,
                 );
+                known_header = Some(h);
             }
         }
     }
@@ -1554,6 +1611,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     &h.category,
                     &h.app_ver,
                 );
+                known_header = Some(h);
             }
         }
     }
@@ -1562,7 +1620,6 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // package on the server a second time to read the same bytes.
     // The package stays open for the serve session too, fingerprint and all: opening it there
     // again cost a second sign-in, open and sampled read of a file on a server.
-    let mut remote_header = None;
     let mut remote_title: Option<String> = None;
     let mut remote_opened = None;
     if let Source::Remote { connection, path } = &req.source {
@@ -1582,7 +1639,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 &h.app_ver,
             );
             remote_title = Some(h.title.clone()).filter(|t| !t.trim().is_empty());
-            remote_header = Some(h.clone());
+            known_header = Some(h.clone());
             remote_opened = Some((remote, opened));
         }
     }
@@ -1595,6 +1652,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         req.category.as_deref().unwrap_or("?"),
         req.package_app_ver.as_deref().unwrap_or("?")
     );
+    log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
     // A category that says full game, for a package whose header says add-on: go on the header
     // for every check below (#724, #776). Read only when the category says game. A bare link is
     // left alone: the console fetches it itself and nothing is verified against it.
@@ -1603,7 +1661,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         .clone()
         .filter(|c| certainly_a_game(c) && !matches!(req.source, Source::Url(_)))
     {
-        let header = match remote_header {
+        let header = match known_header {
             Some(h) => Some(h),
             None => unless_stopped(
                 &state,
@@ -2284,6 +2342,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut last_served: u64 = 0;
     let mut last_covered: u64 = 0;
     let mut last_move = std::time::Instant::now();
+    // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
+    // it lasts. Never ends the install by itself.
+    let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
     // The file behind the link changed: reading on would only hand the console errors until it gave
     // up, and the job would read as a stall.
     let origin_changed = || {
@@ -2336,6 +2397,12 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     s.metrics.total_bytes = total;
                 }
             });
+            if session_id.is_some() {
+                let now = std::time::Instant::now();
+                if let Some(change) = header_quiet.observe(served, covered, total, now) {
+                    note_header_quiet(&state, &job, change, covered, total);
+                }
+            }
             let p = if let Some(p) = dphase.as_deref().and_then(daemon_phase_progress) {
                 p
             } else {
@@ -2359,6 +2426,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             let _ = unless_stopped(&state, &job, round).await;
         }
     };
+    if header_quiet.is_quiet() {
+        state.jobs.update(&job, |s| s.waiting = None);
+    }
     // A stall because the file behind the link changed fails with that reason. It is a stall all
     // the same for the session below: a 410 would still make the console delete its download.
     let link_changed = delivery == DeliveryProgress::Stalled && origin_changed();
@@ -3220,6 +3290,69 @@ async fn read_source_header(
             .flatten()
         }
     }
+}
+
+/// One line per install with the space it will meet (#1050): the package's size, the app's
+/// estimate, the `appSizeInGib`/`acSizeInGib` its `param.json` declares, and every install drive's
+/// free and usable bytes. Reads the header of a file here or on the console when nothing has yet
+/// (kept in `known_header` for the checks after this); a link and a server package are not read
+/// again for it. Says only: nothing here stands in the way of the install.
+async fn log_install_space(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    req: &InstallRequest,
+    mgmt: &str,
+    known_header: &mut Option<ps5upload_pkg::ReaderMetadata>,
+    remote_opened: &Option<(String, crate::pkg_install::OpenedRemote)>,
+) {
+    let tag = correlation_tag(job);
+    if known_header.is_none() && matches!(req.source, Source::HostFile(_) | Source::ConsolePath(_))
+    {
+        *known_header = unless_stopped(
+            state,
+            job,
+            read_source_header(&req.source, mgmt, req.options.insecure_tls),
+        )
+        .await
+        .flatten();
+    }
+    let remote_size = remote_opened.as_ref().map(|(_, o)| o.1);
+    let (source, m) = (req.source.clone(), mgmt.to_string());
+    let read = unless_stopped(
+        state,
+        job,
+        tokio::task::spawn_blocking(move || {
+            let size = match &source {
+                Source::HostFile(p) => std::fs::metadata(p).ok().map(|m| m.len()),
+                Source::ConsolePath(p) => {
+                    ps5upload_core::fs_ops::fs_stat(&m, p).ok().map(|s| s.size)
+                }
+                Source::Remote { .. } => remote_size,
+                Source::Url(_) => None,
+            };
+            let drives = ps5upload_core::volumes::list_volumes(&m)
+                .ok()
+                .map(|l| space::install_drives(&l));
+            (size, drives)
+        }),
+    )
+    .await
+    .and_then(Result::ok);
+    let Some((size, drives)) = read else {
+        return;
+    };
+    let h = known_header.as_ref();
+    crate::log_at!(
+        Info,
+        "install",
+        "{tag}: {}",
+        space::space_line(
+            size,
+            h.and_then(|h| h.app_size_gib),
+            h.and_then(|h| h.ac_size_gib),
+            drives.as_deref(),
+        )
+    );
 }
 
 /// What refuses an install before anything reaches the console, when it is certain. Reads that

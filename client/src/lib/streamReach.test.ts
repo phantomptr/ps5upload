@@ -61,6 +61,10 @@ describe("what a running install says while nothing is moving yet", () => {
     expect(waitingNote("previous_install")).toBe(
       "The PS5's installer is still holding on to the last package it couldn't fetch. This install starts by itself when it lets go, in 16 min at most.",
     );
+    // #1050: the PS5 read the header and went quiet while refusing on its own screen.
+    expect(waitingNote("header_only")).toMatch(
+      /^The PS5 stopped reading the package after its header\. It may be refusing it \(check the PS5's screen/,
+    );
   });
 
   it("says nothing when the engine names no wait", () => {

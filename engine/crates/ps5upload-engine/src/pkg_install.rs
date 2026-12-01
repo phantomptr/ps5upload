@@ -3530,6 +3530,8 @@ fn stream_metadata(
         icon_png_base64: None,
         warnings: vec![],
         declared_size: None,
+        app_size_gib: head.app_size_gib,
+        ac_size_gib: head.ac_size_gib,
     }
 }
 
@@ -3704,6 +3706,12 @@ pub struct RemoteProbeResponse {
     pub platform: String,
     pub package_type: String,
     pub fingerprint: String,
+    /// `param.json`'s `appSizeInGib`, when the package declares one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_size_gib: Option<u64>,
+    /// `param.json`'s `acSizeInGib`, when the package declares one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ac_size_gib: Option<u64>,
 }
 
 /// Identify a package behind an HTTP(S) link without downloading it.
@@ -3764,6 +3772,8 @@ async fn remote_probe_handler(Json(req): Json<RemoteProbeRequest>) -> Response<B
                 platform: meta.platform,
                 package_type,
                 fingerprint: meta.fingerprint,
+                app_size_gib: meta.app_size_gib,
+                ac_size_gib: meta.ac_size_gib,
             })
         }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, &e),
@@ -3828,6 +3838,8 @@ async fn console_probe_handler(Json(req): Json<ConsoleProbeRequest>) -> Response
                 platform: meta.platform,
                 package_type,
                 fingerprint: meta.fingerprint,
+                app_size_gib: meta.app_size_gib,
+                ac_size_gib: meta.ac_size_gib,
             })
         }
         Err(e) => json_err(StatusCode::BAD_GATEWAY, &e),

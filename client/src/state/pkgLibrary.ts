@@ -34,10 +34,13 @@ import {
 } from "../api/ps5";
 import { formatBytes } from "../lib/format";
 import {
+  appSizeHintText,
   installDrives,
   installSpaceFailureText,
   installSpaceWarningText,
+  SONY_NO_SPACE,
   SPACE_SUSPECT_CODES,
+  spaceCheckLogLine,
   type InstallDrive,
 } from "../lib/installSpace";
 import { spacePlanLink } from "../lib/spacePlan";
@@ -463,21 +466,33 @@ async function readInstallDrives(host: string): Promise<InstallDrive[] | null> {
  *  Settings › Storage › Installation location, which the helper can't read, so every install
  *  drive is checked): the person decides, since the size is an estimate. Returns the warning when
  *  the answer is no (or nobody answered), else null. `extraInternalBytes` is a copy staged on
- *  internal storage first. */
-async function declinedForSpace(
+ *  internal storage first. `appSizeGib` is the size the game's `param.json` declares: a drive
+ *  with less free than that gets a note that never stops the install (#1050). What was checked
+ *  and answered goes to the log, which a bug report carries. Exported for unit testing. */
+export async function declinedForSpace(
   host: string,
   label: string,
   pkgBytes: number,
   extraInternalBytes = 0,
+  appSizeGib?: number | null,
 ): Promise<string | null> {
   const drives = await readInstallDrives(host);
   const warning = drives ? installSpaceWarningText(label, drives, pkgBytes, extraInternalBytes) : null;
-  if (!warning) return null;
+  const hint = drives ? appSizeHintText(label, drives, appSizeGib) : null;
+  if (!warning) {
+    if (hint) useToastStore.getState().push({ tone: "warn", message: hint, duration: 15000 });
+    log.info("install", spaceCheckLogLine(label, pkgBytes, drives, appSizeGib, "not_shown", !!hint));
+    return null;
+  }
   const go = await askInstall({
     title: tx("pkg.space_ask_title", { label }, "Not enough space for {label}?"),
-    message: warning,
+    message: hint ? `${warning}\n\n${hint}` : warning,
     confirmLabel: trStatic("pkglib.baseMissing.installAnyway", "Install anyway"),
   });
+  log.info(
+    "install",
+    spaceCheckLogLine(label, pkgBytes, drives, appSizeGib, go ? "install_anyway" : "declined", !!hint),
+  );
   return go ? null : warning;
 }
 
@@ -490,9 +505,11 @@ export async function withSpaceCause(
   outcome: PkgInstallOutcome,
 ): Promise<PkgInstallOutcome> {
   if (outcome.installed || outcome.unverified || st.reason !== "sony_refused") return outcome;
-  if (!SPACE_SUSPECT_CODES.has(st.code >>> 0) || !(st.metrics.total_bytes > 0)) return outcome;
+  if (!SPACE_SUSPECT_CODES.has(st.code >>> 0)) return outcome;
+  // The PS5's own "not enough space" is explained without a size to compare; the others need one.
+  if (!(st.metrics.total_bytes > 0) && (st.code >>> 0) !== SONY_NO_SPACE) return outcome;
   const drives = await readInstallDrives(host);
-  const text = drives ? installSpaceFailureText(st.code, drives, st.metrics.total_bytes) : null;
+  const text = installSpaceFailureText(st.code, drives ?? [], st.metrics.total_bytes);
   return text ? { ...outcome, errMessage: text } : outcome;
 }
 
@@ -1107,6 +1124,8 @@ interface SplitParseResponse {
     /** Package-envelope signing class (`fake_debug`, `retail`, or `unknown`). */
     authenticity?: "fake_debug" | "retail" | "unknown";
     warnings?: string[];
+    /** `param.json`'s `appSizeInGib` (the size the game declares), when it has one. */
+    app_size_gib?: number;
   };
 }
 
@@ -3834,6 +3853,8 @@ const makePkgLibraryStore = () =>
           package_type?: string;
           fingerprint?: string;
           app_ver?: string;
+          /** `param.json`'s `appSizeInGib`, when the package declares one. */
+          app_size_gib?: number;
         };
         let totalBytes: number;
         if (serverPath) {
@@ -3856,6 +3877,7 @@ const makePkgLibraryStore = () =>
               package_type?: string;
               fingerprint?: string;
               app_ver?: string;
+              app_size_gib?: number;
             };
             head = probe;
             totalBytes = probe.total_size ?? 0;
@@ -3934,7 +3956,7 @@ const makePkgLibraryStore = () =>
         }
 
         // Too big for any drive? The size is an estimate, so the person decides.
-        const spaceWarning = await declinedForSpace(host, label, totalBytes);
+        const spaceWarning = await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
         if (spaceWarning) return finishStreamTask({ ok: false, message: spaceWarning });
 
         // 2. One call to the unified install endpoint. The engine creates the

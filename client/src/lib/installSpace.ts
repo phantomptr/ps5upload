@@ -115,13 +115,24 @@ export function installSpaceWarningText(
       );
 }
 
+/** The PS5's own "not enough storage space" (#1050: a 286 GB game refused on the PS5's screen
+ *  with 340 GB free on internal storage and 5.8 GB on the M.2 drive). Unlike the other space
+ *  codes it says so itself, so it is explained whether or not a drive looks short to us. */
+export const SONY_NO_SPACE = 0x80b22410;
+
 /** Sony codes a full install drive has been seen to give: 0x80A30002 is the installer's own
  *  NOSPACE; 0x80B21104 came back for a game whose install drive (Settings › Storage ›
- *  Installation location) was short, with room on another drive. */
-export const SPACE_SUSPECT_CODES: ReadonlySet<number> = new Set([0x80a30002, 0x80b21104]);
+ *  Installation location) was short, with room on another drive; 0x80B22410 is
+ *  `SONY_NO_SPACE`. */
+export const SPACE_SUSPECT_CODES: ReadonlySet<number> = new Set([0x80a30002, 0x80b21104, SONY_NO_SPACE]);
+
+function hexCode(code: number): string {
+  return `0x${(code >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
+}
 
 /** The message after an install failed with one of `SPACE_SUSPECT_CODES` while a drive it can
- *  install to is short, else null (the caller keeps its own message). */
+ *  install to is short, else null (the caller keeps its own message). `SONY_NO_SPACE` is always
+ *  explained, naming a short drive when there is one. */
 export function installSpaceFailureText(
   code: number,
   drives: readonly InstallDrive[],
@@ -129,14 +140,63 @@ export function installSpaceFailureText(
 ): string | null {
   if (!SPACE_SUSPECT_CODES.has(code >>> 0)) return null;
   const short = shortInstallDrives(drives, pkgBytes);
+  if ((code >>> 0) === SONY_NO_SPACE) {
+    const says = trStatic(
+      "pkg.space_sony_says",
+      "The PS5 says there isn't enough space to install this package ({code}). Check Settings › Storage › Installation location on the PS5, then free space on that drive or set it to one with room, and install again.",
+      { code: hexCode(code) },
+    );
+    if (short.length === 0) return says;
+    return `${says} ${trStatic("pkg.space_short_on", "Not enough on: {drives}.", { drives: driveList(short) })}`;
+  }
   if (short.length === 0) return null;
   return trStatic(
     "pkg.space_failed",
     "The PS5 would not install this package ({code}), most likely for lack of space: it needs about {need} free on the drive the PS5 installs games to. Not enough on: {drives}. Check Settings › Storage › Installation location on the PS5, then free space on that drive or set it to one with room, and install again.",
     {
-      code: `0x${(code >>> 0).toString(16).toUpperCase().padStart(8, "0")}`,
+      code: hexCode(code),
       need: formatBytes(installNeedBytes(pkgBytes)),
       drives: driveList(short),
     },
   );
+}
+
+/** The drives with less free space than the `appSizeInGib` a game's `param.json` declares. */
+function shortOfAppSize(drives: readonly InstallDrive[], appSizeGib: number | null | undefined): InstallDrive[] {
+  if (!(typeof appSizeGib === "number" && appSizeGib > 0)) return [];
+  return drives.filter((d) => d.freeBytes < appSizeGib * GIB);
+}
+
+/** A note before an install when the game declares a larger size (`appSizeInGib`) than a drive
+ *  it can install to has free, else null. Whether the PS5's installer reserves that size is not
+ *  proven (#1050), so this only ever informs: the install goes ahead either way. */
+export function appSizeHintText(
+  label: string,
+  drives: readonly InstallDrive[],
+  appSizeGib: number | null | undefined,
+): string | null {
+  const short = shortOfAppSize(drives, appSizeGib);
+  if (short.length === 0 || !appSizeGib) return null;
+  return trStatic(
+    "pkg.space_app_size_hint",
+    "{label} asks the PS5 for up to {size}; the PS5 may refuse it with less free space than that on the drive set in Settings › Storage › Installation location. Less than that on: {drives}.",
+    { label, size: formatBytes(appSizeGib * GIB), drives: driveList(short) },
+  );
+}
+
+/** One log line for the space check before an install: what was estimated, what each install
+ *  drive has, and whether the person was asked and what they answered. */
+export function spaceCheckLogLine(
+  label: string,
+  pkgBytes: number,
+  drives: readonly InstallDrive[] | null,
+  appSizeGib: number | null | undefined,
+  prompt: "not_shown" | "install_anyway" | "declined",
+  hinted: boolean,
+): string {
+  const ds = drives
+    ? drives.map((d) => `${d.kind} ${d.path} usable=${d.freeBytes}`).join("; ") || "none listed"
+    : "unreadable";
+  const need = pkgBytes > 0 ? installNeedBytes(pkgBytes) : "?";
+  return `install space check for ${label}: pkg=${pkgBytes > 0 ? pkgBytes : "?"} estimate=${need} app_size_gib=${appSizeGib ?? "?"} drives: ${ds}; space prompt ${prompt}; app size hint ${hinted ? "shown" : "not shown"}`;
 }

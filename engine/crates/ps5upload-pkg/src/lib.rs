@@ -648,6 +648,13 @@ pub struct PkgMetadata {
     /// being copied, or was cut short. `None` when the header declares nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared_size: Option<u64>,
+    /// `param.json`'s `appSizeInGib` (under `kernel` in the games measured): the size profile the
+    /// game declares, in GiB. What the PS5's installer reserves from it is not known (#1050).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_size_gib: Option<u64>,
+    /// `param.json`'s `acSizeInGib`: the add-on space the game declares, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_size_gib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -785,6 +792,8 @@ pub fn parse_pkg_from<R: Read + Seek>(
         icon_png_base64: None,
         warnings: Vec::new(),
         declared_size,
+        app_size_gib: None,
+        ac_size_gib: None,
     };
 
     let (container_base, container_head) = if magic == PKG_MAGIC_FIH {
@@ -1098,7 +1107,23 @@ fn parse_param_json_into(buf: &[u8], meta: &mut PkgMetadata) -> Result<(), &'sta
         &mut meta.title_id,
         &mut meta.app_ver,
     );
+    meta.app_size_gib = param_json_gib(&value, "appSizeInGib");
+    meta.ac_size_gib = param_json_gib(&value, "acSizeInGib");
     Ok(())
+}
+
+/// A size in GiB a `param.json` declares under `key`, wherever in the file it sits
+/// (`appSizeInGib` is under `kernel`, `acSizeInGib` under `addcont` in the games measured). A
+/// number or a number written as text; `None` when absent.
+pub fn param_json_gib(value: &serde_json::Value, key: &str) -> Option<u64> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(key)
+            .and_then(|x| x.as_u64().or_else(|| x.as_str()?.trim().parse().ok()))
+            .or_else(|| map.values().find_map(|x| param_json_gib(x, key))),
+        serde_json::Value::Array(items) => items.iter().find_map(|x| param_json_gib(x, key)),
+        _ => None,
+    }
 }
 
 /// The value `applicationDrmType` must carry for a package the console will
@@ -1559,6 +1584,12 @@ pub struct ReaderMetadata {
     /// The container header's `content_flags` (0x78); 0 when not read.
     #[serde(default)]
     pub content_flags: u32,
+    /// `param.json`'s `appSizeInGib`, as [`PkgMetadata::app_size_gib`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_size_gib: Option<u64>,
+    /// `param.json`'s `acSizeInGib`, as [`PkgMetadata::ac_size_gib`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_size_gib: Option<u64>,
 }
 
 /// Title id from a content id's second dash segment, e.g.
@@ -1631,6 +1662,7 @@ where
     let table_offset = u32::from_be_bytes([head[0x18], head[0x19], head[0x1A], head[0x1B]]);
     let (mut title, mut title_id, mut category, mut app_ver) =
         (String::new(), String::new(), String::new(), String::new());
+    let (mut app_size_gib, mut ac_size_gib) = (None, None);
     if entry_count > 0 && entry_count <= 1024 {
         if let Some(table) = read_at(
             container_base + table_offset as u64,
@@ -1674,6 +1706,8 @@ where
                                 &mut title_id,
                                 &mut app_ver,
                             );
+                            app_size_gib = param_json_gib(&v, "appSizeInGib");
+                            ac_size_gib = param_json_gib(&v, "acSizeInGib");
                         }
                     }
                 }
@@ -1716,6 +1750,8 @@ where
         fingerprint: String::new(),
         content_type,
         content_flags,
+        app_size_gib,
+        ac_size_gib,
     })
 }
 
@@ -2114,6 +2150,8 @@ mod tests {
             icon_png_base64: None,
             warnings: Vec::new(),
             declared_size: None,
+            app_size_gib: None,
+            ac_size_gib: None,
         };
         parse_sfo_into(&sfo, &mut meta).expect("SFO should parse");
         assert_eq!(meta.app_ver, "01.04");
@@ -2140,6 +2178,8 @@ mod tests {
             icon_png_base64: None,
             warnings: Vec::new(),
             declared_size: None,
+            app_size_gib: None,
+            ac_size_gib: None,
         };
         let mut json = br#"{"contentId":"UP0000-PPSA01234_00-TESTGAME00000000","titleId":"PPSA01234","contentVersion":"01.002.000","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Test Game"}}}"#.to_vec();
         json.extend_from_slice(&[0, 0]);
@@ -2148,6 +2188,63 @@ mod tests {
         assert_eq!(meta.title, "Test Game");
         assert_eq!(meta.title_id, "PPSA01234");
         assert_eq!(meta.app_ver, "01.002.000");
+        // Declares no sizes.
+        assert_eq!((meta.app_size_gib, meta.ac_size_gib), (None, None));
+    }
+
+    /// #1050: the sizes a game's param.json declares, where the games measured keep them.
+    #[test]
+    fn param_json_sizes_are_read_wherever_they_sit() {
+        let v: serde_json::Value = serde_json::from_slice(
+            br#"{"titleId":"PPSA01234","kernel":{"appSizeInGib":320,"flexibleMemorySize":1},"addcont":{"acSizeInGib":"16"}}"#,
+        )
+        .unwrap();
+        assert_eq!(param_json_gib(&v, "appSizeInGib"), Some(320));
+        assert_eq!(param_json_gib(&v, "acSizeInGib"), Some(16));
+        assert_eq!(param_json_gib(&v, "missing"), None);
+        let arr: serde_json::Value =
+            serde_json::from_slice(br#"[{"x":{"appSizeInGib":8}}]"#).unwrap();
+        assert_eq!(param_json_gib(&arr, "appSizeInGib"), Some(8));
+    }
+
+    /// Both readers, a file here and ranged reads, carry the declared sizes out of a package.
+    #[test]
+    fn package_readers_carry_the_declared_sizes() {
+        let json = br#"{"contentId":"UP0000-PPSA01234_00-TESTGAME00000000","titleId":"PPSA01234","kernel":{"appSizeInGib":320},"addcont":{"acSizeInGib":0}}"#;
+        let table_offset = 0x80u32;
+        let json_off = table_offset + 0x20;
+        let mut pkg = vec![0u8; json_off as usize];
+        pkg[0..4].copy_from_slice(&PKG_MAGIC.to_be_bytes());
+        pkg[0x10..0x14].copy_from_slice(&1u32.to_be_bytes());
+        pkg[0x18..0x1C].copy_from_slice(&table_offset.to_be_bytes());
+        let e = table_offset as usize;
+        pkg[e..e + 4].copy_from_slice(&ENTRY_PARAM_JSON.to_be_bytes());
+        pkg[e + 0x10..e + 0x14].copy_from_slice(&json_off.to_be_bytes());
+        pkg[e + 0x14..e + 0x18].copy_from_slice(&(json.len() as u32).to_be_bytes());
+        pkg.extend_from_slice(json);
+
+        let ranged = {
+            let pkg = pkg.clone();
+            metadata_from_reader(move |off: u64, len: u64| {
+                let (o, l) = (off as usize, len as usize);
+                pkg.get(o..(o + l).min(pkg.len())).map(|s| s.to_vec())
+            })
+            .expect("should parse")
+        };
+        assert_eq!(
+            (ranged.app_size_gib, ranged.ac_size_gib),
+            (Some(320), Some(0))
+        );
+
+        let size = pkg.len() as u64;
+        let local = parse_pkg_from(&mut std::io::Cursor::new(pkg), size, Path::new("t.pkg"))
+            .expect("should parse");
+        assert_eq!(
+            (local.app_size_gib, local.ac_size_gib),
+            (Some(320), Some(0))
+        );
+        let wire = serde_json::to_value(&local).unwrap();
+        assert_eq!(wire["app_size_gib"], 320);
     }
 
     #[test]
