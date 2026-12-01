@@ -7624,6 +7624,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_sound_none": "PS5 không gửi âm thanh nào tới luồng này. Hãy dừng rồi bắt đầu lại luồng; nếu vẫn im lặng, kiểm tra PS5 phát âm thanh ở đâu (Cài đặt › Âm thanh › Đầu ra âm thanh) và gửi báo cáo lỗi.",
 "rp_sound_format": "PS5 gửi âm thanh ở định dạng mà PS5Upload chưa phát được. Một báo cáo lỗi gửi ngay bây giờ sẽ cho chúng tôi biết là định dạng nào.",
 "rp_sound_device": "Âm thanh của PS5 đã tới thiết bị này nhưng không phát ra gì. Kiểm tra đầu ra âm thanh và âm lượng của thiết bị này, rồi dừng và bắt đầu lại luồng. Vẫn im lặng? Hãy gửi báo cáo lỗi.",
+"rp_software_decode": "Máy tính của bạn đang giải mã video bằng bộ xử lý, nên 1080p60 có thể bị giật. Hãy cài giải mã video của card đồ họa (xem FAQ) hoặc chọn 720p.",
+"rp_software_decode_faq": "Mở FAQ",
 "rp_set_picture": "Hình ảnh",
 "rp_fps": "Tốc độ khung hình",
 "rp_fps_60": "60 fps (mượt)",

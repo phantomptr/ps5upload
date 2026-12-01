@@ -7576,6 +7576,8 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_sound_none": "La PS5 no envía ningún sonido a esta transmisión. Detén la transmisión e iníciala de nuevo; si sigue sin sonido, revisa dónde reproduce la PS5 el sonido (Ajustes › Sonido › Salida de audio) y envía un informe de error.",
 "rp_sound_format": "La PS5 envía su sonido en un formato que PS5Upload aún no puede reproducir. Un informe de error de ahora nos dice cuál es.",
 "rp_sound_device": "El sonido de la PS5 llega a este dispositivo, pero no se reproduce nada. Revisa la salida de sonido y el volumen de este dispositivo y luego detén y vuelve a iniciar la transmisión. ¿Sigue sin sonido? Envía un informe de error.",
+"rp_software_decode": "Tu ordenador está decodificando el vídeo en el procesador, así que 1080p60 puede ir a tirones. Instala la decodificación de vídeo de tu tarjeta gráfica (consulta las preguntas frecuentes) o elige 720p.",
+"rp_software_decode_faq": "Abrir las preguntas frecuentes",
 "rp_set_picture": "Imagen",
 "rp_fps": "Velocidad de fotogramas",
 "rp_fps_60": "60 fps (fluido)",

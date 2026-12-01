@@ -8,6 +8,8 @@
  * Kept in memory only, the last RP_CLIENT_SESSIONS sessions; small and bounded per session.
  */
 
+import type { DecodeFacts } from "./softwareDecode";
+
 /** Sessions kept. */
 export const RP_CLIENT_SESSIONS = 8;
 /** Decoder events kept (and logged and sent to the engine) per session. */
@@ -67,6 +69,9 @@ export interface RpClientSession {
    *  frames), what the page passed on, and, in the desktop app, what its readers did with it
    *  (`native`: opens and losses of the pad, trigger reports written, haptics frames played). */
   pad_feedback?: RpPadFeedback | null;
+  /** Which decoder really ran and on which GPU, with decode time against the frame budget
+   *  (#996; lib/softwareDecode.ts). */
+  decode_facts?: DecodeFacts | null;
   events: (RpDecoderEvent & { t: number })[];
   fallbacks: string[];
   end_reason: string | null;
@@ -80,6 +85,14 @@ export interface RpPadFeedback {
   triggers_received: number;
   intensity_received: number;
   haptics_received: number;
+  /** Where the rumble went (#1009): written to the DualSense by the app ("hid"), played through
+   *  the browser's vibration ("browser"), or nowhere ("none": no pad here can vibrate). */
+  rumble_hid?: number;
+  rumble_browser?: number;
+  rumble_none?: number;
+  /** The pads the page saw at the first rumble, and how many had a vibration actuator. */
+  rumble_pads?: number;
+  rumble_actuators?: number;
   native?: Record<string, number> | null;
 }
 
@@ -102,6 +115,7 @@ export interface RpClientSessionHandle {
         | "picture_input"
         | "page_stalls"
         | "pad_feedback"
+        | "decode_facts"
       >
     >,
   ): void;
@@ -157,7 +171,7 @@ export function beginRpClientSession(codecAsked: string | null, now = Date.now()
 
 /** The kept sessions, oldest first (copies). */
 export function rpClientSessions(): RpClientSession[] {
-  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, pad_feedback: s.pad_feedback ? { ...s.pad_feedback, native: s.pad_feedback.native ? { ...s.pad_feedback.native } : s.pad_feedback.native } : s.pad_feedback, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
+  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, decode_facts: s.decode_facts ? { ...s.decode_facts } : s.decode_facts, pad_feedback: s.pad_feedback ? { ...s.pad_feedback, native: s.pad_feedback.native ? { ...s.pad_feedback.native } : s.pad_feedback.native } : s.pad_feedback, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
 }
 
 /** For tests. */

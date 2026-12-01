@@ -82,6 +82,7 @@ import { MicBarButton } from "./MicControl";
 import { fitName, PlayMenu, VolumeSlider } from "./PlayMenu";
 import { rpBrowserAdvice } from "./browserAdvice";
 import { InsecurePageHint } from "./InsecurePageHint";
+import { SoftwareDecodeNote } from "./SoftwareDecodeNote";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
@@ -1445,6 +1446,10 @@ export function StreamPanel({
                   ? tr("rp_sound_device", undefined, "The PS5's sound reaches this device, but none of it plays. Check this device's sound output and volume, then stop and start the stream. Still silent? Send a bug report.")
                   : tr("rp_sound_none", undefined, "The PS5 isn't sending any sound to this stream. Stop and start the stream again; if it stays silent, check where the PS5 plays its sound (Settings › Sound › Audio Output) and send a bug report.")}
             </div>
+          )}
+          {/* The Linux app decodes the picture on the processor where it can stutter (#996). */}
+          {playing && stats?.softwareDecode && !settingsOpen && !pip && (
+            <SoftwareDecodeNote reason={stats.softwareDecode} low={showBar && !compact} />
           )}
           {playing && kbm.pointerHeld && prefs.kbmChip && !settingsOpen && !pip && !kbm.hint && (
             <KbmReleaseChip low={showBar && !compact} />

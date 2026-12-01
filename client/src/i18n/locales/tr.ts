@@ -7629,6 +7629,8 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_sound_none": "PS5 bu yayına hiç ses göndermiyor. Yayını durdurup yeniden başlatın; hâlâ sessizse PS5'in sesi nereden verdiğini kontrol edin (Ayarlar › Ses › Ses Çıkışı) ve bir hata raporu gönderin.",
 "rp_sound_format": "PS5 sesini PS5Upload'ın henüz çalamadığı bir biçimde gönderiyor. Şimdi gönderilen bir hata raporu bize hangisi olduğunu söyler.",
 "rp_sound_device": "PS5'in sesi bu cihaza ulaşıyor ama hiçbiri çalmıyor. Bu cihazın ses çıkışını ve ses düzeyini kontrol edin, sonra yayını durdurup yeniden başlatın. Hâlâ sessiz mi? Bir hata raporu gönderin.",
+"rp_software_decode": "Bilgisayarın videoyu işlemcide çözüyor, bu yüzden 1080p60 takılabilir. Ekran kartının video çözmesini kur (SSS'ye bak) ya da 720p'yi seç.",
+"rp_software_decode_faq": "SSS'yi aç",
 "rp_set_picture": "Görüntü",
 "rp_fps": "Kare hızı",
 "rp_fps_60": "60 fps (akıcı)",

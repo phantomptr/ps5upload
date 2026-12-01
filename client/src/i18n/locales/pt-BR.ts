@@ -7637,6 +7637,8 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_sound_none": "O PS5 não está enviando nenhum som para esta transmissão. Pare e inicie a transmissão de novo; se continuar sem som, veja onde o PS5 toca o som (Configurações › Som › Saída de áudio) e envie um relatório de bug.",
 "rp_sound_format": "O PS5 envia o som em um formato que o PS5Upload ainda não consegue reproduzir. Um relatório de bug enviado agora nos diz qual é.",
 "rp_sound_device": "O som do PS5 chega a este dispositivo, mas nada toca. Verifique a saída de som e o volume deste dispositivo, depois pare e inicie a transmissão de novo. Ainda sem som? Envie um relatório de bug.",
+"rp_software_decode": "Seu computador está decodificando o vídeo no processador, então 1080p60 pode travar. Instale a decodificação de vídeo da sua placa de vídeo (veja o FAQ) ou escolha 720p.",
+"rp_software_decode_faq": "Abrir o FAQ",
 "rp_set_picture": "Imagem",
 "rp_fps": "Taxa de quadros",
 "rp_fps_60": "60 fps (fluido)",

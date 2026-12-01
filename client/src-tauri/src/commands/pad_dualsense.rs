@@ -20,12 +20,23 @@
 //! is written only while the pad already sends its full report (0x31): writing to one in its
 //! short-report mode would switch it over, and the system's own controller support (Windows,
 //! say) would stop reading its buttons.
+//!
+//! The console's plain rumble goes the same way (#1009): the page hands each level to
+//! `pad_dualsense_rumble`, and the reader writes the same report with the vibration bits (0x01
+//! the motors' levels are valid, 0x02 they play instead of the audio haptics) and the strong
+//! (low-frequency, left) and weak (high-frequency, right) motor levels. The page's own vibration
+//! cannot reach a pad this app has open over HID (and some systems' web views never vibrate a
+//! DualSense at all), so in DualSense mode this is the only way rumble is felt. Levels closer
+//! together than [`RUMBLE_EVERY`] are coalesced (the last one wins); the motors are stopped when
+//! the stream ends, when the page asks (paused, in the background, the window left), when the
+//! pad drops out, and when no level came for [`RUMBLE_HOLD`].
 
 // The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -50,6 +61,12 @@ pub struct PadStats {
     /// Haptics frames queued for the pad's audio device, and frames it could not take.
     pub haptics_played: u32,
     pub haptics_not_played: u32,
+    /// Rumble levels the page handed over while a pad took them, levels refused (no pad took
+    /// output reports), output reports written that carried a level, and such writes that failed.
+    pub rumble_set: u32,
+    pub rumble_refused: u32,
+    pub rumble_written: u32,
+    pub rumble_write_errors: u32,
 }
 
 static PAD_OPENS: AtomicU32 = AtomicU32::new(0);
@@ -60,6 +77,13 @@ static TRIGGER_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
 static TRIGGERS_REWRITTEN: AtomicU32 = AtomicU32::new(0);
 static HAPTICS_PLAYED: AtomicU32 = AtomicU32::new(0);
 static HAPTICS_NOT_PLAYED: AtomicU32 = AtomicU32::new(0);
+static RUMBLE_SET: AtomicU32 = AtomicU32::new(0);
+static RUMBLE_REFUSED: AtomicU32 = AtomicU32::new(0);
+static RUMBLE_WRITTEN: AtomicU32 = AtomicU32::new(0);
+static RUMBLE_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// The reader has a DualSense open whose output reports go through: it sends its full report
+/// (so how to write to it is known) and the last write did not fail.
+static OUTPUT_OK: AtomicBool = AtomicBool::new(false);
 
 /// A stream starts (its reader does): count from nothing.
 pub fn stats_reset() {
@@ -72,6 +96,10 @@ pub fn stats_reset() {
         &TRIGGERS_REWRITTEN,
         &HAPTICS_PLAYED,
         &HAPTICS_NOT_PLAYED,
+        &RUMBLE_SET,
+        &RUMBLE_REFUSED,
+        &RUMBLE_WRITTEN,
+        &RUMBLE_WRITE_ERRORS,
     ] {
         c.store(0, Ordering::Relaxed);
     }
@@ -88,6 +116,20 @@ pub fn count_trigger_write(ok: bool) {
     } else {
         TRIGGER_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// An output report carrying a rumble level was written (or the write failed).
+pub fn count_rumble_write(ok: bool) {
+    if ok {
+        RUMBLE_WRITTEN.fetch_add(1, Ordering::Relaxed);
+    } else {
+        RUMBLE_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The reader says whether output reports reach the pad now (see `OUTPUT_OK`).
+pub fn set_output_ok(ok: bool) {
+    OUTPUT_OK.store(ok, Ordering::Relaxed);
 }
 
 /// A haptics frame was handed over; `played`: the pad's audio device took it.
@@ -110,6 +152,10 @@ pub fn stats() -> PadStats {
         triggers_rewritten: get(&TRIGGERS_REWRITTEN),
         haptics_played: get(&HAPTICS_PLAYED),
         haptics_not_played: get(&HAPTICS_NOT_PLAYED),
+        rumble_set: get(&RUMBLE_SET),
+        rumble_refused: get(&RUMBLE_REFUSED),
+        rumble_written: get(&RUMBLE_WRITTEN),
+        rumble_write_errors: get(&RUMBLE_WRITE_ERRORS),
     }
 }
 
@@ -173,7 +219,58 @@ pub fn strength_byte(haptics: u8, triggers: u8) -> u8 {
     t | h
 }
 
-/// The output report that sets both triggers.
+/// Rumble levels closer together than this are coalesced: the last one is written.
+pub const RUMBLE_EVERY: Duration = Duration::from_millis(8);
+/// A rumble level no newer one replaced for this long is stopped, so a page that went away
+/// mid-rumble (a crash, a lost socket) cannot leave the motors running.
+pub const RUMBLE_HOLD: Duration = Duration::from_secs(5);
+
+/// Put both triggers' effects and the strength byte into an output state.
+fn put_triggers(st: &mut [u8; STATE_LEN], left: TriggerEffect, right: TriggerEffect, strength: u8) {
+    st[0] |= 0x04 | 0x08; // right and left trigger effects valid
+    st[1] |= 0x40; // the strength byte valid
+    st[10] = right.0;
+    st[11..21].copy_from_slice(&right.1);
+    st[21] = left.0;
+    st[22..32].copy_from_slice(&left.1);
+    st[36] = strength;
+}
+
+/// Put the motor levels into an output state. Playing: 0x01 (the levels are valid) and 0x02
+/// (the motors play instead of the audio haptics). Stopped (both 0): 0x01 alone, which sets the
+/// motors to 0 and hands the actuators back to the audio haptics.
+fn put_rumble(st: &mut [u8; STATE_LEN], strong: u8, weak: u8) {
+    st[0] |= 0x01;
+    if strong != 0 || weak != 0 {
+        st[0] |= 0x02;
+    }
+    st[2] = weak; // the right, high-frequency motor
+    st[3] = strong; // the left, low-frequency motor
+}
+
+/// The output report for a state: USB 0x02, or Bluetooth 0x31 with its CRC.
+fn wrap(transport: Transport, st: &[u8; STATE_LEN]) -> Vec<u8> {
+    match transport {
+        Transport::Usb => {
+            let mut r = vec![0u8; USB_REPORT_LEN];
+            r[0] = 0x02;
+            r[1..1 + STATE_LEN].copy_from_slice(st);
+            r
+        }
+        Transport::Bluetooth => {
+            let mut r = vec![0u8; BT_REPORT_LEN];
+            r[0] = 0x31;
+            r[1] = 0x02;
+            r[2..2 + STATE_LEN].copy_from_slice(st);
+            let crc = crc32(crc32(0, &[0xa2]), &r[..BT_REPORT_LEN - 4]);
+            r[BT_REPORT_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
+            r
+        }
+    }
+}
+
+/// The output report that sets both triggers alone (the reader builds its own, `take_report`).
+#[cfg(test)]
 pub fn trigger_report(
     transport: Transport,
     left: TriggerEffect,
@@ -181,29 +278,30 @@ pub fn trigger_report(
     strength: u8,
 ) -> Vec<u8> {
     let mut st = [0u8; STATE_LEN];
-    st[0] = 0x04 | 0x08; // right and left trigger effects valid
-    st[1] = 0x40; // the strength byte valid
-    st[10] = right.0;
-    st[11..21].copy_from_slice(&right.1);
-    st[21] = left.0;
-    st[22..32].copy_from_slice(&left.1);
-    st[36] = strength;
-    match transport {
-        Transport::Usb => {
-            let mut r = vec![0u8; USB_REPORT_LEN];
-            r[0] = 0x02;
-            r[1..1 + STATE_LEN].copy_from_slice(&st);
-            r
-        }
-        Transport::Bluetooth => {
-            let mut r = vec![0u8; BT_REPORT_LEN];
-            r[0] = 0x31;
-            r[1] = 0x02;
-            r[2..2 + STATE_LEN].copy_from_slice(&st);
-            let crc = crc32(crc32(0, &[0xa2]), &r[..BT_REPORT_LEN - 4]);
-            r[BT_REPORT_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
-            r
-        }
+    put_triggers(&mut st, left, right, strength);
+    wrap(transport, &st)
+}
+
+/// The output report that sets the two motors alone (0-255 each; both 0 stops them).
+#[cfg(test)]
+pub fn rumble_report(transport: Transport, strong: u8, weak: u8) -> Vec<u8> {
+    let mut st = [0u8; STATE_LEN];
+    put_rumble(&mut st, strong, weak);
+    wrap(transport, &st)
+}
+
+/// An output report to write, and what it carries (for the counts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub report: Vec<u8>,
+    pub triggers: bool,
+    pub rumble: bool,
+}
+
+impl std::ops::Deref for Output {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.report
     }
 }
 
@@ -217,6 +315,14 @@ struct Effects {
     dirty: bool,
     /// The triggers are not off: they must be let go at the end.
     engaged: bool,
+    /// The motor levels the console asked for last (strong, weak), and when.
+    rumble: (u8, u8),
+    rumble_asked: Option<Instant>,
+    /// A level not written yet.
+    rumble_dirty: bool,
+    /// When a level was last written, and whether the motors run as written.
+    rumble_written: Option<Instant>,
+    rumble_on: bool,
 }
 
 const NO_EFFECTS: Effects = Effects {
@@ -225,6 +331,11 @@ const NO_EFFECTS: Effects = Effects {
     trigger_strength: 1,
     dirty: false,
     engaged: false,
+    rumble: (0, 0),
+    rumble_asked: None,
+    rumble_dirty: false,
+    rumble_written: None,
+    rumble_on: false,
 };
 
 static EFFECTS: Mutex<Effects> = Mutex::new(NO_EFFECTS);
@@ -233,25 +344,54 @@ fn effects() -> std::sync::MutexGuard<'static, Effects> {
     EFFECTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The report to write now, if the triggers changed (the reader calls this between reads).
-pub fn take_report(transport: Transport) -> Option<Vec<u8>> {
+/// The report to write now, if the triggers or the rumble changed (the reader calls this
+/// between reads).
+pub fn take_report(transport: Transport) -> Option<Output> {
+    take_report_at(transport, Instant::now())
+}
+
+fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
     let mut e = effects();
-    if !e.dirty {
+    // A level held too long with nothing newer: stop.
+    if e.rumble != (0, 0) && e.rumble_asked.is_some_and(|at| now - at >= RUMBLE_HOLD) {
+        e.rumble = (0, 0);
+        e.rumble_dirty = e.rumble_on;
+    }
+    let rumble_due = e.rumble_dirty && e.rumble_written.is_none_or(|at| now - at >= RUMBLE_EVERY);
+    if !e.dirty && !rumble_due {
         return None;
     }
-    e.dirty = false;
-    // The console's settings say triggers off: leave them free.
-    let (l, r) = if e.trigger_strength == 0 {
-        (TRIGGER_OFF, TRIGGER_OFF)
-    } else {
-        e.triggers
-    };
-    Some(trigger_report(
-        transport,
-        l,
-        r,
-        strength_byte(e.haptics_strength, e.trigger_strength),
-    ))
+    let mut st = [0u8; STATE_LEN];
+    let triggers = e.dirty;
+    if triggers {
+        e.dirty = false;
+        // The console's settings say triggers off: leave them free.
+        let (l, r) = if e.trigger_strength == 0 {
+            (TRIGGER_OFF, TRIGGER_OFF)
+        } else {
+            e.triggers
+        };
+        put_triggers(
+            &mut st,
+            l,
+            r,
+            strength_byte(e.haptics_strength, e.trigger_strength),
+        );
+    }
+    // A trigger report sent while the motors run carries their level too: one without the
+    // vibration bits hands the actuators back to the audio haptics.
+    let rumble = rumble_due || e.rumble_dirty || e.rumble_on;
+    if rumble {
+        put_rumble(&mut st, e.rumble.0, e.rumble.1);
+        e.rumble_dirty = false;
+        e.rumble_written = Some(now);
+        e.rumble_on = e.rumble != (0, 0);
+    }
+    Some(Output {
+        report: wrap(transport, &st),
+        triggers,
+        rumble,
+    })
 }
 
 /// Forget the session's effects: a real stop (the stream ended, the reader was told to stop, the
@@ -259,9 +399,19 @@ pub fn take_report(transport: Transport) -> Option<Vec<u8>> {
 /// writes it as it stops); None when there is nothing to undo.
 pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     let mut e = effects();
-    let engaged = e.engaged;
+    let (engaged, rumbling) = (e.engaged, e.rumble_on);
     *e = NO_EFFECTS;
-    engaged.then(|| trigger_report(transport, TRIGGER_OFF, TRIGGER_OFF, 0))
+    if !engaged && !rumbling {
+        return None;
+    }
+    let mut st = [0u8; STATE_LEN];
+    if engaged {
+        put_triggers(&mut st, TRIGGER_OFF, TRIGGER_OFF, 0);
+    }
+    if rumbling {
+        put_rumble(&mut st, 0, 0);
+    }
+    Some(wrap(transport, &st))
 }
 
 /// Forget the session's effects with no pad to write to (the reader stopped while the pad was
@@ -275,7 +425,12 @@ pub fn forget() {
 /// next `take_report`. True when there is something to write again.
 pub fn device_lost() -> bool {
     PAD_LOST.fetch_add(1, Ordering::Relaxed);
+    set_output_ok(false);
     let mut e = effects();
+    // A pad that comes back has its motors stopped; the next level the console sends plays.
+    e.rumble = (0, 0);
+    e.rumble_dirty = false;
+    e.rumble_on = false;
     if e.engaged {
         e.dirty = true;
         TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
@@ -320,10 +475,49 @@ pub fn pad_dualsense_intensity(haptics: u8, triggers: u8) {
     crate::commands::pad_haptics::set_strength(haptics);
 }
 
+/// The console's rumble for the DualSense: the strong and weak motor levels (0-255; both 0
+/// stops them). True when a pad takes output reports now, so the level is written within a few
+/// milliseconds; false: no DualSense is open here (or it is in its short-report mode, or its
+/// last write failed), and the page plays the rumble another way.
+#[tauri::command]
+pub fn pad_dualsense_rumble(strong: u8, weak: u8) -> bool {
+    set_rumble(
+        strong,
+        weak,
+        OUTPUT_OK.load(Ordering::Relaxed),
+        Instant::now(),
+    )
+}
+
+fn set_rumble(strong: u8, weak: u8, writable: bool, now: Instant) -> bool {
+    let mut e = effects();
+    if !writable {
+        RUMBLE_REFUSED.fetch_add(1, Ordering::Relaxed);
+        // Nothing to write to: keep no level for later (a stop is still kept for a running pad).
+        if e.rumble_on {
+            e.rumble = (0, 0);
+            e.rumble_dirty = true;
+        }
+        return false;
+    }
+    RUMBLE_SET.fetch_add(1, Ordering::Relaxed);
+    // The same level again needs no write; it only keeps the motors from the hold's stop.
+    if (strong, weak) != e.rumble {
+        e.rumble = (strong, weak);
+        e.rumble_dirty = true;
+    }
+    e.rumble_asked = Some(now);
+    true
+}
+
 /// Let the triggers go now (the stream ended); the reader writes it.
 #[tauri::command]
 pub fn pad_dualsense_reset() {
     let mut e = effects();
+    if e.rumble_on || e.rumble != (0, 0) {
+        e.rumble = (0, 0);
+        e.rumble_dirty = true;
+    }
     if e.engaged || e.triggers != (TRIGGER_OFF, TRIGGER_OFF) {
         e.triggers = (TRIGGER_OFF, TRIGGER_OFF);
         e.trigger_strength = 1;
@@ -516,6 +710,7 @@ mod tests {
                 triggers_rewritten: 1,
                 haptics_played: 1,
                 haptics_not_played: 1,
+                ..PadStats::default()
             }
         );
         assert_eq!(pad_dualsense_stats(), stats());
@@ -553,5 +748,131 @@ mod tests {
         let z = take_reset(Transport::Usb).unwrap();
         assert_eq!((z[11], z[22], z[37]), (0x05, 0x05, 0x00));
         assert!(take_reset(Transport::Usb).is_none());
+    }
+
+    #[test]
+    fn rumble_report_bytes_over_usb() {
+        let b = rumble_report(Transport::Usb, 0xc8, 0x40);
+        assert_eq!(b.len(), 48);
+        // 0x01 levels valid, 0x02 motors instead of the audio haptics; weak (right) then strong.
+        assert_eq!(&b[..5], &[0x02, 0x03, 0x00, 0x40, 0xc8]);
+        assert!(
+            b[5..].iter().all(|&x| x == 0),
+            "triggers, audio, lights untouched"
+        );
+        // A stop: levels valid, both 0, the actuators back to the audio haptics.
+        let z = rumble_report(Transport::Usb, 0, 0);
+        assert_eq!(&z[..5], &[0x02, 0x01, 0x00, 0x00, 0x00]);
+        assert!(z[5..].iter().all(|&x| x == 0));
+    }
+
+    #[test]
+    fn rumble_report_bytes_and_crc_over_bluetooth() {
+        let b = rumble_report(Transport::Bluetooth, 0xff, 0x10);
+        assert_eq!(b.len(), 78);
+        assert_eq!(&b[..6], &[0x31, 0x02, 0x03, 0x00, 0x10, 0xff]);
+        let mut seeded = vec![0xa2];
+        seeded.extend_from_slice(&b[..74]);
+        assert_eq!(
+            u32::from_le_bytes(b[74..].try_into().unwrap()),
+            crc32(0, &seeded)
+        );
+        // A CRC worked out apart (zlib's crc32 over 0xA2 and the report), so a change in the seed,
+        // the order or the placement shows here.
+        let z = rumble_report(Transport::Bluetooth, 0, 0);
+        assert_eq!(&z[74..], &0x59ec_f2b2u32.to_le_bytes());
+        let u = rumble_report(Transport::Usb, 0xff, 0x10);
+        assert_eq!(&b[2..49], &u[1..48]);
+    }
+
+    #[test]
+    fn rumble_is_coalesced_held_and_stopped() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let t0 = Instant::now();
+        // No pad takes output reports: refused, nothing kept.
+        assert!(!set_rumble(200, 100, false, t0));
+        assert!(take_report_at(Transport::Usb, t0).is_none());
+        // Taken: written at once, with the levels.
+        assert!(set_rumble(200, 100, true, t0));
+        let w = take_report_at(Transport::Usb, t0).expect("written");
+        assert!(w.rumble && !w.triggers);
+        assert_eq!(&w[..5], &[0x02, 0x03, 0x00, 100, 200]);
+        // Two more within RUMBLE_EVERY: nothing yet, then only the last one.
+        let t1 = t0 + Duration::from_millis(3);
+        assert!(set_rumble(150, 0, true, t1));
+        assert!(set_rumble(90, 30, true, t1));
+        assert!(take_report_at(Transport::Usb, t1).is_none(), "coalesced");
+        let t2 = t0 + RUMBLE_EVERY;
+        let w = take_report_at(Transport::Usb, t2).expect("the last level");
+        assert_eq!(&w[3..5], &[30, 90]);
+        // The same level again writes nothing.
+        let t3 = t2 + Duration::from_millis(50);
+        assert!(set_rumble(90, 30, true, t3));
+        assert!(take_report_at(Transport::Usb, t3).is_none());
+        // A trigger change while the motors run carries their level (or the pad would hand the
+        // actuators back to the audio haptics).
+        set(sample());
+        let w = take_report_at(Transport::Usb, t3).expect("triggers");
+        assert!(w.triggers && w.rumble);
+        assert_eq!(&w[..5], &[0x02, 0x0f, 0x40, 30, 90]);
+        // Nothing newer for RUMBLE_HOLD: stopped.
+        assert!(
+            take_report_at(Transport::Usb, t3 + RUMBLE_HOLD - Duration::from_millis(1)).is_none()
+        );
+        let w = take_report_at(Transport::Usb, t3 + RUMBLE_HOLD).expect("held too long");
+        assert_eq!(&w[..5], &[0x02, 0x01, 0x00, 0, 0]);
+        assert!(take_report_at(Transport::Usb, t3 + RUMBLE_HOLD * 2).is_none());
+        // The end of the stream stops running motors with the triggers.
+        let t4 = t3 + RUMBLE_HOLD * 3;
+        assert!(set_rumble(255, 255, true, t4));
+        let _ = take_report_at(Transport::Usb, t4);
+        let z = take_reset(Transport::Usb).expect("let go");
+        assert_eq!(&z[..5], &[0x02, 0x0d, 0x40, 0, 0]);
+        assert_eq!((z[11], z[22]), (0x05, 0x05));
+        assert!(take_reset(Transport::Usb).is_none());
+    }
+
+    #[test]
+    fn rumble_stops_on_reset_and_on_a_lost_pad_and_is_counted() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        stats_reset();
+        let t0 = Instant::now();
+        assert!(set_rumble(80, 80, true, t0));
+        let _ = take_report_at(Transport::Bluetooth, t0);
+        // The page stops it (paused, window left): a stop report.
+        assert!(set_rumble(0, 0, true, t0 + RUMBLE_EVERY));
+        let z = take_report_at(Transport::Bluetooth, t0 + RUMBLE_EVERY).unwrap();
+        assert_eq!(&z[..6], &[0x31, 0x02, 0x01, 0x00, 0, 0]);
+        // The stream ends while it runs: pad_dualsense_reset stops it.
+        let t1 = t0 + Duration::from_millis(100);
+        assert!(set_rumble(80, 80, true, t1));
+        let _ = take_report_at(Transport::Usb, t1);
+        pad_dualsense_reset();
+        let z = take_report_at(Transport::Usb, t1 + RUMBLE_EVERY).unwrap();
+        assert_eq!(&z[..5], &[0x02, 0x01, 0x00, 0, 0]);
+        // A pad that drops out mid-rumble comes back with nothing to write for it.
+        let t2 = t1 + Duration::from_millis(100);
+        assert!(set_rumble(80, 80, true, t2));
+        let _ = take_report_at(Transport::Usb, t2);
+        assert!(!device_lost());
+        assert!(take_report_at(Transport::Usb, t2 + RUMBLE_EVERY).is_none());
+        // Refused while there is no pad: counted apart.
+        assert!(!set_rumble(1, 1, false, t2));
+        count_rumble_write(true);
+        count_rumble_write(false);
+        let st = stats();
+        assert_eq!(
+            (
+                st.rumble_set,
+                st.rumble_refused,
+                st.rumble_written,
+                st.rumble_write_errors
+            ),
+            (4, 1, 1, 1)
+        );
+        forget();
+        stats_reset();
     }
 }

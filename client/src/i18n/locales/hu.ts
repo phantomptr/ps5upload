@@ -7914,6 +7914,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_sound_none": "A PS5 semmilyen hangot nem küld ebbe a közvetítésbe. Állítsd le, majd indítsd újra a közvetítést; ha továbbra is néma, nézd meg, hol szól a PS5 hangja (Beállítások › Hang › Hangkimenet), és küldj hibajelentést.",
 "rp_sound_format": "A PS5 olyan formátumban küldi a hangot, amit a PS5Upload még nem tud lejátszani. Egy most küldött hibajelentésből megtudjuk, melyikben.",
 "rp_sound_device": "A PS5 hangja megérkezik erre az eszközre, de semmi sem szól belőle. Ellenőrizd az eszköz hangkimenetét és hangerejét, majd állítsd le és indítsd újra a közvetítést. Még mindig néma? Küldj hibajelentést.",
+"rp_software_decode": "A számítógéped a processzoron dekódolja a videót, ezért az 1080p60 akadozhat. Telepítsd a videokártyád videodekódolását (lásd a GYIK-et), vagy válaszd a 720p-t.",
+"rp_software_decode_faq": "GYIK megnyitása",
 "rp_set_picture": "Kép",
 "rp_fps": "Képkockasebesség",
 "rp_fps_60": "60 fps (folyamatos)",
