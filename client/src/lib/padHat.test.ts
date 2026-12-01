@@ -1,9 +1,9 @@
 // A d-pad reported as one axis: non-standard pads in Chromium and Firefox (axes[9], in sevenths from
 // -1, resting at 9/7). Generic USB pads and arcade sticks, the ones the mapping wizard is for.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { detectPress } from "./padProfiles";
-import { guessProfile, HAT_LEFT, HAT_RIGHT, HAT_UP, hatPosition, padFromGamepads, PadButton, playRumble, sourceValue, STANDARD_PROFILE } from "./remotePlayStream";
+import { guessProfile, HAT_LEFT, HAT_RIGHT, HAT_UP, hatPosition, padFromGamepads, PadButton, playRumble, rumblePads, sendRumble, sourceValue, STANDARD_PROFILE } from "./remotePlayStream";
 
 const REST = 9 / 7;
 const at = (i: number) => -1 + (i * 2) / 7;
@@ -83,5 +83,33 @@ describe("rumble", () => {
     playRumble([own.g], 255, 0, () => [other.g]);
     expect(own.calls).toHaveLength(1);
     expect(other.calls).toHaveLength(0);
+  });
+
+  // #1009: in DualSense mode the app writes the rumble to the pad; the browser only when it can't.
+  it("goes to the app's DualSense writer first, and nowhere else when it takes it", async () => {
+    const pad = shaker();
+    const sink = { rumble: vi.fn(async () => true) };
+    await expect(sendRumble(sink, [pad.g], 128, 64, () => [])).resolves.toBe("hid");
+    expect(sink.rumble).toHaveBeenCalledWith(128, 64);
+    expect(pad.calls).toHaveLength(0);
+  });
+
+  it("falls back to the browser's vibration when the app has no pad to write to, or fails", async () => {
+    const pad = shaker();
+    await expect(sendRumble({ rumble: async () => false }, [pad.g], 128, 64, () => [])).resolves.toBe("browser");
+    await expect(sendRumble({ rumble: async () => Promise.reject(new Error("x")) }, [pad.g], 1, 1, () => [])).resolves.toBe("browser");
+    expect(pad.calls).toHaveLength(2);
+    // Not DualSense mode: straight to the browser.
+    await expect(sendRumble(undefined, [pad.g], 1, 1, () => [])).resolves.toBe("browser");
+  });
+
+  it("says nowhere when no pad can vibrate, and counts the pads that can", async () => {
+    const mute = { id: "Pad", vibrationActuator: null } as unknown as Gamepad;
+    await expect(sendRumble(undefined, [mute, null], 1, 1, () => [])).resolves.toBe("none");
+    const pad = shaker();
+    const seen = rumblePads([mute, null, pad.g]);
+    expect(seen.pads).toBe(2);
+    expect(seen.actuators).toBe(1);
+    expect(seen.names).toContain("Pad (no vibration)");
   });
 });

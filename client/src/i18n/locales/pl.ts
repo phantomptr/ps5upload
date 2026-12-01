@@ -7864,6 +7864,8 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_sound_none": "PS5 nie wysyła żadnego dźwięku do tego strumienia. Zatrzymaj strumień i uruchom go ponownie; jeśli nadal jest cisza, sprawdź, gdzie PS5 odtwarza dźwięk (Ustawienia › Dźwięk › Wyjście audio), i wyślij raport o błędzie.",
 "rp_sound_format": "PS5 wysyła dźwięk w formacie, którego PS5Upload jeszcze nie umie odtworzyć. Raport o błędzie wysłany teraz powie nam, w jakim.",
 "rp_sound_device": "Dźwięk z PS5 dociera do tego urządzenia, ale nic nie gra. Sprawdź wyjście dźwięku i głośność tego urządzenia, a potem zatrzymaj i ponownie uruchom strumień. Nadal cisza? Wyślij raport o błędzie.",
+"rp_software_decode": "Twój komputer dekoduje wideo na procesorze, więc 1080p60 może się zacinać. Zainstaluj dekodowanie wideo karty graficznej (zobacz FAQ) albo wybierz 720p.",
+"rp_software_decode_faq": "Otwórz FAQ",
 "rp_set_picture": "Obraz",
 "rp_fps": "Liczba klatek",
 "rp_fps_60": "60 fps (płynnie)",

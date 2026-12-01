@@ -7581,6 +7581,8 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_sound_none": "La PS5 non invia alcun audio a questo streaming. Interrompi e riavvia lo streaming; se resta muto, controlla dove la PS5 riproduce l'audio (Impostazioni › Audio › Uscita audio) e invia una segnalazione di bug.",
 "rp_sound_format": "La PS5 invia l'audio in un formato che PS5Upload non sa ancora riprodurre. Una segnalazione di bug fatta adesso ci dice quale.",
 "rp_sound_device": "L'audio della PS5 arriva a questo dispositivo, ma non viene riprodotto nulla. Controlla l'uscita audio e il volume di questo dispositivo, poi interrompi e riavvia lo streaming. Ancora muto? Invia una segnalazione di bug.",
+"rp_software_decode": "Il computer sta decodificando il video sul processore, quindi il 1080p60 potrebbe scattare. Installa la decodifica video della scheda grafica (vedi le FAQ) o scegli 720p.",
+"rp_software_decode_faq": "Apri le FAQ",
 "rp_set_picture": "Immagine",
 "rp_fps": "Frequenza fotogrammi",
 "rp_fps_60": "60 fps (fluido)",

@@ -7635,6 +7635,8 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_sound_none": "Die PS5 sendet keinen Ton an diesen Stream. Stoppe den Stream und starte ihn neu; bleibt er stumm, prüfe, wo die PS5 ihren Ton ausgibt (Einstellungen › Ton › Audioausgabe), und sende einen Fehlerbericht.",
 "rp_sound_format": "Die PS5 sendet ihren Ton in einem Format, das PS5Upload noch nicht abspielen kann. Ein Fehlerbericht von jetzt verrät uns, welches.",
 "rp_sound_device": "Der Ton der PS5 kommt auf diesem Gerät an, aber nichts davon wird abgespielt. Prüfe Tonausgabe und Lautstärke dieses Geräts, dann stoppe den Stream und starte ihn neu. Immer noch stumm? Sende einen Fehlerbericht.",
+"rp_software_decode": "Dein Computer dekodiert das Video auf dem Prozessor, daher kann 1080p60 ruckeln. Installiere die Videodekodierung deiner Grafikkarte (siehe FAQ) oder wähle 720p.",
+"rp_software_decode_faq": "FAQ öffnen",
 "rp_set_picture": "Bild",
 "rp_fps": "Bildrate",
 "rp_fps_60": "60 fps (flüssig)",

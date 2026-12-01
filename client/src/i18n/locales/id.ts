@@ -7636,6 +7636,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_sound_none": "PS5 tidak mengirim suara apa pun ke streaming ini. Hentikan lalu mulai lagi streaming-nya; jika tetap tanpa suara, periksa ke mana PS5 memutar suaranya (Pengaturan › Suara › Output Audio) dan kirim laporan bug.",
 "rp_sound_format": "PS5 mengirim suaranya dalam format yang belum bisa diputar PS5Upload. Laporan bug dari sekarang memberi tahu kami format yang mana.",
 "rp_sound_device": "Suara PS5 sampai ke perangkat ini, tetapi tidak ada yang terputar. Periksa output suara dan volume perangkat ini, lalu hentikan dan mulai lagi streaming-nya. Masih tanpa suara? Kirim laporan bug.",
+"rp_software_decode": "Komputer Anda mendekode video di prosesor, jadi 1080p60 bisa tersendat. Pasang dekode video kartu grafis Anda (lihat FAQ) atau pilih 720p.",
+"rp_software_decode_faq": "Buka FAQ",
 "rp_set_picture": "Gambar",
 "rp_fps": "Laju bingkai",
 "rp_fps_60": "60 fps (mulus)",

@@ -11,7 +11,7 @@
 //!   keep_awake  — platform sleep inhibitor spawn/kill
 //!   game_mode   — what each OS offers a game while Remote Play plays
 //!   pad_touchpad — a DualSense's touchpad read natively while Remote Play plays
-//!   pad_dualsense — its adaptive triggers (written by pad_touchpad's reader)
+//!   pad_dualsense — its adaptive triggers and rumble (written by pad_touchpad's reader)
 //!   pad_haptics — its haptics, played on its USB audio device
 //!   pad_native  — controllers read natively on Linux, where WebKitGTK may see none
 //!   user_config — ~/.ps5upload/settings.json read/write

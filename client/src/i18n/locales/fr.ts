@@ -7643,6 +7643,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_sound_none": "La PS5 n'envoie aucun son à ce flux. Arrêtez puis relancez le flux ; s'il reste muet, vérifiez où la PS5 diffuse son son (Paramètres › Son › Sortie audio) et envoyez un rapport de bug.",
 "rp_sound_format": "La PS5 envoie son son dans un format que PS5Upload ne sait pas encore lire. Un rapport de bug envoyé maintenant nous dira lequel.",
 "rp_sound_device": "Le son de la PS5 arrive sur cet appareil, mais rien n'est joué. Vérifiez la sortie audio et le volume de cet appareil, puis arrêtez et relancez le flux. Toujours muet ? Envoyez un rapport de bug.",
+"rp_software_decode": "Votre ordinateur décode la vidéo sur le processeur, donc le 1080p60 peut saccader. Installez le décodage vidéo de votre carte graphique (voir la FAQ) ou choisissez 720p.",
+"rp_software_decode_faq": "Ouvrir la FAQ",
 "rp_set_picture": "Image",
 "rp_fps": "Fréquence d'images",
 "rp_fps_60": "60 fps (fluide)",

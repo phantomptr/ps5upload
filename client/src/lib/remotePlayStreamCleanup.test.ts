@@ -360,12 +360,12 @@ describe("RemotePlayStream at its end", () => {
   // The console's controller effects, for a bug report (#1009, #1013).
   it("records the controller effects that came, were passed on, and reached the pad", async () => {
     const { rpClientSessions } = await import("./rpClientSessions");
-    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn() };
+    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn(), rumble: vi.fn(async () => true) };
     const a = await opened({
       ...options(),
       dualSense: sink,
       gamepads: () => [],
-      padStats: async () => ({ pad_opens: 6, pad_lost: 5, triggers_written: 3 }),
+      padStats: async () => ({ pad_opens: 6, pad_lost: 5, triggers_written: 3, rumble_written: 1 }),
     });
     const effect = [0x21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     a.ws.onmessage?.({ data: JSON.stringify({ triggers: { left: effect, right: effect } }) });
@@ -374,20 +374,71 @@ describe("RemotePlayStream at its end", () => {
     a.ws.onmessage?.({ data: JSON.stringify({ rumble: [10, 20] }) });
     expect(sink.triggers).toHaveBeenCalledTimes(2);
     expect(sink.intensity).toHaveBeenCalledWith(1, 2);
+    // #1009: in DualSense mode the rumble goes to the app's HID writer, not the browser.
+    expect(sink.rumble).toHaveBeenCalledWith(10, 20);
     a.s.stop();
     a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
     await flush();
     expect(a.o.phases[a.o.phases.length - 1]).toBe("ended");
+    // The end stops the motors.
+    expect(sink.rumble).toHaveBeenLastCalledWith(0, 0);
     const all = rpClientSessions();
     expect(all[all.length - 1].pad_feedback).toEqual({
       dualsense: true,
       rumble_received: 1,
       rumble_played: 1,
+      rumble_hid: 1,
+      rumble_browser: 0,
+      rumble_none: 0,
+      rumble_pads: 0,
+      rumble_actuators: 0,
       triggers_received: 2,
       intensity_received: 1,
       haptics_received: 0,
-      native: { pad_opens: 6, pad_lost: 5, triggers_written: 3 },
+      native: { pad_opens: 6, pad_lost: 5, triggers_written: 3, rumble_written: 1 },
     });
+  });
+
+  it("#1009: rumble the app could not write goes to the browser's vibration, and is counted only where it went", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const played: unknown[] = [];
+    const pad = { id: "Wireless Controller", vibrationActuator: { playEffect: (...x: unknown[]) => played.push(x), reset: vi.fn() } } as unknown as Gamepad;
+    let pads: (Gamepad | null)[] = [pad];
+    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn(), rumble: vi.fn(async () => false) };
+    const a = await opened({ ...options(), dualSense: sink, gamepads: () => pads, padStats: async () => ({}) });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [200, 0] }) });
+    await flush();
+    expect(played).toHaveLength(1);
+    // No pad that can vibrate: nowhere, and not counted as played.
+    pads = [{ id: "Other", vibrationActuator: null } as unknown as Gamepad];
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [100, 0] }) });
+    await flush();
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    const fed = all[all.length - 1]?.pad_feedback;
+    expect(fed).toMatchObject({ rumble_received: 2, rumble_played: 1, rumble_hid: 0, rumble_browser: 1, rumble_none: 1, rumble_pads: 1, rumble_actuators: 1 });
+  });
+
+  it("#1009: the motors stop when the window is left and when the picture here is turned off", async () => {
+    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn(), rumble: vi.fn(async () => true) };
+    const a = await opened({ ...options(), dualSense: sink, gamepads: () => [] });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [255, 255] }) });
+    window.dispatchEvent(new Event("blur"));
+    expect(sink.rumble).toHaveBeenLastCalledWith(0, 0);
+    // Nothing runs: leaving again sends nothing more.
+    const n = sink.rumble.mock.calls.length;
+    window.dispatchEvent(new Event("blur"));
+    expect(sink.rumble.mock.calls.length).toBe(n);
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [50, 60] }) });
+    a.s.setPictureHere(false);
+    expect(sink.rumble).toHaveBeenLastCalledWith(0, 0);
+    // Paused here: the console's rumble is not played.
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [70, 80] }) });
+    expect(sink.rumble).not.toHaveBeenCalledWith(70, 80);
+    a.s.stop();
+    await flush();
   });
 
   it("records a session without DualSense mode, and rumble held back by vibration being off", async () => {
@@ -402,6 +453,9 @@ describe("RemotePlayStream at its end", () => {
       dualsense: false,
       rumble_received: 1,
       rumble_played: 0,
+      rumble_hid: 0,
+      rumble_browser: 0,
+      rumble_none: 0,
       triggers_received: 0,
       intensity_received: 0,
       haptics_received: 0,
