@@ -3006,7 +3006,7 @@ upload_split_unsupported_body: "直接上傳只會把原始分卷傳到 PS5，�
 upload_split_unsupported_target: "合併後為：{name}",
 volumes_held_back: "PS5 為自身保留了 {kept}。這不是可用空間，並會隨著寫入資料而增加。",
 volumes_likely_fits: "這裡大約還能放下 {safe} 的新資料。",
-volumes_ps5_shows_less: "PS5 自己的儲存空間畫面可能顯示較少的可用空間。兩者不一致時，以較小者為準。",
+volumes_ps5_counts_gb: "PS5 的儲存空間畫面以 GB（1,000,000,000 位元組）計算，本應用程式以 GiB（1,073,741,824 位元組）計算，所以同樣的空間在那裡看起來大約多 7%。PS5 還會把它為自己保留的空間算作已用，所以它顯示的可用空間通常更小。兩者不一致時，以較小的為準。",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5054,6 +5054,11 @@ br_section_setup: "你的環境",
 br_section_logs: "日誌",
 br_blocked_description: "請描述出了什麼問題以建立報告。",
 br_blocked_other: "請說明你當時在做什麼以建立報告。",
+br_required: "必填",
+br_what_needed: "請在這裡寫幾句話（至少 {n} 個字元），然後點選「建立報告」。",
+br_doing_other_needed: "請說明你當時在做什麼。",
+activity_bug_zip: "產生錯誤回報 zip",
+activity_bug_zip_hint: "一個 zip，包含這些日誌、你的設定和 PS5 助手的日誌：把它附到錯誤回報裡。",
 br_create: "建立報告",
 br_create_again: "重新建立",
 

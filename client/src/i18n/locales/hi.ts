@@ -3066,7 +3066,7 @@ upload_split_unsupported_body: "इसे अपलोड करने पर �
 upload_split_unsupported_target: "जुड़कर बनता है: {name}",
 volumes_held_back: "PS5 अपने लिए {kept} रोककर रखता है। यह खाली जगह नहीं है, और डेटा लिखे जाने के साथ बढ़ती है।",
 volumes_likely_fits: "यहाँ लगभग {safe} नया डेटा आने की संभावना है।",
-volumes_ps5_shows_less: "PS5 की अपनी Storage स्क्रीन कम खाली जगह दिखा सकती है। दोनों में अंतर हो तो छोटे वाले को मानें।",
+volumes_ps5_counts_gb: "PS5 की Storage स्क्रीन GB में गिनती है (1,000,000,000 बाइट) और यह ऐप GiB में (1,073,741,824 बाइट), इसलिए वही जगह वहाँ लगभग 7% बड़ी दिखती है। PS5 अपने लिए रखी जगह को भी इस्तेमाल हुई गिनता है, इसलिए उसकी खाली जगह आमतौर पर कम होती है। दोनों अलग हों तो छोटी संख्या मानें।",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5114,6 +5114,11 @@ br_section_setup: "आपका सेटअप",
 br_section_logs: "लॉग",
 br_blocked_description: "रिपोर्ट बनाने के लिए बताएँ कि क्या गलत हुआ।",
 br_blocked_other: "रिपोर्ट बनाने के लिए बताएँ कि आप क्या कर रहे थे।",
+br_required: "आवश्यक",
+br_what_needed: "यहाँ कुछ शब्द लिखें (कम से कम {n} अक्षर), फिर रिपोर्ट बनाएँ दबाएँ।",
+br_doing_other_needed: "बताएँ कि आप क्या कर रहे थे।",
+activity_bug_zip: "बग रिपोर्ट zip बनाएँ",
+activity_bug_zip_hint: "इन लॉग, आपके सेटअप और PS5 हेल्पर के लॉग वाली एक zip: इसे बग रिपोर्ट के साथ जोड़ें।",
 br_create: "रिपोर्ट बनाएँ",
 br_create_again: "फिर से बनाएँ",
 

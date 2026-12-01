@@ -3059,7 +3059,7 @@ upload_split_unsupported_body: "Yüklemek ham birimi PS5'inize gönderir ve PS5 
 upload_split_unsupported_target: "Birleşince: {name}",
 volumes_held_back: "{kept} alanı PS5 kendisi için ayırır. Bu boş alan değildir ve veri yazıldıkça büyür.",
 volumes_likely_fits: "Buraya muhtemelen yaklaşık {safe} yeni veri sığar.",
-volumes_ps5_shows_less: "PS5'in kendi Depolama ekranı daha az boş alan gösterebilir. İkisi farklıysa küçük olanı esas alın.",
+volumes_ps5_counts_gb: "PS5'in Depolama ekranı GB (1.000.000.000 bayt), bu uygulama ise GiB (1.073.741.824 bayt) ile sayar; bu yüzden aynı alan orada yaklaşık %7 daha büyük görünür. PS5 kendine ayırdığı alanı da kullanılmış sayar, bu yüzden boş alanı genellikle daha küçüktür. İkisi farklıysa küçük olanı esas alın.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5107,6 +5107,11 @@ br_section_setup: "Kurulumunuz",
 br_section_logs: "Günlükler",
 br_blocked_description: "Raporu oluşturmak için neyin ters gittiğini anlatın.",
 br_blocked_other: "Raporu oluşturmak için ne yaptığınızı yazın.",
+br_required: "Zorunlu",
+br_what_needed: "Buraya birkaç kelime yazın (en az {n} harf), sonra Rapor oluştur'a basın.",
+br_doing_other_needed: "Ne yaptığınızı yazın.",
+activity_bug_zip: "Hata raporu zip'i oluştur",
+activity_bug_zip_hint: "Bu günlükleri, kurulumunuzu ve PS5 yardımcısının günlüğünü içeren tek bir zip: hata raporuna ekleyin.",
 br_create: "Rapor oluştur",
 br_create_again: "Yeniden oluştur",
 

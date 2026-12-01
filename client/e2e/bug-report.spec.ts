@@ -47,10 +47,10 @@ test("one page builds a redacted report of the whole time frame and pre-fills Gi
   await page.goto("/bug-report", { waitUntil: "domcontentloaded" });
   const main = page.getByRole("main");
 
-  // Nothing to build until there's a description; the bar says why.
+  // Nothing to build until there's a description; the bar says why (the button still answers a
+  // press: it takes you to the field, see bug-report-phone.spec.ts).
   const create = main.getByRole("button", { name: "Create report" });
   await expect(create).toBeVisible({ timeout: 30_000 });
-  await expect(create).toBeDisabled();
   await expect(main.getByTestId("br-blocked")).toContainText("Describe what went wrong");
   await main.getByLabel("What went wrong?").fill("The helper crashed while I had the Hardware screen open.");
   // No log checkboxes: only how far back.

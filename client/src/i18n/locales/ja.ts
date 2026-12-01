@@ -3071,7 +3071,7 @@ upload_split_unsupported_body: "アップロードすると生のボリューム
 upload_split_unsupported_target: "結合後: {name}",
 volumes_held_back: "{kept} は PS5 が自身のために確保しています。空き容量ではなく、データを書き込むほど増えます。",
 volumes_likely_fits: "ここには新しいデータが約 {safe} 入る見込みです。",
-volumes_ps5_shows_less: "PS5 自身のストレージ画面では空き容量が少なく表示されることがあります。両者が異なるときは小さいほうを目安にしてください。",
+volumes_ps5_counts_gb: "PS5 のストレージ画面は GB（1,000,000,000 バイト）、このアプリは GiB（1,073,741,824 バイト）で数えるため、同じ容量でもあちらでは約 7% 大きく表示されます。また PS5 は自分用に確保している領域も使用済みとして数えるので、空き容量は通常あちらの方が小さくなります。食い違う場合は小さい方を目安にしてください。",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5119,6 +5119,11 @@ br_section_setup: "使用環境",
 br_section_logs: "ログ",
 br_blocked_description: "レポートを作成するには、何が起きたかを書いてください。",
 br_blocked_other: "レポートを作成するには、何をしていたかを書いてください。",
+br_required: "必須",
+br_what_needed: "ここに数語（{n} 文字以上）書いてから、「レポートを作成」を押してください。",
+br_doing_other_needed: "何をしていたか書いてください。",
+activity_bug_zip: "バグレポートの zip を作成",
+activity_bug_zip_hint: "これらのログ、あなたの環境、PS5 ヘルパーのログをまとめた 1 つの zip です。バグレポートに添付してください。",
 br_create: "レポートを作成",
 br_create_again: "もう一度作成",
 

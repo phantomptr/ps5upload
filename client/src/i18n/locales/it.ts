@@ -3006,7 +3006,7 @@ upload_split_unsupported_body: "Caricandolo invii il volume grezzo alla PS5, che
 upload_split_unsupported_target: "Unito diventa: {name}",
 volumes_held_back: "{kept} sono trattenuti dalla PS5 per sé. Non è spazio libero e aumenta man mano che si scrivono dati.",
 volumes_likely_fits: "Qui dovrebbero entrare circa {safe} di nuovi dati.",
-volumes_ps5_shows_less: "La schermata Archiviazione della PS5 può mostrare meno spazio libero. Se i due valori differiscono, fai riferimento al più piccolo.",
+volumes_ps5_counts_gb: "La schermata Archiviazione della PS5 conta in GB (1.000.000.000 byte) e questa app in GiB (1.073.741.824 byte), quindi lo stesso spazio lì sembra circa il 7% più grande. La PS5 conta inoltre come usato lo spazio che tiene per sé, quindi il suo spazio libero di solito è minore. Se i due valori differiscono, tieni conto del più piccolo.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5054,6 +5054,11 @@ br_section_setup: "La tua configurazione",
 br_section_logs: "Log",
 br_blocked_description: "Descrivi cosa è andato storto per creare il report.",
 br_blocked_other: "Indica cosa stavi facendo per creare il report.",
+br_required: "Obbligatorio",
+br_what_needed: "Scrivi qui qualche parola (almeno {n} lettere), poi premi Crea segnalazione.",
+br_doing_other_needed: "Scrivi cosa stavi facendo.",
+activity_bug_zip: "Crea lo zip della segnalazione",
+activity_bug_zip_hint: "Un solo zip con questi log, la tua configurazione e il log dell'helper della PS5: allegalo alla segnalazione.",
 br_create: "Crea report",
 br_create_again: "Crea di nuovo",
 

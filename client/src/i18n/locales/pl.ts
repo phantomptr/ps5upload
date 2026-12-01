@@ -3289,7 +3289,7 @@ upload_split_unsupported_body: "Wysłanie go przenosi surowy wolumin na PS5, kt�
 upload_split_unsupported_target: "Po połączeniu: {name}",
 volumes_held_back: "{kept} PS5 zatrzymuje dla siebie. To nie jest wolne miejsce i rośnie w miarę zapisywania danych.",
 volumes_likely_fits: "Zmieści się tu prawdopodobnie około {safe} nowych danych.",
-volumes_ps5_shows_less: "Ekran Pamięć masowa na PS5 może pokazywać mniej wolnego miejsca. Gdy wartości się różnią, kieruj się mniejszą.",
+volumes_ps5_counts_gb: "Ekran Pamięć masowa na PS5 liczy w GB (1 000 000 000 bajtów), a ta aplikacja w GiB (1 073 741 824 bajtów), więc to samo miejsce wygląda tam na ok. 7% większe. PS5 liczy też jako zajęte miejsce, które zostawia dla siebie, więc wolnego miejsca pokazuje zwykle mniej. Gdy liczby się różnią, kieruj się mniejszą.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5337,6 +5337,11 @@ br_section_setup: "Twoja konfiguracja",
 br_section_logs: "Logi",
 br_blocked_description: "Opisz, co poszło nie tak, aby utworzyć raport.",
 br_blocked_other: "Napisz, co robiłeś, aby utworzyć raport.",
+br_required: "Wymagane",
+br_what_needed: "Wpisz tu kilka słów (co najmniej {n} znaków), a potem naciśnij Utwórz raport.",
+br_doing_other_needed: "Napisz, co robiłeś.",
+activity_bug_zip: "Utwórz zip zgłoszenia błędu",
+activity_bug_zip_hint: "Jeden zip z tymi logami, Twoją konfiguracją i logiem pomocnika PS5: dołącz go do zgłoszenia błędu.",
 br_create: "Utwórz raport",
 br_create_again: "Utwórz ponownie",
 

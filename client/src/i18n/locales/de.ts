@@ -3050,7 +3050,7 @@ upload_split_unsupported_body: "Beim Hochladen landet der rohe Band auf der PS5,
 upload_split_unsupported_target: "Ergibt zusammengefügt: {name}",
 volumes_held_back: "{kept} hält die PS5 für sich zurück. Das ist kein freier Speicher und wächst, je mehr geschrieben wird.",
 volumes_likely_fits: "Etwa {safe} neue Daten passen hier voraussichtlich hin.",
-volumes_ps5_shows_less: "Der Speicher-Bildschirm der PS5 kann weniger freien Speicher zeigen. Wenn beide abweichen, richte dich nach dem kleineren Wert.",
+volumes_ps5_counts_gb: "Der Speicher-Bildschirm der PS5 zählt in GB (1.000.000.000 Bytes), diese App in GiB (1.073.741.824 Bytes), daher erscheint derselbe Platz dort etwa 7 % größer. Außerdem zählt die PS5 den Platz, den sie für sich behält, als belegt, daher ist ihr freier Platz meist kleiner. Wenn die Werte abweichen, richte dich nach dem kleineren.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5108,6 +5108,11 @@ br_section_setup: "Deine Umgebung",
 br_section_logs: "Logs",
 br_blocked_description: "Beschreibe, was schiefging, um den Bericht zu erstellen.",
 br_blocked_other: "Gib an, was du gerade getan hast, um den Bericht zu erstellen.",
+br_required: "Pflichtfeld",
+br_what_needed: "Schreib hier ein paar Worte (mindestens {n} Zeichen) und tippe dann auf „Bericht erstellen“.",
+br_doing_other_needed: "Schreib, was du gerade gemacht hast.",
+activity_bug_zip: "Fehlerbericht-Zip erstellen",
+activity_bug_zip_hint: "Ein Zip mit diesen Logs, deinem Setup und dem Log des PS5-Helfers: häng es an einen Fehlerbericht an.",
 br_create: "Bericht erstellen",
 br_create_again: "Erneut erstellen",
 

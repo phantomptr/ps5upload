@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDuration, formatEta } from "./format";
+import { formatBytes, formatBytesDecimal, formatDuration, formatEta } from "./format";
+
+// #1014: the PS5's Storage screen counts in GB; the app in GiB.
+describe("formatBytesDecimal", () => {
+  it("counts in powers of 1000, as the PS5's Storage screen does", () => {
+    expect(formatBytesDecimal(667_200_000_000)).toBe("667 GB");
+    expect(formatBytes(667_200_000_000)).toBe("621 GiB");
+    expect(formatBytesDecimal(1_960_000_000_000)).toBe("1.96 TB");
+    expect(formatBytesDecimal(999)).toBe("999 B");
+    expect(formatBytesDecimal(-1)).toBe("—");
+  });
+});
 
 describe("formatEta", () => {
   it("rounds so the time left does not tick every second", () => {
