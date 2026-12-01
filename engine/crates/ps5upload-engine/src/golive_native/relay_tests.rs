@@ -63,14 +63,20 @@ fn cfg(port: u16) -> SinkCfg {
     }
 }
 
+type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
+
 /// Connects the way ffmpeg does to `url` (`unix:<path>` or `tcp://127.0.0.1:<port>`).
-async fn connect(url: &str) -> Box<dyn tokio::io::AsyncWrite + Unpin + Send> {
+async fn try_connect(url: &str) -> std::io::Result<Writer> {
     #[cfg(unix)]
     if let Some(p) = url.strip_prefix("unix:") {
-        return Box::new(tokio::net::UnixStream::connect(p).await.unwrap());
+        return Ok(Box::new(tokio::net::UnixStream::connect(p).await?));
     }
     let addr = url.strip_prefix("tcp://").expect("a tcp:// address");
-    Box::new(tokio::net::TcpStream::connect(addr).await.unwrap())
+    Ok(Box::new(tokio::net::TcpStream::connect(addr).await?))
+}
+
+async fn connect(url: &str) -> Writer {
+    try_connect(url).await.unwrap()
 }
 
 async fn carries_the_stream(unix: bool) {
@@ -158,34 +164,84 @@ async fn the_sockets_folder_is_private_and_removed() {
     assert!(!dir.exists(), "{} left behind", dir.display());
 }
 
-/// A site that refuses the stream: the relay says why and closes ffmpeg's socket, so ffmpeg
-/// sees that output fail.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refusing_site_closes_ffmpegs_socket_with_the_reason() {
-    let srv = test_server::start(
-        Opts {
-            reject_publish: true,
-            ..Opts::default()
-        },
-        None,
-    )
-    .await;
-    let place = Place::new(true);
-    let relay = place.relay(0, "Test", cfg(srv.port)).unwrap();
-    let mut ffmpeg = connect(&relay.url).await;
+/// How ffmpeg's output to a relay ended: its connect was refused, or a write failed.
+/// `None`: it stayed open for `limit`.
+async fn output_fails(url: &str, limit: Duration) -> Option<&'static str> {
+    let mut ffmpeg = match try_connect(url).await {
+        Ok(c) => c,
+        // The relay closed the socket before ffmpeg got to it (refused), or while the connection
+        // still waited to be taken (reset, seen on Linux): for ffmpeg either is an output it could
+        // not open, which fails it the same way.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            return Some("refused");
+        }
+        Err(e) => panic!("connecting to {url}: {e} ({:?})", e.kind()),
+    };
     let chunk = flv_stream();
-    let end = tokio::time::Instant::now() + Duration::from_secs(10);
-    let mut closed = false;
+    let end = tokio::time::Instant::now() + limit;
     while tokio::time::Instant::now() < end {
         if ffmpeg.write_all(&chunk).await.is_err() {
-            closed = true;
-            break;
+            return Some("write failed");
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(closed, "ffmpeg's socket stayed open");
-    assert_eq!(relay.failure(), Some(Failure::Rejected));
-    assert!(srv.got().iter().all(|g| g.media.is_empty()));
+    None
+}
+
+/// A site that refuses the stream: the relay says why and closes ffmpeg's socket, so ffmpeg
+/// sees that output fail. The site can refuse before ffmpeg has connected (the relay dials it at
+/// once, and ffmpeg is a process still starting): then ffmpeg's connect is refused, and the
+/// reason is already there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusing_site_closes_ffmpegs_socket_with_the_reason() {
+    for unix in [true, false] {
+        let srv = test_server::start(
+            Opts {
+                reject_publish: true,
+                ..Opts::default()
+            },
+            None,
+        )
+        .await;
+        let place = Place::new(unix);
+        let relay = place.relay(0, "Test", cfg(srv.port)).unwrap();
+        let how = output_fails(&relay.url, Duration::from_secs(10)).await;
+        assert!(how.is_some(), "ffmpeg's socket stayed open ({})", relay.url);
+        // The reason is set before the socket closes, so a failed output always finds it.
+        assert_eq!(relay.failure(), Some(Failure::Rejected), "{how:?}");
+        assert!(srv.got().iter().all(|g| g.media.is_empty()));
+    }
+}
+
+/// ffmpeg late: the site has already refused when ffmpeg connects. Its output fails all the
+/// same (CI hit this order by chance, and a slow ffmpeg start can too).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ffmpeg_that_comes_after_the_refusal_fails_its_output_too() {
+    for unix in [true, false] {
+        let srv = test_server::start(
+            Opts {
+                reject_publish: true,
+                ..Opts::default()
+            },
+            None,
+        )
+        .await;
+        let place = Place::new(unix);
+        let relay = place.relay(0, "Test", cfg(srv.port)).unwrap();
+        let end = tokio::time::Instant::now() + Duration::from_secs(5);
+        while relay.failure().is_none() && tokio::time::Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(relay.failure(), Some(Failure::Rejected));
+        let how = output_fails(&relay.url, Duration::from_secs(10)).await;
+        assert!(how.is_some(), "ffmpeg's socket stayed open ({})", relay.url);
+        assert!(srv.got().iter().all(|g| g.media.is_empty()));
+    }
 }
 
 /// Bytes that are not FLV (something else on this computer found the port): nothing goes out.
