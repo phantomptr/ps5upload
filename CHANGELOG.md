@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+## 13.0.15
+
 - **Each file picker remembers its own folder (#1040).** Picking a payload and then a game on Upload & Install opened the game picker in the payload folder, and the other way round. Payloads, Upload & Install, Files, the Workshop (games and output folder), Save Data, Games folders, Settings and the other places that pick files now each open in the folder they last used. A picker you haven't used yet opens where it did before.
 - **Play Rooms in Docker: guests are no longer offered "It's me".** On Docker Desktop every guest seemed to come from the engine's own computer, so each was offered the host's own seat (the host still had to agree). It's now only offered when the request really comes from the host's device.
 
