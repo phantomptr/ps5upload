@@ -201,6 +201,10 @@ void tn_h2_release(tn_h2 *h, int slot);
 typedef struct {
 	tn_netmap nm;
 	uint32_t max_peers, max_regions, max_rules;
+	/* DERP map entries the last map had that parse_derpmap left out (logged by the data plane):
+	 * regions past max_regions or with no RegionID; nodes with no HostName, a HostName longer
+	 * than TN_HOST_MAX - 1, or past TN_DERP_NODES_MAX. */
+	uint32_t derp_regions_dropped, derp_nodes_dropped;
 	char sets[8][16];      /* PacketFilters set names; rule.set indexes this */
 	uint32_t n_sets;
 } tn_nmstate;
@@ -491,6 +495,18 @@ void tn_denied_prune(tn_denied_log *log, const tn_peer_allow *a);
 /* ip.c: up to max entries into out, most recent first; how many. */
 int tn_denied_copy(const tn_denied_log *log, tn_denied *out, int max);
 
+/* dp.c: a DERP node's address (tn_set_derp_addrs). Where it came from, for the log: */
+enum { TN_DIP_NONE = 0, TN_DIP_MAP, TN_DIP_LITERAL, TN_DIP_APP, TN_DIP_LOOKUP };
+/* The IPv4 to dial for node n, host order: the map's IPv4, else the HostName when it is an IPv4
+ * literal, else the app's list t, else (lookup != 0) one blocking system lookup. 0 when none;
+ * *src (may be NULL) says which. Only the address: TLS always checks the HostName. */
+uint32_t tn_derp_node_ip(const tn_derp_node *n, const tn_host_addr *t, uint32_t nt, int lookup, int *src);
+/* The app's address for host (ASCII case ignored), 0 when not listed. */
+uint32_t tn_derp_addr_find(const tn_host_addr *t, uint32_t nt, const char *host);
+/* The host names in regions r[0..nr) with no IPv4 in the map and not an IPv4 literal, each once,
+ * up to max into out. Returns how many. */
+int tn_derp_unresolved(const tn_derp_region *r, uint32_t nr, char (*out)[TN_HOST_MAX], int max);
+
 /* ---------- network-down self-suspend (tailnet.c) ----------
  *
  * A socket call that fails the way calls fail while the network goes away (tn_errno_net_down; the
@@ -645,6 +661,8 @@ struct tn_ctx {
 	tn_serve serve[TN_SERVE_MAX]; /* copied from the config */
 	uint32_t n_serve;
 	tn_peer_allow allow;     /* tn_set_peer_allow; under dp_mu */
+	tn_host_addr derp_addrs[TN_DERP_ADDRS_MAX]; /* tn_set_derp_addrs; under dp_mu */
+	uint32_t n_derp_addrs;
 	tn_denied_log denied;    /* what `allow` turned away; under dp_mu */
 	tn_fwd *fwd;
 

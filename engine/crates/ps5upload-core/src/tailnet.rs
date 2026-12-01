@@ -6,7 +6,7 @@
 //! the helper predates this feature (`ERR_UNKNOWN_METHOD`); a refusal is an `Err` whose cause
 //! carries the helper's `{"ok":false,"err":..}`.
 
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
@@ -43,6 +43,9 @@ pub enum Op {
     AllowAdd { ip: String },
     /// Stop showing a device the list turned away (`blocked_recent`), until the helper restarts.
     BlockedIgnore { ip: String },
+    /// The addresses of the DERP relays the console's map names only by host name (it has no
+    /// DNS), as "host=a.b.c.d,…": the whole list. Sent by the engine, never by the user.
+    DerpAddrs { list: String },
 }
 
 /// The fields of an op request beyond its name.
@@ -155,6 +158,103 @@ pub fn resolve_control_v4(url: &str) -> Option<String> {
     })
 }
 
+/// The most relay names the helper takes (`TN_DERP_ADDRS_MAX` in the tailnet core).
+pub const DERP_ADDRS_MAX: usize = 16;
+
+/// A DNS name the helper accepts in `derp_addrs`: letters, digits, '-', '_', '.', 1 to 63 bytes.
+fn derp_host_ok(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() < 64
+        && h.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// The relay names the console asks the app to resolve (`derp_resolve` in its status): the DERP
+/// map's relays with a HostName but no IPv4. Empty for a helper older than this.
+pub fn derp_resolve_hosts(status: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for h in status
+        .get("derp_resolve")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if derp_host_ok(h) && !out.iter().any(|o| o.eq_ignore_ascii_case(h)) {
+            out.push(h.to_string());
+        }
+        if out.len() == DERP_ADDRS_MAX {
+            break;
+        }
+    }
+    out
+}
+
+/// The first IPv4 (A record) a relay name resolves to here, or None.
+pub fn resolve_v4(host: &str) -> Option<Ipv4Addr> {
+    (host, 443).to_socket_addrs().ok()?.find_map(|a| match a {
+        SocketAddr::V4(v4) => Some(*v4.ip()),
+        SocketAddr::V6(_) => None,
+    })
+}
+
+/// What to send the console for its relay names (see [`derp_addrs_update`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DerpUpdate {
+    /// `Some` when the console's list differs from what the names resolve to now.
+    pub op: Option<Op>,
+    /// The names that did not resolve (a kept older address still goes in `op`).
+    pub unresolved: Vec<String>,
+}
+
+/// The console's relay names (`derp_resolve`) resolved with `resolve`, against the list it has
+/// (`derp_addrs`). A name that does not resolve now keeps the address the console already has,
+/// if any (a passing DNS failure must not take a working relay away). Names the map no longer
+/// asks for are dropped when it asks for others. Nothing to send when the list is the same, or
+/// when the console asks for nothing: while its node is off it has no map, and the list it keeps
+/// is what lets the relay work after a restart with the app away.
+pub fn derp_addrs_update(status: &Value, resolve: impl Fn(&str) -> Option<Ipv4Addr>) -> DerpUpdate {
+    let hosts = derp_resolve_hosts(status);
+    if hosts.is_empty() {
+        return DerpUpdate::default();
+    }
+    let current: Vec<(String, String)> = status
+        .get("derp_addrs")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|e| e.trim().split_once('='))
+        .map(|(h, ip)| (h.to_string(), ip.to_string()))
+        .collect();
+    let mut update = DerpUpdate::default();
+    let mut list = Vec::new();
+    for h in &hosts {
+        let ip = match resolve(h) {
+            Some(ip) => Some(ip.to_string()),
+            None => {
+                update.unresolved.push(h.clone());
+                current
+                    .iter()
+                    .find(|(c, _)| c.eq_ignore_ascii_case(h))
+                    .map(|(_, ip)| ip.clone())
+            }
+        };
+        if let Some(ip) = ip {
+            list.push(format!("{h}={ip}"));
+        }
+    }
+    let list = list.join(",");
+    let have = status
+        .get("derp_addrs")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    // An older helper has no `derp_addrs`: never send it an op it does not know.
+    if status.get("derp_addrs").is_some() && list != have {
+        update.op = Some(Op::DerpAddrs { list });
+    }
+    update
+}
+
 /// The request body the helper reads.
 pub fn request_body(op: &Op) -> Value {
     match op {
@@ -174,6 +274,7 @@ pub fn request_body(op: &Op) -> Value {
         }
         Op::AllowAdd { ip } => json!({ "op": "allow_add", "ip": ip }),
         Op::BlockedIgnore { ip } => json!({ "op": "blocked_ignore", "ip": ip }),
+        Op::DerpAddrs { list } => json!({ "op": "derp_addrs", "derp_addrs": list }),
         Op::Enable {
             control_url,
             hostname,
@@ -307,6 +408,91 @@ mod tests {
         assert_eq!(b["control_addr"], "192.0.2.7");
         assert!(b.get("hostname").is_none());
         assert_eq!(b["authkey"], "tskey-x");
+    }
+
+    #[test]
+    fn derp_names_resolved_for_the_console() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().ok();
+        let dns = |h: &str| match h {
+            "relay.example.com" => ip("192.0.2.9"),
+            "relay2.example.com" => ip("192.0.2.10"),
+            _ => None,
+        };
+        // An older helper: nothing asked, nothing sent.
+        assert_eq!(
+            derp_addrs_update(&json!({ "ip": "100.64.0.2" }), dns),
+            DerpUpdate::default()
+        );
+        // Nothing to resolve and nothing kept: nothing to send.
+        let none = json!({ "derp_addrs": "", "derp_resolve": [] });
+        assert_eq!(derp_addrs_update(&none, dns), DerpUpdate::default());
+        // Two names: both sent, in the console's order; bad and repeated names left out.
+        let st = json!({
+            "derp_addrs": "",
+            "derp_resolve": ["relay2.example.com", "relay.example.com", "RELAY.example.com", "bad name", "x\"y"]
+        });
+        assert_eq!(
+            derp_resolve_hosts(&st),
+            vec!["relay2.example.com", "relay.example.com"]
+        );
+        let u = derp_addrs_update(&st, dns);
+        assert!(u.unresolved.is_empty());
+        let op = u.op.expect("an update");
+        assert_eq!(
+            request_body(&op),
+            json!({ "op": "derp_addrs", "derp_addrs": "relay2.example.com=192.0.2.10,relay.example.com=192.0.2.9" })
+        );
+        // The console has them already: nothing to send.
+        let same = json!({
+            "derp_addrs": "relay2.example.com=192.0.2.10,relay.example.com=192.0.2.9",
+            "derp_resolve": ["relay2.example.com", "relay.example.com"]
+        });
+        assert_eq!(derp_addrs_update(&same, dns).op, None);
+        // A new address for one: sent again.
+        let moved = json!({
+            "derp_addrs": "relay2.example.com=192.0.2.10,relay.example.com=192.0.2.1",
+            "derp_resolve": ["relay2.example.com", "relay.example.com"]
+        });
+        assert!(derp_addrs_update(&moved, dns).op.is_some());
+        // A name that does not resolve: reported; the console's older address for it is kept.
+        let gone = json!({
+            "derp_addrs": "down.example.com=192.0.2.44",
+            "derp_resolve": ["down.example.com", "never.example.com", "relay.example.com"]
+        });
+        let u = derp_addrs_update(&gone, dns);
+        assert_eq!(u.unresolved, vec!["down.example.com", "never.example.com"]);
+        assert_eq!(
+            u.op,
+            Some(Op::DerpAddrs {
+                list: "down.example.com=192.0.2.44,relay.example.com=192.0.2.9".into()
+            })
+        );
+        // The map names another relay now: the old one's address is dropped.
+        let other = json!({
+            "derp_addrs": "old.example.com=192.0.2.5",
+            "derp_resolve": ["relay.example.com"]
+        });
+        assert_eq!(
+            derp_addrs_update(&other, dns).op,
+            Some(Op::DerpAddrs {
+                list: "relay.example.com=192.0.2.9".into()
+            })
+        );
+        // Nothing asked (the node is off, no map): the saved list stays.
+        let off = json!({ "derp_addrs": "old.example.com=192.0.2.5", "derp_resolve": [] });
+        assert_eq!(derp_addrs_update(&off, dns), DerpUpdate::default());
+        // Never more than the helper takes.
+        let many: Vec<String> = (0..40).map(|i| format!("r{i}.example")).collect();
+        assert_eq!(
+            derp_resolve_hosts(&json!({ "derp_resolve": many })).len(),
+            DERP_ADDRS_MAX
+        );
+        // A real lookup of an IPv4 literal needs no DNS.
+        assert_eq!(resolve_v4("192.0.2.7"), ip("192.0.2.7"));
+        assert!(Op::DerpAddrs {
+            list: String::new()
+        }
+        .mutates());
     }
 
     #[test]
