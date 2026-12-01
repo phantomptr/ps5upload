@@ -56,6 +56,10 @@ pub enum Waiting {
     ReachCheck,
     /// The console has the link and has not asked for the package yet.
     ConsoleFetch,
+    /// The console read the package's header and has asked for nothing since (see
+    /// `install::space::header_only_quiet`): it may be refusing the install, or waiting for
+    /// another one to finish. Shown while it lasts; the install goes on (#1050).
+    HeaderOnly,
 }
 
 /// Where a stream that never started was found out.
@@ -250,11 +254,14 @@ pub enum Handover<T> {
 
 /// Waits for `call` (the daemon's answer to a handed-over link), unless `stop` ends first or the
 /// console has made no request by `give_up`. `asked` is read every `tick`; once it says the
-/// console has asked, only the answer or a stop ends the wait.
+/// console has asked, only the answer or a stop ends the wait, and `watch` is called every `tick`
+/// instead (#1050: a console refusing the install read the header, then nothing, while Sony's
+/// call stayed in flight; `watch` is how that is seen). `watch` never ends the wait.
 pub async fn watch_handover<T>(
     mut call: tokio::task::JoinHandle<T>,
     stop: impl std::future::Future<Output = ()>,
     mut asked: impl FnMut() -> bool,
+    mut watch: impl FnMut(),
     give_up: Duration,
     tick: Duration,
 ) -> Result<Handover<T>, tokio::task::JoinError> {
@@ -266,8 +273,10 @@ pub async fn watch_handover<T>(
             biased;
             _ = &mut stop => return Ok(Handover::Stopped(call)),
             out = &mut call => return out.map(Handover::Answered),
-            _ = tokio::time::sleep(tick), if !console_asked => {
-                if asked() {
+            _ = tokio::time::sleep(tick) => {
+                if console_asked {
+                    watch();
+                } else if asked() {
                     console_asked = true;
                 } else if started.elapsed() >= give_up {
                     return Ok(Handover::NeverAsked(call));
@@ -632,7 +641,7 @@ mod tests {
             "the daemon's answer"
         });
         let t0 = tokio::time::Instant::now();
-        let out = watch_handover(call, std::future::pending(), || false, GIVE_UP, TICK)
+        let out = watch_handover(call, std::future::pending(), || false, || {}, GIVE_UP, TICK)
             .await
             .unwrap();
         let Handover::NeverAsked(call) = out else {
@@ -653,7 +662,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(30)).await;
             7
         });
-        let out = watch_handover(call, std::future::pending(), || false, GIVE_UP, TICK)
+        let out = watch_handover(call, std::future::pending(), || false, || {}, GIVE_UP, TICK)
             .await
             .unwrap();
         assert!(matches!(out, Handover::Answered(7)));
@@ -669,6 +678,7 @@ mod tests {
         });
         let t0 = tokio::time::Instant::now();
         let mut polls = 0;
+        let mut watched = 0;
         let out = watch_handover(
             call,
             std::future::pending(),
@@ -677,6 +687,7 @@ mod tests {
                 // The first request arrives 5 s in.
                 tokio::time::Instant::now() - t0 >= Duration::from_secs(5)
             },
+            || watched += 1,
             GIVE_UP,
             TICK,
         )
@@ -685,6 +696,9 @@ mod tests {
         assert!(matches!(out, Handover::Answered("accepted")));
         // Not asked again once it has said yes.
         assert_eq!(polls, 5);
+        // From then on it is watched every tick until the answer (#1050), and the watch never
+        // ended the wait.
+        assert!((594..=596).contains(&watched), "{watched}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -695,7 +709,7 @@ mod tests {
         });
         let stop = tokio::time::sleep(Duration::from_secs(10));
         let t0 = tokio::time::Instant::now();
-        let out = watch_handover(call, stop, || false, GIVE_UP, TICK)
+        let out = watch_handover(call, stop, || false, || {}, GIVE_UP, TICK)
             .await
             .unwrap();
         assert!(matches!(out, Handover::Stopped(_)));

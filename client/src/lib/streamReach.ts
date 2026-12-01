@@ -26,7 +26,7 @@ export interface ReachFail {
 }
 
 /** What a running install waits for before the PS5 has moved a byte. */
-export type InstallWaiting = "previous_install" | "reach_check" | "console_fetch";
+export type InstallWaiting = "previous_install" | "reach_check" | "console_fetch" | "header_only";
 
 /** How long the PS5's installer can hold on to a package it cannot fetch, at most: the next
  *  install waits for it. */
@@ -83,6 +83,13 @@ export function waitingNote(waiting: InstallWaiting | null | undefined): string 
         "pkg.wait_previous_install",
         "The PS5's installer is still holding on to the last package it couldn't fetch. This install starts by itself when it lets go, in {minutes} min at most.",
         { minutes: PREVIOUS_INSTALL_MAX_MIN },
+      );
+    case "header_only":
+      // #1050: the PS5 read the header, then refused for space on its own screen while the job
+      // still read as running. A PS5 finishing another install also reads the header and waits.
+      return trStatic(
+        "pkg.wait_header_only",
+        "The PS5 stopped reading the package after its header. It may be refusing it (check the PS5's screen; often there isn't enough space), or waiting for another install to finish.",
       );
     default:
       return null;

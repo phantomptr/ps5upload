@@ -11995,6 +11995,22 @@
       },
       "PkgMetadata": {
         "properties": {
+          "ac_size_gib": {
+            "description": "`param.json`'s `acSizeInGib`: the add-on space the game declares, in GiB.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "app_size_gib": {
+            "description": "`param.json`'s `appSizeInGib` (under `kernel` in the games measured): the size profile the\ngame declares, in GiB. What the PS5's installer reserves from it is not known (#1050).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "app_ver": {
             "description": "PARAM.SFO `APP_VER` field — the application version this package\nbrings, e.g. `01.04`. For a patch (`gp`) this is the authoritative\n\"which update is this\" answer (a patch shares the base game's\ncontent_id and TITLE, so nothing else distinguishes versions). Empty\nwhen the SFO is missing or has no APP_VER key.",
             "type": "string"
@@ -13373,6 +13389,22 @@
       "ReaderMetadata": {
         "description": "The subset of [`PkgMetadata`] recoverable from ranged reads — enough to\nenrich a listing row without parsing the whole file.",
         "properties": {
+          "ac_size_gib": {
+            "description": "`param.json`'s `acSizeInGib`, as [`PkgMetadata::ac_size_gib`].",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "app_size_gib": {
+            "description": "`param.json`'s `appSizeInGib`, as [`PkgMetadata::app_size_gib`].",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "app_ver": {
             "description": "PARAM.SFO APP_VER (`01.04`).",
             "type": "string"
@@ -13982,6 +14014,22 @@
       },
       "RemoteProbeResponse": {
         "properties": {
+          "ac_size_gib": {
+            "description": "`param.json`'s `acSizeInGib`, when the package declares one.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "app_size_gib": {
+            "description": "`param.json`'s `appSizeInGib`, when the package declares one.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "app_ver": {
             "type": "string"
           },
@@ -19095,7 +19143,8 @@
         "enum": [
           "previous_install",
           "reach_check",
-          "console_fetch"
+          "console_fetch",
+          "header_only"
         ],
         "type": "string"
       },
@@ -34230,7 +34279,7 @@
     },
     "/api/pkg/install/status": {
       "get": {
-        "description": "`GET /api/pkg/install/status?job=`: how an install job stands. While it runs, `phase` says\nwhere it is, and `waiting` what it waits for before the console has moved a byte:\n`previous_install` (an earlier install's call has to end first), `reach_check` (asking the\nhelper whether the console reaches this computer) or `console_fetch` (the console has the\nlink and has not asked for the package yet). A failed job has `reason`: `stream_unreachable`\nwhen the console could not fetch from this computer, with `reach` saying where it was sent\n(`origin`), at which `stage` it was found (`check` before the link was handed over, or\n`no_fetch` after the console never asked for it), how its connect ended (`cause`) and how\nlong it was waited for (`waited_s`), and `hint` the message; `cancelled` when it was\nstopped. 404 for a job this engine does not know (finished ones are kept for a while).",
+        "description": "`GET /api/pkg/install/status?job=`: how an install job stands. While it runs, `phase` says\nwhere it is, and `waiting` what it waits for before the console has moved a byte:\n`previous_install` (an earlier install's call has to end first), `reach_check` (asking the\nhelper whether the console reaches this computer), `console_fetch` (the console has the\nlink and has not asked for the package yet) or `header_only` (it read the package's header\nand has asked for nothing since: it may be refusing the install, or waiting for another).\nA failed job has `reason`: `stream_unreachable` when the console could not fetch from this\ncomputer, with `reach` saying where it was sent\n(`origin`), at which `stage` it was found (`check` before the link was handed over, or\n`no_fetch` after the console never asked for it), how its connect ended (`cause`) and how\nlong it was waited for (`waited_s`), and `hint` the message; `cancelled` when it was\nstopped. 404 for a job this engine does not know (finished ones are kept for a while).",
         "parameters": [
           {
             "in": "query",
