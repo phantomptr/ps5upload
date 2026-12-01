@@ -25,6 +25,8 @@ export interface TrayLabels {
 interface TrayState extends TrayPrefs {
   /** This computer can show a tray icon (Linux needs the AppIndicator library). null: not asked yet. */
   available: boolean | null;
+  /** The shell has the icon up (its last answer). With `close`, closing the window hides it. */
+  active: boolean;
   error: string | null;
   set: (prefs: Partial<TrayPrefs>, labels: TrayLabels) => Promise<void>;
   /** Tells the shell the saved switches (at start, and when the language changes the menu). */
@@ -55,14 +57,16 @@ export const useTrayStore = create<TrayState>((set, get) => {
         close,
         labels,
       });
-      set({ available: r.available, error: null });
+      set({ available: r.available, active: r.active, error: null });
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) });
+      // The shell turns the icon off when it can't build it: closing closes again.
+      set({ active: false, error: e instanceof Error ? e.message : String(e) });
     }
   }
   return {
     ...loadTrayPrefs(),
     available: null,
+    active: false,
     error: null,
     async set(prefs, labels) {
       const next = { minimize: get().minimize, close: get().close, ...prefs };
@@ -73,3 +77,14 @@ export const useTrayStore = create<TrayState>((set, get) => {
     apply: tell,
   };
 });
+
+/**
+ * Closing the main window hides it to the tray (the menu bar on macOS): the shell has already
+ * stopped the close and hidden the window (tray.rs). A window close listener in the page must then
+ * leave the window alone: Tauri still sends it the close, and the listener's default destroys the
+ * window, which quits the app and takes the tray icon with it.
+ */
+export function closeGoesToTray(): boolean {
+  const s = useTrayStore.getState();
+  return trayPossible() && s.close && s.active;
+}

@@ -8,6 +8,7 @@ import { friendsPlaying } from "../lib/rpStopConfirm";
 import { isMobile } from "../lib/platform";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { useConnectionStore } from "../state/connection";
+import { closeGoesToTray } from "../state/tray";
 import { useTr } from "../state/lang";
 
 type Tr = ReturnType<typeof useTr>;
@@ -72,6 +73,50 @@ export function FriendsGuardHost() {
   );
 }
 
+interface ClosingWindow {
+  destroy: () => Promise<void>;
+  minimize: () => Promise<void>;
+}
+type Choose = ReturnType<typeof useConfirm>["choose"];
+
+/**
+ * The desktop window's close request, as the page sees it. Tauri destroys the window after this
+ * returns unless the event is prevented, so every path that keeps the app must prevent it.
+ */
+export function windowCloseHandler(win: ClosingWindow, choose: Choose, tr: Tr) {
+  return async (event: { preventDefault: () => void }) => {
+    // Close to the tray / menu bar: the shell already hid the window. Destroying it here would
+    // quit the app and remove the tray icon. Friends keep playing either way.
+    if (closeGoesToTray()) {
+      event.preventDefault();
+      return;
+    }
+    const host = useConnectionStore.getState().host;
+    const n = await friendsPlaying(host).catch(() => 0);
+    if (n === 0) return;
+    event.preventDefault();
+    const pick = await choose({
+      title: tr("room_close_window_title", { n }, `${n} friend(s) are playing in your room.`),
+      message: tr(
+        "room_close_window_body",
+        undefined,
+        "Closing PS5Upload ends their game. Keep it running in the background instead?",
+      ),
+      confirmLabel: tr("room_close_window_go", undefined, "OK"),
+      choices: [
+        { value: "keep", label: tr("room_close_window_keep", undefined, "Keep running (recommended)") },
+        { value: "quit", label: tr("room_close_window_quit", undefined, "Quit and end their game") },
+      ],
+    });
+    if (pick === "quit") {
+      friendsConfirmed();
+      await win.destroy();
+    } else if (pick === "keep") {
+      await win.minimize();
+    }
+  };
+}
+
 /** The desktop window's close while friends play in this app's room: ask, default keep running. */
 function useCloseWhileFriends() {
   const tr = useTr();
@@ -83,31 +128,7 @@ function useCloseWhileFriends() {
     void import("@tauri-apps/api/window")
       .then(async ({ getCurrentWindow }) => {
         const win = getCurrentWindow();
-        const un = await win.onCloseRequested(async (event) => {
-          const host = useConnectionStore.getState().host;
-          const n = await friendsPlaying(host).catch(() => 0);
-          if (n === 0) return;
-          event.preventDefault();
-          const pick = await choose({
-            title: tr("room_close_window_title", { n }, `${n} friend(s) are playing in your room.`),
-            message: tr(
-              "room_close_window_body",
-              undefined,
-              "Closing PS5Upload ends their game. Keep it running in the background instead?",
-            ),
-            confirmLabel: tr("room_close_window_go", undefined, "OK"),
-            choices: [
-              { value: "keep", label: tr("room_close_window_keep", undefined, "Keep running (recommended)") },
-              { value: "quit", label: tr("room_close_window_quit", undefined, "Quit and end their game") },
-            ],
-          });
-          if (pick === "quit") {
-            friendsConfirmed();
-            await win.destroy();
-          } else if (pick === "keep") {
-            await win.minimize();
-          }
-        });
+        const un = await win.onCloseRequested(windowCloseHandler(win, choose, tr));
         if (alive) off = un;
         else un();
       })
