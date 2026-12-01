@@ -846,6 +846,9 @@ async fn play_cli_joins_a_room_over_the_internet_by_itself() {
         ..ps5upload_hub::Config::default()
     };
     cfg.rooms.pow_bits = 8;
+    // The public hub's strictest client gate: play-cli (PS5Upload Play's own hub client) and this
+    // engine (host and bridge) must both name themselves.
+    cfg.rooms.client_gate = ps5upload_hub::client::Gate::Enforce;
     let hub = ps5upload_hub::Hub::start(cfg, Arc::new(|_: &str| {}))
         .await
         .unwrap();

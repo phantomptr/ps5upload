@@ -446,9 +446,9 @@ int HubLink::get(const char *url, char *out, std::size_t cap, unsigned timeout_m
     else
         std::snprintf(hosthdr, sizeof hosthdr, "%s:%u", host, static_cast<unsigned>(port));
     const int rl = std::snprintf(req, sizeof req,
-                                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: PS5UploadPlay\r\n"
+                                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: PS5UploadPlay\r\n%s"
                                  "Accept: application/json\r\nConnection: close\r\n\r\n",
-                                 path, hosthdr);
+                                 path, hosthdr, ws::kClientHeader);
     if (rl <= 0 || static_cast<std::size_t>(rl) >= sizeof req || !raw_write(req, static_cast<std::size_t>(rl)))
     {
         err_ = "send";

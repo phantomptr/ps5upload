@@ -26,6 +26,44 @@ Endpoint: `wss://hub.phantomptr.com/ws`.
   pings on their own; nothing to implement beyond reading the socket.
 - `v` is the protocol version. It is required (`1`) on `host` and `join`, optional on the rest,
   and when present it must be `1`.
+- An app's own client names itself in `X-PS5Upload-Client: <product>/<version>` on the upgrade
+  and on every HTTP ask (`engine/13.0.17`, `play/1.2.0`); see "Clients" below.
+
+## Clients
+
+Who may use the hub, and how it tells (`src/client.rs`, `HUB_CLIENT_GATE`):
+
+| Client | Known by |
+|--------|----------|
+| The guest, pad and Rooms pages on the website; the app's own pages | `Origin` in the allowed list (anything else: 403, always) |
+| The PS5Upload engine (desktop, phone, Docker): hosting, the bridge for PS5Upload Play, shares, the friends lookup, its rooms proxy | `X-PS5Upload-Client: engine/<app version>` (since 13.0.17) |
+| PS5Upload Play on the PS5 | `X-PS5Upload-Client: play/<app version>`; releases before it by `User-Agent: PS5UploadPlay` |
+
+A browser page joins (`join`, `signal`, `leave`); only an app hosts.
+
+`HUB_CLIENT_GATE`:
+
+- `off` (the default, and a hub built into an engine): nobody is refused for who they are.
+- `report`: nobody is refused; every socket and rooms ask is counted by kind
+  (`hub_clients_total{via,client}`: `engine`, `play`, `play_legacy`, `browser`, `unidentified`,
+  `unknown`, `old`), browser pages that host in `hub_browser_hosts_total`, and the summary log
+  line carries `client_gate=` and `unknown_clients=`.
+- `enforce`: a socket with no `Origin` and no client header (engines before 13.0.17 and programs
+  that are not ours), or a header that names no app of ours, gets `{"t":"error","why":"unknown_client"}`
+  and close 4000 `unknown_client` as soon as it opens; a browser page's `host` gets the same. An
+  app below `HUB_CLIENT_MIN_ENGINE` / `HUB_CLIENT_MIN_PLAY` (unset: any version; a Play that
+  does not say its version counts as below) gets `update_app`. The HTTP endpoints answer 403
+  `{"why":"unknown_client"}` or `{"why":"update_app"}`. Refusals:
+  `hub_clients_refused_total{why}`.
+
+The gate and the minimum versions can change at run time with the control lines `client_gate
+off|report|enforce`, `min_engine 13.0.17|off`, `min_play 1.2.0|off` (below, "Running it").
+
+What this does not do: the apps are open source, so a program can send the same header, and a
+program outside a browser can claim our site's `Origin`. The gate keeps other websites off the
+hub (a browser always sends the real `Origin`), refuses programs that do not pretend to be ours,
+and makes the rest visible in the counts; it does not prove who is on the other end. The
+per-client limits, the proof of work on cards and the blocklist are what bound abuse.
 
 ## Identifiers
 
@@ -153,6 +191,8 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | `too_many_rooms` | `host` from a client that already has 8 rooms |
 | `no_peer` | signal to a guest that has gone (not fatal) |
 | `timeout` | a guest still in its room 3 minutes after it joined |
+| `unknown_client` | the client gate refused the socket (`enforce`: not one of our apps or pages), or a browser page sent `host` |
+| `update_app` | the client gate refused an app below the hub's minimum version (`enforce`) |
 
 ## Limits (defaults)
 
@@ -202,7 +242,10 @@ again for up to 20 s after a 1001).
 Optional and off by default; clients use public STUN servers (`stun:stun.cloudflare.com:3478`,
 `stun:stun.l.google.com:19302`). When the hub runs it (`--stun` / `HUB_STUN_LISTEN`), it answers
 RFC 5389 Binding requests with a success response carrying XOR-MAPPED-ADDRESS, on UDP, IPv4 and
-IPv6. It ignores every other message and does no TURN.
+IPv6. It ignores every other message and does no TURN. Its answer is 32 bytes (IPv4) or 44
+(IPv6) for a request of at least 20, and at most 60 a minute per client, so a forged source
+address gets at most about 2.6 KB a minute out of it: not worth anything as a reflector. It
+is not run on Fly (no UDP there).
 
 ## Other endpoints
 
@@ -217,8 +260,10 @@ IPv6. It ignores every other message and does no TURN.
   reclaimed, closed and expired, joins, signals, dropped host signals, expired guests, STUN
   requests, errors by kind, refusals by the limit that fired, stray HTTP requests by class, guests
   joined from an app's own client with no Origin (`hub_joins_app_total`: the bridge PS5Upload Play
-  joins through), and guest sockets closed with their open time in all
-  (`hub_guests_left_total`, `hub_guest_connected_ms_total`: the load per join)).
+  joins through), guest sockets closed with their open time in all
+  (`hub_guests_left_total`, `hub_guest_connected_ms_total`: the load per join), and the client
+  gate's counts (`hub_client_gate`, `hub_clients_total`, `hub_browser_hosts_total`,
+  `hub_clients_refused_total`; "Clients")).
   Kept private: localhost only behind Caddy, or a separate private port (`HUB_METRICS_LISTEN`)
   on Fly.
 
@@ -429,7 +474,9 @@ A lobby guest may send only knock signals until its host lets it in:
 CORS: a browser may call these from an allowed origin (`https://ps5upload.phantomptr.com`, the
 app's own pages, and a built-in hub's own origin); the answer then carries
 `access-control-allow-origin` for that origin and `vary: origin`. Any other `Origin`: 403. No
-`Origin` (an app's own client): answered, no CORS headers. No cookies.
+`Origin` (an app's own client): answered, no CORS headers, and under the client gate's
+`enforce` only with the client header ("Clients"; else 403 `unknown_client` or `update_app`).
+No cookies.
 
 - `GET /rooms?sort=&game=&free=1&nopw=1&proto=&lang=&region=&near=1&me=&page=`
 
@@ -512,7 +559,8 @@ hour; a blocked client gets an empty 429 and the connection closed.
 ### Running it
 
 - Kill switches (env at start, and at run time): `HUB_ROOMS` (cards, list, status),
-  `HUB_PREVIEW`, `HUB_KNOCKS`, `HUB_MIN_PROTO`, `HUB_LATEST_PROTO`, `HUB_APP_LATEST`; blocklist
+  `HUB_PREVIEW`, `HUB_KNOCKS`, `HUB_MIN_PROTO`, `HUB_LATEST_PROTO`, `HUB_APP_LATEST`, the client
+  gate `HUB_CLIENT_GATE`, `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY` ("Clients"); blocklist
   `HUB_BLOCKLIST` (`tag 4F2A; ip 203.0.113.0/24; word …`). At run time, without a restart: the
   same lines in `HUB_CONTROL_FILE` (re-read when it changes) or `POST /admin/control` on the
   private metrics listener with `authorization: Bearer <HUB_ADMIN_TOKEN>` (deploy/FLY.md).
