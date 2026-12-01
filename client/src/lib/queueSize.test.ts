@@ -4,12 +4,12 @@ import type { QueueItem } from "../state/uploadQueue";
 import type { Volume } from "../api/ps5";
 import {
   installSpaceLine,
-  installTargetSpace,
   queueInstallNeeds,
   queueItemBytes,
   queueItemRemainingBytes,
   queueRemainingBytes,
 } from "./queueSize";
+import { installDrives, shortInstallDrives } from "./installSpace";
 
 /** A QueueItem with only the fields the space helpers read. */
 function item(over: Partial<QueueItem>): QueueItem {
@@ -146,50 +146,58 @@ describe("what the installs need against the install drive", () => {
     expect(needs).toEqual({ count: 4, bytes: 30 * GiB, unknown: 1 });
   });
 
-  it("reads free space from the package drive, else internal storage", () => {
-    const vols = [vol("/data", 300 * GiB), vol("/user", 100 * GiB), vol("/mnt/ext0", 500 * GiB)];
-    expect(installTargetSpace(vols, null)).toEqual({ freeBytes: 100 * GiB, drive: null });
-    expect(installTargetSpace(vols, "/mnt/ext0")).toEqual({ freeBytes: 500 * GiB, drive: "/mnt/ext0" });
-    // The chosen drive is gone: installs fall back to internal, and so does the line.
-    expect(installTargetSpace(vols, "/mnt/usb0")).toEqual({ freeBytes: 100 * GiB, drive: null });
-    // A reserve-aware payload's number wins over raw free space.
-    expect(installTargetSpace([vol("/user", 100 * GiB, { allocatable_bytes: 60 * GiB })], null)).toEqual({
-      freeBytes: 60 * GiB,
-      drive: null,
-    });
+  // #1042: a Phat whose PS5 installs to its M.2 drive. Stream & Install landed there, but the
+  // line showed internal storage's free space as the install drive's.
+  const phat = [vol("/user", 100 * GiB), vol("/data", 100 * GiB), vol("/mnt/ext1", 900 * GiB)];
+
+  it("lists every drive a game can install to, never only internal storage", () => {
+    const line = installSpaceLine({ count: 1, bytes: 50 * GiB, unknown: 0 }, installDrives(phat));
+    expect(line?.drives.map((d) => [d.kind, d.freeBytes])).toEqual([
+      ["internal", 100 * GiB],
+      ["m2", 900 * GiB],
+    ]);
+    expect(line?.short).toEqual([]);
+    expect(line?.shortBy).toBeNull();
   });
 
-  it("claims nothing when the drives could not be read", () => {
-    expect(installTargetSpace(null, null)).toBeNull();
-    expect(installTargetSpace([], null)).toBeNull();
-    expect(installTargetSpace([vol("/mnt/usb0", 5, { writable: false })], null)).toBeNull();
+  it("checks the same drives as the per-install check", () => {
+    // 200 GiB fits on the M.2 drive and not on internal storage: the line names the short drive,
+    // exactly as `installSpaceWarningText` would, and claims no shortfall overall.
+    const drives = installDrives(phat);
+    const line = installSpaceLine({ count: 1, bytes: 200 * GiB, unknown: 0 }, drives);
+    expect(line?.short.map((d) => d.kind)).toEqual(["internal"]);
+    expect(line?.shortBy).toBeNull();
+    expect(shortInstallDrives(drives, 200 * GiB).map((d) => d.kind)).toEqual(["internal"]);
   });
 
-  it("all sizes known and more than is free: says how much more is needed", () => {
-    const line = installSpaceLine({ count: 2, bytes: 120 * GiB, unknown: 0 }, { freeBytes: 100 * GiB, drive: null });
-    expect(line).toEqual({
-      need: 120 * GiB,
-      unknown: 0,
-      free: { freeBytes: 100 * GiB, drive: null },
-      shortBy: 20 * GiB,
-    });
-    expect(
-      installSpaceLine({ count: 2, bytes: 80 * GiB, unknown: 0 }, { freeBytes: 100 * GiB, drive: null })?.shortBy,
-    ).toBeNull();
+  it("all sizes known and more than any install drive has: says how much more is needed", () => {
+    const line = installSpaceLine({ count: 2, bytes: 1000 * GiB, unknown: 0 }, installDrives(phat));
+    expect(line?.short.map((d) => d.kind)).toEqual(["internal", "m2"]);
+    expect(line?.shortBy).toBe(100 * GiB);
+    const internalOnly = installDrives([vol("/user", 100 * GiB)]);
+    expect(installSpaceLine({ count: 2, bytes: 120 * GiB, unknown: 0 }, internalOnly)?.shortBy).toBe(20 * GiB);
+    expect(installSpaceLine({ count: 2, bytes: 80 * GiB, unknown: 0 }, internalOnly)?.shortBy).toBeNull();
+  });
+
+  it("the drive chosen for staged packages is not taken for the install drive", () => {
+    // A plain USB drive holds staged packages; the PS5 never installs a game to it.
+    const drives = installDrives([...phat, vol("/mnt/usb0", 2000 * GiB)]);
+    expect(drives.map((d) => d.path)).toEqual(["/user", "/mnt/ext1"]);
   });
 
   it("some sizes unknown: never says it won't fit, and says how many are unknown", () => {
-    const line = installSpaceLine({ count: 3, bytes: 120 * GiB, unknown: 1 }, { freeBytes: 100 * GiB, drive: "/mnt/ext0" });
+    const line = installSpaceLine({ count: 3, bytes: 1200 * GiB, unknown: 1 }, installDrives(phat));
+    expect(line?.short).toEqual([]);
     expect(line?.shortBy).toBeNull();
     expect(line?.unknown).toBe(1);
   });
 
   it("no console or unreadable drives: the total alone, no claim", () => {
     const line = installSpaceLine({ count: 1, bytes: 500 * GiB, unknown: 0 }, null);
-    expect(line).toEqual({ need: 500 * GiB, unknown: 0, free: null, shortBy: null });
+    expect(line).toEqual({ need: 500 * GiB, unknown: 0, drives: [], short: [], shortBy: null });
   });
 
   it("no installs: no line", () => {
-    expect(installSpaceLine({ count: 0, bytes: 0, unknown: 0 }, { freeBytes: 1, drive: null })).toBeNull();
+    expect(installSpaceLine({ count: 0, bytes: 0, unknown: 0 }, installDrives(phat))).toBeNull();
   });
 });
