@@ -1,5 +1,7 @@
-import { Activity as ActivityIcon, ScrollText, ShieldCheck } from "lucide-react";
-import { useSearchParams } from "react-router";
+import { Activity as ActivityIcon, Bug, ScrollText, ShieldCheck } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router";
+
+import { Button } from "../../components";
 
 import TabbedShell, { type TabbedShellTab } from "../../layout/TabbedShell";
 import { useTr } from "../../state/lang";
@@ -18,6 +20,7 @@ type TabId = "tasks" | "logs" | "audit";
 export default function ActivityLogsScreen() {
   const tr = useTr();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const tabs: ReadonlyArray<TabbedShellTab<TabId>> = [
     {
       id: "tasks",
@@ -69,6 +72,23 @@ export default function ActivityLogsScreen() {
       titleKey="activity_logs_title"
       titleFallback="Activity & logs"
       tabs={tabs}
+      // The logs here save one file each; a bug report wants them all in one zip (#1036).
+      right={
+        <Button
+          size="sm"
+          variant="secondary"
+          leftIcon={<Bug size={14} />}
+          title={tr(
+            "activity_bug_zip_hint",
+            undefined,
+            "One zip with these logs, your setup and the PS5 helper's log: attach it to a bug report.",
+          )}
+          onClick={() => navigate("/bug-report")}
+          data-testid="activity-bug-zip"
+        >
+          {tr("activity_bug_zip", undefined, "Make a bug report zip")}
+        </Button>
+      }
       // An old Logs link (`?tab=kernel`) opens Logs; anything else unknown opens Tasks.
       defaultTab={params.get("tab") === "kernel" ? "logs" : "tasks"}
       renderPanel={(id) =>

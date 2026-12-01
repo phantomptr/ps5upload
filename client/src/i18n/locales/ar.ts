@@ -3042,7 +3042,7 @@ upload_split_unsupported_body: "رفعه يُرسل المجلد الخام إل
 upload_split_unsupported_target: "يُجمَع ليصبح: {name}",
 volumes_held_back: "تحتفظ PS5 بـ {kept} لنفسها. هذه ليست مساحة فارغة، وتزداد كلما كُتبت بيانات.",
 volumes_likely_fits: "يُرجّح أن يتسع هنا نحو {safe} من البيانات الجديدة.",
-volumes_ps5_shows_less: "قد تعرض شاشة التخزين في PS5 مساحة فارغة أقل. عند اختلاف الرقمين، اعتمد على الأصغر.",
+volumes_ps5_counts_gb: "شاشة التخزين في PS5 تعدّ بوحدة GB (1,000,000,000 بايت) وهذا التطبيق بوحدة GiB (1,073,741,824 بايت)، لذا تبدو المساحة نفسها أكبر بنحو 7% هناك. كما يحسب PS5 المساحة التي يحتفظ بها لنفسه كمستخدمة، لذا تكون مساحته الحرة عادةً أصغر. عند الاختلاف، اعتمد على الرقم الأصغر.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5100,6 +5100,11 @@ br_section_setup: "إعداداتك",
 br_section_logs: "السجلات",
 br_blocked_description: "صف ما الذي حدث خطأً لإنشاء التقرير.",
 br_blocked_other: "اذكر ما كنت تفعله لإنشاء التقرير.",
+br_required: "مطلوب",
+br_what_needed: "اكتب بضع كلمات هنا (على الأقل {n} أحرف)، ثم اضغط إنشاء التقرير.",
+br_doing_other_needed: "اذكر ما كنت تفعله.",
+activity_bug_zip: "إنشاء ملف zip لتقرير الخطأ",
+activity_bug_zip_hint: "ملف zip واحد يضم هذه السجلات وإعدادك وسجل مساعد PS5: أرفقه بتقرير الخطأ.",
 br_create: "إنشاء التقرير",
 br_create_again: "إنشاء مرة أخرى",
 

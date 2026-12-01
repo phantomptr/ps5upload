@@ -3069,7 +3069,7 @@ upload_split_unsupported_body: "업로드하면 원본 볼륨이 그대로 PS5�
 upload_split_unsupported_target: "합치면: {name}",
 volumes_held_back: "{kept}는 PS5가 자체 용도로 확보한 공간입니다. 여유 공간이 아니며 데이터를 쓸수록 늘어납니다.",
 volumes_likely_fits: "여기에 새 데이터 약 {safe}가 들어갈 것으로 보입니다.",
-volumes_ps5_shows_less: "PS5 자체 저장 공간 화면에서는 여유 공간이 더 적게 보일 수 있습니다. 둘이 다르면 작은 쪽을 기준으로 하세요.",
+volumes_ps5_counts_gb: "PS5의 저장 공간 화면은 GB(1,000,000,000바이트), 이 앱은 GiB(1,073,741,824바이트)로 세기 때문에 같은 공간이 그쪽에서 약 7% 더 크게 보입니다. 또 PS5는 자체적으로 확보해 둔 공간도 사용 중으로 세므로 여유 공간은 보통 더 작게 나옵니다. 두 값이 다르면 작은 쪽을 기준으로 하세요.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5117,6 +5117,11 @@ br_section_setup: "사용 환경",
 br_section_logs: "로그",
 br_blocked_description: "보고서를 만들려면 무엇이 잘못됐는지 적어 주세요.",
 br_blocked_other: "보고서를 만들려면 무엇을 하고 있었는지 적어 주세요.",
+br_required: "필수",
+br_what_needed: "여기에 몇 단어(최소 {n}자)를 쓴 다음 보고서 만들기를 누르세요.",
+br_doing_other_needed: "무엇을 하고 있었는지 적어 주세요.",
+activity_bug_zip: "버그 보고서 zip 만들기",
+activity_bug_zip_hint: "이 로그, 사용 환경, PS5 헬퍼 로그를 담은 zip 하나: 버그 보고서에 첨부하세요.",
 br_create: "보고서 만들기",
 br_create_again: "다시 만들기",
 

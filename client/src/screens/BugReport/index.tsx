@@ -15,6 +15,7 @@ import { fetchTimeline } from "../../lib/reportTimeline";
 import { DISCORD_REPORT_URL, GITHUB_ISSUES_URL } from "../../lib/reportProblem";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { humanizePs5Error } from "../../lib/humanizeError";
+import { log } from "../../state/logs";
 import type { ReportForm } from "../../lib/reportOutputs";
 import {
   clearDraft,
@@ -25,6 +26,8 @@ import {
   rangeStart,
   saveDraft,
   whatIsMissing,
+  MIN_DESCRIPTION,
+  MISSING_FIELD_ID,
   type ReportDraft,
 } from "./draft";
 import WhatSection from "./WhatSection";
@@ -62,6 +65,8 @@ function BugReportPage({ host }: { host: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ built: BuiltReport; saved: SavedReport; since: number } | null>(null);
+  // Set once Create report was pressed with something missing: the field then says what it needs.
+  const [showMissing, setShowMissing] = useState(false);
   const top = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -117,6 +122,7 @@ function BugReportPage({ host }: { host: string }) {
     setAttached(noImages);
     setResult(null);
     setError(null);
+    setShowMissing(false);
   };
 
   const save = (built: BuiltReport, since: number) =>
@@ -137,19 +143,42 @@ function BugReportPage({ host }: { host: string }) {
         platform: isTauriEnv() ? "desktop" : "browser",
       });
       const saved = await save(built, since);
+      // No place to save it (a cancelled save dialog): said in Activity & Logs, so a report that
+      // "did nothing" leaves a trace.
+      if (!saved) log.warn("bugreport", "the report was built but not saved: no place to save it was chosen");
       if (saved) {
         setResult({ built, saved, since });
         clearDraft(consoleKey);
         top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      log.error("bugreport", `creating the report failed: ${msg}`);
+      setError(msg);
     } finally {
       setBusy(false);
     }
   };
 
   const missing = whatIsMissing(draft);
+  // Create report is never a dead button (#1036: on a phone it looked broken). With something
+  // missing, pressing it (or the line saying why) brings that field into view, focuses it, and the
+  // field says what it needs.
+  const goToMissing = () => {
+    if (!missing) return;
+    // Which check holds the report back, in Activity & Logs (#1036 could not tell).
+    log.info(
+      "bugreport",
+      missing === "description"
+        ? `Create report is waiting for "What went wrong?" (${draft.form.whatHappened.trim().length} of at least ${MIN_DESCRIPTION} letters)`
+        : `Create report is waiting for "What were you doing?" (Other is picked and its box is empty)`,
+    );
+    setShowMissing(true);
+    const el = document.getElementById(MISSING_FIELD_ID[missing]);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    el?.focus({ preventScroll: true });
+  };
+  const onCreate = () => (missing ? goToMissing() : void create());
   const blocked =
     missing === "description"
       ? tr("br_blocked_description", undefined, "Describe what went wrong to create the report.")
@@ -211,7 +240,7 @@ function BugReportPage({ host }: { host: string }) {
             </Card>
           )}
           <Card title={tr("br_step_what", undefined, "What happened")} icon={MessageSquareWarning}>
-            <WhatSection form={draft.form} updateForm={updateForm} />
+            <WhatSection form={draft.form} updateForm={updateForm} missing={showMissing ? missing : null} />
           </Card>
           <Card title={tr("br_screenshots", undefined, "Screenshots")} icon={ImageIcon}>
             <ScreenshotsSection attached={attached} setAttached={setAttached} />
@@ -228,7 +257,7 @@ function BugReportPage({ host }: { host: string }) {
               detail={humanizePs5Error(error)}
               onDismiss={() => setError(null)}
               action={
-                <Button size="sm" onClick={() => void create()} disabled={busy || missing !== null}>
+                <Button size="sm" onClick={onCreate} disabled={busy}>
                   {tr("retry", undefined, "Retry")}
                 </Button>
               }
@@ -245,20 +274,23 @@ function BugReportPage({ host }: { host: string }) {
           </Button>
           {blocked && (
             // Its own line on a phone, beside the button on a wider screen.
-            <span
-              className="order-first basis-full text-xs text-[var(--color-muted)] sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:text-end"
+            // A button: it takes you to the field that is missing.
+            <button
+              type="button"
+              onClick={goToMissing}
+              className="order-first basis-full text-start text-xs text-[var(--color-muted)] underline decoration-dotted underline-offset-2 hover:text-[var(--color-text)] sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:text-end"
               data-testid="br-blocked"
             >
               {blocked}
-            </span>
+            </button>
           )}
           <Button
             className="ms-auto shrink-0"
             variant="primary"
             leftIcon={<FileArchive size={14} />}
             loading={busy}
-            disabled={busy || missing !== null}
-            onClick={() => void create()}
+            disabled={busy}
+            onClick={onCreate}
           >
             {result ? tr("br_create_again", undefined, "Create again") : tr("br_create", undefined, "Create report")}
           </Button>

@@ -97,6 +97,12 @@ export function rangeStart(d: ReportDraft, now: number): number {
   return now - RANGE_MS[d.rangeKey];
 }
 
+/** The id of the field each missing answer belongs to: Create report takes you there. */
+export const MISSING_FIELD_ID: Record<"description" | "doing_other", string> = {
+  description: "br-what-went-wrong",
+  doing_other: "br-doing-other",
+};
+
 /** What still stops the report from being built, or null when it's ready. */
 export function whatIsMissing(d: ReportDraft): "description" | "doing_other" | null {
   if (d.form.whatHappened.trim().length < MIN_DESCRIPTION) return "description";

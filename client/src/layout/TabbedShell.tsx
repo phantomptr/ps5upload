@@ -69,6 +69,8 @@ export interface TabbedShellProps<Id extends string> {
   defaultTab?: Id;
   /** Shown beside the title (e.g. a count), like PageHeader's `count`. */
   count?: number;
+  /** An action in the header, on every tab (PageHeader's `right`). */
+  right?: ReactNode;
   /** Render the active tab's content. Called once per render with the
    *  active id; caller switches on id and returns the panel JSX. */
   renderPanel: (activeId: Id) => ReactNode;
@@ -100,6 +102,7 @@ export default function TabbedShell<Id extends string>({
   tabs,
   defaultTab,
   count,
+  right,
   renderPanel,
 }: TabbedShellProps<Id>) {
   const tr = useTr();
@@ -135,6 +138,7 @@ export default function TabbedShell<Id extends string>({
         title={tr(titleKey, undefined, titleFallback)}
         count={count}
         description={description}
+        right={right}
       />
 
       {/* Tab strip — the shared chip look (active = white pill). The

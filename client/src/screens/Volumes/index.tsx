@@ -513,7 +513,8 @@ export function StorageCard({
           </div>
           {/* Three figures on internal storage, each said for what it is (#944): what the PS5
               holds back now (already left out of "free": never taken off again), what is
-              likely to fit, and that the PS5's own screen can show less than any of them. */}
+              likely to fit, and why the PS5's own screen shows other numbers (GB, and its
+              reserve counted as used: #1014). */}
           {consoleKeptBytes !== null && consoleKeptBytes > 0 && (
             <div className="mb-2 text-xs text-[var(--color-muted)]" data-testid="volumes-held-back">
               {tr(
@@ -534,11 +535,12 @@ export function StorageCard({
               </div>
             )}
           {isInternalVolume(v.path) && (
+            // #1014: why this never matches the PS5's Storage screen: the units, and its reserve.
             <div className="mb-2 text-xs text-[var(--color-muted)]" data-testid="volumes-ps5-shows-less">
               {tr(
-                "volumes_ps5_shows_less",
+                "volumes_ps5_counts_gb",
                 undefined,
-                "The PS5's own Storage screen can show less free space. When the two differ, go by the smaller one.",
+                "The PS5's Storage screen counts in GB (1,000,000,000 bytes) and this app in GiB (1,073,741,824 bytes), so the same space reads about 7% bigger there. The PS5 also counts the space it keeps for itself as used, so its free space is usually smaller. When the two differ, go by the smaller one.",
               )}
             </div>
           )}

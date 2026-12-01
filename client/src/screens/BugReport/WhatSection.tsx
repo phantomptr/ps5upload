@@ -6,15 +6,19 @@ import { useRosterStore } from "../../state/roster";
 import { hostOf } from "../../lib/addr";
 import { formatLine } from "../../lib/reportTimeline";
 import type { Doing, ReportForm } from "../../lib/reportOutputs";
+import { MIN_DESCRIPTION, MISSING_FIELD_ID } from "./draft";
 import Chips from "./Chips";
 
 /** Which console, what the user was doing, what went wrong, and how to make it happen again. */
 export default function WhatSection({
   form: f,
   updateForm,
+  missing = null,
 }: {
   form: ReportForm;
   updateForm: (p: Partial<ReportForm>) => void;
+  /** The answer Create report is waiting for, once it was pressed without it: that field says so. */
+  missing?: "description" | "doing_other" | null;
 }) {
   const tr = useTr();
   const profiles = useRosterStore((s) => s.profiles);
@@ -76,6 +80,8 @@ export default function WhatSection({
         />
         {f.doing === "other" && (
           <Input
+            id={MISSING_FIELD_ID.doing_other}
+            error={missing === "doing_other" ? tr("br_doing_other_needed", undefined, "Say what you were doing.") : undefined}
             aria-label={tr("br_doing_other_label", undefined, "What were you doing?")}
             value={f.doingOther}
             placeholder={tr("br_doing_other_label", undefined, "What were you doing?")}
@@ -84,7 +90,19 @@ export default function WhatSection({
         )}
       </div>
       <Textarea
+        id={MISSING_FIELD_ID.description}
         label={tr("br_what_went_wrong", undefined, "What went wrong?")}
+        // The one answer the report can't be made without (#1036): say so before it is pressed.
+        labelHint={tr("br_required", undefined, "Required")}
+        error={
+          missing === "description"
+            ? tr(
+                "br_what_needed",
+                { n: MIN_DESCRIPTION },
+                `Write a few words here (at least ${MIN_DESCRIPTION} letters), then press Create report.`,
+              )
+            : undefined
+        }
         value={f.whatHappened}
         rows={4}
         onChange={(e) => updateForm({ whatHappened: e.target.value })}

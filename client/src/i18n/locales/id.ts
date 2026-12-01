@@ -3061,7 +3061,7 @@ upload_split_unsupported_body: "Mengunggahnya mengirim volume mentah ke PS5 Anda
 upload_split_unsupported_target: "Tergabung jadi: {name}",
 volumes_held_back: "{kept} ditahan PS5 untuk dirinya sendiri. Ini bukan ruang kosong, dan bertambah saat data ditulis.",
 volumes_likely_fits: "Sekitar {safe} data baru kemungkinan muat di sini.",
-volumes_ps5_shows_less: "Layar Penyimpanan PS5 sendiri bisa menampilkan ruang kosong lebih sedikit. Jika keduanya berbeda, pakai yang lebih kecil.",
+volumes_ps5_counts_gb: "Layar Penyimpanan PS5 menghitung dalam GB (1.000.000.000 byte) dan aplikasi ini dalam GiB (1.073.741.824 byte), jadi ruang yang sama terlihat sekitar 7% lebih besar di sana. PS5 juga menghitung ruang yang disimpannya untuk dirinya sendiri sebagai terpakai, jadi ruang kosongnya biasanya lebih kecil. Jika keduanya berbeda, pegang angka yang lebih kecil.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5109,6 +5109,11 @@ br_section_setup: "Perangkat Anda",
 br_section_logs: "Log",
 br_blocked_description: "Jelaskan apa yang salah untuk membuat laporan.",
 br_blocked_other: "Sebutkan apa yang sedang Anda lakukan untuk membuat laporan.",
+br_required: "Wajib",
+br_what_needed: "Tulis beberapa kata di sini (minimal {n} huruf), lalu tekan Buat laporan.",
+br_doing_other_needed: "Sebutkan apa yang sedang kamu lakukan.",
+activity_bug_zip: "Buat zip laporan bug",
+activity_bug_zip_hint: "Satu zip berisi log ini, pengaturanmu, dan log helper PS5: lampirkan ke laporan bug.",
 br_create: "Buat laporan",
 br_create_again: "Buat lagi",
 

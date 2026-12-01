@@ -3068,7 +3068,7 @@ upload_split_unsupported_body: "L'envoyer transmet le volume brut à votre PS5, 
 upload_split_unsupported_target: "Se réunit en : {name}",
 volumes_held_back: "{kept} sont retenus par la PS5 pour elle-même. Ce n'est pas de l'espace libre, et cela augmente à mesure que des données sont écrites.",
 volumes_likely_fits: "Environ {safe} de nouvelles données devraient tenir ici.",
-volumes_ps5_shows_less: "L'écran Stockage de la PS5 peut afficher moins d'espace libre. Si les deux diffèrent, fiez-vous au plus petit.",
+volumes_ps5_counts_gb: "L'écran Stockage de la PS5 compte en Go (1 000 000 000 octets) et cette app en Gio (1 073 741 824 octets) : le même espace y paraît environ 7 % plus grand. La PS5 compte aussi comme utilisé l'espace qu'elle garde pour elle, donc son espace libre est en général plus petit. Si les deux diffèrent, fiez-vous au plus petit.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5116,6 +5116,11 @@ br_section_setup: "Votre configuration",
 br_section_logs: "Journaux",
 br_blocked_description: "Décrivez ce qui n'a pas marché pour créer le rapport.",
 br_blocked_other: "Indiquez ce que vous faisiez pour créer le rapport.",
+br_required: "Obligatoire",
+br_what_needed: "Écrivez quelques mots ici (au moins {n} lettres), puis appuyez sur Créer le rapport.",
+br_doing_other_needed: "Dites ce que vous faisiez.",
+activity_bug_zip: "Créer le zip du rapport de bug",
+activity_bug_zip_hint: "Un seul zip avec ces journaux, votre configuration et le journal de l'assistant PS5 : joignez-le à un rapport de bug.",
 br_create: "Créer le rapport",
 br_create_again: "Recréer",
 

@@ -2,7 +2,8 @@
 # adds what was missing.
 #
 # Enough = a description, the PS5Upload version, and evidence (the Bug Report zip, a screenshot
-# or photo, or pasted log lines). The rule lives in scripts/issue-evidence.mjs, with tests.
+# or photo, or pasted log lines; an attached zip or log file also answers the version). The rule
+# lives in scripts/issue-evidence.mjs, with tests.
 #
 # - A new issue that is not enough: comment with what is missing and how to get it, label
 #   `needs-info`, close. Only at `opened`: issues that were open before this existed are left alone.
@@ -21,7 +22,8 @@ on:
   issues:
     types: [opened, edited]
   issue_comment:
-    types: [created]
+    # edited: a comment the author first posted without the picture and then added it to.
+    types: [created, edited]
 
 permissions:
   contents: read

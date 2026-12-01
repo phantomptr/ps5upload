@@ -84,8 +84,10 @@ describe("StorageCard — default package drive", () => {
     expect(out).toContain("163 GiB");
     expect(out).toContain("287 GiB is held back by the PS5 for itself.");
     expect(out).toContain("About 135 GiB of new data is likely to fit here.");
-    expect(out).toContain("The PS5&#x27;s own Storage screen can show less free space.");
-    // GiB throughout: no decimal GB beside it.
+    // #1014: the units are named, so "never the same as the PS5" has its reason on the card.
+    expect(out).toContain("The PS5&#x27;s Storage screen counts in GB (1,000,000,000 bytes) and this app in GiB");
+    expect(out).toContain("go by the smaller one");
+    // GiB throughout: no decimal GB figure beside it.
     expect(out).not.toMatch(/\d GB\b/);
     // No longer worded as if the gap were all held back by the system.
     expect(out).not.toContain("headroom");

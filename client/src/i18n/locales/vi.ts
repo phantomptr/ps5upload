@@ -3054,7 +3054,7 @@ upload_split_unsupported_body: "Tải lên sẽ gửi tập thô sang PS5 và m�
 upload_split_unsupported_target: "Ghép lại thành: {name}",
 volumes_held_back: "PS5 giữ lại {kept} cho chính nó. Đây không phải dung lượng trống, và sẽ tăng khi ghi thêm dữ liệu.",
 volumes_likely_fits: "Có lẽ chứa được khoảng {safe} dữ liệu mới ở đây.",
-volumes_ps5_shows_less: "Màn hình Lưu trữ của chính PS5 có thể hiện ít dung lượng trống hơn. Khi hai số khác nhau, hãy theo số nhỏ hơn.",
+volumes_ps5_counts_gb: "Màn hình Lưu trữ của PS5 tính bằng GB (1.000.000.000 byte), còn ứng dụng này tính bằng GiB (1.073.741.824 byte), nên cùng một dung lượng sẽ trông lớn hơn khoảng 7% ở đó. PS5 cũng tính phần dung lượng nó giữ cho mình là đã dùng, nên dung lượng trống của nó thường nhỏ hơn. Khi hai số khác nhau, hãy dựa vào số nhỏ hơn.",
 
 
 // Editing a game image in place (ShadowMount+ checkout)
@@ -5102,6 +5102,11 @@ br_section_setup: "Thiết lập của bạn",
 br_section_logs: "Nhật ký",
 br_blocked_description: "Mô tả điều gì đã sai để tạo báo cáo.",
 br_blocked_other: "Cho biết bạn đang làm gì để tạo báo cáo.",
+br_required: "Bắt buộc",
+br_what_needed: "Viết vài từ ở đây (ít nhất {n} chữ cái), rồi nhấn Tạo báo cáo.",
+br_doing_other_needed: "Cho biết bạn đang làm gì.",
+activity_bug_zip: "Tạo file zip báo lỗi",
+activity_bug_zip_hint: "Một file zip gồm các log này, thiết lập của bạn và log của trình trợ giúp PS5: đính kèm vào báo lỗi.",
 br_create: "Tạo báo cáo",
 br_create_again: "Tạo lại",
 

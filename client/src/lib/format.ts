@@ -27,6 +27,22 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
 }
 
+/** Bytes in decimal units (GB = 1,000,000,000 bytes), the way the PS5's own Storage screen
+ *  counts them. The app counts in binary units elsewhere (formatBytes): the same drive reads about
+ *  7% bigger in GB than in GiB (#1014). */
+export function formatBytesDecimal(n: number): string {
+  if (!isFinite(n) || n < 0) return "—";
+  if (n < 1000) return `${Math.round(n)} B`;
+  const units = ["kB", "MB", "GB", "TB"];
+  let v = n / 1000;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i += 1;
+  }
+  return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
+}
+
 const unitFormats = new Map<string, Intl.NumberFormat | null>();
 
 /** "5 min"-style text for one unit in `lang`, or null when the WebView has no unit formatting. */
