@@ -837,6 +837,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_kept_mapping_is_told_and_removed_when_no_longer_wanted() {
+        let _turn = crate::join_net::rtc::ROUTER_TURN.lock().await;
         let igd = FakeIgd::start("198.51.100.7").await;
         let s = Search {
             ssdp: igd.ssdp,
@@ -881,6 +882,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_engine_stopping_takes_every_mapping_off_the_router() {
+        let _turn = crate::join_net::rtc::ROUTER_TURN.lock().await;
         let igd = FakeIgd::start("198.51.100.7").await;
         let s = Search {
             ssdp: igd.ssdp,

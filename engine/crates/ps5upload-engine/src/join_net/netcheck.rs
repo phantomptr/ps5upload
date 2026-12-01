@@ -375,6 +375,10 @@ pub(crate) struct Cfg {
     pub upnp: bool,
     pub port: u16,
     pub firewall: bool,
+    /// Asks from the running driver's sockets and reads its state (room open, router mapping,
+    /// port): the engine's own check. A check that stands alone (the tests': other tests in the
+    /// same process run a driver of their own) uses only its own sockets.
+    pub live: bool,
 }
 
 impl Cfg {
@@ -386,6 +390,7 @@ impl Cfg {
             upnp: s.upnp,
             port: if cfg!(test) { 0 } else { s.port },
             firewall: !cfg!(test),
+            live: true,
         }
     }
 }
@@ -585,9 +590,14 @@ impl Drop for Probe {
 }
 
 impl Probe {
-    async fn open(port: u16) -> Probe {
+    async fn open(port: u16, live: bool) -> Probe {
         let (to, rx) = mpsc::unbounded_channel();
-        if let Some(socks) = rtc::driver_socks().await {
+        let driver = if live {
+            rtc::driver_socks().await
+        } else {
+            None
+        };
+        if let Some(socks) = driver {
             *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Hook {
                 txs: Default::default(),
                 to,
@@ -814,10 +824,15 @@ async fn loops_back(p: &mut Probe, answers: &[Answer]) -> bool {
 }
 
 pub(crate) async fn run_with(cfg: &Cfg) -> Report {
-    let mut p = Probe::open(cfg.port).await;
+    let live = cfg.live;
+    let mut p = Probe::open(cfg.port, live).await;
     let servers = servers(&cfg.stun).await;
-    let room_open = rtc::internet_room_open();
-    let held = *rtc::NET_MAPPED.lock().unwrap_or_else(|e| e.into_inner());
+    let room_open = live && rtc::internet_room_open();
+    let held = if live {
+        *rtc::NET_MAPPED.lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        None
+    };
     let v4 = p.v4().map(|s| s.1);
     // The router is asked (read-only) and the firewall read while the STUN answers come.
     let router = async {
@@ -845,7 +860,7 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
         (answers, asked4, asked6, looped)
     };
     let (seen, fw, (answers, asked4, asked6, looped)) = tokio::join!(router, firewall, stun);
-    let taken = p.taken || rtc::port_taken();
+    let taken = p.taken || (live && rtc::port_taken());
     // No port was set: the one the check asked from is kept as the engine's (as the driver keeps
     // the one it picks on its first run), so the advice can name a port to forward before any
     // room was ever opened.
@@ -867,7 +882,7 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
     // is private, or it is not the one the internet sees.
     let shared =
         router_ip.is_some_and(|ip| rtc::outside_shared(ip) || stun_ip.is_some_and(|s| s != ip));
-    let asked_router = rtc::NET_ASKED.load(Ordering::Relaxed);
+    let asked_router = live && rtc::NET_ASKED.load(Ordering::Relaxed);
     let facts = Facts {
         mapped_public: held.is_some() && !shared,
         router_public: held.is_none()
@@ -907,7 +922,7 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
         ipv6: V6Seen {
             address: has_v6,
             works: (asked6 > 0).then(|| facts.answers.iter().any(|a| a.base.is_ipv6())),
-            pinhole: rtc::pinhole(),
+            pinhole: if live { rtc::pinhole() } else { None },
         },
         firewall: Firewall {
             state: fw,
@@ -920,7 +935,11 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
         },
         port: PortSeen {
             wanted,
-            local: rtc::NET_PORT.load(Ordering::Relaxed),
+            local: if live {
+                rtc::NET_PORT.load(Ordering::Relaxed)
+            } else {
+                0
+            },
             taken,
         },
         room_open,
@@ -1345,6 +1364,8 @@ a=candidate:4 1 udp 2130706431 x.local 50002 typ host\r\n",
             upnp: true,
             port: 0,
             firewall: false,
+            // Other join_net tests in this process open rooms on a driver of their own.
+            live: false,
         }
     }
 
