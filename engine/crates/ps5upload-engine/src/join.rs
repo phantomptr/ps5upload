@@ -12352,13 +12352,15 @@ mod tests {
         .await
     }
 
+    /// The engine's join routes on a loopback port, accepting as the engine does (TCP_NODELAY:
+    /// `crate::no_delay`).
     async fn serve() -> String {
         let app = router::<()>();
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move {
             axum::serve(
-                l,
+                crate::no_delay(l),
                 app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .await
@@ -12367,8 +12369,15 @@ mod tests {
         format!("ws://{addr}/api/join/ws")
     }
 
+    /// A guest's socket, sending each message at once as the guests' pages and the Play app do
+    /// (TCP_NODELAY). Without it a small write waits for the ack of the last one, and the
+    /// engine's side, sending voice back, holds that ack until its next 20 ms voice bundle: a
+    /// pad frame written after a voice frame reached the helper ~21 ms late at p90 (CI, Linux),
+    /// the test's socket's doing, not the engine's.
     async fn guest(url: &str, hello: serde_json::Value) -> Guest_ {
-        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::connect_async_with_config(url, None, true)
+            .await
+            .unwrap();
         ws.send(TMsg::Text(hello.to_string().into())).await.unwrap();
         ws
     }
