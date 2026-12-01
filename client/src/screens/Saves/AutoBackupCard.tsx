@@ -18,6 +18,7 @@ import {
 } from "../../state/autoSaveBackup";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
+import { AutoBackupConsoles } from "./AutoBackupConsoles";
 import { BackupLayoutChoice, layoutSupported } from "./BackupLayoutChoice";
 import { BackupProgressModal, BackupRunBar, useBackupRuns } from "./BackupProgress";
 import { FolderBackupChoice, foldersSupported } from "./FolderBackupChoice";
@@ -238,7 +239,7 @@ export default function AutoBackupCard({
   owners?: ReadonlyArray<{ id: number; name: string | null }>;
 } = {}) {
   const tr = useTr();
-  const { settings, status, error, refresh, set, runNow } = useAutoSaveBackupStore();
+  const { settings, status, error, refresh, set, runNow, chooseConsole } = useAutoSaveBackupStore();
   const [progressOpen, setProgressOpen] = useState(false);
   const [dirDraft, setDirDraft] = useState("");
   const desktop = isTauriEnv();
@@ -418,6 +419,7 @@ export default function AutoBackupCard({
         />
         {tr("saves_auto_enable", undefined, "Back up changed saves automatically")}
       </label>
+      <AutoBackupConsoles settings={settings} onChoose={(host, on) => void chooseConsole(host, on)} />
       {copySupported && (
         <ConsoleCopyChoice
           drive={settings.console_drive ?? ""}

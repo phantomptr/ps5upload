@@ -13,6 +13,10 @@ export interface SaveBackupSettings {
   interval_minutes?: number;
   /** Consoles to back up (bare IPs). */
   hosts: string[];
+  /** Consoles the person left out of the automatic backups (#1047): sending the console list
+   *  again never puts one back. An engine before 13.0.17 leaves it out (it backs up every
+   *  console it is given). */
+  skipped_hosts?: string[];
   /** Backup folders used before `dir`: their backups still list and restore. */
   old_dirs?: string[];
   /** A drive in the PS5 itself (`/mnt/ext0` M.2, `/mnt/usb0` USB) that also gets a copy of each
@@ -376,8 +380,16 @@ export interface Ps2Save {
 export const saveBackupApi = {
   view: () => call<SaveBackupView>(""),
   /** `add_hosts`/`remove_hosts` change the console list by what this client knows of its own
-   *  roster: several clients can share one engine. */
-  set: (patch: Partial<SaveBackupSettings> & { add_hosts?: string[]; remove_hosts?: string[] }) =>
+   *  roster: several clients can share one engine. `include_hosts`/`skip_hosts` are the person
+   *  turning a console on or off (#1047); only turning one on starts a backup at once. */
+  set: (
+    patch: Partial<SaveBackupSettings> & {
+      add_hosts?: string[];
+      remove_hosts?: string[];
+      include_hosts?: string[];
+      skip_hosts?: string[];
+    },
+  ) =>
     call<SaveBackupView>("", { method: "PUT", body: JSON.stringify(patch) }),
   runNow: () => call<SaveBackupView>("/run", { ...LONG, method: "POST" }),
   list: async (titleId: string) =>
