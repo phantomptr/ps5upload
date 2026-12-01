@@ -8,6 +8,7 @@ import {
   keepLiveWakeKeys,
   pickSlot,
   trimBundle,
+  CONSOLE_BUDGET,
   type Bundle,
 } from "./settingsBackup";
 import { installWindowStub } from "../test-utils/storage";
@@ -185,6 +186,20 @@ describe("settings bundles", () => {
     const t = trimBundle(b, 2000);
     expect(Object.keys(t.local_storage).sort()).toEqual(["ps5upload.mid", "ps5upload.small"]);
     expect(t.meta.dropped).toEqual(["ps5upload.big"]);
+  });
+
+  // #986: a 104 KB console copy was over what one request to the console may carry, and the
+  // console ended the connection each time it was written.
+  it("the console copy fits one request to the console, escaped quotes and all", () => {
+    const json = JSON.stringify({ list: Array.from({ length: 400 }, (_, i) => ({ id: `"q${i}"`, at: i })) });
+    const local_storage: Record<string, string | null> = { "ps5upload.theme": "dark" };
+    for (let i = 0; i < 12; i++) local_storage[`ps5upload.history.${i}`] = json;
+    const t = trimBundle({ meta: { generated_at_ms: 1, schema: 1 }, local_storage });
+    const doc = JSON.stringify({ name: "backup-01", base: 1, doc: { app: "a".repeat(40), ...t } });
+    expect(doc.length).toBeLessThan(CONSOLE_BUDGET + 200);
+    expect(CONSOLE_BUDGET + 200).toBeLessThan(56 * 1024);
+    expect(t.local_storage["ps5upload.theme"]).toBe("dark");
+    expect((t.meta.dropped ?? []).length).toBeGreaterThan(0);
   });
 
   // 13.0.6: restoring yesterday's backup replaced today's queues with yesterday's.

@@ -2473,6 +2473,9 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
         "rp_stream: {}: starting a session: {asked}",
         start.host
     );
+    // Who is signed in on the PS5 now and while it runs (#1041): one line at the start, one per
+    // change, one at the end.
+    crate::rp_user_watch::begin(&start.host, &creds.regist_key);
     if let Ok(mut g) = SESSIONS.lock() {
         if g.len() >= KEPT_SESSIONS {
             g.pop_front();
@@ -2586,6 +2589,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
         } else {
             crate::log_at!(Info, "rp", "rp_stream: {}: session ended: {end}", l.host);
         }
+        crate::rp_user_watch::end(&l.host);
         if let Ok(mut w) = l.last_word.lock() {
             *w = Some(end.clone());
         }
