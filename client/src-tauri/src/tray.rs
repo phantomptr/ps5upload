@@ -176,6 +176,9 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     }
     match event {
         WindowEvent::CloseRequested { api, .. } if CLOSE.load(Ordering::SeqCst) => {
+            // Tauri still sends the close to the page, and a page `onCloseRequested` listener
+            // destroys the window unless it prevents it, which quits the app and drops the icon.
+            // Page listeners check `closeGoesToTray()` (state/tray.ts) first.
             api.prevent_close();
             hide_main(window);
             // The app keeps running, so an update armed to install on quit waits for Quit: the
