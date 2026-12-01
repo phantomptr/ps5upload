@@ -107,6 +107,33 @@ describe("DualSenseEffects", () => {
     await expect(fx.rumble(10, 10)).resolves.toBe(false);
     // Many a second: not written to the app's log.
     expect(logged).not.toHaveBeenCalledWith("pad_dualsense_rumble", expect.anything());
+    fx.stop();
+  });
+
+  // A game can hold one level for many seconds; the app stops a level nothing renewed for 5 s.
+  it("renews a held level every second until it changes to off or the stream stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const fx = new DualSenseEffects({ connected: true, usb: true, haptics: false }, vi.fn());
+      raw.mockReset();
+      raw.mockResolvedValue(true);
+      await fx.rumble(120, 40);
+      expect(raw).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw).toHaveBeenCalledTimes(11);
+      expect(raw).toHaveBeenLastCalledWith("pad_dualsense_rumble", { strong: 120, weak: 40 });
+      await fx.rumble(0, 0);
+      const after = raw.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw.mock.calls.length).toBe(after);
+      await fx.rumble(50, 50);
+      fx.stop();
+      const stopped = raw.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw.mock.calls.length).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

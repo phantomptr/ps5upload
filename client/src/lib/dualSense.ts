@@ -196,8 +196,12 @@ export class HapticsRumble {
 
 /** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
  *  stream's own rumble path, which honours Settings › Controller vibration). */
+/** How often a held rumble level is renewed: well inside the app's 5 s hold. */
+const RUMBLE_RENEW_MS = 1000;
+
 export class DualSenseEffects implements DualSenseSink {
   private native: boolean;
+  private rumbleTimer: ReturnType<typeof setInterval> | undefined;
   private fallback = new HapticsRumble();
   private hapticsOff = false;
 
@@ -236,15 +240,32 @@ export class DualSenseEffects implements DualSenseSink {
   async rumble(strong: number, weak: number): Promise<boolean> {
     // Not logged: many a second. The page's own vibration cannot reach a pad the app has open.
     const level = (v: number) => Math.max(0, Math.min(255, Math.round(v) || 0));
+    const [s, w] = [level(strong), level(weak)];
+    this.keepRumble(s, w);
+    return this.sendRumble(s, w);
+  }
+
+  private async sendRumble(strong: number, weak: number): Promise<boolean> {
     try {
-      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong: level(strong), weak: level(weak) })) === true;
+      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong, weak })) === true;
     } catch {
       return false;
     }
   }
 
+  /** A game can hold one rumble level for many seconds without sending it again, while the app
+   *  stops a level nothing renewed for RUMBLE_HOLD (5 s) so a page that died mid-rumble cannot
+   *  leave the motors running. While a level is on, the live page renews it every second. */
+  private keepRumble(strong: number, weak: number): void {
+    if (this.rumbleTimer !== undefined) clearInterval(this.rumbleTimer);
+    this.rumbleTimer = undefined;
+    if (strong === 0 && weak === 0) return;
+    this.rumbleTimer = setInterval(() => void this.sendRumble(strong, weak), RUMBLE_RENEW_MS);
+  }
+
   /** The stream ended: triggers off, the pad's audio closed. */
   stop(): void {
+    this.keepRumble(0, 0);
     void invoke("pad_dualsense_reset").catch(() => {});
     void invoke("pad_haptics_set", { on: false }).catch(() => {});
   }
