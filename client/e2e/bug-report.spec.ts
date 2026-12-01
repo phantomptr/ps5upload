@@ -87,6 +87,6 @@ test("one page builds a redacted report of the whole time frame and pre-fills Gi
   expect(gh.searchParams.get("what-happened")).toContain("The helper crashed");
   // Everything recorded in the window, no picking: the crash reaches the issue's logs field.
   expect(gh.searchParams.get("logs")).toContain("signal 11");
-  expect(gh.searchParams.get("platform")).toBe("Browser / self-hosted web UI");
+  expect(gh.searchParams.get("platform")).toBe("Browser (web UI or Docker engine)");
   expect(opened[1]).toBe("https://discord.com/channels/1464735724434624524/1465533832953462794");
 });

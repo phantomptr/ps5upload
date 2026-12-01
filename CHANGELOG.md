@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Bug report: Post to GitHub fills the right boxes (#1053).** "How often?" and "When did it start?" went into the steps box, and the platform names on iPhone and in the browser didn't match the issue form's choices. Each answer now goes to its own field, the PS5 model is picked from what you typed (CFI number, Phat, Slim or Pro), and the link carries only the newest few warnings, so the page opens lighter on a phone. The zip still has everything.
 - **Bug report: Create report always answers (#1036).** Create report stayed grey until "What went wrong?" had at least 8 letters, but nothing said which field it was waiting for, so on a phone it looked broken. The field is now marked Required, and pressing Create report (or the line beside it) takes you to the field that is missing and says what it needs. When a report can't be made or saved, Activity & Logs now says why.
 - **Activity & Logs links to the bug report zip.** The logs there save one file each; a **Make a bug report zip** button at the top now takes you to Bug report, which puts them all, with your setup and the PS5 helper's log, in one zip.
 - **Volumes explains why its numbers differ from the PS5's Storage screen (#1014).** The PS5 counts in GB and this app in GiB, so the same space reads about 7% bigger on the PS5; the PS5 also counts the space it keeps for itself as used. The note on internal storage now says both. Bug reports now include each drive's raw numbers (drives.txt), so a difference can be checked.

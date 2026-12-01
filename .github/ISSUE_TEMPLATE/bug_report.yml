@@ -61,6 +61,15 @@ body:
         - Every time
         - Sometimes
         - Once
+  - type: dropdown
+    id: started
+    attributes:
+      label: When did it start?
+      options:
+        - After updating the app
+        - After a firmware update
+        - Always
+        - Don't know
   - type: input
     id: version
     attributes:

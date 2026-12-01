@@ -38,7 +38,11 @@ describe("githubIssueUrl", () => {
     expect(p.get("title")).toBe("[Connecting] It disconnected and won't come back until I reboot");
     expect(p.get("platform")).toBe("macOS (Apple Silicon)");
     expect(p.get("version")).toBe("6.5.2");
-    expect(p.get("firmware")).toBe("13.60 (CFI-7019)");
+    expect(p.get("firmware")).toBe("13.60");
+    expect(p.get("model")).toBe("PS5 Pro");
+    expect(p.get("started")).toBe("Don't know");
+    // No steps given: how often and since when have fields of their own, not the steps box.
+    expect(p.has("repro")).toBe(false);
     expect(p.get("frequency")).toBe("Sometimes");
     expect(p.get("payloads")).toContain("kstuff-lite");
     expect(p.get("logs")).toContain("[fatal] signal 11");
@@ -49,6 +53,17 @@ describe("githubIssueUrl", () => {
     expect(u.length).toBeLessThanOrEqual(GITHUB_URL_MAX);
     const p = new URL(u).searchParams;
     expect(p.get("logs")).toContain("(truncated — the bug report zip has all of it)");
+  });
+
+  it("keeps a model the dropdown has no option for next to the firmware", () => {
+    expect(new URL(githubIssueUrl(form({ model: "devkit" }), [])).searchParams.get("firmware")).toBe("13.60 (devkit)");
+  });
+
+  it("sends only the newest few warnings: the zip has the rest", () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+    const logs = new URL(githubIssueUrl(form(), lines)).searchParams.get("logs") ?? "";
+    expect(logs).toContain("line 29");
+    expect(logs).not.toContain("line 19");
   });
 
   it("stays under the limit when the steps and payloads are long too", () => {
