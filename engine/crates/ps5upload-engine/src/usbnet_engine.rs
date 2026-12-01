@@ -77,6 +77,32 @@ pub fn decide(i: Inputs) -> Option<SocketAddr> {
     }
 }
 
+/// Why [`decide`] keeps the console's own address, in words for the log (None: the adapter is
+/// chosen). The first reason that holds, in the order `decide` checks them (#986: a report has to
+/// say why an upload went over the console's own port).
+pub fn why_not(i: Inputs, hold_left: Option<Duration>) -> Option<String> {
+    if decide(i).is_some() {
+        return None;
+    }
+    Some(if !i.home {
+        "the console is reached away from home (the tailnet's route stands)".into()
+    } else if i.addr.is_none() {
+        "the adapter has no address yet (not serving)".into()
+    } else if i.held {
+        match hold_left {
+            Some(d) => format!(
+                "held back {} s more after a connection through it failed",
+                d.as_secs().max(1)
+            ),
+            None => "held back after a connection through it failed".into(),
+        }
+    } else if i.reachable.is_none() {
+        "this computer has not tried the adapter's address yet".into()
+    } else {
+        "this computer could not connect to the adapter's address".into()
+    })
+}
+
 /// Where to dial `port` given the decision: only the helper's AVA1 port over TCP is routed.
 pub fn dial_for(port: u16, udp: bool, preferred: Option<SocketAddr>) -> Option<SocketAddr> {
     if udp || port != ROUTED_PORT {
@@ -207,6 +233,13 @@ impl Table {
             s.brief = brief;
             let now = s.addr();
             if now != before {
+                crate::log_at!(
+                    Info,
+                    "usbnet",
+                    "usbnet: {host}: adapter address {} (was {})",
+                    now.map_or("none".into(), |a| a.to_string()),
+                    before.map_or("none".into(), |a| a.to_string())
+                );
                 // A new address says nothing of the old one's probe or failures.
                 s.reachable = None;
                 s.checked = None;
@@ -221,6 +254,14 @@ impl Table {
     pub fn probed(&self, host: &str, addr: SocketAddr, ok: bool) {
         self.with(host, |s| {
             if s.addr() == Some(addr) {
+                if s.reachable != Some(ok) {
+                    crate::log_at!(
+                        Info,
+                        "usbnet",
+                        "usbnet: {host}: this computer {} the adapter at {addr}",
+                        if ok { "reaches" } else { "cannot connect to" }
+                    );
+                }
                 s.reachable = Some(ok);
                 s.checked = Some(Instant::now());
             }
@@ -242,6 +283,14 @@ impl Table {
                 s.reachable = Some(false);
                 s.checked = Some(now);
                 s.held_until = Some(now + hold_for(s.fails));
+                crate::log_at!(
+                    Info,
+                    "usbnet",
+                    "usbnet: {host}: a connection through the adapter at {to} failed or ended \
+                     ({} in a row): held back {} s",
+                    s.fails,
+                    hold_for(s.fails).as_secs()
+                );
             }
         });
     }
@@ -279,13 +328,16 @@ impl Table {
             .collect()
     }
 
-    /// Records the choice now; `Some(new)` when it changed.
-    fn settle(&self, host: &str, home: bool, now: Instant) -> Option<bool> {
+    /// Records the choice now; `Some((new, why not))` when it changed, with the reason the
+    /// adapter is not used when it is not.
+    fn settle(&self, host: &str, home: bool, now: Instant) -> Option<(bool, Option<String>)> {
         self.with(host, |s| {
-            let p = decide(s.inputs(home, now)).is_some();
+            let i = s.inputs(home, now);
+            let p = decide(i).is_some();
             (p != s.preferred).then(|| {
                 s.preferred = p;
-                p
+                let left = s.held_until.map(|t| t.saturating_duration_since(now));
+                (p, why_not(i, left))
             })
         })
     }
@@ -409,7 +461,7 @@ fn probe_all() {
 /// every tick until it can be).
 fn settle(host: &str) {
     let t = table();
-    if let Some(on) = t.settle(host, home(host), Instant::now()) {
+    if let Some((on, why)) = t.settle(host, home(host), Instant::now()) {
         let u = t.usb(host);
         let (addr, chip, mbps) = u
             .as_ref()
@@ -426,7 +478,8 @@ fn settle(host: &str) {
             crate::log_at!(
                 Info,
                 "usbnet",
-                "usbnet: {host}: transfers use its own address"
+                "usbnet: {host}: transfers use its own address: {}",
+                why.unwrap_or_default()
             );
         }
         crate::event_bus::bus().publish_json(
@@ -534,6 +587,49 @@ mod tests {
 
     fn adapter() -> SocketAddr {
         "198.51.100.20:9120".parse().unwrap()
+    }
+
+    #[test]
+    fn the_log_says_why_the_adapter_was_not_chosen() {
+        let base = Inputs {
+            home: true,
+            addr: Some(adapter()),
+            reachable: Some(true),
+            held: false,
+        };
+        assert_eq!(why_not(base, None), None);
+        let w = |i: Inputs, left| why_not(i, left).unwrap();
+        assert!(w(Inputs { addr: None, ..base }, None).contains("no address yet"));
+        assert!(w(
+            Inputs {
+                reachable: None,
+                ..base
+            },
+            None
+        )
+        .contains("not tried"));
+        assert!(w(
+            Inputs {
+                reachable: Some(false),
+                ..base
+            },
+            None
+        )
+        .contains("could not connect"));
+        assert_eq!(
+            w(Inputs { held: true, ..base }, Some(Duration::from_secs(40))),
+            "held back 40 s more after a connection through it failed"
+        );
+        // Away from home wins over everything else.
+        assert!(w(
+            Inputs {
+                home: false,
+                held: true,
+                ..base
+            },
+            None
+        )
+        .contains("away from home"));
     }
 
     #[test]
@@ -646,9 +742,15 @@ mod tests {
         t.learn(AT, &brief("198.51.100.20"));
         assert_eq!(t.settle(AT, true, now), None, "not probed: unchanged");
         t.probed(AT, adapter(), true);
-        assert_eq!(t.settle(AT, true, now), Some(true));
+        assert_eq!(t.settle(AT, true, now), Some((true, None)));
         assert_eq!(t.settle(AT, true, now), None);
-        assert_eq!(t.settle(AT, false, now), Some(false));
+        assert_eq!(
+            t.settle(AT, false, now),
+            Some((
+                false,
+                Some("the console is reached away from home (the tailnet's route stands)".into())
+            ))
+        );
         let v = t.route_json(AT, true, now);
         assert_eq!(v["reachable"], true);
         assert_eq!(v["preferred"], true);

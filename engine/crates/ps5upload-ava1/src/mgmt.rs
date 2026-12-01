@@ -224,6 +224,28 @@ impl MgmtGate {
 
 /// The text of an RPC timeout. `behind` is set when the call never got a gate slot: it
 /// queued behind that many calls instead of being slow itself (review L4).
+/// The reason token of a call whose request is larger than one AVA1 request may be.
+pub const REQUEST_TOO_LARGE: &str = "request_too_large";
+
+/// A request body the console would never accept: larger than `RPC_REQUEST_MAX` (SPEC.md §7.4).
+/// Sent anyway, its frame is over the console's 64 KiB control limit and the console ends the
+/// whole session for it, taking every transfer and call on that session with it, and a session
+/// through the console's USB adapter then reads as a failed adapter (#986). So it is refused
+/// here, before it is sent, as the call's own error.
+pub(crate) fn too_large(label: &str, len: usize) -> Option<anyhow::Error> {
+    (len > ava1::frame::RPC_REQUEST_MAX).then(|| {
+        MgmtError {
+            label: label.to_string(),
+            status: gen::ERR_PROTOCOL,
+            cause: format!(
+                "{REQUEST_TOO_LARGE}: {len} bytes (at most {})",
+                ava1::frame::RPC_REQUEST_MAX
+            ),
+        }
+        .into()
+    })
+}
+
 fn timeout_message(label: &str, timeout: Duration, behind: Option<usize>) -> String {
     match behind {
         Some(n) => format!("{label}: timed out after {timeout:?} waiting behind {n} calls"),
@@ -343,6 +365,9 @@ impl AvaTransport {
         body: &[u8],
         timeout: Duration,
     ) -> Result<Vec<u8>> {
+        if let Some(e) = too_large(label, body.len()) {
+            return Err(e);
+        }
         let gate = self.gate(console);
         let mut busy = 0usize;
         let mut resent = false;
@@ -1030,6 +1055,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_request_over_the_limit_is_refused_and_one_at_it_is_not() {
+        let max = ava1::frame::RPC_REQUEST_MAX;
+        assert!(too_large("MESH_DOC_PUT", max).is_none());
+        let e = too_large("MESH_DOC_PUT", max + 1).expect("refused");
+        let m = e.downcast_ref::<MgmtError>().unwrap();
+        assert_eq!(m.status, gen::ERR_PROTOCOL);
+        assert!(m.cause.starts_with(REQUEST_TOO_LARGE), "{}", m.cause);
+        // The frame it would make, sealed, fits the console's control limit at the most.
+        assert!(max + ava1::keys::MAC_LEN + 64 <= ava1::frame::CONTROL_MAX_BODY as usize);
+    }
+
+    /// #986: a 104 KB settings copy was sent as one request; the console ended the session for
+    /// it. It is refused before any session is looked for (this console does not exist).
+    #[tokio::test]
+    async fn an_oversized_request_never_reaches_the_console() {
+        let t = AvaTransport::global();
+        let body = vec![b'x'; 104 * 1024];
+        let started = std::time::Instant::now();
+        let e = t
+            .rpc(
+                "192.0.2.1",
+                gen::METHOD_NODE_STATUS,
+                "MESH_DOC_PUT",
+                &body,
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains(REQUEST_TOO_LARGE), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn being_unpaired_is_the_pairing_error_the_ui_keys_on() {
