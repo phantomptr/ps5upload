@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,7 +45,14 @@ typedef struct {
     int allow_all;
     uint32_t allow[ALLOW_MAX];
     int n_allow;
+    /* DERP relay addresses the app resolved for relays the DERP map names only by HostName (the
+     * console has no DNS). Saved, so a relay still works after a restart with the app away. */
+    tn_host_addr derp[TN_DERP_ADDRS_MAX];
+    int n_derp;
 } tn_settings;
+
+/* "host=a.b.c.d,…": up to TN_DERP_ADDRS_MAX entries. */
+#define DERP_LIST_MAX (TN_DERP_ADDRS_MAX * (TN_HOST_MAX + 17) + 8)
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_dir[256] = TAILNET_NODE_DIR;
@@ -125,12 +133,93 @@ static int parse_allow(const char *list, tn_settings *s) {
     return 0;
 }
 
+/* A DNS host name: letters, digits, '-', '_' and '.', 1 to TN_HOST_MAX - 1 characters. */
+static int host_ok(const char *s, size_t n) {
+    if (!n || n >= TN_HOST_MAX) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char ch = s[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' ||
+              ch == '_' || ch == '.'))
+            return 0;
+    }
+    return 1;
+}
+
+/* "a.b.c.d" -> host order, 0 when not an IPv4 address (or 0.0.0.0). */
+static uint32_t parse_ip4(const char *s, size_t n) {
+    uint32_t v = 0, part = 0;
+    int dots = 0, digits = 0;
+    for (size_t i = 0; i < n; i++) {
+        char ch = s[i];
+        if (ch >= '0' && ch <= '9') {
+            part = part * 10 + (uint32_t)(ch - '0');
+            if (++digits > 3 || part > 255) return 0;
+        } else if (ch == '.') {
+            if (!digits || ++dots > 3) return 0;
+            v = v << 8 | part;
+            part = 0;
+            digits = 0;
+        } else {
+            return 0;
+        }
+    }
+    if (dots != 3 || !digits) return 0;
+    return v << 8 | part;
+}
+
+/* "host=a.b.c.d,…" into the settings; -1 on a bad entry or too many (nothing changed). A name
+ * listed twice keeps its last address. */
+static int parse_derp(const char *list, tn_settings *s) {
+    tn_host_addr tmp[TN_DERP_ADDRS_MAX];
+    int n = 0;
+    const char *p = list;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        if (!*p) break;
+        const char *e = p;
+        while (*e && *e != ',' && *e != ' ') e++;
+        const char *eq = memchr(p, '=', (size_t)(e - p));
+        if (!eq || !host_ok(p, (size_t)(eq - p))) return -1;
+        uint32_t ip = parse_ip4(eq + 1, (size_t)(e - eq - 1));
+        if (!ip) return -1;
+        int at = -1;
+        for (int i = 0; i < n; i++)
+            if (strlen(tmp[i].host) == (size_t)(eq - p) && !strncasecmp(tmp[i].host, p, (size_t)(eq - p))) at = i;
+        if (at < 0) {
+            if (n >= TN_DERP_ADDRS_MAX) return -1;
+            at = n++;
+            memset(&tmp[at], 0, sizeof tmp[at]);
+            memcpy(tmp[at].host, p, (size_t)(eq - p));
+        }
+        tmp[at].ip = ip;
+        p = e;
+    }
+    memset(s->derp, 0, sizeof s->derp);
+    memcpy(s->derp, tmp, (size_t)n * sizeof tmp[0]);
+    s->n_derp = n;
+    return 0;
+}
+
+/* "host=a.b.c.d,…" of the saved relay addresses. */
+static void derp_str(char *out, size_t cap) {
+    size_t len = 0;
+    char ip[16];
+    out[0] = 0;
+    for (int i = 0; i < g_set.n_derp; i++) {
+        int k = snprintf(out + len, cap - len, "%s%s=%s", i ? "," : "", g_set.derp[i].host,
+                         tn_ip4_str(g_set.derp[i].ip, ip));
+        if (k < 0 || (size_t)k >= cap - len) break;
+        len += (size_t)k;
+    }
+}
+
 static void push_allow_locked(void);
+static void push_derp_locked(void);
 
 static void load_settings(void) {
     /* As large as save_settings writes (a full allow list and a long address pass 1 KiB, and a
      * cut file read as an empty allow list: every device blocked). */
-    char path[320], buf[2048 + 64];
+    char path[320], buf[4096 + 64];
     if (g_loaded) return;
     g_loaded = 1;
     memset(&g_set, 0, sizeof g_set);
@@ -154,6 +243,8 @@ static void load_settings(void) {
         tn_settings tmp = g_set;
         if (parse_allow(list, &tmp) == 0) g_set = tmp;
     }
+    char derp[DERP_LIST_MAX];
+    if (webui_json_str(buf, n, "derp_addrs", derp, sizeof derp) == 1) (void)parse_derp(derp, &g_set);
 }
 
 /* "a.b.c.d,…" of the saved list. */
@@ -169,7 +260,8 @@ static void allow_str(char *out, size_t cap) {
 }
 
 static int save_settings(void) {
-    char path[320], tmp[330], url[300], host[100], addr[80], list[ALLOW_MAX * 16 + 8], buf[2048];
+    char path[320], tmp[330], url[300], host[100], addr[80], list[ALLOW_MAX * 16 + 8], derp[DERP_LIST_MAX],
+        buf[4096];
     mkdir(g_dir, 0700);
     path_of(path, sizeof path, "settings.json");
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -177,10 +269,11 @@ static int save_settings(void) {
     json_escape_into(g_set.hostname, host, sizeof host);
     json_escape_into(g_set.control_addr, addr, sizeof addr);
     allow_str(list, sizeof list);
+    derp_str(derp, sizeof derp); /* names and IPv4s only (parse_derp): nothing to escape */
     int n = snprintf(buf, sizeof buf,
                      "{\"enabled\":%s,\"control_url\":\"%s\",\"hostname\":\"%s\",\"control_addr\":\"%s\","
-                     "\"allow_mode\":\"%s\",\"allow\":\"%s\"}\n",
-                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list);
+                     "\"allow_mode\":\"%s\",\"allow\":\"%s\",\"derp_addrs\":\"%s\"}\n",
+                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list, derp);
     if (n <= 0 || (size_t)n >= sizeof buf) return -1;
     return atomic_file_write(path, tmp, buf, (size_t)n, 0600);
 }
@@ -332,6 +425,7 @@ static int start_locked(const char *authkey) {
     tn_set_net_policy(c, TN_NETPOL_CONTROL_STREAK);
     if (g_paused) tn_pause(c);
     push_allow_locked();
+    push_derp_locked();
     pthread_mutex_lock(&g_msg_mu);
     g_last_error[0] = 0;
     pthread_mutex_unlock(&g_msg_mu);
@@ -342,6 +436,12 @@ static int start_locked(const char *authkey) {
 static void push_allow_locked(void) {
     if (!g_ctx) return;
     (void)tn_set_peer_allow(g_ctx, g_set.allow, g_set.allow_all ? -1 : g_set.n_allow);
+}
+
+/* The saved relay addresses into the running node; caller holds g_mu. */
+static void push_derp_locked(void) {
+    if (!g_ctx) return;
+    (void)tn_set_derp_addrs(g_ctx, g_set.derp, g_set.n_derp);
 }
 
 int tailnet_node_set_paused(int paused) {
@@ -613,6 +713,19 @@ static int status_json(char *out, size_t cap) {
         allow_str(list, sizeof list);
         if (put(out, cap, &len, ",\"allow\":\"%s\"", list) < 0) return -1;
     }
+    {
+        /* Relays the DERP map names only by HostName: the app resolves them ("derp_resolve") and
+         * sends back "derp_addrs" (op derp_addrs), since the console has no DNS. */
+        char derp[DERP_LIST_MAX], hosts[TN_DERP_ADDRS_MAX][TN_HOST_MAX], eh[TN_HOST_MAX * 6];
+        derp_str(derp, sizeof derp);
+        if (put(out, cap, &len, ",\"derp_addrs\":\"%s\",\"derp_resolve\":[", derp) < 0) return -1;
+        int nh = g_ctx ? tn_derp_hosts_unresolved(g_ctx, hosts, TN_DERP_ADDRS_MAX) : 0;
+        for (int i = 0; i < nh; i++) {
+            json_escape_into(hosts[i], eh, sizeof eh);
+            if (put(out, cap, &len, i ? ",\"%s\"" : "\"%s\"", eh) < 0) return -1;
+        }
+        if (put(out, cap, &len, "]%s", "") < 0) return -1;
+    }
     if (put(out, cap, &len, ",\"ip\":\"%s\"", st.self_addr4 ? tn_ip4_str(st.self_addr4, ip) : "") < 0) return -1;
     json_escape_into(st.self_name, e2, sizeof e2);
     if (put(out, cap, &len, ",\"name\":\"%s\"", e2) < 0) return -1;
@@ -781,6 +894,20 @@ int tailnet_node_call(const char *body, size_t len, char *out, size_t cap) {
         g_set = next;
         if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
         push_allow_locked();
+    } else if (!strcmp(op, "derp_addrs")) {
+        /* The app's addresses for the relay names in "derp_resolve" (the whole list each time). */
+        char list[DERP_LIST_MAX] = "";
+        tn_settings next = g_set;
+        if (webui_json_str(body, len, "derp_addrs", list, sizeof list) < 0 || parse_derp(list, &next) != 0) {
+            pthread_mutex_unlock(&g_mu);
+            return err_json(out, cap, "bad_request");
+        }
+        int same = next.n_derp == g_set.n_derp && !memcmp(next.derp, g_set.derp, sizeof next.derp);
+        if (!same) {
+            g_set = next;
+            if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
+            push_derp_locked();
+        }
     } else if (!strcmp(op, "blocked_ignore")) {
         /* "Ignore" on "<device> tried to reach this PS5": stop showing it (until a restart). */
         char ipbuf[24] = "";
