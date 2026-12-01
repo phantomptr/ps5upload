@@ -609,6 +609,11 @@ impl Drop for RunRef<'_> {
 }
 
 impl RunRef<'_> {
+    /// The run's id (`local-<ms>-<n>`), for the log.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// Set when the person asked the run to stop.
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(self.j.cancel_flag(self.which))

@@ -59,9 +59,14 @@ pub struct Settings {
     pub dir: String,
     #[serde(default = "default_keep")]
     pub keep: u32,
-    /// The consoles to back up (bare IPs), as the app's console list has them.
+    /// The consoles to back up (bare IPs). Since 13.0.17 (#1047) a console joins only when the
+    /// person turns it on (`include_hosts`); the ones listed before stay.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// Consoles the person chose to leave out (#1047): `add_hosts` (an older app sending its whole
+    /// console list again) never puts one back; only `include_hosts` does.
+    #[serde(default)]
+    pub skipped_hosts: Vec<String>,
     /// Backup folders used before `dir`: their backups still list and restore, newest folder
     /// first. New backups go only into `dir`.
     #[serde(default)]
@@ -161,6 +166,7 @@ impl Default for Settings {
             dir: String::new(),
             keep: DEFAULT_KEEP,
             hosts: Vec::new(),
+            skipped_hosts: Vec::new(),
             old_dirs: Vec::new(),
             interval_minutes: DEFAULT_INTERVAL_MINUTES,
             console_drive: String::new(),
@@ -455,9 +461,16 @@ pub fn spawn(bind: &str, base_path: &str) {
     // A pass at start, then each one the chosen interval after the previous one ended. The
     // interval is read again while waiting, so a new one counts without a restart.
     tokio::spawn(async move {
+        let mut first = true;
         loop {
-            let _ = tokio::task::spawn_blocking(|| {
-                if let Err(e) = run_pass() {
+            let why = if first {
+                "the engine started"
+            } else {
+                "the interval came round"
+            };
+            first = false;
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Err(e) = run_pass(why) {
                     crate::log_warn!("save backup: {e}");
                 }
             })
@@ -1340,15 +1353,58 @@ impl Drop for PassRunning {
 }
 
 /// One pass over every console in the settings. Does nothing when the feature is off, no folder
-/// is set, or a pass is already running.
-pub fn run_pass() -> Result<(), String> {
-    local_run("auto", None)
+/// is set, or a pass is already running. `why` says what started it, for the log (#1047).
+pub fn run_pass(why: &str) -> Result<(), String> {
+    local_run("auto", None, why)
 }
 
 /// Continue the last run (`ids` None: what it left) or Retry some of its saves (`ids`).
 pub(crate) fn run_again(ids: Option<BTreeSet<String>>) -> Result<(), String> {
-    let trigger = if ids.is_some() { "retry" } else { "continue" };
-    local_run(trigger, ids.as_ref())
+    let (trigger, why) = if ids.is_some() {
+        ("retry", "asked to retry some saves of the last run")
+    } else {
+        ("continue", "asked to continue the last run")
+    };
+    local_run(trigger, ids.as_ref(), why)
+}
+
+/// The one log line a run writes before it starts (#1047): why it started, each console it looked
+/// at and why (on the list, turned on, busy, not answering), the ones left out, and how much it
+/// plans to copy. `consoles`: (console, what happened to it); `todo`: (console, bytes) per save.
+fn run_plan_line(
+    id: &str,
+    trigger: &str,
+    why: &str,
+    consoles: &[(String, String)],
+    skipped: &[String],
+    todo: &[(&str, i64)],
+) -> String {
+    let bytes = |h: Option<&str>| -> i64 {
+        todo.iter()
+            .filter(|(t, _)| h.is_none_or(|h| *t == h))
+            .map(|(_, b)| (*b).max(0))
+            .sum()
+    };
+    let count = |h: &str| todo.iter().filter(|(t, _)| *t == h).count();
+    let mut line = format!(
+        "save backup run {id} ({trigger}): started because {why}; plans {} saves, {} bytes",
+        todo.len(),
+        bytes(None)
+    );
+    if consoles.is_empty() {
+        line.push_str("; no console to look at");
+    }
+    for (h, what) in consoles {
+        line.push_str(&format!(
+            "; {h}: {what}, {} saves, {} bytes",
+            count(h),
+            bytes(Some(h))
+        ));
+    }
+    if !skipped.is_empty() {
+        line.push_str(&format!("; left out by choice: {}", skipped.join(", ")));
+    }
+    line
 }
 
 /// The backup folder's record of what it holds (`DONE_FILE`).
@@ -1374,7 +1430,7 @@ impl crate::save_backup_pass::Records for LocalRecords {
 
 /// A pass of the automatic backups into a new run (`trigger`): every console's saves that changed
 /// (`auto`, `manual`), or the last run again (`continue`, `retry` with `ids`).
-fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String> {
+fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>, why: &str) -> Result<(), String> {
     use crate::save_backup_pass::{self as pass, Ctx, Dest, DriveDest, LocalDest, Records, Retry};
     let s = settings();
     if !s.enabled || s.dir.trim().is_empty() {
@@ -1395,6 +1451,8 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
     let records = LocalRecords(Mutex::new(load(DONE_FILE)));
     let console = pass::Live;
     let mut copies = crate::save_backup_console::Copies::new(&s.console_drive, s.keep, s.arrange());
+    // Each console looked at and what came of it, for the run's log line.
+    let mut looked: Vec<(String, String)> = Vec::new();
     let todo: Vec<(usize, String, SaveEntry)> = match (&last, trigger) {
         (Some(l), "continue" | "retry") => pass::carry_over(&console, &run, l, ids),
         _ => {
@@ -1402,12 +1460,14 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
             let done = records.done(Place::Local);
             for host in &s.hosts {
                 if console_busy(host) {
+                    looked.push((host.clone(), "on the list, busy (left for later)".into()));
                     continue;
                 }
                 // A console that does not answer (off, asleep, no helper) is simply not due now.
                 let list = match list_saves(host) {
                     Ok(l) => l,
                     Err(e) => {
+                        looked.push((host.clone(), format!("on the list, not answering ({e})")));
                         run.unreached(host, &e);
                         continue;
                     }
@@ -1416,10 +1476,12 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
                 let running = match crate::save_backup_server::running_titles(host) {
                     Ok(r) => r,
                     Err(e) => {
+                        looked.push((host.clone(), format!("on the list, not answering ({e})")));
                         run.unreached(host, &e);
                         continue;
                     }
                 };
+                looked.push((host.clone(), "on the list".into()));
                 let now = (now_ms() / 1000) as i64;
                 let drive = crate::save_backup_pass::Console::drive(&console, host);
                 let mut items = Vec::new();
@@ -1467,6 +1529,27 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String
             todo
         }
     };
+    if matches!(trigger, "continue" | "retry") {
+        for (_, h, _) in &todo {
+            if !looked.iter().any(|(l, _)| l == h) {
+                looked.push((h.clone(), "left by the last run".into()));
+            }
+        }
+    }
+    crate::log_info!(
+        "{}",
+        run_plan_line(
+            run.id(),
+            trigger,
+            why,
+            &looked,
+            &s.skipped_hosts,
+            &todo
+                .iter()
+                .map(|(_, h, e)| (h.as_str(), e.size))
+                .collect::<Vec<_>>(),
+        )
+    );
     let decrypted = std::cell::RefCell::new(DecryptedStatus::default());
     let mut local_dest = LocalDest {
         dir: s.dir.clone(),
@@ -2837,12 +2920,21 @@ pub struct SettingsPatch {
     pub interval_minutes: Option<u32>,
     pub hosts: Option<Vec<String>>,
     /// Consoles to add to `hosts`, whatever else is on it: what a client knows of its own roster.
-    /// Several clients share one engine, so none of them sends the whole list.
+    /// Several clients share one engine, so none of them sends the whole list. A console in
+    /// `skipped_hosts` is not added, and adding one never starts a backup by itself (#1047).
     #[serde(default)]
     pub add_hosts: Vec<String>,
-    /// Consoles to take off `hosts`.
+    /// Consoles to take off `hosts` (and `skipped_hosts`): ones taken off the console list.
     #[serde(default)]
     pub remove_hosts: Vec<String>,
+    /// Consoles the person turned on (#1047): added to `hosts`, taken off `skipped_hosts`, and,
+    /// with the backups on, a backup starts at once for a console that was not on `hosts`.
+    #[serde(default)]
+    pub include_hosts: Vec<String>,
+    /// Consoles the person turned off (#1047): taken off `hosts` and kept on `skipped_hosts`, so
+    /// `add_hosts` does not put them back.
+    #[serde(default)]
+    pub skip_hosts: Vec<String>,
     /// The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,
     /// `/mnt/usb<N>`); "" for none.
     pub console_drive: Option<String>,
@@ -2854,6 +2946,48 @@ pub struct SettingsPatch {
     pub decrypted_copy: Option<bool>,
     /// Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.
     pub folders: Option<Vec<String>>,
+}
+
+/// The console lists after a patch's `hosts`, `add_hosts`, `remove_hosts`, `include_hosts` and
+/// `skip_hosts` (#1047). Turning a console off wins over turning it on in the same patch.
+fn apply_hosts(
+    next: &mut Settings,
+    hosts: Option<Vec<String>>,
+    add: Vec<String>,
+    remove: &[String],
+    include: Vec<String>,
+    skip: &[String],
+) {
+    let tidy = |v: &[String]| v.iter().map(|h| h.trim().to_string()).collect::<Vec<_>>();
+    let skip = tidy(skip);
+    let include: Vec<String> = tidy(&include)
+        .into_iter()
+        .filter(|h| !skip.contains(h))
+        .collect();
+    // A whole list sent with `hosts` is a choice too: the consoles on it are no longer left out.
+    let named = hosts.map(|h| hosts_with(h, Vec::new(), &[]));
+    if let Some(h) = &named {
+        next.hosts = h.clone();
+    }
+    let skipped = hosts_with(
+        std::mem::take(&mut next.skipped_hosts),
+        skip.clone(),
+        &[
+            remove,
+            include.as_slice(),
+            named.as_deref().unwrap_or_default(),
+        ]
+        .concat(),
+    );
+    let add: Vec<String> = tidy(&add)
+        .into_iter()
+        .filter(|h| !skipped.contains(h))
+        .chain(include)
+        .collect();
+    let mut gone = remove.to_vec();
+    gone.extend(skip);
+    next.hosts = hosts_with(std::mem::take(&mut next.hosts), add, &gone);
+    next.skipped_hosts = skipped;
 }
 
 /// `hosts` with the additions and removals made, tidy.
@@ -2884,7 +3018,7 @@ pub(crate) fn writable(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, console_drive, layout, game_names, decrypted_copy}`.
+/// `PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy}`.
 pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     let before = settings();
     let mut next = before.clone();
@@ -2937,12 +3071,15 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
             Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
         }
     }
-    if let Some(h) = patch.hosts {
-        next.hosts = hosts_with(h, Vec::new(), &[]);
-    }
-    if !patch.add_hosts.is_empty() || !patch.remove_hosts.is_empty() {
-        next.hosts = hosts_with(next.hosts, patch.add_hosts, &patch.remove_hosts);
-    }
+    let asked = patch.include_hosts.clone();
+    apply_hosts(
+        &mut next,
+        patch.hosts,
+        patch.add_hosts,
+        &patch.remove_hosts,
+        patch.include_hosts,
+        &patch.skip_hosts,
+    );
     if next.enabled && next.dir.is_empty() {
         return json_error(
             StatusCode::BAD_REQUEST,
@@ -2961,11 +3098,22 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     if let Err(e) = save(SETTINGS_FILE, &next) {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
-    // Switched on, or a console added while on: a pass now rather than one whole interval later
-    // (up to a day). A pass already running makes this one a no-op.
-    if pass_due_after_change(&before, &next) {
-        tokio::task::spawn_blocking(|| {
-            if let Err(e) = run_pass() {
+    // Switched on, or a console turned on while on: a pass now rather than one whole interval
+    // later (up to a day). A pass already running makes this one a no-op.
+    if pass_due_after_change(&before, &next, &asked) {
+        let why = if !before.enabled {
+            "automatic backups were switched on".to_string()
+        } else {
+            let on: Vec<&str> = next
+                .hosts
+                .iter()
+                .filter(|h| !before.hosts.contains(h))
+                .map(String::as_str)
+                .collect();
+            format!("a console was turned on ({})", on.join(", "))
+        };
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = run_pass(&why) {
                 crate::log_warn!("save backup: {e}");
             }
         });
@@ -2982,15 +3130,22 @@ fn dir_check_due(before: &Settings, next: &Settings, dir_named: bool) -> bool {
 }
 
 /// True when a settings change should start a backup pass at once: backups were just switched
-/// on, or a console was added while they are on.
-fn pass_due_after_change(before: &Settings, next: &Settings) -> bool {
-    next.enabled && (!before.enabled || next.hosts.iter().any(|h| !before.hosts.contains(h)))
+/// on, or the person turned a console on (`asked`, from `include_hosts`) while they are on.
+/// A console only added to the list (a client sending its console list) waits: adding a friend's
+/// PS5 started copying every save on it at once (#1047).
+fn pass_due_after_change(before: &Settings, next: &Settings, asked: &[String]) -> bool {
+    next.enabled
+        && (!before.enabled
+            || next
+                .hosts
+                .iter()
+                .any(|h| !before.hosts.contains(h) && asked.iter().any(|a| a.trim() == h)))
 }
 
 /// `POST /api/save-backup/run` — a pass now (in the background).
 pub async fn post_run() -> Response {
     tokio::task::spawn_blocking(|| {
-        if let Err(e) = local_run("manual", None) {
+        if let Err(e) = local_run("manual", None, "asked (Back up now)") {
             crate::log_warn!("save backup: {e}");
         }
     });
@@ -3213,21 +3368,134 @@ mod tests {
     }
 
     #[test]
-    fn switching_on_or_adding_a_console_starts_a_pass_at_once() {
+    fn switching_on_or_turning_a_console_on_starts_a_pass_at_once() {
         let off = Settings::default();
         let mut on = Settings {
             enabled: true,
             hosts: vec!["192.0.2.7".into()],
             ..Settings::default()
         };
-        assert!(pass_due_after_change(&off, &on));
-        assert!(!pass_due_after_change(&on, &on));
+        assert!(pass_due_after_change(&off, &on, &[]));
+        assert!(!pass_due_after_change(&on, &on, &[]));
         let mut more = on.clone();
         more.hosts.push("192.0.2.8".into());
-        assert!(pass_due_after_change(&on, &more));
+        // Turned on by the person: a pass now.
+        assert!(pass_due_after_change(&on, &more, &["192.0.2.8".into()]));
+        // Turned on again while already on: nothing new to start for.
+        assert!(!pass_due_after_change(&on, &on, &["192.0.2.7".into()]));
         on.enabled = false;
         more.enabled = false;
-        assert!(!pass_due_after_change(&on, &more));
+        assert!(!pass_due_after_change(&on, &more, &["192.0.2.8".into()]));
+    }
+
+    /// The patch applied to `before`, and whether it starts a pass.
+    fn patched(before: &Settings, patch: Value) -> (Settings, bool) {
+        let patch: SettingsPatch = serde_json::from_value(patch).unwrap();
+        let mut next = before.clone();
+        let asked = patch.include_hosts.clone();
+        apply_hosts(
+            &mut next,
+            patch.hosts,
+            patch.add_hosts,
+            &patch.remove_hosts,
+            patch.include_hosts,
+            &patch.skip_hosts,
+        );
+        let due = pass_due_after_change(before, &next, &asked);
+        (next, due)
+    }
+
+    /// #1047: a console added to the app's list (a friend's PS5) started a full backup of every
+    /// save on it within a second. Added only: no pass. Turned on: a pass.
+    #[test]
+    fn a_console_added_to_the_list_starts_no_pass_but_one_turned_on_does() {
+        let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let on = Settings {
+            enabled: true,
+            dir: "/b".into(),
+            hosts: strs(&["10.0.0.1"]),
+            ..Settings::default()
+        };
+        let (next, due) = patched(&on, json!({ "add_hosts": ["10.0.0.1", "10.0.0.9"] }));
+        assert_eq!(next.hosts, strs(&["10.0.0.1", "10.0.0.9"]));
+        assert!(!due, "a console only added must not start a backup");
+        let (next, due) = patched(&on, json!({ "hosts": ["10.0.0.1", "10.0.0.9"] }));
+        assert_eq!(next.hosts, strs(&["10.0.0.1", "10.0.0.9"]));
+        assert!(!due);
+        let (next, due) = patched(&on, json!({ "include_hosts": [" 10.0.0.9 "] }));
+        assert_eq!(next.hosts, strs(&["10.0.0.1", "10.0.0.9"]));
+        assert!(due, "a console turned on starts a backup");
+    }
+
+    /// A console turned off stays off: an older app sending its whole list again with
+    /// `add_hosts` does not put it back (#1047); turning it on again, or forgetting it, does.
+    #[test]
+    fn a_console_turned_off_stays_off_until_turned_on() {
+        let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = Settings {
+            enabled: true,
+            hosts: strs(&["10.0.0.1", "10.0.0.2"]),
+            ..Settings::default()
+        };
+        let (s, _) = patched(&s, json!({ "skip_hosts": ["10.0.0.2"] }));
+        assert_eq!(s.hosts, strs(&["10.0.0.1"]));
+        assert_eq!(s.skipped_hosts, strs(&["10.0.0.2"]));
+        let (s, due) = patched(&s, json!({ "add_hosts": ["10.0.0.1", "10.0.0.2"] }));
+        assert_eq!(s.hosts, strs(&["10.0.0.1"]));
+        assert!(!due);
+        let (s, due) = patched(&s, json!({ "include_hosts": ["10.0.0.2"] }));
+        assert_eq!(s.hosts, strs(&["10.0.0.1", "10.0.0.2"]));
+        assert!(s.skipped_hosts.is_empty());
+        assert!(due);
+        // Off and on in one patch: off wins.
+        let (s, _) = patched(
+            &s,
+            json!({ "include_hosts": ["10.0.0.2"], "skip_hosts": ["10.0.0.2"] }),
+        );
+        assert_eq!(s.hosts, strs(&["10.0.0.1"]));
+        assert_eq!(s.skipped_hosts, strs(&["10.0.0.2"]));
+        // Taken off the console list: forgotten, so it is new again if it comes back.
+        let (s, _) = patched(&s, json!({ "remove_hosts": ["10.0.0.2"] }));
+        assert!(s.skipped_hosts.is_empty());
+        assert_eq!(s.hosts, strs(&["10.0.0.1"]));
+    }
+
+    /// #1047: one line says why a run started, each console and why it is in, and the size.
+    #[test]
+    fn a_run_logs_why_it_started_its_consoles_and_its_size() {
+        let line = run_plan_line(
+            "local-1-1",
+            "auto",
+            "a console was turned on (10.0.0.9)",
+            &[
+                ("10.0.0.1".into(), "on the list".into()),
+                ("10.0.0.9".into(), "on the list".into()),
+                (
+                    "10.0.0.5".into(),
+                    "on the list, not answering (timeout)".into(),
+                ),
+            ],
+            &["100.64.0.9".to_string()],
+            &[("10.0.0.9", 100), ("10.0.0.9", 50), ("10.0.0.1", 7)],
+        );
+        assert_eq!(
+            line,
+            "save backup run local-1-1 (auto): started because a console was turned on \
+             (10.0.0.9); plans 3 saves, 157 bytes; 10.0.0.1: on the list, 1 saves, 7 bytes; \
+             10.0.0.9: on the list, 2 saves, 150 bytes; 10.0.0.5: on the list, not answering \
+             (timeout), 0 saves, 0 bytes; left out by choice: 100.64.0.9"
+        );
+    }
+
+    /// Consoles listed before 13.0.17 stay backed up: a settings file without `skipped_hosts`
+    /// keeps its `hosts`.
+    #[test]
+    fn consoles_listed_before_stay_included() {
+        let s: Settings =
+            serde_json::from_str(r#"{"enabled":true,"dir":"/b","keep":5,"hosts":["192.0.2.7"]}"#)
+                .unwrap();
+        assert_eq!(s.hosts, vec!["192.0.2.7".to_string()]);
+        assert!(s.skipped_hosts.is_empty());
     }
 
     #[test]

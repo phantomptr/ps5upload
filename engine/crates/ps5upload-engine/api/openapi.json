@@ -20337,7 +20337,7 @@
       "engine.save_backup.SettingsPatch": {
         "properties": {
           "add_hosts": {
-            "description": "Consoles to add to `hosts`, whatever else is on it: what a client knows of its own roster.\nSeveral clients share one engine, so none of them sends the whole list.",
+            "description": "Consoles to add to `hosts`, whatever else is on it: what a client knows of its own roster.\nSeveral clients share one engine, so none of them sends the whole list. A console in\n`skipped_hosts` is not added, and adding one never starts a backup by itself (#1047).",
             "items": {
               "type": "string"
             },
@@ -20395,6 +20395,13 @@
               "null"
             ]
           },
+          "include_hosts": {
+            "description": "Consoles the person turned on (#1047): added to `hosts`, taken off `skipped_hosts`, and,\nwith the backups on, a backup starts at once for a console that was not on `hosts`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "interval_minutes": {
             "description": "Minutes between automatic passes, 5 to 1440; out of range is refused.",
             "minimum": 0,
@@ -20422,7 +20429,14 @@
             "description": "`by_game` or `by_user` (#886)."
           },
           "remove_hosts": {
-            "description": "Consoles to take off `hosts`.",
+            "description": "Consoles to take off `hosts` (and `skipped_hosts`): ones taken off the console list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skip_hosts": {
+            "description": "Consoles the person turned off (#1047): taken off `hosts` and kept on `skipped_hosts`, so\n`add_hosts` does not put them back.",
             "items": {
               "type": "string"
             },
@@ -55725,7 +55739,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, console_drive, layout, game_names, decrypted_copy}`.",
+        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -55762,7 +55776,6 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, console_drive, layout, game_names, decrypted_copy}`",
         "tags": [
           "saves"
         ],
