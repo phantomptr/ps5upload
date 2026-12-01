@@ -5,9 +5,8 @@
 // reservation, resume-aware and job-wide) is the authority, and a second estimate here would
 // disagree with it, e.g. by counting a resumed item in full.
 
-import { volumeAllocatableBytes, type Volume } from "../api/ps5";
 import type { QueueItem } from "../state/uploadQueue";
-import { resolvePkgStorage } from "./pkgStorage";
+import type { InstallDrive } from "./installSpace";
 
 /** Best-known size of a queue item in bytes. Prefers the size captured at
  *  queue-add time (pkg header, folder walk or archive central directory);
@@ -76,48 +75,35 @@ export function queueInstallNeeds(items: readonly QueueItem[]): InstallNeeds {
   return { count, bytes, unknown };
 }
 
-/** Free space on the drive the console's installs go to. `drive` null = internal storage. */
-export interface InstallTargetSpace {
-  freeBytes: number;
-  drive: string | null;
-}
-
-/** The free space on the install target among `volumes`: the console's package drive when it
- *  is there, else internal storage. Null when the drive list is unknown or names no such
- *  drive, so nothing is claimed. */
-export function installTargetSpace(
-  volumes: readonly Volume[] | null,
-  chosen: string | null,
-): InstallTargetSpace | null {
-  if (!volumes || volumes.length === 0) return null;
-  const target = resolvePkgStorage(chosen, volumes as Volume[]);
-  const real = volumes.filter((v) => !v.is_placeholder);
-  const trim = (p: string) => p.replace(/\/+$/, "") || "/";
-  const vol = target.volume
-    ? real.find((v) => trim(v.path) === target.volume)
-    : (real.find((v) => v.path === "/user") ?? real.find((v) => v.path === "/data"));
-  if (!vol) return null;
-  return { freeBytes: volumeAllocatableBytes(vol), drive: target.volume };
-}
-
-/** The header line: what the installs need against what the drive has. `shortBy` is set only
- *  when every install has a size and they need more than is free; an unknown size or unknown
+/** The header line: what the installs need against the free space of each drive a game can install
+ *  to. The PS5 installs to the drive set in its own Settings › Storage › Installation location,
+ *  which the helper can't read (#1042: the line used to show internal storage, or the drive
+ *  chosen for staged packages, while the PS5 installed to its M.2 drive). So every install drive
+ *  is listed by name, the same drives the per-install check (`installSpaceWarningText`) looks at.
+ *  `short` and `shortBy` are set only when every install has a size; an unknown size or unknown
  *  free space never produces a claim. */
 export interface InstallSpaceLine {
   need: number;
   unknown: number;
-  free: InstallTargetSpace | null;
+  /** Each drive a game can install to, as `installDrives` reads them; empty when unknown. */
+  drives: InstallDrive[];
+  /** The drives with less free space than the installs need. */
+  short: InstallDrive[];
+  /** When every install drive is short (so it can't fit wherever the PS5 is set to install):
+   *  how much more the roomiest one needs. */
   shortBy: number | null;
 }
 
 export function installSpaceLine(
   needs: InstallNeeds,
-  free: InstallTargetSpace | null,
+  drives: readonly InstallDrive[] | null,
 ): InstallSpaceLine | null {
   if (needs.count === 0) return null;
+  const known = drives ?? [];
+  const short =
+    needs.unknown === 0 && needs.bytes > 0 ? known.filter((d) => needs.bytes > d.freeBytes) : [];
+  const roomiest = Math.max(0, ...known.map((d) => d.freeBytes));
   const shortBy =
-    free && needs.unknown === 0 && needs.bytes > free.freeBytes
-      ? needs.bytes - free.freeBytes
-      : null;
-  return { need: needs.bytes, unknown: needs.unknown, free, shortBy };
+    known.length > 0 && short.length === known.length ? needs.bytes - roomiest : null;
+  return { need: needs.bytes, unknown: needs.unknown, drives: [...known], short, shortBy };
 }
