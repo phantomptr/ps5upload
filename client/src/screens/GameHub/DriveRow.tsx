@@ -3847,21 +3847,15 @@ export function ConfirmRow({
   );
 }
 
+/** The Payloads library filtered to the kstuff builds. */
+const KSTUFF_LIBRARY_LINK = "/payloads?tab=catalog&q=kstuff";
+
 /**
- * One-line tip surfaced in the Library "Disk images" section: nudge
- * .ffpkg/.exfat users at drakmor/kstuff-lite which has a measured
- * 3-4× faster mount path than EchoStretch's lite build. Only renders
- * if the user has at least one disk image in their library (the
- * caller's `split.images.length > 0` gate handles that). Dismissible
- * — choice persists in localStorage so it doesn't keep nagging.
- *
- * We deliberately don't try to detect which kstuff is loaded (both
- * variants drop the same /data/kstuff.elf marker; the active one is
- * only inferrable from the user's autoload list). The cost of a
- * stale tip when the user is already on drakmor is one extra
- * click on the dismiss X — cheap. The cost of NOT showing it when
- * they're on the slower default is every mount being slower than
- * it has to be.
+ * One-line tip surfaced next to disk images (.ffpkg/.exfat): mount speed
+ * depends on the kstuff build, so point users at the Payloads library,
+ * filtered to kstuff, where every build is listed with its own notes. It
+ * names no build and ranks none. Dismissible; the choice persists in
+ * localStorage so it doesn't keep nagging.
  */
 export function FpkgKstuffTip() {
   const tr = useTr();
@@ -3892,20 +3886,14 @@ export function FpkgKstuffTip() {
         {tr(
           "library_fpkg_kstuff_tip",
           undefined,
-          "Tip: for faster .ffpkg / .exfat mounting (3-4×), try drakmor/kstuff-lite (FW 3.00-10.01) instead of the default kstuff. Install from the Payloads library.",
+          "Tip: mounting speed for .ffpkg / .exfat images depends on the kstuff build. The Payloads library lists the kstuff builds with each one's notes; pick the one that fits your firmware and setup.",
         )}{" "}
-        <button
-          type="button"
-          onClick={() =>
-            openExternal("https://github.com/drakmor/kstuff-lite").catch(
-              () => {},
-            )
-          }
-          className="inline-flex items-center gap-0.5 underline decoration-dotted hover:text-[var(--color-text)]"
+        <Link
+          to={KSTUFF_LIBRARY_LINK}
+          className="underline decoration-dotted hover:text-[var(--color-text)]"
         >
-          {tr("library_fpkg_kstuff_tip_repo", undefined, "View on GitHub")}
-          <ExternalLink size={10} />
-        </button>
+          {tr("library_fpkg_kstuff_tip_open", undefined, "See the kstuff builds")}
+        </Link>
       </div>
       <button
         type="button"

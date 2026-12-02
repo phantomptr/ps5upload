@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Send,
@@ -67,7 +67,9 @@ export default function CatalogPanel() {
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [usbWizardOpen, setUsbWizardOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  // `?q=` pre-fills the filter, so a link elsewhere can open the library on one family (e.g. kstuff).
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   // Whether the console's Payload Manager (:8084) answers: it adds a "Store in Payload
   // Manager" action to each saved copy. Probed once per console; a miss hides it.
   const [pmPresent, setPmPresent] = useState(false);
