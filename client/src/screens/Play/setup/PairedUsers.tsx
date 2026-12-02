@@ -1,10 +1,12 @@
-import { UserRound } from "lucide-react";
+import { UserPlus, UserRound } from "lucide-react";
+import { useNavigate } from "react-router";
 
 import { Button } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { chosenRpUser, rpUsersOf } from "../../../lib/rpUsers";
 import { useTr } from "../../../state/lang";
 import { useRosterStore, type RpUser } from "../../../state/roster";
+import { ADD_USER_PATH } from "../streamUser";
 
 /** How a paired user is shown: the console's name for it, else "User N" (from 1). */
 export function rpUserLabel(u: RpUser, i: number, tr: ReturnType<typeof useTr>): string {
@@ -17,6 +19,7 @@ export function rpUserLabel(u: RpUser, i: number, tr: ReturnType<typeof useTr>):
  */
 export function PairedUsers({ profileId }: { profileId: string }) {
   const tr = useTr();
+  const navigate = useNavigate();
   const { confirm, dialog } = useConfirm();
   const profile = useRosterStore((s) => s.profiles.find((p) => p.id === profileId) ?? null);
   const remove = useRosterStore((s) => s.removeRpUser);
@@ -73,6 +76,16 @@ export function PairedUsers({ profileId }: { profileId: string }) {
           "To play as another user too, sign in to that user on the PS5 and pair again: each user is kept, and Play › Start lets you pick one.",
         )}
       </p>
+      {/* The guided way, for streaming as a second user while playing on the PS5 (#1041). */}
+      <button
+        type="button"
+        className="flex min-h-8 items-center gap-1 text-xs font-medium text-[var(--color-accent)] hover:underline"
+        onClick={() => navigate(ADD_USER_PATH)}
+        data-testid="rp-paired-users-add"
+      >
+        <UserPlus size={13} aria-hidden />
+        {tr("rp_add_user_title", undefined, "Add another PS5 user")}
+      </button>
       {dialog}
     </div>
   );

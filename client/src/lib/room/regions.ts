@@ -72,7 +72,7 @@ export function neighbours(a: Region, b: Region): boolean {
   return NEIGHBOURS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 }
 
-/** "Near me": the same region or a neighbour. */
+/** "Close to you (about 70 ms or less)": the same region or a neighbour (estimates 30 and 70 ms). */
 export function nearRegion(a: Region | null, b: Region | null): boolean {
   return !!a && !!b && (a === b || neighbours(a, b));
 }

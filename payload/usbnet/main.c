@@ -62,6 +62,10 @@ static struct {
      * not, decided by the bring-up; mtu 0 until then */
     int large_wanted, large, mtu;
     const char *large_why;
+    /* receive tuning (#986): what the key file asked for, and what the run has */
+    struct usbnet_tuning tune;
+    int rx_kib, rx_buffers, rx_classic, big_buffers;
+    const char *rx_why, *mtu_why;
     /* the helper's wishes (config op) */
     int minion, config_changed;
     char static_ip[16], static_mask[16], static_gw[16];
@@ -137,10 +141,13 @@ static void status_json(sj_buf_t *b)
     struct net_lease lease;
     const char *state, *why;
     int have_chip, net_started, have_lease, i, large_wanted, large, mtu;
-    const char *large_why;
+    const char *large_why, *rx_why, *mtu_why;
     enum rtl_chip chip;
     uint16_t product, version;
     long long started;
+    struct usbnet_tuning tune;
+    int rx_kib, rx_buffers, rx_classic, big_buffers;
+    char words[48];
 
     pthread_mutex_lock(&g_mu);
     state = g.state;
@@ -158,7 +165,15 @@ static void status_json(sj_buf_t *b)
     large = g.large;
     mtu = g.mtu;
     large_why = g.large_why;
+    tune = g.tune;
+    rx_kib = g.rx_kib;
+    rx_buffers = g.rx_buffers;
+    rx_classic = g.rx_classic;
+    big_buffers = g.big_buffers;
+    rx_why = g.rx_why;
+    mtu_why = g.mtu_why;
     pthread_mutex_unlock(&g_mu);
+    if (usbnet_tuning_words(&tune, words, sizeof words) < 0) words[0] = '\0';
     memset(&usb, 0, sizeof usb);
     memset(&net, 0, sizeof net);
     if (have_chip) vnd_counts(&usb);
@@ -187,11 +202,19 @@ static void status_json(sj_buf_t *b)
     sj_kv_str(b, 1, "large_why", large_why ? large_why : "");
     sj_fmt(b, ",\"rx_too_large\":%llu,\"rx_csum_chip\":%llu,\"rx_csum_soft\":%llu", net.rx_oversize, net.rx_csum_chip,
            net.rx_frames - net.rx_csum_chip);
+    /* Receive tuning (#986): the words this run was started with, the mode, the transfer size and
+     * how many buffers, the large-frame pool, and why something asked for is not in use. */
+    sj_kv_str(b, 1, "tuning", words);
+    sj_kv_str(b, 1, "rx_mode", rx_classic ? "classic" : "pipelined");
+    sj_fmt(b, ",\"rx_kib\":%d,\"rx_buffers\":%d,\"big_buffers\":%d,\"rx_whole\":%llu,\"rx_chained\":%llu", rx_kib, rx_buffers,
+           big_buffers, net.rx_whole, net.rx_chained);
+    sj_kv_str(b, 1, "rx_why", rx_why ? rx_why : "");
+    sj_kv_str(b, 1, "mtu_why", mtu_why ? mtu_why : "");
     sj_fmt(b, ",\"usb_errors\":{\"out\":%lu,\"in\":%lu,\"start\":%lu,\"complete\":%lu,\"scan\":%lu}", usb.errors[0], usb.errors[1],
            usb.errors[2], usb.errors[3], usb.errors[4]);
     {
         /* Where the last busy stretch's time went (perf.h), null before one. */
-        char perf[640];
+        char perf[1280];
 
         if (perf_status(perf, sizeof perf, mono_ms())) sj_fmt(b, ",\"perf\":%s", perf);
     }
@@ -345,10 +368,11 @@ static int ctl_start(void)
 }
 
 /* The key file: the key, then the helper's id of this build, then what the helper asks of this
- * run (USBNET_LAUNCH_LARGE: large packets; no third line: nothing, as before there was one). */
+ * run (USBNET_LAUNCH_LARGE: large packets, then the receive tuning words, usbnet_proto.h; no third
+ * line: nothing, as before there was one). */
 static int read_key(void)
 {
-    char text[USBNET_KEY_HEX + 64];
+    char text[USBNET_KEY_HEX + 160];
     FILE *f = fopen(USBNET_KEY_PATH, "r");
     size_t n;
     char *nl;
@@ -363,8 +387,8 @@ static int read_key(void)
     nl = strchr(text, '\n');
     if (nl) snprintf(g.elf, sizeof g.elf, "%.*s", (int)strcspn(nl + 1, "\r\n"), nl + 1);
     nl = nl ? strchr(nl + 1, '\n') : NULL;
-    g.large_wanted = nl && strcspn(nl + 1, "\r\n") == strlen(USBNET_LAUNCH_LARGE) &&
-                     !strncmp(nl + 1, USBNET_LAUNCH_LARGE, strlen(USBNET_LAUNCH_LARGE));
+    g.large_wanted = nl ? usbnet_tuning_parse(nl + 1, &g.tune) : 0;
+    if (!nl) memset(&g.tune, 0, sizeof g.tune);
     memset(text, 0, sizeof text);
     return 0;
 }
@@ -517,6 +541,10 @@ static void run_network(void)
 
             net_counts(&net);
             __atomic_store_n(&g_perf.net_drops, (uint64_t)net.rx_drops, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_perf.net_frames, (uint64_t)net.rx_frames, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_perf.net_bytes, (uint64_t)net.rx_bytes, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_perf.net_whole, (uint64_t)net.rx_whole, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_perf.net_chained, (uint64_t)net.rx_chained, __ATOMIC_RELAXED);
         }
         perf_tick(now);
         pthread_mutex_lock(&g_mu);
@@ -533,8 +561,9 @@ static void run_network(void)
         struct net_counts net;
 
         net_counts(&net);
-        say("packets: MTU %d, %llu too large and dropped, %llu checksums from the chip, %llu verified here", net_mtu(),
-            net.rx_oversize, net.rx_csum_chip, net.rx_frames - net.rx_csum_chip);
+        say("packets: MTU %d, %llu too large and dropped, %llu checksums from the chip, %llu verified here; %llu in one buffer, "
+            "%llu chained",
+            net_mtu(), net.rx_oversize, net.rx_csum_chip, net.rx_frames - net.rx_csum_chip, net.rx_whole, net.rx_chained);
     }
     set_state(USBNET_ST_STOPPING, vnd_gone() ? "the adapter stopped answering: unplug it and plug it back in" : g_stop_why);
     checkpoint();
@@ -571,7 +600,7 @@ static void run(struct adapter *a)
     uint16_t version;
     unsigned bulk_in = 0, bulk_out = 0;
     enum rtl_chip chip;
-    int vendor, large = 0;
+    int vendor, large = 0, rx_kib;
     const char *large_why = "";
 
     pthread_mutex_lock(&g_mu);
@@ -629,9 +658,16 @@ static void run(struct adapter *a)
     }
     vnd_regs_attach(a->fd, chip, version);
     if (g.large_wanted) {
-        say("large packets asked for (experimental)");
+        say("large packets asked for (experimental)%s", g.tune.huge ? ", 16K" : "");
         vnd_regs_want_large(1);
+        vnd_regs_want_mtu(g.tune.huge ? HUGE_MTU : LARGE_MTU);
     }
+    /* Receive tuning (#986): the classic path is everything as up to 13.0.19; otherwise pipelined,
+     * with the transfer size asked for (0: the chip's own). */
+    rx_kib = g.tune.classic ? 0 : g.tune.rx_kib;
+    vnd_set_rx(rx_kib, g.tune.classic ? VND_RX_CLASSIC : VND_RX_PIPELINED);
+    vnd_regs_want_rx_kib(rx_kib);
+    if (g.tune.classic || g.tune.rx_kib) say("receive tuning asked for: %s%s%d KiB", g.tune.classic ? "classic, " : "", "transfers of ", rx_kib ? rx_kib : VND_RX_BYTES / 1024);
     checkpoint();
     if (vnd_regs_bring_up(mac) != 0) {
         say("chip bring-up failed");
@@ -639,6 +675,12 @@ static void run(struct adapter *a)
         return;
     }
     if (vnd_open(a->fd, chip, bulk_in, bulk_out, &hooks) == 0) {
+        unsigned mtu;
+        size_t tx_frame;
+
+        /* A console that did not take the larger receive transfers: the chip's own early size
+         * again, so an aggregate never outgrows the transfer it lands in. */
+        if (rx_kib && vnd_rx_kib() != rx_kib && vnd_regs_set_rx_kib(0) != 0) say("the chip's early size was not put back");
         /* Large packets only if the chip took them and one fits a transfer the console gives;
          * otherwise everything below runs as it does without them, and the status says why. */
         large = vnd_regs_large();
@@ -648,22 +690,48 @@ static void run(struct adapter *a)
             large_why = "the console's USB transfers are too small for large packets";
             (void)vnd_regs_small_packets(large_why);
         }
-        vnd_set_large(large);
-        net_set_large(large);
+        /* The largest frame that goes out: one frame of the MTU, or what one bulk OUT transfer
+         * holds when that is less (16K on the RTL8157 and RTL8156B, whose transfers out stay at
+         * Linux's 16 KiB): TCP is told to send no more than that (net.h). */
+        mtu = large ? vnd_regs_mtu() : 1500;
+        tx_frame = mtu + 14;
+        if (large) {
+            int tx_bytes = chip == RTL_8159 ? VND_TX_BYTES : VND_LINUX_TX_BYTES;
+
+            if (tx_bytes > vnd_tx_limit()) tx_bytes = vnd_tx_limit();
+            if ((size_t)tx_bytes - RTL_MAX_TX_HEADER < tx_frame) tx_frame = (size_t)tx_bytes - RTL_MAX_TX_HEADER;
+        }
+        vnd_set_large(large, tx_frame);
+        net_set_mtu(mtu, tx_frame);
+        net_set_big_pool(large && !g.tune.classic);
         pthread_mutex_lock(&g_mu);
         g.large = large;
         g.large_why = large_why;
         g.mtu = net_mtu();
+        g.mtu_why = large ? vnd_regs_mtu_why() : "";
+        g.rx_kib = vnd_rx_kib();
+        g.rx_buffers = vnd_rx_buffers();
+        g.rx_classic = vnd_rx_mode() == VND_RX_CLASSIC;
+        g.rx_why = vnd_rx_why();
         pthread_mutex_unlock(&g_mu);
+        __atomic_store_n(&g_perf.mtu, (uint64_t)net_mtu(), __ATOMIC_RELAXED);
         if (g.large_wanted)
-            say("large packets %s, MTU %d%s%s", large ? "on" : "not in use", net_mtu(), large_why[0] ? ": " : "", large_why);
+            say("large packets %s, MTU %d%s%s%s%s", large ? "on" : "not in use", net_mtu(), large_why[0] ? ": " : "", large_why,
+                g.mtu_why[0] ? ": " : "", g.mtu_why);
+        if (tx_frame < mtu + 14u) say("frames out: at most %u bytes (one bulk OUT transfer)", (unsigned)tx_frame);
+        say("receive: %s, %d transfers of %d KiB, %d pending%s%s", g.rx_classic ? "classic" : "pipelined", g.rx_buffers, g.rx_kib,
+            VND_RX_SERVING, g.rx_why[0] ? ": " : "", g.rx_why);
         if (net_start(mac, &link) != 0) {
             say("the network stack did not start: errno %d", errno);
             set_state(USBNET_ST_FAILED, "not enough memory for the adapter's network");
-        } else if (vnd_start() == 0) {
-            run_network();
         } else {
-            set_state(USBNET_ST_FAILED, "the adapter's receive thread did not start");
+            pthread_mutex_lock(&g_mu);
+            g.big_buffers = net_big_buffers();
+            pthread_mutex_unlock(&g_mu);
+            if (large && !g.tune.classic)
+                say("large frames: %d buffers of their own%s", g.big_buffers, g.big_buffers ? "" : " (no memory: chained as before)");
+            if (vnd_start() == 0) run_network();
+            else set_state(USBNET_ST_FAILED, "the adapter's receive thread did not start");
         }
     } else {
         set_state(USBNET_ST_FAILED, "the adapter's USB transfers could not be opened");

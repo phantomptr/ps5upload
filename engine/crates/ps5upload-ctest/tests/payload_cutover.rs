@@ -148,6 +148,49 @@ fn c_payload_binds_only_9120() {
         "the app API must listen on 127.0.0.1 only"
     );
     binders.retain(|p| p != "src/app_api_server.c");
+    // Stream & Install's relay (stream_relay.h) listens on the console's loopback only: the
+    // installer's side (SRELAY_HTTP_PORT) is for Sony's installer on the console itself, and the
+    // lane port (SRELAY_LANE_PORT) is reached from the engine only through the USB adapter
+    // daemon's forward (usbnet/fwd.c listens on lwIP and joins each connection to 127.0.0.1), never
+    // on the console's own network interfaces. Both go through its one bind, listen_loopback.
+    let relay = std::fs::read_to_string(payload().join("src/stream_relay.c")).unwrap();
+    assert!(
+        !relay.contains("INADDR_ANY") && relay.matches("bind(").count() == 1,
+        "the relay must have exactly one bind, and never INADDR_ANY"
+    );
+    let lb = relay
+        .split("static int listen_loopback(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("stream_relay.c defines listen_loopback");
+    assert!(
+        lb.contains("htonl(INADDR_LOOPBACK)") && lb.contains("bind("),
+        "the relay's listen_loopback must bind 127.0.0.1"
+    );
+    assert_eq!(
+        relay.matches("listen_loopback(").count(),
+        3,
+        "the relay opens exactly two listeners (installer HTTP and lane), both through listen_loopback"
+    );
+    assert!(
+        relay.contains("listen_loopback(g_http_port,")
+            && relay.contains("listen_loopback(g_lane_port,"),
+        "the relay's two listeners are the installer port and the lane port"
+    );
+    let relay_h = std::fs::read_to_string(payload().join("include/stream_relay.h")).unwrap();
+    let proto = std::fs::read_to_string(payload().join("include/usbnet_proto.h")).unwrap();
+    assert!(
+        relay_h.contains("#define SRELAY_LANE_PORT 9186")
+            && proto.contains("#define USBNET_RELAY_PORT 9186")
+            && relay.contains("SRELAY_LANE_PORT == USBNET_RELAY_PORT"),
+        "the lane port must be the one the USB adapter forwards"
+    );
+    let fwd = std::fs::read_to_string(payload().join("usbnet/fwd.c")).unwrap();
+    assert!(
+        fwd.contains("{USBNET_RELAY_PORT,") && fwd.contains("htonl(INADDR_LOOPBACK)"),
+        "the USB adapter must forward the lane port to 127.0.0.1"
+    );
+    binders.retain(|p| p != "src/stream_relay.c");
     binders.sort();
     assert_eq!(
         binders,

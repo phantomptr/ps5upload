@@ -1026,6 +1026,12 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
 		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
+	@echo "Running Stream & Install's USB relay self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-stream-relay-selftest \
+		$(PAYLOAD_DIR)/tests/stream_relay_selftest.c $(PAYLOAD_DIR)/src/stream_relay.c \
+		$(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/smb/smbd_json.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-stream-relay-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."
@@ -1589,7 +1595,7 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest $(PAYLOAD_DIR)/tests/usbnet_vendor_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/vendor.c $(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest
-	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more (#986)"
+	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more; the pipelined receive keeps transfers waiting while lwIP works, in order; larger transfers from the same pool, and back to 48 KiB if refused (#986)"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
@@ -1604,7 +1610,10 @@ test-payload: payload
 		$(wildcard third_party/lwip/src/api/*.c) third_party/lwip/src/netif/ethernet.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest off
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest on
-	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served)"
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest pool
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest huge
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest huge16
+	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served), large frames in one buffer each, and 16K (a 9014 computer still at 8960)"
 	@echo "Running save param.sfo self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-sfo-selftest \

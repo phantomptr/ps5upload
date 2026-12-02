@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { UsbNetCard, type UsbNetCardProps } from "./UsbNetSettings";
+import { useUsbStreamInstallStore } from "../../state/usbStreamInstall";
 import {
   isIpv4,
   linkLong,
@@ -50,7 +51,18 @@ const status = (over: Partial<UsbNetStatus> = {}): UsbNetStatus => ({
 const noop = () => {};
 const render = (over: Partial<UsbNetCardProps> = {}) =>
   renderToStaticMarkup(
-    <UsbNetCard st={status()} tooOld={false} busy={false} err="" onToggle={noop} onAddress={noop} onLarge={noop} {...over} />,
+    <UsbNetCard
+      st={status()}
+      tooOld={false}
+      busy={false}
+      err=""
+      onToggle={noop}
+      onAddress={noop}
+      onLarge={noop}
+      streamInstall={useUsbStreamInstallStore.getState().enabled}
+      onStreamInstall={useUsbStreamInstallStore.getState().setEnabled}
+      {...over}
+    />,
   );
 
 describe("api/usbNet", () => {
@@ -83,6 +95,10 @@ describe("api/usbNet", () => {
     expect(JSON.parse(String(f.mock.calls[2][1]?.body))).toEqual({ addr: "192.168.1.20", op: "large_on" });
     await usbNetOp("192.168.1.20", "large_off");
     expect(JSON.parse(String(f.mock.calls[3][1]?.body))).toEqual({ addr: "192.168.1.20", op: "large_off" });
+    await usbNetOp("192.168.1.20", "rx_kib_96");
+    expect(JSON.parse(String(f.mock.calls[4][1]?.body))).toEqual({ addr: "192.168.1.20", op: "rx_kib_96" });
+    await usbNetOp("192.168.1.20", "rx_classic");
+    expect(JSON.parse(String(f.mock.calls[5][1]?.body))).toEqual({ addr: "192.168.1.20", op: "rx_classic" });
   });
 
   it("calls a helper without the method too old", async () => {
@@ -194,8 +210,8 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     expect(html).toContain("we haven&#x27;t tested this on a console yet");
     expect(html).toContain("Turn it off if transfers stall.");
     expect(html).toContain("Changing this restarts the adapter&#x27;s connection.");
-    // The adapter's switch is on, this one is off.
-    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    // The adapter's switch and Stream & Install's (on by default) are on, this one is off.
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(2);
     expect(html.match(/aria-checked="false"/g)).toHaveLength(1);
     expect(html).toContain("Packet size (MTU): 1500");
     expect(html).not.toContain("large packets on");
@@ -207,7 +223,7 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     const html = render({
       st: packets({ large_packets: true, large_active: true, mtu: 9000, rx_too_large: 3, rx_csum_chip: 900, rx_csum_soft: 12 }),
     });
-    expect(html.match(/aria-checked="true"/g)).toHaveLength(2);
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(3);
     expect(html).toContain("Packet size (MTU): 9000 · large packets on");
     expect(html).toContain("Too large and dropped: 3 · Checked by the adapter: 900 · Checked by the PS5: 12");
     expect(html).not.toContain("usbnet-large-fallback");
@@ -232,6 +248,99 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     const none = render({ st: packets({ state: "none", adapter: null, mtu: 0 }) });
     expect(none).toContain('data-testid="usbnet-large"');
     expect(none).not.toContain("Packet size");
+  });
+
+  const tuned = (over: Partial<UsbNetStatus> = {}): UsbNetStatus =>
+    packets({
+      large_packets: true,
+      large_active: true,
+      mtu: 9000,
+      tuning: { mtu16k: false, classic: false, rx_kib: 0 },
+      rx_mode: "pipelined",
+      rx_kib: 48,
+      rx_why: "",
+      mtu_why: "",
+      perf: null,
+      ...over,
+    });
+
+  it("offers the speed tuning (#986): packet size with large packets, the USB transfer size, the previous method", () => {
+    const html = render({ st: tuned(), onTune: noop });
+    expect(html).toContain('data-testid="usbnet-tuning"');
+    expect(html).toContain("Large packet size");
+    expect(html).toContain("16K (5G and 10G adapters)");
+    expect(html).toContain("USB transfer size");
+    expect(html).toContain("Adapter default");
+    expect(html).toContain("128 KiB");
+    expect(html).toContain("Previous receive method");
+    expect(html).toContain("Each change restarts the adapter&#x27;s connection.");
+    expect(html).toContain("Receiving on two threads, 48 KiB USB transfers");
+    expect(html).not.toContain("usbnet-tuning-fallback");
+    // Without large packets the packet size choice is not offered.
+    const small = render({ st: tuned({ large_packets: false, large_active: false, mtu: 1500 }), onTune: noop });
+    expect(small).not.toContain("Large packet size");
+    expect(small).toContain("USB transfer size");
+    // The previous method: said, and the transfer size cannot be chosen with it.
+    const classic = render({ st: tuned({ tuning: { mtu16k: false, classic: true, rx_kib: 0 }, rx_mode: "classic" }), onTune: noop });
+    expect(classic).toContain("Receiving with the previous method, 48 KiB USB transfers");
+    expect(classic).toMatch(/data-testid="usbnet-rx-kib"[^>]*disabled|disabled[^>]*data-testid="usbnet-rx-kib"/);
+  });
+
+  it("says when a tuning choice is not in use, and hides the tuning on an older helper", () => {
+    const html = render({
+      st: tuned({
+        tuning: { mtu16k: true, classic: false, rx_kib: 128 },
+        rx_why: "the console's USB layer did not take the larger receive transfers",
+        mtu_why: "the adapter did not take 16K packets: 9000 instead",
+      }),
+      onTune: noop,
+    });
+    expect(html).toContain("A choice above isn&#x27;t in use:");
+    expect(html).toContain("did not take the larger receive transfers; the adapter did not take 16K packets: 9000 instead");
+    expect(render({ st: packets({ large_packets: true }), onTune: noop })).not.toContain("usbnet-tuning");
+  });
+
+  it("warns when the computer sends small packets over a large-packet adapter, with the steps", () => {
+    const html = render({ st: tuned({ perf: { rx_mb_s: 110, frame_avg: 1514.2, small_frames: 1 } }), onTune: noop });
+    expect(html).toContain('data-testid="usbnet-small-frames"');
+    expect(html).toContain("Your computer is sending small packets (about 1514 bytes) through the adapter");
+    expect(html).toContain("set Jumbo Packet to 9014 bytes (or 16K)");
+    expect(html).toContain("turn off Large Send Offload v2 (IPv4)");
+    // Large frames, or large packets off: nothing said.
+    expect(render({ st: tuned({ perf: { frame_avg: 8900, small_frames: 0 } }), onTune: noop })).not.toContain("usbnet-small-frames");
+    expect(
+      render({ st: tuned({ large_active: false, perf: { frame_avg: 1514, small_frames: 1 } }), onTune: noop }),
+    ).not.toContain("usbnet-small-frames");
+  });
+
+  it("offers Stream & Install through the adapter, on by default, and turning it off stores off", () => {
+    // Nothing stored: on.
+    expect(useUsbStreamInstallStore.getState().enabled).toBe(true);
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+    useUsbStreamInstallStore.setState({ enabled: true });
+    const block = (html: string) => html.slice(html.indexOf('data-testid="usbnet-stream-install"'));
+    const on = render();
+    expect(on).toContain('data-testid="usbnet-stream-install"');
+    expect(on).toContain("Use the USB adapter for Stream &amp; Install");
+    expect(on).toContain("PS5Upload on the console hands it to the PS5&#x27;s installer");
+    expect(on).toContain("Turn this off to always stream over the console&#x27;s own network.");
+    expect(block(on)).toContain('aria-checked="true"');
+
+    useUsbStreamInstallStore.getState().setEnabled(false);
+    expect(store.get("ps5upload.usb_stream_install")).toBe("off");
+    expect(block(render())).toContain('aria-checked="false"');
+
+    useUsbStreamInstallStore.getState().setEnabled(true);
+    expect(store.get("ps5upload.usb_stream_install")).toBe("on");
+    // Only while the adapter is on.
+    expect(render({ st: status({ enabled: false, state: "off" }) })).not.toContain("usbnet-stream-install");
   });
 
   it("asks for a newer helper when the helper has no USB adapter support", () => {

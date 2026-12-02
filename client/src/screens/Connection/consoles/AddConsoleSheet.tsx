@@ -435,7 +435,7 @@ export function AddConsoleSheet({
     const gen = ++scanGen.current;
     setScan((s) => ({ ...s, scanning: true, lanError: null, tailnetError: null }));
     const lanP = discoverPs5()
-      .then((r) => ({ lan: r.candidates, err: r.error ?? null }))
+      .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null }))
       .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e) }));
     const tnP = tailnetConsoles(true).catch(() => null);
     const lan = await lanP;

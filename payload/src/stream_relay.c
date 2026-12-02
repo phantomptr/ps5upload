@@ -1,0 +1,1402 @@
+/* Stream & Install through the USB Ethernet adapter (#986, EXPERIMENTAL): the helper's relay. The
+ * design is in stream_relay.h. One mutex (g_mu) guards every relay field and one condition variable
+ * (r->cv) wakes whoever waits on the cache; no socket call is ever made under the mutex. A slot's
+ * bytes are written only by the one fetcher that holds it FETCHING and read only by installer
+ * connections that pin it READY, so its data is never touched under the lock either.
+ *
+ * Plain POSIX so the self-test runs it on the host as it is. */
+#include "stream_relay.h"
+
+#include "../installer/http_range.h"
+#include "../smb/smbd_json.h"
+#include "usbnet_proto.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define LOG_EVERY_MS 10000
+#define WAIT_MS_DEFAULT 60000   /* an installer request waits this long for one chunk */
+#define GRACE_MS_DEFAULT 2000   /* the lanes may all be down this long before the fallback starts */
+#define LANE_IO_MS_DEFAULT 10000 /* a lane that takes longer than this for one chunk is dead */
+#define HTTP_IDLE_MS 60000      /* a kept-alive installer connection with no request */
+#define HELLO_MS 5000
+#define FB_CONNECT_MS 3000
+#define TRIES_MAX 6
+#define REQ_MAX 8192
+#define HEAD_MAX 4096           /* an engine response head */
+#define PASS_BUF 16384          /* one pass-through copy */
+#define TICK_MS 200
+#define THREAD_STACK (256 * 1024)
+#define FIXED_LAST_MODIFIED ((time_t)1700000000) /* a fixed validator in the past, as the engine's */
+
+_Static_assert(SRELAY_LANE_PORT == USBNET_RELAY_PORT, "the adapter forwards the relay lane's port");
+
+enum { SL_FREE = 0, SL_WANTED, SL_FETCHING, SL_READY, SL_FAILED };
+enum { PATH_LANE = 0, PATH_FB = 1 };
+
+typedef struct {
+    int64_t chunk;
+    int state, pins, waiters, used, prefetch, tries;
+    uint32_t len;
+    uint64_t stamp;
+    uint8_t *data;
+} slot_t;
+
+typedef struct {
+    uint64_t bytes, fetches, busy_ms;
+    int inflight;
+    long long busy_since;
+} path_stat_t;
+
+typedef struct relay {
+    char id[17];
+    uint8_t token[SRELAY_TOKEN_BYTES];
+    char name[160];
+    uint64_t size, nchunks;
+    char fb_host[16];
+    uint16_t fb_port;
+    char fb_path[512]; /* the package's path on the engine; its directory is the pass-through base */
+    int lane_only;
+    unsigned readahead, cache_mb;
+    uint16_t http_port, lane_port;
+    int http_fd, lane_fd;
+    /* cache */
+    slot_t *slots;
+    unsigned nslots;
+    uint64_t clock;
+    int64_t hi;
+    /* lanes */
+    int lane_fds[SRELAY_LANES_MAX];
+    int lanes_live, lanes_ever, lane_drops;
+    long long down_since; /* when the last lane went (or the relay started without one); 0 while one is live */
+    /* fallback */
+    int fb_fds[SRELAY_FALLBACK_CONNS];
+    int fb_workers, fb_starts, fb_active;
+    /* installer connections */
+    int conns[SRELAY_HTTP_CONNS_MAX];
+    int nconns;
+    /* figures */
+    path_stat_t path[2];
+    uint64_t inst_requests, inst_bytes, hits, misses, waits, prefetched, evicted_unused, refetches, timeouts,
+        truncated, passthrough, failed;
+    srelay_ranges_t covered;
+    long long started_ms, last_touch_ms, last_log_ms;
+    volatile int stopping;
+    int refs;
+    pthread_cond_t cv;
+} relay_t;
+
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static relay_t *g_r;
+static int g_paused;
+static uint16_t g_http_port = SRELAY_HTTP_PORT, g_lane_port = SRELAY_LANE_PORT;
+static unsigned g_wait_ms = WAIT_MS_DEFAULT, g_grace_ms = GRACE_MS_DEFAULT, g_lane_io_ms = LANE_IO_MS_DEFAULT;
+
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "[relay] %s\n", line);
+}
+
+/* ---- pure parts ---- */
+
+void srelay_put_le32(uint8_t *p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+void srelay_put_le64(uint8_t *p, uint64_t v) {
+    for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+uint32_t srelay_le32(const uint8_t *p) {
+    uint32_t v = 0;
+    for (int i = 3; i >= 0; i--) v = (v << 8) | p[i];
+    return v;
+}
+uint64_t srelay_le64(const uint8_t *p) {
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; i--) v = (v << 8) | p[i];
+    return v;
+}
+
+int srelay_parse_url(const char *url, char host[16], uint16_t *port, char *path, size_t path_cap) {
+    const char *p, *colon, *slash;
+    size_t hl;
+    unsigned long pn;
+    char *end;
+    struct in_addr a;
+    if (!url || strncmp(url, "http://", 7)) return 0;
+    p = url + 7;
+    slash = strchr(p, '/');
+    if (!slash) return 0;
+    colon = memchr(p, ':', (size_t)(slash - p));
+    hl = (size_t)((colon ? colon : slash) - p);
+    if (hl == 0 || hl > 15) return 0;
+    memcpy(host, p, hl);
+    host[hl] = '\0';
+    if (inet_pton(AF_INET, host, &a) != 1) return 0;
+    if (colon) {
+        if (colon + 1 == slash) return 0;
+        errno = 0;
+        pn = strtoul(colon + 1, &end, 10);
+        if (errno || end != slash || pn == 0 || pn > 65535) return 0;
+        *port = (uint16_t)pn;
+    } else {
+        *port = 80;
+    }
+    if (strlen(slash) >= path_cap) return 0;
+    for (const char *q = slash; *q; q++)
+        if ((unsigned char)*q <= 0x20 || (unsigned char)*q >= 0x7f) return 0;
+    strcpy(path, slash);
+    return 1;
+}
+
+void srelay_ranges_add(srelay_ranges_t *r, uint64_t start, uint64_t end) {
+    size_t i, j, k;
+    if (end < start) return;
+    /* first range that ends at or after start-1 (touching counts) */
+    for (i = 0; i < r->n && r->end[i] + 1 < start && r->end[i] != UINT64_MAX; i++) {
+    }
+    if (i < r->n && r->start[i] <= (end == UINT64_MAX ? end : end + 1)) {
+        /* merge with i and every following range it reaches */
+        uint64_t s = r->start[i] < start ? r->start[i] : start;
+        uint64_t e = r->end[i] > end ? r->end[i] : end;
+        for (j = i + 1; j < r->n && r->start[j] <= (e == UINT64_MAX ? e : e + 1); j++)
+            if (r->end[j] > e) e = r->end[j];
+        r->start[i] = s;
+        r->end[i] = e;
+        k = j - (i + 1);
+        if (k) {
+            memmove(&r->start[i + 1], &r->start[j], (r->n - j) * sizeof r->start[0]);
+            memmove(&r->end[i + 1], &r->end[j], (r->n - j) * sizeof r->end[0]);
+            r->n -= k;
+        }
+        return;
+    }
+    if (r->n >= SRELAY_RANGES_MAX) {
+        r->lost++;
+        return;
+    }
+    memmove(&r->start[i + 1], &r->start[i], (r->n - i) * sizeof r->start[0]);
+    memmove(&r->end[i + 1], &r->end[i], (r->n - i) * sizeof r->end[0]);
+    r->start[i] = start;
+    r->end[i] = end;
+    r->n++;
+}
+
+uint64_t srelay_ranges_bytes(const srelay_ranges_t *r) {
+    uint64_t t = 0;
+    for (size_t i = 0; i < r->n; i++) t += r->end[i] - r->start[i] + 1;
+    return t;
+}
+
+/* ---- sockets ---- */
+
+static void no_sigpipe(int fd) {
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#else
+    (void)fd;
+#endif
+}
+
+/* Waits for `events` on fd in short slices, so a stopping relay is noticed. 1 ready, 0 timed out or
+ * stopping, -1 error. */
+static int wait_fd(relay_t *r, int fd, short events, int ms) {
+    long long until = now_ms() + ms;
+    for (;;) {
+        struct pollfd p = {fd, events, 0};
+        long long left = until - now_ms();
+        int n;
+        if (r->stopping || left <= 0) return 0;
+        n = poll(&p, 1, left < TICK_MS ? (int)left : TICK_MS);
+        if (n > 0) return (p.revents & (POLLERR | POLLNVAL)) && !(p.revents & (events | POLLHUP)) ? -1 : 1;
+        if (n < 0 && errno != EINTR) return -1;
+    }
+}
+
+static int send_all(relay_t *r, int fd, const void *b, size_t len, int ms) {
+    const uint8_t *p = b;
+    while (len) {
+        ssize_t n;
+        if (wait_fd(r, fd, POLLOUT, ms) != 1) return -1;
+        n = send(fd, p, len, MSG_NOSIGNAL);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+/* Exactly len bytes, or -1 (closed, timed out, stopping). */
+static int recv_all(relay_t *r, int fd, void *b, size_t len, int ms) {
+    uint8_t *p = b;
+    while (len) {
+        ssize_t n;
+        if (wait_fd(r, fd, POLLIN, ms) != 1) return -1;
+        n = recv(fd, p, len, 0);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int listen_loopback(uint16_t port, uint16_t *bound) {
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    int one = 1, fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 32) != 0 ||
+        getsockname(fd, (struct sockaddr *)&a, &al) != 0) {
+        close(fd);
+        return -1;
+    }
+    *bound = ntohs(a.sin_port);
+    return fd;
+}
+
+static int connect_to(relay_t *r, const char *host, uint16_t port, int ms) {
+    struct sockaddr_in a;
+    int fd = socket(AF_INET, SOCK_STREAM, 0), fl, err = 0, one = 1;
+    socklen_t el = sizeof err;
+    if (fd < 0) return -1;
+    no_sigpipe(fd);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    if (inet_pton(AF_INET, host, &a.sin_addr) != 1) {
+        close(fd);
+        return -1;
+    }
+    fl = fcntl(fd, F_GETFL, 0);
+    (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+        if (errno != EINPROGRESS || wait_fd(r, fd, POLLOUT, ms) != 1 ||
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err) {
+            close(fd);
+            return -1;
+        }
+    }
+    (void)fcntl(fd, F_SETFL, fl);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    return fd;
+}
+
+/* ---- threads and the relay's lifetime ---- */
+
+/* Takes a reference for a new thread (g_mu held). */
+static int spawn(relay_t *r, void *(*fn)(void *), void *arg) {
+    pthread_t t;
+    pthread_attr_t at;
+    int rc;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, THREAD_STACK);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    r->refs++;
+    rc = pthread_create(&t, &at, fn, arg);
+    pthread_attr_destroy(&at);
+    if (rc != 0) r->refs--;
+    return rc;
+}
+
+static void put_ref(relay_t *r) {
+    pthread_mutex_lock(&g_mu);
+    r->refs--;
+    pthread_cond_broadcast(&r->cv);
+    pthread_mutex_unlock(&g_mu);
+}
+
+static void path_begin(relay_t *r, int p) {
+    if (r->path[p].inflight++ == 0) r->path[p].busy_since = now_ms();
+}
+static void path_end(relay_t *r, int p, uint64_t bytes) {
+    r->path[p].bytes += bytes;
+    if (bytes) r->path[p].fetches++;
+    if (--r->path[p].inflight == 0) r->path[p].busy_ms += (uint64_t)(now_ms() - r->path[p].busy_since);
+}
+static double path_mbps(const relay_t *r, int p) {
+    uint64_t ms = r->path[p].busy_ms;
+    if (r->path[p].inflight) ms += (uint64_t)(now_ms() - r->path[p].busy_since);
+    return ms ? (double)r->path[p].bytes / 1e6 / ((double)ms / 1000.0) : 0.0;
+}
+
+/* Shuts every socket of the relay so each thread's next wait returns (g_mu held). */
+static void shut_all_locked(relay_t *r) {
+    int i;
+    r->stopping = 1;
+    for (i = 0; i < SRELAY_LANES_MAX; i++)
+        if (r->lane_fds[i] >= 0) shutdown(r->lane_fds[i], SHUT_RDWR);
+    for (i = 0; i < SRELAY_FALLBACK_CONNS; i++)
+        if (r->fb_fds[i] >= 0) shutdown(r->fb_fds[i], SHUT_RDWR);
+    for (i = 0; i < SRELAY_HTTP_CONNS_MAX; i++)
+        if (r->conns[i] >= 0) shutdown(r->conns[i], SHUT_RDWR);
+    pthread_cond_broadcast(&r->cv);
+}
+
+static unsigned depth_locked(const relay_t *r) {
+    unsigned d = 0;
+    for (unsigned i = 0; i < r->nslots; i++)
+        if (r->slots[i].prefetch && !r->slots[i].used && r->slots[i].state != SL_FREE && r->slots[i].state != SL_FAILED) d++;
+    return d;
+}
+
+static void summary_locked(relay_t *r, const char *why) {
+    say("%s %s: installer %" PRIu64 " requests, %" PRIu64 " MB read (%" PRIu64 " MB distinct of %" PRIu64
+        " MB); lanes %" PRIu64 " MB at %.1f MB/s (%d connected, %d drops); console network %" PRIu64
+        " MB at %.1f MB/s (%d fallbacks); cache %u MB: %" PRIu64 " hits, %" PRIu64 " misses, %" PRIu64
+        " prefetched, %" PRIu64 " evicted unread, %" PRIu64 " retried; %" PRIu64 " timeouts, %" PRIu64 " truncated",
+        r->id, why, r->inst_requests, r->inst_bytes / 1000000, srelay_ranges_bytes(&r->covered) / 1000000,
+        r->size / 1000000, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE), r->lanes_ever, r->lane_drops,
+        r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->fb_starts, r->cache_mb, r->hits, r->misses,
+        r->prefetched, r->evicted_unused, r->refetches, r->timeouts, r->truncated);
+}
+
+/* Ends the current relay (any thread but its own). Waits a bounded time for its threads; a relay
+ * whose threads did not all leave is not freed (a leak beats a use after free). */
+static void end_relay(relay_t *r, const char *why) {
+    long long until;
+    pthread_mutex_lock(&g_mu);
+    if (g_r == r) g_r = NULL;
+    summary_locked(r, why);
+    shut_all_locked(r);
+    until = now_ms() + 8000;
+    while (r->refs > 0 && now_ms() < until) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 50 * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+    }
+    if (r->refs > 0) {
+        say("%s: %d thread(s) did not leave; its memory is kept", r->id, r->refs);
+        pthread_mutex_unlock(&g_mu);
+        return;
+    }
+    pthread_mutex_unlock(&g_mu);
+    if (r->http_fd >= 0) close(r->http_fd);
+    if (r->lane_fd >= 0) close(r->lane_fd);
+    for (unsigned i = 0; i < r->nslots; i++) free(r->slots[i].data);
+    free(r->slots);
+    pthread_cond_destroy(&r->cv);
+    free(r);
+}
+
+/* ---- the cache (g_mu held) ---- */
+
+static slot_t *find_locked(relay_t *r, int64_t c) {
+    for (unsigned i = 0; i < r->nslots; i++)
+        if (r->slots[i].state != SL_FREE && r->slots[i].chunk == c) return &r->slots[i];
+    return NULL;
+}
+
+/* A slot for chunk c. Demand may evict any idle chunk (read ones first, oldest first); read-ahead
+ * only takes a free slot or one the installer has read already, so it never pushes out data that
+ * was fetched and not yet used. NULL when nothing can be taken now. */
+static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
+    slot_t *best = NULL;
+    for (unsigned i = 0; i < r->nslots && !best; i++)
+        if (r->slots[i].state == SL_FREE) best = &r->slots[i];
+    if (!best) {
+        for (unsigned i = 0; i < r->nslots; i++) {
+            slot_t *s = &r->slots[i];
+            if (s->pins || s->waiters || (s->state != SL_READY && s->state != SL_FAILED)) continue;
+            if (!demand && !s->used && s->state == SL_READY) continue;
+            if (!best || (s->used && !best->used) || (s->used == best->used && s->stamp < best->stamp)) best = s;
+        }
+    }
+    if (!best) return NULL;
+    if (best->state == SL_READY && best->prefetch && !best->used) r->evicted_unused++;
+    best->chunk = c;
+    best->state = SL_WANTED;
+    best->used = 0;
+    best->prefetch = !demand;
+    best->tries = 0;
+    best->len = 0;
+    best->stamp = ++r->clock;
+    return best;
+}
+
+static void prefetch_locked(relay_t *r) {
+    unsigned queued = 0;
+    if (r->hi < 0) return;
+    for (unsigned k = 1; k <= r->readahead; k++) {
+        int64_t c = r->hi + (int64_t)k;
+        slot_t *s;
+        if ((uint64_t)c >= r->nchunks) break;
+        s = find_locked(r, c);
+        if (s) continue;
+        if (++queued > r->readahead) break;
+        s = claim_locked(r, c, 0);
+        if (!s) break;
+        r->prefetched++;
+    }
+    pthread_cond_broadcast(&r->cv);
+}
+
+static uint32_t chunk_len(const relay_t *r, int64_t c) {
+    uint64_t off = (uint64_t)c * SRELAY_CHUNK;
+    uint64_t left = r->size - off;
+    return left < SRELAY_CHUNK ? (uint32_t)left : SRELAY_CHUNK;
+}
+
+/* Work for a fetcher: a chunk someone waits for (lowest first), then read-ahead (lowest first).
+ * Marks it FETCHING. NULL when there is none. */
+static slot_t *work_locked(relay_t *r) {
+    slot_t *best = NULL;
+    for (unsigned i = 0; i < r->nslots; i++) {
+        slot_t *s = &r->slots[i];
+        if (s->state != SL_WANTED) continue;
+        if (!best || (s->waiters > 0 && best->waiters == 0) ||
+            ((s->waiters > 0) == (best->waiters > 0) && s->chunk < best->chunk))
+            best = s;
+    }
+    if (best) best->state = SL_FETCHING;
+    return best;
+}
+
+static void fetched_locked(relay_t *r, slot_t *s, int ok, uint32_t len) {
+    if (ok) {
+        s->state = SL_READY;
+        s->len = len;
+        s->stamp = ++r->clock;
+    } else {
+        s->tries++;
+        r->refetches++;
+        s->state = s->tries >= TRIES_MAX ? SL_FAILED : SL_WANTED;
+        if (s->state == SL_FAILED) r->failed++;
+    }
+    pthread_cond_broadcast(&r->cv);
+}
+
+static void abs_deadline(struct timespec *ts, int ms) {
+    clock_gettime(CLOCK_REALTIME, ts);
+    ts->tv_sec += ms / 1000;
+    ts->tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts->tv_nsec >= 1000000000L) {
+        ts->tv_sec++;
+        ts->tv_nsec -= 1000000000L;
+    }
+}
+
+/* The installer wants chunk c: a pinned READY slot, or NULL (it timed out, failed, or the relay
+ * ends). Asks for it and for the read-ahead past it. */
+static slot_t *acquire(relay_t *r, int64_t c) {
+    slot_t *s;
+    long long until = now_ms() + g_wait_ms;
+    int counted = 0;
+    pthread_mutex_lock(&g_mu);
+    r->last_touch_ms = now_ms();
+    if (c > r->hi) r->hi = c;
+    for (;;) {
+        if (r->stopping) break;
+        s = find_locked(r, c);
+        if (s && s->state == SL_READY) {
+            if (!counted) r->hits++;
+            s->pins++;
+            s->used = 1;
+            s->stamp = ++r->clock;
+            prefetch_locked(r);
+            pthread_mutex_unlock(&g_mu);
+            return s;
+        }
+        if (!counted) {
+            r->misses++;
+            counted = 1;
+        }
+        if (s && s->state == SL_FAILED) {
+            if (!s->waiters && !s->pins) s->state = SL_FREE;
+            break;
+        }
+        if (!s) s = claim_locked(r, c, 1);
+        if (s) {
+            struct timespec ts;
+            s->waiters++;
+            r->waits++;
+            prefetch_locked(r);
+            while (!r->stopping && s->chunk == c && s->state != SL_READY && s->state != SL_FAILED && now_ms() < until) {
+                abs_deadline(&ts, TICK_MS);
+                pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+            }
+            s->waiters--;
+            if (s->chunk == c && s->state == SL_READY && !r->stopping) {
+                s->pins++;
+                s->used = 1;
+                s->stamp = ++r->clock;
+                pthread_mutex_unlock(&g_mu);
+                return s;
+            }
+            if (s->chunk == c && s->state == SL_FAILED) {
+                if (!s->waiters && !s->pins) s->state = SL_FREE;
+                break;
+            }
+        } else {
+            /* every slot is in use: wait for one to come free */
+            struct timespec ts;
+            abs_deadline(&ts, TICK_MS);
+            pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+        }
+        if (now_ms() >= until) {
+            r->timeouts++;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return NULL;
+}
+
+static void release(relay_t *r, slot_t *s) {
+    pthread_mutex_lock(&g_mu);
+    s->pins--;
+    pthread_cond_broadcast(&r->cv);
+    pthread_mutex_unlock(&g_mu);
+}
+
+/* ---- lanes: the engine dials in over the adapter ---- */
+
+typedef struct {
+    relay_t *r;
+    int fd;
+} conn_arg_t;
+
+static int lane_fetch(relay_t *r, int fd, slot_t *s, uint32_t id, uint32_t *got) {
+    uint8_t h[SRELAY_LANE_HDR];
+    uint64_t off = (uint64_t)s->chunk * SRELAY_CHUNK;
+    uint32_t want = chunk_len(r, s->chunk), len;
+    memset(h, 0, sizeof h);
+    memcpy(h, "SRQ1", 4);
+    srelay_put_le32(h + 4, id);
+    srelay_put_le64(h + 8, off);
+    srelay_put_le32(h + 16, want);
+    if (send_all(r, fd, h, sizeof h, (int)g_lane_io_ms) != 0) return -1;
+    if (recv_all(r, fd, h, sizeof h, (int)g_lane_io_ms) != 0) return -1;
+    len = srelay_le32(h + 16);
+    if (memcmp(h, "SRP1", 4) || srelay_le32(h + 4) != id || srelay_le64(h + 8) != off) return -1; /* out of step */
+    if (srelay_le32(h + 20) != 0) {
+        if (len) return -1;
+        return -2; /* the engine could not read it: the lane is fine */
+    }
+    if (len != want) return -1;
+    if (recv_all(r, fd, s->data, len, (int)g_lane_io_ms) != 0) {
+        pthread_mutex_lock(&g_mu);
+        r->truncated++;
+        pthread_mutex_unlock(&g_mu);
+        return -1;
+    }
+    *got = len;
+    return 0;
+}
+
+static void *lane_thread(void *arg) {
+    conn_arg_t *a = arg;
+    relay_t *r = a->r;
+    int fd = a->fd, slot_i = -1, ok = 0;
+    uint8_t h[SRELAY_LANE_HDR], ack[8];
+    uint32_t id = 0, status = 1;
+    free(a);
+    if (recv_all(r, fd, h, sizeof h, HELLO_MS) == 0 && !memcmp(h, "SRL1", 4) && srelay_le32(h + 4) == 1) {
+        uint8_t diff = 0;
+        for (int i = 0; i < SRELAY_TOKEN_BYTES; i++) diff |= (uint8_t)(h[8 + i] ^ r->token[i]);
+        if (!diff) status = 0;
+    }
+    pthread_mutex_lock(&g_mu);
+    if (status == 0 && !r->stopping) {
+        for (int i = 0; i < SRELAY_LANES_MAX; i++)
+            if (r->lane_fds[i] < 0) {
+                slot_i = i;
+                break;
+            }
+        if (slot_i < 0) status = 1;
+    }
+    if (status == 0 && slot_i >= 0) {
+        r->lane_fds[slot_i] = fd;
+        r->lanes_live++;
+        r->lanes_ever++;
+        r->down_since = 0;
+        ok = 1;
+        pthread_cond_broadcast(&r->cv);
+    }
+    pthread_mutex_unlock(&g_mu);
+    memcpy(ack, "SRLA", 4);
+    srelay_put_le32(ack + 4, ok ? 0 : 1);
+    if (!ok) {
+        (void)send_all(r, fd, ack, sizeof ack, 1000);
+        say("%s: a lane was refused (wrong token, no room, or the relay is ending)", r->id);
+        close(fd);
+        put_ref(r);
+        return NULL;
+    }
+    if (send_all(r, fd, ack, sizeof ack, HELLO_MS) != 0) {
+        pthread_mutex_lock(&g_mu);
+        r->lane_fds[slot_i] = -1;
+        if (--r->lanes_live == 0) r->down_since = now_ms();
+        pthread_cond_broadcast(&r->cv);
+        pthread_mutex_unlock(&g_mu);
+        close(fd);
+        put_ref(r);
+        return NULL;
+    }
+    for (;;) {
+        slot_t *s;
+        uint32_t got = 0;
+        int rc;
+        pthread_mutex_lock(&g_mu);
+        while (!r->stopping && !(s = work_locked(r))) {
+            struct timespec ts;
+            abs_deadline(&ts, TICK_MS);
+            pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+        }
+        if (r->stopping) {
+            pthread_mutex_unlock(&g_mu);
+            break;
+        }
+        path_begin(r, PATH_LANE);
+        pthread_mutex_unlock(&g_mu);
+        rc = lane_fetch(r, fd, s, ++id, &got);
+        pthread_mutex_lock(&g_mu);
+        path_end(r, PATH_LANE, rc == 0 ? got : 0);
+        fetched_locked(r, s, rc == 0, got);
+        pthread_mutex_unlock(&g_mu);
+        if (rc == -1) break;
+    }
+    pthread_mutex_lock(&g_mu);
+    r->lane_fds[slot_i] = -1;
+    r->lanes_live--;
+    if (!r->stopping) {
+        r->lane_drops++;
+        say("%s: a lane dropped (%d left)", r->id, r->lanes_live);
+    }
+    if (!r->lanes_live) r->down_since = now_ms();
+    pthread_cond_broadcast(&r->cv);
+    pthread_mutex_unlock(&g_mu);
+    close(fd);
+    put_ref(r);
+    return NULL;
+}
+
+static void *lane_listener(void *arg) {
+    relay_t *r = arg;
+    while (!r->stopping) {
+        int fd;
+        conn_arg_t *a;
+        if (wait_fd(r, r->lane_fd, POLLIN, 1000) != 1) continue;
+        fd = accept(r->lane_fd, NULL, NULL);
+        if (fd < 0) continue;
+        no_sigpipe(fd);
+        {
+            int one = 1;
+            (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        }
+        a = malloc(sizeof *a);
+        pthread_mutex_lock(&g_mu);
+        if (!a || r->stopping || spawn(r, lane_thread, a) != 0) {
+            pthread_mutex_unlock(&g_mu);
+            free(a);
+            close(fd);
+            continue;
+        }
+        a->r = r;
+        a->fd = fd;
+        pthread_mutex_unlock(&g_mu);
+    }
+    put_ref(r);
+    return NULL;
+}
+
+/* ---- the fallback: the engine's own URL over the console's network ---- */
+
+/* Reads an HTTP response head into buf (NUL-terminated); returns its length (up to and including
+ * the blank line), or -1. Bytes past the head stay in buf after it: *extra says how many. */
+static int read_head(relay_t *r, int fd, char *buf, size_t cap, size_t *have, int ms) {
+    size_t n = 0;
+    for (;;) {
+        char *e;
+        ssize_t k;
+        buf[n] = '\0';
+        e = strstr(buf, "\r\n\r\n");
+        if (e) {
+            *have = n;
+            return (int)(e - buf) + 4;
+        }
+        if (n + 1 >= cap) return -1;
+        if (wait_fd(r, fd, POLLIN, ms) != 1) return -1;
+        k = recv(fd, buf + n, cap - 1 - n, 0);
+        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (k <= 0) return -1;
+        n += (size_t)k;
+    }
+}
+
+static int status_code(const char *head) {
+    int code = 0;
+    if (strncmp(head, "HTTP/1.", 7)) return 0;
+    if (sscanf(head + 8, " %3d", &code) != 1) return 0;
+    return code;
+}
+
+/* GET [off, off+len) of `path` on the engine over fd; the body into dst. 0, or -1 (the connection
+ * is no good after it). `head` (HEAD_MAX bytes) is the caller's: the fallback thread owns one on the
+ * heap, so no buffer of this size sits on a thread stack. */
+static int fb_get(relay_t *r, int fd, const char *path, uint64_t off, uint32_t len, uint8_t *dst, char *head) {
+    char req[1024], v[64];
+    size_t have = 0;
+    int hl, n;
+    uint64_t cl, s, e;
+    n = snprintf(req, sizeof req,
+                 "GET %s HTTP/1.1\r\nHost: %s:%u\r\nRange: bytes=%" PRIu64 "-%" PRIu64
+                 "\r\nUser-Agent: ps5upload-relay\r\nX-PS5Upload-Relay: 1\r\nConnection: keep-alive\r\n\r\n",
+                 path, r->fb_host, r->fb_port, off, off + len - 1);
+    if (n <= 0 || (size_t)n >= sizeof req || send_all(r, fd, req, (size_t)n, (int)g_lane_io_ms) != 0) return -1;
+    hl = read_head(r, fd, head, HEAD_MAX, &have, (int)g_lane_io_ms);
+    if (hl < 0 || status_code(head) != 206) return -1;
+    if (!inst_http_header(head, "Content-Length", v, sizeof v)) return -1;
+    cl = strtoull(v, NULL, 10);
+    if (cl != len) return -1;
+    if (!inst_http_header(head, "Content-Range", v, sizeof v) ||
+        sscanf(v, "bytes %" SCNu64 "-%" SCNu64, &s, &e) != 2 || s != off || e != off + len - 1)
+        return -1;
+    if (have > (size_t)hl) {
+        size_t extra = have - (size_t)hl;
+        if (extra > len) return -1;
+        memcpy(dst, head + hl, extra);
+        dst += extra;
+        len -= (uint32_t)extra;
+    }
+    if (recv_all(r, fd, dst, len, (int)g_lane_io_ms) != 0) {
+        pthread_mutex_lock(&g_mu);
+        r->truncated++;
+        pthread_mutex_unlock(&g_mu);
+        return -1;
+    }
+    return 0;
+}
+
+static int fb_wanted_locked(const relay_t *r) {
+    return !r->lane_only && !r->lanes_live && r->down_since && now_ms() - r->down_since >= (long long)g_grace_ms;
+}
+
+static void *fb_thread(void *arg) {
+    conn_arg_t *a = arg;
+    relay_t *r = a->r;
+    int me = a->fd, fd = -1, fails = 0;
+    char *head = malloc(HEAD_MAX); /* this thread's response-head buffer, freed when it leaves */
+    free(a);
+    for (;;) {
+        slot_t *s = NULL;
+        uint32_t got;
+        int rc;
+        pthread_mutex_lock(&g_mu);
+        while (head && !r->stopping && fb_wanted_locked(r) && !(s = work_locked(r))) {
+            struct timespec ts;
+            abs_deadline(&ts, TICK_MS);
+            pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+        }
+        if (!s) {
+            r->fb_fds[me] = -1; /* the place is free again */
+            r->fb_workers--;
+            pthread_mutex_unlock(&g_mu);
+            break;
+        }
+        path_begin(r, PATH_FB);
+        pthread_mutex_unlock(&g_mu);
+        if (fd < 0) {
+            fd = connect_to(r, r->fb_host, r->fb_port, FB_CONNECT_MS);
+            pthread_mutex_lock(&g_mu);
+            r->fb_fds[me] = fd >= 0 ? fd : -2;
+            if (r->stopping && fd >= 0) shutdown(fd, SHUT_RDWR);
+            pthread_mutex_unlock(&g_mu);
+        }
+        got = chunk_len(r, s->chunk);
+        rc = fd >= 0 ? fb_get(r, fd, r->fb_path, (uint64_t)s->chunk * SRELAY_CHUNK, got, s->data, head) : -1;
+        pthread_mutex_lock(&g_mu);
+        path_end(r, PATH_FB, rc == 0 ? got : 0);
+        fetched_locked(r, s, rc == 0, got);
+        if (rc != 0 && fd >= 0) {
+            r->fb_fds[me] = -2;
+            close(fd);
+            fd = -1;
+        }
+        pthread_mutex_unlock(&g_mu);
+        if (rc != 0) {
+            /* back off, in slices, so a relay that ends (rest mode) is not kept waiting */
+            long long until = now_ms() + 200LL * (++fails < 10 ? fails : 10);
+            while (!r->stopping && now_ms() < until) {
+                struct timespec ts = {0, 50 * 1000000L};
+                nanosleep(&ts, NULL);
+            }
+        } else {
+            fails = 0;
+        }
+    }
+    if (fd >= 0) close(fd);
+    free(head);
+    put_ref(r);
+    return NULL;
+}
+
+/* ---- the installer's side: HTTP on 127.0.0.1 ---- */
+
+static int send_simple(relay_t *r, int fd, int code, const char *text, int keep) {
+    char h[256];
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: %s\r\n\r\n", code, text,
+                     keep ? "keep-alive" : "close");
+    return send_all(r, fd, h, (size_t)n, 5000);
+}
+
+/* Any other file beside the package (a debug package's .crc): one request passed through to the
+ * engine over the console's network, as it answers (status, headers and body). */
+static int passthrough(relay_t *r, int fd, const char *name, const char *range, int head_only) {
+    char path[768], req[1200], v[64], *head;
+    const char *slash = strrchr(r->fb_path, '/');
+    size_t dir = slash ? (size_t)(slash - r->fb_path) + 1 : 0, have = 0;
+    int up, n, hl, code;
+    uint64_t cl = 0;
+    uint8_t *buf;
+    if (snprintf(path, sizeof path, "%.*s%s", (int)dir, r->fb_path, name) >= (int)sizeof path) return -1;
+    /* the response head and the copy buffer: one heap block for this request, freed below */
+    head = malloc(HEAD_MAX + PASS_BUF);
+    if (!head) {
+        send_simple(r, fd, 503, "Service Unavailable", 0);
+        return -1;
+    }
+    buf = (uint8_t *)head + HEAD_MAX;
+    up = connect_to(r, r->fb_host, r->fb_port, FB_CONNECT_MS);
+    if (up < 0) {
+        free(head);
+        send_simple(r, fd, 502, "Bad Gateway", 0);
+        return -1;
+    }
+    n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: %s:%u\r\n%s%s%sX-PS5Upload-Relay: 1\r\nConnection: close\r\n\r\n",
+                 head_only ? "HEAD" : "GET", path, r->fb_host, r->fb_port, range ? "Range: " : "", range ? range : "",
+                 range ? "\r\n" : "");
+    if (n <= 0 || (size_t)n >= sizeof req || send_all(r, up, req, (size_t)n, 10000) != 0 ||
+        (hl = read_head(r, up, head, HEAD_MAX, &have, 10000)) < 0) {
+        close(up);
+        free(head);
+        send_simple(r, fd, 502, "Bad Gateway", 0);
+        return -1;
+    }
+    code = status_code(head);
+    if (inst_http_header(head, "Content-Length", v, sizeof v)) cl = strtoull(v, NULL, 10);
+    {
+        /* our own head: the status line and the headers that matter for a range */
+        char out[1024], cr[96] = "";
+        int on;
+        if (inst_http_header(head, "Content-Range", v, sizeof v)) snprintf(cr, sizeof cr, "Content-Range: %s\r\n", v);
+        on = snprintf(out, sizeof out,
+                      "HTTP/1.1 %d %s\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
+                      "Content-Length: %" PRIu64 "\r\n%sConnection: close\r\n\r\n",
+                      code ? code : 502, code == 200 ? "OK" : code == 206 ? "Partial Content" : "Relayed", cl, cr);
+        if (send_all(r, fd, out, (size_t)on, 10000) != 0) {
+            close(up);
+            free(head);
+            return -1;
+        }
+    }
+    if (!head_only) {
+        uint64_t left = cl;
+        size_t extra = have - (size_t)hl;
+        int bad = 0;
+        if (extra > left) extra = (size_t)left;
+        if (extra) {
+            bad = send_all(r, fd, head + hl, extra, 10000) != 0;
+            left -= extra;
+        }
+        while (left && !bad) {
+            size_t k = left < PASS_BUF ? (size_t)left : PASS_BUF;
+            bad = recv_all(r, up, buf, k, 10000) != 0 || send_all(r, fd, buf, k, 10000) != 0;
+            left -= k;
+        }
+    }
+    close(up);
+    free(head);
+    pthread_mutex_lock(&g_mu);
+    r->passthrough++;
+    pthread_mutex_unlock(&g_mu);
+    return -1; /* Connection: close */
+}
+
+/* Serves [start, end] of the package from the cache. 0 (the connection can serve more), -1. */
+static int serve_range(relay_t *r, int fd, uint64_t start, uint64_t end, int partial, int keep, int head_only) {
+    char h[512];
+    int hl;
+    uint64_t pos = start;
+    int sent_head = 0;
+    if (partial)
+        hl = inst_http_hdr_206(h, sizeof h, start, end, r->size, time(NULL), FIXED_LAST_MODIFIED, keep);
+    else
+        hl = inst_http_hdr_200(h, sizeof h, r->size, time(NULL), FIXED_LAST_MODIFIED, keep);
+    if (hl < 0) return -1;
+    if (head_only) return send_all(r, fd, h, (size_t)hl, 10000) == 0 && keep ? 0 : -1;
+    while (pos <= end) {
+        int64_t c = (int64_t)(pos / SRELAY_CHUNK);
+        uint64_t coff = pos - (uint64_t)c * SRELAY_CHUNK;
+        slot_t *s = acquire(r, c);
+        uint64_t take;
+        int rc;
+        if (!s) {
+            if (!sent_head) send_simple(r, fd, 503, "Service Unavailable", 0);
+            return -1;
+        }
+        if (s->len <= coff) {
+            release(r, s);
+            return -1;
+        }
+        take = s->len - coff;
+        if (take > end - pos + 1) take = end - pos + 1;
+        rc = 0;
+        if (!sent_head) {
+            rc = send_all(r, fd, h, (size_t)hl, 30000);
+            sent_head = 1;
+        }
+        if (rc == 0) rc = send_all(r, fd, s->data + coff, (size_t)take, 30000);
+        release(r, s);
+        if (rc != 0) return -1;
+        pthread_mutex_lock(&g_mu);
+        r->inst_bytes += take;
+        srelay_ranges_add(&r->covered, pos, pos + take - 1);
+        r->last_touch_ms = now_ms();
+        pthread_mutex_unlock(&g_mu);
+        pos += take;
+    }
+    return keep ? 0 : -1;
+}
+
+static int plain_name(const char *n) {
+    return n[0] && !strchr(n, '/') && !strchr(n, '\\') && !strstr(n, "..") && strlen(n) < 200;
+}
+
+static void *http_conn(void *arg) {
+    conn_arg_t *a = arg;
+    relay_t *r = a->r;
+    int fd = a->fd;
+    char *req = malloc(REQ_MAX + 1);
+    size_t have = 0;
+    free(a);
+    while (req && !r->stopping) {
+        inst_http_req_t h;
+        char range[128], prefix[64], *e;
+        const char *name;
+        size_t hl;
+        int keep, rc;
+        req[have] = '\0';
+        while (!(e = strstr(req, "\r\n\r\n"))) {
+            ssize_t k;
+            if (have >= REQ_MAX || wait_fd(r, fd, POLLIN, HTTP_IDLE_MS) != 1) goto out;
+            k = recv(fd, req + have, REQ_MAX - have, 0);
+            if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (k <= 0) goto out;
+            have += (size_t)k;
+            req[have] = '\0';
+        }
+        hl = (size_t)(e - req) + 4;
+        if (inst_http_parse_head(req, hl, &h) != 0 || (!h.is_get && !h.is_head)) {
+            send_simple(r, fd, 400, "Bad Request", 0);
+            goto out;
+        }
+        keep = h.keep_alive;
+        pthread_mutex_lock(&g_mu);
+        r->inst_requests++;
+        r->last_touch_ms = now_ms();
+        pthread_mutex_unlock(&g_mu);
+        snprintf(prefix, sizeof prefix, "/r/%s/", r->id);
+        if (strncmp(h.target, prefix, strlen(prefix)) || !plain_name(h.target + strlen(prefix))) {
+            char nf[256];
+            int n = inst_http_hdr_404(nf, sizeof nf, keep);
+            rc = n > 0 && send_all(r, fd, nf, (size_t)n, 5000) == 0 && keep ? 0 : -1;
+        } else {
+            name = h.target + strlen(prefix);
+            if (strcmp(name, r->name)) {
+                int has = inst_http_header(req, "Range", range, sizeof range);
+                rc = passthrough(r, fd, name, has ? range : NULL, h.is_head);
+            } else {
+                uint64_t s = 0, en = r->size ? r->size - 1 : 0;
+                inst_range_result_t rr = INST_RANGE_NONE;
+                if (inst_http_header(req, "Range", range, sizeof range)) rr = inst_parse_range(range, r->size, &s, &en);
+                if (rr == INST_RANGE_UNSAT || r->size == 0) {
+                    char x[256];
+                    int n = inst_http_hdr_416(x, sizeof x, r->size, keep);
+                    rc = n > 0 && send_all(r, fd, x, (size_t)n, 5000) == 0 && keep ? 0 : -1;
+                } else {
+                    if (rr == INST_RANGE_NONE) s = 0, en = r->size - 1;
+                    rc = serve_range(r, fd, s, en, rr == INST_RANGE_OK, keep, h.is_head);
+                }
+            }
+        }
+        if (rc != 0) break;
+        memmove(req, req + hl, have - hl);
+        have -= hl;
+    }
+out:
+    free(req);
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < SRELAY_HTTP_CONNS_MAX; i++)
+        if (r->conns[i] == fd) r->conns[i] = -1;
+    r->nconns--;
+    pthread_mutex_unlock(&g_mu);
+    close(fd);
+    put_ref(r);
+    return NULL;
+}
+
+static void *http_listener(void *arg) {
+    relay_t *r = arg;
+    while (!r->stopping) {
+        int fd, slot = -1;
+        conn_arg_t *a;
+        if (wait_fd(r, r->http_fd, POLLIN, 1000) != 1) continue;
+        fd = accept(r->http_fd, NULL, NULL);
+        if (fd < 0) continue;
+        no_sigpipe(fd);
+        a = malloc(sizeof *a);
+        pthread_mutex_lock(&g_mu);
+        for (int i = 0; i < SRELAY_HTTP_CONNS_MAX; i++)
+            if (r->conns[i] < 0) {
+                slot = i;
+                break;
+            }
+        if (!a || slot < 0 || r->stopping) {
+            pthread_mutex_unlock(&g_mu);
+            free(a);
+            close(fd);
+            continue;
+        }
+        a->r = r;
+        a->fd = fd;
+        r->conns[slot] = fd;
+        r->nconns++;
+        if (spawn(r, http_conn, a) != 0) {
+            r->conns[slot] = -1;
+            r->nconns--;
+            pthread_mutex_unlock(&g_mu);
+            free(a);
+            close(fd);
+            continue;
+        }
+        pthread_mutex_unlock(&g_mu);
+    }
+    put_ref(r);
+    return NULL;
+}
+
+/* ---- the manager: fallback workers, idle end, the periodic log line ---- */
+
+static void *manager(void *arg) {
+    relay_t *r = arg;
+    int idle = 0;
+    pthread_mutex_lock(&g_mu);
+    while (!r->stopping) {
+        struct timespec ts;
+        long long now = now_ms();
+        int demand = 0;
+        for (unsigned i = 0; i < r->nslots; i++)
+            if (r->slots[i].state == SL_WANTED) demand = 1;
+        if (fb_wanted_locked(r) && demand && r->fb_workers < SRELAY_FALLBACK_CONNS) {
+            if (!r->fb_active) {
+                r->fb_active = 1;
+                r->fb_starts++;
+                say("%s: no lane for %u ms: fetching over the console's own network", r->id, g_grace_ms);
+            }
+            for (int i = 0; i < SRELAY_FALLBACK_CONNS && r->fb_workers < SRELAY_FALLBACK_CONNS; i++) {
+                conn_arg_t *a;
+                if (r->fb_fds[i] != -1) continue;
+                a = malloc(sizeof *a);
+                if (!a) break;
+                a->r = r;
+                a->fd = i;
+                r->fb_fds[i] = -2; /* taken, not connected yet */
+                r->fb_workers++;
+                if (spawn(r, fb_thread, a) != 0) {
+                    r->fb_fds[i] = -1;
+                    r->fb_workers--;
+                    free(a);
+                    break;
+                }
+            }
+        }
+        if (r->fb_active && r->lanes_live) {
+            r->fb_active = 0;
+            say("%s: a lane is back: fetching through the adapter again", r->id);
+        }
+        if (now - r->last_log_ms >= LOG_EVERY_MS && now - r->last_touch_ms < LOG_EVERY_MS) {
+            r->last_log_ms = now;
+            say("%s: lanes %d (%" PRIu64 " MB, %.1f MB/s), console network %s (%" PRIu64 " MB, %.1f MB/s), cache %" PRIu64
+                " hits / %" PRIu64 " misses, prefetch depth %u, installer %" PRIu64 " MB",
+                r->id, r->lanes_live, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE),
+                r->fb_active ? "on" : "off", r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->hits, r->misses,
+                depth_locked(r), r->inst_bytes / 1000000);
+        }
+        if (now - r->last_touch_ms >= (long long)SRELAY_IDLE_S * 1000) {
+            idle = 1;
+            break;
+        }
+        abs_deadline(&ts, 100);
+        pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+    }
+    if (idle && g_r == r) {
+        /* this thread ends the relay: it takes it out of reach first, so nobody else does, and gives
+         * up its own reference, so end_relay does not wait for it */
+        g_r = NULL;
+        r->refs--;
+        pthread_mutex_unlock(&g_mu);
+        end_relay(r, "ended: nobody read from it or asked about it for an hour");
+        return NULL;
+    }
+    r->refs--;
+    pthread_cond_broadcast(&r->cv);
+    pthread_mutex_unlock(&g_mu);
+    return NULL;
+}
+
+/* ---- the method ---- */
+
+static void hex(char *out, const uint8_t *b, size_t n) {
+    static const char d[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = d[b[i] >> 4];
+        out[2 * i + 1] = d[b[i] & 15];
+    }
+    out[2 * n] = '\0';
+}
+
+static void random_bytes(uint8_t *b, size_t n) {
+#if defined(__PROSPERO__) || defined(__FreeBSD__) || defined(__APPLE__)
+    arc4random_buf(b, n);
+#else
+    if (getentropy(b, n) != 0) /* the host self-test on Linux; never on a console */
+        for (size_t i = 0; i < n; i++) b[i] = (uint8_t)(rand() ^ (int)now_ms());
+#endif
+}
+
+static int status_json_locked(relay_t *r, uint64_t from, char *out, size_t cap, int final) {
+    sj_buf_t b;
+    size_t i, k = 0;
+    uint64_t next = 0;
+    int n;
+    sj_init(&b, cap);
+    sj_fmt(&b, "{\"ok\":true,\"id\":\"%s\",\"active\":%s,\"size\":%" PRIu64, r->id, final || r->stopping ? "false" : "true",
+           r->size);
+    sj_fmt(&b, ",\"installer\":{\"requests\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"covered\":%" PRIu64
+               ",\"ranges_count\":%zu,\"ranges_lost\":%" PRIu64 ",\"ranges\":[",
+           r->inst_requests, r->inst_bytes, srelay_ranges_bytes(&r->covered), r->covered.n, r->covered.lost);
+    for (i = 0; i < r->covered.n; i++) {
+        if (r->covered.end[i] < from) continue;
+        if (k == SRELAY_RANGES_PAGE) {
+            next = r->covered.start[i];
+            break;
+        }
+        sj_fmt(&b, "%s[%" PRIu64 ",%" PRIu64 "]", k ? "," : "", r->covered.start[i], r->covered.end[i]);
+        k++;
+    }
+    sj_fmt(&b, "],\"ranges_next\":%" PRIu64 "}", next);
+    sj_fmt(&b, ",\"lanes\":{\"live\":%d,\"ever\":%d,\"drops\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}", r->lanes_live,
+           r->lanes_ever, r->lane_drops, r->path[PATH_LANE].bytes, path_mbps(r, PATH_LANE));
+    sj_fmt(&b, ",\"fallback\":{\"active\":%s,\"starts\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}",
+           r->fb_active ? "true" : "false", r->fb_starts, r->path[PATH_FB].bytes, path_mbps(r, PATH_FB));
+    sj_fmt(&b,
+           ",\"cache\":{\"mb\":%u,\"slots\":%u,\"readahead\":%u,\"depth\":%u,\"hits\":%" PRIu64 ",\"misses\":%" PRIu64
+           ",\"waits\":%" PRIu64 ",\"prefetched\":%" PRIu64 ",\"evicted_unread\":%" PRIu64 ",\"retried\":%" PRIu64 "}",
+           r->cache_mb, r->nslots, r->readahead, depth_locked(r), r->hits, r->misses, r->waits, r->prefetched,
+           r->evicted_unused, r->refetches);
+    sj_fmt(&b, ",\"errors\":{\"timeouts\":%" PRIu64 ",\"truncated\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"passthrough\":%" PRIu64
+               "}}",
+           r->timeouts, r->truncated, r->failed, r->passthrough);
+    if (b.err || b.len >= cap) {
+        sj_free(&b);
+        return -1;
+    }
+    memcpy(out, b.buf, b.len + 1);
+    n = (int)b.len;
+    sj_free(&b);
+    return n;
+}
+
+static int refuse(char *out, size_t cap, const char *why) {
+    return snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
+}
+
+static int relay_start(const char *body, size_t len, char *out, size_t cap) {
+    char name[160] = "", fb[600] = "", policy[16] = "", path[512], host[16];
+    uint64_t size = 0, cache_mb = SRELAY_CACHE_MB_DEFAULT, ra = SRELAY_READAHEAD_DEFAULT;
+    uint16_t port = 0;
+    relay_t *r, *old;
+    unsigned i;
+    uint8_t tok[8];
+    if (sj_str(body, len, "name", name, sizeof name) != 1 || sj_str(body, len, "fallback", fb, sizeof fb) != 1 ||
+        sj_u64(body, len, "size", &size) != 1 || size == 0 || sj_str(body, len, "policy", policy, sizeof policy) < 0 ||
+        sj_u64(body, len, "cache_mb", &cache_mb) < 0 || sj_u64(body, len, "readahead", &ra) < 0 || !plain_name(name))
+        return refuse(out, cap, "bad_request");
+    if (!srelay_parse_url(fb, host, &port, path, sizeof path)) return refuse(out, cap, "bad_url");
+    if (cache_mb < SRELAY_CACHE_MB_MIN) cache_mb = SRELAY_CACHE_MB_MIN;
+    if (cache_mb > SRELAY_CACHE_MB_MAX) cache_mb = SRELAY_CACHE_MB_MAX;
+    pthread_mutex_lock(&g_mu);
+    if (g_paused) {
+        pthread_mutex_unlock(&g_mu);
+        return refuse(out, cap, "paused");
+    }
+    old = g_r;
+    g_r = NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (old) end_relay(old, "replaced by a new relay");
+
+    r = calloc(1, sizeof *r);
+    if (!r) return refuse(out, cap, "no_memory");
+    random_bytes(r->token, sizeof r->token);
+    random_bytes(tok, sizeof tok);
+    hex(r->id, tok, sizeof tok);
+    snprintf(r->name, sizeof r->name, "%s", name);
+    snprintf(r->fb_host, sizeof r->fb_host, "%s", host);
+    snprintf(r->fb_path, sizeof r->fb_path, "%s", path);
+    r->fb_port = port;
+    r->size = size;
+    r->nchunks = (size + SRELAY_CHUNK - 1) / SRELAY_CHUNK;
+    r->lane_only = !strcmp(policy, "lane");
+    r->cache_mb = (unsigned)cache_mb;
+    r->nslots = (unsigned)cache_mb * (1024u * 1024u / SRELAY_CHUNK);
+    if ((uint64_t)r->nslots > r->nchunks + 1) r->nslots = (unsigned)r->nchunks + 1;
+    /* room for the read-ahead, the chunks being served and their neighbours (the lesson of the link
+     * fetcher: a cache no larger than what is in flight evicts live data) */
+    if (ra > SRELAY_READAHEAD_DEFAULT * 4) ra = SRELAY_READAHEAD_DEFAULT * 4;
+    r->readahead = r->nslots > 8 ? (unsigned)(ra < r->nslots - 8 ? ra : r->nslots - 8) : 0;
+    r->hi = -1;
+    r->http_fd = r->lane_fd = -1;
+    for (i = 0; i < SRELAY_LANES_MAX; i++) r->lane_fds[i] = -1;
+    for (i = 0; i < SRELAY_FALLBACK_CONNS; i++) r->fb_fds[i] = -1;
+    for (i = 0; i < SRELAY_HTTP_CONNS_MAX; i++) r->conns[i] = -1;
+    pthread_cond_init(&r->cv, NULL);
+    r->slots = calloc(r->nslots, sizeof *r->slots);
+    for (i = 0; r->slots && i < r->nslots; i++) {
+        r->slots[i].chunk = -1;
+        r->slots[i].data = malloc(SRELAY_CHUNK);
+        if (!r->slots[i].data) break;
+    }
+    if (!r->slots || i < r->nslots) {
+        if (r->slots)
+            for (i = 0; i < r->nslots; i++) free(r->slots[i].data);
+        free(r->slots);
+        pthread_cond_destroy(&r->cv);
+        free(r);
+        return refuse(out, cap, "no_memory");
+    }
+    r->http_fd = listen_loopback(g_http_port, &r->http_port);
+    r->lane_fd = listen_loopback(g_lane_port, &r->lane_port);
+    r->started_ms = r->last_touch_ms = r->down_since = r->last_log_ms = now_ms();
+    pthread_mutex_lock(&g_mu);
+    if (r->http_fd < 0 || r->lane_fd < 0 || spawn(r, http_listener, r) != 0 || spawn(r, lane_listener, r) != 0 ||
+        spawn(r, manager, r) != 0) {
+        pthread_mutex_unlock(&g_mu);
+        end_relay(r, "could not start");
+        return refuse(out, cap, "no_listener");
+    }
+    g_r = r;
+    say("%s started: %" PRIu64 " MB, cache %u MB (%u chunks), read-ahead %u, policy %s", r->id, size / 1000000,
+        r->cache_mb, r->nslots, r->readahead, r->lane_only ? "lane only" : "fall back to the console's network");
+    {
+        char t[2 * SRELAY_TOKEN_BYTES + 1];
+        int n;
+        hex(t, r->token, sizeof r->token);
+        n = snprintf(out, cap,
+                     "{\"ok\":true,\"id\":\"%s\",\"token\":\"%s\",\"url\":\"http://127.0.0.1:%u/r/%s/%s\",\"lane_port\":%u,"
+                     "\"cache_mb\":%u,\"readahead\":%u}",
+                     r->id, t, r->http_port, r->id, r->name, r->lane_port, r->cache_mb, r->readahead);
+        pthread_mutex_unlock(&g_mu);
+        return n;
+    }
+}
+
+int stream_relay_call(const char *body, size_t len, char *out, size_t cap) {
+    char op[16] = "", id[20] = "";
+    uint64_t from = 0;
+    int n;
+    if (!body || sj_str(body, len, "op", op, sizeof op) != 1) return refuse(out, cap, "bad_request");
+    if (!strcmp(op, "relay_start")) return relay_start(body, len, out, cap);
+    if (sj_str(body, len, "id", id, sizeof id) < 0 || sj_u64(body, len, "from", &from) < 0)
+        return refuse(out, cap, "bad_request");
+    pthread_mutex_lock(&g_mu);
+    if (!g_r || strcmp(g_r->id, id)) {
+        pthread_mutex_unlock(&g_mu);
+        return refuse(out, cap, "no_relay");
+    }
+    if (!strcmp(op, "relay_status")) {
+        g_r->last_touch_ms = now_ms();
+        n = status_json_locked(g_r, from, out, cap, 0);
+        pthread_mutex_unlock(&g_mu);
+        return n;
+    }
+    if (!strcmp(op, "relay_stop")) {
+        relay_t *r = g_r;
+        n = status_json_locked(r, from, out, cap, 1);
+        g_r = NULL;
+        pthread_mutex_unlock(&g_mu);
+        end_relay(r, "stopped by the engine");
+        return n;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return refuse(out, cap, "bad_op");
+}
+
+void stream_relay_pause(int paused) {
+    relay_t *r;
+    pthread_mutex_lock(&g_mu);
+    g_paused = paused != 0;
+    r = paused ? g_r : NULL;
+    if (r) g_r = NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (r) end_relay(r, "ended: the console is going to rest");
+}
+
+void stream_relay_shutdown(void) {
+    relay_t *r;
+    pthread_mutex_lock(&g_mu);
+    r = g_r;
+    g_r = NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (r) end_relay(r, "ended: the helper is exiting");
+}
+
+void stream_relay_test_ports(uint16_t http_port, uint16_t lane_port) {
+    g_http_port = http_port;
+    g_lane_port = lane_port;
+}
+
+void stream_relay_test_timing(unsigned wait_ms, unsigned grace_ms, unsigned lane_io_ms) {
+    g_wait_ms = wait_ms ? wait_ms : WAIT_MS_DEFAULT;
+    g_grace_ms = grace_ms ? grace_ms : GRACE_MS_DEFAULT;
+    g_lane_io_ms = lane_io_ms ? lane_io_ms : LANE_IO_MS_DEFAULT;
+}

@@ -541,8 +541,23 @@ fn loopback_port_free(port: u16) -> bool {
     use std::net::{Ipv4Addr, TcpListener};
     // Separate statements: each listener must be gone before the next bind.
     let loopback = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
-    let every_interface = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();
-    loopback && every_interface
+    if !loopback {
+        return false;
+    }
+    #[cfg(test)]
+    if !any_address_tests() {
+        // A test on a Mac outside CI: a listener on every interface would make the firewall ask
+        // about this test build. The loopback answer stands in.
+        return true;
+    }
+    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+}
+
+/// Tests that listen on every interface run on Linux, Windows and in CI, and skip on a Mac
+/// otherwise: there the firewall asks about each new build of the test program.
+#[cfg(test)]
+fn any_address_tests() -> bool {
+    !cfg!(target_os = "macos") || std::env::var_os("CI").is_some()
 }
 
 /// Ask the OS for a free loopback port (bind :0, read the assigned
@@ -1889,6 +1904,10 @@ mod reaper_tests {
 
     #[test]
     fn a_port_held_on_any_address_the_engine_uses_counts_as_taken() {
+        // Listens on every interface: runs in CI or off a Mac (there the firewall would ask).
+        if !any_address_tests() {
+            return;
+        }
         // A Docker engine listens on every interface: the app must move, not fail to bind.
         let every = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
         let port = every.local_addr().unwrap().port();

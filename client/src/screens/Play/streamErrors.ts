@@ -6,8 +6,40 @@ import type { useTr } from "../../state/lang";
 
 type Tr = ReturnType<typeof useTr>;
 
-/** The plain-English line for an error from the engine or the decoder. */
-export function streamErrorMessage(tr: Tr, e: StreamError): string {
+/** The line for a takeover by the stream's own PS5 user (#1041): only when the engine saw that user
+ *  in front on the PS5 right after the end; null otherwise. `userName`: that user's name, when the
+ *  pairing has one. */
+export function sameUserEndMessage(tr: Tr, e: StreamError, userName?: string | null): string | null {
+  if (e.code !== "console_ended" || e.guestPicked || !e.sameUser) return null;
+  const user = userName?.trim();
+  if (e.sameUser === "picked")
+    return user
+      ? tr(
+          "rp_err_same_user_picked",
+          { user },
+          `${user} was picked on the PS5, the same user this stream uses, so the PS5 ended it. To play on the PS5 while streaming, stream as a second PS5 user.`,
+        )
+      : tr(
+          "rp_err_same_user_picked_anon",
+          undefined,
+          "The user this stream uses was picked on the PS5, so the PS5 ended it. To play on the PS5 while streaming, stream as a second PS5 user.",
+        );
+  return user
+    ? tr(
+        "rp_err_same_user_in_front",
+        { user },
+        `The PS5 ended the stream. ${user}, the user this stream uses, is the user in use on the PS5 now: picking ${user} on a controller at the PS5 ends the stream. To play on the PS5 while streaming, stream as a second PS5 user.`,
+      )
+    : tr(
+        "rp_err_same_user_in_front_anon",
+        undefined,
+        "The PS5 ended the stream. The user this stream uses is the user in use on the PS5 now: picking that user on a controller at the PS5 ends the stream. To play on the PS5 while streaming, stream as a second PS5 user.",
+      );
+}
+
+/** The plain-English line for an error from the engine or the decoder. `userName`: the name of the
+ *  PS5 user the stream played as, when known (the takeover message names it). */
+export function streamErrorMessage(tr: Tr, e: StreamError, userName?: string | null): string {
   switch (e.code) {
     case "busy":
       return tr(
@@ -37,6 +69,8 @@ export function streamErrorMessage(tr: Tr, e: StreamError): string {
           { n: e.guestPicked },
           `Player ${e.guestPicked} picked your PS5 user on the TV, so the PS5 ended your stream. Press Start to play again.`,
         );
+      // The stream's own user is in use on the PS5 now (#1041).
+      if (e.sameUser) return sameUserEndMessage(tr, e, userName) ?? streamErrorMessage(tr, { ...e, sameUser: undefined });
       // Sony's words for a session taken over (#769): a controller at the PS5, another device,
       // or the console turned off. Said plainly instead of as a server error.
       if (/^\s*server shutting down\s*$/i.test(e.detail ?? ""))
@@ -66,6 +100,13 @@ export function streamErrorMessage(tr: Tr, e: StreamError): string {
         "rp_err_keys2",
         undefined,
         "The PS5 did not accept this app's pairing. Pair again: Play › Set up › Pair.",
+      );
+    case "pairing_unknown":
+      // The PS5 forgot this app's registration: reset, or devices removed on it (#1009).
+      return tr(
+        "rp_err_pairing_unknown",
+        undefined,
+        "This PS5 doesn't recognise this pairing any more (for example after a reset or after removing devices on the PS5). Pair again: Play › Set up.",
       );
     case "refused":
       return tr(

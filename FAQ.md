@@ -1793,6 +1793,31 @@ listed here.
   console network as before. It is experimental: it hasn't been tried with every adapter or PS5,
   so use it at your own risk.
 
+**Q: Uploads through the adapter are slower than I hoped. What can I try?**
+
+1. **Large packets.** Turn on **Large packets** in Settings › This PS5 › USB Ethernet adapter, and
+   set the computer's network adapter to large packets too. On Windows: Device Manager › Network
+   adapters › your adapter › Properties › Advanced › **Jumbo Packet** › **9014 Bytes** (some
+   adapters call it "Jumbo Frame" or "9KB MTU"). A switch between them must allow jumbo frames
+   too. If the Settings card says *Your computer is sending small packets*, the computer's side is
+   not set yet; if it already is, set **Large Send Offload v2 (IPv4)** to **Disabled** on the same
+   Advanced tab and try again.
+2. **Speed tuning (experimental).** Under the Large packets switch:
+   - **USB transfer size**: 96 KiB or 128 KiB moves more data per USB transfer. Try 128 KiB
+     first.
+   - **Large packet size**: 16K, for 5G and 10G adapters, when your computer's adapter and switch
+     allow 16K frames (Jumbo Packet "16K" or "16348 Bytes"). A computer left at 9014 still
+     works, at 9014.
+   - **Previous receive method**: turns off the new way of receiving and goes back to how it
+     worked up to 13.0.19. Use it if the adapter becomes unstable after updating.
+   Each change restarts the adapter's connection, so change them between uploads.
+3. **Send a bug report** after one large upload (10 GB or more) through the adapter: it records
+   where the time went (USB, the PS5's network stack, the hand-off to the helper), the packet
+   size your computer used and which settings were in use.
+
+The PS5's internal storage writes more slowly than a fast M.2 drive, so at the highest speeds an
+upload to an M.2 drive can be faster than one to the internal storage.
+
 ---
 
 # Files and games
@@ -3344,27 +3369,32 @@ no keys or controller presses while you type. It is experimental.
 **Q: A game says Remote Play isn't available, or the picture goes black.**
 Some games and apps forbid Remote Play: the stream is refused when they start, a "can't be streamed" notice appears during the stream, or the picture turns black. That is the game's own setting, not a fault in the app. **Remote Play Unlock** (by earthonion) patches the PS5's Remote Play service so those games stream: open **Payloads**, find Remote Play Unlock and load it; the PS5 shows "Remote Play prohibition patch applied". It works on firmware 3.20, 10.01, 12.00, 12.70 and 13.60 and refuses others by itself. The patch lives in memory only, so load it again after every reboot (it is not needed per game); to have it loaded each boot, add it to your autoloader (in Payload Manager, **Load at boot**). It runs once and exits, so it never shows as running. A black picture with every game is something else: see "What is Hush, and why does Play ask to pause it?"
 
-**Q: Can I play on the PS5 itself while Play (Remote Play) runs, for example to stream it?**
-Not as the same user. When a controller connected to the PS5 is used while Remote Play runs, the
-PS5 ends the stream, and Play says: "The PS5 ended the stream because something else took it
-over: a controller at the console was used, another device started Remote Play, or the PS5 was
-turned off. Press Start to play here again." That is the PS5's own rule; the app can't turn it
-off.
+**Q: Can I play on the PS5 itself while Play (Remote Play) runs, for example to Go live or host a Play Room?**
+Yes, with a second PS5 user. A pairing in PS5Upload belongs to **one PS5 user**, and Play always
+streams as the user it was paired as: Play shows it under Start as **Streams as**. When a
+controller at the PS5 picks that same user, the PS5 ends the stream (its own rule; the app can't
+turn it off). So the stream runs as a second user, and you play on the couch as your main user
+with your saves.
 
-A way players use, if you have a second user on the PS5 (an extra account, signed in to PSN and
-with Remote Play allowed, like the first):
+Set it up once:
 
-1. Sign in to the PS5 as the second user and start Play from PS5Upload as that user.
-2. Turn on the controller connected to the PS5. The PS5 asks who is using it: pick your main
-   user.
-3. Play on the PS5 with that controller as your main user. The stream keeps running.
+1. In **Play**, press **Stream as another user…** (or **Play › Set up › Add another PS5 user**).
+2. On the PS5, switch to the second user (an extra account, signed in, with Remote Play allowed
+   like the first). The guide sees the switch by itself when the helper runs.
+3. Press **Pair**. Your main user's pairing is kept, and Play now streams as the second user.
+   With more than one paired user, **Play as** next to Start picks which one.
 
-Don't use a controller at this computer or phone at the same time, and mute the TV or the stream
-if you hear the sound twice.
+Then each time:
 
-**Go live** works the same way: it sends the Remote Play stream to the site, so it is under the
-same rule. To stream while you play on the console, start Play as the second user as above, then
-press **Stream** › **Go live**.
+1. On **Play**, check that **Play as** (or **Streams as**) shows the second user, press
+   **Start**, and open your Play Room or **Stream** › **Go live**. Turn **Picture on this device**
+   off if you watch on the TV.
+2. Turn on the controller at the PS5. When it asks who is using it, pick **your main user**.
+
+If the PS5's user at the start is the same one the stream uses, the room and Go live panels say so
+before you pick at the couch. If the stream still ends, Play says whether the stream's own user was
+picked on the PS5. Don't use a controller at this computer or phone at the same time, and mute the
+TV or the stream if you hear the sound twice.
 
 **Q: I share the PS5Upload window on Discord, but my friends don't hear the game.**
 On Windows, the app's sound comes from a helper process that draws the app, not from the PS5Upload
@@ -3631,8 +3661,23 @@ graphics card.
   `mesa-va-drivers-freeworld` from RPM Fusion (Fedora's own `mesa-va-drivers` leaves H.264 and
   HEVC out), Intel `intel-media-driver`
 
-To check the driver itself, `vainfo` (package `libva-utils`) should list `VAProfileH264…` and
-`VAProfileHEVCMain` with `VAEntrypointVLD`. Restart the app after installing.
+To check the driver itself, `vainfo` (package `libva-utils`; on Debian, Ubuntu and Mint the
+package is called `vainfo`) should list `VAProfileH264…` and `VAProfileHEVCMain` with
+`VAEntrypointVLD`. Restart the app after installing.
+
+**Step by step on Ubuntu 24.04 / Linux Mint 22 with an AMD card** (an Intel card: replace
+`mesa-va-drivers` with `intel-media-va-driver`):
+1. `sudo apt install mesa-va-drivers gstreamer1.0-plugins-bad gstreamer1.0-tools vainfo`
+2. `vainfo` names the driver (`Mesa Gallium driver … radeonsi` for AMD) and lists
+   `VAProfileH264High : VAEntrypointVLD` and `VAProfileHEVCMain : VAEntrypointVLD`.
+3. `gst-inspect-1.0 vah264dec` and `gst-inspect-1.0 vah265dec` each print a page about the decoder
+   (from `gstreamer1.0-plugins-bad`). "No such element or plugin" means GStreamer's VA decoders
+   are missing or can't open the card. `gstreamer1.0-vaapi` (`vaapih264dec`) is not needed.
+4. In PS5Upload, Settings › Window › Graphics › **Hardware video decoding** must be on, then
+   restart the app.
+
+Both checks passing while Play still says the processor decodes means the app's own switch is off:
+the note over the picture then says so and opens Settings.
 
 **The `.zip` (AppImage).** Up to 13.0.7 its own copy of the graphics card's video library (libva)
 looked for drivers only where Ubuntu keeps them and could not load a driver made for a newer libva,
@@ -3643,7 +3688,18 @@ start it with `PS5UPLOAD_SYSTEM_LIBVA=0`.
 
 **Software on purpose.** Settings › Window › Graphics › Hardware video decoding off, Safe graphics
 mode, or a crash while the picture started (see "Pressing Play crashes the whole app on Linux")
-rank the graphics card's decoders out; the log line then shows `avdec_…`.
+rank the graphics card's decoders out; the log line then shows `avdec_…`. Since the release after 13.0.19, a crash
+while the picture starts on a computer whose graphics card has already shown pictures costs only
+that one launch: the next start uses the card again, and only a second crash in a row keeps it off
+(up to 13.0.19, one crash turned it off until you switched it back on). A bug report says
+`ranked_out_by_app: true` under `media.linux` when the app's own switch is why the card isn't used.
+
+**The window goes white during Play.** The window's page runs in a separate process
+(WebKitWebProcess); when it crashes or runs out of memory, the window used to stay white until the
+app was restarted. Since the release after 13.0.19 the app reloads the page by itself and writes why to its log
+("the window's web process ended: it crashed" or "it ran out of memory"). If it keeps happening,
+`journalctl --since "15 min ago" | grep -iE "webkit|ps5upload|oom|segfault"` right after shows
+the system's side; attach it with a bug report.
 
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a
@@ -3764,6 +3820,17 @@ the account (a new ID, another sign-in) in the original language again. The app 
 account ID and the account's active state; removing the user is the console's own doing. The app
 tells you when it sees this: Accounts and Play › Set up show a note when a user it set an ID for
 is no longer on the PS5, and say so when the PS5 did not keep the ID.
+
+**Q: Play says "This PS5 doesn't recognise this pairing any more" (HTTP 403 / 80108b26).**
+The PS5 forgot this app's pairing, but the app still has it saved. This happens after resetting
+the console (or restoring it), and after removing paired devices on the PS5 (Settings › System ›
+Remote Play). Devices paired after that can still work, so nothing is wrong with the PS5 itself.
+
+Press **Pair again** under the message: it opens **Play › Set up** for that console with the old
+pairing marked as no longer working, and the pair step opens. Turn Remote Play on again if the
+reset switched it off (the earlier steps say so), press **Pair** (or pair with the PIN shown on
+the PS5), then press Start. The app never deletes the saved keys by itself: a new pairing for the
+same PS5 user replaces them, and **Forget** under the pair step removes an old one.
 
 **Q: After signing in from Accounts, the PS5 asks to "Temporarily Disable PS5 Console
 Restrictions" before games open.**

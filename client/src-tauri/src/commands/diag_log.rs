@@ -178,6 +178,30 @@ pub async fn diag_log_append(app: AppHandle, lines: Vec<String>) -> Result<(), S
     .map_err(|e| format!("diag_log_append: {e}"))?
 }
 
+/// One line from the shell itself (not the page), written at once: for what happens when the
+/// page cannot log, such as its web process dying. Best effort.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn append_now(app: &AppHandle, level: &str, source: &str, message: &str) {
+    let line = serde_json::json!({
+        "ts": now_ms(),
+        "level": level,
+        "source": source,
+        "message": message,
+    })
+    .to_string();
+    let Ok(dir) = logs_dir(app) else {
+        return;
+    };
+    let path = dir.join(file_name_for(now_ms()));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
 /// Every retained line whose `ts` ≥ `since_ms` (unparseable lines kept).
 /// Read by the bug-report bundler.
 pub(crate) fn window_lines(dir: &Path, since_ms: u64) -> Vec<String> {

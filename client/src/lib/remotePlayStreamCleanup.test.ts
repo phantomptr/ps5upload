@@ -103,7 +103,10 @@ class FakeSocket {
   constructor(readonly url: string) {
     sockets.push(this);
   }
-  send() {}
+  sent: unknown[] = [];
+  send(m: unknown) {
+    this.sent.push(m);
+  }
   close() {
     this.readyState = 3;
     setTimeout(() => this.onclose?.(), 0);
@@ -320,6 +323,39 @@ describe("RemotePlayStream at its end", () => {
     const b = await opened();
     b.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "no session" }) });
     expect(b.errors[0].code).toBe("no_session");
+    b.s.stop();
+    await flush();
+  });
+
+  it("says the stream's own PS5 user is in use on the console, when the engine says (#1041)", async () => {
+    const a = await opened();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Server shutting down", same_user: "picked" }) });
+    expect(a.errors).toEqual([{ code: "console_ended", detail: "Server shutting down", sameUser: "picked" }]);
+    a.s.stop();
+    await flush();
+    // A word the page doesn't know (a newer engine): nothing claimed.
+    const b = await opened();
+    b.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Server shutting down", same_user: "maybe" }) });
+    expect(b.errors).toEqual([{ code: "console_ended", detail: "Server shutting down" }]);
+    b.s.stop();
+    await flush();
+    // A Play Together player explains it: that wins.
+    const c = await opened();
+    c.ws.onmessage?.({
+      data: JSON.stringify({ stage: "ended", reason: "Server shutting down", guest_picked: 2, same_user: "in_front" }),
+    });
+    expect(c.errors).toEqual([{ code: "console_ended", detail: "Server shutting down", guestPicked: 2 }]);
+    c.s.stop();
+    await flush();
+  });
+
+  it("sends the paired user's account with the start only when it is known (#1041)", async () => {
+    const a = await opened({ ...options(), accountId: "AAAAAAAAAAE=" });
+    expect(JSON.parse(a.ws.sent[0] as string).account_id).toBe("AAAAAAAAAAE=");
+    a.s.stop();
+    await flush();
+    const b = await opened();
+    expect("account_id" in JSON.parse(b.ws.sent[0] as string)).toBe(false);
     b.s.stop();
     await flush();
   });

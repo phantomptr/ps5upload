@@ -19,6 +19,8 @@ fn the_engine_exits_when_its_parent_dies_and_stderr_is_gone() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ps5upload-engine"))
         .env("PS5UPLOAD_PARENT_WATCH", "1")
         .env("PS5UPLOAD_ENGINE_PORT", free_port().to_string())
+        // This computer only: no firewall prompt for the test build, no play discovery socket.
+        .env("PS5UPLOAD_BIND_LOOPBACK", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

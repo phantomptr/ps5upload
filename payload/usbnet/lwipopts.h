@@ -77,7 +77,11 @@ extern unsigned char *usbn_net_heap;
  * it needs (one for a 1514-byte frame, six for a 9014-byte one), so the pool is the same 4096
  * buffers (6.5 MB, static) either way and holds about 680 large frames. Sent data is in the 16 MiB
  * heap as before, bounded by TCP_SND_BUF per connection. */
-#define TCP_MSS 8960
+/* #986: 16322 is what the 16K choice (frame.h HUGE_MTU) carries; with 1500 or 9000 lwIP still
+ * offers and uses 1460 or 8960, the interface's MTU less 40, exactly as before. */
+#define TCP_MSS (16362 - 40)
+/* The large-frame pool's buffers are custom pbufs (net.c; #986). */
+#define LWIP_SUPPORT_CUSTOM_PBUF 1
 /* One place in lwIP takes the other end's segment size with only TCP_MSS as its limit, not the
  * MTU: tcp_parseopt, which also runs for a SYN that arrives a second time on a connection being
  * opened (the first SYN goes through tcp_eff_send_mss, a repeated one does not). With the ceiling

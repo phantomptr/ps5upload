@@ -191,6 +191,11 @@ struct StartReq {
     /// (a page that does not know, a reload): what the session has now.
     #[serde(default)]
     picture: Option<bool>,
+    /// The PSN account id (base64) of the PS5 user this pairing is for, when the page knows it:
+    /// compared with the user in front on the PS5 (rp_user_watch.rs, #1041). Absent (an older page,
+    /// a restart): the engine's own list of paired users is asked.
+    #[serde(default)]
+    account_id: Option<String>,
 }
 
 impl StartReq {
@@ -917,6 +922,8 @@ pub(crate) fn restart_for_friends(console: &str) -> Result<u64, &'static str> {
         "fps": last.fps,
         "bitrate_kbps": last.bitrate_kbps,
         "codec": last.codec,
+        // The paired user's account, for the PS5 user watch (#1041).
+        "account_id": crate::consoles_api::account_by_regist(&host, &last.regist_hex),
     }))
     .map_err(|_| "bad_start")?;
     let mut g = LIVE.lock().map_err(|_| "lock")?;
@@ -1963,7 +1970,13 @@ impl StreamSink for Sink {
                 if let Ok(mut g) = self.live.stats.lock() {
                     *g = Some(st.clone());
                 }
-                serde_json::json!({"stage": "stats", "stats": st})
+                let mut v = serde_json::json!({"stage": "stats", "stats": st});
+                // The user in front on the PS5 when the stream started is the one it plays as:
+                // Play warns before that user is picked on the couch (#1041).
+                if crate::rp_user_watch::same_at_start(&self.live.host) == Some(true) {
+                    v["same_user_in_front"] = true.into();
+                }
+                v
             }
             Progress::Nonce => serde_json::json!({"stage": "nonce", "ms": ms}),
             Progress::SessionId => serde_json::json!({"stage": "session", "ms": ms}),
@@ -2260,6 +2273,17 @@ fn slot_held_value(
     })
 }
 
+/// Session-init refusal reasons that mean the console does not recognise this app's
+/// registration: 80108b26 (seen after a PS5 reset, #1009) and 80108b02 (the registered
+/// account is not known to the console).
+const PAIRING_UNKNOWN_REASONS: [&str; 2] = ["80108b26", "80108b02"];
+
+/// The console refused session init because it no longer recognises the saved pairing.
+fn pairing_unknown(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("session init refused") && PAIRING_UNKNOWN_REASONS.iter().any(|r| t.contains(r))
+}
+
 /// An error as the player shows it: a stable `code` to pick the plain-English
 /// message from, plus the raw text for the details line.
 fn error_status(e: &anyhow::Error) -> serde_json::Value {
@@ -2273,7 +2297,10 @@ fn error_status(e: &anyhow::Error) -> serde_json::Value {
         None if text.contains("refused the control session") => ("keys", None),
         // Session init answers 80108b12 while the console's own Remote Play switch is off.
         None if text.contains("80108b12") => ("rp_off", None),
-        // Any other refusal at session init: a code nobody has explained yet (80108b26, …).
+        // The console no longer knows this app's pairing: after a reset, or after its devices
+        // were removed on the PS5 (#1009). The saved keys are kept; the user pairs again.
+        None if pairing_unknown(&text) => ("pairing_unknown", None),
+        // Any other refusal at session init: a code nobody has explained yet.
         None if text.contains("session init refused") => ("refused", None),
         None if text.contains("did not wake") => ("wake_failed", None),
         None if text.contains(PASSCODE_CANCELLED) => ("passcode_cancelled", None),
@@ -2475,7 +2502,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
     );
     // Who is signed in on the PS5 now and while it runs (#1041): one line at the start, one per
     // change, one at the end.
-    crate::rp_user_watch::begin(&start.host, &creds.regist_key);
+    crate::rp_user_watch::begin(&start.host, &creds.regist_key, start.account_id.clone());
     if let Ok(mut g) = SESSIONS.lock() {
         if g.len() >= KEPT_SESSIONS {
             g.pop_front();
@@ -2576,6 +2603,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
         // host gone.
         let mut end = end;
         note_guest_pick(&l.host, &mut end);
+        note_same_user(&l.host, &mut end, crate::rp_user_watch::end_verdict);
         // A session that reached the console holds its slot for a while after: remembered, so a
         // start refused meanwhile is told apart from another device's session. Only a session
         // that got as far as the console's slot: an end, or one lost mid-stream (an unreachable
@@ -2626,6 +2654,22 @@ fn note_guest_pick(host: &str, end: &mut serde_json::Value) {
     if end["stage"] == "ended" && end["reason"] == TAKEN_OVER {
         if let Some(n) = crate::join::guest_took_host(host) {
             end["guest_picked"] = n.into();
+        }
+    }
+}
+
+/// A session `host` ended as taken over ([`TAKEN_OVER`]) with no Play Together guest to name: when
+/// the PS5's user in front is the stream's own, the end says so (`same_user`: `picked` or
+/// `in_front`), and the page explains that a second PS5 user is the way to play on the couch
+/// (#1041). `verdict` reads the console (rp_user_watch::end_verdict); only called for that end.
+fn note_same_user(
+    host: &str,
+    end: &mut serde_json::Value,
+    verdict: impl FnOnce(&str) -> Option<crate::rp_user_watch::SameUser>,
+) {
+    if end["stage"] == "ended" && end["reason"] == TAKEN_OVER && end["guest_picked"].is_null() {
+        if let Some(v) = verdict(host) {
+            end["same_user"] = v.word().into();
         }
     }
 }
@@ -2734,6 +2778,18 @@ async fn session(mut socket: WebSocket) {
                     return;
                 }
             };
+            // The account this pairing is for, from the engine's list when the page did not say
+            // (#1041). Before LIVE is taken: the list has locks of its own.
+            if start
+                .account_id
+                .as_deref()
+                .is_none_or(|a| a.trim().is_empty())
+            {
+                start.account_id = crate::consoles_api::account_by_regist(
+                    &crate::vinput_api::host_key(&start.host),
+                    &start.regist_key,
+                );
+            }
             // Two pages starting at once: the second joins the first.
             let joined = {
                 let Ok(mut g) = LIVE.lock() else {
@@ -3674,6 +3730,47 @@ mod tests {
         crate::join::test_close_party(host);
     }
 
+    /// A takeover with no guest picking asks who is in front; any other end, or one a guest
+    /// explains, does not ask at all.
+    #[test]
+    fn a_takeover_names_the_streams_own_user_when_it_is_in_front() {
+        use crate::rp_user_watch::SameUser;
+        let host = "10.0.77.10";
+        let ended = |reason: &str| serde_json::json!({"stage": "ended", "reason": reason});
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| Some(SameUser::Picked));
+        assert_eq!(e["same_user"], "picked");
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| Some(SameUser::InFront));
+        assert_eq!(e["same_user"], "in_front");
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| None);
+        assert!(e["same_user"].is_null(), "another user in front: nothing");
+        let mut other = ended("Remote Play ended");
+        note_same_user(host, &mut other, |_| panic!("asked for another end"));
+        assert!(other["same_user"].is_null());
+        let mut guest = ended(TAKEN_OVER);
+        guest["guest_picked"] = 2.into();
+        note_same_user(host, &mut guest, |_| {
+            panic!("asked although a guest explains it")
+        });
+        assert!(guest["same_user"].is_null());
+        let mut err = serde_json::json!({"stage": "error", "reason": TAKEN_OVER});
+        note_same_user(host, &mut err, |_| panic!("asked for an error"));
+    }
+
+    #[test]
+    fn the_start_carries_the_paired_account_when_the_page_sends_it() {
+        let s: StartReq = serde_json::from_str(
+            r#"{"host":"h","regist_key":"","rp_key":"","account_id":"AAAAAAAAAAE="}"#,
+        )
+        .unwrap();
+        assert_eq!(s.account_id.as_deref(), Some("AAAAAAAAAAE="));
+        let s: StartReq =
+            serde_json::from_str(r#"{"host":"h","regist_key":"","rp_key":""}"#).unwrap();
+        assert_eq!(s.account_id, None);
+    }
+
     #[test]
     fn the_start_and_later_messages_read_the_picture_switch() {
         let m: ClientMsg = serde_json::from_str(r#"{"picture":false}"#).unwrap();
@@ -4551,8 +4648,23 @@ mod tests {
     fn remote_play_switched_off_has_its_own_code() {
         let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
         assert_eq!(error_status(&e)["code"], "rp_off");
-        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b26");
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b99");
         assert_eq!(error_status(&e)["code"], "refused");
+    }
+
+    #[test]
+    fn a_pairing_the_console_forgot_has_its_own_code() {
+        // #1009: after a PS5 reset, session init answers 403 with 80108b26.
+        for reason in ["80108b26", "80108B26", "80108b02"] {
+            let e = anyhow::anyhow!("session init refused (HTTP 403): {reason}");
+            assert_eq!(error_status(&e)["code"], "pairing_unknown", "{reason}");
+        }
+        // The same numbers outside session init (a pairing attempt) are not this.
+        let e = anyhow::anyhow!("registration failed (HTTP 403): x (reason 80108b02)");
+        assert_ne!(error_status(&e)["code"], "pairing_unknown");
+        // Other refusals stay as they were.
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
+        assert_eq!(error_status(&e)["code"], "rp_off");
     }
 
     #[test]

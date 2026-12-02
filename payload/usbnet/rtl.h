@@ -18,7 +18,7 @@ enum rtl_result {
     RTL_OK = 0, RTL_EINVAL = -1, RTL_ETRUNC = -2,
     RTL_EFORMAT = -3, RTL_ENOSPC = -4, RTL_EUNSUPPORTED = -5
 };
-#define RTL_MAX_FRAME 9216u /* Ethernet bytes, excluding FCS. */
+#define RTL_MAX_FRAME 16384u /* Ethernet bytes, excluding FCS: the chips' 16 KiB receive size (frame.h HUGE_FRAME). */
 struct rtl_frame { const uint8_t *data; size_t len; };
 struct rtl_frame_view {
     const uint8_t *data; size_t len; /* borrowed until input buffer changes */

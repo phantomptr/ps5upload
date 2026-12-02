@@ -5,7 +5,9 @@
  * address never reaches (that address is lwIP's), so each port here listens on lwIP and joins every
  * connection to the same port on 127.0.0.1. TCP only.
  *
- * Only PS5Upload's own ports: AVA1 (USBNET_AVA1_PORT) always, Minion (USBNET_MINION_PORT) while
+ * Only PS5Upload's own ports: AVA1 (USBNET_AVA1_PORT) and Stream & Install's relay lane
+ * (USBNET_RELAY_PORT, the helper's stream_relay.h; it answers only while a relay runs) always,
+ * Minion (USBNET_MINION_PORT) while
  * fwd_set_minion(1) (the helper says Minion's LAN access is on). A Minion connection starts with a
  * PROXY v1 line naming the client (usbnet_proto.h), so Minion never takes a LAN client for the
  * console's own browser. Nothing here logs an address. */
@@ -15,7 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FWD_RULES 2
+#define FWD_RULES 3
 
 struct fwd_status {
     uint16_t port;

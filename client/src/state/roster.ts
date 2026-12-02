@@ -131,6 +131,9 @@ interface RosterState {
   setActive: (id: string) => void;
   add: (input: { name: string; host: string }) => string;
   remove: (id: string) => void;
+  /** Give a console a new name: trimmed and cut to CONSOLE_NAME_MAX; an empty name brings back the
+   *  default one ("PS5 (address)"). Saved like every roster change, so it reaches the engine's
+   *  console list and every device that shares it (state/rosterShare.ts). */
   rename: (id: string, name: string) => void;
   updateHost: (id: string, host: string) => void;
   setNotes: (id: string, notes: string) => void;
@@ -221,6 +224,22 @@ export function reorderProfiles(
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+/** The longest name a console takes (characters): the tab and the picker cut a long one anyway,
+ *  and a pasted paragraph would make every place that shows it unreadable. */
+export const CONSOLE_NAME_MAX = 64;
+
+/** The name a console gets when it has none of its own. */
+export function defaultConsoleName(host: string): string {
+  return `PS5 (${host})`;
+}
+
+/** What a typed name saves as: trimmed, at most CONSOLE_NAME_MAX characters (a character is not
+ *  cut in half), and the default name when nothing is left (#1061). */
+export function consoleName(typed: string, host: string): string {
+  const cut = Array.from(typed.trim()).slice(0, CONSOLE_NAME_MAX).join("").trim();
+  return cut || defaultConsoleName(host);
 }
 
 function persist(profiles: PS5Profile[], active_id: string | null) {
@@ -350,7 +369,7 @@ export const useRosterStore = create<RosterState>((set, get) => ({
     const id = genId();
     const profile: PS5Profile = {
       id,
-      name: name.trim() || `PS5 (${host.trim()})`,
+      name: name.trim() || defaultConsoleName(host.trim()),
       host: host.trim(),
       last_seen_at: null,
       last_seen_kernel: null,
@@ -420,9 +439,11 @@ export const useRosterStore = create<RosterState>((set, get) => ({
     persist(next, next_active);
   },
   rename: (id, name) => {
-    const next = get().profiles.map((p) =>
-      p.id === id ? { ...p, name: name.trim() || p.name } : p,
-    );
+    const current = get().profiles.find((p) => p.id === id);
+    if (!current) return;
+    const wanted = consoleName(name, current.host);
+    if (wanted === current.name) return;
+    const next = get().profiles.map((p) => (p.id === id ? { ...p, name: wanted } : p));
     set({ profiles: next });
     persist(next, get().active_id);
   },

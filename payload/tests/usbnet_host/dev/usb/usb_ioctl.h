@@ -42,6 +42,9 @@ struct usb_fs_start {
 struct usb_fs_complete {
     uint8_t ep_index;
 };
+struct usb_fs_close {
+    uint8_t ep_index;
+};
 #define USB_FS_FLAG_SINGLE_SHORT_OK 0x01
 #define USB_FS_FLAG_CLEAR_STALL 0x08
 #define USB_FS_INIT 0x7501ul
@@ -49,5 +52,6 @@ struct usb_fs_complete {
 #define USB_FS_OPEN 0x7503ul
 #define USB_FS_START 0x7504ul
 #define USB_FS_COMPLETE 0x7505ul
+#define USB_FS_CLOSE 0x7506ul
 
 #endif

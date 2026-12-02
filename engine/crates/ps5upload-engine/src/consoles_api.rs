@@ -903,6 +903,25 @@ pub(crate) fn rp_keys_by_regist(host: &str, regist_key_hex: &str) -> Option<(Str
         .map(|u| (u.wake_regist_key, u.wake_rp_key))
 }
 
+/// The PSN account id (base64) of the user paired with `regist_key_hex` on `host`, when the
+/// engine's list has it: a stream compares it with the user in front on the PS5 (#1041).
+pub(crate) fn account_by_regist(host: &str, regist_key_hex: &str) -> Option<String> {
+    migrate();
+    let keys = lock_keys();
+    account_in(keys.get(host)?, regist_key_hex)
+}
+
+fn account_in(c: &Creds, regist_key_hex: &str) -> Option<String> {
+    users_of(c)
+        .into_iter()
+        .find(|u| {
+            u.wake_regist_key
+                .eq_ignore_ascii_case(regist_key_hex.trim())
+        })
+        .map(|u| u.account_id)
+        .filter(|a| !a.is_empty())
+}
+
 /// Who owns the console at `host`, as far as this engine knows: the first PS5 user paired for
 /// Remote Play here that has a name (the one who set this console up with PS5Upload). None when no
 /// paired user has a name.
@@ -1870,6 +1889,21 @@ mod tests {
         assert_eq!(users.len(), 2);
         assert_eq!(users[1].wake_regist_key, R3);
         assert_eq!(users[1].name, "Alice");
+    }
+
+    /// A stream compares the account of the user it plays as with the one in front (#1041): a
+    /// pairing from before users has none to give.
+    #[test]
+    fn a_pairing_names_its_account_when_it_has_one() {
+        let mut c = legacy();
+        assert_eq!(account_in(&c, R1), None, "an old pairing has no account");
+        add_pairing(&mut c, user("QUFBQUFBQUI=", "Alice", R2, K2));
+        assert_eq!(
+            account_in(&c, &R2.to_ascii_uppercase()).as_deref(),
+            Some("QUFBQUFBQUI=")
+        );
+        assert_eq!(account_in(&c, R1), None);
+        assert_eq!(account_in(&c, R3), None, "keys not paired here");
     }
 
     #[test]

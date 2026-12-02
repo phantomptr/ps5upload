@@ -13,8 +13,10 @@ import {
   cardAction,
   DEFAULT_QUERY,
   expectedFor,
-  filtered,
+  filterCount,
   hiddenBy,
+  privateQueryString,
+  privateSummary,
   keepUnchanged,
   olderVersion,
   refineOrder,
@@ -29,7 +31,9 @@ import {
   type RoomList,
   type RoomQuery,
   type RoomSort,
+  type RoomsTabId,
 } from "../lib/room/rooms";
+import { saveRoomsTab, savedRoomsTab } from "../lib/room/roomsTab";
 import type { NetTier } from "../lib/room/netWhy";
 import { minutesSince, missRetryDelayMs, refreshDelayMs } from "../lib/room/refresh";
 import { artImage, roomArt } from "../lib/room/roomArt";
@@ -37,8 +41,9 @@ import { useLockPageScroll } from "../lib/pageFill";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useDocumentVisible } from "../lib/visibility";
 import { useTr } from "../state/lang";
-import { LockedRoomView, RoomCardView, cardActionText } from "./RoomCardView";
+import { RoomCardView, cardActionText } from "./RoomCardView";
 import { RoomDetails } from "./RoomDetails";
+import { RoomsPrivate } from "./RoomsPrivate";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -131,6 +136,9 @@ export function RoomsBrowserCore({
   testId?: string;
 }) {
   const tr = useTr();
+  // Public (the rooms one can ask to join) or Private (the private games running), remembered
+  // on this device.
+  const [tab, setTab] = useState<RoomsTabId>(savedRoomsTab);
   const [q, setQ] = useState<RoomQuery>(() => ({ ...DEFAULT_QUERY, sort: savedSort(), me }));
   const [list, setList] = useState<RoomList | HubMiss | null>(null);
   // What stood behind the last "unreachable" (shown under it, with a short code for a screenshot).
@@ -157,7 +165,8 @@ export function RoomsBrowserCore({
       if (!source) return;
       const n = ++seq.current;
       setBusy(true);
-      const { list: r, fail: why } = await fetchRoomsWhy(source, query);
+      // The Private tab asks for the locked summaries alone (its own query, no filters).
+      const { list: r, fail: why } = await fetchRoomsWhy(source, tab === "private" ? privateQueryString(query.page) : query);
       if (n !== seq.current) return;
       setFail(why);
       setBusy(false);
@@ -171,7 +180,7 @@ export function RoomsBrowserCore({
         // A refresh keeps the cards that did not change as they were: only the others draw again.
         setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : keepUnchanged(old, r.rooms)));
         setLockedPages((old) => (more ? [...old, ...r.locked.filter((l) => !old.some((o) => o.lid === l.lid))] : r.locked));
-        const ids = r.rooms.map((c) => c.art).filter(Boolean);
+        const ids = tab === "private" ? [] : r.rooms.map((c) => c.art).filter(Boolean);
         if (ids.length) {
           void roomArt.load(source, ids).then((found) => {
             setArt((old) => (Object.keys(found).every((id) => old[id] === found[id]) ? old : { ...old, ...found }));
@@ -179,12 +188,28 @@ export function RoomsBrowserCore({
         }
       }
     },
-    [source],
+    [source, tab],
   );
   useEffect(() => {
     void load(q, q.page > 0);
   }, [q, load]);
   const set = (p: Partial<RoomQuery>) => setQ((old) => ({ ...old, ...p, page: 0 }));
+  const pickTab = (t: RoomsTabId) => {
+    if (t === tab) return;
+    saveRoomsTab(t);
+    // The other tab's list from its first page: nothing of this one's stays on show, and an
+    // answer still on its way for this one is dropped.
+    seq.current++;
+    setBusy(false);
+    setList(null);
+    setFail(null);
+    setPages([]);
+    setLockedPages([]);
+    setReadAt(0);
+    setFails(0);
+    setQ((old) => ({ ...old, page: 0 }));
+    setTab(t);
+  };
 
   // Refresh by hand: the icon turns long enough to be seen even when the answer is instant.
   const [spin, setSpin] = useState(false);
@@ -250,7 +275,8 @@ export function RoomsBrowserCore({
     exp,
     focus != null,
   );
-  const locked = useMemo(() => visibleLocked(lockedPages, q, friendLids), [lockedPages, q, friendLids]);
+  const locked = useMemo(() => (tab === "private" ? visibleLocked(lockedPages, friendLids) : []), [tab, lockedPages, friendLids]);
+  const nFilters = filterCount(q);
   const meta = typeof list === "object" && list ? list : null;
   const minProto = meta?.proto.min;
   const newer = meta?.appLatest && olderVersion(version, meta.appLatest) ? meta.appLatest : null;
@@ -295,112 +321,32 @@ export function RoomsBrowserCore({
           : "border border-[var(--color-border)]"
     }`;
 
-  return (
-    <section className="space-y-3" data-testid={testId}>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative min-w-[10rem] flex-1">
-          <Search size={14} className={`absolute start-2.5 top-1/2 -translate-y-1/2 ${muted}`} aria-hidden />
-          <input
-            value={q.game}
-            onChange={(e) => set({ game: e.target.value })}
-            placeholder={tr("rooms_search_game", undefined, "Search a game…")}
-            aria-label={tr("rooms_search_game", undefined, "Search a game…")}
-            className={`${field} w-full ps-8`}
-            data-testid={`${testId}-search`}
-          />
-        </label>
-        <select
-          value={q.sort}
-          onChange={(e) => {
-            safeSetItem(SORT_KEY, e.target.value);
-            set({ sort: e.target.value as RoomSort });
-          }}
-          aria-label={tr("rooms_sort", undefined, "Sort")}
-          className={field}
-          data-testid={`${testId}-sort`}
-        >
-          {ROOM_SORTS.map((s) => (
-            <option key={s} value={s}>
-              {sortLabel(tr, s)}
-            </option>
-          ))}
-        </select>
-        {onCode && codeChip && (
-          <button type="button" className={chip(false)} onClick={onCode} data-testid={`${testId}-code`}>
-            {tr("rooms_code_link", undefined, "Join with a code/link")}
-          </button>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5" data-testid={`${testId}-filters`}>
-        <button type="button" className={chip(q.free)} aria-pressed={q.free} onClick={() => set({ free: !q.free })}>
-          {tr("rooms_sort_space", undefined, "Has space")}
-        </button>
-        <button type="button" className={chip(q.nopw)} aria-pressed={q.nopw} onClick={() => set({ nopw: !q.nopw })}>
-          {tr("rooms_no_password", undefined, "No password")}
-        </button>
-        <button type="button" className={chip(q.compatible)} aria-pressed={q.compatible} onClick={() => set({ compatible: !q.compatible })}>
-          {tr("rooms_compatible", undefined, "Works with my version")}
-        </button>
-        {(myNet === "strict" || q.open) && (
-          <button
-            type="button"
-            className={chip(q.open)}
-            aria-pressed={q.open}
-            title={tr("rooms_my_connection_hint", undefined, "Your router is strict. This shows only hosts with an open port, which you can connect to.")}
-            onClick={() => set({ open: !q.open })}
-            data-testid={`${testId}-my-connection`}
-          >
-            {tr("rooms_my_connection", undefined, "Works with my connection")}
-          </button>
-        )}
-        <button type="button" className={chip(q.near)} aria-pressed={q.near} disabled={!me} onClick={() => set({ near: !q.near })}>
-          {tr("rooms_near_me", undefined, "Near me")}
-        </button>
-        <button type="button" className={chip(q.watch)} aria-pressed={q.watch} onClick={() => set({ watch: !q.watch })} data-testid={`${testId}-can-watch`}>
-          {tr("rooms_can_watch", undefined, "Can watch")}
-        </button>
-        <button
-          type="button"
-          className={chip(q.showPrivate)}
-          aria-pressed={q.showPrivate}
-          onClick={() => set({ showPrivate: !q.showPrivate })}
-          data-testid={`${testId}-show-private`}
-        >
-          {tr("rooms_show_private", undefined, "Show private rooms")}
-        </button>
-        <select
-          value={q.lang ?? ""}
-          onChange={(e) => set({ lang: e.target.value || null })}
-          aria-label={tr("room_language", undefined, "Language")}
-          className={`${field} py-1 text-xs`}
-          data-testid={`${testId}-lang`}
-        >
-          <option value="">{tr("rooms_any_language", undefined, "Any language")}</option>
-          {LANGUAGE_LIST.map((l) => (
-            <option key={l.code} value={l.code}>
-              {l.label}
-            </option>
-          ))}
-        </select>
-        {filtered(q) && (
-          <button type="button" className={`text-xs underline ${muted}`} onClick={() => setQ({ ...DEFAULT_QUERY, sort: q.sort, me })} data-testid={`${testId}-clear`}>
-            {tr("rooms_clear_filters", undefined, "Clear filters")}
-          </button>
-        )}
-      </div>
-      {newer && (
-        <p className={`text-xs ${muted}`} data-testid={`${testId}-newer`}>
-          {tr("rooms_newer_app", undefined, "A newer PS5Upload is available")} ({newer})
-        </p>
-      )}
+  const tabButton = (t: RoomsTabId, label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === t}
+      className={`min-h-11 flex-1 rounded-full px-4 text-sm font-medium sm:flex-none ${
+        tab === t ? (dark ? "bg-white text-black" : "bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]") : dark ? "bg-white/10" : "border border-[var(--color-border)]"
+      }`}
+      onClick={() => pickTab(t)}
+      data-testid={`${testId}-tab-${t}`}
+    >
+      {label}
+    </button>
+  );
+  const clear = () => setQ({ ...DEFAULT_QUERY, sort: q.sort, me });
 
-      {groups}
-
-      {/* Refresh where the list is: a button with its name, big enough for a thumb, and how old
-          the list is. A page saved to a phone's Home Screen has no browser reload. */}
+  // Refresh where the list is: a button with its name, big enough for a thumb, and how old the
+  // list is (a page saved to a phone's Home Screen has no browser reload); then loading and
+  // "can't reach". The same row on both tabs.
+  const status = (
+    <>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">{tr("rooms_public", undefined, "Public rooms")}</h3>
+          <h3 className="text-sm font-semibold" data-testid={`${testId}-heading`}>
+            {tab === "private" ? tr("rooms_private_heading", undefined, "Private rooms") : tr("rooms_public", undefined, "Public rooms")}
+          </h3>
           {ago != null && (
             <p className={`text-xs ${muted}`} data-testid={`${testId}-updated`}>
               {ago === 0 ? tr("rooms_updated_now", undefined, "Updated just now") : tr("rooms_updated_min", { n: ago }, `Updated ${ago} min ago`)}
@@ -440,68 +386,193 @@ export function RoomsBrowserCore({
           )}
         </div>
       )}
-      {meta && cards.length === 0 && locked.length === 0 && (
-        <div className="space-y-2" data-testid={`${testId}-empty`}>
-          {filtered(q) ? (
-            <p className={`text-sm ${muted}`}>
-              {tr("rooms_none_match", undefined, "No rooms match.")}{" "}
-              <button type="button" className="underline" onClick={() => setQ({ ...DEFAULT_QUERY, sort: q.sort, me })}>
-                {tr("rooms_clear_filters", undefined, "Clear filters")}
-              </button>
-            </p>
-          ) : (
-            <>
-              <p className={`text-sm ${muted}`}>
-                {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {onCreate && (
-                  <button type="button" className={chip(true)} onClick={onCreate}>
-                    {tr("room_create", undefined, "Create a Play Room")}
-                  </button>
-                )}
-                {onCode && (
-                  <button type="button" className={chip(false)} onClick={onCode}>
-                    {tr("rooms_got_invite", undefined, "Got an invite? Join with a code/link")}
-                  </button>
-                )}
-                {emptyExtra}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-      {meta && cards.length === 0 && locked.length > 0 && (
-        <p className={`text-sm ${muted}`} data-testid={`${testId}-only-private`}>
-          {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
-        </p>
-      )}
-      {(cards.length > 0 || locked.length > 0) && (
-        <ul className="space-y-2" data-testid={`${testId}-list`}>
-          {cards.map((c) => (
-            <RoomRow
-              key={c.room}
-              card={c}
-              expected={exp(c)}
-              action={cardAction(c, { minProto })}
-              dark={dark}
-              cover={cover}
-              art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
-              on={rowActions}
-            />
-          ))}
-          {/* Locked cards after the rooms one can join: nothing to press on them. */}
-          {locked.map((l) => (
-            <LockedRoomView key={l.lid} room={l} dark={dark} />
-          ))}
-        </ul>
-      )}
-      {meta?.next != null && (
-        <button type="button" className={chip(false)} onClick={() => setQ((o) => ({ ...o, page: meta.next ?? 0 }))} data-testid={`${testId}-more`}>
-          {tr("rooms_more", undefined, "More rooms")}
-        </button>
-      )}
+    </>
+  );
+  const more =
+    meta?.next != null ? (
+      <button type="button" className={chip(false)} onClick={() => setQ((o) => ({ ...o, page: meta.next ?? 0 }))} data-testid={`${testId}-more`}>
+        {tr("rooms_more", undefined, "More rooms")}
+      </button>
+    ) : null;
 
+  return (
+    <section className="space-y-3" data-testid={testId}>
+      <div className="flex gap-2" role="tablist" data-testid={`${testId}-tabs`}>
+        {tabButton("public", tr("rooms_tab_public", undefined, "Public"))}
+        {tabButton("private", tr("rooms_tab_private", undefined, "Private"))}
+      </div>
+      {tab === "private" ? (
+        <RoomsPrivate
+          summary={privateSummary(meta, locked)}
+          locked={locked}
+          loaded={!!meta}
+          dark={dark}
+          onCode={onCode}
+          status={status}
+          more={more}
+          testId={testId}
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-[10rem] flex-1">
+              <Search size={14} className={`absolute start-2.5 top-1/2 -translate-y-1/2 ${muted}`} aria-hidden />
+              <input
+                value={q.game}
+                onChange={(e) => set({ game: e.target.value })}
+                placeholder={tr("rooms_search_game", undefined, "Search a game…")}
+                aria-label={tr("rooms_search_game", undefined, "Search a game…")}
+                className={`${field} w-full ps-8`}
+                data-testid={`${testId}-search`}
+              />
+            </label>
+            <select
+              value={q.sort}
+              onChange={(e) => {
+                safeSetItem(SORT_KEY, e.target.value);
+                set({ sort: e.target.value as RoomSort });
+              }}
+              aria-label={tr("rooms_sort", undefined, "Sort")}
+              className={field}
+              data-testid={`${testId}-sort`}
+            >
+              {ROOM_SORTS.map((s) => (
+                <option key={s} value={s}>
+                  {sortLabel(tr, s)}
+                </option>
+              ))}
+            </select>
+            {onCode && codeChip && (
+              <button type="button" className={chip(false)} onClick={onCode} data-testid={`${testId}-code`}>
+                {tr("rooms_code_link", undefined, "Join with a code/link")}
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5" data-testid={`${testId}-filters`}>
+            <button type="button" className={chip(q.free)} aria-pressed={q.free} onClick={() => set({ free: !q.free })}>
+              {tr("rooms_sort_space", undefined, "Has space")}
+            </button>
+            <button type="button" className={chip(q.nopw)} aria-pressed={q.nopw} onClick={() => set({ nopw: !q.nopw })}>
+              {tr("rooms_no_password", undefined, "No password")}
+            </button>
+            <button type="button" className={chip(q.compatible)} aria-pressed={q.compatible} onClick={() => set({ compatible: !q.compatible })}>
+              {tr("rooms_compatible", undefined, "Works with my version")}
+            </button>
+            {(myNet === "strict" || q.open) && (
+              <button
+                type="button"
+                className={chip(q.open)}
+                aria-pressed={q.open}
+                title={tr("rooms_my_connection_hint", undefined, "Your router is strict. This shows only hosts with an open port, which you can connect to.")}
+                onClick={() => set({ open: !q.open })}
+                data-testid={`${testId}-my-connection`}
+              >
+                {tr("rooms_my_connection", undefined, "Works with my connection")}
+              </button>
+            )}
+            <button
+              type="button"
+              className={chip(q.near)}
+              aria-pressed={q.near}
+              disabled={!me}
+              title={tr("rooms_close_to_you_hint", undefined, "Estimated from your region, not measured.")}
+              onClick={() => set({ near: !q.near })}
+              data-testid={`${testId}-close`}
+            >
+              {tr("rooms_close_to_you", undefined, "Close to you (about 70 ms or less)")}
+            </button>
+            <button type="button" className={chip(q.watch)} aria-pressed={q.watch} onClick={() => set({ watch: !q.watch })} data-testid={`${testId}-can-watch`}>
+              {tr("rooms_can_watch", undefined, "Can watch")}
+            </button>
+            <select
+              value={q.lang ?? ""}
+              onChange={(e) => set({ lang: e.target.value || null })}
+              aria-label={tr("room_language", undefined, "Language")}
+              className={`${field} py-1 text-xs`}
+              data-testid={`${testId}-lang`}
+            >
+              <option value="">{tr("rooms_any_language", undefined, "Any language")}</option>
+              {LANGUAGE_LIST.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            {nFilters > 0 && (
+              <span className={`text-xs ${muted}`} data-testid={`${testId}-filters-on`}>
+                {tr("rooms_filters_on", { n: nFilters }, `Filters on (${nFilters})`)}{" "}
+                <button type="button" className="underline" onClick={clear} data-testid={`${testId}-clear`}>
+                  {tr("rooms_clear_filters", undefined, "Clear filters")}
+                </button>
+              </span>
+            )}
+          </div>
+          {/* The closeness filter is a guess from the regions: said where it is on (a phone has no
+              pointer to show the button's title). */}
+          {q.near && (
+            <p className={`text-xs ${muted}`} data-testid={`${testId}-close-hint`}>
+              {tr("rooms_close_to_you_hint", undefined, "Estimated from your region, not measured.")}
+            </p>
+          )}
+          {newer && (
+            <p className={`text-xs ${muted}`} data-testid={`${testId}-newer`}>
+              {tr("rooms_newer_app", undefined, "A newer PS5Upload is available")} ({newer})
+            </p>
+          )}
+
+          {groups}
+
+          {status}
+          {meta && cards.length === 0 && (
+            <div className="space-y-2" data-testid={`${testId}-empty`}>
+              {nFilters > 0 ? (
+                <p className={`text-sm ${muted}`}>
+                  {tr("rooms_none_match_filters", undefined, "No rooms match your filters.")}{" "}
+                  <button type="button" className="underline" onClick={clear}>
+                    {tr("rooms_clear_filters", undefined, "Clear filters")}
+                  </button>
+                </p>
+              ) : (
+                <>
+                  <p className={`text-sm ${muted}`}>
+                    {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {onCreate && (
+                      <button type="button" className={chip(true)} onClick={onCreate}>
+                        {tr("room_create", undefined, "Create a Play Room")}
+                      </button>
+                    )}
+                    {onCode && (
+                      <button type="button" className={chip(false)} onClick={onCode}>
+                        {tr("rooms_got_invite", undefined, "Got an invite? Join with a code/link")}
+                      </button>
+                    )}
+                    {emptyExtra}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {cards.length > 0 && (
+            <ul className="space-y-2" data-testid={`${testId}-list`}>
+              {cards.map((c) => (
+                <RoomRow
+                  key={c.room}
+                  card={c}
+                  expected={exp(c)}
+                  action={cardAction(c, { minProto })}
+                  dark={dark}
+                  cover={cover}
+                  art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
+                  on={rowActions}
+                />
+              ))}
+            </ul>
+          )}
+          {more}
+        </>
+      )}
       {details && source && (
         <Sheet dark={dark} onClose={() => setDetails(null)}>
           <RoomDetails

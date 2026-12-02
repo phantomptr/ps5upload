@@ -25,6 +25,21 @@ pub use ps5upload_core::mgmt::{
 /// How long one session attempt may take (nominal constant: an unreachable console must not
 /// stall a job start for longer than this).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// The same through Tailscale: a first contact over a relay takes the tunnel's own handshake,
+/// then TCP, then AVA1's, each a round trip through the relay (#1055: 3 s cut such a session
+/// off on a phone on mobile data, every time). The AVA1 handshake's own limit.
+const TAILNET_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a session attempt to `console` may take: longer while the router sends it through
+/// Tailscale.
+fn probe_timeout(console: &str) -> Duration {
+    let host = ps5upload_core::events::console_host(console);
+    if ps5upload_core::route::via(&host).is_tailnet() {
+        TAILNET_PROBE_TIMEOUT
+    } else {
+        PROBE_TIMEOUT
+    }
+}
 
 /// The two actionable failures as a job failure (reason token plus message).
 pub fn helper_not_ava1() -> UploadFailure {
@@ -256,8 +271,9 @@ pub fn require_in_traced(
     let t = std::time::Instant::now();
     let reused = crate::block_on(pool.has_session(console));
     trace.reused = Some(reused);
+    let budget = probe_timeout(&pool.addr_for(console));
     let session =
-        crate::block_on(async { tokio::time::timeout(PROBE_TIMEOUT, pool.session(console)).await });
+        crate::block_on(async { tokio::time::timeout(budget, pool.session(console)).await });
     if !reused {
         trace.handshake_ms = Some(t.elapsed().as_millis() as u64);
     }

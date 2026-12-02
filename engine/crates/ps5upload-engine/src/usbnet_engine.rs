@@ -203,6 +203,9 @@ impl Table {
                     "packets_age_s": st.packets_at.map(|t| now.saturating_duration_since(t).as_secs()),
                     // Where the adapter's last busy stretch spent its time (#986): null before one.
                     "perf": p.and_then(|p| p.perf.clone()),
+                    // The receive path (#986): the tuning setting and what the adapter runs.
+                    "receive": p.and_then(|p| p.receive.clone()),
+                    "small_frames": p.map(un::small_frames),
                 })
             })
             .collect();
@@ -300,6 +303,19 @@ impl Table {
         self.get(host, |s| decide(s.inputs(home, now))).flatten()
     }
 
+    /// The adapter's AVA1 address while the router would send through it now, or why not (in
+    /// words for the log). Stream & Install's relay asks this (`install::relay`).
+    pub fn choice(&self, host: &str, home: bool, now: Instant) -> Result<SocketAddr, String> {
+        let s = self.get(host, Clone::clone).unwrap_or_default();
+        if !s.seen && s.brief.is_none() {
+            return Err("no USB adapter has served on this console".into());
+        }
+        let i = s.inputs(home, now);
+        decide(i).ok_or_else(|| {
+            why_not(i, s.held_until.map(|t| t.saturating_duration_since(now))).unwrap_or_default()
+        })
+    }
+
     pub fn usb(&self, host: &str) -> Option<UsbLink> {
         self.get(host, |s| {
             s.seen.then(|| UsbLink {
@@ -361,6 +377,21 @@ impl Table {
     /// The `usbnet` method's own word on the adapter's packets (the setting and the counters).
     fn packets_read(&self, host: &str, p: Option<un::Packets>, now: Instant) {
         self.with(host, |s| {
+            // The PC sent small frames over a large-packet lane (#986): said once per change, so
+            // the log of a slow upload names the likely cause (its Jumbo Packet setting).
+            let small = p.as_ref().is_some_and(un::small_frames);
+            if small != s.packets.as_ref().is_some_and(un::small_frames) && small {
+                crate::log_at!(
+                    Warn,
+                    "usbnet",
+                    "usbnet: {host}: this PC sends small frames over the adapter although large packets are on (frames of {} bytes on average): set Jumbo Packet on the PC's network adapter",
+                    p.as_ref()
+                        .and_then(|p| p.perf.as_ref())
+                        .and_then(|v| v.get("frame_avg"))
+                        .and_then(Value::as_f64)
+                        .map_or(0, |f| f.round() as u64)
+                );
+            }
             s.packets = p;
             s.packets_at = Some(now);
         });
@@ -415,6 +446,12 @@ fn home(host: &str) -> bool {
 /// The router's question (`TailnetEngine::dial` while the console is at home).
 pub fn dial(host: &str, port: u16, udp: bool) -> Option<SocketAddr> {
     dial_for(port, udp, table().pick(host, true, Instant::now()))
+}
+
+/// Stream & Install's question (`install::relay`): the adapter's address while transfers to `host`
+/// go through it now, or why they do not.
+pub fn adapter_now(host: &str) -> Result<SocketAddr, String> {
+    table().choice(host, home(host), Instant::now())
 }
 
 fn probe(addr: SocketAddr) -> bool {

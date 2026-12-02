@@ -546,6 +546,11 @@ No cookies.
     through unread, and `lang`, `region`, `near` and `net` leave every summary out, so no pair of
     queries tells what a summary keeps to itself. Without `locked=1` (every app before 13.0.19)
     there are none: an older app never meets a row it can't read.
+  - `only=locked` (13.0.20, the apps' Private tab): only the locked summaries (as with
+    `locked=1`, no public rows), and after `next` the count of every summary the query keeps and
+    their players, `"private":{"rooms":12,"players":31}` (not just the page's). Counts only:
+    nothing of any one room, and the same filters apply as to the rows. Without `only=locked`
+    there is no `private` key.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
 - `GET /rooms/status?r=<id>,<id>…` (at most 16 ids; more are ignored): only the ids with a card
   (listed or not), never addresses:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { streamErrorMessage } from "./StreamPanel";
-import { streamErrorFor } from "./streamErrors";
+import { sameUserEndMessage, streamErrorFor } from "./streamErrors";
 
 describe("streamErrorFor", () => {
   const lost = { code: "lost", detail: "" } as const;
@@ -43,6 +43,14 @@ describe("streamErrorMessage", () => {
     expect(m).toContain("Restart the PS5");
   });
 
+  it("says the PS5 forgot the pairing and to pair again, not just that it refused (#1009)", () => {
+    const m = streamErrorMessage(tr, { code: "pairing_unknown", detail: "session init refused (HTTP 403): 80108b26" });
+    expect(m).toContain("doesn't recognise this pairing");
+    expect(m).toContain("after a reset");
+    expect(m).toContain("Pair again: Play › Set up.");
+    expect(m).not.toBe(streamErrorMessage(tr, { code: "refused", detail: "" }));
+  });
+
   it("says a passcode start was cancelled or timed out, not that it cannot be done", () => {
     const cancelled = streamErrorMessage(tr, { code: "passcode_cancelled", detail: "" });
     const timeout = streamErrorMessage(tr, { code: "passcode_timeout", detail: "" });
@@ -76,6 +84,33 @@ describe("a session the PS5 handed to something else", () => {
   it("names the Play Together player who picked the stream's PS5 user on the TV", () => {
     const m = streamErrorMessage(tr, { code: "console_ended", detail: "Server shutting down", guestPicked: 3 });
     expect(m).toBe("Player 3 picked your PS5 user on the TV, so the PS5 ended your stream. Press Start to play again.");
+  });
+
+  // #1041: the engine saw the stream's own PS5 user in use on the console after the takeover.
+  const took = { code: "console_ended", detail: "Server shutting down" } as const;
+
+  it("says the stream's own user was picked on the PS5, by name when the pairing has one", () => {
+    expect(streamErrorMessage(tr, { ...took, sameUser: "picked" }, "Alice")).toBe(
+      "Alice was picked on the PS5, the same user this stream uses, so the PS5 ended it. To play on the PS5 while streaming, stream as a second PS5 user.",
+    );
+    expect(streamErrorMessage(tr, { ...took, sameUser: "picked" }, "  ")).toBe(
+      "The user this stream uses was picked on the PS5, so the PS5 ended it. To play on the PS5 while streaming, stream as a second PS5 user.",
+    );
+  });
+
+  it("says less when the user was already in use before the end", () => {
+    const m = streamErrorMessage(tr, { ...took, sameUser: "in_front" }, "Alice");
+    expect(m).toMatch(/^The PS5 ended the stream\. Alice, the user this stream uses, is the user in use on the PS5 now/);
+    expect(m).not.toMatch(/was picked/);
+    expect(streamErrorMessage(tr, { ...took, sameUser: "in_front" })).toMatch(/^The PS5 ended the stream\. The user this stream uses/);
+  });
+
+  it("keeps the general takeover words with no evidence, and lets a Play Together player win", () => {
+    expect(streamErrorMessage(tr, took, "Alice")).toMatch(/took it over/);
+    expect(streamErrorMessage(tr, { ...took, guestPicked: 2, sameUser: "picked" }, "Alice")).toMatch(/^Player 2 picked/);
+    expect(sameUserEndMessage(tr, { ...took, guestPicked: 2, sameUser: "picked" })).toBeNull();
+    expect(sameUserEndMessage(tr, { code: "lost", detail: "", sameUser: "picked" })).toBeNull();
+    expect(sameUserEndMessage(tr, took)).toBeNull();
   });
 
   it("passes any other reason through as the PS5 gave it", () => {

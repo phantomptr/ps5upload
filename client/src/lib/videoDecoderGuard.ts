@@ -83,18 +83,38 @@ export async function withDecoderStart<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+interface LaunchFlag {
+  softwareVideo?: unknown;
+  videoRecovered?: unknown;
+  videoRecoveredOnce?: unknown;
+  softwareVideoAfterCrash?: unknown;
+}
+
 /** What the Linux app decided at launch (linux_gpu.rs, the page flag). */
-function launchFlag():
-  { softwareVideo?: unknown; videoRecovered?: unknown } | undefined {
+function launchFlag(): LaunchFlag | undefined {
   if (typeof window === "undefined") return undefined;
   return (
-    window as unknown as {
-      __PS5UPLOAD_LINUX_GRAPHICS__?: {
-        softwareVideo?: unknown;
-        videoRecovered?: unknown;
-      };
-    }
+    window as unknown as { __PS5UPLOAD_LINUX_GRAPHICS__?: LaunchFlag }
   ).__PS5UPLOAD_LINUX_GRAPHICS__;
+}
+
+let hardwareSeen = false;
+
+/** A decoded frame's pixel format: NV12 with hardware decoding on is the graphics card's VA
+ *  decoder at work (GStreamer's software decoders give I420). Said to the app once per page, so
+ *  a later crash while a picture starts costs one launch in software, not hardware decoding for
+ *  good (#996). True when it was said now. */
+export function noteHardwarePicture(format: string | null | undefined): boolean {
+  if (hardwareSeen || format !== "NV12" || !linuxGraphicsPossible() || linuxSoftwareVideo())
+    return false;
+  hardwareSeen = true;
+  void invoke<void>("linux_video_hardware_seen").catch(() => undefined);
+  return true;
+}
+
+/** Hardware video decoding was saved off by the app after a crash, not by the user. */
+export function linuxSoftwareVideoAfterCrash(): boolean {
+  return launchFlag()?.softwareVideoAfterCrash === true;
 }
 
 /** The Linux app decodes video without the graphics card this launch. */
@@ -109,10 +129,17 @@ let announced = false;
 export function announceVideoRecovery(): boolean {
   if (announced || launchFlag()?.videoRecovered !== true) return false;
   announced = true;
-  const msg = trStatic(
-    "video_recovered_notice",
-    "Play crashed while starting the picture last time, so the picture is now decoded without the graphics card (Settings › Window › Graphics › Hardware video decoding to change it).",
-  );
+  // The graphics card had given pictures here before: this launch only.
+  const msg =
+    launchFlag()?.videoRecoveredOnce === true
+      ? trStatic(
+          "video_recovered_once_notice",
+          "Play crashed while starting the picture last time, so this time the picture is decoded without the graphics card. The next start of the app uses the graphics card again.",
+        )
+      : trStatic(
+          "video_recovered_notice",
+          "Play crashed while starting the picture last time, so the picture is now decoded without the graphics card (Settings › Window › Graphics › Hardware video decoding to change it).",
+        );
   pushNotification(
     "warning",
     trStatic("video_recovered_title", "Picture now decoded in software"),
@@ -133,4 +160,5 @@ export function resetVideoDecoderGuardForTests(): void {
   open = 0;
   writes = Promise.resolve();
   announced = false;
+  hardwareSeen = false;
 }

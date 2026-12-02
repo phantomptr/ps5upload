@@ -46,9 +46,10 @@ void RoomsNet::pump() noexcept
     work_.pump(entry, this);
 }
 
-void RoomsNet::refresh(rooms::Sort s, const rooms::Filter &f) noexcept
+void RoomsNet::refresh(rooms::Tab t, rooms::Sort s, const rooms::Filter &f) noexcept
 {
     pthread_mutex_lock(&lock_);
+    tab_ = t;
     sort_ = s;
     filter_ = f;
     want_list_ = true;
@@ -162,15 +163,23 @@ int RoomsNet::hub_get(const char *path, std::uint64_t &next_ok, int *status) noe
 void RoomsNet::fetch_list(bool more, bool quiet) noexcept
 {
     pthread_mutex_lock(&lock_);
+    const rooms::Tab tab = tab_;
     const rooms::Sort s = sort_;
     const rooms::Filter f = filter_;
-    const int page = more ? v_.list.next : 0;
+    // "More rooms" goes on only from a list of this tab
+    const int page = more && v_.list.priv == (tab == rooms::Tab::priv) ? v_.list.next : 0;
+    if (more && page <= 0)
+    {
+        pthread_mutex_unlock(&lock_);
+        return;
+    }
     // a refresh by itself shows no "Getting the rooms…": the list stays as it is until the new one
     if (!more && !quiet)
         v_.state = State::loading;
     pthread_mutex_unlock(&lock_);
     char path[320];
-    if (!rooms::list_query(path, sizeof path, s, f, page))
+    if (!(tab == rooms::Tab::priv ? rooms::private_query(path, sizeof path, page)
+                                  : rooms::list_query(path, sizeof path, s, f, page)))
         return;
     int st = 0;
     hub_get(path, next_list_, &st);
@@ -192,7 +201,14 @@ void RoomsNet::fetch_list(bool more, bool quiet) noexcept
     l = more ? v_.list : rooms::List{};
     pthread_mutex_unlock(&lock_);
     const bool ok = st == 200 && rooms::parse_list(body_, std::strlen(body_), l);
+    l.priv = tab == rooms::Tab::priv;
     pthread_mutex_lock(&lock_);
+    // the person switched tabs while this was out: not this list (the other tab's ask is due)
+    if (tab != tab_)
+    {
+        pthread_mutex_unlock(&lock_);
+        return;
+    }
     if (ok)
     {
         v_.list = l;
@@ -209,8 +225,8 @@ void RoomsNet::fetch_list(bool more, bool quiet) noexcept
     next_auto_ = again;
     rev_.fetch_add(1);
     pthread_mutex_unlock(&lock_);
-    log("rooms: list page %d%s: http %d, %d rooms, %d locked", page, quiet ? " (by itself)" : "", st, ok ? l.n : -1,
-        ok ? l.n_locked : -1);
+    log("rooms: %s list page %d%s: http %d, %d rooms, %d locked", tab == rooms::Tab::priv ? "private" : "public", page,
+        quiet ? " (by itself)" : "", st, ok ? l.n : -1, ok ? l.n_locked : -1);
 }
 
 void RoomsNet::fetch_friends() noexcept

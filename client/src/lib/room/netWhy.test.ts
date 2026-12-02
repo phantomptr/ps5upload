@@ -19,7 +19,7 @@ import {
   type NetTier,
 } from "./netWhy";
 import { checkLines, hostWhyText, netTierLabel } from "./netWhyText";
-import { DEFAULT_QUERY, filtered, keepForConnection, queryString, readCard } from "./rooms";
+import { DEFAULT_QUERY, filterCount, keepForConnection, queryString, readCard } from "./rooms";
 
 const tr = (_k: string, _v: Record<string, string | number> | undefined, f?: string) => f ?? "";
 
@@ -189,7 +189,7 @@ describe("the Rooms list and the host's network", () => {
   it("\"Works with my connection\" asks the hub for open hosts and drops the rest here too", () => {
     expect(queryString({ ...DEFAULT_QUERY, open: true })).toContain("net=o");
     expect(queryString(DEFAULT_QUERY)).not.toContain("net=");
-    expect(filtered({ ...DEFAULT_QUERY, open: true })).toBe(true);
+    expect(0 < filterCount({ ...DEFAULT_QUERY, open: true })).toBe(true);
     const cards = [{ net: "open" as NetTier }, { net: "moderate" as NetTier }, { net: "unknown" as NetTier }];
     // A hub from before the filter sends everything: only the open hosts are kept.
     expect(keepForConnection(cards, { open: true })).toEqual([{ net: "open" }]);

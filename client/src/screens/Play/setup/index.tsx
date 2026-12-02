@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useMemo, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { TvHomeButton } from "../../../layout/TvModeFrame";
 import { Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, MonitorPlay, Play as PlayIcon } from "lucide-react";
 
@@ -9,8 +9,10 @@ import { mgmtAddr, transferAddr } from "../../../lib/addr";
 import { openExternalUrl } from "../../../lib/openExternalUrl";
 import { humanizePs5Error, isPairPending } from "../../../lib/humanizeError";
 import { pairConsole } from "../../../lib/pairConsole";
+import { rpUsersOf } from "../../../lib/rpUsers";
 import { useConnectionStore } from "../../../state/connection";
 import { useTr } from "../../../state/lang";
+import { useRosterStore } from "../../../state/roster";
 import { usePlaySetupMarks } from "../../../state/playSetup";
 import { blockerNames } from "../../../state/rpBlockers";
 import { payloadCardLink } from "../../Payloads/payloadTabs";
@@ -20,6 +22,7 @@ import { KeptUserGoneNote, LANGUAGE_CAUSE_EN } from "../../Accounts/KeptUserGone
 import { accountInfoLanguageWarning } from "../../Accounts/accountInfoWarning";
 import { npBackupTarget } from "../../Accounts/npSignIn";
 import { clearSignInMark, knownUids, npSignedIn, signInFacts } from "../../Accounts/signInMark";
+import { AddUserGuide } from "./AddUserGuide";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
@@ -50,6 +53,19 @@ export default function PlaySetupScreen() {
   const [seenNext, setSeenNext] = useState(s.next);
   // Pairing with the PIN the PS5 shows: offered under the pair step, opened when pairing fails.
   const [pinPair, setPinPair] = useState(false);
+  // Add another PS5 user (#1041): opened from Play ("Stream as another user…") or Paired PS5 users.
+  const [params, setParams] = useSearchParams();
+  const addUser = params.get("add") === "user";
+  const addUserProfile = useRosterStore((st) => st.profiles.find((p) => p.id === s.profileId) ?? null);
+  const addUserUsers = useMemo(() => rpUsersOf(addUserProfile), [addUserProfile]);
+  const closeAddUser = () =>
+    setParams(
+      (p) => {
+        p.delete("add");
+        return p;
+      },
+      { replace: true },
+    );
   if (seenNext !== s.next) {
     setSeenNext(s.next);
     // A PIN being typed keeps its step open: the PS5 shows it for a limited time.
@@ -352,6 +368,15 @@ export default function PlaySetupScreen() {
       // Needs no helper, so it is there whatever the steps above say.
       always: s.profileId ? (
         <div className="space-y-2">
+          {s.stalePairing && (
+            <p className="text-xs text-[var(--color-warn)]" data-testid="play-setup-pair-stale">
+              {tr(
+                "play_setup_pair_stale",
+                undefined,
+                "This PS5 doesn't recognise the saved pairing any more. Press Pair to pair again.",
+              )}
+            </p>
+          )}
           <PairedUsers profileId={s.profileId} />
           {/* The refusal's text names a user the PS5 removed after an ID change (#971): the step
               where that shows, one press away. */}
@@ -563,6 +588,22 @@ export default function PlaySetupScreen() {
               </Button>
             </div>
           </Callout>
+        )}
+        {addUser && s.profileId && (
+          <AddUserGuide
+            users={addUserUsers}
+            readiness={s.connected ? r : null}
+            connected={s.connected}
+            userReady={(["user", "account", "signin", "service"] as const).every((k) => s.states[k] === "ok")}
+            pairing={busy === "pair"}
+            pairError={error?.step === "pair" ? error.text : null}
+            onPair={() => void run("pair", "pair", () => pairConsole(s.host, s.profileId!))}
+            onPin={() => {
+              setOpened("pair");
+              setPinPair(true);
+            }}
+            onClose={closeAddUser}
+          />
         )}
         {/* A user this app set an account ID for is gone, and no sign-in run says so above. */}
         {s.connected && s.signIn.kind !== "gone" && (

@@ -24,12 +24,24 @@
 //!   `naps_s` and `nap_us`; USB transfers `xfers_s`, `xfer_kib`, `frames_per_xfer`,
 //!   `ring_empty_s` (every receive transfer back, none waiting), `batch_max`; sends
 //!   `tx_wait_pct`, `tx_xfers_s`; the forward's `fwd_read_pct` (waiting for data),
-//!   `fwd_write_pct` (writing to the helper) and `fwd_read_kib`.
+//!   `fwd_write_pct` (writing to the helper) and `fwd_read_kib`; the receive ring `rx_depth`,
+//!   `ring_avg`, `drops_s`; and the receive set-up (#986, fourth round) `rx_kib`, `rx_mode` (0
+//!   classic, 1 pipelined), `rx_core` / `lw_core` (+1; 0 unknown), `lw_wait_pct` (the lwIP
+//!   thread waiting for USB), `q_avg`, `q_max`, `starved_s` (no free receive buffer), `frame_avg`,
+//!   `chained_pct`, `lanes` (AVA1 connections carrying data), `mtu` and `small_frames` (1: the PC
+//!   sends small frames over a large-packet lane). Receive tuning (experimental, #986): `tuning`
+//!   `{mtu16k, classic, rx_kib}` is the setting; `rx_mode` (`pipelined`, `classic`, or empty while
+//!   it does not run), `rx_kib`, `rx_buffers`, `big_buffers`, `rx_whole`, `rx_chained` are the
+//!   running adapter's, and `rx_why` / `mtu_why` say why a size asked for is not in use.
 //! * `POST /api/ps5/usbnet` `{addr, op, ip?, mask?, gateway?}`: `op` is `status`, `enable`,
 //!   `disable` (the setting, kept on the console), `address` (`ip` a static IPv4 address with
-//!   optional `mask` and `gateway`; `ip` "" goes back to DHCP), or `large_on` / `large_off`
+//!   optional `mask` and `gateway`; `ip` "" goes back to DHCP), `large_on` / `large_off`
 //!   (large packets, kept on the console; the adapter stops and starts again, so a transfer
-//!   through it is cut and goes on over the console's own network). Answers the same as the GET.
+//!   through it is cut and goes on over the console's own network), or a receive tuning op:
+//!   `mtu_16k` / `mtu_9000` (large packets at 16K on the RTL8157 and RTL8159), `rx_classic` /
+//!   `rx_pipelined` (the receive path as up to 13.0.19, or the new default), `rx_kib_0` /
+//!   `rx_kib_64` / `rx_kib_96` / `rx_kib_128` (the receive transfer size; 0 the adapter's own),
+//!   each kept on the console and starting the adapter again. Answers the same as the GET.
 //!   Needs an explicit `addr`.
 //!
 //! The console's built-in network is never touched. Errors are `{error, reason}`; `unsupported`

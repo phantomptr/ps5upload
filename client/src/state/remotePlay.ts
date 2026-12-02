@@ -254,6 +254,10 @@ export interface RpTarget {
   name: string;
   registKey: string;
   rpKey: string;
+  /** The PS5 user this pairing is for, when known (#1041): its PSN account id (base64), for the
+   *  engine to compare with the user in front on the PS5, and its name, for the end message. */
+  accountId?: string;
+  userName?: string;
 }
 
 /** The capture device's sound plays in place of Remote Play's (state/capturePicture.ts). */
@@ -509,6 +513,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       host: t.host,
       registKey: t.registKey,
       rpKey: t.rpKey,
+      accountId: t.accountId,
       width,
       height,
       fps: light ? CAPTURE_LIGHT.fps : prefs.fps,

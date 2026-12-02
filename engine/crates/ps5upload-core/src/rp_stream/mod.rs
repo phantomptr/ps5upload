@@ -254,6 +254,12 @@ impl Drop for Ctrl {
 fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
     // Away from home, through the engine's tailnet node (route.rs); the stream is UDP.
     if let Some(a) = crate::route::dial(host, port, port == STREAM_PORT) {
+        crate::clog!(
+            Debug,
+            "rp",
+            "rp_stream: {host}:{port} through {} at {a}",
+            crate::route::way(host, &a.to_string())
+        );
         return Ok(a);
     }
     (host, port)
@@ -1447,6 +1453,30 @@ pub fn run_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1055: a console the router sends through the engine's tailnet node is dialled at the
+    /// node's local mappings, both the session (TCP 9295) and the stream (UDP 9296); one at home
+    /// at its own address.
+    #[test]
+    fn remote_play_dials_the_way_the_router_says() {
+        crate::route::install(std::sync::Arc::new(crate::route::tests::Fake));
+        assert_eq!(
+            resolve("192.0.2.250", 9295).unwrap(),
+            "127.0.0.1:9295".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            resolve("192.0.2.250", STREAM_PORT).unwrap(),
+            "127.0.0.1:10296".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            crate::rp_session::session_addr_for_tests("192.0.2.250").unwrap(),
+            "127.0.0.1:9295".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            resolve("192.0.2.251", 9295).unwrap(),
+            "192.0.2.251:9295".parse::<SocketAddr>().unwrap()
+        );
+    }
 
     /// A page that already said stop: nothing goes to the console, not even discovery.
     #[test]

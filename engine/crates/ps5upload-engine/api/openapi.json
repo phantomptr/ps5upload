@@ -7903,6 +7903,13 @@
           "proxy_link": {
             "description": "For a link: this engine downloads it and serves it to the console (\"Stream through\nthis computer\"), instead of handing the console the link to fetch by itself. Without\nit the console is given the link first, and a link only this computer can reach (a\nprivate server, a VPN, localhost) simply failed with a network error.",
             "type": "boolean"
+          },
+          "usb_relay": {
+            "description": "Stream & Install through the console's USB adapter (`relay`): None goes by the setting\n\"Use the USB adapter for Stream & Install\"; false never, true whenever the adapter carries\nthis console's transfers. `PS5UPLOAD_USB_STREAM_INSTALL=0` turns it off whatever this says.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"

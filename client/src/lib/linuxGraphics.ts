@@ -21,6 +21,10 @@ export interface LaunchGraphics {
   softwareVideo?: boolean;
   /** ...switched on because Play crashed while starting the picture last time. */
   videoRecovered?: boolean;
+  /** ...for this launch only: the graphics card had given pictures on this computer before. */
+  videoRecoveredOnce?: boolean;
+  /** Software decoding is saved on because of an earlier crash, not by the user. */
+  softwareVideoAfterCrash?: boolean;
 }
 
 export interface GraphicsStatus {
@@ -85,6 +89,14 @@ export interface GstProbe {
   libva_preloaded: string | null;
   appimage: boolean;
   error: string | null;
+  /** The graphics cards' render nodes, kernel drivers and the VA driver libva loads for each
+   *  (WebKitGTK hides the card's name from WebGL). */
+  render_nodes?: { node: string; driver: string | null; va_driver: string | null }[];
+  /** LIBVA_DRIVER_NAME as the app runs with it, null when unset. */
+  libva_driver_name?: string | null;
+  /** The app ranked the graphics card's decoders out itself (hardware video decoding off), so a
+   *  rank of 0 is its own doing, not the system's. */
+  ranked_out_by_app?: boolean;
 }
 
 let probe: Promise<GstProbe | null> | null = null;
