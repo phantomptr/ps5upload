@@ -946,9 +946,8 @@ void App::input_rooms(std::uint32_t p) noexcept
     {
     case JoinItem::card: choose_card(it.c, pick_watch_); break;
     case JoinItem::locked:
-        // a private room: nothing here lets anyone in (the card has no room to ask)
-        std::snprintf(note_, sizeof note_, "%s", tr(S::card_private_why));
-        note_until_ = net::now_us() + 4000000;
+        // a private room: nothing here lets anyone in (the card has no room to ask). The focused
+        // card already says why on its own last line, so no toast over the list.
         platform::blip(platform::Blip::bad);
         break;
     case JoinItem::retry:

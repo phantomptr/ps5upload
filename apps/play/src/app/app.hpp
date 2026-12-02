@@ -171,6 +171,11 @@ class App
     {
         return sel_;
     }
+    // The short line under the screen, while it shows ("" when none).
+    const char *fake_note() const noexcept
+    {
+        return note_until_ ? note_ : "";
+    }
     // For screenshots and their checks: the Join list read again (a refresh), the cursor and all
     // as they are; and opening the Join list as Home's row does.
     void fake_rooms(const RoomsNet::View &v) noexcept

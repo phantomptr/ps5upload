@@ -447,6 +447,8 @@ int main(int argc, char **argv)
         app.fake_press(proto::pad::kCross, t += 200000);
         if (app.fake_screen() != App::Screen::rooms)
             return fail("✕ on a locked card left the Join list");
+        if (app.fake_note()[0])
+            return fail("✕ on a locked card put a note over the list (the card says why)");
         snap("rooms-locked");
         // The list read again by itself with a room more on top: the cursor stays on its card.
         RoomsNet::View again = r.rooms;

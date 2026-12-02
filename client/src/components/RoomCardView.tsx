@@ -88,9 +88,9 @@ export function RoomCardView({
   const watchMain = canWatch && action === "full";
   const watchLabel = tr("rooms_watch_ask", undefined, "Ask to watch");
   const btn = dark
-    ? "rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
-    : "rounded-full bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
-  const ghost = dark ? "rounded-full bg-white/15 px-3 py-1.5 text-xs" : "rounded-full border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-surface-3)]";
+    ? "rounded-full bg-white max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
+    : "rounded-full bg-[var(--color-accent)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
+  const ghost = dark ? "rounded-full bg-white/15 max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs" : "rounded-full border border-[var(--color-border)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs hover:bg-[var(--color-surface-3)]";
   return (
     <li
       className={`flex gap-3 rounded-lg p-2.5 ${dark ? "bg-white/5" : "border border-[var(--color-border)] bg-[var(--color-surface)]"} ${
@@ -147,7 +147,7 @@ export function RoomCardView({
           ) : (
             <span className={`text-xs ${muted}`}>—</span>
           )}
-          <span className="ms-auto flex gap-1.5">
+          <span className="ms-auto flex min-w-0 max-w-full flex-wrap justify-end gap-1.5">
             {onDetails && (
               <button type="button" className={ghost} onClick={onDetails} data-testid="room-card-details">
                 {tr("rooms_details", undefined, "Details")}
