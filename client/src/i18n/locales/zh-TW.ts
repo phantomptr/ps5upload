@@ -10384,6 +10384,8 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "usbnet_large_switch": "大型封包（實驗性）",
 "usbnet_large_help": "在 2.5G、5G 和 10G 轉接器上傳輸更快。要獲得這個速度，請在電腦的網路卡和兩者之間的交換器上都開啟「Jumbo Packet」或「Jumbo frames」（9000）。沒有開啟的電腦仍可用一般封包大小運作，但如果中間的交換器丟棄大型封包，透過轉接器的傳輸會卡住。實驗性：我們還沒有在主機上測試過。如果傳輸卡住，請關閉它。",
 "usbnet_large_restart": "變更此項會重新啟動轉接器的連線。 正在透過它進行的傳輸會中斷，並改用主機本身的網路繼續。",
+"usbnet_stream_install_switch": "串流安裝使用 USB 轉接器",
+"usbnet_stream_install_help": "轉接器使用中時，串流安裝會透過它傳送安裝包，再由主機上的 PS5Upload 交給 PS5 的安裝程式。如果安裝過程中轉接器中斷，其餘部分會改用主機本身的網路傳輸。關閉此項後，一律透過主機本身的網路串流。",
 "usbnet_packets": "封包大小 (MTU)：{mtu}",
 "usbnet_packets_large": "封包大小 (MTU)：{mtu} · 大型封包已開啟",
 "usbnet_large_counts": "過大而丟棄：{big} · 由轉接器檢查：{chip} · 由 PS5 檢查：{soft}",

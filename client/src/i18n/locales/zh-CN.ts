@@ -10390,6 +10390,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "usbnet_large_switch": "大数据包（实验性）",
 "usbnet_large_help": "在 2.5G、5G 和 10G 适配器上传输更快。要获得这个速度，请在电脑的网卡和两者之间的交换机上都开启“Jumbo Packet”或“Jumbo frames”（9000）。没有开启的电脑仍可按普通数据包大小工作，但如果中间的交换机丢弃大数据包，通过适配器的传输会卡住。实验性：我们还没有在主机上测试过。如果传输卡住，请关闭它。",
 "usbnet_large_restart": "更改此项会重启适配器的连接。 正在通过它进行的传输会中断，并改用主机自身的网络继续。",
+"usbnet_stream_install_switch": "流式安装使用 USB 适配器",
+"usbnet_stream_install_help": "适配器在使用时，流式安装会通过它发送安装包，再由主机上的 PS5Upload 交给 PS5 的安装程序。如果安装过程中适配器断开，剩下的部分会改用主机自身的网络传输。关闭此项后，将始终通过主机自身的网络进行流式传输。",
 "usbnet_packets": "数据包大小 (MTU)：{mtu}",
 "usbnet_packets_large": "数据包大小 (MTU)：{mtu} · 大数据包已开启",
 "usbnet_large_counts": "过大被丢弃：{big} · 由适配器校验：{chip} · 由 PS5 校验：{soft}",

@@ -10421,6 +10421,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "usbnet_large_switch": "Gói tin lớn (thử nghiệm)",
 "usbnet_large_help": "Truyền nhanh hơn trên bộ chuyển đổi 2,5G, 5G và 10G. Để đạt tốc độ này, hãy bật “Jumbo Packet” hoặc “Jumbo frames” (9000) cho card mạng của máy tính và trên switch ở giữa. Máy tính không bật vẫn hoạt động với kích thước gói tin bình thường, nhưng nếu một switch ở giữa loại bỏ gói tin lớn thì các lần truyền qua bộ chuyển đổi sẽ bị treo. Thử nghiệm: chúng tôi chưa kiểm tra tính năng này trên máy chơi game. Hãy tắt nếu việc truyền bị treo.",
 "usbnet_large_restart": "Thay đổi mục này sẽ khởi động lại kết nối của bộ chuyển đổi. Lần truyền đang đi qua đó sẽ bị ngắt và tiếp tục qua mạng riêng của máy chơi game.",
+"usbnet_stream_install_switch": "Dùng bộ chuyển đổi USB cho Truyền và cài đặt",
+"usbnet_stream_install_help": "Khi bộ chuyển đổi đang được dùng, Truyền và cài đặt gửi gói qua nó, và PS5Upload trên máy chơi game chuyển gói đó cho trình cài đặt của PS5. Nếu bộ chuyển đổi bị ngắt giữa lúc cài đặt, phần còn lại sẽ đi qua mạng riêng của máy chơi game. Tắt mục này để luôn truyền qua mạng riêng của máy chơi game.",
 "usbnet_packets": "Kích thước gói tin (MTU): {mtu}",
 "usbnet_packets_large": "Kích thước gói tin (MTU): {mtu} · gói tin lớn đang bật",
 "usbnet_large_counts": "Quá lớn và bị loại bỏ: {big} · Bộ chuyển đổi đã kiểm tra: {chip} · PS5 đã kiểm tra: {soft}",

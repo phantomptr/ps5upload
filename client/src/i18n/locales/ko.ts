@@ -10436,6 +10436,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "usbnet_large_switch": "큰 패킷 (실험적)",
 "usbnet_large_help": "2.5G, 5G, 10G 어댑터에서 전송이 더 빨라집니다. 이 속도를 내려면 컴퓨터의 네트워크 어댑터와 그 사이의 스위치에서 “Jumbo Packet” 또는 “Jumbo frames”(9000)를 켜세요. 켜지 않은 컴퓨터도 일반 패킷 크기로 계속 작동하지만, 중간의 스위치가 큰 패킷을 버리면 어댑터를 통한 전송이 멈춥니다. 실험적: 아직 본체에서 테스트하지 못했습니다. 전송이 멈추면 끄세요.",
 "usbnet_large_restart": "변경하면 어댑터 연결이 다시 시작됩니다. 어댑터를 통해 진행 중이던 전송은 끊기고 본체 자체 네트워크로 이어집니다.",
+"usbnet_stream_install_switch": "스트림 및 설치에 USB 어댑터 사용",
+"usbnet_stream_install_help": "어댑터를 사용하는 동안 스트림 및 설치는 패키지를 어댑터로 보내고, 본체의 PS5Upload가 이를 PS5 설치 프로그램에 넘깁니다. 설치 중에 어댑터 연결이 끊기면 나머지는 본체 자체 네트워크로 받습니다. 항상 본체 자체 네트워크로 스트리밍하려면 끄세요.",
 "usbnet_packets": "패킷 크기 (MTU): {mtu}",
 "usbnet_packets_large": "패킷 크기 (MTU): {mtu} · 큰 패킷 켜짐",
 "usbnet_large_counts": "너무 커서 버림: {big} · 어댑터가 검사: {chip} · PS5가 검사: {soft}",
