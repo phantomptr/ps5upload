@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.18
 
 - **Tailscale: the app switches to Tailscale as soon as the PS5 stops answering at home (#1055).** After turning Wi-Fi off, Play, the helper and the Connection check could keep trying the PS5's home address for a while and say "The PS5 does not answer on the network", although Tailscale was on. Now, when the home address doesn't answer, the app checks again at once and goes through Tailscale if the PS5 is there. Through the Tailscale app, the PS5 also gets more time to answer over a relay before it counts as offline. Pairing Remote Play now works over Tailscale too (it used to try only the home address, and a pairing that got no answer showed "os error 11"); send the helper again after updating. The Connection check now says when Tailscale wasn't tried because this device doesn't know the PS5's Tailscale address yet, and the log records each address tried for a PS5 and what it answered. Not tested on a PS5 yet.
 ## 13.0.17
