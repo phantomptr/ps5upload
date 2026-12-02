@@ -40,6 +40,8 @@
 #define FB_CONNECT_MS 3000
 #define TRIES_MAX 6
 #define REQ_MAX 8192
+#define HEAD_MAX 4096           /* an engine response head */
+#define PASS_BUF 16384          /* one pass-through copy */
 #define TICK_MS 200
 #define THREAD_STACK (256 * 1024)
 #define FIXED_LAST_MODIFIED ((time_t)1700000000) /* a fixed validator in the past, as the engine's */
@@ -769,9 +771,10 @@ static int status_code(const char *head) {
 }
 
 /* GET [off, off+len) of `path` on the engine over fd; the body into dst. 0, or -1 (the connection
- * is no good after it). */
-static int fb_get(relay_t *r, int fd, const char *path, uint64_t off, uint32_t len, uint8_t *dst) {
-    char req[1024], head[4096], v[64];
+ * is no good after it). `head` (HEAD_MAX bytes) is the caller's: the fallback thread owns one on the
+ * heap, so no buffer of this size sits on a thread stack. */
+static int fb_get(relay_t *r, int fd, const char *path, uint64_t off, uint32_t len, uint8_t *dst, char *head) {
+    char req[1024], v[64];
     size_t have = 0;
     int hl, n;
     uint64_t cl, s, e;
@@ -780,7 +783,7 @@ static int fb_get(relay_t *r, int fd, const char *path, uint64_t off, uint32_t l
                  "\r\nUser-Agent: ps5upload-relay\r\nX-PS5Upload-Relay: 1\r\nConnection: keep-alive\r\n\r\n",
                  path, r->fb_host, r->fb_port, off, off + len - 1);
     if (n <= 0 || (size_t)n >= sizeof req || send_all(r, fd, req, (size_t)n, (int)g_lane_io_ms) != 0) return -1;
-    hl = read_head(r, fd, head, sizeof head, &have, (int)g_lane_io_ms);
+    hl = read_head(r, fd, head, HEAD_MAX, &have, (int)g_lane_io_ms);
     if (hl < 0 || status_code(head) != 206) return -1;
     if (!inst_http_header(head, "Content-Length", v, sizeof v)) return -1;
     cl = strtoull(v, NULL, 10);
@@ -812,13 +815,14 @@ static void *fb_thread(void *arg) {
     conn_arg_t *a = arg;
     relay_t *r = a->r;
     int me = a->fd, fd = -1, fails = 0;
+    char *head = malloc(HEAD_MAX); /* this thread's response-head buffer, freed when it leaves */
     free(a);
     for (;;) {
         slot_t *s = NULL;
         uint32_t got;
         int rc;
         pthread_mutex_lock(&g_mu);
-        while (!r->stopping && fb_wanted_locked(r) && !(s = work_locked(r))) {
+        while (head && !r->stopping && fb_wanted_locked(r) && !(s = work_locked(r))) {
             struct timespec ts;
             abs_deadline(&ts, TICK_MS);
             pthread_cond_timedwait(&r->cv, &g_mu, &ts);
@@ -839,7 +843,7 @@ static void *fb_thread(void *arg) {
             pthread_mutex_unlock(&g_mu);
         }
         got = chunk_len(r, s->chunk);
-        rc = fd >= 0 ? fb_get(r, fd, r->fb_path, (uint64_t)s->chunk * SRELAY_CHUNK, got, s->data) : -1;
+        rc = fd >= 0 ? fb_get(r, fd, r->fb_path, (uint64_t)s->chunk * SRELAY_CHUNK, got, s->data, head) : -1;
         pthread_mutex_lock(&g_mu);
         path_end(r, PATH_FB, rc == 0 ? got : 0);
         fetched_locked(r, s, rc == 0, got);
@@ -861,6 +865,7 @@ static void *fb_thread(void *arg) {
         }
     }
     if (fd >= 0) close(fd);
+    free(head);
     put_ref(r);
     return NULL;
 }
@@ -877,15 +882,23 @@ static int send_simple(relay_t *r, int fd, int code, const char *text, int keep)
 /* Any other file beside the package (a debug package's .crc): one request passed through to the
  * engine over the console's network, as it answers (status, headers and body). */
 static int passthrough(relay_t *r, int fd, const char *name, const char *range, int head_only) {
-    char path[768], req[1200], head[4096], v[64];
+    char path[768], req[1200], v[64], *head;
     const char *slash = strrchr(r->fb_path, '/');
     size_t dir = slash ? (size_t)(slash - r->fb_path) + 1 : 0, have = 0;
     int up, n, hl, code;
     uint64_t cl = 0;
-    uint8_t buf[16384];
+    uint8_t *buf;
     if (snprintf(path, sizeof path, "%.*s%s", (int)dir, r->fb_path, name) >= (int)sizeof path) return -1;
+    /* the response head and the copy buffer: one heap block for this request, freed below */
+    head = malloc(HEAD_MAX + PASS_BUF);
+    if (!head) {
+        send_simple(r, fd, 503, "Service Unavailable", 0);
+        return -1;
+    }
+    buf = (uint8_t *)head + HEAD_MAX;
     up = connect_to(r, r->fb_host, r->fb_port, FB_CONNECT_MS);
     if (up < 0) {
+        free(head);
         send_simple(r, fd, 502, "Bad Gateway", 0);
         return -1;
     }
@@ -893,8 +906,9 @@ static int passthrough(relay_t *r, int fd, const char *name, const char *range, 
                  head_only ? "HEAD" : "GET", path, r->fb_host, r->fb_port, range ? "Range: " : "", range ? range : "",
                  range ? "\r\n" : "");
     if (n <= 0 || (size_t)n >= sizeof req || send_all(r, up, req, (size_t)n, 10000) != 0 ||
-        (hl = read_head(r, up, head, sizeof head, &have, 10000)) < 0) {
+        (hl = read_head(r, up, head, HEAD_MAX, &have, 10000)) < 0) {
         close(up);
+        free(head);
         send_simple(r, fd, 502, "Bad Gateway", 0);
         return -1;
     }
@@ -911,6 +925,7 @@ static int passthrough(relay_t *r, int fd, const char *name, const char *range, 
                       code ? code : 502, code == 200 ? "OK" : code == 206 ? "Partial Content" : "Relayed", cl, cr);
         if (send_all(r, fd, out, (size_t)on, 10000) != 0) {
             close(up);
+            free(head);
             return -1;
         }
     }
@@ -924,12 +939,13 @@ static int passthrough(relay_t *r, int fd, const char *name, const char *range, 
             left -= extra;
         }
         while (left && !bad) {
-            size_t k = left < sizeof buf ? (size_t)left : sizeof buf;
+            size_t k = left < PASS_BUF ? (size_t)left : PASS_BUF;
             bad = recv_all(r, up, buf, k, 10000) != 0 || send_all(r, fd, buf, k, 10000) != 0;
             left -= k;
         }
     }
     close(up);
+    free(head);
     pthread_mutex_lock(&g_mu);
     r->passthrough++;
     pthread_mutex_unlock(&g_mu);
@@ -1235,7 +1251,7 @@ static int refuse(char *out, size_t cap, const char *why) {
     return snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
 }
 
-static int start(const char *body, size_t len, char *out, size_t cap) {
+static int relay_start(const char *body, size_t len, char *out, size_t cap) {
     char name[160] = "", fb[600] = "", policy[16] = "", path[512], host[16];
     uint64_t size = 0, cache_mb = SRELAY_CACHE_MB_DEFAULT, ra = SRELAY_READAHEAD_DEFAULT;
     uint16_t port = 0;
@@ -1329,7 +1345,7 @@ int stream_relay_call(const char *body, size_t len, char *out, size_t cap) {
     uint64_t from = 0;
     int n;
     if (!body || sj_str(body, len, "op", op, sizeof op) != 1) return refuse(out, cap, "bad_request");
-    if (!strcmp(op, "relay_start")) return start(body, len, out, cap);
+    if (!strcmp(op, "relay_start")) return relay_start(body, len, out, cap);
     if (sj_str(body, len, "id", id, sizeof id) < 0 || sj_u64(body, len, "from", &from) < 0)
         return refuse(out, cap, "bad_request");
     pthread_mutex_lock(&g_mu);
