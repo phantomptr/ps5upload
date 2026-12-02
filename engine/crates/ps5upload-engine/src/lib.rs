@@ -13841,7 +13841,14 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     usbnet_engine::boot();
     // Every new session says who this engine is, whatever opened it (Devices showed a phone
     // that had only checked the console's status as an app from before 8.0.0).
-    ps5upload_ava1::pool::on_new_session(mesh_api::greet);
+    // At home, also put this device on the PS5's Tailscale list (tailnet_api::list_me_at_home).
+    ps5upload_ava1::pool::on_new_session(|console| {
+        mesh_api::greet(console);
+        tailnet_api::list_me_at_home(console);
+    });
+    // A console the router starts sending another way (home to Tailscale or back): the AVA1
+    // pool lets go of what it learnt the old way (#1055).
+    ps5upload_core::route::on_change(|host| ps5upload_ava1::pool::pool().route_changed(host));
     // Renamed variables: the old name is read once with a deprecation line. Archives stream
     // (nothing is staged or held back to inflate), so both settings are accepted and reported
     // but change nothing.

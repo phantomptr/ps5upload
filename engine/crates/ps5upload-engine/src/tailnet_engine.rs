@@ -217,6 +217,8 @@ struct ConsoleState {
     forced_until: Option<Instant>,
     /// The last Info line about a use that got no answer at home.
     fail_logged: Option<Instant>,
+    /// The last Warn line about a port the node could not map.
+    map_fail_logged: Option<Instant>,
 }
 
 pub struct TailnetEngine {
@@ -823,6 +825,8 @@ impl TailnetEngine {
             prev
         };
         if prev.is_some_and(|p| p != path) || (prev.is_none() && path != "lan") {
+            // What connections learnt the old way (a "does not answer", an idle session) goes.
+            ps5upload_core::route::changed(host);
             let name = self.known_name(host);
             crate::log_at!(
                 Info,
@@ -1185,16 +1189,46 @@ impl Router for TailnetEngine {
             Some(p) => p,
             None => {
                 let proto = if udp { tn::Proto::Udp } else { tn::Proto::Tcp };
-                let p = node.map(proto, ip, port, 0).ok()?;
+                let p = match node.map(proto, ip, port, 0) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        // The caller then dials the console's home address, which cannot answer
+                        // away from home: said (at most once per HOME_FAIL_LOG_EVERY per
+                        // console), so the log shows why.
+                        let due = {
+                            let mut st = lock(&self.state);
+                            let s = st.entry(host.to_string()).or_default();
+                            let due = s
+                                .map_fail_logged
+                                .is_none_or(|t| t.elapsed() >= HOME_FAIL_LOG_EVERY);
+                            if due {
+                                s.map_fail_logged = Some(Instant::now());
+                            }
+                            due
+                        };
+                        if due {
+                            crate::log_at!(
+                                Warn,
+                                "tailnet",
+                                "tailnet: {host}:{port}{} could not be mapped through this app's \
+                                 own Tailscale ({e}): dialling the home address instead",
+                                if udp { "/udp" } else { "" }
+                            );
+                        }
+                        return None;
+                    }
+                };
                 lock(&self.state)
                     .entry(host.to_string())
                     .or_default()
                     .maps
                     .insert((port, udp), p);
+                // Once per port and console: Info, so a report shows the way connections take.
                 crate::log_at!(
-                    Debug,
+                    Info,
                     "tailnet",
-                    "tailnet: {host}:{port} via 127.0.0.1:{p} -> {ip}"
+                    "tailnet: {host}:{port}{} goes through this app's own Tailscale: 127.0.0.1:{p} -> {ip}",
+                    if udp { "/udp" } else { "" }
                 );
                 p
             }
@@ -1440,6 +1474,46 @@ mod tests {
         let before = PROBES.load(std::sync::atomic::Ordering::SeqCst);
         assert!(Router::home_failed(&e, "192.0.2.7", "helper"));
         assert_eq!(PROBES.load(std::sync::atomic::Ordering::SeqCst), before);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// #1055: the switch to Tailscale is told to the connections (`route::changed`), so the AVA1
+    /// pool drops its "does not answer" from the home attempts instead of repeating it in 0 ms.
+    #[test]
+    fn a_switch_to_tailscale_and_back_is_told_once_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TOLD: AtomicUsize = AtomicUsize::new(0);
+        ps5upload_core::route::on_change(|h| {
+            if h == "192.0.2.17" {
+                TOLD.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let tmp = tmp("told");
+        let mut e = engine_in(&tmp);
+        e.connects = away_from_home;
+        *lock(&e.fake_backend) = Some(Backend::System);
+        e.remember("192.0.2.17", IP, "den-ps5u");
+        {
+            let mut st = lock(&e.state);
+            let s = st.entry("192.0.2.17".into()).or_default();
+            s.lan_ok = Some(true);
+            s.checked = Instant::now().checked_sub(Duration::from_secs(10));
+        }
+        e.note_path("192.0.2.17");
+        assert_eq!(
+            TOLD.load(Ordering::SeqCst),
+            0,
+            "home at first: nothing changed"
+        );
+        assert!(Router::home_failed(&e, "192.0.2.17", "helper"));
+        assert_eq!(TOLD.load(Ordering::SeqCst), 1);
+        // The same way again: nothing to tell.
+        e.note_path("192.0.2.17");
+        assert_eq!(TOLD.load(Ordering::SeqCst), 1);
+        // Home answers again.
+        lock(&e.state).get_mut("192.0.2.17").unwrap().lan_ok = Some(true);
+        e.note_path("192.0.2.17");
+        assert_eq!(TOLD.load(Ordering::SeqCst), 2);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

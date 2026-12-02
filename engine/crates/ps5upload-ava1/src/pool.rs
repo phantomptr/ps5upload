@@ -291,6 +291,45 @@ fn routed_session_lost(own: &str, dialed: &str) {
     }
 }
 
+/// A handshake that failed through a way is said at Info this often per console at most (Debug
+/// in between): a status poll every few seconds must not fill the log.
+const DIAL_FAIL_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// One line per AVA1 handshake: which way it went (home, USB adapter, Tailscale through this
+/// app's own node or the Tailscale app), the address dialled and how it ended (#1055: the log
+/// never said where the helper's connection went).
+fn note_dial(host: &str, dial: &str, r: &Result<Session, Ava1Error>, took: Duration) {
+    static LAST: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+    let way = ps5upload_core::route::way(host, dial);
+    let ms = took.as_millis();
+    match r {
+        Ok(_) => ps5upload_core::clog!(
+            Debug,
+            "tailnet",
+            "ava1 {host}: connected through {way} at {dial} in {ms} ms"
+        ),
+        Err(e) => {
+            let due = {
+                let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                let m = g.get_or_insert_with(HashMap::new);
+                let due = m
+                    .get(host)
+                    .is_none_or(|t| t.elapsed() >= DIAL_FAIL_LOG_EVERY);
+                if due {
+                    m.insert(host.to_string(), std::time::Instant::now());
+                }
+                due
+            };
+            let line = format!("ava1 {host}: no session through {way} at {dial} in {ms} ms: {e}");
+            if due {
+                ps5upload_core::clog!(Info, "tailnet", "{line}");
+            } else {
+                ps5upload_core::clog!(Debug, "tailnet", "{line}");
+            }
+        }
+    }
+}
+
 /// Wall-clock ms now (0 before 1970: never in practice).
 fn wall_ms() -> u64 {
     std::time::SystemTime::now()
@@ -870,6 +909,7 @@ impl Pool {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         let own = self.addr_for(console);
         let mut dial = routed(&own);
+        let t0 = std::time::Instant::now();
         let mut r = connect_expecting(
             &dial,
             pin,
@@ -904,15 +944,33 @@ impl Pool {
                 }
             }
         }
+        let host = ps5upload_core::events::console_host(&own);
         if dial != own {
-            ps5upload_core::route::dialed(
-                &ps5upload_core::events::console_host(&own),
-                crate::gen::DEFAULT_PORT,
-                &dial,
-                r.is_ok(),
-            );
+            ps5upload_core::route::dialed(&host, crate::gen::DEFAULT_PORT, &dial, r.is_ok());
         }
+        note_dial(&host, &dial, &r, t0.elapsed());
         Ok((r?, pin, dial))
+    }
+
+    /// The router sends `console` another way now (home to Tailscale or back,
+    /// `ps5upload_core::route::changed`): what was learnt on the old way is let go. A remembered
+    /// "it does not answer" would repeat for up to 12 s (#1055: "refused in 0 ms" right after the
+    /// switch), and an idle session dialled the old way is closed so the next call dials the new
+    /// one. A session in use is left alone, as in [`Pool::forget_idle_if_moved`]. Callable from
+    /// any thread: inside a runtime the session is let go on a task, never blocking it.
+    pub fn route_changed(&'static self, console: &str) {
+        self.clear_refusal(console);
+        let host = host_of(console);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => {
+                rt.spawn(async move {
+                    self.forget_idle_if_moved(&host).await;
+                });
+            }
+            Err(_) => {
+                crate::block_on(self.forget_idle_if_moved(&host));
+            }
+        }
     }
 
     /// For the pairing dialog: is this console paired, and if a person must compare codes,
@@ -1601,6 +1659,27 @@ mod gc_tests {
 #[cfg(test)]
 mod not_paired_ttl_tests {
     use super::*;
+
+    /// #1055: a console that did not answer at home is remembered as not answering for up to
+    /// 12 s. The router then sends it through Tailscale: that memory is of the old way and goes,
+    /// so the next call dials the new way instead of repeating "not answering" in 0 ms.
+    #[test]
+    fn a_remembered_no_answer_goes_when_the_way_changes() {
+        let dir = crate::test_tmp::temp_path(format!("p5a-route-{}", std::process::id()));
+        let pool: &'static Pool = Box::leak(Box::new(Pool::new(dir.join("ava"))));
+        pool.note_verdict(
+            "192.0.2.30",
+            "ava1_unreachable",
+            "not answering",
+            Some(Power::Unreachable),
+        );
+        pool.note_refusal("192.0.2.31", "ava1_unreachable", "not answering");
+        assert!(pool.recent_refusal("192.0.2.30").is_some());
+        pool.route_changed("192.0.2.30:9120");
+        assert!(pool.recent_refusal("192.0.2.30").is_none());
+        // Another console's memory stays.
+        assert!(pool.recent_refusal("192.0.2.31").is_some());
+    }
 
     /// The reason a refused pairing is stored under is `not_paired` (console.rs NOT_PAIRED): it
     /// is remembered for the longer not-paired time, not the plain refusal time.
