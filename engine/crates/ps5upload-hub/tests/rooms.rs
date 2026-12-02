@@ -1612,6 +1612,33 @@ async fn private_and_friends_rooms_show_as_locked_summaries_that_leak_nothing() 
     assert_eq!(v["rooms"].as_array().unwrap().len(), 1);
     assert_eq!(v["rooms"][0]["lid"], lid_p.as_str());
 
+    // The Private tab (`only=locked`): the summaries alone, and how many there are in all with
+    // their players. Without it no list says `private` (the plain list is unchanged).
+    let o = get(&t, "/rooms?only=locked", &ip(50)).await;
+    no_address(&o.body);
+    for bad in [
+        friends.as_str(),
+        private.as_str(),
+        public.as_str(),
+        "Alex",
+        "AB12",
+    ] {
+        assert!(!o.body.contains(bad), "{bad} in {}", o.body);
+    }
+    let v = o.json();
+    assert_eq!(count_locked(v.clone()), 2);
+    assert_eq!(v["rooms"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["private"], json!({"rooms": 2, "players": 3}));
+    let v = get(&t, "/rooms?locked=1&only=locked", &ip(50)).await.json();
+    assert_eq!(v["private"], json!({"rooms": 2, "players": 3}));
+    for q in ["/rooms", "/rooms?locked=1", "/rooms?only=public"] {
+        let v = get(&t, q, &ip(50)).await.json();
+        assert!(v.get("private").is_none(), "{q}: {v}");
+    }
+    // A filter on what a summary keeps to itself leaves the count at nothing, as the rows.
+    let v = get(&t, "/rooms?only=locked&lang=de", &ip(50)).await.json();
+    assert_eq!(v["private"], json!({"rooms": 0, "players": 0}));
+
     // The friends lookup: a Friends room as before, with its listing id (so a friend's app shows
     // it in full and hides its summary); a Private room's summary answers nobody.
     let s = get(&t, &format!("/rooms/status?r={friends},{private}"), &ip(50))

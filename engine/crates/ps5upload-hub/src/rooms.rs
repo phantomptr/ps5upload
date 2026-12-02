@@ -1837,6 +1837,10 @@ pub struct ListQuery {
     /// Also the locked summaries of Private and Friends rooms (`locked=1`, 13.0.19). Off by
     /// default, so an app from before them never gets a row it can't read.
     pub locked: bool,
+    /// Only the locked summaries (`only=locked`, the apps' Private tab, 13.0.20): no public rows,
+    /// and the answer says how many there are in all and their players (`"private"`). Implies
+    /// `locked`.
+    pub locked_only: bool,
 }
 
 fn pct_decode(s: &str) -> String {
@@ -1907,6 +1911,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
             "page" => l.page = v.parse().unwrap_or(0),
             "net" => l.net = valid_net(&v),
             "locked" => l.locked = on,
+            "only" => l.locked_only = v == "locked",
             _ => {}
         }
     }
@@ -1915,7 +1920,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
 
 fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
     format!(
-        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}",
         q.sort,
         q.game.as_deref().unwrap_or(""),
         q.free as u8,
@@ -1927,7 +1932,8 @@ fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
         viewer.map(Region::as_str).unwrap_or(""),
         q.page,
         q.net.unwrap_or(""),
-        q.locked as u8
+        q.locked as u8,
+        q.locked_only as u8
     )
 }
 
@@ -1973,8 +1979,11 @@ fn build_list(
             // language, region, network) leaves it out or lets it through without looking, so the
             // answers to two queries never tell one of those apart.
             let locked = if k.listed {
+                if q.locked_only {
+                    return None;
+                }
                 false
-            } else if q.locked && a.shows_locked() {
+            } else if (q.locked || q.locked_only) && a.shows_locked() {
                 true
             } else {
                 return None;
@@ -2126,6 +2135,18 @@ fn build_list(
         out.push(s);
         taken += 1;
     }
+    // The Private tab's summary line: how many locked summaries there are in all and their
+    // players, over the same rows (the same filters) as the pages. Two totals only: nothing of
+    // any one room.
+    let private = if q.locked_only {
+        let players: u64 = rows.iter().map(|r| u64::from(r.a.card.slots.0)).sum();
+        format!(
+            ",\"private\":{}",
+            json!({"rooms": rows.len(), "players": players})
+        )
+    } else {
+        String::new()
+    };
     let next_at = start + taken;
     let next = if next_at < rows.len() && next_at < cfg.max_offset {
         Value::from(next_at)
@@ -2133,7 +2154,7 @@ fn build_list(
         Value::Null
     };
     format!(
-        "{}\"proto\":{},\"app\":{},\"rooms\":[{}],\"next\":{}}}",
+        "{}\"proto\":{},\"app\":{},\"rooms\":[{}],\"next\":{}{}}}",
         if cut { "\"cutback\":true," } else { "" },
         json!({"min": c.min_proto, "latest": c.latest_proto}),
         match &c.app_latest {
@@ -2141,7 +2162,8 @@ fn build_list(
             None => json!({}),
         },
         out.join(","),
-        next
+        next,
+        private
     )
 }
 

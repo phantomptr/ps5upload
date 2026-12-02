@@ -12,26 +12,39 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
   `resume.txt`), a friend's room open (the hub's `/rooms/status`, at its `every_s` pace), a pushed
   invite, a game nearby, Play again — then Join a friend's game, Host from this PS5, Settings,
   Thanks & Support, Close. Footer: the PS5Upload this PS5 knows and the version.
-- **Join** (the Join list, laid out as the website's Rooms page): a small bar on top with Enter a
-  code and Type an address (← → between them; ↑ from the first room comes back to the one it
-  left), then Your friends' rooms, Shared with you, Nearby, Public rooms (the hub's list), then
-  private and Friends rooms as locked cards, then More rooms. A card: the game's letter on a grey
-  tile, Room name · Host TAG, Game · players · watching · language · region · Needs a password,
-  then the expected round trip as bars and words (measured, last time, or about), Works from here
-  and the host's connection (Open / Moderate / Strict, the list's `net`); what ✕ does on the right.
-  A locked card (`locked=1`, rooms::Locked) is greyed with a padlock: the game when the hub knows
-  it, players, how long it has been open; it has no room id, so nothing on it can be joined or
-  knocked on (✕ says "Private room. Ask the host for the code."). A friend's room shown in full
-  (its `/rooms/status` `lid`) is not shown again locked. No public rooms: "No public rooms right
-  now. Private rooms need the host's code. This list updates by itself." The list is read again
-  by itself every 30 s while on show (one page only; a 429's wait first), and the cursor stays on
-  its row through it; leaving the list and opening it again goes back to that row once the list
-  has come. L1/R1 cycle the sorts, △ opens the filter sheet (Has space, No password, Works with my
-  version, Near me, Can watch, Works with my connection, Show private rooms (on), Language, Game on
-  the keyboard), □ opens Details. A card focused for a second fetches its Details (a public card
-  only after the notice): the host engine's preview, and for a game nearby a real round trip (5
-  checks on `/api/join/probe`). Measured values never re-sort the card under the cursor. Cover
-  pictures are not drawn (the hub's blur codes would need the engine's decoder on the PS5).
+- **Join** (the Join list, laid out as the website's Rooms page): two tabs beside the title,
+  Public and Private (L2/R2; the one last on show is kept in the settings, `rooms_tab=private`;
+  Public by default). A small bar on top with Enter a code and Type an address (← → between them;
+  ↑ from the first room comes back to the one it left).
+  - **Public**: Your friends' rooms, Shared with you, Nearby, Public rooms (the hub's list, asked
+    without `locked=1`), then More rooms. A card: the game's letter on a grey tile, Room name ·
+    Host TAG, Game · players · watching · language · region · Needs a password, then the expected
+    round trip as bars and words (measured, last time, or about), Works from here and the host's
+    connection (Open / Moderate / Strict, the list's `net`); what ✕ does on the right. L1/R1 cycle
+    the sorts on the list this PS5 already has (no new ask); △ opens the filter sheet (Has space,
+    No password, Works with my version, Close to you (about 70 ms or less), Can watch, Works with
+    my connection, Language, Game on the keyboard); "△ Filter · Filters on (N)" while any is on.
+    Close to you sends `near=1` (the hub's same-or-neighbouring region, about 30 or 70 ms) and is
+    applied here by the best number there is: a measured Details round trip first, then the last
+    games with the host, then the hub's estimate (≤ 70 ms; none at all: the hub's word stands).
+    No public rooms: "No public rooms right now. This list updates by itself."; with a filter on:
+    "No rooms match your filters. Press △ to change them." □ opens Details. A card focused for a
+    second fetches its Details (a public card only after the notice): the host engine's preview,
+    and for a game nearby a real round trip (5 checks on `/api/join/probe`). Measured values never
+    re-sort the card under the cursor.
+  - **Private** (heading "Private rooms"): "Private rooms need the host's code to join." beside Enter a code, then "N
+    private games running now · M players", "1 private game running now · 1 player" at one (the hub's `private` totals for `locked=1&only=locked`;
+    a hub from before the tabs ignores `only` and sends public rooms too: those are left out and
+    the line counts the locked cards there are), then the locked cards (rooms::Locked) greyed with
+    a padlock: the game when the hub knows it, players, how long it has been open. A locked card
+    has no room id, so nothing on it can be joined or knocked on (the focused card says "Private
+    room. Ask the host for the code."; ✕ does nothing, no note over the list). A friend's room
+    shown in full on Public (its `/rooms/status` `lid`) is not shown again locked. No filters, no
+    sorts. None: "No private games right now."
+  Each tab's list is read again by itself every 30 s while on show (one page only; a 429's wait
+  first), and the cursor stays on its row through it; leaving the list and opening it again goes
+  back to that row on that tab once the list has come. Switching tabs puts the cursor on the bar.
+  Cover pictures are not drawn (the hub's blur codes would need the engine's decoder on the PS5).
 - **Joining a room** = the same flow as an invite: name → password (the keyboard) → waiting (with
   the real round trip and Players on this PS5) → playing. Name taken: ✕ Join as "Sam (2)", □ Pick
   another name. Wrong password: "Wrong password. N tries left." and ✕ types it again.
@@ -183,8 +196,9 @@ room's card.
   grants and intent, Host a room (one `host` intent with the other paired user, its progress, a
   refusal).
 - `make -C apps/play shots`: every new screen (`rooms`, `rooms-card`, `rooms-locked`,
-  `rooms-empty`, `rooms-empty-locked`, `rooms-reopened`, `rooms-details`, `rooms-filter`,
-  `rooms-filter-private`, `rooms-offline`, `keyboard`, `notice`, `thanks`, `welcome`, `help`, `name-taken`,
+  `rooms-empty`, `rooms-reopened`, `rooms-details`, `rooms-filter`, `rooms-filter-close`,
+  `ps5-public-sorted`, `ps5-tab-switch`, `ps5-private`, `ps5-private-empty`, `ps5-private-totals`,
+  `ps5-public-empty`, `ps5-public-empty-filtered`, `ps5-public-filters-on`, `rooms-offline`, `keyboard`, `notice`, `thanks`, `welcome`, `help`, `name-taken`,
   `wrong-password`, `asking-ping`, `asking-seats`, `playing-chat`, `playing-room-menu`,
   `host-room`, `host-this-ps5`, `host-close`, `host-idle-can-host`, `host-start`,
   `host-start-starting`, `host-start-failed`, `host-start-same-user`); `LANG_CODE=xx` for each

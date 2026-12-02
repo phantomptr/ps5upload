@@ -248,8 +248,9 @@ export interface RoomsResult {
 }
 
 /** The public list with the reason for a miss (the Rooms list shows it; `fetchRooms` drops it). */
-export async function fetchRoomsWhy(src: RoomsSource, q: RoomQuery, o: HubOptions = {}): Promise<RoomsResult> {
-  const qs = queryString(q);
+export async function fetchRoomsWhy(src: RoomsSource, q: RoomQuery | string, o: HubOptions = {}): Promise<RoomsResult> {
+  // A query, or the query string itself (the Private tab's: rooms.ts privateQueryString).
+  const qs = typeof q === "string" ? q : queryString(q);
   const r = await hubAsk(`${path(src, "")}${qs ? `?${qs}` : ""}`, once(src, o));
   if (src.fallback && unreached(r)) return fetchRoomsWhy(src.fallback, q, o);
   if (r.fail) return { list: "unreachable", fail: r.fail };

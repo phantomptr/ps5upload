@@ -12,7 +12,8 @@
 //   play-cli join "" 0 --hub HUB_WS_URL [--rtc ROOM,FP] [--rtc-lobby ROOM] ...
 //                     (over the internet by itself: the app's own WebRTC way, docs/ROUTES.md; on
 //                     loopback unless PLAY_RTC_REAL_IPS=1)
-//   play-cli rooms HUB_WS_URL [--friends LOBBY,...] [--details ROOM] [--seconds N]   (the Join list)
+//   play-cli rooms HUB_WS_URL [--friends LOBBY,...] [--details ROOM] [--private] [--seconds N]   (the Join list;
+//                                --private: its Private tab)
 // The same guest and companion code as the console's; pictures and sound are counted (and the
 // pictures optionally written out as an Annex-B file to check with ffmpeg).
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -805,7 +806,10 @@ int rooms_cmd(int argc, char **argv)
     r.start();
     rooms::Filter f;
     f.myver = false;
-    r.refresh(rooms::Sort::best, f);
+    bool priv = false;
+    for (int i = 3; i < argc; ++i)
+        priv = priv || !std::strcmp(argv[i], "--private");
+    r.refresh(priv ? rooms::Tab::priv : rooms::Tab::pub, rooms::Sort::best, f);
     const char *lob[8], *names[8];
     int nl = 0;
     char fr[256] = {};
@@ -854,6 +858,12 @@ int rooms_cmd(int argc, char **argv)
     static const char *ds[] = {"none", "loading", "ok", "old_host", "no_direct", "no_answer", "gone", "failed"};
     std::printf("rooms state=%s n=%d next=%d app_latest=%s friends=%d\n", st[static_cast<int>(v.state)], v.list.n,
                 v.list.next, v.list.app_latest, v.n_friends);
+    if (priv)
+    {
+        int nr = 0, np = 0;
+        rooms::private_counts(v.list, &nr, &np);
+        std::printf("private tab=%d rooms=%d players=%d\n", v.list.priv ? 1 : 0, nr, np);
+    }
     for (int i = 0; i < v.list.n; ++i)
         std::printf("card %s %s in=%d max=%d pw=%d est=%d\n", v.list.cards[i].room, v.list.cards[i].name,
                     v.list.cards[i].in, v.list.cards[i].max, v.list.cards[i].pw, v.list.cards[i].est_ms);

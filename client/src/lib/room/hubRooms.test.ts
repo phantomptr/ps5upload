@@ -34,7 +34,7 @@ describe("hub rooms client", () => {
         return res(200, { rooms: [{ room: "A".repeat(22), name: "Couch", slots: [1, 4] }], next: null, proto: { min: 2, latest: 2 } });
       },
     });
-    expect(urls[0]).toBe("https://hub.example/rooms?free=1&proto=2&locked=1");
+    expect(urls[0]).toBe("https://hub.example/rooms?free=1&proto=2");
     expect(typeof ok === "object" && ok.rooms.length).toBe(1);
     expect(await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: async () => res(404, {}) })).toBe("old_hub");
     expect(await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: async () => res(200, { off: true, rooms: [] }) })).toBe("off");
@@ -61,7 +61,7 @@ describe("hub rooms client", () => {
       return String(u).startsWith("http://127.0.0.1") ? engine() : res(200, { rooms: [], proto: { latest: 2, min: 2 } });
     };
     expect(typeof (await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: fetchImpl(() => res(502, { error: "hub" })) }))).toBe("object");
-    expect(asked).toEqual(["http://127.0.0.1:19113/api/join/rooms?free=1&proto=2&locked=1", "https://hub.example/rooms?free=1&proto=2&locked=1"]);
+    expect(asked).toEqual(["http://127.0.0.1:19113/api/join/rooms?free=1&proto=2", "https://hub.example/rooms?free=1&proto=2"]);
     asked.length = 0;
     const down = fetchImpl(() => Promise.reject(new TypeError("Load failed")));
     expect(typeof (await fetchRooms(src, DEFAULT_QUERY, { fetchImpl: down }))).toBe("object");
