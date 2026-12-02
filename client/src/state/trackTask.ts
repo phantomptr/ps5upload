@@ -19,6 +19,8 @@ export interface TaskInit {
 }
 
 export interface TaskHandle {
+  /** The task's id in the task store (a screen can read its speed and time left from it). */
+  id: string;
   report: TaskReport;
   done: () => void;
   fail: (error: unknown) => void;
@@ -28,6 +30,7 @@ export function beginTask(init: TaskInit): TaskHandle {
   const id = useTaskStore.getState().registerTask({ ...init, consoleId: init.consoleId ?? "" });
   let settled = false;
   return {
+    id,
     report: (patch) => {
       if (!settled) useTaskStore.getState().updateTask(id, patch);
     },

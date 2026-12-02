@@ -34,6 +34,7 @@ import {
   Toggle,
 } from "../../components";
 import { queueItemViewPath } from "../../lib/queueView";
+import { InstallLocationNote } from "./InstallLocationNote";
 import {
   installSpaceLine,
   queueInstallNeeds,
@@ -2062,7 +2063,8 @@ export function queueRowIcon(
 /** "X to install · Internal storage (Y free), M.2 drive (Z free)" for one console's installs: the
  *  free space of every drive a game can install to, by name, because the PS5 installs to the one
  *  set in its own Settings › Storage › Installation location and the helper can't read that
- *  (#1042). An amber note names the drives the sized installs don't fit on. Informational only:
+ *  (#1042). An amber note names the drives the sized installs don't fit on, and a note says the
+ *  drive is the PS5's own setting, with how to change it (#1065). Informational only:
  *  each install still checks for itself, and nothing here blocks or adds a guessed reserve. */
 function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
   const tr = useTr();
@@ -2101,7 +2103,6 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
       ),
     );
   }
-  if (parts.length === 0) return null;
   const shortNames = line.short.map((d) => installDriveName(d.kind)).join(", ");
   return (
     <span
@@ -2112,10 +2113,12 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
         "Free space on each drive your PS5 can install games to. The PS5 uses the one set in Settings › Storage › Installation location. An estimate to help you plan: each install still checks the space on the PS5 itself.",
       )}
     >
-      <span className="flex items-center gap-1 rounded-full bg-[var(--color-surface-3)] px-2 py-0.5">
-        <HardDrive size={11} className="shrink-0" aria-hidden />
-        {parts.join(" · ")}
-      </span>
+      {parts.length > 0 && (
+        <span className="flex items-center gap-1 rounded-full bg-[var(--color-surface-3)] px-2 py-0.5">
+          <HardDrive size={11} className="shrink-0" aria-hidden />
+          {parts.join(" · ")}
+        </span>
+      )}
       {line.shortBy != null ? (
         <span className="rounded-full bg-[var(--color-warn)]/15 px-2 py-0.5 text-[var(--color-warn)]">
           {tr(
@@ -2133,6 +2136,8 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
           )}
         </span>
       ) : null}
+      {/* Which drive: the PS5's own setting, with how to change it (#1065). */}
+      <InstallLocationNote />
     </span>
   );
 }

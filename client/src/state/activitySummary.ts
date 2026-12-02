@@ -142,6 +142,8 @@ export function shortLabelKey(kind: TaskKind): string {
 export function routeForTask(task: Task): string {
   const k = task.kind;
   if (k.startsWith("upload-")) return "/send";
+  // A clip downloaded from Screenshots & Clips (#1062) opens there, not in Files.
+  if (k === "download" && task.origin === "captures") return "/captures?tab=videos";
   if (k.startsWith("fs-") || k === "download") return "/files";
   if (k.startsWith("pkg-") || k === "install-batch") return "/send";
   if (k.startsWith("backup-")) return "/files?view=snapshots";

@@ -69,6 +69,23 @@ describe("watchJob", () => {
     useWatchedJobStore.setState({ byKey: {} });
   });
 
+  it("names its task, so a screen can show the task's speed and time left (#1062)", async () => {
+    const e = engine([{ status: "running", bytes_sent: 5, total_bytes: 10 } as Snap]);
+    const release = e.hold();
+    const p = watchJob(INIT, async () => "job-1", e.deps);
+    await tick();
+    const id = state()?.taskId;
+    expect(id).toBeTruthy();
+    expect(useTaskStore.getState().tasks.find((t) => t.id === id)?.kind).toBe("download");
+    release();
+    await p;
+  });
+
+  it("names no task when untracked", async () => {
+    await watchJob({ ...INIT, track: false }, async () => "job-2", engine([]).deps);
+    expect(state()?.taskId ?? null).toBeNull();
+  });
+
   it("is running, with the job id, before the job ends and with no screen mounted", async () => {
     const e = engine([
       { status: "running", bytes_sent: 5, total_bytes: 10 } as Snap,

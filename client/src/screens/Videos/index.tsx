@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
-  waitForJob,
+  jobCancel,
+  jobStatus,
   videosList,
   startTransferDownload,
   saveArchiveMakeTemp,
@@ -34,7 +35,7 @@ import { CaptureSortSelect } from "../Captures/CaptureSortSelect";
 import { sortCaptures, type CaptureSort } from "../Captures/sortCaptures";
 import { CaptureToolbar } from "../Captures/CaptureToolbar";
 import { useCaptureDelete } from "../Captures/useCaptureDelete";
-import { humanizePs5Error, humanizeCaught } from "../../lib/humanizeError";
+import { humanizePs5Error } from "../../lib/humanizeError";
 import { formatDate } from "../../lib/formatDate";
 import { useTr } from "../../state/lang";
 import { pickPath } from "../../lib/pickPath";
@@ -42,6 +43,60 @@ import { formatBytes } from "../../lib/format";
 import { basename } from "../../lib/uploadDest";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { labelEngineJob } from "../../lib/bgWork";
+import {
+  dismissWatchedJob,
+  stopWatchedJob,
+  useWatchedJobStore,
+  watchJob,
+  watchedJob,
+  type WatchedJob,
+  type WatchedJobDeps,
+} from "../../state/watchedJobs";
+import {
+  CaptureDownloadProgress,
+  captureDownloadKey,
+  capturePreviewKey,
+} from "../Captures/CaptureDownloadProgress";
+
+const watchDeps: WatchedJobDeps = {
+  jobStatus,
+  jobCancel,
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+};
+
+/** Downloads one clip from `host` into `dest` as a watched job, so it shows in Activity with its
+ *  bytes, speed and time left from any screen, and on its row here (#1062). Resolves with how it
+ *  ended; null when that clip was already downloading. */
+async function downloadClip(
+  host: string,
+  path: string,
+  dest: string,
+  key: string,
+): Promise<WatchedJob | null> {
+  const name = basename(path);
+  const ended: { job: WatchedJob | null } = { job: null };
+  await watchJob(
+    {
+      key,
+      kind: "download",
+      origin: "captures",
+      label: name,
+      host,
+      detail: dest,
+      fallbackDest: dest,
+    },
+    async () => {
+      const jobId = await startTransferDownload(path, dest, consoleAddr(host), "file");
+      labelEngineJob(jobId, "download", name);
+      return jobId;
+    },
+    watchDeps,
+    { onEnd: (job) => (ended.job = job) },
+  );
+  if (ended.job) dismissWatchedJob(key);
+  return ended.job;
+}
 
 /** Join a dir + name the same way the screenshot flow does (mirrors
  *  lib/screenshotConvert.joinDir, kept local so Videos has no dependency on
@@ -80,6 +135,8 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  /** Which clip of how many a bulk download is on (1-based), while it runs. */
+  const [bulkAt, setBulkAt] = useState<{ n: number; total: number } | null>(null);
   const {
     deleting,
     deleteSelected,
@@ -92,7 +149,11 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
     setItems,
     setError,
   });
-  const [busyPaths, setBusyPaths] = useState<Set<string>>(new Set());
+  // Downloads run as watched jobs (#1062): a row is busy while its clip is downloading, also
+  // after leaving this screen and coming back.
+  const watched = useWatchedJobStore((s) => s.byKey);
+  const isDownloading = (path: string) =>
+    !!host && watchedJob({ byKey: watched }, captureDownloadKey(host.trim(), path))?.phase === "running";
   // Inline <video> preview is desktop-only (streams a downloaded copy from a
   // scratch dir via convertFileSrc — no mobile file-serving equivalent, and
   // no browser equivalent either since there's no host temp dir there).
@@ -162,24 +223,9 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
       title: tr("videos_dest_pick", undefined, "Pick a folder to download into"),
     });
     if (!dest || typeof dest !== "string") return;
-    setBusyPaths((s) => new Set(s).add(item.path));
-    try {
-      const jobId = await startTransferDownload(
-        item.path,
-        dest,
-        consoleAddr(host.trim()),
-        "file",
-      );
-      await waitForJob(jobId);
-    } catch (e) {
-      setError(humanizeCaught(e));
-    } finally {
-      setBusyPaths((s) => {
-        const next = new Set(s);
-        next.delete(item.path);
-        return next;
-      });
-    }
+    const h = host.trim();
+    const job = await downloadClip(h, item.path, dest, captureDownloadKey(h, item.path));
+    if (job?.phase === "failed") setError(humanizePs5Error(job.error ?? ""));
   }
 
   async function downloadSelected() {
@@ -201,19 +247,15 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
       // Keep only the failed paths selected so a re-run retries just those.
       const failed: string[] = [];
       let okCount = 0;
-      for (const path of selected) {
-        try {
-          const jobId = await startTransferDownload(
-            path,
-            dest,
-            consoleAddr(host.trim()),
-            "file",
-          );
-          await waitForJob(jobId);
-          okCount++;
-        } catch (e) {
+      const h = host.trim();
+      const paths = [...selected];
+      for (const [i, path] of paths.entries()) {
+        setBulkAt({ n: i + 1, total: paths.length });
+        const job = await downloadClip(h, path, dest, captureDownloadKey(h, path));
+        if (job?.phase === "done") okCount++;
+        else if (job && job.phase !== "stopped") {
           failed.push(path);
-          console.warn("[videos] download failed:", path, e);
+          console.warn("[videos] download failed:", path, job.error);
         }
       }
       setSelected(new Set(failed));
@@ -228,6 +270,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
       }
     } finally {
       setBulkBusy(false);
+      setBulkAt(null);
     }
   }
 
@@ -242,20 +285,23 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
 
   async function openPreview(item: ScreenshotEntry) {
     if (!host?.trim() || !canPreview) return;
+    const h = host.trim();
+    const key = capturePreviewKey(h, item.path);
     setPreview((prev) => {
       if (prev?.tempDir) void saveArchiveCleanupTemp(prev.tempDir).catch(() => {});
       return { item, url: null, tempDir: null, loading: true, error: null };
     });
+    // Opened again while its copy is still downloading: that run fills the preview in.
+    if (watchedJob(useWatchedJobStore.getState(), key)?.phase === "running") return;
     let tempDir: string | null = null;
     try {
       tempDir = await saveArchiveMakeTemp("clip-preview");
-      const jobId = await startTransferDownload(
-        item.path,
-        tempDir,
-        consoleAddr(host.trim()),
-        "file",
-      );
-      await waitForJob(jobId);
+      // The preview downloads the whole clip first: watched, so its bytes, speed and time left
+      // show in the preview and in Activity (#1062).
+      const job = await downloadClip(h, item.path, tempDir, key);
+      if (job?.phase !== "done") {
+        throw new Error(job?.error ?? tr("videos_preview_stopped", undefined, "The preview download stopped."));
+      }
       const url = convertFileSrc(joinDir(tempDir, basename(item.path)));
       const created = tempDir;
       setPreview((p) => {
@@ -277,6 +323,10 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   }
 
   function closePreview() {
+    // A clip still downloading for the preview is of no use once it is closed.
+    if (preview && host?.trim() && preview.loading) {
+      stopWatchedJob(capturePreviewKey(host.trim(), preview.item.path), { jobCancel });
+    }
     setPreview((p) => {
       if (p?.tempDir) void saveArchiveCleanupTemp(p.tempDir).catch(() => {});
       return null;
@@ -333,7 +383,13 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                 onClick={downloadSelected}
                 disabled={bulkBusy}
               >
-                {tr("videos_bulk_download", { n: selected.size }, `Download ${selected.size}`)}
+                {bulkAt
+                  ? tr(
+                      "videos_bulk_progress",
+                      { n: bulkAt.n, total: bulkAt.total },
+                      `Downloading ${bulkAt.n} of ${bulkAt.total}`,
+                    )
+                  : tr("videos_bulk_download", { n: selected.size }, `Download ${selected.size}`)}
               </Button>
             )}
             {selected.size > 0 && (
@@ -409,7 +465,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
           <ul className="space-y-2">
             {sortedItems.map((item) => {
               const isSelected = selected.has(item.path);
-              const rowBusy = busyPaths.has(item.path);
+              const rowBusy = isDownloading(item.path);
               return (
                 <li
                   key={item.path}
@@ -444,6 +500,12 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                       {formatBytes(item.size)}
                       {item.mtime ? ` · ${formatDate(item.mtime * 1000)}` : ""}
                     </div>
+                    {host?.trim() && (
+                      <CaptureDownloadProgress
+                        jobKey={captureDownloadKey(host.trim(), item.path)}
+                        name={basename(item.path)}
+                      />
+                    )}
                   </div>
                   {canPreview && (
                     <button
@@ -487,9 +549,18 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
           >
             <div className="flex min-h-[240px] items-center justify-center overflow-hidden rounded-[var(--radius-card)] bg-[var(--color-surface-3)]">
               {preview.loading && (
-                <div className="flex items-center gap-2 p-10 text-sm text-[var(--color-muted)]">
-                  <Spinner size={16} />
-                  {tr("videos_preview_loading", undefined, "Downloading clip…")}
+                <div className="w-full max-w-md p-10 text-sm text-[var(--color-muted)]">
+                  <div className="flex items-center gap-2">
+                    <Spinner size={16} />
+                    {tr("videos_preview_loading", undefined, "Downloading clip…")}
+                  </div>
+                  {host?.trim() && (
+                    <CaptureDownloadProgress
+                      jobKey={capturePreviewKey(host.trim(), preview.item.path)}
+                      name={basename(preview.item.path)}
+                      stoppable={false}
+                    />
+                  )}
                 </div>
               )}
               {preview.error && (
