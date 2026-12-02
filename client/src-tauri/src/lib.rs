@@ -739,6 +739,7 @@ pub fn run() {
             commands::pad_dualsense_triggers,
             commands::pad_dualsense_intensity,
             commands::pad_dualsense_rumble,
+            commands::pad_dualsense_light,
             commands::pad_dualsense_reset,
             commands::pad_dualsense_stats,
             commands::pad_haptics_set,
@@ -784,6 +785,7 @@ pub fn run() {
             linux_gpu::linux_graphics_get,
             linux_gpu::linux_graphics_safe_mode_set,
             linux_gpu::linux_video_software_set,
+            linux_gpu::linux_gpu_renderer_set,
             linux_gpu::linux_video_starting,
             linux_gpu::linux_video_hardware_seen,
             linux_va::linux_video_probe,
@@ -861,6 +863,9 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             // A stream's mouse capture never outlives the app.
             commands::capture_guard::release_now();
+            // Linux: this run with Faster video did not crash (linux_gpu.rs).
+            #[cfg(target_os = "linux")]
+            linux_gpu::gpu_renderer_clean_exit();
             // The window's last size and place, if the delayed save has not written it yet.
             #[cfg(desktop)]
             window_state::flush();

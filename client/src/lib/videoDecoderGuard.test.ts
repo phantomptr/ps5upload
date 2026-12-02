@@ -147,6 +147,28 @@ describe("videoDecoderGuard", () => {
     expect(toastPush).toHaveBeenCalledTimes(1);
   });
 
+  it("says once that Faster video was turned off after crashes (#996)", () => {
+    vi.stubGlobal("window", {
+      __PS5UPLOAD_LINUX_GRAPHICS__: { gpuRendererReverted: true },
+    });
+    expect(guard.announceGpuRendererRevert()).toBe(true);
+    expect(guard.announceGpuRendererRevert()).toBe(false);
+    expect(pushNotification).toHaveBeenCalledTimes(1);
+    const [level, title, extras] = pushNotification.mock.calls[0];
+    expect(level).toBe("warning");
+    expect(title).toBe("Faster video turned off");
+    expect(extras.body).toMatch(/crashed twice in a row/);
+    expect(toastPush).toHaveBeenCalledTimes(1);
+    // A launch without the note says nothing.
+    guard.resetVideoDecoderGuardForTests();
+    pushNotification.mockReset();
+    vi.stubGlobal("window", {
+      __PS5UPLOAD_LINUX_GRAPHICS__: { gpuRenderer: true },
+    });
+    expect(guard.announceGpuRendererRevert()).toBe(false);
+    expect(pushNotification).not.toHaveBeenCalled();
+  });
+
   it("says nothing on a normal launch", () => {
     vi.stubGlobal("window", {
       __PS5UPLOAD_LINUX_GRAPHICS__: { videoRecovered: false },

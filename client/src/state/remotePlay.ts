@@ -30,7 +30,7 @@ import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
 import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
-import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen } from "../lib/dualSense";
+import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
@@ -477,14 +477,23 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     const dualSense = ds
       ? new DualSenseEffects(ds, (strong, weak) => get().stream?.vibrate(strong, weak))
       : undefined;
+    // Without DualSense mode the desktop app still writes the console's rumble to a DualSense it
+    // has open (#1009): one found only after the start (the session began with none, so the PS5
+    // was told the controller is a plain one) vibrates without a stop and a new start.
+    const padRumble = !dualSense && dualSenseCapable() ? new PadRumble() : undefined;
+    // The console's light-bar colour goes to a DualSense the app has open in every desktop
+    // stream (#1013); the pad gets its own light back with the reset `dualSense.stop()` or
+    // `padRumble.stop()` sends at the end.
+    const padLight = dualSenseCapable() ? new PadLight() : undefined;
     // A page joining a running session takes what the session has (the engine says).
     const pictureHere = opts?.attach ? undefined : (quality?.pictureHere ?? prefs.pictureHere);
     // A page joining a running session asks for nothing: the session has its bitrate.
     const askedKbps = opts?.attach ? 0 : (quality?.bitrateKbps ?? prefs.bitrateKbps) || 0;
     let played = false;
     // A DualSense that shows up after a start without DualSense mode: the console was told the
-    // controller is a plain one when the session began and cannot be told otherwise now, so the
-    // player is told, once, that its effects need a new start.
+    // controller is a plain one when the session began and cannot be told otherwise now. Its
+    // rumble goes to it from now on (`padRumble`); the player is told, once, that its trigger
+    // effects and haptics need a new start.
     let stopSeen: (() => void) | null = null;
     let seenEnded = false;
     if (wantsDs && !ds) {
@@ -492,7 +501,10 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       void onDualSenseSeen(() => {
         if (told || get().stream !== stream || stream.currentPhase === "ended") return;
         told = true;
-        log.info("remote-play", "controller effects: a DualSense appeared after the start; they need a stop and a new start");
+        log.info(
+          "remote-play",
+          "controller effects: a DualSense appeared after the start; rumble is written to it now, triggers and haptics need a stop and a new start",
+        );
         pushNotification(
           "info",
           trStatic(
@@ -524,6 +536,8 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       fit: prefs.fit,
       mic: prefs.mic,
       dualSense,
+      padRumble,
+      padLight,
       replayS: prefs.replayS,
       picture: prefs.picture,
       decoding: prefs.decoding,
@@ -585,6 +599,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
           stopSeen?.();
           stopSeen = null;
           dualSense?.stop();
+          padRumble?.stop();
           rpInput.held.clear();
           set({ stream: null, light: null, keyboard: null, passcode: null, sessionQuality: null });
         }

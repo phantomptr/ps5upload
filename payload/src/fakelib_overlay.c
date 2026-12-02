@@ -263,6 +263,53 @@ static int smp_turned_fakelib_off(void) {
     return off;
 }
 
+/* The game started last, for the log lines when it starts and ends (#1064). A game that crashes
+ * only while the helper runs is first asked "did the helper put the game's fakelib in place, and
+ * how did the game end": stderr.log (the bug report's copy) now answers both. Only the overlay
+ * thread touches it. */
+static struct {
+    pid_t pid;
+    char title_id[10];
+    uint64_t start_ms;
+    int told; /* the line saying what the helper did about its libraries was written */
+} g_game;
+
+static uint64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+/* Say once per game process what the helper did about its libraries. */
+static void note_libraries(pid_t pid, const char *title_id, const char *what) {
+    if (g_game.pid != pid || g_game.told) return;
+    g_game.told = 1;
+    fprintf(stderr, "[game] %s (pid %d): %s\n", title_id, (int)pid, what);
+}
+
+/* Hear this game's end with its exit status, like watch_for_exit, while still hearing its later
+ * execs (a launch execs more than once) and following its children the way the SceSysCore watch
+ * does: for a game whose libraries the helper leaves alone, so nothing else changes for it. */
+static void watch_game_end(int kq, pid_t pid) {
+    struct kevent exit_event;
+    EV_SET(&exit_event, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_CLEAR,
+           NOTE_EXIT | NOTE_EXEC | NOTE_FORK | NOTE_TRACK, 0, NULL);
+    (void)kevent(kq, &exit_event, 1, NULL, 0, NULL);
+}
+
+/* The watched game ended: how, after how long, and whether its fakelib was in place. */
+static void note_game_end(pid_t pid, long long status, int overlay_was_its) {
+    char how[64];
+    if (g_game.pid <= 0 || pid != g_game.pid) return;
+    fakelib_overlay_exit_text(status, how, sizeof how);
+    unsigned long long ran = (unsigned long long)(mono_ms() - g_game.start_ms);
+    fprintf(stderr, "[game] %s (pid %d) ended after %llu.%llu s: %s; %s\n", g_game.title_id, (int)pid,
+            ran / 1000u, (ran % 1000u) / 100u, how,
+            overlay_was_its ? "its fakelib folder was mounted by the helper"
+                            : "the helper had not mounted libraries for it");
+    g_game.pid = 0;
+}
+
 static void handle_exec(int kq, pid_t pid) {
     app_info_t info;
     char title_id[10];
@@ -271,13 +318,26 @@ static void handle_exec(int kq, pid_t pid) {
         !app_info_title_id(&info, title_id, sizeof(title_id)) ||
         (strncmp(title_id, "PPSA", 4) != 0 && strncmp(title_id, "CUSA", 4) != 0)) return;
 
+    if (g_game.pid != pid || strcmp(g_game.title_id, title_id) != 0) {
+        g_game.pid = pid;
+        snprintf(g_game.title_id, sizeof g_game.title_id, "%s", title_id);
+        g_game.start_ms = mono_ms();
+        g_game.told = 0;
+        fprintf(stderr, "[game] %s started (pid %d, helper clock %llu ms)\n", title_id, (int)pid,
+                (unsigned long long)g_game.start_ms);
+    }
+
     char source[OVERLAY_PATH_MAX] = {0};
     char target[OVERLAY_PATH_MAX] = {0};
     for (int attempt = 0; attempt < 30 && !g_overlay.stop; attempt++) {
         if (resolve_paths(title_id, source, sizeof(source), target, sizeof(target))) break;
         usleep(100000);
     }
-    if (!source[0] || !target[0]) return;
+    if (!source[0] || !target[0]) {
+        note_libraries(pid, title_id, "no fakelib folder; the helper leaves its libraries alone");
+        watch_game_end(kq, pid);
+        return;
+    }
     /* Our own overlay, seen again on a later exec of the same launch. The
      * libraries ARE mounted, so say so rather than crying foul. */
     if (overlay_is_ours(target)) {
@@ -289,11 +349,14 @@ static void handle_exec(int kq, pid_t pid) {
      * difference between "stop the other payload" and "reboot to clear a
      * stale mount", and the user cannot tell them apart from one message. */
     if (proc_find_pid_by_name("backpork.elf") > 0) {
+        note_libraries(pid, title_id, "has a fakelib folder; not mounted by the helper (BackPork runs)");
         set_state("blocked", title_id, "external_backpork_running");
         watch_for_exit(kq, pid);
         return;
     }
     if (target_is_unionfs(target)) {
+        note_libraries(pid, title_id,
+                       "has a fakelib folder; not mounted by the helper (something else has its libraries mounted)");
         set_state("blocked", title_id, "foreign_unionfs_on_target");
         watch_for_exit(kq, pid);
         return;
@@ -378,6 +441,7 @@ static void *overlay_main(void *unused) {
             pthread_mutex_lock(&g_overlay.mutex);
             mp = g_overlay.mounted_pid;
             pthread_mutex_unlock(&g_overlay.mutex);
+            note_game_end((pid_t)event.ident, (long long)event.data, mp > 0 && event.ident == (uintptr_t)mp);
             if (mp <= 0 || event.ident == (uintptr_t)mp) cleanup_mount();
             set_state("watching", NULL, NULL);
             child = -1;

@@ -71,15 +71,9 @@ pub(super) struct CatalogueEntry {
 ///
 /// Sources for the entries:
 ///
-///   - kstuff-echostretch: covers FW 1.00 → 13.60 via runtime NID
-///     resolution; the same binary works on every supported firmware
-///     revision. Best default when firmware coverage matters most.
-///   - kstuff-lite-drakmor: fork of EchoStretch/kstuff-lite tuned for
-///     3-4× faster .ffpkg (UFS) mounting and lower per-mount overhead.
-///     Narrower FW range (3.00 → 10.01). Better choice for users whose
-///     primary workflow is ShadowMount+ with .ffpkg / .exfat images.
-///   - kstuff-ng: EchoStretch/kstuff-ng, FW 1.00 → 13.60 (beta), with fake-package
-///     install support on FW 12.00 → 13.60. Another kstuff build: send only one.
+///   - kstuff-echostretch, kstuff-lite-drakmor, kstuff-ng: three kstuff builds, listed side by
+///     side and described neutrally (what each is, the firmware its own release notes list,
+///     "send only one"). None is ranked above another.
 ///   - shadowmountplus: the homebrew mount layer most users pair with
 ///     kstuff for image-based game launching.
 ///   - ftpsrv / websrv / ps5-app-dumper: utility payloads in common
@@ -115,7 +109,7 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         id: "kstuff-echostretch",
         display_name: "kstuff-lite (EchoStretch)",
         role: "Kernel exploit + R/W primitive",
-        description: "Kernel patcher for the full PS5 firmware range. Resolves kernel symbols at runtime via the SDK's NID table, so the same binary covers FW 1.00 → 13.60. Required by ShadowMountPlus and most other privileged payloads. Load this first. It is one of the two ways to play fake PS5 packages: with it loaded, the PS5 installs them like store games; the other way is mounting them with Kraken Mount. On firmware 11.61 to 13.60 that takes the latest kstuff (with fake-package support up to 13.60). The catalog's kstuff may be older than that; send the latest one with Send payload.",
+        description: "Kernel patcher. Its release notes list firmware 1.00 to 13.60. ShadowMount+ and most other privileged payloads need a kstuff: load it first, before ShadowMount+ and PS5Upload. It is one of the two ways to play fake PS5 packages: with it loaded, the PS5 installs them like store games; the other way is mounting them with Kraken Mount. On firmware 11.61 to 13.60 that takes the latest kstuff (with fake-package support up to 13.60). The catalog's kstuff may be older than that; send the latest one with Send payload. This list has more than one kstuff build: send only one.",
         repo_host: "github.com",
         repo_owner: "EchoStretch",
         repo_name: "kstuff-lite",
@@ -130,19 +124,14 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         // Same role as kstuff-echostretch (kernel R/W + ucred elevation
         // + ShadowMount+ enablement) — they're alternatives, not
-        // companions. Install only one. Picked over the EchoStretch
-        // build when the user's main workflow is mounting .ffpkg /
-        // .exfat images: drakmor's tree includes the per-mount fast
-        // path and the repeated-operation overhead reduction
-        // (autoload pause/resume + remount cycles) that ShadowMount+
-        // exercises heavily. Marker path is shared (both drop
+        // companions. Install only one. Marker path is shared (both drop
         // /data/kstuff.elf) so detection-of-presence is a single
         // probe — but the *active* variant has to be inferred from
         // user choice in the autoload list, not the marker.
         id: "kstuff-lite-drakmor",
-        display_name: "kstuff-lite (drakmor — fpkg-optimized)",
-        role: "Kernel exploit + R/W primitive — faster .ffpkg/PFS mounting",
-        description: "Fork of EchoStretch/kstuff-lite with a hot path for .ffpkg (UFS) + PFS mounts and lower overhead in repeated mount/unmount cycles. Recent builds extended firmware coverage through FW 12.xx (the '12.xx Support' update) on top of the original 3.00→10.01 range — check the release notes for your exact firmware. Adds an option to disable automatic mounting (noautomount) for a controlled startup. Recommended when your primary workflow is ShadowMount+ with .ffpkg/.exfat/PFS images. Same load-first ordering as any other kstuff: must boot before ShadowMount+ or ps5upload.",
+        display_name: "kstuff-lite (drakmor)",
+        role: "Kernel exploit + R/W primitive",
+        description: "Kernel patcher, a fork of kstuff-lite. Its release notes list firmware up to 12.70. It has an option to turn off automatic mounting (noautomount). ShadowMount+ and most other privileged payloads need a kstuff: load it first, before ShadowMount+ and PS5Upload. This list has more than one kstuff build: send only one.",
         repo_host: "github.com",
         repo_owner: "drakmor",
         repo_name: "kstuff-lite",
@@ -162,7 +151,7 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         id: "kstuff-ng",
         display_name: "kstuff-ng (EchoStretch)",
         role: "Kernel exploit + R/W primitive",
-        description: "Kernel patcher for firmware 1.00 to 13.60, in beta. It is one of the two ways to play fake PS5 packages: with it loaded, the PS5 installs them like store games (fake-package support on firmware 12.00 to 13.60); the other way is mounting them with Kraken Mount. Load it first, before ShadowMount+ and PS5Upload. This list has more than one kstuff build: send only one.",
+        description: "Kernel patcher, in beta. Its release notes list firmware 1.00 to 13.60. It is one of the two ways to play fake PS5 packages: with it loaded, the PS5 installs them like store games (fake-package support on firmware 12.00 to 13.60); the other way is mounting them with Kraken Mount. ShadowMount+ and most other privileged payloads need a kstuff: load it first, before ShadowMount+ and PS5Upload. This list has more than one kstuff build: send only one.",
         repo_host: "github.com",
         repo_owner: "EchoStretch",
         repo_name: "kstuff-ng",

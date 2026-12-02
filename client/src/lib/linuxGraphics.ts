@@ -25,6 +25,11 @@ export interface LaunchGraphics {
   videoRecoveredOnce?: boolean;
   /** Software decoding is saved on because of an earlier crash, not by the user. */
   softwareVideoAfterCrash?: boolean;
+  /** Faster video was used this launch (WebKitGTK's own renderer defaults; whether DMA-BUF is
+   *  really on is `dmabufOff`, since the user's environment can still turn it off). */
+  gpuRenderer?: boolean;
+  /** Faster video was turned off by the app after two crashes in a row (said once). */
+  gpuRendererReverted?: boolean;
 }
 
 export interface GraphicsStatus {
@@ -33,6 +38,8 @@ export interface GraphicsStatus {
   saved: boolean;
   /** Software video decoding is saved on: applies from the next launch. */
   softwareVideoSaved?: boolean;
+  /** Faster video (the graphics card's renderer) is saved on: applies from the next launch. */
+  gpuRendererSaved?: boolean;
   launch: LaunchGraphics;
 }
 
@@ -64,6 +71,11 @@ export function linuxGraphicsSafeModeSet(on: boolean): Promise<GraphicsStatus> {
 /** Save software video decoding on or off (Linux; applies from the next launch). */
 export function linuxVideoSoftwareSet(on: boolean): Promise<GraphicsStatus> {
   return invoke<GraphicsStatus>("linux_video_software_set", { on });
+}
+
+/** Save Faster video on or off (Linux; applies from the next launch, #996). */
+export function linuxGpuRendererSet(on: boolean): Promise<GraphicsStatus> {
+  return invoke<GraphicsStatus>("linux_gpu_renderer_set", { on });
 }
 
 /** One GStreamer video decoder and its rank (linux_va.rs ProbeDecoder). */

@@ -83,14 +83,11 @@ static int file_str(const char *path, size_t max, const char *key, char *out, si
     return r == 1;
 }
 
-int play_app_version(const char *root, const char *dir, char *out, size_t cap) {
-    char path[PATH_CAP];
+/* contentVersion of the param.json at path: as play_app_version. */
+static int param_version_at(const char *path, char *out, size_t cap) {
     size_t len = 0;
     char *buf;
     int rc;
-    if (!dir || !out || !cap) return -1;
-    out[0] = 0;
-    if (pathf(path, root, "%s/sce_sys/param.json", dir) != 0) return -1;
     if (!exists(path)) return 0;
     buf = slurp(path, PARAM_MAX, &len);
     if (!buf) return -1;
@@ -101,6 +98,30 @@ int play_app_version(const char *root, const char *dir, char *out, size_t cap) {
         return rc < 0 ? -1 : 0;
     }
     return 1;
+}
+
+int play_app_version(const char *root, const char *dir, char *out, size_t cap) {
+    char path[PATH_CAP];
+    if (!dir || !out || !cap) return -1;
+    out[0] = 0;
+    if (pathf(path, root, "%s/sce_sys/param.json", dir) != 0) return -1;
+    return param_version_at(path, out, cap);
+}
+
+int play_app_pkg_installed(const char *root, char *path, size_t path_cap, char *cv, size_t cap) {
+    static const char *const drives[] = {"", "/mnt/ext0", "/mnt/ext1"};
+    char p[PATH_CAP];
+    size_t i;
+    if (path && path_cap) path[0] = 0;
+    if (cv && cap) cv[0] = 0;
+    for (i = 0; i < sizeof drives / sizeof drives[0]; i++) {
+        if (pathf(p, root, "%s%s/app.pkg", drives[i], PLAY_APP_USER_APP_DIR) != 0 || !exists(p)) continue;
+        if (path && path_cap) snprintf(path, path_cap, "%s%s/app.pkg", drives[i], PLAY_APP_USER_APP_DIR);
+        if (cv && cap && pathf(p, root, "%s/param.json", PLAY_APP_APPMETA_DIR) == 0 && param_version_at(p, cv, cap) != 1)
+            cv[0] = 0;
+        return 1;
+    }
+    return 0;
 }
 
 void play_app_human_version(const char *cv, char *out, size_t cap) {
@@ -458,6 +479,11 @@ int play_app_install(const play_app_env_t *env, play_app_result_t *res, const ch
     memset(&t, 0, sizeof t);
     if (play_app_store_busy(root)) {
         *err = "store_busy";
+        return -1;
+    }
+    /* Installed from its package: the title is the package's, never overlaid with a folder. */
+    if (play_app_pkg_installed(root, NULL, 0, NULL, 0) == 1) {
+        *err = "pkg_installed";
         return -1;
     }
     /* The kept copy, complete (param.json is its last file). */

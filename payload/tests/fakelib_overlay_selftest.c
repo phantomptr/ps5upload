@@ -54,6 +54,26 @@ int main(void) {
     /* The last setting wins. */
     CHECK(fakelib_overlay_smp_fakelib_off("backport_fakelib=0\nbackport_fakelib=1\n") == 0);
 
+    /* #1064: how a game ended, as the log says it. */
+    char why[64];
+    fakelib_overlay_exit_text(11, why, sizeof why); /* the report's SIGSEGV */
+    CHECK(strcmp(why, "signal 11 (SIGSEGV, a crash)") == 0);
+    fakelib_overlay_exit_text(9, why, sizeof why);
+    CHECK(strcmp(why, "signal 9 (SIGKILL)") == 0);
+    fakelib_overlay_exit_text(6 | 0x80, why, sizeof why); /* the core-dumped bit is not the signal */
+    CHECK(strcmp(why, "signal 6 (SIGABRT, a crash)") == 0);
+    fakelib_overlay_exit_text(0, why, sizeof why);
+    CHECK(strcmp(why, "exit code 0") == 0);
+    fakelib_overlay_exit_text(3 << 8, why, sizeof why);
+    CHECK(strcmp(why, "exit code 3") == 0);
+    fakelib_overlay_exit_text(30, why, sizeof why);
+    CHECK(strcmp(why, "signal 30") == 0);
+    fakelib_overlay_exit_text(-1, why, sizeof why);
+    CHECK(strcmp(why, "status 0xffffffffffffffff") == 0);
+    fakelib_overlay_exit_text(11, why, 8); /* cut short, still a string */
+    CHECK(strlen(why) == 7);
+    fakelib_overlay_exit_text(11, NULL, 8);
+
     printf("fakelib_overlay_selftest: %s\n", failures ? "FAILED" : "ALL PASS");
     return failures ? 1 : 0;
 }

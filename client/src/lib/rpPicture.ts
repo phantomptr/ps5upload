@@ -190,7 +190,13 @@ export function planeLayout(
 /** The row alignment PlaneReader's "padded" mode asks for: what a GPU decoder's own surfaces
  *  commonly use (a 1920-wide frame sits in 2048-byte rows). On one Linux PC a 1080p copy left
  *  its bottom 67 rows unwritten, 1080 × (1 − 1920/2048) of them, as if the copy counted rows in
- *  the decoder's stride but wrote them in ours; 720p (1280, already a multiple) copied whole. */
+ *  the decoder's stride but wrote them in ours; 720p (1280, already a multiple) copied whole.
+ *
+ *  #996 (WebKitGTK 2.52, RX 560, vah264dec/vah265dec) showed the padded copy stops at the same
+ *  row (1012 of 1080, chroma 506 of 540), and WebKitGTK's source says why: its copyTo bounds each
+ *  source plane by the plane size of a tightly packed frame (from the caps) divided by the
+ *  decoder's real stride (from the buffer), so rows past floor(1920 × 1080 / 2048) are never
+ *  read, whatever layout or rect the page asks for. Such frames are drawn as frames. */
 export const PADDED_STRIDE_ALIGN = 256;
 
 /** Whether a "padded" copy of a `w`-wide frame would ask for other strides than the packed one. */

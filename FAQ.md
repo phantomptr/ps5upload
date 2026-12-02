@@ -2652,6 +2652,23 @@ cannot reach this computer (Stream fails with a network error: see "Stream & ins
 install from a phone, or when you want to keep packages on the PS5 to reinstall later without the
 computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
 
+**Q: Can I install to the M.2 drive or extended storage instead of internal storage?**
+Yes, but you choose it on the PS5, not in PS5Upload. The PS5 installs every package (Stream &
+install, Upload & install, a link, a package already on the PS5) to the drive set in its own
+settings, and its installer takes no drive from the app, so PS5Upload can't pick one per install.
+On the PS5:
+
+1. Open **Settings › Storage › Installation location**.
+2. Under **PS5 games and apps**, choose console storage or your M.2 SSD.
+3. Under **PS4 games and apps**, choose console storage, your M.2 SSD, or USB extended storage.
+   PS4 and PS5 games are set separately, so check both.
+4. Start the install in PS5Upload.
+
+The install queue says this too: click **Installs to your PS5's Installation location** for the
+steps. It lists the free space on every drive a game can install to, because it can't read
+which one is chosen. Game folders aren't installs: they go to the drive you pick under
+**Destination** in **Upload & Install**.
+
 **Q: Can I Stream & install several packages at once?**
 Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Stream &
 install** with how many packages there are. They install one after another, a game before its
@@ -3700,6 +3717,18 @@ app was restarted. Since the release after 13.0.19 the app reloads the page by i
 ("the window's web process ended: it crashed" or "it ran out of memory"). If it keeps happening,
 `journalctl --since "15 min ago" | grep -iE "webkit|ps5upload|oom|segfault"` right after shows
 the system's side; attach it with a bug report.
+
+**1080p stutters while 720p is smooth, with the graphics card decoding.** The app turns WebKit's
+DMA-BUF renderer off on most Linux computers to avoid a white window, so each decoded frame is
+copied through the processor, and at 1080p a WebKitGTK bug (up to at least 2.52.6) cuts that copy
+short, so drawing falls back to a slow path. Since the release after 13.0.20, **Settings › Window ›
+Graphics › Faster video (experimental)** keeps WebKit's own renderer instead (off by default;
+applies after a restart; Safe graphics mode wins over it). If the window goes white or the app
+crashes twice in a row with it on, the app turns it off by itself and says so once. The startup
+log says `[linux] renderer: DMA-BUF on/off …`, and a bug report has `gpu_renderer_saved` and
+`launch.gpuRenderer` / `launch.dmabufOff` under `media.linux`. The setting is the file
+`~/.config/com.phantomptr.ps5upload/gpu-renderer`; if the window is too white to reach Settings,
+delete that file or start the app with `--safe-graphics`.
 
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a

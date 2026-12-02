@@ -44,7 +44,8 @@ import { RUNNING_LINK } from "../payloadTabs";
 import { groupCards, matchDetail, originOf, payloadCount, type ListState, type Origin } from "./pmMerge";
 import { usePmView, usePmViewStore } from "./pmViewStore";
 import { runGate } from "./runGate";
-import { KstuffKernelNote, kstuffProbablyInKernel } from "./kstuffKernel";
+import { hasKstuffProcess, KstuffKernelNote, kstuffProbablyInKernel } from "./kstuffKernel";
+import { readKstuffLogEvidence, type KstuffLogEvidence } from "../../../lib/kstuffLog";
 import { HushPanel, HushSummary, useHush, useHushActions } from "../../Hush";
 import {
   detectHubCards,
@@ -235,6 +236,22 @@ function OnPs5Body() {
     refreshProcsRef.current = refreshProcs;
   }, [refreshProcs]);
   usePoll(refreshProcs, REFRESH_MS, { host: addr, enabled: online && windowVisible });
+
+  // No kstuff process: one loaded earlier can still be in the kernel, and its own lines in the
+  // console's log say so. Read once per console (read-only), not with every poll.
+  const noKstuffProc = procsLoaded && !hasKstuffProcess(procs);
+  const [kstuffLog, setKstuffLog] = useState<{ addr: string; ev: KstuffLogEvidence } | null>(null);
+  useEffect(() => {
+    if (!online || !noKstuffProc || kstuffLog?.addr === addr) return;
+    let cancelled = false;
+    void readKstuffLogEvidence(addr).then((ev) => {
+      if (!cancelled) setKstuffLog({ addr, ev });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [addr, online, noKstuffProc, kstuffLog?.addr]);
+  const kstuffInLog = kstuffLog?.addr === addr && kstuffLog.ev !== null;
 
   // After Launch, Delete or a store in Payload Manager's panel: read what runs now, and again
   // a moment later (a payload starts after its launch is acknowledged).
@@ -632,7 +649,11 @@ function OnPs5Body() {
         />
       )}
 
-      {procsLoaded && kstuffProbablyInKernel(procs, ucredElevated) && <KstuffKernelNote variant="hub" />}
+      {noKstuffProc && kstuffInLog ? (
+        <KstuffKernelNote variant="hub" confirmed />
+      ) : (
+        procsLoaded && kstuffProbablyInKernel(procs, ucredElevated) && <KstuffKernelNote variant="hub" />
+      )}
 
       {loading && cards.length === 0 ? (
         <SkeletonRows rows={3} />

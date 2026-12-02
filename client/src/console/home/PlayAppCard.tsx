@@ -16,7 +16,9 @@ export const LOST_AFTER_FAILS = 3;
 
 /** /api/play-app (payload/src/webui_api.c r_play_app). */
 export interface PlayAppState {
-  installed: { version: string; path: string; registered: boolean } | null;
+  /** `kind` "pkg": installed from its package (a helper from before it sends none: a folder).
+   *  A package install's version is "" when it could not be read. */
+  installed: { kind?: "folder" | "pkg"; version: string; path: string; registered: boolean } | null;
   staged: { version: string } | null;
   store_managed: boolean;
   store_busy: boolean;
@@ -52,7 +54,9 @@ export function playAppView(s: PlayAppState): {
 } {
   const busy = s.install.state === "closing" || s.install.state === "copying" || s.install.state === "registering";
   let action: PlayAction = null;
-  if (s.staged && !s.installed) action = "install";
+  // Installed from its package: never a folder copy over it (its update is the newer package).
+  if (s.installed?.kind === "pkg") action = null;
+  else if (s.staged && !s.installed) action = "install";
   else if (s.staged && s.installed && s.staged.version !== s.installed.version) action = "update";
   // The same version, but not on the home screen: installing again registers it.
   else if (s.staged && s.installed && !s.installed.registered) action = "install";
@@ -70,6 +74,7 @@ export function playAppErrorText(err: unknown): string | null {
     if (err.status === 401) return null;
     if (isOffline(err)) return t("cw_home_err_offline");
     if (err.code === "store_busy") return t("cw_play_store_busy");
+    if (err.code === "pkg_installed") return t("cw_play_pkg_update_note");
     if (err.code === "other_game_running") return t("cw_games_err_other_running");
     return t("cw_play_failed", { code: err.code });
   }
@@ -243,6 +248,10 @@ export function PlayAppCardView({
   else if (view.busy) line = t("cw_play_installing", { pct });
   else if (state.installed && view.action === "update")
     line = t("cw_play_update_ready", { version: displayVersion(state.staged!.version), installed: displayVersion(state.installed.version) });
+  else if (state.installed?.kind === "pkg")
+    line = state.installed.version
+      ? t("cw_play_pkg_installed", { version: displayVersion(state.installed.version) })
+      : t("cw_play_pkg_installed_plain");
   else if (state.installed)
     line = state.installed.registered
       ? t("cw_play_installed", { version: displayVersion(state.installed.version) })
@@ -259,6 +268,12 @@ export function PlayAppCardView({
           {line}
         </div>
         {state.store_busy && view.action ? <div className="cw-dim">{t("cw_play_store_busy")}</div> : null}
+        {/* A newer version here, for an install made from its package: say how it is updated. */}
+        {state.installed?.kind === "pkg" && state.staged && state.staged.version !== state.installed.version && !view.busy ? (
+          <div className="cw-dim" data-play-pkg>
+            {t("cw_play_pkg_update_note")}
+          </div>
+        ) : null}
         {state.running && view.action && !view.busy ? <div className="cw-dim">{t("cw_play_closes_first")}</div> : null}
         {/* What it is, while it is not here yet: one press installs, opening it pairs by itself. */}
         {!state.installed && !view.busy ? <div className="cw-dim" data-play-guide>{t("cw_play_guide")}</div> : null}

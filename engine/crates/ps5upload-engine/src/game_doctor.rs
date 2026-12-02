@@ -7,6 +7,9 @@
 //!   1. `fake_package`: a game installed from a fake package needs kstuff, and on firmware above
 //!      11.60 kstuff 1.15 or newer. The helper sees kstuff only as a process name and never its
 //!      version, so this is a hint: a running kstuff on such firmware is `unknown`, not `pass`.
+//!      A kstuff loaded earlier can stay in the kernel with no process at all (seen on FW 13.60),
+//!      so with no process the console's kernel log is read for kstuff's own lines
+//!      ([`kstuff_log_evidence`]); with neither, the answer is "can't tell", not "missing".
 //!   2. `mount_layer`: a game run from a disk image needs ShadowMount+ to mount it; a registered
 //!      folder needs its folder attached (now, or by ShadowMount+ when the game starts).
 //!   3. `package_size`: a fake package past its firmware's size ceiling installs and never starts
@@ -118,6 +121,40 @@ pub enum FolderModes {
     },
 }
 
+/// What the console's kernel log (`kern.msgbuf`) shows about kstuff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KstuffLog {
+    /// kstuff logged that its fake-package patch went in.
+    Patched,
+    /// A kstuff sent later logged that one is already in the kernel (and refused to replace it).
+    Resident,
+    /// The log was read and has neither line. The log is a ring that drops old lines, so this
+    /// is not proof that no kstuff is loaded.
+    NotSeen,
+}
+
+/// Reads kstuff's own lines out of the kernel log. kstuff-ng logs
+/// `kstuff-ng: fpkg: FPKG patch installed successfully.` once its patch is in, and a second
+/// kstuff sent over a loaded one logs `kstuff-ng: fpkg-resume: kstuff already resident; refusing
+/// to replace live core memory` and exits, leaving no process. Either line is evidence; nothing
+/// else is (the helper's own kernel access comes from the loader, not from kstuff).
+pub fn kstuff_log_evidence(log: &str) -> KstuffLog {
+    let mut found = KstuffLog::NotSeen;
+    for line in log.lines() {
+        let line = line.to_ascii_lowercase();
+        if !line.contains("kstuff") {
+            continue;
+        }
+        if line.contains("fpkg patch installed successfully") {
+            return KstuffLog::Patched;
+        }
+        if line.contains("already resident") {
+            found = KstuffLog::Resident;
+        }
+    }
+    found
+}
+
 /// Everything the checks decide from. `None` is "could not be read".
 #[derive(Debug, Clone)]
 pub struct Facts {
@@ -131,6 +168,9 @@ pub struct Facts {
     pub kernel_access: Option<bool>,
     /// The console's process names, lowercased.
     pub procs: Option<Vec<String>>,
+    /// What the console's kernel log says about kstuff; read only when no kstuff process runs.
+    /// `None`: not read, or the read failed.
+    pub kstuff_log: Option<KstuffLog>,
     /// A package install's header: `fake`, `retail` or `ps4`.
     pub pkg_kind: Option<String>,
     pub pkg_size: Option<u64>,
@@ -165,6 +205,7 @@ impl Default for Facts {
             ps5_game: false,
             kernel_access: None,
             procs: None,
+            kstuff_log: None,
             pkg_kind: None,
             pkg_size: None,
             param_sizes: None,
@@ -289,24 +330,59 @@ fn fake_package(f: &Facts) -> DoctorCheck {
     };
     let kstuff = procs.iter().any(|p| p.contains("kstuff"));
     if !kstuff {
-        let (reason, need) = if f.ps5_game && fw > OLD_KSTUFF_LAST {
-            (
-                "kstuff_not_running_new",
-                " (on this firmware, kstuff 1.15 or newer)",
-            )
-        } else {
-            ("kstuff_not_running", "")
-        };
-        return check(
-            ID,
-            DoctorStatus::Problem,
-            reason,
-            format!(
-                "No kstuff was found running. A game installed from a fake package starts only \
-                 with kstuff loaded{need}. Load it, then start the game again. If your \
-                 jailbreak runs it under another name, this can be wrong."
+        let new_fw = f.ps5_game && fw > OLD_KSTUFF_LAST;
+        return match f.kstuff_log {
+            Some(KstuffLog::Patched) => check(
+                ID,
+                DoctorStatus::Pass,
+                "kstuff_resident_patched",
+                "kstuff is active: it was loaded earlier and stays in the kernel without a \
+                 running program. The console's log shows its fake-package patch went in."
+                    .into(),
             ),
-        )
+            Some(KstuffLog::Resident) if !new_fw => check(
+                ID,
+                DoctorStatus::Pass,
+                "kstuff_resident",
+                "kstuff is active: it was loaded earlier and stays in the kernel without a \
+                 running program (the console's log shows it)."
+                    .into(),
+            ),
+            Some(KstuffLog::Resident) => check(
+                ID,
+                DoctorStatus::Unknown,
+                "kstuff_resident_version_unknown",
+                format!(
+                    "kstuff is active: it was loaded earlier and stays in the kernel without a \
+                     running program (the console's log shows it). On firmware {fw_text} a fake \
+                     PS5 game needs a kstuff new enough for it, and the app can't read which \
+                     version is loaded. If the game stays on its loading screen, restart the \
+                     console and load the newest kstuff first."
+                ),
+            ),
+            Some(KstuffLog::NotSeen) | None => {
+                let (reason, need) = if new_fw {
+                    (
+                        "kstuff_not_seen_new",
+                        " (on this firmware, kstuff 1.15 or newer)",
+                    )
+                } else {
+                    ("kstuff_not_seen", "")
+                };
+                check(
+                    ID,
+                    DoctorStatus::Unknown,
+                    reason,
+                    format!(
+                        "No kstuff program is running, and the console's log doesn't show one \
+                         loaded. kstuff can stay in the kernel without a program and the log \
+                         drops old lines, so the app can't be sure. A game installed from a fake \
+                         package starts only with kstuff loaded{need}: if it doesn't start, load \
+                         kstuff, then start the game again."
+                    ),
+                )
+            }
+        }
         .param("firmware", fw_text);
     }
     if !f.ps5_game || fw <= OLD_KSTUFF_LAST {
@@ -998,6 +1074,16 @@ fn gather_facts(addr: &str, title_id: &str) -> Facts {
         }
         Err(_) => {}
     }
+    // No kstuff process: a kstuff loaded earlier can still be in the kernel; its own log lines
+    // say so. Read-only (`sysctl kern.msgbuf`, the same read as the System log panel).
+    if f.procs
+        .as_ref()
+        .is_some_and(|p| !p.iter().any(|n| n.contains("kstuff")))
+    {
+        f.kstuff_log = ps5upload_core::hw::syslog_tail(addr)
+            .ok()
+            .map(|log| kstuff_log_evidence(&log));
+    }
 
     // Registered (a folder or image), else installed from a package.
     let registered = app_list_registered(addr)
@@ -1207,6 +1293,81 @@ mod tests {
         );
     }
 
+    /// The FW 13.60 console: kstuff-ng 1.02 sent over a loaded kstuff logged these and exited;
+    /// no kstuff process was left, and fake packages worked.
+    const RESIDENT_LOG: &str = "[ShellCore] something unrelated\n\
+        kstuff-ng: fpkg-resume: resident probe return=0x1\n\
+        kstuff-ng: fpkg-resume: kstuff already resident; refusing to replace live core memory\n\
+        <118>[SceShellCore] kstuff.elf calls exit() exit_value=1\n";
+    const PATCHED_LOG: &str = "kstuff-ng: fpkg: Installing FPKG patch. Please wait...\n\
+        kstuff-ng: fpkg: FPKG patch installed successfully.\n";
+
+    #[test]
+    fn kstuffs_own_log_lines_are_the_evidence() {
+        assert_eq!(kstuff_log_evidence(RESIDENT_LOG), KstuffLog::Resident);
+        assert_eq!(kstuff_log_evidence(PATCHED_LOG), KstuffLog::Patched);
+        // Both: the patch line is the stronger one, whichever comes first.
+        let both = format!("{PATCHED_LOG}{RESIDENT_LOG}");
+        assert_eq!(kstuff_log_evidence(&both), KstuffLog::Patched);
+        let both = format!("{RESIDENT_LOG}{PATCHED_LOG}");
+        assert_eq!(kstuff_log_evidence(&both), KstuffLog::Patched);
+        // Nothing of kstuff's, or the words without kstuff on the line: no evidence.
+        assert_eq!(kstuff_log_evidence(""), KstuffLog::NotSeen);
+        assert_eq!(
+            kstuff_log_evidence(
+                "pager: page already resident\nFPKG patch installed successfully\n"
+            ),
+            KstuffLog::NotSeen
+        );
+        // A kstuff that failed to patch is not evidence it is active.
+        assert_eq!(
+            kstuff_log_evidence(
+                "kstuff-ng: fpkg: [!] FPKG patch does not support system firmware 0x13600000\n"
+            ),
+            KstuffLog::NotSeen
+        );
+        // Windows line ends and upper case.
+        assert_eq!(
+            kstuff_log_evidence("KSTUFF-NG: FPKG: FPKG PATCH INSTALLED SUCCESSFULLY.\r\n"),
+            KstuffLog::Patched
+        );
+    }
+
+    #[test]
+    fn kstuff_in_the_kernel_with_no_process_is_active() {
+        let mut f = package((13, 60), &["shellui"]);
+        f.kstuff_log = Some(kstuff_log_evidence(PATCHED_LOG));
+        let c = fake_package(&f);
+        assert_eq!(
+            (c.status, c.reason),
+            (DoctorStatus::Pass, "kstuff_resident_patched")
+        );
+        assert!(c.message.contains("active"), "{}", c.message);
+        // Only "already resident": active, version unknown on new firmware for a PS5 game.
+        f.kstuff_log = Some(kstuff_log_evidence(RESIDENT_LOG));
+        let c = fake_package(&f);
+        assert_eq!(
+            (c.status, c.reason),
+            (DoctorStatus::Unknown, "kstuff_resident_version_unknown")
+        );
+        assert!(c.message.contains("13.60"), "{}", c.message);
+        let mut old = package((9, 60), &[]);
+        old.kstuff_log = Some(KstuffLog::Resident);
+        let c = fake_package(&old);
+        assert_eq!(
+            (c.status, c.reason),
+            (DoctorStatus::Pass, "kstuff_resident")
+        );
+        // A running process wins over the log.
+        let mut running = package((9, 60), &["kstuff"]);
+        running.kstuff_log = Some(KstuffLog::NotSeen);
+        assert_eq!(fake_package(&running).reason, "kstuff_running");
+        // Log unreadable: can't tell.
+        let mut unread = package((13, 60), &[]);
+        unread.kstuff_log = None;
+        assert_eq!(fake_package(&unread).status, DoctorStatus::Unknown);
+    }
+
     #[test]
     fn a_healthy_package_on_old_firmware_passes_everything() {
         let checks = evaluate(&package((9, 60), &["kstuff.elf", "shellui"]));
@@ -1239,15 +1400,21 @@ mod tests {
     }
 
     #[test]
-    fn no_kstuff_with_a_fake_package_is_a_problem_and_unreadable_is_unknown() {
-        let c = fake_package(&package((13, 0), &["shellui"]));
+    fn no_kstuff_seen_with_a_fake_package_is_unknown_not_missing() {
+        // No process and nothing in the log: kstuff may still be in the kernel, so "can't tell".
+        let mut f = package((13, 0), &["shellui"]);
+        f.kstuff_log = Some(KstuffLog::NotSeen);
+        let c = fake_package(&f);
         assert_eq!(
             (c.status, c.reason),
-            (DoctorStatus::Problem, "kstuff_not_running_new")
+            (DoctorStatus::Unknown, "kstuff_not_seen_new")
         );
         assert!(c.message.contains("1.15"));
         let c = fake_package(&package((9, 60), &[]));
-        assert_eq!(c.reason, "kstuff_not_running");
+        assert_eq!(
+            (c.status, c.reason),
+            (DoctorStatus::Unknown, "kstuff_not_seen")
+        );
         assert!(!c.message.contains("1.15"));
 
         let mut f = package((13, 0), &[]);
@@ -1500,6 +1667,15 @@ mod tests {
         out.push(pkg((13, 0), &[]));
         out.push(pkg((13, 0), &["kstuff"]));
         out.push(pkg((14, 0), &["kstuff"]));
+        for (fw, log) in [
+            ((13, 60), KstuffLog::Patched),
+            ((13, 60), KstuffLog::Resident),
+            ((9, 60), KstuffLog::Resident),
+        ] {
+            let mut f = pkg(fw, &[]);
+            f.kstuff_log = Some(log);
+            out.push(f);
+        }
         let mut f = pkg((13, 0), &[]);
         f.procs = None;
         out.push(f.clone());

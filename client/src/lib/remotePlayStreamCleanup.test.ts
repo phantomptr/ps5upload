@@ -431,6 +431,8 @@ describe("RemotePlayStream at its end", () => {
       triggers_received: 2,
       intensity_received: 1,
       haptics_received: 0,
+      light_received: 0,
+      light_sent: 0,
       native: { pad_opens: 6, pad_lost: 5, triggers_written: 3, rumble_written: 1 },
     });
   });
@@ -477,6 +479,44 @@ describe("RemotePlayStream at its end", () => {
     await flush();
   });
 
+  // #1009 (Windows): the session began with no DualSense (so no DualSense mode), the pad showed
+  // up a minute later, the web view gave it no vibration, and 8405 rumble levels went nowhere.
+  it("#1009: without DualSense mode, rumble reaches a DualSense the app opened after the start", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const mute = { id: "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)", vibrationActuator: null } as unknown as Gamepad;
+    let pads: (Gamepad | null)[] = [];
+    // The app's writer: no DualSense open yet, then one opened.
+    let open = false;
+    const padRumble = { rumble: vi.fn(async () => open) };
+    const a = await opened({ ...options(), padRumble, gamepads: () => pads, padStats: async () => ({}) });
+    // Not DualSense mode: the console is not told the pad is one.
+    expect("dualsense" in JSON.parse(a.ws.sent[0] as string)).toBe(false);
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [200, 0] }) });
+    await flush();
+    // The pad shows up: the browser sees it with no motors, the app opens it.
+    pads = [mute];
+    open = true;
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [150, 30] }) });
+    await flush();
+    expect(padRumble.rumble).toHaveBeenCalledWith(150, 30);
+    // The pad goes away again: back to "nowhere", not latched either way.
+    open = false;
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [100, 0] }) });
+    await flush();
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    expect(all[all.length - 1]?.pad_feedback).toMatchObject({
+      dualsense: false,
+      rumble_received: 3,
+      rumble_played: 1,
+      rumble_hid: 1,
+      rumble_browser: 0,
+      rumble_none: 2,
+    });
+  });
+
   it("records a session without DualSense mode, and rumble held back by vibration being off", async () => {
     const { rpClientSessions } = await import("./rpClientSessions");
     const a = await opened({ ...options(), gamepads: () => [], rumble: () => false });
@@ -495,7 +535,44 @@ describe("RemotePlayStream at its end", () => {
       triggers_received: 0,
       intensity_received: 0,
       haptics_received: 0,
+      light_received: 0,
+      light_sent: 0,
     });
+  });
+
+  // #1013: the console sent ~68k light-bar colours in one session and the pad never lit up.
+  it("#1013: the console's light-bar colour goes to the app's writer, changes only, and is recorded", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    // The app's writer, which takes only a change (lib/dualSense.ts PadLight, tested there).
+    let last = "";
+    const handed: number[][] = [];
+    const padLight = {
+      light: vi.fn((c: readonly number[]) => {
+        if (c.join() === last) return false;
+        last = c.join();
+        handed.push([...c]);
+        return true;
+      }),
+    };
+    const shown: number[][] = [];
+    const a = await opened({ ...options(), padLight, gamepads: () => [], onLight: (c) => shown.push(c) });
+    for (let i = 0; i < 50; i++) a.ws.onmessage?.({ data: JSON.stringify({ light: [0, 0, 64] }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [255, 16, 0] }) });
+    // Paused here: the controller is not played here, so the pad is not lit either.
+    a.s.setPictureHere(false);
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [1, 2, 3] }) });
+    expect(padLight.light).toHaveBeenCalledTimes(51);
+    expect(handed).toEqual([
+      [0, 0, 64],
+      [255, 16, 0],
+    ]);
+    // The screen still shows each one.
+    expect(shown.length).toBe(52);
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    expect(all[all.length - 1]?.pad_feedback).toMatchObject({ light_received: 52, light_sent: 2, light_last: "#010203" });
   });
 
   it("asks the engine for the chosen bitrate, and for nothing on Auto", async () => {
