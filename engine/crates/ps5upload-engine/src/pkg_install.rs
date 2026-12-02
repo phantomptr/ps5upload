@@ -3157,7 +3157,12 @@ async fn serve_handler(
     //
     // A `.crc` fetch is a different file whose offsets mean nothing against the
     // package, so it must not be counted as transfer progress.
-    let counts_as_progress = !crate::pkg_sidecar::is_crc_request(&filename);
+    //
+    // The console's USB relay (install::relay) fetches ahead of what the PS5's installer reads, over
+    // this link when the adapter's lanes are down: its fetches are a sign of life, never progress.
+    // What the installer itself read comes from the relay's own report.
+    let counts_as_progress = !crate::pkg_sidecar::is_crc_request(&filename)
+        && !headers.contains_key(crate::install::relay::RELAY_HEADER);
     let source = if crate::pkg_sidecar::is_crc_request(&filename) {
         let lookup_session = session.clone();
         let lookup_name = filename.clone();
@@ -3344,6 +3349,74 @@ fn note_bytes_sent(
     if now.saturating_sub(last) >= SESSION_SAVE_EVERY_SECS {
         state.sessions_saved_unix.store(now, Ordering::Relaxed);
         persist::save(&sessions);
+    }
+}
+
+/// A copy of session `sid` for reading its package outside the lock (the relay's lanes): its files,
+/// sizes and link source do not change for the session's life.
+pub(crate) fn session_for_reading(
+    state: &PkgInstallStateHandle,
+    sid: &str,
+) -> Option<InstallSession> {
+    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.get(sid).filter(|s| !s.cancelled).cloned()
+}
+
+/// Whether session `sid` is still served (not released, not cancelled).
+pub(crate) fn session_live(state: &PkgInstallStateHandle, sid: &str) -> bool {
+    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.get(sid).is_some_and(|s| !s.cancelled)
+}
+
+/// `[start, end]` (inclusive) of a session's package, keeping the last part file open in `open`.
+pub(crate) fn read_session_range(
+    s: &InstallSession,
+    start: u64,
+    end: u64,
+    open: &mut Option<(usize, std::fs::File)>,
+) -> std::io::Result<Vec<u8>> {
+    read_split_range_keeping(s, start, end, open)
+}
+
+/// The relay fetched `bytes` of session `sid` through a lane: a sign of life and movement (the
+/// stall clock), not progress, which is the installer's own reads ([`note_relay_reads`]).
+pub(crate) fn note_relay_fetch(state: &PkgInstallStateHandle, sid: &str, bytes: u64) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        active.last_activity_unix = now_unix();
+        active.requests_served = active.requests_served.saturating_add(1);
+        active.bytes_served = active.bytes_served.saturating_add(bytes);
+    }
+}
+
+/// The ranges the PS5's installer has read from the relay (exact, inclusive), as it reported them:
+/// the session's delivery coverage. Marking a range twice changes nothing.
+pub(crate) fn note_relay_reads(state: &PkgInstallStateHandle, sid: &str, ranges: &[(u64, u64)]) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        let before = active.transfer.bytes();
+        for &(a, b) in ranges {
+            if a <= b && b < active.total_size {
+                active.transfer.mark(a, b);
+            }
+        }
+        active.transfer_bytes = active.transfer.bytes();
+        if active.transfer_bytes != before {
+            active.last_activity_unix = now_unix();
+        }
+    }
+}
+
+/// Forget what session `sid` has delivered: the PS5 refused the link it was fetched through (the
+/// USB relay's), and the same session is handed to it again by its own link, which must start as a
+/// fresh one does (nothing asked for, nothing covered).
+pub(crate) fn reset_delivery_counters(state: &PkgInstallStateHandle, sid: &str) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        active.requests_served = 0;
+        active.bytes_served = 0;
+        active.transfer = TransferCoverage::new(active.total_size);
+        active.transfer_bytes = 0;
     }
 }
 
@@ -5478,6 +5551,86 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         let out = pkg_url_filename("...");
         assert!(out.ends_with(".pkg"));
         assert!(!out.starts_with('.'));
+    }
+
+    /// Stream & Install through the USB relay (#986): the helper's fallback fetches over the
+    /// console's own network are served like any range but never count as the installer's
+    /// progress (the relay reads ahead), and its lane fetches are movement only. Progress is what
+    /// the relay reports the installer read; a refused relay link starts the session afresh.
+    #[tokio::test]
+    async fn a_relay_fetch_is_served_but_only_the_installers_reads_are_progress() {
+        use std::io::{Read, Write};
+        let dir = crate::test_tmp::temp_path(format!("ps5u-relay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pkg = dir.join("p.pkg");
+        std::fs::write(&pkg, (0..4096u32).map(|i| i as u8).collect::<Vec<_>>()).unwrap();
+        let state = std::sync::Arc::new(super::PkgInstallState::default());
+        let mut s = dummy_session(vec![(pkg.clone(), 4096)]);
+        s.id = "relay-sess".into();
+        state.sessions.lock().unwrap().insert(s.id.clone(), s);
+        let app = super::router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let fetch = move |relay: bool| {
+            std::thread::spawn(move || {
+                let mut c = std::net::TcpStream::connect(addr).unwrap();
+                write!(
+                    c,
+                    "GET /pkg-host/relay-sess/p.pkg HTTP/1.1\r\nHost: x\r\nRange: bytes=0-1023\r\n{}Connection: close\r\n\r\n",
+                    if relay { "X-PS5Upload-Relay: 1\r\n" } else { "" }
+                )
+                .unwrap();
+                let mut out = Vec::new();
+                c.read_to_end(&mut out).unwrap();
+                out
+            })
+            .join()
+            .unwrap()
+        };
+        let covered = || {
+            let s = state.sessions.lock().unwrap();
+            let x = s.get("relay-sess").unwrap();
+            (x.transfer.bytes(), x.bytes_served, x.requests_served)
+        };
+        let out = tokio::task::spawn_blocking(move || fetch(true))
+            .await
+            .unwrap();
+        assert!(out.starts_with(b"HTTP/1.1 206"));
+        assert!(out.ends_with(&(0..1024u32).map(|i| i as u8).collect::<Vec<_>>()));
+        let (c, served, reqs) = covered();
+        assert_eq!(
+            c, 0,
+            "the relay's own fetch is not the installer's progress"
+        );
+        assert_eq!((served, reqs), (1024, 1), "it is movement all the same");
+        // a plain fetch (the console itself) still counts
+        tokio::task::spawn_blocking(move || fetch(false))
+            .await
+            .unwrap();
+        assert_eq!(covered().0, 1024);
+        // what the relay reports the installer read is the progress
+        super::reset_delivery_counters(&state, "relay-sess");
+        assert_eq!(covered(), (0, 0, 0), "a refused relay link starts afresh");
+        super::note_relay_fetch(&state, "relay-sess", 4096);
+        assert_eq!(covered(), (0, 4096, 1));
+        super::note_relay_reads(&state, "relay-sess", &[(0, 99), (50, 2047), (4000, 9999)]);
+        assert_eq!(
+            covered().0,
+            2048,
+            "merged, and a range past the end is ignored"
+        );
+        super::note_relay_reads(&state, "relay-sess", &[(2048, 4095)]);
+        assert_eq!(covered().0, 4096);
+        assert!(super::session_live(&state, "relay-sess"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     pub(crate) fn dummy_session(parts: Vec<(PathBuf, u64)>) -> InstallSession {

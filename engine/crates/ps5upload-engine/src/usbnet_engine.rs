@@ -300,6 +300,19 @@ impl Table {
         self.get(host, |s| decide(s.inputs(home, now))).flatten()
     }
 
+    /// The adapter's AVA1 address while the router would send through it now, or why not (in
+    /// words for the log). Stream & Install's relay asks this (`install::relay`).
+    pub fn choice(&self, host: &str, home: bool, now: Instant) -> Result<SocketAddr, String> {
+        let s = self.get(host, Clone::clone).unwrap_or_default();
+        if !s.seen && s.brief.is_none() {
+            return Err("no USB adapter has served on this console".into());
+        }
+        let i = s.inputs(home, now);
+        decide(i).ok_or_else(|| {
+            why_not(i, s.held_until.map(|t| t.saturating_duration_since(now))).unwrap_or_default()
+        })
+    }
+
     pub fn usb(&self, host: &str) -> Option<UsbLink> {
         self.get(host, |s| {
             s.seen.then(|| UsbLink {
@@ -415,6 +428,12 @@ fn home(host: &str) -> bool {
 /// The router's question (`TailnetEngine::dial` while the console is at home).
 pub fn dial(host: &str, port: u16, udp: bool) -> Option<SocketAddr> {
     dial_for(port, udp, table().pick(host, true, Instant::now()))
+}
+
+/// Stream & Install's question (`install::relay`): the adapter's address while transfers to `host`
+/// go through it now, or why they do not.
+pub fn adapter_now(host: &str) -> Result<SocketAddr, String> {
+    table().choice(host, home(host), Instant::now())
 }
 
 fn probe(addr: SocketAddr) -> bool {
