@@ -48,8 +48,23 @@ export interface RoomCard {
   net: NetTier;
 }
 
+/** A Private room, or a Friends room seen by someone who is not a friend: a locked card (the
+ *  hub's list with `locked=1`). Only what its host's engine chose to show: the game, the players
+ *  and how long it has been open. No name, no host, no room id and no way in: `lid` is the hub's
+ *  listing id, good for nothing but telling cards apart. */
+export interface LockedRoom {
+  lid: string;
+  game: { title: string; id: string | null } | null;
+  inRoom: number;
+  size: number;
+  /** Seconds the room has been open (the hub rounds it to minutes). */
+  ageS: number;
+}
+
 export interface RoomList {
   rooms: RoomCard[];
+  /** Locked cards (Private rooms; Friends rooms for everyone but the host's friends). */
+  locked: LockedRoom[];
   next: number | null;
   /** The viewer's region as the hub sees it. */
   you: { country: string | null; region: Region | null };
@@ -66,6 +81,8 @@ const str = (v: unknown): string | null => (typeof v === "string" && v ? v : nul
 export function readCard(v: unknown): RoomCard | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
+  // A locked row is never a room to join, whatever else it carries.
+  if (o.locked === true || "lid" in o) return null;
   const room = str(o.room);
   const name = str(o.name);
   if (!room || !/^[A-Za-z0-9_-]{16,32}$/.test(room) || !name) return null;
@@ -98,6 +115,33 @@ export function readCard(v: unknown): RoomCard | null {
   };
 }
 
+/** One locked row of the list, checked; null for anything that isn't one. Only the listing id,
+ *  the game, the players and the age are read: anything else on the row is ignored. */
+export function readLocked(v: unknown): LockedRoom | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const lid = str(o.lid);
+  if (o.locked !== true || !lid || !/^[A-Za-z0-9_-]{16}$/.test(lid)) return null;
+  const slots = Array.isArray(o.slots) ? o.slots : [];
+  const size = Math.max(1, Math.min(8, Math.floor(num(slots[1]) ?? 1)));
+  const g = o.game as Record<string, unknown> | null | undefined;
+  return {
+    lid,
+    game: g && typeof g === "object" && typeof g.title === "string" && g.title ? { title: g.title.slice(0, 80), id: str(g.id) } : null,
+    inRoom: Math.max(0, Math.min(size, Math.floor(num(slots[0]) ?? 0))),
+    size,
+    ageS: Math.max(0, Math.floor(num(o.age_s) ?? 0)),
+  };
+}
+
+/** The locked cards to show: none when "Show private rooms" is off or a filter asks for
+ *  something a locked card can't say (watching, a language, a region, the host's connection);
+ *  never one a friend's lookup already shows in full (`friendLids`: the lids of friends' rooms). */
+export function visibleLocked(locked: readonly LockedRoom[], q: RoomQuery, friendLids: ReadonlySet<string> = new Set()): LockedRoom[] {
+  if (!q.showPrivate || q.watch || q.open || q.near || q.lang) return [];
+  return locked.filter((l) => !friendLids.has(l.lid) && (!q.free || l.inRoom < l.size));
+}
+
 /** `viewers: [in, max]` of a card, a status entry or a preview, counted only when the host's
  *  engine lists `"viewers"` (13.0 engines list `"watch"` and admit nobody: not that). */
 export function readViewers(v: unknown, caps: readonly string[]): [number, number] {
@@ -121,9 +165,12 @@ export function readRoomList(v: unknown): RoomList {
   const you = (o.you ?? {}) as Record<string, unknown>;
   const p = (o.proto ?? {}) as Record<string, unknown>;
   const app = (o.app ?? {}) as Record<string, unknown>;
-  const rooms = (Array.isArray(o.rooms) ? o.rooms : []).map(readCard).filter((c): c is RoomCard => !!c);
+  const rows = Array.isArray(o.rooms) ? o.rooms : [];
+  const rooms = rows.map(readCard).filter((c): c is RoomCard => !!c);
+  const locked = rows.map(readLocked).filter((l): l is LockedRoom => !!l);
   return {
     rooms,
+    locked,
     next: num(o.next),
     you: { country: str(you.country), region: readRegion(you.region) },
     proto: { min: num(p.min) ?? 1, latest: num(p.latest) ?? ROOM_PROTO },
@@ -173,6 +220,8 @@ export interface RoomQuery {
   /** "Works with my connection": only rooms whose host has an open port (for a viewer behind a
    *  strict router). */
   open: boolean;
+  /** "Show private rooms": locked cards (no name, no way in) among the rooms. */
+  showPrivate: boolean;
 }
 
 export const DEFAULT_QUERY: RoomQuery = {
@@ -187,6 +236,7 @@ export const DEFAULT_QUERY: RoomQuery = {
   page: 0,
   me: null,
   open: false,
+  showPrivate: true,
 };
 
 export function queryString(q: RoomQuery): string {
@@ -203,12 +253,14 @@ export function queryString(q: RoomQuery): string {
   if (q.me) p.set("me", q.me);
   if (q.page > 0) p.set("page", String(q.page));
   if (q.open) p.set("net", "o");
+  // Locked cards, unless a filter asks for what they can't say (they would all be dropped).
+  if (q.showPrivate && !q.lang && !q.near && !q.open && !q.watch) p.set("locked", "1");
   return p.toString();
 }
 
 /** A filter hides something: "Clear filters" shows. */
 export function filtered(q: RoomQuery): boolean {
-  return !!q.game.trim() || q.nopw || q.lang != null || q.near || !q.free || q.watch || q.open;
+  return !!q.game.trim() || q.nopw || q.lang != null || q.near || !q.free || q.watch || q.open || !q.showPrivate;
 }
 
 /** The cards a query's own-connection filter keeps: all of them, or (with `open`) only hosts

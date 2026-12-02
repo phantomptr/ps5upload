@@ -363,7 +363,7 @@ describe("rooms list", () => {
     expect(readCard(null)).toBeNull();
   });
   it("query string: only what differs", () => {
-    expect(queryString(DEFAULT_QUERY)).toBe("free=1&proto=2");
+    expect(queryString(DEFAULT_QUERY)).toBe("free=1&proto=2&locked=1");
     expect(queryString({ ...DEFAULT_QUERY, sort: "game", game: " astro ", free: false, compatible: false, lang: "de", near: true, me: "eu-west", page: 2 })).toBe(
       "sort=game&game=astro&lang=de&near=1&me=eu-west&page=2",
     );
