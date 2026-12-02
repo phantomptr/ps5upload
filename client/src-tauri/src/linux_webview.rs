@@ -12,6 +12,9 @@
 //! (`linux_gpu::keep_marker_after_web_process_died`), so the next launch still counts the crash
 //! even though the reloaded page clears its own marker.
 //!
+//! With Faster video on (linux_gpu.rs), a web process that dies counts as a crash toward turning
+//! it back off (`linux_gpu::gpu_renderer_web_process_died`).
+//!
 //! The decisions are pure functions, compiled and tested everywhere; only Linux calls them.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -56,13 +59,19 @@ pub fn should_reload(ended: Ended, exiting: bool, reloads: &[u64], now_ms: u64) 
         < MAX_RELOADS
 }
 
-/// The log line.
-pub fn message(ended: Ended, decoder_starting: bool, reload: bool) -> String {
+/// The log line. `gpu_off`: this was the second crash in a row with Faster video on, which
+/// turned it off from the next launch.
+pub fn message(ended: Ended, decoder_starting: bool, gpu_off: bool, reload: bool) -> String {
     format!(
-        "the window's web process ended: {}{}; {}",
+        "the window's web process ended: {}{}{}; {}",
         ended.describe(),
         if decoder_starting {
             ", while a video decoder was starting (the next launch decodes in software)"
+        } else {
+            ""
+        },
+        if gpu_off {
+            "; faster video turned off: second crash in a row with it on (from the next launch)"
         } else {
             ""
         },
@@ -105,7 +114,10 @@ pub fn watch(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
                 };
                 let decoder =
                     ended != Ended::ByApp && crate::linux_gpu::keep_marker_after_web_process_died();
-                let msg = message(ended, decoder, reload);
+                // With Faster video on, a dead web process counts toward turning it off.
+                let gpu_off =
+                    ended != Ended::ByApp && crate::linux_gpu::gpu_renderer_web_process_died();
+                let msg = message(ended, decoder, gpu_off, reload);
                 let _ = crate::crash_hook::stderr_line(&format!("[linux] {msg}"));
                 crate::commands::diag_log::append_now(
                     &app,
@@ -168,22 +180,25 @@ mod tests {
 
     #[test]
     fn the_log_line_says_why_and_what_was_done() {
-        let m = message(Ended::Crashed, false, true);
+        let m = message(Ended::Crashed, false, false, true);
         assert!(
             m.contains("it crashed") && m.contains("reloading the page"),
             "{m}"
         );
-        let m = message(Ended::OutOfMemory, true, true);
+        let m = message(Ended::OutOfMemory, true, false, true);
         assert!(
             m.contains("out of memory") && m.contains("video decoder"),
             "{m}"
         );
-        let m = message(Ended::Crashed, false, false);
+        let m = message(Ended::Crashed, false, false, false);
         assert!(m.contains("too often"), "{m}");
-        let m = message(Ended::ByApp, false, false);
+        let m = message(Ended::ByApp, false, false, false);
         assert!(
             m.contains("the app ended it") && !m.contains("too often"),
             "{m}"
         );
+        let m = message(Ended::Crashed, false, true, true);
+        assert!(m.contains("faster video turned off"), "{m}");
+        assert!(!message(Ended::Crashed, false, false, true).contains("faster video"));
     }
 }

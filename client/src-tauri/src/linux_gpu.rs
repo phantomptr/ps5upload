@@ -24,6 +24,10 @@
 //!   too. That includes unreadable versions, X11, and every AppImage: it
 //!   carries its own WebKitGTK and Wayland client libraries, and issue #285
 //!   (CachyOS, a 2026 NVIDIA driver, the AppImage) still needed the switches.
+//! - Faster video (Settings, off by default, issue #996): neither switch, on
+//!   any stack — WebKitGTK's own default, so the video decoder's frames can
+//!   reach the screen without a copy through the processor. Turned back off by
+//!   itself after two crashes in a row (see "Faster video" below).
 //! - Safe graphics mode (Settings, `--safe-graphics` or
 //!   `PS5UPLOAD_SAFE_GRAPHICS=1` for a window too white to reach Settings):
 //!   both switches on any stack, and video decoded in software (see "Video
@@ -104,6 +108,20 @@ pub fn webkit_workarounds(
         vars.push(("WEBKIT_DISABLE_COMPOSITING_MODE", "1"));
     }
     vars
+}
+
+/// `webkit_workarounds` with Faster video (`gpu_renderer`, the saved opt-in):
+/// on, WebKitGTK keeps its own defaults (no variable at all) unless Safe
+/// graphics mode is on, which always wins.
+pub fn webkit_workarounds_for(
+    session: GraphicsSession,
+    safe: bool,
+    gpu_renderer: bool,
+) -> Vec<(&'static str, &'static str)> {
+    if gpu_renderer && !safe {
+        return Vec::new();
+    }
+    webkit_workarounds(session, safe)
 }
 
 /// The NVIDIA driver's major version from `/sys/module/nvidia/version`
@@ -366,6 +384,11 @@ pub struct LaunchGraphics {
     pub video_recovered_once: bool,
     /// Software decoding is saved on because of an earlier crash, not by the user.
     pub software_video_after_crash: bool,
+    /// Faster video (the graphics card's renderer) was applied this launch: the saved opt-in,
+    /// and Safe graphics mode off. Whether DMA-BUF is really on is `dmabuf_off`.
+    pub gpu_renderer: bool,
+    /// Faster video was turned off by the app after two crashes in a row (say so once).
+    pub gpu_renderer_reverted: bool,
 }
 
 static LAUNCH: OnceLock<LaunchGraphics> = OnceLock::new();
@@ -387,6 +410,8 @@ pub fn page_flag_script() -> String {
             "videoRecovered": l.video_recovered,
             "videoRecoveredOnce": l.video_recovered_once,
             "softwareVideoAfterCrash": l.software_video_after_crash,
+            "gpuRenderer": l.gpu_renderer,
+            "gpuRendererReverted": l.gpu_renderer_reverted,
         })
     )
 }
@@ -403,9 +428,10 @@ pub fn apply() {
         std::env::var("PS5UPLOAD_SAFE_GRAPHICS").ok().as_deref(),
         saved,
     );
+    let gpu = start_gpu_renderer(safe);
     let mut set_by_app = false;
     let mut done = Vec::new();
-    for (key, value) in webkit_workarounds(session, safe) {
+    for (key, value) in webkit_workarounds_for(session, safe, gpu.active) {
         if std::env::var_os(key).is_none() {
             std::env::set_var(key, value);
             set_by_app = true;
@@ -426,6 +452,8 @@ pub fn apply() {
         video_recovered: video.recovered,
         video_recovered_once: video.recovered_once,
         software_video_after_crash: video.after_crash,
+        gpu_renderer: gpu.active,
+        gpu_renderer_reverted: gpu.reverted,
     };
     // In every log and bug report: what was read and what was decided.
     eprintln!(
@@ -442,7 +470,9 @@ pub fn apply() {
         if session.wayland { "wayland" } else { "x11" },
         session.appimage,
         safe,
-        if launch.current_stack && !safe {
+        if gpu.active {
+            "faster video setting, WebKitGTK defaults"
+        } else if launch.current_stack && !safe {
             "current stack, no rescues"
         } else {
             "rescues"
@@ -451,7 +481,25 @@ pub fn apply() {
         env("WEBKIT_DISABLE_COMPOSITING_MODE"),
         env("WEBKIT_DISABLE_DMABUF_RENDERER"),
     );
+    eprintln!("[linux] {}", renderer_log_line(launch, gpu));
     let _ = LAUNCH.set(launch);
+}
+
+/// The renderer mode, for the log at start (and every bug report).
+pub fn renderer_log_line(launch: LaunchGraphics, gpu: GpuRendererStart) -> String {
+    format!(
+        "renderer: DMA-BUF {}, compositing {} (faster video setting {}{})",
+        if launch.dmabuf_off { "off" } else { "on" },
+        if launch.compositing_off { "off" } else { "on" },
+        if gpu.saved { "on" } else { "off" },
+        if gpu.reverted {
+            "; turned off by the app: it crashed twice in a row with it on"
+        } else if gpu.saved && !gpu.active {
+            "; not used: safe graphics mode"
+        } else {
+            ""
+        },
+    )
 }
 
 /// What `apply_video` decided, for the page.
@@ -567,6 +615,8 @@ pub struct GraphicsStatus {
     pub saved: bool,
     /// Software video decoding is saved on (takes effect at the next launch).
     pub software_video_saved: bool,
+    /// Faster video is saved on (takes effect at the next launch).
+    pub gpu_renderer_saved: bool,
     pub launch: LaunchGraphics,
 }
 
@@ -616,6 +666,7 @@ pub fn linux_graphics_get() -> GraphicsStatus {
         linux: cfg!(target_os = "linux"),
         saved: saved_path().is_some_and(|p| p.exists()),
         software_video_saved: user_config_file(SOFTWARE_VIDEO_FILE).is_some_and(|p| p.exists()),
+        gpu_renderer_saved: user_config_file(GPU_RENDERER_FILE).is_some_and(|p| p.exists()),
         launch: LAUNCH.get().copied().unwrap_or_default(),
     }
 }
@@ -679,6 +730,220 @@ pub fn linux_graphics_safe_mode_set(on: bool) -> Result<GraphicsStatus, String> 
         return Err("Safe graphics mode is for the Linux app".into());
     }
     set_flag_file(saved_path(), on)?;
+    Ok(linux_graphics_get())
+}
+
+// ── Faster video (issue #996) ───────────────────────────────────────────────
+//
+// With the DMA-BUF renderer off, WebKitGTK copies each hardware-decoded video
+// frame through the processor, and at 1080p that copy is cut short (NV12 with a
+// 2048-byte row stride is sized as if the stride were the width), so the
+// picture falls back to a slow path. With WebKitGTK's own defaults the frames
+// can stay on the graphics card. That renderer is what left windows white on
+// some systems, so it is an opt-in that turns itself back off:
+// `gpu-renderer-running` is written at a launch that uses it and removed at a
+// clean exit, so found at startup it means the last run crashed; a dead web
+// process counts at once. Two such crashes in a row (a clean run with no dead
+// web process clears the count) remove the setting and leave
+// `gpu-renderer-reverted`, which the next launch reports once.
+
+/// Faster video saved on.
+pub const GPU_RENDERER_FILE: &str = "gpu-renderer";
+/// A launch with Faster video is running (removed at a clean exit).
+pub const GPU_RENDERER_RUNNING_FILE: &str = "gpu-renderer-running";
+/// Crashes in a row with Faster video on.
+pub const GPU_RENDERER_STRIKES_FILE: &str = "gpu-renderer-strikes";
+/// The app turned Faster video off after crashes: the next launch says so once.
+pub const GPU_RENDERER_REVERTED_FILE: &str = "gpu-renderer-reverted";
+/// Crashes in a row that turn Faster video off.
+pub const GPU_RENDERER_MAX_STRIKES: u32 = 2;
+
+/// One more crash (of the app or its web process) with Faster video on: the new count, and
+/// whether to turn it off now (the count then starts again).
+pub fn gpu_renderer_strike(before: u32) -> (u32, bool) {
+    let n = before.saturating_add(1);
+    if n >= GPU_RENDERER_MAX_STRIKES {
+        (0, true)
+    } else {
+        (n, false)
+    }
+}
+
+/// What a launch does with Faster video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GpuRendererStart {
+    /// Saved on when the app started (before any revert).
+    pub saved: bool,
+    /// Used this launch: WebKitGTK's own renderer defaults.
+    pub active: bool,
+    /// Turned off by the app after crashes in a row (now, or noted by the run that did it).
+    pub reverted: bool,
+    /// The count to keep.
+    pub strikes: u32,
+}
+
+/// Faster video for this launch. `saved`: the setting; `safe`: Safe graphics mode (wins);
+/// `strikes`: crashes in a row so far; `last_run_crashed`: the running marker was left behind.
+pub fn gpu_renderer_start(
+    saved: bool,
+    safe: bool,
+    strikes: u32,
+    last_run_crashed: bool,
+) -> GpuRendererStart {
+    if !saved {
+        return GpuRendererStart::default();
+    }
+    let (strikes, reverted) = if last_run_crashed {
+        gpu_renderer_strike(strikes)
+    } else {
+        (strikes, false)
+    };
+    GpuRendererStart {
+        saved,
+        active: !reverted && !safe,
+        reverted,
+        strikes,
+    }
+}
+
+/// The strike count from its file ("1"); anything unreadable is none.
+pub fn parse_strikes(contents: Option<&str>) -> u32 {
+    contents.and_then(|c| c.trim().parse().ok()).unwrap_or(0)
+}
+
+/// The Faster video files, in one folder (the app's config folder; a temporary one in tests).
+struct GpuFiles(PathBuf);
+
+impl GpuFiles {
+    fn user() -> Option<Self> {
+        user_config_file(GPU_RENDERER_FILE)
+            .and_then(|p| p.parent().map(|d| GpuFiles(d.to_path_buf())))
+    }
+
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        Some(self.0.join(name))
+    }
+
+    fn strikes(&self) -> u32 {
+        parse_strikes(
+            std::fs::read_to_string(self.0.join(GPU_RENDERER_STRIKES_FILE))
+                .ok()
+                .as_deref(),
+        )
+    }
+
+    fn save_strikes(&self, n: u32) {
+        let path = self.path(GPU_RENDERER_STRIKES_FILE);
+        let r = if n == 0 {
+            set_flag_file(path, false)
+        } else {
+            write_file(path, &n.to_string())
+        };
+        if let Err(e) = r {
+            eprintln!("[linux] could not save the faster video crash count: {e}");
+        }
+    }
+
+    /// Turn Faster video off after crashes, and leave the note the next launch reports.
+    fn revert(&self) {
+        if let Err(e) = set_flag_file(self.path(GPU_RENDERER_FILE), false) {
+            eprintln!("[linux] could not turn faster video off: {e}");
+        }
+        let _ = write_file(self.path(GPU_RENDERER_REVERTED_FILE), "1");
+    }
+
+    /// Decide Faster video before the webview exists.
+    fn start(&self, safe: bool) -> GpuRendererStart {
+        let saved = self.0.join(GPU_RENDERER_FILE).exists();
+        let running = self.path(GPU_RENDERER_RUNNING_FILE);
+        let age = running
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+            .map(|t| t.elapsed().map_or(0, |d| d.as_secs()));
+        if age.is_some() {
+            let _ = set_flag_file(running.clone(), false);
+        }
+        let start = gpu_renderer_start(saved, safe, self.strikes(), marker_means_crash(age));
+        if start.reverted {
+            self.revert();
+        }
+        self.save_strikes(start.strikes);
+        // Said once: the note is read and removed here, and the page shows it this launch.
+        let note = self.path(GPU_RENDERER_REVERTED_FILE);
+        let noted = note.as_ref().is_some_and(|p| p.exists());
+        if noted {
+            let _ = set_flag_file(note, false);
+        }
+        if start.active {
+            if let Err(e) = write_file(running, "1") {
+                eprintln!("[linux] could not mark the faster video launch: {e}");
+            }
+        }
+        GpuRendererStart {
+            reverted: start.reverted || noted,
+            ..start
+        }
+    }
+
+    /// The web process died with Faster video on: a crash. True when that turned it off.
+    fn web_process_died(&self) -> bool {
+        let (strikes, revert) = gpu_renderer_strike(self.strikes());
+        self.save_strikes(strikes);
+        if revert {
+            self.revert();
+        }
+        revert
+    }
+
+    /// A clean exit of a run with Faster video on. `died`: its web process died this run, so
+    /// the count is kept.
+    fn clean_exit(&self, died: bool) {
+        let _ = set_flag_file(self.path(GPU_RENDERER_RUNNING_FILE), false);
+        if !died {
+            self.save_strikes(0);
+        }
+    }
+}
+
+/// The web process died this run with Faster video on: the clean exit keeps the count.
+static GPU_RENDERER_DIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Faster video for this launch, from the user's config folder (Linux; compiled everywhere).
+fn start_gpu_renderer(safe: bool) -> GpuRendererStart {
+    GpuFiles::user().map_or_else(GpuRendererStart::default, |f| f.start(safe))
+}
+
+/// The window's web process died (not ended by the app). With Faster video on this launch it
+/// counts as a crash; true when that turned Faster video off (from the next launch).
+pub fn gpu_renderer_web_process_died() -> bool {
+    if !launch().gpu_renderer {
+        return false;
+    }
+    GPU_RENDERER_DIED.store(true, std::sync::atomic::Ordering::Relaxed);
+    GpuFiles::user().is_some_and(|f| f.web_process_died())
+}
+
+/// The app is closing normally: the run with Faster video did not crash.
+pub fn gpu_renderer_clean_exit() {
+    if !launch().gpu_renderer {
+        return;
+    }
+    if let Some(f) = GpuFiles::user() {
+        f.clean_exit(GPU_RENDERER_DIED.load(std::sync::atomic::Ordering::Relaxed));
+    }
+}
+
+/// Save Faster video on or off. Read at the next launch: WebKit reads its switches before the
+/// webview starts. A change by the user starts the crash count again.
+#[tauri::command]
+pub fn linux_gpu_renderer_set(on: bool) -> Result<GraphicsStatus, String> {
+    if !cfg!(target_os = "linux") {
+        return Err("Faster video is set here for the Linux app only".into());
+    }
+    let files = GpuFiles::user().ok_or("no home folder")?;
+    set_flag_file(files.path(GPU_RENDERER_FILE), on)?;
+    files.save_strikes(0);
     Ok(linux_graphics_get())
 }
 
@@ -1375,5 +1640,202 @@ mod tests {
             config_file(Some("/x"), None, VIDEO_CRASHED_FILE),
             Some(PathBuf::from("/x/com.phantomptr.ps5upload/video-crashed"))
         );
+    }
+
+    // ── Faster video (#996) ──
+
+    #[test]
+    fn faster_video_sets_no_webkit_variable_on_any_stack() {
+        for s in [
+            old(false, false),
+            old(true, false),
+            old(false, true),
+            old(true, true),
+            current_nvidia_wayland(),
+        ] {
+            assert!(webkit_workarounds_for(s, false, true).is_empty(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn faster_video_off_keeps_the_old_rescues() {
+        for s in [old(false, false), old(true, true), current_nvidia_wayland()] {
+            assert_eq!(
+                webkit_workarounds_for(s, false, false),
+                webkit_workarounds(s, false)
+            );
+        }
+        assert_eq!(
+            webkit_workarounds_for(old(false, false), false, false),
+            vec![("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]
+        );
+    }
+
+    #[test]
+    fn safe_mode_wins_over_faster_video() {
+        assert_eq!(
+            webkit_workarounds_for(old(false, false), true, true),
+            vec![
+                ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+                ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+            ]
+        );
+        let s = gpu_renderer_start(true, true, 0, false);
+        assert!(s.saved && !s.active && !s.reverted);
+    }
+
+    #[test]
+    fn faster_video_is_off_unless_saved() {
+        assert_eq!(
+            gpu_renderer_start(false, false, 1, true),
+            GpuRendererStart::default()
+        );
+        let on = gpu_renderer_start(true, false, 0, false);
+        assert!(on.active && !on.reverted && on.strikes == 0);
+    }
+
+    #[test]
+    fn two_crashes_in_a_row_turn_faster_video_off() {
+        // The first crash is counted, the second turns it off and starts the count again.
+        assert_eq!(gpu_renderer_strike(0), (1, false));
+        assert_eq!(gpu_renderer_strike(1), (0, true));
+        let first = gpu_renderer_start(true, false, 0, true);
+        assert!(first.active && !first.reverted && first.strikes == 1);
+        let second = gpu_renderer_start(true, false, first.strikes, true);
+        assert!(!second.active && second.reverted && second.strikes == 0);
+        // A run without a crash keeps the count where it is.
+        assert_eq!(gpu_renderer_start(true, false, 1, false).strikes, 1);
+    }
+
+    #[test]
+    fn the_crash_count_reads_its_file_forgivingly() {
+        assert_eq!(parse_strikes(Some("1\n")), 1);
+        assert_eq!(parse_strikes(Some("junk")), 0);
+        assert_eq!(parse_strikes(None), 0);
+    }
+
+    #[test]
+    fn the_page_flag_and_the_log_carry_faster_video() {
+        let s = page_flag_script();
+        assert!(s.contains("\"gpuRenderer\""), "{s}");
+        assert!(s.contains("\"gpuRendererReverted\""), "{s}");
+        let launch = LaunchGraphics {
+            gpu_renderer: true,
+            ..Default::default()
+        };
+        let gpu = GpuRendererStart {
+            saved: true,
+            active: true,
+            ..Default::default()
+        };
+        let line = renderer_log_line(launch, gpu);
+        assert!(
+            line.contains("DMA-BUF on") && line.contains("faster video setting on"),
+            "{line}"
+        );
+        let line = renderer_log_line(
+            LaunchGraphics {
+                dmabuf_off: true,
+                ..Default::default()
+            },
+            GpuRendererStart {
+                saved: true,
+                reverted: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            line.contains("DMA-BUF off") && line.contains("crashed twice in a row"),
+            "{line}"
+        );
+    }
+
+    /// A fresh folder for the Faster video files, removed when dropped.
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let d = std::env::temp_dir().join(format!(
+                "ps5upload-gpu-{tag}-{}-{:?}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&d).unwrap();
+            TempDir(d)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn faster_video_turns_itself_off_after_two_crashed_runs() {
+        let t = TempDir::new("runs");
+        let f = GpuFiles(t.0.clone());
+        let has = |n: &str| t.0.join(n).exists();
+        set_flag_file(f.path(GPU_RENDERER_FILE), true).unwrap();
+        // Run 1 uses it and crashes (the running marker stays).
+        let r1 = f.start(false);
+        assert!(r1.active && !r1.reverted);
+        assert!(has(GPU_RENDERER_RUNNING_FILE));
+        // Run 2: one crash counted, still on; it crashes too.
+        let r2 = f.start(false);
+        assert!(r2.active && r2.strikes == 1);
+        // Run 3: turned off, said once.
+        let r3 = f.start(false);
+        assert!(!r3.active && r3.reverted && r3.saved);
+        assert!(!has(GPU_RENDERER_FILE) && !has(GPU_RENDERER_RUNNING_FILE));
+        // Run 4: off, nothing more to say.
+        assert_eq!(f.start(false), GpuRendererStart::default());
+    }
+
+    #[test]
+    fn a_clean_run_between_crashes_clears_the_count() {
+        let t = TempDir::new("clean");
+        let f = GpuFiles(t.0.clone());
+        set_flag_file(f.path(GPU_RENDERER_FILE), true).unwrap();
+        f.start(false); // crashes
+        assert_eq!(f.start(false).strikes, 1);
+        f.clean_exit(false);
+        assert_eq!(f.strikes(), 0);
+        assert!(!t.0.join(GPU_RENDERER_RUNNING_FILE).exists());
+        // One more crash is the first again.
+        let next = f.start(false);
+        assert!(next.active && next.strikes == 0);
+        let after = f.start(false);
+        assert!(after.active && after.strikes == 1);
+    }
+
+    #[test]
+    fn dead_web_processes_count_as_crashes() {
+        let t = TempDir::new("web");
+        let f = GpuFiles(t.0.clone());
+        set_flag_file(f.path(GPU_RENDERER_FILE), true).unwrap();
+        assert!(f.start(false).active);
+        assert!(!f.web_process_died());
+        // The clean exit after a dead web process keeps the count...
+        f.clean_exit(true);
+        assert_eq!(f.strikes(), 1);
+        // ...so the next one in the next run turns it off, and the launch after says so.
+        assert!(f.start(false).active);
+        assert!(f.web_process_died());
+        assert!(!t.0.join(GPU_RENDERER_FILE).exists());
+        f.clean_exit(true);
+        let s = f.start(false);
+        assert!(!s.active && s.reverted && !s.saved);
+        assert!(!f.start(false).reverted);
+    }
+
+    #[test]
+    fn safe_mode_launches_leave_no_running_marker() {
+        let t = TempDir::new("safe");
+        let f = GpuFiles(t.0.clone());
+        set_flag_file(f.path(GPU_RENDERER_FILE), true).unwrap();
+        assert!(!f.start(true).active);
+        assert!(!t.0.join(GPU_RENDERER_RUNNING_FILE).exists());
     }
 }
