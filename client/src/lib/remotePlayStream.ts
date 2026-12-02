@@ -21,7 +21,7 @@ import { getEngineUrl } from "../state/engine";
 import { log } from "../state/logs";
 import { hevcCodecString, spsVisibleRect, visibleFix, type VisibleRect } from "./rpSps";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
-import { ClockSync, inputEstimate, LatencyStages, stagesLogText, type StageSummary } from "./rpLatency";
+import { ClockSync, inputEstimate, LatencyStages, percentile, stagesLogText, type StageSummary } from "./rpLatency";
 import { decoderVerdict, FED_RECENT_MS, MAX_REBUILDS } from "./rpDecoderWatch";
 import type { RpKeyboardMsg, RpKeyboardSend } from "./rpKeyboard";
 import { parseSnapshotRequest, takeSnapshot } from "./rpSnapshot";
@@ -1224,6 +1224,80 @@ export class BacklogGate {
   }
 }
 
+/** The newest decoded frame, waiting for the window's next animation frame to draw it (#996).
+ *
+ *  The Linux app's frames each cost the page a colour conversion on the processor when drawn
+ *  (WebKitGTK's 2D canvas or texImage2D): at 1080p the plane copy that avoids it stops short
+ *  (rpPicture.ts PlaneReader). WebKitGTK also finishes each decode() on the page's main thread,
+ *  so a page held up gets several frames in one go, and drawing every one of them held it up
+ *  longer: the decoder's queue grew until the page skipped to a keyframe (a freeze). Only the
+ *  last frame drawn before the browser paints is ever seen, so the older ones are closed
+ *  undrawn. */
+export class NewestFrame<F extends { close(): void }> {
+  /** Frames a newer one replaced before they were drawn. */
+  superseded = 0;
+  private f: F | null = null;
+
+  /** Hold `f` for the next draw (closing one still waiting). True when nothing was waiting, so
+   *  the caller arranges a draw. */
+  put(f: F): boolean {
+    const first = this.f === null;
+    if (this.f) {
+      this.f.close();
+      this.superseded++;
+    }
+    this.f = f;
+    return first;
+  }
+
+  /** The frame to draw now, or null; it is the caller's to close. */
+  take(): F | null {
+    const f = this.f;
+    this.f = null;
+    return f;
+  }
+
+  /** The waiting frame goes undrawn (the stream reset or ended). */
+  drop(): void {
+    this.f?.close();
+    this.f = null;
+  }
+}
+
+/** The log's words for the page's draw time and the frames replaced before drawing (#996). */
+export function drawLogText(cost: { p50: number; p95: number } | null, superseded: number | null): string {
+  const t = cost ? `${cost.p50.toFixed(1)}/${cost.p95.toFixed(1)} ms (median/95th)` : "?";
+  return `drawing a frame ${t}` + (superseded === null ? "" : `, ${superseded} frames replaced by a newer one before drawing`);
+}
+
+/** A waiting frame is drawn after this long even with no animation frame (a window whose
+ *  animation frames are paused while it is still visible). */
+const NEWEST_FRAME_FALLBACK_MS = 50;
+
+/** The time each draw call took over the last frames, for the bug report (#996). */
+export class DrawCost {
+  static readonly KEEP = 256;
+  private v = new Float64Array(DrawCost.KEEP);
+  private n = 0;
+
+  add(ms: number): void {
+    if (!Number.isFinite(ms)) return;
+    this.v[this.n++ % DrawCost.KEEP] = Math.max(0, ms);
+  }
+
+  /** Median and 95th percentile, ms, or null before any draw. */
+  summary(): { p50: number; p95: number } | null {
+    const k = Math.min(this.n, DrawCost.KEEP);
+    if (k === 0) return null;
+    const s = this.v.slice(0, k).sort();
+    return { p50: percentile(s, 0.5), p95: percentile(s, 0.95) };
+  }
+
+  clear(): void {
+    this.n = 0;
+  }
+}
+
 /** The host's Play Room chat and voice on this socket (lib/room/hostRoom registers it; the phone
  *  link's page, which shares this module, never does, so it carries none of it). */
 export interface RoomTap {
@@ -1345,6 +1419,13 @@ export class RemotePlayStream {
   private clock = new ClockSync();
   /** A picture given by the decoder and not yet shown (the time it came out), for "draw". */
   private outputPending = 0;
+  /** The Linux app draws only the newest decoded frame, at the next animation frame
+   *  (NewestFrame, #996); elsewhere each frame is drawn as it comes. */
+  private readonly drawOnTick = isTauriEnv() && isLinuxDesktop();
+  private newest = new NewestFrame<VideoFrame>();
+  private newestTimer = 0;
+  /** How long each frame's draw call took (DrawCost), for the bug report. */
+  private drawCost = new DrawCost();
   /** The decoder watchdog (rpDecoderWatch.ts). */
   private lastFedAt = 0;
   private waitingSince = 0;
@@ -2480,6 +2561,9 @@ export class RemotePlayStream {
   }
 
   private readonly tick = (): void => {
+    // The pad first: a frame's draw (the Linux app's, NewestFrame) can take a while.
+    this.sendPad();
+    this.drawNewest();
     if (this.outputPending) {
       // The browser shows what was drawn at this frame. A page that was hidden has no frames: a
       // wait that long is not drawing time.
@@ -2487,7 +2571,6 @@ export class RemotePlayStream {
       if (ms < 500) this.stages.add("draw", ms, performance.now());
       this.outputPending = 0;
     }
-    this.sendPad();
     this.schedule();
   };
 
@@ -2542,6 +2625,8 @@ export class RemotePlayStream {
     this.gaveUp = false;
     this.planesNext?.close();
     this.planesNext = null;
+    window.clearTimeout(this.newestTimer);
+    this.newest.drop();
     this.audioPipe?.reset();
     this.audioWorker?.postMessage({ reset: true });
     this.worklet?.port.postMessage({ reset: true });
@@ -2558,7 +2643,8 @@ export class RemotePlayStream {
       `${stagesLogText(stages)}; round trip to the engine ${ms(this.rttMs)}, engine to PS5 ${ms(this.consoleRttMs)}; ` +
       `input ≈ ${ms(input)} + the game; ${flowLogText(this.consoleFps, this.pageSkips)}; ` +
       `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, behindAvoided: this.backlog.avoided, frameFormat: this.frameFormat, stalls: this.stalls })}; ` +
-      `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}` +
+      `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}; ` +
+      drawLogText(this.drawCost.summary(), this.drawOnTick ? this.newest.superseded : null) +
       this.mseLogText()
     );
   }
@@ -2800,7 +2886,9 @@ export class RemotePlayStream {
         behind_frames: this.behindFrames,
         behind_avoided: this.backlog.avoided,
         frame_format: this.frameFormat,
-        ...(this.decodeFacts ? { decode_facts: { ...this.decodeFacts } } : {}),
+        ...(this.decodeFacts
+          ? { decode_facts: { ...this.decodeFacts, ...(this.drawOnTick ? { frames_superseded: this.newest.superseded } : {}) } }
+          : {}),
         picture_input: this.input || null,
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
@@ -3181,6 +3269,21 @@ export class RemotePlayStream {
     };
   }
 
+  /** The newest decoded frame, drawn now (the animation frame, or the fallback timer). */
+  private readonly drawNewest = (): void => {
+    window.clearTimeout(this.newestTimer);
+    const f = this.newest.take();
+    if (f) this.timedDraw(f);
+  };
+
+  /** drawFrame, its time kept for the report (the planes path's copy is asynchronous: only the
+   *  part on this call is in it). */
+  private timedDraw(frame: VideoFrame): void {
+    const t0 = performance.now();
+    this.drawFrame(frame);
+    this.drawCost.add(performance.now() - t0);
+  }
+
   private drawFrame(frame: VideoFrame): void {
     if (this.hdrOpening || !this.pictureOn) {
       frame.close();
@@ -3463,6 +3566,12 @@ export class RemotePlayStream {
       this.decodeFacts.decode_p50 = Math.round(decode.p50 * 10) / 10;
       this.decodeFacts.decode_p95 = Math.round(decode.p95 * 10) / 10;
     }
+    const draw = this.drawCost.summary();
+    if (draw && this.decodeFacts) {
+      this.decodeFacts.draw_p50 = Math.round(draw.p50 * 10) / 10;
+      this.decodeFacts.draw_p95 = Math.round(draw.p95 * 10) / 10;
+    }
+    if (this.decodeFacts && this.drawOnTick) this.decodeFacts.frames_superseded = this.newest.superseded;
     this.slowTicks = decodeOverBudget(decode?.p95, this.o.fps) ? this.slowTicks + 1 : 0;
     // Only where the probe answers (the Linux app): elsewhere the system picks its own decoder,
     // and the note's advice is for Linux.
@@ -3527,7 +3636,12 @@ export class RemotePlayStream {
         const frame = this.withRealVisibleRect(decoded);
         // Decoding has to go on (the next frames build on this one); showing it does not.
         if (this.pictureUnseen()) frame.close();
-        else this.drawFrame(frame);
+        else if (this.drawOnTick) {
+          if (this.newest.put(frame)) {
+            window.clearTimeout(this.newestTimer);
+            this.newestTimer = window.setTimeout(this.drawNewest, NEWEST_FRAME_FALLBACK_MS);
+          }
+        } else this.timedDraw(frame);
         this.outputPending = now;
         this.decoded++;
       },

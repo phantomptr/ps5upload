@@ -46,15 +46,27 @@ describe("decoding on the processor (#996)", () => {
   });
 
   it("is said when decoding takes longer than a frame for a few seconds in a row", () => {
-    const base = { hardware: true, frameFormat: "NV12", height: 720 };
+    const base = { hardware: null, frameFormat: "NV12", height: 720 };
     expect(softwareDecodeReason({ ...base, slowTicks: SLOW_DECODE_TICKS - 1 })).toBeNull();
     expect(softwareDecodeReason({ ...base, slowTicks: SLOW_DECODE_TICKS })).toBe("slow");
+    expect(softwareDecodeReason({ ...base, hardware: false, slowTicks: SLOW_DECODE_TICKS })).toBe("slow");
     expect(frameBudgetMs(60)).toBeCloseTo(16.67, 1);
     expect(frameBudgetMs(30)).toBeCloseTo(33.33, 1);
     expect(frameBudgetMs(undefined)).toBeCloseTo(16.67, 1);
     expect(decodeOverBudget(20, 60)).toBe(true);
     expect(decodeOverBudget(20, 30)).toBe(false);
     expect(decodeOverBudget(null, 60)).toBe(false);
+  });
+
+  it("is not said when the graphics card decodes, however long decoding takes (#996)", () => {
+    // #996's RX 560: vah264dec/vah265dec picked, NV12 frames, decode p95 217 ms at 720p with no
+    // frame skipped and 1.4 s at 1080p. The note said to install the card's decoding.
+    const hw = { hardware: true, frameFormat: "NV12", slowTicks: 60 };
+    expect(softwareDecodeReason({ ...hw, height: 720 })).toBeNull();
+    expect(softwareDecodeReason({ ...hw, height: 1080 })).toBeNull();
+    // The probe says the card, but the frames come out as a software decoder gives them.
+    expect(softwareDecodeReason({ ...hw, frameFormat: "I420", height: 1080 })).toBe("software");
+    expect(softwareDecodeReason({ ...hw, frameFormat: "I420", height: 720 })).toBe("slow");
   });
 
   it("names what GStreamer picks and whether VA-API is usable", () => {
