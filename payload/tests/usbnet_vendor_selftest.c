@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 int usbn_test_ioctl(int fd, unsigned long request, ...);
@@ -160,6 +161,32 @@ static void settle(void) {
     usleep(60 * 1000); /* a few dozen turns of the receive thread */
 }
 
+/* The waits below end as soon as what they wait for is true; the bound is only there so that a
+ * real loss fails the check instead of hanging, and is far above any slow machine's delay. */
+#define WAIT_MS 10000
+
+/* Until `want` receive transfers wait for the chip (when `exact`) or fewer than `want` do, or
+ * WAIT_MS passed. 1 if so. */
+static int wait_pending(int want, int exact) {
+    int k;
+    for (k = 0; k < WAIT_MS; k++) {
+        int p = locked_read(&g_pending);
+        if (exact ? p == want : p < want) return 1;
+        usleep(1000);
+    }
+    return 0;
+}
+
+/* Until `part` was said, or WAIT_MS passed. 1 if it was. */
+static int wait_said(const char *part) {
+    int k;
+    for (k = 0; k < WAIT_MS; k++) {
+        if (said(part)) return 1;
+        usleep(1000);
+    }
+    return 0;
+}
+
 static void no_frames(const struct frame *frames, int count) {
     (void)frames;
     (void)count;
@@ -182,6 +209,7 @@ static void reset(int take) {
 }
 
 static int run_up_at(int take, int depth) {
+    int k;
     static const struct vnd_hooks hooks = {no_frames};
     const struct vnd_settings serving = {depth, 1, VND_TX_BYTES};
     reset(take);
@@ -189,6 +217,11 @@ static int run_up_at(int take, int depth) {
     settle();
     if (locked_read(&g_pending) != VND_RX_SAFE) return -2; /* joining: the eight that ran before */
     vnd_configure(&serving);
+    /* the receive thread fills up to what was asked or what the console took, and a console that
+     * took fewer has refused one more: wait for that, however slow the machine, then a few more
+     * turns so that a start past it would show */
+    (void)wait_pending(take < depth ? take : depth, 1);
+    for (k = 0; take < depth && k < WAIT_MS && !locked_read(&g_refusals); k++) usleep(1000);
     settle();
     return 0;
 }
@@ -203,6 +236,7 @@ static void test_serving_depth(void) {
     check(run_up_at(VND_MAX_RX, VND_RX_SERVING) == 0, "opens, starts with eight");
     check(locked_read(&g_pending) == 8 && g_perf.rx_depth == 8, "eight waiting for the chip, not 32");
     fail_one(0); /* status 0: one comes back fine */
+    (void)wait_pending(8, 1);
     settle();
     check(locked_read(&g_pending) == 8, "a transfer that came back is started again: still eight, never more");
     check(locked_read(&g_refusals) == 0 && !said("receive transfers:") && !vnd_gone(), "no refusal, no fallback, nothing said");
@@ -229,6 +263,7 @@ static void test_all_taken(void) {
     check(locked_read(&g_pending) == VND_MAX_RX, "asked for 32: all 32 waiting for the chip");
     check(g_perf.rx_depth == VND_MAX_RX && !said("receive transfers:") && !vnd_gone(), "no fallback, nothing said");
     fail_one(5);
+    (void)wait_said("receive transfers: a bulk IN failed");
     settle();
     check(said("receive transfers: a bulk IN failed with 0 waiting, 8 from now on (was 32)") == 1 &&
               g_perf.rx_depth == VND_RX_SAFE && !vnd_gone(),
@@ -257,19 +292,40 @@ static void test_refused(void) {
 /* ---- #986, fourth round: the receive pool, the pipelined mode, larger transfers ---- */
 
 static pthread_mutex_t g_seen_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_seen_cv = PTHREAD_COND_INITIALIZER;
 static uint32_t g_seen[256];
-static int g_seen_n, g_lwip_us;
+static int g_seen_n, g_lwip_us, g_lwip_held;
 
-/* lwIP, as the daemon's hook: notes each frame's number, taking g_lwip_us per transfer */
+/* lwIP, as the daemon's hook: notes each frame's number, taking g_lwip_us per transfer. While
+ * held (hold_lwip), it waits before the transfer: lwIP is "still on it" for as long as the test
+ * needs, however slow the machine, instead of for a time the test guesses. */
 static void note_frames(const struct frame *frames, int count) {
-    int k;
-    if (g_lwip_us) usleep((useconds_t)g_lwip_us);
+    int k, us;
+    pthread_mutex_lock(&g_seen_mu);
+    while (g_lwip_held) pthread_cond_wait(&g_seen_cv, &g_seen_mu);
+    us = g_lwip_us;
+    pthread_mutex_unlock(&g_seen_mu);
+    if (us) usleep((useconds_t)us);
     pthread_mutex_lock(&g_seen_mu);
     for (k = 0; k < count && g_seen_n < 256; k++) {
         uint32_t n;
         memcpy(&n, frames[k].data + 14, sizeof n);
         g_seen[g_seen_n++] = n;
     }
+    pthread_cond_broadcast(&g_seen_cv);
+    pthread_mutex_unlock(&g_seen_mu);
+}
+
+static void lwip_takes(int us) {
+    pthread_mutex_lock(&g_seen_mu);
+    g_lwip_us = us;
+    pthread_mutex_unlock(&g_seen_mu);
+}
+
+static void hold_lwip(int held) {
+    pthread_mutex_lock(&g_seen_mu);
+    g_lwip_held = held;
+    pthread_cond_broadcast(&g_seen_cv);
     pthread_mutex_unlock(&g_seen_mu);
 }
 
@@ -280,6 +336,21 @@ static int seen(void) {
     pthread_mutex_unlock(&g_seen_mu);
     return n;
 }
+
+/* Until lwIP has seen `n` frames, or WAIT_MS passed. 1 if it has. */
+static int wait_seen(int n) {
+    struct timespec until;
+    int ok;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += WAIT_MS / 1000;
+    pthread_mutex_lock(&g_seen_mu);
+    while (g_seen_n < n)
+        if (pthread_cond_timedwait(&g_seen_cv, &g_seen_mu, &until) != 0) break;
+    ok = g_seen_n >= n;
+    pthread_mutex_unlock(&g_seen_mu);
+    return ok;
+}
+
 
 /* The oldest started receive transfer comes back with one frame numbered `number`, written where
  * the console's USB layer writes it: the endpoint's buffer as it stands. 0, or -1 if none waits. */
@@ -319,8 +390,9 @@ static int open_mode(int kib, enum vnd_rx_mode mode, int depth) {
     reset(VND_MAX_RX);
     pthread_mutex_lock(&g_seen_mu);
     g_seen_n = 0;
-    pthread_mutex_unlock(&g_seen_mu);
     g_lwip_us = 0;
+    g_lwip_held = 0;
+    pthread_mutex_unlock(&g_seen_mu);
     vnd_set_rx(kib, mode);
     if (vnd_open(3, RTL_8159, 1, 2, &hooks) != 0 || vnd_start() != 0) return -1;
     vnd_configure(&serving);
@@ -348,32 +420,34 @@ static void test_pool(void) {
 
 static void test_pipelined(void) {
     int k, n = 3;
+    struct perf_counts counts;
     printf("pipelined (the default): the USB thread starts transfers again while lwIP works\n");
     check(open_mode(0, VND_RX_PIPELINED, VND_RX_SERVING) == 0 && vnd_rx_mode() == VND_RX_PIPELINED && vnd_rx_kib() == 48 &&
               vnd_rx_buffers() == 32 && g_opens == 32 && g_opened_size[0] == 48 * 1024 && !vnd_rx_why()[0],
           "opens 32 receive transfers of 48 KiB, as before");
     check(locked_read(&g_pending) == 8 && g_perf.rx_kib == 48 && g_perf.rx_mode == 1, "eight waiting for the chip");
-    g_lwip_us = 40000; /* lwIP takes 40 ms over each transfer */
+    /* lwIP is held on the first transfer for as long as the check below needs: a fixed sleep
+     * here failed on a loaded 2-CPU runner (13.0.20) with the frames late, not out of order. */
+    hold_lwip(1);
     for (k = 1; k <= n; k++) check(complete_one((uint32_t)k) == 0, "a transfer comes back");
-    usleep(15000);
-    check(locked_read(&g_pending) == 8 && seen() < n,
+    check(wait_pending(8, 1) && seen() == 0,
           "while lwIP is still on the first, all eight are waiting again (buffers from the pool)");
-    usleep(200000);
-    check(in_order(n), "lwIP got every frame, in the order the transfers came back");
-    g_lwip_us = 3000;
+    lwip_takes(40000); /* lwIP takes 40 ms over each transfer */
+    hold_lwip(0);
+    check(wait_seen(n) && in_order(n), "lwIP got every frame, in the order the transfers came back");
+    lwip_takes(3000);
     /* More than the pool can hold while lwIP is slow: endpoints wait for buffers, then fill up. */
     for (k = n + 1; k <= n + 40; k++) {
         int tries = 0;
         while (complete_one((uint32_t)k) != 0 && tries++ < 2000) usleep(500);
     }
-    for (k = 0; k < 400 && seen() < n + 40; k++) usleep(2000);
-    settle();
-    check(in_order(n + 40), "43 transfers through a slow lwIP: none lost, none out of order");
-    check(g_perf.rx_starved > 0 && g_perf.q_max >= 20 && g_perf.q_max <= 32,
+    check(wait_seen(n + 40) && in_order(n + 40), "43 transfers through a slow lwIP: none lost, none out of order");
+    check(wait_pending(8, 1), "and once lwIP caught up all eight wait again");
+    perf_read(&counts); /* the lwIP thread may still be adding to them: read each atomically */
+    check(counts.rx_starved > 0 && counts.q_max >= 20 && counts.q_max <= 32,
           "lwIP fell behind: the queue grew, endpoints found no free buffer for a while (counted)");
-    check(locked_read(&g_pending) == 8, "and once lwIP caught up all eight wait again");
-    check(g_perf.lw_loop > 0 && g_perf.rx_lwip > 0 && g_perf.q_pops == (uint64_t)(n + 40), "the lwIP thread's own counters");
-    g_lwip_us = 30000;
+    check(counts.lw_loop > 0 && counts.rx_lwip > 0 && counts.q_pops == (uint64_t)(n + 40), "the lwIP thread's own counters");
+    lwip_takes(30000);
     (void)complete_one(999);
     usleep(5000);
     vnd_close(); /* while lwIP is busy with a transfer: both threads end */
@@ -386,12 +460,12 @@ static void test_classic(void) {
     check(open_mode(0, VND_RX_CLASSIC, VND_RX_SERVING) == 0 && vnd_rx_mode() == VND_RX_CLASSIC && vnd_rx_kib() == 48 &&
               vnd_rx_buffers() == 32 && locked_read(&g_pending) == 8 && g_perf.rx_mode == 0,
           "32 transfers of 48 KiB, eight waiting");
-    g_lwip_us = 40000;
+    hold_lwip(1);
     for (k = 1; k <= 3; k++) (void)complete_one((uint32_t)k);
-    usleep(15000);
-    check(locked_read(&g_pending) < 8, "a transfer waits for lwIP before it starts again");
-    usleep(250000);
-    check(in_order(3) && locked_read(&g_pending) == 8, "every frame, in order, and eight waiting again");
+    check(wait_pending(8, 0) && seen() == 0, "a transfer waits for lwIP before it starts again");
+    lwip_takes(40000);
+    hold_lwip(0);
+    check(wait_seen(3) && in_order(3) && wait_pending(8, 1), "every frame, in order, and eight waiting again");
     check(g_perf.lw_loop == 0 && g_perf.q_pops == 0, "no lwIP thread, no queue");
     vnd_close();
     vnd_set_rx(0, VND_RX_PIPELINED);
