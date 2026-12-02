@@ -1095,6 +1095,9 @@ export interface StreamOptions {
    *  lib/dualSense.ts `PadRumble`): tried first for each rumble level, so a DualSense the app
    *  opens after the start vibrates; when it takes none the browser's vibration plays it. */
   padRumble?: Pick<DualSenseSink, "rumble">;
+  /** The desktop app's HID light-bar writer (#1013, lib/dualSense.ts `PadLight`): each light-bar
+   *  colour the console sends goes to it (it hands only changes to the app). True: handed over. */
+  padLight?: { light(rgb: readonly number[]): boolean };
   /** Picture tools to start with (rpPicture.ts). */
   picture?: PictureTools;
   /** "software": never the hardware decoder; "mse": the system's media player from the start,
@@ -1128,8 +1131,8 @@ export interface StreamOptions {
   onPhase: (p: StreamPhase) => void;
   onStats: (s: StreamStats) => void;
   onError: (e: StreamError) => void;
-  /** The console's light-bar colour for this pad. Browsers cannot set a controller's light
-   *  bar (the Gamepad API has no such control), so the screen shows it. */
+  /** The console's light-bar colour for this pad, for the screen (the desktop app also writes it
+   *  to a DualSense, `padLight`; browsers cannot set a controller's light bar). */
   onLight?: (rgb: [number, number, number]) => void;
   /** The page went to the background: let go of what only it can let go of. */
   onHidden?: () => void;
@@ -1317,7 +1320,23 @@ export class RemotePlayStream {
     rumble_none: number;
     rumble_pads?: number;
     rumble_actuators?: number;
-  } = { rumble_received: 0, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0, rumble_hid: 0, rumble_browser: 0, rumble_none: 0 };
+    /** Light-bar colours from the console, those handed to the app's writer (changes only), and
+     *  the last colour (#rrggbb). */
+    light_received: number;
+    light_sent: number;
+    light_last?: string;
+  } = {
+    rumble_received: 0,
+    rumble_played: 0,
+    triggers_received: 0,
+    intensity_received: 0,
+    haptics_received: 0,
+    rumble_hid: 0,
+    rumble_browser: 0,
+    rumble_none: 0,
+    light_received: 0,
+    light_sent: 0,
+  };
   /** The motors were last asked to run (a stop is due when the stream pauses or the window goes). */
   private rumbling = false;
   /** Where rumble went last, and how many times the log was told it changed (bounded). */
@@ -2915,6 +2934,10 @@ export class RemotePlayStream {
       return;
     }
     if (s.light) {
+      this.feedback.light_received++;
+      if (Array.isArray(s.light)) this.feedback.light_last = `#${s.light.map((v) => (Number(v) & 255).toString(16).padStart(2, "0")).join("")}`;
+      // Not while the controller is not played here (as rumble).
+      if (this.pictureOn && this.o.padLight?.light(s.light)) this.feedback.light_sent++;
       this.o.onLight?.(s.light);
       return;
     }

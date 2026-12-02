@@ -12,7 +12,9 @@
 // app writes it to the pad over HID too (`rumble`), since the page's own vibration cannot reach a
 // pad the app holds open. A stream started without DualSense mode does the same (`PadRumble`),
 // so a DualSense found only after the start still vibrates; its triggers and haptics need a new
-// start. Browsers and the phone apps never start DualSense mode: nothing changes for them.
+// start. The console's light-bar colour goes to the pad over HID in every desktop stream
+// (`PadLight`, #1013). Browsers and the phone apps never start DualSense mode: nothing changes
+// for them.
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -117,6 +119,11 @@ export interface NativePadStats {
   rumble_refused: number;
   rumble_written: number;
   rumble_write_errors: number;
+  /** Light-bar colours handed to the app, output reports written with light-bar bytes, and such
+   *  writes that failed (#1013). */
+  light_set: number;
+  light_written: number;
+  light_write_errors: number;
 }
 
 /** The readers' counts for the stream now playing or just ended; null outside the desktop app. */
@@ -237,10 +244,44 @@ export class PadRumble {
     this.timer = setInterval(() => void this.send(strong, weak), RUMBLE_RENEW_MS);
   }
 
-  /** The stream ended: no more renewals, and the app lets the pad go (motors stopped). */
+  /** The stream ended: no more renewals, and the app lets the pad go (motors stopped, triggers
+   *  free, its own light back). */
   stop(): void {
     this.keep(0, 0);
     void invoke("pad_dualsense_reset").catch(() => {});
+  }
+}
+
+/** A colour the app already has is handed over again this often, so one it lost (its reader
+ *  stopped and started again mid-stream) comes back; the app writes only a change to the pad. */
+const LIGHT_REPEAT_MS = 1000;
+
+/**
+ * The console's light-bar colour, written to a DualSense by the app over HID (#1013), in every
+ * desktop stream: DualSense mode or not, so a pad opened after the start lights up too. The
+ * console sends the colour many times a second, mostly the same one; only a change (and the same
+ * colour once a second) is handed to the app, which coalesces the writes and gives the pad its
+ * own light back when the stream ends (`pad_dualsense_reset`, sent by [`PadRumble.stop`]).
+ * Browsers have no way to set a controller's light (the Gamepad API has none), so elsewhere
+ * nothing is written.
+ */
+export class PadLight {
+  private last = "";
+  private at = 0;
+
+  constructor(private now: () => number = () => Date.now()) {}
+
+  /** True: the colour was handed to the app (it changed, or a repeat was due). */
+  light(rgb: readonly number[]): boolean {
+    const [r, g, b] = [0, 1, 2].map((i) => Math.max(0, Math.min(255, Math.round(Number(rgb[i])) || 0)));
+    const key = `${r},${g},${b}`;
+    const t = this.now();
+    if (key === this.last && t - this.at < LIGHT_REPEAT_MS) return false;
+    this.last = key;
+    this.at = t;
+    // Not logged: many a second.
+    void rawInvoke("pad_dualsense_light", { r, g, b }).catch(() => {});
+    return true;
   }
 }
 

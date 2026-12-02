@@ -30,7 +30,7 @@ import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
 import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
-import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadRumble } from "../lib/dualSense";
+import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
@@ -481,6 +481,10 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     // has open (#1009): one found only after the start (the session began with none, so the PS5
     // was told the controller is a plain one) vibrates without a stop and a new start.
     const padRumble = !dualSense && dualSenseCapable() ? new PadRumble() : undefined;
+    // The console's light-bar colour goes to a DualSense the app has open in every desktop
+    // stream (#1013); the pad gets its own light back with the reset `dualSense.stop()` or
+    // `padRumble.stop()` sends at the end.
+    const padLight = dualSenseCapable() ? new PadLight() : undefined;
     // A page joining a running session takes what the session has (the engine says).
     const pictureHere = opts?.attach ? undefined : (quality?.pictureHere ?? prefs.pictureHere);
     // A page joining a running session asks for nothing: the session has its bitrate.
@@ -533,6 +537,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       mic: prefs.mic,
       dualSense,
       padRumble,
+      padLight,
       replayS: prefs.replayS,
       picture: prefs.picture,
       decoding: prefs.decoding,
