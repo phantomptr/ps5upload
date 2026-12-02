@@ -261,6 +261,54 @@ static void test_large_frames(void) {
     check(16 + LARGE_FRAME <= 16 * 1024 && 2 * (16 + LARGE_FRAME) > 16 * 1024, "one large frame per 16 KiB transfer out");
 }
 
+/* #986: 16K frames through the codec, and seven of them in one 128 KiB receive transfer. */
+static void test_huge_frames(void) {
+    static const enum rtl_chip chips[3] = {RTL_8156B, RTL_8157, RTL_8159};
+    static uint8_t big[HUGE_FRAME], buf[128 * 1024];
+    static struct rtl_frame_view views[16];
+    struct rtl_frame frames[7];
+    size_t written = 0, count = 0, i;
+    int c, ok = 1;
+
+    check(HUGE_MTU == 16362 && HUGE_FRAME == 16376 && HUGE_FRAME + 4 <= RTL_MAX_FRAME && RTL_MAX_FRAME == 16384,
+          "16362 + 14 bytes, with a VLAN tag's room, is the codec's limit: the chips' 16 KiB receive size");
+    for (i = 0; i < HUGE_FRAME; i++) big[i] = (uint8_t)(i * 31 + 7);
+    for (i = 0; i < 7; i++) frames[i].data = big, frames[i].len = HUGE_FRAME;
+    for (c = 0; c < 3; c++) {
+        ok = ok && rtl_rx_fixture_encode(chips[c], frames, 7, buf, sizeof buf, &written) == 0 && written <= sizeof buf &&
+             rtl_rx_scan(chips[c], buf, written, views, 16, &count) == 0 && count == 7 && views[6].len == HUGE_FRAME &&
+             !memcmp(views[6].data, big, HUGE_FRAME);
+    }
+    check(ok, "seven 16K frames in a 128 KiB aggregate, read back whole on every chip");
+    check(16 + HUGE_FRAME > 16 * 1024 && 16 * 1024 - 16 - 14 - 40 == 16314,
+          "a 16K frame does not fit a 16 KiB transfer out: the RTL8157 sends segments of at most 16314 bytes");
+}
+
+/* #986: the receive tuning words the helper passes in the key file's third line. */
+static void test_tuning_words(void) {
+    struct usbnet_tuning t;
+    char w[64];
+
+    check(!usbnet_tuning_parse("", &t) && !t.huge && !t.classic && !t.rx_kib && usbnet_tuning_parse("large", &t) &&
+              usbnet_tuning_parse("large\n", &t) && !t.huge,
+          "no line: nothing; \"large\" alone: large packets, as before the words existed");
+    check(usbnet_tuning_parse("large mtu16k rx_kib=96\n", &t) && t.huge && !t.classic && t.rx_kib == 96,
+          "large packets at 16K with 96 KiB transfers");
+    check(!usbnet_tuning_parse("classic", &t) && t.classic && !t.huge && !t.rx_kib, "the kill switch alone");
+    check(!usbnet_tuning_parse("rx_kib=100 rx_kib=1280 rx_kib= rx_kib=64x future-word largex", &t) && !t.rx_kib && !t.huge &&
+              !t.classic,
+          "sizes other than 64, 96, 128 and unknown words are left out, never an error");
+    check(!usbnet_tuning_parse("mtu16k\nlarge", &t) && t.huge, "only the first line is read");
+    t.huge = 1, t.classic = 1, t.rx_kib = 128;
+    check(usbnet_tuning_words(&t, w, sizeof w) > 0 && !strcmp(w, "mtu16k classic rx_kib=128"), "written back as words");
+    t.huge = 0, t.classic = 0, t.rx_kib = 64;
+    check(usbnet_tuning_words(&t, w, sizeof w) == 9 && !strcmp(w, "rx_kib=64"), "one word");
+    t.rx_kib = 0;
+    check(usbnet_tuning_words(&t, w, sizeof w) == 0 && !w[0], "the default: no words");
+    t.huge = 1, t.classic = 1, t.rx_kib = 96;
+    check(usbnet_tuning_words(&t, w, 10) < 0, "a buffer too small says so");
+}
+
 #define BIT(n) (1u << (n))
 
 /* What the chip says of a frame's checksums, read from the receive descriptor (rtl_rx_csum): only
@@ -387,6 +435,8 @@ int main(void) {
     test_descriptors();
     test_aggregates();
     test_large_frames();
+    test_huge_frames();
+    test_tuning_words();
     test_checksum_flags();
     test_rx_nap();
     test_link();

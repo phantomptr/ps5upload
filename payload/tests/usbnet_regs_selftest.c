@@ -319,10 +319,81 @@ static void test_large_packets(void) {
     }
 }
 
+/* ---- #986, fourth round: 16K packets and larger receive transfers ---- */
+
+#define PLA_MTPS 0xe615u
+
+static int bring_up_tuned(int c, int large, unsigned mtu, int kib) {
+    vnd_regs_attach(3, g_chips[c].chip, g_chips[c].version);
+    if (large) {
+        vnd_regs_want_large(1);
+        vnd_regs_want_mtu(mtu);
+    }
+    vnd_regs_want_rx_kib(kib);
+    return vnd_regs_bring_up(g_mac);
+}
+
+static void test_tuning(void) {
+    int c;
+    printf("16K packets and larger receive transfers\n");
+    check(vnd_regs_early_size(RTL_8159, 48, 9000) == (48 * 1024 - 9054) / 16 &&
+              vnd_regs_early_size(RTL_8156B, 48, 9000) == (48 * 1024 - 9054) / 8 &&
+              vnd_regs_early_size(RTL_8159, 128, 16362) == (128 * 1024 - 16416) / 16 &&
+              vnd_regs_early_size(RTL_8157, 32, 1500) == (32 * 1024 - 1554) / 16 && vnd_regs_early_size(RTL_8159, 8, 16362) == 0,
+          "the early size: the transfer less one frame and its descriptor, in the chip's units");
+    for (c = 0; c < 3; c++) {
+        char label[200];
+        int rc, huge_chip = g_chips[c].chip != RTL_8156B;
+        unsigned rms, mtps;
+
+        chip_reset(0);
+        rc = bring_up_tuned(c, 1, HUGE_MTU, 0);
+        rms = reg16(1, PLA_RMS);
+        mtps = g_regs[1][PLA_MTPS];
+        if (huge_chip) {
+            snprintf(label, sizeof label, "%s, 16K: receive 16384, MTPS 0xff (Realtek's), pause 1408/1920, early size for its own transfer",
+                     g_chips[c].name);
+            check(rc == 0 && vnd_regs_large() && vnd_regs_mtu() == HUGE_MTU && !vnd_regs_mtu_why()[0] && rms == 16384 && mtps == 0xff &&
+                      reg16(1, PLA_RX_FIFO_FULL) == 1408 && reg16(1, PLA_RX_FIFO_EMPTY) == 1920 &&
+                      reg16(0, USB_RX_EARLY_SIZE) == vnd_regs_early_size(g_chips[c].chip, g_chips[c].chip == RTL_8157 ? 32 : 48, HUGE_MTU),
+                  label);
+            rc = vnd_regs_small_packets("test");
+            snprintf(label, sizeof label, "%s, 16K turned off again: 1522 and MTPS back to 12 KiB", g_chips[c].name);
+            check(rc == 0 && reg16(1, PLA_RMS) == 1522 && g_regs[1][PLA_MTPS] == 12 * 1024 / 64 && vnd_regs_mtu() == 1500, label);
+
+            chip_reset(0);
+            fail_write(0, 1, PLA_RMS, 2, 1, 1); /* 16384 does not stick; 9022 does */
+            rc = bring_up_tuned(c, 1, HUGE_MTU, 0);
+            snprintf(label, sizeof label, "%s, 16K refused: 9000 instead, said, MTPS back to 12 KiB", g_chips[c].name);
+            check(rc == 0 && vnd_regs_large() && vnd_regs_mtu() == LARGE_MTU && vnd_regs_mtu_why()[0] && reg16(1, PLA_RMS) == 9022 &&
+                      g_regs[1][PLA_MTPS] == 12 * 1024 / 64,
+                  label);
+        } else {
+            snprintf(label, sizeof label, "%s, 16K asked for: 9000, and the status says why", g_chips[c].name);
+            check(rc == 0 && vnd_regs_large() && vnd_regs_mtu() == LARGE_MTU && vnd_regs_mtu_why()[0] && rms == 9022 && mtps != 0xff, label);
+        }
+
+        chip_reset(0);
+        rc = bring_up_tuned(c, 1, LARGE_MTU, 128);
+        snprintf(label, sizeof label, "%s, 128 KiB transfers with 9000: the early size for 128 KiB", g_chips[c].name);
+        check(rc == 0 && reg16(0, USB_RX_EARLY_SIZE) == vnd_regs_early_size(g_chips[c].chip, 128, LARGE_MTU), label);
+        rc = vnd_regs_set_rx_kib(0);
+        snprintf(label, sizeof label, "%s: a console that took less: the chip's own early size again", g_chips[c].name);
+        check(rc == 0 && reg16(0, USB_RX_EARLY_SIZE) == vnd_regs_early_size(g_chips[c].chip, g_chips[c].chip == RTL_8157 ? 32 : 48, LARGE_MTU),
+              label);
+
+        chip_reset(0);
+        rc = bring_up_tuned(c, 0, LARGE_MTU, 96);
+        snprintf(label, sizeof label, "%s, 96 KiB transfers at 1500: the early size for 96 KiB", g_chips[c].name);
+        check(rc == 0 && reg16(0, USB_RX_EARLY_SIZE) == vnd_regs_early_size(g_chips[c].chip, 96, 1500), label);
+    }
+}
+
 int main(int argc, char **argv) {
     g_dump = argc > 1 && !strcmp(argv[1], "dump");
     test_default_is_unchanged();
     test_large_packets();
+    test_tuning();
     printf("%s (%d failed)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }
