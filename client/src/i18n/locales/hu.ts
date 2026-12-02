@@ -7779,6 +7779,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_kbm_helper_old": "Frissítsd a PS5 segédet a billentyűzet és egér használatához.",
 "rp_kbm_fallback": "Kontrollerrel játszol: a(z) {mode} visszatér, amint a konzol támogatja.",
 "rp_kbm_sees": "A PS5 ezt látja: egér {mouse} billentyűzet {keyboard}",
+"rp_kbm_menus_no_mouse": "A PS5 menüi nem használnak egeret, ott a mozgatás és a kattintás nem csinál semmit. Az egér az egeret támogató játékokban működik. A menükben használd a billentyűzetet: nyilak, Enter és Esc.",
 "rp_kbm_per_game": "Mentve ehhez: {title}.",
 "rp_kbm_home": "Mentve a kezdőképernyőhöz; minden játék a sajátját tartja meg.",
 "rp_capture_hint": "Kattints a képre az egér befogásához",

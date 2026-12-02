@@ -7504,6 +7504,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_kbm_helper_old": "키보드와 마우스를 쓰려면 PS5 헬퍼를 업데이트하세요.",
 "rp_kbm_fallback": "컨트롤러로 플레이 중: 이 콘솔이 지원하면 {mode}(으)로 돌아갑니다.",
 "rp_kbm_sees": "PS5 인식: 마우스 {mouse} 키보드 {keyboard}",
+"rp_kbm_menus_no_mouse": "PS5 메뉴는 마우스를 쓰지 않으므로 메뉴에서 마우스를 움직이거나 클릭해도 아무 일도 없습니다. 마우스는 마우스를 지원하는 게임에서 작동합니다. 메뉴는 키보드로 이동하세요(화살표 키, Enter, Esc).",
 "rp_kbm_per_game": "{title}에 저장됨.",
 "rp_kbm_home": "홈 화면에 저장됨. 게임마다 따로 저장됩니다.",
 "rp_capture_hint": "마우스를 잡으려면 화면을 클릭하세요",

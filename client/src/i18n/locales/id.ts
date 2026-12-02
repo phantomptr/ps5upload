@@ -7496,6 +7496,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_kbm_helper_old": "Perbarui helper PS5 untuk memakai keyboard dan mouse.",
 "rp_kbm_fallback": "Bermain dengan Controller: {mode} kembali saat konsol ini mendukungnya.",
 "rp_kbm_sees": "PS5 melihat: mouse {mouse} keyboard {keyboard}",
+"rp_kbm_menus_no_mouse": "Menu PS5 tidak memakai mouse, jadi menggerakkan atau mengekliknya di sana tidak berbuat apa-apa. Mouse berfungsi di game yang mendukung mouse. Gunakan keyboard untuk menu: tombol panah, Enter, dan Esc.",
 "rp_kbm_per_game": "Disimpan untuk {title}.",
 "rp_kbm_home": "Disimpan untuk layar beranda; setiap game menyimpan miliknya sendiri.",
 "rp_capture_hint": "Klik gambar untuk menangkap mouse",

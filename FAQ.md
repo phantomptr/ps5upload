@@ -3597,6 +3597,16 @@ says it isn't available and keeps Controller; turn the mode on again to retry, a
 firmware. On a phone or tablet, the **Controller / Touchpad** switch over the picture makes it the
 PS5's touchpad, and ⌨ types on the PS5.
 
+**Q: Keyboard & mouse is on and the app says "PS5 sees: mouse ✓", but the mouse does nothing. Why?**
+The PS5's own menus (the home screen, Settings, the game library) don't use a mouse at all: there
+is no pointer, so moving or clicking the mouse there does nothing. Use the keyboard for the menus: the arrow keys move, **Enter** picks and
+**Esc** goes back. The mouse works in games that support a mouse and keyboard on PS5; many games
+don't, and then only the controller works there. "mouse ✓" means the PS5 has the mouse: turning
+Keyboard & mouse off makes the PS5 show "Mouse disconnected". It is the console's own mouse, not a
+USB device, so there is no device ID to change. The mouse reaches the PS5 only after you click the
+picture (or, where the browser won't capture the pointer, while it is over the picture). If a game
+that supports a mouse still ignores it, try **Mixed**, and send us a log with the game's name.
+
 **Q: Can I sharpen the Play picture or crop an ultrawide game?**
 Play › Settings › **Picture**: Sharpen, Brightness, Contrast, Colour, Crop to 21:9 and
 Sharp pixels, applied at once. If the device cannot keep up (or has no WebGL 2) they turn off by

@@ -7489,6 +7489,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_kbm_helper_old": "Cập nhật trình trợ giúp PS5 để dùng bàn phím và chuột.",
 "rp_kbm_fallback": "Đang chơi bằng Tay cầm: {mode} sẽ trở lại khi máy này hỗ trợ.",
 "rp_kbm_sees": "PS5 nhận: chuột {mouse} bàn phím {keyboard}",
+"rp_kbm_menus_no_mouse": "Menu của PS5 không dùng chuột, nên di chuột hay bấm chuột ở đó không có tác dụng. Chuột hoạt động trong các trò chơi hỗ trợ chuột. Hãy dùng bàn phím cho menu: các phím mũi tên, Enter và Esc.",
 "rp_kbm_per_game": "Đã lưu cho {title}.",
 "rp_kbm_home": "Đã lưu cho màn hình chính; mỗi game giữ cài đặt riêng.",
 "rp_capture_hint": "Nhấp vào hình để bắt chuột",

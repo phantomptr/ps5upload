@@ -7441,6 +7441,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_kbm_helper_old": "請更新 PS5 助手以使用鍵盤和滑鼠。",
 "rp_kbm_fallback": "正在用控制器遊玩：主機支援後會恢復為{mode}。",
 "rp_kbm_sees": "PS5 辨識：滑鼠 {mouse} 鍵盤 {keyboard}",
+"rp_kbm_menus_no_mouse": "PS5 的選單不使用滑鼠，所以在選單裡移動或點擊滑鼠沒有反應。滑鼠只在支援滑鼠的遊戲中有效。選單請用鍵盤操作：方向鍵、Enter 和 Esc。",
 "rp_kbm_per_game": "已為 {title} 儲存。",
 "rp_kbm_home": "已為主畫面儲存；每個遊戲各自儲存。",
 "rp_capture_hint": "點擊畫面以擷取滑鼠",

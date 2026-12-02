@@ -7447,6 +7447,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_kbm_helper_old": "请更新 PS5 助手以使用键盘和鼠标。",
 "rp_kbm_fallback": "正在用手柄游玩：主机支持后会恢复为{mode}。",
 "rp_kbm_sees": "PS5 识别：鼠标 {mouse} 键盘 {keyboard}",
+"rp_kbm_menus_no_mouse": "PS5 的菜单不使用鼠标，所以在菜单里移动或点击鼠标没有反应。鼠标只在支持鼠标的游戏中有效。菜单请用键盘操作：方向键、Enter 和 Esc。",
 "rp_kbm_per_game": "已为 {title} 保存。",
 "rp_kbm_home": "已为主屏幕保存；每个游戏各自保存。",
 "rp_capture_hint": "点击画面以捕获鼠标",

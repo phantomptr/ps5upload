@@ -7503,6 +7503,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_kbm_helper_old": "Mettez à jour l'assistant PS5 pour utiliser clavier et souris.",
 "rp_kbm_fallback": "Jeu avec Manette : {mode} reviendra quand cette console le prendra en charge.",
 "rp_kbm_sees": "La PS5 voit : souris {mouse} clavier {keyboard}",
+"rp_kbm_menus_no_mouse": "Les menus de la PS5 n'utilisent pas de souris : la bouger ou cliquer n'y fait rien. La souris fonctionne dans les jeux qui prennent en charge une souris. Utilisez le clavier pour les menus : flèches, Entrée et Échap.",
 "rp_kbm_per_game": "Enregistré pour {title}.",
 "rp_kbm_home": "Enregistré pour l'écran d'accueil ; chaque jeu garde le sien.",
 "rp_capture_hint": "Cliquez sur l'image pour capturer la souris",

@@ -7441,6 +7441,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_kbm_helper_old": "Aggiorna l'helper della PS5 per usare tastiera e mouse.",
 "rp_kbm_fallback": "Si gioca con Controller: {mode} tornerà quando questa console lo supporterà.",
 "rp_kbm_sees": "La PS5 vede: mouse {mouse} tastiera {keyboard}",
+"rp_kbm_menus_no_mouse": "I menu della PS5 non usano il mouse: muoverlo o cliccare lì non fa nulla. Il mouse funziona nei giochi che supportano il mouse. Usa la tastiera per i menu: frecce, Invio ed Esc.",
 "rp_kbm_per_game": "Salvato per {title}.",
 "rp_kbm_home": "Salvato per la schermata Home; ogni gioco ha il suo.",
 "rp_capture_hint": "Fai clic sull'immagine per catturare il mouse",

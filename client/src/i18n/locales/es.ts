@@ -7441,6 +7441,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_kbm_helper_old": "Actualiza el ayudante de la PS5 para usar teclado y ratón.",
 "rp_kbm_fallback": "Jugando con Mando: {mode} vuelve cuando esta consola lo admita.",
 "rp_kbm_sees": "La PS5 ve: ratón {mouse} teclado {keyboard}",
+"rp_kbm_menus_no_mouse": "Los menús de la PS5 no usan ratón, así que moverlo o hacer clic ahí no hace nada. El ratón funciona en los juegos compatibles con ratón. Usa el teclado para los menús: flechas, Intro y Esc.",
 "rp_kbm_per_game": "Guardado para {title}.",
 "rp_kbm_home": "Guardado para la pantalla de inicio; cada juego guarda el suyo.",
 "rp_capture_hint": "Haz clic en la imagen para capturar el ratón",

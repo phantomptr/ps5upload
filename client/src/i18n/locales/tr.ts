@@ -7494,6 +7494,7 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_kbm_helper_old": "Klavye ve fare kullanmak için PS5 yardımcısını güncelleyin.",
 "rp_kbm_fallback": "Kumanda ile oynanıyor: bu konsol desteklediğinde {mode} geri gelir.",
 "rp_kbm_sees": "PS5'in gördüğü: fare {mouse} klavye {keyboard}",
+"rp_kbm_menus_no_mouse": "PS5'in menüleri fare kullanmaz; orada fareyi oynatmak ya da tıklamak bir şey yapmaz. Fare, fareyi destekleyen oyunlarda çalışır. Menüler için klavyeyi kullanın: ok tuşları, Enter ve Esc.",
 "rp_kbm_per_game": "{title} için kaydedildi.",
 "rp_kbm_home": "Ana ekran için kaydedildi; her oyun kendininkini tutar.",
 "rp_capture_hint": "Fareyi yakalamak için görüntüye tıklayın",

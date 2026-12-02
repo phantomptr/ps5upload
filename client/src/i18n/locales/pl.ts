@@ -7724,6 +7724,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_kbm_helper_old": "Zaktualizuj pomocnika PS5, aby używać klawiatury i myszy.",
 "rp_kbm_fallback": "Gra z kontrolerem: {mode} wróci, gdy ta konsola będzie to obsługiwać.",
 "rp_kbm_sees": "PS5 widzi: mysz {mouse} klawiatura {keyboard}",
+"rp_kbm_menus_no_mouse": "Menu PS5 nie obsługują myszy, więc ruch i kliknięcia nic tam nie robią. Mysz działa w grach, które obsługują mysz. W menu używaj klawiatury: strzałek, Enter i Esc.",
 "rp_kbm_per_game": "Zapisane dla {title}.",
 "rp_kbm_home": "Zapisane dla ekranu głównego; każda gra ma własne.",
 "rp_capture_hint": "Kliknij obraz, aby przechwycić mysz",

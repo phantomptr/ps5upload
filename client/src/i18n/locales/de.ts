@@ -7495,6 +7495,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_kbm_helper_old": "Aktualisiere den PS5-Helfer, um Tastatur und Maus zu nutzen.",
 "rp_kbm_fallback": "Es wird mit Controller gespielt: {mode} kommt zurück, sobald diese Konsole es unterstützt.",
 "rp_kbm_sees": "PS5 sieht: Maus {mouse} Tastatur {keyboard}",
+"rp_kbm_menus_no_mouse": "Die Menüs der PS5 nutzen keine Maus, dort bewirken Bewegen und Klicken nichts. Die Maus funktioniert in Spielen, die eine Maus unterstützen. Für die Menüs nimm die Tastatur: Pfeiltasten, Enter und Esc.",
 "rp_kbm_per_game": "Gespeichert für {title}.",
 "rp_kbm_home": "Gespeichert für den Startbildschirm; jedes Spiel hat seine eigene Einstellung.",
 "rp_capture_hint": "Klicke auf das Bild, um die Maus zu übernehmen",

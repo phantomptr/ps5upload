@@ -7502,6 +7502,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_kbm_helper_old": "Atualize o auxiliar do PS5 para usar teclado e mouse.",
 "rp_kbm_fallback": "Jogando com Controle: {mode} volta quando este console tiver suporte.",
 "rp_kbm_sees": "O PS5 vê: mouse {mouse} teclado {keyboard}",
+"rp_kbm_menus_no_mouse": "Os menus do PS5 não usam mouse, então mover ou clicar nele ali não faz nada. O mouse funciona em jogos compatíveis com mouse. Use o teclado nos menus: setas, Enter e Esc.",
 "rp_kbm_per_game": "Salvo para {title}.",
 "rp_kbm_home": "Salvo para a tela inicial; cada jogo guarda o seu.",
 "rp_capture_hint": "Clique na imagem para capturar o mouse",
