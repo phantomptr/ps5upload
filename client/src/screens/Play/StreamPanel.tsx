@@ -37,6 +37,8 @@ import { useAndroidPipStore } from "../../lib/androidPip";
 import { useRosterStore } from "../../state/roster";
 import { chosenRpUser, rpUsersOf } from "../../lib/rpUsers";
 import { rpUserLabel } from "./setup/PairedUsers";
+import { SameUserEndAction, SameUserHeadsUp, StreamsAs } from "./StreamUserNotes";
+import { showSameUserHeadsUp, streamsAsName, streamUserTarget } from "./streamUser";
 import { deviceName, meshFor, othersRemotePlaying, remotePlayPads, useMeshStore } from "../../state/mesh";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { isIOS, isLinuxDesktop, isMobile } from "../../lib/platform";
@@ -162,7 +164,7 @@ import { closePip, openPip, pipPadsInBackground, pipSupport } from "./pip";
 import { PictureOffPlaceholder } from "./PictureHere";
 import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
-import { streamErrorFor, streamErrorMessage } from "./streamErrors";
+import { sameUserEndMessage, streamErrorFor, streamErrorMessage } from "./streamErrors";
 import { RefusalHints } from "./RefusalHints";
 import { RpBlockerNotice, RpBlockerPhase } from "./RpBlockers";
 import { RpKeyboardBox } from "./RpKeyboardBox";
@@ -1010,7 +1012,14 @@ export function StreamPanel({
         const forTogether = togetherRef.current;
         inviteFocus.current = forTogether;
         await startStream(
-          { host: p.host, name: p.name, registKey: p.wake_regist_key!, rpKey: p.wake_rp_key! },
+          {
+            host: p.host,
+            name: p.name,
+            registKey: p.wake_regist_key!,
+            rpKey: p.wake_rp_key!,
+            // The PS5 user it plays as (#1041): the engine compares it with the one in front.
+            ...streamUserTarget(p),
+          },
           { attach },
         );
         if (forTogether) return;
@@ -1861,17 +1870,23 @@ export function StreamPanel({
                 : start())
           }
           playAs={
-            profile && rpUsers.length > 1 ? (
-              <Select
-                label={tr("rp_play_as", undefined, "Play as")}
-                block={false}
-                className="w-40"
-                value={rpUser ?? ""}
-                onChange={(e) => chooseRpUser(profile.id, e.target.value)}
-                options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
-                data-testid="pt-play-as"
-              />
-            ) : null
+            <>
+              {profile && rpUsers.length > 1 && (
+                <Select
+                  label={tr("rp_play_as", undefined, "Play as")}
+                  block={false}
+                  className="w-40"
+                  value={rpUser ?? ""}
+                  onChange={(e) => chooseRpUser(profile.id, e.target.value)}
+                  options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
+                  data-testid="pt-play-as"
+                />
+              )}
+              {/* Hosting from the couch needs the stream on a second PS5 user (#1041). */}
+              {paired && (
+                <StreamsAs name={rpUsers.length > 1 ? null : streamsAsName(profile)} testId="pt-streams-as" />
+              )}
+            </>
           }
         />
       )}
@@ -1935,6 +1950,11 @@ export function StreamPanel({
             {tr("rp_settings", undefined, "Settings")}
           </Button>
         </div>
+      )}
+      {/* Which PS5 user Start streams as, and the way to a second one for playing on the couch
+          (#1041). With several users the Play as picker names it. */}
+      {!running && !togetherOpen && paired && (
+        <StreamsAs name={rpUsers.length > 1 ? null : streamsAsName(profile)} />
       )}
 
       {otherStream && (
@@ -2093,12 +2113,14 @@ export function StreamPanel({
       {errorHere && (
         <Callout
           tone="error"
-          title={streamErrorMessage(tr, errorHere)}
+          title={streamErrorMessage(tr, errorHere, target?.userName)}
           action={
             errorHere.code === "keys" ? (
               <Button size="sm" variant="primary" onClick={() => navigate("/play/setup")} data-testid="rp-err-pair-again">
                 {tr("play_setup_title", undefined, "Set up Play")}
               </Button>
+            ) : sameUserEndMessage(tr, errorHere) ? (
+              <SameUserEndAction />
             ) : undefined
           }
         >
@@ -2120,6 +2142,15 @@ export function StreamPanel({
           )}
         </Callout>
       )}
+
+      {/* Hosting or going live with the picture off here, and the user in use on the PS5 at the
+          start is the stream's own: picking it on the couch ends everything (#1041). */}
+      {running &&
+        showSameUserHeadsUp({
+          sameUserInFront: stats?.sameUserInFront === true,
+          pictureHere,
+          couch: togetherOpen || (goLiveOpen && goLive),
+        }) && <SameUserHeadsUp name={target?.userName ?? null} />}
 
       {togetherOpen && running && target && (
         <PlayTogetherPanel

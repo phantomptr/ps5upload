@@ -957,6 +957,9 @@ export interface StreamStats {
   /** Pictures the engine skipped since the start because this page fell behind (each one waits
    *  for the next keyframe). null: an older engine that does not say. */
   pageSkips?: number | null;
+  /** The user in front on the PS5 when the stream started is the one it plays as (the engine
+   *  compared their accounts, #1041): picking that user on a controller at the PS5 ends it. */
+  sameUserInFront?: boolean;
   /** How the sound has played since the start. */
   audio?: AudioHealth;
   /** The Linux app decodes the picture on the processor where it can stutter (#996): the reason,
@@ -1040,6 +1043,18 @@ export interface StreamError {
   /** console_ended: the Play Together player (2-4) who most likely ended it by putting this
    *  stream's PS5 user on their controller ("Who's using this controller?"). */
   guestPicked?: number;
+  /** console_ended as taken over: the stream's own PS5 user is in front on the console now.
+   *  `picked`: it came to the front right at the end (someone picked it at the PS5); `in_front`:
+   *  it already was, so that is only the likely cause (#1041). */
+  sameUser?: SameUserEnd;
+}
+
+/** How the engine explained a takeover by the stream's own PS5 user (#1041). */
+export type SameUserEnd = "picked" | "in_front";
+
+/** The engine's `same_user`, or undefined for anything else (an older engine sends none). */
+export function sameUserOf(v: unknown): SameUserEnd | undefined {
+  return v === "picked" || v === "in_front" ? v : undefined;
 }
 
 /** The console waits for the user's sign-in passcode. */
@@ -1054,6 +1069,9 @@ export interface StreamOptions {
   host: string;
   registKey: string;
   rpKey: string;
+  /** The PSN account id (base64) of the PS5 user this pairing is for, when known: the engine
+   *  compares it with the user in front on the PS5 (#1041). */
+  accountId?: string;
   width: number;
   height: number;
   fps?: number;
@@ -1414,6 +1432,8 @@ export class RemotePlayStream {
   private lastLoss = { lossPct: 0, rebuilt: 0, lost: 0 };
   private consoleRttMs: number | null = null;
   private ps5Mbps: number | null = null;
+  /** The engine saw the stream's own PS5 user in front on the console when it started (#1041). */
+  private sameUserInFront = false;
   /** The engine's own count of frames from the PS5 last second, and of pictures it skipped
    *  because this page fell behind (StreamStats). */
   private consoleFps: number | null = null;
@@ -2017,6 +2037,7 @@ export class RemotePlayStream {
         rttMs: this.rttMs,
         consoleRttMs: this.consoleRttMs,
         ps5Mbps: this.ps5Mbps,
+        sameUserInFront: this.sameUserInFront,
         consoleFps: this.consoleFps,
         pageSkips: this.pageSkips,
         stages,
@@ -2350,6 +2371,8 @@ export class RemotePlayStream {
           host: this.o.host,
           regist_key: this.o.registKey,
           rp_key: this.o.rpKey,
+          // An older engine ignores this.
+          ...(this.o.accountId ? { account_id: this.o.accountId } : {}),
           width,
           height,
           fps: this.o.fps,
@@ -2849,6 +2872,8 @@ export class RemotePlayStream {
       snapshot?: unknown;
       reason?: unknown;
       guest_picked?: unknown;
+      same_user?: unknown;
+      same_user_in_front?: unknown;
       picture?: unknown;
     };
     try {
@@ -2941,6 +2966,7 @@ export class RemotePlayStream {
         this.consoleRttMs = typeof st.console_rtt_ms === "number" && Number.isFinite(st.console_rtt_ms) ? st.console_rtt_ms : null;
         if (st.quality && typeof st.quality === "object") this.quality = st.quality;
         this.ps5Mbps = ps5SendMbps(st);
+        this.sameUserInFront = s.same_user_in_front === true;
         const numOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
         this.consoleFps = numOrNull(st.frames);
         this.pageSkips = numOrNull(st.page_skips);
@@ -2969,7 +2995,14 @@ export class RemotePlayStream {
           // says which player when one was picking a user on the TV).
           const p = s.guest_picked;
           const guestPicked = typeof p === "number" && p >= 2 && p <= 4 ? p : undefined;
-          this.o.onError({ code: "console_ended", detail: why, ...(guestPicked ? { guestPicked } : {}) });
+          // Or the stream's own PS5 user is the one in front on the console now (#1041).
+          const sameUser = sameUserOf(s.same_user);
+          this.o.onError({
+            code: "console_ended",
+            detail: why,
+            ...(guestPicked ? { guestPicked } : {}),
+            ...(sameUser && !guestPicked ? { sameUser } : {}),
+          });
         }
         break;
       }

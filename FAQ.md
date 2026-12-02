@@ -3344,27 +3344,32 @@ no keys or controller presses while you type. It is experimental.
 **Q: A game says Remote Play isn't available, or the picture goes black.**
 Some games and apps forbid Remote Play: the stream is refused when they start, a "can't be streamed" notice appears during the stream, or the picture turns black. That is the game's own setting, not a fault in the app. **Remote Play Unlock** (by earthonion) patches the PS5's Remote Play service so those games stream: open **Payloads**, find Remote Play Unlock and load it; the PS5 shows "Remote Play prohibition patch applied". It works on firmware 3.20, 10.01, 12.00, 12.70 and 13.60 and refuses others by itself. The patch lives in memory only, so load it again after every reboot (it is not needed per game); to have it loaded each boot, add it to your autoloader (in Payload Manager, **Load at boot**). It runs once and exits, so it never shows as running. A black picture with every game is something else: see "What is Hush, and why does Play ask to pause it?"
 
-**Q: Can I play on the PS5 itself while Play (Remote Play) runs, for example to stream it?**
-Not as the same user. When a controller connected to the PS5 is used while Remote Play runs, the
-PS5 ends the stream, and Play says: "The PS5 ended the stream because something else took it
-over: a controller at the console was used, another device started Remote Play, or the PS5 was
-turned off. Press Start to play here again." That is the PS5's own rule; the app can't turn it
-off.
+**Q: Can I play on the PS5 itself while Play (Remote Play) runs, for example to Go live or host a Play Room?**
+Yes, with a second PS5 user. A pairing in PS5Upload belongs to **one PS5 user**, and Play always
+streams as the user it was paired as: Play shows it under Start as **Streams as**. When a
+controller at the PS5 picks that same user, the PS5 ends the stream (its own rule; the app can't
+turn it off). So the stream runs as a second user, and you play on the couch as your main user
+with your saves.
 
-A way players use, if you have a second user on the PS5 (an extra account, signed in to PSN and
-with Remote Play allowed, like the first):
+Set it up once:
 
-1. Sign in to the PS5 as the second user and start Play from PS5Upload as that user.
-2. Turn on the controller connected to the PS5. The PS5 asks who is using it: pick your main
-   user.
-3. Play on the PS5 with that controller as your main user. The stream keeps running.
+1. In **Play**, press **Stream as another user…** (or **Play › Set up › Add another PS5 user**).
+2. On the PS5, switch to the second user (an extra account, signed in, with Remote Play allowed
+   like the first). The guide sees the switch by itself when the helper runs.
+3. Press **Pair**. Your main user's pairing is kept, and Play now streams as the second user.
+   With more than one paired user, **Play as** next to Start picks which one.
 
-Don't use a controller at this computer or phone at the same time, and mute the TV or the stream
-if you hear the sound twice.
+Then each time:
 
-**Go live** works the same way: it sends the Remote Play stream to the site, so it is under the
-same rule. To stream while you play on the console, start Play as the second user as above, then
-press **Stream** › **Go live**.
+1. On **Play**, check that **Play as** (or **Streams as**) shows the second user, press
+   **Start**, and open your Play Room or **Stream** › **Go live**. Turn **Picture on this device**
+   off if you watch on the TV.
+2. Turn on the controller at the PS5. When it asks who is using it, pick **your main user**.
+
+If the PS5's user at the start is the same one the stream uses, the room and Go live panels say so
+before you pick at the couch. If the stream still ends, Play says whether the stream's own user was
+picked on the PS5. Don't use a controller at this computer or phone at the same time, and mute the
+TV or the stream if you hear the sound twice.
 
 **Q: I share the PS5Upload window on Discord, but my friends don't hear the game.**
 On Windows, the app's sound comes from a helper process that draws the app, not from the PS5Upload
