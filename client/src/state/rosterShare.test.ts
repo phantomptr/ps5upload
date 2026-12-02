@@ -153,6 +153,23 @@ describe("RosterShare", () => {
     expect(useRosterStore.getState().active_id).toBe("a");
   });
 
+  it("a rename is saved to the engine's list and reaches another browser (#1061)", async () => {
+    const e = fakeEngine([p("a"), p("b")]);
+    const share = new RosterShare(e.api);
+    await share.start();
+    useRosterStore.getState().rename("b", "  Office PS5  ");
+    await share.push();
+    expect(e.doc.value?.profiles?.map((x) => [x.id, x.name])).toEqual([
+      ["a", "PS5 a"],
+      ["b", "Office PS5"],
+    ]);
+    // Another browser on the same engine takes it, order and selection unchanged.
+    useRosterStore.setState({ profiles: [], active_id: null });
+    await new RosterShare(e.api).start();
+    expect(useRosterStore.getState().profiles.map((x) => x.name)).toEqual(["PS5 a", "Office PS5"]);
+    expect(useRosterStore.getState().active_id).toBe("a");
+  });
+
   it("a pull with nothing new changes nothing and saves nothing", async () => {
     const e = fakeEngine([p("a")]);
     const share = new RosterShare(e.api);

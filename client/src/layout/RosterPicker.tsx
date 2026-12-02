@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import {
   Cable,
@@ -9,10 +10,12 @@ import {
   ChevronUp,
   ChevronDown as ChevronDownIcon,
   ListOrdered,
+  Pencil,
 } from "lucide-react";
 import { useRosterStore, useActiveProfile, type PS5Profile } from "../state/roster";
 import { useTr, type Translator } from "../state/lang";
 import { Modal } from "../components/Modal";
+import { ConsoleNameEditor } from "../components/ConsoleNameEditor";
 import { parsePS5Firmware } from "../lib/ps5Firmware";
 import { menuKeyTarget } from "../lib/menuKeys";
 import { useFitOnScreen } from "../components/useFitOnScreen";
@@ -146,6 +149,7 @@ export default function RosterPicker() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        data-testid="roster-picker-trigger"
         className="flex min-h-12 w-full items-center gap-2.5 rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] py-1.5 ps-1.5 pe-4 text-start text-xs shadow-[var(--edge-highlight),var(--shadow-1)] transition-colors hover:bg-[var(--color-float)]"
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--color-accent-soft)] text-[var(--color-accent-bright)]">
@@ -246,13 +250,18 @@ export default function RosterPicker() {
         </div>
       )}
 
-      {manageOpen && <RosterManageModal tailnet={tailnet} onClose={() => setManageOpen(false)} />}
+      {/* On <body>: inside the More page's card (a phone) the dialog was drawn in the card, under
+          the console tabs, instead of over the screen. */}
+      {manageOpen &&
+        typeof document !== "undefined" &&
+        createPortal(<RosterManageModal tailnet={tailnet} onClose={() => setManageOpen(false)} />, document.body)}
     </div>
   );
 }
 
-/** Manage PS5s: the order of the list (the console tabs and this picker follow it), and a way to
- *  each console's card, where it is renamed, re-addressed or removed. */
+/** Manage PS5s: the order of the list (the console tabs and this picker follow it), each console's
+ *  name (renamed in place, #1061), and a way to each console's card, where it is re-addressed or
+ *  removed. */
 export function RosterManageModal({
   onClose,
   tailnet,
@@ -264,7 +273,23 @@ export function RosterManageModal({
   const navigate = useNavigate();
   const profiles = useRosterStore((s) => s.profiles);
   const reorder = useRosterStore((s) => s.reorder);
+  const rename = useRosterStore((s) => s.rename);
   const active = useActiveProfile();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Focus goes back to the row's Rename button when the field closes.
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (renaming || !refocus.current) return;
+    const id = refocus.current;
+    refocus.current = null;
+    listRef.current?.querySelector<HTMLElement>(`[data-rename-for="${CSS.escape(id)}"]`)?.focus();
+  }, [renaming]);
+  const endRename = (id: string, name?: string) => {
+    if (name !== undefined) rename(id, name);
+    refocus.current = id;
+    setRenaming(null);
+  };
 
   return (
     <Modal open onClose={onClose} title={tr("roster_manage_title", undefined, "Manage PS5s")} size="md">
@@ -274,7 +299,7 @@ export function RosterManageModal({
             {tr("roster_order_hint", undefined, "This order sets the console tabs and the picker.")}
           </p>
         )}
-        <ul className="space-y-2">
+        <ul className="space-y-2" ref={listRef}>
           {profiles.map((p, index) => (
             <li
               key={p.id}
@@ -305,9 +330,36 @@ export function RosterManageModal({
                 </button>
               </div>
               <div className="min-w-0 flex-1 basis-[12rem]">
-                <div className="truncate font-medium">{p.name}</div>
+                {renaming === p.id ? (
+                  <ConsoleNameEditor
+                    name={p.name}
+                    host={p.host}
+                    onSave={(name) => endRename(p.id, name)}
+                    onCancel={() => endRename(p.id)}
+                    className="mb-1 max-w-full"
+                    testId="roster-rename-editor"
+                  />
+                ) : (
+                  <div dir="auto" className="truncate font-medium rtl:[text-align:right]" data-testid="roster-name">
+                    {p.name}
+                  </div>
+                )}
                 <PathLine p={p} tailnet={tailnet} />
               </div>
+              {renaming !== p.id && (
+                <button
+                  type="button"
+                  onClick={() => setRenaming(p.id)}
+                  aria-label={tr("console_rename_aria", { name: p.name }, "Rename {name}")}
+                  title={tr("console_rename_aria", { name: p.name }, "Rename {name}")}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--color-muted)] hover:bg-[var(--color-surface)] hover:text-[var(--color-text)]"
+                  data-rename-for={p.id}
+                  data-testid="roster-rename"
+                >
+                  <Pencil size={12} aria-hidden />
+                  {tr("cs_card_rename", undefined, "Rename")}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

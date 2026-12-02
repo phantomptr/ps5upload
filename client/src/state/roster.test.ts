@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { useConnectionStore } from "./connection";
 import {
+  CONSOLE_NAME_MAX,
   addConsoleByAddress,
+  consoleName,
   addressChoiceNeeded,
   profileNameForAddr,
   profileNameForHost,
@@ -222,5 +224,53 @@ describe("removing the last console", () => {
     useRosterStore.getState().remove(id);
     expect(useRosterStore.getState().profiles).toEqual([]);
     expect(useConnectionStore.getState().host).toBe("");
+  });
+});
+
+describe("renaming a console (#1061)", () => {
+  const seed = () =>
+    useRosterStore.setState({
+      profiles: [
+        { id: "a", name: "Living room", host: "192.168.1.10" },
+        { id: "b", name: "Office", host: "192.168.1.20" },
+        { id: "c", name: "Bedroom", host: "192.168.1.30" },
+      ],
+      active_id: "b",
+    });
+  const names = () => useRosterStore.getState().profiles.map((p) => p.name);
+
+  it("trims, and keeps the order and the selected console", () => {
+    seed();
+    useRosterStore.getState().rename("c", "   Kids' room  ");
+    expect(names()).toEqual(["Living room", "Office", "Kids' room"]);
+    expect(useRosterStore.getState().profiles.map((p) => p.id)).toEqual(["a", "b", "c"]);
+    expect(useRosterStore.getState().active_id).toBe("b");
+  });
+
+  it("an empty name brings back the default one", () => {
+    seed();
+    useRosterStore.getState().rename("a", "   ");
+    expect(names()[0]).toBe("PS5 (192.168.1.10)");
+  });
+
+  it("a long name is cut, never in the middle of a character", () => {
+    expect(consoleName("x".repeat(200), "h")).toHaveLength(CONSOLE_NAME_MAX);
+    const emoji = "\u{1F3AE}".repeat(CONSOLE_NAME_MAX + 5);
+    expect(Array.from(consoleName(emoji, "h"))).toHaveLength(CONSOLE_NAME_MAX);
+    expect(consoleName(" a ", "h")).toBe("a");
+  });
+
+  it("the same name, or an unknown console, changes nothing", () => {
+    seed();
+    const before = useRosterStore.getState().profiles;
+    useRosterStore.getState().rename("a", " Living room ");
+    useRosterStore.getState().rename("nope", "Other");
+    expect(useRosterStore.getState().profiles).toBe(before);
+  });
+
+  it("names shown elsewhere follow the new one", () => {
+    seed();
+    useRosterStore.getState().rename("b", "Study");
+    expect(profileNameForAddr("192.168.1.20:9113", useRosterStore.getState().profiles)).toBe("Study");
   });
 });
