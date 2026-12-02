@@ -31,6 +31,27 @@ describe("a launch the PS5 refused with 0x80940033", () => {
     expect(d.relaunch).not.toHaveBeenCalled();
   });
 
+  it("counts a kstuff the console's log shows in the kernel, with no process, as running", async () => {
+    const d = { ...deps([{ name: "SceShellUI" }]), kstuffLog: vi.fn(async () => "resident" as const) };
+    expect(await handleHomebrewRefusal("/data/homebrew/G", d)).toEqual({ kind: "fixed" });
+    expect(d.kstuffLog).toHaveBeenCalledTimes(1);
+    expect(d.chmod777).toHaveBeenCalledWith("/data/homebrew/G");
+  });
+
+  it("still names kstuff when neither a process nor the log shows it", async () => {
+    for (const kstuffLog of [vi.fn(async () => null), vi.fn(async () => Promise.reject(new Error("x")))]) {
+      const d = { ...deps([{ name: "SceShellUI" }]), kstuffLog };
+      expect(await handleHomebrewRefusal("/data/homebrew/G", d)).toEqual({ kind: "no_kstuff" });
+      expect(d.chmod777).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not read the log when a kstuff process runs", async () => {
+    const d = { ...deps([{ name: "kstuff.elf" }]), kstuffLog: vi.fn(async () => null) };
+    await handleHomebrewRefusal("/data/homebrew/G", d);
+    expect(d.kstuffLog).not.toHaveBeenCalled();
+  });
+
   it("with kstuff running, makes the folder 0777 and launches again", async () => {
     const d = deps([{ name: "kstuff.elf" }]);
     expect(await handleHomebrewRefusal("/data/homebrew/G", d)).toEqual({
