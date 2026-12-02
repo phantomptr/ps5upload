@@ -142,6 +142,9 @@ static inline int usbnet_tuning_words(const struct usbnet_tuning *t, char *out, 
 /* The ports the daemon serves on the adapter's address (each joined to 127.0.0.1, same port). */
 #define USBNET_AVA1_PORT 9120
 #define USBNET_MINION_PORT 9180
+/* Stream & Install's relay lane (the helper's stream_relay.h, SRELAY_LANE_PORT): the engine dials it
+ * on the adapter's address and the helper feeds the PS5's installer from it. */
+#define USBNET_RELAY_PORT 9186
 
 /* Daemon states, as named in the status JSON. */
 #define USBNET_ST_STARTING "starting"       /* finding the chip, bringing it up */

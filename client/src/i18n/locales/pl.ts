@@ -10690,6 +10690,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "usbnet_large_switch": "Duże pakiety (eksperymentalne)",
 "usbnet_large_help": "Szybsze przesyłanie na kartach 2,5G, 5G i 10G. Aby uzyskać tę szybkość, włącz „Jumbo Packet” lub „Jumbo frames” (9000) w karcie sieciowej komputera i na przełączniku między nimi. Komputer bez tego ustawienia nadal działa z normalnym rozmiarem pakietu, ale jeśli przełącznik po drodze odrzuca duże pakiety, przesyłanie przez kartę zawiesza się. Eksperymentalne: nie testowaliśmy tego jeszcze na konsoli. Wyłącz, jeśli przesyłanie się zawiesza.",
 "usbnet_large_restart": "Zmiana tego ustawienia uruchamia ponownie połączenie karty. Przesyłanie, które przez nią idzie, zostaje przerwane i jest kontynuowane przez własną sieć konsoli.",
+"usbnet_stream_install_switch": "Używaj karty USB do funkcji Strumieniuj i zainstaluj",
+"usbnet_stream_install_help": "Gdy karta jest w użyciu, Strumieniuj i zainstaluj wysyła pakiet przez nią, a PS5Upload na konsoli przekazuje go do instalatora PS5. Jeśli karta rozłączy się w trakcie instalacji, reszta przyjdzie przez własną sieć konsoli. Wyłącz, aby zawsze strumieniować przez własną sieć konsoli.",
 "usbnet_packets": "Rozmiar pakietu (MTU): {mtu}",
 "usbnet_packets_large": "Rozmiar pakietu (MTU): {mtu} · duże pakiety włączone",
 "usbnet_large_counts": "Za duże i odrzucone: {big} · Sprawdzone przez kartę: {chip} · Sprawdzone przez PS5: {soft}",

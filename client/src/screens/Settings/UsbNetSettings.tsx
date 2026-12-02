@@ -6,6 +6,7 @@ import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr, type Translator } from "../../state/lang";
+import { useUsbStreamInstallStore } from "../../state/usbStreamInstall";
 import {
   isIpv4,
   linkLong,
@@ -67,11 +68,25 @@ export interface UsbNetCardProps {
   onLarge: (on: boolean) => void;
   /** Receive tuning (experimental, #986): one choice. Absent: the choices are not shown. */
   onTune?: (op: UsbNetOp) => void;
+  /** Stream & Install through the adapter (app-wide, on by default). */
+  streamInstall: boolean;
+  onStreamInstall: (on: boolean) => void;
 }
 
 /** Settings › This PS5 › USB Ethernet adapter: what the helper reports, the switch, and a static
  *  address for a network without a DHCP server. */
-export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge, onTune }: UsbNetCardProps) {
+export function UsbNetCard({
+  st,
+  tooOld,
+  busy,
+  err,
+  onToggle,
+  onAddress,
+  onLarge,
+  onTune,
+  streamInstall,
+  onStreamInstall,
+}: UsbNetCardProps) {
   const tr = useTr();
   const [staticOpen, setStaticOpen] = useState(false);
   const [ip, setIp] = useState("");
@@ -386,6 +401,22 @@ export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge
             )}
           </div>
         )}
+        {st.enabled && (
+          <div className="grid gap-1" data-testid="usbnet-stream-install">
+            <Toggle
+              checked={streamInstall}
+              onChange={onStreamInstall}
+              label={tr("usbnet_stream_install_switch", undefined, "Use the USB adapter for Stream & Install")}
+            />
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "usbnet_stream_install_help",
+                undefined,
+                "While the adapter is in use, Stream & Install sends the package through it, and PS5Upload on the console hands it to the PS5's installer. If the adapter drops during an install, the rest comes over the console's own network. Turn this off to always stream over the console's own network.",
+              )}
+            </p>
+          </div>
+        )}
       </>
     );
   }
@@ -422,6 +453,9 @@ export function UsbNetSettings({ host }: { host: string }) {
   const [tooOld, setTooOld] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // App-wide, not per console: the engine reads the same shared key for every Stream & Install.
+  const streamInstall = useUsbStreamInstallStore((s) => s.enabled);
+  const setStreamInstall = useUsbStreamInstallStore((s) => s.setEnabled);
 
   // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
   // the read starts again when it answers.
@@ -471,6 +505,8 @@ export function UsbNetSettings({ host }: { host: string }) {
       onAddress={(opts) => void run("address", opts)}
       onLarge={(on) => void run(on ? "large_on" : "large_off")}
       onTune={(op) => void run(op)}
+      streamInstall={streamInstall}
+      onStreamInstall={setStreamInstall}
     />
   );
 }

@@ -10462,6 +10462,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "usbnet_large_switch": "Paket besar (eksperimental)",
 "usbnet_large_help": "Transfer lebih cepat pada adaptor 2,5G, 5G, dan 10G. Untuk mendapatkan kecepatannya, aktifkan “Jumbo Packet” atau “Jumbo frames” (9000) pada adaptor jaringan komputer Anda dan pada switch di antaranya. Komputer tanpa pengaturan itu tetap berfungsi dengan ukuran paket normal, tetapi jika switch di antaranya membuang paket besar, transfer melalui adaptor akan macet. Eksperimental: kami belum mengujinya di konsol. Matikan jika transfer macet.",
 "usbnet_large_restart": "Mengubah ini akan memulai ulang koneksi adaptor. Transfer yang sedang berjalan melaluinya terputus dan dilanjutkan lewat jaringan konsol sendiri.",
+"usbnet_stream_install_switch": "Gunakan adaptor USB untuk Stream & instal",
+"usbnet_stream_install_help": "Selama adaptor dipakai, Stream & instal mengirim paket melaluinya, dan PS5Upload di konsol meneruskannya ke penginstal PS5. Jika adaptor terputus saat instalasi, sisanya dikirim lewat jaringan konsol sendiri. Matikan ini agar streaming selalu lewat jaringan konsol sendiri.",
 "usbnet_packets": "Ukuran paket (MTU): {mtu}",
 "usbnet_packets_large": "Ukuran paket (MTU): {mtu} · paket besar aktif",
 "usbnet_large_counts": "Terlalu besar dan dibuang: {big} · Diperiksa oleh adaptor: {chip} · Diperiksa oleh PS5: {soft}",

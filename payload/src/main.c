@@ -27,6 +27,7 @@
 #include "sigpipe_guard.h"
 #include "wake_watchdog.h"
 #include "tailnet_node.h"
+#include "stream_relay.h"
 #include "usbnet.h"
 #include "app_api.h"
 #include "icon_keeper.h"
@@ -995,6 +996,7 @@ int main(void) {
     tailnet_node_shutdown();
     startup_trace("STOP_TAILNET_DONE");
     /* The adapter daemon stops cleanly (its MAC stopped, the adapter put back) and is waited for. */
+    stream_relay_shutdown();
     usbnet_shutdown();
     startup_trace("STOP_USBNET_DONE");
 

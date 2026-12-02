@@ -10460,6 +10460,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "usbnet_large_switch": "Büyük paketler (deneysel)",
 "usbnet_large_help": "2,5G, 5G ve 10G adaptörlerde daha hızlı aktarım. Bu hız için bilgisayarınızın ağ bağdaştırıcısında ve aradaki switch'te “Jumbo Packet” veya “Jumbo frames” (9000) ayarını açın. Bu ayarı olmayan bir bilgisayar normal paket boyutuyla çalışmaya devam eder, ancak aradaki bir switch büyük paketleri düşürürse adaptör üzerinden yapılan aktarımlar takılır. Deneysel: bunu henüz bir konsolda test etmedik. Aktarımlar takılırsa kapatın.",
 "usbnet_large_restart": "Bunu değiştirmek adaptörün bağlantısını yeniden başlatır. Üzerinden geçen bir aktarım kesilir ve konsolun kendi ağı üzerinden devam eder.",
+"usbnet_stream_install_switch": "Akışla kur için USB adaptörünü kullan",
+"usbnet_stream_install_help": "Adaptör kullanımdayken Akışla kur paketi onun üzerinden gönderir ve konsoldaki PS5Upload paketi PS5'in yükleyicisine verir. Kurulum sırasında adaptörün bağlantısı koparsa kalanı konsolun kendi ağı üzerinden gelir. Her zaman konsolun kendi ağı üzerinden aktarmak için bunu kapatın.",
 "usbnet_packets": "Paket boyutu (MTU): {mtu}",
 "usbnet_packets_large": "Paket boyutu (MTU): {mtu} · büyük paketler açık",
 "usbnet_large_counts": "Çok büyük olduğu için atılan: {big} · Adaptörün denetlediği: {chip} · PS5'in denetlediği: {soft}",

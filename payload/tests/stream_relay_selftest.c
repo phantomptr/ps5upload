@@ -1,0 +1,790 @@
+/* Host self-test for Stream & Install's relay (src/stream_relay.c): a fake engine dials lanes in and
+ * answers chunk requests, a fake engine URL answers the fallback's ranges over HTTP, and installer
+ * clients read the loopback URL. Every byte the installer gets is checked against the package's
+ * pattern. Loopback sockets only. */
+#include "stream_relay.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+static int g_fail;
+#define CHECK(c, ...)                                                                                                  \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            g_fail++;                                                                                                  \
+            fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #c);                                              \
+            fprintf(stderr, __VA_ARGS__);                                                                              \
+            fprintf(stderr, "\n");                                                                                     \
+        }                                                                                                              \
+    } while (0)
+
+static uint8_t pat(uint64_t i) {
+    return (uint8_t)((i * 2654435761u) >> 11) ^ (uint8_t)(i >> 20);
+}
+
+static void nap(int ms) {
+    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
+}
+
+static int send_all(int fd, const void *b, size_t n) {
+    const uint8_t *p = b;
+    while (n) {
+        ssize_t k = send(fd, p, n, MSG_NOSIGNAL);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return -1;
+        p += k;
+        n -= (size_t)k;
+    }
+    return 0;
+}
+
+static int recv_all(int fd, void *b, size_t n) {
+    uint8_t *p = b;
+    while (n) {
+        ssize_t k = recv(fd, p, n, 0);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return -1;
+        p += k;
+        n -= (size_t)k;
+    }
+    return 0;
+}
+
+static int dial(uint16_t port) {
+    struct sockaddr_in a;
+    int fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    struct timeval tv = {20, 0};
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+        close(fd);
+        return -1;
+    }
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#ifdef SO_NOSIGPIPE
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    return fd;
+}
+
+static int listen_any(uint16_t *port) {
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    int fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 64) || getsockname(fd, (struct sockaddr *)&a, &al)) {
+        close(fd);
+        return -1;
+    }
+    *port = ntohs(a.sin_port);
+    return fd;
+}
+
+/* ---- the fake engine URL (fallback and pass-through) ---- */
+
+static uint16_t g_origin_port;
+static int g_origin_fd = -1;
+static volatile int g_origin_stop;
+static uint64_t g_origin_size;
+static volatile int g_origin_reqs, g_origin_relay_hdr, g_origin_crc;
+
+static void *origin_conn(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    char req[4096];
+    size_t have = 0;
+    for (;;) {
+        char *e, *rg;
+        uint64_t s = 0, en = 0;
+        size_t hl;
+        req[have] = 0;
+        while (!(e = strstr(req, "\r\n\r\n"))) {
+            ssize_t k = recv(fd, req + have, sizeof req - 1 - have, 0);
+            if (k <= 0) goto out;
+            have += (size_t)k;
+            req[have] = 0;
+        }
+        hl = (size_t)(e - req) + 4;
+        __sync_fetch_and_add(&g_origin_reqs, 1);
+        if (strstr(req, "X-PS5Upload-Relay: 1")) __sync_fetch_and_add(&g_origin_relay_hdr, 1);
+        if (strstr(req, ".crc HTTP/1.1")) {
+            const char *body = "CRCDATA-0123";
+            char h[256];
+            int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                             strlen(body), body);
+            __sync_fetch_and_add(&g_origin_crc, 1);
+            send_all(fd, h, (size_t)n);
+            goto out;
+        }
+        rg = strstr(req, "Range: bytes=");
+        if (!rg || sscanf(rg, "Range: bytes=%" SCNu64 "-%" SCNu64, &s, &en) != 2 || en >= g_origin_size) {
+            send_all(fd, "HTTP/1.1 416 X\r\nContent-Length: 0\r\n\r\n", 37);
+            goto out;
+        }
+        {
+            char h[256];
+            uint64_t len = en - s + 1, i;
+            uint8_t *b = malloc(len);
+            int n = snprintf(h, sizeof h,
+                             "HTTP/1.1 206 Partial Content\r\nContent-Length: %" PRIu64 "\r\nContent-Range: bytes %" PRIu64
+                             "-%" PRIu64 "/%" PRIu64 "\r\n\r\n",
+                             len, s, en, g_origin_size);
+            for (i = 0; i < len; i++) b[i] = pat(s + i);
+            if (send_all(fd, h, (size_t)n) || send_all(fd, b, len)) {
+                free(b);
+                goto out;
+            }
+            free(b);
+        }
+        memmove(req, req + hl, have - hl);
+        have -= hl;
+    }
+out:
+    close(fd);
+    return NULL;
+}
+
+static void *origin_main(void *arg) {
+    (void)arg;
+    while (!g_origin_stop) {
+        struct pollfd p = {g_origin_fd, POLLIN, 0};
+        pthread_t t;
+        int fd;
+        if (poll(&p, 1, 100) <= 0) continue;
+        fd = accept(g_origin_fd, NULL, NULL);
+        if (fd < 0) continue;
+        pthread_create(&t, NULL, origin_conn, (void *)(intptr_t)fd);
+        pthread_detach(t);
+    }
+    return NULL;
+}
+
+/* ---- the fake engine's lanes ---- */
+
+typedef struct {
+    uint16_t port;
+    uint8_t token[16];
+    uint64_t size;
+    int drop_after;     /* close after this many answers (0: never) */
+    int truncate_at;    /* on this answer, send half the body and close (0: never) */
+    int delay_ms;       /* per answer */
+    int bad_token;
+    volatile int answered, refused, done;
+    volatile uint64_t bytes;
+    int fd;
+} lane_t;
+
+static void *lane_main(void *arg) {
+    lane_t *l = arg;
+    uint8_t h[32], ack[8];
+    int fd = dial(l->port);
+    l->fd = fd;
+    if (fd < 0) {
+        l->refused = 1;
+        l->done = 1;
+        return NULL;
+    }
+    memset(h, 0, sizeof h);
+    memcpy(h, "SRL1", 4);
+    srelay_put_le32(h + 4, 1);
+    memcpy(h + 8, l->token, 16);
+    if (l->bad_token) h[8] ^= 0xff;
+    if (send_all(fd, h, sizeof h) || recv_all(fd, ack, sizeof ack) || memcmp(ack, "SRLA", 4) || srelay_le32(ack + 4)) {
+        l->refused = 1;
+        close(fd);
+        l->done = 1;
+        return NULL;
+    }
+    for (;;) {
+        uint64_t off;
+        uint32_t len, i;
+        uint8_t *b;
+        if (recv_all(fd, h, sizeof h) || memcmp(h, "SRQ1", 4)) break;
+        off = srelay_le64(h + 8);
+        len = srelay_le32(h + 16);
+        if (l->delay_ms) nap(l->delay_ms);
+        memcpy(h, "SRP1", 4);
+        b = malloc(len);
+        for (i = 0; i < len; i++) b[i] = pat(off + i);
+        srelay_put_le32(h + 20, 0);
+        l->answered++;
+        if (l->truncate_at && l->answered == l->truncate_at) {
+            send_all(fd, h, sizeof h);
+            send_all(fd, b, len / 2);
+            free(b);
+            break;
+        }
+        if (send_all(fd, h, sizeof h) || send_all(fd, b, len)) {
+            free(b);
+            break;
+        }
+        l->bytes += len;
+        free(b);
+        if (l->drop_after && l->answered >= l->drop_after) break;
+    }
+    close(fd);
+    l->done = 1;
+    return NULL;
+}
+
+static void lane_go(lane_t *l, pthread_t *t) {
+    pthread_create(t, NULL, lane_main, l);
+}
+
+/* ---- the installer's side ---- */
+
+/* GET [s, e] (e == UINT64_MAX: no Range header) of url path on port; checks the body against the
+ * pattern. Returns the HTTP status, -1 on a broken response; *bad counts wrong bytes. */
+static int get_range(uint16_t port, const char *path, uint64_t s, uint64_t e, uint64_t *bad, uint64_t *got) {
+    char req[512], head[4096], *eoh;
+    size_t have = 0;
+    int fd = dial(port), code = -1, n;
+    uint64_t cl = 0, i = 0, start = s;
+    const char *v;
+    *bad = 0;
+    *got = 0;
+    if (fd < 0) return -1;
+    if (e == UINT64_MAX)
+        n = snprintf(req, sizeof req, "GET %s?&product=0284&r=00000000 HTTP/1.1\r\nHost: x\r\n\r\n", path);
+    else
+        n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: x\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n\r\n", path, s,
+                     e);
+    if (send_all(fd, req, (size_t)n)) goto out;
+    for (;;) {
+        ssize_t k = recv(fd, head + have, sizeof head - 1 - have, 0);
+        if (k <= 0) goto out;
+        have += (size_t)k;
+        head[have] = 0;
+        if ((eoh = strstr(head, "\r\n\r\n"))) break;
+    }
+    sscanf(head, "HTTP/1.1 %d", &code);
+    v = strstr(head, "Content-Length: ");
+    if (v) cl = strtoull(v + 16, NULL, 10);
+    if (e == UINT64_MAX) start = 0;
+    {
+        size_t hl = (size_t)(eoh - head) + 4;
+        for (size_t j = hl; j < have; j++, i++)
+            if ((uint8_t)head[j] != pat(start + i)) (*bad)++;
+    }
+    while (i < cl) {
+        uint8_t buf[65536];
+        size_t want = cl - i < sizeof buf ? (size_t)(cl - i) : sizeof buf;
+        ssize_t k = recv(fd, buf, want, 0);
+        if (k <= 0) {
+            code = -1;
+            break;
+        }
+        for (ssize_t j = 0; j < k; j++, i++)
+            if (buf[j] != pat(start + i)) (*bad)++;
+    }
+    *got = i;
+out:
+    close(fd);
+    return code;
+}
+
+/* ---- the method ---- */
+
+typedef struct {
+    char id[20], url_path[256];
+    uint16_t http_port, lane_port;
+    uint8_t token[16];
+} started_t;
+
+static int call(const char *body, char *out, size_t cap) {
+    return stream_relay_call(body, strlen(body), out, cap);
+}
+
+static int jstr(const char *j, const char *key, char *out, size_t cap) {
+    char k[64];
+    const char *p, *e;
+    snprintf(k, sizeof k, "\"%s\":\"", key);
+    p = strstr(j, k);
+    if (!p) return 0;
+    p += strlen(k);
+    e = strchr(p, '"');
+    if (!e || (size_t)(e - p) >= cap) return 0;
+    memcpy(out, p, (size_t)(e - p));
+    out[e - p] = 0;
+    return 1;
+}
+
+/* A number `key` inside the object `section` (or at the top when section is NULL). */
+static uint64_t jnum(const char *j, const char *section, const char *key) {
+    char k[64];
+    const char *p = j;
+    if (section) {
+        snprintf(k, sizeof k, "\"%s\":{", section);
+        p = strstr(j, k);
+        if (!p) return UINT64_MAX;
+    }
+    snprintf(k, sizeof k, "\"%s\":", key);
+    p = strstr(p, k);
+    if (!p) return UINT64_MAX;
+    return strtoull(p + strlen(k), NULL, 10);
+}
+
+static int start_relay(uint64_t size, const char *extra, started_t *st) {
+    char body[1024], out[4096], url[256], tok[40];
+    snprintf(body, sizeof body,
+             "{\"op\":\"relay_start\",\"size\":%" PRIu64 ",\"name\":\"UP0000-TEST00000_00-0000000000000000.pkg\","
+             "\"fallback\":\"http://127.0.0.1:%u/pkg-host/abc/UP0000-TEST00000_00-0000000000000000.pkg\"%s}",
+             size, g_origin_port, extra ? extra : "");
+    if (call(body, out, sizeof out) <= 0 || !strstr(out, "\"ok\":true")) {
+        fprintf(stderr, "start refused: %s\n", out);
+        return -1;
+    }
+    if (!jstr(out, "id", st->id, sizeof st->id) || !jstr(out, "url", url, sizeof url) || !jstr(out, "token", tok, sizeof tok))
+        return -1;
+    st->lane_port = (uint16_t)jnum(out, NULL, "lane_port");
+    {
+        const char *p = strstr(url, "127.0.0.1:");
+        st->http_port = (uint16_t)strtoul(p + 10, NULL, 10);
+        snprintf(st->url_path, sizeof st->url_path, "%s", strchr(p + 10, '/'));
+    }
+    for (int i = 0; i < 16; i++) {
+        unsigned v;
+        sscanf(tok + 2 * i, "%2x", &v);
+        st->token[i] = (uint8_t)v;
+    }
+    CHECK(strlen(url) <= 127, "the installer refuses a URL of 128 bytes or more: %zu", strlen(url));
+    return 0;
+}
+
+static void status_of(const started_t *st, char *out, size_t cap) {
+    char body[128];
+    snprintf(body, sizeof body, "{\"op\":\"relay_status\",\"id\":\"%s\"}", st->id);
+    call(body, out, cap);
+}
+
+static void stop_relay(const started_t *st, char *out, size_t cap) {
+    char body[128];
+    snprintf(body, sizeof body, "{\"op\":\"relay_stop\",\"id\":\"%s\"}", st->id);
+    call(body, out, cap);
+}
+
+static lane_t lane_for(const started_t *st, uint64_t size) {
+    lane_t l;
+    memset(&l, 0, sizeof l);
+    l.port = st->lane_port;
+    memcpy(l.token, st->token, 16);
+    l.size = size;
+    return l;
+}
+
+/* ---- tests ---- */
+
+static void test_pure(void) {
+    char host[16], path[128];
+    uint16_t port = 0;
+    uint8_t b[8];
+    srelay_ranges_t *r = calloc(1, sizeof *r);
+    CHECK(srelay_parse_url("http://192.168.1.20:41237/pkg-host/x/y.pkg", host, &port, path, sizeof path) &&
+              !strcmp(host, "192.168.1.20") && port == 41237 && !strcmp(path, "/pkg-host/x/y.pkg"),
+          "parse");
+    CHECK(srelay_parse_url("http://10.0.0.1/a", host, &port, path, sizeof path) && port == 80, "default port");
+    CHECK(!srelay_parse_url("https://10.0.0.1/a", host, &port, path, sizeof path), "https refused");
+    CHECK(!srelay_parse_url("http://engine.local:80/a", host, &port, path, sizeof path), "names refused");
+    CHECK(!srelay_parse_url("http://10.0.0.1:0/a", host, &port, path, sizeof path), "port 0");
+    CHECK(!srelay_parse_url("http://10.0.0.1:80/a b", host, &port, path, sizeof path), "space");
+    CHECK(!srelay_parse_url("http://10.0.0.1:80", host, &port, path, sizeof path), "no path");
+    srelay_put_le64(b, 0x0102030405060708ULL);
+    CHECK(b[0] == 8 && srelay_le64(b) == 0x0102030405060708ULL, "le64");
+    srelay_put_le32(b, 0xa1b2c3d4u);
+    CHECK(b[0] == 0xd4 && srelay_le32(b) == 0xa1b2c3d4u, "le32");
+    srelay_ranges_add(r, 100, 199);
+    srelay_ranges_add(r, 300, 399);
+    CHECK(r->n == 2 && srelay_ranges_bytes(r) == 200, "two apart");
+    srelay_ranges_add(r, 200, 299); /* fills the gap exactly: adjacency merges */
+    CHECK(r->n == 1 && r->start[0] == 100 && r->end[0] == 399, "joined");
+    srelay_ranges_add(r, 0, 49);
+    srelay_ranges_add(r, 150, 160); /* inside */
+    CHECK(r->n == 2 && srelay_ranges_bytes(r) == 350, "inside and before: %zu %" PRIu64, r->n, srelay_ranges_bytes(r));
+    srelay_ranges_add(r, 40, 500);
+    CHECK(r->n == 1 && r->start[0] == 0 && r->end[0] == 500, "spans all");
+    memset(r, 0, sizeof *r);
+    for (uint64_t i = 0; i < SRELAY_RANGES_MAX + 10; i++) srelay_ranges_add(r, i * 10, i * 10 + 4);
+    CHECK(r->n == SRELAY_RANGES_MAX && r->lost == 10, "full: never coalesces a gap (%zu, lost %" PRIu64 ")", r->n, r->lost);
+    CHECK(srelay_ranges_bytes(r) == (uint64_t)SRELAY_RANGES_MAX * 5, "full: reports only what was read");
+    free(r);
+}
+
+static void test_ranges(void) {
+    const uint64_t size = 10 * 1024 * 1024 + 12345;
+    started_t st;
+    lane_t l1, l2;
+    pthread_t t1, t2;
+    uint64_t bad, got;
+    char out[8192], path[300];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    l1 = lane_for(&st, size);
+    l2 = lane_for(&st, size);
+    lane_go(&l1, &t1);
+    lane_go(&l2, &t2);
+    nap(100);
+    code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
+    CHECK(code == 200 && got == size && bad == 0, "whole file: %d %" PRIu64 " bad %" PRIu64, code, got, bad);
+    code = get_range(st.http_port, st.url_path, SRELAY_CHUNK - 10, 3 * SRELAY_CHUNK + 10, &bad, &got);
+    CHECK(code == 206 && got == 2 * SRELAY_CHUNK + 21 && bad == 0, "across chunks: %d %" PRIu64, code, got);
+    code = get_range(st.http_port, st.url_path, size - 100, size - 1, &bad, &got);
+    CHECK(code == 206 && got == 100 && bad == 0, "the tail: %d", code);
+    code = get_range(st.http_port, st.url_path, size, size + 10, &bad, &got);
+    CHECK(code == 416, "past the end: %d", code);
+    snprintf(path, sizeof path, "/r/0000000000000000/UP0000-TEST00000_00-0000000000000000.pkg");
+    code = get_range(st.http_port, path, 0, 9, &bad, &got);
+    CHECK(code == 404, "another relay's id: %d", code);
+    /* a debug package's .crc beside it: passed through to the engine's URL */
+    {
+        int fd = dial(st.http_port), n;
+        char req[512], resp[512] = "";
+        size_t have = 0;
+        char *slash = strrchr(st.url_path, '/');
+        n = snprintf(req, sizeof req, "GET %.*s/UP0000-TEST00000_00-0000000000000000.crc HTTP/1.1\r\nHost: x\r\n\r\n",
+                     (int)(slash - st.url_path), st.url_path);
+        send_all(fd, req, (size_t)n);
+        for (;;) {
+            ssize_t k = recv(fd, resp + have, sizeof resp - 1 - have, 0);
+            if (k <= 0) break;
+            have += (size_t)k;
+        }
+        resp[have] = 0;
+        close(fd);
+        CHECK(strstr(resp, "200 OK") && strstr(resp, "CRCDATA-0123") && g_origin_crc == 1, "crc passed through: %s", resp);
+    }
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "installer", "covered") == size, "coverage is the whole package: %s", out);
+    CHECK(jnum(out, "fallback", "bytes") == 0, "no fallback while the lanes are up");
+    CHECK(jnum(out, "lanes", "ever") == 2, "two lanes");
+    stop_relay(&st, out, sizeof out);
+    CHECK(strstr(out, "\"active\":false") != NULL, "stopped: %s", out);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    code = get_range(st.http_port, st.url_path, 0, 9, &bad, &got);
+    CHECK(code == -1, "nothing answers after the stop: %d", code);
+}
+
+typedef struct {
+    uint16_t port;
+    const char *path;
+    uint64_t size;
+    unsigned seed;
+    int reads;
+    volatile int bad, done;
+} reader_t;
+
+static void *reader_main(void *arg) {
+    reader_t *rd = arg;
+    for (int i = 0; i < rd->reads; i++) {
+        uint64_t s, e, bad, got;
+        int code;
+        rd->seed = rd->seed * 1103515245u + 12345u;
+        s = (uint64_t)(rd->seed >> 4) % rd->size;
+        rd->seed = rd->seed * 1103515245u + 12345u;
+        e = s + 1 + (rd->seed >> 8) % (3 * SRELAY_CHUNK);
+        if (e >= rd->size) e = rd->size - 1;
+        code = get_range(rd->port, rd->path, s, e, &bad, &got);
+        if (code != 206 || bad || got != e - s + 1) rd->bad++;
+    }
+    rd->done = 1;
+    return NULL;
+}
+
+static void test_concurrency(void) {
+    const uint64_t size = 40 * 1024 * 1024 + 7;
+    started_t st;
+    lane_t l[4];
+    pthread_t lt[4], rt[8];
+    reader_t rd[8];
+    char out[8192];
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 4; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].delay_ms = 2;
+        lane_go(&l[i], &lt[i]);
+    }
+    nap(100);
+    for (int i = 0; i < 8; i++) {
+        memset(&rd[i], 0, sizeof rd[i]);
+        rd[i].port = st.http_port;
+        rd[i].path = st.url_path;
+        rd[i].size = size;
+        rd[i].seed = 77u + (unsigned)i * 31u;
+        rd[i].reads = 12;
+        pthread_create(&rt[i], NULL, reader_main, &rd[i]);
+    }
+    for (int i = 0; i < 8; i++) {
+        pthread_join(rt[i], NULL);
+        CHECK(rd[i].bad == 0, "reader %d: %d bad reads", i, rd[i].bad);
+    }
+    status_of(&st, out, sizeof out);
+    {
+        int busy = 0;
+        for (int i = 0; i < 4; i++) busy += l[i].answered > 0;
+        CHECK(busy >= 3, "several lanes carried chunks at once: %d", busy);
+    }
+    CHECK(jnum(out, "installer", "requests") == 96, "every request counted: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 4; i++) pthread_join(lt[i], NULL);
+}
+
+static void test_cache_bound(void) {
+    const uint64_t size = 64ull * 1024 * 1024;
+    started_t st;
+    lane_t l[3];
+    pthread_t lt[3];
+    uint64_t bad, got, fetched = 0;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"cache_mb\":16,\"readahead\":64", &st) == 0, "start");
+    for (int i = 0; i < 3; i++) {
+        l[i] = lane_for(&st, size);
+        lane_go(&l[i], &lt[i]);
+    }
+    nap(100);
+    /* the installer's way: in pieces, front to back */
+    for (uint64_t off = 0; off < size; off += 4 * SRELAY_CHUNK) {
+        code = get_range(st.http_port, st.url_path, off, off + 4 * SRELAY_CHUNK - 1, &bad, &got);
+        CHECK(code == 206 && bad == 0 && got == 4 * SRELAY_CHUNK, "piece at %" PRIu64 ": %d", off, code);
+    }
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "cache", "slots") == 16 && jnum(out, "cache", "mb") == 16, "16 MB of cache: %s", out);
+    CHECK(jnum(out, "cache", "readahead") == 8, "read-ahead leaves room for what is served: %" PRIu64,
+          jnum(out, "cache", "readahead"));
+    CHECK(jnum(out, "cache", "depth") <= 8, "prefetch depth bounded");
+    for (int i = 0; i < 3; i++) fetched += l[i].bytes;
+    CHECK(fetched >= size && fetched <= size + 8 * SRELAY_CHUNK, "each chunk fetched about once: %" PRIu64, fetched);
+    CHECK(jnum(out, "cache", "evicted_unread") == 0, "read-ahead was never thrown away unread");
+    CHECK(jnum(out, "cache", "hits") > jnum(out, "cache", "misses"), "read-ahead turned misses into hits: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 3; i++) pthread_join(lt[i], NULL);
+    /* the clamp */
+    CHECK(start_relay(size, ",\"cache_mb\":4096", &st) == 0, "start big");
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "cache", "mb") == SRELAY_CACHE_MB_MAX, "the cache never passes its ceiling: %s", out);
+    stop_relay(&st, out, sizeof out);
+}
+
+static void test_lane_drop_fallback(void) {
+    const uint64_t size = 24 * 1024 * 1024 + 99;
+    started_t st;
+    lane_t l;
+    pthread_t t;
+    uint64_t bad, got;
+    char out[8192];
+    int code, hdr0 = g_origin_relay_hdr;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    l = lane_for(&st, size);
+    l.drop_after = 5;
+    lane_go(&l, &t);
+    nap(100);
+    code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
+    CHECK(code == 200 && got == size && bad == 0, "the whole package although the lane dropped: %d %" PRIu64 " bad %" PRIu64,
+          code, got, bad);
+    pthread_join(t, NULL);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "lanes", "drops") == 1, "the drop is counted: %s", out);
+    CHECK(jnum(out, "fallback", "starts") == 1 && jnum(out, "fallback", "bytes") > 0, "fell back: %s", out);
+    CHECK(g_origin_relay_hdr > hdr0, "fallback fetches say they are the relay's");
+    CHECK(jnum(out, "installer", "covered") == size, "coverage whole");
+    /* the lane comes back: the fallback gives way */
+    l = lane_for(&st, size);
+    lane_go(&l, &t);
+    nap(400);
+    code = get_range(st.http_port, st.url_path, 0, 2 * SRELAY_CHUNK - 1, &bad, &got);
+    CHECK(code == 206 && bad == 0, "after the lane is back: %d", code);
+    status_of(&st, out, sizeof out);
+    CHECK(strstr(out, "\"fallback\":{\"active\":false") != NULL, "fallback off once a lane is back: %s", out);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(t, NULL);
+}
+
+static void test_no_lane_at_all(void) {
+    const uint64_t size = 3 * 1024 * 1024;
+    started_t st;
+    uint64_t bad, got;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
+    CHECK(code == 200 && got == size && bad == 0, "no lane ever came: served over the console's network: %d", code);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "lanes", "ever") == 0 && jnum(out, "fallback", "bytes") == size, "all by fallback: %s", out);
+    stop_relay(&st, out, sizeof out);
+}
+
+static void test_truncated(void) {
+    const uint64_t size = 8 * 1024 * 1024;
+    started_t st;
+    lane_t a, b;
+    pthread_t ta, tb;
+    uint64_t bad, got;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    a = lane_for(&st, size);
+    a.truncate_at = 2;
+    b = lane_for(&st, size);
+    b.delay_ms = 5;
+    lane_go(&a, &ta);
+    lane_go(&b, &tb);
+    nap(100);
+    code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
+    CHECK(code == 200 && got == size && bad == 0, "a truncated answer is fetched again: %d bad %" PRIu64, code, bad);
+    pthread_join(ta, NULL);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "errors", "truncated") == 1 && jnum(out, "cache", "retried") >= 1, "counted: %s", out);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(tb, NULL);
+}
+
+typedef struct {
+    uint16_t port;
+    const char *path;
+    uint64_t size;
+    int code;
+    uint64_t bad, got;
+} whole_t;
+
+static void *whole_main(void *arg) {
+    whole_t *w = arg;
+    w->code = get_range(w->port, w->path, 0, UINT64_MAX, &w->bad, &w->got);
+    return NULL;
+}
+
+static void test_lane_only(void) {
+    const uint64_t size = 6 * 1024 * 1024;
+    started_t st;
+    lane_t l, l2;
+    pthread_t t, t2, rt;
+    whole_t w;
+    char out[8192];
+    int reqs0;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"policy\":\"lane\"", &st) == 0, "start");
+    reqs0 = g_origin_reqs;
+    l = lane_for(&st, size);
+    l.drop_after = 2;
+    lane_go(&l, &t);
+    nap(100);
+    memset(&w, 0, sizeof w);
+    w.port = st.http_port;
+    w.path = st.url_path;
+    w.size = size;
+    pthread_create(&rt, NULL, whole_main, &w);
+    pthread_join(t, NULL); /* the lane dropped after two chunks */
+    nap(600);              /* longer than the fallback's grace: with "lane" it must not start */
+    l2 = lane_for(&st, size);
+    lane_go(&l2, &t2); /* the engine dials again */
+    pthread_join(rt, NULL);
+    CHECK(w.code == 200 && w.got == size && w.bad == 0, "lane only: waits for the lane: %d", w.code);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "fallback", "bytes") == 0 && g_origin_reqs == reqs0, "never used the console's network: %s", out);
+    CHECK(jnum(out, "lanes", "drops") == 1 && jnum(out, "lanes", "ever") == 2, "one drop, two lanes: %s", out);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(t2, NULL);
+}
+
+static void test_refusals(void) {
+    char out[1024];
+    started_t st;
+    lane_t l;
+    pthread_t t;
+    CHECK(call("{\"op\":\"relay_start\",\"size\":10,\"name\":\"a.pkg\",\"fallback\":\"https://1.2.3.4/x\"}", out, sizeof out) > 0 &&
+              strstr(out, "bad_url"),
+          "https fallback: %s", out);
+    CHECK(call("{\"op\":\"relay_start\",\"size\":10,\"name\":\"../a.pkg\",\"fallback\":\"http://1.2.3.4:5/x\"}", out, sizeof out) > 0 &&
+              strstr(out, "bad_request"),
+          "a name with a path: %s", out);
+    CHECK(call("{\"op\":\"relay_status\",\"id\":\"nope\"}", out, sizeof out) > 0 && strstr(out, "no_relay"), "unknown id");
+    g_origin_size = 1024 * 1024;
+    CHECK(start_relay(1024 * 1024, NULL, &st) == 0, "start");
+    l = lane_for(&st, 1024 * 1024);
+    l.bad_token = 1;
+    lane_go(&l, &t);
+    pthread_join(t, NULL);
+    CHECK(l.refused, "a lane with the wrong token is refused");
+    stop_relay(&st, out, sizeof out);
+    stream_relay_pause(1);
+    CHECK(call("{\"op\":\"relay_start\",\"size\":10,\"name\":\"a.pkg\",\"fallback\":\"http://1.2.3.4:5/x\"}", out, sizeof out) > 0 &&
+              strstr(out, "paused"),
+          "no relay starts while the console goes to rest: %s", out);
+    stream_relay_pause(0);
+}
+
+int main(void) {
+    pthread_t ot;
+    signal(SIGPIPE, SIG_IGN);
+    stream_relay_test_ports(0, 0);
+    stream_relay_test_timing(20000, 200, 3000);
+    g_origin_fd = listen_any(&g_origin_port);
+    if (g_origin_fd < 0) {
+        fprintf(stderr, "no loopback listener\n");
+        return 1;
+    }
+    pthread_create(&ot, NULL, origin_main, NULL);
+    {
+        static const struct {
+            const char *name;
+            void (*fn)(void);
+        } tests[] = {
+            {"pure parts", test_pure},
+            {"ranges, 404, 416, .crc pass-through", test_ranges},
+            {"concurrent installer reads", test_concurrency},
+            {"cache bound and read-ahead", test_cache_bound},
+            {"lane drop -> fallback -> lane back", test_lane_drop_fallback},
+            {"no lane at all", test_no_lane_at_all},
+            {"truncated lane answer", test_truncated},
+            {"lane-only policy", test_lane_only},
+            {"refusals", test_refusals},
+        };
+        for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+            struct timespec a, b;
+            int before = g_fail;
+            clock_gettime(CLOCK_MONOTONIC, &a);
+            tests[i].fn();
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            printf("  %-40s %s (%ld ms)\n", tests[i].name, g_fail == before ? "ok" : "FAILED",
+                   (long)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000));
+        }
+    }
+    stream_relay_shutdown();
+    g_origin_stop = 1;
+    pthread_join(ot, NULL);
+    close(g_origin_fd);
+    if (g_fail) {
+        fprintf(stderr, "stream relay self-test: %d failure(s)\n", g_fail);
+        return 1;
+    }
+    printf("stream relay self-test: ok\n");
+    return 0;
+}

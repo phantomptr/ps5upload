@@ -10469,6 +10469,8 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "usbnet_large_switch": "Grands paquets (expérimental)",
 "usbnet_large_help": "Transferts plus rapides avec les adaptateurs 2,5G, 5G et 10G. Pour profiter de la vitesse, activez « Jumbo Packet » ou « Jumbo frames » (9000) sur la carte réseau de votre ordinateur et sur le switch entre les deux. Un ordinateur sans ce réglage fonctionne toujours avec la taille de paquet normale, mais si un switch intermédiaire rejette les grands paquets, les transferts passant par l'adaptateur se bloquent. Expérimental : nous ne l'avons pas encore testé sur une console. Désactivez-le si les transferts se bloquent.",
 "usbnet_large_restart": "Le modifier redémarre la connexion de l'adaptateur. Un transfert qui passe par lui est interrompu et se poursuit sur le réseau propre à la console.",
+"usbnet_stream_install_switch": "Utiliser l'adaptateur USB pour Diffuser et installer",
+"usbnet_stream_install_help": "Tant que l'adaptateur est utilisé, Diffuser et installer envoie le paquet par celui-ci, et PS5Upload sur la console le transmet à l'installateur de la PS5. Si l'adaptateur se déconnecte pendant une installation, le reste passe par le réseau propre à la console. Désactivez cette option pour toujours diffuser par le réseau propre à la console.",
 "usbnet_packets": "Taille des paquets (MTU) : {mtu}",
 "usbnet_packets_large": "Taille des paquets (MTU) : {mtu} · grands paquets activés",
 "usbnet_large_counts": "Trop grands et rejetés : {big} · Vérifiés par l'adaptateur : {chip} · Vérifiés par la PS5 : {soft}",

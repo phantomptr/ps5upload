@@ -10745,6 +10745,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "usbnet_large_switch": "Nagy csomagok (kísérleti)",
 "usbnet_large_help": "Gyorsabb átvitel 2,5G, 5G és 10G adaptereken. A sebességhez kapcsold be a „Jumbo Packet” vagy „Jumbo frames” (9000) beállítást a számítógéped hálózati adapterén és a köztük lévő switchen is. Egy enélküli számítógép továbbra is működik normál csomagmérettel, de ha egy közbenső switch eldobja a nagy csomagokat, az adapteren át futó átvitelek megakadnak. Kísérleti: konzolon még nem teszteltük. Kapcsold ki, ha az átvitelek megakadnak.",
 "usbnet_large_restart": "A módosítása újraindítja az adapter kapcsolatát. A rajta futó átvitel megszakad, és a konzol saját hálózatán folytatódik.",
+"usbnet_stream_install_switch": "USB-adapter használata a Streameléshez és telepítéshez",
+"usbnet_stream_install_help": "Amíg az adapter használatban van, a Streamelés és telepítés rajta keresztül küldi a csomagot, a konzolon futó PS5Upload pedig átadja a PS5 telepítőjének. Ha az adapter telepítés közben megszakad, a maradék a konzol saját hálózatán érkezik. Kapcsold ki, ha mindig a konzol saját hálózatán szeretnél streamelni.",
 "usbnet_packets": "Csomagméret (MTU): {mtu}",
 "usbnet_packets_large": "Csomagméret (MTU): {mtu} · nagy csomagok bekapcsolva",
 "usbnet_large_counts": "Túl nagy, eldobva: {big} · Az adapter ellenőrizte: {chip} · A PS5 ellenőrizte: {soft}",

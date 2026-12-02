@@ -56,6 +56,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct rule g_rules[FWD_RULES] = {
     {USBNET_AVA1_PORT, 1, 0, 0, -1, 0, 0, 0},
     {USBNET_MINION_PORT, 0, 0, 0, -1, 1, 0, 0},
+    {USBNET_RELAY_PORT, 1, 0, 0, -1, 0, 0, 0},
 };
 static int g_running, g_stop, g_links;
 static char g_address[16];

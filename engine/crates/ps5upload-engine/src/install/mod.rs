@@ -13,6 +13,8 @@ pub mod reach;
 
 pub mod space;
 
+pub mod relay;
+
 pub mod serve_log;
 
 use std::collections::HashMap;
@@ -1347,6 +1349,11 @@ pub struct InstallOptions {
     /// console's own fetch.
     #[serde(default)]
     pub insecure_tls: bool,
+    /// Stream & Install through the console's USB adapter (`relay`): None goes by the setting
+    /// "Use the USB adapter for Stream & Install"; false never, true whenever the adapter carries
+    /// this console's transfers. `PS5UPLOAD_USB_STREAM_INSTALL=0` turns it off whatever this says.
+    #[serde(default)]
+    pub usb_relay: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2159,8 +2166,52 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 match create_serve_session(&state, &job, &req, remote_opened.take()).await {
                     Ok((sid, url)) => {
                         served_from = origin_of(&url);
-                        let h = hint_name.clone();
-                        match hand_over_url(&state, &job, &ip, url, h, &sid).await {
+                        // Through the console's USB adapter when it carries this console's
+                        // transfers (#986): the installer gets the helper's loopback link, and the
+                        // helper fetches from this same session over the adapter (relay.rs).
+                        let usb = relay::begin(
+                            &state,
+                            &tag,
+                            &req.ps5_addr,
+                            req.options.usb_relay,
+                            &sid,
+                            &url,
+                        )
+                        .await;
+                        let first = usb
+                            .as_ref()
+                            .map_or_else(|| url.clone(), |r| r.url().to_string());
+                        let mut out =
+                            hand_over_url(&state, &job, &ip, first, hint_name.clone(), &sid).await;
+                        // The PS5 refused the relay's link: the same install goes the usual way.
+                        let refused = match (&usb, &out) {
+                            (Some(_), HandedOver::Reply(r)) => relay::retry_direct(r),
+                            _ => None,
+                        };
+                        if let (Some(run), Some(code)) = (&usb, refused) {
+                            crate::log_at!(
+                                Warn,
+                                "install",
+                                "{tag}: the PS5 refused the USB relay's link (0x{code:08X}); handing it this engine's own link instead"
+                            );
+                            run.stop("the PS5 refused its link").await;
+                            crate::pkg_install::reset_delivery_counters(&state, &sid);
+                            // A network refusal stays with Sony's library for the life of the
+                            // daemon: the next link would fail the same way (see recycle_daemon).
+                            if is_network_class(code) {
+                                recycle_daemon(&ip).await;
+                                let (i, e) = (ip.clone(), elf.clone());
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let lock = crate::elfldr_guard::loader_lock(&i);
+                                    let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                    ic::ensure(&i, e.as_deref(), false)
+                                })
+                                .await;
+                            }
+                            out = hand_over_url(&state, &job, &ip, url, hint_name.clone(), &sid)
+                                .await;
+                        }
+                        match out {
                             HandedOver::Reply(r) => (r, Some(sid), false),
                             HandedOver::NeverAsked(waited_s) => {
                                 never_asked = Some(waited_s);
@@ -2443,11 +2494,13 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             // timed out put the progress bar back at the start.
             let (served, covered, total, dphase) =
                 unreadable_observation(obs, last_served, last_covered);
-            last_covered = covered;
-            if served > last_served {
-                last_served = served;
+            // Coverage growing is movement too: through the USB relay the installer reads what
+            // the relay fetched ahead, so its reads grow `covered` while `served` stands still.
+            if served > last_served || covered > last_covered {
+                last_served = last_served.max(served);
                 last_move = std::time::Instant::now();
             }
+            last_covered = covered;
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
                 if total > 0 {

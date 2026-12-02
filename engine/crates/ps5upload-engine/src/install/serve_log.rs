@@ -282,6 +282,7 @@ pub enum QuietChange {
 pub struct DeliveryQuiet {
     quiet: bool,
     last_served: u64,
+    last_covered: u64,
     last_move: Instant,
 }
 
@@ -290,12 +291,15 @@ impl DeliveryQuiet {
         DeliveryQuiet {
             quiet: false,
             last_served: 0,
+            last_covered: 0,
             last_move: now,
         }
     }
 
     /// One look at the session's counters at `now`: `served` (every byte sent, re-reads too),
-    /// `covered` (distinct bytes), `total`. `Some` when it went quiet or moves again.
+    /// `covered` (distinct bytes), `total`. `Some` when it went quiet or moves again. Either
+    /// counter growing is movement: through the USB relay (`install::relay`) the installer reads
+    /// what the relay fetched ahead, so its reads grow `covered` while `served` stands still.
     pub fn observe(
         &mut self,
         served: u64,
@@ -304,8 +308,10 @@ impl DeliveryQuiet {
         now: Instant,
     ) -> Option<QuietChange> {
         let idle_ms = now.saturating_duration_since(self.last_move).as_millis() as u64;
-        if served > self.last_served {
-            self.last_served = served;
+        let covered_grew = covered > self.last_covered;
+        self.last_covered = covered;
+        if served > self.last_served || covered_grew {
+            self.last_served = self.last_served.max(served);
             self.last_move = now;
             if self.quiet {
                 self.quiet = false;
@@ -347,6 +353,31 @@ mod tests {
             Some(QuietChange::Moving { idle_ms: 300_000 })
         );
         assert_eq!(q.observe(25 * GIB + 1, 25 * GIB + 1, total, at(302)), None);
+    }
+
+    #[test]
+    fn relay_reads_from_its_cache_are_movement_while_nothing_is_fetched() {
+        // Through the USB relay the last part of a package is fetched ahead into the helper's
+        // cache: the installer then reads it (covered grows) with no fetch (served stands still).
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let total = 41 * GIB;
+        let mut q = DeliveryQuiet::new(t0);
+        assert_eq!(q.observe(total, 40 * GIB, total, at(1)), None);
+        for s in 2..=300 {
+            let covered = 40 * GIB + s * (GIB / 400);
+            assert_eq!(q.observe(total, covered, total, at(s)), None, "at {s} s");
+        }
+        // The installer itself stops reading: said, as on the engine's own link.
+        let stuck = 40 * GIB + 300 * (GIB / 400);
+        assert_eq!(
+            q.observe(total, stuck, total, at(361)),
+            Some(QuietChange::Quiet { idle_ms: 61_000 })
+        );
+        assert_eq!(
+            q.observe(total, stuck + 1, total, at(362)),
+            Some(QuietChange::Moving { idle_ms: 62_000 })
+        );
     }
 
     #[test]

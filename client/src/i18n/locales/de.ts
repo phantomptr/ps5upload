@@ -10467,6 +10467,8 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "usbnet_large_switch": "Große Pakete (experimentell)",
 "usbnet_large_help": "Schnellere Übertragungen mit 2,5G-, 5G- und 10G-Adaptern. Um die Geschwindigkeit zu nutzen, schalte „Jumbo Packet“ oder „Jumbo Frames“ (9000) am Netzwerkadapter deines Computers und am Switch dazwischen ein. Ein Computer ohne diese Einstellung funktioniert weiter mit normaler Paketgröße, aber wenn ein Switch dazwischen große Pakete verwirft, bleiben Übertragungen über den Adapter hängen. Experimentell: Wir haben das noch nicht auf einer Konsole getestet. Schalte es aus, wenn Übertragungen hängen bleiben.",
 "usbnet_large_restart": "Eine Änderung startet die Verbindung des Adapters neu. Eine Übertragung, die darüber läuft, wird unterbrochen und läuft über das eigene Netzwerk der Konsole weiter.",
+"usbnet_stream_install_switch": "USB-Adapter für Streamen & installieren verwenden",
+"usbnet_stream_install_help": "Solange der Adapter genutzt wird, sendet Streamen & installieren das Paket darüber, und PS5Upload auf der Konsole übergibt es an das Installationsprogramm der PS5. Fällt der Adapter während einer Installation aus, kommt der Rest über das eigene Netzwerk der Konsole. Schalte das aus, um immer über das eigene Netzwerk der Konsole zu streamen.",
 "usbnet_packets": "Paketgröße (MTU): {mtu}",
 "usbnet_packets_large": "Paketgröße (MTU): {mtu} · große Pakete an",
 "usbnet_large_counts": "Zu groß und verworfen: {big} · Vom Adapter geprüft: {chip} · Von der PS5 geprüft: {soft}",

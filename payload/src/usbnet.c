@@ -9,6 +9,7 @@
 #include "../smb/smbd_json.h"
 #include "notif.h"
 #include "power_phase.h"
+#include "stream_relay.h"
 #include "usbnet_proto.h"
 #include "webui_server.h"
 
@@ -887,6 +888,8 @@ void usbnet_set_paused(int paused) {
     if (paused != g.paused) fprintf(stderr, "[usbnet] %s\n", paused ? "paused: rest mode (the daemon is stopped)" : "resumed");
     g.paused = paused;
     pthread_mutex_unlock(&g_mu);
+    /* Stream & Install's relay closes every socket before rest, as the daemon does. */
+    stream_relay_pause(paused);
 }
 
 /* ---- answers ---- */
@@ -978,6 +981,8 @@ int usbnet_call(const char *body, size_t len, char *out, size_t cap) {
     char op[16] = "";
     if (len && sj_str(body, len, "op", op, sizeof op) < 0) return snprintf(out, cap, "{\"ok\":false,\"error\":\"bad_request\"}");
     if (!op[0] || !strcmp(op, "status")) return status_json(out, cap);
+    /* Stream & Install through the adapter (stream_relay.h) */
+    if (!strncmp(op, "relay_", 6)) return stream_relay_call(body, len, out, cap);
     if (!strcmp(op, "enable") || !strcmp(op, "disable")) {
         int rc;
         pthread_mutex_lock(&g_mu);
