@@ -10,6 +10,7 @@
 //!   folder_inspect — sce_sys / param.json walk for local folders
 //!   keep_awake  — platform sleep inhibitor spawn/kill
 //!   game_mode   — what each OS offers a game while Remote Play plays
+//!   capture_guard — a way out of the stream's mouse capture that does not depend on the page
 //!   pad_touchpad — a DualSense's touchpad read natively while Remote Play plays
 //!   pad_dualsense — its adaptive triggers and rumble (written by pad_touchpad's reader)
 //!   pad_haptics — its haptics, played on its USB audio device
@@ -24,6 +25,7 @@ pub mod app_info;
 pub mod app_lifecycle;
 pub mod bug_report;
 pub mod bug_screenshots;
+pub mod capture_guard;
 pub mod companions;
 pub mod crash_reports;
 pub mod diag_log;
@@ -104,6 +106,7 @@ pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std:
 pub use agent_mcp::*;
 pub use app_info::*;
 pub use app_lifecycle::*;
+pub use capture_guard::*;
 pub use companions::*;
 pub use diagnostics::*;
 pub use discover::*;

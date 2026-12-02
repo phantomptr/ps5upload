@@ -718,6 +718,8 @@ pub fn run() {
             commands::set_status_bar_hidden,
             // Remote Play playing: the OS's game mode where an app can ask for one.
             commands::game_mode_set,
+            // Remote Play's mouse capture: a way out that does not depend on the page.
+            commands::capture_guard_set,
             // Remote Play playing: a DualSense's touchpad, which the Gamepad API never gives.
             commands::pad_touchpad_set,
             // ...and in DualSense mode its adaptive triggers and haptics.
@@ -844,6 +846,8 @@ pub fn run() {
             tauri::async_runtime::spawn(engine::check_listener(_handle.clone()));
         }
         if let tauri::RunEvent::Exit = event {
+            // A stream's mouse capture never outlives the app.
+            commands::capture_guard::release_now();
             // The window's last size and place, if the delayed save has not written it yet.
             #[cfg(desktop)]
             window_state::flush();

@@ -69,6 +69,10 @@ let grabChain: Promise<void> = Promise.resolve();
 let grabOn = false;
 let lastScreen: { x: number; y: number } | null = null;
 let listening = false;
+/** Why the last capture ended (for the log: lib/captureSafety.ts). */
+let endReason = "none";
+/** Inside releaseCapture: a lock change it causes is not the browser's own end. */
+let inRelease = false;
 
 function set(next: Partial<CaptureState>): void {
   const s = { ...state, ...next };
@@ -129,6 +133,7 @@ function onLockChange(): void {
   }
   if (!locked && state.kind === "lock") {
     lastScreen = null;
+    if (!inRelease) endReason = "browser";
     set({ kind: "none", el: null, engaged: null });
   }
 }
@@ -138,11 +143,17 @@ function listen(): void {
   listening = true;
   document.addEventListener("pointerlockchange", onLockChange);
   // A reload or a closed window gives the cursor back too.
-  window.addEventListener("pagehide", () => releaseCapture());
+  window.addEventListener("pagehide", () => releaseCapture("page_closed"));
 }
 
 export function captureState(): CaptureState {
   return state;
+}
+
+/** Why the last capture ended: the reason given to releaseCapture, or "browser" (the browser
+ *  ended its own lock). */
+export function captureEndReason(): string {
+  return endReason;
 }
 
 export function subscribeCapture(fn: () => void): () => void {
@@ -162,7 +173,7 @@ export function isCaptured(el?: Element | null): boolean {
 export function requestCapture(el: HTMLElement): void {
   listen();
   if (isCaptured(el) || pending === el) return;
-  if (state.kind !== "none") releaseCapture();
+  if (state.kind !== "none") releaseCapture("recaptured");
   pending = el;
   set({ engaged: el });
   lastScreen = null;
@@ -199,15 +210,20 @@ export function engage(el: HTMLElement): void {
   set({ engaged: el });
 }
 
-/** Gives the mouse back: the lock left, the grab off and the cursor shown. Safe to call any time. */
-export function releaseCapture(): void {
+/** Gives the mouse back: the lock left, the grab off and the cursor shown. Safe to call any time.
+ *  `reason` is what the log says ended it. */
+export function releaseCapture(reason = "app"): void {
+  if (state.kind !== "none" || state.engaged || pending) endReason = reason;
   clearTimer();
   pending = null;
   lastScreen = null;
+  inRelease = true;
   try {
     if (typeof document !== "undefined" && document.pointerLockElement) document.exitPointerLock?.();
   } catch {
     // Nothing to give back.
+  } finally {
+    inRelease = false;
   }
   hideCursor(null);
   // Off whenever a grab may be on: also after a failed or half-done one.
@@ -239,6 +255,7 @@ export function _resetCaptureForTest(opts: { grab?: NativeGrab; desktop?: boolea
   lastScreen = null;
   subs.clear();
   listening = false;
+  endReason = "none";
 }
 
 /** Tests: waits for queued grab calls. */

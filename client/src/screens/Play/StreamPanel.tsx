@@ -99,6 +99,7 @@ import { useStreamLaunch, useStreamLaunchRunner } from "./game/streamLaunch";
 import { rpControls, useGameControlsStore } from "../../state/gameControls";
 import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
+import { installCaptureSafety } from "../../lib/captureSafety";
 import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
@@ -716,13 +717,23 @@ export function StreamPanel({
   // focus or is hidden, a text box of the app (the on-screen keyboard's) takes the keys, the
   // stream stops, or this screen is left (a hidden Activity runs this cleanup too). The browser
   // ends its own lock on most of these; the desktop app's grab only ends here.
+  // A way out that does not depend on the picture having the keys (lib/captureSafety.ts), and
+  // every capture's start and end in the log.
   useEffect(() => {
     if (!running) return;
-    const onBlur = () => releaseCapture();
-    const onVis = () => document.visibilityState === "hidden" && releaseCapture();
+    installCaptureSafety({
+      shortcut: () => useKbmStore.getState().shortcuts.release,
+      escHold: () => useRemotePlayStore.getState().prefs.escHoldRelease,
+      log: (m) => log.info("remote-play", m),
+    });
+  }, [running]);
+  useEffect(() => {
+    if (!running) return;
+    const onBlur = () => releaseCapture("window_lost_focus");
+    const onVis = () => document.visibilityState === "hidden" && releaseCapture("window_hidden");
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) releaseCapture();
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) releaseCapture("text_box");
     };
     window.addEventListener("blur", onBlur);
     document.addEventListener("visibilitychange", onVis);
@@ -731,7 +742,7 @@ export function StreamPanel({
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVis);
       document.removeEventListener("focusin", onFocusIn);
-      releaseCapture();
+      releaseCapture("stream_ended");
     };
   }, [running]);
 
@@ -1072,7 +1083,7 @@ export function StreamPanel({
         else if (!e.repeat && escRelease.current === null && kbm.captured && prefs.escHoldRelease)
           escRelease.current = window.setTimeout(() => {
             escRelease.current = null;
-            kbm.release();
+            kbm.release("esc_held");
           }, ESC_HOLD_MS);
       }
       if (e.code === "Escape" && full && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1084,7 +1095,7 @@ export function StreamPanel({
             left: false,
             timer: window.setTimeout(() => {
               hold.left = true;
-              kbm.release();
+              kbm.release("esc_held_full_screen");
               exitFull();
             }, ESC_HOLD_MS),
           };
