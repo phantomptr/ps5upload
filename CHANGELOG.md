@@ -7,6 +7,8 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Tailscale: the app switches to Tailscale as soon as the PS5 stops answering at home (#1055).** After turning Wi-Fi off, Play, the helper and the Connection check could keep trying the PS5's home address for a while and say "The PS5 does not answer on the network", although Tailscale was on. Now, when the home address doesn't answer, the app checks again at once and goes through Tailscale if the PS5 is there. Through the Tailscale app, the PS5 also gets more time to answer over a relay before it counts as offline. Pairing Remote Play now works over Tailscale too (it used to try only the home address, and a pairing that got no answer showed "os error 11"); send the helper again after updating. The Connection check now says when Tailscale wasn't tried because this device doesn't know the PS5's Tailscale address yet, and the log records each address tried for a PS5 and what it answered. Not tested on a PS5 yet.
+- **Files: scrolling to the end of a big folder stays at the end.** In a folder with thousands of items, dragging the scroll bar to the bottom could leave the list about three quarters of the way down, because rows that had not been shown yet were counted at the wrong height. Every row now counts at its real height.
+
 ## 13.0.17
 
 - **Bug report: Post to GitHub fills the right boxes (#1053).** "How often?" and "When did it start?" went into the steps box, and the platform names on iPhone and in the browser didn't match the issue form's choices. Each answer now goes to its own field, the PS5 model is picked from what you typed (CFI number, Phat, Slim or Pro), and the link carries only the newest few warnings, so the page opens lighter on a phone. The zip still has everything.

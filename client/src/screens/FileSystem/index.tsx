@@ -5167,7 +5167,7 @@ export default function FileSystemScreen() {
                       toggleSelected(e.name);
                     }}
                     className={
-                      "list-row-contain-sm flex items-center gap-2 rounded-[var(--radius-card)] border px-2.5 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:gap-3 sm:px-3.5 sm:py-2.5 phone:select-none phone:[-webkit-touch-callout:none] " +
+                      "flex items-center gap-2 rounded-[var(--radius-card)] border px-2.5 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:gap-3 sm:px-3.5 sm:py-2.5 phone:select-none phone:[-webkit-touch-callout:none] " +
                       (isRevealed ? "fs-reveal " : "") +
                       (isDir && dropTarget === joinPath(path, e.name)
                         ? "ring-2 ring-[var(--color-accent)] "
