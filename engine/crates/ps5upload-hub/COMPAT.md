@@ -235,6 +235,23 @@ all new.
 Play (`apps/play`) ignores the new list key and the bridge's new `"reason"` beside
 `{"bridge":"failed","why":"no_direct"}`: it shows its general message, as before.
 
+## 13.0.20: the Private tab (`GET /rooms?locked=1&only=locked`, `"private"` counts)
+
+Added on 2026-12-02. Not deployed.
+
+- `only=locked` lists the locked summaries alone and adds `"private":{"rooms","players"}`, the
+  count of all of them (not just the page). Without it nothing changes.
+- The apps' Public tab no longer sends `locked=1`; their Private tab sends
+  `locked=1&only=locked`.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| App, website or PS5 app before 13.0.20 | new hub | they never send `only`: the list is as in 13.0.19 | `tests/rooms.rs` (no `private` without `only=locked`) |
+| New app, website or PS5 app | hub before 13.0.20 | `only` is an unknown key: `locked=1` gives public rows and locked rows mixed, and no count; the Private tab keeps only the locked rows and counts those it has read | by reading `parse_list_query` at `v13.0.19`; `client/e2e/rooms-tabs.spec.ts` (the older hub), `client/src/lib/room/lockedRooms.test.tsx` |
+| New app | engine before 13.0.20 as its proxy | the old proxy drops `only`: as with an older hub | by reading `rooms_path` at `v13.0.19`; the new one in `join_room::tests::the_rooms_proxy_passes_the_locked_filter_on` |
+
+**Order.** Either order is safe; the exact count shows once the hub is deployed.
+
 ## 13.0.19: Private and Friends rooms as locked cards (`sum`, `up_s`, `GET /rooms?locked=1`)
 
 Added on 2026-12-01. Not deployed: nothing here was run against the Fly app or a PS5.

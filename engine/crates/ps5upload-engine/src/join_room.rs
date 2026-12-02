@@ -2254,8 +2254,9 @@ mod tests {
     #[test]
     fn the_rooms_proxy_passes_the_locked_filter_on() {
         assert_eq!(
-            crate::join::room_api::rooms_path(Some("locked=1&free=1&evil=1")).as_deref(),
-            Some("/rooms?locked=1&free=1")
+            crate::join::room_api::rooms_path(Some("locked=1&only=locked&free=1&evil=1"))
+                .as_deref(),
+            Some("/rooms?locked=1&only=locked&free=1")
         );
     }
 

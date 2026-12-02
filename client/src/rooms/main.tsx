@@ -8,6 +8,10 @@ import { createRoot } from "react-dom/client";
 import "../index.css";
 import { RoomsPage } from "./RoomsPage";
 import { installArrowNav } from "../lib/tvNav";
+import { langReady } from "../join/joinLang";
 
 installArrowNav();
-createRoot(document.getElementById("root")!).render(<RoomsPage />);
+// Drawn once the page's language is in (the page carries English; another language is a small
+// file beside it, lang/<code>.json, fetched from the top of the page while the rest downloaded).
+const root = createRoot(document.getElementById("root")!);
+void langReady.then(() => root.render(<RoomsPage />));

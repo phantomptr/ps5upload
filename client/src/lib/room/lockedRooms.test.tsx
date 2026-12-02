@@ -1,9 +1,25 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LockedRoomView, runningText } from "../../components/RoomCardView";
+import { privateSummaryText } from "../../components/RoomsPrivate";
 import { friendLids, readStatus } from "./hubRooms";
-import { DEFAULT_QUERY, filtered, queryString, readCard, readLocked, readRoomList, visibleLocked, type LockedRoom } from "./rooms";
+import { regionEstMs, type Region } from "./regions";
+import {
+  DEFAULT_QUERY,
+  filterCount,
+  matchesFilters,
+  privateQueryString,
+  privateSummary,
+  queryString,
+  readCard,
+  readLocked,
+  readRoomList,
+  visibleLocked,
+  type LockedRoom,
+} from "./rooms";
+import { saveRoomsTab, savedRoomsTab } from "./roomsTab";
+import { installWindowStub, memoryStorage } from "../../test-utils/storage";
 
 // Locked cards (Private rooms, and Friends rooms for anyone who is not a friend): the list shows
 // the game, the players and how long the room has been open, and nothing that lets anyone in.
@@ -48,36 +64,98 @@ describe("locked rows of the list", () => {
   });
 });
 
-describe("the Show private rooms filter", () => {
+describe("the Public and Private tabs", () => {
   const rows: LockedRoom[] = [
     { lid: LID, game: null, inRoom: 1, size: 4, ageS: 60 },
     { lid: "F".repeat(16), game: null, inRoom: 4, size: 4, ageS: 60 },
   ];
 
-  it("asks the hub for locked rows by default, and not once switched off", () => {
-    expect(new URLSearchParams(queryString(DEFAULT_QUERY)).get("locked")).toBe("1");
-    expect(new URLSearchParams(queryString({ ...DEFAULT_QUERY, showPrivate: false })).get("locked")).toBeNull();
-    // A filter no locked card can match: not asked for at all.
-    expect(new URLSearchParams(queryString({ ...DEFAULT_QUERY, lang: "de" })).get("locked")).toBeNull();
-    expect(filtered(DEFAULT_QUERY)).toBe(false);
-    expect(filtered({ ...DEFAULT_QUERY, showPrivate: false })).toBe(true);
+  it("Public never asks for locked rows; Private asks for them alone", () => {
+    for (const q of [DEFAULT_QUERY, { ...DEFAULT_QUERY, free: false }, { ...DEFAULT_QUERY, sort: "newest" as const }]) {
+      expect(new URLSearchParams(queryString(q)).get("locked")).toBeNull();
+      expect(new URLSearchParams(queryString(q)).get("only")).toBeNull();
+    }
+    expect(privateQueryString(0)).toBe("locked=1&only=locked");
+    expect(privateQueryString(20)).toBe("locked=1&only=locked&page=20");
   });
 
-  it("keeps the locked cards a query can show", () => {
-    expect(visibleLocked(rows, DEFAULT_QUERY).map((l) => l.lid)).toEqual([LID]);
-    expect(visibleLocked(rows, { ...DEFAULT_QUERY, free: false })).toHaveLength(2);
-    expect(visibleLocked(rows, { ...DEFAULT_QUERY, showPrivate: false })).toEqual([]);
-    // A locked card says nothing of watching, language, region or the host's connection.
-    for (const q of [{ watch: true }, { lang: "en" }, { near: true }, { open: true }]) expect(visibleLocked(rows, { ...DEFAULT_QUERY, ...q })).toEqual([]);
-  });
-
-  it("leaves out a friend's room, which shows in full in the friends group", () => {
+  it("show every locked card but a friend's, whatever the Public tab's filters", () => {
+    expect(visibleLocked(rows).map((l) => l.lid)).toEqual([LID, "F".repeat(16)]);
+    expect(visibleLocked(rows, new Set([LID])).map((l) => l.lid)).toEqual(["F".repeat(16)]);
+    // The lids come from the friends lookup: a friend's room shows in full in the friends group.
     const st = readStatus({ rooms: { [ROOM]: { listed: false, slots: [1, 4], proto: 2, lid: LID }, ["S".repeat(22)]: { slots: [1, 4], lid: "bad" } } });
     expect(st.rooms[ROOM].lid).toBe(LID);
     expect(st.rooms["S".repeat(22)].lid).toBeNull();
-    const lids = friendLids(st);
-    expect([...lids]).toEqual([LID]);
-    expect(visibleLocked(rows, { ...DEFAULT_QUERY, free: false }, lids).map((l) => l.lid)).toEqual(["F".repeat(16)]);
+    expect(visibleLocked(rows, friendLids(st)).map((l) => l.lid)).toEqual(["F".repeat(16)]);
+  });
+
+  it("count the private games from the hub's total, or from the rows of an older hub", () => {
+    const l = readRoomList({ rooms: [{ lid: LID, locked: true, slots: [1, 4] }], private: { rooms: 12, players: 31 } });
+    expect(l.private).toEqual({ rooms: 12, players: 31 });
+    expect(privateSummary(l, l.locked)).toEqual({ rooms: 12, players: 31 });
+    // A hub before the count: what the tab has read.
+    const old = readRoomList({ rooms: [{ room: ROOM, name: "Couch chaos", proto: 2, slots: [1, 4] }, ...rows.map((r) => ({ lid: r.lid, locked: true, slots: [r.inRoom, r.size] }))] });
+    expect(old.private).toBeNull();
+    expect(privateSummary(old, old.locked)).toEqual({ rooms: 2, players: 5 });
+    expect(privateSummary(null, [])).toEqual({ rooms: 0, players: 0 });
+    // Nothing that is not two counts.
+    for (const bad of [{ rooms: "3", players: 1 }, { rooms: 3 }, [3, 1], 7, null]) expect(readRoomList({ rooms: [], private: bad }).private).toBeNull();
+    expect(readRoomList({ rooms: [], private: { rooms: -2.5, players: 4.9 } }).private).toEqual({ rooms: 0, players: 4 });
+  });
+
+  it("say it in one line, one and many", () => {
+    expect(privateSummaryText(tr, { rooms: 3, players: 7 })).toBe("3 private games running now · 7 players");
+    expect(privateSummaryText(tr, { rooms: 1, players: 1 })).toBe("1 private game running now · 1 player");
+    expect(privateSummaryText(tr, { rooms: 0, players: 0 })).toBe("0 private games running now · 0 players");
+  });
+
+  it("remember the tab on this device, Public by default and when storage fails", () => {
+    const store = installWindowStub();
+    try {
+      expect(savedRoomsTab()).toBe("public");
+      saveRoomsTab("private");
+      expect(savedRoomsTab()).toBe("private");
+      expect(store.getItem("ps5upload.rooms.tab")).toBe("private");
+      store.setItem("ps5upload.rooms.tab", "nonsense");
+      expect(savedRoomsTab()).toBe("public");
+      // Storage that throws (a private window, blocked site data): Public, and no throw.
+      const boom = () => {
+        throw new Error("blocked");
+      };
+      vi.stubGlobal("window", { localStorage: { ...memoryStorage(), getItem: boom, setItem: boom } });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect(savedRoomsTab()).toBe("public");
+      expect(() => saveRoomsTab("private")).not.toThrow();
+      warn.mockRestore();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("the Public tab's filters", () => {
+  it("count what is on, for Filters on (N)", () => {
+    expect(filterCount(DEFAULT_QUERY)).toBe(0);
+    expect(0 < filterCount(DEFAULT_QUERY)).toBe(false);
+    expect(filterCount({ ...DEFAULT_QUERY, near: true })).toBe(1);
+    expect(filterCount({ ...DEFAULT_QUERY, near: true, nopw: true, lang: "de", game: " astro ", free: false, watch: true, open: true })).toBe(7);
+    // A blank search and the version filter (on by default) are no filter.
+    expect(filterCount({ ...DEFAULT_QUERY, game: "   ", compatible: false })).toBe(0);
+  });
+
+  it("Close to you sends the same near=1 as before, so the hub's meaning holds for every app", () => {
+    expect(new URLSearchParams(queryString({ ...DEFAULT_QUERY, near: true })).get("near")).toBe("1");
+    expect(new URLSearchParams(queryString(DEFAULT_QUERY)).get("near")).toBeNull();
+  });
+
+  it("Close to you keeps the same region and neighbours (about 70 ms or less), nothing farther", () => {
+    const card = (region: Region) => ({ game: null, inRoom: 1, size: 4, pw: false, lang: null, region, proto: 2 });
+    const q = { ...DEFAULT_QUERY, near: true };
+    expect(matchesFilters(card("eu-west"), q, "eu-west")).toBe(true);
+    expect(matchesFilters(card("eu-east"), q, "eu-west")).toBe(true);
+    expect(regionEstMs("eu-west", "eu-east")).toBeLessThanOrEqual(70);
+    expect(matchesFilters(card("na-east"), q, "eu-west")).toBe(false);
+    expect(regionEstMs("eu-west", "na-east")).toBeGreaterThan(70);
   });
 });
 
