@@ -245,6 +245,22 @@ jobs:
           scripts/play-app-ci.sh build payload/play
           ls -la payload/play
 
+      # The same app folder as a PS5 package (PS5Upload-Play-FAKE99261-<v>.pkg) for consoles that
+      # install fake packages: the engine's package builder (ps5upload-fpkg, bin app-pkg) packs it
+      # with its blocks stored, reads it back, and checks the title id, version and files.
+      - name: Setup Rust (PS5Upload Play package)
+        if: steps.play.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - name: Build PS5Upload Play package
+        if: steps.play.outputs.present == 'true'
+        timeout-minutes: 20
+        run: |
+          scripts/play-app-ci.sh pkg payload/play
+          ls -la payload/play
+
       - name: Upload payload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -255,6 +271,7 @@ jobs:
             payload/installer/ps5upload-installer.elf
             payload/installer/ps5upload-installer.elf.gz
             payload/play/*.zip
+            payload/play/*.pkg
           if-no-files-found: error
 
   # No `needs: build-payload`: setup (checkout, Node, Rust, npm ci, apt) runs while the payload
@@ -1338,6 +1355,11 @@ jobs:
           for f in artifacts/ps5upload-payload/play/PS5Upload-Play-FAKE99261-*.zip; do
             cp -v "$f" "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.zip"
           done
+          # Its PS5 package build, for consoles that install fake packages.
+          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-FAKE99261-*.pkg; do
+            [ -f "$f" ] || continue
+            cp -v "$f" "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg"
+          done
           if [ -f artifacts/ps5upload-android/PS5Upload-android.apk ]; then
             cp -v artifacts/ps5upload-android/PS5Upload-android.apk \
               "release/PS5Upload-${TAG_VERSION}-android.apk"
@@ -1401,6 +1423,12 @@ jobs:
           # reads the same rule from the tag).
           if [ -f apps/play/Makefile ] && [ ! -s "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.zip" ]; then
             echo "::error::release asset missing or empty: PS5Upload-Play-FAKE99261-${TAG_VERSION}.zip"
+            missing=$((missing + 1))
+          fi
+          # Its package too, once apps/play/Makefile has the pkg target (verify-release.sh: same rule).
+          if [ -f apps/play/Makefile ] && grep -q '^pkg:' apps/play/Makefile \
+            && [ ! -s "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg" ]; then
+            echo "::error::release asset missing or empty: PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg"
             missing=$((missing + 1))
           fi
           if [ "$missing" -gt 0 ]; then

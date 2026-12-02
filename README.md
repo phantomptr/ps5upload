@@ -113,7 +113,9 @@
   DualSense mic), several controllers on one PS5 if they like; on your own PS5 it runs your room
   from the couch (who's asking, who's playing, the invite QR code). Install it from ProsperoStore,
   or from PS5Upload (Settings › This PS5, the Play Room screen, or Minion on the PS5), which also
-  updates and removes it. It pairs with PS5Upload by itself when the helper runs.
+  updates and removes it. It pairs with PS5Upload by itself when the helper runs. Each release
+  also has it as a PS5 package (`PS5Upload-Play-FAKE99261-<version>.pkg`) for consoles that install
+  fake packages; ProsperoStore and PS5Upload's own install stay the main way.
   - **Go live** to YouTube, Twitch, Kick, Facebook or any RTMP/SRT server, several at once,
     straight from Play (desktop apps and the web UI), or add the stream to **OBS** for your own
     scenes and overlays.
