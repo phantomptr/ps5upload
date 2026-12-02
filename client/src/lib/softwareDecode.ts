@@ -7,7 +7,7 @@
 import { gstDecoderFor, type GstProbe } from "./linuxGraphics";
 
 /** "software": the probe or the frames say the processor decodes a 1080p-or-larger picture.
- *  "slow": decoding takes longer than a frame lasts. */
+ *  "slow": decoding takes longer than a frame lasts, and nothing says the graphics card does it. */
 export type SoftwareDecode = "software" | "slow";
 
 /** Stats ticks (1 s each) in a row with decode p95 over the frame budget before it counts. */
@@ -38,6 +38,12 @@ export function softwareDecodeReason(f: {
   // I420 is what GStreamer's software decoders give; a graphics card's VA decoder gives NV12.
   const softwareSeen = f.hardware === false || f.frameFormat === "I420";
   if (softwareSeen && f.height >= TALL) return "software";
+  // The graphics card decodes (its decoder picked, NV12 frames): a long decode time is not the
+  // processor. WebKitGTK's decode time runs from decode() to the frame reaching the page, so it
+  // holds the decoder's own pipeline (~150 ms at 720p on #996's RX 560, a smooth stream with no
+  // frame skipped) and any wait for the page. The note telling such a player to install
+  // the graphics card's decoding was wrong (#996).
+  if (f.hardware === true && f.frameFormat === "NV12") return null;
   if (f.slowTicks >= SLOW_DECODE_TICKS) return "slow";
   return null;
 }
@@ -78,6 +84,13 @@ export interface DecodeFacts {
   frame_budget_ms: number;
   /** Why the "decoding on the processor" note was shown, null when it was not. */
   software_note: SoftwareDecode | null;
+  /** The page's time drawing each frame, ms, over the last frames (#996: in the Linux app a
+   *  1080p frame drawn as a frame is converted to RGB on the processor). Absent in older reports. */
+  draw_p50?: number | null;
+  draw_p95?: number | null;
+  /** Linux app: decoded frames a newer one replaced before the next animation frame drew them
+   *  (never on screen; remotePlayStream.ts NewestFrame). */
+  frames_superseded?: number | null;
 }
 
 /** The probe's side of `DecodeFacts`. */

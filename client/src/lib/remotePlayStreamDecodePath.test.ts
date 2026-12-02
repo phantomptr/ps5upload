@@ -54,6 +54,10 @@ function stream() {
     noteVideoPath(cfg: VideoDecoderConfig): void;
     noteFrameFormat(f: string): void;
     watchSoftwareDecode(d: { p50: number; p95: number } | null): string | null;
+    drawOnTick: boolean;
+    newest: { put(f: { close(): void }): boolean };
+    drawNewest(): void;
+    drawFrame(f: { close(): void }): void;
   };
   inner.diag = { set: (f: Record<string, unknown>) => sets.push(f), event: () => true, fallback() {}, end() {} };
   const path = () => sets.filter((f) => "video_path" in f).slice(-1)[0]?.video_path;
@@ -103,6 +107,35 @@ describe("the report's video_path follows the decoder that really runs (#996)", 
     expect(inner.decodeFacts).toMatchObject({ decode_p50: 9, decode_p95: 12.3, software_note: "software" });
     // Kept, not raised again.
     expect(inner.watchSoftwareDecode({ p50: 9, p95: 12 })).toBe("software");
+  });
+
+  it("draws only the newest frame and keeps the draw time for the report (#996)", async () => {
+    const { inner } = stream();
+    const c = cfg();
+    inner.lastVideoCfg = c;
+    inner.noteVideoPath(c);
+    await flush();
+    inner.drawOnTick = true;
+    const drawn: number[] = [];
+    const closed: number[] = [];
+    inner.drawFrame = (f) => {
+      drawn.push((f as unknown as { id: number }).id);
+      f.close();
+    };
+    const frame = (id: number) => ({ id, close: () => closed.push(id) });
+    // Three frames in one go (a held-up page): one draw, of the last.
+    inner.newest.put(frame(1));
+    inner.newest.put(frame(2));
+    inner.newest.put(frame(3));
+    inner.drawNewest();
+    inner.drawNewest();
+    expect(drawn).toEqual([3]);
+    expect(closed).toEqual([1, 2, 3]);
+    inner.decoded = 100;
+    inner.frameH = 720;
+    inner.watchSoftwareDecode({ p50: 5, p95: 8 });
+    expect(inner.decodeFacts).toMatchObject({ frames_superseded: 2 });
+    expect(typeof inner.decodeFacts?.draw_p50).toBe("number");
   });
 
   it("says nothing where the probe has no answer (outside the Linux app)", () => {
