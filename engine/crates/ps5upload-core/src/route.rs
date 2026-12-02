@@ -135,6 +135,49 @@ pub fn link_of(host: &str, dialed: &str) -> Option<Link> {
     })
 }
 
+type ChangeHook = Arc<dyn Fn(&str) + Send + Sync>;
+static ON_CHANGE: RwLock<Vec<ChangeHook>> = RwLock::new(Vec::new());
+
+/// Told (with the console's host, no port) each time the router starts sending a console
+/// another way: home to Tailscale or back. What a connection remembered about the old way (the
+/// AVA1 pool's "it does not answer", a session dialled there) is let go then (#1055).
+pub fn on_change(f: impl Fn(&str) + Send + Sync + 'static) {
+    ON_CHANGE
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::new(f));
+}
+
+/// The router sends `host` another way now: tells every [`on_change`] listener.
+pub fn changed(host: &str) {
+    let hooks = ON_CHANGE.read().unwrap_or_else(|e| e.into_inner()).clone();
+    for f in hooks {
+        f(host);
+    }
+}
+
+/// Which way a connection to `host` that dialled `dialed` ("ip:port") went, for a log line: the
+/// home network, the console's USB adapter, or Tailscale (this app's own node, or the Tailscale
+/// app). Addresses only, never names or keys.
+pub fn way(host: &str, dialed: &str) -> &'static str {
+    let to = dialed.parse::<SocketAddr>().ok();
+    let own = host.parse::<std::net::IpAddr>().ok();
+    if to.is_some_and(|t| Some(t.ip()) == own) || to.is_none() {
+        return "the home network";
+    }
+    if link_of(host, dialed).is_some_and(|l| matches!(l, Link::Usb { .. })) {
+        return "its USB adapter";
+    }
+    match via(host) {
+        Via::TailnetDirect { .. } => "Tailscale (this app's own, direct)",
+        Via::TailnetRelayed => "Tailscale (this app's own, relayed)",
+        Via::System => "Tailscale (the Tailscale app)",
+        // Routed, yet the router says home now: it changed its mind since the dial.
+        Via::Lan if to.is_some_and(|t| t.ip().is_loopback()) => "Tailscale (this app's own)",
+        Via::Lan => "another address",
+    }
+}
+
 /// `host:port` for a dial, through the router when it says so: the AVA1 pool's form.
 pub fn dial_str(addr: &str, port: u16) -> String {
     let host = crate::events::console_host(addr);
@@ -232,6 +275,32 @@ pub(crate) mod tests {
             Some(Link::Console)
         );
         assert!(!via("192.0.2.252").is_tailnet());
+    }
+
+    #[test]
+    fn the_log_names_the_way_each_connection_went() {
+        install(Arc::new(Fake));
+        assert_eq!(
+            way("192.0.2.250", "127.0.0.1:41000"),
+            "Tailscale (this app's own, relayed)"
+        );
+        assert_eq!(way("192.0.2.250", "192.0.2.250:9120"), "the home network");
+        assert_eq!(way("192.0.2.252", "198.51.100.9:9120"), "its USB adapter");
+        assert_eq!(way("192.0.2.251", "192.0.2.251:9120"), "the home network");
+    }
+
+    #[test]
+    fn a_way_change_reaches_every_listener() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEEN: AtomicUsize = AtomicUsize::new(0);
+        on_change(|h| {
+            if h == "192.0.2.240" {
+                SEEN.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        changed("192.0.2.240");
+        changed("192.0.2.241");
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1);
     }
 
     #[test]

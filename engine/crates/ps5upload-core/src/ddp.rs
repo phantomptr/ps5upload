@@ -104,7 +104,15 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     let bare = host.split(':').next().unwrap_or(host);
     let routed = crate::route::dial(bare, DDP_PORT, true);
     let addr = match routed {
-        Some(a) => a,
+        Some(a) => {
+            crate::clog!(
+                Debug,
+                "rp",
+                "ddp: {bare}: asking through {} at {a}",
+                crate::route::way(bare, &a.to_string())
+            );
+            a
+        }
         None => resolve(host, DDP_PORT)?,
     };
     let t0 = std::time::Instant::now();
@@ -137,8 +145,9 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     }
 }
 
-/// [`probe`] at one address.
-fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
+/// [`probe`] at one address, as it is (no routing): a local mapping of the engine's tailnet
+/// node, for the Connection check.
+pub fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
     let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
     let sockets = send_every_way(pkt.as_bytes(), addr, true);
     if sockets.is_empty() {
@@ -380,6 +389,12 @@ pub fn standby_probe(host: &str, budget: Duration, sends: u32) -> Option<u16> {
 }
 
 fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> {
+    // A console reached through Tailscale is asked there (#1055): its home address says nothing
+    // away from home, and "no answer" there read as "off or on another network".
+    let bare = host.split(':').next().unwrap_or(host);
+    if let Some(away) = crate::route::dial(bare, DDP_PORT, true) {
+        return probe_at(away, budget).ok().map(|s| s.code);
+    }
     let addr = resolve(host, DDP_PORT).ok()?;
 
     let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
@@ -580,6 +595,28 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         // A console the router has no other way to: the home error, as before.
         let e = probe("192.0.2.247", Duration::from_millis(300)).unwrap_err();
         assert!(!format!("{e:#}").contains("Tailscale"), "{e:#}");
+    }
+
+    /// #1055: after a failed connection the AVA1 pool asks DDP whether the console rests. A
+    /// console the router sends through Tailscale is asked there, not at its home address.
+    #[test]
+    fn the_standby_probe_goes_the_way_the_router_says() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let away = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 512];
+            let (_, from) = console.recv_from(&mut b).unwrap();
+            console
+                .send_to(b"HTTP/1.1 620 Server Standby\nhost-type:PS5\n", from)
+                .unwrap();
+        });
+        crate::route::tests::away_after_home_fails("192.0.2.245", away);
+        assert!(crate::route::home_failed("192.0.2.245", "test"));
+        assert_eq!(
+            standby_probe("192.0.2.245", Duration::from_millis(800), 2),
+            Some(CODE_STANDBY)
+        );
+        t.join().unwrap();
     }
 
     /// One lost datagram: the first SRCH gets no answer, the next does.

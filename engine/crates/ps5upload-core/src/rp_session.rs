@@ -63,9 +63,23 @@ use crate::rp_regist::{generate_iv, resolve, split_http};
 fn session_addr(host: &str) -> Result<std::net::SocketAddr> {
     let bare = host.split(':').next().unwrap_or(host);
     match crate::route::dial(bare, SESSION_PORT, false) {
-        Some(a) => Ok(a),
+        Some(a) => {
+            crate::clog!(
+                Debug,
+                "rp",
+                "rp session: {bare}:{SESSION_PORT} through {} at {a}",
+                crate::route::way(bare, &a.to_string())
+            );
+            Ok(a)
+        }
         None => resolve(host, SESSION_PORT),
     }
+}
+
+/// Test seam: [`session_addr`].
+#[cfg(test)]
+pub(crate) fn session_addr_for_tests(host: &str) -> Result<std::net::SocketAddr> {
+    session_addr(host)
 }
 
 /// Session init closed with no reply: the console does this while its Remote Play is in use, by
