@@ -10,8 +10,9 @@
 // whose DualSense audio is still set to stereo), they are turned into rumble as chiaki-ng
 // does, so the pad still vibrates. Games may still send plain rumble in this mode (#1009): the
 // app writes it to the pad over HID too (`rumble`), since the page's own vibration cannot reach a
-// pad the app holds open. Browsers and the phone apps never start DualSense mode: nothing
-// changes for them.
+// pad the app holds open. A stream started without DualSense mode does the same (`PadRumble`),
+// so a DualSense found only after the start still vibrates; its triggers and haptics need a new
+// start. Browsers and the phone apps never start DualSense mode: nothing changes for them.
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -194,14 +195,60 @@ export class HapticsRumble {
   }
 }
 
-/** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
- *  stream's own rumble path, which honours Settings › Controller vibration). */
 /** How often a held rumble level is renewed: well inside the app's 5 s hold. */
 const RUMBLE_RENEW_MS = 1000;
 
+/**
+ * The console's rumble, written to a DualSense by the app over HID (#1009). A DualSense-mode
+ * stream has one inside its [`DualSenseEffects`]; every other stream in the desktop app has one
+ * of its own, so a DualSense the app's reader opens after the start (plugged in, switched on or
+ * woken late) still vibrates without a new start: the browser's own vibration cannot reach a pad
+ * the app holds open, and the Windows web view never vibrates one. With no DualSense open the
+ * app answers false and the page plays the level another way; the next level goes to a pad that
+ * has shown up since. Nothing is latched for the session.
+ */
+export class PadRumble {
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  /** True: a DualSense open in the app took the level; false: play it another way. */
+  async rumble(strong: number, weak: number): Promise<boolean> {
+    // Not logged: many a second.
+    const level = (v: number) => Math.max(0, Math.min(255, Math.round(v) || 0));
+    const [s, w] = [level(strong), level(weak)];
+    this.keep(s, w);
+    return this.send(s, w);
+  }
+
+  private async send(strong: number, weak: number): Promise<boolean> {
+    try {
+      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong, weak })) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A game can hold one rumble level for many seconds without sending it again, while the app
+   *  stops a level nothing renewed for RUMBLE_HOLD (5 s) so a page that died mid-rumble cannot
+   *  leave the motors running. While a level is on, the live page renews it every second. */
+  private keep(strong: number, weak: number): void {
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.timer = undefined;
+    if (strong === 0 && weak === 0) return;
+    this.timer = setInterval(() => void this.send(strong, weak), RUMBLE_RENEW_MS);
+  }
+
+  /** The stream ended: no more renewals, and the app lets the pad go (motors stopped). */
+  stop(): void {
+    this.keep(0, 0);
+    void invoke("pad_dualsense_reset").catch(() => {});
+  }
+}
+
+/** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
+ *  stream's own rumble path, which honours Settings › Controller vibration). */
 export class DualSenseEffects implements DualSenseSink {
   private native: boolean;
-  private rumbleTimer: ReturnType<typeof setInterval> | undefined;
+  private pad = new PadRumble();
   private fallback = new HapticsRumble();
   private hapticsOff = false;
 
@@ -237,36 +284,13 @@ export class DualSenseEffects implements DualSenseSink {
     if (level !== null) this.vibrate(level, level);
   }
 
-  async rumble(strong: number, weak: number): Promise<boolean> {
-    // Not logged: many a second. The page's own vibration cannot reach a pad the app has open.
-    const level = (v: number) => Math.max(0, Math.min(255, Math.round(v) || 0));
-    const [s, w] = [level(strong), level(weak)];
-    this.keepRumble(s, w);
-    return this.sendRumble(s, w);
+  rumble(strong: number, weak: number): Promise<boolean> {
+    return this.pad.rumble(strong, weak);
   }
 
-  private async sendRumble(strong: number, weak: number): Promise<boolean> {
-    try {
-      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong, weak })) === true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** A game can hold one rumble level for many seconds without sending it again, while the app
-   *  stops a level nothing renewed for RUMBLE_HOLD (5 s) so a page that died mid-rumble cannot
-   *  leave the motors running. While a level is on, the live page renews it every second. */
-  private keepRumble(strong: number, weak: number): void {
-    if (this.rumbleTimer !== undefined) clearInterval(this.rumbleTimer);
-    this.rumbleTimer = undefined;
-    if (strong === 0 && weak === 0) return;
-    this.rumbleTimer = setInterval(() => void this.sendRumble(strong, weak), RUMBLE_RENEW_MS);
-  }
-
-  /** The stream ended: triggers off, the pad's audio closed. */
+  /** The stream ended: rumble and triggers off, the pad's audio closed. */
   stop(): void {
-    this.keepRumble(0, 0);
-    void invoke("pad_dualsense_reset").catch(() => {});
+    this.pad.stop();
     void invoke("pad_haptics_set", { on: false }).catch(() => {});
   }
 }

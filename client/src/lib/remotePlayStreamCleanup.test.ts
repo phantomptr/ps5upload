@@ -477,6 +477,44 @@ describe("RemotePlayStream at its end", () => {
     await flush();
   });
 
+  // #1009 (Windows): the session began with no DualSense (so no DualSense mode), the pad showed
+  // up a minute later, the web view gave it no vibration, and 8405 rumble levels went nowhere.
+  it("#1009: without DualSense mode, rumble reaches a DualSense the app opened after the start", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const mute = { id: "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)", vibrationActuator: null } as unknown as Gamepad;
+    let pads: (Gamepad | null)[] = [];
+    // The app's writer: no DualSense open yet, then one opened.
+    let open = false;
+    const padRumble = { rumble: vi.fn(async () => open) };
+    const a = await opened({ ...options(), padRumble, gamepads: () => pads, padStats: async () => ({}) });
+    // Not DualSense mode: the console is not told the pad is one.
+    expect("dualsense" in JSON.parse(a.ws.sent[0] as string)).toBe(false);
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [200, 0] }) });
+    await flush();
+    // The pad shows up: the browser sees it with no motors, the app opens it.
+    pads = [mute];
+    open = true;
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [150, 30] }) });
+    await flush();
+    expect(padRumble.rumble).toHaveBeenCalledWith(150, 30);
+    // The pad goes away again: back to "nowhere", not latched either way.
+    open = false;
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [100, 0] }) });
+    await flush();
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    expect(all[all.length - 1]?.pad_feedback).toMatchObject({
+      dualsense: false,
+      rumble_received: 3,
+      rumble_played: 1,
+      rumble_hid: 1,
+      rumble_browser: 0,
+      rumble_none: 2,
+    });
+  });
+
   it("records a session without DualSense mode, and rumble held back by vibration being off", async () => {
     const { rpClientSessions } = await import("./rpClientSessions");
     const a = await opened({ ...options(), gamepads: () => [], rumble: () => false });

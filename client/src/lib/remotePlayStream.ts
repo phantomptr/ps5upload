@@ -1091,6 +1091,10 @@ export interface StreamOptions {
   /** A DualSense is attached (desktop app): start the session in DualSense mode and hand its
    *  trigger effects and haptics here (lib/dualSense.ts). Absent, the session is as before. */
   dualSense?: DualSenseSink;
+  /** The desktop app's HID rumble writer for a session without DualSense mode (#1009,
+   *  lib/dualSense.ts `PadRumble`): tried first for each rumble level, so a DualSense the app
+   *  opens after the start vibrates; when it takes none the browser's vibration plays it. */
+  padRumble?: Pick<DualSenseSink, "rumble">;
   /** Picture tools to start with (rpPicture.ts). */
   picture?: PictureTools;
   /** "software": never the hardware decoder; "mse": the system's media player from the start,
@@ -2726,7 +2730,7 @@ export class RemotePlayStream {
       this.feedback.rumble_pads = seen.pads;
       this.feedback.rumble_actuators = seen.actuators;
     }
-    void sendRumble(this.o.dualSense, pads, strong, weak).then((path) => {
+    void sendRumble(this.o.dualSense ?? this.o.padRumble, pads, strong, weak).then((path) => {
       if (counted) {
         this.feedback[`rumble_${path}`]++;
         if (path !== "none") this.feedback.rumble_played++;

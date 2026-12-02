@@ -5,7 +5,7 @@ const logged = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => raw(...a) }));
 vi.mock("./invokeLogged", () => ({ invoke: (...a: unknown[]) => logged(...a) }));
 
-const { DualSenseEffects, HapticsRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
+const { DualSenseEffects, HapticsRumble, PadRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
 
 /** A 10 ms haptics frame (30 stereo samples) at one level on both sides. */
 function frame(l: number, r = l): Uint8Array {
@@ -128,6 +128,47 @@ describe("DualSenseEffects", () => {
       expect(raw.mock.calls.length).toBe(after);
       await fx.rumble(50, 50);
       fx.stop();
+      const stopped = raw.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw.mock.calls.length).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// #1009: a stream started before the DualSense was there has no DualSense mode, and its rumble
+// still goes to the pad once the app opens it.
+describe("PadRumble", () => {
+  it("takes no answer as final: refused while no pad is open, taken once one is, refused again when it goes", async () => {
+    const pad = new PadRumble();
+    raw.mockResolvedValue(false);
+    await expect(pad.rumble(200, 0)).resolves.toBe(false);
+    raw.mockResolvedValue(true);
+    await expect(pad.rumble(150, 30)).resolves.toBe(true);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_rumble", { strong: 150, weak: 30 });
+    raw.mockResolvedValue(false);
+    await expect(pad.rumble(100, 0)).resolves.toBe(false);
+    raw.mockRejectedValue(new Error("no such command"));
+    await expect(pad.rumble(10, 10)).resolves.toBe(false);
+    pad.stop();
+  });
+
+  it("renews a held level, so a pad opened while it is held gets it, and stops at the end", async () => {
+    vi.useFakeTimers();
+    try {
+      const pad = new PadRumble();
+      raw.mockResolvedValue(false);
+      await expect(pad.rumble(120, 40)).resolves.toBe(false);
+      // The pad is opened while the game holds the level: the next renewal reaches it.
+      raw.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(raw).toHaveBeenCalledTimes(2);
+      expect(raw).toHaveBeenLastCalledWith("pad_dualsense_rumble", { strong: 120, weak: 40 });
+      pad.stop();
+      expect(logged).toHaveBeenCalledWith("pad_dualsense_reset");
+      // Not the DualSense-mode end: the pad's audio is not touched.
+      expect(logged).not.toHaveBeenCalledWith("pad_haptics_set", expect.anything());
       const stopped = raw.mock.calls.length;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(raw.mock.calls.length).toBe(stopped);
