@@ -27,4 +27,20 @@ describe("the note that the picture is decoded on the processor (#996)", () => {
   it("sits under the stream's bar when it shows", () => {
     expect(html(true)).toContain("top-16");
   });
+
+  it("points to the app's own switch when hardware decoding is off there, not to installing", () => {
+    const off = (afterCrash: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <SoftwareDecodeNote reason="software" low={false} hardwareOff afterCrash={afterCrash} />
+        </MemoryRouter>,
+      );
+    const out = off(false);
+    expect(out).toContain('data-hardware-off="1"');
+    expect(out).toContain("Hardware video decoding is off in Settings › Window › Graphics");
+    expect(out).toContain('data-testid="rp-software-decode-settings"');
+    expect(out).not.toContain("Install your graphics card");
+    expect(out).not.toContain('data-testid="rp-software-decode-faq"');
+    expect(off(true)).toContain("turned off after Play crashed once");
+  });
 });

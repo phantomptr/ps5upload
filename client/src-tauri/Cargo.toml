@@ -173,6 +173,9 @@ tokio = { version = "1", features = ["signal"] }
 # Linux: the WebKitGTK version this process runs with (linux_gpu.rs). Already in the tree
 # through wry.
 webkit2gtk-sys = "2"
+# Linux: reload the page when the window's web process dies (linux_webview.rs). Already in the
+# tree through wry (which turns on v2_40); v2_20 is the signal's own minimum.
+webkit2gtk = { version = "2", features = ["v2_20"] }
 
 [dev-dependencies]
 # Matches the asset protocol's scope patterns the way Tauri does (asset_scope_tests in lib.rs).

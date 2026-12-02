@@ -84,6 +84,7 @@ import { fitName, PlayMenu, VolumeSlider } from "./PlayMenu";
 import { rpBrowserAdvice } from "./browserAdvice";
 import { InsecurePageHint } from "./InsecurePageHint";
 import { SoftwareDecodeNote } from "./SoftwareDecodeNote";
+import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/videoDecoderGuard";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
@@ -1461,7 +1462,12 @@ export function StreamPanel({
           )}
           {/* The Linux app decodes the picture on the processor where it can stutter (#996). */}
           {playing && stats?.softwareDecode && !settingsOpen && !pip && (
-            <SoftwareDecodeNote reason={stats.softwareDecode} low={showBar && !compact} />
+            <SoftwareDecodeNote
+              reason={stats.softwareDecode}
+              low={showBar && !compact}
+              hardwareOff={linuxSoftwareVideo()}
+              afterCrash={linuxSoftwareVideoAfterCrash()}
+            />
           )}
           {playing && kbm.pointerHeld && prefs.kbmChip && !settingsOpen && !pip && !kbm.hint && (
             <KbmReleaseChip low={showBar && !compact} />

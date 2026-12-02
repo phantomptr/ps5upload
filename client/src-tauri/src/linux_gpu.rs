@@ -182,12 +182,25 @@ pub fn config_file(
 // Graphics), and `video-starting`, which the page writes just before it asks
 // WebKit for a decoder and removes once a picture came (or the stream ended).
 // Found at startup, the last run died while a decoder was being made: this
-// launch decodes in software, saves that, and the page says so once.
+// launch decodes in software and the page says so once. Saved for the next
+// launches too, unless the graphics card's decoder has given a picture on this
+// computer since the last such crash (`video-hw-seen`, written by the page):
+// then one crash is not enough to give the card up (#996: one crash on a card
+// that had decoded fine all evening turned hardware decoding off for good).
+// A second crash before the card gives a picture again saves software.
 
 /// Software decoding saved on.
 pub const SOFTWARE_VIDEO_FILE: &str = "software-video";
 /// A decoder was being made when the app last ran.
 pub const VIDEO_STARTING_FILE: &str = "video-starting";
+/// The graphics card's decoder gave a picture on this computer since the last crash.
+pub const VIDEO_HW_SEEN_FILE: &str = "video-hw-seen";
+/// The window's web process died while a decoder was being made, this run: the start marker,
+/// moved aside (linux_webview.rs) so the reloaded page cannot clear it.
+pub const VIDEO_CRASHED_FILE: &str = "video-crashed";
+/// What the crash recovery writes into `software-video` (the setting writes "1"), so the page
+/// can say why hardware decoding is off.
+pub const SAVED_AFTER_CRASH: &str = "crash";
 /// Forces the choice for one launch: "1" software, "0" the graphics card.
 pub const SOFTWARE_VIDEO_ENV: &str = "PS5UPLOAD_SOFTWARE_VIDEO";
 /// GStreamer's per-element rank override.
@@ -226,21 +239,32 @@ impl VideoWhy {
 pub struct VideoDecision {
     pub software: bool,
     pub why: VideoWhy,
-    /// Software decoding is to be saved on (the crash recovery), and the page
-    /// tells the user once.
+    /// Software decoding because of a crash (the crash recovery): the page tells the
+    /// user once.
     pub recovered: bool,
+    /// ...and saved for the next launches (false: this launch only).
+    pub save: bool,
 }
 
 /// Software or hardware decoding for this launch. `env`: PS5UPLOAD_SOFTWARE_VIDEO
 /// (empty says nothing); `saved`: the setting; `safe`: Safe graphics mode;
-/// `crashed`: the start marker was left behind. The variable wins; a crash
+/// `crashed`: the start marker was left behind; `hw_seen`: the card's decoder
+/// gave a picture here since the last crash. The variable wins; a crash
 /// switches to software only when the card was in use, since otherwise there
-/// is nothing left to switch.
-pub fn video_decision(env: Option<&str>, saved: bool, safe: bool, crashed: bool) -> VideoDecision {
+/// is nothing left to switch, and saves that only when the card has not shown
+/// it works since the last one.
+pub fn video_decision(
+    env: Option<&str>,
+    saved: bool,
+    safe: bool,
+    crashed: bool,
+    hw_seen: bool,
+) -> VideoDecision {
     let d = |software, why| VideoDecision {
         software,
         why,
         recovered: false,
+        save: false,
     };
     match env {
         Some(v) if !v.is_empty() => return d(v != "0", VideoWhy::Variable),
@@ -257,6 +281,7 @@ pub fn video_decision(env: Option<&str>, saved: bool, safe: bool, crashed: bool)
             software: true,
             why: VideoWhy::Recovered,
             recovered: true,
+            save: !hw_seen,
         };
     }
     d(false, VideoWhy::Default)
@@ -337,9 +362,18 @@ pub struct LaunchGraphics {
     pub software_video: bool,
     /// ...because the last run crashed while starting a picture (say so once).
     pub video_recovered: bool,
+    /// ...for this launch only: the graphics card had given pictures here before.
+    pub video_recovered_once: bool,
+    /// Software decoding is saved on because of an earlier crash, not by the user.
+    pub software_video_after_crash: bool,
 }
 
 static LAUNCH: OnceLock<LaunchGraphics> = OnceLock::new();
+
+/// What this launch decided (the default before `apply`).
+pub fn launch() -> LaunchGraphics {
+    LAUNCH.get().copied().unwrap_or_default()
+}
 
 /// The page's flag (an init script on the main window): whether WebGL is read
 /// back each frame here, so Remote Play draws with the 2D canvas.
@@ -351,6 +385,8 @@ pub fn page_flag_script() -> String {
             "compositingOff": l.compositing_off,
             "softwareVideo": l.software_video,
             "videoRecovered": l.video_recovered,
+            "videoRecoveredOnce": l.video_recovered_once,
+            "softwareVideoAfterCrash": l.software_video_after_crash,
         })
     )
 }
@@ -378,7 +414,7 @@ pub fn apply() {
             done.push(format!("{key} left as set"));
         }
     }
-    let (software_video, video_recovered) = apply_video(safe);
+    let video = apply_video(safe);
     let env = |k: &str| std::env::var(k).ok();
     let launch = LaunchGraphics {
         compositing_off: var_disables(env("WEBKIT_DISABLE_COMPOSITING_MODE").as_deref()),
@@ -386,8 +422,10 @@ pub fn apply() {
         safe_mode: safe,
         current_stack: current_stack(session),
         set_by_app,
-        software_video,
-        video_recovered,
+        software_video: video.software,
+        video_recovered: video.recovered,
+        video_recovered_once: video.recovered_once,
+        software_video_after_crash: video.after_crash,
     };
     // In every log and bug report: what was read and what was decided.
     eprintln!(
@@ -416,34 +454,63 @@ pub fn apply() {
     let _ = LAUNCH.set(launch);
 }
 
+/// What `apply_video` decided, for the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct VideoLaunch {
+    software: bool,
+    recovered: bool,
+    recovered_once: bool,
+    after_crash: bool,
+}
+
+/// Whether a saved `software-video` file was written by the crash recovery.
+pub fn saved_after_crash(contents: Option<&str>) -> bool {
+    contents.is_some_and(|c| c.trim() == SAVED_AFTER_CRASH)
+}
+
 /// Decide software or hardware video decoding (before the webview exists) and
-/// set GST_PLUGIN_FEATURE_RANK for software. Returns (software, recovered).
+/// set GST_PLUGIN_FEATURE_RANK for software.
 /// Called on Linux only; compiled everywhere so every CI runner checks it.
-fn apply_video(safe: bool) -> (bool, bool) {
+fn apply_video(safe: bool) -> VideoLaunch {
     let path = user_config_file;
     let saved = path(SOFTWARE_VIDEO_FILE).is_some_and(|p| p.exists());
-    let marker = path(VIDEO_STARTING_FILE);
-    let age = marker
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok())
-        .map(|t| t.elapsed().map_or(0, |d| d.as_secs()));
-    let crashed = marker_means_crash(age);
-    if let Some(m) = marker.as_ref().filter(|_| age.is_some()) {
-        let _ = std::fs::remove_file(m);
+    // The start marker left by a run that died, or the one this app moved aside when its
+    // window's web process died while a decoder was being made.
+    let mut crashed = false;
+    for name in [VIDEO_STARTING_FILE, VIDEO_CRASHED_FILE] {
+        let marker = path(name);
+        let age = marker
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+            .map(|t| t.elapsed().map_or(0, |d| d.as_secs()));
+        crashed |= marker_means_crash(age);
+        if let Some(m) = marker.as_ref().filter(|_| age.is_some()) {
+            let _ = std::fs::remove_file(m);
+        }
     }
+    let hw_seen = path(VIDEO_HW_SEEN_FILE).is_some_and(|p| p.exists());
     let decision = video_decision(
         std::env::var(SOFTWARE_VIDEO_ENV).ok().as_deref(),
         saved,
         safe,
         crashed,
+        hw_seen,
     );
-    if decision.recovered {
+    if decision.recovered && decision.save {
         // Saved, so the next launches keep it until the user turns it back on.
-        if let Err(e) = set_flag_file(path(SOFTWARE_VIDEO_FILE), true) {
+        if let Err(e) = write_file(path(SOFTWARE_VIDEO_FILE), SAVED_AFTER_CRASH) {
             eprintln!("[linux] could not save software decoding: {e}");
         }
+    } else if decision.recovered {
+        // One crash forgiven: the next one before the card gives a picture again is saved.
+        let _ = set_flag_file(path(VIDEO_HW_SEEN_FILE), false);
     }
+    let after_crash = saved_after_crash(
+        path(SOFTWARE_VIDEO_FILE)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .as_deref(),
+    );
     let mut detail = String::new();
     if decision.software {
         let nodes: Vec<String> = std::fs::read_dir("/dev/dri")
@@ -462,6 +529,14 @@ fn apply_video(safe: bool) -> (bool, bool) {
             detail = format!("; added to your {GST_RANK_ENV}");
         }
     }
+    if decision.recovered && !decision.save {
+        detail.push_str(
+            "; this launch only: the graphics card had given pictures here since the last crash",
+        );
+    }
+    if decision.why == VideoWhy::Setting && after_crash {
+        detail.push_str("; saved after an earlier crash while the picture started");
+    }
     if crashed && !decision.recovered {
         detail.push_str("; the last Play crashed while starting the picture");
     }
@@ -474,7 +549,12 @@ fn apply_video(safe: bool) -> (bool, bool) {
         },
         decision.why.as_str(),
     );
-    (decision.software, decision.recovered)
+    VideoLaunch {
+        software: decision.software,
+        recovered: decision.recovered,
+        recovered_once: decision.recovered && !decision.save,
+        after_crash: decision.software && decision.why == VideoWhy::Setting && after_crash,
+    }
 }
 
 /// Settings › Graphics: what this launch uses, and the saved switch.
@@ -507,15 +587,22 @@ fn user_config_file(name: &str) -> Option<PathBuf> {
     )
 }
 
+/// Write a small file in the config folder (made if missing).
+fn write_file(path: Option<PathBuf>, contents: &str) -> Result<(), String> {
+    let path = path.ok_or("no home folder")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, format!("{contents}\n")).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Create (`on`) or remove a flag file.
 fn set_flag_file(path: Option<PathBuf>, on: bool) -> Result<(), String> {
-    let path = path.ok_or("no home folder")?;
     if on {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        std::fs::write(&path, b"1\n").map_err(|e| format!("{}: {e}", path.display()))?;
-    } else if let Err(e) = std::fs::remove_file(&path) {
+        return write_file(path, "1");
+    }
+    let path = path.ok_or("no home folder")?;
+    if let Err(e) = std::fs::remove_file(&path) {
         if e.kind() != std::io::ErrorKind::NotFound {
             return Err(format!("{}: {e}", path.display()));
         }
@@ -553,6 +640,35 @@ pub fn linux_video_starting(on: bool) -> Result<(), String> {
         return Ok(());
     }
     set_flag_file(user_config_file(VIDEO_STARTING_FILE), on)
+}
+
+/// The graphics card's decoder gave a picture (the page saw NV12 frames with hardware
+/// decoding on): one later crash while a picture starts then switches to software for one
+/// launch only. Nothing outside Linux; written once.
+#[tauri::command]
+pub fn linux_video_hardware_seen() -> Result<(), String> {
+    if !cfg!(target_os = "linux") {
+        return Ok(());
+    }
+    let path = user_config_file(VIDEO_HW_SEEN_FILE);
+    if path.as_ref().is_some_and(|p| p.exists()) {
+        return Ok(());
+    }
+    eprintln!("[linux] video decoding: the graphics card gave a picture");
+    set_flag_file(path, true)
+}
+
+/// The window's web process died: move the start marker aside when a decoder was being made,
+/// so the reloaded page cannot clear it and the next launch still sees the crash. True when it
+/// was there.
+pub fn keep_marker_after_web_process_died() -> bool {
+    let (Some(from), Some(to)) = (
+        user_config_file(VIDEO_STARTING_FILE),
+        user_config_file(VIDEO_CRASHED_FILE),
+    ) else {
+        return false;
+    };
+    from.exists() && std::fs::rename(&from, &to).is_ok()
 }
 
 /// Save Safe graphics mode on or off. Read at the next launch: the variables
@@ -1096,38 +1212,66 @@ mod tests {
 
     #[test]
     fn video_decoding_defaults_to_the_graphics_card() {
-        let d = video_decision(None, false, false, false);
+        let d = video_decision(None, false, false, false, false);
         assert!(!d.software);
         assert_eq!(d.why, VideoWhy::Default);
         assert!(!d.recovered);
         // An empty variable says nothing.
-        assert!(!video_decision(Some(""), false, false, false).software);
+        assert!(!video_decision(Some(""), false, false, false, false).software);
     }
 
     #[test]
     fn software_video_from_the_setting_or_safe_mode() {
-        let d = video_decision(None, true, false, false);
+        let d = video_decision(None, true, false, false, false);
         assert!(d.software && d.why == VideoWhy::Setting && !d.recovered);
-        let d = video_decision(None, false, true, false);
+        let d = video_decision(None, false, true, false, false);
         assert!(d.software && d.why == VideoWhy::SafeMode && !d.recovered);
     }
 
     #[test]
     fn a_crash_while_starting_the_picture_switches_to_software_once() {
-        let d = video_decision(None, false, false, true);
-        assert!(d.software && d.recovered);
+        let d = video_decision(None, false, false, true, false);
+        assert!(d.software && d.recovered && d.save);
         assert_eq!(d.why, VideoWhy::Recovered);
         // Already in software: nothing to switch, nothing to announce.
-        assert!(!video_decision(None, true, false, true).recovered);
-        assert!(!video_decision(None, false, true, true).recovered);
+        assert!(!video_decision(None, true, false, true, false).recovered);
+        assert!(!video_decision(None, false, true, true, false).recovered);
+    }
+
+    #[test]
+    fn one_crash_after_the_card_gave_pictures_is_for_this_launch_only() {
+        // #996: hardware decoding had worked all evening, then one crash while a picture
+        // started saved software for good. Now that crash costs one launch.
+        let d = video_decision(None, false, false, true, true);
+        assert!(d.software && d.recovered && !d.save);
+        assert_eq!(d.why, VideoWhy::Recovered);
+        // No crash: the card, whatever was seen.
+        let d = video_decision(None, false, false, false, true);
+        assert!(!d.software && !d.recovered && !d.save);
+        // The setting still wins over a forgiven crash.
+        let d = video_decision(None, true, false, true, true);
+        assert!(d.software && !d.recovered && d.why == VideoWhy::Setting);
+        // So does the variable.
+        let d = video_decision(Some("0"), false, false, true, true);
+        assert!(!d.software && !d.recovered);
+    }
+
+    #[test]
+    fn the_recovery_marks_its_own_save() {
+        assert!(saved_after_crash(Some("crash\n")));
+        assert!(saved_after_crash(Some("crash")));
+        // What the setting writes, an empty file and an unreadable one.
+        assert!(!saved_after_crash(Some("1\n")));
+        assert!(!saved_after_crash(Some("")));
+        assert!(!saved_after_crash(None));
     }
 
     #[test]
     fn the_variable_wins_both_ways() {
-        let d = video_decision(Some("1"), false, false, false);
+        let d = video_decision(Some("1"), false, false, false, false);
         assert!(d.software && d.why == VideoWhy::Variable);
         // "0": the graphics card, over the setting, safe mode and a crash.
-        let d = video_decision(Some("0"), true, true, true);
+        let d = video_decision(Some("0"), true, true, true, false);
         assert!(!d.software && !d.recovered && d.why == VideoWhy::Variable);
     }
 
@@ -1215,5 +1359,21 @@ mod tests {
         let s = page_flag_script();
         assert!(s.contains("\"softwareVideo\""), "{s}");
         assert!(s.contains("\"videoRecovered\""), "{s}");
+        assert!(s.contains("\"videoRecoveredOnce\""), "{s}");
+        assert!(s.contains("\"softwareVideoAfterCrash\""), "{s}");
+    }
+
+    #[test]
+    fn the_new_video_files_live_beside_the_marker() {
+        assert_eq!(
+            config_file(None, Some("/home/u"), VIDEO_HW_SEEN_FILE),
+            Some(PathBuf::from(
+                "/home/u/.config/com.phantomptr.ps5upload/video-hw-seen"
+            ))
+        );
+        assert_eq!(
+            config_file(Some("/x"), None, VIDEO_CRASHED_FILE),
+            Some(PathBuf::from("/x/com.phantomptr.ps5upload/video-crashed"))
+        );
     }
 }

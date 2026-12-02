@@ -3631,8 +3631,23 @@ graphics card.
   `mesa-va-drivers-freeworld` from RPM Fusion (Fedora's own `mesa-va-drivers` leaves H.264 and
   HEVC out), Intel `intel-media-driver`
 
-To check the driver itself, `vainfo` (package `libva-utils`) should list `VAProfileH264…` and
-`VAProfileHEVCMain` with `VAEntrypointVLD`. Restart the app after installing.
+To check the driver itself, `vainfo` (package `libva-utils`; on Debian, Ubuntu and Mint the
+package is called `vainfo`) should list `VAProfileH264…` and `VAProfileHEVCMain` with
+`VAEntrypointVLD`. Restart the app after installing.
+
+**Step by step on Ubuntu 24.04 / Linux Mint 22 with an AMD card** (an Intel card: replace
+`mesa-va-drivers` with `intel-media-va-driver`):
+1. `sudo apt install mesa-va-drivers gstreamer1.0-plugins-bad gstreamer1.0-tools vainfo`
+2. `vainfo` names the driver (`Mesa Gallium driver … radeonsi` for AMD) and lists
+   `VAProfileH264High : VAEntrypointVLD` and `VAProfileHEVCMain : VAEntrypointVLD`.
+3. `gst-inspect-1.0 vah264dec` and `gst-inspect-1.0 vah265dec` each print a page about the decoder
+   (from `gstreamer1.0-plugins-bad`). "No such element or plugin" means GStreamer's VA decoders
+   are missing or can't open the card. `gstreamer1.0-vaapi` (`vaapih264dec`) is not needed.
+4. In PS5Upload, Settings › Window › Graphics › **Hardware video decoding** must be on, then
+   restart the app.
+
+Both checks passing while Play still says the processor decodes means the app's own switch is off:
+the note over the picture then says so and opens Settings.
 
 **The `.zip` (AppImage).** Up to 13.0.7 its own copy of the graphics card's video library (libva)
 looked for drivers only where Ubuntu keeps them and could not load a driver made for a newer libva,
@@ -3643,7 +3658,18 @@ start it with `PS5UPLOAD_SYSTEM_LIBVA=0`.
 
 **Software on purpose.** Settings › Window › Graphics › Hardware video decoding off, Safe graphics
 mode, or a crash while the picture started (see "Pressing Play crashes the whole app on Linux")
-rank the graphics card's decoders out; the log line then shows `avdec_…`.
+rank the graphics card's decoders out; the log line then shows `avdec_…`. Since the release after 13.0.19, a crash
+while the picture starts on a computer whose graphics card has already shown pictures costs only
+that one launch: the next start uses the card again, and only a second crash in a row keeps it off
+(up to 13.0.19, one crash turned it off until you switched it back on). A bug report says
+`ranked_out_by_app: true` under `media.linux` when the app's own switch is why the card isn't used.
+
+**The window goes white during Play.** The window's page runs in a separate process
+(WebKitWebProcess); when it crashes or runs out of memory, the window used to stay white until the
+app was restarted. Since the release after 13.0.19 the app reloads the page by itself and writes why to its log
+("the window's web process ended: it crashed" or "it ran out of memory"). If it keeps happening,
+`journalctl --since "15 min ago" | grep -iE "webkit|ps5upload|oom|segfault"` right after shows
+the system's side; attach it with a bug report.
 
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a

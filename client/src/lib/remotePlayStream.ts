@@ -12,7 +12,7 @@ import { friendsRecentlyConfirmed } from "./friendsGuard";
 import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
 import { gstDecoderFor, gstHardwareFor, linuxCompositingOff, linuxVideoProbe } from "./linuxGraphics";
-import { decoderStarting, linuxSoftwareVideo, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
+import { decoderStarting, linuxSoftwareVideo, noteHardwarePicture, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
 import { isTauriEnv } from "./tauriEnv";
 import { HdrPresenter, hdrSupport, isHdrFrame, pickCodec, supportedHevcMain10, type CodecPref, type StreamCodec } from "./rpHdr";
 import type { MotionReading } from "./motion";
@@ -3379,6 +3379,9 @@ export class RemotePlayStream {
     const f = format || "opaque";
     if (f === this.frameFormat) return;
     this.frameFormat = f;
+    // The Linux app: NV12 is the graphics card at work, which the crash recovery takes into
+    // account (#996).
+    noteHardwarePicture(f);
     if (this.frameFormatChanges++ >= 8) return;
     this.diag?.set({ frame_format: f });
     // The Linux app: which GStreamer decoder WebKit really took, since it accepts prefer-hardware
