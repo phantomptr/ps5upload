@@ -5,7 +5,7 @@ import { useConfirm } from "../../../components/ConfirmDialog";
 import { PingBars } from "../../../components/PingBars";
 import { RoomsBrowserCore, type KnockInput } from "../../../components/RoomsBrowserCore";
 import { lastName, rememberName } from "../../../join/guestName";
-import { fetchStatus, hubGet, type RoomsSource, type StatusAnswer } from "../../../lib/room/hubRooms";
+import { fetchStatus, friendLids, hubGet, type RoomsSource, type StatusAnswer } from "../../../lib/room/hubRooms";
 import { ensureMyNet, myNetTier } from "../../../lib/room/myNet";
 import type { NetTier } from "../../../lib/room/netWhy";
 import { playedHosts } from "../../../lib/room/played";
@@ -87,6 +87,9 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
   const titles = useInstalledTitles(console_ || undefined);
   const owned = useMemo(() => new Set((titles ?? []).map((t) => t.titleId)), [titles]);
 
+  // Friends' rooms show in full above: their locked cards are left out of the list.
+  const [lids, setLids] = useState<ReadonlySet<string>>(() => new Set());
+
   const join = async (link: JoinLink, name: string) => {
     const clean = rememberName(name);
     if (!clean) return;
@@ -120,11 +123,12 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
         onCode={onCode}
         codeChip={false}
         myNet={myNet}
+        friendLids={lids}
         onCreate={onCreate}
         cover={(c) => (c.game?.id && console_ && owned.has(c.game.id) ? <GameIcon host={console_} titleId={c.game.id} size={56} label={c.game.title} /> : null)}
         groups={
           <>
-            <FriendsRooms source={source} hub={hub} onJoin={(link) => void join(link, lastName())} />
+            <FriendsRooms source={source} hub={hub} onJoin={(link) => void join(link, lastName())} onLids={setLids} />
             <NearbyGames onJoin={(link) => void join(link, lastName())} />
           </>
         }
@@ -137,7 +141,18 @@ export function RoomsTab({ onJoined, onCode, onCreate }: { onJoined: () => void;
 
 /** "Your friends' rooms": hosts this device played with whose room is open (the hub's status
  *  lookup by the lobby ids they handed over), asked again as often as the hub says. */
-function FriendsRooms({ source, hub, onJoin }: { source: RoomsSource | null; hub: string; onJoin: (l: JoinLink) => void }) {
+function FriendsRooms({
+  source,
+  hub,
+  onJoin,
+  onLids,
+}: {
+  source: RoomsSource | null;
+  hub: string;
+  onJoin: (l: JoinLink) => void;
+  /** The listing ids of the friends' rooms found open (their locked cards are left out of the list). */
+  onLids: (lids: Set<string>) => void;
+}) {
   const tr = useTr();
   const friends = useMemo(() => playedHosts().filter((p) => p.lobby), []);
   const [st, setSt] = useState<StatusAnswer | null>(null);
@@ -152,7 +167,10 @@ function FriendsRooms({ source, hub, onJoin }: { source: RoomsSource | null; hub
       );
       if (!alive) return;
       const next = typeof r === "object" ? r : null;
-      if (next) setSt(next);
+      if (next) {
+        setSt(next);
+        onLids(friendLids(next));
+      }
       timer = window.setTimeout(() => void read(), (next?.everyS ?? 60) * 1000);
     };
     void read();
@@ -160,7 +178,7 @@ function FriendsRooms({ source, hub, onJoin }: { source: RoomsSource | null; hub
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [source, friends]);
+  }, [source, friends, onLids]);
   if (!friends.length) return null;
   const open = friends.filter((f) => st?.rooms[f.lobby!]);
   return (

@@ -258,8 +258,31 @@ namespace play::ui
     X(card_locked, "Locked") \
     X(rooms_code, "Enter a code") \
     X(rooms_address, "Type an address") \
-    X(rooms_none, "No public rooms right now.") \
-    X(rooms_none_sub, "Got an invite? Enter its code at the bottom of this list.") \
+    X(rooms_none, "No public rooms right now. Private rooms need the host's code. This list updates by itself.") \
+    X(card_private, "Private room") \
+    X(card_private_why, "Private room. Ask the host for the code.") \
+    X(card_open_min, "Open for %d min") \
+    X(card_open_h, "Open for %d h %d min") \
+    X(card_players, "%d/%d players") \
+    X(net_host, "Host's connection: %s") \
+    X(net_open, "Open") \
+    X(net_moderate, "Moderate") \
+    X(net_strict, "Strict") \
+    X(region_na_west, "North America West") \
+    X(region_na_east, "North America East") \
+    X(region_central_am, "Central America & Caribbean") \
+    X(region_south_am, "South America") \
+    X(region_eu_west, "Europe West") \
+    X(region_eu_east, "Europe East") \
+    X(region_middle_east, "Middle East") \
+    X(region_africa, "Africa") \
+    X(region_asia_south, "South Asia") \
+    X(region_asia_east, "East Asia") \
+    X(region_asia_se, "Southeast Asia") \
+    X(region_oceania, "Oceania") \
+    X(flt_open, "Works with my connection") \
+    X(flt_locked, "Show private rooms") \
+    X(vis_locked_sub, "In the rooms list: a locked card with the game and players, no name, no way in.") \
     X(rooms_nomatch, "No rooms match. Press △, then □ to clear the filters.") \
     X(rooms_unreachable, "Can't reach the rooms list. Check your internet. ✕ on this line tries again.") \
     X(rooms_off, "Your rooms service has no public rooms.") \

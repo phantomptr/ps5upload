@@ -184,6 +184,10 @@ std::size_t Settings::write(char *out, std::size_t cap) const noexcept
     add("filter=%d|%d|%d|%d|%s\n", f_space ? 1 : 0, f_nopw ? 1 : 0, f_myver ? 1 : 0, f_near ? 1 : 0, f_lang);
     if (f_watch)
         add("filter_watch=1\n");
+    if (f_open)
+        add("filter_open=1\n");
+    if (!f_locked)
+        add("filter_locked=0\n");
     for (const auto &h : hosts)
         if (h.addr[0])
             add("host=%s|%u|%u|%s|%s\n", h.addr, static_cast<unsigned>(h.port), h.seen, h.token, h.name);
@@ -279,6 +283,10 @@ void Settings::parse(const char *text, std::size_t len) noexcept
         }
         else if (!std::strcmp(k, "filter_watch"))
             f_watch = !std::strcmp(v, "1");
+        else if (!std::strcmp(k, "filter_open"))
+            f_open = !std::strcmp(v, "1");
+        else if (!std::strcmp(k, "filter_locked"))
+            f_locked = std::strcmp(v, "0") != 0;
         else if (!std::strcmp(k, "host_id"))
         {
             // addr|port|id: applied once every host line is read (below)

@@ -282,7 +282,10 @@ In plain words, for the people who use it:
   to stop floods), and what a host puts on a listed room's card: the room's name, the host's
   name and 4-character tag, the game, the player count, whether there is a password (never the
   password), the language and, if the host shows them, a coarse region and a few bytes that
-  describe a blurred version of the game's cover (never the picture). Signalling messages pass
+  describe a blurred version of the game's cover (never the picture). For a Private room (13.0.19,
+  while internet invites are on) it sees only the game, the player count and how long the room
+  has been open, and shows them in the list as a locked card with no name and no way in; a Friends
+  room shows the same locked card to everyone who is not a friend. Signalling messages pass
   through unread; they carry the network addresses the two devices use to connect, and in a
   lobby room they only start after the host lets the guest in.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
@@ -334,7 +337,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 
 ```
 → {"v":1,"t":"host","room":"<bound room>","secret":"<secret>","lobby":true}
-← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status"],
+← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status","sum"],
    "ad_pow":{"n":"<nonce>","bits":18}}
 ```
 
@@ -402,6 +405,31 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `pk` | the room key (P-256 public key, base64url, 40–100 characters), for sealing knock secrets |
 | `art` | optional (13.0.8): the game's cover as a blur code, 1–48 base64url characters. Not one of those, or no `game`: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 | `net` | optional (13.0.8): how reachable the host's network is, one letter: `o` open (a port is open to the internet), `m` moderate (hole punching works with most guests), `s` strict (only a guest with an open side gets in). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
+| `sum` | optional (13.0.19): `true` on a Friends card (`listed: false`): the room also shows in the list as a locked summary (below). `"only"`: a Private room's summary, the whole card (below). Absent or `false`: no summary. Anything else: `ad_refused` `bad`. Ignored on a Public card (it shows in full) |
+| `up_s` | optional (13.0.19): how long the room has been open, in seconds, 0 to 604800 (a week). Sent with a create; an update without it keeps the start the hub worked out. Anything else: `ad_refused` `bad` |
+
+Locked summaries (`sum`, 13.0.19): a Private or Friends room may show in the list as a **locked
+card**: a lock, its game, its player count and how long it has been open, never anything that
+finds or opens the room. A Private room's card is the summary alone:
+
+```json
+{"sum": "only", "game": {"title": "Astro Bot", "id": "PPSA05678"}, "slots": [2, 4],
+ "proto": 2, "ver": "13.0.19", "up_s": 3700}
+```
+
+Of it the hub keeps only `game`, `slots`, `proto`, `ver`, `up_s` (and `locked`, which hides it);
+any other field is dropped unread. A Friends card keeps every field as before (friends look it up
+by id) and adds `"sum": true`. For either, the hub makes a **listing id** of its own: 16 base64url
+characters (12 random bytes), unrelated to the room id, the secret or the host, kept while the
+card shows a summary and made new whenever it starts to again (a room that turns Public and back
+gets a new one). A listing id is not a room id (those are 22 characters): a `join` with it is
+`bad_room`, and `/rooms/status` and `/rooms/<id>/preview` know nothing of it. A Private room's
+summary is not answered by `/rooms/status` or `/rooms/<id>/preview` either (its lobby id is for
+Play again only), and carries no cover. Summaries are cards: the same proof of work, renewals,
+12-hour life, 2 per client, 10 creates an hour and `HUB_MAX_ADS`; a Private room's summary is
+also refused `busy` once four fifths of `HUB_MAX_ADS` are in use, so rooms people can join always
+have room. A hub before 13.0.19 does not list `sum` in its `caps`: engines send it no Private
+summary, and it ignores `sum` and `up_s` on a Friends card.
 
 Region shown: the hub looks up the host connection's country once at create (when it has a
 country table), keeps only the coarse region, and drops the address at once; the card's own
@@ -509,11 +537,23 @@ No cookies.
     when the card said one.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
+  - `locked=1` (13.0.19): the list also carries the locked summaries of Private and Friends rooms
+    (`sum`, under "Cards"), after the rooms people can join in the `best` sort, each only
+    `{"lid":"<16 base64url>","locked":true,"game":{"title":…,"id":…},"slots":[2,4],"age_s":3660}`
+    (`game` only when the host said one; `age_s` is the time open, to the minute). Never a room
+    id, name, host, tag, key, password flag, language, region, estimate, cover, network word or
+    viewers. Filters on what a summary shows apply to it (`game`, `free`, `proto`); `nopw` lets it
+    through unread, and `lang`, `region`, `near` and `net` leave every summary out, so no pair of
+    queries tells what a summary keeps to itself. Without `locked=1` (every app before 13.0.19)
+    there are none: an older app never meets a row it can't read.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
 - `GET /rooms/status?r=<id>,<id>…` (at most 16 ids; more are ignored): only the ids with a card
   (listed or not), never addresses:
   `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`
-  (`viewers` only for a room that takes any, as in the list).
+  (`viewers` only for a room that takes any, as in the list). A Friends room that shows a locked
+  summary also carries its `"lid"` (13.0.19), so a friend's app shows the room in full and leaves
+  its summary out of the list. A Private room's summary is never answered here, and a listing id
+  is not a room id (nothing for it).
   `every_s` is how often to ask again (300 in cut-back mode). The room id is the capability: the
   host hands its lobby id to the people it let in (and a Public card shows it); ids are
   unguessable. Knowing an id only shows that the room is open and lets a device knock: who is a
@@ -531,7 +571,8 @@ No cookies.
   read from the cards (at most `HUB_MAX_ADS`), so memory is bounded by the rooms that are open.
   A hub before 13.0.8 answers 404 (and, to a browser on another origin, without CORS headers:
   either way the apps and the website show a card's letter and do not ask again for 10 minutes).
-- `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card);
+- `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card, a
+  Private room's summary, or a listing id);
   503 `{"why":"off"}` (previews off or cut-back mode: "Details need a direct connection");
   504 `{"why":"no_answer"}` (the host did not answer in 3 s; shared for 10 s); 502 (the answer was
   refused). At most one request a room every 10 s reaches its host.
@@ -572,7 +613,7 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `HUB_AD_POW_BITS` 18, `HUB_AD_MAX_SECS` 43200, `HUB_AD_RENEW_SECS` 150, `HUB_LOBBY_GUESTS` 16,
   `HUB_LIST_CACHE_SECS` 5, `HUB_LIST_PAGE_ITEMS` 12, `HUB_LIST_PAGE_BYTES` 2048,
   `HUB_MEM_CUTBACK_MIB` 200, `HUB_MEM_REFUSE_MIB` 220, `HUB_OUT_BUDGET_GB` 100, `HUB_GEO_FILE`.
-- Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`,
+- Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`, `hub_ads_locked`,
   `hub_ads_total{kind}`, `hub_ads_removed_total{why}`, `hub_ads_refused_total{why}`,
   `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_rooms_art_total{result}`,
   `hub_previews_total{result}`,

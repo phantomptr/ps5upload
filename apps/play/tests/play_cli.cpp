@@ -857,6 +857,10 @@ int rooms_cmd(int argc, char **argv)
     for (int i = 0; i < v.list.n; ++i)
         std::printf("card %s %s in=%d max=%d pw=%d est=%d\n", v.list.cards[i].room, v.list.cards[i].name,
                     v.list.cards[i].in, v.list.cards[i].max, v.list.cards[i].pw, v.list.cards[i].est_ms);
+    for (int i = 0; i < v.list.n_locked; ++i)
+        std::printf("locked %s in=%d max=%d age=%d game=%s friend=%d\n", v.list.locked[i].lid, v.list.locked[i].in,
+                    v.list.locked[i].max, v.list.locked[i].age_s, v.list.locked[i].game_title,
+                    rooms::friend_has(v.list.locked[i], v.friends, v.n_friends) ? 1 : 0);
     for (int i = 0; i < v.n_friends; ++i)
         std::printf("friend %s in=%d game=%s\n", v.friends[i].room, v.friends[i].in, v.friends[i].game_title);
     std::printf("details %s host=%s players=%d measured=%d\n", ds[static_cast<int>(v.detail)], v.preview.host,

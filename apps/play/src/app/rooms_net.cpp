@@ -159,13 +159,14 @@ int RoomsNet::hub_get(const char *path, std::uint64_t &next_ok, int *status) noe
     return st;
 }
 
-void RoomsNet::fetch_list(bool more) noexcept
+void RoomsNet::fetch_list(bool more, bool quiet) noexcept
 {
     pthread_mutex_lock(&lock_);
     const rooms::Sort s = sort_;
     const rooms::Filter f = filter_;
     const int page = more ? v_.list.next : 0;
-    if (!more)
+    // a refresh by itself shows no "Getting the rooms…": the list stays as it is until the new one
+    if (!more && !quiet)
         v_.state = State::loading;
     pthread_mutex_unlock(&lock_);
     char path[320];
@@ -173,14 +174,16 @@ void RoomsNet::fetch_list(bool more) noexcept
         return;
     int st = 0;
     hub_get(path, next_list_, &st);
+    const std::uint64_t again = net::now_us() + jitter_us(static_cast<std::uint64_t>(rooms::kRefreshS) * 1000000);
     if (st == 429)
     {
-        // silently again later (the screen keeps what it has)
+        // silently again later (the screen keeps what it has; a refresh by itself waits its turn)
         pthread_mutex_lock(&lock_);
         if (more)
             want_more_ = true;
-        else
+        else if (!quiet)
             want_list_ = true;
+        next_auto_ = again;
         pthread_mutex_unlock(&lock_);
         return;
     }
@@ -194,12 +197,20 @@ void RoomsNet::fetch_list(bool more) noexcept
     {
         v_.list = l;
         v_.state = l.off ? State::off : State::ok;
+        pages_ = more ? pages_ + 1 : 1;
+    }
+    else if (quiet && (st < 0 || st >= 500) && fails_ < 3)
+    {
+        // a refresh by itself that failed once or twice: the rooms on screen stay (the next try
+        // backs off: hub_get)
     }
     else if (!more)
         v_.state = st == 404 ? State::off : State::unreachable;
+    next_auto_ = again;
     rev_.fetch_add(1);
     pthread_mutex_unlock(&lock_);
-    log("rooms: list page %d: http %d, %d rooms", page, st, ok ? l.n : -1);
+    log("rooms: list page %d%s: http %d, %d rooms, %d locked", page, quiet ? " (by itself)" : "", st, ok ? l.n : -1,
+        ok ? l.n_locked : -1);
 }
 
 void RoomsNet::fetch_friends() noexcept
@@ -318,6 +329,9 @@ void RoomsNet::main() noexcept
         pthread_mutex_lock(&lock_);
         const bool list = want_list_, more = want_more_, detail = want_detail_;
         const bool friends = n_lobbies_ > 0 && net::now_us() >= next_friends_;
+        const State st = v_.state;
+        const int pages = pages_;
+        const std::uint64_t next_auto = next_auto_;
         pthread_mutex_unlock(&lock_);
         const std::uint64_t now = net::now_us();
         if (detail && now >= next_preview_)
@@ -336,6 +350,8 @@ void RoomsNet::main() noexcept
         }
         else if (friends && now >= next_status_)
             fetch_friends();
+        else if (auto_due(st, pages, now, next_auto, next_list_))
+            fetch_list(false, true);
         else
             net::sleep_ms(100);
     }

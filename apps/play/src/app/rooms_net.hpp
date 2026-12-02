@@ -70,6 +70,15 @@ class RoomsNet
     }
     // The first page again with this sort and filter (the hub sorts and filters too).
     void refresh(rooms::Sort s, const rooms::Filter &f) noexcept;
+    // Is it time to read the list again by itself? Only a list on show that came (a failed one
+    // has its own backoff), of one page (a refresh would drop the pages "More rooms" added and
+    // the room under the cursor with them), every rooms::kRefreshS seconds, never before the
+    // hub's own wait (a 429's Retry-After: `next_ok`).
+    static bool auto_due(State st, int pages, std::uint64_t now, std::uint64_t next_auto,
+                         std::uint64_t next_ok) noexcept
+    {
+        return st == State::ok && pages <= 1 && next_auto != 0 && now >= next_auto && now >= next_ok;
+    }
     void more() noexcept;
     // The friends' lobbies to look up (Play again passes that carry one); asked at the hub's pace.
     void set_friends(const char *const *lobbies, const char *const *names, int n) noexcept;
@@ -90,7 +99,7 @@ class RoomsNet
     static void *entry(void *self) noexcept;
     void main() noexcept;
     bool wait_turn(std::uint64_t &next_ok) noexcept;
-    void fetch_list(bool more) noexcept;
+    void fetch_list(bool more, bool quiet = false) noexcept;
     void fetch_friends() noexcept;
     void fetch_details() noexcept;
     int hub_get(const char *path, std::uint64_t &next_ok, int *status) noexcept;
@@ -115,5 +124,8 @@ class RoomsNet
     // backoff per kind of request (a 429's Retry-After, jittered)
     std::uint64_t next_list_ = 0, next_status_ = 0, next_preview_ = 0;
     int fails_ = 0;
+    // the list asked again by itself (rooms::kRefreshS), and how many pages it holds
+    std::uint64_t next_auto_ = 0;
+    int pages_ = 0;
 };
 } // namespace play

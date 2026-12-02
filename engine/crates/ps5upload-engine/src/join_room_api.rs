@@ -123,6 +123,8 @@ pub(crate) struct CardIn {
     pub guests_in: u8,
     pub size: u8,
     pub viewers_in: u8,
+    /// How long the room has been open (a locked summary shows it, to the minute).
+    pub open_s: u64,
 }
 
 pub(crate) fn card_input() -> Option<CardIn> {
@@ -137,6 +139,7 @@ pub(crate) fn card_input() -> Option<CardIn> {
             guests_in: p.guests_in() as u8,
             size: p.settings.max_players.clamp(1, MAX_GUESTS) + 1,
             viewers_in: p.viewers_in() as u8,
+            open_s: p.room.opened_at.elapsed().as_secs(),
         })
     })?;
     let away = c.host_away || host_device_away(&c.console);
@@ -1585,6 +1588,7 @@ pub(crate) fn rooms_path(query: Option<&str>) -> Option<String> {
                     | "me"
                     | "page"
                     | "net"
+                    | "locked"
             ) && kv.len() <= 300 // a 32-character search, percent-encoded (CJK: 9 bytes each)
         })
         .collect();
