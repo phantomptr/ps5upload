@@ -34,7 +34,7 @@ Read from its source, README, commits and issues (v0.1.0 to 0.3.7, Nov 2026), no
  PC ──LAN──▶ USB adapter ──USB bulk──▶ ps5u-usbnet (lwIP, its own address)
                                             │ joins each TCP connection to
                                             ▼
-                                  127.0.0.1:9120 AVA1 / :9180 Minion  (the helper)
+                                  127.0.0.1:9120 AVA1 / :9180 Minion / :9186 relay  (the helper)
 ```
 
 - **A separate process**, like the SMB daemon and the keyboard & mouse companion: a USB driver and a
@@ -48,7 +48,8 @@ Read from its source, README, commits and issues (v0.1.0 to 0.3.7, Nov 2026), no
 - **The daemon** (`main.c`) follows the reference's `run()`: identify the chip, find the vendor
   configuration, read the MAC from the ECM string descriptor, the ECM pass-through, bring-up,
   USB transfers, lwIP, link wait, filter, DHCP. Then it serves only PS5Upload's ports (`fwd.c`):
-  AVA1 9120 always, Minion 9180 only while Minion's LAN access is on, with a PROXY line so Minion
+  AVA1 9120 always, Stream & Install's relay lane 9186 always (the helper listens only while a relay
+  runs: `src/stream_relay.c`), Minion 9180 only while Minion's LAN access is on, with a PROXY line so Minion
   sees the real client (and never takes it for the console's own browser).
 - **Address**: DHCP, link-local (169.254.x.y) when no server answers, or a static one set in the
   app (Settings › This PS5) for a switch with no DHCP server.
