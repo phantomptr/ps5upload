@@ -533,15 +533,32 @@ pub fn staged_retry_through_engine(reply: &Result<ic::InstallReply, String>) -> 
     }
 }
 
-/// The form a package's type takes for the artifact check: its platform (a PS5 title id is PPSA)
-/// and its kind, from a category that may be `gp` or `PS4DP`.
-pub fn package_type_for_verify(category: &str, title_id: &str) -> String {
+/// PS5 or PS4 as a package's header says: the container's content type, else its magic (a
+/// `\x7FFIH` image is PS5). `None` when the header names neither.
+pub fn header_platform(h: &ps5upload_pkg::ReaderMetadata) -> Option<&'static str> {
+    match ps5upload_pkg::kind::content_type_platform(h.content_type) {
+        Some("PS5") => Some("ps5"),
+        Some("PS4") => Some("ps4"),
+        _ => match h.platform.as_str() {
+            "ps5" => Some("ps5"),
+            "ps4" => Some("ps4"),
+            _ => None,
+        },
+    }
+}
+
+/// The form a package's type takes for the artifact check: its platform and its kind, from a
+/// category that may be `gp` or `PS4DP`. The platform is the package header's (see
+/// [`header_platform`]) when it was read; only without it does the title id (PPSA) or a `PS5`
+/// category decide.
+pub fn package_type_for_verify(category: &str, title_id: &str, platform: Option<&str>) -> String {
     let c = category.to_ascii_lowercase();
-    let platform = if title_id.starts_with("PPSA") || c.starts_with("ps5") {
-        "PS5"
-    } else {
-        "PS4"
+    let ps5 = match platform {
+        Some(p) if p.eq_ignore_ascii_case("ps5") => true,
+        Some(p) if p.eq_ignore_ascii_case("ps4") => false,
+        _ => title_id.starts_with("PPSA") || c.starts_with("ps5"),
     };
+    let platform = if ps5 { "PS5" } else { "PS4" };
     let kind = if c.ends_with("gp") || c.ends_with("dp") {
         "DP"
     } else if c.ends_with("ac") {
@@ -554,8 +571,12 @@ pub fn package_type_for_verify(category: &str, title_id: &str) -> String {
 
 /// The package needs a base game and its absence is a known silent no-op: PS4 only. A PS5 update
 /// can carry the whole app and installs on its own (measured), so there the PS5 decides.
-pub fn base_check_applies(category: &str, title_id: &str) -> Option<&'static str> {
-    if package_type_for_verify(category, title_id).starts_with("PS5") {
+pub fn base_check_applies(
+    category: &str,
+    title_id: &str,
+    platform: Option<&str>,
+) -> Option<&'static str> {
+    if package_type_for_verify(category, title_id, platform).starts_with("PS5") {
         return None;
     }
     // Only an update needs its game: Sony accepts one without it and applies nothing. An add-on
@@ -1714,6 +1735,11 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         req.package_app_ver.as_deref().unwrap_or("?")
     );
     log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
+    // PS5 or PS4 from the package's own header where it was read: a PS5 package's title id need
+    // not be PPSA (a fake package can be FAKE99261), and typed PS4 its install was held to an
+    // exact size the PS5 never keeps (it rewrites a package on install), so a finished install
+    // ended unverified.
+    let mut platform = known_header.as_ref().and_then(header_platform);
     // A category that says full game, for a package whose header says add-on: go on the header
     // for every check below (#724, #776). Read only when the category says game. A bare link is
     // left alone: the console fetches it itself and nothing is verified against it.
@@ -1732,6 +1758,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             .await
             .flatten(),
         };
+        platform = platform.or_else(|| header.as_ref().and_then(header_platform));
         if let Some(fixed) = category_from_header(&sent, header.as_ref()) {
             crate::log_at!(
                 Info,
@@ -1771,7 +1798,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         s.package_type = title_id
             .as_deref()
             .filter(|_| !category.trim().is_empty())
-            .map(|t| package_type_for_verify(&category, t));
+            .map(|t| package_type_for_verify(&category, t, platform));
     });
 
     // resolve: what the console has. Could-not-read stays apart from not-installed: it never
@@ -1797,7 +1824,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         return;
     }
     if let Some(t) = &title_id {
-        if let Some((reason, hint)) = refusal_before_delivery(&req, &category, t, &mgmt).await {
+        if let Some((reason, hint)) =
+            refusal_before_delivery(&req, &category, t, platform, &mgmt).await
+        {
             state.jobs.update(&job, |s| {
                 s.phase = Phase::Failed;
                 s.verdict = Some(Verdict::Failed);
@@ -2733,7 +2762,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         (Some(t), None) if observable && !req.content_id.trim().is_empty() => {
             let (m, st, jb) = (mgmt.clone(), state.clone(), job.clone());
             let cid = req.content_id.clone();
-            let ptype = package_type_for_verify(&category, t);
+            let ptype = package_type_for_verify(&category, t, platform);
             let total = state.jobs.get(&job).map_or(0, |s| s.metrics.total_bytes);
             let budget = crate::pkg_install::patch_verify_budget(total);
             let console_copy = match &req.source {
@@ -3199,6 +3228,14 @@ mod certainly_a_game_tests {
 
     /// A PS5 package as a FIH envelope around a CNT with no param category, as Sony's are.
     fn ps5_pkg(content_type: u32, content_flags: u32) -> Vec<u8> {
+        ps5_pkg_with_id(
+            content_type,
+            content_flags,
+            "UP0000-PPSA01234_00-DELUXEUPGRADE000",
+        )
+    }
+
+    fn ps5_pkg_with_id(content_type: u32, content_flags: u32, content_id: &str) -> Vec<u8> {
         let base = 0x1000usize;
         let mut pkg = vec![0u8; base + 0x100];
         pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
@@ -3206,11 +3243,57 @@ mod certainly_a_game_tests {
         pkg[0x58..0x60].copy_from_slice(&(base as u64).to_le_bytes());
         let cnt = &mut pkg[base..];
         cnt[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC.to_be_bytes());
-        let cid = b"UP0000-PPSA01234_00-DELUXEUPGRADE000";
+        let cid = content_id.as_bytes();
         cnt[0x40..0x40 + cid.len()].copy_from_slice(cid);
         cnt[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
         cnt[0x78..0x7C].copy_from_slice(&content_flags.to_be_bytes());
         pkg
+    }
+
+    /// A bare PS4 container (`\x7FCNT` at 0).
+    fn ps4_pkg_with_id(content_type: u32, content_id: &str) -> Vec<u8> {
+        let mut pkg = vec![0u8; 0x1000];
+        pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC.to_be_bytes());
+        let cid = content_id.as_bytes();
+        pkg[0x40..0x40 + cid.len()].copy_from_slice(cid);
+        pkg[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
+        pkg
+    }
+
+    /// A PS5 package whose title id is not PPSA (PS5Upload Play is FAKE99261, category gd) was
+    /// typed PS4GD, held to an exact size the PS5 never keeps, and its finished install ended
+    /// unverified. The header decides; the title id only when no header was read.
+    #[test]
+    fn the_package_header_decides_ps5_or_ps4() {
+        use super::{base_check_applies, header_platform, package_type_for_verify as ptype};
+        for content_type in [0x26, 0x20, 0] {
+            let fake = header_of(ps5_pkg_with_id(
+                content_type,
+                0,
+                "UP9000-FAKE99261_00-PS5UPLOADPLAY000",
+            ));
+            let p = header_platform(&fake);
+            assert_eq!(p, Some("ps5"), "content type {content_type:#x}");
+            assert_eq!(ptype("gd", "FAKE99261", p), "PS5GD");
+            assert_eq!(ptype("PS4GD", "FAKE99261", p), "PS5GD");
+        }
+        // A CUSA-looking id in a PS5 package is still PS5; its update decides on the PS5.
+        let cusa5 = header_of(ps5_pkg_with_id(0x20, 0, "UP0000-CUSA00001_00-X"));
+        let p = header_platform(&cusa5);
+        assert_eq!(ptype("gp", "CUSA00001", p), "PS5DP");
+        assert_eq!(base_check_applies("gp", "CUSA00001", p), None);
+        // A real PS4 package stays PS4, whatever its id.
+        for cid in ["UP0000-CUSA00001_00-X", "UP0000-FAKE00001_00-X"] {
+            let ps4 = header_of(ps4_pkg_with_id(0x1A, cid));
+            let p = header_platform(&ps4);
+            assert_eq!(p, Some("ps4"), "{cid}");
+            assert_eq!(ptype("gd", "CUSA00001", p), "PS4GD");
+            assert_eq!(ptype("gp", "PPSA00001", p), "PS4DP");
+            assert_eq!(base_check_applies("gp", "CUSA00001", p), Some("gp"));
+        }
+        // No header read: the title id and category decide, as before.
+        assert_eq!(ptype("gd", "FAKE99261", None), "PS4GD");
+        assert_eq!(ptype("gd", "PPSA00001", None), "PS5GD");
     }
 
     fn header_of(bytes: Vec<u8>) -> ps5upload_pkg::ReaderMetadata {
@@ -3276,13 +3359,17 @@ mod certainly_a_game_tests {
         assert_eq!(fix("ps4gd", Some(&add_on)).as_deref(), Some("PS4AC"));
         assert_eq!(fix("gd", Some(&add_on)).as_deref(), Some("ac"));
         // What it fixes is what the verify step goes on.
-        let ptype =
-            super::package_type_for_verify(&fix("PS5GD", Some(&add_on)).unwrap(), "PPSA11386");
+        let ptype = super::package_type_for_verify(
+            &fix("PS5GD", Some(&add_on)).unwrap(),
+            "PPSA11386",
+            None,
+        );
         assert_eq!(ptype, "PS5AC");
         assert!(super::is_addon_type(&ptype));
         assert!(!super::is_addon_type(&super::package_type_for_verify(
             "PS5GD",
-            "PPSA11386"
+            "PPSA11386",
+            None
         )));
         // A game stays a game; an unread header or a category that is not a game changes nothing.
         assert_eq!(fix("PS5GD", Some(&game)), None);
@@ -3477,6 +3564,7 @@ async fn refusal_before_delivery(
     req: &InstallRequest,
     category: &str,
     title_id: &str,
+    platform: Option<&str>,
     mgmt: &str,
 ) -> Option<(FailReason, String)> {
     if certainly_a_game(category) {
@@ -3507,7 +3595,7 @@ async fn refusal_before_delivery(
             );
         }
     }
-    if let Some(kind) = base_check_applies(category, title_id) {
+    if let Some(kind) = base_check_applies(category, title_id, platform) {
         if !req.content_id.trim().is_empty() {
             let (m, cid) = (mgmt.to_string(), req.content_id.clone());
             let refusal = tokio::task::spawn_blocking(move || {
@@ -4582,16 +4670,16 @@ mod tests {
 
     #[test]
     fn package_type_and_base_check_follow_the_title() {
-        assert_eq!(package_type_for_verify("gd", "CUSA00001"), "PS4GD");
-        assert_eq!(package_type_for_verify("gp", "PPSA00001"), "PS5DP");
-        assert_eq!(package_type_for_verify("PS5AC", "XXXX00001"), "PS5AC");
-        assert_eq!(base_check_applies("gp", "CUSA00001"), Some("gp"));
+        assert_eq!(package_type_for_verify("gd", "CUSA00001", None), "PS4GD");
+        assert_eq!(package_type_for_verify("gp", "PPSA00001", None), "PS5DP");
+        assert_eq!(package_type_for_verify("PS5AC", "XXXX00001", None), "PS5AC");
+        assert_eq!(base_check_applies("gp", "CUSA00001", None), Some("gp"));
         // An add-on's title id need not be its game's (#924), so the PS5 decides.
-        assert_eq!(base_check_applies("PS4AC", "CUSA00001"), None);
-        assert_eq!(base_check_applies("ac", "CUSA01601"), None);
-        assert_eq!(base_check_applies("gd", "CUSA00001"), None);
+        assert_eq!(base_check_applies("PS4AC", "CUSA00001", None), None);
+        assert_eq!(base_check_applies("ac", "CUSA01601", None), None);
+        assert_eq!(base_check_applies("gd", "CUSA00001", None), None);
         // A PS5 update can carry the whole app (measured), so the PS5 decides.
-        assert_eq!(base_check_applies("gp", "PPSA00001"), None);
+        assert_eq!(base_check_applies("gp", "PPSA00001", None), None);
     }
 
     #[test]

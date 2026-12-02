@@ -5,6 +5,7 @@ import { Button } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr } from "../../state/lang";
+import { pkgLibraryStore } from "../../state/pkgLibrary";
 import {
   playAppErrorText,
   playAppInstallApi,
@@ -21,7 +22,8 @@ type Busy = "install" | "remove" | "open" | null;
 /**
  * PS5Upload Play on one PS5: what is there, and Install / Update / Open / Remove with the copy
  * this PS5Upload carries (Play › Play Together, Settings › This PS5). `bare` leaves out the card's
- * own frame and title, for a place that already has one.
+ * own frame and title, for a place that already has one. An install made from the app's package is
+ * updated with the newer package (the install queue), never with a folder copy over it.
  */
 export function PlayAppInstall({ host, bare = false }: { host: string | null; bare?: boolean }) {
   const tr = useTr();
@@ -69,7 +71,32 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
     await refresh();
   };
 
+  // Installed from its package: the update is the release's package of the version here, through
+  // the install queue like any package.
+  const installPkg = async () => {
+    const version = status.bundled?.version ?? "";
+    const url = status.bundled?.pkgUrl;
+    if (!url) return;
+    if (status.running) {
+      setNote({ text: tr("pai_pkg_close_first", undefined, "Close PS5Upload Play on the PS5 first, then update it."), ok: false });
+      return;
+    }
+    setBusy("install");
+    setNote(null);
+    const r = await pkgLibraryStore(host)
+      .getState()
+      .installUrl(url, host, { mode: "stream", displayName: `PS5Upload Play ${version}` });
+    setBusy(null);
+    setNote(
+      r.ok
+        ? { text: tr("pai_done_update", { version }, `Updated to ${version}.`), ok: true }
+        : { text: r.message || playAppErrorText(tr, null, null), ok: false },
+    );
+    await refresh();
+  };
+
   const install = async () => {
+    if (status.installed?.kind === "pkg") return installPkg();
     const update = status.action === "update";
     if (status.running) {
       const go = await confirm({
@@ -113,9 +140,12 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
   const remove = async () => {
     const choice = await choose({
       title: tr("pai_remove_title", undefined, "Remove PS5Upload Play from this PS5?"),
-      message: status.otherInstaller
-        ? tr("pai_remove_other", undefined, "It was installed with another app. It goes from the home screen and its folder is deleted.")
-        : tr("pai_remove_body", undefined, "It goes from the home screen and its folder is deleted."),
+      message:
+        status.installed?.kind === "pkg"
+          ? tr("pai_remove_pkg", undefined, "It goes from the home screen and its package is uninstalled.")
+          : status.otherInstaller
+            ? tr("pai_remove_other", undefined, "It was installed with another app. It goes from the home screen and its folder is deleted.")
+            : tr("pai_remove_body", undefined, "It goes from the home screen and its folder is deleted."),
       destructive: true,
       confirmLabel: tr("pai_remove_btn", undefined, "Remove"),
       choices: [
@@ -148,7 +178,16 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
       <p className="text-sm text-[var(--color-muted)]" data-testid="pai-status" data-action={status.action}>
         {playAppStatusText(tr, status)}
       </p>
-      {status.installed && status.installed.registered === false && (
+      {status.installed?.kind === "pkg" && (
+        <p className="text-xs text-[var(--color-muted)]" data-testid="pai-pkg">
+          {tr(
+            "pai_pkg_note",
+            undefined,
+            "Installed from its package, so PS5Upload updates it with the newer package, never with a folder copy over it.",
+          )}
+        </p>
+      )}
+      {status.installed && status.installed.kind === "folder" && status.installed.registered === false && (
         <p className="text-xs text-[var(--color-warn)]" data-testid="pai-not-listed">
           {tr("pai_not_listed", undefined, "Its folder is there, but it isn't on the home screen yet.")}
         </p>
@@ -164,7 +203,7 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {(status.action === "install" || status.action === "update") && (
+        {(status.action === "install" || (status.action === "update" && (status.installed?.kind !== "pkg" || !!status.bundled?.pkgUrl))) && (
           <Button
             size="sm"
             variant="primary"

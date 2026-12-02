@@ -1,8 +1,8 @@
 /* Host-side tests for PS5Upload Play's install (play_app.c), done the homebrew store app's way: the
  * receipt's text, where the app lives (receipt or default), the file order (param.json last), a
  * fresh install (one folder rename), a quick update (overlay, files kept, staging removed), the
- * refusals (journal, backup, something unexpected at the target, no kept copy) and the refresh of
- * the console's sce_sys copies. Every path is under a fresh mkdtemp root. Build: see the root
+ * refusals (journal, backup, something unexpected at the target, no kept copy, an install from its
+ * package) and the refresh of the console's sce_sys copies. Every path is under a fresh mkdtemp root. Build: see the root
  * Makefile test-payload. */
 #include <errno.h>
 #include <stdio.h>
@@ -270,6 +270,40 @@ static void test_refusals(void) {
     CHECK(play_app_install(&e, &r, &err) == -1 && !strcmp(err, "not_staged"));
 }
 
+/* Installed from its package (the release's .pkg): the title is the package's. Seen on a PS5 with the
+ * app running from /user/app/FAKE99261/app.pkg while the folder check said "not installed" and
+ * offered a folder install over it. */
+static void test_pkg_install(void) {
+    play_app_env_t e = env();
+    play_app_result_t r;
+    const char *err = NULL;
+    char path[64], cv[PLAY_APP_VERSION_MAX];
+    rmr("/data");
+    rmr("/user");
+    rmr("/mnt");
+    kept_app("13.000.020", "E");
+    CHECK(play_app_pkg_installed(g_root, path, sizeof path, cv, sizeof cv) == 0 && !path[0] && !cv[0]);
+    /* the package, its version from the console's copy of its param.json */
+    put("/user/app/FAKE99261/app.pkg", "PKG");
+    put("/user/appmeta/FAKE99261/param.json", "{\"titleId\":\"FAKE99261\",\"contentVersion\":\"13.000.019\"}");
+    CHECK(play_app_pkg_installed(g_root, path, sizeof path, cv, sizeof cv) == 1);
+    CHECK(!strcmp(path, "/user/app/FAKE99261/app.pkg") && !strcmp(cv, "13.000.019"));
+    /* no folder copy over it: nothing staged, nothing placed */
+    CHECK(play_app_install(&e, &r, &err) == -1 && !strcmp(err, "pkg_installed"));
+    CHECK(!exists(HB) && !exists("/data/prosperostore/staging/FAKE99261"));
+    /* a version that cannot be read is "" (still installed) */
+    rmr("/user/appmeta");
+    CHECK(play_app_pkg_installed(g_root, NULL, 0, cv, sizeof cv) == 1 && !cv[0]);
+    /* on an extended drive */
+    rmr("/user");
+    put("/mnt/ext1/user/app/FAKE99261/app.pkg", "PKG");
+    CHECK(play_app_pkg_installed(g_root, path, sizeof path, NULL, 0) == 1 && !strcmp(path, "/mnt/ext1/user/app/FAKE99261/app.pkg"));
+    /* removed: a folder install goes ahead again */
+    rmr("/mnt");
+    CHECK(play_app_pkg_installed(g_root, NULL, 0, NULL, 0) == 0);
+    CHECK(play_app_install(&e, &r, &err) == 0 && !r.update);
+}
+
 int main(void) {
     snprintf(g_root, sizeof g_root, "/tmp/play-app-selftest-XXXXXX");
     if (!mkdtemp(g_root)) {
@@ -281,6 +315,7 @@ int main(void) {
     test_target();
     test_fresh_and_update();
     test_refusals();
+    test_pkg_install();
     {
         char cmd[400];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_root);

@@ -2074,24 +2074,27 @@ static void r_play_app_open(const char *b, size_t n, uint8_t *out, int fd) {
     else send_json(fd, 200, "{}", 2);
 }
 
-/* {} -> {"installed":{"version","path","registered"}|null,"staged":{"version"}|null,"store_managed",
+/* {} -> {"installed":{"kind":"folder"|"pkg","version","path","registered"}|null,"staged":{"version"}|null,"store_managed",
  * "store_busy","running","install":{"state","done","total","error"?,"registered_by"?,"pending"?,
  * "register_error"?}} */
 static void r_play_app(const char *b, size_t n, uint8_t *out, int fd) {
     char loc[PLAY_APP_LOCATION_MAX], dir[PLAY_APP_LOCATION_MAX + 16], iv[PLAY_APP_VERSION_MAX], sv[PLAY_APP_VERSION_MAX];
-    char json[2048];
+    char json[2048], ppath[64];
     size_t at = 0;
-    int have_i, have_s, running;
+    int have_i, have_s, running, pkg;
     (void)b;
     (void)n;
     (void)play_app_target("", loc, sizeof loc);
     snprintf(dir, sizeof dir, "%s/%s", loc, PLAY_APP_TITLE_ID);
-    have_i = play_app_version("", dir, iv, sizeof iv) == 1;
+    /* Installed from its package: that is the install, whatever folder is left. */
+    pkg = play_app_pkg_installed("", ppath, sizeof ppath, iv, sizeof iv) == 1;
+    if (pkg) snprintf(dir, sizeof dir, "%s", ppath);
+    have_i = pkg || play_app_version("", dir, iv, sizeof iv) == 1;
     have_s = play_app_version("", PLAY_APP_KEPT_DIR, sv, sizeof sv) == 1;
     running = play_running(out, NULL, NULL) == 1;
     put_fmt(json, sizeof json, &at, "{\"installed\":");
     if (have_i) {
-        put_fmt(json, sizeof json, &at, "{");
+        put_fmt(json, sizeof json, &at, "{\"kind\":\"%s\",", pkg ? "pkg" : "folder");
         put_str(json, sizeof json, &at, "version", iv);
         put_fmt(json, sizeof json, &at, ",");
         put_str(json, sizeof json, &at, "path", dir);
@@ -2109,7 +2112,7 @@ static void r_play_app(const char *b, size_t n, uint8_t *out, int fd) {
         put_fmt(json, sizeof json, &at, "null");
     }
     put_fmt(json, sizeof json, &at, ",\"store_managed\":%s,\"store_busy\":%s,\"running\":%s,\"install\":{",
-            have_i && play_app_store_managed("", loc, iv) ? "true" : "false", play_app_store_busy("") ? "true" : "false",
+            have_i && !pkg && play_app_store_managed("", loc, iv) ? "true" : "false", play_app_store_busy("") ? "true" : "false",
             running ? "true" : "false");
     pthread_mutex_lock(&g_play_mu);
     put_fmt(json, sizeof json, &at, "\"state\":\"%s\",\"done\":%llu,\"total\":%llu", play_state_name(g_play.state),
@@ -2132,8 +2135,9 @@ static void r_play_app(const char *b, size_t n, uint8_t *out, int fd) {
     send_json(fd, 200, json, at);
 }
 
-/* {"confirm_store"?:bool}: starts the job. 409 install_running, store_busy, store_managed (a copy the
- * other app installed, without confirm_store); 404 not_staged. */
+/* {"confirm_store"?:bool}: starts the job. 409 install_running, store_busy, pkg_installed (installed
+ * from its package: never overlaid with a folder), store_managed (a copy the other app installed,
+ * without confirm_store); 404 not_staged. */
 static void r_play_app_install(const char *b, size_t n, uint8_t *out, int fd) {
     char loc[PLAY_APP_LOCATION_MAX], dir[PLAY_APP_LOCATION_MAX + 16], iv[PLAY_APP_VERSION_MAX], sv[PLAY_APP_VERSION_MAX];
     int confirm = 0, busy;
@@ -2146,6 +2150,10 @@ static void r_play_app_install(const char *b, size_t n, uint8_t *out, int fd) {
     }
     if (play_app_store_busy("")) {
         send_error(fd, 409, "store_busy", 10);
+        return;
+    }
+    if (play_app_pkg_installed("", NULL, 0, NULL, 0) == 1) {
+        send_error(fd, 409, "pkg_installed", 13);
         return;
     }
     if (play_app_version("", PLAY_APP_KEPT_DIR, sv, sizeof sv) != 1) {
