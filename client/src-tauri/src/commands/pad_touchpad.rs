@@ -650,7 +650,8 @@ pub(crate) mod reader {
         let mut end = ReadEnd::Stopped;
         let mut write_failed = false;
         while !stop.load(Ordering::Relaxed) {
-            // The console's trigger effects and rumble, between two reads (pad_dualsense.rs).
+            // The console's trigger effects, rumble and light bar, between two reads
+            // (pad_dualsense.rs).
             if let Some(t) = transport {
                 if let Some(out) = pad_dualsense::take_report(t) {
                     let wrote = dev.write(&out.report);
@@ -659,6 +660,9 @@ pub(crate) mod reader {
                     }
                     if out.rumble {
                         pad_dualsense::count_rumble_write(wrote.is_ok());
+                    }
+                    if out.light {
+                        pad_dualsense::count_light_write(wrote.is_ok());
                     }
                     pad_dualsense::set_output_ok(wrote.is_ok());
                     match wrote {
@@ -673,7 +677,8 @@ pub(crate) mod reader {
                             let what = match (out.triggers, out.rumble) {
                                 (true, true) => "the triggers and rumble",
                                 (false, true) => "the rumble",
-                                _ => "the triggers",
+                                (true, false) => "the triggers",
+                                (false, false) => "the light bar",
                             };
                             pad_dualsense::note(&format!(
                                 "[pad-touchpad] could not set {what}: {e}"
@@ -703,7 +708,7 @@ pub(crate) mod reader {
                 if transport != Some(t) {
                     // Once per pad (and per change): how output reports reach it.
                     pad_dualsense::note(&format!(
-                        "[pad-touchpad] {} over {}: triggers and rumble are written to it",
+                        "[pad-touchpad] {} over {}: triggers, rumble and light bar are written to it",
                         pad_model(product),
                         if t == Transport::Bluetooth {
                             "Bluetooth"

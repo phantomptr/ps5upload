@@ -5,7 +5,7 @@ const logged = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => raw(...a) }));
 vi.mock("./invokeLogged", () => ({ invoke: (...a: unknown[]) => logged(...a) }));
 
-const { DualSenseEffects, HapticsRumble, PadRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
+const { DualSenseEffects, HapticsRumble, PadLight, PadRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
 
 /** A 10 ms haptics frame (30 stereo samples) at one level on both sides. */
 function frame(l: number, r = l): Uint8Array {
@@ -175,6 +175,33 @@ describe("PadRumble", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// #1013: the console sends its light-bar colour many times a second; the app is handed changes.
+describe("PadLight", () => {
+  it("hands the app only a change, the same colour again once a second, and clamps", () => {
+    let t = 0;
+    const light = new PadLight(() => t);
+    raw.mockResolvedValue(true);
+    expect(light.light([0, 0, 64])).toBe(true);
+    for (let i = 0; i < 100; i++) {
+      t += 5;
+      expect(light.light([0, 0, 64])).toBe(false);
+    }
+    expect(raw).toHaveBeenCalledTimes(1);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_light", { r: 0, g: 0, b: 64 });
+    t = 1000;
+    expect(light.light([0, 0, 64])).toBe(true);
+    expect(light.light([300, -4, 12.6])).toBe(true);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_light", { r: 255, g: 0, b: 13 });
+    expect(raw).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not throw when the app has no such command", async () => {
+    raw.mockRejectedValue(new Error("no such command"));
+    expect(new PadLight().light([1, 2, 3])).toBe(true);
+    await flush();
   });
 });
 

@@ -30,6 +30,23 @@
 //! together than [`RUMBLE_EVERY`] are coalesced (the last one wins); the motors are stopped when
 //! the stream ends, when the page asks (paused, in the background, the window left), when the
 //! pad drops out, and when no level came for [`RUMBLE_HOLD`].
+//!
+//! The console's light-bar colour goes the same way too (#1013), in every desktop stream, with or
+//! without DualSense mode: the page hands each colour to `pad_dualsense_light`, and the reader
+//! writes it in the same report, so a light-bar write carries the running motors' level and never
+//! clears a trigger or rumble setting (a report leaves alone what its flags do not name). The
+//! console sends the colour many times a second, mostly the same one: only a change is written,
+//! at most once per [`LIGHT_EVERY`] (the last colour wins). The first write to a pad takes the
+//! light bar over from the pad's own start-up light (the setup byte), as the Linux driver does
+//! before its first colour. When the stream ends the pad's own light is given back: the release
+//! flag, with Sony's default blue in case the pad keeps the last colour set.
+//!
+//! The light-bar bytes, from the Linux `hid-playstation` driver's
+//! `dualsense_output_report_common` (offsets in the 47-byte state, one less than in the USB
+//! report): 1 `valid_flag1` (0x04 light-bar colour valid, 0x08 release the LEDs),
+//! 38 `valid_flag2` (0x02 light-bar setup valid), 41 `lightbar_setup` (0x02 fade the pad's own
+//! light out), 42 `led_brightness` and 43 `player_leds` (not set: the console sends no player
+//! lights over Remote Play), 44-46 red, green, blue.
 
 // The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -67,6 +84,11 @@ pub struct PadStats {
     pub rumble_refused: u32,
     pub rumble_written: u32,
     pub rumble_write_errors: u32,
+    /// Light-bar colours the page handed over (only changes, and a repeat now and then), output
+    /// reports written that carried light-bar bytes, and such writes that failed (#1013).
+    pub light_set: u32,
+    pub light_written: u32,
+    pub light_write_errors: u32,
 }
 
 static PAD_OPENS: AtomicU32 = AtomicU32::new(0);
@@ -81,6 +103,9 @@ static RUMBLE_SET: AtomicU32 = AtomicU32::new(0);
 static RUMBLE_REFUSED: AtomicU32 = AtomicU32::new(0);
 static RUMBLE_WRITTEN: AtomicU32 = AtomicU32::new(0);
 static RUMBLE_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
+static LIGHT_SET: AtomicU32 = AtomicU32::new(0);
+static LIGHT_WRITTEN: AtomicU32 = AtomicU32::new(0);
+static LIGHT_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// The reader has a DualSense open whose output reports go through: it sends its full report
 /// (so how to write to it is known) and the last write did not fail.
 static OUTPUT_OK: AtomicBool = AtomicBool::new(false);
@@ -100,6 +125,9 @@ pub fn stats_reset() {
         &RUMBLE_REFUSED,
         &RUMBLE_WRITTEN,
         &RUMBLE_WRITE_ERRORS,
+        &LIGHT_SET,
+        &LIGHT_WRITTEN,
+        &LIGHT_WRITE_ERRORS,
     ] {
         c.store(0, Ordering::Relaxed);
     }
@@ -124,6 +152,15 @@ pub fn count_rumble_write(ok: bool) {
         RUMBLE_WRITTEN.fetch_add(1, Ordering::Relaxed);
     } else {
         RUMBLE_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// An output report carrying light-bar bytes was written (or the write failed).
+pub fn count_light_write(ok: bool) {
+    if ok {
+        LIGHT_WRITTEN.fetch_add(1, Ordering::Relaxed);
+    } else {
+        LIGHT_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -156,6 +193,9 @@ pub fn stats() -> PadStats {
         rumble_refused: get(&RUMBLE_REFUSED),
         rumble_written: get(&RUMBLE_WRITTEN),
         rumble_write_errors: get(&RUMBLE_WRITE_ERRORS),
+        light_set: get(&LIGHT_SET),
+        light_written: get(&LIGHT_WRITTEN),
+        light_write_errors: get(&LIGHT_WRITE_ERRORS),
     }
 }
 
@@ -224,6 +264,33 @@ pub const RUMBLE_EVERY: Duration = Duration::from_millis(8);
 /// A rumble level no newer one replaced for this long is stopped, so a page that went away
 /// mid-rumble (a crash, a lost socket) cannot leave the motors running.
 pub const RUMBLE_HOLD: Duration = Duration::from_secs(5);
+
+/// Light-bar colours closer together than this are coalesced: the last one is written.
+pub const LIGHT_EVERY: Duration = Duration::from_millis(20);
+/// Sony's default blue (the Linux driver's colour for player 1), set as the pad's light is given
+/// back at the end, for a pad that keeps the last colour it was set to.
+pub const LIGHT_DEFAULT: [u8; 3] = [0x00, 0x00, 0x40];
+
+/// Take the light bar over from the pad's own light (its start-up animation, or the colour it
+/// keeps on Bluetooth): `valid_flag2` 0x02 and `lightbar_setup` 0x02, the pad's light faded out.
+/// Without it a pad on Bluetooth may ignore the colour (the Linux driver sends it first).
+fn put_light_setup(st: &mut [u8; STATE_LEN]) {
+    st[38] |= 0x02;
+    st[41] = 0x02;
+}
+
+/// Put a light-bar colour into an output state: `valid_flag1` 0x04, then red, green, blue.
+fn put_light(st: &mut [u8; STATE_LEN], rgb: [u8; 3]) {
+    st[1] |= 0x04;
+    st[44..47].copy_from_slice(&rgb);
+}
+
+/// Give the light bar back: Sony's default blue and `valid_flag1` 0x08, the LEDs released to the
+/// pad.
+fn put_light_release(st: &mut [u8; STATE_LEN]) {
+    put_light(st, LIGHT_DEFAULT);
+    st[1] |= 0x08;
+}
 
 /// Put both triggers' effects and the strength byte into an output state.
 fn put_triggers(st: &mut [u8; STATE_LEN], left: TriggerEffect, right: TriggerEffect, strength: u8) {
@@ -296,6 +363,7 @@ pub struct Output {
     pub report: Vec<u8>,
     pub triggers: bool,
     pub rumble: bool,
+    pub light: bool,
 }
 
 impl std::ops::Deref for Output {
@@ -323,6 +391,16 @@ struct Effects {
     /// When a level was last written, and whether the motors run as written.
     rumble_written: Option<Instant>,
     rumble_on: bool,
+    /// The light-bar colour the console asked for last; None: give the pad its own light back.
+    light: Option<[u8; 3]>,
+    /// A colour (or the give-back) not written yet.
+    light_dirty: bool,
+    /// When light-bar bytes were last written.
+    light_written: Option<Instant>,
+    /// This pad's light bar was taken over (the setup is written once per pad, and on each return).
+    light_setup: bool,
+    /// The pad shows our light, not its own: it is given back at the end.
+    light_on: bool,
 }
 
 const NO_EFFECTS: Effects = Effects {
@@ -336,6 +414,11 @@ const NO_EFFECTS: Effects = Effects {
     rumble_dirty: false,
     rumble_written: None,
     rumble_on: false,
+    light: None,
+    light_dirty: false,
+    light_written: None,
+    light_setup: false,
+    light_on: false,
 };
 
 static EFFECTS: Mutex<Effects> = Mutex::new(NO_EFFECTS);
@@ -358,7 +441,8 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
         e.rumble_dirty = e.rumble_on;
     }
     let rumble_due = e.rumble_dirty && e.rumble_written.is_none_or(|at| now - at >= RUMBLE_EVERY);
-    if !e.dirty && !rumble_due {
+    let light_due = e.light_dirty && e.light_written.is_none_or(|at| now - at >= LIGHT_EVERY);
+    if !e.dirty && !rumble_due && !light_due {
         return None;
     }
     let mut st = [0u8; STATE_LEN];
@@ -378,8 +462,27 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
             strength_byte(e.haptics_strength, e.trigger_strength),
         );
     }
-    // A trigger report sent while the motors run carries their level too: one without the
-    // vibration bits hands the actuators back to the audio haptics.
+    if light_due {
+        e.light_written = Some(now);
+        match e.light {
+            // A pad not taken over yet gets the setup first; the colour follows LIGHT_EVERY later.
+            Some(_) if !e.light_setup => {
+                put_light_setup(&mut st);
+                e.light_setup = true;
+            }
+            Some(rgb) => {
+                put_light(&mut st, rgb);
+                e.light_dirty = false;
+            }
+            None => {
+                put_light_release(&mut st);
+                e.light_dirty = false;
+            }
+        }
+        e.light_on = e.light.is_some();
+    }
+    // A trigger or light report sent while the motors run carries their level too: one without
+    // the vibration bits hands the actuators back to the audio haptics.
     let rumble = rumble_due || e.rumble_dirty || e.rumble_on;
     if rumble {
         put_rumble(&mut st, e.rumble.0, e.rumble.1);
@@ -391,6 +494,7 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
         report: wrap(transport, &st),
         triggers,
         rumble,
+        light: light_due,
     })
 }
 
@@ -399,9 +503,9 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
 /// writes it as it stops); None when there is nothing to undo.
 pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     let mut e = effects();
-    let (engaged, rumbling) = (e.engaged, e.rumble_on);
+    let (engaged, rumbling, lit) = (e.engaged, e.rumble_on, e.light_on);
     *e = NO_EFFECTS;
-    if !engaged && !rumbling {
+    if !engaged && !rumbling && !lit {
         return None;
     }
     let mut st = [0u8; STATE_LEN];
@@ -410,6 +514,9 @@ pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     }
     if rumbling {
         put_rumble(&mut st, 0, 0);
+    }
+    if lit {
+        put_light_release(&mut st);
     }
     Some(wrap(transport, &st))
 }
@@ -431,6 +538,11 @@ pub fn device_lost() -> bool {
     e.rumble = (0, 0);
     e.rumble_dirty = false;
     e.rumble_on = false;
+    // It comes back with its own light: taken over and set again (a give-back is not needed).
+    e.light_setup = false;
+    e.light_on = false;
+    e.light_dirty = e.light.is_some();
+    e.light_written = None;
     if e.engaged {
         e.dirty = true;
         TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
@@ -510,10 +622,33 @@ fn set_rumble(strong: u8, weak: u8, writable: bool, now: Instant) -> bool {
     true
 }
 
-/// Let the triggers go now (the stream ended); the reader writes it.
+/// The console's light-bar colour for the DualSense (#1013). Kept whether or not a pad takes
+/// output reports now, so a pad opened later (or back from a drop-out) gets it; written only
+/// when it differs from the last one. True when a pad takes output reports now.
+#[tauri::command]
+pub fn pad_dualsense_light(r: u8, g: u8, b: u8) -> bool {
+    set_light([r, g, b]);
+    OUTPUT_OK.load(Ordering::Relaxed)
+}
+
+fn set_light(rgb: [u8; 3]) {
+    LIGHT_SET.fetch_add(1, Ordering::Relaxed);
+    let mut e = effects();
+    if e.light != Some(rgb) {
+        e.light = Some(rgb);
+        e.light_dirty = true;
+    }
+}
+
+/// Let the triggers go, stop the motors and give the pad its own light back now (the stream
+/// ended); the reader writes it.
 #[tauri::command]
 pub fn pad_dualsense_reset() {
     let mut e = effects();
+    if e.light.is_some() || e.light_on {
+        e.light = None;
+        e.light_dirty = e.light_on;
+    }
     if e.rumble_on || e.rumble != (0, 0) {
         e.rumble = (0, 0);
         e.rumble_dirty = true;
@@ -871,6 +1006,198 @@ mod tests {
                 st.rumble_write_errors
             ),
             (4, 1, 1, 1)
+        );
+        forget();
+        stats_reset();
+    }
+
+    /// A state with only a colour, as the reader writes it once the pad is taken over.
+    fn light_report(transport: Transport, rgb: [u8; 3]) -> Vec<u8> {
+        let mut st = [0u8; STATE_LEN];
+        put_light(&mut st, rgb);
+        wrap(transport, &st)
+    }
+
+    #[test]
+    fn light_report_bytes_over_usb_and_bluetooth() {
+        let b = light_report(Transport::Usb, [0x12, 0x34, 0x56]);
+        assert_eq!(b.len(), 48);
+        // valid_flag1 0x04 (report byte 2), red, green, blue at state 44-46 (report 45-47).
+        assert_eq!(b[2], 0x04);
+        assert_eq!(&b[45..48], &[0x12, 0x34, 0x56]);
+        let untouched = |r: &[u8], skip: &[usize]| {
+            r.iter()
+                .enumerate()
+                .filter(|(i, _)| !skip.contains(i))
+                .all(|(_, &x)| x == 0)
+        };
+        assert!(
+            untouched(&b, &[0, 2, 45, 46, 47]),
+            "rumble, triggers, audio, player lights untouched"
+        );
+        let bt = light_report(Transport::Bluetooth, [0x12, 0x34, 0x56]);
+        assert_eq!(bt.len(), 78);
+        assert_eq!(&bt[..4], &[0x31, 0x02, 0x00, 0x04]);
+        assert_eq!(&bt[46..49], &[0x12, 0x34, 0x56]);
+        assert_eq!(&bt[2..49], &b[1..48]);
+        // zlib's crc32 over 0xA2 and the report, worked out apart.
+        assert_eq!(&bt[74..], &0xe35c_8abeu32.to_le_bytes());
+    }
+
+    #[test]
+    fn the_light_bar_is_taken_over_then_set_coalesced_and_written_only_on_a_change() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        stats_reset();
+        let t0 = Instant::now();
+        // Kept with no pad to write to: a pad opened later gets it.
+        set_output_ok(false);
+        assert!(!pad_dualsense_light(0, 0, 64));
+        // The first write takes the light bar over: valid_flag2 0x02 and the setup byte (fade
+        // out), no colour yet.
+        let w = take_report_at(Transport::Usb, t0).expect("the setup");
+        assert!(w.light && !w.rumble && !w.triggers);
+        assert_eq!((w[2], w[39], w[42]), (0x00, 0x02, 0x02));
+        assert!(take_report_at(Transport::Usb, t0 + LIGHT_EVERY / 2).is_none());
+        // The colour LIGHT_EVERY later.
+        let t1 = t0 + LIGHT_EVERY;
+        let w = take_report_at(Transport::Usb, t1).expect("the colour");
+        assert_eq!(w.report, light_report(Transport::Usb, [0, 0, 64]));
+        // The console repeats it many times a second: nothing more is written.
+        for _ in 0..100 {
+            set_light([0, 0, 64]);
+        }
+        assert!(take_report_at(Transport::Usb, t1 + LIGHT_EVERY * 5).is_none());
+        // Three colours within LIGHT_EVERY: one write, the last colour.
+        let t2 = t1 + LIGHT_EVERY * 10;
+        set_light([255, 0, 0]);
+        let w = take_report_at(Transport::Usb, t2).expect("red");
+        assert_eq!(&w[45..48], &[255, 0, 0]);
+        set_light([0, 255, 0]);
+        set_light([0, 0, 255]);
+        set_light([9, 8, 7]);
+        assert!(
+            take_report_at(Transport::Usb, t2 + LIGHT_EVERY - Duration::from_millis(1)).is_none(),
+            "coalesced"
+        );
+        let w = take_report_at(Transport::Usb, t2 + LIGHT_EVERY).expect("the last colour");
+        assert_eq!(&w[45..48], &[9, 8, 7]);
+        assert!(take_report_at(Transport::Usb, t2 + LIGHT_EVERY * 3).is_none());
+        // Back to a colour written before (not the last one): a change, written.
+        set_light([255, 0, 0]);
+        assert!(take_report_at(Transport::Usb, t2 + LIGHT_EVERY * 4).is_some());
+        assert_eq!(stats().light_set, 106);
+        forget();
+        stats_reset();
+    }
+
+    #[test]
+    fn the_light_bar_shares_the_report_with_rumble_and_triggers() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let t0 = Instant::now();
+        set_light([1, 2, 3]);
+        // The setup, then the colour.
+        let _ = take_report_at(Transport::Usb, t0);
+        let _ = take_report_at(Transport::Usb, t0 + LIGHT_EVERY);
+        // The motors run: a rumble report leaves the light bar alone (no 0x04: the pad keeps its
+        // colour).
+        let t1 = t0 + LIGHT_EVERY * 2;
+        assert!(set_rumble(200, 100, true, t1));
+        let w = take_report_at(Transport::Usb, t1).expect("rumble");
+        assert!(w.rumble && !w.light);
+        assert_eq!(&w[..5], &[0x02, 0x03, 0x00, 100, 200]);
+        // A new colour carries the motors' level, so the actuators stay on the motors.
+        let t2 = t1 + LIGHT_EVERY;
+        set_light([40, 50, 60]);
+        let w = take_report_at(Transport::Usb, t2).expect("light");
+        assert!(w.light && w.rumble && !w.triggers);
+        assert_eq!(&w[..5], &[0x02, 0x03, 0x04, 100, 200]);
+        assert_eq!(&w[45..48], &[40, 50, 60]);
+        // Triggers and a colour due together: one report with both, and the motors' level.
+        let t3 = t2 + LIGHT_EVERY;
+        set(sample());
+        set_light([70, 80, 90]);
+        let w = take_report_at(Transport::Bluetooth, t3).expect("all three");
+        assert!(w.light && w.rumble && w.triggers);
+        assert_eq!(&w[..6], &[0x31, 0x02, 0x0f, 0x44, 100, 200]);
+        assert_eq!((w[12], w[23]), (0x26, 0x21));
+        assert_eq!(&w[46..49], &[70, 80, 90]);
+        // A trigger change alone leaves the light bar alone too.
+        set(sample());
+        let w = take_report_at(Transport::Usb, t3 + LIGHT_EVERY).expect("triggers");
+        assert!(w.triggers && !w.light);
+        assert_eq!(w[2] & 0x0c, 0);
+        assert_eq!(&w[45..48], &[0, 0, 0]);
+        forget();
+    }
+
+    #[test]
+    fn the_end_gives_the_pad_its_own_light_back() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let t0 = Instant::now();
+        // Never lit: nothing to give back.
+        pad_dualsense_reset();
+        assert!(take_report_at(Transport::Usb, t0).is_none());
+        assert!(take_reset(Transport::Usb).is_none());
+        // Lit, then the page ends the stream (pad_dualsense_reset): the release, with the
+        // default blue, and nothing else.
+        set_light([255, 0, 0]);
+        let _ = take_report_at(Transport::Usb, t0);
+        let _ = take_report_at(Transport::Usb, t0 + LIGHT_EVERY);
+        pad_dualsense_reset();
+        let t1 = t0 + LIGHT_EVERY * 2;
+        let w = take_report_at(Transport::Usb, t1).expect("given back");
+        assert!(w.light && !w.rumble && !w.triggers);
+        assert_eq!(w[2], 0x0c);
+        assert_eq!(&w[45..48], &LIGHT_DEFAULT);
+        assert!(take_report_at(Transport::Usb, t1 + LIGHT_EVERY).is_none());
+        assert!(take_reset(Transport::Usb).is_none(), "already given back");
+        // The reader stops while lit (and rumbling, with the triggers set): one report undoes all.
+        set_light([0, 255, 0]);
+        let _ = take_report_at(Transport::Usb, t1 + LIGHT_EVERY);
+        let _ = take_report_at(Transport::Usb, t1 + LIGHT_EVERY * 2);
+        set(sample());
+        assert!(set_rumble(90, 90, true, t1 + LIGHT_EVERY * 3));
+        let _ = take_report_at(Transport::Usb, t1 + LIGHT_EVERY * 3);
+        let z = take_reset(Transport::Usb).expect("let go");
+        assert_eq!(&z[..5], &[0x02, 0x0d, 0x4c, 0, 0]);
+        assert_eq!((z[11], z[22]), (0x05, 0x05));
+        assert_eq!(&z[45..48], &LIGHT_DEFAULT);
+        assert!(take_reset(Transport::Usb).is_none());
+        // Only the setup was written (the colour not yet): the pad's light was faded out, so it
+        // is given back too.
+        set_light([1, 1, 1]);
+        let _ = take_report_at(Transport::Usb, t1 + LIGHT_EVERY * 4);
+        let z = take_reset(Transport::Bluetooth).expect("given back");
+        assert_eq!(z[3], 0x0c);
+        assert_eq!(&z[46..49], &LIGHT_DEFAULT);
+        forget();
+    }
+
+    #[test]
+    fn a_pad_that_comes_back_is_taken_over_and_lit_again() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        stats_reset();
+        let t0 = Instant::now();
+        set_light([5, 6, 7]);
+        let _ = take_report_at(Transport::Usb, t0);
+        let _ = take_report_at(Transport::Usb, t0 + LIGHT_EVERY);
+        assert!(!device_lost(), "no trigger effect to write again");
+        // Back over Bluetooth: the setup again, then the colour.
+        let t1 = t0 + Duration::from_secs(3);
+        let w = take_report_at(Transport::Bluetooth, t1).expect("setup");
+        assert_eq!((w[40], w[43]), (0x02, 0x02));
+        let w = take_report_at(Transport::Bluetooth, t1 + LIGHT_EVERY).expect("colour");
+        assert_eq!(&w[46..49], &[5, 6, 7]);
+        count_light_write(true);
+        count_light_write(false);
+        let st = stats();
+        assert_eq!(
+            (st.light_set, st.light_written, st.light_write_errors),
+            (1, 1, 1)
         );
         forget();
         stats_reset();

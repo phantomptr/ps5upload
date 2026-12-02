@@ -431,6 +431,8 @@ describe("RemotePlayStream at its end", () => {
       triggers_received: 2,
       intensity_received: 1,
       haptics_received: 0,
+      light_received: 0,
+      light_sent: 0,
       native: { pad_opens: 6, pad_lost: 5, triggers_written: 3, rumble_written: 1 },
     });
   });
@@ -533,7 +535,44 @@ describe("RemotePlayStream at its end", () => {
       triggers_received: 0,
       intensity_received: 0,
       haptics_received: 0,
+      light_received: 0,
+      light_sent: 0,
     });
+  });
+
+  // #1013: the console sent ~68k light-bar colours in one session and the pad never lit up.
+  it("#1013: the console's light-bar colour goes to the app's writer, changes only, and is recorded", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    // The app's writer, which takes only a change (lib/dualSense.ts PadLight, tested there).
+    let last = "";
+    const handed: number[][] = [];
+    const padLight = {
+      light: vi.fn((c: readonly number[]) => {
+        if (c.join() === last) return false;
+        last = c.join();
+        handed.push([...c]);
+        return true;
+      }),
+    };
+    const shown: number[][] = [];
+    const a = await opened({ ...options(), padLight, gamepads: () => [], onLight: (c) => shown.push(c) });
+    for (let i = 0; i < 50; i++) a.ws.onmessage?.({ data: JSON.stringify({ light: [0, 0, 64] }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [255, 16, 0] }) });
+    // Paused here: the controller is not played here, so the pad is not lit either.
+    a.s.setPictureHere(false);
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [1, 2, 3] }) });
+    expect(padLight.light).toHaveBeenCalledTimes(51);
+    expect(handed).toEqual([
+      [0, 0, 64],
+      [255, 16, 0],
+    ]);
+    // The screen still shows each one.
+    expect(shown.length).toBe(52);
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const all = rpClientSessions();
+    expect(all[all.length - 1]?.pad_feedback).toMatchObject({ light_received: 52, light_sent: 2, light_last: "#010203" });
   });
 
   it("asks the engine for the chosen bitrate, and for nothing on Auto", async () => {
