@@ -131,8 +131,9 @@ std::size_t handshake_request(char *out, std::size_t cap, const char *host, cons
                                 "Sec-WebSocket-Key: %s\r\n"
                                 "Sec-WebSocket-Version: 13\r\n"
                                 "User-Agent: PS5UploadPlay\r\n"
+                                "%s"
                                 "\r\n",
-                                path, host, key_b64);
+                                path, host, key_b64, kClientHeader);
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 

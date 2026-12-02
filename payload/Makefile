@@ -72,7 +72,8 @@ AVA1_LIB := ava1_wire.c ava1_frame.c ava1_keys.c ava1_noise.c ava1_conn.c \
 AVA1_OBJS := $(patsubst %.c,build/ava1/lib/%.o,$(AVA1_LIB)) build/ava1/src/ava1_glue.o build/ava1/gen/ava1_app_gen.o
 AVA1_CFLAGS = $(CFLAGS) -O2 \
     -DAVA1_TIMING_FLAG='"/data/ps5upload/debug/ava1-timing"' \
-    -DAVA1_LOG_SMALL_OFF_FLAG='"/data/ps5upload/debug/ava1-log-small-off"'
+    -DAVA1_LOG_SMALL_OFF_FLAG='"/data/ps5upload/debug/ava1-log-small-off"' \
+    -DAVA1_PREALLOC_REOPEN_OFF_FLAG='"/data/ps5upload/debug/ava1-prealloc-reopen-off"'
 
 # Only the compile-time options that are safe with the *prebuilt*
 # amalgamation. SQLite's grammar-affecting SQLITE_OMIT_* flags (OMIT_VACUUM,

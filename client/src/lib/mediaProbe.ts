@@ -112,7 +112,8 @@ function typeTable(api: { isTypeSupported(t: string): boolean } | undefined): Re
   return out;
 }
 
-function probeWebgl2(): MediaProbe["webgl2"] {
+/** The WebGL2 renderer (the GPU and its driver), as a bug report shows it. */
+export function probeWebgl2(): MediaProbe["webgl2"] {
   if (typeof document === "undefined") return null;
   try {
     const c = document.createElement("canvas");

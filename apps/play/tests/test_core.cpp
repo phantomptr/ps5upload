@@ -83,6 +83,8 @@ void test_handshake()
     std::uint8_t k16[16] = {};
     CHECK(ws::handshake_request(req, sizeof req, "10.0.0.2:19113", "/api/join/ws", k16, k) > 0);
     CHECK(std::strstr(req, "GET /api/join/ws HTTP/1.1\r\nHost: 10.0.0.2:19113\r\n"));
+    // The hub's client gate: Play names itself and its version.
+    CHECK(std::strstr(req, "\r\nUser-Agent: PS5UploadPlay\r\nX-PS5Upload-Client: play/" PLAY_VERSION "\r\n\r\n"));
     CHECK(!std::strcmp(k, "AAAAAAAAAAAAAAAAAAAAAA=="));
 }
 

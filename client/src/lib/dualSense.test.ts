@@ -91,6 +91,50 @@ describe("DualSenseEffects", () => {
     expect(logged).toHaveBeenCalledWith("pad_dualsense_reset");
     expect(logged).toHaveBeenCalledWith("pad_haptics_set", { on: false });
   });
+
+  // #1009: the console's rumble is written to the pad by the app; the answer says whether it took it.
+  it("hands the rumble to the app as two motor levels, and says whether a pad took it", async () => {
+    const fx = new DualSenseEffects({ connected: true, usb: true, haptics: false }, vi.fn());
+    raw.mockResolvedValue(true);
+    await expect(fx.rumble(200, 64)).resolves.toBe(true);
+    expect(raw).toHaveBeenCalledWith("pad_dualsense_rumble", { strong: 200, weak: 64 });
+    // Out-of-range levels are clamped to a byte.
+    await fx.rumble(300.4, -5);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_rumble", { strong: 255, weak: 0 });
+    raw.mockResolvedValue(false);
+    await expect(fx.rumble(10, 10)).resolves.toBe(false);
+    raw.mockRejectedValue(new Error("no such command"));
+    await expect(fx.rumble(10, 10)).resolves.toBe(false);
+    // Many a second: not written to the app's log.
+    expect(logged).not.toHaveBeenCalledWith("pad_dualsense_rumble", expect.anything());
+    fx.stop();
+  });
+
+  // A game can hold one level for many seconds; the app stops a level nothing renewed for 5 s.
+  it("renews a held level every second until it changes to off or the stream stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const fx = new DualSenseEffects({ connected: true, usb: true, haptics: false }, vi.fn());
+      raw.mockReset();
+      raw.mockResolvedValue(true);
+      await fx.rumble(120, 40);
+      expect(raw).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw).toHaveBeenCalledTimes(11);
+      expect(raw).toHaveBeenLastCalledWith("pad_dualsense_rumble", { strong: 120, weak: 40 });
+      await fx.rumble(0, 0);
+      const after = raw.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw.mock.calls.length).toBe(after);
+      await fx.rumble(50, 50);
+      fx.stop();
+      const stopped = raw.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raw.mock.calls.length).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("outside the desktop app", () => {

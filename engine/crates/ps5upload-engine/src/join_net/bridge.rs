@@ -1922,6 +1922,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_bridge_maps_its_own_port_offers_it_and_removes_it_when_the_app_leaves() {
         let _turn = TURN.lock().await;
+        let _router_turn = rtc::ROUTER_TURN.lock().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let hub = ps5upload_hub::Hub::start_on(
             ps5upload_hub::Config::default(),
@@ -1951,14 +1952,19 @@ mod tests {
         until("hosted", || room.json("K", None, None)["state"] == "hosted").await;
         let url = serve().await;
         let fp = super::super::fingerprint().unwrap();
-        // The host's own port (its engine asks the same fake router while its room is open).
-        let host_port = rtc::NET_PORT.load(Ordering::Relaxed);
+        // The host's own ports (its engine asks the same fake router while its room is open): the
+        // driver's, which another test's ending can restart on a new port mid-test.
+        let host_port = |c: &str| {
+            rtc::TEST_DRIVER_PORTS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| c.starts_with(&format!("add UDP {p} ")))
+        };
         let bridge_adds = |calls: &[String]| -> Vec<String> {
             calls
                 .iter()
-                .filter(|c| {
-                    c.starts_with("add UDP ") && !c.starts_with(&format!("add UDP {host_port} "))
-                })
+                .filter(|c| c.starts_with("add UDP ") && !host_port(c))
                 .cloned()
                 .collect()
         };
@@ -1978,20 +1984,34 @@ mod tests {
             .expect("the host's channel opened")
             .unwrap();
         // The router is asked while the bridge connects: its port is there soon after the open.
-        until("the bridge's port on the router", || {
-            bridge_adds(&igd.calls()).len() == 1
-        })
-        .await;
+        // On a failure: what the router was asked, and the driver's ports.
+        let state = || {
+            format!(
+                "router calls {:?}, driver ports {:?} (now {}), driver running {}, bridges {}",
+                igd.calls(),
+                rtc::TEST_DRIVER_PORTS.lock().unwrap(),
+                rtc::NET_PORT.load(Ordering::Relaxed),
+                rtc::test_driver_alive(),
+                count()
+            )
+        };
+        for _ in 0..400 {
+            if bridge_adds(&igd.calls()).len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(bridge_adds(&igd.calls()).len(), 1, "{}", state());
         let add = bridge_adds(&igd.calls()).remove(0);
         let port: u16 = add.split(' ').nth(2).unwrap().parse().unwrap();
         assert!(
             add.ends_with(&format!("127.0.0.1:{port} lease={}", nat::LEASE.as_secs())),
             "the bridge's own UDP port, with a lease: {add}"
         );
-        assert_ne!(port, host_port);
         assert!(
             !igd.calls().contains(&format!("delete UDP {port}")),
-            "kept while the game lasts"
+            "kept while the game lasts: {}",
+            state()
         );
 
         // The app leaves: the mapping goes with the bridge.
@@ -2048,6 +2068,7 @@ mod tests {
     #[ignore = "about a minute; prints the table"]
     async fn bridge_join_time_bench() {
         let _turn = TURN.lock().await;
+        let _router_turn = rtc::ROUTER_TURN.lock().await;
         let runs: usize = std::env::var("JOIN_BENCH_RUNS")
             .ok()
             .and_then(|s| s.parse().ok())

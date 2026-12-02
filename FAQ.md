@@ -3610,6 +3610,10 @@ it decodes on the processor, which at 1080p60, in HEVC most of all, can skip fra
 PC. The app asks for the graphics card either way, and the system accepts the request even when it
 then decodes in software, so the request alone says nothing.
 
+When the app sees this during a stream (at 1080p or higher, or when decoding a frame takes longer
+than the frame lasts), it shows a short note over the picture that links here. Until the steps below
+are done, 720p in Play › Settings › Picture plays smoothly on most PCs.
+
 **How to see which one is used.** When the picture starts, the app's log has a line like
 `video frames come out of the decoder as NV12 (webcodecs-hw, GStreamer's vah265dec)`. `webcodecs-sw`
 with `avdec_h265` or `avdec_h264` means software. A bug report says the same under

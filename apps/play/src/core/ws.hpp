@@ -5,8 +5,17 @@
 #include <cstddef>
 #include <cstdint>
 
+#ifndef PLAY_VERSION
+#define PLAY_VERSION "0.0.0"
+#endif
+
 namespace play::ws
 {
+// How this app names itself to the hub (engine/crates/ps5upload-hub/src/client.rs, the client
+// gate): `play/<version>`. Sent on every upgrade and on the hub's GETs, next to the User-Agent
+// older releases are known by.
+constexpr const char kClientHeader[] = "X-PS5Upload-Client: play/" PLAY_VERSION "\r\n";
+
 void sha1(const void *data, std::size_t len, std::uint8_t out[20]) noexcept;
 // Base64 of `len` bytes into out (terminated); returns its length.
 std::size_t base64(const std::uint8_t *data, std::size_t len, char *out, std::size_t cap) noexcept;

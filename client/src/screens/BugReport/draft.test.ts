@@ -22,6 +22,12 @@ describe("bug report drafts", () => {
     expect(loadDraft("192.168.0.5")).toBeNull();
   });
 
+  it("renames a platform an older draft saved under the old name (#1053)", () => {
+    saveDraft("192.168.0.7", defaultDraft("13.0.16", "Browser / self-hosted web UI"));
+    expect(loadDraft("192.168.0.7")?.form.platform).toBe("Browser (web UI or Docker engine)");
+    clearDraft("192.168.0.7");
+  });
+
   it("an unreadable store reads as no draft", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {
@@ -99,7 +105,7 @@ describe("platformFromHost", () => {
 describe("iOS reports", () => {
   it("are filed as iOS, not macOS", async () => {
     const { platformFromHost, PLATFORMS } = await import("./draft");
-    expect(platformFromHost({ os: "ios", arch: "aarch64" })).toBe("iOS");
-    expect(PLATFORMS).toContain("iOS");
+    expect(platformFromHost({ os: "ios", arch: "aarch64" })).toBe("iOS / iPadOS");
+    expect(PLATFORMS).toContain("iOS / iPadOS");
   });
 });

@@ -44,7 +44,10 @@
 //! The console then serves only Remote Play (TCP 9295, UDP 9296, 9302) and the helper (TCP 9120)
 //! to the tailnet. Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -120,6 +123,7 @@ pub(crate) fn needs_self_added(status: &Value, me: &str) -> bool {
 /// home through PS5Upload is one the user added).
 fn remember(addr: &str, r: &mut anyhow::Result<Option<Value>>) {
     let Ok(Some(v)) = r else { return };
+    push_derp_addrs(addr, v, &|op| tn::console(addr, op), &cached_resolve);
     if let Some(ip) = tn::tailnet_ip(v).and_then(|s| s.parse().ok()) {
         let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
         crate::tailnet_engine::engine().remember(addr, ip, name.trim_end_matches('.'));
@@ -151,6 +155,95 @@ fn remember(addr: &str, r: &mut anyhow::Result<Option<Value>>) {
             );
             *v = after;
         }
+    }
+}
+
+// ── DERP relays given only by name ──────────────────────────────────────────────────────────────
+//
+// The console has no DNS. A relay its DERP map names only by HostName (a self-hosted relay, #1044)
+// is listed in its status (`derp_resolve`); the engine resolves those names and sends the console
+// the addresses (op `derp_addrs`). The console dials them but still checks the relay's certificate
+// against the name.
+
+/// How long a lookup result is reused: status is read often while the panel is open.
+const DERP_RESOLVE_TTL: Duration = Duration::from_secs(60);
+
+type ResolveCache = HashMap<String, (Instant, Option<Ipv4Addr>)>;
+
+fn resolve_cache() -> &'static Mutex<ResolveCache> {
+    static C: OnceLock<Mutex<ResolveCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A relay name's IPv4 (A record), looked up at most once a minute per name. A name that does not
+/// resolve is logged when it is looked up, so once a minute at most.
+fn cached_resolve(host: &str) -> Option<Ipv4Addr> {
+    let key = host.to_ascii_lowercase();
+    if let Some((at, ip)) = resolve_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
+        if at.elapsed() < DERP_RESOLVE_TTL {
+            return *ip;
+        }
+    }
+    let ip = tn::resolve_v4(host);
+    match ip {
+        Some(ip) => crate::log_at!(
+            Info,
+            "tailnet",
+            "tailnet: DERP relay {host} resolves to {ip} (for a PS5's map, which gives no address)"
+        ),
+        None => crate::log_at!(
+            Warn,
+            "tailnet",
+            "tailnet: DERP relay {host} does not resolve to an IPv4 address on this device; a PS5 \
+             can't use that relay until it does (check the name in the relay settings and its DNS A record)"
+        ),
+    }
+    let mut c = resolve_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if c.len() > 64 {
+        c.retain(|_, (at, _)| at.elapsed() < DERP_RESOLVE_TTL);
+    }
+    c.insert(key, (Instant::now(), ip));
+    ip
+}
+
+/// The console asked for relay names: resolve them and send the addresses when they differ from
+/// what it has. `v` becomes the console's answer to that op (its status).
+fn push_derp_addrs(
+    addr: &str,
+    v: &mut Value,
+    call: &dyn Fn(&tn::Op) -> anyhow::Result<Option<Value>>,
+    resolve: &dyn Fn(&str) -> Option<Ipv4Addr>,
+) {
+    let update = tn::derp_addrs_update(v, resolve);
+    let Some(op) = update.op else { return };
+    let tn::Op::DerpAddrs { list } = &op else {
+        return;
+    };
+    match call(&op) {
+        Ok(Some(after)) => {
+            crate::log_at!(
+                Info,
+                "tailnet",
+                "tailnet {addr}: DERP relay addresses sent: {}{}",
+                if list.is_empty() { "(none)" } else { list },
+                if update.unresolved.is_empty() {
+                    String::new()
+                } else {
+                    format!("; not resolved: {}", update.unresolved.join(", "))
+                }
+            );
+            *v = after;
+        }
+        Ok(None) => {}
+        Err(e) => crate::log_at!(
+            Info,
+            "tailnet",
+            "tailnet {addr}: DERP relay addresses not sent ({e:#})"
+        ),
     }
 }
 
@@ -611,6 +704,50 @@ mod tests {
         let on = tn::Op::parse_fields("enable", &tn::OpFields::default()).unwrap();
         let _ = after_op(addr, &on, down());
         assert!(!pause_pending(addr));
+    }
+
+    /// A relay the console's map names only by host name (#1044): the engine resolves it and sends
+    /// the address once; the console's answer replaces the status; a console that has it already,
+    /// or asks for nothing, gets no call.
+    #[test]
+    fn relay_names_are_resolved_and_sent_once() {
+        let dns = |h: &str| (h == "relay.example.com").then(|| Ipv4Addr::new(192, 0, 2, 9));
+        let sent = std::sync::Mutex::new(Vec::new());
+        let after = json!({
+            "ok": true,
+            "derp_addrs": "relay.example.com=192.0.2.9",
+            "derp_resolve": ["relay.example.com"]
+        });
+        let call = |op: &tn::Op| {
+            sent.lock().unwrap().push(tn::request_body(op));
+            Ok(Some(after.clone()))
+        };
+        let mut v = json!({ "ok": true, "derp_addrs": "", "derp_resolve": ["relay.example.com"] });
+        push_derp_addrs("192.0.2.77", &mut v, &call, &dns);
+        assert_eq!(
+            *sent.lock().unwrap(),
+            vec![json!({ "op": "derp_addrs", "derp_addrs": "relay.example.com=192.0.2.9" })]
+        );
+        assert_eq!(v, after);
+        // Next status: it has it, nothing sent.
+        push_derp_addrs("192.0.2.77", &mut v, &call, &dns);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        // A name that never resolves and nothing kept: nothing to send.
+        let mut v = json!({ "derp_addrs": "", "derp_resolve": ["nope.example.com"] });
+        push_derp_addrs("192.0.2.77", &mut v, &|_| panic!("no call"), &dns);
+        // An older helper says nothing of relays.
+        let mut v = json!({ "ok": true, "ip": "100.64.0.2" });
+        push_derp_addrs("192.0.2.77", &mut v, &|_| panic!("no call"), &dns);
+        // The console could not be reached: the status shown stays as it was.
+        let mut v = json!({ "derp_addrs": "", "derp_resolve": ["relay.example.com"] });
+        let before = v.clone();
+        push_derp_addrs(
+            "192.0.2.77",
+            &mut v,
+            &|_| Err(anyhow::anyhow!("connect: timed out")),
+            &dns,
+        );
+        assert_eq!(v, before);
     }
 
     #[test]

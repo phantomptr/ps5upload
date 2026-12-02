@@ -116,12 +116,67 @@ Reading it:
   `hub_errors_total{kind="rate_limited"}` a client got.
 - `hub_errors_total{kind="no_room"}` is a guest opening a link whose room is gone (an old
   invite, a host that closed Play Together or is asleep). The page tells them to ask for a new link.
+- `hub_clients_total{via,client}`, `hub_browser_hosts_total`, `hub_clients_refused_total{why}`
+  and `hub_client_gate`: the client gate ("Client gate" below).
 - `hub_http_strays_total{class=...}`: plain HTTP requests that were not a WebSocket to `/ws`,
   by class of path only. These are the 404s in Fly's HTTP status chart: the hub's name is in
   public certificate logs, so scanners and crawlers ask for `/`, `/.env`, `/phpinfo` and so on
   all day (Fly's proxy logs show some as `client problem: invalid authority`, which it answers
   itself). The apps and the pages only ever open `/ws`. `/robots.txt` tells crawlers to stay
   away; nothing else is worth doing about them.
+
+## Client gate (who may use the hub)
+
+The hub tells our apps and pages from other programs (PROTOCOL.md "Clients"): browsers by their
+`Origin` (other websites always get 403), the engine and PS5Upload Play by the
+`X-PS5Upload-Client` header they send since 13.0.17 (older Play by its User-Agent). The gate has
+three modes, `HUB_CLIENT_GATE` in `fly.toml`:
+
+- `report` (what `fly.toml` sets now): nobody is refused; every client is counted by kind.
+- `enforce`: sockets and rooms asks from anything that does not name itself as ours are refused
+  (`unknown_client`), and so are apps below `HUB_CLIENT_MIN_ENGINE` / `HUB_CLIENT_MIN_PLAY`
+  (`update_app`). A browser page may join but not host.
+- `off`: no gate.
+
+Rollout, in this order:
+
+1. **Ship the apps first.** A release whose engine and Play send the header (13.0.17 or later).
+   Nothing on the hub changes for that.
+2. **Deploy the hub in `report` mode** (this `fly.toml`): `fly deploy --ha=false`. Released apps
+   keep working exactly as before; the counts start.
+3. **Watch the counts** for a few weeks:
+
+   ```sh
+   fly logs -a ps5upload-hub | grep summary      # client_gate=report unknown_clients=N (a running total)
+   fly proxy 9091 -a ps5upload-hub &             # then:
+   curl -s http://127.0.0.1:9091/metrics | grep -E 'hub_clients_total|hub_browser_hosts'
+   ```
+
+   `client="unidentified"` is engines before 13.0.17 plus programs that are not ours;
+   `client="unknown"` names something that is not ours; `client="engine"`, `"play"`,
+   `"play_legacy"`, `"browser"` are ours. The counters start at zero on every machine start
+   (scale to zero), so compare them as shares of one run, not across days. Enforce when
+   `unidentified` is a small share of `engine` (most hosts have updated).
+4. **Enforce**, at run time (no redeploy, rooms stay open), if `HUB_ADMIN_TOKEN` is set:
+
+   ```sh
+   fly proxy 9091 -a ps5upload-hub &
+   curl -s -H "authorization: Bearer $TOKEN" --data 'client_gate enforce' \
+     http://127.0.0.1:9091/admin/control
+   ```
+
+   This is the run-time overlay: a POST replaces the whole overlay, so send the blocklist lines
+   along if there are any, and a machine start goes back to `fly.toml`. To make it stick, set
+   `HUB_CLIENT_GATE = "enforce"` in `fly.toml` and `fly deploy --ha=false` (hosts reconnect and
+   take their rooms back). Back out the same way with `client_gate report`.
+5. Later, to retire an app version: `min_engine 13.0.20` (or `HUB_CLIENT_MIN_ENGINE`); hosts
+   below it get `update_app`. Watch `hub_clients_total{client="old"}` in report mode first: the
+   minimum versions are counted in every mode.
+
+What it does not stop: the apps are open source, so a program can copy the header. That is the
+honest limit; the counts make such use visible, and the per-client limits, the proof of work on
+cards and the blocklist (`ip ...`) bound what it can do. Nothing here adds cost on Fly: no
+volume, no extra machine, a few counters in memory.
 
 ## Settings
 

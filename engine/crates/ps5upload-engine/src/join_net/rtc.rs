@@ -935,6 +935,22 @@ pub(crate) fn outside_shared(ip: IpAddr) -> bool {
 
 static NET: Mutex<Option<Arc<Net>>> = Mutex::new(None);
 
+/// Every port a driver started on in this process (the tests'). The driver runs in the runtime
+/// of the test that started it and a new one starts when that test ends, so [`NET_PORT`] read
+/// once is not always the port of the driver that mapped a test's room: a test telling the
+/// driver's mappings from others' checks against all of them.
+#[cfg(test)]
+pub(crate) static TEST_DRIVER_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// The tests' state dumps: is a driver running now (its task not ended)?
+#[cfg(test)]
+pub(crate) fn test_driver_alive() -> bool {
+    NET.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|n| !n.cmd.is_closed())
+}
+
 /// The driver, started on first use (in a Tokio runtime). None when no socket could be opened.
 /// A driver whose task ended (its runtime shut down: each test has its own) is started again.
 pub(crate) async fn net() -> Option<Arc<Net>> {
@@ -1146,6 +1162,16 @@ async fn start() -> Option<Arc<Net>> {
         .map(|a| a.port())
         .unwrap_or(0);
     NET_PORT.store(first, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    TEST_DRIVER_PORTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(
+            socks
+                .iter()
+                .filter_map(|s| s.local_addr().ok())
+                .map(|a| a.port()),
+        );
     if wanted == 0 {
         crate::join::keep_picked_port(first);
     }
@@ -2825,6 +2851,15 @@ pub(crate) fn nat_search() -> Option<nat::Search> {
 
 #[cfg(test)]
 pub(crate) static TEST_NAT: Mutex<Option<nat::Search>> = Mutex::new(None);
+
+/// The tests that keep a port open on a fake router take turns (held for the whole test): the
+/// ones that point [`TEST_NAT`] at theirs (the driver and the bridge then ask it), and the ones
+/// that run `nat::keep` themselves. `cargo test` runs a module's tests side by side in one
+/// process, where [`TEST_NAT`] is one for all (one test's router, or its `None` at the end, would
+/// be the one the other's driver and bridge ask) and `nat::release_all` ends every keeper there is
+/// (it took a running bridge's and the driver's ports off their router mid-test, #1032).
+#[cfg(test)]
+pub(crate) static ROUTER_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(test)]
 #[path = "track_bench.rs"]

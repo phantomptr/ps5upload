@@ -171,10 +171,54 @@ static void map_tests(void)
 	CHECK(tn_json_parse(&j, big, strlen(big)) > 0 && tn_netmap_apply(&s, &j, &res) == TN_E_TOOBIG);
 }
 
+/* A self-hosted relay given only by HostName (#1044): kept with no IPv4 (the app resolves the
+ * name for the PS5); nodes with no HostName, a name too long to check, or past the per-region
+ * limit are left out and counted; a region past max_regions too. */
+static void derpmap_tests(void)
+{
+	static tn_nmstate s;
+	static tn_derp_region regs[2];
+	tn_json j = {.t = toks, .cap = 4096};
+	tn_map_result res;
+	s.nm.peers = peers;
+	s.nm.regions = regs;
+	s.nm.rules = rules;
+	s.max_peers = 8;
+	s.max_regions = 2;
+	s.max_rules = 16;
+	tn_netmap_reset(&s);
+	static const char *m =
+		"{\"DERPMap\":{\"Regions\":{"
+		"\"900\":{\"RegionID\":900,\"RegionCode\":\"own\",\"Nodes\":["
+		"{\"Name\":\"900a\",\"HostName\":\"relay.example.com\",\"DERPPort\":8443},"
+		"{\"Name\":\"900b\",\"IPv4\":\"192.0.2.9\"},"
+		"{\"Name\":\"900c\",\"HostName\":\"a-very-long-relay-host-name-that-is-well-over-the-limit-of-63.example.com\"},"
+		"{\"Name\":\"900d\",\"HostName\":\"198.51.100.4\",\"STUNOnly\":true}]},"
+		"\"1\":{\"RegionID\":1,\"RegionCode\":\"nyc\",\"Nodes\":["
+		"{\"Name\":\"1a\",\"HostName\":\"n1\",\"IPv4\":\"203.0.113.1\"},{\"Name\":\"1b\",\"HostName\":\"n2\"},"
+		"{\"Name\":\"1c\",\"HostName\":\"n3\"},{\"Name\":\"1d\",\"HostName\":\"n4\"},{\"Name\":\"1e\",\"HostName\":\"n5\"},"
+		"{\"Name\":\"1f\",\"HostName\":\"n6\"},{\"Name\":\"1g\",\"HostName\":\"n7\"}]},"
+		"\"2\":{\"RegionID\":2,\"Nodes\":[]},"
+		"\"3\":{\"Nodes\":[]}}}}";
+	CHECK(tn_json_parse(&j, m, strlen(m)) > 0);
+	CHECK(tn_netmap_apply(&s, &j, &res) == 0 && res.changed);
+	CHECK(s.nm.n_regions == 2 && s.nm.regions[0].id == 1 && s.nm.regions[1].id == 900);
+	const tn_derp_region *own = &s.nm.regions[1];
+	CHECK(own->n_nodes == 2);
+	CHECK(!strcmp(own->nodes[0].host, "relay.example.com") && own->nodes[0].ipv4 == 0 &&
+	      own->nodes[0].derp_port == 8443);
+	CHECK(!strcmp(own->nodes[1].host, "198.51.100.4") && own->nodes[1].stun_only);
+	CHECK(s.nm.regions[0].n_nodes == TN_DERP_NODES_MAX);
+	/* 900b (no HostName), 900c (too long), 1g (seventh) out; region 2 past the cap, 3 no id */
+	CHECK(s.derp_nodes_dropped == 3);
+	CHECK(s.derp_regions_dropped == 2);
+}
+
 int main(void)
 {
 	json_tests();
 	util_tests();
 	map_tests();
+	derpmap_tests();
 	return tt_done("test_netmap");
 }

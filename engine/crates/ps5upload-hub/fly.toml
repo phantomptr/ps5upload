@@ -26,6 +26,11 @@ kill_timeout = "10s"
   HUB_TRUSTED_PROXIES = "0.0.0.0/0,::/0"
   HUB_CLIENT_IP_HEADER = "fly-client-ip"
   # No HUB_STUN_LISTEN: clients use public STUN servers, so no UDP and no dedicated IPv4.
+  # The client gate (PROTOCOL.md "Clients", deploy/FLY.md "Client gate"): `report` counts every
+  # client by kind (hub_clients_total, and unknown_clients= on the summary line) and refuses
+  # nobody. Switch to `enforce` only once the counts say released apps send the client header; it
+  # can also be switched at run time with the control line `client_gate enforce`.
+  HUB_CLIENT_GATE = "report"
 
 [http_service]
   internal_port = 8080

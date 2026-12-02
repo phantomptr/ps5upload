@@ -55,6 +55,7 @@ const NATIVE_ONLY: Record<string, string> = {
   pad_dualsense_triggers: "the app writes a DualSense's adaptive triggers over HID; browsers never start DualSense mode (lib/dualSense.ts)",
   pad_dualsense_intensity: "the app applies the console's DualSense effect strengths over HID; browsers never start DualSense mode",
   pad_dualsense_reset: "the app lets a DualSense's triggers go over HID; browsers never start DualSense mode",
+  pad_dualsense_rumble: "the app writes the console's rumble to a DualSense over HID; browsers never start DualSense mode (lib/dualSense.ts)",
   pad_dualsense_stats: "the app counts what its controller readers did for a stream, for a bug report; a browser has no such reader",
   pad_haptics_set: "the app opens a DualSense's USB audio device for haptics; browsers never start DualSense mode (lib/dualSense.ts)",
   pad_haptics_push: "the app plays a DualSense's haptics on its USB audio device; browsers never start DualSense mode",

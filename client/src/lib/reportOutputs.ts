@@ -35,7 +35,10 @@ export interface ReportForm {
 }
 
 export const GITHUB_NEW_ISSUE_URL = "https://github.com/phantomptr/ps5upload/issues/new";
-export const GITHUB_URL_MAX = 7500;
+/** Well under GitHub's ~8 KB limit: a long pre-filled form is also slow and fragile in a phone browser. */
+export const GITHUB_URL_MAX = 6000;
+/** Only the newest warnings go in the issue's logs box; the zip has the rest. */
+const ISSUE_LOG_LINES = 10;
 export const DISCORD_MAX = 1900;
 const TRUNCATED = "(truncated — the bug report zip has all of it)";
 
@@ -73,6 +76,41 @@ export function reportTitle(f: ReportForm): string {
   return truncateChars(`[${doingLabel(f)}] ${first}`, 100, "…");
 }
 
+/**
+ * The issue form the link opens. GitHub fills a field only when the query key is the field's
+ * exact id, and a dropdown only when the value is one of its options word for word:
+ * reportOutputs.test.ts checks both against the template, so the two can't drift apart (#1053).
+ */
+export const ISSUE_TEMPLATE = "bug_report.yml";
+
+/** The form's "Where in the app?" option for each answer that has one. */
+const AREA_OPTION: Partial<Record<Doing, string>> = {
+  connecting: "Connecting to the PS5 / the helper payload",
+  browsing: "Files (browse, copy, move, delete, mount)",
+  launching: "Games library / launching / stopping games",
+  payloads: "Payloads (send, autoload, updates, Payload Manager)",
+};
+
+/** Platform names older versions saved in a draft, and the form's option for each. */
+const PLATFORM_RENAMED: Record<string, string> = {
+  iOS: "iOS / iPadOS",
+  "Browser / self-hosted web UI": "Browser (web UI or Docker engine)",
+};
+
+/** The form's platform option for a saved platform name (drafts from before #1053 say "iOS"). */
+export function issuePlatform(platform: string): string {
+  return PLATFORM_RENAMED[platform] ?? platform;
+}
+
+/** The form's "PS5 model" option for what was typed (a CFI number or a name), or "" when unclear. */
+function issueModel(model: string): string {
+  const m = model.trim();
+  if (/^CFI-?7/i.test(m) || /\bpro\b/i.test(m)) return "PS5 Pro";
+  if (/^CFI-?2/i.test(m) || /\bslim\b/i.test(m)) return "PS5 Slim";
+  if (/^CFI-?1/i.test(m) || /\b(phat|fat|original)\b/i.test(m)) return 'PS5 (original / "phat")';
+  return "";
+}
+
 function firmwareLine(f: ReportForm): string {
   return [f.firmware, f.model ? `(${f.model})` : ""].filter(Boolean).join(" ");
 }
@@ -81,6 +119,7 @@ function pinnedLines(f: ReportForm): string[] {
   return f.pinned.map((e) => formatLine(e));
 }
 
+/** The steps, how often and since when, in one block: report.md only (the form has a field for each). */
 function reproText(f: ReportForm): string {
   return [
     f.steps.trim(),
@@ -123,19 +162,28 @@ interface IssueFields {
   payloads: string;
 }
 
-function buildIssueUrl(f: ReportForm, x: IssueFields): string {
-  const p = new URLSearchParams({
-    template: "bug_report.yml",
-    title: reportTitle(f),
+/** Every pre-filled form field (title aside), by field id; empty answers are left out. */
+function issueFormFields(f: ReportForm, x: IssueFields): Record<string, string> {
+  const model = issueModel(f.model);
+  const fields: Record<string, string> = {
+    area: AREA_OPTION[f.doing] ?? "",
     "what-happened": x.what,
-    platform: f.platform,
-    version: f.appVersion,
-    firmware: firmwareLine(f),
-    payloads: x.payloads,
     repro: x.repro,
     frequency: f.frequency ? FREQUENCY_LABEL[f.frequency] : "",
+    started: f.started ? STARTED_LABEL[f.started] : "",
+    version: f.appVersion,
+    platform: issuePlatform(f.platform),
+    model,
+    // A model the dropdown has no option for stays visible next to the firmware.
+    firmware: model ? f.firmware.trim() : firmwareLine(f),
+    payloads: x.payloads,
     logs: x.logs,
-  });
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v));
+}
+
+function buildIssueUrl(f: ReportForm, x: IssueFields): string {
+  const p = new URLSearchParams({ template: ISSUE_TEMPLATE, title: reportTitle(f), ...issueFormFields(f, x) });
   return `${GITHUB_NEW_ISSUE_URL}?${p.toString()}`;
 }
 
@@ -152,7 +200,8 @@ function shrinkField(f: ReportForm, x: IssueFields, key: "what" | "repro" | "pay
 }
 
 /**
- * The pre-filled "new issue" link, at most GITHUB_URL_MAX characters: cut first the log excerpt,
+ * The pre-filled "new issue" link, at most GITHUB_URL_MAX characters, with only the newest few
+ * warnings. When it's still too long, cut first the log excerpt,
  * then the description, then the steps, then the payloads. The zip always has everything.
  */
 export function githubIssueUrl(f: ReportForm, problemLines: string[]): string {
@@ -162,10 +211,11 @@ export function githubIssueUrl(f: ReportForm, problemLines: string[]): string {
       .filter(Boolean)
       .join("\n\n"),
     logs: "",
-    repro: reproText(f),
+    // Only the steps: how often and since when have fields of their own.
+    repro: f.steps.trim(),
     payloads: f.payloads.trim(),
   };
-  let lines = problemLines.slice(-30);
+  let lines = problemLines.slice(-ISSUE_LOG_LINES);
   // Never "the attached zip": a link can't attach a file, and an issue sent without dragging the
   // zip in said it had one. The template's "Bug report zip" box is left empty for the drag.
   const logsOf = (ls: string[], cut: boolean) => [ls.join("\n"), cut ? TRUNCATED : ""].filter(Boolean).join("\n");

@@ -593,7 +593,7 @@ pub(crate) mod reader {
             pad_dualsense::count_pad_open();
             pad_dualsense::note(&format!(
                 "[pad-touchpad] reading the {} touchpad",
-                if ds4 { "DualShock 4" } else { "DualSense" }
+                pad_model(product)
             ));
             if !ds4 {
                 // A stream started without DualSense mode tells the player once (the page).
@@ -610,6 +610,15 @@ pub(crate) mod reader {
                     }
                 ));
             }
+        }
+    }
+
+    /// The controller's model, for the log.
+    fn pad_model(product: u16) -> &'static str {
+        match product {
+            0x0df2 => "DualSense Edge",
+            p if DUALSENSE_PIDS.contains(&p) => "DualSense",
+            _ => "DualShock 4",
         }
     }
 
@@ -641,18 +650,33 @@ pub(crate) mod reader {
         let mut end = ReadEnd::Stopped;
         let mut write_failed = false;
         while !stop.load(Ordering::Relaxed) {
-            // The console's trigger effects, between two reads (pad_dualsense.rs).
+            // The console's trigger effects and rumble, between two reads (pad_dualsense.rs).
             if let Some(t) = transport {
-                if let Some(report) = pad_dualsense::take_report(t) {
-                    let wrote = dev.write(&report);
-                    pad_dualsense::count_trigger_write(wrote.is_ok());
+                if let Some(out) = pad_dualsense::take_report(t) {
+                    let wrote = dev.write(&out.report);
+                    if out.triggers {
+                        pad_dualsense::count_trigger_write(wrote.is_ok());
+                    }
+                    if out.rumble {
+                        pad_dualsense::count_rumble_write(wrote.is_ok());
+                    }
+                    pad_dualsense::set_output_ok(wrote.is_ok());
                     match wrote {
-                        Ok(_) => write_failed = false,
+                        Ok(_) if write_failed => {
+                            write_failed = false;
+                            pad_dualsense::note("[pad-touchpad] output reports go through again");
+                        }
+                        Ok(_) => {}
                         // Once per run of failures: an effect can change many times a second.
                         Err(e) if !write_failed => {
                             write_failed = true;
+                            let what = match (out.triggers, out.rumble) {
+                                (true, true) => "the triggers and rumble",
+                                (false, true) => "the rumble",
+                                _ => "the triggers",
+                            };
                             pad_dualsense::note(&format!(
-                                "[pad-touchpad] could not set the triggers: {e}"
+                                "[pad-touchpad] could not set {what}: {e}"
                             ));
                         }
                         Err(_) => {}
@@ -671,11 +695,27 @@ pub(crate) mod reader {
                 continue;
             };
             if dualsense {
-                transport = Some(if buf[0] == 0x31 {
+                let t = if buf[0] == 0x31 {
                     Transport::Bluetooth
                 } else {
                     Transport::Usb
-                });
+                };
+                if transport != Some(t) {
+                    // Once per pad (and per change): how output reports reach it.
+                    pad_dualsense::note(&format!(
+                        "[pad-touchpad] {} over {}: triggers and rumble are written to it",
+                        pad_model(product),
+                        if t == Transport::Bluetooth {
+                            "Bluetooth"
+                        } else {
+                            "USB"
+                        }
+                    ));
+                    if !write_failed {
+                        pad_dualsense::set_output_ok(true);
+                    }
+                }
+                transport = Some(t);
             }
             if let Some(m) = dualsense
                 .then(|| parse_dualsense_motion(&buf[..n]))
@@ -707,6 +747,7 @@ pub(crate) mod reader {
         if motion_at.is_some() {
             let _ = app.emit("pad-motion", None::<MotionEvent>);
         }
+        pad_dualsense::set_output_ok(false);
         if end == ReadEnd::Stopped {
             if let Some(report) = transport.and_then(pad_dualsense::take_reset) {
                 let _ = dev.write(&report);

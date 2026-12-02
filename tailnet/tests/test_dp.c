@@ -290,8 +290,55 @@ static void test_no_spin_on_dead_sockets(void)
 	CHECK(!tn_map_poll_keep_waiting(-1, 0, 1000)); /* poll failed: the read reports it */
 }
 
+/* A DERP node's address (#1044): the map's IPv4, an IPv4 HostName, the app's list (any case),
+ * then the system lookup; the unresolved names are listed once each. */
+static void test_derp_node_ip(void)
+{
+	tn_host_addr t[2];
+	memset(t, 0, sizeof t);
+	snprintf(t[0].host, sizeof t[0].host, "relay.example.com");
+	t[0].ip = 0xc0000209u; /* 192.0.2.9 */
+	snprintf(t[1].host, sizeof t[1].host, "other.example.com");
+	t[1].ip = 0xc000020au;
+	tn_derp_node n;
+	memset(&n, 0, sizeof n);
+	int src = -1;
+	snprintf(n.host, sizeof n.host, "relay.example.com");
+	n.ipv4 = 0xcb007101u;
+	CHECK(tn_derp_node_ip(&n, t, 2, 0, &src) == 0xcb007101u && src == TN_DIP_MAP); /* the map wins */
+	n.ipv4 = 0;
+	CHECK(tn_derp_node_ip(&n, t, 2, 0, &src) == 0xc0000209u && src == TN_DIP_APP);
+	snprintf(n.host, sizeof n.host, "RELAY.Example.COM");
+	CHECK(tn_derp_node_ip(&n, t, 2, 0, &src) == 0xc0000209u && src == TN_DIP_APP);
+	snprintf(n.host, sizeof n.host, "relay.example.co");
+	CHECK(tn_derp_node_ip(&n, t, 2, 0, &src) == 0 && src == TN_DIP_NONE); /* no prefix match */
+	CHECK(tn_derp_node_ip(&n, NULL, 0, 0, &src) == 0 && src == TN_DIP_NONE);
+	snprintf(n.host, sizeof n.host, "198.51.100.4");
+	CHECK(tn_derp_node_ip(&n, NULL, 0, 0, &src) == 0xc6336404u && src == TN_DIP_LITERAL);
+	snprintf(n.host, sizeof n.host, "localhost"); /* the system lookup, last */
+	CHECK(tn_derp_node_ip(&n, t, 2, 1, &src) == 0x7f000001u && src == TN_DIP_LOOKUP);
+	CHECK(tn_derp_node_ip(&n, t, 2, 0, NULL) == 0);
+	CHECK(tn_derp_addr_find(t, 2, "") == 0 && tn_derp_addr_find(t, 2, NULL) == 0);
+
+	static tn_derp_region r[2];
+	memset(r, 0, sizeof r);
+	r[0].n_nodes = 3;
+	snprintf(r[0].nodes[0].host, TN_HOST_MAX, "a.example");
+	snprintf(r[0].nodes[1].host, TN_HOST_MAX, "b.example");
+	r[0].nodes[1].ipv4 = 1; /* has an address: not listed */
+	snprintf(r[0].nodes[2].host, TN_HOST_MAX, "203.0.113.7"); /* a literal: not listed */
+	r[1].n_nodes = 2;
+	snprintf(r[1].nodes[0].host, TN_HOST_MAX, "A.example"); /* the same name again */
+	snprintf(r[1].nodes[1].host, TN_HOST_MAX, "c.example");
+	char out[4][TN_HOST_MAX];
+	CHECK(tn_derp_unresolved(r, 2, out, 4) == 2 && !strcmp(out[0], "a.example") && !strcmp(out[1], "c.example"));
+	CHECK(tn_derp_unresolved(r, 2, out, 1) == 1);
+	CHECK(tn_derp_unresolved(r, 2, out, 0) == 0);
+}
+
 int main(void)
 {
+	test_derp_node_ip();
 	test_poll_fail_wait();
 	test_no_spin_on_dead_sockets();
 	test_peer_allow();

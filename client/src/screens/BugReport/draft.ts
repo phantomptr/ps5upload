@@ -4,7 +4,7 @@
  * only choice about the logs is how far back.
  */
 import { isIOS } from "../../lib/platform";
-import type { ReportForm } from "../../lib/reportOutputs";
+import { issuePlatform, type ReportForm } from "../../lib/reportOutputs";
 
 export type RangeKey = "15m" | "1h" | "6h" | "24h" | "3d" | "7d" | "custom";
 export const RANGE_KEYS: readonly RangeKey[] = ["15m", "1h", "6h", "24h", "3d", "7d", "custom"];
@@ -26,8 +26,8 @@ export const PLATFORMS = [
   "Linux (x64)",
   "Linux (ARM64)",
   "Android",
-  "iOS",
-  "Browser / self-hosted web UI",
+  "iOS / iPadOS",
+  "Browser (web UI or Docker engine)",
 ] as const;
 
 export interface ReportDraft {
@@ -69,7 +69,9 @@ export function loadDraft(consoleKey: string): ReportDraft | null {
     if (!raw) return null;
     // Only the fields this form has: a draft from the old four-step wizard carries more.
     const { form, rangeKey, customStart } = JSON.parse(raw) as ReportDraft;
-    return form ? { form, rangeKey: rangeKey ?? "24h", customStart: customStart ?? null } : null;
+    if (!form) return null;
+    // A draft from before #1053 can name a platform the issue form has under another name.
+    return { form: { ...form, platform: issuePlatform(form.platform ?? "") }, rangeKey: rangeKey ?? "24h", customStart: customStart ?? null };
   } catch {
     return null;
   }
@@ -97,6 +99,12 @@ export function rangeStart(d: ReportDraft, now: number): number {
   return now - RANGE_MS[d.rangeKey];
 }
 
+/** The id of the field each missing answer belongs to: Create report takes you there. */
+export const MISSING_FIELD_ID: Record<"description" | "doing_other", string> = {
+  description: "br-what-went-wrong",
+  doing_other: "br-doing-other",
+};
+
 /** What still stops the report from being built, or null when it's ready. */
 export function whatIsMissing(d: ReportDraft): "description" | "doing_other" | null {
   if (d.form.whatHappened.trim().length < MIN_DESCRIPTION) return "description";
@@ -106,11 +114,11 @@ export function whatIsMissing(d: ReportDraft): "description" | "doing_other" | n
 
 /** A best guess at the issue form's platform; the user can change it. */
 export function detectPlatform(isTauri: boolean): string {
-  if (!isTauri) return "Browser / self-hosted web UI";
+  if (!isTauri) return "Browser (web UI or Docker engine)";
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   if (/Android/i.test(ua)) return "Android";
   // Before Mac: an iPhone's user agent says "like Mac OS X" (and an iPad's can say Macintosh).
-  if (isIOS()) return "iOS";
+  if (isIOS()) return "iOS / iPadOS";
   if (/Windows/i.test(ua)) return /ARM64|aarch64/i.test(ua) ? "Windows (ARM64)" : "Windows (x64)";
   if (/Mac/i.test(ua)) return "macOS (Apple Silicon)";
   if (/Linux/i.test(ua)) return /aarch64|arm64/i.test(ua) ? "Linux (ARM64)" : "Linux (x64)";
@@ -131,7 +139,7 @@ export function platformFromHost(h: { os: string; arch: string }): string | null
     case "android":
       return "Android";
     case "ios":
-      return "iOS";
+      return "iOS / iPadOS";
     default:
       return null;
   }

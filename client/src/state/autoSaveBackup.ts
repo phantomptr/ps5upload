@@ -12,7 +12,8 @@ import { NOOP_RELOAD, registerSettingReload } from "../lib/liveSettings";
  * folder it can write, a few versions of each kept (engine save_backup.rs). The engine runs them,
  * so they carry on with no window open: around the clock in Docker, while the app runs on a
  * computer. This store mirrors the engine's settings and last result for the Saves screen, and
- * keeps the engine's list of consoles the same as the app's.
+ * takes a console the app forgets off the engine's list. A console added to the app is not backed
+ * up until the person turns it on (#1047).
  */
 
 export const DEFAULT_KEEP = 5;
@@ -80,9 +81,39 @@ export function legacySettings(raw: string | null): Pick<SaveBackupSettings, "en
   }
 }
 
-/** The consoles the engine backs up: every console in the app's list, by bare IP. */
+/** Every console in the app's list, once, by bare IP. */
 export function backupHosts(profiles: readonly { host: string }[]): string[] {
   return [...new Set(profiles.map((p) => hostOf(p.host)).filter(Boolean))].sort();
+}
+
+/** Whether the engine keeps a per-console choice (#1047): one before 13.0.17 leaves
+ *  `skipped_hosts` out and backs up every console it is given. */
+export function perConsoleSupported(settings: Pick<SaveBackupSettings, "skipped_hosts"> | null): boolean {
+  return Array.isArray(settings?.skipped_hosts);
+}
+
+/** Consoles in the app's list the automatic backups have no answer for yet: not backed up and
+ *  not left out on purpose. They are not backed up until turned on (#1047); the ones the engine
+ *  had before stay included. None with an older engine (it can't keep a "no"). */
+export function newConsoles(
+  roster: readonly string[],
+  settings: Pick<SaveBackupSettings, "hosts" | "skipped_hosts"> | null,
+): string[] {
+  if (!settings || !perConsoleSupported(settings)) return [];
+  const skipped = settings.skipped_hosts ?? [];
+  return roster.filter((h) => !settings.hosts.includes(h) && !skipped.includes(h));
+}
+
+/** The change that turns one console's automatic backups on or off. On: `include_hosts`, which
+ *  starts its first backup at once (and `add_hosts`, all an older engine knows). Off:
+ *  `skip_hosts`, kept so the console stays off (`remove_hosts` with an older engine). */
+export function consoleChoicePatch(
+  host: string,
+  on: boolean,
+  supported: boolean,
+): { add_hosts?: string[]; include_hosts?: string[]; skip_hosts?: string[]; remove_hosts?: string[] } {
+  if (on) return { add_hosts: [host], include_hosts: [host] };
+  return supported ? { skip_hosts: [host] } : { remove_hosts: [host] };
 }
 
 interface AutoSaveBackupState {
@@ -108,9 +139,11 @@ interface AutoSaveBackupState {
     >,
   ) => Promise<void>;
   runNow: () => Promise<void>;
+  /** Turn one console's automatic backups on (its first backup starts at once) or off. */
+  chooseConsole: (host: string, on: boolean) => Promise<void>;
 }
 
-export const useAutoSaveBackupStore = create<AutoSaveBackupState>((set) => ({
+export const useAutoSaveBackupStore = create<AutoSaveBackupState>((set, get) => ({
   settings: null,
   status: null,
   error: null,
@@ -138,67 +171,78 @@ export const useAutoSaveBackupStore = create<AutoSaveBackupState>((set) => ({
       set({ error: e instanceof Error ? e.message : String(e) });
     }
   },
+  chooseConsole: async (host, on) => {
+    try {
+      const v = await saveBackupApi.set(consoleChoicePatch(host, on, perConsoleSupported(get().settings)));
+      set({ settings: v.settings, status: v.status, error: null });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : String(e) });
+    }
+  },
 }));
 
-/** The wait before sending the console list again after a failure, doubling up to the limit. */
+/** The wait before sending the removals again after a failure, doubling up to the limit. */
 const RETRY_FIRST_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
 /**
- * Keeps the engine's console list the same as the app's, and hands over the settings an older
+ * Takes a console the app forgets off the engine's list, and hands over the settings an older
  * version kept in this app (once, when the engine has no folder yet). Returns a stop.
+ *
+ * It no longer gives the engine every console in the app's list: adding a console (a friend's
+ * PS5) started a full backup of every save on it at once (#1047). A console is backed up once the
+ * person turns it on in Saves › Automatic backups; the ones the engine had before stay.
  */
 export function startSaveBackupSync(): () => void {
-  let sent = "";
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
-  // What this client has told the engine about: only that can be taken off again. Several clients
-  // can share one engine, and each has its own roster.
-  let told: string[] = [];
-  // One list on its way at a time: `told` changes only when one lands, so a console deleted while
-  // the first list was on its way was worked out against the old `told` and never taken off (and
-  // two lists landing out of order could leave the older one as what the engine has).
+  // The app's consoles as last seen: one gone from it is taken off the engine's list. Several
+  // clients can share one engine, so only a console this client knew is taken off.
+  let seen = backupHosts(useRosterStore.getState().profiles);
+  // Consoles to take off, kept until the engine has them.
+  const pending = new Set<string>();
+  // One request on its way at a time.
   let inFlight = false;
-  let again = false;
-  const push = (profiles: readonly { host: string }[]) => {
-    const hosts = backupHosts(profiles);
-    const key = hosts.join(",");
-    if (key === sent) return;
-    if (inFlight) {
-      again = true;
-      return;
-    }
-    sent = key;
-    if (retry) clearTimeout(retry);
-    retry = null;
-    const removed = told.filter((h) => !hosts.includes(h));
+  const push = () => {
+    if (stopped || inFlight || retry || pending.size === 0) return;
+    const removed = [...pending].sort();
     inFlight = true;
-    const landed = () => {
-      inFlight = false;
-      if (again && !stopped) {
-        again = false;
-        push(useRosterStore.getState().profiles);
-      }
-    };
-    void saveBackupApi.set({ add_hosts: hosts, remove_hosts: removed }).then(
-      () => {
-        told = hosts;
-        failures = 0;
-      },
-      (e) => {
-        // The engine may not be up yet, and the roster may never change again: try again.
-        if (sent === key) sent = "";
-        if (failures++ === 0) {
-          log.warn("saves", "could not give the engine the console list for save backups", e);
-        }
-        if (stopped || retry) return;
-        retry = setTimeout(() => {
-          retry = null;
-          push(useRosterStore.getState().profiles);
-        }, Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.min(failures, 8)));
-      },
-    ).finally(landed);
+    void saveBackupApi
+      .set({ remove_hosts: removed })
+      .then(
+        () => {
+          for (const h of removed) pending.delete(h);
+          failures = 0;
+        },
+        (e) => {
+          // The engine may not be up yet, and the roster may never change again: try again.
+          if (failures++ === 0) {
+            log.warn("saves", "could not take a console off the automatic save backups", e);
+          }
+          if (stopped) return;
+          retry = setTimeout(
+            () => {
+              retry = null;
+              push();
+            },
+            Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.min(failures, 8)),
+          );
+        },
+      )
+      .finally(() => {
+        inFlight = false;
+        // Removals that came in while this one was on its way.
+        push();
+      });
+  };
+  const onRoster = (profiles: readonly { host: string }[]) => {
+    const hosts = backupHosts(profiles);
+    for (const h of seen) if (!hosts.includes(h)) pending.add(h);
+    // A console back in the app before its removal reached the engine stays as it was.
+    for (const h of hosts) pending.delete(h);
+    seen = hosts;
+    push();
   };
   void (async () => {
     try {
@@ -211,9 +255,8 @@ export function startSaveBackupSync(): () => void {
     } catch (e) {
       log.warn("saves", "could not move the automatic backup settings to the engine", e);
     }
-    push(useRosterStore.getState().profiles);
   })();
-  const unsubscribe = useRosterStore.subscribe((s) => push(s.profiles));
+  const unsubscribe = useRosterStore.subscribe((s) => onRoster(s.profiles));
   return () => {
     stopped = true;
     if (retry) clearTimeout(retry);

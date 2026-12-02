@@ -632,6 +632,33 @@ const REMOTE_SOURCE_READERS: usize = 16;
 /// gives up.
 pub(crate) const STALL_LIMIT: Duration = Duration::from_secs(600);
 
+/// The link an upload took, in words, for its log line.
+pub(crate) fn link_words(l: ps5upload_core::route::Link) -> String {
+    match l {
+        ps5upload_core::route::Link::Usb { mbps } => {
+            format!("through the console's USB adapter ({mbps} Mb/s)")
+        }
+        ps5upload_core::route::Link::Console => {
+            "through the console's own network port (the USB adapter was not chosen)".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod link_words_tests {
+    use super::*;
+    use ps5upload_core::route::Link;
+
+    #[test]
+    fn the_log_line_names_the_link() {
+        assert_eq!(
+            link_words(Link::Usb { mbps: 10000 }),
+            "through the console's USB adapter (10000 Mb/s)"
+        );
+        assert!(link_words(Link::Console).contains("own network port"));
+    }
+}
+
 pub(crate) fn hex(b: &[u8; 16]) -> String {
     ava1::hex::encode(b)
 }
@@ -1016,8 +1043,21 @@ pub fn upload_with_seq_in(
             bridge.set_session(&session);
             // Which of the console's links this attempt's session went through (its USB
             // adapter or its own address), from what the handshake dialled.
+            let via = pool.link_of(console, &session).await;
+            // One line per attempt (#986): which link this upload took, so a report shows an
+            // upload that went over the console's own port from the start, and why (the
+            // adapter's route lines in the `usbnet` log say why it was not chosen).
+            if let Some(l) = via {
+                ps5upload_core::clog!(
+                    Info,
+                    "transfer",
+                    "ava1 send {} to {console}: {}",
+                    hex(&job_id),
+                    link_words(l)
+                );
+            }
             if let Some(live) = cfg.progress_live.as_deref() {
-                live.note_link(pool.link_of(console, &session).await);
+                live.note_link(via);
             }
             let mut link = session.job(job_id);
             let o = SendOptions {

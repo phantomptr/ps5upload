@@ -14,6 +14,8 @@ import { buildPs5Snapshot } from "./ps5Snapshot";
 import { reportMarkdown, type ReportForm } from "./reportOutputs";
 import { fetchTimeline, filterCats, formatLine } from "./reportTimeline";
 import { getEngineUrl } from "../state/engine";
+import type { HwStorage, Volume } from "../api/ps5";
+import { formatBytes, formatBytesDecimal } from "./format";
 import { levelsSummary } from "../state/diagSettings";
 import { invoke } from "./invokeLogged";
 import { collectMedia, collectPayloads, collectRpClientSessions, collectSystem } from "./reportExtras";
@@ -229,6 +231,10 @@ report.json       The same, machine-readable, plus engine and console state, and
                   engine.features.host: the engine's computer, with its network interfaces
                   by kind and MTU. payloads: what runs on the console as a payload and what
                   Payload Manager stores, with versions.
+drives.txt        Each drive's numbers as the PS5 helper reads them, in bytes (and in GiB and
+                  GB): total, free (what a writer can take), what an upload may use, what is
+                  likely to fit; and for internal storage what the PS5 holds back. For telling
+                  why the app's free space differs from the PS5's own Storage screen.
 timeline.txt      App, engine and PS5 helper events for the chosen time range, oldest first.
 timeline.jsonl    The same events, one JSON object per line.
 MISSING.txt       Everything that was asked for but could not be read, and why, and every log
@@ -243,6 +249,53 @@ removed.
 Feature states are counts and names only: never stream keys or URLs, invite keys or codes,
 resume tokens, phone link keys, passcodes, share passwords or user names.
 `;
+
+/** One number in bytes, then as the app shows it (GiB) and as the PS5's Storage screen does (GB). */
+function bytesLine(label: string, n: number | undefined): string {
+  if (n === undefined || n === null || !isFinite(n)) return `  ${label}: (not reported)`;
+  return `  ${label}: ${n} bytes = ${formatBytes(n)} = ${formatBytesDecimal(n)}`;
+}
+
+/**
+ * drives.txt: each drive's raw counters from the helper (statfs: total = f_blocks x f_bsize,
+ * free = f_bavail x f_bsize), so a free-space mismatch with the PS5's Storage screen can be
+ * explained from the zip (#1014). Null when the console sent no volume list.
+ */
+export function drivesText(volumes: Volume[] | null | undefined, hw: HwStorage | null | undefined): string | null {
+  if (!volumes?.length && !hw) return null;
+  const out = [
+    "Drives as the PS5 helper reads them (filesystem counters, not the PS5 Storage screen).",
+    "total = f_blocks x f_bsize; free = f_bavail x f_bsize (what a writer can take).",
+    "1 GiB = 1,073,741,824 bytes (this app); 1 GB = 1,000,000,000 bytes (the PS5's Storage screen).",
+    "",
+  ];
+  for (const v of volumes ?? []) {
+    if (v.is_placeholder) continue;
+    out.push(`${v.path}  (${v.fs_type}${v.mount_from ? `, ${v.mount_from}` : ""}, ${v.writable ? "rw" : "ro"})`);
+    out.push(bytesLine("total", v.total_bytes));
+    out.push(bytesLine("free", v.free_bytes));
+    out.push(bytesLine("used (total - free)", Math.max(0, v.total_bytes - v.free_bytes)));
+    out.push(bytesLine("working margin", v.safety_reserve_bytes));
+    out.push(bytesLine("an upload may use", v.allocatable_bytes));
+    out.push(bytesLine("likely to fit", v.likely_fits_bytes));
+    out.push("");
+  }
+  if (hw) {
+    out.push("Internal storage (hw_storage: the same counters, summed over the console's own partitions)");
+    out.push(bytesLine("user total", hw.user_total_bytes));
+    out.push(bytesLine("user free (f_bavail)", hw.user_free_bytes));
+    out.push(bytesLine("held back by the PS5 (f_bfree - f_bavail)", hw.user_reserved_bytes));
+    out.push(bytesLine("system data total", hw.system_data_total_bytes));
+    out.push(bytesLine("system data free", hw.system_data_free_bytes));
+    out.push(bytesLine("system ex total", hw.system_ex_total_bytes));
+    out.push(bytesLine("system ex free", hw.system_ex_free_bytes));
+    out.push(bytesLine("all total", hw.total_bytes));
+    out.push(bytesLine("all free", hw.free_bytes));
+    out.push(bytesLine("all used", hw.used_bytes));
+    out.push(bytesLine("all held back", hw.reserved_bytes));
+  }
+  return out.join("\n").trimEnd() + "\n";
+}
 
 export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
   const entries: BundleEntry[] = [];
@@ -299,6 +352,9 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
     const host = o.consoles[0] ?? "console";
     if (snap) {
       ps5 = snap.snapshot;
+      const s = snap.snapshot as { volumes?: Volume[] | null; hw_storage?: HwStorage | null };
+      const drives = drivesText(s.volumes, s.hw_storage);
+      if (drives) entries.push({ path: "drives.txt", text: drives });
       if (want("console_logs") && !snap.klog && !snap.syslog) {
         // An unreachable console is not an error from the snapshot: it just has nothing to read.
         const errs = (snap.snapshot as { errors?: Record<string, string> }).errors ?? {};

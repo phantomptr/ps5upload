@@ -906,6 +906,9 @@ async fn the_helper_s_owner_reading_marks_a_pick() {
     test_close_party(console);
 }
 
+/// The website's origin, as the guest and Rooms pages send it.
+const SITE: &str = ps5upload_hub::config::GUEST_PAGE_ORIGIN;
+
 /// The lobby on a real hub: the card (proof of work), a knock that needs the password sealed to
 /// the room key, the host letting them in, the token, and the preview relayed by the hub.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -918,6 +921,10 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         ..ps5upload_hub::Config::default()
     };
     cfg.rooms.pow_bits = 8;
+    // The public hub's strictest client gate: this engine must name itself (hosting, its card,
+    // its rooms proxy); the test reads and knocks as the website's page.
+    cfg.rooms.client_gate = ps5upload_hub::client::Gate::Enforce;
+    cfg.rooms.client_min_engine = ps5upload_hub::client::Version::parse(env!("CARGO_PKG_VERSION"));
     // The test reads the list over and over: a short cache, and no limit on a reader.
     cfg.rooms.list_cache = Duration::from_millis(100);
     cfg.rooms.throttle.0[ps5upload_hub::throttle::Class::List.index()] =
@@ -972,7 +979,11 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
                 .http_status_as_error(false)
                 .proxy(None)
                 .build();
-            let mut r = ureq::Agent::new_with_config(cfg).get(&path).call().unwrap();
+            let mut r = ureq::Agent::new_with_config(cfg)
+                .get(&path)
+                .header("origin", SITE)
+                .call()
+                .unwrap();
             let code = r.status().as_u16();
             let body = r.body_mut().read_to_string().unwrap();
             (code, body)
@@ -980,6 +991,25 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         .await
         .unwrap()
     };
+    // A program that does not name itself is not served (the gate), the website's page is.
+    let unnamed = {
+        let url = format!("{hub_http}/rooms");
+        tokio::task::spawn_blocking(move || {
+            let cfg = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .proxy(None)
+                .build();
+            ureq::Agent::new_with_config(cfg)
+                .get(&url)
+                .call()
+                .unwrap()
+                .status()
+                .as_u16()
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(unnamed, 403);
     let mut listed = false;
     for _ in 0..100 {
         let (_, b) = get(format!("{hub_http}/rooms")).await;
@@ -1014,7 +1044,12 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
     assert!(b.contains("Couch chaos"), "{b}");
 
     // A guest knocks: challenge, sealed password, the host's answer, the token.
-    let (mut ws, _) = tokio_tungstenite::connect_async(&hub_ws).await.unwrap();
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        hub_ws.as_str(),
+    )
+    .unwrap();
+    req.headers_mut().insert("origin", SITE.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     let send = |v: serde_json::Value| TMsg::Text(v.to_string().into());
     ws.send(send(serde_json::json!({"v": 1, "t": "join", "room": lobby})))
         .await

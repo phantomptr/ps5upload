@@ -94,7 +94,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             description: "How an install stands: its `phase` (resolve, deliver, install, verify, \
                           done, failed), `verdict`, and `hint` when it failed. Before the console \
                           has moved a byte, `waiting` says what it waits for (previous_install, \
-                          reach_check, console_fetch). `reason` says why it failed: \
+                          reach_check, console_fetch, or header_only when \
+                          it read the header and went quiet). `reason` says why it failed: \
                           stream_unreachable means the console could not fetch the package from \
                           this computer (most often its firewall), with `reach` saying where it \
                           was sent and how the connect ended; cancelled means it was stopped.",

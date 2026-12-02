@@ -308,6 +308,22 @@ int tn_peer_denied(tn_ctx *ctx, tn_denied *out, int max);
 /* Tests: note a refused attempt as the data plane would. Any thread. */
 void tn_test_peer_denied(tn_ctx *ctx, uint32_t ip, uint8_t proto, uint16_t port);
 
+/* DERP relay addresses found by the app for a device with no DNS of its own (the PS5). A relay
+ * node the DERP map gives only by HostName (no IPv4) is dialed at the address listed here for
+ * that name, before the system's own lookup is tried. Only the address comes from here: TLS
+ * still checks the relay's certificate against its HostName (or CertName). Replaces the whole
+ * list (n = 0 clears it); hosts are matched ignoring case. Any thread. TN_OK or TN_E_ARG. */
+#define TN_DERP_ADDRS_MAX 16
+typedef struct {
+	char host[TN_HOST_MAX];
+	uint32_t ip; /* host order, never 0 */
+} tn_host_addr;
+int tn_set_derp_addrs(tn_ctx *ctx, const tn_host_addr *a, int n);
+/* The relay host names in the current DERP map that have no IPv4 there (and are not an IPv4
+ * literal): what the app should resolve and hand to tn_set_derp_addrs. Each name once, up to
+ * max. Returns how many. Any thread. */
+int tn_derp_hosts_unresolved(tn_ctx *ctx, char (*out)[TN_HOST_MAX], int max);
+
 /* Tests: run the wake sequence a wall-clock jump (rest mode) runs on the data plane,
  * now, as if the machine had just woken. Any thread. */
 void tn_test_rewake(tn_ctx *ctx);

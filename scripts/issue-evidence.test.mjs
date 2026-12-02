@@ -71,7 +71,7 @@ test("the author's later comments complete a report", () => {
 });
 
 test("an empty version field is not rescued by a firmware number", () => {
-  const body = FORM({ version: "_No response_", zip: ZIP }) + "\n\n### PS5 firmware\n\n13.60";
+  const body = FORM({ version: "_No response_", zip: IMG }) + "\n\n### PS5 firmware\n\n13.60";
   assert.deepEqual(assess({ body, labels: ["bug"] }).missing, ["version"]);
 });
 
@@ -106,7 +106,7 @@ test("a version written with a v counts", () => {
 });
 
 test("a version field with no number in it is completed by a comment", () => {
-  const body = FORM({ version: "latest", zip: ZIP });
+  const body = FORM({ version: "latest", zip: IMG });
   assert.deepEqual(assess({ body, labels: ["bug"] }).missing, ["version"]);
   assert.equal(assess({ body, labels: ["bug"], authorComments: ["It is 13.0.5"] }).enough, true);
   // Still not a firmware number.
@@ -114,7 +114,7 @@ test("a version field with no number in it is completed by a comment", () => {
 });
 
 test("an IP address or a date is not a version", () => {
-  const body = FORM({ version: "_No response_", zip: ZIP, what: "The PS5 at 192.168.1.10 went away on 2026.11.28 while copying a folder to the USB drive." });
+  const body = FORM({ version: "_No response_", zip: IMG, what: "The PS5 at 192.168.1.10 went away on 2026.11.28 while copying a folder to the USB drive." });
   assert.deepEqual(assess({ body, labels: ["bug"] }).missing, ["version"]);
 });
 
@@ -245,4 +245,43 @@ test("feature requests are not closed and a deleted account is skipped", () => {
   const feature = ISSUE({ body: "", labels: ["enhancement"] });
   assert.equal(ev.decide({ opened: true, sender: "reporter", issue: feature, comments: [] }).do, "nothing");
   assert.equal(ev.decide({ opened: true, sender: "x", issue: ISSUE({ user: null }), comments: [] }).do, "nothing");
+});
+
+// Owner's rule (2026-12): screenshots count. A closed report whose author adds only a picture, in a
+// comment of its own or by editing the issue, reopens; so does one completed by an attached file.
+test("an image-only comment reopens a report closed for missing evidence", () => {
+  const r = ev.decide({ opened: false, sender: "reporter", issue: CLOSED(), comments: [ASKED, { user: STRANGER, body: IMG }] });
+  assert.equal(r.do, "reopen");
+  // A phone photo dropped as markdown counts the same.
+  const md = "![IMG_2041](https://github.com/user-attachments/assets/0b7e4a2c-1f3d-4b5e-9c8a-77aa11bb22cc)";
+  assert.equal(ev.decide({ opened: false, sender: "reporter", issue: CLOSED(), comments: [ASKED, { user: STRANGER, body: md }] }).do, "reopen");
+});
+
+test("an image added by editing the issue body reopens it", () => {
+  const body = `${FORM()}\n\n${IMG}`;
+  assert.equal(ev.decide({ opened: false, sender: "reporter", issue: CLOSED({ body }), comments: [ASKED] }).do, "reopen");
+});
+
+test("an attached zip or log file also answers the version", () => {
+  const log = "[ps5upload-logs-2026-11-30.txt](https://github.com/user-attachments/files/35636846/ps5upload-logs-2026-11-30.txt)";
+  for (const file of [ZIP, log]) {
+    assert.deepEqual(assess({ body: FORM({ version: "_No response_", zip: file }), labels: ["bug"] }).missing, []);
+  }
+  // A screenshot alone does not: it rarely shows the version.
+  assert.deepEqual(assess({ body: FORM({ version: "_No response_", zip: IMG }), labels: ["bug"] }).missing, ["version"]);
+});
+
+test("the ask says first that it closed by itself, why, and that it reopens by itself", () => {
+  const c = askComment(["evidence"]);
+  const [, first, , second] = c.split("\n");
+  assert.match(first, /closed automatically because it has no bug report zip, logs or screenshots/);
+  assert.match(second, /reopens by itself/);
+  assert.match(second, /Nobody has looked at the bug or judged it/);
+  assert.match(c, /On a phone:\*\* \*\*More › Bug report\*\*/);
+  assert.match(c, /Can't make the zip\?/);
+  assert.match(c, /Activity & Logs › Logs/);
+  assert.match(c, /自动关闭/);
+  // Two things missing: both named in the first line, evidence first.
+  const two = askComment(["version", "evidence"]).split("\n")[1];
+  assert.match(two, /no bug report zip, logs or screenshots and no PS5Upload version/);
 });

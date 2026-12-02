@@ -109,6 +109,8 @@ static pthread_mutex_t ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static int ev_down, ev_up, ev_down_err;
 static int64_t ev_down_at, ev_up_at;
 static char ev_down_text[200];
+static char ev_log[65536]; /* TN_EV_LOG lines, '\n'-separated */
+static size_t ev_log_len;
 
 static void on_event(void *user, const tn_event *ev)
 {
@@ -122,6 +124,10 @@ static void on_event(void *user, const tn_event *ev)
 	} else if (ev->type == TN_EV_NET_UP) {
 		ev_up++;
 		ev_up_at = tn_now_ms();
+	} else if (ev->type == TN_EV_LOG && ev->text) {
+		int n = snprintf(ev_log + ev_log_len, sizeof ev_log - ev_log_len, "%s\n", ev->text);
+		if (n > 0 && (size_t)n < sizeof ev_log - ev_log_len)
+			ev_log_len += (size_t)n;
 	}
 	pthread_mutex_unlock(&ev_mu);
 	if (getenv("TN_TEST_VERBOSE") && ev->text)
@@ -386,6 +392,116 @@ static void test_control_streak(void)
 	rmdir(dir);
 }
 
+static int logged(const char *needle)
+{
+	pthread_mutex_lock(&ev_mu);
+	int r = strstr(ev_log, needle) != NULL;
+	pthread_mutex_unlock(&ev_mu);
+	return r;
+}
+
+static int has_bytes(const uint8_t *h, size_t hn, const char *needle)
+{
+	size_t nn = strlen(needle);
+	for (size_t i = 0; i + nn <= hn; i++)
+		if (!memcmp(h + i, needle, nn))
+			return 1;
+	return 0;
+}
+
+/* A relay the DERP map gives only by HostName, on a device whose own lookup fails (the PS5 has no
+ * DNS; ".invalid" never resolves): the node says why it cannot dial it, then dials the address
+ * the app resolved (tn_set_derp_addrs), and TLS still names the HostName (SNI), not the address. */
+static void test_derp_by_name(void)
+{
+	char dir[] = "/tmp/tn-derpname-XXXXXX";
+	CHECK(mkdtemp(dir) != NULL);
+	uint16_t cport = 0, dport = 0;
+	int cfd = raw_sock(SOCK_STREAM, &cport);
+	close(cfd); /* control: a closed port */
+	int lfd = raw_sock(SOCK_STREAM, &dport); /* the relay */
+	CHECK(lfd >= 0);
+	char url[64];
+	snprintf(url, sizeof url, "http://127.0.0.1:%u", cport);
+	tn_config cfg;
+	memset(&cfg, 0, sizeof cfg);
+	cfg.state_dir = dir;
+	cfg.control_url = url;
+	cfg.cb = on_event; /* verbose 0, as on the PS5: these lines must show there */
+	tn_ctx *c = NULL;
+	CHECK(tn_create(&cfg, &c) == TN_OK);
+	if (!c)
+		return;
+	CHECK(tn_start(c) == TN_OK);
+
+	/* bad lists are refused whole */
+	tn_host_addr bad[TN_DERP_ADDRS_MAX + 1];
+	memset(bad, 0, sizeof bad);
+	CHECK(tn_set_derp_addrs(c, bad, TN_DERP_ADDRS_MAX + 1) == TN_E_ARG);
+	snprintf(bad[0].host, sizeof bad[0].host, "x.example");
+	CHECK(tn_set_derp_addrs(c, bad, 1) == TN_E_ARG); /* address 0 */
+	CHECK(tn_set_derp_addrs(c, NULL, 1) == TN_E_ARG);
+	CHECK(tn_set_derp_addrs(c, NULL, 0) == TN_OK);
+
+	static char js[1024];
+	static tn_jtok toks[256];
+	snprintf(js, sizeof js,
+		 "{\"DERPMap\":{\"Regions\":{\"902\":{\"RegionID\":902,\"RegionCode\":\"own\",\"Nodes\":["
+		 "{\"Name\":\"902a\",\"HostName\":\"relay.ps5upload.invalid\",\"STUNPort\":-1,\"DERPPort\":%u}]}}}}",
+		 dport);
+	tn_json j = {.t = toks, .cap = 256};
+	CHECK(tn_json_parse(&j, js, strlen(js)) > 0);
+	tn_map_result res;
+	tn_mutex_lock(&c->mu);
+	CHECK(tn_netmap_apply(&c->nms, &j, &res) == TN_OK);
+	tn_mutex_unlock(&c->mu);
+	tn_atomic_inc(&c->nm_gen);
+	tn_dp_wake(c);
+
+	char hosts[4][TN_HOST_MAX];
+	CHECK(tn_derp_hosts_unresolved(c, hosts, 4) == 1 && !strcmp(hosts[0], "relay.ps5upload.invalid"));
+	WAIT_FOR(logged("no address for relay.ps5upload.invalid"), 8000);
+	CHECK(logged("derp map: 1 region: 902 own"));
+	CHECK(logged("relay.ps5upload.invalid has no IPv4 in the map and the app has not resolved it"));
+	CHECK(logged("netcheck: home DERP region 902 own (no STUN answers; the first region with a relay"));
+	CHECK(logged("no address for relay.ps5upload.invalid"));
+	struct pollfd p = {.fd = lfd, .events = POLLIN};
+	CHECK(poll(&p, 1, 0) == 0); /* nothing dialed */
+
+	/* the app's address (any case of the name): dialed now, not after the 30 s retry */
+	tn_host_addr a[1];
+	memset(a, 0, sizeof a);
+	snprintf(a[0].host, sizeof a[0].host, "Relay.PS5Upload.invalid");
+	a[0].ip = 0x7f000001u;
+	CHECK(tn_set_derp_addrs(c, a, 1) == TN_OK);
+	CHECK(logged("derp: 1 relay address from the app: Relay.PS5Upload.invalid=127.0.0.1"));
+	CHECK(poll(&p, 1, 5000) == 1);
+	int afd = accept(lfd, NULL, NULL);
+	CHECK(afd >= 0);
+	uint8_t hello[2048];
+	size_t got = 0;
+	struct pollfd q = {.fd = afd, .events = POLLIN};
+	while (afd >= 0 && got < sizeof hello && poll(&q, 1, 2000) == 1) {
+		ssize_t r = read(afd, hello + got, sizeof hello - got);
+		if (r <= 0)
+			break;
+		got += (size_t)r;
+		if (got > 5 && got >= 5 + (size_t)(hello[3] << 8 | hello[4]))
+			break; /* the whole ClientHello record */
+	}
+	CHECK(got > 5 && hello[0] == 0x16);                         /* TLS, not plain */
+	CHECK(has_bytes(hello, got, "relay.ps5upload.invalid")); /* SNI: the map's HostName */
+	if (afd >= 0)
+		close(afd);
+
+	tn_destroy(c);
+	close(lfd);
+	char path[128];
+	snprintf(path, sizeof path, "%s/tailnet-state.json", dir);
+	unlink(path);
+	rmdir(dir);
+}
+
 int main(void)
 {
 	test_errno_class();
@@ -393,5 +509,6 @@ int main(void)
 	test_streak_rule();
 	test_node();
 	test_control_streak();
+	test_derp_by_name();
 	return tt_done("test_netdown");
 }

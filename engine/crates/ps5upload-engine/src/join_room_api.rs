@@ -1712,7 +1712,14 @@ async fn hub_proxy(path: Option<String>) -> Response {
             .timeout_global(Some(Duration::from_secs(6)))
             .build();
         let agent = ureq::Agent::new_with_config(cfg);
-        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = agent
+            .get(&url)
+            .header(
+                ps5upload_hub::client::CLIENT_HEADER,
+                crate::join_net::hub::client_id(),
+            )
+            .call()
+            .map_err(|e| e.to_string())?;
         let code = r.status().as_u16();
         let retry = r
             .headers()

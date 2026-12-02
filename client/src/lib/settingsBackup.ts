@@ -56,8 +56,12 @@ const PAIRING_FIELDS = ["wake_credential", "wake_regist_key", "wake_rp_key", "rp
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Before-sync backups at most this often (a busy sync must not rotate the daily ones out). */
 const BEFORE_SYNC_EVERY_MS = 60 * 60 * 1000;
-/** A console document holds at most 160 KiB; the console copy stays under this. */
-const CONSOLE_BUDGET = 140 * 1024;
+/** The console copy as written, JSON and all, stays under this. A console document may hold
+ *  160 KiB, but one request to the console carries at most 56 KiB, and the copy is sent in one:
+ *  a 104 KB copy made the console end the connection every time it was written, which took the
+ *  USB Ethernet adapter out of use for a while each time (#986). 48 KiB leaves room for the
+ *  request's own fields. */
+export const CONSOLE_BUDGET = 48 * 1024;
 
 export interface Bundle {
   meta: {
@@ -198,21 +202,29 @@ export function applyBundle(parsed: unknown): number {
 /** The bundle cut to `budget` bytes for the console: the largest values (histories, caches) go
  *  first, and are listed in `meta.dropped`. */
 export function trimBundle(b: Bundle, budget = CONSOLE_BUDGET): Bundle {
-  const entries = Object.entries(b.local_storage).sort(
-    (x, y) => (x[1]?.length ?? 0) + x[0].length - ((y[1]?.length ?? 0) + y[0].length),
-  );
+  // Sizes as written: a stored value is JSON text, and every quote in it is escaped again.
+  const cost = (k: string, v: string | null) => JSON.stringify(k).length + JSON.stringify(v).length + 2;
+  const entries = Object.entries(b.local_storage).sort((x, y) => cost(x[0], x[1]) - cost(y[0], y[1]));
   const kept: Record<string, string | null> = {};
   const dropped: string[] = [];
   let size = 512;
   for (const [k, v] of entries) {
-    const add = k.length + (v?.length ?? 4) + 8;
+    const add = cost(k, v);
     if (size + add > budget) dropped.push(k);
     else {
       kept[k] = v;
       size += add;
     }
   }
-  return { meta: { ...b.meta, dropped }, local_storage: kept };
+  const out = (): Bundle => ({ meta: { ...b.meta, dropped }, local_storage: kept });
+  // The list of dropped names counts too: the largest kept values go until the whole fits.
+  const byCost = Object.keys(kept).sort((x, y) => cost(y, kept[y]) - cost(x, kept[x]));
+  while (JSON.stringify(out()).length > budget && byCost.length > 0) {
+    const k = byCost.shift() as string;
+    delete kept[k];
+    dropped.push(k);
+  }
+  return out();
 }
 
 // ---- the engine's copies ----

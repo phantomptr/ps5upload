@@ -162,28 +162,44 @@ static int parse_derpmap(tn_nmstate *s, const tn_json *j, int dm)
 	int regs = tn_json_get(j, dm, "Regions");
 	tn_netmap *nm = &s->nm;
 	nm->n_regions = 0;
+	s->derp_regions_dropped = s->derp_nodes_dropped = 0;
 	for (int k = tn_json_first(j, regs); k >= 0; k = tn_json_next(j, k, regs)) {
 		int r = k + 1;
 		int64_t v;
-		if (tn_json_type(j, r) != TN_J_OBJ || nm->n_regions >= s->max_regions)
+		if (tn_json_type(j, r) != TN_J_OBJ)
 			continue;
+		if (nm->n_regions >= s->max_regions) {
+			s->derp_regions_dropped++;
+			continue;
+		}
 		tn_derp_region *g = &nm->regions[nm->n_regions];
 		memset(g, 0, sizeof *g);
-		if (tn_json_i64(j, tn_json_get(j, r, "RegionID"), &v) < 0 || v <= 0 || v > 0x7fffffff)
+		if (tn_json_i64(j, tn_json_get(j, r, "RegionID"), &v) < 0 || v <= 0 || v > 0x7fffffff) {
+			s->derp_regions_dropped++;
 			continue;
+		}
 		g->id = (int32_t)v;
 		tn_json_str(j, tn_json_get(j, r, "RegionCode"), g->code, sizeof g->code);
 		tn_json_str(j, tn_json_get(j, r, "RegionName"), g->name, sizeof g->name);
 		g->avoid = tn_json_bool(j, tn_json_get(j, r, "Avoid")) == 1;
 		g->no_measure_no_home = tn_json_bool(j, tn_json_get(j, r, "NoMeasureNoHome")) == 1;
 		int nodes = tn_json_get(j, r, "Nodes");
-		for (int e = tn_json_first(j, nodes); e >= 0 && g->n_nodes < TN_DERP_NODES_MAX;
-		     e = tn_json_next(j, e, nodes)) {
+		for (int e = tn_json_first(j, nodes); e >= 0; e = tn_json_next(j, e, nodes)) {
+			if (g->n_nodes >= TN_DERP_NODES_MAX) {
+				s->derp_nodes_dropped++;
+				continue;
+			}
 			tn_derp_node *d = &g->nodes[g->n_nodes];
 			char ip[64];
 			memset(d, 0, sizeof *d);
 			tn_json_str(j, tn_json_get(j, e, "Name"), d->name, sizeof d->name);
-			tn_json_str(j, tn_json_get(j, e, "HostName"), d->host, sizeof d->host);
+			/* A name cut short could never pass the certificate's name check: left out. */
+			int hl = tn_json_str(j, tn_json_get(j, e, "HostName"), d->host, sizeof d->host);
+			if (hl <= 0 || (size_t)hl >= sizeof d->host) {
+				memset(d, 0, sizeof *d);
+				s->derp_nodes_dropped++;
+				continue;
+			}
 			tn_json_str(j, tn_json_get(j, e, "CertName"), d->cert_name, sizeof d->cert_name);
 			int il = tn_json_str(j, tn_json_get(j, e, "IPv4"), ip, sizeof ip);
 			if (il > 0 && (size_t)il < sizeof ip)
@@ -197,8 +213,7 @@ static int parse_derpmap(tn_nmstate *s, const tn_json *j, int dm)
 			d->stun_only = tn_json_bool(j, tn_json_get(j, e, "STUNOnly")) == 1;
 			d->insecure_for_tests = tn_json_bool(j, tn_json_get(j, e, "InsecureForTests")) == 1;
 			d->can_port80 = tn_json_bool(j, tn_json_get(j, e, "CanPort80")) == 1;
-			if (d->host[0])
-				g->n_nodes++;
+			g->n_nodes++;
 		}
 		nm->n_regions++;
 	}

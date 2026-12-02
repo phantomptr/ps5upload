@@ -28,6 +28,16 @@ import { parseSnapshotRequest, takeSnapshot } from "./rpSnapshot";
 import { OpusPipe } from "./rpAudioPipe";
 import { wasmOpusCodecs } from "./rpOpusWasm";
 import { relayoutElement, watchRestore } from "./repaintOnRestore";
+import { probeWebgl2 } from "./mediaProbe";
+import {
+  decodeFactsLine,
+  decodeOverBudget,
+  frameBudgetMs,
+  probeFacts,
+  softwareDecodeReason,
+  type DecodeFacts,
+  type SoftwareDecode,
+} from "./softwareDecode";
 // A file of the app's own: the apps' Content-Security-Policy refuses a worklet from a blob: URL.
 import audioWorkletUrl from "./rpAudioWorklet.js?url&no-inline";
 
@@ -570,12 +580,12 @@ export function playRumble(
   /** The browser's own list: the app's controller readers (lib/nativePad.ts) have no motors, and
    *  the browser may see the same controller and be able to shake it. */
   browserPads: () => ReadonlyArray<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? [],
-): void {
-  const actuator = (g: Gamepad | null) =>
-    (g as (Gamepad & { vibrationActuator?: GamepadHapticActuator | null }) | null)?.vibrationActuator;
-  for (const g of pads.some(actuator) ? pads : browserPads()) {
-    const act = actuator(g);
+): number {
+  let played = 0;
+  for (const g of pads.some(vibrationActuator) ? pads : browserPads()) {
+    const act = vibrationActuator(g);
     if (!act) continue;
+    played++;
     if (strong === 0 && weak === 0) {
       void act.reset?.();
       continue;
@@ -586,6 +596,43 @@ export function playRumble(
       weakMagnitude: weak / 255,
     });
   }
+  return played;
+}
+
+/** A pad's vibration actuator, if the browser gives it one. */
+function vibrationActuator(g: Gamepad | null): GamepadHapticActuator | null | undefined {
+  return (g as (Gamepad & { vibrationActuator?: GamepadHapticActuator | null }) | null)?.vibrationActuator;
+}
+
+/** Where one rumble level went: written to the DualSense by the app ("hid"), played through the
+ *  browser's vibration ("browser"), or nowhere ("none"). */
+export type RumblePath = "hid" | "browser" | "none";
+
+/** Play a rumble level (#1009). In DualSense mode the app writes it to the pad over HID: the
+ *  browser's vibration cannot reach a pad the app holds open, and some systems' web views never
+ *  vibrate a DualSense. When the app has no pad to write to, and for every other controller, the
+ *  browser's vibration plays it. */
+export async function sendRumble(
+  sink: { rumble?(strong: number, weak: number): Promise<boolean> } | undefined,
+  pads: ReadonlyArray<Gamepad | null>,
+  strong: number,
+  weak: number,
+  browserPads?: () => ReadonlyArray<Gamepad | null>,
+): Promise<RumblePath> {
+  if (sink?.rumble) {
+    const ok = await sink.rumble(strong, weak).catch(() => false);
+    if (ok) return "hid";
+  }
+  return playRumble(pads, strong, weak, browserPads) > 0 ? "browser" : "none";
+}
+
+/** The pads seen and how many of them have a vibration actuator, for the log and the report. */
+export function rumblePads(pads: ReadonlyArray<Gamepad | null>): { pads: number; actuators: number; names: string } {
+  const real = pads.filter((g): g is Gamepad => !!g);
+  const names = real
+    .map((g) => `${(g.id || "?").slice(0, 60)}${vibrationActuator(g) ? "" : " (no vibration)"}`)
+    .join("; ");
+  return { pads: real.length, actuators: real.filter((g) => !!vibrationActuator(g)).length, names };
 }
 
 export { avcCodecString, isKeyframe, supportedHevc } from "./rpCodec";
@@ -912,6 +959,9 @@ export interface StreamStats {
   pageSkips?: number | null;
   /** How the sound has played since the start. */
   audio?: AudioHealth;
+  /** The Linux app decodes the picture on the processor where it can stutter (#996): the reason,
+   *  or null. Raised once per session and kept. */
+  softwareDecode?: SoftwareDecode | null;
 }
 
 /** How the sound plays and has played since the start (rpAudioWorklet.js). */
@@ -1234,7 +1284,31 @@ export class RemotePlayStream {
   /** This session in the report's list of the page's sessions (lib/rpClientSessions). */
   private diag: RpClientSessionHandle | null = null;
   /** The console's controller effects as they came and were passed on, for the session's record. */
-  private feedback = { rumble_received: 0, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0 };
+  private feedback: {
+    rumble_received: number;
+    rumble_played: number;
+    triggers_received: number;
+    intensity_received: number;
+    haptics_received: number;
+    rumble_hid: number;
+    rumble_browser: number;
+    rumble_none: number;
+    rumble_pads?: number;
+    rumble_actuators?: number;
+  } = { rumble_received: 0, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0, rumble_hid: 0, rumble_browser: 0, rumble_none: 0 };
+  /** The motors were last asked to run (a stop is due when the stream pauses or the window goes). */
+  private rumbling = false;
+  /** Where rumble went last, and how many times the log was told it changed (bounded). */
+  private rumblePath: RumblePath | null = null;
+  private rumblePathLines = 0;
+  /** #996: the probe's answer for this stream's codec (null: unknown, as outside the Linux app),
+   *  the decoded picture's height, ticks in a row with decode p95 over the frame budget, the
+   *  reason the "decoding on the processor" note was raised, and the session's decoder facts. */
+  private gstHardware: boolean | null = null;
+  private frameH = 0;
+  private slowTicks = 0;
+  private softwareNote: SoftwareDecode | null = null;
+  private decodeFacts: DecodeFacts | null = null;
   /** The config the video decoder was given last, for its failures' report. */
   private lastVideoCfg: VideoDecoderConfig | null = null;
   /** Why the session ended, when something said (the first one counts). */
@@ -1783,6 +1857,8 @@ export class RemotePlayStream {
       this.reopenPicture();
     } else {
       this.dropPicture();
+      // Paused here: no rumble plays while the picture is off, and none is left running.
+      this.stopRumble();
     }
     this.o.onPictureHere?.(on);
   }
@@ -1922,7 +1998,10 @@ export class RemotePlayStream {
       else this.stalls.tick(performance.now());
     }, StallMeter.EVERY_MS);
     this.statsTimer = window.setInterval(() => {
+      const stages = this.stages.summary(performance.now());
+      const softwareDecode = this.watchSoftwareDecode(stages.decode);
       this.o.onStats({
+        softwareDecode,
         soundBlocked: this.soundBlocked(),
         soundUnavailable: this.soundUnavailable,
         soundMissing: this.soundMissing,
@@ -1940,7 +2019,7 @@ export class RemotePlayStream {
         ps5Mbps: this.ps5Mbps,
         consoleFps: this.consoleFps,
         pageSkips: this.pageSkips,
-        stages: this.stages.summary(performance.now()),
+        stages,
         decoderRestarts: this.decoderRestarts,
         ...this.lastLoss,
       });
@@ -1959,14 +2038,21 @@ export class RemotePlayStream {
    *  was held when it went away would stay held on the console until it comes back. */
   private watchHidden(): void {
     const away = () => {
-      if (document.visibilityState === "hidden") this.o.onHidden?.();
+      if (document.visibilityState === "hidden") {
+        this.o.onHidden?.();
+        this.stopRumble();
+      }
       this.sendPad();
     };
+    // The window left (another app in front): a rumble playing must not go on shaking the pad.
+    const blur = () => this.stopRumble();
     document.addEventListener("visibilitychange", away);
     window.addEventListener("pagehide", away);
+    window.addEventListener("blur", blur);
     this.hiddenOff = () => {
       document.removeEventListener("visibilitychange", away);
       window.removeEventListener("pagehide", away);
+      window.removeEventListener("blur", blur);
     };
   }
 
@@ -2604,7 +2690,41 @@ export class RemotePlayStream {
    *  a DualSense's haptics where they cannot be played (lib/dualSense.ts). */
   vibrate(strong: number, weak: number): void {
     if (!this.pictureOn || (this.o.rumble && !this.o.rumble())) return;
-    playRumble(this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [], strong, weak);
+    this.rumbleOut(strong, weak, false);
+  }
+
+  /** One rumble level to the pads (sendRumble). `counted`: the console's own rumble, counted in
+   *  the session's record as played only where it really went to a pad. */
+  private rumbleOut(strong: number, weak: number, counted: boolean): void {
+    this.rumbling = strong > 0 || weak > 0;
+    const pads = this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [];
+    if (counted && this.feedback.rumble_pads === undefined) {
+      const seen = rumblePads(pads);
+      this.feedback.rumble_pads = seen.pads;
+      this.feedback.rumble_actuators = seen.actuators;
+    }
+    void sendRumble(this.o.dualSense, pads, strong, weak).then((path) => {
+      if (counted) {
+        this.feedback[`rumble_${path}`]++;
+        if (path !== "none") this.feedback.rumble_played++;
+      }
+      if (path === this.rumblePath || this.rumblePathLines >= 6) return;
+      this.rumblePath = path;
+      this.rumblePathLines++;
+      const seen = rumblePads(pads);
+      const where =
+        path === "hid"
+          ? "written to the DualSense by the app"
+          : path === "browser"
+            ? `played through the browser's vibration (${seen.actuators} of ${seen.pads} pads can vibrate: ${seen.names || "none"})`
+            : `played nowhere: no pad here can vibrate (${seen.pads} pads${seen.names ? `: ${seen.names}` : ""})`;
+      log.info("remote-play", `rumble: ${where}${this.o.dualSense ? " (DualSense mode)" : ""}`);
+    });
+  }
+
+  /** Stop the motors (the stream paused, the window was left, the page went away). */
+  private stopRumble(): void {
+    if (this.rumbling) this.rumbleOut(0, 0, false);
   }
 
   /** One `[5][Opus packet]` mic frame; dropped while the socket is down. */
@@ -2645,6 +2765,7 @@ export class RemotePlayStream {
   private finish(): void {
     if (this.ended) return;
     this.ended = true;
+    this.stopRumble();
     if (this.diag) {
       if (!this.mseAudio && !this.mseSound && !(this.wasmAudio && !this.soundUnavailable)) {
         this.diag.set({ audio_path: this.soundUnavailable ? "none" : this.audioHealth.path });
@@ -2656,6 +2777,7 @@ export class RemotePlayStream {
         behind_frames: this.behindFrames,
         behind_avoided: this.backlog.avoided,
         frame_format: this.frameFormat,
+        ...(this.decodeFacts ? { decode_facts: { ...this.decodeFacts } } : {}),
         picture_input: this.input || null,
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
@@ -2664,7 +2786,12 @@ export class RemotePlayStream {
       const diag = this.diag;
       const fed = { dualsense: !!this.o.dualSense, ...this.feedback };
       diag.set({ pad_feedback: fed });
-      void this.o.padStats?.().then((native) => native && diag.set({ pad_feedback: { ...fed, native } }), () => {});
+      // Taken again once the readers answer: a rumble's path is known only once its write is
+      // answered, which may be after the end.
+      void this.o.padStats?.().then(
+        (native) => native && diag.set({ pad_feedback: { dualsense: !!this.o.dualSense, ...this.feedback, native } }),
+        () => {},
+      );
     }
     this.stopMse();
     this.stopMseAudio();
@@ -2755,8 +2882,7 @@ export class RemotePlayStream {
     if (s.rumble) {
       this.feedback.rumble_received++;
       if (!this.pictureOn || (this.o.rumble && !this.o.rumble())) return;
-      this.feedback.rumble_played++;
-      playRumble(this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [], s.rumble[0], s.rumble[1]);
+      this.rumbleOut(s.rumble[0], s.rumble[1], true);
       return;
     }
     if (s.light) {
@@ -3227,6 +3353,7 @@ export class RemotePlayStream {
   private drawn(fw: number, fh: number, out: { w: number; h: number }, shape: number): void {
     this.frameSeq++;
     this.frameAt = Date.now();
+    this.frameH = fh;
     if (this.frameWaiters.size) for (const w of [...this.frameWaiters]) w();
     // The shape on its own too: upscaled, the canvas keeps the box's size while Crop to 21:9
     // changes the shape.
@@ -3264,6 +3391,63 @@ export class RemotePlayStream {
       const dec = gstDecoderFor(p, cfg?.codec);
       log.info("remote-play", `video frames come out of the decoder as ${f} (${path}${dec ? `, GStreamer's ${dec}` : ""})`);
     });
+  }
+
+  /** A decoder was configured: the report's `video_path` says what it asked for at once, then,
+   *  in the Linux app, what GStreamer really decodes with (#996). Done on every configure, so a
+   *  decoder rebuilt with frames of the same format is labelled as its log line says (the
+   *  frame-format line alone is written only when the format changes). The session's decoder
+   *  facts (GPU, VA-API, GStreamer's pick) are logged once. */
+  private noteVideoPath(cfg: VideoDecoderConfig): void {
+    const diag = this.diag;
+    diag?.set({ video_path: webcodecsPath(cfg.hardwareAcceleration) });
+    void linuxVideoProbe().then((p) => {
+      if (this.lastVideoCfg !== cfg) return;
+      this.gstHardware = gstHardwareFor(p, cfg.codec);
+      const path = seenWebcodecsPath(cfg.hardwareAcceleration, this.gstHardware);
+      if (p) diag?.set({ video_path: path });
+      if (this.decodeFacts) return;
+      this.decodeFacts = {
+        gpu: probeWebgl2()?.renderer ?? null,
+        ...probeFacts(p),
+        decode_p50: null,
+        decode_p95: null,
+        frame_budget_ms: Math.round(frameBudgetMs(this.o.fps) * 10) / 10,
+        software_note: null,
+      };
+      log.info("remote-play", decodeFactsLine(this.decodeFacts, cfg.codec, path));
+    });
+  }
+
+  /** Once a second: decode time against the frame budget, and whether the picture is decoded on
+   *  the processor where that can stutter (#996). The reason is raised once per session. */
+  private watchSoftwareDecode(decode: { p50: number; p95: number } | null | undefined): SoftwareDecode | null {
+    if (this.mse || !this.decoded) return this.softwareNote;
+    if (decode && this.decodeFacts) {
+      this.decodeFacts.decode_p50 = Math.round(decode.p50 * 10) / 10;
+      this.decodeFacts.decode_p95 = Math.round(decode.p95 * 10) / 10;
+    }
+    this.slowTicks = decodeOverBudget(decode?.p95, this.o.fps) ? this.slowTicks + 1 : 0;
+    // Only where the probe answers (the Linux app): elsewhere the system picks its own decoder,
+    // and the note's advice is for Linux.
+    if (this.softwareNote || this.gstHardware === null) return this.softwareNote;
+    const why = softwareDecodeReason({
+      hardware: this.gstHardware,
+      frameFormat: this.frameFormat,
+      height: this.frameH || this.o.height,
+      slowTicks: this.slowTicks,
+    });
+    if (!why) return null;
+    this.softwareNote = why;
+    if (this.decodeFacts) this.decodeFacts.software_note = why;
+    const budget = frameBudgetMs(this.o.fps).toFixed(1);
+    log.warn(
+      "remote-play",
+      why === "software"
+        ? `the picture is decoded on the processor (${this.frameFormat ?? "?"} frames, ${this.frameH || this.o.height}p): told the player`
+        : `decoding takes longer than a frame (p95 ${decode ? decode.p95.toFixed(1) : "?"} ms, budget ${budget} ms, ${this.slowTicks} s in a row): told the player`,
+    );
+    return why;
   }
 
   private openVideo(): void {
@@ -3357,7 +3541,7 @@ export class RemotePlayStream {
       this.lastVideoCfg = cfg;
       try {
         video.configure(cfg);
-        this.diag?.set({ video_path: webcodecsPath(cfg.hardwareAcceleration) });
+        this.noteVideoPath(cfg);
         this.videoDecoderEvent("configure");
       } catch (e) {
         this.videoDecoderEvent("configure_error", String(e));

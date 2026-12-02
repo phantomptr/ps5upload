@@ -5,6 +5,8 @@
 //   - the PS5Upload version,
 //   - evidence: the Bug Report zip, or a screenshot / photo / video, or pasted log lines.
 //
+// An attached file (the zip, or a saved log) also answers the version: the app writes it there.
+//
 // The text is the issue body plus the author's own comments. It comes from a stranger: this
 // file only reads it with bounded patterns and never runs or prints any of it.
 
@@ -136,8 +138,9 @@ export function assess(issue) {
   const all = [body, ...comments].join("\n\n").slice(0, MAX_TEXT);
   const missing = [];
   if (!describes(all)) missing.push("description");
-  if (!hasVersion(all)) missing.push("version");
-  if (!(hasZip(all) || hasPicture(all) || hasLogs(all))) missing.push("evidence");
+  const zip = hasZip(all);
+  if (!(zip || hasVersion(all))) missing.push("version");
+  if (!(zip || hasPicture(all) || hasLogs(all))) missing.push("evidence");
   return { check: true, enough: missing.length === 0, missing };
 }
 
@@ -191,33 +194,63 @@ export function decide({ opened, sender, issue, comments }) {
   return { do: "reopen", why: "completed by the author", missing: [] };
 }
 
-const ASK_LINES = {
-  description:
-    "- **What happened**: what you were doing, what you expected, and what you saw instead (the exact error text or code).",
-  version: "- **PS5Upload version**: Help › About in the app (for example 13.0.4).",
-  evidence:
-    "- **The bug report zip, a screenshot, or log lines**: see below for how to get them.",
+/** What the first line says is missing, in a few words each. */
+const HEADLINE = {
+  evidence: "no bug report zip, logs or screenshots",
+  version: "no PS5Upload version",
+  description: "no description of what happened",
 };
 
-/** The comment posted when a report is closed for missing information. */
+/** The same in Chinese, for the summary at the end. */
+const HEADLINE_ZH = {
+  evidence: "bug report zip、日志或截图",
+  version: "PS5Upload 版本",
+  description: "问题描述",
+};
+
+const ASK_LINES = {
+  evidence:
+    "- **The bug report zip, log lines, or a screenshot / phone photo of the error**: any one of them is enough. See below for how to get them.",
+  version: "- **PS5Upload version**: Help › About in the app (for example 13.0.4). The zip has it too.",
+  description:
+    "- **What happened**: what you were doing, what you expected, and what you saw instead (the exact error text or code).",
+};
+
+/** "a", "a and b", "a, b and c". */
+function listOf(parts) {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+/** The comment posted when a report is closed for missing information. Its first lines say why
+ *  it closed, that it reopens by itself, and that nobody judged the bug: people read "closed" as
+ *  "rejected" otherwise. */
 export function askComment(missing) {
+  // The evidence first: it is what most reports lack and what the headline must name.
+  const order = ["evidence", "version", "description"].filter((m) => missing.includes(m));
   return [
     ASK_MARK,
-    "Thanks for the report. We can't investigate it yet, because it is missing:",
+    `**This issue was closed automatically because it has ${listOf(order.map((m) => HEADLINE[m]))}.**`,
     "",
-    ...missing.map((m) => ASK_LINES[m]),
+    `**It reopens by itself** as soon as you add ${
+      order.length > 1 ? "them" : order[0] === "evidence" ? "any one of them (the zip, pasted log lines, or a screenshot or phone photo of the error)" : "it"
+    } in a comment or by editing the issue. Nobody has looked at the bug or judged it yet; we need ${order.length === 1 ? "this" : "these"} to start.`,
     "",
-    "**How to get the bug report zip** (best, it has the logs and your setup, and no keys or passwords):",
+    "What to add:",
+    "",
+    ...order.map((m) => ASK_LINES[m]),
+    "",
+    "**How to get the bug report zip** (best: it has the logs, your setup and the version, and no keys or passwords):",
     "",
     "1. Open PS5Upload on the computer or phone where the problem happened, right after it happened.",
-    "2. Open **Bug Report** (in the sidebar; on a phone, in the menu) and save the zip.",
-    "3. Drag the zip into a comment here, or edit the issue and drop it there.",
+    "2. Open **Bug Report** (in the sidebar) and press **Create report**.",
+    "   - **On a phone:** **More › Bug report**. The zip is saved to the phone's **Downloads** folder (iPhone: **Files › On My iPhone › PS5Upload**).",
+    "3. Drag the zip into a comment here (on a phone, attach it from the comment box).",
     "",
-    "**If you can't make the zip** (the app won't open, or the problem is on the PS5's own screen): attach a screenshot or a phone photo of the screen that shows the error, and paste the lines around the error from **Activity & Logs** if you can reach it. Screenshot keys: Windows `Win+Shift+S`, macOS `Shift+Cmd+4`.",
+    "**Can't make the zip?** Attach a screenshot or a phone photo of the error instead, and if you can, open **Activity & Logs › Logs**, press **Download**, and attach that file too. Screenshot keys: Windows `Win+Shift+S`, macOS `Shift+Cmd+4`.",
     "",
-    "This issue is closed for now. **Add what's missing in a comment or by editing the issue, and it reopens by itself.** Please don't attach game files or links to them.",
+    "Please don't attach game files or links to them.",
     "",
-    "缺少排查问题所需的信息，暂时关闭。请在应用的 **Bug Report** 页面保存 zip 并拖到这里（或附上错误截图），并写明 PS5Upload 版本，补充后会自动重新打开。",
+    `此问题因缺少${order.map((m) => HEADLINE_ZH[m]).join("、")}而被自动关闭，并不是否定这个问题。请在应用的 **Bug Report** 页面（手机：More › Bug report）创建 zip 并拖到评论中，或附上错误截图/照片；补充后会自动重新打开。`,
   ].join("\n");
 }
 

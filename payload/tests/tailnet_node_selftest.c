@@ -241,6 +241,49 @@ int main(void) {
         CHECK(call("{\"op\":\"disable\"}") > 0 && strstr(out, "\"blocked_recent\":[]"));
     }
 
+    /* Relay addresses the app resolved (#1044: a relay given only by name, no DNS on the console):
+     * shown in the status, saved, kept across a restart, pushed into a running node; bad lists
+     * are refused whole; an empty list clears. No DERP map here, so nothing to resolve. */
+    {
+        CHECK(call("") > 0 && str("derp_addrs", v, sizeof v) == 1 && v[0] == 0);
+        CHECK(strstr(out, "\"derp_resolve\":[]") != NULL);
+        CHECK(call("{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com=192.0.2.9,Relay2.example.com=192.0.2.10,"
+                   "relay.example.com=192.0.2.11\"}") > 0 &&
+              boolean("ok") == 1);
+        CHECK(str("derp_addrs", v, sizeof v) == 1 &&
+              !strcmp(v, "relay.example.com=192.0.2.11,Relay2.example.com=192.0.2.10"));
+        CHECK(file_has(path, "\"derp_addrs\":\"relay.example.com=192.0.2.11,Relay2.example.com=192.0.2.10\""));
+        static const char *bad[] = {
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com\"}",           /* no address */
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com=0.0.0.0\"}",   /* zero */
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com=1.2.3\"}",     /* not IPv4 */
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com=::1\"}",       /* IPv6 */
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"re\\\"lay=192.0.2.1\"}",         /* not a host name */
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":\"=192.0.2.1\"}",
+            "{\"op\":\"derp_addrs\",\"derp_addrs\":7}",
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+            CHECK(call(bad[i]) > 0 && strstr(out, "bad_request"));
+        char many[4096];
+        size_t ml = (size_t)snprintf(many, sizeof many, "{\"op\":\"derp_addrs\",\"derp_addrs\":\"");
+        for (int i = 0; i < 17; i++) ml += (size_t)snprintf(many + ml, sizeof many - ml, "%sr%d.example=192.0.2.%d", i ? "," : "", i, i + 1);
+        snprintf(many + ml, sizeof many - ml, "\"}");
+        CHECK(call(many) > 0 && strstr(out, "bad_request")); /* 17: one over the limit */
+        CHECK(call("") > 0 && str("derp_addrs", v, sizeof v) == 1 &&
+              !strcmp(v, "relay.example.com=192.0.2.11,Relay2.example.com=192.0.2.10")); /* unchanged */
+        /* kept across a restart; pushed into a running node (and on every start) */
+        tailnet_node_shutdown();
+        tailnet_node_set_dir(dir);
+        CHECK(call("") > 0 && str("derp_addrs", v, sizeof v) == 1 &&
+              !strcmp(v, "relay.example.com=192.0.2.11,Relay2.example.com=192.0.2.10"));
+        CHECK(call("{\"op\":\"enable\"}") > 0 && boolean("enabled") == 1);
+        CHECK(call("{\"op\":\"derp_addrs\",\"derp_addrs\":\"relay.example.com=192.0.2.12\"}") > 0 && boolean("ok") == 1);
+        CHECK(str("derp_addrs", v, sizeof v) == 1 && !strcmp(v, "relay.example.com=192.0.2.12"));
+        CHECK(call("{\"op\":\"derp_addrs\",\"derp_addrs\":\"\"}") > 0 && boolean("ok") == 1);
+        CHECK(str("derp_addrs", v, sizeof v) == 1 && v[0] == 0);
+        CHECK(call("{\"op\":\"disable\"}") > 0);
+    }
+
     /* Rest mode, in every state the host can reach. The PS5 freezes the process and the core
      * notices the wall clock jump on wake: tailnet_node_test_rest_wake runs that same wake
      * sequence. On: it rejoins (state not off); paused: nothing runs and it stays paused;
