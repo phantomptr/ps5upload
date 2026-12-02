@@ -13,6 +13,8 @@ pub mod reach;
 
 pub mod space;
 
+pub mod serve_log;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -932,6 +934,58 @@ fn note_header_quiet(
     state.jobs.update(job, |s| {
         s.waiting = quiet.then_some(reach::Waiting::HeaderOnly);
     });
+}
+
+/// Says that the PS5 stopped asking for the package in the middle of it, or asks again
+/// (`serve_log::DeliveryQuiet`'s change, #1060). Going quiet writes what the stream server
+/// answered last (`serve_log::ServeLogs::summary`) and, read from the helper afterwards, every
+/// install drive's free space: whether the console ran out of room, stopped by itself, or never
+/// got a range's last bytes. Never stops the install.
+fn note_delivery_quiet(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    sid: &str,
+    mgmt: &str,
+    change: serve_log::QuietChange,
+    (served, covered, total): (u64, u64, u64),
+) {
+    let tag = correlation_tag(job);
+    match change {
+        serve_log::QuietChange::Moving { idle_ms } => {
+            crate::log_at!(
+                Info,
+                "install",
+                "{tag}: the PS5 asks for the package again after {} s ({covered} of {total} bytes)",
+                idle_ms / 1000
+            );
+        }
+        serve_log::QuietChange::Quiet { idle_ms } => {
+            let summary = state.serve_log.summary(sid, std::time::Instant::now());
+            crate::log_at!(
+                Warn,
+                "install",
+                "{tag}: the PS5 has asked for nothing for {} s at {covered} of {total} bytes ({served} sent in all); stream server: {summary}",
+                idle_ms / 1000
+            );
+            let m = mgmt.to_string();
+            tokio::spawn(async move {
+                let drives = tokio::task::spawn_blocking(move || {
+                    ps5upload_core::volumes::list_volumes(&m)
+                        .ok()
+                        .map(|l| space::install_drives(&l))
+                })
+                .await
+                .ok()
+                .flatten();
+                crate::log_at!(
+                    Info,
+                    "install",
+                    "{tag}: while the PS5 is quiet: {}",
+                    space::space_line(Some(total), None, None, drives.as_deref())
+                );
+            });
+        }
+    }
 }
 
 /// What a link handed to the console's installer came to.
@@ -2345,6 +2399,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
+    // The PS5 stopped asking in the middle of the package (#1060): said once, with what it asked
+    // for last and the drives' space, while it lasts. Never ends the install by itself.
+    let mut delivery_quiet = serve_log::DeliveryQuiet::new(std::time::Instant::now());
     // The file behind the link changed: reading on would only hand the console errors until it gave
     // up, and the job would read as a stall.
     let origin_changed = || {
@@ -2401,6 +2458,12 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 let now = std::time::Instant::now();
                 if let Some(change) = header_quiet.observe(served, covered, total, now) {
                     note_header_quiet(&state, &job, change, covered, total);
+                }
+                if let (Some(sid), Some(change)) = (
+                    &session_id,
+                    delivery_quiet.observe(served, covered, total, now),
+                ) {
+                    note_delivery_quiet(&state, &job, sid, &mgmt, change, (served, covered, total));
                 }
             }
             let p = if let Some(p) = dphase.as_deref().and_then(daemon_phase_progress) {
