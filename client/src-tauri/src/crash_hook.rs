@@ -87,6 +87,8 @@ fn enter_hook() -> bool {
 }
 
 fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
+    // First: a stream's mouse capture is given back (no lock taken).
+    crate::commands::capture_guard::release_now();
     let current = std::thread::current();
     let thread = current.name().unwrap_or("unnamed");
     let main = MAIN_THREAD.get() == Some(&current.id());

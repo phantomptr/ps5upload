@@ -234,3 +234,32 @@ all new.
 **Not checked.** No row was run against the released hub binary or the released apps. PS5Upload
 Play (`apps/play`) ignores the new list key and the bridge's new `"reason"` beside
 `{"bridge":"failed","why":"no_direct"}`: it shows its general message, as before.
+
+## 13.0.19: Private and Friends rooms as locked cards (`sum`, `up_s`, `GET /rooms?locked=1`)
+
+Added on 2026-12-01. Not deployed: nothing here was run against the Fly app or a PS5.
+
+What changed on the wire, all of it additive (`v` stays 1, `proto` stays 2):
+
+- the lobby's `hosted` lists `"sum"` in `caps`;
+- a card may carry `"sum": true` (a Friends card) or be `{"sum": "only", game, slots, proto, ver}`
+  (a Private room's summary), and `up_s` (time open, sent with a create);
+- `GET /rooms?locked=1` adds locked rows `{"lid","locked":true,"game"?,"slots","age_s"}`;
+  without `locked=1` the list is unchanged;
+- `GET /rooms/status` carries `"lid"` for a Friends room that shows a summary; a Private
+  summary is never answered there or by the preview.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine before 13.0.19 (no `sum`) | new hub | its cards as before; its Private and Friends rooms are not in the list at all | `tests/rooms.rs` `private_and_friends_rooms_show_as_locked_summaries_that_leak_nothing` (the "Old friends" card) |
+| New engine | hub before 13.0.19 | no `"sum"` in `caps`: no Private summary is sent (the lobby socket stays open for Play again and does nothing else); a Friends card's `sum` and `up_s` are unknown fields there and ignored | by reading `parse_card` and `HUB_CAPS` at `v13.0.18`; the engine's check in `lobby.rs` (`sum_ok`) |
+| New engine, Private room | any hub | the lobby now opens for a Private room whenever internet invites are on (before: only with a friend pass). One more hub socket and lobby room per host; the panel still says Private | `join::tests::rooms::the_lobby_lists_the_room_and_runs_a_sealed_knock` (the Private part) |
+| App, website or PS5 app before 13.0.19 | new hub | they don't send `locked=1`: no locked rows, the list is the same | `tests/rooms.rs` (the plain `/rooms` there) |
+| New app or website | hub before 13.0.19 | `locked=1` is an unknown key there: no locked rows, nothing else changes | by reading `parse_list_query` at `v13.0.18` |
+| New app | engine before 13.0.19 as its proxy | the old proxy drops `locked`: no locked rows | by reading `rooms_path` at `v13.0.18`; the new one in `join_room::tests::the_rooms_proxy_passes_the_locked_filter_on` |
+
+**Order.** Either order is safe. Locked cards appear only once the hub, the host's engine and
+the viewer's app (or the website) are all new. Deploying the hub first means they show from the
+moment the release is out; deploying it after means the release's apps show none until then.
+
+**Not checked.** Nothing was run against the released hub binary or released apps.

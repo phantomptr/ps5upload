@@ -21,8 +21,10 @@ import {
   ROOM_SORTS,
   watchAction,
   keepForConnection,
+  visibleLocked,
   type CardAction,
   type Expected,
+  type LockedRoom,
   type RoomCard,
   type RoomList,
   type RoomQuery,
@@ -35,7 +37,7 @@ import { useLockPageScroll } from "../lib/pageFill";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useDocumentVisible } from "../lib/visibility";
 import { useTr } from "../state/lang";
-import { RoomCardView, cardActionText } from "./RoomCardView";
+import { LockedRoomView, RoomCardView, cardActionText } from "./RoomCardView";
 import { RoomDetails } from "./RoomDetails";
 
 type Tr = ReturnType<typeof useTr>;
@@ -94,6 +96,7 @@ export function RoomsBrowserCore({
   ensureNotice,
   knockForm = true,
   myNet = "unknown",
+  friendLids,
   testId = "rooms",
 }: {
   source: RoomsSource | null;
@@ -122,6 +125,9 @@ export function RoomsBrowserCore({
    *  no way to check, so the website leaves it out). Strict: the "Works with my connection" chip
    *  shows. */
   myNet?: NetTier;
+  /** The listing ids of friends' rooms (their status lookup): those show in full in the
+   *  caller's friends group, so their locked cards are left out here. */
+  friendLids?: ReadonlySet<string>;
   testId?: string;
 }) {
   const tr = useTr();
@@ -130,6 +136,7 @@ export function RoomsBrowserCore({
   // What stood behind the last "unreachable" (shown under it, with a short code for a screenshot).
   const [fail, setFail] = useState<HubFailure | null>(null);
   const [pages, setPages] = useState<RoomCard[]>([]);
+  const [lockedPages, setLockedPages] = useState<LockedRoom[]>([]);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState<RoomCard | null>(null);
   const [knock, setKnock] = useState<{ card: RoomCard; watch: boolean } | null>(null);
@@ -163,6 +170,7 @@ export function RoomsBrowserCore({
         setReadAt(Date.now());
         // A refresh keeps the cards that did not change as they were: only the others draw again.
         setPages((old) => (more ? [...old, ...r.rooms.filter((c) => !old.some((o) => o.room === c.room))] : keepUnchanged(old, r.rooms)));
+        setLockedPages((old) => (more ? [...old, ...r.locked.filter((l) => !old.some((o) => o.lid === l.lid))] : r.locked));
         const ids = r.rooms.map((c) => c.art).filter(Boolean);
         if (ids.length) {
           void roomArt.load(source, ids).then((found) => {
@@ -242,6 +250,7 @@ export function RoomsBrowserCore({
     exp,
     focus != null,
   );
+  const locked = useMemo(() => visibleLocked(lockedPages, q, friendLids), [lockedPages, q, friendLids]);
   const meta = typeof list === "object" && list ? list : null;
   const minProto = meta?.proto.min;
   const newer = meta?.appLatest && olderVersion(version, meta.appLatest) ? meta.appLatest : null;
@@ -350,6 +359,15 @@ export function RoomsBrowserCore({
         <button type="button" className={chip(q.watch)} aria-pressed={q.watch} onClick={() => set({ watch: !q.watch })} data-testid={`${testId}-can-watch`}>
           {tr("rooms_can_watch", undefined, "Can watch")}
         </button>
+        <button
+          type="button"
+          className={chip(q.showPrivate)}
+          aria-pressed={q.showPrivate}
+          onClick={() => set({ showPrivate: !q.showPrivate })}
+          data-testid={`${testId}-show-private`}
+        >
+          {tr("rooms_show_private", undefined, "Show private rooms")}
+        </button>
         <select
           value={q.lang ?? ""}
           onChange={(e) => set({ lang: e.target.value || null })}
@@ -422,7 +440,7 @@ export function RoomsBrowserCore({
           )}
         </div>
       )}
-      {meta && cards.length === 0 && (
+      {meta && cards.length === 0 && locked.length === 0 && (
         <div className="space-y-2" data-testid={`${testId}-empty`}>
           {filtered(q) ? (
             <p className={`text-sm ${muted}`}>
@@ -433,7 +451,9 @@ export function RoomsBrowserCore({
             </p>
           ) : (
             <>
-              <p className={`text-sm ${muted}`}>{tr("rooms_none", undefined, "No public rooms right now.")}</p>
+              <p className={`text-sm ${muted}`}>
+                {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
+              </p>
               <div className="flex flex-wrap gap-2">
                 {onCreate && (
                   <button type="button" className={chip(true)} onClick={onCreate}>
@@ -451,7 +471,12 @@ export function RoomsBrowserCore({
           )}
         </div>
       )}
-      {cards.length > 0 && (
+      {meta && cards.length === 0 && locked.length > 0 && (
+        <p className={`text-sm ${muted}`} data-testid={`${testId}-only-private`}>
+          {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
+        </p>
+      )}
+      {(cards.length > 0 || locked.length > 0) && (
         <ul className="space-y-2" data-testid={`${testId}-list`}>
           {cards.map((c) => (
             <RoomRow
@@ -464,6 +489,10 @@ export function RoomsBrowserCore({
               art={c.art ? artImage(art[c.art] ?? roomArt.code(c.art)) : null}
               on={rowActions}
             />
+          ))}
+          {/* Locked cards after the rooms one can join: nothing to press on them. */}
+          {locked.map((l) => (
+            <LockedRoomView key={l.lid} room={l} dark={dark} />
           ))}
         </ul>
       )}

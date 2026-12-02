@@ -10,6 +10,10 @@
 #   scripts/play-app-ci.sh build <out-dir>         make -C apps/play release, check the zip against
 #                                                  VERSION, copy it to <out-dir> under its release
 #                                                  name PS5Upload-Play-FAKE99261-<VERSION>.zip
+#   scripts/play-app-ci.sh pkg <out-dir>           after `build`: make -C apps/play pkg (needs cargo),
+#                                                  read the package back (title id, version, files),
+#                                                  copy it to <out-dir> as
+#                                                  PS5Upload-Play-FAKE99261-<VERSION>.pkg
 #
 # The app's Makefile builds in Docker and owns its image names; this script only notices which
 # images appeared, so the cache needs no list that could drift from the app's build.
@@ -49,8 +53,20 @@ case "${1:-}" in
     zip="$(ls apps/play/dist/PS5Upload-Play-FAKE99261-*.zip)"
     cp -v "$zip" "$out/PS5Upload-Play-FAKE99261-${version}.zip"
     ;;
+  pkg)
+    [ -n "${2:-}" ] || { echo "usage: $0 pkg <out-dir>" >&2; exit 2; }
+    out="$2"
+    version="$(tr -d '[:space:]' < VERSION)"
+    make -C apps/play pkg
+    pkg="apps/play/dist/PS5Upload-Play-FAKE99261-${version}.pkg"
+    node scripts/check-play-version.mjs --pkg "$pkg"
+    (cd engine && cargo run -q --locked -p ps5upload-fpkg --bin app-pkg -- \
+      check "../$pkg" --title-id FAKE99261 --version "$version")
+    mkdir -p "$out"
+    cp -v "$pkg" "$out/PS5Upload-Play-FAKE99261-${version}.pkg"
+    ;;
   *)
-    echo "usage: $0 present | images <file> | save <before> <tar> | build <out-dir>" >&2
+    echo "usage: $0 present | images <file> | save <before> <tar> | build <out-dir> | pkg <out-dir>" >&2
     exit 2
     ;;
 esac

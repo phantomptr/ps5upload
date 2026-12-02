@@ -217,10 +217,8 @@ fn inbox_on(v: Option<&Value>, ours: Option<&str>) -> Option<(String, String)> {
     (room_ok && ours == Some(hub)).then(|| (room.to_string(), hub.to_string()))
 }
 
-/// A new pass for a guest the host just let in on `console`: the pass (for "joined"), or None
-/// (no randomness). A guest app that gives the same waiting room again replaces its old pass.
-/// Friend passes this engine keeps (Play again over the internet needs the room's lobby on the
-/// hub while any exist: join_net/lobby.rs).
+/// Friend passes this engine keeps (tests).
+#[cfg(test)]
 pub(crate) fn count() -> usize {
     let t = unix_now();
     with_store(|s| {
@@ -229,6 +227,8 @@ pub(crate) fn count() -> usize {
     })
 }
 
+/// A new pass for a guest the host just let in on `console`: the pass (for "joined"), or None
+/// (no randomness). A guest app that gives the same waiting room again replaces its old pass.
 /// Its id (what [`revoke`] takes) comes with it: `(id, pass)`.
 pub(crate) fn issue(
     console: &str,

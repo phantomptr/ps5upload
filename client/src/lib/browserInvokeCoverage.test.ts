@@ -50,6 +50,7 @@ const NATIVE_ONLY: Record<string, string> = {
   hold_controller_home: "iOS and Mac apps only: asks for the controller's PS button during a stream, instead of the system's Games overlay",
   set_status_bar_hidden: "iOS app only: hides the status bar while Remote Play fills the screen",
   game_mode_set: "the app asks its OS for game mode while Remote Play plays; a browser tab cannot (lib/gameMode.ts skips it)",
+  capture_guard_set: "the app watches the stream's mouse capture from outside the page (Ctrl+Alt read from the system on Windows); a browser tab has no native side (lib/captureSafety.ts skips it)",
   pad_touchpad_set: "the app reads a DualSense's touchpad over HID while Remote Play plays; a browser uses WebHID instead (lib/padTouchpad.ts)",
   pad_dualsense_info: "the app looks for a DualSense over HID to start Remote Play in DualSense mode; a browser never does (lib/dualSense.ts)",
   pad_dualsense_triggers: "the app writes a DualSense's adaptive triggers over HID; browsers never start DualSense mode (lib/dualSense.ts)",

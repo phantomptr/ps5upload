@@ -65,6 +65,12 @@ struct Card
     char pk[100] = {}; // the room's key (sealed knocks)
     int est_ms = -1;   // the hub's estimate
     int age_s = 0;
+    // How reachable the host's network is, as its own engine's check found it (the list's `net`,
+    // 13.0.8): 'o' open, 'm' moderate, 's' strict; 0 not said.
+    char net = 0;
+    // A friend's room that also shows in the list as a locked card (GET /rooms/status `lid`): that
+    // locked card is hidden here, where the friend's room is shown in full.
+    char lid[20] = {};
     // filled in on this PS5
     int measured_ms = -1; // a real round trip from Details (a direct way)
     int history_ms = -1;  // the last games with this host (by tag)
@@ -73,12 +79,32 @@ struct Card
     char from[40] = {};   // Shared with you: who sent it
 };
 
+// A private or Friends room as the list shows it to everyone (`"locked": true`, asked for with
+// `locked=1`): a lock, the game when the hub knows it, the players and how long it has been open.
+// Nothing in it names the host or lets anyone in: it has no room id, so it can never be joined or
+// knocked on from any screen. `lid` is the hub's listing id, which only says "this card".
+struct Locked
+{
+    char lid[20] = {};
+    char game_title[72] = {};
+    char game_id[12] = {};
+    int in = 0, max = 0;
+    int age_s = 0;
+};
+
+// How often the Join list asks the hub again by itself while it is on screen (the hub's own cache
+// is 5 s: sooner would only repeat it).
+constexpr int kRefreshS = 30;
+
 // The list the hub answers for GET /rooms, one page at a time.
 struct List
 {
     static constexpr int kMax = 48;
+    static constexpr int kMaxLocked = 24;
     Card cards[kMax];
     int n = 0;
+    Locked locked[kMaxLocked]; // never joinable: apart from `cards`
+    int n_locked = 0;
     int next = -1; // the next page, -1: none
     int proto_min = 0, proto_latest = 0;
     char app_latest[16] = {};
@@ -114,16 +140,23 @@ struct Filter
     bool myver = true;   // Works with my version (and takes PS5 app guests)
     bool near = false;   // Near me (expected round trip within Playable)
     bool watch = false;  // Can watch: a free viewer's place (applied here; the hub has no such filter)
+    bool open = false;   // Works with my connection: only hosts with an open port (`net=o`)
+    bool locked = true;  // Show private rooms: locked cards for private and Friends rooms
     char lang[8] = {};   // "" = any
     char game[72] = {};  // a title (or part of it) or a title id; "" = any
     bool any() const noexcept
     {
-        return space || nopw || !myver || near || watch || lang[0] || game[0];
+        return space || nopw || !myver || near || watch || open || !locked || lang[0] || game[0];
     }
 };
 // Can this app join it at all (protocol window, PS5 app guests welcome)?
 bool compatible(const Card &c) noexcept;
 bool passes(const Card &c, const Filter &f) noexcept;
+// A locked card under the same filter: shown only with "Show private rooms"; a filter on what it
+// does not say (language, near, connection, watching) leaves it out.
+bool passes(const Locked &l, const Filter &f) noexcept;
+// This locked card is the room of a friend already shown in full (its `lid`).
+bool friend_has(const Locked &l, const Card *friends, int n) noexcept;
 // Public cards only are sorted; the other groups keep their order (friends first, never paged away).
 void sort(Card *cards, int n, Sort s) noexcept;
 // The hub's query for a sort, a filter and a page.

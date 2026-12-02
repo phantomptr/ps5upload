@@ -179,12 +179,19 @@ def http_rooms(conn, path):
             return answer(429, {"why": "slow_down", "retry_s": 1}, b"Retry-After: 1\r\n")
         page = int(params.get("page", "0") or 0)
         rooms = ROOMS[page:page + 1]
+        # locked=1: private and Friends rooms as locked cards (one carries a stray room id: the
+        # app must never take it for a room it can join)
+        if params.get("locked") == "1" and page == 0:
+            rooms = rooms + [{"lid": "AbCdEfGh12345678", "locked": True, "room": "lobbyX", "name": "Sneaky",
+                              "game": {"title": "ASTRO BOT", "id": "PPSA02345"}, "slots": [3, 4], "age_s": 1500},
+                             {"lid": "FriendLid0000000", "locked": True, "slots": [2, 4], "age_s": 60}]
         return answer(200, {"you": {"country": "DE", "region": "eu-west"}, "proto": {"min": 2, "latest": 2},
                             "app": {"latest": "13.0.0"}, "rooms": rooms, "next": page + 1 if page + 1 < len(ROOMS) else None})
     if p == "/rooms/status":
         ids = params.get("r", "").split(",")
         out = {i: {"listed": False, "locked": False, "slots": [2, 4], "pw": False, "proto": 2,
-                   "game": {"title": "ASTRO BOT", "id": "PPSA02345"}} for i in ids if i == "lobbyF"}
+                   "game": {"title": "ASTRO BOT", "id": "PPSA02345"}, "lid": "FriendLid0000000"}
+               for i in ids if i == "lobbyF"}
         return answer(200, {"every_s": 60, "rooms": out})
     if p.startswith("/rooms/") and p.endswith("/preview"):
         rid = p[len("/rooms/"):-len("/preview")]

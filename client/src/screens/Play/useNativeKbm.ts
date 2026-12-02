@@ -261,7 +261,7 @@ export function useNativeKbm({
       rpControls.mouse.vx = rpControls.mouse.vy = 0;
       stream?.sendPad();
       sender.releaseAll();
-      if (mode === "controller" && !capturePointer) releaseCapture();
+      if (mode === "controller" && !capturePointer) releaseCapture("mode_change");
     }
   }, [sender, stream, modeKey, mode, capturePointer]);
 
@@ -297,12 +297,12 @@ export function useNativeKbm({
    *  browser's own (Esc in a window, where no page can keep it). */
   const releasing = useRef(false);
   /** Gives the keyboard and mouse back: everything held let go first, then the capture. */
-  const release = useCallback(() => {
+  const release = useCallback((reason = "release_keys") => {
     releasing.current = true;
     window.setTimeout(() => (releasing.current = false), 500);
     listener.reset();
     sender?.releaseAll();
-    releaseCapture();
+    releaseCapture(reason);
     setHint(null);
     onReleasedRef.current?.();
   }, [listener, sender]);

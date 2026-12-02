@@ -1,0 +1,204 @@
+// The way out of the stream's capture, whatever happens to the picture's keyboard focus.
+//
+// The picture reads the release keys itself (useNativeKbm.ts: Ctrl+Alt; StreamPanel.tsx: Esc
+// held), but only for keys that reach it. A Windows report had the mouse held by the picture
+// while no key reached it at all (WASD did nothing, Ctrl+Alt and Esc did nothing): the mouse
+// came back only when the PS5 was turned off and the stream ended. So while the mouse is
+// captured, this also:
+//   - reads the release keys page-wide, for keys that went anywhere but the picture: the
+//     release shortcut, or Esc held ESC_SAFETY_MS;
+//   - checks every TICK_MS that the window still has the focus and the picture the keys (it is
+//     given them back once; if it cannot take them, the capture ends);
+//   - in the desktop app, tells the app's native side (commands/capture_guard.rs), which reads
+//     Ctrl+Alt and Esc from the system on Windows (no page involved) and frees the cursor if
+//     this page stops beating;
+//   - logs every start and end with the reason, so a report shows what happened.
+// Ending the capture always goes through releaseCapture, which ends the "engaged" state; the
+// stream lets go of every key and button it holds on the PS5 when that happens (useNativeKbm).
+
+import { ChordDetector, DEFAULT_SHORTCUTS, matchesKey, type Shortcut } from "./kbmShortcuts";
+import { captureEndReason, captureState, releaseCapture, subscribeCapture } from "./pointerCapture";
+
+/** Esc held this long, with the keys not on the picture, ends the capture. */
+export const ESC_SAFETY_MS = 1500;
+/** How often focus is checked and the native side hears from the page. */
+export const TICK_MS = 200;
+
+export type SafetyReason = "release_keys" | "esc_held" | "window_lost_focus" | "keys_not_on_picture";
+
+type KeyLike = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"> & { repeat?: boolean };
+
+/** The decisions, without the page: fed key events and focus checks, says when to give back. */
+export class CaptureSafety {
+  private chord: ChordDetector;
+  private escAt: number | null = null;
+
+  constructor(private shortcut: () => Shortcut = () => DEFAULT_SHORTCUTS.release) {
+    this.chord = new ChordDetector(shortcut());
+  }
+
+  /** A new capture: nothing carried over from the last one. */
+  reset(): void {
+    this.chord.setTarget(this.shortcut());
+    this.chord.reset();
+    this.escAt = null;
+  }
+
+  /** A key event anywhere in the page. `onPicture`: it reached the picture, whose own handler
+   *  reads the release keys (and its Esc-hold setting); only the rest are read here. */
+  key(e: KeyLike, down: boolean, onPicture: boolean, now: number): SafetyReason | null {
+    if (onPicture) {
+      // The picture has the keys: start over, so half a chord there and half here is nothing.
+      this.chord.reset();
+      this.escAt = null;
+      return null;
+    }
+    const s = this.shortcut();
+    this.chord.setTarget(s);
+    if (e.code === "Escape") {
+      if (!down) this.escAt = null;
+      else if (!e.repeat && this.escAt === null) this.escAt = now;
+    }
+    if (down && matchesKey(s, e)) return "release_keys";
+    if (e.repeat) return null;
+    return this.chord.key(e.code, down) ? "release_keys" : null;
+  }
+
+  /** The periodic check. `windowFocused`: the page has the system's focus; `pictureFocused`:
+   *  the picture has the keys (after being given them back once, if it had lost them). */
+  tick(now: number, f: { windowFocused: boolean; pictureFocused: boolean }): SafetyReason | null {
+    if (!f.windowFocused) return "window_lost_focus";
+    if (this.escAt !== null && now - this.escAt >= ESC_SAFETY_MS) {
+      this.escAt = null;
+      return "esc_held";
+    }
+    if (!f.pictureFocused) return "keys_not_on_picture";
+    return null;
+  }
+}
+
+/** The native side's part (the desktop app); replaceable in tests. */
+export interface NativeGuard {
+  set: (id: number, on: boolean, escHold: boolean) => void;
+  onRelease: (fn: (reason: string) => void) => void;
+}
+
+function inDesktopApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as { __TAURI_INTERNALS__?: unknown };
+  if (!w.__TAURI_INTERNALS__) return false;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  return !/android|iphone|ipad|ipod/i.test(ua);
+}
+
+const tauriGuard: NativeGuard = {
+  // Straight to the native side, not through the logged invoke: this runs every TICK_MS.
+  set: (id, on, escHold) => {
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("capture_guard_set", { id, on, escHold }))
+      .catch(() => {});
+  },
+  onRelease: (fn) => {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => listen<string>("capture-guard-release", (e) => fn(String(e.payload))))
+      .catch(() => {});
+  },
+};
+
+export interface SafetyDeps {
+  /** The release shortcut (Settings › Controls). */
+  shortcut: () => Shortcut;
+  /** Esc held gives the keyboard and mouse back (Settings › Controls). */
+  escHold: () => boolean;
+  log: (message: string) => void;
+  native?: NativeGuard | null;
+}
+
+let installed: (() => void) | null = null;
+
+/** Watches every capture from now on. Idempotent; returns the undo (tests). */
+export function installCaptureSafety(deps: SafetyDeps): () => void {
+  if (installed) return installed;
+  if (typeof window === "undefined" || typeof document === "undefined") return () => {};
+  const native = deps.native === undefined ? (inDesktopApp() ? tauriGuard : null) : deps.native;
+  const safety = new CaptureSafety(deps.shortcut);
+  let held = false;
+  let id = 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  /** The picture was given the keys back once in this capture. */
+  let refocused = false;
+
+  const end = (reason: string) => {
+    deps.log(`capture safety: giving the keyboard and mouse back (${reason})`);
+    releaseCapture(reason);
+  };
+  const onPicture = (e: Event) => {
+    const el = captureState().el ?? captureState().engaged;
+    return !!el && !!e.target && el.contains(e.target as Node);
+  };
+  const onKeyEvent = (e: KeyboardEvent, down: boolean) => {
+    if (!held) return;
+    const r = safety.key(e, down, onPicture(e), performance.now());
+    if (r) {
+      e.preventDefault();
+      e.stopPropagation();
+      end(r);
+    }
+  };
+  const keydown = (e: KeyboardEvent) => onKeyEvent(e, true);
+  const keyup = (e: KeyboardEvent) => onKeyEvent(e, false);
+  const tick = () => {
+    if (!held) return;
+    const el = captureState().el;
+    const has = () => !!el && !!document.activeElement && el.contains(document.activeElement);
+    let pictureFocused = has();
+    if (!pictureFocused && el && !refocused) {
+      refocused = true;
+      (el as HTMLElement).focus?.({ preventScroll: true });
+      pictureFocused = has();
+      if (pictureFocused) deps.log("capture safety: the keys had left the picture; given back to it");
+    }
+    const r = safety.tick(performance.now(), { windowFocused: document.hasFocus(), pictureFocused });
+    if (r) return end(r);
+    native?.set(id, true, deps.escHold());
+  };
+
+  const start = () => {
+    held = true;
+    id += 1;
+    refocused = false;
+    safety.reset();
+    const s = captureState();
+    deps.log(`capture start (${s.kind === "lock" ? "pointer lock" : "window grab"})`);
+    window.addEventListener("keydown", keydown, true);
+    window.addEventListener("keyup", keyup, true);
+    timer = setInterval(tick, TICK_MS);
+    native?.set(id, true, deps.escHold());
+  };
+  const stop = () => {
+    held = false;
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    window.removeEventListener("keydown", keydown, true);
+    window.removeEventListener("keyup", keyup, true);
+    native?.set(id, false, deps.escHold());
+    deps.log(`capture end (${captureEndReason()})`);
+  };
+
+  native?.onRelease((reason) => {
+    if (!held) return;
+    end(`native_${reason}`);
+  });
+  const unsub = subscribeCapture(() => {
+    const now = captureState().kind !== "none";
+    if (now && !held) start();
+    else if (!now && held) stop();
+  });
+  if (captureState().kind !== "none") start();
+  installed = () => {
+    unsub();
+    if (held) stop();
+    installed = null;
+  };
+  return installed;
+}

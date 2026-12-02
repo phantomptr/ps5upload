@@ -127,7 +127,7 @@ async fn lobby(t: &T, n: u32, xff: &str) -> (Ws, String, String) {
     assert_eq!(m["lobby"], true);
     assert_eq!(
         m["caps"],
-        json!(["ads", "cid", "knock", "preview", "status"])
+        json!(["ads", "cid", "knock", "preview", "status", "sum"])
     );
     let nonce = m["ad_pow"]["n"].as_str().unwrap().to_string();
     assert_eq!(m["ad_pow"]["bits"], 8);
@@ -1491,4 +1491,245 @@ async fn the_list_carries_the_hosts_network_letter_and_filters_on_it() {
     // The friends lookup is as it was: no network word there.
     let s = get(&t, &format!("/rooms/status?r={open}"), &ip(50)).await;
     assert!(!s.body.contains("\"net\""), "{}", s.body);
+}
+
+/// A Private room's summary: only what the list may show, plus things it must drop unread.
+fn summary(up_s: u64) -> Value {
+    json!({"sum": "only", "game": {"title": "Astro Bot", "id": "PPSA05678"},
+           "slots": [2, 4], "proto": 2, "ver": "13.0.19", "up_s": up_s,
+           // An engine must not send these; if one did, the hub keeps none of them.
+           "name": "Secret den", "host": "Riley", "tag": "C0DE", "pk": "P".repeat(44),
+           "lang": "de", "region": "eu-east", "net": "o", "pw": true})
+}
+
+/// Private and Friends rooms show as locked summaries (`locked=1`): a listing id of the hub's
+/// own, the lock, the game, the players and the time open. Never a room id, name, host, tag,
+/// key, password flag, language, region, network word or address; the listing id can't be
+/// joined, knocked on, looked up or previewed.
+#[tokio::test]
+async fn private_and_friends_rooms_show_as_locked_summaries_that_leak_nothing() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(50);
+    let t = start(c).await;
+    let (_hp, public) = listed(&t, 1, &ip(1), card("Open house")).await;
+    let mut f = card("Alex den");
+    f["listed"] = json!(false);
+    f["sum"] = json!(true);
+    f["host"] = json!("Alex");
+    f["tag"] = json!("AB12");
+    f["pw"] = json!(true);
+    f["net"] = json!("o");
+    f["pk"] = json!("F".repeat(44));
+    f["up_s"] = json!(125);
+    let (_hf, friends) = listed(&t, 2, &ip(2), f).await;
+    let (mut hs, private) = listed(&t, 3, &ip(3), summary(3700)).await;
+    // An older engine's Friends card (no `sum`): not in the list at all, as before.
+    let mut old = card("Old friends");
+    old["listed"] = json!(false);
+    let (_ho, _) = listed(&t, 4, &ip(4), old).await;
+
+    // Without `locked=1` (every app before them): the list is as it was.
+    let plain = get(&t, "/rooms", &ip(50)).await.json();
+    let rooms = plain["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 1);
+    assert_eq!(rooms[0]["room"], public);
+
+    let l = get(&t, "/rooms?locked=1", &ip(50)).await;
+    assert_eq!(l.status, 200);
+    no_address(&l.body);
+    for bad in [
+        friends.as_str(),
+        private.as_str(),
+        "Alex",
+        "AB12",
+        "Riley",
+        "C0DE",
+        "Secret den",
+        &"F".repeat(44),
+        &"P".repeat(44),
+        "eu-east",
+    ] {
+        assert!(!l.body.contains(bad), "{bad} in {}", l.body);
+    }
+    let rooms = l.json()["rooms"].as_array().unwrap().clone();
+    assert_eq!(rooms.len(), 3, "{rooms:?}");
+    // Rooms people can join first.
+    assert_eq!(rooms[0]["room"], public);
+    let locked: Vec<&Value> = rooms.iter().filter(|r| r["locked"] == true).collect();
+    assert_eq!(locked.len(), 2);
+    for r in &locked {
+        let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["age_s", "game", "lid", "locked", "slots"], "{r}");
+        let lid = r["lid"].as_str().unwrap();
+        assert_eq!(lid.len(), 16);
+        assert!(lid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        assert_eq!(r["age_s"].as_u64().unwrap() % 60, 0, "to the minute");
+    }
+    let by_game = |id: &str| {
+        *locked
+            .iter()
+            .find(|r| r["game"]["id"] == id)
+            .unwrap_or_else(|| panic!("{id} locked"))
+    };
+    let lf = by_game("PPSA01234");
+    let lp = by_game("PPSA05678");
+    assert_eq!(lp["game"]["title"], "Astro Bot");
+    assert_eq!(lp["slots"], json!([2, 4]));
+    assert!(lp["age_s"].as_u64().unwrap() >= 3660);
+    assert_eq!(lf["slots"], json!([1, 4]));
+    assert_eq!(lf["age_s"], 120);
+    let (lid_f, lid_p) = (
+        lf["lid"].as_str().unwrap().to_string(),
+        lp["lid"].as_str().unwrap().to_string(),
+    );
+    assert_ne!(lid_f, lid_p);
+
+    // Filters on what a summary keeps to itself never tell it apart: a password filter lets it
+    // through unread, a language, region or network filter leaves every summary out.
+    let count_locked = |v: Value| {
+        v["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["locked"] == true)
+            .count()
+    };
+    assert_eq!(
+        count_locked(get(&t, "/rooms?locked=1&nopw=1", &ip(50)).await.json()),
+        2
+    );
+    for q in ["lang=de", "lang=en", "region=eu-west", "net=o", "near=1"] {
+        let v = get(&t, &format!("/rooms?locked=1&{q}"), &ip(50))
+            .await
+            .json();
+        assert_eq!(count_locked(v), 0, "{q}");
+    }
+    // What it shows does filter: its game and its free seats.
+    let v = get(&t, "/rooms?locked=1&game=astro", &ip(50)).await.json();
+    assert_eq!(v["rooms"].as_array().unwrap().len(), 1);
+    assert_eq!(v["rooms"][0]["lid"], lid_p.as_str());
+
+    // The friends lookup: a Friends room as before, with its listing id (so a friend's app shows
+    // it in full and hides its summary); a Private room's summary answers nobody.
+    let s = get(&t, &format!("/rooms/status?r={friends},{private}"), &ip(50))
+        .await
+        .json();
+    assert_eq!(s["rooms"].as_object().unwrap().len(), 1, "{s}");
+    assert_eq!(s["rooms"][&friends]["lid"], lid_f.as_str());
+    let s = get(&t, &format!("/rooms/status?r={public}"), &ip(50))
+        .await
+        .json();
+    assert!(s["rooms"][&public].get("lid").is_none());
+
+    // A listing id is no way in: no lookup, no preview, no join, no knock.
+    let s = get(&t, &format!("/rooms/status?r={lid_f},{lid_p}"), &ip(50))
+        .await
+        .json();
+    assert_eq!(s["rooms"], json!({}));
+    for id in [&lid_f, &lid_p, &private] {
+        let p = get(&t, &format!("/rooms/{id}/preview"), &ip(50)).await;
+        assert_eq!(p.status, 404, "{id}");
+    }
+    for lid in [&lid_f, &lid_p] {
+        let mut g = ws(&t, &ip(60)).await;
+        send(&mut g, json!({"v":1,"t":"join","room":lid})).await;
+        assert_eq!(recv(&mut g).await, json!({"t":"error","why":"bad_room"}));
+        assert_eq!(recv_close(&mut g).await, Some(4000));
+    }
+    assert!(t.hub.shared.metrics_text().contains("hub_ads_locked 2"));
+
+    // The summary goes with its card.
+    send(&mut hs, json!({"t":"unad"})).await;
+    assert_eq!(recv(&mut hs).await["t"], "ad_gone");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let v = get(&t, "/rooms?locked=1", &ip(51)).await.json();
+    assert_eq!(count_locked(v), 1);
+}
+
+/// A room that turns Public shows in full (no summary); turning back gives a new listing id, so
+/// nobody can follow the room from its public card to its summary by id.
+#[tokio::test]
+async fn a_summary_gets_a_new_listing_id_when_its_room_turns_public_and_back() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(10);
+    c.rooms.ad_updates = ps5upload_hub::throttle::Rule::per_min(100.0, 100.0);
+    let t = start(c).await;
+    let mut f = card("Turning room");
+    f["listed"] = json!(false);
+    f["sum"] = json!(true);
+    let (mut h, r) = listed(&t, 1, &ip(1), f.clone()).await;
+    let lid_of = |v: Value| {
+        v["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|x| x["lid"].as_str().map(str::to_string))
+    };
+    let first = lid_of(get(&t, "/rooms?locked=1", &ip(50)).await.json()).unwrap();
+    // A plain update (players) keeps the id.
+    let mut g = f.clone();
+    g["slots"] = json!([2, 4]);
+    send(&mut h, json!({"t":"ad","ad":g})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(
+        lid_of(get(&t, "/rooms?locked=1", &ip(51)).await.json()).as_deref(),
+        Some(first.as_str())
+    );
+    // Public: shown in full, no summary.
+    let mut p = f.clone();
+    p["listed"] = json!(true);
+    send(&mut h, json!({"t":"ad","ad":p})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let v = get(&t, "/rooms?locked=1", &ip(52)).await.json();
+    assert_eq!(lid_of(v.clone()), None);
+    assert_eq!(v["rooms"][0]["room"], r);
+    // Friends again: a new id.
+    send(&mut h, json!({"t":"ad","ad":f})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let again = lid_of(get(&t, "/rooms?locked=1", &ip(53)).await.json()).unwrap();
+    assert_ne!(again, first);
+}
+
+/// Summaries are cards: they need the proof of work and count toward every card limit, and a
+/// Private room's summary never takes the hub's last fifth of cards.
+#[tokio::test]
+async fn summaries_count_toward_the_card_limits() {
+    let mut c = cfg();
+    c.rooms.max_ads = 5;
+    let t = start(c).await;
+    let (mut h, _, nonce) = lobby(&t, 1, &ip(1)).await;
+    send(
+        &mut h,
+        json!({"t":"ad","ad":summary(60),"pow":"not-an-answer"}),
+    )
+    .await;
+    assert_eq!(recv(&mut h).await["why"], "pow");
+    // A bad summary is refused like a bad card.
+    for (k, v) in [
+        ("up_s", json!(-1)),
+        ("up_s", json!(8 * 86_400)),
+        ("sum", json!("all")),
+    ] {
+        let mut bad = summary(60);
+        bad[k] = v;
+        assert_eq!(create(&mut h, &nonce, bad).await["why"], "bad", "{k}");
+    }
+    assert_eq!(create(&mut h, &nonce, summary(60)).await["t"], "ad_ok");
+    let _b = listed(&t, 2, &ip(1), summary(60)).await;
+    // Two cards per client, summaries included.
+    let (mut h3, _, n3) = lobby(&t, 3, &ip(1)).await;
+    assert_eq!(create(&mut h3, &n3, summary(60)).await["why"], "limit");
+    let _c = listed(&t, 4, &ip(2), summary(60)).await;
+    let _d = listed(&t, 5, &ip(3), card("Room four")).await;
+    // Four of five cards in use: a Private summary waits, a room people can join still lists.
+    let (mut h6, _, n6) = lobby(&t, 6, &ip(4)).await;
+    assert_eq!(create(&mut h6, &n6, summary(60)).await["why"], "busy");
+    let (mut h7, _, n7) = lobby(&t, 7, &ip(5)).await;
+    assert_eq!(create(&mut h7, &n7, card("Room five")).await["t"], "ad_ok");
 }
