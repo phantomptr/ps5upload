@@ -948,6 +948,56 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
     set_helper(console, f.clone());
     set_live(console, 1);
     open_room(console).await;
+    // While the room is Private it shows only as a locked summary: a listing id of the hub's
+    // own, the lock, the players and the time open; never the lobby id, a name, the host or its
+    // key. The host's panel still says Private (not listed).
+    {
+        let list = |q: &'static str| {
+            let url = format!("{hub_http}/rooms{q}");
+            tokio::task::spawn_blocking(move || {
+                let cfg = ureq::Agent::config_builder()
+                    .http_status_as_error(false)
+                    .proxy(None)
+                    .build();
+                ureq::Agent::new_with_config(cfg)
+                    .get(&url)
+                    .header("origin", SITE)
+                    .call()
+                    .unwrap()
+                    .body_mut()
+                    .read_to_string()
+                    .unwrap()
+            })
+        };
+        let mut body = String::new();
+        for _ in 0..100 {
+            body = list("?locked=1").await.unwrap();
+            if body.contains("\"lid\"") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let rooms = v["rooms"].as_array().unwrap();
+        assert_eq!(rooms.len(), 1, "{body}");
+        let mut keys: Vec<&str> = rooms[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["age_s", "lid", "locked", "slots"], "{body}");
+        let lobby = crate::join_net::lobby::lobby_id().expect("the lobby runs");
+        assert!(!body.contains(&lobby), "{body}");
+        let pk = jr::with_secrets(|x| x.key.public()).unwrap();
+        assert!(!body.contains(&pk), "{body}");
+        // An app that does not ask for summaries sees no room at all.
+        let plain: serde_json::Value = serde_json::from_str(&list("").await.unwrap()).unwrap();
+        assert_eq!(plain["rooms"], serde_json::json!([]));
+        let st = host_state(console).await;
+        assert_eq!(st["room"]["listed"]["state"], "off", "{st}");
+    }
     // The console has a cover for the game (the artwork the app shows).
     let cover_png = {
         let rgba = crate::room_art::tests::cover(128, 128, [220, 40, 30], [20, 30, 160]);
