@@ -1,7 +1,8 @@
 // Settings › Window › Graphics: Safe graphics mode for the Linux app. WebKitGTK's rescues for a
 // white or blank window (src-tauri/src/linux_gpu.rs) are environment variables read before the
 // webview starts, so the switch is saved for the next launch. So is Hardware video decoding (off:
-// GStreamer's hardware decoders ranked out, issue #610).
+// GStreamer's hardware decoders ranked out, issue #610), and Faster video (WebKitGTK's own renderer
+// defaults instead of the DMA-BUF rescue, issue #996).
 
 import { useEffect, useState } from "react";
 
@@ -9,6 +10,7 @@ import { Toggle } from "../../components/Toggle";
 import {
   linuxGraphicsGet,
   linuxGraphicsPossible,
+  linuxGpuRendererSet,
   linuxGraphicsSafeModeSet,
   linuxVideoSoftwareSet,
   type GraphicsStatus,
@@ -50,6 +52,7 @@ export function LinuxGraphicsSettings() {
       tr={tr}
       onSafeMode={(on) => void run(() => linuxGraphicsSafeModeSet(on))}
       onHardwareVideo={(on) => void run(() => linuxVideoSoftwareSet(!on))}
+      onGpuRenderer={(on) => void run(() => linuxGpuRendererSet(on))}
     />
   );
 }
@@ -62,6 +65,7 @@ export function LinuxGraphicsView({
   tr,
   onSafeMode,
   onHardwareVideo,
+  onGpuRenderer,
 }: {
   status: GraphicsStatus;
   busy: boolean;
@@ -69,6 +73,7 @@ export function LinuxGraphicsView({
   tr: ReturnType<typeof useTr>;
   onSafeMode: (on: boolean) => void;
   onHardwareVideo: (on: boolean) => void;
+  onGpuRenderer: (on: boolean) => void;
 }) {
   const { launch } = status;
 
@@ -96,9 +101,12 @@ export function LinuxGraphicsView({
   // The variables are read when the app starts: a change here waits for the next launch. Software
   // video is wanted by its own setting or by Safe graphics mode.
   const softwareWanted = status.saved || !!status.softwareVideoSaved;
+  // Faster video is used when saved on and Safe graphics mode is off.
+  const gpuWanted = !status.saved && !!status.gpuRendererSaved;
   const restart =
     status.saved !== launch.safeMode ||
-    softwareWanted !== !!launch.softwareVideo;
+    softwareWanted !== !!launch.softwareVideo ||
+    gpuWanted !== !!launch.gpuRenderer;
 
   return (
     <div className="space-y-3">
@@ -123,6 +131,21 @@ export function LinuxGraphicsView({
           "linux_hw_video_hint",
           undefined,
           "Remote Play's picture is decoded by the graphics card. Turn off if Play crashes the app or the picture is broken. Safe graphics mode turns it off too. Applies after restart.",
+        )}
+      />
+      <Toggle
+        checked={gpuWanted}
+        disabled={busy || status.saved}
+        onChange={onGpuRenderer}
+        label={tr(
+          "linux_gpu_renderer",
+          undefined,
+          "Faster video (experimental)",
+        )}
+        hint={tr(
+          "linux_gpu_renderer_hint",
+          undefined,
+          "Uses the graphics card's renderer, so Remote Play's picture is not copied through the processor. Can help 1080p play smoothly. On some computers it leaves the window white or crashes the app: if the app crashes twice in a row with it on, it turns itself off. Applies after restart.",
         )}
       />
       {restart && (

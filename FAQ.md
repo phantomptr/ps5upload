@@ -3718,6 +3718,18 @@ app was restarted. Since the release after 13.0.19 the app reloads the page by i
 `journalctl --since "15 min ago" | grep -iE "webkit|ps5upload|oom|segfault"` right after shows
 the system's side; attach it with a bug report.
 
+**1080p stutters while 720p is smooth, with the graphics card decoding.** The app turns WebKit's
+DMA-BUF renderer off on most Linux computers to avoid a white window, so each decoded frame is
+copied through the processor, and at 1080p a WebKitGTK bug (up to at least 2.52.6) cuts that copy
+short, so drawing falls back to a slow path. Since the release after 13.0.20, **Settings › Window ›
+Graphics › Faster video (experimental)** keeps WebKit's own renderer instead (off by default;
+applies after a restart; Safe graphics mode wins over it). If the window goes white or the app
+crashes twice in a row with it on, the app turns it off by itself and says so once. The startup
+log says `[linux] renderer: DMA-BUF on/off …`, and a bug report has `gpu_renderer_saved` and
+`launch.gpuRenderer` / `launch.dmabufOff` under `media.linux`. The setting is the file
+`~/.config/com.phantomptr.ps5upload/gpu-renderer`; if the window is too white to reach Settings,
+delete that file or start the app with `--safe-graphics`.
+
 **Q: What does Play (Remote Play) do, step by step?**
 Play streams a PS5 into the app (desktop, web UI, Android and iPhone) and lets you play it with a
 controller connected to the computer, the keyboard, or touch. It wakes a console in rest mode and
