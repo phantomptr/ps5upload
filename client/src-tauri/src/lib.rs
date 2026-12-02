@@ -25,6 +25,8 @@ pub(crate) const DEFAULT_ENGINE_URL: &str = "http://127.0.0.1:19113";
 
 mod linux_gpu;
 mod linux_va;
+// Linux: a dead web process reloads the page instead of leaving a white window (#996).
+mod linux_webview;
 #[cfg(target_os = "linux")]
 mod quit_signals;
 
@@ -284,6 +286,16 @@ pub fn run() {
             }
             #[cfg(mobile)]
             pip_window::build_main(app.handle())?;
+
+            // Linux: a web process that dies reloads the page, with the reason in the log,
+            // instead of leaving the window white (#996).
+            #[cfg(target_os = "linux")]
+            {
+                use tauri::Manager;
+                if let Some(w) = app.get_webview_window("main") {
+                    linux_webview::watch(app.handle(), &w);
+                }
+            }
 
             // Linux: SIGTERM / SIGINT / SIGHUP quit through the normal exit, so the
             // webview's processes shut down instead of crashing (quit_signals.rs).
@@ -773,6 +785,7 @@ pub fn run() {
             linux_gpu::linux_graphics_safe_mode_set,
             linux_gpu::linux_video_software_set,
             linux_gpu::linux_video_starting,
+            linux_gpu::linux_video_hardware_seen,
             linux_va::linux_video_probe,
             // ── Title metadata fetch (cover art + display title) ────
             // Server-side fetch (Rust/reqwest) of the public PS5
