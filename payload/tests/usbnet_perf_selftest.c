@@ -19,7 +19,7 @@ static void check(int ok, const char *label) {
     if (!ok) failures++;
 }
 
-static char g_said[8][600];
+static char g_said[8][700];
 static int g_says;
 void say(const char *fmt, ...) {
     va_list ap;
@@ -40,7 +40,7 @@ static double field(const char *json, const char *key) {
 static void test_summary(void) {
     struct perf_counts a, b;
     struct perf_summary s;
-    char json[700], copy[800], line[700], *nl;
+    char json[1280], copy[1400], line[1400], *nl;
     memset(&a, 0, sizeof a);
     memset(&b, 0, sizeof b);
     /* 10 s, 1 tick per ns (1000 per us). The receive thread lived 10 s: 4 s in lwIP, 3 s in poll,
@@ -89,7 +89,7 @@ static void test_summary(void) {
     check(usbnet_perf_object("{\"ok\":true,\"perf\":{\"a\":1}}", copy, sizeof copy) == 7 && !strcmp(copy, "{\"a\":1}"),
           "the helper copies the daemon's object");
     {
-        char status[900];
+        char status[1500];
         snprintf(status, sizeof status, "{\"ok\":true,\"perf\":%s,\"forwards\":[]}", json);
         check(usbnet_perf_object(status, copy, sizeof copy) == strlen(json) && !strcmp(copy, json),
               "what the daemon writes is what the helper passes on");
@@ -113,8 +113,15 @@ static void test_summary(void) {
         big.rx_depth = 4000000000u;
         big.ring_avg = big.drops_s = 9999999;
         check(perf_line(line, sizeof line, &big) > 0 && (nl = strchr(line, '\n')) != NULL &&
-                  (size_t)(nl - line) + sizeof "busy stretch: " < 500 && strlen(nl + 1) + sizeof "busy stretch: " < 500,
-              "the log's two lines each fit a log line, even with large figures");
+                  (size_t)(nl - line) + sizeof "busy stretch: " < 500 && strchr(nl + 1, '\n') != NULL &&
+                  (size_t)(strchr(nl + 1, '\n') - (nl + 1)) + sizeof "busy stretch: " < 500,
+              "the log's first two lines each fit a log line, even with large figures");
+        big.frame_avg = big.q_avg = big.starved_s = 9999999;
+        big.rx_kib = big.mtu = big.q_max = big.lanes = 4000000000u;
+        big.small_frames = 1;
+        check(perf_line(line, sizeof line, &big) > 0 && (nl = strchr(line, '\n')) != NULL && (nl = strchr(nl + 1, '\n')) != NULL &&
+                  strlen(nl + 1) + sizeof "busy stretch: " < 500,
+              "and the third (the set-up) too");
     }
 }
 
@@ -123,7 +130,7 @@ static void at(long long ms) {
 }
 
 static void test_keeper(void) {
-    char json[700];
+    char json[1280];
     long long t = 1000000;
     memset(&g_perf, 0, sizeof g_perf);
     g_says = 0;
@@ -157,19 +164,87 @@ static void test_keeper(void) {
     /* idle again */
     t += PERF_WINDOW_MS;
     at(t);
-    check(g_says == 2 && strstr(g_said[0], "busy stretch: 6 s at 167 MB/s in") != NULL && strstr(g_said[1], "USB:") != NULL,
-          "its end is said in the log, on two lines");
+    check(g_says == 3 && strstr(g_said[0], "busy stretch: 6 s at 167 MB/s in") != NULL && strstr(g_said[1], "USB:") != NULL &&
+              strstr(g_said[2], "busy stretch: set-up: classic receive") != NULL,
+          "its end is said in the log, on three lines");
     t += 5000;
     /* it ended with its last busy window, one idle window and 5 s ago */
     check(perf_status(json, sizeof json, t) > 0 && field(json, "secs") == 6 && field(json, "ago_s") == 7,
           "after it ended the status still shows it, and how long ago");
     t += PERF_WINDOW_MS;
     at(t);
-    check(g_says == 2, "an idle stretch after it says nothing more");
+    check(g_says == 3, "an idle stretch after it says nothing more");
+}
+
+/* #986, fourth round: the pipelined receive (lwIP in its own thread), the queue, the set-up, the
+ * frames lwIP took in, and the PC sending small frames. */
+static void test_pipelined(void) {
+    struct perf_counts a, b;
+    struct perf_summary s;
+    char json[1280], line[1400];
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    /* 10 s. The USB thread: 6 s in poll, nothing napping, so 4 s on USB; lwIP's 3 s are the lwIP
+     * thread's, which lived 10 s and waited 6 s for a filled transfer. */
+    b.rx_loop = 10000000000ULL;
+    b.rx_poll = 6000000000ULL;
+    b.rx_lwip = 3000000000ULL;
+    b.lw_loop = 10000000000ULL;
+    b.lw_wait = 6000000000ULL;
+    b.xfers = 40000;
+    b.xfer_bytes = 40000ULL * 96 * 1024;
+    b.q_pops = 40000;
+    b.q_waiting = 60000; /* 1.5 on average */
+    b.q_max = 7;
+    b.rx_starved = 25;
+    b.rx_kib = 96;
+    b.rx_mode = 1;
+    b.rx_core = 4; /* core 3 */
+    b.lw_core = 6; /* core 5 */
+    b.mtu = 9000;
+    b.lanes = 3;
+    a.net_frames = 1000;
+    b.net_frames = 1000 + 400000;
+    b.net_bytes = 400000ULL * 9014;
+    b.net_whole = 390000;
+    b.net_chained = 10000;
+    perf_summarize(&a, &b, 10.0, 1000.0, &s);
+    check(s.rx_lwip_pct == 30 && s.rx_poll_pct == 60 && s.rx_usb_pct == 40 && s.lw_wait_pct == 60,
+          "pipelined: lwIP's share is of its own thread, the USB thread's time is poll and USB");
+    check(s.q_avg == 1.5 && s.q_max == 7 && s.starved_s == 2.5, "the queue to lwIP: average, longest, no free buffer per second");
+    check(s.rx_kib == 96 && s.rx_mode == 1 && s.rx_core == 4 && s.lw_core == 6 && s.lanes == 3 && s.mtu == 9000,
+          "the set-up as read: transfer size, mode, cores, lanes, MTU");
+    check(s.frame_avg > 9013 && s.frame_avg < 9015 && s.chained_pct > 2.49 && s.chained_pct < 2.51 && !s.small_frames,
+          "frames of 9014 bytes on average, 2.5% chained: the PC sends large frames");
+    check(perf_json(json, sizeof json, &s, 0) > 0 && field(json, "rx_kib") == 96 && field(json, "rx_mode") == 1 &&
+              field(json, "lw_wait_pct") == 60 && field(json, "q_avg") == 1.5 && field(json, "frame_avg") == 9014 &&
+              field(json, "lanes") == 3 && field(json, "mtu") == 9000 && field(json, "small_frames") == 0 &&
+              field(json, "lw_core") == 6,
+          "the status's JSON carries them");
+    check(perf_line(line, sizeof line, &s) > 0 &&
+              strstr(line, "set-up: pipelined receive, 96 KiB transfers, MTU 9000, frames of 9014 bytes on average") != NULL &&
+              strstr(line, "3 lanes") != NULL && strstr(line, "cores 3 and 5") != NULL && strstr(line, "small frames") == NULL,
+          "and the log's third line says them");
+
+    /* The PC at 1500 while large packets are on: frames of 1514 bytes. */
+    b.net_bytes = 400000ULL * 1514;
+    perf_summarize(&a, &b, 10.0, 1000.0, &s);
+    check(s.small_frames == 1 && perf_json(json, sizeof json, &s, 0) > 0 && field(json, "small_frames") == 1 &&
+              perf_line(line, sizeof line, &s) > 0 && strstr(line, "the PC sends small frames") != NULL,
+          "large packets on and frames of 1514 bytes: the PC sends small frames, said in the status and the log");
+    b.mtu = 1500;
+    perf_summarize(&a, &b, 10.0, 1000.0, &s);
+    check(s.small_frames == 0, "with large packets off, 1514 is what is expected: nothing said");
+    b.mtu = 9000;
+    b.net_frames = a.net_frames + 500;
+    b.net_bytes = 500ULL * 100;
+    perf_summarize(&a, &b, 10.0, 1000.0, &s);
+    check(s.small_frames == 0, "too few frames to judge: nothing said");
 }
 
 int main(void) {
     test_summary();
+    test_pipelined();
     test_keeper();
     printf("%s (%d failed)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;

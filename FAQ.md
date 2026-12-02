@@ -1793,6 +1793,31 @@ listed here.
   console network as before. It is experimental: it hasn't been tried with every adapter or PS5,
   so use it at your own risk.
 
+**Q: Uploads through the adapter are slower than I hoped. What can I try?**
+
+1. **Large packets.** Turn on **Large packets** in Settings › This PS5 › USB Ethernet adapter, and
+   set the computer's network adapter to large packets too. On Windows: Device Manager › Network
+   adapters › your adapter › Properties › Advanced › **Jumbo Packet** › **9014 Bytes** (some
+   adapters call it "Jumbo Frame" or "9KB MTU"). A switch between them must allow jumbo frames
+   too. If the Settings card says *Your computer is sending small packets*, the computer's side is
+   not set yet; if it already is, set **Large Send Offload v2 (IPv4)** to **Disabled** on the same
+   Advanced tab and try again.
+2. **Speed tuning (experimental).** Under the Large packets switch:
+   - **USB transfer size**: 96 KiB or 128 KiB moves more data per USB transfer. Try 128 KiB
+     first.
+   - **Large packet size**: 16K, for 5G and 10G adapters, when your computer's adapter and switch
+     allow 16K frames (Jumbo Packet "16K" or "16348 Bytes"). A computer left at 9014 still
+     works, at 9014.
+   - **Previous receive method**: turns off the new way of receiving and goes back to how it
+     worked up to 13.0.19. Use it if the adapter becomes unstable after updating.
+   Each change restarts the adapter's connection, so change them between uploads.
+3. **Send a bug report** after one large upload (10 GB or more) through the adapter: it records
+   where the time went (USB, the PS5's network stack, the hand-off to the helper), the packet
+   size your computer used and which settings were in use.
+
+The PS5's internal storage writes more slowly than a fast M.2 drive, so at the highest speeds an
+upload to an M.2 drive can be faster than one to the internal storage.
+
 ---
 
 # Files and games

@@ -33,6 +33,17 @@ struct perf_counts {
      * receive depth in use (a reading, not a sum); and lwIP's dropped received frames (a reading
      * of net.c's count, which main.c copies here). */
     uint64_t ring_reaps, ring_waiting, rx_depth, net_drops;
+    /* #986, fourth round. The receive set-up (readings): transfer size in KiB, mode (vendor.h's
+     * enum vnd_rx_mode), and the core each receive thread was last seen on (+1; 0 unknown).
+     * Pipelined mode's lwIP thread: alive, waiting for a filled transfer, the queue (summed length
+     * at each take, takes, the longest), and the times an endpoint found no free buffer. */
+    uint64_t rx_kib, rx_mode, rx_core, lw_core;
+    uint64_t lw_loop, lw_wait, q_pops, q_waiting, q_max, rx_starved;
+    /* Frames lwIP took in and their bytes (net.c's counts, copied by main.c: readings), the
+     * frames that went into one buffer of the large-frame pool and those that had to be chained,
+     * and how many AVA1 connections carried data in the last half second (fwd.c, a reading). */
+    uint64_t net_frames, net_bytes, net_whole, net_chained, lanes;
+    uint64_t mtu; /* the interface's MTU (a reading, main.c) */
 };
 
 extern struct perf_counts g_perf;
@@ -65,7 +76,19 @@ struct perf_summary {
     double fwd_read_pct, fwd_write_pct, fwd_read_kib;
     unsigned rx_depth;
     double ring_avg, drops_s;
+    /* #986, fourth round: the set-up (rx_kib, rx_mode 0 classic / 1 pipelined, the cores +1), the
+     * lwIP thread's share waiting for USB (pipelined only), the queue's average and longest length,
+     * endpoints that found no free buffer per second, the average frame lwIP took in, the share
+     * of large frames chained from small buffers, the AVA1 data lanes, and small_frames: 1 when
+     * large packets are on but the PC sent frames averaging under SMALL_FRAME_BYTES (its Jumbo
+     * Packet setting is likely off). */
+    unsigned rx_kib, rx_mode, rx_core, lw_core, q_max, lanes, mtu, small_frames;
+    double lw_wait_pct, q_avg, starved_s, frame_avg, chained_pct;
 };
+/* Under this average frame size with large packets on, the PC is sending small frames. A
+ * 1500-byte MTU gives at most 1514; 3000 leaves room for a mix with short frames and still tells
+ * 9000 apart. */
+#define SMALL_FRAME_BYTES 3000
 void perf_summarize(const struct perf_counts *before, const struct perf_counts *after, double secs, double ticks_per_us,
                     struct perf_summary *out);
 /* The summary as one JSON object (no leading comma), `ago_s` seconds after it ended. Returns

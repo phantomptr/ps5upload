@@ -18,8 +18,8 @@ struct net_lease {
     unsigned long lease_seconds;
 };
 
-/* Where lwIP's frames go. reserve returns room for MAX_FRAME bytes (LARGE_FRAME with large
- * packets) or NULL, and what it returned must go to commit. */
+/* Where lwIP's frames go. reserve returns room for MAX_FRAME bytes (the largest frame that may
+ * go out, with large packets) or NULL, and what it returned must go to commit. */
 struct link_ops {
     uint8_t *(*reserve)(void);
     void (*commit)(size_t length);
@@ -31,6 +31,9 @@ struct net_counts {
      * UDP checksum the chip had checked, so that lwIP did not check it again. Both stay 0 with
      * large packets off. Every other received frame was verified in software. */
     unsigned long long rx_oversize, rx_csum_chip;
+    /* Received frames that went into one buffer of the large-frame pool, and those that took more
+     * than one of lwIP's own buffers (#986). */
+    unsigned long long rx_whole, rx_chained;
 };
 
 /* Large packets (PS5Upload; off unless asked for, before net_start): the interface's MTU is
@@ -38,8 +41,21 @@ struct net_counts {
  * a frame the chip vouches for (frame.csum) skips lwIP's TCP/UDP checksum; its IPv4 header is
  * still verified here. */
 void net_set_large(int on);
-/* The interface's MTU: 1500, or LARGE_MTU. */
+/* The same with the MTU named (#986): 1500 (off), LARGE_MTU or HUGE_MTU, and the largest frame
+ * that may go out (`tx_frame_max`, at most mtu + 14): a chip whose bulk OUT transfers are smaller
+ * than one frame of the MTU still receives at the full size, and TCP is told to send no more than
+ * goes out (net.c's segment size hook). */
+void net_set_mtu(unsigned mtu, size_t tx_frame_max);
+/* The interface's MTU: 1500, LARGE_MTU or HUGE_MTU. */
 int net_mtu(void);
+/* Large frames in one buffer each (#986; before net_start, with large packets): a pool of
+ * NET_BIG_POOL bytes of buffers one frame of the MTU long, so a 9014-byte frame is one buffer and
+ * one copy instead of six chained 1600-byte ones. When the pool is empty (or could not be had), a
+ * frame is chained from lwIP's own buffers as before. 0 if the pool is there or not asked for. */
+#define NET_BIG_POOL (4 * 1024 * 1024)
+void net_set_big_pool(int on);
+/* How many buffers the pool has (0: none). */
+int net_big_buffers(void);
 int net_start(const uint8_t mac[6], const struct link_ops *link);
 /* Frames from the adapter, in order. Called from the receive thread. */
 void net_frames(const struct frame *frames, int count);

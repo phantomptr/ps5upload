@@ -185,7 +185,18 @@ static int inner_send(struct link *l, const char *p, size_t n)
 
 struct outward_perf {
     uint64_t since, read, write, reads, bytes;
+    int busy; /* the last closed span carried data: one of the AVA1 lanes in use (#986) */
 };
+
+static int g_lanes;
+
+/* How many AVA1 connections carried data in their last half second (perf.h `lanes`). */
+static void lane_mark(struct outward_perf *p, int busy)
+{
+    if (busy == p->busy) return;
+    p->busy = busy;
+    __atomic_store_n(&g_perf.lanes, (uint64_t)__atomic_add_fetch(&g_lanes, busy ? 1 : -1, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
 
 static void outward_time(int rule, struct outward_perf *p, uint64_t read_ticks, uint64_t write_ticks, long n, int last)
 {
@@ -200,6 +211,7 @@ static void outward_time(int rule, struct outward_perf *p, uint64_t read_ticks, 
     }
     now = perf_ticks();
     if (!last && now - p->since < PERF_SPAN_NS) return;
+    lane_mark(p, p->bytes >= PERF_SPAN_MIN_BYTES);
     if (p->bytes >= PERF_SPAN_MIN_BYTES) {
         perf_add(&g_perf.fwd_alive, now - p->since);
         perf_add(&g_perf.fwd_read, p->read);
@@ -207,7 +219,7 @@ static void outward_time(int rule, struct outward_perf *p, uint64_t read_ticks, 
         perf_add(&g_perf.fwd_reads, p->reads);
         perf_add(&g_perf.fwd_bytes, p->bytes);
     }
-    memset(p, 0, sizeof *p);
+    p->read = p->write = p->reads = p->bytes = 0;
     p->since = now;
 }
 
@@ -218,7 +230,7 @@ static void *outward_main(void *opaque)
     int idle = 0;
     uint16_t port = g_rules[l->rule].port;
 
-    struct outward_perf perf = {perf_ticks(), 0, 0, 0, 0};
+    struct outward_perf perf = {perf_ticks(), 0, 0, 0, 0, 0};
 
     while (buffer) {
         uint64_t t0 = perf_ticks(), t1;
@@ -250,6 +262,7 @@ static void *outward_main(void *opaque)
         if (n == 0 || (__atomic_load_n(&l->inner_done, __ATOMIC_ACQUIRE) && (errno == ECONNRESET || errno == ENOTCONN))) {
             shutdown(l->inner, SHUT_WR);
             free(buffer);
+            lane_mark(&perf, 0);
             release(l);
             return NULL;
         }
@@ -257,6 +270,7 @@ static void *outward_main(void *opaque)
         break;
     }
     free(buffer);
+    lane_mark(&perf, 0);
     cut(l);
     release(l);
     return NULL;

@@ -62,6 +62,13 @@ static int g_take; /* receive transfers the console accepts at once */
 static int g_pending, g_refusals;
 static unsigned char g_started[64];
 static int g_done[64], g_done_n;
+/* #986: the largest receive transfer the console takes (0: any), the sizes it gave, and the
+ * endpoints closed again */
+static uint32_t g_max_rx;
+static uint32_t g_opened_size[64];
+static int g_opens, g_closes;
+/* the receive endpoints in the order they were started: the oldest finishes first */
+static int g_order[4096], g_order_n;
 
 int usbn_test_ioctl(int fd, unsigned long request, ...) {
     va_list ap;
@@ -75,7 +82,15 @@ int usbn_test_ioctl(int fd, unsigned long request, ...) {
     if (request == USB_FS_INIT) {
         g_eps = ((struct usb_fs_init *)arg)->pEndpoints;
     } else if (request == USB_FS_OPEN) {
-        ((struct usb_fs_open *)arg)->max_packet_length = 1024;
+        struct usb_fs_open *op = arg;
+        op->max_packet_length = 1024;
+        if (op->ep_index < VND_MAX_RX) {
+            g_opens++;
+            if (g_max_rx && op->max_bufsize > g_max_rx) op->max_bufsize = g_max_rx; /* gives less than asked */
+            g_opened_size[op->ep_index] = op->max_bufsize;
+        }
+    } else if (request == USB_FS_CLOSE) {
+        g_closes++;
     } else if (request == USB_FS_START) {
         int i = ((struct usb_fs_start *)arg)->ep_index;
         if (i < VND_MAX_RX) {
@@ -85,12 +100,15 @@ int usbn_test_ioctl(int fd, unsigned long request, ...) {
                 rc = -1;
             } else {
                 g_started[i] = 1;
+                if (g_order_n < 4096) g_order[g_order_n++] = i;
                 g_pending++;
             }
         }
     } else if (request == USB_FS_COMPLETE) {
-        if (g_done_n) {
-            ((struct usb_fs_complete *)arg)->ep_index = (uint8_t)g_done[--g_done_n];
+        if (g_done_n) { /* in the order they finished, as the console's USB layer gives them */
+            ((struct usb_fs_complete *)arg)->ep_index = (uint8_t)g_done[0];
+            g_done_n--;
+            memmove(g_done, g_done + 1, sizeof g_done[0] * (size_t)g_done_n);
         } else {
             errno = EBUSY;
             rc = -1;
@@ -150,6 +168,9 @@ static void no_frames(const struct frame *frames, int count) {
 static void reset(int take) {
     pthread_mutex_lock(&g_mu);
     g_take = take;
+    g_max_rx = 0;
+    g_opens = g_closes = g_order_n = 0;
+    memset(g_opened_size, 0, sizeof g_opened_size);
     g_pending = g_refusals = g_done_n = 0;
     memset(g_started, 0, sizeof g_started);
     pthread_mutex_unlock(&g_mu);
@@ -233,7 +254,181 @@ static void test_refused(void) {
     check(!adapter_gone && said("start errors 1,") == 1, "the one refusal is in the run's totals, nothing lost");
 }
 
+/* ---- #986, fourth round: the receive pool, the pipelined mode, larger transfers ---- */
+
+static pthread_mutex_t g_seen_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t g_seen[256];
+static int g_seen_n, g_lwip_us;
+
+/* lwIP, as the daemon's hook: notes each frame's number, taking g_lwip_us per transfer */
+static void note_frames(const struct frame *frames, int count) {
+    int k;
+    if (g_lwip_us) usleep((useconds_t)g_lwip_us);
+    pthread_mutex_lock(&g_seen_mu);
+    for (k = 0; k < count && g_seen_n < 256; k++) {
+        uint32_t n;
+        memcpy(&n, frames[k].data + 14, sizeof n);
+        g_seen[g_seen_n++] = n;
+    }
+    pthread_mutex_unlock(&g_seen_mu);
+}
+
+static int seen(void) {
+    int n;
+    pthread_mutex_lock(&g_seen_mu);
+    n = g_seen_n;
+    pthread_mutex_unlock(&g_seen_mu);
+    return n;
+}
+
+/* The oldest started receive transfer comes back with one frame numbered `number`, written where
+ * the console's USB layer writes it: the endpoint's buffer as it stands. 0, or -1 if none waits. */
+static int complete_one(uint32_t number) {
+    uint8_t frame[60];
+    struct rtl_frame f = {frame, sizeof frame};
+    size_t written = 0;
+    int i = -1, k;
+    memset(frame, 0, sizeof frame);
+    frame[12] = 0x08;
+    memcpy(frame + 14, &number, sizeof number);
+    pthread_mutex_lock(&g_mu);
+    for (k = 0; k < g_order_n; k++)
+        if (g_started[g_order[k]]) {
+            i = g_order[k];
+            memmove(g_order + k, g_order + k + 1, sizeof g_order[0] * (size_t)(g_order_n - k - 1));
+            g_order_n--;
+            break;
+        }
+    if (i >= 0 && rtl_rx_fixture_encode(RTL_8159, &f, 1, g_eps[i].ppBuffer[0], g_eps[i].pLength[0], &written) == 0) {
+        g_eps[i].pLength[0] = (uint32_t)written;
+        g_eps[i].aFrames = 1;
+        g_eps[i].status = 0;
+        g_started[i] = 0;
+        g_pending--;
+        g_done[g_done_n++] = i;
+    } else {
+        i = -1;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return i >= 0 ? 0 : -1;
+}
+
+static int open_mode(int kib, enum vnd_rx_mode mode, int depth) {
+    static const struct vnd_hooks hooks = {note_frames};
+    const struct vnd_settings serving = {depth, 1, VND_TX_BYTES};
+    reset(VND_MAX_RX);
+    pthread_mutex_lock(&g_seen_mu);
+    g_seen_n = 0;
+    pthread_mutex_unlock(&g_seen_mu);
+    g_lwip_us = 0;
+    vnd_set_rx(kib, mode);
+    if (vnd_open(3, RTL_8159, 1, 2, &hooks) != 0 || vnd_start() != 0) return -1;
+    vnd_configure(&serving);
+    settle();
+    return 0;
+}
+
+static int in_order(int n) {
+    int k, ok = seen() == n;
+    pthread_mutex_lock(&g_seen_mu);
+    for (k = 0; ok && k < n; k++) ok = g_seen[k] == (uint32_t)(k + 1);
+    pthread_mutex_unlock(&g_seen_mu);
+    return ok;
+}
+
+static void test_pool(void) {
+    printf("the receive pool: sizes and buffers\n");
+    check(VND_RX_POOL == 32 * 48 * 1024 && vnd_rx_buffers_for(48 * 1024) == 32 && vnd_rx_buffers_for(64 * 1024) == 24 &&
+              vnd_rx_buffers_for(96 * 1024) == 16 && vnd_rx_buffers_for(128 * 1024) == 12,
+          "one pool of 1.5 MiB as before: 32 of 48 KiB, 24 of 64, 16 of 96, 12 of 128");
+    check(vnd_rx_kib_clamp(0) == 0 && vnd_rx_kib_clamp(-5) == 0 && vnd_rx_kib_clamp(96) == 96 && vnd_rx_kib_clamp(100) == 112 &&
+              vnd_rx_kib_clamp(4096) == 128 && vnd_rx_kib_clamp(1) == 32,
+          "a size asked for is rounded to 16 KiB and kept between 32 and 128; 0 is the chip's own");
+}
+
+static void test_pipelined(void) {
+    int k, n = 3;
+    printf("pipelined (the default): the USB thread starts transfers again while lwIP works\n");
+    check(open_mode(0, VND_RX_PIPELINED, VND_RX_SERVING) == 0 && vnd_rx_mode() == VND_RX_PIPELINED && vnd_rx_kib() == 48 &&
+              vnd_rx_buffers() == 32 && g_opens == 32 && g_opened_size[0] == 48 * 1024 && !vnd_rx_why()[0],
+          "opens 32 receive transfers of 48 KiB, as before");
+    check(locked_read(&g_pending) == 8 && g_perf.rx_kib == 48 && g_perf.rx_mode == 1, "eight waiting for the chip");
+    g_lwip_us = 40000; /* lwIP takes 40 ms over each transfer */
+    for (k = 1; k <= n; k++) check(complete_one((uint32_t)k) == 0, "a transfer comes back");
+    usleep(15000);
+    check(locked_read(&g_pending) == 8 && seen() < n,
+          "while lwIP is still on the first, all eight are waiting again (buffers from the pool)");
+    usleep(200000);
+    check(in_order(n), "lwIP got every frame, in the order the transfers came back");
+    g_lwip_us = 3000;
+    /* More than the pool can hold while lwIP is slow: endpoints wait for buffers, then fill up. */
+    for (k = n + 1; k <= n + 40; k++) {
+        int tries = 0;
+        while (complete_one((uint32_t)k) != 0 && tries++ < 2000) usleep(500);
+    }
+    for (k = 0; k < 400 && seen() < n + 40; k++) usleep(2000);
+    settle();
+    check(in_order(n + 40), "43 transfers through a slow lwIP: none lost, none out of order");
+    check(g_perf.rx_starved > 0 && g_perf.q_max >= 20 && g_perf.q_max <= 32,
+          "lwIP fell behind: the queue grew, endpoints found no free buffer for a while (counted)");
+    check(locked_read(&g_pending) == 8, "and once lwIP caught up all eight wait again");
+    check(g_perf.lw_loop > 0 && g_perf.rx_lwip > 0 && g_perf.q_pops == (uint64_t)(n + 40), "the lwIP thread's own counters");
+    g_lwip_us = 30000;
+    (void)complete_one(999);
+    usleep(5000);
+    vnd_close(); /* while lwIP is busy with a transfer: both threads end */
+    check(!adapter_gone && !vnd_gone(), "closes while lwIP works, nothing lost");
+}
+
+static void test_classic(void) {
+    int k;
+    printf("classic (the kill switch): one thread, as up to 13.0.19\n");
+    check(open_mode(0, VND_RX_CLASSIC, VND_RX_SERVING) == 0 && vnd_rx_mode() == VND_RX_CLASSIC && vnd_rx_kib() == 48 &&
+              vnd_rx_buffers() == 32 && locked_read(&g_pending) == 8 && g_perf.rx_mode == 0,
+          "32 transfers of 48 KiB, eight waiting");
+    g_lwip_us = 40000;
+    for (k = 1; k <= 3; k++) (void)complete_one((uint32_t)k);
+    usleep(15000);
+    check(locked_read(&g_pending) < 8, "a transfer waits for lwIP before it starts again");
+    usleep(250000);
+    check(in_order(3) && locked_read(&g_pending) == 8, "every frame, in order, and eight waiting again");
+    check(g_perf.lw_loop == 0 && g_perf.q_pops == 0, "no lwIP thread, no queue");
+    vnd_close();
+    vnd_set_rx(0, VND_RX_PIPELINED);
+}
+
+static void test_larger(void) {
+    printf("larger receive transfers\n");
+    check(open_mode(128, VND_RX_PIPELINED, VND_MAX_RX) == 0 && vnd_rx_kib() == 128 && vnd_rx_buffers() == 12 && g_opens == 12 &&
+              g_opened_size[11] == 128 * 1024 && g_perf.rx_kib == 128,
+          "128 KiB: twelve transfers from the same pool");
+    check(locked_read(&g_pending) == 12 && g_perf.rx_depth == 12, "a depth asked above the buffers stays at the buffers");
+    (void)complete_one(1);
+    settle();
+    check(in_order(1), "a frame through a 128 KiB transfer");
+    vnd_close();
+
+    reset(VND_MAX_RX);
+    g_max_rx = 64 * 1024; /* a console that gives no more than 64 KiB */
+    {
+        static const struct vnd_hooks hooks = {note_frames};
+        vnd_set_rx(128, VND_RX_PIPELINED);
+        check(vnd_open(3, RTL_8159, 1, 2, &hooks) == 0 && vnd_rx_kib() == 48 && vnd_rx_buffers() == 32 && vnd_rx_why()[0] &&
+                  said("receive transfers: 128 KiB refused, 48 KiB as before") == 1 && g_closes == 1,
+              "a console that gives less: the one it opened is closed, 48 KiB as before, said once");
+        check(vnd_start() == 0, "and it runs");
+        settle();
+        check(locked_read(&g_pending) == 8, "eight waiting");
+        vnd_close();
+    }
+    vnd_set_rx(0, VND_RX_PIPELINED);
+}
+
 int main(void) {
+    test_pool();
+    test_pipelined();
+    test_classic();
+    test_larger();
     test_rule();
     test_serving_depth();
     test_all_taken();
