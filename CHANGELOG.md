@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.19
 
 - **Play: the keyboard and mouse can always be taken back from a stream.** On Windows, a stream could keep the mouse while none of your keys reached it, so Ctrl+Alt and holding Esc did nothing and only turning the PS5 off gave the mouse back. Now Ctrl+Alt (pressed and let go) or holding Esc for about 1.5 seconds always gives them back, even when the picture isn't getting your keys; on Windows the app reads these keys from the system itself. They are also given back when another window comes to the front, when the window loses focus, when the stream ends or fails, and when the app closes or crashes, and every key and button held on the PS5 is let go. The log now records when the mouse was taken and given back, and why. Not tested on Windows yet.
 - **PS5Upload Play as a .pkg.** Each release now also has PS5Upload Play as a PS5 package (`PS5Upload-Play-FAKE99261-<version>.pkg`), for consoles set up to install fake packages. Installing from ProsperoStore or from PS5Upload stays the main way. Not tested on a PS5 yet.
