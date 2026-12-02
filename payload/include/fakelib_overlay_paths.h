@@ -2,6 +2,7 @@
 #define PS5UPLOAD_FAKELIB_OVERLAY_PATHS_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -82,6 +83,37 @@ static inline int fakelib_overlay_smp_fakelib_off(const char *text) {
             off = fakelib_overlay_ini_word_off(v, vn);
     }
     return off;
+}
+
+/* How a game ended, for the helper's log (#1064: a game that crashes only while the helper runs
+ * starts with "did the helper put the game's fakelib in place, and how did the game end").
+ * `status` is what the kernel hands back with NOTE_EXIT: the exit code shifted left by 8, or'ed
+ * with the signal that ended the process. A signal that a fault raises (illegal instruction,
+ * trap, abort, arithmetic, bus error, bad memory access, bad system call) is called a crash; any
+ * other signal is named and left at that, since whether the system's crash report ends a game by
+ * one of them is not known. Always writes a terminated string when cap > 0. */
+static inline void fakelib_overlay_exit_text(long long status, char *out, size_t cap) {
+    static const struct { int sig; const char *name; int crash; } S[] = {
+        { 4, "SIGILL", 1 },  { 5, "SIGTRAP", 1 }, { 6, "SIGABRT", 1 },  { 8, "SIGFPE", 1 },
+        { 9, "SIGKILL", 0 }, { 10, "SIGBUS", 1 }, { 11, "SIGSEGV", 1 }, { 12, "SIGSYS", 1 },
+        { 15, "SIGTERM", 0 },
+    };
+    if (!out || cap == 0) return;
+    int sig = (int)(status & 0x7f), code = (int)((status >> 8) & 0xff);
+    if (status < 0 || status > 0xffff) {
+        snprintf(out, cap, "status 0x%llx", (unsigned long long)status);
+        return;
+    }
+    if (sig == 0) {
+        snprintf(out, cap, "exit code %d", code);
+        return;
+    }
+    for (size_t i = 0; i < sizeof S / sizeof S[0]; i++)
+        if (S[i].sig == sig) {
+            snprintf(out, cap, "signal %d (%s%s)", sig, S[i].name, S[i].crash ? ", a crash" : "");
+            return;
+        }
+    snprintf(out, cap, "signal %d", sig);
 }
 
 #endif
