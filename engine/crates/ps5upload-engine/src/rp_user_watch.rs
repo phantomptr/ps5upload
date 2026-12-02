@@ -9,6 +9,12 @@
 //! console's local user numbers and counts: never a name or an account id. The pairing the
 //! stream used is named by a short fingerprint of its key (the same pairing reads the same in
 //! every report), never by the key.
+//!
+//! The page is told two things, from the account of the user in front compared with the account
+//! the stream was paired as (neither is logged): whether that user was in front when the stream
+//! started ([`same_at_start`], so Play can warn before someone picks it on the couch), and, when
+//! the PS5 ended the stream as taken over, whether the stream's own user is in front now
+//! ([`end_verdict`]).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +31,87 @@ pub const EVERY: Duration = Duration::from_secs(10);
 pub struct Users {
     pub foreground: Option<i64>,
     pub signed_in: Option<i32>,
+}
+
+/// One reading: what the log follows, and the account of the user in front when the helper names
+/// it (only to compare with the stream's; never logged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snap {
+    pub users: Users,
+    pub front_account: Option<String>,
+}
+
+impl Snap {
+    pub fn from_readiness(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Self {
+        Snap {
+            users: Users::from_readiness(r),
+            front_account: front_account(r),
+        }
+    }
+}
+
+/// The account (base64) of the user in front, only when the helper read it for that very user:
+/// it names the account of `account_uid`, which falls back to another signed-in user when nobody
+/// is in front (`account_via` then says so).
+fn front_account(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Option<String> {
+    let fg_read = r.fg_rc.is_none_or(|rc| rc == 0);
+    let id = r.account_id_b64.trim();
+    (fg_read
+        && r.foreground_uid > 0
+        && r.account_via == "foreground"
+        && r.account_uid == r.foreground_uid
+        && r.account_id_raw != 0
+        && !id.is_empty())
+    .then(|| id.to_string())
+}
+
+/// Why the PS5 likely ended a stream it called taken over, from the stream's own user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SameUser {
+    /// The stream's user came to the front in the last moments of the stream: someone picked it
+    /// at the console.
+    Picked,
+    /// The stream's user is in front, and already was at the last reading (nothing the watch saw
+    /// changed): picking it at the console is the likely cause, not a certain one.
+    InFront,
+}
+
+impl SameUser {
+    /// The word the page reads (`same_user` in the end).
+    pub fn word(self) -> &'static str {
+        match self {
+            SameUser::Picked => "picked",
+            SameUser::InFront => "in_front",
+        }
+    }
+}
+
+/// The stream paired as `account` was ended as taken over. `last_poll`: the last reading during the
+/// stream (not the one at the start, which comes before Remote Play signs its user in); `end`: the
+/// reading right after. Only a reading that names the stream's own account in front says anything.
+pub fn verdict(account: &str, last_poll: Option<&Snap>, end: Option<&Snap>) -> Option<SameUser> {
+    let end = end?;
+    if account.is_empty() || end.front_account.as_deref() != Some(account) {
+        return None;
+    }
+    match last_poll {
+        Some(l) if l.users.foreground.is_some() && l.users.foreground != end.users.foreground => {
+            Some(SameUser::Picked)
+        }
+        _ => Some(SameUser::InFront),
+    }
+}
+
+/// Whether the user in front at the start is the one the stream plays as: None when either is not
+/// known.
+pub fn same_front(account: Option<&str>, start: Option<&Snap>) -> Option<bool> {
+    let account = account.filter(|a| !a.is_empty())?;
+    let start = start?;
+    match start.users.foreground {
+        Some(fg) if fg > 0 => Some(start.front_account.as_deref() == Some(account)),
+        Some(_) => Some(false),
+        None => None,
+    }
 }
 
 impl Users {
@@ -92,24 +179,68 @@ pub fn pairing_tag(regist_key: &[u8]) -> String {
     d[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn running() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
-    static M: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+/// What one session's watch has seen, for the page.
+#[derive(Default)]
+struct Seen {
+    /// The account the stream was paired as (base64), when known.
+    account: Option<String>,
+    start: Option<Snap>,
+    last_poll: Option<Snap>,
+}
+
+struct Watch {
+    stop: AtomicBool,
+    seen: Mutex<Seen>,
+}
+
+fn running() -> &'static Mutex<HashMap<String, Arc<Watch>>> {
+    static M: OnceLock<Mutex<HashMap<String, Arc<Watch>>>> = OnceLock::new();
     M.get_or_init(Mutex::default)
 }
 
-fn read(host: &str) -> Option<Users> {
-    ps5upload_core::remoteplay::remoteplay_readiness(host)
-        .ok()
-        .map(|r| Users::from_readiness(&r))
+fn watch_of(host: &str) -> Option<Arc<Watch>> {
+    running().lock().ok()?.get(host).cloned()
 }
 
-/// A session for `host` starts with the pairing `regist_key`: logs who is in front, then every
-/// change until [`end`]. Off the caller's thread; a helper that does not answer only costs lines.
-pub fn begin(host: &str, regist_key: &[u8]) {
-    let stop = Arc::new(AtomicBool::new(false));
+fn read(host: &str) -> Option<Snap> {
+    ps5upload_core::remoteplay::remoteplay_readiness(host)
+        .ok()
+        .map(|r| Snap::from_readiness(&r))
+}
+
+/// How long the end of a taken-over stream waits for the helper before the page hears the end.
+const END_READ_WAIT: Duration = Duration::from_millis(2500);
+
+/// A read that gives up after `wait` (the PS5 may have been turned off: its helper then never
+/// answers, and the page must not wait for it).
+fn read_within(host: &str, wait: Duration) -> Option<Snap> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let host = host.to_string();
+    std::thread::Builder::new()
+        .name("rp-user-end".into())
+        .spawn(move || {
+            let _ = tx.send(read(&host));
+        })
+        .ok()?;
+    rx.recv_timeout(wait).ok().flatten()
+}
+
+/// A session for `host` starts with the pairing `regist_key`, made for the PSN account `account`
+/// (base64) when known: logs who is in front, then every change until [`end`]. Off the caller's
+/// thread; a helper that does not answer only costs lines.
+pub fn begin(host: &str, regist_key: &[u8], account: Option<String>) {
+    let w = Arc::new(Watch {
+        stop: AtomicBool::new(false),
+        seen: Mutex::new(Seen {
+            account: account
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty()),
+            ..Seen::default()
+        }),
+    });
     if let Ok(mut m) = running().lock() {
-        if let Some(old) = m.insert(host.to_string(), stop.clone()) {
-            old.store(true, Ordering::Relaxed);
+        if let Some(old) = m.insert(host.to_string(), w.clone()) {
+            old.stop.store(true, Ordering::Relaxed);
         }
     }
     let host = host.to_string();
@@ -117,13 +248,20 @@ pub fn begin(host: &str, regist_key: &[u8]) {
     let _ = std::thread::Builder::new()
         .name("rp-user-watch".into())
         .spawn(move || {
-            let mut last = read(&host);
+            let first = read(&host);
+            if let Ok(mut s) = w.seen.lock() {
+                s.start = first.clone();
+            }
             crate::log_at!(
                 Info,
                 "rp",
                 "rp_stream: {host}: PS5 users at start (pairing {tag}): {}",
-                last.map_or("the helper did not say".into(), describe)
+                first
+                    .as_ref()
+                    .map_or("the helper did not say".into(), |s| describe(s.users))
             );
+            let mut last = first.map(|s| s.users);
+            let stop = &w.stop;
             loop {
                 // Short steps, so the end is logged soon after the session ends.
                 for _ in 0..(EVERY.as_millis() / 250) {
@@ -132,7 +270,8 @@ pub fn begin(host: &str, regist_key: &[u8]) {
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                let now = read(&host);
+                let snap = read(&host);
+                let now = snap.as_ref().map(|s| s.users);
                 if stop.load(Ordering::Relaxed) {
                     crate::log_at!(
                         Info,
@@ -141,6 +280,11 @@ pub fn begin(host: &str, regist_key: &[u8]) {
                         now.map_or("the helper did not say".into(), describe)
                     );
                     return;
+                }
+                if snap.is_some() {
+                    if let Ok(mut s) = w.seen.lock() {
+                        s.last_poll = snap;
+                    }
                 }
                 if let (Some(b), Some(n)) = (last, now) {
                     if let Some(line) = change_line(b, n) {
@@ -158,11 +302,43 @@ pub fn begin(host: &str, regist_key: &[u8]) {
         });
 }
 
+/// Whether the user in front on the PS5 when the session for `host` started is the one it plays
+/// as. None until the first reading, or when either is not known.
+pub fn same_at_start(host: &str) -> Option<bool> {
+    let w = watch_of(host)?;
+    let s = w.seen.lock().ok()?;
+    same_front(s.account.as_deref(), s.start.as_ref())
+}
+
+/// The session for `host` was ended by the PS5 as taken over: reads who is in front now (waiting
+/// [`END_READ_WAIT`] at most) and says whether it is the stream's own user. Call before [`end`].
+/// Nothing is read for a stream whose account is not known.
+pub fn end_verdict(host: &str) -> Option<SameUser> {
+    let w = watch_of(host)?;
+    let (account, last_poll) = {
+        let s = w.seen.lock().ok()?;
+        (s.account.clone()?, s.last_poll.clone())
+    };
+    let now = read_within(host, END_READ_WAIT);
+    let v = verdict(&account, last_poll.as_ref(), now.as_ref());
+    crate::log_at!(
+        Info,
+        "rp",
+        "rp_stream: {host}: taken over; the stream's own user in front now: {}",
+        match (v, &now) {
+            (Some(v), _) => v.word(),
+            (None, Some(_)) => "no",
+            (None, None) => "the helper did not say",
+        }
+    );
+    v
+}
+
 /// The session for `host` ended: its watcher logs who is in front now and stops.
 pub fn end(host: &str) {
     if let Ok(mut m) = running().lock() {
-        if let Some(s) = m.remove(host) {
-            s.store(true, Ordering::Relaxed);
+        if let Some(w) = m.remove(host) {
+            w.stop.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -225,6 +401,120 @@ mod tests {
                 signed_in: None
             }
         );
+    }
+
+    fn snap(fg: Option<i64>, acct: Option<&str>) -> Snap {
+        Snap {
+            users: Users {
+                foreground: fg,
+                signed_in: Some(2),
+            },
+            front_account: acct.map(str::to_string),
+        }
+    }
+
+    const MAIN: &str = "AAAAAAAAAAE=";
+    const SECOND: &str = "AAAAAAAAAAI=";
+
+    #[test]
+    fn the_stream_user_coming_to_the_front_at_the_end_was_picked() {
+        // Streaming as the second user; the main user was in front, then the second user is.
+        let last = snap(Some(0x1000_0001), Some(MAIN));
+        let end = snap(Some(0x1000_0002), Some(SECOND));
+        assert_eq!(
+            verdict(SECOND, Some(&last), Some(&end)),
+            Some(SameUser::Picked)
+        );
+        // Nobody in front before, the stream's user after: picked too.
+        let nobody = snap(Some(-1), None);
+        assert_eq!(
+            verdict(SECOND, Some(&nobody), Some(&end)),
+            Some(SameUser::Picked)
+        );
+    }
+
+    #[test]
+    fn the_stream_user_already_in_front_is_only_likely() {
+        let s = snap(Some(0x1000_0001), Some(MAIN));
+        assert_eq!(verdict(MAIN, Some(&s), Some(&s)), Some(SameUser::InFront));
+        // No reading during the stream (it ended within the first poll), or an unreadable one.
+        assert_eq!(verdict(MAIN, None, Some(&s)), Some(SameUser::InFront));
+        let unread = snap(None, None);
+        assert_eq!(
+            verdict(MAIN, Some(&unread), Some(&s)),
+            Some(SameUser::InFront)
+        );
+    }
+
+    #[test]
+    fn another_user_in_front_or_no_reading_says_nothing() {
+        let main_front = snap(Some(0x1000_0001), Some(MAIN));
+        // The couch picked the main user while the stream ran as the second: not this cause.
+        assert_eq!(verdict(SECOND, Some(&main_front), Some(&main_front)), None);
+        // The helper did not answer at the end (a PS5 turned off), or did not name the account.
+        assert_eq!(verdict(MAIN, Some(&main_front), None), None);
+        assert_eq!(
+            verdict(
+                MAIN,
+                Some(&main_front),
+                Some(&snap(Some(0x1000_0001), None))
+            ),
+            None
+        );
+        // A stream whose account is not known.
+        assert_eq!(verdict("", Some(&main_front), Some(&main_front)), None);
+        assert_eq!(SameUser::Picked.word(), "picked");
+        assert_eq!(SameUser::InFront.word(), "in_front");
+    }
+
+    #[test]
+    fn the_start_reading_says_whether_the_stream_user_was_in_front() {
+        let main_front = snap(Some(0x1000_0001), Some(MAIN));
+        assert_eq!(same_front(Some(MAIN), Some(&main_front)), Some(true));
+        assert_eq!(same_front(Some(SECOND), Some(&main_front)), Some(false));
+        assert_eq!(
+            same_front(Some(MAIN), Some(&snap(Some(-1), None))),
+            Some(false)
+        );
+        assert_eq!(same_front(Some(MAIN), Some(&snap(None, None))), None);
+        assert_eq!(same_front(None, Some(&main_front)), None);
+        assert_eq!(same_front(Some(""), Some(&main_front)), None);
+        assert_eq!(same_front(Some(MAIN), None), None);
+    }
+
+    #[test]
+    fn the_front_account_is_only_the_front_users() {
+        let r = |v: serde_json::Value| -> ps5upload_core::remoteplay::RemotePlayReadiness {
+            serde_json::from_value(v).unwrap()
+        };
+        let ok = r(
+            serde_json::json!({"foreground_uid": 0x1000_0001, "account_uid": 0x1000_0001,
+            "account_via": "foreground", "account_id_b64": MAIN, "account_id_raw": 1, "fg_rc": 0}),
+        );
+        assert_eq!(
+            Snap::from_readiness(&ok).front_account.as_deref(),
+            Some(MAIN)
+        );
+        // Nobody in front: the helper names another signed-in user's account.
+        let fallback = r(
+            serde_json::json!({"foreground_uid": -1, "account_uid": 0x1000_0001,
+            "account_via": "login-list", "account_id_b64": MAIN, "account_id_raw": 1, "fg_rc": 0}),
+        );
+        assert_eq!(Snap::from_readiness(&fallback).front_account, None);
+        // A user in front with no account id, and an older helper with no account at all.
+        let none = r(
+            serde_json::json!({"foreground_uid": 0x1000_0001, "account_uid": 0x1000_0001,
+            "account_via": "foreground", "account_id_b64": "", "account_id_raw": 0}),
+        );
+        assert_eq!(Snap::from_readiness(&none).front_account, None);
+        let old = r(serde_json::json!({"foreground_uid": 0x1000_0001}));
+        assert_eq!(Snap::from_readiness(&old).front_account, None);
+        // The front user could not be read.
+        let unread = r(
+            serde_json::json!({"foreground_uid": 0x1000_0001, "account_uid": 0x1000_0001,
+            "account_via": "foreground", "account_id_b64": MAIN, "account_id_raw": 1, "fg_rc": 5}),
+        );
+        assert_eq!(Snap::from_readiness(&unread).front_account, None);
     }
 
     #[test]
