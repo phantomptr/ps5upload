@@ -68,8 +68,10 @@ class RoomsNet
     {
         work_.stop_and_wait();
     }
-    // The first page again with this sort and filter (the hub sorts and filters too).
-    void refresh(rooms::Sort s, const rooms::Filter &f) noexcept;
+    // The first page again of this tab, with this sort and filter (the hub sorts and filters the
+    // Public tab too; the Private tab has neither). A sort alone is applied on this PS5 to the
+    // list it has (rooms::sort): that needs no new list.
+    void refresh(rooms::Tab t, rooms::Sort s, const rooms::Filter &f) noexcept;
     // Is it time to read the list again by itself? Only a list on show that came (a failed one
     // has its own backoff), of one page (a refresh would drop the pages "More rooms" added and
     // the room under the cursor with them), every rooms::kRefreshS seconds, never before the
@@ -113,6 +115,7 @@ class RoomsNet
     View v_;
     // asks (under lock_)
     bool want_list_ = false, want_more_ = false, want_detail_ = false;
+    rooms::Tab tab_ = rooms::Tab::pub;
     rooms::Sort sort_ = rooms::Sort::best;
     rooms::Filter filter_;
     rooms::Card detail_card_;

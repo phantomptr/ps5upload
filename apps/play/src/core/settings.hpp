@@ -43,7 +43,9 @@ struct Settings
     bool f_space = false, f_nopw = false, f_myver = true, f_near = false;
     bool f_watch = false; // "Can watch" (its own line: an older app reads the filter line as it was)
     bool f_open = false;  // "Works with my connection" (its own line)
-    bool f_locked = true; // "Show private rooms" (its own line, written only when off)
+    // The Join list's tab: Private (true) or Public (its own line, written only for Private; an
+    // older app's "filter_locked" line is read as nothing now that the tab replaces it)
+    bool rooms_private = false;
     char f_lang[8] = {};
 
     // The remembered computer at addr:port, or null.

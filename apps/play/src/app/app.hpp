@@ -89,6 +89,7 @@ class App
         int notice_accepted = -1; // -1: as the settings say
         bool code_watch = false;   // the enter-code screen's "Watch only"
         bool filter_watch = false; // the Rooms filter's "Can watch"
+        int rooms_tab = -1;        // the Join list's tab: 0 Public, 1 Private, -1 as it is
     };
     void fake(Screen s, const Fake &f) noexcept
     {
@@ -109,6 +110,8 @@ class App
         mic_on_ = f.mic_on;
         code_watch_ = f.code_watch;
         filter_.watch = f.filter_watch;
+        if (f.rooms_tab >= 0)
+            rooms_tab_ = f.rooms_tab ? rooms::Tab::priv : rooms::Tab::pub;
         if (f.notice_accepted >= 0)
             settings_.notice = f.notice_accepted;
     }
@@ -269,13 +272,17 @@ class App
         rooms::Card c;
         rooms::Locked l;
     };
-    // The Join list's rows: [Enter a code][Type an address] (the bar), the cards by group, the
-    // locked cards, then "More rooms" or "Try again".
+    // The Join list's rows: [Enter a code][Type an address] (the bar), then the tab's own: Public,
+    // the cards by group; Private, the locked cards; then "More rooms" or "Try again".
     static constexpr int kJoinBar = 2;
     int join_items(JoinItem *out, int cap) noexcept;
     // Back on the Join list after leaving it: the row it was on, once the list is there.
     void join_restore(const JoinItem *items, int n) noexcept;
     void open_rooms() noexcept;
+    // The Join list's other tab (L2/R2): its own list, asked for at once; the cursor on the bar.
+    void switch_rooms_tab(rooms::Tab t) noexcept;
+    // The list on show is this tab's (a switch shows "Getting the rooms…" until its list comes).
+    bool rooms_list_is_tab() const noexcept;
     void input_rooms(std::uint32_t p) noexcept;
     void input_details(std::uint32_t p) noexcept;
     void input_filter(std::uint32_t p) noexcept;
@@ -477,6 +484,7 @@ class App
     std::uint32_t rv_rev_ = 0;
     rooms::Sort sort_ = rooms::Sort::best;
     rooms::Filter filter_;
+    rooms::Tab rooms_tab_ = rooms::Tab::pub; // the Join list's tab (L2/R2), kept in the settings
     char focus_key_[72] = {};
     std::uint64_t focus_since_ = 0;
     textkb::Keyboard kb_;

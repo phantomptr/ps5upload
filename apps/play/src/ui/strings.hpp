@@ -245,6 +245,12 @@ namespace play::ui
     X(grp_shared, "Shared with you") \
     X(grp_nearby, "Nearby") \
     X(grp_public, "Public rooms") \
+    X(grp_private, "Private rooms") \
+    X(tab_public, "Public") \
+    X(tab_private, "Private") \
+    X(priv_count, "%d private games running now · %d players") \
+    X(priv_note, "Private rooms need the host's code to join.") \
+    X(priv_none, "No private games right now.") \
     X(card_ask, "Ask to join") \
     X(card_join, "Join") \
     X(card_full, "Full") \
@@ -258,7 +264,7 @@ namespace play::ui
     X(card_locked, "Locked") \
     X(rooms_code, "Enter a code") \
     X(rooms_address, "Type an address") \
-    X(rooms_none, "No public rooms right now. Private rooms need the host's code. This list updates by itself.") \
+    X(pub_none, "No public rooms right now. This list updates by itself.") \
     X(card_private, "Private room") \
     X(card_private_why, "Private room. Ask the host for the code.") \
     X(card_open_min, "Open for %d min") \
@@ -281,9 +287,8 @@ namespace play::ui
     X(region_asia_se, "Southeast Asia") \
     X(region_oceania, "Oceania") \
     X(flt_open, "Works with my connection") \
-    X(flt_locked, "Show private rooms") \
     X(vis_locked_sub, "In the rooms list: a locked card with the game and players, no name, no way in.") \
-    X(rooms_nomatch, "No rooms match. Press △, then □ to clear the filters.") \
+    X(pub_nomatch, "No rooms match your filters. Press △ to change them.") \
     X(rooms_unreachable, "Can't reach the rooms list. Check your internet. ✕ on this line tries again.") \
     X(rooms_off, "Your rooms service has no public rooms.") \
     X(rooms_loading, "Getting the rooms…") \
@@ -329,7 +334,9 @@ namespace play::ui
     X(flt_space, "Has space") \
     X(flt_nopw, "No password") \
     X(flt_myver, "Works with my version") \
-    X(flt_near, "Near me") \
+    X(flt_close, "Close to you (about 70 ms or less)") \
+    X(flt_close_sub, "Estimated from your region, not measured. A ping this PS5 measured counts first.") \
+    X(flt_on, "Filters on (%d)") \
     X(flt_lang, "Language") \
     X(flt_any, "Any") \
     X(flt_game, "Game") \

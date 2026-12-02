@@ -111,6 +111,11 @@ struct List
     char country[4] = {};
     char region[16] = {}; // the viewer's, as the hub sees it
     bool off = false;     // the hub has rooms switched off
+    // Private tab (`only=locked`): the hub's totals over every locked summary it lists, not just
+    // this page (`"private": {"rooms", "players"}`); -1: not said (a hub from before the tabs).
+    int priv_rooms = -1, priv_players = -1;
+    // The tab this list was asked for (rooms_net sets it): a list of the other tab is not shown.
+    bool priv = false;
 };
 // Appends the page's rooms to `list` (keeps what is there); false on an unreadable answer.
 bool parse_list(const char *text, std::size_t len, List &list) noexcept;
@@ -133,34 +138,52 @@ enum class Sort : std::uint8_t
 const char *sort_param(Sort s) noexcept; // the hub's ?sort= word
 Sort sort_from(const char *s) noexcept;
 
+// The Join list's two tabs (L2/R2): Public (the rooms people can ask to join, with filters and
+// sorts) and Private (the locked cards of private and Friends rooms, a count and nothing to press).
+enum class Tab : std::uint8_t
+{
+    pub,
+    priv,
+};
+
+// "Close to you": a round trip of about this or less (the hub's same-or-neighbouring region
+// estimate is 30 or 70 ms; a real measurement on this PS5 counts first).
+constexpr int kCloseMs = 70;
+
 struct Filter
 {
     bool space = false;  // Has space
     bool nopw = false;   // No password
     bool myver = true;   // Works with my version (and takes PS5 app guests)
-    bool near = false;   // Near me (expected round trip within Playable)
+    bool near = false;   // Close to you (about 70 ms or less; `near=1` to the hub)
     bool watch = false;  // Can watch: a free viewer's place (applied here; the hub has no such filter)
     bool open = false;   // Works with my connection: only hosts with an open port (`net=o`)
-    bool locked = true;  // Show private rooms: locked cards for private and Friends rooms
     char lang[8] = {};   // "" = any
     char game[72] = {};  // a title (or part of it) or a title id; "" = any
+    // How many filters are on (differ from a fresh Filter): "Filters on (N)".
+    int count() const noexcept
+    {
+        return space + nopw + !myver + near + watch + open + (lang[0] != 0) + (game[0] != 0);
+    }
     bool any() const noexcept
     {
-        return space || nopw || !myver || near || watch || open || !locked || lang[0] || game[0];
+        return count() > 0;
     }
 };
 // Can this app join it at all (protocol window, PS5 app guests welcome)?
 bool compatible(const Card &c) noexcept;
 bool passes(const Card &c, const Filter &f) noexcept;
-// A locked card under the same filter: shown only with "Show private rooms"; a filter on what it
-// does not say (language, near, connection, watching) leaves it out.
-bool passes(const Locked &l, const Filter &f) noexcept;
+// The Private tab's line: how many private games are running and how many play in them. The
+// hub's totals when it said them, else counted from the locked cards this list has.
+void private_counts(const List &l, int *rooms, int *players) noexcept;
 // This locked card is the room of a friend already shown in full (its `lid`).
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept;
 // Public cards only are sorted; the other groups keep their order (friends first, never paged away).
 void sort(Card *cards, int n, Sort s) noexcept;
-// The hub's query for a sort, a filter and a page.
+// The hub's query for the Public tab: a sort, a filter and a page (no locked cards).
 std::size_t list_query(char *out, std::size_t cap, Sort s, const Filter &f, int page) noexcept;
+// The hub's query for the Private tab: only the locked cards (`locked=1&only=locked`), a page.
+std::size_t private_query(char *out, std::size_t cap, int page) noexcept;
 
 // The round trip a card shows: measured, else the last games with that host, else the hub's
 // estimate; -1 unknown. `measured` says which.

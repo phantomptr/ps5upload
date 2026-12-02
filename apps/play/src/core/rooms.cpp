@@ -226,6 +226,14 @@ bool parse_list(const char *text, std::size_t len, List &list) noexcept
     }
     list.off = d.boolean(d.get(0, "off"));
     list.next = num_or(d, d.get(0, "next"), -1);
+    // the Private tab's totals (`only=locked`): only counts, never anything of a room
+    const int pv = d.get(0, "private");
+    if (d.type(pv) == json::Type::object)
+    {
+        const int r = num_or(d, d.get(pv, "rooms"), -1), p = num_or(d, d.get(pv, "players"), -1);
+        list.priv_rooms = r >= 0 ? r : -1;
+        list.priv_players = p >= 0 ? p : -1;
+    }
     for (std::uint32_t i = 0; i < d.count(rooms); ++i)
     {
         const int r = d.item(rooms, i);
@@ -416,10 +424,13 @@ bool passes(const Card &c, const Filter &f) noexcept
         return false;
     if (f.lang[0] && c.lang[0] && std::strcmp(f.lang, c.lang) != 0)
         return false;
+    // Close to you: about 70 ms or less, by the best number this PS5 has (a real measurement,
+    // the last games with the host, else the hub's region estimate). The hub already kept only
+    // the same or a neighbouring region (`near=1`): with no number at all, that stands.
     if (f.near)
     {
         const int ms = expected_ms(c);
-        if (ms < 0 || ms > 80)
+        if (ms > kCloseMs)
             return false;
     }
     // "Works with my connection": only a host that said its port is open (a hub from before the
@@ -431,15 +442,19 @@ bool passes(const Card &c, const Filter &f) noexcept
     return true;
 }
 
-bool passes(const Locked &l, const Filter &f) noexcept
+void private_counts(const List &l, int *rooms, int *players) noexcept
 {
-    if (!f.locked || f.watch || f.near || f.open || f.lang[0])
-        return false;
-    if (f.space && l.max > 0 && l.in >= l.max)
-        return false;
-    if (f.game[0] && !contains(l.game_title, f.game) && !contains(l.game_id, f.game))
-        return false;
-    return true;
+    if (l.priv_rooms >= 0 && l.priv_players >= 0)
+    {
+        *rooms = l.priv_rooms;
+        *players = l.priv_players;
+        return;
+    }
+    int p = 0;
+    for (int i = 0; i < l.n_locked; ++i)
+        p += l.locked[i].in;
+    *rooms = l.n_locked;
+    *players = p;
 }
 
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept
@@ -538,11 +553,19 @@ std::size_t list_query(char *out, std::size_t cap, Sort s, const Filter &f, int 
     char pg[24] = {};
     if (page > 0)
         std::snprintf(pg, sizeof pg, "&page=%d", page);
-    // (locked=1: private and Friends rooms as locked cards; a hub from before them ignores it)
-    const int n = std::snprintf(out, cap, "/rooms?sort=%s%s%s%s%s&proto=%d%s%s%s%s%s%s", sort_param(s),
+    // (no locked=1: the locked cards are the Private tab's, private_query)
+    const int n = std::snprintf(out, cap, "/rooms?sort=%s%s%s%s%s&proto=%d%s%s%s%s%s", sort_param(s),
                                 f.game[0] ? "&game=" : "", game, f.space && !f.watch ? "&free=1" : "", f.nopw ? "&nopw=1" : "",
-                                kProto, f.lang[0] ? "&lang=" : "", f.lang, f.near ? "&near=1" : "", f.open ? "&net=o" : "",
-                                f.locked && !f.watch ? "&locked=1" : "", pg);
+                                kProto, f.lang[0] ? "&lang=" : "", f.lang, f.near ? "&near=1" : "", f.open ? "&net=o" : "", pg);
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+
+std::size_t private_query(char *out, std::size_t cap, int page) noexcept
+{
+    // `only=locked`: a hub with the tabs answers the locked cards alone and their totals; one from
+    // before them ignores it and sends the public rooms too, which this tab leaves out.
+    const int n = page > 0 ? std::snprintf(out, cap, "/rooms?locked=1&only=locked&page=%d", page)
+                           : std::snprintf(out, cap, "/rooms?locked=1&only=locked");
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 
