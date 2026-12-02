@@ -7,7 +7,8 @@
 //! the server runs inside the app process). The `windows_subsystem`
 //! console suppression lives on the binary (`main.rs`), not here.
 //!
-//! Listens on 0.0.0.0:19113 by default (set PS5UPLOAD_ENGINE_PORT env var to override). Peers
+//! Listens on 0.0.0.0:19113 by default (set PS5UPLOAD_ENGINE_PORT env var to override, and
+//! PS5UPLOAD_BIND_LOOPBACK=1 for 127.0.0.1 only, as tests that start the binary do). Peers
 //! are gated by the `loopback_guard` middleware: loopback and the IPs in PS5UPLOAD_ALLOW_IP
 //! (comma-separated, for remote clients) reach everything; any other peer only the few routes
 //! `loopback_allows` names. PS5 address defaults to 192.168.137.2 (set PS5_ADDR to override).
@@ -15519,6 +15520,21 @@ pub use mcp::stdio::run_cli as run_mcp_bridge;
 pub use convert_cli::run_cli as run_convert_cli;
 pub const CLI_USAGE: &str = convert_cli::USAGE;
 
+/// Set to `1` and the engine listens on this computer only (127.0.0.1), with play discovery
+/// off as it follows that address. For tests and dev runs that start the engine binary: a
+/// listener on every interface makes the macOS firewall ask about each new test build.
+const BIND_LOOPBACK_ENV: &str = "PS5UPLOAD_BIND_LOOPBACK";
+
+/// The address the engine binary listens on: every interface (the PS5, phones and other
+/// computers reach it there), or loopback only when [`BIND_LOOPBACK_ENV`] is `1`.
+fn cli_bind(port: u16, loopback_only: Option<&std::ffi::OsStr>) -> String {
+    let host = match loopback_only.and_then(|v| v.to_str()).map(str::trim) {
+        Some("1") => "127.0.0.1",
+        _ => "0.0.0.0",
+    };
+    format!("{host}:{port}")
+}
+
 pub async fn run_cli() {
     install_panic_logger();
     // `PS5UPLOAD_ENGINE_PORT` matches the name the desktop client sets
@@ -15583,7 +15599,7 @@ pub async fn run_cli() {
     // (exit_on_error = true), so the returned Result is only `Ok(())`
     // on normal graceful shutdown.
     let _ = run(EngineConfig {
-        bind: format!("0.0.0.0:{port}"),
+        bind: cli_bind(port, std::env::var_os(BIND_LOOPBACK_ENV).as_deref()),
         ps5_addr,
         parent_watch: true,
         exit_on_error: true,
@@ -15939,6 +15955,26 @@ mod loopback_guard_tests {
             ip("127.0.0.1"),
             "/api/play/app/pair_confirm"
         ));
+    }
+
+    #[test]
+    fn the_engine_binary_listens_on_every_interface_unless_told_loopback() {
+        use std::ffi::OsStr;
+        // The product default: unset (or anything but 1) keeps every interface.
+        assert_eq!(super::cli_bind(19113, None), "0.0.0.0:19113");
+        assert_eq!(
+            super::cli_bind(19113, Some(OsStr::new(""))),
+            "0.0.0.0:19113"
+        );
+        assert_eq!(
+            super::cli_bind(19113, Some(OsStr::new("0"))),
+            "0.0.0.0:19113"
+        );
+        assert_eq!(
+            super::cli_bind(8080, Some(OsStr::new("1"))),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(super::BIND_LOOPBACK_ENV, "PS5UPLOAD_BIND_LOOPBACK");
     }
 
     #[test]

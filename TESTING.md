@@ -39,6 +39,14 @@ caught real regressions:
 Running a narrower check and assuming the wider one follows is the most
 common way to burn a cycle here.
 
+**Tests bind to loopback** (127.0.0.1 or ::1), so the macOS firewall does not
+ask about every new test build. If you see an "accept incoming connections?"
+prompt from a test binary, that test needs fixing: give it a loopback address.
+A test that has to listen on every interface skips on a Mac outside CI
+(`CI` set runs it) and still runs on Linux and in CI. A test that starts the
+engine binary sets `PS5UPLOAD_BIND_LOOPBACK=1`; set it yourself for a dev
+engine that needs no other device (play discovery is then off too).
+
 `npm run validate` is not the whole gate. Before a PR also run:
 
 ```sh
