@@ -9156,6 +9156,7 @@ rp_users_add_hint: "Um auch als anderer Benutzer zu spielen, melde dich auf der 
 "pc_port_loader": "Payload-Loader (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "Diese PS5 ist in Tailscale, dieses Gerät aber nicht, daher wurde Tailscale nicht versucht. Melde dich unter Einstellungen › Tailscale an.",
+"pc_tailnet_no_address": "Tailscale wurde nicht versucht: Dieses Gerät kennt die Tailscale-Adresse dieser PS5 noch nicht. Verbinde dich einmal im Heimnetz, während die PS5 in Tailscale ist, oder füge die PS5 mit ihrer 100.x-Adresse hinzu.",
 "pc_used_tailnet": "Das Heimnetz hat nicht geantwortet, daher erreicht die App diese PS5 über Tailscale.",
 "pc_via_builtin": "Über Tailscale, mit dem eigenen von PS5Upload ({ip})",
 "pc_via_system": "Über Tailscale, mit der Tailscale-App ({ip})",

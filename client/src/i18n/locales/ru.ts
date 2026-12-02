@@ -9102,6 +9102,7 @@ rp_users_add_hint: "Чтобы играть и за другого пользо�
 "pc_port_loader": "Загрузчик полезных нагрузок (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "Эта PS5 в Tailscale, а это устройство нет, поэтому Tailscale не проверялся. Войдите в разделе Настройки › Tailscale.",
+"pc_tailnet_no_address": "Tailscale не пробовали: это устройство ещё не знает адрес Tailscale этой PS5. Подключитесь один раз в домашней сети, когда PS5 в Tailscale, или добавьте PS5 по её адресу 100.x.",
 "pc_used_tailnet": "Домашняя сеть не ответила, поэтому приложение подключается к этой PS5 через Tailscale.",
 "pc_via_builtin": "Через Tailscale, встроенный в PS5Upload ({ip})",
 "pc_via_system": "Через Tailscale, приложение Tailscale ({ip})",

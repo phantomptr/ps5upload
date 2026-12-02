@@ -224,6 +224,10 @@ export interface TailnetCheck {
   /** Only when nothing answered at home and the PS5 has a Tailscale address. */
   tailnet: { backend: "builtin" | "system"; ip: string; online: boolean | null; checks: PathCheck[] } | null;
   tailnet_ip: string | null;
+  /** Why Tailscale was not tried when home did not answer: no address known for the PS5 here, or
+   *  this device is not on Tailscale (null: it was tried, or home answered). */
+  tailnet_not_tried?: "no_address" | "device_off" | null;
+  /** The path that answered| null;
   /** The path that answered: "lan", "builtin", "system", or "none". */
   used: "lan" | "builtin" | "system" | "none";
   device: {

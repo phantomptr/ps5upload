@@ -77,6 +77,13 @@ pub trait Router: Send + Sync {
     fn usb(&self, _host: &str) -> Option<UsbLink> {
         None
     }
+    /// The console did not answer at its home address just now (`what` names the attempt:
+    /// "discovery", "pairing", "helper"). Look again now instead of waiting for the next probe:
+    /// true when the console is now reached another way, so the caller dials again (#1055: a
+    /// phone that had just left Wi-Fi kept dialling the home address).
+    fn home_failed(&self, _host: &str, _what: &str) -> bool {
+        false
+    }
 }
 
 static ROUTER: RwLock<Option<Arc<dyn Router>>> = RwLock::new(None);
@@ -107,6 +114,12 @@ pub fn dialed(host: &str, port: u16, to: &str, ok: bool) {
     r.dialed(host, port, to, ok);
 }
 
+/// `host` (no port) did not answer at its home address for `what`: true when the router now
+/// sends it another way (dial again with [`dial`]).
+pub fn home_failed(host: &str, what: &str) -> bool {
+    current().is_some_and(|r| r.home_failed(host, what))
+}
+
 /// The console's USB adapter, once it has reported one.
 pub fn usb(host: &str) -> Option<UsbLink> {
     current()?.usb(host)
@@ -132,11 +145,39 @@ pub fn dial_str(addr: &str, port: u16) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
 
-    struct Fake;
+    /// Consoles that leave home once a use reports home silent ([`away_after_home_fails`]):
+    /// host -> (where the router sends them then, has home failed yet).
+    type Away = HashMap<String, (SocketAddr, bool)>;
+    static AWAY: Mutex<Option<Away>> = Mutex::new(None);
+
+    /// Test seam for the dial-time fallback (#1055): `host` is dialled at home (None) until a use
+    /// calls [`home_failed`] for it; from then on every port goes to `to`. Installs the shared
+    /// test router (every test in this crate installs the same one, so they do not race).
+    pub(crate) fn away_after_home_fails(host: &str, to: SocketAddr) {
+        AWAY.lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(host.to_string(), (to, false));
+        install(Arc::new(Fake));
+    }
+
+    pub(crate) struct Fake;
     impl Router for Fake {
+        fn home_failed(&self, host: &str, _what: &str) -> bool {
+            let mut g = AWAY.lock().unwrap();
+            match g.as_mut().and_then(|m| m.get_mut(host)) {
+                Some(e) => {
+                    e.1 = true;
+                    true
+                }
+                None => false,
+            }
+        }
         fn usb(&self, host: &str) -> Option<UsbLink> {
             (host == "192.0.2.252").then(|| UsbLink {
                 addr: Some("198.51.100.9:9120".parse().unwrap()),
@@ -145,6 +186,14 @@ mod tests {
             })
         }
         fn dial(&self, host: &str, port: u16, udp: bool) -> Option<SocketAddr> {
+            if let Some((to, true)) = AWAY
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|m| m.get(host).copied())
+            {
+                return Some(to);
+            }
             (host == "192.0.2.250")
                 .then(|| SocketAddr::from(([127, 0, 0, 1], port + if udp { 1000 } else { 0 })))
         }
@@ -183,5 +232,18 @@ mod tests {
             Some(Link::Console)
         );
         assert!(!via("192.0.2.252").is_tailnet());
+    }
+
+    #[test]
+    fn a_use_that_finds_home_silent_asks_the_router_again() {
+        let to: SocketAddr = "127.0.0.1:41000".parse().unwrap();
+        away_after_home_fails("192.0.2.249", to);
+        // At home until something says home is silent.
+        assert_eq!(dial("192.0.2.249", 9302, true), None);
+        assert!(home_failed("192.0.2.249", "discovery"));
+        assert_eq!(dial("192.0.2.249", 9302, true), Some(to));
+        // A console the router has no other way to: still home, and the caller gives up.
+        assert!(!home_failed("192.0.2.251", "discovery"));
+        assert_eq!(dial("192.0.2.251", 9302, true), None);
     }
 }

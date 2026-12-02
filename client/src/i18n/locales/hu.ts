@@ -9440,6 +9440,7 @@ rp_users_add_hint: "Ha másik felhasználóként is játszanál, jelentkezz be a
 "pc_port_loader": "Payload-betöltő (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "Ez a PS5 a Tailscale-en van, ez az eszköz viszont nem, ezért a Tailscale-t nem próbálta ki az app. Jelentkezz be itt: Beállítások › Tailscale.",
+"pc_tailnet_no_address": "A Tailscale nem lett kipróbálva: ez az eszköz még nem ismeri ennek a PS5-nek a Tailscale-címét. Csatlakozz egyszer az otthoni hálózaton, amíg a PS5 a Tailscale-en van, vagy add hozzá a PS5-öt a 100.x címével.",
 "pc_used_tailnet": "Az otthoni hálózat nem válaszolt, ezért az app a Tailscale-en keresztül éri el ezt a PS5-öt.",
 "pc_via_builtin": "Tailscale-en, a PS5Upload sajátján keresztül ({ip})",
 "pc_via_system": "Tailscale-en, a Tailscale-alkalmazáson keresztül ({ip})",

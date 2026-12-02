@@ -869,16 +869,41 @@ impl Pool {
         let pin = self.pinned(&host_of(console));
         self.attempts.fetch_add(1, Ordering::Relaxed);
         let own = self.addr_for(console);
-        let dial = routed(&own);
-        let r = connect_expecting(
+        let mut dial = routed(&own);
+        let mut r = connect_expecting(
             &dial,
             pin,
-            me,
+            me.clone(),
             self.peers.clone(),
             "ps5upload",
             Timing::default(),
         )
         .await;
+        if dial == own && matches!(r, Err(Ava1Error::Io(_) | Ava1Error::Timeout)) {
+            // No answer at home: the router looks again now instead of at its next probe
+            // (#1055), and a console it now sends through Tailscale is dialled there at once.
+            let host = ps5upload_core::events::console_host(&own);
+            let moved = tokio::task::spawn_blocking(move || {
+                ps5upload_core::route::home_failed(&host, "helper")
+            })
+            .await
+            .unwrap_or(false);
+            if moved {
+                let away = routed(&own);
+                if away != own {
+                    dial = away;
+                    r = connect_expecting(
+                        &dial,
+                        pin,
+                        me,
+                        self.peers.clone(),
+                        "ps5upload",
+                        Timing::default(),
+                    )
+                    .await;
+                }
+            }
+        }
         if dial != own {
             ps5upload_core::route::dialed(
                 &ps5upload_core::events::console_host(&own),

@@ -25,6 +25,7 @@
  * helper and Remote Play take a tailnet peer as they take a LAN one. */
 static const tn_serve SERVE[] = {
     {6, 9295, 0, 0},  /* Remote Play session (TCP) */
+    {17, 9295, 0, 0}, /* Remote Play pairing search, SRC3/RES3 (UDP; #1055) */
     {17, 9296, 0, 0}, /* Remote Play stream (UDP) */
     {17, 9302, 0, 0}, /* Remote Play discovery / wake (UDP) */
     {6, 9120, 0, 0},  /* the helper (AVA1, TCP) */
@@ -566,7 +567,7 @@ static void stop_locked(void) {
 
 /* ---- PS5Upload Play's forward: the ONE exception to "the console never dials out" ----
  *
- * Everything else here serves (the four ports in SERVE) and never dials out on the tailnet. This
+ * Everything else here serves (the ports in SERVE) and never dials out on the tailnet. This
  * forward lets PS5Upload Play on a friend's PS5 reach the host's PS5Upload engine over the tailnet:
  * the app connects to 127.0.0.1:PLAY_APP_FORWARD_PORT and the core dials that TCP connection to the
  * one (peer, port) the app named through its loopback API (app_api.h, POST /v1/tailnet/forward).

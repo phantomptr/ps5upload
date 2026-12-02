@@ -102,10 +102,43 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     // Home first; a console away on Tailscale answers discovery there too (UDP 9302 is on its
     // tailnet allow-list), which Remote Play's readiness check needs (`route`).
     let bare = host.split(':').next().unwrap_or(host);
-    let addr = match crate::route::dial(bare, DDP_PORT, true) {
+    let routed = crate::route::dial(bare, DDP_PORT, true);
+    let addr = match routed {
         Some(a) => a,
         None => resolve(host, DDP_PORT)?,
     };
+    let t0 = std::time::Instant::now();
+    match probe_at(addr, timeout) {
+        Err(home) if routed.is_none() => {
+            // No answer at home: the router looks again now (#1055: the phone had just left the
+            // home Wi-Fi), and a console it now sends through Tailscale is asked there.
+            let Some(away) = crate::route::home_failed(bare, "discovery")
+                .then(|| crate::route::dial(bare, DDP_PORT, true))
+                .flatten()
+            else {
+                return Err(home);
+            };
+            crate::clog!(
+                Info,
+                "rp",
+                "ddp: {bare}: no answer at home in {} ms; asking through Tailscale ({away})",
+                t0.elapsed().as_millis()
+            );
+            probe_at(away, timeout).map_err(|e| {
+                crate::clog!(
+                    Info,
+                    "rp",
+                    "ddp: {bare}: no answer through Tailscale either: {e:#}"
+                );
+                anyhow!("{home:#}; through Tailscale: {e:#}")
+            })
+        }
+        r => r,
+    }
+}
+
+/// [`probe`] at one address.
+fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
     let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
     let sockets = send_every_way(pkt.as_bytes(), addr, true);
     if sockets.is_empty() {
@@ -523,6 +556,30 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         let st = first_reply(&socks, addr, Duration::from_secs(2)).unwrap();
         assert_eq!(st.code, CODE_STANDBY);
         t.join().unwrap();
+    }
+
+    /// #1055: the phone had just left the home Wi-Fi. Discovery got no answer at home, the router
+    /// then said the console is reached through Tailscale, and discovery asks there at once
+    /// instead of reporting "the PS5 does not answer on the network".
+    #[test]
+    fn discovery_with_no_answer_at_home_asks_the_way_the_router_finds() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let away = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 512];
+            let (_, from) = console.recv_from(&mut b).unwrap();
+            console
+                .send_to(b"HTTP/1.1 200 Ok\nhost-type:PS5\n", from)
+                .unwrap();
+        });
+        // TEST-NET: nothing answers at "home".
+        crate::route::tests::away_after_home_fails("192.0.2.248", away);
+        let st = probe("192.0.2.248", Duration::from_millis(600)).expect("answered away");
+        assert_eq!(st.code, 200);
+        t.join().unwrap();
+        // A console the router has no other way to: the home error, as before.
+        let e = probe("192.0.2.247", Duration::from_millis(300)).unwrap_err();
+        assert!(!format!("{e:#}").contains("Tailscale"), "{e:#}");
     }
 
     /// One lost datagram: the first SRCH gets no answer, the next does.
