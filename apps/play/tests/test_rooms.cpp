@@ -365,6 +365,41 @@ void test_rooms_refresh_by_itself()
     CHECK(!RoomsNet::auto_due(St::ok, 1, 40 * s, 30 * s, 50 * s)); // the hub said wait
 }
 
+// Home's "N public rooms open now": the rooms of the default list this app can join, asked for
+// only on home, at most once a minute, never before a 429's wait; the line only when some are open.
+void test_home_open_count()
+{
+    const char *body = R"({"rooms":[
+  {"room":"AAAAAAAAAAAAAAAAAAAAAA","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"caps":["ps5app"],"slots":[1,4],"age_s":30},
+  {"room":"BBBBBBBBBBBBBBBBBBBBBB","name":"Full house","host":"Ana","tag":"1A2B","proto":2,"caps":["ps5app"],"slots":[4,4],"age_s":30},
+  {"room":"CCCCCCCCCCCCCCCCCCCCCC","name":"Far future","host":"Kim","tag":"9C9C","proto":9,"caps":["ps5app"],"slots":[1,4],"age_s":30},
+  {"lid":"AbCdEfGh12345678","locked":true,"slots":[2,4],"age_s":1500}
+ ],"next":null})";
+    rooms::List l;
+    CHECK(rooms::parse_list(body, std::strlen(body), l) && l.n == 3);
+    // the Join list's default shows the full room too, never the one this app can't join, nor a lock
+    CHECK(rooms::open_count(l) == 2);
+    l.off = true;
+    CHECK(rooms::open_count(l) == 0);
+    CHECK(rooms::open_count(rooms::List{}) == 0);
+
+    char line[64];
+    CHECK(rooms::open_line(line, sizeof line, 0, "1 room", "%d rooms") == 0 && line[0] == 0);
+    CHECK(rooms::open_line(line, sizeof line, -1, "1 room", "%d rooms") == 0 && line[0] == 0);
+    CHECK(rooms::open_line(line, sizeof line, 1, "1 room", "%d rooms") && !std::strcmp(line, "1 room"));
+    CHECK(rooms::open_line(line, sizeof line, 7, "1 room", "%d rooms") && !std::strcmp(line, "7 rooms"));
+    char tiny[4];
+    CHECK(rooms::open_line(tiny, sizeof tiny, 12, "1 room", "%d rooms") == 0 && tiny[0] == 0);
+
+    const std::uint64_t s = 1000000;
+    CHECK(rooms::kOpenCountS >= 60);
+    CHECK(RoomsNet::count_due(true, 0, 0, 0));                 // home shown, never asked
+    CHECK(RoomsNet::count_due(true, 61 * s, 60 * s, 0));       // a minute on
+    CHECK(!RoomsNet::count_due(true, 59 * s, 60 * s, 0));      // not yet
+    CHECK(!RoomsNet::count_due(false, 61 * s, 60 * s, 0));     // not on home
+    CHECK(!RoomsNet::count_due(true, 61 * s, 60 * s, 90 * s)); // the hub said wait
+}
+
 void test_status_preview_push()
 {
     rooms::Card f[3];
@@ -2664,6 +2699,7 @@ int main()
     test_close_to_you();
     test_local_sort();
     test_rooms_refresh_by_itself();
+    test_home_open_count();
     test_status_preview_push();
     test_names();
     test_chat();

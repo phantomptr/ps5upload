@@ -19,6 +19,7 @@ import { TvHomeButton } from "../../layout/TvModeFrame";
 import { useScreenBack } from "../../lib/systemBack";
 import { RoomsTab } from "./PlayRoom/RoomsTab";
 import { NoPs5Card } from "./NoPs5";
+import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 
 /** Play my PS5 (Remote Play), or Play Room: your room (host friends on it), Rooms (find one to
  *  join), or Join with a code/link (a friend's game). */
@@ -162,6 +163,8 @@ export default function PlayScreen() {
           ]}
         />
       )}
+      {/* Rooms open now, a link to them: not on Rooms itself, nor while the game needs the room. */}
+      {!lean && !tv && mode !== "rooms" && <RoomsOpenLine testId="play-rooms-open" />}
       {mode === "rooms" ? (
         <RoomsTab onJoined={() => setMode("friend")} onCode={() => setMode("friend")} onCreate={() => setMode("together")} />
       ) : mode === "friend" ? (

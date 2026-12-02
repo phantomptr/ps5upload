@@ -3,6 +3,8 @@
   "tagline": "Jouez avec vos amis, depuis le canapé.",
   "home_join": "Rejoindre un ami",
   "home_join_sub": "Salles, parties sur ce réseau, invitations et codes",
+  "home_open_one": "1 salon public ouvert en ce moment",
+  "home_open_many": "%d salons publics ouverts en ce moment",
   "home_host": "Héberger depuis cette PS5",
   "home_host_sub": "Votre salle : qui demande, qui joue, votre invitation",
   "home_settings": "Paramètres",

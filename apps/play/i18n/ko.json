@@ -3,6 +3,8 @@
   "tagline": "소파에서 친구와 함께 플레이하세요.",
   "home_join": "친구 게임에 참가",
   "home_join_sub": "룸, 이 네트워크의 게임, 초대와 코드",
+  "home_open_one": "지금 공개 방 1개가 열려 있어요",
+  "home_open_many": "지금 공개 방 %d개가 열려 있어요",
   "home_host": "이 PS5에서 호스트하기",
   "home_host_sub": "내 룸: 요청한 사람, 플레이 중인 사람, 내 초대",
   "home_settings": "설정",

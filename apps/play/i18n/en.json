@@ -3,6 +3,8 @@
   "tagline": "Play together with friends, from the couch.",
   "home_join": "Join a friend's game",
   "home_join_sub": "Rooms, games on this network, invites and codes",
+  "home_open_one": "1 public room open now",
+  "home_open_many": "%d public rooms open now",
   "home_host": "Host from this PS5",
   "home_host_sub": "Your room: who's asking, who's playing, your invite",
   "home_settings": "Settings",

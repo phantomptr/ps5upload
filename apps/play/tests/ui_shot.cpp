@@ -217,6 +217,14 @@ int main(int argc, char **argv)
     f.on = true;
     shot("home", App::Screen::home, f);
     {
+        // "N public rooms open now" under "Join a friend's game" (the hub's list, once a minute)
+        App::Fake o = f;
+        o.rooms.open_now = 5;
+        shot("home-rooms-open", App::Screen::home, o);
+        o.rooms.open_now = 1;
+        shot("home-rooms-open-one", App::Screen::home, o);
+    }
+    {
         // Back from hosting: on "Host from this PS5" again, not on "Join a friend's game". (No
         // helper and no computer found here: Host opens the computer's list first.)
         std::uint64_t t = 1000000;

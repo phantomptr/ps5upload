@@ -3,6 +3,8 @@
   "tagline": "Graj ze znajomymi, prosto z kanapy.",
   "home_join": "Dołącz do gry znajomego",
   "home_join_sub": "Pokoje, gry w tej sieci, zaproszenia i kody",
+  "home_open_one": "Teraz otwarty jest 1 publiczny pokój",
+  "home_open_many": "Publiczne pokoje otwarte teraz: %d",
   "home_host": "Hostuj z tej PS5",
   "home_host_sub": "Twój pokój: kto prosi, kto gra, twoje zaproszenie",
   "home_settings": "Ustawienia",

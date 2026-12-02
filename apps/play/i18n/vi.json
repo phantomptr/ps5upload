@@ -3,6 +3,8 @@
   "tagline": "Chơi cùng bạn bè, ngay trên ghế sofa.",
   "home_join": "Vào trò chơi của bạn bè",
   "home_join_sub": "Phòng, trò chơi trên mạng này, lời mời và mã",
+  "home_open_one": "Đang có 1 phòng công khai mở",
+  "home_open_many": "Đang có %d phòng công khai mở",
   "home_host": "Làm chủ phòng từ PS5 này",
   "home_host_sub": "Phòng của bạn: ai đang xin vào, ai đang chơi, lời mời của bạn",
   "home_settings": "Cài đặt",

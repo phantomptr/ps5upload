@@ -473,6 +473,33 @@ std::size_t private_count_line(char *out, std::size_t cap, int rooms, int player
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 
+int open_count(const List &l) noexcept
+{
+    if (l.off)
+        return 0;
+    const Filter f;
+    int n = 0;
+    for (int i = 0; i < l.n; ++i)
+        n += passes(l.cards[i], f);
+    return n;
+}
+
+std::size_t open_line(char *out, std::size_t cap, int n, const char *one, const char *many) noexcept
+{
+    if (!cap)
+        return 0;
+    out[0] = 0;
+    if (n <= 0)
+        return 0;
+    const int w = n == 1 ? std::snprintf(out, cap, "%s", one) : std::snprintf(out, cap, many, n);
+    if (w <= 0 || static_cast<std::size_t>(w) >= cap)
+    {
+        out[0] = 0;
+        return 0;
+    }
+    return static_cast<std::size_t>(w);
+}
+
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept
 {
     for (int i = 0; i < n; ++i)

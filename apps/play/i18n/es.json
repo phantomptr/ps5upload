@@ -3,6 +3,8 @@
   "tagline": "Juega con tus amigos, desde el sofá.",
   "home_join": "Unirse a un amigo",
   "home_join_sub": "Salas, partidas en esta red, invitaciones y códigos",
+  "home_open_one": "1 sala pública abierta ahora",
+  "home_open_many": "%d salas públicas abiertas ahora",
   "home_host": "Ser anfitrión en esta PS5",
   "home_host_sub": "Tu sala: quién pide, quién juega, tu invitación",
   "home_settings": "Configuración",

@@ -68,7 +68,7 @@ const TAB_DEFS: TabDef[] = [
     icon: MonitorPlay,
     to: "/play",
     sections: [],
-    extra: ["/play"],
+    extra: ["/play", "/rooms"],
   },
   {
     id: "files",

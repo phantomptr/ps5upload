@@ -3,6 +3,8 @@
   "tagline": "Gioca insieme agli amici, dal divano.",
   "home_join": "Unisciti a un amico",
   "home_join_sub": "Stanze, partite su questa rete, inviti e codici",
+  "home_open_one": "1 stanza pubblica aperta ora",
+  "home_open_many": "%d stanze pubbliche aperte ora",
   "home_host": "Ospita da questa PS5",
   "home_host_sub": "La tua stanza: chi chiede, chi gioca, il tuo invito",
   "home_settings": "Impostazioni",
