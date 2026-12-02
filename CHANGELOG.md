@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.21
 
 - **Payloads: the kstuff builds are described neutrally.** The kstuff builds in the Payloads list are now named the same way ("kstuff-lite (drakmor)" and so on), and each one says what it is, which firmware its own release notes list, and to send only one.
 - **PS5Upload Play installed from its package is recognised.** After installing PS5Upload Play from its .pkg, the Play Together card and Settings › This PS5 said it wasn't installed and offered to install it as a folder on top. They now see it, show its version and say it was installed from its package. Update installs the newer PS5Upload Play package through the install queue (the PS5 must reach this computer, like any Stream & Install), Remove uninstalls the package, and no folder copy is ever put over a package install; the PS5's own PS5Upload page says the same and offers no folder install over it. Send the helper again after updating for the PS5's page. Not tested on a PS5 yet.
