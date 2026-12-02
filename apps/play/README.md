@@ -46,6 +46,7 @@ computer.
 ```sh
 make -C apps/play            # dist/FAKE99261/ (Docker on macOS or Linux)
 make -C apps/play release    # also dist/PS5Upload-Play-FAKE99261-<version>.zip (+ .sha256)
+make -C apps/play pkg        # dist/PS5Upload-Play-FAKE99261-<VERSION>.pkg from dist/FAKE99261/ (needs cargo)
 make -C apps/play test       # host unit tests and the network code against a stand-in engine
 make -C apps/play shots      # every screen as a .bmp in build/host-tests/shots (after a build)
 ```
@@ -55,6 +56,14 @@ The version comes from `sce_sys/param.json` `contentVersion` (`13.000.000` is sh
 `.deps/` (each checked by hash or commit), rebuilds PS5Term's clean-room `libc.prx` and checks
 its digest, makes the art, music and font, and links the app. `PLAY_NO_DOCKER=1 ./build.sh`
 runs the same steps on a Linux host that has the tools in `docker/Dockerfile`.
+
+`make -C apps/play pkg` packs the built folder as a PS5 package for consoles that install fake
+packages, with the engine's package builder (`cargo run -p ps5upload-fpkg --bin app-pkg -- build
+--in <folder> --out <file.pkg> --version <VERSION>`): the folder's own content id and title id, its
+blocks stored (not compressed), and it fails unless `param.json` says `VERSION`. The builder reads
+the package back and checks it; `app-pkg check <file.pkg> --title-id FAKE99261 --version <VERSION>`
+does that again on any copy. Releases attach it next to the zip. The folder install stays the main
+way.
 
 `tests/play_cli.cpp` is the app's network side on a computer (`build/host-tests/play-cli join
 ADDR PORT CODE`, `companion ADDR PORT --pair`, `discover`), handy against a real engine.

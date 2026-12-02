@@ -4093,6 +4093,12 @@ Two ways (13.0.0):
 Either way can update the other's copy. If another app is changing apps on the PS5 at the same
 time, PS5Upload asks you to let it finish first.
 
+**Q: Is there a .pkg of PS5Upload Play?**
+Yes: each release on GitHub has `PS5Upload-Play-FAKE99261-<version>.pkg`, the same app as
+a PS5 package, for consoles set up to install fake packages. Install it like any other package
+(**Install a package**). ProsperoStore and PS5Upload's own install (above) stay the main way: they
+need no package support, and PS5Upload can update and remove that copy for you.
+
 **Q: How does PS5Upload Play pair with PS5Upload?**
 Pairing is needed only to host from the PS5; joining a game needs none. Once per PS5 (13.0.0):
 

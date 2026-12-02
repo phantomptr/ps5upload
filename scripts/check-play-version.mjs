@@ -7,10 +7,13 @@
 //   node scripts/check-play-version.mjs                 the source (apps/play/sce_sys/param.json)
 //   node scripts/check-play-version.mjs --zip <file>    a built release zip as well
 //   node scripts/check-play-version.mjs --dist          the zip `make -C apps/play release` wrote
+//   node scripts/check-play-version.mjs --pkg <file>    a built package (`make -C apps/play pkg`)
 //
 // The source check passes with a note while the app is not in the tree (no apps/play/). A zip
 // must hold one top folder, FAKE99261/, with eboot.bin and sce_sys/param.json, and that param.json
-// must say this title id and this version.
+// must say this title id and this version. A package must be a PS5 package (its magic) under the
+// content id the app's param.json names and carry this version in its name; the title id, version
+// and files inside it are read back by the package builder (`app-pkg check`, which needs cargo).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -122,6 +125,24 @@ export function zipProblems(buf, want, where) {
   return [...out, ...paramProblems(text, want, `${where}: ${TITLE_ID}/sce_sys/param.json`)];
 }
 
+/** The problems with a built package of `size` bytes, read through `readAt(offset, len)` (a
+ * Buffer, shorter at the end): not empty, a PS5 package (its `7F FIH` header, whose word at 0x58
+ * places the `7F CNT` container), under `contentId` (container bytes 0x40..0x64), and named for
+ * this version (`...-<VERSION>.pkg`). */
+export function pkgProblems(readAt, size, contentId, version, where) {
+  const out = [];
+  if (!size) return [`${where}: empty`];
+  const fih = readAt(0, 0x60);
+  if (fih.length < 0x60 || fih.readUInt32BE(0) !== 0x7f464948) return [`${where}: not a PS5 package (no FIH header)`];
+  const cntAt = Number(fih.readBigUInt64LE(0x58));
+  const cnt = cntAt + 0x64 <= size ? readAt(cntAt, 0x64) : Buffer.alloc(0);
+  if (cnt.length < 0x64 || cnt.readUInt32BE(0) !== 0x7f434e54) return [`${where}: not a PS5 package (no CNT at ${cntAt})`];
+  const id = cnt.toString("latin1", 0x40, 0x64).replace(/\0+$/, "");
+  if (id !== contentId) out.push(`${where}: content id is ${JSON.stringify(id)}, not ${contentId}`);
+  if (!where.endsWith(`-${version}.pkg`)) out.push(`${where}: the name must end in -${version}.pkg`);
+  return out;
+}
+
 /** The release zip `make -C apps/play release` wrote, or null. */
 export function distZip(root = repoRoot) {
   const dir = path.join(root, "apps", "play", "dist");
@@ -167,6 +188,37 @@ function main(argv) {
     if (!d) problems.push(`apps/play/dist has no PS5Upload-Play-${TITLE_ID}-*.zip`);
     else if (d.many) problems.push(`apps/play/dist has more than one zip: ${d.many.join(", ")}`);
     else zip = d.file;
+  }
+  const pi = argv.indexOf("--pkg");
+  if (pi >= 0) {
+    const pkg = argv[pi + 1];
+    if (!pkg) {
+      console.error("check-play-version: --pkg needs a file");
+      return 2;
+    }
+    let contentId = null;
+    try {
+      contentId = JSON.parse(fs.readFileSync(paramPath, "utf8")).contentId;
+    } catch (e) {
+      problems.push(`apps/play/sce_sys/param.json: ${e.message}`);
+    }
+    if (contentId) {
+      let fd;
+      try {
+        fd = fs.openSync(pkg, "r");
+        const size = fs.fstatSync(fd).size;
+        const readAt = (offset, len) => {
+          const b = Buffer.alloc(len);
+          return b.subarray(0, fs.readSync(fd, b, 0, len, offset));
+        };
+        problems.push(...pkgProblems(readAt, size, contentId, version, path.basename(pkg)));
+      } catch (e) {
+        problems.push(`${pkg}: ${e.message}`);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
+    }
+    if (!problems.length) console.log(`✓ check-play-version: ${path.basename(pkg)} is a PS5 package of ${contentId}`);
   }
   if (zip) {
     let buf;

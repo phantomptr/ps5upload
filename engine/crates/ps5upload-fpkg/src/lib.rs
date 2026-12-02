@@ -22,6 +22,7 @@ pub fn prealloc(len: usize) -> usize {
 
 pub mod ampr_index;
 pub mod ampr_pack;
+pub mod app_pkg;
 pub mod browse;
 pub mod build;
 pub mod cnt;
