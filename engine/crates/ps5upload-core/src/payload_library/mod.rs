@@ -671,7 +671,10 @@ mod tests {
                 payload_files.push(entry.id);
             }
         }
-        assert_eq!(payload_files, ["kstuff-echostretch", "kstuff-lite-drakmor"]);
+        assert_eq!(
+            payload_files,
+            ["kstuff-echostretch", "kstuff-lite-drakmor", "kstuff-ng"]
+        );
     }
 
     #[test]

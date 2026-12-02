@@ -78,6 +78,8 @@ pub(super) struct CatalogueEntry {
 ///     3-4× faster .ffpkg (UFS) mounting and lower per-mount overhead.
 ///     Narrower FW range (3.00 → 10.01). Better choice for users whose
 ///     primary workflow is ShadowMount+ with .ffpkg / .exfat images.
+///   - kstuff-ng: EchoStretch/kstuff-ng, FW 1.00 → 13.60 (beta), with fake-package
+///     install support on FW 12.00 → 13.60. Another kstuff build: send only one.
 ///   - shadowmountplus: the homebrew mount layer most users pair with
 ///     kstuff for image-based game launching.
 ///   - ftpsrv / websrv / ps5-app-dumper: utility payloads in common
@@ -151,6 +153,26 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         autoload_priority: 0,
         autoload_delay_ms: 3000,
         homepage: "https://github.com/drakmor/kstuff-lite",
+    },
+    CatalogueEntry {
+        // Same role as the two kstuff-lite rows: one kernel patcher, so send only one of them.
+        // It ships `kstuff.elf` beside `kstuff.elf.sha256`; the "kstuff" hint picks the .elf
+        // (pick_asset skips non-payload extensions). Same marker as the others, so the console
+        // shows one kstuff, whichever build it is.
+        id: "kstuff-ng",
+        display_name: "kstuff-ng (EchoStretch)",
+        role: "Kernel exploit + R/W primitive",
+        description: "Kernel patcher for firmware 1.00 to 13.60, in beta. It is one of the two ways to play fake PS5 packages: with it loaded, the PS5 installs them like store games (fake-package support on firmware 12.00 to 13.60); the other way is mounting them with Kraken Mount. Load it first, before ShadowMount+ and PS5Upload. This list has more than one kstuff build: send only one.",
+        repo_host: "github.com",
+        repo_owner: "EchoStretch",
+        repo_name: "kstuff-ng",
+        asset_name_hint: "kstuff",
+        on_console_marker_path: Some("/data/kstuff.elf"),
+        process_name_hint: None,
+        ports: &[],
+        autoload_priority: 0,
+        autoload_delay_ms: 3000,
+        homepage: "https://github.com/EchoStretch/kstuff-ng",
     },
     CatalogueEntry {
         id: "shadowmountplus",

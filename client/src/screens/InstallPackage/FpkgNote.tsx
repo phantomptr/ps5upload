@@ -86,9 +86,9 @@ export function FpkgNote({ className = "mb-4" }: { className?: string }) {
             </div>
             <div>
               {tr(
-                "pkglib.fpkgsupport.install_catalog",
+                "pkglib.fpkgsupport.install_catalog_v2",
                 { send },
-                `The catalog's kstuff may be older than that; send the latest one with ${send}.`,
+                `Catalog kstuff builds may be older than that, so check a build's notes for your firmware: kstuff-ng lists fake-package support for 12.00 to 13.60. You can also send the latest kstuff with ${send}.`,
               )}
             </div>
             <div className="break-words">

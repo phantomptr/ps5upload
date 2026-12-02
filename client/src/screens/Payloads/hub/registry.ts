@@ -68,6 +68,7 @@ const EXTRA_PROCESS_NAMES: Record<string, string[]> = {
   "payload-manager": ["pldmgr"],
   "kstuff-echostretch": ["kstuff"],
   "kstuff-lite-drakmor": ["kstuff"],
+  "kstuff-ng": ["kstuff"],
 };
 
 /** The integrations as the browser build knows them: it has no catalogue (that lives in the
