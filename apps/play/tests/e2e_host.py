@@ -574,6 +574,11 @@ check("rooms state=ok n=2" in out and "card lobbyA Couch chaos in=1 max=4 pw=1 e
 lists = [x for x in r["http"] if x.startswith("/rooms?")]
 check(len(lists) >= 3 and "page=1" in lists[-1] and "sort=best" in lists[0], "a 429 is tried again, then the next page")
 check("friends=1" in out and "friend lobbyF in=2 game=ASTRO BOT" in out, "Your friends' rooms: only the open one")
+check("locked=1" in lists[0] and "locked AbCdEfGh12345678 in=3 max=4 age=1500 game=ASTRO BOT friend=0" in out
+      and "lobbyX" not in out and "Sneaky" not in out,
+      "private rooms: asked for, read as locked cards only (a stray room id is never a card)")
+check("locked FriendLid0000000 in=2 max=4 age=60 game= friend=1" in out,
+      "a friend's room the list shows locked is known as theirs (hidden there)")
 check("details ok host=Sam players=2 measured=-1" in out, "Details from the hub: the preview, an estimate only")
 p, port, rep = engine("near-preview", "--lifetime", "10")
 out = run("rooms", f"ws://127.0.0.1:{port}/ws", "--details", f"127.0.0.1:{port}", "--seconds", "4")

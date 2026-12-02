@@ -98,6 +98,10 @@ class App
         depth_ = 0;
         kept_ = stay::Kept{};
         kept_lost_us_ = 0;
+        join_left_ = stay::Kept{};
+        join_restoring_ = false;
+        join_bar_ = 0;
+        note_until_ = 0; // a note from an earlier screen's presses is not this one's
         dirty_ = true;
         ov_open_ = f.overlay;
         ov_sel_ = f.overlay && ready_pending(f.guest.room) ? kOvReady : 0;
@@ -167,6 +171,19 @@ class App
     {
         return sel_;
     }
+    // For screenshots and their checks: the Join list read again (a refresh), the cursor and all
+    // as they are; and opening the Join list as Home's row does.
+    void fake_rooms(const RoomsNet::View &v) noexcept
+    {
+        fake_.rooms = v;
+        rv_ = v;
+    }
+    void fake_open_rooms() noexcept
+    {
+        open_rooms();
+    }
+    // The key of the Join list's row under the cursor ("card|<room>", "locked|<lid>", "row3").
+    void fake_join_key(char *out, std::size_t cap) noexcept;
     void draw(std::uint32_t *ui, std::uint32_t *layer, std::uint64_t now_us, bool *show_ui, int *top,
               int *bottom) noexcept;
 
@@ -240,12 +257,19 @@ class App
             card,
             more,    // the next page
             retry,   // the list didn't come: try again
-            code,    // Enter a code
+            code,    // Enter a code (the bar above the list, always the first two rows)
             address, // Type an address
+            locked,  // a private or Friends room's locked card: never joinable (`l`, no room id)
         } kind = card;
         rooms::Card c;
+        rooms::Locked l;
     };
+    // The Join list's rows: [Enter a code][Type an address] (the bar), the cards by group, the
+    // locked cards, then "More rooms" or "Try again".
+    static constexpr int kJoinBar = 2;
     int join_items(JoinItem *out, int cap) noexcept;
+    // Back on the Join list after leaving it: the row it was on, once the list is there.
+    void join_restore(const JoinItem *items, int n) noexcept;
     void open_rooms() noexcept;
     void input_rooms(std::uint32_t p) noexcept;
     void input_details(std::uint32_t p) noexcept;
@@ -263,6 +287,7 @@ class App
     void input_menu(std::uint32_t p) noexcept;
     void draw_rooms(ui::Canvas &c) noexcept;
     void draw_card(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Card &k) noexcept;
+    void draw_locked(ui::Canvas &c, int x, int y, int w, int h, bool sel, const rooms::Locked &l) noexcept;
     void draw_details(ui::Canvas &c) noexcept;
     void draw_details_panel(ui::Canvas &c, int x, int y, int w, const rooms::Card &k, bool full) noexcept;
     void draw_filter(ui::Canvas &c) noexcept;
@@ -467,6 +492,12 @@ class App
     // there, not to the first card on whatever that card offers (back_from_filter).
     stay::Kept filter_from_;
     bool filter_from_watch_ = false;
+    // The Join list's row when it was left (○ to Home): opening it again goes back there once the
+    // list has come (join_restore), never to whatever room is first by then.
+    stay::Kept join_left_;
+    bool join_restoring_ = false;
+    // The Join list's bar: which of its two buttons ↑ from the list comes back to.
+    int join_bar_ = 0;
     struct Confirm
     {
         enum Act : std::uint8_t
