@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.17
 
 - **Bug report: Post to GitHub fills the right boxes (#1053).** "How often?" and "When did it start?" went into the steps box, and the platform names on iPhone and in the browser didn't match the issue form's choices. Each answer now goes to its own field, the PS5 model is picked from what you typed (CFI number, Phat, Slim or Pro), and the link carries only the newest few warnings, so the page opens lighter on a phone. The zip still has everything.
 - **Installs that the PS5 refuses for lack of space say so (#1050).** When the PS5 answers "not enough storage space" (0x80B22410), the app now says so and points to Settings › Storage › Installation location, naming any drive that is short. Before a stream install, a game that asks the PS5 for more space than a drive has free gets a note (it doesn't stop the install). If the PS5 reads only the start of the package and then nothing for 20 seconds, the install now says the PS5 may be refusing it (check its screen) or waiting for another install, instead of looking like it is still going. The log now records each install drive's free space, the size estimate, the size the game asks for, and your answer to the space question. Not tested on a PS5 yet.
