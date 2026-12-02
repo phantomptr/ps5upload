@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.0.20
 
 - **Payloads: the kstuff tip no longer favours one build.** The tip next to .ffpkg / .exfat images now says that mounting speed depends on the kstuff build, and its link opens the Payloads library on the kstuff builds, each with its own notes, so you can pick the one that fits your firmware and setup.
 - **Payloads: kstuff-ng added to the catalogue.** kstuff-ng is a kstuff build for firmware 1.00 to 13.60 (beta), with fake-package install support on 12.00 to 13.60. It sits with the other kstuff builds on one card in Payloads; send only one of them. The fake-package note when installing now names it too. Not tested on a PS5 yet.
