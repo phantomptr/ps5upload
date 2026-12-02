@@ -745,7 +745,10 @@ pub fn linux_graphics_safe_mode_set(on: bool) -> Result<GraphicsStatus, String> 
 // clean exit, so found at startup it means the last run crashed; a dead web
 // process counts at once. Two such crashes in a row (a clean run with no dead
 // web process clears the count) remove the setting and leave
-// `gpu-renderer-reverted`, which the next launch reports once.
+// `gpu-renderer-reverted`, which the next launch reports once. The .zip's
+// PS5Upload.sh (scripts/release/linux-launcher.sh) leaves
+// WEBKIT_DISABLE_DMABUF_RENDERER unset while `gpu-renderer` exists, so the
+// decision is made here for that build too.
 
 /// Faster video saved on.
 pub const GPU_RENDERER_FILE: &str = "gpu-renderer";
