@@ -10,6 +10,7 @@ export const CATALOG_KEYS: Record<string, [role: string, description: string]> =
   "elfldr": ["payload_role_elfldr", "payload_desc_elfldr"],
   "kstuff-echostretch": ["payload_role_kstuff_echostretch", "payload_desc_kstuff_echostretch_v4"],
   "kstuff-lite-drakmor": ["payload_role_kstuff_lite_drakmor", "payload_desc_kstuff_lite_drakmor"],
+  "kstuff-ng": ["payload_role_kstuff_ng", "payload_desc_kstuff_ng"],
   "shadowmountplus": ["payload_role_shadowmountplus", "payload_desc_shadowmountplus"],
   "etahen": ["payload_role_etahen", "payload_desc_etahen"],
   "ftpsrv": ["payload_role_ftpsrv", "payload_desc_ftpsrv"],
