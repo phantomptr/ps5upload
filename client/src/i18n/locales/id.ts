@@ -10326,7 +10326,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "rooms_none_explain": "Ruang privat butuh kode dari host. Daftar ini diperbarui sendiri.",
 "rooms_tab_public": "Publik",
 "rooms_tab_private": "Privat",
-"rooms_private_heading": "Game privat",
+"rooms_private_heading": "Ruang privat",
 "rooms_private_games_one": "1 game privat sedang berjalan",
 "rooms_private_games": "{n} game privat sedang berjalan",
 "rooms_private_players_one": "1 pemain",

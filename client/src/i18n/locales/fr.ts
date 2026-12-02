@@ -10333,7 +10333,7 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "rooms_none_explain": "Les salles privées demandent le code de l'hôte. Cette liste se met à jour toute seule.",
 "rooms_tab_public": "Publics",
 "rooms_tab_private": "Privés",
-"rooms_private_heading": "Parties privées",
+"rooms_private_heading": "Salles privées",
 "rooms_private_games_one": "1 partie privée en cours",
 "rooms_private_games": "{n} parties privées en cours",
 "rooms_private_players_one": "1 joueur",

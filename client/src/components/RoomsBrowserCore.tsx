@@ -345,7 +345,7 @@ export function RoomsBrowserCore({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold" data-testid={`${testId}-heading`}>
-            {tab === "private" ? tr("rooms_private_heading", undefined, "Private games") : tr("rooms_public", undefined, "Public rooms")}
+            {tab === "private" ? tr("rooms_private_heading", undefined, "Private rooms") : tr("rooms_public", undefined, "Public rooms")}
           </h3>
           {ago != null && (
             <p className={`text-xs ${muted}`} data-testid={`${testId}-updated`}>

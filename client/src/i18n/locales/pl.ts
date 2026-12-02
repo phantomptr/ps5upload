@@ -10554,7 +10554,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "rooms_none_explain": "Do prywatnych pokojów potrzebny jest kod gospodarza. Ta lista odświeża się sama.",
 "rooms_tab_public": "Publiczne",
 "rooms_tab_private": "Prywatne",
-"rooms_private_heading": "Prywatne gry",
+"rooms_private_heading": "Prywatne pokoje",
 "rooms_private_games_one": "1 prywatna gra trwa teraz",
 "rooms_private_games": "Prywatne gry trwające teraz: {n}",
 "rooms_private_players_one": "1 gracz",

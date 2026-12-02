@@ -248,7 +248,10 @@ namespace play::ui
     X(grp_private, "Private rooms") \
     X(tab_public, "Public") \
     X(tab_private, "Private") \
-    X(priv_count, "%d private games running now · %d players") \
+    X(priv_games_one, "1 private game running now") \
+    X(priv_games, "%d private games running now") \
+    X(priv_players_one, "1 player") \
+    X(priv_players, "%d players") \
     X(priv_note, "Private rooms need the host's code to join.") \
     X(priv_none, "No private games right now.") \
     X(card_ask, "Ask to join") \

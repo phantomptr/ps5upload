@@ -10319,7 +10319,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "rooms_none_explain": "Phòng riêng cần mã của chủ phòng. Danh sách này tự cập nhật.",
 "rooms_tab_public": "Công khai",
 "rooms_tab_private": "Riêng tư",
-"rooms_private_heading": "Trò chơi riêng tư",
+"rooms_private_heading": "Phòng riêng",
 "rooms_private_games_one": "1 trò chơi riêng tư đang diễn ra",
 "rooms_private_games": "{n} trò chơi riêng tư đang diễn ra",
 "rooms_private_players_one": "1 người chơi",

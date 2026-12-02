@@ -10317,7 +10317,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "rooms_none_explain": "الغرف الخاصة تحتاج إلى رمز المضيف. تتحدّث هذه القائمة من تلقاء نفسها.",
 "rooms_tab_public": "عامة",
 "rooms_tab_private": "خاصة",
-"rooms_private_heading": "ألعاب خاصة",
+"rooms_private_heading": "غرف خاصة",
 "rooms_private_games_one": "لعبة خاصة واحدة جارية الآن",
 "rooms_private_games": "{n} ألعاب خاصة جارية الآن",
 "rooms_private_players_one": "لاعب واحد",

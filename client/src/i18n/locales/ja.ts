@@ -10336,7 +10336,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "rooms_none_explain": "プライベートルームにはホストのコードが必要です。この一覧は自動で更新されます。",
 "rooms_tab_public": "公開",
 "rooms_tab_private": "プライベート",
-"rooms_private_heading": "プライベートのゲーム",
+"rooms_private_heading": "プライベートルーム",
 "rooms_private_games_one": "現在 1 件のプライベートゲームが進行中",
 "rooms_private_games": "現在 {n} 件のプライベートゲームが進行中",
 "rooms_private_players_one": "1 人のプレイヤー",

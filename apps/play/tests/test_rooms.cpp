@@ -266,6 +266,22 @@ void test_rooms_tabs()
     rooms::private_counts(none, &nr, &np);
     CHECK(nr == 0 && np == 0);
 
+    // the count line: the one forms at 1, the many forms otherwise (never "1 private games")
+    {
+        char line[200];
+        const auto say = [&](int r, int p, const char *want) {
+            rooms::private_count_line(line, sizeof line, r, p, "1 private game running now", "%d private games running now",
+                                      "1 player", "%d players");
+            return !std::strcmp(line, want);
+        };
+        CHECK(say(1, 1, "1 private game running now · 1 player"));
+        CHECK(say(2, 2, "2 private games running now · 2 players"));
+        CHECK(say(1, 3, "1 private game running now · 3 players"));
+        CHECK(say(0, 0, "0 private games running now · 0 players"));
+        char tiny[8];
+        CHECK(rooms::private_count_line(tiny, sizeof tiny, 2, 2, "a", "%d b", "c", "%d d") == 0);
+    }
+
     // "Filters on (N)": each filter that differs from a fresh one counts once
     rooms::Filter c;
     CHECK(c.count() == 0 && !c.any());

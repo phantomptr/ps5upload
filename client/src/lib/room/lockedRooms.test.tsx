@@ -106,6 +106,8 @@ describe("the Public and Private tabs", () => {
   it("say it in one line, one and many", () => {
     expect(privateSummaryText(tr, { rooms: 3, players: 7 })).toBe("3 private games running now · 7 players");
     expect(privateSummaryText(tr, { rooms: 1, players: 1 })).toBe("1 private game running now · 1 player");
+    expect(privateSummaryText(tr, { rooms: 2, players: 2 })).toBe("2 private games running now · 2 players");
+    expect(privateSummaryText(tr, { rooms: 1, players: 2 })).toBe("1 private game running now · 2 players");
     expect(privateSummaryText(tr, { rooms: 0, players: 0 })).toBe("0 private games running now · 0 players");
   });
 

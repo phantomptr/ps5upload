@@ -1320,7 +1320,8 @@ void App::draw_rooms(Canvas &c) noexcept
                 ent[ne++] = Entry{Entry::message, 0, 90, tr(S::priv_none)};
             else
             {
-                std::snprintf(count_line, sizeof count_line, tr(S::priv_count), nr, np);
+                rooms::private_count_line(count_line, sizeof count_line, nr, np, tr(S::priv_games_one), tr(S::priv_games),
+                                          tr(S::priv_players_one), tr(S::priv_players));
                 ent[ne++] = Entry{Entry::message, 0, 56, count_line};
             }
         }

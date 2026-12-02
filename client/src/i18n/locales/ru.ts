@@ -10271,7 +10271,7 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "rooms_none_explain": "Для приватных комнат нужен код хоста. Этот список обновляется сам.",
 "rooms_tab_public": "Открытые",
 "rooms_tab_private": "Закрытые",
-"rooms_private_heading": "Закрытые игры",
+"rooms_private_heading": "Приватные комнаты",
 "rooms_private_games_one": "Сейчас идёт 1 закрытая игра",
 "rooms_private_games": "Закрытых игр сейчас: {n}",
 "rooms_private_players_one": "1 игрок",

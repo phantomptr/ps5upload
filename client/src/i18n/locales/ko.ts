@@ -10334,7 +10334,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "rooms_none_explain": "비공개 룸은 호스트의 코드가 필요합니다. 이 목록은 자동으로 새로 고쳐집니다.",
 "rooms_tab_public": "공개",
 "rooms_tab_private": "비공개",
-"rooms_private_heading": "비공개 게임",
+"rooms_private_heading": "비공개 룸",
 "rooms_private_games_one": "지금 비공개 게임 1개 진행 중",
 "rooms_private_games": "지금 비공개 게임 {n}개 진행 중",
 "rooms_private_players_one": "플레이어 1명",

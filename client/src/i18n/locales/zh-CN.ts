@@ -10288,7 +10288,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "rooms_none_explain": "私人房间需要房主的代码。此列表会自动更新。",
 "rooms_tab_public": "公开",
 "rooms_tab_private": "私人",
-"rooms_private_heading": "私人游戏",
+"rooms_private_heading": "私人房间",
 "rooms_private_games_one": "现在有 1 场私人游戏在进行",
 "rooms_private_games": "现在有 {n} 场私人游戏在进行",
 "rooms_private_players_one": "1 名玩家",

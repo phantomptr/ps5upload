@@ -10271,7 +10271,7 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "rooms_none_explain": "Las salas privadas necesitan el código del anfitrión. Esta lista se actualiza sola.",
 "rooms_tab_public": "Públicas",
 "rooms_tab_private": "Privadas",
-"rooms_private_heading": "Partidas privadas",
+"rooms_private_heading": "Salas privadas",
 "rooms_private_games_one": "1 partida privada en curso ahora",
 "rooms_private_games": "{n} partidas privadas en curso ahora",
 "rooms_private_players_one": "1 jugador",

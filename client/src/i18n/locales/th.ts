@@ -10324,7 +10324,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "rooms_none_explain": "ห้องส่วนตัวต้องใช้รหัสจากโฮสต์ รายการนี้อัปเดตเอง",
 "rooms_tab_public": "สาธารณะ",
 "rooms_tab_private": "ส่วนตัว",
-"rooms_private_heading": "เกมส่วนตัว",
+"rooms_private_heading": "ห้องส่วนตัว",
 "rooms_private_games_one": "มีเกมส่วนตัว 1 เกมกำลังเล่นอยู่",
 "rooms_private_games": "มีเกมส่วนตัว {n} เกมกำลังเล่นอยู่",
 "rooms_private_players_one": "ผู้เล่น 1 คน",

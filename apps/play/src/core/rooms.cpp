@@ -457,6 +457,22 @@ void private_counts(const List &l, int *rooms, int *players) noexcept
     *players = p;
 }
 
+std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
+                               const char *games, const char *players_one, const char *players_many) noexcept
+{
+    char g[160] = {}, p[96] = {};
+    if (rooms == 1)
+        std::snprintf(g, sizeof g, "%s", games_one);
+    else
+        std::snprintf(g, sizeof g, games, rooms);
+    if (players == 1)
+        std::snprintf(p, sizeof p, "%s", players_one);
+    else
+        std::snprintf(p, sizeof p, players_many, players);
+    const int n = std::snprintf(out, cap, "%s · %s", g, p);
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept
 {
     for (int i = 0; i < n; ++i)

@@ -10609,7 +10609,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "rooms_none_explain": "A privát szobákhoz a házigazda kódja kell. Ez a lista magától frissül.",
 "rooms_tab_public": "Nyilvános",
 "rooms_tab_private": "Privát",
-"rooms_private_heading": "Privát játékok",
+"rooms_private_heading": "Privát szobák",
 "rooms_private_games_one": "Most 1 privát játék fut",
 "rooms_private_games": "Most {n} privát játék fut",
 "rooms_private_players_one": "1 játékos",

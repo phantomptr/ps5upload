@@ -10331,7 +10331,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "rooms_none_explain": "निजी रूम के लिए होस्ट का कोड चाहिए। यह सूची अपने आप अपडेट होती है।",
 "rooms_tab_public": "सार्वजनिक",
 "rooms_tab_private": "निजी",
-"rooms_private_heading": "निजी गेम",
+"rooms_private_heading": "निजी रूम",
 "rooms_private_games_one": "अभी 1 निजी गेम चल रहा है",
 "rooms_private_games": "अभी {n} निजी गेम चल रहे हैं",
 "rooms_private_players_one": "1 खिलाड़ी",

@@ -176,6 +176,10 @@ bool passes(const Card &c, const Filter &f) noexcept;
 // The Private tab's line: how many private games are running and how many play in them. The
 // hub's totals when it said them, else counted from the locked cards this list has.
 void private_counts(const List &l, int *rooms, int *players) noexcept;
+// The Private tab's line, "<games> · <players>": each count in its one form (no %d) when it is 1,
+// else its many form (one %d). Returns the length written (0: did not fit).
+std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
+                               const char *games, const char *players_one, const char *players_many) noexcept;
 // This locked card is the room of a friend already shown in full (its `lid`).
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept;
 // Public cards only are sorted; the other groups keep their order (friends first, never paged away).

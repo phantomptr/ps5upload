@@ -10331,7 +10331,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "rooms_none_explain": "Private Räume brauchen den Code des Hosts. Diese Liste aktualisiert sich von selbst.",
 "rooms_tab_public": "Öffentlich",
 "rooms_tab_private": "Privat",
-"rooms_private_heading": "Private Spiele",
+"rooms_private_heading": "Private Räume",
 "rooms_private_games_one": "1 privates Spiel läuft gerade",
 "rooms_private_games": "{n} private Spiele laufen gerade",
 "rooms_private_players_one": "1 Spieler",

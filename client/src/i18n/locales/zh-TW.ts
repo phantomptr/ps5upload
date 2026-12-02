@@ -10282,7 +10282,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "rooms_none_explain": "私人房間需要房主的代碼。此列表會自動更新。",
 "rooms_tab_public": "公開",
 "rooms_tab_private": "私人",
-"rooms_private_heading": "私人遊戲",
+"rooms_private_heading": "私人房間",
 "rooms_private_games_one": "現在有 1 場私人遊戲在進行",
 "rooms_private_games": "現在有 {n} 場私人遊戲在進行",
 "rooms_private_players_one": "1 名玩家",

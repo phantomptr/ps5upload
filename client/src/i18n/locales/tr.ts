@@ -10324,7 +10324,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "rooms_none_explain": "Özel odalar için ev sahibinin kodu gerekir. Bu liste kendiliğinden güncellenir.",
 "rooms_tab_public": "Herkese açık",
 "rooms_tab_private": "Özel",
-"rooms_private_heading": "Özel oyunlar",
+"rooms_private_heading": "Özel odalar",
 "rooms_private_games_one": "Şu an 1 özel oyun sürüyor",
 "rooms_private_games": "Şu an {n} özel oyun sürüyor",
 "rooms_private_players_one": "1 oyuncu",

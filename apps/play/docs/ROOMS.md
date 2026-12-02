@@ -32,8 +32,8 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
     second fetches its Details (a public card only after the notice): the host engine's preview,
     and for a game nearby a real round trip (5 checks on `/api/join/probe`). Measured values never
     re-sort the card under the cursor.
-  - **Private**: "Private rooms need the host's code to join." beside Enter a code, then "N
-    private games running now · M players" (the hub's `private` totals for `locked=1&only=locked`;
+  - **Private** (heading "Private rooms"): "Private rooms need the host's code to join." beside Enter a code, then "N
+    private games running now · M players", "1 private game running now · 1 player" at one (the hub's `private` totals for `locked=1&only=locked`;
     a hub from before the tabs ignores `only` and sends public rooms too: those are left out and
     the line counts the locked cards there are), then the locked cards (rooms::Locked) greyed with
     a padlock: the game when the hub knows it, players, how long it has been open. A locked card

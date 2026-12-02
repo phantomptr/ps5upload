@@ -10595,7 +10595,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "rooms_none_explain": "اتاق‌های خصوصی به کد میزبان نیاز دارند. این فهرست خودش به‌روز می‌شود.",
 "rooms_tab_public": "عمومی",
 "rooms_tab_private": "خصوصی",
-"rooms_private_heading": "بازی‌های خصوصی",
+"rooms_private_heading": "اتاق‌های خصوصی",
 "rooms_private_games_one": "۱ بازی خصوصی هم‌اکنون در جریان است",
 "rooms_private_games": "{n} بازی خصوصی هم‌اکنون در جریان است",
 "rooms_private_players_one": "۱ بازیکن",

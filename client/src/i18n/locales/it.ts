@@ -10271,7 +10271,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "rooms_none_explain": "Le stanze private richiedono il codice dell'host. Questo elenco si aggiorna da solo.",
 "rooms_tab_public": "Pubbliche",
 "rooms_tab_private": "Private",
-"rooms_private_heading": "Partite private",
+"rooms_private_heading": "Stanze private",
 "rooms_private_games_one": "1 partita privata in corso ora",
 "rooms_private_games": "{n} partite private in corso ora",
 "rooms_private_players_one": "1 giocatore",

@@ -10317,7 +10317,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "rooms_none_explain": "প্রাইভেট রুমে ঢুকতে হোস্টের কোড লাগে। এই তালিকা নিজে থেকেই আপডেট হয়।",
 "rooms_tab_public": "পাবলিক",
 "rooms_tab_private": "প্রাইভেট",
-"rooms_private_heading": "প্রাইভেট গেম",
+"rooms_private_heading": "প্রাইভেট রুম",
 "rooms_private_games_one": "এখন ১টি প্রাইভেট গেম চলছে",
 "rooms_private_games": "এখন {n}টি প্রাইভেট গেম চলছে",
 "rooms_private_players_one": "১ জন খেলোয়াড়",
