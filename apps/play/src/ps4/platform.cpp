@@ -1,7 +1,8 @@
-// PS5Upload Play - PS4 feasibility spike (docs/PS4_SPIKE.md): platform.hpp with nothing behind
-// it. No picture, sound, controller or microphone: each part logs once and does nothing, which
-// is enough to link the portable code (core, net, ui, app) into a PS4 ELF. The real layer
-// (Videodec2 H.264, sceVideoOut, sceAudioOut, scePad) is the next step.
+// PS5Upload Play - PS4 feasibility spike (docs/PS4_SPIKE.md): platform.hpp for the PS4. Real:
+// the screen (display.cpp, sceVideoOut), the controller for the menus (pad.cpp, scePad), the
+// signed-in user and the system language. Stubbed (each logs once and does nothing): the game
+// picture (no H.264 decoder yet), sound, the microphone and room voice, streaming the pad to a
+// host, more controllers.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../app/app.hpp"
 #include "../app/log.hpp"
@@ -9,16 +10,13 @@
 #include "../core/files.hpp"
 #include "../net/net.hpp"
 #include "../ui/canvas.hpp"
+#include "sys4.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-extern "C" int sceKernelUsleep(unsigned us);
-extern "C" int sceSystemServiceHideSplashScreen();
-extern "C" int sceSystemServiceLoadExec(const char *path, const char *const *argv);
 
 using namespace play;
 
@@ -52,6 +50,8 @@ class NullSinks final : public GuestSinks
 };
 NullSinks null_sinks;
 std::uint8_t *msg_buf[2];
+std::int32_t user_id = -1;
+char user_name_buf[32];
 
 std::uint8_t *load_asset(const char *path, std::size_t *len) noexcept
 {
@@ -84,8 +84,12 @@ namespace play::platform
 {
 Input input() noexcept
 {
-    STUB_ONCE("pad input");
-    return {};
+    const ps4::pad::State s = ps4::pad::take();
+    Input in;
+    in.held = s.held;
+    in.pressed = s.pressed;
+    in.in_front = s.in_front;
+    return in;
 }
 void stream_pad(Guest *) noexcept { STUB_ONCE("stream_pad"); }
 Chords chords() noexcept { return {}; }
@@ -113,13 +117,13 @@ std::uint8_t *seat_buffer(int place, std::size_t *cap) noexcept
     return b[(place < 0 ? 0 : place) % 3];
 }
 bool video_showing() noexcept { return false; }
-void present(const std::uint32_t *) noexcept { STUB_ONCE("present (no video out)"); }
+void present(const std::uint32_t *ui) noexcept { ps4::display::present(ui); }
 void overlay(const std::uint32_t *, int, int) noexcept {}
 void blip(Blip) noexcept { STUB_ONCE("blip (no audio out)"); }
 void music(bool, int) noexcept {}
 void sounds(bool) noexcept {}
 void power_tick() noexcept {}
-const char *user_name() noexcept { return ""; }
+const char *user_name() noexcept { return user_name_buf; }
 long read_file(const char *path, void *buf, std::size_t cap) noexcept
 {
     const int fd = open(path, O_RDONLY);
@@ -140,7 +144,11 @@ const std::uint8_t *asset(const char *name, std::size_t *len) noexcept
     std::snprintf(path, sizeof path, "/app0/assets/%s", name);
     return load_asset(path, len);
 }
-int system_language() noexcept { return -1; }
+int system_language() noexcept
+{
+    int v = -1;
+    return sceSystemServiceParamGetInt(1 /* SCE_SYSTEM_SERVICE_PARAM_ID_LANG */, &v) == 0 ? v : -1;
+}
 void exit_app() noexcept
 {
     log("app: exit");
@@ -178,11 +186,19 @@ int main()
         ui::image_from_rgba(d, n, bg);
     if (std::uint8_t *d = load_asset("/app0/assets/logo.rgba", &n))
         ui::image_from_rgba(d, n, logo);
+    sceUserServiceInitialize(nullptr);
+    sceUserServiceGetInitialUser(&user_id);
+    if (sceUserServiceGetUserName(user_id, user_name_buf, sizeof user_name_buf) != 0)
+        user_name_buf[0] = 0;
+    log("user: %#x", user_id);
+    if (!ps4::display::open())
+        log("display: did not open; nothing will show");
+    ps4::pad::open(user_id);
     net::init();
     static App app(PLAY_VERSION, bg, logo);
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
-    sceSystemServiceHideSplashScreen();
+    log("splash: hide %#x", sceSystemServiceHideSplashScreen());
     for (;;)
     {
         app.frame(net::now_us(), ui_px, layer);

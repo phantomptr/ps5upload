@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PS5Upload Play - PS4 feasibility spike (docs/PS4_SPIKE.md): compiles the portable code
 # (core, net, ui, app) plus libopus, BearSSL and qrcodegen for the PS4 (x86_64, Jaguar = btver2)
-# with the OpenOrbis PS4 Toolchain, links an ELF against src/ps4/platform_stub.cpp, and (stage
+# with the OpenOrbis PS4 Toolchain, links an ELF with the minimal src/ps4 platform layer, and (stage
 # `pkg`) makes an fself and an fPKG with OpenOrbis's tools.
 #   tools/ps4-spike.sh compile   (clang-18 + lld-18; the play build image has both)
 #   tools/ps4-spike.sh pkg       (x86_64 Linux: create-fself, create-gp4, PkgTool.Core)
@@ -16,35 +16,47 @@ out=${PS4_OUT:?set PS4_OUT}
 stage=${1:-compile}
 mkdir -p "$out/obj" "$out/logs" "$out/deps"
 
-title_id=PSUP00001
-content_id=IV0000-PSUP00001_00-PS5UPLOADPLAY000
+# A test build only: its own title id, beside the PS5 app (FAKE99261).
+title_id=FAKE99262
+content_id=IV0000-FAKE99262_00-PS5UPLOADPLAYPS4
+title='PS5Upload Play (PS4 test)'
+app_ver=00.01
 paid=0x3800000000000011
 
 if [[ $stage == pkg ]]; then
     set -e
     tb="$tc/bin/linux"
     pk="$out/pkg"
-    rm -rf "$pk" && mkdir -p "$pk/sce_sys/about" "$pk/assets"
+    assets="$root/build/assets" # from the PS5 build (make -C apps/play app): font, art, translations
+    [[ -f $assets/font.bin ]] || { echo "build the PS5 app first (make -C apps/play app) for build/assets"; exit 2; }
+    rm -rf "$pk" && mkdir -p "$pk/sce_sys/about" "$pk/sce_module" "$pk/assets/i18n"
     "$tb/create-fself" -in="$out/play.elf" -out="$out/play.oelf" --eboot "$pk/eboot.bin" --paid "$paid"
-    # The sample's about/right.sprx and a placeholder icon (the toolchain's hello_world one).
-    cp "$tc/samples/hello_world/sce_sys/about/right.sprx" "$pk/sce_sys/about/"
-    cp "$tc/samples/hello_world/sce_sys/icon0.png" "$pk/sce_sys/"
+    # The toolchain samples' about/right.sprx and sce_module (libc.prx, libSceFios2.prx).
+    cp "$tc/samples/graphics/sce_sys/about/right.sprx" "$pk/sce_sys/about/"
+    cp "$tc/samples/graphics/sce_module/"*.prx "$pk/sce_module/"
+    cp "$assets/icon0.png" "$pk/sce_sys/"
+    cp "$assets/font.bin" "$assets/ui-bg.rgba" "$assets/logo.rgba" "$pk/assets/"
+    cp "$assets/i18n/"*.bin "$pk/assets/i18n/"
+    cp "$root/../../client/src/data/supporters.json" "$pk/assets/"
     cd "$pk"
     sfo=sce_sys/param.sfo
     export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
     "$tb/PkgTool.Core" sfo_new $sfo
     "$tb/PkgTool.Core" sfo_setentry $sfo APP_TYPE --type Integer --maxsize 4 --value 1
-    "$tb/PkgTool.Core" sfo_setentry $sfo APP_VER --type Utf8 --maxsize 8 --value '01.00'
+    "$tb/PkgTool.Core" sfo_setentry $sfo APP_VER --type Utf8 --maxsize 8 --value "$app_ver"
     "$tb/PkgTool.Core" sfo_setentry $sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
     "$tb/PkgTool.Core" sfo_setentry $sfo CATEGORY --type Utf8 --maxsize 4 --value 'gd'
     "$tb/PkgTool.Core" sfo_setentry $sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$content_id"
     "$tb/PkgTool.Core" sfo_setentry $sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
     "$tb/PkgTool.Core" sfo_setentry $sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-    "$tb/PkgTool.Core" sfo_setentry $sfo TITLE --type Utf8 --maxsize 128 --value 'PS5Upload Play (PS4 spike)'
+    "$tb/PkgTool.Core" sfo_setentry $sfo TITLE --type Utf8 --maxsize 128 --value "$title"
     "$tb/PkgTool.Core" sfo_setentry $sfo TITLE_ID --type Utf8 --maxsize 12 --value "$title_id"
-    "$tb/PkgTool.Core" sfo_setentry $sfo VERSION --type Utf8 --maxsize 8 --value '01.00'
-    "$tb/create-gp4" -out pkg.gp4 --content-id="$content_id" \
-        --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png"
+    "$tb/PkgTool.Core" sfo_setentry $sfo VERSION --type Utf8 --maxsize 8 --value "$app_ver"
+    files=$(find eboot.bin sce_sys sce_module assets -type f | LC_ALL=C sort | tr '\n' ' ')
+    "$tb/create-gp4" -out pkg.gp4 --content-id="$content_id" --files "$files"
+    # create-gp4 writes a fixed folder tree (assets/{audio,fonts,images,misc,videos}): add i18n.
+    sed 's|<dir targ_name="audio" />|<dir targ_name="audio" /><dir targ_name="i18n" />|' pkg.gp4 >pkg.gp4.new
+    mv pkg.gp4.new pkg.gp4
     "$tb/PkgTool.Core" pkg_build pkg.gp4 "$out"
     ls -l "$out"/*.pkg
     exit 0
@@ -63,7 +75,7 @@ cxx_inc=(-isystem "$tc/include/c++/v1")
 # The PS5 build's flags, less -mavx2 -mfma (Jaguar has AVX and F16C only) and -Werror (warnings
 # are counted instead).
 common=(-O2 -Wall -Wextra -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti
-        -fno-threadsafe-statics -fno-math-errno -DPLAY_PS4 '-DPLAY_VERSION="ps4-spike"')
+        -fno-threadsafe-statics -fno-math-errno -DPLAY_PS4 '-DPLAY_VERSION="ps4-test-0.1"')
 
 results="$out/results.txt"
 : >"$results"
@@ -150,6 +162,7 @@ fi
 "$ld" -m elf_x86_64 -pie --script "$tc/link.x" --eh-frame-hdr --gc-sections -o "$out/play.elf" \
     "$tc/lib/crt1.o" "${objs[@]}" "$out/libopus.a" "$out/libbearssl.a" -L"$tc/lib" \
     -lc++ -lc++abi -lc -lkernel -lSceNet -lSceSysmodule -lSceUserService -lSceSystemService \
+    -lSceVideoOut -lScePad \
     >"$out/logs/link.log" 2>&1
 rc=$?
 cat "$out/logs/link.log"
