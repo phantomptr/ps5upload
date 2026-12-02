@@ -191,9 +191,13 @@ describe("On your PS5 detection", () => {
   });
 
   it("names a merged card by what its entries' names share", () => {
-    expect(mergedName(["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor — fpkg-optimized)"], "kstuff.elf")).toEqual({
+    expect(mergedName(["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor)"], "kstuff.elf")).toEqual({
       name: "kstuff-lite",
       variants: ["EchoStretch", "drakmor"],
+    });
+    expect(mergedName(["tool (alice — a note)", "tool (bob)"], "tool.elf")).toEqual({
+      name: "tool",
+      variants: ["alice", "bob"],
     });
     expect(mergedName(["kstuff", "kstuff-lite"], "kstuff.elf")).toEqual({
       name: "kstuff",
@@ -201,7 +205,7 @@ describe("On your PS5 detection", () => {
     });
     const catalog = [
       info("kstuff-echostretch", "kstuff-lite (EchoStretch)", null, "/data/kstuff.elf"),
-      info("kstuff-lite-drakmor", "kstuff-lite (drakmor — fpkg-optimized)", null, "/data/kstuff.elf"),
+      info("kstuff-lite-drakmor", "kstuff-lite (drakmor)", null, "/data/kstuff.elf"),
     ];
     const cards = detectHubCards({ entries: hubEntries(catalog), processes: [proc(128, "kstuff.elf")], markers: new Set() });
     expect(cards.map((c) => [c.id, c.name, c.variants])).toEqual([
@@ -215,7 +219,7 @@ describe("On your PS5 detection", () => {
         "kstuff-echostretch",
         "kstuff",
         ["kstuff-echostretch", "kstuff-lite-drakmor", "kstuff-ng"],
-        ["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor — fpkg-optimized)", "kstuff-ng (EchoStretch)"],
+        ["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor)", "kstuff-ng (EchoStretch)"],
       ],
     ]);
   });
