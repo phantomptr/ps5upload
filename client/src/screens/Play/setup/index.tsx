@@ -352,6 +352,15 @@ export default function PlaySetupScreen() {
       // Needs no helper, so it is there whatever the steps above say.
       always: s.profileId ? (
         <div className="space-y-2">
+          {s.stalePairing && (
+            <p className="text-xs text-[var(--color-warn)]" data-testid="play-setup-pair-stale">
+              {tr(
+                "play_setup_pair_stale",
+                undefined,
+                "This PS5 doesn't recognise the saved pairing any more. Press Pair to pair again.",
+              )}
+            </p>
+          )}
           <PairedUsers profileId={s.profileId} />
           {/* The refusal's text names a user the PS5 removed after an ID change (#971): the step
               where that shows, one press away. */}

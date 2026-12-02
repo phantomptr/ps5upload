@@ -3765,6 +3765,17 @@ account ID and the account's active state; removing the user is the console's ow
 tells you when it sees this: Accounts and Play › Set up show a note when a user it set an ID for
 is no longer on the PS5, and say so when the PS5 did not keep the ID.
 
+**Q: Play says "This PS5 doesn't recognise this pairing any more" (HTTP 403 / 80108b26).**
+The PS5 forgot this app's pairing, but the app still has it saved. This happens after resetting
+the console (or restoring it), and after removing paired devices on the PS5 (Settings › System ›
+Remote Play). Devices paired after that can still work, so nothing is wrong with the PS5 itself.
+
+Press **Pair again** under the message: it opens **Play › Set up** for that console with the old
+pairing marked as no longer working, and the pair step opens. Turn Remote Play on again if the
+reset switched it off (the earlier steps say so), press **Pair** (or pair with the PIN shown on
+the PS5), then press Start. The app never deletes the saved keys by itself: a new pairing for the
+same PS5 user replaces them, and **Forget** under the pair step removes an old one.
+
 **Q: After signing in from Accounts, the PS5 asks to "Temporarily Disable PS5 Console
 Restrictions" before games open.**
 np-fake-signin copies a template account's PlayStation Network settings onto yours, among them a

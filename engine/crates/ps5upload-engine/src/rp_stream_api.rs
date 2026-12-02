@@ -2260,6 +2260,17 @@ fn slot_held_value(
     })
 }
 
+/// Session-init refusal reasons that mean the console does not recognise this app's
+/// registration: 80108b26 (seen after a PS5 reset, #1009) and 80108b02 (the registered
+/// account is not known to the console).
+const PAIRING_UNKNOWN_REASONS: [&str; 2] = ["80108b26", "80108b02"];
+
+/// The console refused session init because it no longer recognises the saved pairing.
+fn pairing_unknown(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("session init refused") && PAIRING_UNKNOWN_REASONS.iter().any(|r| t.contains(r))
+}
+
 /// An error as the player shows it: a stable `code` to pick the plain-English
 /// message from, plus the raw text for the details line.
 fn error_status(e: &anyhow::Error) -> serde_json::Value {
@@ -2273,7 +2284,10 @@ fn error_status(e: &anyhow::Error) -> serde_json::Value {
         None if text.contains("refused the control session") => ("keys", None),
         // Session init answers 80108b12 while the console's own Remote Play switch is off.
         None if text.contains("80108b12") => ("rp_off", None),
-        // Any other refusal at session init: a code nobody has explained yet (80108b26, …).
+        // The console no longer knows this app's pairing: after a reset, or after its devices
+        // were removed on the PS5 (#1009). The saved keys are kept; the user pairs again.
+        None if pairing_unknown(&text) => ("pairing_unknown", None),
+        // Any other refusal at session init: a code nobody has explained yet.
         None if text.contains("session init refused") => ("refused", None),
         None if text.contains("did not wake") => ("wake_failed", None),
         None if text.contains(PASSCODE_CANCELLED) => ("passcode_cancelled", None),
@@ -4551,8 +4565,23 @@ mod tests {
     fn remote_play_switched_off_has_its_own_code() {
         let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
         assert_eq!(error_status(&e)["code"], "rp_off");
-        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b26");
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b99");
         assert_eq!(error_status(&e)["code"], "refused");
+    }
+
+    #[test]
+    fn a_pairing_the_console_forgot_has_its_own_code() {
+        // #1009: after a PS5 reset, session init answers 403 with 80108b26.
+        for reason in ["80108b26", "80108B26", "80108b02"] {
+            let e = anyhow::anyhow!("session init refused (HTTP 403): {reason}");
+            assert_eq!(error_status(&e)["code"], "pairing_unknown", "{reason}");
+        }
+        // The same numbers outside session init (a pairing attempt) are not this.
+        let e = anyhow::anyhow!("registration failed (HTTP 403): x (reason 80108b02)");
+        assert_ne!(error_status(&e)["code"], "pairing_unknown");
+        // Other refusals stay as they were.
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
+        assert_eq!(error_status(&e)["code"], "rp_off");
     }
 
     #[test]

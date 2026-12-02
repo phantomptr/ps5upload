@@ -35,6 +35,7 @@ import { useTr } from "../../state/lang";
 import { phaseText } from "../../lib/rpPhaseText";
 import { useAndroidPipStore } from "../../lib/androidPip";
 import { useRosterStore } from "../../state/roster";
+import { usePlaySetupMarks } from "../../state/playSetup";
 import { chosenRpUser, rpUsersOf } from "../../lib/rpUsers";
 import { rpUserLabel } from "./setup/PairedUsers";
 import { deviceName, meshFor, othersRemotePlaying, remotePlayPads, useMeshStore } from "../../state/mesh";
@@ -2098,6 +2099,25 @@ export function StreamPanel({
             errorHere.code === "keys" ? (
               <Button size="sm" variant="primary" onClick={() => navigate("/play/setup")} data-testid="rp-err-pair-again">
                 {tr("play_setup_title", undefined, "Set up Play")}
+              </Button>
+            ) : errorHere.code === "pairing_unknown" && profile ? (
+              // The PS5 forgot the pairing (#1009): Set up for this console, with the old pairing
+              // marked stale so the pair step opens. The keys stay until a new pairing replaces them.
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  if (profile.wake_regist_key) {
+                    usePlaySetupMarks.getState().markPairingStale(profile.host, profile.wake_regist_key);
+                  }
+                  if (useRosterStore.getState().active_id !== profile.id) {
+                    useRosterStore.getState().setActive(profile.id);
+                  }
+                  navigate("/play/setup");
+                }}
+                data-testid="rp-err-pairing-unknown"
+              >
+                {tr("rp_err_pairing_unknown_action", undefined, "Pair again")}
               </Button>
             ) : undefined
           }

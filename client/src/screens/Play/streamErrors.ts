@@ -67,6 +67,13 @@ export function streamErrorMessage(tr: Tr, e: StreamError): string {
         undefined,
         "The PS5 did not accept this app's pairing. Pair again: Play › Set up › Pair.",
       );
+    case "pairing_unknown":
+      // The PS5 forgot this app's registration: reset, or devices removed on it (#1009).
+      return tr(
+        "rp_err_pairing_unknown",
+        undefined,
+        "This PS5 doesn't recognise this pairing any more (for example after a reset or after removing devices on the PS5). Pair again: Play › Set up.",
+      );
     case "refused":
       return tr(
         "rp_err_refused",

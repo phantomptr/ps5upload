@@ -43,6 +43,14 @@ describe("streamErrorMessage", () => {
     expect(m).toContain("Restart the PS5");
   });
 
+  it("says the PS5 forgot the pairing and to pair again, not just that it refused (#1009)", () => {
+    const m = streamErrorMessage(tr, { code: "pairing_unknown", detail: "session init refused (HTTP 403): 80108b26" });
+    expect(m).toContain("doesn't recognise this pairing");
+    expect(m).toContain("after a reset");
+    expect(m).toContain("Pair again: Play › Set up.");
+    expect(m).not.toBe(streamErrorMessage(tr, { code: "refused", detail: "" }));
+  });
+
   it("says a passcode start was cancelled or timed out, not that it cannot be done", () => {
     const cancelled = streamErrorMessage(tr, { code: "passcode_cancelled", detail: "" });
     const timeout = streamErrorMessage(tr, { code: "passcode_timeout", detail: "" });

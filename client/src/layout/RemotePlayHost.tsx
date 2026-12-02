@@ -59,7 +59,7 @@ export function RemotePlayHost() {
 
   // Each refusal is kept for a bug report, with what the app knew then (no addresses).
   useEffect(() => {
-    if (error?.code !== "refused") return;
+    if (error?.code !== "refused" && error?.code !== "pairing_unknown") return;
     const host = useRemotePlayStore.getState().target?.host;
     if (!host) return;
     const r = noteRefusal(
