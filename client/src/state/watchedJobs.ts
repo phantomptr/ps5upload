@@ -29,6 +29,8 @@ export interface WatchedJob {
   error: string | null;
   stopRequested: boolean;
   startedAtMs: number;
+  /** The run's task (speed and time left are worked out there), or null when untracked. */
+  taskId?: string | null;
 }
 
 interface WatchedJobStore {
@@ -121,6 +123,7 @@ export async function watchJob(
           consoleId: hostOf(init.host),
           detail: init.detail,
         });
+  if (task) store.put(key, { taskId: task.id });
   const end = () => {
     const job = watchedJob(useWatchedJobStore.getState(), key);
     if (job) hooks.onEnd?.(job);

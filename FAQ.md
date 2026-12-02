@@ -2652,6 +2652,23 @@ cannot reach this computer (Stream fails with a network error: see "Stream & ins
 install from a phone, or when you want to keep packages on the PS5 to reinstall later without the
 computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
 
+**Q: Can I install to the M.2 drive or extended storage instead of internal storage?**
+Yes, but you choose it on the PS5, not in PS5Upload. The PS5 installs every package (Stream &
+install, Upload & install, a link, a package already on the PS5) to the drive set in its own
+settings, and its installer takes no drive from the app, so PS5Upload can't pick one per install.
+On the PS5:
+
+1. Open **Settings › Storage › Installation location**.
+2. Under **PS5 games and apps**, choose console storage or your M.2 SSD.
+3. Under **PS4 games and apps**, choose console storage, your M.2 SSD, or USB extended storage.
+   PS4 and PS5 games are set separately, so check both.
+4. Start the install in PS5Upload.
+
+The install queue says this too: click **Installs to your PS5's Installation location** for the
+steps. It lists the free space on every drive a game can install to, because it can't read
+which one is chosen. Game folders aren't installs: they go to the drive you pick under
+**Destination** in **Upload & Install**.
+
 **Q: Can I Stream & install several packages at once?**
 Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Stream &
 install** with how many packages there are. They install one after another, a game before its
