@@ -30,7 +30,8 @@
  *          "rx_frames","tx_frames","rx_bytes","tx_bytes","rx_drops",
  *          "mtu","large_wanted","large_packets","large_why",
  *          "rx_too_large","rx_csum_chip","rx_csum_soft",
- *          "usb_errors":{"out","in","start","complete","scan"},
+ *          "tuning","rx_mode","rx_kib","rx_buffers","big_buffers","rx_whole","rx_chained","rx_why","mtu_why",
+ *          "usb_errors":{"out","in","start","complete","scan"},"perf":{…}|absent,
  *          "forwards":[{"port","listening","links","bytes"}]}
  * mtu is the adapter interface's (0 until bring-up decided it, then 1500, or 9000 with large
  * packets); large_wanted is what this run was started with, large_packets whether they are in use,

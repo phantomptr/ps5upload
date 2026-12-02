@@ -63,6 +63,11 @@ static struct {
     /* large packets (experimental, off unless turned on): the setting, and what the running
      * daemon was started with (-1: not known, a daemon kept from an earlier helper) */
     int large, large_launched;
+    /* receive tuning (#986, experimental; usbnet_proto.h): the setting, and the words the running
+     * daemon was started with (tune_known 0: not known, a daemon kept from an earlier helper) */
+    struct usbnet_tuning tune;
+    char tune_launched[48];
+    int tune_known;
     /* the outside world */
     int paused, quit, booted;
     /* the bus */
@@ -87,8 +92,13 @@ static struct {
     int d_large_wanted, d_large;
     char large_why[96];
     unsigned long long rx_too_large, rx_csum_chip, rx_csum_soft;
+    /* its receive path (#986): the tuning words it was started with, the mode, the transfer size,
+     * its buffers, the large-frame pool, and why something asked for is not in use */
+    char d_tuning[48], rx_mode[12], rx_why[96], mtu_why[96];
+    unsigned rx_kib, rx_buffers, big_buffers;
+    unsigned long long rx_whole, rx_chained;
     /* where the daemon's last busy stretch spent its time (#986), as it said it; "" without one */
-    char perf[768];
+    char perf[1280];
     int minion_sent;
 } g;
 static pthread_t g_thread;
@@ -122,6 +132,36 @@ static int large_load(void) {
     return usbnet_parse_large(text);
 }
 
+/* Receive tuning: the words in its own file, none when it is missing (usbnet_proto.h). Caller
+ * holds g_mu. */
+static void tuning_load_locked(void) {
+    char text[96] = "";
+    FILE *f = fopen(USBNET_TUNING_PATH, "r");
+    size_t n = 0;
+    if (f) {
+        n = fread(text, 1, sizeof text - 1, f);
+        fclose(f);
+    }
+    text[n] = '\0';
+    (void)usbnet_tuning_parse(text, &g.tune);
+}
+
+/* Caller holds g_mu. The default is no file; anything else is its words, written in place. */
+static int tuning_save_locked(void) {
+    char words[48];
+    int fd, ok, n = usbnet_tuning_words(&g.tune, words, sizeof words);
+    mkdir("/data/ps5upload", 0777);
+    mkdir(USBNET_DIR, 0700);
+    if (n < 0) return -1;
+    if (n == 0) return unlink(USBNET_TUNING_PATH) == 0 || errno == ENOENT ? 0 : -1;
+    words[n++] = '\n';
+    fd = open(USBNET_TUNING_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    ok = write(fd, words, (size_t)n) == n && fsync(fd) == 0;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
 static void settings_load(void) {
     char text[512];
     FILE *f = fopen(USBNET_SETTINGS_PATH, "r");
@@ -141,6 +181,7 @@ static void settings_load(void) {
     memcpy(g.smask, mask, sizeof mask);
     memcpy(g.sgw, gw, sizeof gw);
     g.large = large_load();
+    tuning_load_locked();
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -368,9 +409,10 @@ static void elf_id_make(void) {
     snprintf(g_elf_id, sizeof g_elf_id, "%016llx", h);
 }
 
-/* The key, this build's id, and what this run of the daemon is asked (`large`: large packets). */
-static int write_key_file(int large) {
-    char tmp[] = USBNET_KEY_PATH ".tmp", text[USBNET_KEY_HEX + 40];
+/* The key, this build's id, and what this run of the daemon is asked (`large`: large packets, then
+ * the receive tuning `words`). */
+static int write_key_file(int large, const char *words) {
+    char tmp[] = USBNET_KEY_PATH ".tmp", text[USBNET_KEY_HEX + 128];
     int fd, k;
     if (!g_key[0]) {
         static const char d[] = "0123456789abcdef";
@@ -386,7 +428,9 @@ static int write_key_file(int large) {
     }
     mkdir("/data/ps5upload", 0777);
     mkdir(USBNET_DIR, 0700);
-    k = snprintf(text, sizeof text, "%s\n%s\n%s", g_key, g_elf_id, large ? USBNET_LAUNCH_LARGE "\n" : "");
+    k = snprintf(text, sizeof text, "%s\n%s\n%s%s%s%s", g_key, g_elf_id, large ? USBNET_LAUNCH_LARGE : "", large && words[0] ? " " : "",
+                 words, large || words[0] ? "\n" : "");
+    if (k < 0 || (size_t)k >= sizeof text) return -1;
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return -1;
     (void)fchmod(fd, 0600);
@@ -518,6 +562,7 @@ static int ping(int *pid) {
 
 static void launch(void) {
     int pid = 0, ours, large;
+    char words[48];
     read_key_file();
     ours = ping(&pid);
     if (ours == 1) { /* left by an earlier helper of this build: adopt it */
@@ -526,6 +571,7 @@ static void launch(void) {
         g.alive = 1;
         g.launched_ms = now_ms();
         g.large_launched = -1; /* its status says; the watcher starts it again if that is not the setting */
+        g.tune_known = 0;
         pthread_mutex_unlock(&g_mu);
         fprintf(stderr, "[usbnet] daemon pid %d already running: kept\n", pid);
         return;
@@ -538,8 +584,9 @@ static void launch(void) {
     }
     pthread_mutex_lock(&g_mu);
     large = g.large;
+    if (usbnet_tuning_words(&g.tune, words, sizeof words) < 0) words[0] = '\0';
     pthread_mutex_unlock(&g_mu);
-    if (write_key_file(large) != 0 || send_to_loader() != 0) {
+    if (write_key_file(large, words) != 0 || send_to_loader() != 0) {
         pthread_mutex_lock(&g_mu);
         snprintf(g.error, sizeof g.error, "%s",
                  usbnet_elf_len ? "the console's ELF loader (port 9021) did not take the adapter driver"
@@ -549,10 +596,12 @@ static void launch(void) {
         fprintf(stderr, "[usbnet] daemon not started (loader or key file); trying again in 30 s\n");
         return;
     }
-    fprintf(stderr, "[usbnet] daemon sent to the loader (%u bytes)%s\n", usbnet_elf_len,
-            large ? ", large packets asked for (experimental)" : "");
+    fprintf(stderr, "[usbnet] daemon sent to the loader (%u bytes)%s%s%s\n", usbnet_elf_len,
+            large ? ", large packets asked for (experimental)" : "", words[0] ? ", receive tuning: " : "", words);
     pthread_mutex_lock(&g_mu);
     g.large_launched = large;
+    snprintf(g.tune_launched, sizeof g.tune_launched, "%s", words);
+    g.tune_known = 1;
     g.alive = 1;
     g.answered = 0;
     g.pid_daemon = 0;
@@ -634,6 +683,24 @@ static void note_status(const char *j) {
         g.d_large_wanted = wanted;
         g.d_large = large;
         memcpy(g.large_why, why, sizeof why);
+    }
+    {
+        char mode[sizeof g.rx_mode];
+        unsigned kib = (unsigned)u64_field(j, n, "rx_kib");
+        str_field(j, n, "rx_mode", mode, sizeof mode);
+        /* Once per change, in the helper's log: the receive path the adapter runs. */
+        if (mode[0] && (strcmp(mode, g.rx_mode) || kib != g.rx_kib))
+            fprintf(stderr, "[usbnet] receive: %s, %u KiB transfers, %u buffers, %u large-frame buffers\n", mode, kib,
+                    (unsigned)u64_field(j, n, "rx_buffers"), (unsigned)u64_field(j, n, "big_buffers"));
+        memcpy(g.rx_mode, mode, sizeof mode);
+        str_field(j, n, "tuning", g.d_tuning, sizeof g.d_tuning);
+        str_field(j, n, "rx_why", g.rx_why, sizeof g.rx_why);
+        str_field(j, n, "mtu_why", g.mtu_why, sizeof g.mtu_why);
+        g.rx_kib = kib;
+        g.rx_buffers = (unsigned)u64_field(j, n, "rx_buffers");
+        g.big_buffers = (unsigned)u64_field(j, n, "big_buffers");
+        g.rx_whole = u64_field(j, n, "rx_whole");
+        g.rx_chained = u64_field(j, n, "rx_chained");
     }
     g.rx_too_large = u64_field(j, n, "rx_too_large");
     g.rx_csum_chip = u64_field(j, n, "rx_csum_chip");
@@ -731,7 +798,7 @@ static void *watcher_main(void *unused) {
     (void)unused;
     for (;;) {
         long long t = now_ms();
-        int want, alive, quit, latched, remode;
+        int want, alive, quit, latched, remode, retune;
         if (t >= next_scan) {
             if (scan_bus()) {
                 /* plugged in again: whatever failed before may work now */
@@ -754,12 +821,22 @@ static void *watcher_main(void *unused) {
          * the setting differs from what that daemon was started with, so a daemon cannot be
          * restarted over and over for what it reports. */
         remode = alive && want && g.answered && g.d_large_wanted != g.large && g.large_launched != g.large;
+        /* The same for the receive tuning: a daemon that says other words than the setting's, and
+         * was not just started with the setting's (#986). */
+        {
+            char words[48];
+            if (usbnet_tuning_words(&g.tune, words, sizeof words) < 0) words[0] = '\0';
+            retune = alive && want && g.answered && strcmp(g.d_tuning, words) && (!g.tune_known || strcmp(g.tune_launched, words));
+        }
         pthread_mutex_unlock(&g_mu);
         if (alive && !want) {
             stop_daemon(quit ? "the helper is stopping" : "the feature was turned off, the adapter went away, or rest mode");
             webui_set_extra_addr("");
         } else if (remode) {
             stop_daemon("the large packets setting changed: the adapter starts again");
+            webui_set_extra_addr("");
+        } else if (retune) {
+            stop_daemon("the receive tuning changed: the adapter starts again");
             webui_set_extra_addr("");
         } else if (!alive && want && !latched && t >= g.next_try_ms) {
             launch();
@@ -871,6 +948,15 @@ static int status_json(char *out, size_t cap) {
                                                                                             : "the adapter was started without large packets");
         sj_fmt(&b, ",\"rx_too_large\":%llu,\"rx_csum_chip\":%llu,\"rx_csum_soft\":%llu", live ? g.rx_too_large : 0ULL,
                live ? g.rx_csum_chip : 0ULL, live ? g.rx_csum_soft : 0ULL);
+        /* Receive tuning (#986): the setting, then what the running daemon has (its words, mode,
+         * transfer size, buffers, the large-frame pool and why something is not as asked). */
+        sj_fmt(&b, ",\"tuning\":{\"mtu16k\":%s,\"classic\":%s,\"rx_kib\":%d}", g.tune.huge ? "true" : "false",
+               g.tune.classic ? "true" : "false", g.tune.rx_kib);
+        sj_kv_str(&b, 1, "rx_mode", live ? g.rx_mode : "");
+        sj_fmt(&b, ",\"rx_kib\":%u,\"rx_buffers\":%u,\"big_buffers\":%u,\"rx_whole\":%llu,\"rx_chained\":%llu", live ? g.rx_kib : 0,
+               live ? g.rx_buffers : 0, live ? g.big_buffers : 0, live ? g.rx_whole : 0ULL, live ? g.rx_chained : 0ULL);
+        sj_kv_str(&b, 1, "rx_why", live ? g.rx_why : "");
+        sj_kv_str(&b, 1, "mtu_why", live ? g.mtu_why : "");
         /* Where the last busy stretch's time went, in the daemon's own figures (null: none yet). */
         sj_fmt(&b, ",\"perf\":%s", live && g.perf[0] ? g.perf : "null");
     }
@@ -917,6 +1003,36 @@ int usbnet_call(const char *body, size_t len, char *out, size_t cap) {
         fprintf(stderr, "[usbnet] large packets (experimental) turned %s%s\n", !strcmp(op, "large_on") ? "on" : "off",
                 rc ? " (the setting was not saved)" : "");
         return status_json(out, cap);
+    }
+    /* Receive tuning (#986, experimental): one choice per op, each kept in USBNET_TUNING_PATH;
+     * the watcher starts the adapter again when it differs from what the daemon runs. */
+    {
+        struct usbnet_tuning t;
+        int known = 1;
+        pthread_mutex_lock(&g_mu);
+        t = g.tune;
+        pthread_mutex_unlock(&g_mu);
+        if (!strcmp(op, "mtu_16k")) t.huge = 1;
+        else if (!strcmp(op, "mtu_9000")) t.huge = 0;
+        else if (!strcmp(op, "rx_classic")) t.classic = 1;
+        else if (!strcmp(op, "rx_pipelined")) t.classic = 0;
+        else if (!strcmp(op, "rx_kib_0")) t.rx_kib = 0;
+        else if (!strcmp(op, "rx_kib_64")) t.rx_kib = 64;
+        else if (!strcmp(op, "rx_kib_96")) t.rx_kib = 96;
+        else if (!strcmp(op, "rx_kib_128")) t.rx_kib = 128;
+        else known = 0;
+        if (known) {
+            int rc;
+            char words[48];
+            pthread_mutex_lock(&g_mu);
+            g.tune = t;
+            rc = tuning_save_locked();
+            if (usbnet_tuning_words(&g.tune, words, sizeof words) < 0) words[0] = '\0';
+            pthread_mutex_unlock(&g_mu);
+            fprintf(stderr, "[usbnet] receive tuning (experimental): %s%s\n", words[0] ? words : "the defaults",
+                    rc ? " (the setting was not saved)" : "");
+            return status_json(out, cap);
+        }
     }
     if (!strcmp(op, "address")) {
         char ip[16] = "", mask[16] = "", gw[16] = "";

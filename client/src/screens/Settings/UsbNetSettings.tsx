@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
-import { Badge, Button, Input, Toggle } from "../../components";
+import { Badge, Button, Input, Select, Toggle } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
@@ -65,11 +65,13 @@ export interface UsbNetCardProps {
   onAddress: (opts: UsbNetAddress) => void;
   /** Large packets (experimental) on or off. */
   onLarge: (on: boolean) => void;
+  /** Receive tuning (experimental, #986): one choice. Absent: the choices are not shown. */
+  onTune?: (op: UsbNetOp) => void;
 }
 
 /** Settings › This PS5 › USB Ethernet adapter: what the helper reports, the switch, and a static
  *  address for a network without a DHCP server. */
-export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge }: UsbNetCardProps) {
+export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge, onTune }: UsbNetCardProps) {
   const tr = useTr();
   const [staticOpen, setStaticOpen] = useState(false);
   const [ip, setIp] = useState("");
@@ -302,6 +304,88 @@ export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge
             </p>
           </div>
         )}
+        {st.enabled && st.tuning && onTune && (
+          <div className="grid gap-2" data-testid="usbnet-tuning">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {st.large_packets && (
+                <Select
+                  label={tr("usbnet_mtu_label", undefined, "Large packet size")}
+                  value={st.tuning.mtu16k ? "16k" : "9000"}
+                  disabled={busy}
+                  onChange={(e) => onTune(e.target.value === "16k" ? "mtu_16k" : "mtu_9000")}
+                  block
+                  className="text-xs"
+                  data-testid="usbnet-mtu"
+                >
+                  <option value="9000">9000</option>
+                  <option value="16k">{tr("usbnet_mtu_16k", undefined, "16K (5G and 10G adapters)")}</option>
+                </Select>
+              )}
+              <Select
+                label={tr("usbnet_rx_kib_label", undefined, "USB transfer size")}
+                value={String(st.tuning.rx_kib)}
+                disabled={busy || st.tuning.classic}
+                onChange={(e) => onTune(`rx_kib_${e.target.value}` as UsbNetOp)}
+                block
+                className="text-xs"
+                data-testid="usbnet-rx-kib"
+              >
+                <option value="0">{tr("usbnet_rx_kib_default", undefined, "Adapter default")}</option>
+                {[64, 96, 128].map((n) => (
+                  <option key={n} value={String(n)}>
+                    {tr("usbnet_rx_kib_n", { n }, `${n} KiB`)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <Toggle
+              checked={st.tuning.classic}
+              disabled={busy}
+              onChange={(on) => onTune(on ? "rx_classic" : "rx_pipelined")}
+              label={tr("usbnet_classic_switch", undefined, "Previous receive method")}
+            />
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "usbnet_tuning_help",
+                undefined,
+                "Experimental speed settings for uploads through the adapter. A larger USB transfer size and 16K packets may be faster; 16K packets also need Jumbo Packet set to 16K on your computer and switch. If the adapter becomes unstable, set these back or turn on “Previous receive method”. Each change restarts the adapter's connection.",
+              )}
+            </p>
+            {live && !!st.rx_mode && (
+              <div className="text-xs text-[var(--color-muted)]" data-testid="usbnet-receive">
+                {st.rx_mode === "classic"
+                  ? tr(
+                      "usbnet_receive_classic",
+                      { kib: st.rx_kib ?? 0 },
+                      `Receiving with the previous method, ${st.rx_kib ?? 0} KiB USB transfers`,
+                    )
+                  : tr(
+                      "usbnet_receive_pipelined",
+                      { kib: st.rx_kib ?? 0 },
+                      `Receiving on two threads, ${st.rx_kib ?? 0} KiB USB transfers`,
+                    )}
+              </div>
+            )}
+            {live && (st.rx_why || st.mtu_why) && (
+              <div className="break-words text-xs text-[var(--color-warn)]" data-testid="usbnet-tuning-fallback">
+                {tr(
+                  "usbnet_tuning_fallback",
+                  { err: [st.rx_why, st.mtu_why].filter(Boolean).join("; ") },
+                  `A choice above isn't in use: ${[st.rx_why, st.mtu_why].filter(Boolean).join("; ")}`,
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {live && st.large_active && st.perf?.small_frames === 1 && (
+          <div className="break-words text-xs text-[var(--color-warn)]" data-testid="usbnet-small-frames">
+            {tr(
+              "usbnet_small_frames",
+              { n: Math.round(st.perf.frame_avg ?? 0) },
+              `Your computer is sending small packets (about ${Math.round(st.perf.frame_avg ?? 0)} bytes) through the adapter, so large packets don't help. On the computer, open the network adapter's settings and set Jumbo Packet to 9014 bytes (or 16K). If it already is, turn off Large Send Offload v2 (IPv4) and try again. The FAQ has the steps.`,
+            )}
+          </div>
+        )}
       </>
     );
   }
@@ -386,6 +470,7 @@ export function UsbNetSettings({ host }: { host: string }) {
       onToggle={(on) => void run(on ? "enable" : "disable")}
       onAddress={(opts) => void run("address", opts)}
       onLarge={(on) => void run(on ? "large_on" : "large_off")}
+      onTune={(op) => void run(op)}
     />
   );
 }

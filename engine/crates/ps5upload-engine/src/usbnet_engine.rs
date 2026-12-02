@@ -203,6 +203,9 @@ impl Table {
                     "packets_age_s": st.packets_at.map(|t| now.saturating_duration_since(t).as_secs()),
                     // Where the adapter's last busy stretch spent its time (#986): null before one.
                     "perf": p.and_then(|p| p.perf.clone()),
+                    // The receive path (#986): the tuning setting and what the adapter runs.
+                    "receive": p.and_then(|p| p.receive.clone()),
+                    "small_frames": p.map(un::small_frames),
                 })
             })
             .collect();
@@ -361,6 +364,21 @@ impl Table {
     /// The `usbnet` method's own word on the adapter's packets (the setting and the counters).
     fn packets_read(&self, host: &str, p: Option<un::Packets>, now: Instant) {
         self.with(host, |s| {
+            // The PC sent small frames over a large-packet lane (#986): said once per change, so
+            // the log of a slow upload names the likely cause (its Jumbo Packet setting).
+            let small = p.as_ref().is_some_and(un::small_frames);
+            if small != s.packets.as_ref().is_some_and(un::small_frames) && small {
+                crate::log_at!(
+                    Warn,
+                    "usbnet",
+                    "usbnet: {host}: this PC sends small frames over the adapter although large packets are on (frames of {} bytes on average): set Jumbo Packet on the PC's network adapter",
+                    p.as_ref()
+                        .and_then(|p| p.perf.as_ref())
+                        .and_then(|v| v.get("frame_avg"))
+                        .and_then(Value::as_f64)
+                        .map_or(0, |f| f.round() as u64)
+                );
+            }
             s.packets = p;
             s.packets_at = Some(now);
         });
