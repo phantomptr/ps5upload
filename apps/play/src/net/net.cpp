@@ -19,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
 extern "C" int sceNetInit();
 extern "C" int sceKernelUsleep(unsigned us);
 #endif
@@ -39,7 +39,7 @@ constexpr int kRcvBuf = 512 * 1024;
 
 void set_nonblocking(int fd, bool on) noexcept
 {
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     int v = on ? 1 : 0;
     setsockopt(fd, SOL_SOCKET, PLAY_SO_NBIO, &v, sizeof v);
 #else
@@ -168,7 +168,7 @@ bool send_all(int fd, const void *data, std::size_t len, unsigned timeout_ms) no
 
 void init() noexcept
 {
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     sceNetInit();
 #endif
 }
@@ -183,13 +183,19 @@ std::uint64_t wall_seconds() noexcept
 std::uint64_t now_us() noexcept
 {
     timespec ts{};
+#ifdef PLAY_PS4
+    // OpenOrbis's headers are musl's (Linux clock ids: 1 = monotonic) but clock_gettime is
+    // libkernel's (FreeBSD ids: 1 = CLOCK_VIRTUAL, 4 = CLOCK_MONOTONIC).
+    clock_gettime(4, &ts);
+#else
     clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
     return static_cast<std::uint64_t>(ts.tv_sec) * 1000000u + static_cast<std::uint64_t>(ts.tv_nsec) / 1000;
 }
 
 void sleep_ms(unsigned ms) noexcept
 {
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     sceKernelUsleep(ms * 1000);
 #else
     usleep(ms * 1000);
@@ -224,7 +230,7 @@ bool resolve(const char *addr, std::uint32_t *ip_be) noexcept
         std::memcpy(ip_be, b, 4);
         return true;
     }
-#ifndef PLAY_PS5
+#if !defined(PLAY_PS5) && !defined(PLAY_PS4)
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;

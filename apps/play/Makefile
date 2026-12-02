@@ -6,6 +6,8 @@
 #   make -C apps/play shots     every screen as a picture in build/host-tests/shots (after a build)
 #   make -C apps/play e2e-engine  the app's network code against the REAL engine (Play Rooms:
 #                               knocks, chat, voice, many controllers, the companion); needs cargo
+#   make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/PS4Toolchain [PS4_OUT=build/ps4]
+#                               the PS4 feasibility spike (docs/PS4_SPIKE.md): an ELF and an fPKG
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 HOST_CXX ?= clang++
@@ -41,7 +43,7 @@ RTC_SYS := -ldl -lm
 endif
 HOST_LIBS := $(BR_LIB) $(RTC_LIB) $(RTC_SYS)
 
-.PHONY: all app release test unit e2e e2e-engine shots clean
+.PHONY: all app release test unit e2e e2e-engine shots ps4-spike clean
 
 all: app
 
@@ -122,6 +124,21 @@ $(T)/ui-shot: tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(BR_LIB) 
 shots: $(T)/ui-shot
 	@mkdir -p $(T)/shots
 	$(T)/ui-shot build/assets $(T)/shots $(LANG_CODE)
+
+# PS4 spike (docs/PS4_SPIKE.md): compile and link in the play build image (clang-18/lld-18), then
+# create-fself and PkgTool.Core (x86_64 Linux tools; PkgTool needs libssl1.1, so Ubuntu 20.04).
+PS4_OUT ?= build/ps4
+PS4_MOUNTS = -v "$(abspath ../..):/repo:ro" -v "$(abspath $(OO_PS4_TOOLCHAIN)):/oo:ro" -v "$(abspath $(PS4_OUT)):/out"
+ps4-spike:
+	@test -n "$(OO_PS4_TOOLCHAIN)" || { echo "set OO_PS4_TOOLCHAIN to the unpacked OpenOrbis release"; exit 2; }
+	@mkdir -p $(PS4_OUT)
+	docker image inspect ps5upload-play-build:3 >/dev/null 2>&1 || docker build -t ps5upload-play-build:3 docker
+	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e OO_PS4_TOOLCHAIN=/oo -e PS4_OUT=/out $(PS4_MOUNTS) \
+	    -w /repo/apps/play ps5upload-play-build:3 bash tools/ps4-spike.sh compile
+	docker run --rm --platform linux/amd64 -e HOME=/tmp -e OO_PS4_TOOLCHAIN=/oo -e PS4_OUT=/out $(PS4_MOUNTS) \
+	    -w /repo/apps/play ubuntu:20.04 bash -c "apt-get update -qq >/dev/null && \
+	    apt-get install -y -qq --no-install-recommends libssl1.1 libicu66 >/dev/null && \
+	    bash tools/ps4-spike.sh pkg; rc=\$$?; chown -R $$(id -u):$$(id -g) /out; exit \$$rc"
 
 clean:
 	rm -rf build dist
