@@ -56,17 +56,27 @@
 //!   uninstall). Its data under `/data` stays; here `delete_data` also deletes
 //!   `/data/ps5upload-play` and the download data `/user/download/FAKE99261`.
 //!
+//! **Installed from its package.** The release also has the app as a PS5 package
+//! (`PS5Upload-Play-FAKE99261-<version>.pkg`), installed like any game: `/user/app/FAKE99261/app.pkg` on
+//! a drive. That install is reported as `kind: "pkg"` (its version from
+//! `/user/appmeta/FAKE99261/param.json`, else the package's own header, else app.db), with the
+//! release's package link (`bundled.pkg_url`) for its update, which goes through the package install
+//! route. A folder copy is never laid over it (409 `pkg_installed`). Remove is Sony's uninstall,
+//! which takes a package install off the drive too.
+//!
 //! Also kept: a copy of the app's folder in `/data/ps5upload/play/FAKE99261/` (param.json written
 //! last) with the zip's SHA-256 beside it (`FAKE99261.sha256`), which the console page (Minion)
 //! installs from the same way without a computer.
 //!
 //! Routes:
 //! * `GET /api/play/app/installed?addr=` -> `{title_id, bundled, bundled_missing?, installed,
-//!   running, kept, store: {managed, busy}, action}`; `installed`: `{version, content_version,
-//!   path, registered}`; `action`: `install`, `update`, `none`, `newer_installed`, `unavailable`.
+//!   running, kept, store: {managed, busy}, action}`; `installed`: `{kind: "folder"|"pkg", version,
+//!   content_version, path, registered}`; `bundled.pkg_url`: the release's package of that version;
+//!   `action`: `install`, `update`, `none`, `newer_installed`, `unavailable`.
 //! * `POST /api/play/app/install {addr, mode?: "quick"|"clean", replace?, confirm_store?}`.
 //!   Refusals (409): `store_busy`, `store_managed` (the store's install and the user did not
-//!   confirm replacing it), `busy`, `app_running`, `not_newer` (without `replace`),
+//!   confirm replacing it), `busy`, `app_running`, `not_newer` (without `replace`), `pkg_installed`
+//!   (installed from its package: update that with the newer package),
 //!   `unexpected` (something else in the app's place), `backup_left`, `work_scanned`.
 //! * `POST /api/play/app/remove {addr, delete_data?, confirm_store?}`.
 //! * `POST /api/play/app/open {addr}`.
@@ -100,6 +110,10 @@ pub(crate) const INSTALL_RECORD: &str = "/data/ps5upload/play/install.json";
 pub(crate) const DATA_DIR: &str = "/data/ps5upload-play";
 /// The app's download data (`/download0` inside the app).
 pub(crate) const DOWNLOAD_DIR: &str = "/user/download/FAKE99261";
+/// A package install of the app, below a drive's root (`""` is the internal drive).
+const PKG_REL: &str = "/user/app/FAKE99261/app.pkg";
+/// The console's copy of an installed title's param.json.
+const APPMETA_PARAM: &str = "/user/appmeta/FAKE99261/param.json";
 /// The store app's own state.
 const STORE_ROOT: &str = "/data/prosperostore";
 const STORE_RECEIPT: &str = "/data/prosperostore/receipts/FAKE99261.json";
@@ -651,11 +665,89 @@ fn folder_version(addr: &str, dir: &str) -> anyhow::Result<Option<String>> {
         .map(|(_, cv)| cv))
 }
 
+/// The app installed from its package: where the package file is, and its version when it
+/// could be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PkgInstall {
+    pub path: String,
+    pub content_version: Option<String>,
+}
+
+/// The release's package of a version (`13.000.020` -> `.../v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg`).
+pub(crate) fn pkg_url(content_version: &str) -> String {
+    let v = human_version(content_version);
+    format!(
+        "https://github.com/phantomptr/ps5upload/releases/download/v{v}/PS5Upload-Play-{TITLE_ID}-{v}.pkg"
+    )
+}
+
+/// The version a param.json names, when it is this app's and well formed.
+pub(crate) fn param_version(bytes: &[u8]) -> Option<String> {
+    param_fields(bytes)
+        .filter(|(t, cv)| t == TITLE_ID && is_content_version(cv))
+        .map(|(_, cv)| cv)
+}
+
+/// The version app.db names for the app: the first well-formed one among its rows.
+pub(crate) fn appdb_version(rows: &ps5upload_core::diagnostics::AppInfoRows) -> Option<String> {
+    rows.rows
+        .iter()
+        .map(|r| r.val.trim())
+        .find(|v| is_content_version(v))
+        .map(str::to_string)
+}
+
+/// The installed package's version: the console's copy of its param.json, else the package's
+/// own header, else app.db. None when none of them says.
+fn pkg_version(addr: &str, path: &str) -> Option<String> {
+    if let Some(cv) = read_small(addr, APPMETA_PARAM)
+        .ok()
+        .flatten()
+        .and_then(|b| param_version(&b))
+    {
+        return Some(cv);
+    }
+    let header = ps5upload_pkg::metadata_from_reader(|off, len| {
+        ps5upload_core::fs_ops::fs_read(addr, path, off, len).ok()
+    });
+    if let Some(cv) = header
+        .map(|h| h.app_ver.trim().to_string())
+        .filter(|v| is_content_version(v))
+    {
+        return Some(cv);
+    }
+    ps5upload_core::diagnostics::appinfo_query(
+        addr,
+        TITLE_ID,
+        Some("CONTENT_VERSION,VERSION,APP_VER"),
+    )
+    .ok()
+    .and_then(|rows| appdb_version(&rows))
+}
+
+/// A package install of the app on any drive.
+fn find_pkg(addr: &str) -> anyhow::Result<Option<PkgInstall>> {
+    for root in crate::pkg_install::installed_storage_roots(addr) {
+        let path = format!("{root}{PKG_REL}");
+        if ps5upload_core::fs_ops::fs_exists(addr, &path)? {
+            let content_version = pkg_version(addr, &path);
+            return Ok(Some(PkgInstall {
+                path,
+                content_version,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 /// What is on the console: where the app is (or goes), its version, the store's state.
 #[derive(Debug, Clone)]
 struct Found {
     layout: Layout,
+    /// The folder install's version.
     installed: Option<String>,
+    /// A package install. It wins over a folder: the title is the package's then.
+    pkg: Option<PkgInstall>,
     /// The store's receipt describes this install (its own rule).
     managed: bool,
     /// A store change is in progress (its journal is there).
@@ -685,9 +777,11 @@ fn find(addr: &str) -> anyhow::Result<Found> {
     let managed = receipt
         .as_deref()
         .is_some_and(|r| store_owns(r, &layout.location, installed.as_deref()));
+    let pkg = find_pkg(addr)?;
     Ok(Found {
         layout,
         installed,
+        pkg,
         managed,
         busy,
     })
@@ -882,18 +976,47 @@ fn registered(addr: &str) -> anyhow::Result<bool> {
         .any(|a| a.title_id == TITLE_ID))
 }
 
-fn status_blocking(addr: &str) -> anyhow::Result<Value> {
-    let bundle = bundle_info();
-    let found = find(addr)?;
-    let is_registered = match &found.installed {
-        Some(_) => registered(addr).ok(),
-        None => None,
-    };
-    let running = running(addr).ok().map(|r| r.is_some());
-    let kept = folder_version(addr, KEPT_DIR).unwrap_or(None);
+/// What PS5Upload offers for an install: a package install with no readable version is offered
+/// the update (its package), as a folder install with an unreadable version is.
+fn action_of(bundled: Option<&str>, found: &Found) -> &'static str {
+    match &found.pkg {
+        Some(p) => action_for(bundled, Some(p.content_version.as_deref().unwrap_or(""))),
+        None => action_for(bundled, found.installed.as_deref()),
+    }
+}
+
+/// The status answer from what was read (see the module's Routes).
+fn status_json(
+    bundle: &Result<BundleInfo, String>,
+    found: &Found,
+    registered: Option<bool>,
+    running: Option<bool>,
+    kept: Option<&str>,
+    record: Option<&Value>,
+) -> Value {
     let bundled_cv = bundle.as_ref().ok().map(|b| b.content_version.clone());
-    let action = action_for(bundled_cv.as_deref(), found.installed.as_deref());
-    let record = install_record(addr);
+    let action = action_of(bundled_cv.as_deref(), found);
+    let installed = match (&found.pkg, &found.installed) {
+        (Some(p), _) => Some(json!({
+            "kind": "pkg",
+            "version": p.content_version.as_deref().map(human_version),
+            "content_version": p.content_version,
+            "path": p.path,
+            "registered": registered,
+            "registered_by": Value::Null,
+        })),
+        (None, Some(cv)) => Some(json!({
+            "kind": "folder",
+            "version": human_version(cv),
+            "content_version": cv,
+            "path": found.layout.target,
+            "registered": registered,
+            "registered_by": record
+                .filter(|r| record_version(r).as_deref() == Some(cv.as_str()))
+                .and_then(|r| r.get("registered_by").cloned()),
+        })),
+        (None, None) => None,
+    };
     let mut out = json!({
         "title_id": TITLE_ID,
         "bundled": bundle.as_ref().ok().map(|b| json!({
@@ -902,29 +1025,57 @@ fn status_blocking(addr: &str) -> anyhow::Result<Value> {
             "bytes": b.bytes,
             "files": b.files,
             "sha256": b.sha256,
+            "pkg_url": pkg_url(&b.content_version),
         })),
-        "installed": found.installed.as_ref().map(|cv| json!({
-            "version": human_version(cv),
-            "content_version": cv,
-            "path": found.layout.target,
-            "registered": is_registered,
-            "registered_by": record.as_ref()
-                .filter(|r| record_version(r).as_deref() == Some(cv.as_str()))
-                .and_then(|r| r.get("registered_by").cloned()),
-        })),
+        "installed": installed,
         "running": running,
-        "kept": kept.as_ref().map(|cv| json!({
+        "kept": kept.map(|cv| json!({
             "version": human_version(cv),
             "content_version": cv,
             "path": KEPT_DIR,
         })),
-        "store": StoreState { managed: found.managed, busy: found.busy },
+        "store": StoreState { managed: found.managed && found.pkg.is_none(), busy: found.busy },
         "action": action,
     });
-    if let Err(why) = &bundle {
+    if let Err(why) = bundle {
         out["bundled_missing"] = json!(why);
     }
-    Ok(out)
+    out
+}
+
+fn status_blocking(addr: &str) -> anyhow::Result<Value> {
+    let bundle = bundle_info();
+    let found = find(addr)?;
+    let is_registered = if found.installed.is_some() || found.pkg.is_some() {
+        registered(addr).ok()
+    } else {
+        None
+    };
+    let running = running(addr).ok().map(|r| r.is_some());
+    let kept = folder_version(addr, KEPT_DIR).unwrap_or(None);
+    let record = install_record(addr);
+    Ok(status_json(
+        &bundle,
+        &found,
+        is_registered,
+        running,
+        kept.as_deref(),
+        record.as_ref(),
+    ))
+}
+
+/// A folder copy is never laid over a package install: the title is the package's, and its
+/// update is the newer package.
+fn folder_over_pkg_refusal(found: &Found) -> Option<Refusal> {
+    found.pkg.as_ref().map(|p| {
+        Refusal::conflict(
+            "pkg_installed",
+            format!(
+                "PS5Upload Play on this PS5 was installed from its package ({}); update it with the newer package, not a folder copy",
+                p.path
+            ),
+        )
+    })
 }
 
 pub(crate) async fn installed(
@@ -1087,6 +1238,9 @@ fn install_blocking(
     let (info, files) = bundle_files().map_err(not_included)?;
     let found = find(addr).map_err(Refusal::console)?;
     let l = found.layout.clone();
+    if let Some(r) = folder_over_pkg_refusal(&found) {
+        return Err(r);
+    }
     if found.busy {
         return Err(store_busy());
     }
@@ -1395,9 +1549,10 @@ fn remove_blocking(addr: &str, delete_data: bool, confirm_store: bool) -> Result
     crate::log_at!(
         Info,
         "install",
-        "remove PS5Upload Play from {addr} ({}: {:?}, registered: {was_registered}, delete data: {delete_data})",
+        "remove PS5Upload Play from {addr} ({}: {:?}, package: {:?}, registered: {was_registered}, delete data: {delete_data})",
         l.target,
-        found.installed
+        found.installed,
+        found.pkg
     );
     crate::folder_sizes::changed(addr, &[&l.target, &l.work, KEPT_DIR, DATA_DIR]);
     // The store's uninstall: out of the scanned place in one rename, then deleted.
@@ -1425,7 +1580,9 @@ fn remove_blocking(addr: &str, delete_data: bool, confirm_store: bool) -> Result
     }
     // Then off the home screen (Sony's uninstall), as the store does once the folder is gone.
     let mut unregister = None;
-    if was_registered {
+    // A package install goes with Sony's uninstall too, so it is asked for one even when app.db
+    // did not list the title.
+    if was_registered || found.pkg.is_some() {
         match ps5upload_core::fs_ops::app_unregister_scoped(addr, TITLE_ID, false) {
             Ok(o) => {
                 unregister = Some(json!({
@@ -1434,6 +1591,15 @@ fn remove_blocking(addr: &str, delete_data: bool, confirm_store: bool) -> Result
                 }))
             }
             Err(e) => kept.push(json!({"path": "registration", "error": format!("{e:#}")})),
+        }
+    }
+    if let Some(p) = &found.pkg {
+        match ps5upload_core::fs_ops::fs_exists(addr, &p.path) {
+            Ok(false) => deleted.push(p.path.clone()),
+            Ok(true) => {
+                kept.push(json!({"path": p.path, "error": "the PS5 did not uninstall the package"}))
+            }
+            Err(e) => kept.push(json!({"path": p.path, "error": format!("{e:#}")})),
         }
     }
     let mut extra = vec![KEPT_DIR, KEPT_SHA, INSTALL_RECORD];
@@ -1462,7 +1628,7 @@ fn remove_blocking(addr: &str, delete_data: bool, confirm_store: bool) -> Result
     }
     Ok(json!({
         "ok": kept.is_empty(),
-        "was_installed": found.installed.is_some(),
+        "was_installed": found.installed.is_some() || found.pkg.is_some(),
         "unregistered": was_registered,
         "unregister": unregister,
         "closed_app": closed,
@@ -1790,6 +1956,141 @@ mod tests {
             "newer_installed"
         );
         assert_eq!(action_for(Some("13.000.000"), Some("weird")), "update");
+    }
+
+    fn found(folder: Option<&str>, pkg: Option<PkgInstall>) -> Found {
+        Found {
+            layout: layout(DEFAULT_LOCATION).unwrap(),
+            installed: folder.map(str::to_string),
+            pkg,
+            managed: false,
+            busy: false,
+        }
+    }
+
+    fn bundle(cv: &str) -> Result<BundleInfo, String> {
+        Ok(BundleInfo {
+            content_version: cv.into(),
+            bytes: 1,
+            files: 1,
+            sha256: "00".into(),
+        })
+    }
+
+    fn pkg_at(cv: Option<&str>) -> PkgInstall {
+        PkgInstall {
+            path: "/user/app/FAKE99261/app.pkg".into(),
+            content_version: cv.map(str::to_string),
+        }
+    }
+
+    /// The app installed from its .pkg (hardware, 13.0.20): the folder check alone said
+    /// `installed: null, action: "install"` while it ran from `/user/app/FAKE99261/app.pkg`.
+    #[test]
+    fn a_package_install_is_reported_as_one() {
+        let b = bundle("13.000.020");
+        // Nothing there: install.
+        let none = status_json(&b, &found(None, None), None, Some(false), None, None);
+        assert_eq!(none["installed"], Value::Null);
+        assert_eq!(none["action"], "install");
+        // A folder install: as before, and its kind says so.
+        let folder = status_json(
+            &b,
+            &found(Some("13.000.019"), None),
+            Some(true),
+            Some(false),
+            None,
+            None,
+        );
+        assert_eq!(folder["installed"]["kind"], "folder");
+        assert_eq!(folder["installed"]["path"], "/data/homebrew/FAKE99261");
+        assert_eq!(folder["action"], "update");
+        // The same version from its package: installed, nothing to do.
+        let same = status_json(
+            &b,
+            &found(None, Some(pkg_at(Some("13.000.020")))),
+            Some(true),
+            Some(true),
+            None,
+            None,
+        );
+        assert_eq!(same["installed"]["kind"], "pkg");
+        assert_eq!(same["installed"]["version"], "13.0.20");
+        assert_eq!(same["installed"]["path"], "/user/app/FAKE99261/app.pkg");
+        assert_eq!(same["installed"]["registered"], true);
+        assert_eq!(same["action"], "none");
+        // An older package: the update is the release's package of the bundled version.
+        let older = status_json(
+            &b,
+            &found(None, Some(pkg_at(Some("13.000.019")))),
+            Some(true),
+            Some(false),
+            None,
+            None,
+        );
+        assert_eq!(older["action"], "update");
+        assert_eq!(
+            older["bundled"]["pkg_url"],
+            "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg"
+        );
+        // A package whose version could not be read is still installed, and offered the update.
+        let unknown = status_json(
+            &b,
+            &found(None, Some(pkg_at(None))),
+            Some(true),
+            Some(false),
+            None,
+            None,
+        );
+        assert_eq!(unknown["installed"]["kind"], "pkg");
+        assert_eq!(unknown["installed"]["version"], Value::Null);
+        assert_eq!(unknown["action"], "update");
+        // A package and a left-over folder: the title is the package's.
+        let both = status_json(
+            &b,
+            &found(Some("13.000.000"), Some(pkg_at(Some("13.000.020")))),
+            Some(true),
+            Some(false),
+            None,
+            None,
+        );
+        assert_eq!(both["installed"]["kind"], "pkg");
+        assert_eq!(both["action"], "none");
+    }
+
+    #[test]
+    fn no_folder_copy_over_a_package_install() {
+        assert!(folder_over_pkg_refusal(&found(None, None)).is_none());
+        assert!(folder_over_pkg_refusal(&found(Some("13.000.019"), None)).is_none());
+        let r = folder_over_pkg_refusal(&found(None, Some(pkg_at(Some("13.000.019"))))).unwrap();
+        assert_eq!(r.reason, "pkg_installed");
+        assert_eq!(r.status, StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn a_package_install_version_is_read_from_its_param_json_or_app_db() {
+        assert_eq!(
+            param_version(&param("13.000.020")).as_deref(),
+            Some("13.000.020")
+        );
+        assert_eq!(param_version(&param("13.0.20")), None);
+        assert_eq!(
+            param_version(br#"{"titleId":"FAKE00001","contentVersion":"13.000.020"}"#),
+            None
+        );
+        assert_eq!(param_version(b"not json"), None);
+        let rows: ps5upload_core::diagnostics::AppInfoRows = serde_json::from_value(json!({
+            "ok": true,
+            "title_id": TITLE_ID,
+            "rows": [{"key": "APP_VER", "val": "13.00"}, {"key": "CONTENT_VERSION", "val": " 13.000.020 "}],
+        }))
+        .unwrap();
+        assert_eq!(appdb_version(&rows).as_deref(), Some("13.000.020"));
+        let none: ps5upload_core::diagnostics::AppInfoRows = serde_json::from_value(
+            json!({"ok": true, "rows": [{"key": "APP_VER", "val": "01.00"}]}),
+        )
+        .unwrap();
+        assert_eq!(appdb_version(&none), None);
     }
 
     #[tokio::test]

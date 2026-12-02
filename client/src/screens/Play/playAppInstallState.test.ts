@@ -18,7 +18,7 @@ describe("PS5Upload Play on a PS5", () => {
     expect(readPlayAppStatus(null)).toBeNull();
     expect(readPlayAppStatus({ apps: [] })).toBeNull();
     const s = readPlayAppStatus(base)!;
-    expect(s.bundled).toEqual({ version: "13.0.0" });
+    expect(s.bundled).toEqual({ version: "13.0.0", pkgUrl: null });
     expect(s.installed).toBeNull();
     expect(s.action).toBe("install");
     expect(playAppStatusText(tr, s)).toBe("Not on this PS5 yet. PS5Upload can put version 13.0.0 on it.");
@@ -50,6 +50,39 @@ describe("PS5Upload Play on a PS5", () => {
     })!;
     expect(ours.otherInstaller).toBe(false);
     expect(playAppStatusText(tr, ours)).toBe("Version 13.0.0 is on this PS5.");
+  });
+
+  it("reads an install made from its package, with the release's package for its update", () => {
+    const url = "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg";
+    const s = readPlayAppStatus({
+      ...base,
+      bundled: { version: "13.0.20", pkg_url: url },
+      installed: { kind: "pkg", version: "13.0.19", path: "/user/app/FAKE99261/app.pkg", registered: true, registered_by: null },
+      action: "update",
+    })!;
+    expect(s.installed?.kind).toBe("pkg");
+    expect(s.bundled?.pkgUrl).toBe(url);
+    expect(s.otherInstaller).toBe(false);
+    expect(playAppStatusText(tr, s)).toBe(
+      "Version 13.0.19 is on this PS5, installed from its package. The version 13.0.20 package is ready to install.",
+    );
+    expect(playAppStatusText(tr, { ...s, action: "none", installed: { ...s.installed!, version: "13.0.20" } })).toBe(
+      "Version 13.0.20 is on this PS5, installed from its package.",
+    );
+    // Its version could not be read: still installed.
+    const unknown = readPlayAppStatus({
+      ...base,
+      installed: { kind: "pkg", version: null, path: "/user/app/FAKE99261/app.pkg", registered: true },
+      action: "update",
+    })!;
+    expect(unknown.installed).toMatchObject({ kind: "pkg", version: "" });
+    expect(playAppStatusText(tr, unknown)).toBe("PS5Upload Play is on this PS5, installed from its package.");
+    // An engine from before it: no kind is a folder install.
+    const old = readPlayAppStatus({ ...base, installed: { version: "13.0.0", path: "/data/homebrew/FAKE99261" }, action: "none" })!;
+    expect(old.installed?.kind).toBe("folder");
+    expect(old.bundled?.pkgUrl).toBeNull();
+    // A folder install over it is refused, in words.
+    expect(playAppErrorText(tr, "pkg_installed", null)).toMatch(/installed from its package/);
   });
 
   it("an unknown action offers nothing", () => {
