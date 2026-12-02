@@ -34,6 +34,27 @@ export function deviceLine(tr: Translator, c: TailnetCheck | null): string {
   }
 }
 
+/** Why Tailscale was not tried when the home network did not answer, or null (#1055: the check
+ *  used to say nothing, and "this device is on Tailscale" read as all being well). */
+export function notTriedLine(tr: Translator, c: TailnetCheck): string | null {
+  if (c.tailnet || c.used !== "none") return null;
+  if (c.tailnet_ip) {
+    return tr(
+      "pc_tailnet_not_tried",
+      undefined,
+      "This PS5 is on Tailscale, but this device is not, so Tailscale was not tried. Sign in under Settings › Tailscale.",
+    );
+  }
+  if (c.tailnet_not_tried === "no_address") {
+    return tr(
+      "pc_tailnet_no_address",
+      undefined,
+      "Tailscale was not tried: this device doesn't know this PS5's Tailscale address yet. Connect once on the home network with the PS5 on Tailscale, or add the PS5 by its 100.x address.",
+    );
+  }
+  return null;
+}
+
 export function Lines({ checks, tr }: { checks: Check[]; tr: Translator }) {
   return (
     <ul className="ms-5 flex flex-col gap-0.5">
@@ -75,6 +96,7 @@ export default function PathCheck({ host, nonce }: { host: string; nonce: number
     };
   }, [host, nonce]);
   if (!c) return null;
+  const notTried = notTriedLine(tr, c);
   const via =
     c.tailnet?.backend === "system"
       ? tr("pc_via_system", { ip: c.tailnet.ip }, "Over Tailscale, through the Tailscale app ({ip})")
@@ -101,13 +123,9 @@ export default function PathCheck({ host, nonce }: { host: string; nonce: number
             </p>
           ) : null}
         </>
-      ) : c.used === "none" && c.tailnet_ip ? (
-        <p className="text-[var(--color-muted)]">
-          {tr(
-            "pc_tailnet_not_tried",
-            undefined,
-            "This PS5 is on Tailscale, but this device is not, so Tailscale was not tried. Sign in under Settings › Tailscale.",
-          )}
+      ) : notTried ? (
+        <p className="text-[var(--color-muted)]" data-testid="path-check-not-tried">
+          {notTried}
         </p>
       ) : null}
       <p className="text-[var(--color-muted)]" data-testid="path-check-device">

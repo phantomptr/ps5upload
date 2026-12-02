@@ -9108,6 +9108,7 @@ rp_users_add_hint: "若也想以其他用户游玩，请在 PS5 上登录该用�
 "pc_port_loader": "有效负载加载器（9021）",
 "pc_port_rp": "Remote Play（9295）",
 "pc_tailnet_not_tried": "这台 PS5 在 Tailscale 上，但这台设备不在，所以没有尝试 Tailscale。请在 设置 › Tailscale 中登录。",
+"pc_tailnet_no_address": "未尝试 Tailscale：此设备还不知道这台 PS5 的 Tailscale 地址。请在 PS5 已加入 Tailscale 时，在家庭网络中连接一次，或用 PS5 的 100.x 地址添加它。",
 "pc_used_tailnet": "家庭网络没有响应，所以应用通过 Tailscale 连接这台 PS5。",
 "pc_via_builtin": "通过 Tailscale，使用 PS5Upload 自带的（{ip}）",
 "pc_via_system": "通过 Tailscale，使用 Tailscale 应用（{ip}）",

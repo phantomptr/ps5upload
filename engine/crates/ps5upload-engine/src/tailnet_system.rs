@@ -227,7 +227,8 @@ fn output_within(mut cmd: std::process::Command, limit: Duration) -> Spawned {
 }
 
 fn run_cli() -> Option<String> {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
+    // Tests never read the Tailscale of the machine they run on.
+    if cfg!(any(target_os = "android", target_os = "ios", test)) {
         return None;
     }
     for exe in cli_candidates() {

@@ -41,7 +41,7 @@
 //! * `GET  /api/tailnet/consoles` and `POST /api/tailnet/consoles/add`: the consoles on this device's
 //!   Tailscale network, met at home or not (`tailnet_discover.rs`)
 //!
-//! The console then serves only Remote Play (TCP 9295, UDP 9296, 9302) and the helper (TCP 9120)
+//! The console then serves only Remote Play (TCP 9295, UDP 9295, 9296, 9302) and the helper (TCP 9120)
 //! to the tailnet. Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
 
 use std::collections::HashMap;
@@ -593,13 +593,56 @@ fn check_blocking(addr: &str) -> Value {
     } else {
         "none"
     };
+    let not_tried = tailnet_not_tried(home_ok, ip.is_some(), backend);
+    crate::log_at!(
+        Info,
+        "tailnet",
+        "connection check {host}: home {}; Tailscale {}; used {used}",
+        if home_ok {
+            "answers"
+        } else {
+            "does not answer"
+        },
+        match (&tailnet, not_tried) {
+            (Some(t), _) => format!(
+                "{} through {} ({} of {} ports answer)",
+                t["ip"].as_str().unwrap_or(""),
+                t["backend"].as_str().unwrap_or(""),
+                t["checks"]
+                    .as_array()
+                    .map_or(0, |c| c.iter().filter(|x| x["open"] == true).count()),
+                TAILNET_PORTS.len()
+            ),
+            (None, Some(why)) => format!("not tried ({why})"),
+            (None, None) => "not needed".to_string(),
+        }
+    );
     json!({
         "home": home,
         "tailnet": tailnet,
         "tailnet_ip": ip.map(|i| i.to_string()),
+        // Why Tailscale was not tried when home did not answer (#1055: the check used to say
+        // nothing, and "this device is on Tailscale" read as all being well).
+        "tailnet_not_tried": not_tried,
         "used": used,
         "device": device,
     })
+}
+
+/// Why the check did not try Tailscale: home answered or it did (None); "no_address": this device
+/// knows no Tailscale address for this PS5; "device_off": it does, but this device is not on
+/// Tailscale.
+pub(crate) fn tailnet_not_tried(
+    home_ok: bool,
+    known: bool,
+    backend: Backend,
+) -> Option<&'static str> {
+    match (home_ok, known, backend) {
+        (true, _, _) => None,
+        (false, false, _) => Some("no_address"),
+        (false, true, Backend::None) => Some("device_off"),
+        (false, true, _) => None,
+    }
 }
 
 fn backend_name(b: Backend) -> &'static str {
@@ -673,6 +716,27 @@ pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1055: home did not answer and the check said nothing about Tailscale, so "this device is
+    /// on Tailscale" read as all being well. It now says why Tailscale was not tried.
+    #[test]
+    fn the_check_says_why_tailscale_was_not_tried() {
+        assert_eq!(tailnet_not_tried(true, false, Backend::Builtin), None);
+        assert_eq!(
+            tailnet_not_tried(false, false, Backend::Builtin),
+            Some("no_address")
+        );
+        assert_eq!(
+            tailnet_not_tried(false, false, Backend::None),
+            Some("no_address")
+        );
+        assert_eq!(
+            tailnet_not_tried(false, true, Backend::None),
+            Some("device_off")
+        );
+        // Known and this device has a way: it was tried (the `tailnet` part says how it went).
+        assert_eq!(tailnet_not_tried(false, true, Backend::System), None);
+    }
 
     /// A pause sent while the PS5 can't be reached is kept and shown as paused, lands the next time
     /// it answers, and is dropped by switching it on.

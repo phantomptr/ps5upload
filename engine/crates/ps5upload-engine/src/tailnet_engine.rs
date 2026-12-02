@@ -8,7 +8,7 @@
 //! * The home network always comes first. A prober checks every remembered console's LAN
 //!   address (TCP 9120) every few seconds while a tailnet way exists. Only when the LAN does not
 //!   answer and the console is on the tailnet does [`ps5upload_core::route`] send the helper
-//!   (9120), Remote Play (9295/TCP, 9296/UDP) and discovery (9302/UDP) to its tailnet address:
+//!   (9120), Remote Play (9295/TCP, 9296/UDP), pairing (9295/UDP) and discovery (9302/UDP) to its tailnet address:
 //!   through local mappings of the engine's own node (`builtin`), or straight to the 100.x
 //!   address when the system's Tailscale app carries this device (`system`, see
 //!   `tailnet_system.rs`).
@@ -39,8 +39,24 @@ use crate::tailnet_system as sys;
 pub const DEFAULT_CONTROL_URL: &str = ps5upload_core::tailnet::DEFAULT_CONTROL_URL;
 const PROBE_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(900);
+/// The console's tailnet address through the system app: a first contact can go through a relay
+/// and wait for the WireGuard handshake, well past a home connect (#1055).
+const TAIL_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// A use that got no answer at home looks again at once ([`Router::home_failed`]), unless home
+/// was looked at this recently.
+const RECHECK_MIN: Duration = Duration::from_secs(3);
+/// Such a use writes an Info line at most this often per console (Debug in between).
+const HOME_FAIL_LOG_EVERY: Duration = Duration::from_secs(30);
 /// The ports a console serves to the tailnet (payload/src/tailnet_node.c): (port, udp).
-pub const ROUTED: &[(u16, bool)] = &[(9120, false), (9295, false), (9296, true), (9302, true)];
+/// UDP 9295 is pairing's search (SRC3): a helper serves it to the tailnet since #1055;
+/// an older one drops it, and pairing over Tailscale says to send the helper again.
+pub const ROUTED: &[(u16, bool)] = &[
+    (9120, false),
+    (9295, false),
+    (9295, true),
+    (9296, true),
+    (9302, true),
+];
 /// What a wake says when the PS5 may be away from this device's network.
 pub const WAKE_AWAY_NOTE: &str = "If this PS5 is not on the same network as this device, it can't be woken from here: a PS5 in rest mode is off Tailscale, and waking works only on its home network.";
 /// "Test it now": how long a console is sent through Tailscale on demand at most.
@@ -199,6 +215,8 @@ struct ConsoleState {
     switched_ms: u64,
     /// "Test it now" until then.
     forced_until: Option<Instant>,
+    /// The last Info line about a use that got no answer at home.
+    fail_logged: Option<Instant>,
 }
 
 pub struct TailnetEngine {
@@ -217,6 +235,12 @@ pub struct TailnetEngine {
     /// One op at a time: two (a rename and an enable) interleaving their stop and start ran a
     /// second node beside the first.
     ops: Mutex<()>,
+    /// Does `host:port` take a TCP connection within the wait: the home and tailnet probes (a
+    /// test seam; [`tcp_answers_within`] for real).
+    connects: fn(&str, u16, Duration) -> bool,
+    /// Tests: the tailnet way this device has, without a node or a system app.
+    #[cfg(test)]
+    fake_backend: Mutex<Option<Backend>>,
 }
 
 /// How long a stop waits for the node's last borrower (a status read, a dial) to let go, so it
@@ -287,17 +311,13 @@ pub fn boot() {
         });
 }
 
-fn tcp_answers(host: &str, port: u16) -> bool {
+fn tcp_answers_within(host: &str, port: u16, wait: Duration) -> bool {
     let Ok(addrs) = (host, port).to_socket_addrs() else {
         return false;
     };
     addrs
         .into_iter()
-        .any(|a| TcpStream::connect_timeout(&a, PROBE_TIMEOUT).is_ok())
-}
-
-fn lan_answers(host: &str) -> bool {
-    tcp_answers(host, 9120)
+        .any(|a| TcpStream::connect_timeout(&a, wait).is_ok())
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -316,7 +336,15 @@ impl TailnetEngine {
             last_error: Mutex::new(String::new()),
             last_warning: Mutex::new(String::new()),
             ops: Mutex::new(()),
+            connects: tcp_answers_within,
+            #[cfg(test)]
+            fake_backend: Mutex::new(None),
         }
+    }
+
+    /// Does the console's home address answer (its helper, TCP 9120)?
+    fn lan_answers(&self, host: &str) -> bool {
+        (self.connects)(host, 9120, PROBE_TIMEOUT)
     }
 
     fn node(&self) -> Option<Arc<tn::Node>> {
@@ -326,6 +354,10 @@ impl TailnetEngine {
     /// This device's tailnet way now: the engine's own node first (the user set it up), else
     /// the system app unless the user chose "own".
     pub fn backend(&self) -> Backend {
+        #[cfg(test)]
+        if let Some(b) = *lock(&self.fake_backend) {
+            return b;
+        }
         if self.node().is_some() {
             return Backend::Builtin;
         }
@@ -761,19 +793,7 @@ impl TailnetEngine {
         }
         let known: Vec<KnownConsole> = lock(&self.known).clone();
         for k in known {
-            let ok = lan_answers(&k.host);
-            // System mode, away: does its tailnet address answer (the app's own path)?
-            let tail =
-                (backend == Backend::System && !ok).then(|| tcp_answers(&k.ip.to_string(), 9120));
-            {
-                let mut st = lock(&self.state);
-                let s = st.entry(k.host.clone()).or_default();
-                s.lan_ok = Some(ok);
-                s.checked = Some(Instant::now());
-                if let Some(t) = tail {
-                    s.tail_ok = Some(t);
-                }
-            }
+            self.look_again(backend, &k.host);
             self.note_path(&k.host);
         }
     }
@@ -852,9 +872,115 @@ impl TailnetEngine {
         };
         match self.backend() {
             Backend::Builtin => self.online(Backend::Builtin, host, ip) == Some(true),
-            Backend::System => tcp_answers(&ip.to_string(), 9120),
+            Backend::System => (self.connects)(&ip.to_string(), 9120, TAIL_PROBE_TIMEOUT),
             Backend::None => false,
         }
+    }
+
+    /// [`Router::home_failed`]: look at home again now (and, through the system app, at the
+    /// tailnet address), then say where the console goes and why, in the log.
+    fn recheck_after_home_failed(&self, host: &str, what: &str) -> bool {
+        let host = ps5upload_core::events::console_host(host);
+        let backend = self.backend();
+        let ip = self.known_ip(&host);
+        if ip.is_none() && backend == Backend::None {
+            // No Tailscale anywhere here: nothing else to try, and nothing to say (a console
+            // that is off would write this for every user on every poll).
+            return false;
+        }
+        if ip.is_some() && backend != Backend::None {
+            let fresh = lock(&self.state)
+                .get(&host)
+                .and_then(|s| s.checked)
+                .is_some_and(|t| t.elapsed() < RECHECK_MIN);
+            if !fresh {
+                self.look_again(backend, &host);
+            }
+            self.note_path(&host);
+        }
+        let d = if backend == Backend::None {
+            Decision::Lan
+        } else {
+            self.decision(&host)
+        };
+        let line = self.home_failed_line(&host, what, backend, ip, d);
+        let info = {
+            let mut st = lock(&self.state);
+            let s = st.entry(host.clone()).or_default();
+            let due = s
+                .fail_logged
+                .is_none_or(|t| t.elapsed() >= HOME_FAIL_LOG_EVERY);
+            if due {
+                s.fail_logged = Some(Instant::now());
+            }
+            due
+        };
+        if info {
+            crate::log_at!(Info, "tailnet", "{line}");
+        } else {
+            crate::log_at!(Debug, "tailnet", "{line}");
+        }
+        d != Decision::Lan
+    }
+
+    /// One look at home (TCP 9120), and through the system app at the console's tailnet address
+    /// when home is silent: the prober's step, for one console, now.
+    fn look_again(&self, backend: Backend, host: &str) {
+        let ok = self.lan_answers(host);
+        let tail = match (backend, ok, self.known_ip(host)) {
+            (Backend::System, false, Some(ip)) => {
+                Some((self.connects)(&ip.to_string(), 9120, TAIL_PROBE_TIMEOUT))
+            }
+            _ => None,
+        };
+        let mut st = lock(&self.state);
+        let s = st.entry(host.to_string()).or_default();
+        s.lan_ok = Some(ok);
+        s.checked = Some(Instant::now());
+        if let Some(t) = tail {
+            s.tail_ok = Some(t);
+        }
+    }
+
+    /// The log line for a use that got no answer at home: every way there is to this console from
+    /// this device, what each said, and which one is used now. Addresses only, no names or keys.
+    fn home_failed_line(
+        &self,
+        host: &str,
+        what: &str,
+        backend: Backend,
+        ip: Option<Ipv4Addr>,
+        d: Decision,
+    ) -> String {
+        let home = match lock(&self.state).get(host).and_then(|s| s.lan_ok) {
+            Some(true) => "answers again",
+            Some(false) => "does not answer",
+            None => "not checked",
+        };
+        let tailnet = match (ip, backend) {
+            (None, _) => "this device knows no Tailscale address for this PS5 (put it on \
+                          Tailscale at home, or add it from Find on Tailscale)"
+                .to_string(),
+            (Some(ip), Backend::None) => {
+                format!("this PS5 is on Tailscale ({ip}) but this device is not signed in")
+            }
+            (Some(ip), b) => {
+                let online = match self.online(b, host, ip) {
+                    Some(true) => "online",
+                    Some(false) => "not online",
+                    None => "online state unknown",
+                };
+                format!("{ip} through {} is {online}", b.as_str())
+            }
+        };
+        let now = match d {
+            Decision::Lan => "still the home address",
+            Decision::Builtin(_) => "Tailscale (this app's own)",
+            Decision::System(_) => "Tailscale (the Tailscale app)",
+        };
+        format!(
+            "route: {host}: {what} got no answer at home; home {home}; Tailscale: {tailnet}; using {now}"
+        )
     }
 
     /// Is the console online on the tailnet, as far as this device can tell?
@@ -892,7 +1018,7 @@ impl TailnetEngine {
         let mut lan_ok = lock(&self.state).get(host).and_then(|s| s.lan_ok);
         if lan_ok.is_none() && ip.is_some() && backend != Backend::None {
             // Never probed (the prober runs every few seconds): once, here.
-            let ok = lan_answers(host);
+            let ok = self.lan_answers(host);
             let mut st = lock(&self.state);
             let s = st.entry(host.to_string()).or_default();
             s.lan_ok = Some(ok);
@@ -1074,6 +1200,10 @@ impl Router for TailnetEngine {
             }
         };
         Some(SocketAddr::from(([127, 0, 0, 1], local)))
+    }
+
+    fn home_failed(&self, host: &str, what: &str) -> bool {
+        self.recheck_after_home_failed(host, what)
     }
 
     fn dialed(&self, host: &str, _port: u16, to: SocketAddr, ok: bool) {
@@ -1260,6 +1390,116 @@ mod tests {
             tailnet_ip: ip,
             online,
         }
+    }
+
+    /// The probes of the #1055 tests: home (192.0.2.x) never answers, the tailnet address
+    /// (100.64.x) does, and every probe is counted.
+    static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn away_from_home(host: &str, _port: u16, _wait: Duration) -> bool {
+        PROBES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        host.starts_with("100.64.")
+    }
+    fn tailnet_silent_too(_host: &str, _port: u16, _wait: Duration) -> bool {
+        false
+    }
+
+    /// #1055: the phone left the home Wi-Fi. The last home probe (seconds old) still said
+    /// "answers", so every use went to the home address and failed, and nothing looked again
+    /// before the next probe. Now a use that gets no answer at home makes the router look again
+    /// at once, and the console's tailnet address is used from then on, for every routed port.
+    #[test]
+    fn a_use_with_no_answer_at_home_looks_again_and_goes_through_tailscale() {
+        let tmp = tmp("homefail");
+        let mut e = engine_in(&tmp);
+        e.connects = away_from_home;
+        *lock(&e.fake_backend) = Some(Backend::System);
+        e.remember("192.0.2.7", IP, "den-ps5u");
+        {
+            let mut st = lock(&e.state);
+            let s = st.entry("192.0.2.7".into()).or_default();
+            s.lan_ok = Some(true);
+            s.checked = Instant::now().checked_sub(Duration::from_secs(10));
+        }
+        // Before: the stale answer sends it home.
+        assert_eq!(e.decision("192.0.2.7"), Decision::Lan);
+        assert_eq!(Router::dial(&e, "192.0.2.7", 9302, true), None);
+        // Discovery got no answer at home.
+        assert!(Router::home_failed(&e, "192.0.2.7", "discovery"));
+        assert_eq!(e.decision("192.0.2.7"), Decision::System(IP));
+        for &(port, udp) in ROUTED {
+            assert_eq!(
+                Router::dial(&e, "192.0.2.7", port, udp),
+                Some(SocketAddr::from((IP, port))),
+                "{port}/{}",
+                if udp { "udp" } else { "tcp" }
+            );
+        }
+        // Pairing's search (UDP 9295) goes too: it never did.
+        assert!(ROUTED.contains(&(9295, true)));
+        // A second failure moments later does not probe again.
+        let before = PROBES.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(Router::home_failed(&e, "192.0.2.7", "helper"));
+        assert_eq!(PROBES.load(std::sync::atomic::Ordering::SeqCst), before);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_use_with_no_answer_at_home_stays_home_when_there_is_no_other_way() {
+        let tmp = tmp("homefail-none");
+        let mut e = engine_in(&tmp);
+        e.connects = tailnet_silent_too;
+        // No tailnet address known for it (the #1055 check showed nothing about Tailscale).
+        *lock(&e.fake_backend) = Some(Backend::System);
+        assert!(!Router::home_failed(&e, "192.0.2.8", "discovery"));
+        assert_eq!(e.decision("192.0.2.8"), Decision::Lan);
+        // Known, but its tailnet address does not answer either: home, not a dead tailnet path.
+        e.remember("192.0.2.8", IP, "");
+        assert!(!Router::home_failed(&e, "192.0.2.8", "discovery"));
+        assert_eq!(e.decision("192.0.2.8"), Decision::Lan);
+        // Known, but this device is not on Tailscale.
+        *lock(&e.fake_backend) = Some(Backend::None);
+        assert!(!Router::home_failed(&e, "192.0.2.8", "discovery"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_line_for_a_use_with_no_answer_at_home_names_every_way() {
+        let tmp = tmp("homefail-line");
+        let mut e = engine_in(&tmp);
+        e.connects = tailnet_silent_too;
+        let l = e.home_failed_line(
+            "192.0.2.9",
+            "discovery",
+            Backend::Builtin,
+            None,
+            Decision::Lan,
+        );
+        assert!(l.contains("192.0.2.9") && l.contains("discovery"), "{l}");
+        assert!(l.contains("knows no Tailscale address"), "{l}");
+        assert!(l.contains("still the home address"), "{l}");
+        let l = e.home_failed_line(
+            "192.0.2.9",
+            "pairing",
+            Backend::None,
+            Some(IP),
+            Decision::Lan,
+        );
+        assert!(
+            l.contains("100.64.0.9") && l.contains("not signed in"),
+            "{l}"
+        );
+        let l = e.home_failed_line(
+            "192.0.2.9",
+            "helper",
+            Backend::System,
+            Some(IP),
+            Decision::System(IP),
+        );
+        assert!(
+            l.contains("through system") && l.contains("Tailscale (the Tailscale app)"),
+            "{l}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

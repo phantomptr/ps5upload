@@ -269,8 +269,83 @@ fn pin_not_answering(detail: &str) -> anyhow::Error {
 /// bare `SRC3` datagram answered with `RES3`. A failure to bind 9295
 /// locally is tolerated — some hosts will not allow it, and the console
 /// still answers a request from an ephemeral port.
+///
+/// Home first. When home does not answer, the router looks again (#1055) and a console it now
+/// sends through Tailscale is searched for there (UDP 9295 is on the helper's tailnet allow-list
+/// since #1055; an older helper drops it, and the error says to send the helper again).
 fn regist_search(host: &str, timeout: Duration) -> Result<()> {
-    let addr = resolve(host, REGIST_PORT)?;
+    let bare = host.split(':').next().unwrap_or(host);
+    let routed = crate::route::dial(bare, REGIST_PORT, true);
+    let addr = match routed {
+        Some(a) => a,
+        None => resolve(host, REGIST_PORT)?,
+    };
+    match search_at(addr, timeout, routed.is_some()) {
+        Err(home) if routed.is_none() && home.downcast_ref::<NotAnswering>().is_some() => {
+            let Some(away) = crate::route::home_failed(bare, "pairing")
+                .then(|| crate::route::dial(bare, REGIST_PORT, true))
+                .flatten()
+            else {
+                return Err(home);
+            };
+            crate::clog!(
+                Info,
+                "pairing",
+                "rp_regist: {bare}: no answer at home; searching through Tailscale ({away})"
+            );
+            search_at(away, timeout, true)
+        }
+        r => r,
+    }
+}
+
+/// Where pairing's TCP request goes: the console, or the router's way to it when away.
+fn regist_addr(host: &str) -> Result<std::net::SocketAddr> {
+    let bare = host.split(':').next().unwrap_or(host);
+    match crate::route::dial(bare, REGIST_PORT, false) {
+        Some(a) => Ok(a),
+        None => resolve(host, REGIST_PORT),
+    }
+}
+
+/// A receive that ran out of time. Rust gives a socket read timeout as `WouldBlock` on Unix
+/// ("Resource temporarily unavailable", os error 11 on Linux and Android, 35 on macOS and iOS)
+/// and `TimedOut` on Windows: both mean only that nothing came back in time.
+pub(crate) fn is_read_timeout(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
+/// What a search that got nothing back says: a plain "no answer within" instead of the raw
+/// EAGAIN text, and through Tailscale, the helper that may be too old to pass it.
+fn search_silence(
+    addr: std::net::SocketAddr,
+    timeout: Duration,
+    tailnet: bool,
+    e: &std::io::Error,
+) -> String {
+    let what = if is_read_timeout(e) {
+        format!(
+            "no answer to the search on {addr} within {} s",
+            timeout.as_secs().max(1)
+        )
+    } else {
+        format!("no answer to the search on {addr}: {e}")
+    };
+    if tailnet {
+        format!(
+            "{what}, through Tailscale. An older PS5 helper does not pass pairing over \
+             Tailscale: send the helper again after updating, or pair once on the home network"
+        )
+    } else {
+        what
+    }
+}
+
+/// One search at `addr`; `tailnet` when the router sent it there.
+fn search_at(addr: std::net::SocketAddr, timeout: Duration, tailnet: bool) -> Result<()> {
     let socket = UdpSocket::bind(("0.0.0.0", REGIST_PORT))
         .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
         .map_err(|e| anyhow!("binding a socket for the registration search: {e}"))?;
@@ -281,7 +356,7 @@ fn regist_search(host: &str, timeout: Duration) -> Result<()> {
 
     let mut buf = [0u8; 1024];
     let (n, _) = socket.recv_from(&mut buf).map_err(|e| NotAnswering {
-        detail: format!("no answer to the search on {addr}: {e}"),
+        detail: search_silence(addr, timeout, tailnet, &e),
     })?;
     if !buf[..n].starts_with(b"RES3") {
         bail!(
@@ -448,6 +523,13 @@ fn exchange(
     let mut raw = Vec::new();
     // The answer is a short HTTP reply; one past the cap is refused, never taken cut short.
     if let Err(e) = crate::net::read_to_end_capped_into(&mut stream, REGIST_REPLY_MAX, &mut raw) {
+        if raw.is_empty() && is_read_timeout(&e) {
+            // Not "os error 11": nothing came back in time.
+            return Err(anyhow!(
+                "reading the console's reply: no answer from {addr} within {} s",
+                wait.as_secs().max(1)
+            ));
+        }
         if raw.is_empty() || e.kind() == std::io::ErrorKind::InvalidData {
             return Err(anyhow!("reading the console's reply: {e}"));
         }
@@ -489,7 +571,7 @@ pub fn register(host: &str, account_id_b64: &str, pin: u32) -> Result<Registrati
     getrandom_bytes(&mut nonce)?;
     let req_built = build_request_body(account_id_b64.trim(), pin, &nonce);
 
-    let addr = resolve(host, REGIST_PORT)?;
+    let addr = regist_addr(host)?;
     let mut req = format!(
         "POST {REGIST_PATH} HTTP/1.1\r\n\
          HOST: 10.0.2.15\r\n\
@@ -597,6 +679,65 @@ fn getrandom_bytes(buf: &mut [u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1055: pairing over Tailscale failed with "Resource temporarily unavailable (os error
+    /// 11)": the search's receive ran out of time (Rust gives a read timeout as WouldBlock, which
+    /// is EAGAIN, 11 on Linux and Android). That is silence, and it is said as silence.
+    #[test]
+    fn a_search_nobody_answers_says_no_answer_not_os_error_11() {
+        let quiet = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = quiet.local_addr().unwrap();
+        let e = search_at(addr, Duration::from_millis(300), false).unwrap_err();
+        let m = format!("{e:#}");
+        assert!(e.downcast_ref::<NotAnswering>().is_some(), "{m}");
+        assert!(m.contains("no answer to the search"), "{m}");
+        assert!(!m.contains("os error"), "{m}");
+        // Through Tailscale it also names the likely cause: a helper too old to pass it.
+        let m = format!(
+            "{:#}",
+            search_at(addr, Duration::from_millis(300), true).unwrap_err()
+        );
+        assert!(
+            m.contains("through Tailscale") && m.contains("send the helper again"),
+            "{m}"
+        );
+        assert!(!m.contains("os error"), "{m}");
+        drop(quiet);
+        // The raw errno is a read timeout on every platform.
+        assert!(is_read_timeout(&std::io::Error::from(
+            std::io::ErrorKind::WouldBlock
+        )));
+        assert!(is_read_timeout(&std::io::Error::from(
+            std::io::ErrorKind::TimedOut
+        )));
+        #[cfg(unix)]
+        assert!(is_read_timeout(&std::io::Error::from_raw_os_error(
+            libc::EAGAIN
+        )));
+        assert!(!is_read_timeout(&std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused
+        )));
+    }
+
+    /// #1055: pairing never asked the router, so a console away on Tailscale was only ever
+    /// searched for at its home address. Now no answer at home asks the router again, and the
+    /// search goes the way it finds.
+    #[test]
+    fn a_search_with_no_answer_at_home_goes_the_way_the_router_finds() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let away = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 64];
+            let (n, from) = console.recv_from(&mut b).unwrap();
+            assert_eq!(&b[..n], b"SRC3");
+            console.send_to(b"RES3", from).unwrap();
+        });
+        crate::route::tests::away_after_home_fails("192.0.2.246", away);
+        regist_search("192.0.2.246", Duration::from_millis(600)).expect("found away");
+        t.join().unwrap();
+        // And the TCP request follows the same way.
+        assert_eq!(regist_addr("192.0.2.246").unwrap(), away);
+    }
 
     /// The nonce source has to work on every platform we ship. It used to read
     /// `/dev/urandom`, so on Windows Wake & sign in failed with "os error 3" before sending

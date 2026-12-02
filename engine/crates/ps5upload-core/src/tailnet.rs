@@ -1,7 +1,7 @@
 //! "Put this PS5 on Tailscale": the helper's tailnet node (`payload/src/tailnet_node.c`,
 //! management method 198 `tailnet`; the C core is `tailnet/` in the repo root).
 //!
-//! The console then serves exactly TCP 9295 + 9120 and UDP 9296 + 9302 to the user's tailnet
+//! The console then serves exactly TCP 9295 + 9120 and UDP 9295 + 9296 + 9302 to the user's tailnet
 //! (an allow-list in the core AND the tailnet's own ACL). Every call answers `Ok(None)` when
 //! the helper predates this feature (`ERR_UNKNOWN_METHOD`); a refusal is an `Err` whose cause
 //! carries the helper's `{"ok":false,"err":..}`.

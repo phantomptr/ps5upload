@@ -9150,6 +9150,7 @@ rp_users_add_hint: "Để chơi bằng cả người dùng khác, hãy đăng nh
 "pc_port_loader": "Trình tải payload (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "PS5 này có trên Tailscale, nhưng thiết bị này thì không, nên chưa thử Tailscale. Hãy đăng nhập trong Cài đặt › Tailscale.",
+"pc_tailnet_no_address": "Chưa thử Tailscale: thiết bị này chưa biết địa chỉ Tailscale của PS5 này. Hãy kết nối một lần trong mạng ở nhà khi PS5 đang ở trên Tailscale, hoặc thêm PS5 bằng địa chỉ 100.x của máy.",
 "pc_used_tailnet": "Mạng nhà không phản hồi, nên ứng dụng kết nối PS5 này qua Tailscale.",
 "pc_via_builtin": "Qua Tailscale, bằng Tailscale riêng của PS5Upload ({ip})",
 "pc_via_system": "Qua Tailscale, bằng ứng dụng Tailscale ({ip})",

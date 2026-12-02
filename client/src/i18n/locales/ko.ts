@@ -9165,6 +9165,7 @@ rp_users_add_hint: "다른 사용자로도 플레이하려면 PS5에서 그 사�
 "pc_port_loader": "페이로드 로더(9021)",
 "pc_port_rp": "Remote Play(9295)",
 "pc_tailnet_not_tried": "이 PS5는 Tailscale에 있지만 이 기기는 없어서 Tailscale을 시도하지 않았습니다. 설정 › Tailscale에서 로그인하세요.",
+"pc_tailnet_no_address": "Tailscale을 시도하지 않았습니다: 이 기기는 아직 이 PS5의 Tailscale 주소를 모릅니다. PS5가 Tailscale에 있는 상태로 집 네트워크에서 한 번 연결하거나, PS5를 100.x 주소로 추가하세요.",
 "pc_used_tailnet": "집 네트워크에서 응답이 없어서 앱이 Tailscale을 통해 이 PS5에 연결합니다.",
 "pc_via_builtin": "Tailscale 경유, PS5Upload 자체 Tailscale로({ip})",
 "pc_via_system": "Tailscale 경유, Tailscale 앱으로({ip})",

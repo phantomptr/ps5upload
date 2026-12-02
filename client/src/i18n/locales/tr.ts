@@ -9155,6 +9155,7 @@ rp_users_add_hint: "Başka bir kullanıcıyla da oynamak için PS5'te o kullanı
 "pc_port_loader": "Yük yükleyici (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "Bu PS5 Tailscale'de ama bu cihaz değil, bu yüzden Tailscale denenmedi. Ayarlar › Tailscale bölümünden oturum açın.",
+"pc_tailnet_no_address": "Tailscale denenmedi: bu cihaz bu PS5'in Tailscale adresini henüz bilmiyor. PS5 Tailscale'deyken ev ağında bir kez bağlanın veya PS5'i 100.x adresiyle ekleyin.",
 "pc_used_tailnet": "Ev ağı yanıt vermedi, bu yüzden uygulama bu PS5'e Tailscale üzerinden ulaşıyor.",
 "pc_via_builtin": "Tailscale üzerinden, PS5Upload'un kendisiyle ({ip})",
 "pc_via_system": "Tailscale üzerinden, Tailscale uygulamasıyla ({ip})",

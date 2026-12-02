@@ -1,9 +1,10 @@
 /* "Put this PS5 on Tailscale": the helper's tailnet node (tailnet/ in the repo root).
  *
  * When enabled, the console joins the user's tailnet with its keys under
- * /data/ps5upload/tailnet and serves exactly four ports to it, an allow-list enforced
+ * /data/ps5upload/tailnet and serves exactly five ports to it, an allow-list enforced
  * in the core (tailnet/src/dp.c inbound_ok) on top of the tailnet's own ACL:
  *   TCP 9295  Remote Play session        -> 127.0.0.1:9295 (lwIP, spliced)
+ *   UDP 9295  Remote Play pairing search -> 127.0.0.1:9295 (relayed)
  *   UDP 9296  Remote Play stream         -> 127.0.0.1:9296 (relayed)
  *   UDP 9302  Remote Play discovery/wake -> 127.0.0.1:9302 (relayed)
  *   TCP 9120  this helper (AVA1)         -> 127.0.0.1:9120 (lwIP, spliced)

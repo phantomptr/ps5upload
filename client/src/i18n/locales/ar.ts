@@ -9148,6 +9148,7 @@ rp_users_add_hint: "للعب باسم مستخدم آخر أيضًا، سجّل 
 "pc_port_loader": "مُحمِّل الحمولات ‏(9021)",
 "pc_port_rp": "Remote Play ‏(9295)",
 "pc_tailnet_not_tried": "جهاز PS5 هذا على Tailscale، لكن هذا الجهاز ليس عليه، لذا لم تُجرَّب Tailscale. سجّل الدخول من الإعدادات › Tailscale.",
+"pc_tailnet_no_address": "لم تُجرَّب Tailscale: هذا الجهاز لا يعرف عنوان Tailscale لجهاز PS5 هذا بعد. اتصل مرة واحدة على الشبكة المنزلية وجهاز PS5 على Tailscale، أو أضف جهاز PS5 بعنوانه 100.x.",
 "pc_used_tailnet": "لم تستجب الشبكة المنزلية، لذا يصل التطبيق إلى جهاز PS5 هذا عبر Tailscale.",
 "pc_via_builtin": "عبر Tailscale، من خلال Tailscale الخاص بـ PS5Upload ‏({ip})",
 "pc_via_system": "عبر Tailscale، من خلال تطبيق Tailscale ‏({ip})",

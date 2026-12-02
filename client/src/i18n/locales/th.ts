@@ -9155,6 +9155,7 @@ rp_users_add_hint: "หากต้องการเล่นในฐานะ
 "pc_port_loader": "ตัวโหลดเพย์โหลด (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "PS5 เครื่องนี้อยู่บน Tailscale แต่อุปกรณ์นี้ไม่ได้อยู่ จึงไม่ได้ลองใช้ Tailscale ลงชื่อเข้าใช้ที่การตั้งค่า › Tailscale",
+"pc_tailnet_no_address": "ไม่ได้ลอง Tailscale: อุปกรณ์นี้ยังไม่รู้ที่อยู่ Tailscale ของ PS5 เครื่องนี้ เชื่อมต่อในเครือข่ายที่บ้านหนึ่งครั้งขณะที่ PS5 อยู่บน Tailscale หรือเพิ่ม PS5 ด้วยที่อยู่ 100.x ของเครื่อง",
 "pc_used_tailnet": "เครือข่ายในบ้านไม่ตอบกลับ แอปจึงเข้าถึง PS5 เครื่องนี้ผ่าน Tailscale",
 "pc_via_builtin": "ผ่าน Tailscale ด้วย Tailscale ของ PS5Upload เอง ({ip})",
 "pc_via_system": "ผ่าน Tailscale ด้วยแอป Tailscale ({ip})",

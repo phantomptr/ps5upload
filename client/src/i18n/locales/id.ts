@@ -9157,6 +9157,7 @@ rp_users_add_hint: "Untuk bermain juga sebagai pengguna lain, masuk ke pengguna 
 "pc_port_loader": "Loader payload (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "PS5 ini ada di Tailscale, tetapi perangkat ini tidak, jadi Tailscale tidak dicoba. Masuk lewat Pengaturan › Tailscale.",
+"pc_tailnet_no_address": "Tailscale tidak dicoba: perangkat ini belum tahu alamat Tailscale PS5 ini. Sambungkan sekali di jaringan rumah saat PS5 ada di Tailscale, atau tambahkan PS5 dengan alamat 100.x-nya.",
 "pc_used_tailnet": "Jaringan rumah tidak menjawab, jadi aplikasi menjangkau PS5 ini lewat Tailscale.",
 "pc_via_builtin": "Lewat Tailscale, memakai Tailscale bawaan PS5Upload ({ip})",
 "pc_via_system": "Lewat Tailscale, memakai aplikasi Tailscale ({ip})",

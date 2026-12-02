@@ -9148,6 +9148,7 @@ rp_users_add_hint: "অন্য ব্যবহারকারী হিসে�
 "pc_port_loader": "পেলোড লোডার (9021)",
 "pc_port_rp": "Remote Play (9295)",
 "pc_tailnet_not_tried": "এই PS5 Tailscale-এ আছে, কিন্তু এই ডিভাইসটি নেই, তাই Tailscale চেষ্টা করা হয়নি। সেটিংস › Tailscale-এ সাইন ইন করুন।",
+"pc_tailnet_no_address": "Tailscale চেষ্টা করা হয়নি: এই ডিভাইসটি এখনও এই PS5-এর Tailscale ঠিকানা জানে না। PS5 Tailscale-এ থাকা অবস্থায় একবার বাড়ির নেটওয়ার্কে সংযোগ করুন, অথবা PS5-টি তার 100.x ঠিকানা দিয়ে যোগ করুন।",
 "pc_used_tailnet": "হোম নেটওয়ার্ক সাড়া দেয়নি, তাই অ্যাপ Tailscale দিয়ে এই PS5-এ পৌঁছায়।",
 "pc_via_builtin": "Tailscale দিয়ে, PS5Upload-এর নিজের মাধ্যমে ({ip})",
 "pc_via_system": "Tailscale দিয়ে, Tailscale অ্যাপের মাধ্যমে ({ip})",
