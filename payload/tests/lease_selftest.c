@@ -282,17 +282,28 @@ static void test_full(void) {
     int i, nw, r = 1;
     char key[64];
     setup();
-    for (i = 0; i < LEASES_MAX && r == 1; i++) {
+    for (i = 0; i < LEASES_MAX - LEASES_IMPLICIT_RESERVE && r == 1; i++) {
         lease_req_t k;
         snprintf(key, sizeof key, "path:/data/f%d", i);
         k = req(key, LEASE_WRITE);
         r = leases_take(&k, 1, &a, "", 90, 0, &id, &hit, warn, 4, &nw);
     }
-    CHECK(r == 1 && leases_count() == LEASES_MAX);
+    CHECK(r == 1 && leases_count() == LEASES_MAX - LEASES_IMPLICIT_RESERVE);
     {
         lease_req_t k = req("path:/data/zz", LEASE_CHANGE);
         CHECK(leases_take(&k, 1, &a, "", 90, 0, &id, &hit, warn, 4, &nw) == -1); /* fail closed */
     }
+    /* running work still shows up in a full table: an upload's implicit lease refuses a delete */
+    memset(g_impl, 0, sizeof g_impl);
+    g_impl[0].req = req("path:/data/up/X", LEASE_WRITE);
+    snprintf(g_impl[0].owner.device, sizeof g_impl[0].owner.device, "%s", DEV_B);
+    snprintf(g_impl[0].owner.surface, sizeof g_impl[0].owner.surface, "app");
+    g_nimpl = 1;
+    {
+        lease_req_t d = req("path:/data/up", LEASE_CHANGE);
+        CHECK(leases_check(&d, 1, &a, &hit, warn, 4, &nw) == LEASE_CONFLICT && hit.implicit);
+    }
+    g_nimpl = 0;
 }
 
 static void test_implicit(void) {

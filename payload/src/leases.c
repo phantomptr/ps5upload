@@ -460,6 +460,14 @@ static int free_slots(void) {
     return n;
 }
 
+/* Slots an explicit take may still use: the table less the implicit reserve. */
+static int explicit_room(void) {
+    int i, used = 0;
+    for (i = 0; i < LEASES_MAX; i++) used += g_e[i].used && !g_e[i].implicit;
+    used = LEASES_MAX - LEASES_IMPLICIT_RESERVE - used;
+    return used < free_slots() ? used : free_slots();
+}
+
 static entry_t *slot(void) {
     int i;
     for (i = 0; i < LEASES_MAX; i++)
@@ -593,7 +601,7 @@ int leases_take(const lease_req_t *keys, int n, const lease_owner_t *owner, cons
         expire_locked(&g, mono_ms());
         v = check_locked(keys, n, owner, hit, warn, max_warn, nwarn);
         if (v != LEASE_CONFLICT) {
-            if (free_slots() < n) {
+            if (explicit_room() < n) {
                 r = -1;
             } else {
                 uint64_t lid = g_next_id++;

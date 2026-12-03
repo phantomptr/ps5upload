@@ -124,6 +124,9 @@
 #include <stdint.h>
 
 #define LEASES_MAX 128           /* keys held at once, explicit and implicit together */
+/* Slots only implicit leases (running work: uploads, installs, deletes) may use: a device that fills
+ * the table with its own takes must not make running work invisible to every check. */
+#define LEASES_IMPLICIT_RESERVE 32
 #define LEASE_KEYS_PER_TAKE 16   /* keys one take may hold */
 #define LEASE_KEY_MAX 1040       /* "share:" + scheme/host/share + AVA1_MAX_PATH */
 #define LEASE_LABEL_MAX 112      /* "Installing Astro Bot": already in the user's language */
