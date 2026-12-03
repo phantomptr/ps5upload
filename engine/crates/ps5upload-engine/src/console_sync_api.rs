@@ -14,7 +14,10 @@
 //! * `POST /api/ps5/leases/check {addr, keys:[{key,mode}], client}` ->
 //!   `{ok, supported, free, warn[] | conflict}`: what an app asks before its own delete, move or
 //!   rename on a console path, to name who is in the way in the user's language.
-//! * `GET  /api/ps5/console-library?addr=` -> `{ok, supported, sources[]}` (the shared library cache).
+//! * `GET  /api/ps5/console-library?addr=` -> `{ok, supported, sources[]}` (the shared library cache);
+//!   with `&source=console|<share id>[&refresh=true]` -> `{ok, supported, source, rev, result, cached}`:
+//!   that source's scan result as the console's library scan wrote it (`smbd_library.h` items), read
+//!   once per revision and shared by every client of this engine.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -272,8 +275,80 @@ pub(crate) async fn check(Json(req): Json<CheckBody>) -> Response {
     }
 }
 
-pub(crate) async fn library(State(state): State<AppState>, Query(q): Query<AddrQuery>) -> Response {
+#[derive(Deserialize)]
+pub(crate) struct LibraryQuery {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    /// One source's items (`console` or a saved share's id); none: the list of sources.
+    source: Option<String>,
+    /// Ask the console to rescan this source when its scan is older than 6 hours.
+    #[serde(default)]
+    refresh: bool,
+}
+
+type LibraryCache = HashMap<(String, String), (u64, Value)>;
+
+/// The items of each (console, source) at the revision read: a scan read once is reused by every
+/// client until the console says its revision moved.
+fn library_cache() -> &'static Mutex<LibraryCache> {
+    static C: OnceLock<Mutex<LibraryCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn library_items(addr: &str, source: &str, refresh: bool) -> anyhow::Result<Option<Value>> {
+    let key = (key_of(addr), source.to_string());
+    let held = library_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .map(|(rev, _)| *rev)
+        .unwrap_or(0);
+    let src = match ls::library_get(addr, source, held, refresh)? {
+        None => return Ok(None),
+        Some(ls::LibraryGet::NotModified { rev }) => {
+            let c = library_cache().lock().unwrap_or_else(|e| e.into_inner());
+            let items = c.get(&key).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
+            return Ok(Some(
+                json!({"source": source, "rev": rev, "result": items, "cached": true}),
+            ));
+        }
+        Some(ls::LibraryGet::Changed(s)) => s,
+    };
+    let result = if src.bytes > 0 {
+        ls::library_read(addr, &src)?
+    } else {
+        Value::Null
+    };
+    library_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (src.rev, result.clone()));
+    Ok(Some(
+        json!({"source": src, "rev": src.rev, "result": result, "cached": false}),
+    ))
+}
+
+pub(crate) async fn library(
+    State(state): State<AppState>,
+    Query(q): Query<LibraryQuery>,
+) -> Response {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    if let Some(source) = q.source {
+        let refresh = q.refresh;
+        return match tokio::task::spawn_blocking(move || library_items(&addr, &source, refresh))
+            .await
+        {
+            Ok(Ok(Some(v))) => {
+                let mut v = v;
+                v["ok"] = json!(true);
+                v["supported"] = json!(true);
+                Json(v).into_response()
+            }
+            Ok(Ok(None)) => Json(json!({"ok": true, "supported": false})).into_response(),
+            Ok(Err(e)) => failure(&e),
+            Err(e) => failure(&anyhow::anyhow!("{e}")),
+        };
+    }
     match tokio::task::spawn_blocking(move || ls::library_list(&addr)).await {
         Ok(Ok(Some(s))) => {
             Json(json!({"ok": true, "supported": true, "sources": s})).into_response()

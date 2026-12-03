@@ -60,6 +60,7 @@
  *   src/usbnet.c          2  dir    USB adapter daemon key and settings: <file>.tmp -> file (usbnet dir)
  *   src/smb_shares.c      1  dir    saved shares: <file>.tmp -> file
  *   src/files_prefs.c     1  dir    files-prefs.json: tmp -> final
+ *   src/library_manifest.c 1 dir    the shared library manifest.json: tmp -> final, same folder
  *   src/fakelib_overlay.c 1  dir    the overlay record left for the next helper: <record>.tmp -> record
  *   src/console_convert.c 1  dir    the leftover-output record (pending.rec): <file>.<pid>.<n>.tmp -> file
  *   src/mesh.c            1  dir    device list, settings and shared documents: <file>.tmp -> file

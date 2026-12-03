@@ -524,6 +524,29 @@ pub fn library_get(
     Ok(Some(LibraryGet::Changed(serde_json::from_value(s)?)))
 }
 
+/// The largest scan result read (the daemon caps its own at 4 MiB, `LIB_RESULT_MAX`).
+const LIBRARY_RESULT_MAX: u64 = 4 * 1024 * 1024;
+
+/// Reads a source's scan result (its JSON: `{source, scanned, complete, items[...]}`) through
+/// fs.read, in the pieces fs.read allows.
+pub fn library_read(addr: &str, src: &LibrarySource) -> Result<Value> {
+    let size = src.bytes.min(LIBRARY_RESULT_MAX);
+    let mut buf = Vec::with_capacity(size as usize);
+    while (buf.len() as u64) < size {
+        let chunk = crate::fs_ops::fs_read(
+            addr,
+            &src.path,
+            buf.len() as u64,
+            (size - buf.len() as u64).min(256 * 1024),
+        )?;
+        if chunk.is_empty() {
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
+
 /// `library.rescan`: starts one, or joins the one that runs.
 pub fn library_rescan(addr: &str, source: &str) -> Result<Option<Value>> {
     call_json(

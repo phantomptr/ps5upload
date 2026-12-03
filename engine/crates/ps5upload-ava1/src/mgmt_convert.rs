@@ -442,6 +442,18 @@ mod tests {
         assert!(node_status_json(&s)["usbnet"].is_null());
     }
 
+    /// The sync caps ride as JSON text too; an older helper sends none and the key is absent, so
+    /// `SyncCaps::from_status` reads all false.
+    #[test]
+    fn node_status_json_carries_the_sync_caps() {
+        let mut s = NodeStatus::default();
+        assert!(node_status_json(&s).get("caps").is_none());
+        s.caps = Some(r#"{"leases":1,"events":1,"library":1,"installer":1}"#.into());
+        let v = node_status_json(&s);
+        let caps = ps5upload_core::leases::SyncCaps::from_status(&v);
+        assert!(caps.leases && caps.events && caps.library && caps.installer);
+    }
+
     /// `/api/ps5/status` is the legacy JSON rebuilt from `NodeStatus`: the keys that scripts and
     /// the client read are all there (`bench/resume-test.mjs` reads `version` and
     /// `command_count`), and the six old transaction fields are not.

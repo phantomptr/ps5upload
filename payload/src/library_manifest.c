@@ -163,15 +163,20 @@ static void stat_source(src_t *s) {
 }
 
 /* The item count: "items":[...] elements, counted by "kind" keys (cheap; the file is the daemon's). */
+#define COUNT_BUF 8192u
 static uint64_t count_items(const char *dir, const char *source) {
-    char path[300], buf[8192];
+    char path[300], *buf;
     FILE *f;
     size_t n;
     uint64_t c = 0;
     char carry[16] = "";
     snprintf(path, sizeof path, "%s/%s.json", dir, source);
     if (!(f = fopen(path, "rb"))) return 0;
-    while ((n = fread(buf + strlen(carry), 1, sizeof buf - 1 - strlen(carry), f)) > 0) {
+    if (!(buf = malloc(COUNT_BUF))) { /* heap: an RPC worker's stack is small (mgmt_audit) */
+        fclose(f);
+        return 0;
+    }
+    while ((n = fread(buf + strlen(carry), 1, COUNT_BUF - 1 - strlen(carry), f)) > 0) {
         size_t cl = strlen(carry), tot = cl + n;
         const char *p;
         memcpy(buf, carry, cl);
@@ -185,6 +190,7 @@ static uint64_t count_items(const char *dir, const char *source) {
         if (strstr(carry, "\"kind\":")) carry[0] = 0;
     }
     fclose(f);
+    free(buf);
     return c;
 }
 
