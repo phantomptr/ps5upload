@@ -279,9 +279,9 @@ fn packaged_chunk_count(source: &Path, name: &str) -> u16 {
 }
 
 /// A package has every PlayGo chunk its game asks about. The console answers a question about a
-/// chunk the package doesn't declare with an error (0x80B2000C, measured on FW 13.60), and an
-/// Unreal game asks about the chunk of each pak it ships (`pakchunk3-ps5.pak` is chunk 3) before
-/// it mounts it: with one chunk it stopped at its title screen or called its data damaged.
+/// chunk the package doesn't declare with an error (0x80B2000C, measured on FW 13.60). An
+/// Unreal game's pak chunks are PlayGo chunks (`pakchunk3-ps5.pak` is chunk 3), and a dump's own
+/// chunk table says how many chunks its game was shipped with.
 #[test]
 fn a_package_declares_the_chunks_its_game_asks_about() {
     // Bytes that don't compress, so the image has a 64 KiB unit for every chunk.

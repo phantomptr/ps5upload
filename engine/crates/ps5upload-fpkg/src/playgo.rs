@@ -153,9 +153,9 @@ pub fn source_chunk_count(chunk_dat: &[u8]) -> Option<u16> {
 /// The highest Unreal Engine pak chunk a game ships (`pakchunk<N>…` in a `.pak`, `.utoc` or
 /// `.ucas` file name, any letter case), when it ships any.
 ///
-/// An Unreal game asks PlayGo where pak chunk `N` is (`scePlayGoGetLocus`) before it mounts
-/// that pak: chunk `N` of the package. A package declaring fewer chunks makes that call fail,
-/// and the game treats the pak as not installed.
+/// Unreal's pak chunk `N` is PlayGo chunk `N` of the game's package, and Unreal's PlayGo
+/// support asks where a chunk is (`scePlayGoGetLocus`) by that number. A package declaring fewer
+/// chunks makes that call fail.
 pub fn unreal_pak_chunk_max<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<u16> {
     paths
         .into_iter()
@@ -179,9 +179,10 @@ pub fn unreal_pak_chunk_max<'a>(paths: impl IntoIterator<Item = &'a str>) -> Opt
 /// about exists: the count its own `playgo-chunk.dat` declares, and one past its highest
 /// Unreal pak chunk, whichever is more; at least `floor`, at most [`MAX_CHUNKS`].
 ///
-/// Every chunk of a package installs whole, so each one reads as installed. A package with
-/// only chunk 0 answered a game asking about chunk 1 with an error (measured on FW 13.60), and
-/// such a game waited at its title screen or reported its data as damaged.
+/// Every chunk of a package installs whole, so each one reads as installed (locus 3, measured on
+/// FW 13.60). A package with only chunk 0 answers a question about any other chunk with
+/// 0x80B2000C, and a question about several at once that names one with 0x80B2000B (measured
+/// on FW 13.60), where the game's own package would say "installed".
 pub fn chunks_for_game<'a>(
     floor: u16,
     own_chunk_dat: &[u8],
