@@ -40767,6 +40767,27 @@
               "console",
               "host"
             ]
+          },
+          {
+            "description": "One source's items (`console` or a saved share's id); none: the list of sources.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Ask the console to rescan this source when its scan is older than 6 hours.",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -40775,6 +40796,17 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
                     {
                       "properties": {
                         "ok": {
