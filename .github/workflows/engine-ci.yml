@@ -200,9 +200,11 @@ jobs:
       # PRs that each touched the lockfile squash-merged into a main where
       # Cargo.toml asked for a version the lock did not have; nothing here
       # noticed because cargo quietly re-resolved. Costs nothing on a good tree.
+      # --all-targets: the tests, benches and examples too (most of the workspace's code is tests),
+      # as the desktop and hub jobs already do.
       - name: cargo clippy
         working-directory: engine
-        run: cargo clippy --locked --workspace -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # The hub's container builds from its own lock, pruned from engine/Cargo.lock. A change to
       # the engine's lock that leaves it behind fails the hub's `cargo build --locked` only at
@@ -1246,8 +1248,9 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────
   # Security scan: dependencies with known vulnerabilities (cargo audit,
-  # npm audit) and secrets anywhere in the git history (gitleaks). The same
-  # script as `make security`; accepted findings are listed in it, with why.
+  # npm audit), crate licenses and sources (cargo deny, deny.toml) and secrets
+  # anywhere in the git history (gitleaks). The same script as `make security`;
+  # accepted findings are listed in it, with why.
   # ─────────────────────────────────────────────────────────────────────
   security-scan:
     name: security scan
@@ -1267,10 +1270,10 @@ jobs:
         with:
           node-version: 22
           check-latest: true
-      - name: Install cargo-audit
+      - name: Install cargo-audit and cargo-deny
         uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny
       - name: Install gitleaks (checksum-verified release)
         run: |
           set -euo pipefail
