@@ -57,21 +57,21 @@ test("Home: the Network shares hint is not squeezed beside its button", async ({
   await noSidewaysScroll(page);
 });
 
-test("Shared Folders: the Servers description and the PS5 shares title are not squeezed", async ({ page }) => {
+test("Shared Folders: the Servers description and the PS5 servers title are not squeezed", async ({ page }) => {
   await setUp(page);
   await page.goto("/shared-folders", { waitUntil: "domcontentloaded" });
 
   const desc = main(page).getByText(/^Your NAS and servers \(SMB/);
   expect(await width(desc)).toBeGreaterThan(200);
 
-  // The card title with Refresh and "Add a share to the PS5" beside it: one line, buttons below.
-  const title = main(page).getByText("Shares on the PS5", { exact: true });
+  // The card title with Refresh and "Add a server to the PS5" beside it: one line, buttons below.
+  const title = main(page).getByText("Servers on the PS5", { exact: true });
   expect(await width(title)).toBeGreaterThan(100);
   const titleBox = await title.boundingBox();
   expect(titleBox?.height ?? 999).toBeLessThan(40);
 
   // The add button stays inside the screen.
-  const add = main(page).getByRole("button", { name: "Add a share to the PS5" });
+  const add = main(page).getByRole("button", { name: "Add a server to the PS5" });
   await expect(add).toBeVisible();
   const addBox = await add.boundingBox();
   expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(412);

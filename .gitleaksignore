@@ -73,3 +73,7 @@ c68cde608b5876ffe6bc647a2728013237d8a0ea:engine/crates/ps5upload-engine/src/tail
 37cdf9d3e902b215fe48b2030b47fc03326b0551:apps/play/tests/test_core.cpp:generic-api-key:66
 # A made-up Remote Play key in a test (13.0.8); the test now builds it instead of spelling it out
 d7a73d502a620802386feef6a9479ed5337ba264:client/e2e/remote-play-refused.spec.ts:generic-api-key:8
+# Made-up SFTP private keys in tests (13.1.0: a key header and "abc"); the lines now say gitleaks:allow
+60086681f0c07e459a7d0133f52dd1194bb6bae8:client/src/console/files/smbFiles.test.tsx:private-key:337
+60086681f0c07e459a7d0133f52dd1194bb6bae8:client/src/screens/Connections/ConsoleShares.test.tsx:private-key:100
+60086681f0c07e459a7d0133f52dd1194bb6bae8:payload/tests/webui_smb_selftest.c:private-key:281

@@ -334,7 +334,7 @@ describe("the share dialog", () => {
     const f = { ...fieldsOf(null), proto: "sftp" as const, server: "sftp://nas:2222", fromRoot: true };
     expect(fieldsProblem(f, all)).toBe(t("cw_files_net_sftp_need_user"));
     expect(fieldsProblem({ ...f, user: "amy", sshKey: "not a key" }, all)).toBe(t("cw_files_net_err_key_format"));
-    expect(fieldsProblem({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" }, all)).toBeNull();
+    expect(fieldsProblem({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" }, all)).toBeNull(); // gitleaks:allow (a made-up key)
     // an older helper that lists no sftp is told to update
     expect(fieldsProblem({ ...f, user: "amy" }, ["smb", "ftp"])).toBe(t("cw_files_net_old_helper"));
     const body = saveBody({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----" }, null, all);

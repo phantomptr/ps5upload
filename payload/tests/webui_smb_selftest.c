@@ -292,7 +292,7 @@ static void t_sources(void) {
 /* SFTP: a user, a password or a private key; the key is sealed in sources.jsonl like the password,
  * goes to the daemon as "ssh_key" and never back to the page; an edit keeps or drops it. */
 static void t_sftp(void) {
-    static const char key[] = "-----BEGIN OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXktdjEAAAAA-secret-key-body\\n"
+    static const char key[] = "-----BEGIN OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXktdjEAAAAA-secret-key-body\\n" /* gitleaks:allow (a made-up key) */
                               "-----END OPENSSH PRIVATE KEY-----\\n";
     char id[16], body[2048], host[64], path[256];
     uint16_t port;

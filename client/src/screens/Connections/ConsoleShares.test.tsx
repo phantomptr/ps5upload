@@ -97,7 +97,7 @@ describe("Servers on the PS5", () => {
     expect(dav).toMatchObject({ proto: "webdavs", port: "", start_path: "dav/games", host_key: "" });
     const sftp = formOfConnection(pc({ protocol: "sftp", port: 2222, share: "", start_path: "/games", from_root: true, host_key: "SHA256:k" }));
     expect(sftp).toMatchObject({ proto: "sftp", server: "nas.local", port: "2222", from_root: true, host_key: "SHA256:k", ssh_key: "" });
-    expect(shareInput({ ...sftp, ssh_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nk" }, ["smb", "sftp"])).toMatchObject({
+    expect(shareInput({ ...sftp, ssh_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nk" }, ["smb", "sftp"])).toMatchObject({ // gitleaks:allow (a made-up key)
       proto: "sftp",
       host_key: "SHA256:k",
       ssh_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
