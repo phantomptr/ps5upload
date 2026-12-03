@@ -317,6 +317,10 @@ struct Live {
     /// The Play Together guest (their id, 0: none) who has the stream's controller: see
     /// [`guest_seat`]. Only their input lands on it, so a kicked guest's late input is dropped.
     guest_seat: AtomicU64,
+    /// The guest (their id, 0: none) the host passed the stream's controller to while still
+    /// watching here ([`pass_seat`], #1076). While that guest has it, the picture on here does
+    /// not take it back: only the host's "Take back", a phone that plays, or a new session does.
+    passed_to: AtomicU64,
     stop: AtomicBool,
     viewer: Mutex<Option<Viewer>>,
     /// Since when no page has been attached.
@@ -750,6 +754,7 @@ pub(crate) fn diag_summary() -> serde_json::Value {
             "playing": l.playing.load(Ordering::Relaxed),
             "page_attached": l.viewer.lock().map(|g| g.is_some()).unwrap_or(false),
             "picture": !l.picture_off(),
+            "seat_passed": l.seat_passed(),
             "alone_s": l.alone_since.lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs())),
             "keep_alive_s": l.keep_alive.as_secs(),
             "watchers": spectators - players,
@@ -951,6 +956,19 @@ pub(crate) fn guest_seat(host: &str, guest: Option<u64>) {
     if let Some(l) = live_on(host) {
         l.set_guest_seat(guest);
     }
+}
+
+/// The host passes the stream's controller to guest `guest` and keeps watching (#1076): the page's
+/// controller stops driving it (what it held is let go) and the picture staying on here does not
+/// take it back. False with no session running for `host` or another guest on it already.
+pub(crate) fn pass_seat(host: &str, guest: u64) -> bool {
+    live_on(host).is_some_and(|l| l.pass_seat(guest))
+}
+
+/// The host's side may pass the stream's controller now: a session runs for `host` and no guest
+/// has it.
+pub(crate) fn seat_passable(host: &str) -> bool {
+    live_on(host).is_some_and(|l| !l.seat_held())
 }
 
 /// Guest `guest`'s state on the stream's controller (None: let go). Dropped unless they are the
@@ -1422,6 +1440,7 @@ impl Live {
             pad: Default::default(),
             sources: Default::default(),
             guest_seat: AtomicU64::new(0),
+            passed_to: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             viewer: Mutex::new(None),
             alone_since: Mutex::new(None),
@@ -1602,7 +1621,7 @@ impl Live {
             }
             // The host's controller plays again at once: a friend on it moves to a pad of
             // their own (join.rs), never sharing Player 1 with the host (#720).
-            if self.seat_held() {
+            if self.seat_held() && !self.seat_passed() {
                 self.set_guest_seat(None);
                 crate::join::seat_needed(&self.host, "the picture is back on");
             }
@@ -1645,7 +1664,36 @@ impl Live {
     /// The guest on the stream's controller may keep it: the picture is still off here and no
     /// linked phone plays.
     fn seat_kept_given(&self, phones_playing: bool) -> bool {
-        self.picture_off() && !phones_playing
+        (self.picture_off() || self.seat_passed()) && !phones_playing
+    }
+
+    /// The guest on the stream's controller has it because the host passed it to them while
+    /// watching ([`pass_seat`]).
+    fn seat_passed(&self) -> bool {
+        let to = self.passed_to.load(Ordering::Relaxed);
+        to != 0 && self.guest_seat.load(Ordering::Relaxed) == to
+    }
+
+    /// The host passes the stream's controller to `guest` (see [`pass_seat`]). False: no guest
+    /// id, or another guest has it.
+    fn pass_seat(&self, guest: u64) -> bool {
+        if guest == 0 {
+            return false;
+        }
+        let had = self.guest_seat.load(Ordering::Relaxed);
+        if had != 0 && had != guest {
+            return false;
+        }
+        // Passed first: the seat is never held a moment without it (the picture is on here).
+        self.passed_to.store(guest, Ordering::Relaxed);
+        self.set_guest_seat(Some(guest));
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: the host passed the stream's controller to a guest and watches",
+            self.host
+        );
+        true
     }
 
     /// A guest has the stream's controller.
@@ -1664,6 +1712,10 @@ impl Live {
     /// Guest `guest` has the stream's controller (None: no guest has it).
     fn set_guest_seat(&self, guest: Option<u64>) {
         let id = guest.unwrap_or(0);
+        if id == 0 {
+            // Taken back (or left): a pass ends with it.
+            self.passed_to.store(0, Ordering::Relaxed);
+        }
         let had = self.guest_seat.swap(id, Ordering::Relaxed);
         let on = id != 0;
         if had != 0 && had != id && on {
@@ -3484,6 +3536,53 @@ mod tests {
             l.pad.lock().unwrap().back().map(|p| p.buttons),
             Some(0),
             "what they held is let go"
+        );
+    }
+
+    #[test]
+    fn a_passed_controller_keeps_the_page_off_it_with_the_picture_on() {
+        let l = Live::new("10.0.0.8".into(), false, Duration::from_secs(60));
+        l.playing.store(true, Ordering::Relaxed);
+        let pressed = |b: u32| ControllerState {
+            buttons: b,
+            ..Default::default()
+        };
+        let last = |l: &Live| l.pad.lock().unwrap().back().map(|p| p.buttons);
+        // The host plays and holds a button, then passes the controller and keeps watching.
+        l.push_pad(PAGE_SOURCE, Some(pressed(2)));
+        assert!(!l.pass_seat(0), "nobody to pass it to");
+        assert!(l.pass_seat(7));
+        assert!(l.seat_passed());
+        assert_eq!(last(&l), Some(0), "what the host held is let go");
+        assert!(
+            !l.page_pad_open(),
+            "the host's controller no longer drives it"
+        );
+        assert!(
+            l.seat_kept_given(false),
+            "the picture is on, and it stays theirs"
+        );
+        assert!(!l.seat_kept_given(true), "a phone playing takes it back");
+        l.push_guest_pad(7, Some(pressed(1)));
+        assert_eq!(last(&l), Some(1), "the friend plays");
+        // The picture on again (the page asks it at any time) does not take it back.
+        l.set_picture(true);
+        assert!(l.seat_held() && l.seat_passed());
+        assert!(!l.pass_seat(8), "one at a time");
+
+        // Take back: the host's controller plays at once.
+        l.set_guest_seat(None);
+        assert!(!l.seat_passed() && !l.seat_held());
+        assert!(l.page_pad_open());
+        assert_eq!(last(&l), Some(0), "what the friend held is let go");
+        // A plain hand-over later (picture off) is not a pass.
+        l.set_picture(false);
+        l.set_guest_seat(Some(9));
+        assert!(!l.seat_passed());
+        l.set_picture(true);
+        assert!(
+            !l.seat_held(),
+            "the picture on takes a plain hand-over back"
         );
     }
 

@@ -529,6 +529,11 @@ Rooms on the hub). Changing who can see a room never removes anyone, and invite 
 - `POST /api/join/seat {addr, player, to}`: `to` 2-4 moves them to another pad, `1` gives them
   Player 1 (needs "Friends may get Player 1", never for someone from Rooms), `"back"` takes Player
   1 back. 409 `not_free`, `stranger`, `no_stream_seat`, `no_guest`, `not_on_seat`, `failed`.
+  `"pass"` (a player's `player` or anyone's `id`, a viewer too) passes them the host's own
+  controller while the host keeps watching: the host's controller stops driving it, the picture
+  stays on, "Friends may get Player 1" not needed, never for someone from Rooms. `"back"` takes
+  it back (a viewer watches again). 409 also `no_session`, `old_client`, `group`. The guest row in
+  `GET /api/join` says `passed: true` (the bug report's stream summary: `seat_passed`).
 - `POST /api/join/close {addr, confirm_friends?}`: with friends in, 409 `friends_playing` (their
   names) unless confirmed (see Friends playing); the answer lists who left in `left`.
 - `GET /api/join/rooms?<the hub's /rooms query>` (the Rooms list), `?status=<lobby ids>` (friends

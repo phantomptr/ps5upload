@@ -54,6 +54,10 @@ export function refusalText(tr: Tr, why: RoomRefusal, people = 0): string {
     case "full":
     case "not_free":
       return tr("room_err_no_seat", undefined, "No seat is free.");
+    case "stranger":
+      return tr("room_err_stranger", undefined, "Someone from the public room list can't get your controller.");
+    case "no_session":
+      return tr("room_err_no_session", undefined, "Start Remote Play first.");
     case "old_engine":
       return tr("room_err_old_engine", undefined, "This needs the PS5Upload engine 13.0.0 or newer.");
     default:
@@ -83,7 +87,7 @@ export function useRoomActions(addr: string, onState: (s: JoinHostState) => void
     kick: (player: number, block: "room" | "always" | null) => roomApi.kick(addr, player, block).then(after),
     unblock: (tag: string) => roomApi.unblock(addr, tag).then(after),
     mute: (m: { player?: number; voice?: boolean; chat?: boolean; all?: boolean }) => roomApi.mute(addr, m).then(after),
-    seat: (player: number, to: number | "back") => roomApi.seat(addr, player, to).then(after),
+    seat: (player: number, to: number | "back" | "pass") => roomApi.seat(addr, player, to).then(after),
     chat: (m: { quick: number } | { text: string }) => roomApi.chat(addr, m).then(after),
     comms: (m: { chat?: "off" | "quick" | "on"; voice?: "off" | "ptt" | "open"; start_muted?: boolean }) => roomApi.comms(addr, m).then(after),
     ready: () => roomApi.ready(addr).then(after),
@@ -92,7 +96,7 @@ export function useRoomActions(addr: string, onState: (s: JoinHostState) => void
     letWatch: (id: number) => roomApi.letWatch(addr, id).then(after),
     viewer: (m: Parameters<typeof roomApi.viewer>[1]) => roomApi.viewer(addr, m).then(after),
     toViewer: (id: number) => roomApi.toViewer(addr, id).then(after),
-    toSeat: (id: number, to: number | "seat") => roomApi.toSeat(addr, id, to).then(after),
+    toSeat: (id: number, to: number | "seat" | "pass") => roomApi.toSeat(addr, id, to).then(after),
     /** "Not now" to a viewer's ask for a seat; an ask already gone (`no_ask`) needs no word. */
     declineSeat: (id: number) =>
       roomApi.declineSeat(addr, id).then((r) => after(!r.ok && r.error === "no_ask" ? { ok: true, json: r.json } : r)),

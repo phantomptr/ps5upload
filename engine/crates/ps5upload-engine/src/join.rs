@@ -1395,6 +1395,10 @@ pub(crate) struct Guest {
     seat_input_at: Option<Instant>,
     /// Leaving the stream's controller for a helper pad (the host's side needs it back).
     seat_move: SeatMove,
+    /// On [`STREAM_SEAT`] because the host passed them the controller and keeps watching
+    /// (`room_api::pass_seat`, #1076): where they were (0: watching, else their Player number).
+    /// The host's "Take back" returns a viewer to watching. Only counts while [`Guest::on_seat`].
+    passed_from: Option<u8>,
     /// The helper has the pad (closed while the host is away).
     slot_open: bool,
     joined_at: Instant,
@@ -1782,6 +1786,9 @@ pub(crate) enum Effect {
     Seat(Option<u64>),
     /// Move this guest off the stream's controller onto a helper pad ([`move_off_seat`]).
     MoveOff(u64),
+    /// A guest's role in the room's chat and voice changed (crate::join_comms::set_role): `(id,
+    /// viewer, may talk, player)`.
+    Role(u64, bool, bool, Option<u8>),
     /// Start the host's stream again with no page attached: a friend took the host's user and
     /// nobody's page started it again ([`crate::rp_stream_api::restart_for_friends`]).
     RestartHost,
@@ -2261,6 +2268,7 @@ impl Party {
             seat_note: None,
             seat_input_at: None,
             seat_move: SeatMove::No,
+            passed_from: None,
             slot_open: false,
             joined_at: now,
             stats: Arc::default(),
@@ -2676,8 +2684,37 @@ impl Party {
         let mut fx = Vec::new();
         let host_here = self.host_gone.is_none();
         let console = self.console.clone();
+        let now = Instant::now();
         for g in self.guests.iter_mut().filter(|g| g.on_seat()) {
             g.seat_input_at = None;
+            if g.passed_from.take() == Some(0) {
+                // Passed the controller from watching (#1076): back to watching, no pad made.
+                g.player = 0;
+                g.playing = true;
+                g.cross_guard = false;
+                g.seat_move = SeatMove::No;
+                g.pause = None;
+                g.watch_since = Some(now);
+                g.stats.watch.paused.store(false, Ordering::Relaxed);
+                g.stats.watch.on.store(true, Ordering::Relaxed);
+                fx.push(Effect::SeatPad(g.id, None));
+                fx.push(Effect::Seat(None));
+                if let Some(c) = &g.conn {
+                    fx.push(Effect::Say(
+                        c.tx.clone(),
+                        Out::Text(serde_json::json!({
+                            "role": {"role": "viewer", "player": 0, "was": STREAM_SEAT},
+                            "viewer": g.viewer_json(),
+                        })),
+                    ));
+                }
+                fx.push(Effect::Role(g.id, true, g.may_talk, None));
+                fx.push(Effect::Log(format!(
+                    "join: the host took the stream's controller on {console} back ({why}); guest {} watches again",
+                    g.id
+                )));
+                continue;
+            }
             g.playing = false;
             g.seat_move = if g.conn.is_some() && host_here {
                 fx.push(Effect::MoveOff(g.id));
@@ -2819,7 +2856,17 @@ impl Party {
         // The host's own device on it ("It's me") keeps it until a host page drives it again.
         let owner_keeps =
             self.owner_seat_kept && self.guests.iter().any(|g| g.on_seat() && g.meta.me);
-        if live.is_some() && !owner_keeps && (!seat_kept || !self.settings.stream_seat) {
+        // Passed by the host while watching (#1076): kept until the host takes it back, a phone
+        // plays on it (`seat_needed`), or a new session starts; not by this look.
+        let passed_keeps = self
+            .guests
+            .iter()
+            .any(|g| g.on_seat() && g.passed_from.is_some());
+        if live.is_some()
+            && !owner_keeps
+            && !passed_keeps
+            && (!seat_kept || !self.settings.stream_seat)
+        {
             fx.extend(self.give_back_seat(if seat_kept {
                 "the host turned it off"
             } else {
@@ -2866,7 +2913,7 @@ impl Party {
     /// What the host's page shows.
     fn snapshot(&self, now: Instant, invite: serde_json::Value) -> serde_json::Value {
         let row = |g: &Guest| {
-            serde_json::json!({
+            let mut v = serde_json::json!({
                 "id": g.id,
                 // "player", or "viewer" (then in `viewers`, never in `guests`).
                 "role": g.role(),
@@ -2930,7 +2977,10 @@ impl Party {
                 "own": g.meta.own,
                 // Said ready in the ready check now shown.
                 "ready": self.room.is_ready(g.id, now),
-            })
+            });
+            // The host passed them the controller and keeps watching (#1076).
+            v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
+            v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
         let guests: Vec<_> = self
@@ -3304,6 +3354,9 @@ fn apply(console: &str, fx: Vec<Effect>) {
             Effect::SeatPad(id, state) => crate::rp_stream_api::push_guest_pad(console, id, state),
             Effect::Seat(guest) => crate::rp_stream_api::guest_seat(console, guest),
             Effect::RestartHost => restart_host(console, Instant::now()),
+            Effect::Role(id, viewer, talk, player) => {
+                crate::join_comms::set_role(console, id, viewer, talk, player)
+            }
             Effect::Played {
                 name,
                 tag,
@@ -10693,6 +10746,129 @@ mod tests {
         let (fx, _) = p.tick_seat(t, Some(s), false);
         assert!(moves(&fx).is_empty());
         assert_eq!(seat_claims(&fx), vec![false]);
+    }
+
+    /// A guest the host passed the controller to (#1076): on the stream's controller, from
+    /// `from` (0: watching).
+    fn passed(p: &mut Party, t: Instant, from: u8) -> (u64, mpsc::Receiver<Out>) {
+        let (id, rx) = seated(p, t);
+        let g = p.guest_mut(id).unwrap();
+        g.passed_from = Some(from);
+        g.meta.caps = vec!["viewers".into()];
+        (id, rx)
+    }
+
+    #[test]
+    fn a_passed_controller_stays_with_the_friend_while_the_host_watches() {
+        let t = Instant::now();
+        // "Friends may get Player 1" off: a pass does not need it (the host watches).
+        let mut p = party();
+        assert!(!p.settings.stream_seat);
+        let (id, _rx) = passed(&mut p, t, 0);
+        let s = p.session;
+        // The picture is on here (`seat_kept` false): passed, they keep it all the same.
+        let (fx, _) = p.tick_seat(t, Some(s), false);
+        assert!(moves(&fx).is_empty(), "not taken back by the look");
+        assert_eq!(seat_claims(&fx), vec![true], "held for them");
+        let row = &p.snapshot(t, serde_json::Value::Null)["guests"][0];
+        assert_eq!(row["stream_seat"], true);
+        assert_eq!(row["passed"], true);
+        // PS & Create stay blocked on the host's own user.
+        assert_eq!(p.strip_mask(id), Some((STREAM_SEAT, vpad::button::SYSTEM)));
+    }
+
+    #[test]
+    fn taking_a_passed_controller_back_returns_a_viewer_to_watching() {
+        let t = Instant::now();
+        let mut p = party();
+        let (id, mut rx) = passed(&mut p, t, 0);
+        let fx = p.give_back_seat("the host took it back");
+        assert!(moves(&fx).is_empty(), "no pad made: they watch again");
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, Effect::SeatPad(g, None) if *g == id)));
+        assert_eq!(seat_claims(&fx), vec![false]);
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, Effect::Role(g, true, _, None) if *g == id)));
+        let told: Vec<serde_json::Value> = fx
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::Say(_, Out::Text(v)) => Some(v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["role"]["role"], "viewer");
+        assert_eq!(told[0]["role"]["was"], STREAM_SEAT);
+        let _ = rx.try_recv();
+        let g = p.guest_mut(id).unwrap();
+        assert!(g.viewer() && !g.on_seat());
+        assert_eq!(g.passed_from, None);
+        assert_eq!(p.strip_mask(id), None, "a viewer's input goes nowhere");
+        let snap = p.snapshot(t, serde_json::Value::Null);
+        assert_eq!(snap["viewers"][0]["id"], id);
+        assert_eq!(snap["guests"].as_array().map(Vec::len), Some(0));
+        // Nothing more on the next look.
+        let (fx, _) = p.tick_seat(t, Some(p.session), false);
+        assert!(moves(&fx).is_empty());
+        assert_eq!(seat_claims(&fx), vec![false]);
+    }
+
+    #[test]
+    fn taking_a_passed_controller_back_gives_a_player_a_pad_of_their_own() {
+        let t = Instant::now();
+        let mut p = party();
+        let (id, _rx) = passed(&mut p, t, 2);
+        let fx = p.give_back_seat("the host took it back");
+        assert_eq!(moves(&fx), vec![id]);
+        let g = p.guest_mut(id).unwrap();
+        assert_eq!(g.passed_from, None);
+        assert_eq!(g.seat_move, SeatMove::Running);
+    }
+
+    #[test]
+    fn a_passed_controller_goes_back_with_a_new_session() {
+        let t = Instant::now();
+        let mut p = party();
+        let (id, _rx) = passed(&mut p, t, 0);
+        let (fx, _) = p.tick_seat(t, Some(p.session + 1), true);
+        assert_eq!(byes(fx), vec!["host_stopped"]);
+        let g = p.guest_mut(id).unwrap();
+        assert!(
+            !g.on_seat() && g.viewer(),
+            "back to watching when they return"
+        );
+    }
+
+    #[test]
+    fn who_may_be_passed_the_controller() {
+        let t = Instant::now();
+        let mut p = party();
+        let a = p.admit("a", 2, t).unwrap().id;
+        let b = p.admit("b", 3, t).unwrap().id;
+        let pick = |p: &Party, id: u64| -> Option<&'static str> {
+            let g = p.guests.iter().find(|g| g.id == id).unwrap();
+            room_api::pass_refusal(p, g)
+        };
+        assert_eq!(pick(&p, a), None);
+        // A viewer whose page knows nothing of roles could not be moved.
+        p.guest_mut(b)
+            .unwrap()
+            .stats
+            .watch
+            .on
+            .store(true, Ordering::Relaxed);
+        assert_eq!(pick(&p, b), Some("old_client"));
+        p.guest_mut(b).unwrap().meta.caps = vec!["viewers".into()];
+        assert_eq!(pick(&p, b), None);
+        // Someone from the public Rooms list never gets the host's own user.
+        p.guest_mut(b).unwrap().meta.group_stranger = true;
+        assert_eq!(pick(&p, b), Some("stranger"));
+        // Someone has it already.
+        let c = p.admit("c", STREAM_SEAT, t).unwrap().id;
+        assert!(c != a);
+        assert_eq!(pick(&p, a), Some("not_free"));
     }
 
     #[test]
