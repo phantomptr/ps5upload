@@ -20,11 +20,13 @@ import { NpSignInSection } from "../../Accounts/NpSignInSection";
 import { keptAccountId, keptIdLost, sameAccountId } from "../../Accounts/accountIdMemory";
 import { KeptUserGoneNote, LANGUAGE_CAUSE_EN } from "../../Accounts/KeptUserGoneNote";
 import { accountInfoLanguageWarning } from "../../Accounts/accountInfoWarning";
-import { npBackupTarget } from "../../Accounts/npSignIn";
-import { clearSignInMark, knownUids, npSignedIn, signInFacts } from "../../Accounts/signInMark";
+import { npBackupTarget, npSignInReadiness } from "../../Accounts/npSignIn";
+import { signInCheck } from "../../Accounts/signInCheck";
+import { clearSignInMark, knownUids, signInFacts } from "../../Accounts/signInMark";
 import { AddUserGuide } from "./AddUserGuide";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
+import { SignInCheckPanel } from "./SignInCheckPanel";
 import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
 import { usePlaySetup } from "./usePlaySetup";
 import { InsecurePageHint } from "../InsecurePageHint";
@@ -47,14 +49,17 @@ export default function PlaySetupScreen() {
   const s = usePlaySetup();
   const homeHidden = usePlaySetupMarks((m) => m.homeHidden);
   const setHomeHidden = usePlaySetupMarks((m) => m.setHomeHidden);
-  // The step shown open: the next one to do (null), one the user picked, or none.
-  const [opened, setOpened] = useState<SetupKey | "none" | null>(null);
+  const [params, setParams] = useSearchParams();
+  // The step shown open: the next one to do (null), one the user picked, or none. A link can name
+  // one (`?step=signin`, from a stream refused because Remote Play is off).
+  const linkedParam = params.get("step");
+  const linked = SETUP_ORDER.includes(linkedParam as SetupKey) ? (linkedParam as SetupKey) : null;
+  const [opened, setOpened] = useState<SetupKey | "none" | null>(linked);
   // A step just ticked: follow on to the new next one.
   const [seenNext, setSeenNext] = useState(s.next);
   // Pairing with the PIN the PS5 shows: offered under the pair step, opened when pairing fails.
   const [pinPair, setPinPair] = useState(false);
   // Add another PS5 user (#1041): opened from Play ("Stream as another user…") or Paired PS5 users.
-  const [params, setParams] = useSearchParams();
   const addUser = params.get("add") === "user";
   const addUserProfile = useRosterStore((st) => st.profiles.find((p) => p.id === s.profileId) ?? null);
   const addUserUsers = useMemo(() => rpUsersOf(addUserProfile), [addUserProfile]);
@@ -69,7 +74,8 @@ export default function PlaySetupScreen() {
   if (seenNext !== s.next) {
     setSeenNext(s.next);
     // A PIN being typed keeps its step open: the PS5 shows it for a limited time.
-    setOpened(pinPair ? "pair" : null);
+    // So does a step a link named (the first reads of the console move the next step).
+    setOpened(pinPair ? "pair" : linked && s.states[linked] !== "ok" ? linked : null);
   }
   const [busy, setBusy] = useState<string | null>(null);
   // `account`: the console refused the pairing as 80108b03, which a user the PS5 removed after
@@ -108,6 +114,21 @@ export default function PlaySetupScreen() {
   const keptId = idTarget ? keptAccountId(s.host, idTarget.uid) : null;
   const idNow = idTarget ? (s.info?.slots ?? []).find((x) => x.slot === idTarget.slot)?.id : undefined;
   const lostId = s.states.account === "todo" && keptIdLost(keptId, idNow) ? keptId : null;
+  // The offline sign-in this app ran here, checked after the restart (#990): what the app can read,
+  // and the most likely reason when the PS5 does not show it.
+  const npReady = npSignInReadiness(s.info);
+  const mark = s.signInMark;
+  const check =
+    mark && s.signIn.kind !== "gone"
+      ? signInCheck({
+          mark,
+          connected: s.connected,
+          phase: s.signIn,
+          readiness: npReady,
+          targetUid: idTarget?.uid ?? null,
+          np: s.np,
+        })
+      : null;
   const steps: Record<SetupKey, { title: string; body: string; act?: ReactNode; always?: ReactNode }> = {
     connect: {
       title: tr("play_setup_connect_title", undefined, "Connect to your PS5"),
@@ -222,38 +243,6 @@ export default function PlaySetupScreen() {
       act:
         s.connected && addr ? (
           <div className="space-y-2">
-            {/* The sign-in ran and was read back, and the console has not restarted since: the
-                PS5 does not use it yet, so this step stays open and says what to do (#971). */}
-            {s.signIn.kind === "restart" && (
-              <Callout
-                tone="warn"
-                title={tr("play_setup_signin_restart_title", undefined, "Restart the PS5 now")}
-              >
-                <p data-testid="play-setup-signin-restart-now">
-                  {tr(
-                    "play_setup_signin_restart_body",
-                    { user: s.signIn.mark.name },
-                    `The offline sign-in for ${s.signIn.mark.name} is on the PS5, but the PS5 only uses it after a restart. Restart the PS5, run your jailbreak and send the helper again: this step ticks once the console is back. Until then Enable Remote Play stays greyed out on the PS5 and pairing is refused (80108b03).`,
-                  )}
-                </p>
-              </Callout>
-            )}
-            {/* Back from the restart with the user there, and the sign-in is not: said, with
-                what the console holds (#990). */}
-            {s.signIn.kind === "back" && s.np && !npSignedIn(s.np) && (
-              <Callout
-                tone="warn"
-                title={tr("play_setup_signin_not_kept_title", undefined, "The PS5 did not keep the sign-in")}
-              >
-                <p data-testid="play-setup-signin-not-kept">
-                  {tr(
-                    "play_setup_signin_not_kept_body",
-                    { user: s.signIn.mark.name },
-                    `The PS5 has restarted, and it no longer holds the sign-in for ${s.signIn.mark.name}. Run the sign-in once more with ${s.signIn.mark.name} signed in on the PS5, then restart again. If it is the same after that, this app cannot sign this user in on this PS5 yet: save a report on the Bug Report page, it carries the readings below.`,
-                  )}
-                </p>
-              </Callout>
-            )}
             <p className="text-xs" data-testid="play-setup-signin-restart">
               {tr(
                 "play_setup_signin_after_restart",
@@ -588,6 +577,14 @@ export default function PlaySetupScreen() {
               </Button>
             </div>
           </Callout>
+        )}
+        {mark && check && (
+          <SignInCheckPanel
+            check={check}
+            mark={mark}
+            now={npReady.kind === "loading" || npReady.kind === "no_user" ? "" : npReady.username}
+            onOpen={(k) => setOpened(k)}
+          />
         )}
         {addUser && s.profileId && (
           <AddUserGuide

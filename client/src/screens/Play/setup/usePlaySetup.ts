@@ -100,7 +100,8 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
 
   // The offline sign-in this app last ran here, and what became of it (signInMark.ts). Read from
   // this device's storage on each render: the sign-in section writes it, then asks for a refresh.
-  const signIn = connected ? signInPhase(signInMark(host), readiness, info) : ({ kind: "none" } as const);
+  const mark = host ? signInMark(host) : null;
+  const signIn = connected ? signInPhase(mark, readiness, info) : ({ kind: "none" } as const);
   const target = npBackupTarget(info);
   const signInWaitsRestart =
     signIn.kind === "restart" && (!target || target.uid >>> 0 === signIn.mark.uid >>> 0);
@@ -136,6 +137,9 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
     info,
     np,
     signIn,
+    /** The offline sign-in this app last ran here, read whether the helper answers or not: after
+     *  the restart it does not until the jailbreak and the helper go again. */
+    signInMark: mark,
     states,
     next: nextStep(states),
     progress: setupProgress(states),

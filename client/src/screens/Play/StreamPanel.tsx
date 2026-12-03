@@ -168,6 +168,7 @@ import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
 import { sameUserEndMessage, streamErrorFor, streamErrorMessage } from "./streamErrors";
 import { RefusalHints } from "./RefusalHints";
+import { OpenSignInStep, rpOffNotSignedInText, useConsoleSignedIn } from "./RpOffSignIn";
 import { RpBlockerNotice, RpBlockerPhase } from "./RpBlockers";
 import { RpKeyboardBox } from "./RpKeyboardBox";
 import { RpPasscodeBox } from "./RpPasscodeBox";
@@ -599,6 +600,9 @@ export function StreamPanel({
   // The last stream's error belongs to the console it streamed (`target` stays after it ends):
   // another console's page showed it too, with no name, beside that page's own blocker list.
   const errorHere = streamErrorFor(error, target?.host ?? null, profile?.host ?? null);
+  // Remote Play off (80108b12): the PS5's switch is greyed out while the account is not signed in,
+  // so whether it is decides what the message says first.
+  const rpOffSignedIn = useConsoleSignedIn(profile?.host ?? null, errorHere?.code === "rp_off" ? errorHere : null);
   // Phones playing along as controllers, and phones asking to (pad_link.rs).
   const [padLink, setPadLink] = usePadLink(running, target?.host ?? null);
   // Play Together on the console streaming (whichever it is): its friends, asks and invite.
@@ -2120,9 +2124,15 @@ export function StreamPanel({
       {errorHere && (
         <Callout
           tone="error"
-          title={streamErrorMessage(tr, errorHere, target?.userName)}
+          title={
+            errorHere.code === "rp_off" && rpOffSignedIn === false
+              ? rpOffNotSignedInText(tr)
+              : streamErrorMessage(tr, errorHere, target?.userName)
+          }
           action={
-            errorHere.code === "keys" ? (
+            errorHere.code === "rp_off" && rpOffSignedIn !== true ? (
+              <OpenSignInStep />
+            ) : errorHere.code === "keys" ? (
               <Button size="sm" variant="primary" onClick={() => navigate("/play/setup")} data-testid="rp-err-pair-again">
                 {tr("play_setup_title", undefined, "Set up Play")}
               </Button>
