@@ -6141,7 +6141,6 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_queue_wait_install": "กำลังรอให้ PS5 ติดตั้งรายการอื่นเสร็จ",
 "cw_queue_wait_app": "กำลังรอ: แอปบนคอมพิวเตอร์ของคุณกำลังติดตั้งบน PS5 เครื่องนี้",
 "cw_queue_wait_device": "กำลังรอ: {device} กำลังติดตั้งบน PS5 เครื่องนี้",
-"cw_queue_wait_title": "กำลังรอ: เกมนี้กำลังติดตั้งจากอุปกรณ์อื่น",
 "cw_queue_position": "ลำดับที่ {n} ในคิว",
 "cw_queue_installing": "กำลังติดตั้ง",
 "cw_queue_staging": "กำลังคัดลอกแพ็กเกจไปยัง PS5",

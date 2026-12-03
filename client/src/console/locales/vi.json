@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Đang chờ chuyển đổi trên PS5 này xong",
   "cw_queue_wait_device": "Đang chờ: {device} đang cài lên PS5 này",
   "cw_queue_wait_install": "Đang chờ PS5 cài xong mục khác",
-  "cw_queue_wait_title": "Đang chờ: game này đang được cài từ thiết bị khác",
   "cw_rate_elapsed": "đã qua {time}",
   "cw_rate_left": "còn khoảng {time}",
   "cw_rate_stalled": "Bị đứng",

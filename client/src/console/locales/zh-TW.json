@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "正在等待這台 PS5 上的轉換完成",
   "cw_queue_wait_device": "等待中：{device} 正在向這台 PS5 安裝",
   "cw_queue_wait_install": "正在等待 PS5 完成另一項安裝",
-  "cw_queue_wait_title": "等待中：這個遊戲正在從另一台裝置安裝",
   "cw_rate_elapsed": "已用 {time}",
   "cw_rate_left": "約剩 {time}",
   "cw_rate_stalled": "停滯",

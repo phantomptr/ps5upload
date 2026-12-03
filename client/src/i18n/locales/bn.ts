@@ -6134,7 +6134,6 @@ c2c_test_deep_bad: "4 KiB-এর পরীক্ষামূলক পাঠা�
 "cw_queue_wait_install": "PS5-এর অন্য একটি ইনস্টল শেষ হওয়ার অপেক্ষায়",
 "cw_queue_wait_app": "অপেক্ষা: আপনার কম্পিউটারের অ্যাপ এই PS5-এ ইনস্টল করছে",
 "cw_queue_wait_device": "অপেক্ষা: {device} এই PS5-এ ইনস্টল করছে",
-"cw_queue_wait_title": "অপেক্ষা: এই গেমটি অন্য ডিভাইস থেকে ইনস্টল হচ্ছে",
 "cw_queue_position": "সারিতে #{n}",
 "cw_queue_installing": "ইনস্টল হচ্ছে",
 "cw_queue_staging": "প্যাকেজ PS5-এ কপি হচ্ছে",

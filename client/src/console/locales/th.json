@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "กำลังรอให้การแปลงบน PS5 นี้เสร็จ",
   "cw_queue_wait_device": "กำลังรอ: {device} กำลังติดตั้งบน PS5 เครื่องนี้",
   "cw_queue_wait_install": "กำลังรอให้ PS5 ติดตั้งรายการอื่นเสร็จ",
-  "cw_queue_wait_title": "กำลังรอ: เกมนี้กำลังติดตั้งจากอุปกรณ์อื่น",
   "cw_rate_elapsed": "ผ่านไป {time}",
   "cw_rate_left": "เหลืออีกประมาณ {time}",
   "cw_rate_stalled": "หยุดชะงัก",

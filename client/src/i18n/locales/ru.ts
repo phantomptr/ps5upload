@@ -6088,7 +6088,6 @@ c2c_test_deep_bad: "Тестовая отправка 4 КиБ не дошла: 
 "cw_queue_wait_install": "Ждёт, пока PS5 закончит другую установку",
 "cw_queue_wait_app": "Ожидание: приложение на компьютере устанавливает игру на эту PS5",
 "cw_queue_wait_device": "Ожидание: {device} устанавливает игру на эту PS5",
-"cw_queue_wait_title": "Ожидание: эта игра устанавливается с другого устройства",
 "cw_queue_position": "№ {n} в очереди",
 "cw_queue_installing": "Установка",
 "cw_queue_staging": "Пакет копируется на PS5",

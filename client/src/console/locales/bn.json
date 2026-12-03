@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "এই PS5-এ রূপান্তর শেষ হওয়ার অপেক্ষায়",
   "cw_queue_wait_device": "অপেক্ষা: {device} এই PS5-এ ইনস্টল করছে",
   "cw_queue_wait_install": "PS5-এর অন্য একটি ইনস্টল শেষ হওয়ার অপেক্ষায়",
-  "cw_queue_wait_title": "অপেক্ষা: এই গেমটি অন্য ডিভাইস থেকে ইনস্টল হচ্ছে",
   "cw_rate_elapsed": "{time} কেটেছে",
   "cw_rate_left": "প্রায় {time} বাকি",
   "cw_rate_stalled": "থেমে আছে",

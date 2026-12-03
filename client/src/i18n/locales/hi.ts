@@ -6148,7 +6148,6 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_queue_wait_install": "PS5 के दूसरा इंस्टॉल पूरा करने का इंतज़ार",
 "cw_queue_wait_app": "प्रतीक्षा: आपके कंप्यूटर का ऐप इस PS5 पर इंस्टॉल कर रहा है",
 "cw_queue_wait_device": "प्रतीक्षा: {device} इस PS5 पर इंस्टॉल कर रहा है",
-"cw_queue_wait_title": "प्रतीक्षा: यह गेम किसी दूसरे डिवाइस से इंस्टॉल हो रहा है",
 "cw_queue_position": "कतार में #{n}",
 "cw_queue_installing": "इंस्टॉल हो रहा है",
 "cw_queue_staging": "पैकेज PS5 पर कॉपी हो रहा है",

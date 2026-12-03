@@ -6153,7 +6153,6 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_queue_wait_install": "PS5が別のインストールを終えるのを待っています",
 "cw_queue_wait_app": "待機中：コンピューターのアプリがこの PS5 にインストール中です",
 "cw_queue_wait_device": "待機中：{device} がこの PS5 にインストール中です",
-"cw_queue_wait_title": "待機中：このゲームは別のデバイスからインストール中です",
 "cw_queue_position": "{n} 番目に待機",
 "cw_queue_installing": "インストール中",
 "cw_queue_staging": "パッケージをPS5にコピー中",

@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "このPS5での変換の完了を待っています",
   "cw_queue_wait_device": "待機中：{device} がこの PS5 にインストール中です",
   "cw_queue_wait_install": "PS5が別のインストールを終えるのを待っています",
-  "cw_queue_wait_title": "待機中：このゲームは別のデバイスからインストール中です",
   "cw_rate_elapsed": "経過 {time}",
   "cw_rate_left": "残り約 {time}",
   "cw_rate_stalled": "停止中",

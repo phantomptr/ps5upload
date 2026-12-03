@@ -6134,7 +6134,6 @@ c2c_test_deep_bad: "لم يصل الإرسال التجريبي بحجم 4 KiB: 
 "cw_queue_wait_install": "في انتظار أن ينهي PS5 تثبيتًا آخر",
 "cw_queue_wait_app": "في الانتظار: التطبيق على الكمبيوتر يثبّت على هذا الـ PS5",
 "cw_queue_wait_device": "في الانتظار: {device} يثبّت على هذا الـ PS5",
-"cw_queue_wait_title": "في الانتظار: تُثبَّت هذه اللعبة من جهاز آخر",
 "cw_queue_position": "رقم {n} في الدور",
 "cw_queue_installing": "جارٍ التثبيت",
 "cw_queue_staging": "جارٍ نسخ الحزمة إلى PS5",

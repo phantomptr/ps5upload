@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Vár a PS5-ön futó átalakítás végére",
   "cw_queue_wait_device": "Várakozik: {device} éppen telepít erre a PS5-re",
   "cw_queue_wait_install": "Vár, amíg a PS5 befejez egy másik telepítést",
-  "cw_queue_wait_title": "Várakozik: ezt a játékot éppen egy másik eszközről telepítik",
   "cw_rate_elapsed": "{time} telt el",
   "cw_rate_left": "még kb. {time}",
   "cw_rate_stalled": "Elakadt",

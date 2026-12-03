@@ -6151,7 +6151,6 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_queue_wait_install": "PS5가 다른 설치를 마칠 때까지 기다리는 중",
 "cw_queue_wait_app": "대기 중: 컴퓨터의 앱이 이 PS5에 설치하는 중입니다",
 "cw_queue_wait_device": "대기 중: {device}에서 이 PS5에 설치하는 중입니다",
-"cw_queue_wait_title": "대기 중: 이 게임을 다른 기기에서 설치하는 중입니다",
 "cw_queue_position": "대기 순서 {n}",
 "cw_queue_installing": "설치 중",
 "cw_queue_staging": "패키지를 PS5로 복사하는 중",

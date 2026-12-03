@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "در انتظار پایان تبدیل روی این PS5",
   "cw_queue_wait_device": "در انتظار: {device} در حال نصب روی این PS5 است",
   "cw_queue_wait_install": "در انتظار پایان نصب دیگری روی PS5",
-  "cw_queue_wait_title": "در انتظار: این بازی از دستگاه دیگری در حال نصب است",
   "cw_rate_elapsed": "{time} گذشته",
   "cw_rate_left": "حدود {time} باقی‌مانده",
   "cw_rate_stalled": "متوقف",

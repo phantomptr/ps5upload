@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Bu PS5'teki dönüştürmenin bitmesi bekleniyor",
   "cw_queue_wait_device": "Bekliyor: {device} bu PS5'e yükleme yapıyor",
   "cw_queue_wait_install": "PS5'in başka bir yüklemeyi bitirmesi bekleniyor",
-  "cw_queue_wait_title": "Bekliyor: bu oyun başka bir cihazdan yükleniyor",
   "cw_rate_elapsed": "{time} geçti",
   "cw_rate_left": "yaklaşık {time} kaldı",
   "cw_rate_stalled": "Durdu",

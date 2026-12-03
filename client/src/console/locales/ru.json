@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Ждёт окончания преобразования на этой PS5",
   "cw_queue_wait_device": "Ожидание: {device} устанавливает игру на эту PS5",
   "cw_queue_wait_install": "Ждёт, пока PS5 закончит другую установку",
-  "cw_queue_wait_title": "Ожидание: эта игра устанавливается с другого устройства",
   "cw_rate_elapsed": "прошло {time}",
   "cw_rate_left": "осталось около {time}",
   "cw_rate_stalled": "Застряло",
