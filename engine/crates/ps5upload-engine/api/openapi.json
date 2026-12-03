@@ -40716,7 +40716,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "The network shares saved on the console",
+        "summary": "The network servers saved on the console (SMB, FTP, FTPS, WebDAV)",
         "tags": [
           "console-files"
         ],
@@ -40814,7 +40814,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Remove a share saved on the console",
+        "summary": "Remove a network server saved on the console",
         "tags": [
           "console-files"
         ],
@@ -40910,7 +40910,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Add or edit a share saved on the console (the console signs in first)",
+        "summary": "Add or edit a network server saved on the console (the console signs in first; 409 asks to trust a TLS certificate)",
         "tags": [
           "console-files"
         ],
