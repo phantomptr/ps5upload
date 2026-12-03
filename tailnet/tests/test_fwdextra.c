@@ -737,8 +737,9 @@ static void test_opening_limit_per_peer(void)
 
 /* An FTP control connection is not reset as idle while its peer's passive data connection is
  * moving a file (the control line is quiet until the transfer ends); once the data stops, both
- * time out as usual. */
-static void test_ftp_control_kept_during_transfer(void)
+ * time out as usual. all = 1: "All TCP ports" is on too, so the passive port is an extra port
+ * of its own and still counts as the transfer's data connection. */
+static void test_ftp_control_kept_during_transfer(int all)
 {
 	uint16_t port = 0, data_port = 0;
 	int lfd = listener(&port);
@@ -750,6 +751,7 @@ static void test_ftp_control_kept_during_transfer(void)
 	memset(&x, 0, sizeof x);
 	x.ftp_port = port;
 	x.idle_ms = 300;
+	x.all = (uint8_t)all;
 	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
 	char got[64];
 	int fd = open_and_send(c, lfd, PEER, 51000, port, "PASV\r\n", got, sizeof got);
@@ -813,7 +815,8 @@ int main(void)
 	test_udp_listed_port();
 	test_udp_flows_bounded();
 	test_opening_limit_per_peer();
-	test_ftp_control_kept_during_transfer();
+	test_ftp_control_kept_during_transfer(0);
+	test_ftp_control_kept_during_transfer(1);
 	test_client_node_refuses_setting();
 	return tt_done("test_fwdextra");
 }
