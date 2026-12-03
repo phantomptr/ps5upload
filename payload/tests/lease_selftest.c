@@ -454,6 +454,12 @@ static void test_json(void) {
     setup();
     n = leases_call(DEV_A, take, strlen(take), out, sizeof out);
     CHECK(n > 0 && strstr(out, "\"got\":true") && strstr(out, "\"id\":"));
+    {
+        /* no "ttl": the default 90 s, and "until" says so (it said "now") */
+        char want[48];
+        snprintf(want, sizeof want, "\"until\":%llu", (unsigned long long)(fake_wall() + LEASE_TTL_DEFAULT_S * 1000u));
+        CHECK(strstr(out, want) != NULL);
+    }
     fixture("lease_take_got", out);
     n = leases_call(DEV_B, take, strlen(take), out, sizeof out);
     CHECK(n > 0 && strstr(out, "\"got\":false") && strstr(out, "\"token\":\"install_busy\"") &&

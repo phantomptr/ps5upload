@@ -1008,6 +1008,7 @@ int leases_call(const char *caller_hex, const char *body, size_t n, char *out, s
     (void)webui_json_u64(body, n, "id", &id);
     (void)webui_json_u64(body, n, "ttl", &ttl);
     (void)webui_json_u64(body, n, "wait_ms", &wait);
+    if (ttl == 0) ttl = LEASE_TTL_DEFAULT_S; /* as leases_take applies it: the reply's "until" says so too */
     if (ttl > LEASE_TTL_MAX_S) ttl = LEASE_TTL_MAX_S;
     if (!strcmp(op, "take") || !strcmp(op, "check")) {
         lease_req_t *reqs = calloc(LEASE_KEYS_PER_TAKE, sizeof *reqs);
