@@ -140,6 +140,59 @@ pub fn language_mask(chunk_dat: &[u8]) -> Option<u64> {
     ))
 }
 
+/// How many chunks a game's own `playgo-chunk.dat` declares (the `u16` at `0x0A`); `None` when
+/// the bytes are not a PS5 chunk table or declare none.
+pub fn source_chunk_count(chunk_dat: &[u8]) -> Option<u16> {
+    if chunk_dat.get(..4)? != b"plgx" {
+        return None;
+    }
+    let count = u16::from_le_bytes(chunk_dat.get(0x0A..0x0C)?.try_into().ok()?);
+    (count > 0).then_some(count)
+}
+
+/// The highest Unreal Engine pak chunk a game ships (`pakchunk<N>…` in a `.pak`, `.utoc` or
+/// `.ucas` file name, any letter case), when it ships any.
+///
+/// Unreal's pak chunk `N` is PlayGo chunk `N` of the game's package, and Unreal's PlayGo
+/// support asks where a chunk is (`scePlayGoGetLocus`) by that number. A package declaring fewer
+/// chunks makes that call fail.
+pub fn unreal_pak_chunk_max<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<u16> {
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.rsplit('/').next()?.to_ascii_lowercase();
+            let ext = name.rsplit_once('.')?.1;
+            if !matches!(ext, "pak" | "utoc" | "ucas") {
+                return None;
+            }
+            let digits: String = name
+                .strip_prefix("pakchunk")?
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse::<u16>().ok()
+        })
+        .max()
+}
+
+/// The chunk count a package of this game needs so that every chunk the game may ask PlayGo
+/// about exists: the count its own `playgo-chunk.dat` declares, and one past its highest
+/// Unreal pak chunk, whichever is more; at least `floor`, at most [`MAX_CHUNKS`].
+///
+/// Every chunk of a package installs whole, so each one reads as installed (locus 3, measured on
+/// FW 13.60). A package with only chunk 0 answers a question about any other chunk with
+/// 0x80B2000C, and a question about several at once that names one with 0x80B2000B (measured
+/// on FW 13.60), where the game's own package would say "installed".
+pub fn chunks_for_game<'a>(
+    floor: u16,
+    own_chunk_dat: &[u8],
+    paths: impl IntoIterator<Item = &'a str>,
+) -> u16 {
+    let own = source_chunk_count(own_chunk_dat).unwrap_or(1);
+    let unreal = unreal_pak_chunk_max(paths).map_or(1, |n| n.saturating_add(1));
+    floor.max(own).max(unreal).clamp(1, MAX_CHUNKS)
+}
+
 fn put16(d: &mut [u8], at: usize, v: u16) {
     d[at..at + 2].copy_from_slice(&v.to_le_bytes());
 }
@@ -284,6 +337,39 @@ mod tests {
     use super::*;
 
     const ID: &str = "UP0000-PPSA01234_00-TESTGAME00000000";
+
+    /// A game's own chunk table and its Unreal pak chunks each set a floor on the chunk count.
+    #[test]
+    fn a_package_has_every_chunk_its_game_asks_about() {
+        let paths = [
+            "eboot.bin",
+            "Game/Content/Paks/pakchunk0-ps5.pak",
+            "Game/Content/Paks/pakchunk0optional-ps5.utoc",
+            "Game/Content/Paks/PakChunk7-PS5.ucas",
+            "Game/Content/Paks/pakchunk12-ps5.sig",
+            "Game/Content/Movies/pakchunk40.mp4",
+        ];
+        assert_eq!(unreal_pak_chunk_max(paths), Some(7));
+        assert_eq!(unreal_pak_chunk_max(["eboot.bin", "data/a.pak"]), None);
+        assert_eq!(chunks_for_game(1, &[], paths), 8);
+        assert_eq!(chunks_for_game(1, &[], ["eboot.bin"]), 1);
+        assert_eq!(chunks_for_game(10, &[], paths), 10);
+
+        // A table of the game's own (a Publishing Tools package's, 64 chunks) counts too.
+        let own = build(ID, &files(), 0x80_0000, 64).unwrap().chunk_dat;
+        assert_eq!(source_chunk_count(&own), Some(64));
+        assert_eq!(chunks_for_game(1, &own, ["eboot.bin"]), 64);
+        assert_eq!(chunks_for_game(1, &own, paths), 64);
+        assert_eq!(source_chunk_count(b"nope"), None);
+        let one = build(ID, &files(), 0x80_0000, 1).unwrap().chunk_dat;
+        assert_eq!(source_chunk_count(&one), Some(1));
+
+        // Never past what the format holds.
+        assert_eq!(
+            chunks_for_game(1, &[], ["x/pakchunk999-ps5.pak"]),
+            MAX_CHUNKS
+        );
+    }
 
     fn files() -> Vec<(String, u64, u64)> {
         vec![

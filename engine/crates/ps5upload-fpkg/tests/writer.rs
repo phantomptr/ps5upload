@@ -259,6 +259,75 @@ fn packaged_scenario(source: &Path, name: &str, language: Option<&str>) -> serde
     serde_json::from_slice(container.payload(entry)).unwrap()
 }
 
+/// The chunk count of the `playgo-chunk.dat` a package of `source` carries.
+fn packaged_chunk_count(source: &Path, name: &str) -> u16 {
+    let output_dir = TempDir::new(name);
+    let request = BuildRequest {
+        time: Some((1_700_000_000, 0)),
+        seed: Some([7; 16]),
+        playgo_chunks: 1,
+        ..BuildRequest::new(source, output_dir.path())
+    };
+    let report = build::build(&request, &mut |_| {}).unwrap();
+    assert!(report.verify.ok());
+    let mut pkg = PkgFile::open(&report.path).unwrap();
+    let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
+    let parsed = fih::parse(&head).unwrap();
+    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
+    let entry = container.entry(cnt::ids::PLAYGO_CHUNK).unwrap();
+    ps5upload_fpkg::playgo::source_chunk_count(container.payload(entry)).unwrap()
+}
+
+/// A package has every PlayGo chunk its game asks about. The console answers a question about a
+/// chunk the package doesn't declare with an error (0x80B2000C, measured on FW 13.60). An
+/// Unreal game's pak chunks are PlayGo chunks (`pakchunk3-ps5.pak` is chunk 3), and a dump's own
+/// chunk table says how many chunks its game was shipped with.
+#[test]
+fn a_package_declares_the_chunks_its_game_asks_about() {
+    // Bytes that don't compress, so the image has a 64 KiB unit for every chunk.
+    let noise = |len: usize| -> Vec<u8> {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect()
+    };
+    let plain = TempDir::new("chunks-plain");
+    write_tree(plain.path());
+    std::fs::write(plain.path().join("data/noise.bin"), noise(500 * 1024)).unwrap();
+    assert_eq!(packaged_chunk_count(plain.path(), "chunks-plain-out"), 1);
+
+    let unreal = TempDir::new("chunks-unreal");
+    write_tree(unreal.path());
+    let paks = unreal.path().join("Game/Content/Paks");
+    std::fs::create_dir_all(&paks).unwrap();
+    for (name, len) in [
+        ("pakchunk0-ps5.pak", 300 * 1024),
+        ("pakchunk0-ps5.utoc", 2048),
+        ("pakchunk3-ps5.ucas", 200 * 1024),
+    ] {
+        std::fs::write(paks.join(name), noise(len)).unwrap();
+    }
+    assert_eq!(packaged_chunk_count(unreal.path(), "chunks-unreal-out"), 4);
+
+    // The dump's own chunk table (left out of the package as a stale copy) counts too.
+    let own = TempDir::new("chunks-own");
+    write_tree(own.path());
+    std::fs::write(own.path().join("data/noise.bin"), noise(500 * 1024)).unwrap();
+    let chunks: Vec<Vec<u32>> = (0..6).map(|k| vec![k]).collect();
+    let mchunks: Vec<(u64, u64)> = (0..6).map(|k| (k * 0x10000, 0x10000)).collect();
+    std::fs::write(
+        own.path().join("sce_sys/playgo-chunk.dat"),
+        ps5upload_fpkg::playgo::chunk_dat(CONTENT_ID, &chunks, &mchunks, true),
+    )
+    .unwrap();
+    assert_eq!(packaged_chunk_count(own.path(), "chunks-own-out"), 6);
+}
+
 /// The fixture game's `param.json`, naming the title in `named` and starting in `default`.
 fn write_param(root: &Path, default: &str, named: &[&str]) {
     let names: String = named
