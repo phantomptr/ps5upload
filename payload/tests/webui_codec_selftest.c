@@ -376,6 +376,11 @@ static int64_t elapsed_if_first_byte_1(const uint8_t id[16], void *ctx) {
     return id[0] == 1 ? 61999 : -1;
 }
 
+static const char *device_if_first_byte_0(const uint8_t id[16], void *ctx) {
+    (void)ctx;
+    return id[0] == 0 ? "Mac \"Studio\"" : NULL;
+}
+
 static int mine_if_first_byte_1(const uint8_t id[16], void *ctx) {
     (void)ctx;
     return id[0] == 1;
@@ -419,6 +424,11 @@ static void jobs_to_json(void) {
     CHECK(webui_jobs_to_json(enc, w.len, mine_if_first_byte_1, elapsed_if_first_byte_1, NULL, out, sizeof out) == 2);
     CHECK(strstr(out, "\"bytes_total\":4,\"mine\":true,\"elapsed_s\":61}") != NULL);
     CHECK(strstr(out, "\"bytes_total\":0,\"mine\":false}") != NULL);
+    CHECK(json_valid(out));
+    /* #1073: a paired PC's job says which device it is; the page's own and unknown ones do not */
+    CHECK(webui_jobs_to_json_dev(enc, w.len, mine_if_first_byte_1, NULL, device_if_first_byte_0, NULL, out, sizeof out) == 2);
+    CHECK(strstr(out, "\"mine\":false,\"device\":\"Mac \\\"Studio\\\"\"}") != NULL);
+    CHECK(strstr(out, "\"mine\":true}") != NULL);
     CHECK(json_valid(out));
 }
 

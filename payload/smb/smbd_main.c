@@ -16,7 +16,12 @@
  *   scan    source (path | local:true) -> {"job"}  a game library scan (smbd_library.h) of the folder
  *                            on the share, or of the console's drives; for its job, files_done counts
  *                            entries looked at and files_total games found
+ *   serve   path             -> {"session","port","size","name","title_id","content_id","title","version",
+ *                               "category","kind"}: the package at path on the share served to Sony's
+ *                               installer on 127.0.0.1:<port>/<session>/<name> (smbd_serve.h)
+ *   serve_status session     -> the session's status;  serve_stop session -> {"ok":true}
  *   job     job              -> the job's status;  cancel job -> {"ok":true};  jobs -> {"jobs":[..]}
+ *                               (a live serve session is listed among them, kind "serve")
  * Errors: {"error":"<token>","detail":".."} (smbd_path.h smbp_err_token). */
 #include <errno.h>
 #include <fcntl.h>
@@ -43,6 +48,8 @@
 #include "smbd_log.h"
 #include "smbd_path.h"
 #include "smbd_proto.h"
+#include "smbd_serve.h"
+#include "pkg_info.h"
 
 #define CONN_STACK (256u * 1024u)
 #define CONNS_MAX 8
@@ -538,6 +545,8 @@ bad:
     reply_err(b, rc, NULL);
 }
 
+static void serve_tag(const smbconn_t *c, char *out, size_t cap);
+
 static void op_scan(const char *r, size_t n, sj_buf_t *b) {
     smbconn_t c;
     char source[LIB_SOURCE_MAX], path[SMBP_PATH_MAX], id[33];
@@ -553,6 +562,17 @@ static void op_scan(const char *r, size_t n, sj_buf_t *b) {
         reply_err(b, rc, NULL);
         return;
     }
+    if (!local) {
+        /* A stream install reads from this share: walking it now would slow the install Sony waits
+         * on. The page says so and scans later. */
+        char tag[SERVE_TAG_MAX];
+        serve_tag(&c, tag, sizeof tag);
+        if (serve_busy_on(tag)) {
+            smbconn_clear(&c);
+            sj_raw(b, "{\"error\":\"share_busy_installing\"}");
+            return;
+        }
+    }
     rc = jobs_start(local ? JOB_SCAN_LOCAL : JOB_SCAN_SMB, &c, path, source, 0, 0, id);
     smbconn_clear(&c);
     if (rc != 0) {
@@ -562,6 +582,97 @@ static void op_scan(const char *r, size_t n, sj_buf_t *b) {
     sj_raw(b, "{");
     sj_kv_str(b, 0, "job", id);
     sj_raw(b, "}");
+}
+
+/* ---- stream install (smbd_serve.h) ---- */
+
+typedef struct {
+    xfs_t *fs;
+    void *fh;
+} hdr_ctx_t;
+
+static int hdr_read(void *ctx, uint64_t off, void *buf, size_t len) {
+    hdr_ctx_t *h = ctx;
+    size_t got = 0;
+    while (got < len) {
+        long long k = h->fs->ops->pread(h->fs, h->fh, (char *)buf + got, len - got, off + got);
+        if (k <= 0) return -1;
+        got += (size_t)k;
+    }
+    return 0;
+}
+
+/* "host|port|share": what a session reads from, for the scan's refusal. */
+static void serve_tag(const smbconn_t *c, char *out, size_t cap) {
+    snprintf(out, cap, "%s|%u|%s", c->host, (unsigned)c->port, c->share);
+}
+
+static void op_serve(const char *r, size_t n, sj_buf_t *b) {
+    smbconn_t c;
+    char path[SMBP_PATH_MAX], detail[160], name[SERVE_NAME_MAX], tag[SERVE_TAG_MAX], tid[10];
+    pkg_info_t *info = NULL;
+    const char *bad = NULL;
+    serve_info_t si;
+    xstat_t st;
+    hdr_ctx_t h;
+    xfs_t fs;
+    int rc;
+    if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
+        smbconn_clear(&c);
+        reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
+        return;
+    }
+    c.timeout_s = 20; /* reads for Sony: a NAS waking its disks is not a failure */
+    serve_tag(&c, tag, sizeof tag);
+    rc = smbfs_open(&fs, &c, detail, sizeof detail);
+    smbconn_clear(&c);
+    if (rc != 0) {
+        reply_err(b, rc, detail);
+        return;
+    }
+    /* the package's header, so the helper can check it before Sony is told anything */
+    info = calloc(1, sizeof *info);
+    h.fs = &fs;
+    h.fh = NULL;
+    rc = !info ? XE_NOMEM : fs.ops->stat(&fs, path, &st);
+    if (rc == 0 && st.kind != XK_FILE) rc = XE_IS_DIR;
+    if (rc == 0) rc = fs.ops->open_read(&fs, path, &h.fh);
+    if (rc == 0) {
+        bad = pkg_info_read(hdr_read, &h, st.size, info);
+        if (fs.ops->close_read) fs.ops->close_read(&fs, h.fh);
+        else fs.ops->close(&fs, h.fh);
+    }
+    if (rc != 0 || bad) {
+        smbfs_close(&fs);
+        free(info);
+        if (rc != 0) {
+            reply_err(b, rc, NULL);
+        } else {
+            sj_raw(b, "{\"error\":\"not_a_pkg\"");
+            sj_kv_str(b, 1, "detail", bad);
+            sj_raw(b, "}");
+        }
+        return;
+    }
+    snprintf(name, sizeof name, "%s.pkg", lib_title_id_in(info->title_id, tid) ? tid : "package");
+    rc = serve_start(&fs, smbfs_close, path, name, tag, NULL, &si);
+    if (rc != 0) {
+        free(info);
+        reply_err(b, rc, NULL);
+        return;
+    }
+    sj_raw(b, "{");
+    sj_kv_str(b, 0, "session", si.id);
+    sj_fmt(b, ",\"port\":%u,\"size\":%llu", (unsigned)si.port, (unsigned long long)si.size);
+    sj_kv_str(b, 1, "name", name);
+    sj_kv_str(b, 1, "title_id", info->title_id);
+    sj_kv_str(b, 1, "content_id", info->content_id);
+    sj_kv_str(b, 1, "title", info->title);
+    sj_kv_str(b, 1, "version", info->app_ver);
+    sj_kv_str(b, 1, "category", info->category);
+    sj_kv_str(b, 1, "kind", pkg_info_kind(info));
+    sj_raw(b, "}");
+    free(info);
 }
 
 static void handle(const char *r, size_t n, sj_buf_t *b) {
@@ -584,6 +695,7 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
     } else if (strcmp(op, "quit") == 0) {
         g_quit = 1;
         jobs_cancel_all();
+        serve_stop_all();
         sj_raw(b, "{\"ok\":true}");
     } else if (strcmp(op, "shares") == 0) {
         op_shares(r, n, b);
@@ -599,6 +711,18 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
         op_copy(r, n, b, 1);
     } else if (strcmp(op, "scan") == 0) {
         op_scan(r, n, b);
+    } else if (strcmp(op, "serve") == 0) {
+        op_serve(r, n, b);
+    } else if (strcmp(op, "serve_status") == 0 || strcmp(op, "serve_stop") == 0) {
+        char sid[24];
+        int rc;
+        if (sj_str(r, n, "session", sid, sizeof sid) != 1) {
+            reply_err(b, XE_BAD_REQUEST, NULL);
+            return;
+        }
+        rc = strcmp(op, "serve_status") == 0 ? serve_status(sid, b) : serve_stop(sid);
+        if (rc != 0) reply_err(b, rc, NULL);
+        else if (strcmp(op, "serve_stop") == 0) sj_raw(b, "{\"ok\":true}");
     } else if (strcmp(op, "job") == 0 || strcmp(op, "cancel") == 0) {
         int rc;
         if (sj_str(r, n, "job", job, sizeof job) != 1) {
@@ -610,6 +734,19 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
         else if (op[0] == 'c') sj_raw(b, "{\"ok\":true}");
     } else if (strcmp(op, "jobs") == 0) {
         jobs_list(b);
+        /* a live stream install session among them: "...]}" becomes "...,{serve}]}" */
+        if (!b->err && b->len >= 3 && serve_active()) {
+            size_t at = b->len - 2;
+            int empty = b->buf[at - 1] == '[';
+            b->len = at;
+            b->buf[at] = '\0';
+            if (!empty) sj_raw(b, ",");
+            if (!serve_list(b)) {
+                b->len = at; /* it ended just now */
+                b->buf[at] = '\0';
+            }
+            sj_raw(b, "]}");
+        }
     } else {
         reply_err(b, XE_BAD_REQUEST, NULL);
     }
@@ -735,7 +872,9 @@ int main(void) {
             continue;
         }
         if (sel <= 0) {
-            if (jobs_running() == 0 && time(NULL) - g_last_request > SMBD_IDLE_EXIT_S) {
+            /* a stream install's session is a job too: Sony reads for a long while without the
+             * helper asking anything (serve_active also ends a session whose time is up) */
+            if (!serve_active() && jobs_running() == 0 && time(NULL) - g_last_request > SMBD_IDLE_EXIT_S) {
                 smbd_log("idle: exiting");
                 break;
             }

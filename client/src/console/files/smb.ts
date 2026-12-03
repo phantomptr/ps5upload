@@ -496,6 +496,9 @@ export function smbCallErrorText(err: unknown): string | null {
       return t("cw_files_smb_err_bad_share");
     case "busy":
       return t("cw_files_smb_err_busy");
+    case "share_busy_installing":
+      // #1073: a game is being installed straight from this share; a scan waits for it.
+      return t("cw_lib_scan_busy_installing");
     default:
       return null;
   }

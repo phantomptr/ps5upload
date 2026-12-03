@@ -2673,3 +2673,35 @@ button {
 .cw-libplace-drive {
   padding-inline-start: 2rem;
 }
+/* #1073: the Games grid's badge (Installed / Update available / Not installed / Installing). */
+.cw-libbadge {
+  margin-inline-start: 0;
+}
+.cw-libbadge.is-update,
+.cw-libbadge.is-installing,
+.cw-libbadge.is-queued {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.cw-libbadge.is-not_installed {
+  color: var(--color-muted);
+}
+.cw-libmore {
+  margin-top: 1rem;
+}
+.cw-libview-actions {
+  margin-top: 0.8rem;
+}
+/* Home's "Your library": a row of small covers. */
+.cw-home-library {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0 0 0.8rem;
+  padding: 0;
+}
+.cw-home-library-item {
+  width: 6.5rem;
+  margin-inline-end: 0.6rem;
+  margin-bottom: 0.6rem;
+}

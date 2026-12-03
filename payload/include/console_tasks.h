@@ -53,6 +53,12 @@ int ctasks_json(char *out, size_t cap, uint64_t now_ms);
  * page started. */
 int64_t ctasks_elapsed_ms(const uint8_t id[16], uint64_t now_ms);
 
+/* The console's installed titles changed through the page (an install, an uninstall, a register):
+ * "titles_rev" in console.tasks moves, and the apps read their installed list again (#1073). */
+void ctasks_titles_changed(void);
+/* The number the apps compare; never 0. */
+uint64_t ctasks_titles_rev(void);
+
 /* Tests only. */
 void ctasks_reset(void);
 

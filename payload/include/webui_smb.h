@@ -67,4 +67,13 @@ int webui_smb_pc_cancel(const char *id, char *err, size_t err_cap);
 /* The HTTP status for a daemon / route error token (pure, host-tested). */
 int webui_smb_http_status(const char *token);
 
+/* Stream install (#1073, smb/smbd_serve.h): the SMB daemon serves the package at `smb_path`
+ * ("smb://<share id>/<path>") to Sony's installer on the console's loopback. The daemon's reply
+ * {"session","port","size","name","title_id","content_id","title","version","category","kind"} (heap;
+ * free it), or NULL with `err` set (a daemon or share token, "unknown_share", "bad_path"). */
+char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap);
+/* The session's status (heap), or NULL with `err` ("unknown_job" once the daemon is gone). */
+char *webui_smb_serve_status(const char *session, char *err, size_t err_cap);
+void webui_smb_serve_stop(const char *session);
+
 #endif

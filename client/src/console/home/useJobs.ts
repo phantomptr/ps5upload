@@ -26,6 +26,37 @@ export interface Job {
   /** Seconds since it began (how long it ran, once ended), when the helper knows: the page's own
    *  jobs and network-share copies (#981). */
   elapsed_s?: number;
+  /** The paired device that started it ("Desktop"), when the helper knows (#1073). */
+  device?: string;
+  /** Not a job: another device holds the console's install (its install_lock); no Stop. */
+  lock?: boolean;
+}
+
+/** The id of the row that stands for another device's install (install_lock). */
+export const INSTALL_LOCK_JOB = "install-lock";
+
+/**
+ * /api/jobs's install_lock (#1073: another device, an app, is installing on this console) as a
+ * Tasks row: running, read-only, named by what it installs and who installs it. Null when absent.
+ */
+export function installLockJob(raw: unknown): Job | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { by_name?: unknown; label?: unknown };
+  const device = typeof r.by_name === "string" ? r.by_name.trim().slice(0, 64) : "";
+  const label = typeof r.label === "string" ? r.label.trim().slice(0, 160) : "";
+  return {
+    job: INSTALL_LOCK_JOB,
+    kind: "other",
+    state: "running",
+    files_done: 0,
+    files_total: 0,
+    bytes_done: 0,
+    bytes_total: 0,
+    mine: false,
+    lock: true,
+    ...(label ? { name: label } : {}),
+    ...(device ? { device } : {}),
+  };
 }
 
 /** Network-share jobs carry this in front of the daemon's id, so cancel goes to the right place. */
@@ -116,12 +147,13 @@ export function visibleJobs(jobs: Job[]): Job[] {
 /** One read of /api/jobs (and of the network-share jobs): the jobs, and where running uploads
  *  (a PC's) are writing. */
 export async function fetchJobsAll(): Promise<{ jobs: Job[]; uploading: string[] }> {
-  const r = await call<{ jobs?: unknown; uploading?: unknown }>("/api/jobs");
+  const r = await call<{ jobs?: unknown; uploading?: unknown; install_lock?: unknown }>("/api/jobs");
   const smb = await fetchSmbJobs();
   const uploading = Array.isArray(r?.uploading)
     ? r.uploading.filter((x): x is string => typeof x === "string" && x.startsWith("/"))
     : [];
-  return { jobs: (Array.isArray(r?.jobs) ? (r.jobs as Job[]) : []).concat(smb), uploading };
+  const lock = installLockJob(r?.install_lock);
+  return { jobs: (Array.isArray(r?.jobs) ? (r.jobs as Job[]) : []).concat(smb, lock ? [lock] : []), uploading };
 }
 
 /** One read of /api/jobs. */

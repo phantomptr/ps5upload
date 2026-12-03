@@ -278,7 +278,9 @@ describe("Library section", () => {
     expect(SECTIONS.find((s) => s.id === "games")?.acceptsParams).toBe(true);
     expect(gamesViewOf({ scan: "1" })).toBe("library");
     expect(gamesViewOf({ view: "library" })).toBe("library");
-    expect(gamesViewOf(null)).toBe("installed");
+    // #1073: Games opens on the one grid; Installed when asked
+    expect(gamesViewOf(null)).toBe("library");
+    expect(gamesViewOf({ view: "installed" })).toBe("installed");
   });
 
   it("offers Network shares, to add, edit or remove one in Files (#994)", () => {
@@ -368,6 +370,8 @@ describe("Library section", () => {
       kind: "copy" as const,
       state: "running" as const,
       step: 0,
+      via: "" as const,
+      replace: false,
       src: folder.at,
       dest: "/mnt/usb0/homebrew/CUSA07842",
       name: "CUSA07842",

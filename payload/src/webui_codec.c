@@ -470,6 +470,12 @@ static const char *job_kind(uint8_t k) {
 
 int webui_jobs_to_json(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
                        int64_t (*elapsed)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap) {
+    return webui_jobs_to_json_dev(res, n, mine, elapsed, NULL, ctx, out, cap);
+}
+
+int webui_jobs_to_json_dev(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
+                           int64_t (*elapsed)(const uint8_t id[16], void *ctx),
+                           const char *(*device)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap) {
     ava1_job_list_result_t r;
     ava1_job_entry_t e;
     ava1_r_t it;
@@ -481,12 +487,20 @@ int webui_jobs_to_json(const uint8_t *res, size_t n, int (*mine)(const uint8_t i
     pos = (size_t)snprintf(out, cap, "{\"jobs\":[");
     ava1_r_init(&it, r.jobs, r.jobs_len);
     while ((rc = ava1_job_entry_next(&it, &e)) == 1) {
-        char hex[33], ran[32];
+        char hex[33], ran[32 + 6 * 64];
         int k;
         int64_t ms = elapsed ? elapsed(e.job_id, ctx) : -1;
+        const char *dev = device ? device(e.job_id, ctx) : NULL;
         webui_hex16(e.job_id, hex);
         ran[0] = '\0';
         if (ms >= 0) snprintf(ran, sizeof ran, ",\"elapsed_s\":%lld", (long long)(ms / 1000));
+        if (dev && dev[0] && strlen(dev) < 64) {
+            /* which paired device a job is (#1073): its name as the console knows it */
+            size_t at = strlen(ran);
+            at += (size_t)snprintf(ran + at, sizeof ran - at, ",\"device\":\"");
+            at += webui_json_escape(ran + at, sizeof ran - at - 2, dev, strlen(dev));
+            snprintf(ran + at, sizeof ran - at, "\"");
+        }
         k = snprintf(out + pos, cap - pos,
                      "%s{\"job\":\"%s\",\"kind\":\"%s\",\"state\":\"%s\",\"files_done\":%lu,\"files_total\":%lu,"
                      "\"bytes_done\":%llu,\"bytes_total\":%llu,\"mine\":%s%s}",

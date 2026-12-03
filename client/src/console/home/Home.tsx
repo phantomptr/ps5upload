@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { pollWhileVisible } from "../ui/visiblePoll";
 import { TaskRow } from "./TaskRow";
 import { QueueSection } from "../queue/QueueList";
+import { LibraryRow } from "../library/LibraryRow";
 import { PlayAppCard } from "./PlayAppCard";
 import { RoomCard } from "../room/RoomCard";
 import { HomeDeviceAsks } from "../settings/Devices";
@@ -141,6 +142,8 @@ function askCopy(ask: Ask): {
 export interface HomeViewProps {
   /** The console's queue section (#982), rendered under Tasks. */
   queue?: ReactNode;
+  /** "Your library" (#1073): a few covers and the way to Games, or how to add games. */
+  library?: ReactNode;
   /** The "Your room" card (room/RoomCard), above PS5Upload Play's. */
   room?: ReactNode;
   /** The footer's heart: Thanks & Support. */
@@ -351,6 +354,9 @@ export function HomeView(p: HomeViewProps) {
 
       {/* PS5Upload Play: Install / Update / Open / Join a friend (hidden while there is nothing to show). */}
       <PlayAppCard />
+
+      {/* Your library (#1073): the games on shares and drives, one press from Home. */}
+      {p.library ?? null}
 
       <section className="cw-home-section">
         <h2 className="cw-h2">{t("cw_home_tasks")}</h2>
@@ -609,6 +615,14 @@ export function Home({ ctx }: { ctx: SectionContext }) {
   return (
     <HomeView
       queue={<QueueSection />}
+      library={
+        hasSection("games") ? (
+          <LibraryRow
+            onOpenGames={() => openSection("games")}
+            onAddShare={canOpen("files") ? () => openSection("files", { view: "shares" }) : null}
+          />
+        ) : null
+      }
       room={<RoomCard onOpenRules={hasSection("settings") ? () => openSection("settings", { view: "rules" }) : null} />}
       onOpenThanks={hasSection("settings") ? () => openSection("settings", { view: "thanks" }) : null}
       status={status}

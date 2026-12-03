@@ -123,6 +123,24 @@ fn c_payload_binds_only_9120() {
         smbd.contains("htonl(INADDR_LOOPBACK)"),
         "the SMB daemon must listen on 127.0.0.1 only"
     );
+    // Stream install from a share (#1073): the SMB daemon serves the package to Sony's installer
+    // on the console's loopback only, on a port the system picks, through its one bind.
+    let serve = std::fs::read_to_string(payload().join("smb/smbd_serve.c")).unwrap();
+    assert!(
+        serve.contains("htonl(INADDR_LOOPBACK)")
+            && !serve.contains("INADDR_ANY")
+            && serve.matches("bind(").count() == 1,
+        "the stream install server must bind 127.0.0.1 only, once"
+    );
+    let lb = serve
+        .split("static int listen_loopback(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("smbd_serve.c defines listen_loopback");
+    assert!(
+        lb.contains("htonl(INADDR_LOOPBACK)") && lb.contains("bind("),
+        "smbd_serve.c's listen_loopback must bind 127.0.0.1"
+    );
     // The port list (net.ports) binds each port and closes it at once to see whether it is
     // taken; it never listens, so it opens no listener.
     let ports = std::fs::read_to_string(payload().join("src/net_ports.c")).unwrap();

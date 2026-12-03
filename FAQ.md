@@ -4388,15 +4388,16 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Home**: the running game (with Close game), the queue (13.0.0), the tasks that are running
   (with Cancel) and your drives; the Play Room your computer hosts, a **PS5Upload Play** card
   (install, update, open), and **Thanks & Support**.
-- **Games**, with two views. **Installed**: start, close, hide or uninstall your games, with
-  each game's version, size and where it is stored. **On Drives & Shares**: press **Scan** and it
-  looks through your network shares and this PS5's drives for
-  games (`.pkg` files, game folders and disk images) and shows them as a cover grid with title,
-  version, type and the system software they need. **Install** a package from the TV (one on a
-  share is copied to the PS5 first and the copy removed afterwards), or **Copy to the PS5** a game
-  folder or image into a drive's `homebrew` folder and add it to the home screen; both go into
-  the queue. Results are kept on the
-  PS5, and a scan stops at a size limit so a huge share cannot hang it.
+- **Games**, with two views. **Library** (it opens here): every game in one cover grid, the
+  installed ones and the games on your network shares and this PS5's drives (`.pkg` files, game
+  folders and disk images), one card per game with its version and a badge: **Installed**,
+  **Update available**, **Not installed** or **Installing**. Filter by installed, not installed or
+  updates, by PS4 or PS5 and by place, and search by name, title ID, content ID or path.
+  **Install** a package from the TV, or **Copy to the PS5** a game folder or image into a drive's
+  `homebrew` folder and add it to the home screen; both go into the queue. The library is scanned
+  again by itself when it is a day old, and **Scan** looks right away; a scan stops at a size limit
+  so a huge share cannot hang it. **Installed**: start, close, hide or uninstall your games, with
+  each game's version, size and where it is stored.
 - **Saves**: back up a game's save and put it back later, to the internal drive or a USB drive;
   it also shows where the games you keep in step with another PS5 stand (see "How does save sync
   between two PS5s work?").
@@ -4475,7 +4476,7 @@ Minion, and shows the address to open.
 The SMB shares kept on the PS5: add them in Minion's **Files → Network shares**, or from the
 PC in **Shared Folders → Shares on the PS5**, which adds, edits and removes them and can copy a server
 you already saved (type the password again: the PS5 keeps its own encrypted copy). Minion
-browses them in Files, and **Games → On Drives & Shares** shows the games on them. A game image
+browses them in Files, and **Games → Library** shows the games on them. A game image
 (`.exfat`, `.ffpkg`, `.ffpfs`) shows the title and cover stored inside it, and copies of one game
 on different shares or under different names are one card. A compressed `.ffpfsc` can't be read
 on the console: it shows the title id from its file name, tagged **Title not read**. A rescan reads
@@ -4499,7 +4500,7 @@ use Convert on the computer for those. A 30 GB game takes about 6½ minutes with
 checked on a PS5 Pro.
 
 **Q: Can Minion queue several copies and installs?**
-Yes (13.0.0). In Minion, **Install** and **Copy to the PS5** in Games › On Drives & Shares, and
+Yes (13.0.0). In Minion, **Install** and **Copy to the PS5** in Games › Library, and
 **Add to queue** in Files (a package, or anything on a network share), add to one queue that runs
 one item after another, also with Minion closed. **Home** shows it: what runs now with its speed
 and time left, then what waits in order (**#2 in line**…), with **Remove from queue**, **Move to
@@ -4512,6 +4513,18 @@ top**, **Pause** / **Resume** and **Clear finished**.
 - The queue is kept on the PS5. If the helper restarts during an install, the queue pauses and
   says so: check that game on the PS5, then press **Resume**.
 - The app on your computer lists what waits in the PS5's queue too.
+
+**Q: Can I browse and install games on the PS5 itself?**
+Yes. Add the computer or NAS that holds your games in Minion's **Files → Network shares** (or
+plug in a USB drive), then open **Games**: it shows every game in one grid, the installed ones
+and the ones on your shares and drives, each with its version and **Installed**, **Update
+available** or **Not installed**. Home's **Your library** shows a few of them and takes you there.
+Open a game and press **Install** (or **Install game + update** when the share also holds a newer
+update): it asks first, showing the name, version and size, and then installs into the queue. A
+package on a network share is installed straight from the share, so it needs about its own size
+free on the PS5, not twice that; if streaming from the share can't start, it is copied to the PS5
+first and installed from there. The library is scanned again by itself when it is a day old, and
+**Scan** looks right away.
 
 **Q: Where is Thanks & Support on the PS5?**
 In Minion (on **Home** and in **Settings**) and in PS5Upload Play (on its home screen and in its

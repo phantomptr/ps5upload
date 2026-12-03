@@ -30,6 +30,29 @@ export interface ConsoleTaskList {
   /** False: a helper older than this feature, which has no such list. */
   supported: boolean;
   tasks: ConsoleTaskInfo[];
+  /** Bumped by the console whenever its installed titles change (an install or uninstall from any
+   *  device, #1073); absent from older engines and helpers. */
+  titlesRev?: number;
+}
+
+/** The last titles_rev seen per console. */
+const lastTitlesRev = new Map<string, number>();
+
+/**
+ * Whether `rev` (from a console-tasks reply for `host`) says that console's installed titles
+ * changed since the last reply: never on the first one seen (the lists were just read anyway),
+ * never when the console does not say.
+ */
+export function titlesRevChanged(host: string, rev: number | undefined): boolean {
+  if (typeof rev !== "number") return false;
+  const before = lastTitlesRev.get(host);
+  lastTitlesRev.set(host, rev);
+  return before !== undefined && before !== rev;
+}
+
+/** Tests only. */
+export function resetTitlesRev(): void {
+  lastTitlesRev.clear();
 }
 
 /** A refusal: `reason` is the helper's token (unknown_job, bad_job, unsupported, ...). */
@@ -44,10 +67,11 @@ export class ConsoleTaskError extends Error {
 
 /** Reads a list reply, however odd: a missing list is an empty one. */
 export function parseConsoleTaskList(body: unknown): ConsoleTaskList {
-  const b = (body ?? {}) as { supported?: unknown; tasks?: unknown };
+  const b = (body ?? {}) as { supported?: unknown; tasks?: unknown; titles_rev?: unknown };
   return {
     supported: b.supported !== false,
     tasks: Array.isArray(b.tasks) ? (b.tasks as ConsoleTaskInfo[]).filter((t) => typeof t?.id === "string" && !!t.id) : [],
+    ...(typeof b.titles_rev === "number" && Number.isFinite(b.titles_rev) ? { titlesRev: b.titles_rev } : {}),
   };
 }
 
@@ -67,7 +91,12 @@ export async function fetchConsoleTasks(host: string): Promise<ConsoleTaskList> 
     `${getEngineUrl()}/api/ps5/console-tasks?addr=${encodeURIComponent(consoleAddr(host))}`,
     { signal: AbortSignal.timeout(12_000) },
   );
-  return parseConsoleTaskList(await reply(res));
+  const list = parseConsoleTaskList(await reply(res));
+  // Another device installed or removed a game on this console: every installed-titles list re-reads
+  // (state/installedTitles.ts and the others listen for this).
+  if (titlesRevChanged(consoleAddr(host), list.titlesRev) && typeof window !== "undefined")
+    window.dispatchEvent(new Event("ps5upload:library:invalidate"));
+  return list;
 }
 
 export async function cancelConsoleTask(host: string, id: string): Promise<void> {
