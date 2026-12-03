@@ -1051,6 +1051,63 @@ pub(crate) fn pass_refusal(p: &Party, g: &Guest) -> Option<&'static str> {
     None
 }
 
+/// The party's side of a pass ([`pass_seat`]): `claim` takes the stream's controller for the guest
+/// on the engine's side (false: someone has it). A viewer keeps their viewer's place and takes no
+/// player's: they sit in the host's own seat, so the room's player count stays as it was.
+pub(crate) fn pass_in(
+    p: &mut Party,
+    who: Sel,
+    now: Instant,
+    claim: impl FnOnce(u64) -> bool,
+) -> Result<(Vec<Effect>, u64, bool), &'static str> {
+    let g = who.pick(p).ok_or("no_guest")?;
+    if let Some(why) = pass_refusal(p, g) {
+        return Err(why);
+    }
+    let id = g.id;
+    if g.on_seat() {
+        return Err("not_free"); // already theirs
+    }
+    if !claim(id) {
+        return Err("not_free");
+    }
+    p.room.ready_gone(id, now);
+    let g = p.guest_mut(id).ok_or("no_guest")?;
+    let viewer = g.viewer();
+    let was = g.player;
+    let mut fx = Vec::new();
+    if g.slot_open {
+        g.slot_open = false;
+        fx.push(Effect::Link(link::Cmd::Close {
+            slot: g.player,
+            token: g.pad_token.clone(),
+        }));
+    }
+    g.passed_from = Some(if viewer { 0 } else { was });
+    g.player = STREAM_SEAT;
+    g.playing = true;
+    g.cross_guard = false;
+    g.seat_ask = None;
+    g.watch_since = None;
+    g.pause = None;
+    // The role last: from here their pad states drive the stream's controller.
+    g.stats.watch.paused.store(false, Ordering::Relaxed);
+    g.stats.watch.on.store(false, Ordering::Relaxed);
+    if let Some(c) = &g.conn {
+        fx.push(Effect::Say(
+            c.tx.clone(),
+            Out::Text(serde_json::json!({
+                "role": {"role": "player", "player": STREAM_SEAT, "was": was},
+            })),
+        ));
+    }
+    fx.push(Effect::Log(format!(
+        "join: the host passed the stream's controller on {} to guest {id} and watches",
+        p.console
+    )));
+    Ok((fx, id, viewer))
+}
+
 /// The host passes the stream's own controller to a viewer or a player and keeps watching
 /// (#1076). 409 words: the module's header.
 pub(crate) fn pass_seat(addr: &str, who: Sel) -> Result<u8, &'static str> {
@@ -1064,54 +1121,11 @@ pub(crate) fn pass_seat(addr: &str, who: Sel) -> Result<u8, &'static str> {
         });
     }
     let (fx, id, was_viewer) = with_party(&key, |p| {
-        let g = who.pick(p).ok_or("no_guest")?;
-        if let Some(why) = pass_refusal(p, g) {
-            return Err(why);
-        }
-        let id = g.id;
-        if g.on_seat() {
-            return Err("not_free"); // already theirs
-        }
         // The engine's own record first (under the party's lock, as the watch reads it): the
         // stream's controller is theirs, passed; their input reaches it from here on.
-        if !crate::rp_stream_api::pass_seat(&console, id) {
-            return Err("not_free");
-        }
-        p.room.ready_gone(id, Instant::now());
-        let g = p.guest_mut(id).ok_or("no_guest")?;
-        let viewer = g.viewer();
-        let was = g.player;
-        let mut fx = Vec::new();
-        if g.slot_open {
-            g.slot_open = false;
-            fx.push(Effect::Link(link::Cmd::Close {
-                slot: g.player,
-                token: g.pad_token.clone(),
-            }));
-        }
-        g.passed_from = Some(if viewer { 0 } else { was });
-        g.player = STREAM_SEAT;
-        g.playing = true;
-        g.cross_guard = false;
-        g.seat_ask = None;
-        g.watch_since = None;
-        g.pause = None;
-        // The role last: from here their pad states drive the stream's controller.
-        g.stats.watch.paused.store(false, Ordering::Relaxed);
-        g.stats.watch.on.store(false, Ordering::Relaxed);
-        if let Some(c) = &g.conn {
-            fx.push(Effect::Say(
-                c.tx.clone(),
-                Out::Text(serde_json::json!({
-                    "role": {"role": "player", "player": STREAM_SEAT, "was": was},
-                })),
-            ));
-        }
-        fx.push(Effect::Log(format!(
-            "join: the host passed the stream's controller on {} to guest {id} and watches",
-            p.console
-        )));
-        Ok((fx, id, viewer))
+        pass_in(p, who, Instant::now(), |id| {
+            crate::rp_stream_api::pass_seat(&console, id)
+        })
     })
     .ok_or("not_open")??;
     apply(&console, fx);

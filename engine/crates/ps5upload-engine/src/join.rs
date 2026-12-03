@@ -1639,6 +1639,11 @@ impl Guest {
     fn watching(&self) -> bool {
         self.viewer() && self.seat_move != SeatMove::Seating
     }
+    /// A viewer the host passed the controller to (#1076): in the host's own seat, so they take no
+    /// player's place, and keep their viewer's place to go back to.
+    fn passed_viewer(&self) -> bool {
+        self.on_seat() && self.passed_from == Some(0)
+    }
     /// Their ask for a seat still shows to the host: made while watching as they do now (a move
     /// to a seat or back to watching ends it), less than [`SEAT_ASK_SHOWN`] ago.
     fn asks_seat(&self, now: Instant) -> Option<Duration> {
@@ -1945,15 +1950,15 @@ impl Party {
     fn guests_in(&self) -> usize {
         self.guests
             .iter()
-            .filter(|g| g.active() && !g.watching())
+            .filter(|g| g.active() && !g.watching() && !g.passed_viewer())
             .count()
     }
 
-    /// Viewers in.
+    /// Viewers in (a viewer the host passed the controller to keeps their place: #1076).
     fn viewers_in(&self) -> usize {
         self.guests
             .iter()
-            .filter(|g| g.active() && g.watching())
+            .filter(|g| g.active() && (g.watching() || g.passed_viewer()))
             .count()
     }
 
@@ -3951,6 +3956,12 @@ fn holds_a_place(ip: IpAddr) -> bool {
 /// At most [`CONNECTS_PER_MIN`] guest sockets per address per minute (this computer itself, or an
 /// address with a guest in the game, [`LOOPBACK_CONNECTS_PER_MIN`]).
 pub(crate) fn connect_allowed(ip: IpAddr, now: Instant) -> bool {
+    // The tests' guest sockets all come from 127.0.0.1 into this one table, from tests running
+    // side by side in one process: there it would count every test's sockets against each
+    // other's minute. The tests of the limit itself use tables of their own.
+    if cfg!(test) && ip.is_loopback() {
+        return true;
+    }
     connect_allowed_in(&CONNECTS, ip, now)
 }
 
@@ -12572,7 +12583,8 @@ mod tests {
 
     /// The next text message that is not a status, within 5 s.
     async fn next(ws: &mut Guest_) -> serde_json::Value {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        // Only a bound for a message that never comes: a slow, busy runner gets there late.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         loop {
             let m = tokio::time::timeout_at(deadline, ws.next())
                 .await
