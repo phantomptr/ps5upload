@@ -1032,6 +1032,11 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/stream_relay_selftest.c $(PAYLOAD_DIR)/src/stream_relay.c \
 		$(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/smb/smbd_json.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-stream-relay-selftest
+	@echo "Running Minion's library care self-test: trash, organize, leases (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
+		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/lease_fallback.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."
