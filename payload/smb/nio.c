@@ -1,0 +1,573 @@
+/* See nio.h. */
+#include "nio.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "bearssl.h"
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define SLICE_MS 250
+#define LEAF_MAX (16u * 1024u) /* the leaf certificate kept to read its names (a real one is 1-3 KiB) */
+
+/* ---- the pinning X.509 engine ----
+ *
+ * It takes the server's key from the first (leaf) certificate and hashes that certificate's DER as
+ * it arrives. The chain, the names and the dates are not checked: the fingerprint the user accepted
+ * is the trust. A leaf that does not match (or no accepted fingerprint at all) fails the handshake
+ * before any key exchange is finished, so nothing is sent to that server. */
+
+typedef struct {
+    const br_x509_class *vtable;
+    br_x509_decoder_context dc;
+    br_sha256_context sha;
+    unsigned certs;
+    int ok;       /* the leaf decoded and has a key */
+    int verdict;  /* 0, or XE_HOST_KEY_UNKNOWN / XE_HOST_KEY_CHANGED once the chain ended */
+    uint8_t *der; /* the leaf, up to LEAF_MAX bytes */
+    size_t der_len;
+    int der_over;
+    const char *pin;
+    rfs_cert_t seen;
+} pin_x509;
+
+static void px_start_chain(const br_x509_class **ctx, const char *server_name) {
+    pin_x509 *p = (pin_x509 *)(void *)ctx;
+    (void)server_name;
+    p->certs = 0;
+    p->ok = 0;
+    p->verdict = 0;
+    p->der_len = 0;
+    p->der_over = 0;
+    memset(&p->seen, 0, sizeof p->seen);
+}
+
+static void px_start_cert(const br_x509_class **ctx, uint32_t length) {
+    pin_x509 *p = (pin_x509 *)(void *)ctx;
+    (void)length;
+    if (p->certs == 0) {
+        br_x509_decoder_init(&p->dc, NULL, NULL);
+        br_sha256_init(&p->sha);
+    }
+}
+
+static void px_append(const br_x509_class **ctx, const unsigned char *buf, size_t len) {
+    pin_x509 *p = (pin_x509 *)(void *)ctx;
+    if (p->certs != 0) return;
+    br_x509_decoder_push(&p->dc, buf, len);
+    br_sha256_update(&p->sha, buf, len);
+    if (p->der && !p->der_over) {
+        if (p->der_len + len > LEAF_MAX) {
+            p->der_over = 1;
+        } else {
+            memcpy(p->der + p->der_len, buf, len);
+            p->der_len += len;
+        }
+    }
+}
+
+static void px_end_cert(const br_x509_class **ctx) {
+    pin_x509 *p = (pin_x509 *)(void *)ctx;
+    if (p->certs == 0) {
+        uint8_t h[32];
+        char b64[48];
+        p->ok = br_x509_decoder_last_error(&p->dc) == 0 && br_x509_decoder_get_pkey(&p->dc) != NULL;
+        br_sha256_out(&p->sha, h);
+        if (nio_base64(h, sizeof h, 0, b64, sizeof b64) == 0) {
+            memcpy(p->seen.fingerprint, "SHA256:", 7);
+            memcpy(p->seen.fingerprint + 7, b64, strlen(b64) + 1);
+        }
+        if (p->der && !p->der_over)
+            (void)nio_cert_info(p->der, p->der_len, p->seen.subject, sizeof p->seen.subject, p->seen.issuer,
+                                sizeof p->seen.issuer, &p->seen.not_after);
+    }
+    if (p->certs < 1000) p->certs++;
+}
+
+static unsigned px_end_chain(const br_x509_class **ctx) {
+    pin_x509 *p = (pin_x509 *)(void *)ctx;
+    if (!p->certs || !p->ok) return BR_ERR_X509_EMPTY_CHAIN;
+    if (!p->pin || !p->pin[0]) {
+        p->verdict = XE_HOST_KEY_UNKNOWN;
+        return BR_ERR_X509_NOT_TRUSTED;
+    }
+    if (strcmp(p->pin, p->seen.fingerprint) != 0) {
+        p->verdict = XE_HOST_KEY_CHANGED;
+        return BR_ERR_X509_NOT_TRUSTED;
+    }
+    return 0;
+}
+
+static const br_x509_pkey *px_get_pkey(const br_x509_class *const *ctx, unsigned *usages) {
+    pin_x509 *p = (pin_x509 *)(uintptr_t)ctx;
+    if (usages) *usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+    return p->ok ? br_x509_decoder_get_pkey(&p->dc) : NULL;
+}
+
+static const br_x509_class PIN_VTABLE = {
+    sizeof(pin_x509), px_start_chain, px_start_cert, px_append, px_end_cert, px_end_chain, px_get_pkey,
+};
+
+/* ---- the connection ---- */
+
+typedef struct {
+    br_ssl_client_context sc;
+    br_x509_minimal_context xm; /* br_ssl_client_init_full wants one; replaced by the pin engine */
+    pin_x509 px;
+    br_sslio_context ioc;
+    unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
+} tls_t;
+
+struct nio {
+    int fd;
+    int timeout_ms;
+    const volatile int *cancel;
+    int err;      /* the xerr_t that ended the last low-level read or write */
+    int eof;      /* the peer closed TCP */
+    int resumed;
+    tls_t *tls;
+};
+
+static long long now_ms(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static int wait_fd(nio_t *c, short events, int timeout_ms) {
+    long long until = now_ms() + timeout_ms;
+    for (;;) {
+        long long left;
+        struct pollfd p;
+        int r;
+        if (c->cancel && *c->cancel) return XE_CANCELLED;
+        left = until - now_ms();
+        if (left <= 0) return XE_TIMEOUT;
+        p.fd = c->fd;
+        p.events = events;
+        p.revents = 0;
+        r = poll(&p, 1, left < SLICE_MS ? (int)left : SLICE_MS);
+        if (r > 0) return 0;
+        if (r < 0 && errno != EINTR) return XE_IO;
+    }
+}
+
+static long plain_read(nio_t *c, void *buf, size_t len) {
+    for (;;) {
+        ssize_t n;
+        int w = wait_fd(c, POLLIN, c->timeout_ms);
+        if (w) return w;
+        n = recv(c->fd, buf, len, 0);
+        if (n > 0) return (long)n;
+        if (n == 0) {
+            c->eof = 1;
+            return 0;
+        }
+        if (errno == ECONNRESET) return XE_DISCONNECTED;
+        if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) return XE_IO;
+    }
+}
+
+static int plain_write(nio_t *c, const void *buf, size_t len) {
+    const unsigned char *p = buf;
+    while (len) {
+        ssize_t n;
+        int w = wait_fd(c, POLLOUT, c->timeout_ms);
+        if (w) return w;
+        n = send(c->fd, p, len, MSG_NOSIGNAL);
+        if (n > 0) {
+            p += n;
+            len -= (size_t)n;
+        } else if (n < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+            return XE_DISCONNECTED;
+        } else if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+            return XE_IO;
+        }
+    }
+    return 0;
+}
+
+static int low_read(void *ctx, unsigned char *buf, size_t len) {
+    nio_t *c = ctx;
+    long n = plain_read(c, buf, len > 0x7fffffff ? 0x7fffffff : len);
+    if (n > 0) return (int)n;
+    c->err = n == 0 ? XE_DISCONNECTED : (int)n;
+    return -1;
+}
+
+static int low_write(void *ctx, const unsigned char *buf, size_t len) {
+    nio_t *c = ctx;
+    int w = plain_write(c, buf, len);
+    if (w == 0) return len > 0x7fffffff ? 0x7fffffff : (int)len;
+    c->err = w;
+    return -1;
+}
+
+static int connect_addr(nio_t *c, const struct sockaddr *sa, socklen_t sl) {
+    int one = 1, fl, w, soerr = 0;
+    socklen_t el = sizeof soerr;
+    c->fd = socket(sa->sa_family, SOCK_STREAM, 0);
+    if (c->fd < 0) return XE_UNREACHABLE;
+    (void)setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+#ifdef SO_NOSIGPIPE
+    (void)setsockopt(c->fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    {
+        int sz = 1024 * 1024; /* room for a fast LAN link's window */
+        (void)setsockopt(c->fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
+        (void)setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+    }
+    fl = fcntl(c->fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(c->fd, F_SETFL, fl | O_NONBLOCK) != 0) return XE_UNREACHABLE;
+    if (connect(c->fd, sa, sl) == 0) return 0;
+    if (errno != EINPROGRESS) return XE_UNREACHABLE;
+    w = wait_fd(c, POLLOUT, c->timeout_ms);
+    if (w) return w;
+    if (getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &soerr, &el) != 0) return XE_UNREACHABLE;
+    if (soerr == 0) return 0;
+    return soerr == ETIMEDOUT ? XE_TIMEOUT : XE_UNREACHABLE;
+}
+
+int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel) {
+    struct addrinfo hints, *res = NULL, *a;
+    char ps[8];
+    nio_t *c;
+    int rc = XE_UNREACHABLE, tries = 0;
+    *out = NULL;
+    c = calloc(1, sizeof *c);
+    if (!c) return XE_NOMEM;
+    c->fd = -1;
+    c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000;
+    c->cancel = cancel;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    snprintf(ps, sizeof ps, "%u", (unsigned)port);
+    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) {
+        free(c);
+        return XE_UNREACHABLE;
+    }
+    for (a = res; a && tries < 4; a = a->ai_next) {
+        if (a->ai_family != AF_INET && a->ai_family != AF_INET6) continue;
+        tries++;
+        rc = connect_addr(c, a->ai_addr, a->ai_addrlen);
+        if (rc == 0 || rc == XE_CANCELLED) break;
+        if (c->fd >= 0) close(c->fd);
+        c->fd = -1;
+    }
+    freeaddrinfo(res);
+    if (rc != 0) {
+        nio_close(c);
+        return rc;
+    }
+    *out = c;
+    return 0;
+}
+
+int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs_cert_t *cert) {
+    unsigned char seed[32];
+    struct in_addr a4;
+    struct in6_addr a6;
+    tls_t *t;
+    int rc;
+    if (c->tls) return XE_BAD_REQUEST;
+    t = calloc(1, sizeof *t);
+    if (!t) return XE_NOMEM;
+    t->px.der = malloc(LEAF_MAX);
+    c->tls = t;
+    br_ssl_client_init_full(&t->sc, &t->xm, NULL, 0);
+    /* TLS 1.2 only (BearSSL has no 1.3). Servers that insist on the reuse of the control
+     * connection's session for data connections need 1.2 anyway. */
+    br_ssl_engine_set_versions(&t->sc.eng, BR_TLS12, BR_TLS12);
+    t->px.vtable = &PIN_VTABLE;
+    t->px.pin = pin;
+    br_ssl_engine_set_x509(&t->sc.eng, &t->px.vtable);
+    br_ssl_engine_set_buffer(&t->sc.eng, t->iobuf, sizeof t->iobuf, 1);
+    arc4random_buf(seed, sizeof seed);
+    br_ssl_engine_inject_entropy(&t->sc.eng, seed, sizeof seed);
+    memset(seed, 0, sizeof seed);
+    if (sni && (inet_pton(AF_INET, sni, &a4) == 1 || inet_pton(AF_INET6, sni, &a6) == 1)) sni = NULL;
+    if (resume && resume->tls) {
+        br_ssl_session_parameters pp;
+        br_ssl_engine_get_session_parameters(&resume->tls->sc.eng, &pp);
+        br_ssl_engine_set_session_parameters(&t->sc.eng, &pp);
+        memset(&pp, 0, sizeof pp);
+    }
+    if (!br_ssl_client_reset(&t->sc, sni, resume && resume->tls ? 1 : 0)) return XE_TLS;
+    br_sslio_init(&t->ioc, &t->sc.eng, low_read, c, low_write, c);
+    c->err = 0;
+    /* runs the handshake to its end (the engine can send application data) */
+    rc = br_sslio_flush(&t->ioc) == 0 ? 0 : -1;
+    if (cert) *cert = t->px.seen;
+    free(t->px.der);
+    t->px.der = NULL;
+    if (rc != 0) {
+        if (t->px.verdict) return t->px.verdict;
+        if (c->err == XE_CANCELLED || c->err == XE_TIMEOUT) return c->err;
+        return XE_TLS;
+    }
+    c->resumed = t->px.certs == 0;
+    return 0;
+}
+
+long nio_read(nio_t *c, void *buf, size_t len) {
+    int n;
+    if (len > 0x7fffffff) len = 0x7fffffff;
+    if (!c->tls) return plain_read(c, buf, len);
+    c->err = 0;
+    n = br_sslio_read(&c->tls->ioc, buf, len);
+    if (n > 0) return n;
+    {
+        int e = br_ssl_engine_last_error(&c->tls->sc.eng);
+        if (e == BR_ERR_OK) return 0; /* the peer's close_notify */
+        /* a TCP close without close_notify at a record boundary: the end of an FTPS data stream
+         * from servers that do not send one (the FTP reply says whether the transfer was complete) */
+        if (c->eof && (e == BR_ERR_IO || c->err == XE_DISCONNECTED)) return 0;
+        if (c->err) return c->err;
+        return XE_TLS;
+    }
+}
+
+int nio_write(nio_t *c, const void *buf, size_t len) {
+    if (!c->tls) return plain_write(c, buf, len);
+    c->err = 0;
+    if (br_sslio_write_all(&c->tls->ioc, buf, len) != 0) return c->err ? c->err : XE_TLS;
+    return 0;
+}
+
+int nio_flush(nio_t *c) {
+    if (!c->tls) return 0;
+    c->err = 0;
+    if (br_sslio_flush(&c->tls->ioc) != 0) return c->err ? c->err : XE_TLS;
+    return 0;
+}
+
+int nio_shutdown(nio_t *c) {
+    int rc = 0;
+    if (c->tls) {
+        br_ssl_engine_context *e = &c->tls->sc.eng;
+        rc = nio_flush(c);
+        br_ssl_engine_close(e);
+        /* send the close_notify alert; do not wait for the server's */
+        while (rc == 0 && (br_ssl_engine_current_state(e) & BR_SSL_SENDREC)) {
+            size_t len;
+            unsigned char *buf = br_ssl_engine_sendrec_buf(e, &len);
+            if ((rc = plain_write(c, buf, len)) != 0) break;
+            br_ssl_engine_sendrec_ack(e, len);
+        }
+    }
+    if (c->fd >= 0) (void)shutdown(c->fd, SHUT_WR);
+    return rc;
+}
+
+void nio_set_timeout(nio_t *c, int timeout_ms) { c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000; }
+
+int nio_peer(const nio_t *c, char *buf, size_t cap) {
+    struct sockaddr_storage ss;
+    socklen_t sl = sizeof ss;
+    if (getpeername(c->fd, (struct sockaddr *)&ss, &sl) != 0) return -1;
+    if (ss.ss_family == AF_INET)
+        return inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, buf, (socklen_t)cap) ? 0 : -1;
+    if (ss.ss_family == AF_INET6)
+        return inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ss)->sin6_addr, buf, (socklen_t)cap) ? 0 : -1;
+    return -1;
+}
+
+int nio_is_tls(const nio_t *c) { return c->tls != NULL; }
+
+int nio_resumed(const nio_t *c) { return c->resumed; }
+
+void nio_close(nio_t *c) {
+    if (!c) return;
+    if (c->fd >= 0) close(c->fd);
+    if (c->tls) {
+        free(c->tls->px.der);
+        memset(c->tls, 0, sizeof *c->tls); /* session keys */
+        free(c->tls);
+    }
+    free(c);
+}
+
+/* ---- pure ---- */
+
+int nio_base64(const uint8_t *in, size_t n, int pad, char *out, size_t cap) {
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i, o = 0, need = (n + 2) / 3 * 4 + 1;
+    if (!pad) need = n / 3 * 4 + (n % 3 ? n % 3 + 1 : 0) + 1;
+    if (need > cap) return -1;
+    for (i = 0; i + 2 < n; i += 3) {
+        uint32_t v = (uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8 | in[i + 2];
+        out[o++] = t[v >> 18];
+        out[o++] = t[(v >> 12) & 63];
+        out[o++] = t[(v >> 6) & 63];
+        out[o++] = t[v & 63];
+    }
+    if (n - i == 1) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        out[o++] = t[v >> 18];
+        out[o++] = t[(v >> 12) & 63];
+        if (pad) {
+            out[o++] = '=';
+            out[o++] = '=';
+        }
+    } else if (n - i == 2) {
+        uint32_t v = (uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8;
+        out[o++] = t[v >> 18];
+        out[o++] = t[(v >> 12) & 63];
+        out[o++] = t[(v >> 6) & 63];
+        if (pad) out[o++] = '=';
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+void nio_fingerprint(const uint8_t *der, size_t len, char out[RFS_FP_MAX]) {
+    br_sha256_context s;
+    uint8_t h[32];
+    br_sha256_init(&s);
+    br_sha256_update(&s, der, len);
+    br_sha256_out(&s, h);
+    memcpy(out, "SHA256:", 7);
+    (void)nio_base64(h, sizeof h, 0, out + 7, RFS_FP_MAX - 7);
+}
+
+/* A DER element at p[0..n): its tag, the start and length of its contents, and where the next one
+ * starts. 0 or -1. Lengths are checked against what is left; long forms of up to 4 bytes. */
+static int der_next(const uint8_t *p, size_t n, unsigned *tag, size_t *off, size_t *len) {
+    size_t l, k, i;
+    if (n < 2) return -1;
+    *tag = p[0];
+    if ((p[0] & 0x1f) == 0x1f) return -1; /* multi-byte tags never occur in what is read here */
+    l = p[1];
+    k = 2;
+    if (l & 0x80) {
+        size_t nb = l & 0x7f;
+        if (nb == 0 || nb > 4 || n < 2 + nb) return -1;
+        l = 0;
+        for (i = 0; i < nb; i++) l = l << 8 | p[2 + i];
+        k = 2 + nb;
+    }
+    if (l > n - k) return -1;
+    *off = k;
+    *len = l;
+    return 0;
+}
+
+/* The commonName (2.5.4.3) of a Name (SEQUENCE OF SET OF AttributeTypeAndValue), printable bytes only. */
+static void name_cn(const uint8_t *p, size_t n, char *out, size_t cap) {
+    static const uint8_t cn_oid[] = {0x55, 0x04, 0x03};
+    size_t at = 0;
+    if (cap) out[0] = '\0';
+    while (at < n) {
+        unsigned tag;
+        size_t off, len, sat = 0;
+        const uint8_t *set;
+        if (der_next(p + at, n - at, &tag, &off, &len) != 0 || tag != 0x31) return;
+        set = p + at + off;
+        while (sat < len) {
+            unsigned t2, t3, t4;
+            size_t o2, l2, o3, l3, o4, l4;
+            const uint8_t *atv;
+            if (der_next(set + sat, len - sat, &t2, &o2, &l2) != 0 || t2 != 0x30) return;
+            atv = set + sat + o2;
+            if (der_next(atv, l2, &t3, &o3, &l3) == 0 && t3 == 0x06 && l3 == sizeof cn_oid &&
+                memcmp(atv + o3, cn_oid, sizeof cn_oid) == 0 &&
+                der_next(atv + o3 + l3, l2 - o3 - l3, &t4, &o4, &l4) == 0 &&
+                (t4 == 0x0c || t4 == 0x13 || t4 == 0x16 || t4 == 0x14)) {
+                const uint8_t *v = atv + o3 + l3 + o4;
+                size_t i, w = 0;
+                for (i = 0; i < l4 && w + 1 < cap; i++)
+                    if (v[i] >= 0x20 && v[i] != 0x7f) out[w++] = (char)v[i];
+                out[w] = '\0';
+            }
+            sat += o2 + l2;
+        }
+        at += off + len;
+    }
+}
+
+static int digits(const uint8_t *p, size_t n, int *out) {
+    size_t i;
+    int v = 0;
+    for (i = 0; i < n; i++) {
+        if (p[i] < '0' || p[i] > '9') return -1;
+        v = v * 10 + (p[i] - '0');
+    }
+    *out = v;
+    return 0;
+}
+
+static int64_t days_from_civil(int64_t y, unsigned m, unsigned d) {
+    int64_t era;
+    unsigned yoe, doy, doe;
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+/* UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ) -> Unix seconds. */
+static int der_time(unsigned tag, const uint8_t *p, size_t n, int64_t *out) {
+    int y, mo, d, h, mi, s;
+    size_t yl = tag == 0x17 ? 2 : 4;
+    if ((tag != 0x17 && tag != 0x18) || n < yl + 10 || p[n - 1] != 'Z') return -1;
+    if (digits(p, yl, &y) || digits(p + yl, 2, &mo) || digits(p + yl + 2, 2, &d) || digits(p + yl + 4, 2, &h) ||
+        digits(p + yl + 6, 2, &mi) || digits(p + yl + 8, 2, &s))
+        return -1;
+    if (yl == 2) y += y < 50 ? 2000 : 1900;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) return -1;
+    *out = days_from_civil(y, (unsigned)mo, (unsigned)d) * 86400 + h * 3600 + mi * 60 + s;
+    return 0;
+}
+
+int nio_cert_info(const uint8_t *der, size_t len, char *subject, size_t scap, char *issuer, size_t icap,
+                  int64_t *not_after) {
+    unsigned tag;
+    size_t off, l, at, i;
+    const uint8_t *tbs;
+    size_t tl;
+    if (scap) subject[0] = '\0';
+    if (icap) issuer[0] = '\0';
+    *not_after = 0;
+    /* Certificate ::= SEQUENCE { tbsCertificate SEQUENCE {...}, ... } */
+    if (der_next(der, len, &tag, &off, &l) != 0 || tag != 0x30) return -1;
+    {
+        size_t o2;
+        if (der_next(der + off, l, &tag, &o2, &tl) != 0 || tag != 0x30) return -1;
+        tbs = der + off + o2;
+    }
+    at = 0;
+    /* [0] version (optional), serialNumber, signature, issuer, validity, subject */
+    for (i = 0; i < 6 && at < tl; i++) {
+        if (der_next(tbs + at, tl - at, &tag, &off, &l) != 0) return -1;
+        if (i == 0 && tag != 0xa0) i++; /* no version field */
+        if (i == 3 && tag == 0x30) name_cn(tbs + at + off, l, issuer, icap);
+        if (i == 4 && tag == 0x30) {
+            unsigned t1, t2;
+            size_t o1, l1, o2, l2;
+            const uint8_t *v = tbs + at + off;
+            if (der_next(v, l, &t1, &o1, &l1) == 0 && der_next(v + o1 + l1, l - o1 - l1, &t2, &o2, &l2) == 0)
+                (void)der_time(t2, v + o1 + l1 + o2, l2, not_after);
+        }
+        if (i == 5 && tag == 0x30) name_cn(tbs + at + off, l, subject, scap);
+        at += off + l;
+    }
+    return 0;
+}

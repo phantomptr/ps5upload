@@ -999,6 +999,18 @@ RUN_LIMITED = perl $(CURDIR)/scripts/run-limited.pl $(SELFTEST_LIMIT)
 # this at once do not overwrite each other's.
 SELFTEST_DIR := $(CURDIR)/$(PAYLOAD_DIR)/build/selftests
 
+# BearSSL built for the host, for the network sources daemon's self-tests (TLS fingerprints, Digest).
+BEARSSL_HOST_DIR := $(SELFTEST_DIR)/bearssl
+BEARSSL_HOST_LIB := $(BEARSSL_HOST_DIR)/libbearssl.a
+BEARSSL_HOST_SRCS := $(sort $(wildcard third_party/bearssl/src/*/*.c))
+BEARSSL_HOST_OBJS := $(patsubst third_party/bearssl/src/%.c,$(BEARSSL_HOST_DIR)/%.o,$(BEARSSL_HOST_SRCS))
+$(BEARSSL_HOST_DIR)/%.o: third_party/bearssl/src/%.c
+	@mkdir -p $(dir $@)
+	@cc -O2 -w -Ithird_party/bearssl/inc -Ithird_party/bearssl/src -c -o $@ $<
+$(BEARSSL_HOST_LIB): $(BEARSSL_HOST_OBJS)
+	@rm -f $@
+	@ar rcs $@ $^
+
 test-payload: payload
 	@echo "Validating payload binaries..."
 	@for elf in "$(PAYLOAD_ELF)" "$(INSTALLER_ELF)"; do \
@@ -1024,7 +1036,7 @@ test-payload: payload
 	@echo "Running the Download to PS5 HTTP client self-test and fuzz loop (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
-		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c
+		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c $(PAYLOAD_DIR)/src/http1.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
 	@echo "Running Stream & Install's USB relay self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
@@ -1165,6 +1177,36 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
 	@echo "✓ share copies with and without the read-ahead free what they hold however they end"
+	@echo "Running FTP reply and listing parser self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-o $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest $(PAYLOAD_DIR)/tests/ftp_parse_selftest.c $(PAYLOAD_DIR)/smb/ftp_parse.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest
+	@echo "✓ MLSD, Unix and Windows listings from real servers, passive replies, FEAT and PWD read right; random lines are refused safely"
+	@$(MAKE) --no-print-directory $(BEARSSL_HOST_LIB)
+	@echo "Running TLS fingerprint and certificate-name self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
+	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "Running HTTP/1.1 response reader self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-http1-selftest $(PAYLOAD_DIR)/tests/http1_selftest.c $(PAYLOAD_DIR)/src/http1.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http1-selftest
+	@echo "Running WebDAV listing (PROPFIND XML) self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -I$(PAYLOAD_DIR)/third_party/yxml \
+		-c -o $(SELFTEST_DIR)/yxml-asan.o $(PAYLOAD_DIR)/third_party/yxml/yxml.c
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-I$(PAYLOAD_DIR)/third_party/yxml -o $(SELFTEST_DIR)/ps5upload-dav-xml-selftest $(PAYLOAD_DIR)/tests/dav_xml_selftest.c \
+		$(PAYLOAD_DIR)/smb/dav_xml.c $(SELFTEST_DIR)/yxml-asan.o
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dav-xml-selftest
+	@echo "Running WebDAV Basic and Digest sign-in self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-http-auth-selftest $(PAYLOAD_DIR)/tests/http_auth_selftest.c $(PAYLOAD_DIR)/smb/http_auth.c \
+		$(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-auth-selftest
+	@echo "✓ HTTP answers, WebDAV listings from real servers and Digest sign-in (RFC vectors) read right; random input is refused safely"
 	@echo "Running game library scan self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \

@@ -28,6 +28,7 @@ const char *smbp_err_token(int e) {
     case XE_NOT_SUPPORTED: return "smb_not_supported";
     case XE_HOST_KEY_UNKNOWN: return "host_key_unknown";
     case XE_HOST_KEY_CHANGED: return "host_key_changed";
+    case XE_TLS: return "tls_failed";
     default: return "io_error";
     }
 }
