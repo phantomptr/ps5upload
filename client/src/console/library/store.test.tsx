@@ -371,6 +371,7 @@ describe("queue texts for installs (#1073)", () => {
   it("says why an item waits without raw tokens", () => {
     expect(waitText("pkg_install_busy_by: Living room PC")).toBe(t("cw_queue_wait_device", { device: "Living room PC" }));
     expect(waitText("pkg_install_daemon_busy")).toBe(t("cw_queue_wait_app"));
+    expect(waitText("pkg_install_busy_by: Another device")).toBe(t("cw_queue_wait_device", { device: t("cw_lease_another_device") }));
     expect(waitText("convert_busy")).toBe(t("cw_queue_wait_convert"));
     expect(waitText("pkg_install_busy")).toBe(t("cw_queue_wait_install"));
   });

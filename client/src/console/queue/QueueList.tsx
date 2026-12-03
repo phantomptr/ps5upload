@@ -9,6 +9,7 @@ import { formatBytes } from "../../lib/format";
 import { ApiError } from "../api";
 import { filesErrorText } from "../files/Files";
 import { installCauseText } from "../files/pkg";
+import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
 import { cancelQueued, clearFinished, linePosition, moveToTop, setPaused, unfinished, useQueue, type Queue, type QueueItem } from "./queue";
@@ -17,7 +18,7 @@ import { cancelQueued, clearFinished, linePosition, moveToTop, setPaused, unfini
 export function waitText(wait: string): string {
   // "pkg_install_busy_by: <device>": another device (an app) is installing; its name after ": " (#1073).
   const by = /^pkg_install_busy_by:\s*(.+)$/.exec(wait);
-  if (by) return t("cw_queue_wait_device", { device: by[1].trim().slice(0, 64) });
+  if (by) return t("cw_queue_wait_device", { device: deviceNameText(by[1].trim().slice(0, 64), t) });
   if (wait === "convert_busy") return t("cw_queue_wait_convert");
   if (wait === "pkg_install_daemon_busy") return t("cw_queue_wait_app");
   return t("cw_queue_wait_install");

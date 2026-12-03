@@ -1,5 +1,6 @@
 import { CircleX, Copy, Download, FolderCog, ListTodo, Upload, type LucideIcon } from "lucide-react";
 import { formatBytes } from "../../lib/format";
+import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
 import type { Job } from "./useJobs";
@@ -57,7 +58,7 @@ export function TaskRow({ job, onCancel, by }: { job: Job; onCancel: (job: Job) 
               {job.name ? <span className="cw-dim"> · <span dir="auto">{job.name}</span></span> : null}
             </span>
             <span className={`cw-tag${job.mine ? "" : " is-pc"}`} dir="auto" data-by={by ? "" : undefined}>
-              {job.mine ? t("cw_task_from_console") : by || job.device || t("cw_task_from_pc")}
+              {job.mine ? t("cw_task_from_console") : by || (job.device ? deviceNameText(job.device, t) : t("cw_task_from_pc"))}
             </span>
           </div>
           {running ? (

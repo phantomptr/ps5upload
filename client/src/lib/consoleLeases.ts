@@ -48,6 +48,9 @@ export interface LeaseHit {
 export const CONSOLE_DEVICE = "console";
 /** How the helper names the console in its English messages. */
 const CONSOLE_NAME_EN = "This PS5";
+/** The helper's English stand-ins for a device it has no name for (leases.c "Another device",
+ *  mesh.c shown_name "A device"): shown in the user's language instead. */
+const UNNAMED_EN = new Set(["Another device", "A device"]);
 
 /** A translator: key and values (the English is in en.ts). */
 export type LeaseTr = (key: string, vars: Record<string, string | number>) => string;
@@ -164,8 +167,14 @@ export function titleHolders(leases: readonly Lease[], self: LeaseSelf): Map<str
 export function leaseDeviceName(x: { device?: string; device_name?: string }, tr: LeaseTr): string {
   const name = (x.device_name ?? "").trim();
   if (x.device === CONSOLE_DEVICE || (!x.device && name === CONSOLE_NAME_EN)) return tr("cw_lease_this_ps5", {});
-  if (!name || name === "Another device") return tr("cw_lease_another_device", {});
+  if (!name || UNNAMED_EN.has(name)) return tr("cw_lease_another_device", {});
   return name;
+}
+
+/** A device name the helper sent on its own (install lock holder, a job's device, "busy_by"), in
+ *  the user's words: "This PS5", "Another device", or the name as it is. */
+export function deviceNameText(name: string, tr: LeaseTr): string {
+  return leaseDeviceName({ device_name: name }, tr);
 }
 
 /** The last part of a key's path ("path:/data/games/X/" -> "X"). */
