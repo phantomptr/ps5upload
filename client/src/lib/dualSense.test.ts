@@ -215,6 +215,24 @@ describe("PadLight", () => {
     expect(new PadLight().light([1, 2, 3])).toBe(true);
     await flush();
   });
+
+  it("hands the console's player number over, and again with each colour handed over", () => {
+    let t = 0;
+    const light = new PadLight(() => t);
+    raw.mockResolvedValue(true);
+    light.player(1.5);
+    light.player(-1);
+    expect(raw).not.toHaveBeenCalled();
+    light.player(2);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_player", { index: 2 });
+    light.light([1, 2, 3]);
+    expect(raw).toHaveBeenCalledWith("pad_dualsense_light", { r: 1, g: 2, b: 3 });
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_player", { index: 2 });
+    t = 5;
+    raw.mockClear();
+    light.light([1, 2, 3]);
+    expect(raw).not.toHaveBeenCalled();
+  });
 });
 
 describe("outside the desktop app", () => {

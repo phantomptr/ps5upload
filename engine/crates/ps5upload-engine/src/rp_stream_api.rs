@@ -38,7 +38,8 @@
 //!   sent instead of 1 only to a page that started with `"timing": true` (older pages, the
 //!   watch page and rp-player never ask, and keep getting 1).
 //!   Text JSON = status (`{"stage": …}`), rumble (`{"rumble": [strong, weak]}`), light bar
-//!   (`{"light": [r, g, b]}`) and, for a session started with `"dualsense": true`, adaptive
+//!   (`{"light": [r, g, b]}`), the pad's player number when it changes (`{"pad_player": n}`,
+//!   from 0) and, for a session started with `"dualsense": true`, adaptive
 //!   triggers (`{"triggers": {"left": [mode, 10 bytes…], "right": […]}}`) and the console's
 //!   effect strengths (`{"ds_intensity": [haptics, triggers]}`, 0 off 1 strong 2 medium 3 weak).
 //!   For a session started with `"keyboard": true`, the console's keyboard
@@ -2059,6 +2060,10 @@ impl StreamSink for Sink {
         let v = serde_json::json!({"light": rgb});
         crate::pad_link::broadcast(&v.to_string());
         self.live.send_ctl(text(v));
+    }
+    fn player_index(&mut self, index: u8) {
+        self.live
+            .send_ctl(text(serde_json::json!({ "pad_player": index })));
     }
     fn trigger_effects(&mut self, left: (u8, [u8; 10]), right: (u8, [u8; 10])) {
         let fx = &self.live.pad_fx;

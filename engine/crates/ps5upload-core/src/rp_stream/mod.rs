@@ -685,6 +685,16 @@ fn pad_info_intensity(b: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
+/// The player number the console gives this pad, from pad info: byte 8 in the 0x19-byte form,
+/// byte 0 in the 0x11-byte one. Counted from 0 (the first player is 0).
+fn pad_info_player(b: &[u8]) -> Option<u8> {
+    match b.len() {
+        0x19 => Some(b[8]),
+        0x11 => Some(b[0]),
+        _ => None,
+    }
+}
+
 /// An empty ctrl message: just the 8-byte header.
 fn ctrl_msg(kind: u16) -> [u8; 8] {
     let mut h = [0u8; 8];
@@ -747,6 +757,9 @@ pub trait StreamSink {
     fn rumble(&mut self, _left: u8, _right: u8) {}
     /// The console's light-bar colour for this pad.
     fn light_bar(&mut self, _rgb: [u8; 3]) {}
+    /// The player number the console gives this pad (from 0), when it changes: a DualSense shows
+    /// it on its player lights.
+    fn player_index(&mut self, _index: u8) {}
     /// DualSense adaptive triggers (sessions with `dualsense` only): each trigger's effect
     /// mode and its 10 parameter bytes, as the pad's output report takes them.
     fn trigger_effects(&mut self, _left: TriggerEffect, _right: TriggerEffect) {}
@@ -1157,6 +1170,7 @@ pub fn run_stream(
     let mut audio = AudioAssembler::default();
     let mut haptics = HapticsAssembler::default();
     let mut intensity: Option<(u8, u8)> = None;
+    let mut player: Option<u8> = None;
 
     let mut assembler = FrameAssembler::new();
     let mut profile: Option<u8> = None;
@@ -1376,6 +1390,12 @@ pub fn run_stream(
                     0x11 => sink.light_bar([b[1], b[2], b[3]]),
                     0x19 => sink.light_bar([b[9], b[10], b[11]]),
                     _ => {}
+                }
+                if let Some(p) = pad_info_player(&b) {
+                    if player != Some(p) {
+                        player = Some(p);
+                        sink.player_index(p);
+                    }
                 }
                 // The effect strengths matter only to a DualSense.
                 if let Some(i) = pad_info_intensity(&b).filter(|_| cfg.dualsense) {
@@ -1678,6 +1698,13 @@ mod tests {
         p[12] = 1;
         assert_eq!(pad_info_intensity(&p), Some((1, 0)));
         assert_eq!(pad_info_intensity(&[0u8; 5]), None);
+        let mut p = vec![0u8; 0x19];
+        p[8] = 2;
+        assert_eq!(pad_info_player(&p), Some(2));
+        let mut p = vec![0u8; 0x11];
+        p[0] = 1;
+        assert_eq!(pad_info_player(&p), Some(1));
+        assert_eq!(pad_info_player(&[0u8; 5]), None);
     }
 
     #[test]
