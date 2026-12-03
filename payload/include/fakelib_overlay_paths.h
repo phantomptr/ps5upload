@@ -85,6 +85,29 @@ static inline int fakelib_overlay_smp_fakelib_off(const char *text) {
     return off;
 }
 
+/* A list of title ids, one per line, as the helper keeps them in /data/ps5upload (#1064):
+ * fakelib_off.txt names the games whose fakelib the player told the helper to leave alone, and
+ * fakelib_seen.txt the games the helper has seen start with a fakelib folder (the app offers the
+ * switch for those). '#' starts a comment; spaces, tabs and '\r' around an id are ignored, and
+ * case is not compared. 1 when `title_id` is on the list. */
+static inline int fakelib_overlay_title_listed(const char *text, const char *title_id) {
+    if (!text || !title_id || !title_id[0]) return 0;
+    size_t tn = strlen(title_id);
+    const char *p = text;
+    while (*p) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        const char *a = p, *b = p + len;
+        p = end ? end + 1 : p + len;
+        const char *hash = memchr(a, '#', (size_t)(b - a));
+        if (hash) b = hash;
+        while (a < b && (*a == ' ' || *a == '\t')) a++;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;
+        if ((size_t)(b - a) == tn && strncasecmp(a, title_id, tn) == 0) return 1;
+    }
+    return 0;
+}
+
 /* How a game ended, for the helper's log (#1064: a game that crashes only while the helper runs
  * starts with "did the helper put the game's fakelib in place, and how did the game end").
  * `status` is what the kernel hands back with NOTE_EXIT: the exit code shifted left by 8, or'ed

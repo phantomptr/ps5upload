@@ -285,7 +285,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -588,7 +594,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -889,7 +901,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -1204,7 +1222,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -1513,7 +1537,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -1818,7 +1848,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -2126,7 +2162,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -2433,7 +2475,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -2745,7 +2793,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -3059,7 +3113,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -3373,7 +3433,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -3677,7 +3743,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -3983,7 +4055,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -4292,7 +4370,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -4601,7 +4685,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -4909,7 +4999,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -5217,7 +5313,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -5528,7 +5630,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -5827,7 +5935,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [
@@ -6120,7 +6234,13 @@
       "tv_stop_title",
       "tv_switch_console",
       "tv_tailscale_settings",
-      "tv_via_tailscale"
+      "tv_via_tailscale",
+      "game_libs_turn_off",
+      "game_libs_turn_on",
+      "game_libs_hint",
+      "game_libs_off_done",
+      "game_libs_on_done",
+      "game_libs_failed"
     ],
     "stale": [],
     "untranslated": [

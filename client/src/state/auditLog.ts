@@ -21,6 +21,8 @@ export type AuditKind =
   | "app_uninstall"
   | "app_icon_hide"
   | "app_icon_show"
+  | "game_libraries_off"
+  | "game_libraries_on"
   | "library_unmount"
   | "library_register"
   | "library_chmod"
