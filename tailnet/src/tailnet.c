@@ -310,11 +310,13 @@ void tn_set_net_policy(tn_ctx *c, int flags)
 
 void tn_test_net_down(tn_ctx *c, int raw) { tn_net_down_signal(c, TN_NK_TEST, raw); }
 
-void tn_test_resume_ms(tn_ctx *c, int ms)
+void tn_set_resume_ms(tn_ctx *c, int ms)
 {
 	if (c)
-		tn_atomic_store(&c->resume_base_ms, ms);
+		tn_atomic_store(&c->resume_base_ms, ms > 0 ? ms : 0);
 }
+
+void tn_test_resume_ms(tn_ctx *c, int ms) { tn_set_resume_ms(c, ms); }
 
 /* Back up after a down episode: the data plane runs the wake sequence (rebind UDP, reconnect DERP,
  * netcheck) and the control loop starts a fresh session at once. */

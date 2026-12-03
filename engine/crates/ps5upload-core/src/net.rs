@@ -81,6 +81,27 @@ pub(crate) fn resolve_connect_targets(addr: &str) -> Result<Vec<SocketAddr>> {
     Ok(out)
 }
 
+/// A socket read that ran out of time. Rust gives a read timeout (`set_read_timeout`) as
+/// `WouldBlock` on Unix, which prints as "Try again (os error 11)" on Android, "Resource
+/// temporarily unavailable (os error 11)" on Linux and "(os error 35)" on macOS and iOS, and as
+/// `TimedOut` on Windows. Every one means only that nothing came back in time.
+pub fn is_read_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+/// A read error in plain words: a read timeout is "no answer within N s" (`wait`, the timeout
+/// the read had), never the raw "os error 11" (#1055); anything else as the OS says it.
+pub fn read_error_words(e: &io::Error, wait: std::time::Duration) -> String {
+    if is_read_timeout(e) {
+        format!("no answer within {} s", wait.as_secs().max(1))
+    } else {
+        e.to_string()
+    }
+}
+
 /// Everything `r` gives until it ends, refused with `InvalidData` past `cap` bytes. For a reply
 /// whose length the other side decides (a console's HTTP answer, a download): read whole without
 /// a limit, a peer that keeps sending fills this computer's memory.
@@ -104,6 +125,34 @@ pub fn read_to_end_capped_into<R: io::Read>(r: R, cap: u64, out: &mut Vec<u8>) -
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod read_timeout_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// #1055: a Remote Play start through Tailscale ended with "Try again (os error 11)": a
+    /// socket read timeout as Android prints it. Said as what it is.
+    #[test]
+    fn a_read_timeout_is_said_in_plain_words() {
+        for e in [
+            io::Error::from(io::ErrorKind::WouldBlock),
+            io::Error::from(io::ErrorKind::TimedOut),
+            #[cfg(unix)]
+            io::Error::from_raw_os_error(libc::EAGAIN),
+        ] {
+            assert!(is_read_timeout(&e), "{e}");
+            let m = read_error_words(&e, Duration::from_secs(25));
+            assert_eq!(m, "no answer within 25 s");
+        }
+        let refused = io::Error::from(io::ErrorKind::ConnectionReset);
+        assert!(!is_read_timeout(&refused));
+        assert_eq!(
+            read_error_words(&refused, Duration::from_secs(5)),
+            refused.to_string()
+        );
+    }
 }
 
 #[cfg(test)]

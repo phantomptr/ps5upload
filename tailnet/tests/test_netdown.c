@@ -77,6 +77,19 @@ static void test_resume_rule(void)
 	/* quiet for the flap window: the next one is a first one again */
 	tn_susp_on_down(&s, 170040 + TN_FLAP_WINDOW_MS);
 	CHECK(s.recent == 1 && tn_susp_need_ms(&s) == 30000);
+	/* the engine's base on a phone (#1055): Wi-Fi off, mobile data at once; a first suspend
+	 * waits 2 s of a healthy network (one probe), not 30 s, and the doubling still holds a
+	 * network that keeps coming and going */
+	tn_susp_init(&s, 2000);
+	tn_susp_on_down(&s, 0);
+	CHECK(tn_susp_need_ms(&s) == 2000);
+	CHECK(!tn_susp_on_probe(&s, 1, 2000));
+	CHECK(tn_susp_on_probe(&s, 1, 4000));
+	tn_susp_on_down(&s, 60000);
+	CHECK(tn_susp_need_ms(&s) == 4000);
+	for (int i = 0; i < 40; i++)
+		tn_susp_on_down(&s, 61000 + i);
+	CHECK(tn_susp_need_ms(&s) == TN_RESUME_MAX_MS);
 	/* a test base */
 	tn_susp_init(&s, 400);
 	tn_susp_on_down(&s, 0);
@@ -267,7 +280,7 @@ static void test_node(void)
 
 	/* 2. errno 163 on a UDP send (netcheck's STUN), self-resume on with a short healthy period */
 	tn_set_net_policy(c, TN_NETPOL_SELF_RESUME);
-	tn_test_resume_ms(c, 300);
+	tn_set_resume_ms(c, 300); /* the engine's call (a phone sets a short one, #1055) */
 	uint16_t sport = 0, dport = 0;
 	int sfd = raw_sock(SOCK_DGRAM, &sport); /* the "STUN server": never answers */
 	int lfd = raw_sock(SOCK_STREAM, &dport); /* the "DERP server" */

@@ -280,7 +280,11 @@ fn regist_search(host: &str, timeout: Duration) -> Result<()> {
         Some(a) => a,
         None => resolve(host, REGIST_PORT)?,
     };
-    match search_at(addr, timeout, routed.is_some()) {
+    // Through Tailscale the search and its answer cross a relay that can take over a second each
+    // way (#1055): it waits longer there.
+    let away_wait = timeout.max(SEARCH_WAIT_TAILNET);
+    let first_wait = if routed.is_some() { away_wait } else { timeout };
+    match search_at(addr, first_wait, routed.is_some()) {
         Err(home) if routed.is_none() && home.downcast_ref::<NotAnswering>().is_some() => {
             let Some(away) = crate::route::home_failed(bare, "pairing")
                 .then(|| crate::route::dial(bare, REGIST_PORT, true))
@@ -293,7 +297,7 @@ fn regist_search(host: &str, timeout: Duration) -> Result<()> {
                 "pairing",
                 "rp_regist: {bare}: no answer at home; searching through Tailscale ({away})"
             );
-            search_at(away, timeout, true)
+            search_at(away, away_wait, true)
         }
         r => r,
     }
@@ -312,10 +316,7 @@ fn regist_addr(host: &str) -> Result<std::net::SocketAddr> {
 /// ("Resource temporarily unavailable", os error 11 on Linux and Android, 35 on macOS and iOS)
 /// and `TimedOut` on Windows: both mean only that nothing came back in time.
 pub(crate) fn is_read_timeout(e: &std::io::Error) -> bool {
-    matches!(
-        e.kind(),
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-    )
+    crate::net::is_read_timeout(e)
 }
 
 /// What a search that got nothing back says: a plain "no answer within" instead of the raw
@@ -344,20 +345,39 @@ fn search_silence(
     }
 }
 
+/// How long a search through Tailscale waits for the console at least.
+const SEARCH_WAIT_TAILNET: Duration = Duration::from_secs(10);
+/// A search with no answer yet is sent again this often.
+const SEARCH_RESEND_EVERY: Duration = Duration::from_secs(1);
+
 /// One search at `addr`; `tailnet` when the router sent it there.
 fn search_at(addr: std::net::SocketAddr, timeout: Duration, tailnet: bool) -> Result<()> {
     let socket = UdpSocket::bind(("0.0.0.0", REGIST_PORT))
         .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
         .map_err(|e| anyhow!("binding a socket for the registration search: {e}"))?;
-    socket.set_read_timeout(Some(timeout))?;
-    socket
-        .send_to(b"SRC3", addr)
-        .map_err(|e| anyhow!("sending SRC3 to {addr}: {e}"))?;
-
+    // A console answers every SRC3; the first RES3 is the answer. Asked again every second, so
+    // one datagram lost on a relay does not end the search (#1055).
+    let deadline = std::time::Instant::now() + timeout;
     let mut buf = [0u8; 1024];
-    let (n, _) = socket.recv_from(&mut buf).map_err(|e| NotAnswering {
-        detail: search_silence(addr, timeout, tailnet, &e),
-    })?;
+    let n = loop {
+        socket
+            .send_to(b"SRC3", addr)
+            .map_err(|e| anyhow!("sending SRC3 to {addr}: {e}"))?;
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        socket.set_read_timeout(Some(
+            left.min(SEARCH_RESEND_EVERY).max(Duration::from_millis(1)),
+        ))?;
+        match socket.recv_from(&mut buf) {
+            Ok((n, _)) => break n,
+            Err(e) if is_read_timeout(&e) && std::time::Instant::now() < deadline => continue,
+            Err(e) => {
+                return Err(NotAnswering {
+                    detail: search_silence(addr, timeout, tailnet, &e),
+                }
+                .into())
+            }
+        }
+    };
     if !buf[..n].starts_with(b"RES3") {
         bail!(
             "unexpected answer to the registration search: {:?}",
@@ -717,6 +737,27 @@ mod tests {
         assert!(!is_read_timeout(&std::io::Error::from(
             std::io::ErrorKind::ConnectionRefused
         )));
+    }
+
+    /// #1055: one SRC3 (or its answer) lost on a relay ended the search with "os error 11". The
+    /// search is sent again every second within its wait, so the next one is answered.
+    #[test]
+    fn a_lost_search_is_sent_again_within_the_wait() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 64];
+            // The first one is "lost": never answered.
+            let (n, _) = console.recv_from(&mut b).unwrap();
+            assert_eq!(&b[..n], b"SRC3");
+            let (n, from) = console.recv_from(&mut b).unwrap();
+            assert_eq!(&b[..n], b"SRC3");
+            console.send_to(b"RES3", from).unwrap();
+        });
+        let t0 = std::time::Instant::now();
+        search_at(addr, Duration::from_secs(5), true).expect("the second search is answered");
+        assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+        t.join().unwrap();
     }
 
     /// #1055: pairing never asked the router, so a console away on Tailscale was only ever

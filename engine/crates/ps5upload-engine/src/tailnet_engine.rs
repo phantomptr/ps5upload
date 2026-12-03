@@ -59,6 +59,11 @@ pub const ROUTED: &[(u16, bool)] = &[
 ];
 /// What a wake says when the PS5 may be away from this device's network.
 pub const WAKE_AWAY_NOTE: &str = "If this PS5 is not on the same network as this device, it can't be woken from here: a PS5 in rest mode is off Tailscale, and waking works only on its home network.";
+/// After this device's network went away, how long it must be healthy before this app's own
+/// Tailscale comes back by itself (doubled each time in a row, up to 5 min; the node's default
+/// is 30 s). A phone that turns Wi-Fi off has mobile data at once: the 30 s, then 60 s and 120 s
+/// as the person tried again, were that long with nothing reaching the PS5 (#1055).
+pub const RESUME_AFTER: Duration = Duration::from_secs(2);
 /// "Test it now": how long a console is sent through Tailscale on demand at most.
 const TEST_PATH_MAX: Duration = Duration::from_secs(15 * 60);
 
@@ -432,7 +437,7 @@ impl TailnetEngine {
     }
 
     fn start_node(cfg: &tn::Config) -> anyhow::Result<tn::Node> {
-        tn::Node::start(cfg, |ev| match ev {
+        let node = tn::Node::start(cfg, |ev| match ev {
             tn::Event::State(s) => {
                 crate::log_at!(Info, "tailnet", "tailnet: {s}");
                 if s == "running" {
@@ -455,7 +460,9 @@ impl TailnetEngine {
             }
             tn::Event::NetmapChanged => {}
         })
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        node.set_resume_after(RESUME_AFTER);
+        Ok(node)
     }
 
     fn clear_problems(&self) {

@@ -324,12 +324,19 @@ fn ctrl_open(
          RP-StreamingType: {streaming_type}\r\n\r\n"
     );
     s.write_all(req.as_bytes())?;
-    s.set_read_timeout(Some(Duration::from_secs(15)))?;
+    let reply_wait = Duration::from_secs(15);
+    s.set_read_timeout(Some(reply_wait))?;
 
     let mut raw = Vec::new();
     let mut buf = [0u8; 2048];
     let header_end = loop {
-        let n = s.read(&mut buf).context("reading the ctrl reply")?;
+        // A read timeout said as one, not "os error 11" (#1055).
+        let n = s.read(&mut buf).map_err(|e| {
+            anyhow!(
+                "reading the ctrl reply: {}",
+                crate::net::read_error_words(&e, reply_wait)
+            )
+        })?;
         if n == 0 {
             bail!("the console closed the control connection without answering");
         }
