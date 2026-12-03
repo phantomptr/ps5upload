@@ -212,6 +212,9 @@ typedef struct {
     int has_usbnet;
     const uint8_t *usbnet;
     uint16_t usbnet_len;
+    int has_caps;
+    const uint8_t *caps;
+    uint16_t caps_len;
 } ava1_node_status_t;
 
 int ava1_node_status_encode(const ava1_node_status_t *m, ava1_w_t *w);

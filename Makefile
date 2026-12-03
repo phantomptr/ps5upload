@@ -1183,7 +1183,10 @@ test-payload: payload
 		-I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-webui-smb-selftest $(PAYLOAD_DIR)/tests/webui_smb_selftest.c \
 		$(PAYLOAD_DIR)/src/webui_smb.c $(PAYLOAD_DIR)/src/smb_shares.c $(PAYLOAD_DIR)/smb/smbd_json.c \
-		$(PAYLOAD_DIR)/smb/smbd_path.c $(AVA1_C)/third_party/monocypher/monocypher.c
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(AVA1_C)/third_party/monocypher/monocypher.c \
+		$(PAYLOAD_DIR)/src/leases.c $(PAYLOAD_DIR)/src/lease_guard.c $(PAYLOAD_DIR)/src/library_manifest.c \
+		$(PAYLOAD_DIR)/src/console_events.c $(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c \
+		$(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-smb-selftest
 	@echo "✓ saved shares keep passwords out of the page and the file; copies obey the helper's path policy"
 	@echo "Running path policy self-test (host build)..."
@@ -1260,6 +1263,30 @@ test-payload: payload
 		tailnet/build/asan/libtailnet.a tailnet/build/asan/liblwip.a tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest
 	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
+	@echo "Running lease table self-test (host build, ASan + UBSan: overlap, modes, TTL, fencing, aliases, waiting, the RPC gate)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-lease-selftest \
+		$(PAYLOAD_DIR)/tests/lease_selftest.c $(PAYLOAD_DIR)/src/leases.c $(PAYLOAD_DIR)/src/lease_guard.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-lease-selftest
+	@echo "✓ leases overlap both ways, modes follow the table, lapse, fence, alias the mesh locks, cap their waiters, and guard deletes and moves"
+	@echo "Running console journal self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-console-events-selftest \
+		$(PAYLOAD_DIR)/tests/console_events_selftest.c $(PAYLOAD_DIR)/src/console_events.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-events-selftest
+	@echo "✓ the journal resumes from since N, says gap on overrun or a new boot, filters, coalesces progress and caps its waiters"
+	@echo "Running shared library cache self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-library-manifest-selftest \
+		$(PAYLOAD_DIR)/tests/library_manifest_selftest.c $(PAYLOAD_DIR)/src/library_manifest.c $(PAYLOAD_DIR)/src/console_events.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-manifest-selftest
+	@echo "✓ one scan is everyone's: rev rises with new results and our own writes, not_modified, a stale share rescans once"
 	@echo "Running console page tasks self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-tasks-selftest \

@@ -1629,6 +1629,15 @@ int mesh_engine_info(const uint8_t key[32], mesh_engine_t *out) {
     return found;
 }
 
+static int (*g_lock_before)(const uint8_t *, const char *, size_t, char *, size_t);
+static void (*g_lock_after)(const uint8_t *, const char *, size_t, const char *);
+
+void mesh_set_lock_hooks(int (*before)(const uint8_t *, const char *, size_t, char *, size_t),
+                         void (*after)(const uint8_t *, const char *, size_t, const char *)) {
+    g_lock_before = before;
+    g_lock_after = after;
+}
+
 int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, char *out, size_t cap) {
     mesh_online_t *on = NULL;
     int non = 0, r;
@@ -1651,7 +1660,19 @@ int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, c
     case MESH_HELLO: r = do_hello(caller, body, n, out, cap, on, non); break;
     case MESH_STATE: r = do_state(caller, body, n, out, cap, on, non); break;
     case MESH_ACTIVITY: r = do_activity(caller, body, n, out, cap); break;
-    case MESH_LOCK: r = do_lock(caller, body, n, out, cap, on, non); break;
+    case MESH_LOCK: {
+        /* The lock names that are also lease keys (leases.h aliases: install, write:<p>): the lease
+         * table answers first, so a lock held by the console's own work (Minion) or by a newer app's
+         * lease is seen here too. Called with g_mu released. */
+        int (*before)(const uint8_t *, const char *, size_t, char *, size_t) = g_lock_before;
+        void (*after)(const uint8_t *, const char *, size_t, const char *) = g_lock_after;
+        r = before ? before(caller, body, n, out, cap) : -1;
+        if (r < 0) {
+            r = do_lock(caller, body, n, out, cap, on, non);
+            if (after && r >= 0) after(caller, body, n, out);
+        }
+        break;
+    }
     case MESH_DEVICE: r = do_device(caller, body, n, out, cap); break;
     case MESH_SETTINGS: r = do_settings(caller, body, n, out, cap); break;
     case MESH_DOC_GET: r = do_doc_get(body, n, out, cap); break;

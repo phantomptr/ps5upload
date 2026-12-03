@@ -281,6 +281,16 @@ pub fn node_status_json(s: &NodeStatus) -> Value {
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .filter(Value::is_object)
         .unwrap_or(Value::Null);
+    // What the helper serves for cross-surface sync (leases, the journal, the library cache, the
+    // installer daemon); absent from an older helper, which serves none of it.
+    if let Some(c) = s
+        .caps
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object)
+    {
+        v["caps"] = c;
+    }
     v
 }
 

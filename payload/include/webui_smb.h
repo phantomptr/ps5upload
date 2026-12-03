@@ -49,6 +49,8 @@ void webui_smb_jobs(const char *b, size_t n, uint8_t *out, int fd);
  * -> {"job"}, read and cancelled like a copy (/api/smb/job, /api/smb/cancel). The result is
  * SMBD_LIB_DIR/<source>.json and its covers (smb/smbd_library.h), read by the page with /api/fs/read. */
 void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd);
+/* The same scan without a page (library_manifest.h rescan): 1 started, 0 refused. */
+int webui_library_rescan(const char *source, const char *by);
 
 /* The PC app's side of the same saved shares (mgmt smb.shares_list / _save / _remove): the reply
  * JSON into out, its length. {"ok":true,"shares":[share...],"max"} | {"ok":true,"share":share,

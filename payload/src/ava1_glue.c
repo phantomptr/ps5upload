@@ -31,6 +31,10 @@
 #include "ava1_thread.h"
 #include "config.h"
 #include "mesh.h"
+#include "console_events.h"
+#include "lease_runtime.h"
+#include "webui_codec.h"
+#include "leases.h"
 #include "fs_jobs.h"
 #include "webui_pkg.h"
 #include "mgmt_rpc.h"
@@ -53,7 +57,11 @@ static int g_data_on;
 
 /* Data-plane jobs (upload root, download root, job.copy source and destination) walk trees, so they refuse the
  * trust store AND its ancestors (path_policy.h: path_tree_op_refused). */
-static int may_write(const char *p) { return is_path_allowed(p) && !path_tree_op_refused(p); }
+static int may_write(const char *p) {
+    /* ...and no new write where a delete, move or install holds it (leases.h): the upload or copy
+     * would land in a folder that is going away. Checked when a job opens, never per chunk. */
+    return is_path_allowed(p) && !path_tree_op_refused(p) && lease_runtime_may_write(p);
+}
 
 /* The same rule fs.read uses (runtime.c mgmt_fs_read_allowed): the writable allowlist, the avatar
  * and inserted-disc (#497) read-only carve-outs, or a system partition read when the peer asked for
@@ -191,12 +199,33 @@ static void read_firmware(char *out, size_t cap) {
     ps5_firmware_from_kernel(kv, out, cap);
 }
 
+/* A register or unregister that went through: the apps refresh that title (console_events.h). */
+static void titles_event(uint16_t method, const uint8_t *body, uint32_t n) {
+    ava1_mgmt_text_t q;
+    char tid[32];
+    if (ava1_mgmt_text_decode(body, n, &q) != 0) return;
+    if (webui_json_str((const char *)q.body, q.body_len, "title_id", tid, sizeof tid) != 1) tid[0] = 0;
+    cev_titles_changed(tid, method == AVA1_METHOD_APP_REGISTER ? "registered" : "unregistered");
+}
+
 static int rpc(uint16_t method, const uint8_t *body, uint32_t body_len, uint8_t *out, size_t cap,
                size_t *out_len) {
     static const char version[] = PS5UPLOAD2_VERSION;
     ava1_node_info_t ni;
     ava1_w_t w;
     char firmware[64];
+    /* Leases first (leases.h): a delete, rename, move, overwrite, unregister, register or unmount
+     * that would pull something from under another surface's work is refused here, whoever asks
+     * (the page, an app, an old engine), with ERR_BUSY and a cause every app can show. */
+    {
+        int g = lease_guard_rpc(method, body, body_len, ava1_server_rpc_peer(), out, cap, out_len);
+        if (g >= 0) return g;
+    }
+    if (method == AVA1_METHOD_APP_REGISTER || method == AVA1_METHOD_APP_UNREGISTER) {
+        int rc = mgmt_rpc_dispatch(method, body, body_len, out, cap, out_len);
+        if (rc == AVA1_STATUS_OK) titles_event(method, body, body_len);
+        return rc;
+    }
     /* First, so the data plane's methods win over the fallbacks below. */
     if (g_data_on) {
         int rc = ava1_data_rpc(method, body, body_len, out, cap, out_len);
@@ -254,6 +283,8 @@ int ava1_payload_start(void) {
      * blocked it (mesh.c). The launcher stays trusted through its slot below. */
     if (mesh_start(MESH_DIR, &MESH_HOOKS, PS5UPLOAD2_VERSION) != 0)
         on_log("mesh: cannot create " MESH_DIR "; the device list is kept in memory only");
+    /* the lease table, the console journal and the library cache (leases.h): before any call */
+    lease_runtime_start();
     cfg.admit_new = mesh_admit;
     cfg.refused = mesh_refused;
     cfg.rpc = rpc;

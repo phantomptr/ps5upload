@@ -581,7 +581,7 @@ int mgmt_call_node_status(const uint8_t *req, uint32_t n, mgmt_ctx_t *cx, mgmt_l
     mgmt_reply_t rep;
     ava1_node_status_t st;
     ava1_w_t w;
-    char version[96], kernel[320], prior[40], usbnet[192];
+    char version[96], kernel[320], prior[40], usbnet[192], caps[160];
     uint64_t v;
     int rc;
     (void)req;
@@ -624,6 +624,20 @@ int mgmt_call_node_status(const uint8_t *req, uint32_t n, mgmt_ctx_t *cx, mgmt_l
                 st.has_usbnet = 1;
                 st.usbnet = (const uint8_t *)usbnet;
                 st.usbnet_len = (uint16_t)strlen(usbnet);
+            }
+        }
+    }
+    /* What the helper serves for cross-surface sync (leases.h), a flat object, as its JSON text. */
+    {
+        const char *c = strstr((const char *)rep.body, "\"caps\":{");
+        if (c) {
+            const char *start = c + 7, *end = strchr(start, '}');
+            if (end && (size_t)(end - start + 1) < sizeof caps) {
+                memcpy(caps, start, (size_t)(end - start + 1));
+                caps[end - start + 1] = '\0';
+                st.has_caps = 1;
+                st.caps = (const uint8_t *)caps;
+                st.caps_len = (uint16_t)strlen(caps);
             }
         }
     }

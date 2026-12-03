@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "atomic_file.h"
+#include "console_events.h"
 #include "console_queue.h"
 #include "proc_identity.h"
 #include "webui_api.h"
@@ -49,6 +50,7 @@ static void save(void) {
     int n;
     static time_t failed_at; /* the last save that could not be written; under g_save_mu */
     if (!cq_dirty()) return;
+    cev_emit("queue.changed", ""); /* every surface re-reads the queue (console_events.h) */
     buf = malloc(FILE_MAX);
     if (!buf) return;
     pthread_mutex_lock(&g_save_mu);
@@ -167,6 +169,15 @@ static int start_copy(const char *src, const char *dest, char *job, char *reply,
 
 /* Starts the console's install of the package at `path`. 0 started, 1 the console is busy (try
  * later), -1 failed (err). */
+/* An install that has to wait its turn, not a failure: the page's own install or a conversion, the
+ * installer daemon serving another surface's install (pkg_install_daemon_busy: it used to end the item
+ * failed, G2 in the sync design), or a lease another device holds on the install slot (leases.h,
+ * "install_busy: <who> is installing ..."). The same title twice (title_busy) is not a wait. */
+static int install_waits(const char *err) {
+    return !strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy") || !strcmp(err, "pkg_install_daemon_busy") ||
+           !strncmp(err, "install_busy", 12) || !strncmp(err, "slot_busy", 9);
+}
+
 static int start_install(const char *path, int remove_after, char *job, char *reply, char err[CQ_ERR_MAX]) {
     char body[CQ_PATH_MAX * 6 + 64];
     size_t pos = 1;
@@ -180,7 +191,7 @@ static int start_install(const char *path, int remove_after, char *job, char *re
     }
     snprintf(body + pos, sizeof body - pos, "%s}", remove_after ? ",\"remove_after\":true" : "");
     st = call("/api/pkg/install", body, reply, err);
-    if (st == 409 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) return 1;
+    if ((st == 409 || st == 503) && install_waits(err)) return 1;
     if (st != 200) return -1;
     if (webui_json_str(reply, strlen(reply), "job", job, CQ_JOB_MAX) != 1 || !job[0]) {
         snprintf(err, CQ_ERR_MAX, "bad_reply");
@@ -288,7 +299,7 @@ static void watch(cq_item_t *it, char *reply) {
         char *cut = strpbrk(err, ": ");
         if (cut) *cut = '\0';
     }
-    if (it->kind == CQ_INSTALL && it->step == 1 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) {
+    if (it->kind == CQ_INSTALL && it->step == 1 && install_waits(err)) {
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
         return;
     }

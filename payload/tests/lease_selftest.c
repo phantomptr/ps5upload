@@ -6,6 +6,10 @@
  * against what this code emits, never hand-written JSON. */
 #include "leases.h"
 
+#include "ava1_app_gen.h"
+#include "ava1_gen.h"
+#include "ava1_wire.h"
+
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -425,6 +429,166 @@ static void test_json(void) {
     CHECK(n > 0 && strstr(out, "bad_op"));
 }
 
+
+/* ---- the RPC gate (lease_guard.c) ---- */
+
+static const uint8_t PAGE[32] = "ps5upload-console-webui";
+static uint8_t KEY_A[32], KEY_B[32];
+static int g_notes;
+static char g_note_src[256];
+static void on_note(const uint8_t id[16], lease_op_t op, const char *src, const char *dest, const char *dev) {
+    (void)id;
+    (void)op;
+    (void)dest;
+    (void)dev;
+    g_notes++;
+    snprintf(g_note_src, sizeof g_note_src, "%s", src);
+}
+
+static int rpc_rename(const uint8_t who[32], const char *from, const char *to, char *cause) {
+    uint8_t req[2300], out[512];
+    ava1_fs_rename_t q;
+    ava1_w_t w;
+    size_t ol = 0;
+    int st;
+    memset(&q, 0, sizeof q);
+    q.from = (const uint8_t *)from;
+    q.from_len = (uint16_t)strlen(from);
+    q.to = (const uint8_t *)to;
+    q.to_len = (uint16_t)strlen(to);
+    ava1_w_init(&w, req, sizeof req);
+    if (ava1_fs_rename_encode(&q, &w) != 0) return -99;
+    st = lease_guard_rpc(AVA1_METHOD_FS_RENAME, req, (uint32_t)w.len, who, out, sizeof out, &ol);
+    if (cause) {
+        memcpy(cause, out, ol);
+        cause[ol] = 0;
+    }
+    return st;
+}
+
+static int rpc_delete(const uint8_t who[32], const char *path, char *cause) {
+    uint8_t req[2300], out[512];
+    char args[1200];
+    ava1_job_run_t q;
+    ava1_w_t w;
+    size_t ol = 0;
+    int st;
+    snprintf(args, sizeof args, "{\"path\":\"%s\"}", path);
+    memset(&q, 0, sizeof q);
+    q.op = (uint8_t)AVA1_JOB_OP_DELETE;
+    q.job_id[0] = 9;
+    q.args = (const uint8_t *)args;
+    q.args_len = (uint32_t)strlen(args);
+    ava1_w_init(&w, req, sizeof req);
+    if (ava1_job_run_encode(&q, &w) != 0) return -99;
+    st = lease_guard_rpc(AVA1_METHOD_JOB_RUN, req, (uint32_t)w.len, who, out, sizeof out, &ol);
+    if (cause) {
+        memcpy(cause, out, ol);
+        cause[ol] = 0;
+    }
+    return st;
+}
+
+static int rpc_copy(const uint8_t who[32], const char *src, const char *dest, uint32_t flags, uint8_t jid) {
+    uint8_t req[2300], out[512];
+    ava1_job_copy_t q;
+    ava1_w_t w;
+    size_t ol = 0;
+    memset(&q, 0, sizeof q);
+    q.job_id[0] = jid;
+    q.src = (const uint8_t *)src;
+    q.src_len = (uint16_t)strlen(src);
+    q.dest = (const uint8_t *)dest;
+    q.dest_len = (uint16_t)strlen(dest);
+    q.flags = flags;
+    ava1_w_init(&w, req, sizeof req);
+    if (ava1_job_copy_encode(&q, &w) != 0) return -99;
+    return lease_guard_rpc(AVA1_METHOD_JOB_COPY, req, (uint32_t)w.len, who, out, sizeof out, &ol);
+}
+
+static int rpc_unregister(const uint8_t who[32], const char *tid) {
+    uint8_t req[512], out[512];
+    char body[128];
+    ava1_mgmt_text_t q;
+    ava1_w_t w;
+    size_t ol = 0;
+    snprintf(body, sizeof body, "{\"title_id\":\"%s\"}", tid);
+    memset(&q, 0, sizeof q);
+    q.body = (const uint8_t *)body;
+    q.body_len = (uint32_t)strlen(body);
+    ava1_w_init(&w, req, sizeof req);
+    if (ava1_mgmt_text_encode(&q, &w) != 0) return -99;
+    return lease_guard_rpc(AVA1_METHOD_APP_UNREGISTER, req, (uint32_t)w.len, who, out, sizeof out, &ol);
+}
+
+static void test_guard(void) {
+    char cause[512];
+    lease_owner_t up, con = owner("console", "inst:4");
+    lease_req_t k[3];
+    lease_hit_t hit, warn[4];
+    uint64_t id;
+    int nw;
+    setup();
+    memset(KEY_A, 0xaa, 32);
+    memset(KEY_B, 0xbb, 32);
+    lease_guard_set_job_note(on_note);
+    g_notes = 0;
+    /* an engine upload (implicit, device B's key) into /data/games/X */
+    memset(g_impl, 0, sizeof g_impl);
+    g_impl[0].req = req("path:/data/games/X", LEASE_WRITE);
+    snprintf(g_impl[0].owner.device, sizeof g_impl[0].owner.device, "%s",
+             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    snprintf(g_impl[0].label, sizeof g_impl[0].label, "Uploading X");
+    g_nimpl = 1;
+    up = g_impl[0].owner;
+    (void)up;
+    /* Minion deletes the folder above it: refused, with a readable cause for any app */
+    CHECK(rpc_delete(PAGE, "/data/games", cause) == (int)AVA1_ERR_BUSY);
+    CHECK(!strncmp(cause, "path_writing: X is still being copied", 37));
+    /* an app renames it: refused; renames elsewhere pass */
+    CHECK(rpc_rename(KEY_A, "/data/games/X", "/data/games/Y", cause) == (int)AVA1_ERR_BUSY);
+    CHECK(rpc_rename(KEY_A, "/data/other", "/data/other2", cause) == -1);
+    /* copying it out is a read: allowed (the copy may be incomplete; that is a warning only) */
+    CHECK(rpc_copy(KEY_A, "/data/games/X", "/mnt/usb0/X", 0, 1) == -1);
+    CHECK(g_notes == 1 && !strcmp(g_note_src, "/data/games/X"));
+    /* moving it is a change: refused */
+    CHECK(rpc_copy(KEY_A, "/data/games/X", "/data/games2", AVA1_JF_MOVE, 2) == (int)AVA1_ERR_BUSY);
+    CHECK(g_notes == 1);
+    g_nimpl = 0;
+    CHECK(rpc_delete(PAGE, "/data/games", cause) == -1); /* the upload ended */
+    /* Minion installs a title (console-held): an app unregister of that title and a delete of its
+     * package are refused; the same device's engine passes its own explicit lease */
+    k[0] = req("slot:install", 0);
+    k[1] = req("title:PPSA05555", 0);
+    k[2] = req("path:/mnt/usb0/pkgs/game.pkg", LEASE_READ);
+    CHECK(leases_take(k, 3, &con, "Installing Game", 90, 0, &id, &hit, warn, 4, &nw) == 1);
+    CHECK(rpc_unregister(KEY_A, "ppsa05555") == (int)AVA1_ERR_BUSY);
+    CHECK(rpc_unregister(KEY_A, "PPSA06666") == -1);
+    CHECK(rpc_delete(KEY_A, "/mnt/usb0/PKGS", cause) == (int)AVA1_ERR_BUSY); /* exFAT folds case */
+    CHECK(strstr(cause, "path_reading: This PS5") == cause);
+    CHECK(rpc_delete(PAGE, "/mnt/usb0/pkgs/game.pkg", cause) == (int)AVA1_ERR_BUSY); /* the page too */
+    {
+        lease_owner_t eng = owner("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "win1");
+        lease_req_t mine = req("path:/data/organize", LEASE_CHANGE);
+        uint64_t mid;
+        snprintf(g_online[2], 65, "%s", eng.device);
+        g_nonline = 3;
+        CHECK(leases_take(&mine, 1, &eng, "Organizing", 90, 0, &mid, &hit, warn, 4, &nw) == 1);
+        CHECK(rpc_rename(KEY_A, "/data/organize/a", "/data/organize/b", cause) == -1);       /* its own */
+        CHECK(rpc_rename(KEY_B, "/data/organize/a", "/data/organize/b", cause) == (int)AVA1_ERR_BUSY);
+        CHECK(lease_path_in_use("/data/organize/a/b", &hit) && !strcmp(hit.token, "path_changing"));
+        CHECK(!lease_path_in_use("/data/unrelated", NULL));
+    }
+    /* a method that is not guarded, or a body that does not decode, passes untouched */
+    {
+        uint8_t out[64];
+        size_t ol = 0;
+        CHECK(lease_guard_rpc(AVA1_METHOD_FS_LIST, (const uint8_t *)"x", 1, KEY_A, out, sizeof out, &ol) == -1);
+        CHECK(lease_guard_rpc(AVA1_METHOD_FS_RENAME, (const uint8_t *)"x", 1, KEY_A, out, sizeof out, &ol) == -1);
+    }
+    lease_guard_set_job_note(NULL);
+}
+
 int main(void) {
     test_canon();
     test_overlap();
@@ -435,6 +599,7 @@ int main(void) {
     test_implicit();
     test_waiting();
     test_json();
+    test_guard();
     if (g_fail) return 1;
     printf("lease selftest: ok\n");
     return 0;

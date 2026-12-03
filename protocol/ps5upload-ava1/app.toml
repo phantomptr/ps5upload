@@ -777,6 +777,7 @@ fields = [
 ext = [
   { tag = 1, name = "prior_instance", ty = "str" },   # "clean" | "killed_externally" | "wedged" | "stale" | "replaced"
   { tag = 2, name = "usbnet", ty = "str" },           # the USB adapter while it serves: {"ip","port","mbps","chip"} as JSON text (usbnet.h)
+  { tag = 3, name = "caps", ty = "str" },             # cross-surface sync: {"leases":1,"events":1,"library":1,"installer":1} as JSON text (leases.h)
 ]
 
 [[struct]]

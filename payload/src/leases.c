@@ -499,9 +499,19 @@ static void sync_implicit_locked(const gather_t *g) {
     if (changed) pthread_cond_broadcast(&g_cv);
 }
 
+/* The caller's own work does not stand in its way:
+ *   - the same job (a job.copy sent again resumes; its own implicit lease must not refuse it);
+ *   - an explicit lease of the same device and client; client "*" (an RPC from a device, which
+ *     names no window) is any client of that device, but never of the console, whose own work
+ *     (Minion's queue, the page's installs) must stop the page's buttons. */
 static int is_self(const entry_t *e, const lease_owner_t *caller) {
-    if (!caller || e->implicit) return 0;
-    return caller->client[0] && !strcasecmp(e->owner.device, caller->device) && !strcmp(e->owner.client, caller->client);
+    if (!caller) return 0;
+    if (caller->job[0] && e->owner.job[0] && !strcmp(caller->job, e->owner.job) &&
+        !strcasecmp(e->owner.device, caller->device))
+        return 1;
+    if (e->implicit || !caller->client[0] || strcasecmp(e->owner.device, caller->device) != 0) return 0;
+    if (!strcmp(caller->client, "*")) return strcmp(caller->device, LEASE_DEVICE_CONSOLE) != 0;
+    return !strcmp(e->owner.client, caller->client);
 }
 
 static void fill_hit(lease_hit_t *h, const entry_t *e, const char *token) {
@@ -852,7 +862,7 @@ const char *lease_message(const lease_hit_t *h, const char *name, char *out, siz
     const char *t = h->token ? h->token : "";
     if (!name || !*name) name = key_name(h->key, nm, sizeof nm);
     if (!strcmp(t, "install_busy"))
-        snprintf(out, cap, "%s is installing on this PS5%s%s. Try again when it's done.", who, what[0] ? ": " : "", what);
+        snprintf(out, cap, "%s is installing on this PS5%s%s%s. Try again when it's done.", who, what[0] ? " (" : "", what, what[0] ? ")" : "");
     else if (!strcmp(t, "title_busy"))
         snprintf(out, cap, "This game is already being installed or changed (by %s%s%s).", who, what[0] ? ": " : "", what);
     else if (!strcmp(t, "path_writing"))

@@ -32,6 +32,10 @@
 #include "ava1_op.h"
 #include "ava1_server.h"
 #include "ava1_wire.h"
+#include "console_events.h"
+#include "lease_runtime.h"
+#include "leases.h"
+#include "library_manifest.h"
 #include "config.h"
 #include "files_handoff.h"
 #include "files_prefs.h"
@@ -1787,6 +1791,87 @@ static void r_apps_launch(const char *b, size_t n, uint8_t *out, int fd) {
  * still_present:true when Sony accepted but its folders are still there (a big game takes minutes:
  * the page keeps checking), an error ("uninstall_refused:0x..", "uninstall_unavailable") otherwise.
  * Refused (409 game_running) while that game runs. */
+/* ---- cross-surface sync (leases.h, console_events.h, library_manifest.h) ---- */
+
+/* {} -> {"ok","rev","leases":[L...]}: who uses what on this console (the page's "in use" badges). */
+static void r_leases(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(LEASE_REPLY_MAX);
+    int k;
+    (void)b;
+    (void)n;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = lease_runtime_list_json(json, LEASE_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
+/* {"keys":[{key,mode}],"client"} -> {"ok","free","warn"|"conflict"}: whether a page action may
+ * start now (the page asks before a delete, a move or an install, to say who is in the way). */
+static void r_leases_check(const char *b, size_t n, uint8_t *out, int fd) {
+    char *body, *json;
+    int k;
+    (void)out;
+    if (n < 2 || b[0] != '{') {
+        send_bad(fd, "bad_request");
+        return;
+    }
+    body = malloc(n + 32);
+    json = malloc(8192);
+    if (!body || !json) {
+        free(body);
+        free(json);
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = snprintf(body, n + 32, "{\"op\":\"check\",%.*s", (int)(n - 1), b + 1);
+    k = leases_call(LEASE_DEVICE_CONSOLE, body, (size_t)k, json, 8192);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(body);
+    free(json);
+}
+
+/* {"since","boot","wait_ms" <= 15000,"kinds"} -> the journal (console_events.h). Holds its
+ * worker while it waits: counted as a transfer (api_long_for). */
+static void r_events(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(CEV_REPLY_MAX);
+    uint64_t since = 0, boot = 0, wait = 0;
+    int k;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    (void)webui_json_u64(b, n, "since", &since);
+    (void)webui_json_u64(b, n, "boot", &boot);
+    (void)webui_json_u64(b, n, "wait_ms", &wait);
+    if (wait > 15000) wait = 15000;
+    k = cev_since(since, boot, (uint32_t)wait, NULL, 0, json, CEV_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
+/* {"op":"list"|"get"|"rescan","source","if_rev","refresh"}: the shared library cache. */
+static void r_library_sources(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(LIBMAN_REPLY_MAX);
+    int k;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = libman_call(LEASE_CONSOLE_NAME, n ? b : "{\"op\":\"list\"}", n ? n : 13, json, LIBMAN_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
 static void r_apps_uninstall(const char *b, size_t n, uint8_t *out, int fd) {
     char tid[32], req[96];
     const uint8_t *t;
@@ -2623,7 +2708,10 @@ static void spawn_lan_apply(void) {
 /* The downloads (GET /dl/<ticket>/<name>, serve_download): with the streamed uploads these are the
  * transfers the server runs on at most all but one worker (webui_cfg_t.long_for). */
 static int api_long_for(const webui_req_t *r) {
-    return strcmp(r->method, "GET") == 0 && strncmp(r->path, "/dl/", 4) == 0;
+    /* /api/events waits for news (console_events.h): it counts as a transfer, so a short request
+     * always finds a worker; past the limit the page gets 503 and polls instead. */
+    return (strcmp(r->method, "GET") == 0 && strncmp(r->path, "/dl/", 4) == 0) ||
+           (strcmp(r->method, "POST") == 0 && strcmp(r->path, "/api/events") == 0);
 }
 
 /* Starts the :9180 server with the saved LAN setting (main.c at helper start, and turning Minion
@@ -3969,6 +4057,10 @@ static const struct {
     { "/api/play-app/install", r_play_app_install },
     { "/api/play-app/open", r_play_app_open },
     { "/api/room", r_room },
+    { "/api/leases", r_leases },
+    { "/api/leases/check", r_leases_check },
+    { "/api/events", r_events },
+    { "/api/library/sources", r_library_sources },
     { "/api/cleanup/scan", r_cleanup_scan },
     { "/api/cleanup/status", r_cleanup_status },
     { "/api/cleanup/apply", r_cleanup_apply },

@@ -50,6 +50,10 @@ int webui_pkg_install_check(const char *path, int replace, const char **cause);
 /* Registers AVA1_JOB_OP_PKG_INSTALL with ava1_op.c. */
 void webui_pkg_register_ops(void);
 
+/* installer.ensure (leases.h): brings the bundled installer daemon up, or keeps the one that serves.
+ * {"ok":true,"listening","sent","version","state","reason","error","bundled"} into out. */
+int webui_pkg_installer_ensure_json(char *out, size_t cap);
+
 /* 1 while a package install runs. */
 int webui_pkg_installing(void);
 

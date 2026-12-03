@@ -305,6 +305,13 @@ int lease_guard_check(lease_op_t op, const char *const *paths, int n, const char
 int lease_guard_rpc(uint16_t method, const uint8_t *body, uint32_t n, const uint8_t caller[32],
                     uint8_t *out, size_t cap, size_t *out_len);
 
+/* Called by lease_guard_rpc when it lets a job start (job.copy, job.run delete or install), with
+ * the job's id: the helper notes it, so the job holds implicit leases while it runs
+ * (lease_implicit.c). src/dest may be "". */
+typedef void (*lease_job_note_fn)(const uint8_t job_id[16], lease_op_t op, const char *src, const char *dest,
+                                  const char *device_hex);
+void lease_guard_set_job_note(lease_job_note_fn fn);
+
 /* For sweeps: 1 when a change of `path` would be refused now (*hit filled when not NULL). */
 int lease_path_in_use(const char *path, lease_hit_t *hit);
 
