@@ -134,9 +134,19 @@ fn follow(addr: String) {
             }
         }
         let wait = if since == 0 { 0 } else { POLL_WAIT_MS };
+        let asked = Instant::now();
         match ls::events_since(&addr, since, boot, wait, &[]) {
             Ok(Some(r)) => {
                 fails = 0;
+                // nothing, at once: the helper's waiters are all taken and it answers without
+                // waiting; pause instead of asking in a tight loop
+                if wait > 0
+                    && r.events.is_empty()
+                    && !r.gap
+                    && asked.elapsed() < Duration::from_secs(1)
+                {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
                 let first = since == 0;
                 if r.gap || (boot != 0 && r.boot != boot) {
                     bus.publish_json("console", &json!({"console": addr, "resync": true}));

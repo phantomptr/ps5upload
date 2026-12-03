@@ -221,6 +221,8 @@ import { useRateEta } from "../../lib/useRateEta";
 import { RateFigures } from "../../components/RateFigures";
 import { resumedShown } from "../../lib/resumedProgress";
 import { humanizePs5Error, humanizeCaught } from "../../lib/humanizeError";
+import { leaseRefusalText } from "../../lib/consoleLeases";
+import { consoleChangeRefusal } from "../../state/consoleSync";
 
 /**
  * PS5 file explorer with multi-select + cut/copy/paste.
@@ -1197,7 +1199,17 @@ export default function FileSystemScreen() {
     )}`;
   };
 
+  /** Another device (or the PS5 itself) is using one of `paths`: say who, and do nothing. An
+   *  engine or helper without leases answers nothing here, and the action goes on as before. */
+  const refusedByLease = async (paths: string[]): Promise<boolean> => {
+    if (!host) return false;
+    const why = await consoleChangeRefusal(host, paths, (k, v) => tr(k, v));
+    if (why) setError(why);
+    return !!why;
+  };
+
   const runDelete = async (name: string) => {
+    if (await refusedByLease([joinPath(path, name)])) return;
     const kraken = await krakenWarning([name]);
     const ok = await confirmDialog({
       title: tr("fs_delete_confirm_title", { name }, `Delete "${name}"?`),
@@ -1244,6 +1256,7 @@ export default function FileSystemScreen() {
     } catch (e) {
       okOutcome = false;
       errMsg = e instanceof Error ? e.message : String(e);
+      errMsg = leaseRefusalText(errMsg, (k, v) => tr(k, v)) ?? errMsg;
       setError(errMsg);
       pushNotification(
         "error",
@@ -1309,6 +1322,7 @@ export default function FileSystemScreen() {
       );
       return;
     }
+    if (await refusedByLease([joinPath(path, oldName)])) return;
     setBusyEntry({ name: oldName, op: "rename" });
     setError(null);
     try {
@@ -1456,6 +1470,7 @@ export default function FileSystemScreen() {
         return;
       }
     }
+    if (await refusedByLease(renames.map((r) => joinPath(path, r.from)))) return;
     const preview = renames
       .slice(0, 10)
       .map((r) => `  ${r.from} → ${r.to}`)
@@ -1811,6 +1826,7 @@ export default function FileSystemScreen() {
     if (fsBulk.op !== null) return;
     const names = [...selected];
     if (names.length === 0) return;
+    if (await refusedByLease(names.map((n) => joinPath(path, n)))) return;
     const kraken = await krakenWarning(names);
     const ok = await confirmDialog({
       title: tr(
@@ -2542,6 +2558,8 @@ export default function FileSystemScreen() {
       setError(refused.join(" · "));
       return;
     }
+    // A move changes its sources: none may be in use elsewhere.
+    if (op === "cut" && (await refusedByLease(items.map((i) => i.path)))) return;
 
     // Name conflicts: the payload refuses to touch an existing destination
     // unless we explicitly ask it to merge, so find the collisions up front

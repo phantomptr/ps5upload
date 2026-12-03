@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { ApiError, call } from "../api";
 import { latestOnly } from "../ui/latest";
 import { pollWhileSignedIn } from "../ui/tokenPoll";
+import { consoleFeed, type FeedNotice } from "../sync/feed";
 
 export type QueueKind = "copy" | "install";
 export type QueueState = "pending" | "running" | "done" | "failed" | "cancelled";
@@ -171,10 +172,29 @@ async function read(): Promise<void> {
   schedule();
 }
 
+/** With the console's feed live, the queue's changes come by themselves: it is read this often
+ *  while something waits or runs (its progress), and otherwise only as a safety net. */
+export const QUEUE_LIVE_BUSY_MS = 5_000;
+export const QUEUE_LIVE_IDLE_MS = 30_000;
+
+/** How often the queue is read: fast while anything waits or runs; slower with the feed live. */
+export function queuePollMs(busy: boolean, live: boolean): number {
+  if (live) return busy ? QUEUE_LIVE_BUSY_MS : QUEUE_LIVE_IDLE_MS;
+  return busy ? QUEUE_FAST_MS : QUEUE_SLOW_MS;
+}
+
+/** Whether a feed notice means the queue may have changed. */
+export function queueMoved(n: FeedNotice): boolean {
+  if (!("events" in n)) return true;
+  return n.events.some((e) => e.kind === "queue.changed" || e.kind === "task.started" || e.kind === "task.ended");
+}
+
+let unfeed: (() => void) | null = null;
+
 /** Poll at the pace the queue needs: fast while anything waits or runs. */
 function schedule(): void {
   if (!listeners.size) return;
-  const want = current.items.some(unfinished) ? QUEUE_FAST_MS : QUEUE_SLOW_MS;
+  const want = queuePollMs(current.items.some(unfinished), consoleFeed().mode() === "live");
   if (stopPoll && want === pollMs) return;
   stopPoll?.();
   pollMs = want;
@@ -198,10 +218,17 @@ export function queueChanged(): void {
  *  returns the stop. `queueNow()` is the queue as last read. */
 export function watchQueue(fn: () => void): () => void {
   listeners.add(fn);
-  if (listeners.size === 1) void read();
+  if (listeners.size === 1) {
+    unfeed = consoleFeed().subscribe((n) => {
+      if (queueMoved(n)) void read();
+    });
+    void read();
+  }
   return () => {
     listeners.delete(fn);
     if (!listeners.size) {
+      unfeed?.();
+      unfeed = null;
       stopPoll?.();
       stopPoll = null;
     }

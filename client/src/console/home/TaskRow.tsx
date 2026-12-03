@@ -41,7 +41,7 @@ function progressText(j: Job): string {
  * is focusable so the D-pad reaches (and scrolls to) every task; a running one
  * has a Cancel button, which only asks (Home shows the confirm).
  */
-export function TaskRow({ job, onCancel }: { job: Job; onCancel: (job: Job) => void }) {
+export function TaskRow({ job, onCancel, by }: { job: Job; onCancel: (job: Job) => void; by?: string }) {
   const Icon = KIND_ICON[job.kind] ?? ListTodo;
   const pct = jobPercent(job);
   const running = job.state === "running";
@@ -56,8 +56,8 @@ export function TaskRow({ job, onCancel }: { job: Job; onCancel: (job: Job) => v
               {kindLabel(job.kind)}
               {job.name ? <span className="cw-dim"> · <span dir="auto">{job.name}</span></span> : null}
             </span>
-            <span className={`cw-tag${job.mine ? "" : " is-pc"}`}>
-              {t(job.mine ? "cw_task_from_console" : "cw_task_from_pc")}
+            <span className={`cw-tag${job.mine ? "" : " is-pc"}`} data-by={by ? "" : undefined}>
+              {by && !job.mine ? by : t(job.mine ? "cw_task_from_console" : "cw_task_from_pc")}
             </span>
           </div>
           {running ? (

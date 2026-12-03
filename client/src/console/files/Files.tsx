@@ -28,6 +28,8 @@ import { childToReveal, REVEAL_MS } from "../../lib/revealChild";
 import { ApiError, call } from "../api";
 import { errorText, type Message, type Volume } from "../home/Home";
 import { useJobs, type Job } from "../home/useJobs";
+import { inUseNames, leaseWords, useLeases } from "../sync/leases";
+import { leaseRefusalText } from "../../lib/consoleLeases";
 import { jobPercent } from "../home/TaskRow";
 import { useBackLevel } from "../backHistory";
 import { onNavAction, topModal } from "../nav";
@@ -250,8 +252,15 @@ function replaceErrorText(e: ReplaceError): string {
 }
 
 /** A failed call as a short line; null for a 401 (the reload banner says it). */
+const NO_IN_USE: ReadonlyMap<string, string> = new Map();
+
 export function filesErrorText(err: unknown): string | null {
   if (err instanceof ReplaceError) return replaceErrorText(err);
+  // Another device (or this PS5) is using it: who, before anything else reads the code.
+  if (err instanceof ApiError) {
+    const inUse = leaseRefusalText(err.code, leaseWords);
+    if (inUse) return inUse;
+  }
   // A share copy's job failure is worded for a share whatever its token (no_space, bad_name…).
   const smb = err instanceof SmbJobError ? smbCallErrorText(err) : smbErrorText(err);
   if (smb) return smb;
@@ -331,6 +340,8 @@ export interface FilesViewProps {
   onShowPc?: (path: string) => void;
   /** Entries of the folder shown that a PC upload is writing into. */
   uploading?: ReadonlySet<string>;
+  /** Entries another device is using now: entry name -> "In use by ...". */
+  inUse?: ReadonlyMap<string, string>;
   /** The folder just come back out of, lit for a moment. */
   revealed?: string | null;
   onEject?: (path: string, force: boolean) => void;
@@ -1330,6 +1341,7 @@ export function FilesView(p: FilesViewProps) {
             onActions={(name) => p.onAsk({ kind: "sheet", names: [name] })}
             label={p.path}
             uploading={p.uploading}
+            inUse={p.inUse}
             revealed={p.revealed}
           />
           {p.dir.more ? (
@@ -1563,6 +1575,12 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   // Opened by the PC ("Show on TV"): say so, or that the folder is gone.
   useHandoffNotice(ctx.params, setMessage);
   const uploadingHere = useMemo(() => uploadingNames(path, uploading), [path, uploading]);
+  // Entries another device is using right now (the helper's leases): "In use by ...".
+  const leases = useLeases();
+  const inUseHere = useMemo(
+    () => (leases.length ? inUseNames(path, dir.entries.map((e) => e.name), leases) : NO_IN_USE),
+    [path, dir.entries, leases],
+  );
 
   // Opened without a place: back where Files was last (a folder that is gone falls back to the drives).
   useEffect(() => {
@@ -2448,6 +2466,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
           void showOnPc(x).then((m) => mounted.current && setMessage(m));
         }}
         uploading={uploadingHere}
+        inUse={inUseHere}
         revealed={revealed}
         onEject={onEject}
         onUnmount={onUnmount}

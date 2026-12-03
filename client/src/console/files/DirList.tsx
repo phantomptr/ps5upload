@@ -59,6 +59,7 @@ export function DirList({
   limit = Infinity,
   onMoreRows,
   uploading,
+  inUse,
   revealed,
 }: {
   entries: Entry[];
@@ -73,6 +74,8 @@ export function DirList({
   onMoreRows?: () => void;
   /** Entries a running PC upload is writing into: an "Uploading" badge. */
   uploading?: ReadonlySet<string>;
+  /** Entries another device is using now: entry name -> "In use by ...". */
+  inUse?: ReadonlyMap<string, string>;
   /** The folder just come back out of: lit for a moment (lib/revealChild.ts). */
   revealed?: string | null;
 }) {
@@ -100,7 +103,11 @@ export function DirList({
               <Icon className="cw-file-icon" aria-hidden />
               <span className="cw-file-text">
                 <span className="cw-file-name">{e.name}</span>
-                {uploading?.has(e.name) ? (
+                {inUse?.has(e.name) ? (
+                  <span className="cw-tag is-pc" data-in-use="">
+                    {inUse.get(e.name)}
+                  </span>
+                ) : uploading?.has(e.name) ? (
                   <span className="cw-tag is-pc" data-uploading="">
                     {t("cw_files_uploading")}
                   </span>
