@@ -382,6 +382,14 @@ static unsigned depth_locked(const relay_t *r) {
     return d;
 }
 
+/* Chunks asked for and not in yet (wanted or on their way): 0 once every fetch has settled. */
+static unsigned pending_locked(const relay_t *r) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < r->nslots; i++)
+        if (r->slots[i].state == SL_WANTED || r->slots[i].state == SL_FETCHING) n++;
+    return n;
+}
+
 static void summary_locked(relay_t *r, const char *why) {
     say("%s %s: installer %" PRIu64 " requests, %" PRIu64 " MB read (%" PRIu64 " MB distinct of %" PRIu64
         " MB); lanes %" PRIu64 " MB at %.1f MB/s (%d connected, %d drops); console network %" PRIu64
@@ -1304,9 +1312,9 @@ static int status_json_locked(relay_t *r, uint64_t from, char *out, size_t cap, 
     sj_fmt(&b, ",\"fallback\":{\"active\":%s,\"starts\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}",
            r->fb_active ? "true" : "false", r->fb_starts, r->path[PATH_FB].bytes, path_mbps(r, PATH_FB));
     sj_fmt(&b,
-           ",\"cache\":{\"mb\":%u,\"slots\":%u,\"readahead\":%u,\"depth\":%u,\"hits\":%" PRIu64 ",\"misses\":%" PRIu64
+           ",\"cache\":{\"mb\":%u,\"slots\":%u,\"readahead\":%u,\"depth\":%u,\"pending\":%u,\"hits\":%" PRIu64 ",\"misses\":%" PRIu64
            ",\"waits\":%" PRIu64 ",\"prefetched\":%" PRIu64 ",\"evicted_unread\":%" PRIu64 ",\"retried\":%" PRIu64 "}",
-           r->cache_mb, r->nslots, r->readahead, depth_locked(r), r->hits, r->misses, r->waits, r->prefetched,
+           r->cache_mb, r->nslots, r->readahead, depth_locked(r), pending_locked(r), r->hits, r->misses, r->waits, r->prefetched,
            r->evicted_unused, r->refetches);
     sj_fmt(&b, ",\"errors\":{\"timeouts\":%" PRIu64 ",\"truncated\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"passthrough\":%" PRIu64
                "}}",

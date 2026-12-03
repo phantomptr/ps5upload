@@ -391,25 +391,33 @@ static void stop_relay(const started_t *st, char *out, size_t cap) {
     call(body, out, cap);
 }
 
-/* Waits until the relay's status shows `section`.`key` >= want (20 s at most); 1 when it did.
- * Tests wait on what the relay reports, not on a fixed nap: a slow (sanitized, loaded) runner can
- * take longer than any nap to dial a lane in, and with no lane for the grace (200 ms here) the
- * relay rightly fetches over its fallback instead, so the lanes carry nothing. */
-static int wait_status(const started_t *st, const char *section, const char *key, uint64_t want) {
+static long long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Waits until the relay's status shows `section`.`key` at least `lo` and at most `hi` (60 s at
+ * most, by the clock: a throttled runner stretches every nap); 1 when it did. Tests wait on what the
+ * relay reports, not on a fixed nap: a slow (sanitized, loaded) runner can take longer than any nap
+ * to dial a lane in, and with no lane for the grace (200 ms here) the relay rightly fetches over its
+ * fallback instead, so the lanes carry nothing. */
+static int wait_status(const started_t *st, const char *section, const char *key, uint64_t lo, uint64_t hi) {
     char out[8192];
-    for (int waited = 0; waited < 20000; waited += 2) {
+    long long until = mono_ms() + 60000;
+    for (;;) {
         uint64_t v;
         status_of(st, out, sizeof out);
         v = jnum(out, section, key);
-        if (v != UINT64_MAX && v >= want) return 1;
+        if (v != UINT64_MAX && v >= lo && v <= hi) return 1;
+        if (mono_ms() >= until) return 0;
         nap(2);
     }
-    return 0;
 }
 
 /* The lanes dialed in are all live, so the fallback cannot start while the test reads. */
 static void lanes_live(const started_t *st, int n) {
-    CHECK(wait_status(st, "lanes", "live", (uint64_t)n), "%d lane(s) came up", n);
+    CHECK(wait_status(st, "lanes", "live", (uint64_t)n, UINT64_MAX - 1), "%d lane(s) came up", n);
 }
 
 static lane_t lane_for(const started_t *st, uint64_t size) {
@@ -595,13 +603,12 @@ static void test_cache_bound(void) {
     }
     lanes_live(&st, 3);
     /* the installer's way: in pieces, front to back. Like the installer, it works on each piece
-     * before the next: it waits until the read-ahead past the piece (8 chunks) has come in, so a
-     * slow runner's lanes still in flight do not count as misses. */
+     * before the next: it waits until the read-ahead the piece started (at least the next 7 chunks)
+     * has all come in, so a slow runner's chunks still on their way do not count as misses. */
     for (uint64_t off = 0; off < size; off += 4 * SRELAY_CHUNK) {
-        uint64_t ahead = off + 12 * SRELAY_CHUNK;
         code = get_range(st.http_port, st.url_path, off, off + 4 * SRELAY_CHUNK - 1, &bad, &got);
         CHECK(code == 206 && bad == 0 && got == 4 * SRELAY_CHUNK, "piece at %" PRIu64 ": %d", off, code);
-        CHECK(wait_status(&st, "lanes", "bytes", ahead < size ? ahead : size), "read-ahead past %" PRIu64 " came in", off);
+        CHECK(wait_status(&st, "cache", "pending", 0, 0), "read-ahead past %" PRIu64 " came in", off);
     }
     status_of(&st, out, sizeof out);
     CHECK(jnum(out, "cache", "slots") == 16 && jnum(out, "cache", "mb") == 16, "16 MB of cache: %s", out);
@@ -722,7 +729,7 @@ static void test_lane_drop_fallback(void) {
     code = get_range(st.http_port, st.url_path, 0, 2 * SRELAY_CHUNK - 1, &bad, &got);
     CHECK(code == 206 && bad == 0, "after the lane is back: %d", code);
     /* the relay's manager turns the fallback off on its next tick */
-    for (int waited = 0; waited < 20000; waited += 5) {
+    for (long long until = mono_ms() + 60000; mono_ms() < until;) {
         status_of(&st, out, sizeof out);
         if (strstr(out, "\"fallback\":{\"active\":false")) break;
         nap(5);
