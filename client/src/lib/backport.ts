@@ -482,8 +482,9 @@ export async function applyBackport(
 
 /** Overlay states the payload reports. `blocked` means an external BackPork
  *  already holds the mount: two overlays on one target make the kernel refuse
- *  the second (EDEADLK), and the game then starts without its libraries. */
-export type BackportOverlayState = "idle" | "watching" | "mounted" | "blocked";
+ *  the second (EDEADLK), and the game then starts without its libraries. `off`
+ *  means the player turned the last game's libraries off on its page (#1064). */
+export type BackportOverlayState = "idle" | "watching" | "mounted" | "blocked" | "off";
 
 /** Why the overlay refused, when it did.
  *

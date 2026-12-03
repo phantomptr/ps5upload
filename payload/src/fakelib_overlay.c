@@ -263,6 +263,44 @@ static int smp_turned_fakelib_off(void) {
     return off;
 }
 
+/* The player's per-game switch (#1064): title ids whose fakelib the helper leaves alone, one per
+ * line, written by the app ("Game libraries" on the game's page). A backport made for an older
+ * firmware can carry libraries that break the game on a newer one: the #1064 backport on 13.60
+ * started fine with nothing mounted and crashed loading its save (SIGSEGV) with its fakelib in
+ * place, whether the helper or ShadowMount+ mounted it. An installed package's fakelib cannot be
+ * renamed, so this switch is the way to keep it off. */
+#define FAKELIB_OFF_LIST "/data/ps5upload/fakelib_off.txt"
+/* The games the helper has seen start with a fakelib folder: the app offers the switch for these. */
+#define FAKELIB_SEEN_LIST "/data/ps5upload/fakelib_seen.txt"
+#define FAKELIB_LIST_MAX (16 * 1024)
+
+/* 1 when `title_id` is on the list at `path`; a list that is missing or unreadable names nobody. */
+static int list_has(const char *path, const char *title_id) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char *text = malloc(FAKELIB_LIST_MAX + 1);
+    int on = 0;
+    if (text) {
+        size_t n = fread(text, 1, FAKELIB_LIST_MAX, f);
+        text[n] = '\0';
+        on = fakelib_overlay_title_listed(text, title_id);
+        free(text);
+    }
+    fclose(f);
+    return on;
+}
+
+/* Add the game to the seen list once. Bounded: a list that has grown past the cap stays as is. */
+static void note_seen(const char *title_id) {
+    struct stat st;
+    if (list_has(FAKELIB_SEEN_LIST, title_id)) return;
+    if (stat(FAKELIB_SEEN_LIST, &st) == 0 && st.st_size >= FAKELIB_LIST_MAX - 16) return;
+    FILE *f = fopen(FAKELIB_SEEN_LIST, "a");
+    if (!f) return;
+    fprintf(f, "%s\n", title_id);
+    fclose(f);
+}
+
 /* The game started last, for the log lines when it starts and ends (#1064). A game that crashes
  * only while the helper runs is first asked "did the helper put the game's fakelib in place, and
  * how did the game end": stderr.log (the bug report's copy) now answers both. Only the overlay
@@ -338,10 +376,22 @@ static void handle_exec(int kq, pid_t pid) {
         watch_game_end(kq, pid);
         return;
     }
+    int first_look = g_game.pid == pid && !g_game.told;
+    if (first_look) note_seen(title_id);
     /* Our own overlay, seen again on a later exec of the same launch. The
      * libraries ARE mounted, so say so rather than crying foul. */
     if (overlay_is_ours(target)) {
         set_state("mounted", title_id, NULL);
+        watch_for_exit(kq, pid);
+        return;
+    }
+    /* The player turned this game's libraries off in the app (#1064). */
+    if (list_has(FAKELIB_OFF_LIST, title_id)) {
+        if (first_look)
+            fprintf(stderr, "[fakelib] %s: game libraries turned off for this game in PS5Upload (%s); "
+                            "not mounting %s\n", title_id, FAKELIB_OFF_LIST, source);
+        note_libraries(pid, title_id, "has a fakelib folder; not mounted by the helper (turned off for this game)");
+        set_state("off", title_id, "turned off for this game");
         watch_for_exit(kq, pid);
         return;
     }
