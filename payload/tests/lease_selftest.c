@@ -650,6 +650,31 @@ static void test_guard(void) {
         CHECK(lease_path_in_use("/data/organize/a/b", &hit) && !strcmp(hit.token, "path_changing"));
         CHECK(!lease_path_in_use("/data/unrelated", NULL));
     }
+    /* Library care's share delete (webui_care_delete) takes a change lease on the file as its check,
+     * then asks /api/smb/delete, which checks the same key for the page. Held across that call it
+     * refused the delete itself ("This PS5 is moving or deleting dup.bin right now", 13.1.0 hardware
+     * test), so care releases it first: while held the page check refuses, once released it passes,
+     * and another device's lease still refuses. */
+    {
+        const lease_owner_t care = { "minion", LEASE_DEVICE_CONSOLE, "", "library-care" };
+        lease_owner_t other = owner(DEV_B, "app1");
+        const char *share[1] = { "share:smb://nas/games/care/b/dup.bin" };
+        lease_req_t ck = req(share[0], LEASE_CHANGE);
+        uint64_t cid, oid;
+        CHECK(leases_take(&ck, 1, &care, "Deleting", 0, 0, &cid, &hit, NULL, 0, NULL) == 1);
+        CHECK(lease_guard_check(LEASE_OP_DELETE, share, 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, cause, sizeof cause,
+                                NULL, 0) == 1);
+        CHECK(leases_release(cid, &care) == 1);
+        CHECK(lease_guard_check(LEASE_OP_DELETE, share, 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, cause, sizeof cause,
+                                NULL, 0) == 0);
+        snprintf(g_online[3], 65, "%s", other.device);
+        g_nonline = 4;
+        ck = req(share[0], LEASE_READ);
+        CHECK(leases_take(&ck, 1, &other, "Copying dup.bin", 90, 0, &oid, &hit, NULL, 0, NULL) == 1);
+        CHECK(lease_guard_check(LEASE_OP_DELETE, share, 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, cause, sizeof cause,
+                                NULL, 0) == 1);
+        (void)leases_release(oid, &other);
+    }
     /* a method that is not guarded, or a body that does not decode, passes untouched */
     {
         uint8_t out[64];

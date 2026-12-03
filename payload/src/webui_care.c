@@ -299,12 +299,16 @@ void webui_care_delete(const char *b, size_t n, uint8_t *out, int fd) {
         reply_err(fd, 409, "fence", trash_message("fence"));
         goto done;
     }
+    /* The take above is the check (who holds it, and the fence). Released before /api/smb/delete:
+     * that route checks the same key for the page, and finding this lease there refused every
+     * delete with "This PS5 is moving or deleting <name> right now" (13.1.0 hardware test). A
+     * device taking it in between is refused by that check; from the job's start its share key is
+     * the SMB job's implicit lease (leases.h). */
+    (void)leases_release(id, &k_owner);
     at = (size_t)snprintf(body, 16, "{\"path\":\"");
     at += webui_json_escape(body + at, 6 * LC_PATH_MAX, path, strlen(path));
     memcpy(body + at, "\"}", 3);
     st = webui_api_call("/api/smb/delete", body, (char *)out, CARE_REPLY_MAX);
-    /* the daemon's job runs on; its share key is the SMB job's implicit lease from here (leases.h) */
-    (void)leases_release(id, &k_owner);
     if (st < 0) reply_err(fd, 500, "internal", NULL);
     else webui_send(fd, st, "application/json", out, strlen((char *)out));
 done:
