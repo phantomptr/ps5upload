@@ -237,13 +237,17 @@ reach these ports on the PS5 over Tailscale**. It is off until you use it.
   open. Use it only if you trust every device on the PS5's list.
 - PS5Upload's own console-only ports (9181 to 9187) are never shared. Remote Play and PS5Upload
   keep working as before.
-- Only TCP. Ping works too (the PS5's Tailscale address answers it).
+- The ports in your list carry UDP too (for example a payload's game or media server); **All TCP
+  ports** is TCP only. Ping works too (the PS5's Tailscale address answers it).
 
 Each connection goes to the same port on the PS5 itself. The same rules as for Remote Play apply:
 your tailnet's access rules and the PS5's device list. Anything else is refused at once. The panel
 shows how many connections are open, how many there were since Tailscale started on the PS5 and
 how many were refused (a port that isn't on, nothing listening there, or too many at once: up to
-16 at a time). A connection that sends nothing for 15 minutes is closed.
+16 at a time). The PS5 answers a new connection only once the service on it has taken it, so an
+app sees "connection refused" at once when nothing is listening. A connection that sends nothing
+for 15 minutes is closed, and one whose device has gone away is closed after about 2 minutes. An
+FTP connection stays open while a long copy runs over it.
 
 **FTP:** use the PS5's Tailscale address (100.x.y.z) and port 2121. The PS5's FTP server only
 offers passive mode with the address it was reached on, which is not one your device can use, and

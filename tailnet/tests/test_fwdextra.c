@@ -266,9 +266,15 @@ static void test_listed_port_forwarded_others_refused(void)
 	/* a served port is still the served port's */
 	ip = info(TN_IPPROTO_TCP, PEER, 40002, 9120, 0x02);
 	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
-	/* UDP is never an extra port */
+	/* UDP to the listed port is let in too (test_udp_listed_port); to another port: dropped */
 	ip = info(TN_IPPROTO_UDP, PEER, 40003, port, 0);
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip = info(TN_IPPROTO_UDP, PEER, 40003, other, 0);
 	CHECK(tn_dp_inbound_ok(c, &ip) == 0 && tn_dp_refuses(c, &ip) == 0);
+	/* the connection keeps probing a peer that went away (keepalives) */
+	struct tcp_pcb *kp = pcb_for(40000);
+	CHECK(kp && ip_get_option(kp, SOF_KEEPALIVE) && kp->keep_idle == 60000 && kp->keep_intvl == 10000 &&
+	      kp->keep_cnt == 6);
 	/* off again: the open connection is reset, the port refused */
 	CHECK(tn_set_extra_ports(c, NULL) == TN_OK);
 	CHECK(stats(c).active == 0);
@@ -301,6 +307,8 @@ static void test_all_ports_and_reserved(void)
 	tn_ip_info ip = info(TN_IPPROTO_TCP, PEER, 41001, 9181, 0x02);
 	CHECK(tn_dp_inbound_ok(c, &ip) == 0); /* reserved: refused */
 	CHECK(tn_dp_refuses(c, &ip) == 1);
+	ip = info(TN_IPPROTO_UDP, PEER, 41001, port, 0);
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0); /* "All TCP ports" is TCP only */
 	/* nothing listening: the dial fails, the peer gets a RST, counted */
 	uint8_t pkt[64];
 	uint64_t before = stats(c).refused;
@@ -575,6 +583,203 @@ static void test_ftp_helper(void)
 	node_done(c);
 }
 
+/* A UDP socket on 127.0.0.1, any port. */
+static int udp_on(uint16_t *port)
+{
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof a);
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	a.sin_port = htons(*port);
+	CHECK(bind(fd, (struct sockaddr *)&a, sizeof a) == 0);
+	socklen_t l = sizeof a;
+	CHECK(getsockname(fd, (struct sockaddr *)&a, &l) == 0);
+	*port = ntohs(a.sin_port);
+	return fd;
+}
+
+/* The peer's datagram to `dport`, through the gate and the forwarder at time `now`. 1 = let in. */
+static int udp_deliver(tn_ctx *c, uint32_t src, uint16_t sport, uint16_t dport, const char *data, int64_t now)
+{
+	uint8_t pkt[256];
+	size_t n = tn_ip_build_udp(pkt, sizeof pkt, (tn_ep4){.ip = src, .port = sport}, (tn_ep4){.ip = SELF, .port = dport},
+				   (const uint8_t *)data, strlen(data));
+	CHECK(n > 0);
+	tn_ip_info ip;
+	CHECK(tn_ip_parse(pkt, n, &ip) == 0);
+	if (!tn_dp_inbound_ok(c, &ip))
+		return 0;
+	tn_fwd_input(c, pkt, &ip, now);
+	return 1;
+}
+
+static uint32_t udp_flows(tn_ctx *c)
+{
+	uint32_t u = 0, t = 0;
+	tn_fwd_stats(c, &u, &t);
+	return u;
+}
+
+/* UDP to a listed port is relayed to the same port on 127.0.0.1 (like a served UDP port), through
+ * the same gate; "all" and the FTP helper are TCP only; turning the port off closes the flow. */
+static void test_udp_listed_port(void)
+{
+	uint16_t port = 0;
+	int ufd = udp_on(&port);
+	tn_ctx *c = node(1, 65535);
+	if (!c)
+		return;
+	CHECK(udp_deliver(c, PEER, 47000, port, "off", tn_now_ms()) == 0); /* off: dropped */
+	tn_extra_ports x = listed(port);
+	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
+	CHECK(udp_deliver(c, PEER, 47000, port, "ping", tn_now_ms()) == 1);
+	char got[16] = "";
+	struct pollfd pf = {.fd = ufd, .events = POLLIN};
+	if (poll(&pf, 1, 500) == 1) {
+		ssize_t n = recv(ufd, got, sizeof got - 1, 0);
+		got[n > 0 ? n : 0] = 0;
+	}
+	CHECK(strcmp(got, "ping") == 0);
+	CHECK(stats(c).active == 1 && stats(c).total == 1);
+	CHECK(udp_deliver(c, PEER, 47000, port, "again", tn_now_ms()) == 1);
+	CHECK(stats(c).active == 1 && stats(c).total == 1); /* the same flow */
+	/* the peer list applies: a peer not on it is dropped */
+	uint32_t only = OTHER;
+	CHECK(tn_set_peer_allow(c, &only, 1) == TN_OK);
+	CHECK(udp_deliver(c, PEER, 47001, port, "no", tn_now_ms()) == 0);
+	CHECK(tn_set_peer_allow(c, NULL, -1) == TN_OK);
+	/* "all" and the FTP helper alone: no UDP; the open flow is closed */
+	memset(&x, 0, sizeof x);
+	x.all = 1;
+	x.ftp_port = port;
+	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
+	CHECK(stats(c).active == 0);
+	CHECK(udp_deliver(c, PEER, 47000, port, "tcp only", tn_now_ms()) == 0);
+	close(ufd);
+	node_done(c);
+}
+
+/* At most 8 UDP flows to extra ports: a new one pushes out the oldest of them, never a served
+ * port's flow; a served port's new flow pushes out an extra one first. */
+static void test_udp_flows_bounded(void)
+{
+	uint16_t port = 0;
+	int ufd = udp_on(&port);
+	tn_ctx *c = node(1, 65535);
+	if (!c)
+		return;
+	tn_extra_ports x = listed(port);
+	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
+	int64_t t = tn_now_ms();
+	for (uint16_t i = 0; i < 8; i++)
+		CHECK(udp_deliver(c, PEER, (uint16_t)(48000 + i), port, "x", t + i) == 1);
+	CHECK(stats(c).active == 8);
+	CHECK(udp_deliver(c, PEER, 48008, port, "x", t + 8) == 1); /* the 9th: 48000 goes */
+	CHECK(stats(c).active == 8 && stats(c).total == 9);
+	CHECK(!tn_fwd_has_udp_flow(c, PEER, 48000, port) && tn_fwd_has_udp_flow(c, PEER, 48008, port));
+	/* fill the rest of the table with the served UDP port's flows (Remote Play) */
+	for (uint16_t i = 0; i < 24; i++)
+		CHECK(udp_deliver(c, PEER, (uint16_t)(49000 + i), 9296, "rp", t + 100 + i) == 1);
+	CHECK(udp_flows(c) == 32);
+	/* an extra flow when the table is full: another extra one goes, every served one stays */
+	CHECK(udp_deliver(c, PEER, 48009, port, "x", t + 200) == 1);
+	CHECK(!tn_fwd_has_udp_flow(c, PEER, 48001, port) && tn_fwd_has_udp_flow(c, PEER, 48009, port));
+	int served = 0;
+	for (uint16_t i = 0; i < 24; i++)
+		served += tn_fwd_has_udp_flow(c, PEER, (uint16_t)(49000 + i), 9296);
+	CHECK(served == 24);
+	/* a served port's new flow: the oldest extra one goes, not the oldest flow (a served one) */
+	CHECK(udp_deliver(c, PEER, 49100, 9296, "rp", t + 300) == 1);
+	CHECK(tn_fwd_has_udp_flow(c, PEER, 49100, 9296) && tn_fwd_has_udp_flow(c, PEER, 49000, 9296));
+	CHECK(!tn_fwd_has_udp_flow(c, PEER, 48002, port) && stats(c).active == 7);
+	close(ufd);
+	node_done(c);
+}
+
+/* At most 4 new connections wait for their local dial (here: for the handshake the peer never
+ * finishes) at once, at most 3 from one peer: a 4th SYN from that peer is dropped (not dialed,
+ * not answered; the peer sends it again), while another peer still gets the last place. */
+static void test_opening_limit_per_peer(void)
+{
+	uint16_t port = 0;
+	int lfd = listener(&port);
+	tn_ctx *c = node(1, 65535);
+	if (!c)
+		return;
+	tn_extra_ports x = listed(port);
+	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
+	uint8_t pkt[64];
+	int fds[8], nf = 0;
+	for (uint16_t i = 0; i < 4; i++) {
+		CHECK(deliver(c, pkt, tcp_pkt(pkt, PEER, (uint16_t)(50000 + i), port, 100u + i, 0, 0x02, NULL)) == 1);
+		pump(c, 30);
+	}
+	for (int fd; nf < 8 && (fd = accept_within(lfd, 100)) >= 0;)
+		fds[nf++] = fd;
+	CHECK(nf == 3); /* three dialed for PEER, the fourth dropped */
+	CHECK(pcb_for(50000) && pcb_for(50002) && !pcb_for(50003));
+	CHECK(deliver(c, pkt, tcp_pkt(pkt, OTHER, 50100, port, 200, 0, 0x02, NULL)) == 1);
+	pump(c, 30);
+	CHECK(pcb_for(50100) != NULL); /* another peer gets in */
+	for (int fd; nf < 8 && (fd = accept_within(lfd, 100)) >= 0;)
+		fds[nf++] = fd;
+	CHECK(nf == 4);
+	CHECK(deliver(c, pkt, tcp_pkt(pkt, OTHER, 50101, port, 300, 0, 0x02, NULL)) == 1);
+	pump(c, 30);
+	CHECK(pcb_for(50101) == NULL); /* four opening: nobody else for now */
+	CHECK(stats(c).refused == 0);  /* dropped, not refused */
+	for (int i = 0; i < nf; i++)
+		close(fds[i]);
+	close(lfd);
+	node_done(c);
+}
+
+/* An FTP control connection is not reset as idle while its peer's passive data connection is
+ * moving a file (the control line is quiet until the transfer ends); once the data stops, both
+ * time out as usual. */
+static void test_ftp_control_kept_during_transfer(void)
+{
+	uint16_t port = 0, data_port = 0;
+	int lfd = listener(&port);
+	int dfd = listener(&data_port);
+	tn_ctx *c = node(1, 65535);
+	if (!c)
+		return;
+	tn_extra_ports x;
+	memset(&x, 0, sizeof x);
+	x.ftp_port = port;
+	x.idle_ms = 300;
+	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
+	char got[64];
+	int fd = open_and_send(c, lfd, PEER, 51000, port, "PASV\r\n", got, sizeof got);
+	CHECK(fd >= 0);
+	char reply[96];
+	snprintf(reply, sizeof reply, "227 Entering Passive Mode (127,0,0,1,%u,%u).\r\n", data_port >> 8, data_port & 255);
+	if (fd >= 0)
+		CHECK(write(fd, reply, strlen(reply)) == (ssize_t)strlen(reply));
+	pump(c, 50);
+	int dconn = open_and_send(c, dfd, PEER, 51001, data_port, "RETR", got, sizeof got);
+	CHECK(dconn >= 0);
+	/* the file goes for 900 ms (3x the idle timeout), a few bytes every 100 ms */
+	for (int i = 0; i < 9 && dconn >= 0; i++) {
+		CHECK(write(dconn, "data", 4) == 4);
+		pump(c, 100);
+	}
+	CHECK(pcb_for(51000) != NULL); /* the control connection is still there */
+	CHECK(stats(c).active == 2);
+	pump(c, 700); /* nothing moves now */
+	CHECK(stats(c).active == 0);
+	CHECK(pcb_for(51000) == NULL);
+	if (dconn >= 0)
+		close(dconn);
+	if (fd >= 0)
+		close(fd);
+	close(dfd);
+	close(lfd);
+	node_done(c);
+}
+
 /* A client node (serves nothing, the engine) cannot take extra ports. */
 static void test_client_node_refuses_setting(void)
 {
@@ -605,6 +810,10 @@ int main(void)
 	test_idle_timeout();
 	test_lan_fallback();
 	test_ftp_helper();
+	test_udp_listed_port();
+	test_udp_flows_bounded();
+	test_opening_limit_per_peer();
+	test_ftp_control_kept_during_transfer();
 	test_client_node_refuses_setting();
 	return tt_done("test_fwdextra");
 }

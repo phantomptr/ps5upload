@@ -478,7 +478,9 @@ void tn_fwd_stats(tn_ctx *c, uint32_t *udp_flows, uint32_t *tcp_conns);
  * the setting takes (an extra port, or an FTP passive port offered to that peer)? Never a served
  * port's, never a reserved one. */
 int tn_fwd_extra_wants(tn_ctx *c, uint32_t src, uint16_t port, int64_t now);
-/* The setting changed: reset the connections to ports no longer on. */
+/* Is a UDP datagram to `port` one for an extra port (a listed one; never "all")? dp_mu held. */
+int tn_fwd_extra_udp_wants(tn_ctx *c, uint16_t port);
+/* The setting changed: reset the connections (and close the UDP flows) to ports no longer on. */
 void tn_fwd_extra_changed(tn_ctx *c);
 /* Answer the peer's SYN in `ip` with a RST (connection refused), counted in extra_refused. */
 void tn_fwd_refuse_syn(tn_ctx *c, const uint8_t *pkt, const tn_ip_info *ip);

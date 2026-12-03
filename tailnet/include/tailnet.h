@@ -204,13 +204,20 @@ typedef struct {
  * NOT served, from a peer the filter and the list would let in, is answered with a RST at once
  * (connection refused) instead of being dropped; anything from anyone else is still dropped.
  * Served ports (`serve`) keep their own rules; `reserved` ports are never forwarded, not even
- * with `all`. A connection idle (no byte either way) for `idle_ms` is reset. */
+ * with `all`. A connection idle (no byte either way) for `idle_ms` is reset (an FTP control
+ * connection counts as busy while its peer's passive data connection moves bytes). At most 4
+ * new connections wait for their local dial at once, 3 of them from one peer; more SYNs are
+ * dropped (the peer sends them again).
+ * UDP: the listed ports and ranges (not `all`, not the FTP port) also relay UDP datagrams to the
+ * same port on 127.0.0.1, through the same gate, like a served UDP port: at most 8 flows at once
+ * (the oldest goes; never a served port's flow), each closed after 2 minutes without a datagram.
+ * A datagram to a UDP port that is not on is dropped. */
 #define TN_EXTRA_RANGES_MAX 32
 #define TN_EXTRA_RESERVED_MAX 16
 #define TN_EXTRA_CONNS_MAX 32 /* at once, on top of the served ports' own */
 typedef struct { uint16_t lo, hi; } tn_port_range; /* inclusive, lo >= 1 */
 typedef struct {
-	uint8_t all;            /* every TCP port (but the reserved ones) */
+	uint8_t all;            /* every TCP port (but the reserved ones); not UDP */
 	uint16_t n_ranges;
 	tn_port_range ranges[TN_EXTRA_RANGES_MAX];
 	uint16_t n_reserved;
@@ -342,8 +349,8 @@ int tn_peer_denied(tn_ctx *ctx, tn_denied *out, int max);
  * (not a serving node). Any thread. */
 int tn_set_extra_ports(tn_ctx *ctx, const tn_extra_ports *x);
 typedef struct {
-	uint32_t active;   /* spliced connections to extra ports now */
-	uint64_t total;    /* accepted since tn_create */
+	uint32_t active;   /* spliced connections and UDP flows to extra ports now */
+	uint64_t total;    /* accepted (and UDP flows opened) since tn_create */
 	uint64_t refused;  /* new connections answered with a RST: port not on, nothing listening
 			    * there, or too many at once */
 } tn_extra_stats;

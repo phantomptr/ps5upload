@@ -51,7 +51,7 @@
 //!   Tailscale network, met at home or not (`tailnet_discover.rs`)
 //!
 //! The console then serves only Remote Play (TCP 9295, UDP 9295, 9296, 9302) and the helper (TCP 9120)
-//! to the tailnet, plus the TCP ports turned on with `ports`. Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
+//! to the tailnet, plus the ports turned on with `ports` (TCP; the listed ones UDP too). Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;

@@ -1011,9 +1011,12 @@ static int inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
 	int listed = 0;
 	for (uint32_t i = 0; i < c->n_serve && !listed; i++)
 		listed = c->serve[i].proto == ip->proto && c->serve[i].port == ip->dport;
-	/* An extra TCP port the app turned on (tn_set_extra_ports): the same gate as a served one. */
+	/* An extra port the app turned on (tn_set_extra_ports): the same gate as a served one. TCP:
+	 * a listed port, "all", the FTP helper's; UDP: a listed port only. */
 	if (!listed && ip->proto == TN_IPPROTO_TCP && c->extra_on)
 		listed = tn_fwd_extra_wants(c, ip->src, ip->dport, d->now);
+	if (!listed && ip->proto == TN_IPPROTO_UDP && c->extra_on)
+		listed = tn_fwd_extra_udp_wants(c, ip->dport);
 	if (!listed)
 		/* The replies on a connection or flow this node dialed itself through tn_map (a serving
 		 * node that also maps: the PS5 helper's one forward for PS5Upload Play; the engine,

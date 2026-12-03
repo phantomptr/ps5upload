@@ -384,9 +384,10 @@ places to start.
 - More ports on the console over Tailscale (off by default): `POST /api/ps5/tailnet {addr, op:
   "ports", extra_ports?, all_ports?, ftp_pasv?}`. `extra_ports` is a list of TCP ports and ranges
   ("2121,8084,2122-2130"; "" none; at most 32 entries and 1024 ports, never 9181-9187),
-  `all_ports` every TCP port, `ftp_pasv` the FTP passive helper for port 2121; an absent field
+  `all_ports` every TCP port, `ftp_pasv` the FTP passive helper for port 2121 (the listed ports,
+  not `all_ports`, also relay UDP); an absent field
   keeps what the console has saved. 400 for a bad list. The status's `extra_ports` is `{on, all,
-  list, ftp, active, total, refused}` (connections open now, accepted and refused since the
+  list, ftp, active, total, refused}` (connections and UDP flows open now, accepted and refused since the
   console's Tailscale started).
 - New devices: with `require_approval` on (`POST /api/mesh/settings`), a device that isn't on a
   console's list is listed in `asks` of `GET /api/mesh` instead of being let in. `POST

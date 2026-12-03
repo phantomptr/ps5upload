@@ -12,13 +12,16 @@
  *        ("connection refused") instead of an accept followed by a reset.
  *
  * Extra ports (tn_set_extra_ports; the PS5 helper's opt-in "also reach these ports"): TCP
- * only, spliced like a served port, but with no listener of its own until a SYN for it has been
+ * spliced like a served port, but with no listener of its own until a SYN for it has been
  * dialed (lwIP has no wildcard listener: one for that port is opened then, and closed once
- * nothing uses it). The local dial tries 127.0.0.1, then the machine's LAN address. At most
- * extra.max_conns at once (the served ports keep their own room), each reset after
+ * nothing uses it). As for a served port, the peer's SYN is answered only once the local dial
+ * worked, and with a RST if it did not. The local dial tries 127.0.0.1, then the machine's LAN
+ * address. At most EXTRA_SYN_WAITS dials at once, EXTRA_SYN_PER_PEER from one peer; at most
+ * extra.max_conns connections (the served ports keep their own room), each reset after
  * extra.idle_ms without a byte. The FTP helper (extra.ftp_port) rewrites the server's passive
  * replies on that port's connections (tn_ftp_pasv_line) and lets the passive port in for the
- * peer that asked.
+ * peer that asked. UDP to a listed port goes through the UDP relay, in at most EXTRA_UDP_FLOWS
+ * flows that never push out a served port's flow.
  *
  * Map (the engine, the reverse): a local port on 127.0.0.1 stands for a peer's tailnet
  * (address, port), so ordinary sockets in the app reach the console through the tunnel.
@@ -49,6 +52,11 @@
 #define TCP_CONNS (FIXED_CONNS + TN_EXTRA_CONNS_MAX)
 #define SYN_WAITS 12
 #define EXTRA_SYN_WAITS 4 /* extra ports never hold more SYNs than this */
+#define EXTRA_SYN_PER_PEER 3 /* nor one peer more than this: another device still gets a turn */
+#define EXTRA_UDP_FLOWS 8 /* UDP flows to extra ports at once (of UDP_FLOWS) */
+#define EXTRA_KEEP_IDLE_MS 60000 /* an extra port's connection: first keepalive after a quiet minute, */
+#define EXTRA_KEEP_INTVL_MS 10000 /* then every 10 s, */
+#define EXTRA_KEEP_CNT 6          /* reset when 6 in a row go unanswered */
 #define DYN_LISTEN 8      /* extra ports with a listener at once */
 #define DYN_IDLE_MS 30000 /* a listener nothing uses is closed after this */
 #define PASV_MAX 8
@@ -69,6 +77,7 @@ typedef struct {
 	int fd;
 	uint32_t rip;
 	uint16_t rport, port;
+	uint8_t extra;          /* to an extra port: never pushes out a served port's flow */
 	int64_t last;
 } udp_flow;
 
@@ -177,6 +186,22 @@ static int extra_port_on(const tn_ctx *c, uint16_t port)
 			return 0;
 	if (x->all || port == x->ftp_port)
 		return 1;
+	for (uint16_t i = 0; i < x->n_ranges; i++)
+		if (port >= x->ranges[i].lo && port <= x->ranges[i].hi)
+			return 1;
+	return 0;
+}
+
+/* Is `port` an extra UDP port? Only the listed ports and ranges: "all" and the FTP helper are
+ * TCP only. Never a served or a reserved port. */
+static int extra_udp_port_on(const tn_ctx *c, uint16_t port)
+{
+	const tn_extra_ports *x = &c->extra;
+	if (!c->extra_on || !port || rule_for(c, TN_IPPROTO_UDP, port))
+		return 0;
+	for (uint16_t i = 0; i < x->n_reserved; i++)
+		if (x->reserved[i] == port)
+			return 0;
 	for (uint16_t i = 0; i < x->n_ranges; i++)
 		if (port >= x->ranges[i].lo && port <= x->ranges[i].hi)
 			return 1;
@@ -340,9 +365,14 @@ static void udp_close(udp_flow *f)
 	f->fd = -1;
 }
 
-static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t port, uint16_t lport, int64_t now)
+/* The flow for (rip, rport) -> port, or a new one. When the table is full, the oldest flow goes,
+ * an extra port's flow first; an extra port's new flow only ever pushes out another extra one
+ * (so Remote Play's flows stay), and at EXTRA_UDP_FLOWS of them the oldest of those goes. */
+static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t port, uint16_t lport, int extra,
+			      int64_t now)
 {
-	udp_flow *free_f = NULL, *oldest = NULL;
+	udp_flow *free_f = NULL, *oldest = NULL, *oldest_x = NULL;
+	int n_extra = 0;
 	for (int i = 0; i < UDP_FLOWS; i++) {
 		udp_flow *f = &w->udp[i];
 		if (f->fd >= 0 && f->rip == rip && f->rport == rport && f->port == port)
@@ -351,8 +381,17 @@ static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t 
 			free_f = f;
 		if (f->fd >= 0 && (!oldest || f->last < oldest->last))
 			oldest = f;
+		if (f->fd >= 0 && f->extra && (!oldest_x || f->last < oldest_x->last))
+			oldest_x = f;
+		n_extra += f->fd >= 0 && f->extra;
 	}
-	udp_flow *f = free_f ? free_f : oldest;
+	udp_flow *f;
+	if (extra)
+		f = n_extra >= EXTRA_UDP_FLOWS || !free_f ? oldest_x : free_f;
+	else
+		f = free_f ? free_f : oldest_x ? oldest_x : oldest;
+	if (!f)
+		return NULL; /* full of served flows: an extra port's datagram is dropped */
 	udp_close(f);
 	int fd = open_local(SOCK_DGRAM);
 	if (fd < 0)
@@ -365,13 +404,16 @@ static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t 
 	f->rip = rip;
 	f->rport = rport;
 	f->port = port;
+	f->extra = (uint8_t)extra;
 	f->last = now;
+	if (extra)
+		w->c->extra_total++;
 	return f;
 }
 
-static void udp_from_peer(tn_fwd *w, const tn_ip_info *ip, const tn_serve *r, int64_t now)
+static void udp_from_peer(tn_fwd *w, const tn_ip_info *ip, uint16_t lport, int extra, int64_t now)
 {
-	udp_flow *f = udp_flow_for(w, ip->src, ip->sport, ip->dport, local_port(r), now);
+	udp_flow *f = udp_flow_for(w, ip->src, ip->sport, ip->dport, lport, extra, now);
 	if (!f)
 		return;
 	f->last = now;
@@ -570,6 +612,12 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	k->rip = rip;
 	if (extra) {
 		k->extra = 1;
+		/* Keepalives, so a peer that went away (a phone off the network) frees its connection
+		 * in about two minutes instead of holding one of the few until the idle timeout. */
+		ip_set_option(pcb, SOF_KEEPALIVE);
+		pcb->keep_idle = EXTRA_KEEP_IDLE_MS;
+		pcb->keep_intvl = EXTRA_KEEP_INTVL_MS;
+		pcb->keep_cnt = EXTRA_KEEP_CNT;
 		k->ftp = w->c->extra.ftp_port && k->port == w->c->extra.ftp_port;
 		k->data = !extra_port_on(w->c, k->port);
 		pasv_take(w, rip, k->port); /* a passive port is good for one connection */
@@ -847,12 +895,20 @@ static void syn_dialed(tn_fwd *w, syn_wait *s, int ok)
 	lwip_in(w, s->syn, s->len); /* lwIP answers SYN-ACK; on_accept takes s->fd */
 }
 
+static uint32_t extra_tcp_active(const tn_fwd *w)
+{
+	uint32_t n = 0;
+	for (int i = 0; i < TCP_CONNS; i++)
+		n += w->tcp[i].used && w->tcp[i].extra;
+	return n;
+}
+
 /* A SYN for a served port (extra = 0) or an extra one: dial 127.0.0.1 first. Returns 1 if the
  * SYN was taken (held, refused or a duplicate), 0 to hand it to lwIP now. */
 static int syn_from_peer(tn_fwd *w, const uint8_t *pkt, const tn_ip_info *ip, uint16_t lport, int extra, int64_t now)
 {
 	syn_wait *s = NULL;
-	int pending = 0;
+	int pending = 0, mine = 0;
 	for (int i = 0; i < SYN_WAITS; i++) {
 		syn_wait *x = &w->syn[i];
 		if (x->fd >= 0 && x->rip == ip->src && x->rport == ip->sport && x->port == ip->dport)
@@ -860,10 +916,11 @@ static int syn_from_peer(tn_fwd *w, const uint8_t *pkt, const tn_ip_info *ip, ui
 		if (x->fd < 0 && !s)
 			s = x;
 		pending += x->fd >= 0 && x->extra;
+		mine += x->fd >= 0 && x->extra && x->rip == ip->src;
 	}
-	if (!s || ip->len > sizeof s->syn || (extra && pending >= EXTRA_SYN_WAITS))
+	if (!s || ip->len > sizeof s->syn || (extra && (pending >= EXTRA_SYN_WAITS || mine >= EXTRA_SYN_PER_PEER)))
 		return 1; /* too many connections opening at once: the peer retransmits */
-	if (extra && (int)tn_fwd_extra_active(w->c) + pending >= extra_max_conns(w->c)) {
+	if (extra && (int)extra_tcp_active(w) + pending >= extra_max_conns(w->c)) {
 		/* as many open as allowed: refused at once */
 		send_rst(w, ip->src, ip->sport, ip->dport, tn_be32(pkt + ip->hlen + 4));
 		w->c->extra_refused++;
@@ -1088,9 +1145,12 @@ int tn_fwd_input(tn_ctx *c, const uint8_t *pkt, const tn_ip_info *ip, int64_t no
 		return 1;
 	const tn_serve *r = rule_for(c, ip->proto, ip->dport);
 	if (ip->proto == TN_IPPROTO_UDP) {
-		if (!r)
+		if (r)
+			udp_from_peer(w, ip, local_port(r), 0, now);
+		else if (extra_udp_port_on(c, ip->dport))
+			udp_from_peer(w, ip, ip->dport, 1, now); /* the same port on 127.0.0.1 */
+		else
 			return 0;
-		udp_from_peer(w, ip, r, now);
 		return 1;
 	}
 	if (ip->proto != TN_IPPROTO_TCP)
@@ -1114,11 +1174,15 @@ int tn_fwd_extra_wants(tn_ctx *c, uint32_t src, uint16_t port, int64_t now)
 	return extra_port_on(c, port) || (c->fwd && pasv_offered(c->fwd, src, port, now));
 }
 
+int tn_fwd_extra_udp_wants(tn_ctx *c, uint16_t port) { return extra_udp_port_on(c, port); }
+
 uint32_t tn_fwd_extra_active(tn_ctx *c)
 {
 	uint32_t n = 0;
 	for (int i = 0; c->fwd && i < TCP_CONNS; i++)
 		n += c->fwd->tcp[i].used && c->fwd->tcp[i].extra;
+	for (int i = 0; c->fwd && i < UDP_FLOWS; i++)
+		n += c->fwd->udp[i].fd >= 0 && c->fwd->udp[i].extra;
 	return n;
 }
 
@@ -1148,6 +1212,9 @@ void tn_fwd_extra_changed(tn_ctx *c)
 		else if (!k->data)
 			k->ftp = c->extra.ftp_port && k->port == c->extra.ftp_port;
 	}
+	for (int i = 0; i < UDP_FLOWS; i++)
+		if (w->udp[i].fd >= 0 && w->udp[i].extra && !extra_udp_port_on(c, w->udp[i].port))
+			udp_close(&w->udp[i]);
 	for (int i = 0; i < SYN_WAITS; i++) {
 		syn_wait *s = &w->syn[i];
 		if (s->fd >= 0 && s->extra && !tn_fwd_extra_wants(c, s->rip, s->port, tn_now_ms())) {
@@ -1246,6 +1313,20 @@ void tn_fwd_io(tn_ctx *c, int fd, short revents, int64_t now)
 	}
 }
 
+/* When an extra port's connection last moved a byte. An FTP control connection is quiet while
+ * its file goes over a passive data connection, however long that takes: it counts as busy while
+ * a data connection from the same peer moves bytes (a server drops the transfer with it). */
+static int64_t conn_last(const tn_fwd *w, const tcp_conn *k)
+{
+	int64_t last = k->last;
+	for (int i = 0; k->ftp && i < TCP_CONNS; i++) {
+		const tcp_conn *d = &w->tcp[i];
+		if (d->used && d->data && d->rip == k->rip && d->last > last)
+			last = d->last;
+	}
+	return last;
+}
+
 void tn_fwd_tick(tn_ctx *c, int64_t now)
 {
 	tn_fwd *w = c->fwd;
@@ -1266,7 +1347,7 @@ void tn_fwd_tick(tn_ctx *c, int64_t now)
 		tcp_conn *k = &w->tcp[i];
 		if (k->used && k->connecting && now - k->started > DIAL_MS)
 			conn_abort(k); /* the peer never answered: the app sees its socket close */
-		else if (k->used && k->extra && now - k->last > extra_idle_ms(c))
+		else if (k->used && k->extra && now - conn_last(w, k) > extra_idle_ms(c))
 			conn_abort(k); /* an extra port's connection idle too long: reset both ways */
 		else if (k->used && !k->connecting && k->pcb)
 			tcp_from_local(w, k); /* lwIP may have freed send buffer since */
