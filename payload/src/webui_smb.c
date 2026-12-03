@@ -844,7 +844,8 @@ char *webui_smb_serve_status(const char *session, char *err, size_t err_cap) {
         snprintf(err, err_cap, "%s", !strcmp(tok, "smb_daemon_not_running") ? "unknown_job" : tok);
         return NULL;
     }
-    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1) {
+    /* a session's status carries "error":"" while it is fine: only a word is a refusal */
+    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1 && tok[0]) {
         snprintf(err, err_cap, "%s", !strcmp(tok, "not_found") ? "unknown_job" : tok);
         free(r);
         return NULL;
