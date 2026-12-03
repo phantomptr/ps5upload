@@ -4,6 +4,7 @@ import {
   canonLeaseKey,
   heldByOther,
   installSlotHolder,
+  deviceNameText,
   leaseDeviceName,
   leaseHitText,
   leaseInside,
@@ -114,6 +115,17 @@ describe("the words", () => {
     expect(leaseDeviceName({ device: "console", device_name: "This PS5" }, de)).toBe("Diese PS5");
     expect(leaseDeviceName({ device: "aa", device_name: "" }, en)).toBe("Another device");
     expect(leaseDeviceName({ device: "aa", device_name: "Phone" }, en)).toBe("Phone");
+  });
+
+  it("words the helper's English stand-ins for an unnamed device (an upload from another device)", () => {
+    const de: LeaseTr = (k, v) => (k === "cw_lease_another_device" ? "Ein anderes Gerät" : k === "cw_lease_this_ps5" ? "Diese PS5" : en(k, v));
+    // an implicit upload lease: device "unknown" when more than one device is online
+    expect(leaseDeviceName({ device: "unknown", device_name: "Another device" }, de)).toBe("Ein anderes Gerät");
+    expect(leaseDeviceName({ device: "ab".repeat(32), device_name: "A device" }, de)).toBe("Ein anderes Gerät");
+    expect(deviceNameText("Another device", de)).toBe("Ein anderes Gerät");
+    expect(deviceNameText("A device", de)).toBe("Ein anderes Gerät");
+    expect(deviceNameText("This PS5", de)).toBe("Diese PS5");
+    expect(deviceNameText("Living room PC", de)).toBe("Living room PC");
   });
 
   it("words each refusal with the device and the item", () => {

@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Menunggu konversi di PS5 ini selesai",
   "cw_queue_wait_device": "Menunggu: {device} sedang memasang di PS5 ini",
   "cw_queue_wait_install": "Menunggu PS5 menyelesaikan pemasangan lain",
-  "cw_queue_wait_title": "Menunggu: game ini sedang dipasang dari perangkat lain",
   "cw_rate_elapsed": "{time} berlalu",
   "cw_rate_left": "sekitar {time} lagi",
   "cw_rate_stalled": "Macet",

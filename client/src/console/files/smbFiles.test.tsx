@@ -16,7 +16,7 @@ import { DriveList } from "./DriveList";
 import { busyText, filesErrorText, FilesView, type FilesViewProps } from "./Files";
 import { PathBar } from "./PathBar";
 import { PathPicker } from "./PathPicker";
-import { fieldsOf, fieldsProblem, HostKeyPanel, saveBody, ShareDialog, shareErrorText, submitShare } from "./ShareDialog";
+import { fieldsOf, fieldsProblem, HostKeyPanel, keyFileProblem, saveBody, ShareDialog, shareErrorText, submitShare } from "./ShareDialog";
 import type { ShareProto, SmbShare } from "./smb";
 import type { DirState, Entry } from "./useDir";
 
@@ -431,5 +431,11 @@ describe("the share dialog", () => {
 
   it("names a changed certificate when browsing, pointing to Edit", () => {
     expect(filesErrorText(new ApiError(409, "host_key_changed"))).toBe(t("cw_files_net_err_key_changed"));
+  });
+
+  it("says when a picked key file is too large to be a key, instead of picking nothing", () => {
+    expect(keyFileProblem(400)).toBeNull();
+    expect(keyFileProblem(8000)).toBeNull();
+    expect(keyFileProblem(8001)).toBe(t("cw_files_net_err_key_format"));
   });
 });

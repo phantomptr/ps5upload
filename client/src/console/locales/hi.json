@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "इस PS5 पर बदलाव पूरा होने का इंतज़ार",
   "cw_queue_wait_device": "प्रतीक्षा: {device} इस PS5 पर इंस्टॉल कर रहा है",
   "cw_queue_wait_install": "PS5 के दूसरा इंस्टॉल पूरा करने का इंतज़ार",
-  "cw_queue_wait_title": "प्रतीक्षा: यह गेम किसी दूसरे डिवाइस से इंस्टॉल हो रहा है",
   "cw_rate_elapsed": "{time} बीते",
   "cw_rate_left": "लगभग {time} बाकी",
   "cw_rate_stalled": "रुका हुआ",

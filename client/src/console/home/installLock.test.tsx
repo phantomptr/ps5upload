@@ -27,4 +27,15 @@ describe("another device's install and job owners on Home (#1073)", () => {
     expect(plain).toContain(t("cw_task_from_pc"));
     expect(plain).toContain('data-action="cancel"');
   });
+
+  it("words the helper's English stand-ins for an unnamed device in the page's language", () => {
+    const job: Job = { job: "b".repeat(32), kind: "upload", state: "running", files_done: 0, files_total: 1, bytes_done: 1, bytes_total: 2, mine: false };
+    // mesh.c shown_name says "A device"; leases.c and the install lock say "Another device"
+    for (const raw of ["A device", "Another device"]) {
+      const h = renderToStaticMarkup(<TaskRow job={{ ...job, device: raw }} onCancel={vi.fn()} />);
+      expect(h).toContain(t("cw_lease_another_device"));
+    }
+    const lock = installLockJob({ by_name: "Another device", label: "Installing Astro Bot" })!;
+    expect(renderToStaticMarkup(<TaskRow job={lock} onCancel={vi.fn()} />)).toContain(t("cw_lease_another_device"));
+  });
 });

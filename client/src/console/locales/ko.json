@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "이 PS5의 변환이 끝날 때까지 기다리는 중",
   "cw_queue_wait_device": "대기 중: {device}에서 이 PS5에 설치하는 중입니다",
   "cw_queue_wait_install": "PS5가 다른 설치를 마칠 때까지 기다리는 중",
-  "cw_queue_wait_title": "대기 중: 이 게임을 다른 기기에서 설치하는 중입니다",
   "cw_rate_elapsed": "{time} 경과",
   "cw_rate_left": "약 {time} 남음",
   "cw_rate_stalled": "멈춤",

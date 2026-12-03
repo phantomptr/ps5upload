@@ -18,7 +18,7 @@ import {
   trashable,
   type Bound,
 } from "./care";
-import { careActions, holdStep, mountName, organizeRoots, RemovalDialog, removalBytes } from "./CareViews";
+import { careActions, holdStep, mountName, organizeRoots, RemovalDialog, removalBytes, runRemoval, followCheck, organizePlan } from "./CareViews";
 import { groupEntries } from "./group";
 import { entriesOf, type Entry, type LibItem, type LibScan } from "./model";
 
@@ -143,6 +143,74 @@ describe("the removal plan", () => {
     expect(html).toMatch(/data-nav-default=""[^>]*data-action="care-remove-cancel"/);
     expect(html).toContain('data-action="care-remove-go"');
     expect(html).toContain(t("cw_care_hold_hint"));
+  });
+});
+
+describe("removing the extra copies", () => {
+  const { entries } = game(
+    [item({ path: "/data/homebrew/a.pkg", name: "a.pkg", size: 900 }), item({ path: "/data/homebrew/b.pkg", name: "b.pkg", size: 300 })],
+    [],
+  );
+  it("goes on past a failure and says which copy stayed and why", async () => {
+    const plan = removalPlan(entries, sizeOf, { registered: [], mounted: [] });
+    const remove = vi.fn(async (i: { entry: Entry }) => {
+      if (i.entry.name === "b.pkg") throw new ApiError(409, "path_reading");
+    });
+    const r = await runRemoval(plan, GAME, remove);
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(r.gone.map((e) => e.name)).toEqual(["a.pkg"]);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0].startsWith("b.pkg: ")).toBe(true);
+  });
+});
+
+describe("Check this copy", () => {
+  const status = (state: "running" | "done") => ({ state, path: "/data/x.pkg", method: "bytes" as const, bytesDone: 1, bytesTotal: 2, filesDone: 0, filesTotal: 0, damage: null, problems: [], error: "" });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const e = { name: "x.pkg", at: "/data/x.pkg" } as Entry;
+
+  it("closing while it runs stops the check on the PS5", async () => {
+    const api = { start: vi.fn(async () => {}), read: vi.fn(async () => status("running")), cancel: vi.fn(async () => {}) };
+    const seen: string[] = [];
+    const stop = followCheck(e, { onStatus: (s) => seen.push(s.state), onError: () => {} }, api);
+    await flush();
+    await flush();
+    expect(seen).toEqual(["running"]);
+    stop();
+    expect(api.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("closing after it ended stops nothing", async () => {
+    const api = { start: vi.fn(async () => {}), read: vi.fn(async () => status("done")), cancel: vi.fn(async () => {}) };
+    const stop = followCheck(e, { onStatus: () => {}, onError: () => {} }, api);
+    await flush();
+    await flush();
+    stop();
+    expect(api.cancel).not.toHaveBeenCalled();
+  });
+
+  it("a check the helper refused to start is not stopped either", async () => {
+    const api = { start: vi.fn(async () => { throw new ApiError(409, "check_running"); }), read: vi.fn(), cancel: vi.fn(async () => {}) };
+    const errors: unknown[] = [];
+    const stop = followCheck(e, { onStatus: () => {}, onError: (err) => errors.push(err) }, api);
+    await flush();
+    stop();
+    expect(errors).toHaveLength(1);
+    expect(api.cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("Organize opened before any game page", () => {
+  it("reads what the console uses first, so a registered game is not in the moves", async () => {
+    const { entries } = game([item({ kind: "folder", path: "/data/homebrew/Astro", name: "Astro", size: 300 })]);
+    const load = vi.fn(async () => ({ registered: ["/data/homebrew/Astro"], mounted: [] }));
+    const plan = await organizePlan(entries, "/data/homebrew", null, load);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(plan.moves).toEqual([]);
+    expect(plan.skipped.map((x) => x.reason)).toContain("in_use");
+    // known already: not read again
+    await organizePlan(entries, "/data/homebrew", { registered: [], mounted: [] }, load);
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });
 

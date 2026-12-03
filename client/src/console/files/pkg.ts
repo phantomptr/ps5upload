@@ -7,6 +7,7 @@
  */
 import { formatBytes } from "../../lib/format";
 import { ApiError, call, callBlob } from "../api";
+import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { opCause, opResult, type OpEnd, type OpStatus } from "./opJob";
 
@@ -104,7 +105,7 @@ export function installCauseText(code: string, message = ""): string | null {
   // #1073: another device (an app) holds the console's install; `message` is its name when known.
   if (code === "pkg_install_busy_by") {
     const device = message.replace(/^pkg_install_busy_by:\s*/, "").trim().slice(0, 64);
-    return device ? t("cw_pkg_err_busy_by", { device }) : t("cw_pkg_err_busy");
+    return device ? t("cw_pkg_err_busy_by", { device: deviceNameText(device, t) }) : t("cw_pkg_err_busy");
   }
   if (code === "title_busy") return t("cw_pkg_err_title_busy");
   // #1073: an install straight from a share lost the share part way.

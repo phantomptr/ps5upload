@@ -1297,7 +1297,6 @@
   "cw_queue_wait_convert": "Esperando a que termine la conversión en esta PS5",
   "cw_queue_wait_device": "En espera: {device} está instalando en esta PS5",
   "cw_queue_wait_install": "Esperando a que la PS5 termine otra instalación",
-  "cw_queue_wait_title": "En espera: este juego se está instalando desde otro dispositivo",
   "cw_rate_elapsed": "{time} transcurrido",
   "cw_rate_left": "quedan unos {time}",
   "cw_rate_stalled": "Detenido",

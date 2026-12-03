@@ -83,6 +83,7 @@ import { discardUploadLeftovers } from "../lib/uploadLeftovers";
 import { clearForReplace, destInFolder, offersConflictActions } from "../lib/destinationConflict";
 import { existingCopyOf, materializeRemote, releaseCopy } from "../lib/materialize";
 import { staticTranslator as tx } from "../lib/trStatic";
+import { deviceNameText } from "../lib/consoleLeases";
 import { registerAfterUploadWarning } from "../lib/registerAfterUpload";
 
 /** Failed status reads in a row (2 s apart) before a found install counts as lost. */
@@ -1376,16 +1377,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         set((s) => ({ items: patchItem(s.items, item.id, { installNote: null }) }));
         return turn.release;
       }
+      // The helper names an unnamed device in English ("Another device"): the user's words instead.
+      const who = deviceNameText(turn.byName, (k, v) => tx(k, v));
       set((s) => ({
         items: patchItem(s.items, item.id, {
           installPhase: "installing",
           installNote: turn.label
-            ? tx("queue_waiting_for_device_doing", { who: turn.byName, what: turn.label }, "Waiting for {who}: {what} on this console")
-            : tx("queue_waiting_for_device", { who: turn.byName }, "Waiting for {who} to finish installing on this console"),
+            ? tx("queue_waiting_for_device_doing", { who, what: turn.label }, "Waiting for {who}: {what} on this console")
+            : tx("queue_waiting_for_device", { who }, "Waiting for {who} to finish installing on this console"),
         }),
       }));
       await new Promise((r) => setTimeout(r, 5_000));
-      if (!isLive()) throw new Error(tx("queue_stopped_waiting", { who: turn.byName }, "Stopped while waiting for {who} to finish installing"));
+      if (!isLive()) throw new Error(tx("queue_stopped_waiting", { who }, "Stopped while waiting for {who} to finish installing"));
     }
   };
 
@@ -1489,7 +1492,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         tone: "warn",
         message: tx(
           "queue_also_writing",
-          { who: write.byName, what: write.label || item.resolvedDest },
+          { who: deviceNameText(write.byName, (k, v) => tx(k, v)), what: write.label || item.resolvedDest },
           "{who} is also writing here ({what}).",
         ),
       });

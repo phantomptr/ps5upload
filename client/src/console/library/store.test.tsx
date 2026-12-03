@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Queue, QueueItem } from "../queue/queue";
 import { failText, itemLine, waitText } from "../queue/QueueList";
 import { t } from "../strings";
-import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, replaceConfirmText, type LibraryViewProps } from "./Library";
+import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
 import { LibraryRowView, rowGames } from "./LibraryRow";
 import { groupEntries } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
@@ -80,6 +80,31 @@ const qItem = (over: Partial<QueueItem>): QueueItem => ({
   bytes_total: 1000,
   cancel: false,
   ...over,
+});
+
+describe("an installed game's version, read when its page opens", () => {
+  it("keeps the name the console gave it, so its card and search still use it", () => {
+    const before = new Map([["PPSA01234", { version: null, name: "Demo Game" }]]);
+    const after = withInstalledVersion(before, "PPSA01234", "01.020");
+    expect(after.get("PPSA01234")).toEqual({ version: "01.020", name: "Demo Game" });
+    expect(mergeStore([], after)[0].title).toBe("Demo Game");
+    expect(before.get("PPSA01234")?.version).toBeNull();
+  });
+});
+
+describe("a care action pressed twice", () => {
+  it("is sent once while the first is on its way, and again after it ended", async () => {
+    const inFlight = new Set<string>();
+    let finish: () => void = () => {};
+    const run = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Games grid model (#1073)", () => {
@@ -357,6 +382,9 @@ describe("queue texts for installs (#1073)", () => {
     expect(failText("pkg_install_busy", "install")).toBe(t("cw_pkg_err_busy"));
     expect(failText("pkg_install_stream_failed", "install")).toBe(t("cw_queue_err_stream_failed"));
     expect(failText("title_busy", "install")).toBe(t("cw_pkg_err_title_busy"));
+    // the queue refuses the same game twice (the helper fails the item, it never waits on it)
+    const twice = qItem({ state: "failed", error: "title_busy", bytes_done: 0 });
+    expect(itemLine({ ...EMPTY_Q, items: [twice] }, twice)).toBe(t("cw_queue_failed", { why: t("cw_pkg_err_title_busy") }));
     expect(failText("pkg_install_busy_by: Desktop", "install")).toBe(t("cw_pkg_err_busy_by", { device: "Desktop" }));
     const q: Queue = { ...EMPTY_Q, items: [qItem({})] };
     expect(itemLine(q, q.items[0])).toContain(t("cw_queue_streaming"));
@@ -368,7 +396,7 @@ describe("queue texts for installs (#1073)", () => {
   it("says why an item waits without raw tokens", () => {
     expect(waitText("pkg_install_busy_by: Living room PC")).toBe(t("cw_queue_wait_device", { device: "Living room PC" }));
     expect(waitText("pkg_install_daemon_busy")).toBe(t("cw_queue_wait_app"));
-    expect(waitText("title_busy")).toBe(t("cw_queue_wait_title"));
+    expect(waitText("pkg_install_busy_by: Another device")).toBe(t("cw_queue_wait_device", { device: t("cw_lease_another_device") }));
     expect(waitText("convert_busy")).toBe(t("cw_queue_wait_convert"));
     expect(waitText("pkg_install_busy")).toBe(t("cw_queue_wait_install"));
   });
