@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "atomic_file.h"
+#include "console_events.h"
 #include "console_queue.h"
 #include "proc_identity.h"
 #include "webui_api.h"
@@ -49,6 +50,7 @@ static void save(void) {
     int n;
     static time_t failed_at; /* the last save that could not be written; under g_save_mu */
     if (!cq_dirty()) return;
+    cev_emit("queue.changed", ""); /* every surface re-reads the queue (console_events.h) */
     buf = malloc(FILE_MAX);
     if (!buf) return;
     pthread_mutex_lock(&g_save_mu);
@@ -176,7 +178,10 @@ static int start_install(const cq_item_t *it, int stream, char *job, char *reply
         return -1;
     }
     st = call("/api/pkg/install", body, reply, err);
-    if (st == 409 && cq_install_waits(err)) {
+    /* An install that has to wait its turn, not a failure (cq_install_waits): the page's own install
+     * or a conversion, the installer daemon serving another surface's install (pkg_install_daemon_busy,
+     * G2 in the sync design), the install lock or a lease another device holds on the install slot. */
+    if ((st == 409 || st == 503) && cq_install_waits(err)) {
         char who[40];
         /* "pkg_install_busy_by" names the device that holds the console's install lock */
         if (!strcmp(err, "pkg_install_busy_by") && webui_json_str(reply, strlen(reply), "detail", who, sizeof who) == 1)
@@ -327,8 +332,8 @@ static void watch(cq_item_t *it, char *reply) {
         char *cut = strpbrk(err, ": ");
         if (cut) *cut = '\0';
     }
-    /* Another install runs (the app's, through the installer daemon or the install lock, or the
-     * same game from elsewhere): wait for it, never fail (#1073). */
+    /* Another install runs (the app's, through the installer daemon, the install lock or a lease on
+     * the install slot): wait for it, never fail (#1073). */
     if (it->kind == CQ_INSTALL && it->step >= 1 && !it->cancel && cq_install_waits(err)) {
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
         return;

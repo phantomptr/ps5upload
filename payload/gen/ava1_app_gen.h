@@ -160,6 +160,10 @@
 #define AVA1_METHOD_USBNET 206ULL
 #define AVA1_METHOD_HOME_RESTART 207ULL
 #define AVA1_METHOD_REG_READ 208ULL
+#define AVA1_METHOD_LEASE 209ULL
+#define AVA1_METHOD_EVENTS 210ULL
+#define AVA1_METHOD_LIBRARY 211ULL
+#define AVA1_METHOD_INSTALLER_ENSURE 212ULL
 #define AVA1_JOB_OP_DELETE 1ULL
 #define AVA1_JOB_OP_CHMOD_R 2ULL
 #define AVA1_JOB_OP_HASH 3ULL
@@ -208,6 +212,9 @@ typedef struct {
     int has_usbnet;
     const uint8_t *usbnet;
     uint16_t usbnet_len;
+    int has_caps;
+    const uint8_t *caps;
+    uint16_t caps_len;
 } ava1_node_status_t;
 
 int ava1_node_status_encode(const ava1_node_status_t *m, ava1_w_t *w);

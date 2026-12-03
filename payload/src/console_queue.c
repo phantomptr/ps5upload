@@ -25,11 +25,15 @@ const char *cq_via(const cq_item_t *it) {
 }
 
 int cq_install_waits(const char *err) {
-    static const char *const waits[] = { "pkg_install_busy", "convert_busy", "pkg_install_daemon_busy", "title_busy" };
+    /* The same game twice (title_busy: another surface installs or changes this title, leases.h)
+     * is refused, not waited on. */
+    static const char *const waits[] = { "pkg_install_busy", "convert_busy", "pkg_install_daemon_busy" };
     size_t i;
     if (!err) return 0;
-    /* "pkg_install_busy_by: <device>": an app holds the console's install lock */
-    if (!strncmp(err, "pkg_install_busy_by", 19)) return 1;
+    /* "pkg_install_busy_by: <device>": an app holds the console's install lock; "install_busy: <who>
+     * is installing ..." / "slot_busy...": a lease another device holds on the install slot */
+    if (!strncmp(err, "pkg_install_busy_by", 19) || !strncmp(err, "install_busy", 12) || !strncmp(err, "slot_busy", 9))
+        return 1;
     for (i = 0; i < sizeof waits / sizeof waits[0]; i++)
         if (!strcmp(err, waits[i])) return 1;
     return 0;

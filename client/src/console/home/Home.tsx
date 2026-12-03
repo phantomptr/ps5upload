@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArchiveRestore, Eraser, Gamepad2, HardDrive, Heart, Sparkles, Usb, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError, call, callBlob, isOffline } from "../api";
@@ -17,6 +17,8 @@ import { PlayAppCard } from "./PlayAppCard";
 import { RoomCard } from "../room/RoomCard";
 import { HomeDeviceAsks } from "../settings/Devices";
 import { useJobs, visibleJobs, type Job } from "./useJobs";
+import { leaseRefusalText } from "../../lib/consoleLeases";
+import { holdersByJob, leaseWords, useLeases } from "../sync/leases";
 
 /** Free space moves with every write: re-read this often while Home is open. */
 const VOLUMES_POLL_MS = 15_000;
@@ -86,6 +88,9 @@ export function errorText(err: unknown): string | null {
     if (isOffline(err)) return t("cw_home_err_offline");
     if (err.code === "busy") return t("cw_home_err_busy");
     if (err.code === "unknown_job") return t("cw_home_err_gone");
+    // Refused because another device (or this PS5) is using it: who, in the page's language.
+    const inUse = leaseRefusalText(err.code, leaseWords);
+    if (inUse) return inUse;
     return t("cw_home_err_failed", { code: err.code });
   }
   return t("cw_home_err_failed", {
@@ -140,6 +145,8 @@ function askCopy(ask: Ask): {
 /* ---- view ---- */
 
 export interface HomeViewProps {
+  /** Running jobs another device holds a lease for: job id (lower case) -> that device's name. */
+  jobHolders?: ReadonlyMap<string, string>;
   /** The console's queue section (#982), rendered under Tasks. */
   queue?: ReactNode;
   /** "Your library" (#1073): a few covers and the way to Games, or how to add games. */
@@ -366,7 +373,7 @@ export function HomeView(p: HomeViewProps) {
         ) : (
           <ul className="cw-tasks">
             {tasks.map((j) => (
-              <TaskRow key={j.job} job={j} onCancel={(job) => p.onAsk({ kind: "cancel", job })} />
+              <TaskRow key={j.job} job={j} by={p.jobHolders?.get(j.job.toLowerCase())} onCancel={(job) => p.onAsk({ kind: "cancel", job })} />
             ))}
           </ul>
         )}
@@ -528,6 +535,8 @@ export function useAppCover(titleId: string | null): string | null {
 /** The Home section: the running game, tasks and storage. */
 export function Home({ ctx }: { ctx: SectionContext }) {
   const { jobs, loaded, error: jobsError, cancel, refresh: refreshJobs } = useJobs();
+  const leases = useLeases();
+  const jobHolders = useMemo(() => holdersByJob(leases), [leases]);
   const [volumesTick, setVolumesTick] = useState(0);
   const { volumes, error: volumesError } = useVolumes(volumesTick);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -614,6 +623,7 @@ export function Home({ ctx }: { ctx: SectionContext }) {
 
   return (
     <HomeView
+      jobHolders={jobHolders}
       queue={<QueueSection />}
       library={
         hasSection("games") ? (

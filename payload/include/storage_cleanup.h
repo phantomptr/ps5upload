@@ -33,6 +33,8 @@ int sc_apply_start(const char *body, size_t n, char *out, size_t cap);
 int sc_apply_status(const char *body, size_t n, char *out, size_t cap);
 /* {"id":N}: stops that scan, or that apply after its current item. */
 int sc_cancel(const char *body, size_t n, char *out, size_t cap);
+/* 1 while a clean-up apply runs (the lease table holds slot:cleanup for it). */
+int sc_apply_running(void);
 
 /* 1 when `body` (one of the replies above) is a refusal; its token goes into `tok`. */
 int sc_reply_error(const char *body, size_t n, char *tok, size_t cap);

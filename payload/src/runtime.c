@@ -103,6 +103,10 @@
 #include "ownership_record.h"
 #include "storage_cleanup.h"
 #include "mesh.h"
+#include "console_events.h"
+#include "lease_runtime.h"
+#include "leases.h"
+#include "library_manifest.h"
 #include "play_host.h"
 #include "tailnet_node.h"
 #include "usbnet.h"
@@ -421,6 +425,16 @@
 /* read registry keys, read-only, secrets redacted (reg_scan.c) */
 #define MGMT_FRAME_REG_READ 388u
 #define MGMT_FRAME_REG_READ_ACK 389u
+/* cross-surface sync: the lease table, the console journal, the library cache, the installer
+ * daemon's one owner (leases.h, console_events.h, library_manifest.h) */
+#define MGMT_FRAME_LEASE 390u
+#define MGMT_FRAME_LEASE_ACK 391u
+#define MGMT_FRAME_EVENTS 392u
+#define MGMT_FRAME_EVENTS_ACK 393u
+#define MGMT_FRAME_LIBRARY 394u
+#define MGMT_FRAME_LIBRARY_ACK 395u
+#define MGMT_FRAME_INSTALLER_ENSURE 396u
+#define MGMT_FRAME_INSTALLER_ENSURE_ACK 397u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -9430,6 +9444,92 @@ static int handle_home_restart(runtime_state_t *state, const char *body, uint64_
 
 /* ── Registry reads (reg_scan.c): read-only, secrets redacted; takes sony_api_lock itself in short
  * chunks (reg_scan_console_ops). ───────────────────────────────────────── */
+/* ── Cross-surface sync (leases.h, console_events.h, library_manifest.h) ─
+ * Memory and the helper's own files only; no Sony call. A long-poll (events with wait_ms) holds
+ * one RPC worker of the caller's session for at most CEV_WAIT_MAX_MS, and CEV_WAITERS_MAX of them
+ * at most across the helper. */
+static void sync_caller(char hex[65]) {
+    static const uint8_t page[32] = "ps5upload-console-webui";
+    const uint8_t *k = ava1_server_rpc_peer();
+    int i;
+    if (!k || !memcmp(k, page, 32)) {
+        snprintf(hex, 65, "%s", LEASE_DEVICE_CONSOLE);
+        return;
+    }
+    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", k[i]);
+}
+
+static int sync_reply(uint32_t ack, size_t cap, int (*fn)(const char *, const char *, size_t, char *, size_t),
+                      const char *body, uint64_t body_len) {
+    char hex[65], *out;
+    int n, rc;
+    if (body_len > 64u * 1024u) {
+        const char *err = "{\"ok\":false,\"err\":\"too_large\"}";
+        return mgmt_reply(ack, err, strlen(err));
+    }
+    out = malloc(cap);
+    if (!out) {
+        const char *err = "{\"ok\":false,\"err\":\"out_of_memory\"}";
+        return mgmt_reply(ack, err, strlen(err));
+    }
+    sync_caller(hex);
+    n = fn(hex, body ? body : "", (size_t)body_len, out, cap);
+    if (n < 0) {
+        const char *err = "{\"ok\":false,\"err\":\"internal\"}";
+        rc = mgmt_reply(ack, err, strlen(err));
+    } else {
+        rc = mgmt_reply(ack, out, (uint64_t)n);
+    }
+    free(out);
+    return rc;
+}
+
+static int sync_events(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    return cev_call(body, n, out, cap);
+}
+
+static int sync_library(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    char name[64] = "";
+    uint8_t key[32];
+    mesh_engine_t e;
+    if (!strcmp(hex, LEASE_DEVICE_CONSOLE)) snprintf(name, sizeof name, "%s", LEASE_CONSOLE_NAME);
+    else {
+        int i;
+        for (i = 0; i < 32; i++) {
+            unsigned v;
+            if (sscanf(hex + 2 * i, "%2x", &v) != 1) break;
+            key[i] = (uint8_t)v;
+        }
+        if (i == 32 && mesh_engine_info(key, &e) == 1) snprintf(name, sizeof name, "%s", e.name);
+    }
+    return libman_call(name, body, n, out, cap);
+}
+
+static int sync_installer(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    (void)body;
+    (void)n;
+    return webui_pkg_installer_ensure_json(out, cap);
+}
+
+static int handle_lease(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_LEASE_ACK, LEASE_REPLY_MAX, leases_call, body, body_len);
+}
+static int handle_events(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_EVENTS_ACK, CEV_REPLY_MAX, sync_events, body, body_len);
+}
+static int handle_library(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_LIBRARY_ACK, LIBMAN_REPLY_MAX, sync_library, body, body_len);
+}
+static int handle_installer_ensure(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_INSTALLER_ENSURE_ACK, 1024, sync_installer, body, body_len);
+}
+
 static int handle_reg_read(runtime_state_t *state, const char *body, uint64_t body_len) {
     char *out;
     int n, rc;
@@ -10633,7 +10733,10 @@ static int handle_status_frame(runtime_state_t *state) {
                    "\"busy\":%s,"
                    /* The USB Ethernet adapter, experimental (usbnet.h): {ip, port, mbps, chip} while it
                     * serves, else null. Absent on older helpers. */
-                   "\"usbnet\":%s}",
+                   "\"usbnet\":%s,"
+                   /* What this helper serves for cross-surface sync (leases.h). Absent on older
+                    * helpers: the apps then work as before. */
+                   "\"caps\":%s}",
                    PS5UPLOAD2_VERSION,
                    kernel_version_esc,
                    (unsigned long long)snap_instance_id,
@@ -10648,7 +10751,7 @@ static int handle_status_frame(runtime_state_t *state) {
                    (int)AVA1_MAX_LANES,
                    fan_pinned,
                    fan_reapply,
-                   busy_json, usbnet_json);
+                   busy_json, usbnet_json, lease_runtime_caps_json());
     /* Truncation-safe: if the fields ever grow past `body`, clamp rather than emit a body_len that
      * reads past the stack buffer. The node.status runner then fails to parse it, which is the right
      * failure mode. */

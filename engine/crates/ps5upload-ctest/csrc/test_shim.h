@@ -19,6 +19,11 @@ typedef struct {
     void (*data_started)(void);
     /* ava1_test_data_knob names the core does not know: 0 = handled, -1 = unknown. */
     int (*knob)(const char *name, uint32_t v);
+    /* Before every method of the data server, as ps5upload's ava1_glue.c rpc() runs the lease gate:
+     * -1 to go on, else the status (the reply in out). */
+    int (*pre_rpc)(uint16_t method, const uint8_t *body, uint32_t len, uint8_t *out, size_t cap, size_t *out_len);
+    /* An extra may_write (the lease table's): 0 refuses. */
+    int (*may_write)(const char *abs);
 } ava1_test_hooks_t;
 
 extern ava1_test_hooks_t ava1_test_hooks;

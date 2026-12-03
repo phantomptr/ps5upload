@@ -14,6 +14,7 @@
 #include "smb_shares.h"
 #include "smbd_json.h"
 #include "webui_smb.h"
+#include "leases.h"
 
 static int g_fail;
 #define CHECK(c)                                                         \
@@ -25,6 +26,19 @@ static int g_fail;
     } while (0)
 
 /* ---- stubs ---- */
+
+/* The lease runtime is the console's; the table itself (leases.c) is linked as it is. */
+static int g_smb_notes;
+static char g_note_write[1100], g_note_read[1100];
+void lease_runtime_smb_note(const char *job_id, const char *read_key, const char *write_key, const char *change_key,
+                            const char *label) {
+    (void)job_id;
+    (void)change_key;
+    (void)label;
+    g_smb_notes++;
+    snprintf(g_note_read, sizeof g_note_read, "%s", read_key);
+    snprintf(g_note_write, sizeof g_note_write, "%s", write_key);
+}
 
 static int g_status;
 static char g_body[65536];
@@ -329,6 +343,44 @@ static void t_paths_and_copy(void) {
     call(webui_smb_remove, body);
 }
 
+/* Leases (leases.h): a NAS copy into a console folder another surface is deleting is refused with the
+ * holder; a copy that starts is noted with its share and console keys; a share delete under a NAS
+ * copy's read lease is refused. */
+static void t_leases(void) {
+    char id[16], body[512];
+    lease_owner_t o;
+    lease_req_t r;
+    lease_hit_t hit;
+    uint64_t lid = 0;
+    leases_reset(100);
+    call(webui_smb_save, "{\"server\":\"NAS\",\"share\":\"Games\",\"user\":\"\",\"password\":\"\"}");
+    CHECK(g_status == 200);
+    id_of(g_body, id);
+    memset(&o, 0, sizeof o);
+    snprintf(o.device, sizeof o.device, "console");
+    snprintf(o.client, sizeof o.client, "q1");
+    CHECK(lease_req_fill(&r, "path:/data/lease-test", LEASE_CHANGE, 0) == 0);
+    CHECK(leases_take(&r, 1, &o, "Deleting lease-test", 90, 0, &lid, &hit, NULL, 0, NULL) == 1);
+    snprintf(body, sizeof body, "{\"src\":\"smb://%s/PS5/x.pkg\",\"dest\":\"/data/lease-test/x.pkg\"}", id);
+    call(webui_smb_copy, body);
+    CHECK(g_status != 200 && strstr(g_body, "path_changing") && strstr(g_body, "This PS5"));
+    CHECK(leases_release(lid, NULL) == 1);
+    g_smb_notes = 0;
+    call(webui_smb_copy, body);
+    CHECK(g_status == 200 && g_smb_notes == 1);
+    CHECK(!strcmp(g_note_read, "share:smb://NAS/Games/PS5/x.pkg") && !strcmp(g_note_write, "path:/data/lease-test/x.pkg"));
+    /* the share path being read: a delete of its folder on the NAS is refused */
+    CHECK(lease_req_fill(&r, g_note_read, LEASE_READ, 0) == 0);
+    o.client[0] = 'z';
+    CHECK(leases_take(&r, 1, &o, "Copying x.pkg", 90, 0, &lid, &hit, NULL, 0, NULL) == 1);
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/ps5\"}", id); /* shares fold case */
+    call(webui_smb_delete, body);
+    CHECK(g_status != 200 && strstr(g_body, "path_reading"));
+    CHECK(leases_release(lid, NULL) == 1);
+    call(webui_smb_delete, body);
+    CHECK(g_status == 200);
+}
+
 static void t_status(void) {
     CHECK(webui_smb_http_status("smb_auth") == 403);
     CHECK(webui_smb_http_status("smb_unreachable") == 502);
@@ -477,6 +529,7 @@ int main(void) {
     t_save_list_remove();
     t_pc_and_library();
     t_paths_and_copy();
+    t_leases();
     t_status();
     t_job_status();
     t_key_file();

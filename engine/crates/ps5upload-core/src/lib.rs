@@ -32,6 +32,7 @@ pub mod host_names;
 pub mod hw;
 pub mod installer_client;
 pub mod kraken;
+pub mod leases;
 pub mod loader_gate;
 pub mod local_image;
 pub mod log;

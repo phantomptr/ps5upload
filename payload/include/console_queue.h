@@ -107,7 +107,8 @@ const char *cq_via(const cq_item_t *it);
 
 /* 1 when an install refused with `err` waits and is tried again instead of failing: the console
  * installs something else now, whoever started it (this page, a conversion, an app through the
- * installer daemon or the install lock, the same game from another device). */
+ * installer daemon, the install lock or a lease on the install slot). The same game from another
+ * device (title_busy) is refused, not waited on. */
 int cq_install_waits(const char *err);
 
 /* The body of the install call (POST /api/pkg/install) for install item `it`: its package on the

@@ -98,6 +98,12 @@ enum {
     MESH_ANNOUNCE = 9, /* {kind,text} -> {ok,rev} */
 };
 
+/* The lease table's mesh lock aliases (lease_runtime.c): `before` answers a MESH_LOCK call itself
+ * (returns the reply length) or -1 to let the mesh go on; `after` sees the mesh's reply. Set once
+ * at start; NULL: none (tests). */
+void mesh_set_lock_hooks(int (*before)(const uint8_t *, const char *, size_t, char *, size_t),
+                         void (*after)(const uint8_t *, const char *, size_t, const char *));
+
 /* Runs one call as `caller`. Writes the JSON reply into out (NUL-terminated) and returns its length,
  * or -1 when even a refusal does not fit. */
 int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, char *out, size_t cap);

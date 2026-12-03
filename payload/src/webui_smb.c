@@ -18,6 +18,9 @@
 #include "smbd_path.h"
 #include "smbd_proto.h"
 #include "webui_server.h"
+#include "lease_runtime.h"
+#include "leases.h"
+#include "library_manifest.h"
 
 /* A request that talks to a server waits this long for the daemon (its own SMB timeout is 8 s). */
 #define SMB_WAIT_MS 12000
@@ -493,11 +496,42 @@ static int local_allowed(const char *p, int write) {
     return write ? cfg->may_write && cfg->may_write(p) : cfg->may_read && cfg->may_read(p, 0);
 }
 
+/* ---- leases (leases.h): a share path's key, the check before a job, the job's note ---- */
+
+/* share:smb://<host>/<share>/<rel> (lease_canon_key folds the case of host and share). */
+static void share_key(const smb_share_t *s, const char *rel, char *out, size_t cap) {
+    snprintf(out, cap, "share:smb://%s/%s%s%s", s->host, s->share, rel[0] == '/' ? "" : "/", rel);
+}
+
+/* 0 go on; 1 refused (answered to the page with the holder's token and plain text). */
+static int lease_refused(int fd, lease_op_t op, const char *a, const char *b2) {
+    const char *paths[2] = { a, b2 };
+    char cause[512];
+    lease_hit_t hit;
+    if (!lease_guard_check(op, paths, b2 ? 2 : 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, cause, sizeof cause, NULL, 0))
+        return 0;
+    {
+        const char *msg = strstr(cause, ": ");
+        fail(fd, hit.token ? hit.token : "in_use", msg ? msg + 2 : cause);
+    }
+    return 1;
+}
+
+/* Relays a job's start reply and notes the job, so it holds its leases while it runs. */
+static void relay_noted(int fd, char *rep, const char *rk, const char *wk, const char *ck, const char *label) {
+    char job[48];
+    if (!rep) return;
+    if (sj_str(rep, strlen(rep), "job", job, sizeof job) == 1 && job[0]) lease_runtime_smb_note(job, rk, wk, ck, label);
+    relay(fd, rep);
+    free(rep);
+}
+
 void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *src = malloc(SMBP_PATH_MAX + 32), *dst = malloc(SMBP_PATH_MAX + 32), *rel = malloc(SMBP_PATH_MAX);
     sj_buf_t req;
     int overwrite = 0, down, read_ahead;
+    char skey[LEASE_KEY_MAX], lkey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX];
     (void)out;
     if (!s || !src || !dst || !rel) {
         fail(fd, "out_of_memory", NULL);
@@ -525,6 +559,11 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
         fail(fd, "path_not_allowed", NULL);
         goto done;
     }
+    share_key(s, rel, skey, sizeof skey);
+    if (lease_refused(fd, LEASE_OP_COPY, down ? skey : src, down ? dst : skey)) goto done;
+    if (overwrite && lease_refused(fd, LEASE_OP_OVERWRITE, down ? dst : skey, NULL)) goto done;
+    snprintf(lkey, sizeof lkey, "path:%s", down ? dst : src);
+    snprintf(label, sizeof label, "Copying %s", rel);
     /* Counted like every other daemon call (enter/leave): the first request after a start waits
      * for the daemon to come up, and uncounted ones parked every web worker behind it, the page's
      * own files with them. Over the limit the page is told "busy" at once. */
@@ -542,7 +581,7 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     if (read_ahead) sj_raw(&req, ",\"read_ahead\":true");
     fprintf(stderr, "[smb] copy %s %s share %s%s\n", down ? "from" : "to", s->host, s->share,
             read_ahead ? " (read-ahead on)" : "");
-    (void)ask(fd, &req, SMB_QUICK_MS, 0);
+    relay_noted(fd, ask(fd, &req, SMB_QUICK_MS, 1), down ? skey : lkey, down ? lkey : skey, "", label);
     leave();
 done:
     if (s) wipe_share(s);
@@ -555,6 +594,7 @@ done:
 void webui_smb_delete(const char *b, size_t n, uint8_t *out, int fd) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *rel = malloc(SMBP_PATH_MAX);
+    char skey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX];
     sj_buf_t req;
     (void)out;
     if (!s || !rel) {
@@ -566,12 +606,15 @@ void webui_smb_delete(const char *b, size_t n, uint8_t *out, int fd) {
         fail(fd, "bad_path", NULL);
         goto done;
     }
+    share_key(s, rel, skey, sizeof skey);
+    if (lease_refused(fd, LEASE_OP_DELETE, skey, NULL)) goto done;
     if (enter(fd) != 0) goto done; /* counted, as in webui_smb_copy */
     sj_init(&req, 0);
     sj_raw(&req, "\"op\":\"remove\"");
     conn_fields(&req, s);
     sj_kv_str(&req, 1, "path", rel);
-    (void)ask(fd, &req, SMB_QUICK_MS, 0);
+    snprintf(label, sizeof label, "Deleting %s", rel);
+    relay_noted(fd, ask(fd, &req, SMB_QUICK_MS, 1), "", "", skey, label);
     leave();
 done:
     if (s) wipe_share(s);
@@ -602,6 +645,12 @@ void webui_smb_rename(const char *b, size_t n, uint8_t *out, int fd) {
     if (!from[0] || !to[0] || strcmp(pf, pt) != 0) {
         fail(fd, "bad_path", NULL);
         goto done;
+    }
+    {
+        char ka[LEASE_KEY_MAX], kb[LEASE_KEY_MAX];
+        share_key(s, from, ka, sizeof ka);
+        share_key(s, to, kb, sizeof kb);
+        if (lease_refused(fd, LEASE_OP_RENAME, ka, kb)) goto done;
     }
     if (enter(fd) != 0) goto done;
     sj_init(&req, 0);
@@ -771,6 +820,7 @@ void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd) {
         if (req.buf) crypto_wipe(req.buf, req.cap);
         sj_free(&req);
     } else {
+        libman_scan_started(source, LEASE_CONSOLE_NAME); /* the shared cache: who asked (library_manifest.h) */
         (void)ask(fd, &req, SMB_QUICK_MS, 0);
         leave();
     }
@@ -824,6 +874,17 @@ char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
         free(r);
         r = NULL;
     }
+    if (r) {
+        /* The session reads the package on the share while Sony installs: a share: read lease for as
+         * long as the daemon lists it (leases.h), so a delete or move of it there waits. */
+        char sid[24], skey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX], name[48] = "";
+        if (sj_str(r, strlen(r), "session", sid, sizeof sid) == 1 && sid[0]) {
+            (void)sj_str(r, strlen(r), "name", name, sizeof name);
+            share_key(s, rel, skey, sizeof skey);
+            snprintf(label, sizeof label, "Installing %s", name[0] ? name : "a package");
+            lease_runtime_smb_note(sid, skey, "", "", label);
+        }
+    }
     fprintf(stderr, "[smb] serve from %s share %s: %s\n", s->host, s->share, r ? "serving" : err);
 done:
     if (s) wipe_share(s);
@@ -858,6 +919,38 @@ void webui_smb_serve_stop(const char *session) {
     if (!session_ok(session)) return;
     snprintf(fields, sizeof fields, "\"op\":\"serve_stop\",\"session\":\"%s\"", session);
     if (smbc_request(fields, strlen(fields), SMB_QUICK_MS, 0, &r, tok, sizeof tok) == 0) free(r);
+}
+
+/* library.rescan / a stale get (library_manifest.h): the same scan, asked without a page. 1 started,
+ * 0 refused (an unknown share, the daemon not answering). */
+int webui_library_rescan(const char *source, const char *by) {
+    smb_share_t *s = NULL;
+    sj_buf_t req;
+    char *r = NULL, err[48];
+    int rc;
+    (void)by;
+    sj_init(&req, 0);
+    sj_raw(&req, "\"op\":\"scan\"");
+    sj_kv_str(&req, 1, "source", source);
+    if (!strcmp(source, "console")) {
+        sj_raw(&req, ",\"local\":true");
+    } else {
+        s = calloc(1, sizeof *s);
+        if (!s || strlen(source) != SMB_ID_LEN || smb_shares_get(source, s) != 0) {
+            sj_free(&req);
+            free(s);
+            return 0;
+        }
+        conn_fields(&req, s);
+        sj_kv_str(&req, 1, "path", s->start_path);
+    }
+    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, SMB_QUICK_MS, 1, &r, err, sizeof err);
+    if (req.buf) crypto_wipe(req.buf, req.cap);
+    sj_free(&req);
+    if (s) wipe_share(s);
+    free(s);
+    free(r);
+    return rc == 0 ? 1 : 0;
 }
 
 /* ---- the PC app (mgmt smb.shares_*) ---- */

@@ -205,8 +205,10 @@ static void test_stream_and_waits(void) {
     int n;
     CHECK(cq_install_waits("pkg_install_busy") && cq_install_waits("convert_busy"));
     CHECK(cq_install_waits("pkg_install_daemon_busy"));
-    CHECK(cq_install_waits("title_busy"));
+    CHECK(!cq_install_waits("title_busy")); /* the same game twice is refused (leases.h) */
     CHECK(cq_install_waits("pkg_install_busy_by: Mac"));
+    CHECK(cq_install_waits("install_busy") && cq_install_waits("install_busy: Mac is installing") &&
+          cq_install_waits("slot_busy"));
     CHECK(!cq_install_waits("pkg_install_refused") && !cq_install_waits("pkg_install_already_installed") &&
           !cq_install_waits("") && !cq_install_waits(NULL));
     CHECK(cq_stream_falls_back("pkg_install_stream_unavailable"));
