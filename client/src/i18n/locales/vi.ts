@@ -10596,6 +10596,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "noconsole_play_title": "Chưa thêm PS5 nào",
 "noconsole_play_body": "Tham gia hoặc xem Phòng chơi của bạn bè: không cần PS5. Để chơi PS5 của bạn hoặc làm chủ phòng, hãy thêm một máy trước.",
 "noconsole_find_room": "Tìm phòng",
+"fs_copy_here_from_server": "Sao chép vào đây từ {name}…",
 };
 
 export default vi;

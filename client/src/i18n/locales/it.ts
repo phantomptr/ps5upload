@@ -10548,6 +10548,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "noconsole_play_title": "Nessuna PS5 aggiunta",
 "noconsole_play_body": "Unisciti alla Stanza di gioco di un amico o guardala: non serve una PS5. Per giocare con la tua PS5 o ospitare una stanza, aggiungine prima una.",
 "noconsole_find_room": "Trova una stanza",
+"fs_copy_here_from_server": "Copia qui da {name}…",
 };
 
 export default it;

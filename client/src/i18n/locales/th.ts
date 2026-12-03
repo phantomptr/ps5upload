@@ -10601,6 +10601,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "noconsole_play_title": "ยังไม่ได้เพิ่ม PS5",
 "noconsole_play_body": "เข้าร่วมหรือดู ห้องเล่นเกม ของเพื่อน: ไม่ต้องใช้ PS5 หากจะเล่น PS5 ของคุณเองหรือเป็นโฮสต์ห้อง ต้องเพิ่ม PS5 ก่อน",
 "noconsole_find_room": "หาห้อง",
+"fs_copy_here_from_server": "คัดลอกมาที่นี่จาก {name}…",
 };
 
 export default th;

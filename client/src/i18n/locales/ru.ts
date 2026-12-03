@@ -10548,6 +10548,7 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "noconsole_play_title": "PS5 не добавлена",
 "noconsole_play_body": "Присоединяйтесь к игровой комнате друга или смотрите её: PS5 не нужна. Чтобы играть на своей PS5 или открыть комнату, сначала добавьте её.",
 "noconsole_find_room": "Найти комнату",
+"fs_copy_here_from_server": "Копировать сюда из {name}…",
 };
 
 export default ru;

@@ -10603,6 +10603,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "noconsole_play_title": "Belum ada PS5 yang ditambahkan",
 "noconsole_play_body": "Bergabung ke Ruang Main teman atau tonton: tidak perlu PS5. Untuk memainkan PS5 sendiri atau menjadi host ruang, tambahkan PS5 dulu.",
 "noconsole_find_room": "Cari ruang",
+"fs_copy_here_from_server": "Salin ke sini dari {name}…",
 };
 
 export default id;

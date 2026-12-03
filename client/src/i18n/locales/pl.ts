@@ -10831,6 +10831,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "noconsole_play_title": "Nie dodano PS5",
 "noconsole_play_body": "Dołącz do Pokoju gry znajomego albo oglądaj: PS5 nie jest potrzebne. Aby grać na własnym PS5 lub prowadzić pokój, najpierw dodaj konsolę.",
 "noconsole_find_room": "Znajdź pokój",
+"fs_copy_here_from_server": "Kopiuj tutaj z {name}…",
 };
 
 export default pl;

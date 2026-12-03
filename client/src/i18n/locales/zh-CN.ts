@@ -10565,6 +10565,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "noconsole_play_title": "未添加 PS5",
 "noconsole_play_body": "加入或观看朋友的畅玩房间：无需 PS5。要玩自己的 PS5 或创建房间，请先添加一台。",
 "noconsole_find_room": "查找房间",
+"fs_copy_here_from_server": "从 {name} 复制到这里…",
 };
 
 export default zh_CN;

@@ -10609,6 +10609,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "noconsole_play_title": "Nenhum PS5 adicionado",
 "noconsole_play_body": "Entre na Sala de jogo de um amigo ou assista: não precisa de PS5. Para jogar no seu próprio PS5 ou hospedar uma sala, adicione um primeiro.",
 "noconsole_find_room": "Encontrar uma sala",
+"fs_copy_here_from_server": "Copiar para cá de {name}…",
 };
 
 export default pt_BR;

@@ -10886,6 +10886,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "noconsole_play_title": "Nincs hozzáadott PS5",
 "noconsole_play_body": "Csatlakozz egy barátod Játékszobájához, vagy nézd: ehhez nem kell PS5. A saját PS5-öd játszásához vagy szoba indításához előbb adj hozzá egyet.",
 "noconsole_find_room": "Szoba keresése",
+"fs_copy_here_from_server": "Másolás ide innen: {name}…",
 };
 
 export default hu;

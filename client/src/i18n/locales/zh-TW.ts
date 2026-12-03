@@ -10559,6 +10559,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "noconsole_play_title": "尚未新增 PS5",
 "noconsole_play_body": "加入或觀看朋友的暢玩房間：不需要 PS5。要玩自己的 PS5 或建立房間，請先新增一台。",
 "noconsole_find_room": "尋找房間",
+"fs_copy_here_from_server": "從 {name} 複製到這裡…",
 };
 
 export default zh_TW;

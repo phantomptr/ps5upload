@@ -10613,6 +10613,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "noconsole_play_title": "PS5が追加されていません",
 "noconsole_play_body": "フレンドのプレイルームに参加または観戦：PS5は不要です。自分のPS5をプレイしたりルームをホストしたりするには、先にPS5を追加してください。",
 "noconsole_find_room": "ルームを探す",
+"fs_copy_here_from_server": "{name} からここにコピー…",
 };
 
 export default ja;
