@@ -1,6 +1,7 @@
 /* Host contract tool for the SFTP backend (payload/smb/ssh): drives sftpfs through the daemon's
- * real copy code against a live server (Docker on the Mac: scripts/sftp-contract.sh). Not part of
- * the payload.
+ * real copy code against a live server (an SFTP server in Docker on the Mac). Not part of the
+ * payload and not a self-test (it needs that server): `make` does not build it; compile it with the
+ * payload/smb sources and BearSSL the way the root Makefile builds the ssh self-tests.
  *
  * Environment: SFTP_HOST SFTP_PORT SFTP_USER SFTP_PASS SFTP_KEY (a key file) SFTP_PIN (an accepted
  * fingerprint) SFTP_BASE SFTP_FROM_ROOT=1 SFTP_NOWIN=1 (no read window).
