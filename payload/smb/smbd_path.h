@@ -34,7 +34,11 @@ typedef enum {
     XE_BUSY = -17,
     XE_TOO_DEEP = -18,
     XE_INTO_ITSELF = -19,
-    XE_NOT_SUPPORTED = -20 /* the server refuses the operation (some NAS / FUSE-backed shares: rename) */
+    XE_NOT_SUPPORTED = -20, /* the server refuses the operation (some NAS / FUSE-backed shares: rename), or lacks a
+                             * feature it needs (an FTP server with no REST, a WebDAV server with no Range) */
+    XE_HOST_KEY_UNKNOWN = -21, /* a TLS server (FTPS, WebDAV over https) whose certificate nobody accepted yet */
+    XE_HOST_KEY_CHANGED = -22, /* a TLS server that shows another certificate than the accepted one */
+    XE_TLS = -23               /* the TLS handshake failed for another reason (a TLS 1.3-only server...) */
 } xerr_t;
 
 const char *smbp_err_token(int e);

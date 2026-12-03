@@ -1,12 +1,14 @@
 /* PS5Upload SMB daemon (ps5upload-smb.elf): network-share access for the console's own Files page.
  * See include/smbd_proto.h for why it is a process of its own and how the helper talks to it.
  *
- * Ops (every request: {"key":..,"op":..}; a share connection is host, port, share, user, password,
- * domain; paths on a share are relative to it, "" = its top):
+ * Ops (every request: {"key":..,"op":..}; a connection is proto (absent = "smb": an older helper's
+ * requests work as they did), host, port, user, password, and per protocol: share, domain (SMB),
+ * base (WebDAV), from_root (FTP), host_key (FTPS, WebDAV over https: rfs.h); paths are relative to
+ * the share / the folder signed in to / the base, "" = its top):
  *   ping                     -> {"ok":true,"version","elf","pid","running"}
  *   quit                     -> {"ok":true}; running jobs are cancelled and the process exits
  *   shares  (no share)       -> {"shares":[{"name","remark"}]}
- *   probe   path             -> {"ok":true,"dialect","free"}  (sign in, the folder must be there)
+ *   probe   path             -> {"ok":true,"dialect","info","free"}  (sign in, the folder must be there)
  *   list    path offset limit-> {"entries":[{"name","kind","size","mtime"}],"more","next","total"}
  *   stat    path             -> {"kind","size","mtime"}
  *   mkdir   path             -> {"ok":true}
@@ -17,7 +19,9 @@
  *                            on the share, or of the console's drives; for its job, files_done counts
  *                            entries looked at and files_total games found
  *   job     job              -> the job's status;  cancel job -> {"ok":true};  jobs -> {"jobs":[..]}
- * Errors: {"error":"<token>","detail":".."} (smbd_path.h smbp_err_token). */
+ * Errors: {"error":"<token>","detail":".."} (smbd_path.h smbp_err_token); a TLS server's certificate
+ * that is not the accepted one adds "fingerprint","subject","issuer","not_after" (host_key_unknown,
+ * host_key_changed). */
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -36,6 +40,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "rfs.h"
 #include "smbd_fs.h"
 #include "smbd_jobs.h"
 #include "smbd_library.h"
@@ -151,18 +156,46 @@ static void reply_err(sj_buf_t *b, int e, const char *detail) {
     sj_raw(b, "}");
 }
 
+/* A refusal from opening a connection: with what a TLS server showed, when it did. */
+static void reply_open_err(sj_buf_t *b, int e, const char *detail, const rfs_cert_t *ct) {
+    if (!ct || !ct->fingerprint[0] || (e != XE_HOST_KEY_UNKNOWN && e != XE_HOST_KEY_CHANGED)) {
+        reply_err(b, e, detail);
+        return;
+    }
+    sj_raw(b, "{");
+    sj_kv_str(b, 0, "error", smbp_err_token(e));
+    if (detail && detail[0]) sj_kv_str(b, 1, "detail", detail);
+    sj_kv_str(b, 1, "fingerprint", ct->fingerprint);
+    sj_kv_str(b, 1, "subject", ct->subject);
+    sj_kv_str(b, 1, "issuer", ct->issuer);
+    sj_fmt(b, ",\"not_after\":%lld}", (long long)ct->not_after);
+}
+
 static const char *kind_str(xkind_t k) { return k == XK_DIR ? "dir" : k == XK_FILE ? "file" : "other"; }
 
 /* ---- request fields ---- */
 
-static int conn_from(const char *r, size_t n, smbconn_t *c, int need_share) {
-    uint64_t port = 445;
+static int conn_from(const char *r, size_t n, rconn_t *c, int need_share) {
+    char proto[16] = "smb";
+    uint64_t port = 0;
+    int rc;
     memset(c, 0, sizeof *c);
+    if ((rc = sj_str(r, n, "proto", proto, sizeof proto)) < 0) return XE_BAD_REQUEST;
+    c->proto = rfs_proto_of(rc == 1 ? proto : "smb");
+    if (!c->proto) return XE_BAD_REQUEST;
     if (sj_str(r, n, "host", c->host, sizeof c->host) != 1 || !smbp_host_ok(c->host)) return XE_BAD_REQUEST;
-    if (sj_u64(r, n, "port", &port) < 0 || port == 0 || port > 65535) return XE_BAD_REQUEST;
-    c->port = (uint16_t)port;
-    if (need_share && (sj_str(r, n, "share", c->share, sizeof c->share) != 1 || !smbp_share_ok(c->share)))
-        return XE_BAD_REQUEST;
+    if (sj_u64(r, n, "port", &port) < 0 || port > 65535) return XE_BAD_REQUEST;
+    c->port = port ? (uint16_t)port : rfs_default_port(c->proto);
+    if (c->proto == RP_SMB) {
+        if (need_share && (sj_str(r, n, "share", c->share, sizeof c->share) != 1 || !smbp_share_ok(c->share)))
+            return XE_BAD_REQUEST;
+    } else {
+        char raw[SMBP_PATH_MAX];
+        if ((rc = sj_str(r, n, "base", raw, sizeof raw)) < 0) return XE_BAD_REQUEST;
+        if (rc == 1 && smbp_rel_normalize(raw, c->base, sizeof c->base) != 0) return XE_BAD_NAME;
+        if (sj_bool(r, n, "from_root", &c->from_root) < 0) return XE_BAD_REQUEST;
+        if (sj_str(r, n, "host_key", c->host_key, sizeof c->host_key) < 0) return XE_BAD_REQUEST;
+    }
     if (sj_str(r, n, "user", c->user, sizeof c->user) < 0) return XE_BAD_REQUEST;
     if (sj_str(r, n, "password", c->password, sizeof c->password) < 0) return XE_BAD_REQUEST;
     if (sj_str(r, n, "domain", c->domain, sizeof c->domain) < 0) return XE_BAD_REQUEST;
@@ -194,7 +227,7 @@ typedef struct {
 
 static pthread_mutex_t g_cache_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct {
-    char key[SMBP_HOST_MAX + SMBP_SHARE_MAX + 2 * SMBP_PATH_MAX];
+    char key[SMBP_HOST_MAX + SMBP_SHARE_MAX + 3 * SMBP_PATH_MAX + RFS_FP_MAX + 32];
     lent_t *v;
     size_t n;
     int truncated; /* the folder has more entries than LIST_ENTRIES_MAX; the listing shows the first */
@@ -262,24 +295,25 @@ static int read_listing(xfs_t *fs, const char *path, lent_t **out, size_t *count
 }
 
 static void op_list(const char *r, size_t n, sj_buf_t *b) {
-    smbconn_t c;
+    rconn_t c;
     char path[SMBP_PATH_MAX], key[sizeof g_cache.key], detail[160];
     uint64_t offset = 0, limit = SMBD_LIST_MAX;
     lent_t *v = NULL;
     size_t cnt = 0, i, end;
     int rc, truncated = 0;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, rc, NULL);
         return;
     }
     if (sj_u64(r, n, "offset", &offset) < 0 || sj_u64(r, n, "limit", &limit) < 0) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, XE_BAD_REQUEST, NULL);
         return;
     }
     if (limit == 0 || limit > SMBD_LIST_MAX) limit = SMBD_LIST_MAX;
-    snprintf(key, sizeof key, "%s|%u|%s|%s|%s|%s", c.host, (unsigned)c.port, c.share, c.user, c.domain, path);
+    snprintf(key, sizeof key, "%s|%s|%u|%s|%s|%s|%s|%d|%s|%s", rfs_proto_name(c.proto), c.host, (unsigned)c.port, c.share,
+             c.user, c.domain, c.base, c.from_root, c.host_key, path);
     pthread_mutex_lock(&g_cache_mu);
     if (offset > 0 && g_cache.v && strcmp(g_cache.key, key) == 0 && time(NULL) - g_cache.at < LIST_CACHE_S) {
         /* a later page: answered from the folder read for the first one */
@@ -292,21 +326,22 @@ static void op_list(const char *r, size_t n, sj_buf_t *b) {
     pthread_mutex_unlock(&g_cache_mu);
     if (!v) {
         xfs_t fs;
-        rc = smbfs_open(&fs, &c, detail, sizeof detail);
+        rfs_cert_t ct;
+        rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
         if (rc != 0) {
-            smbconn_clear(&c);
-            reply_err(b, rc, detail);
+            rconn_clear(&c);
+            reply_open_err(b, rc, detail, &ct);
             return;
         }
         rc = read_listing(&fs, path, &v, &cnt, &truncated);
-        smbfs_close(&fs);
+        rfs_close(&fs);
         if (rc != 0) {
-            smbconn_clear(&c);
+            rconn_clear(&c);
             reply_err(b, rc, NULL);
             return;
         }
     }
-    smbconn_clear(&c);
+    rconn_clear(&c);
     end = offset + limit < cnt ? (size_t)(offset + limit) : cnt;
     sj_raw(b, "{\"entries\":[");
     for (i = (size_t)offset; i < end; i++) {
@@ -341,23 +376,39 @@ static void cache_drop(void) {
 /* ---- the other ops ---- */
 
 static void op_shares(const char *r, size_t n, sj_buf_t *b) {
-    smbconn_t c;
+    rconn_t c;
     smb_share_info_t *s;
     char detail[160];
     int rc, i;
-    if ((rc = conn_from(r, n, &c, 0)) != 0) {
-        smbconn_clear(&c);
-        reply_err(b, rc, NULL);
+    if ((rc = conn_from(r, n, &c, 0)) != 0 || c.proto != RP_SMB) { /* share discovery is SMB's */
+        rconn_clear(&c);
+        reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
         return;
     }
     s = calloc(128, sizeof *s);
     if (!s) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, XE_NOMEM, NULL);
         return;
     }
-    rc = smbfs_list_shares(&c, s, 128, detail, sizeof detail);
-    smbconn_clear(&c);
+    {
+        smbconn_t sc;
+        memset(&sc, 0, sizeof sc);
+        memcpy(sc.host, c.host, sizeof sc.host);
+        sc.port = c.port;
+        memcpy(sc.user, c.user, sizeof sc.user);
+        memcpy(sc.password, c.password, sizeof sc.password);
+        memcpy(sc.domain, c.domain, sizeof sc.domain);
+        sc.timeout_s = c.timeout_s;
+#ifdef SMBD_NO_SMB
+        rc = XE_NOT_SUPPORTED;
+        detail[0] = '\0';
+#else
+        rc = smbfs_list_shares(&sc, s, 128, detail, sizeof detail);
+#endif
+        smbconn_clear(&sc);
+    }
+    rconn_clear(&c);
     if (rc < 0) {
         reply_err(b, rc, detail);
     } else {
@@ -380,20 +431,21 @@ static void dialect_str(unsigned d, char out[8]) {
 
 /* probe / stat / mkdir: one connection, one call. */
 static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
-    smbconn_t c;
+    rconn_t c;
     char path[SMBP_PATH_MAX], detail[160];
     xfs_t fs;
     xstat_t st;
+    rfs_cert_t ct;
     int rc;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, rc, NULL);
         return;
     }
-    rc = smbfs_open(&fs, &c, detail, sizeof detail);
-    smbconn_clear(&c);
+    rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
+    rconn_clear(&c);
     if (rc != 0) {
-        reply_err(b, rc, detail);
+        reply_open_err(b, rc, detail, &ct);
         return;
     }
     if (strcmp(op, "probe") == 0) {
@@ -401,11 +453,12 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
         rc = fs.ops->stat(&fs, path, &st);
         if (rc == 0 && st.kind != XK_DIR) rc = XE_NOT_DIR;
         if (rc == 0) {
-            char d[8];
+            char d[8] = "", info[48];
             int have_free = fs.ops->free_space(&fs, path, &free_b) == 0;
-            dialect_str(smbfs_dialect(&fs), d);
+            if (c.proto == RP_SMB) dialect_str(rfs_dialect(&fs), d);
             sj_raw(b, "{\"ok\":true");
             sj_kv_str(b, 1, "dialect", d);
+            sj_kv_str(b, 1, "info", rfs_info(&fs, info, sizeof info));
             if (have_free) sj_fmt(b, ",\"free\":%llu}", (unsigned long long)free_b);
             else sj_raw(b, ",\"free\":null}");
         }
@@ -423,7 +476,7 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
             sj_raw(b, "{\"ok\":true}");
         }
     }
-    smbfs_close(&fs);
+    rfs_close(&fs);
     if (rc != 0) reply_err(b, rc, NULL);
 }
 
@@ -432,14 +485,14 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
  * folder only, and a target that is taken is refused: the server's rename never overwrites here
  * (s_rename). The new name is one we create: the strict (Windows-safe) rule, as for an upload. */
 static void op_rename(const char *r, size_t n, sj_buf_t *b) {
-    smbconn_t c;
+    rconn_t c;
     char from[SMBP_PATH_MAX], to[SMBP_PATH_MAX], pf[SMBP_PATH_MAX], pt[SMBP_PATH_MAX], detail[160];
     const char *leaf;
     xfs_t fs;
     int rc;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", from, sizeof from)) != 0 ||
         (rc = rel_from(r, n, "to", to, sizeof to)) != 0) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, rc, NULL);
         return;
     }
@@ -449,18 +502,21 @@ static void op_rename(const char *r, size_t n, sj_buf_t *b) {
     leaf = leaf ? leaf + 1 : to;
     rc = !from[0] || !to[0] || strcmp(pf, pt) != 0 ? XE_BAD_REQUEST : !smbp_name_ok(leaf) ? XE_BAD_NAME : 0;
     if (rc != 0) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, rc, NULL);
         return;
     }
-    rc = smbfs_open(&fs, &c, detail, sizeof detail);
-    smbconn_clear(&c);
-    if (rc != 0) {
-        reply_err(b, rc, detail);
-        return;
+    {
+        rfs_cert_t ct;
+        rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
+        rconn_clear(&c);
+        if (rc != 0) {
+            reply_open_err(b, rc, detail, &ct);
+            return;
+        }
     }
     rc = fs.ops->rename(&fs, from, to, 0);
-    smbfs_close(&fs);
+    rfs_close(&fs);
     if (rc != 0) {
         reply_err(b, rc, NULL);
         return;
@@ -470,7 +526,7 @@ static void op_rename(const char *r, size_t n, sj_buf_t *b) {
 }
 
 static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
-    smbconn_t c;
+    rconn_t c;
     char dir[8], src[SMBP_PATH_MAX], dst[SMBP_PATH_MAX], id[33];
     int rc, overwrite = 0, read_ahead = 0;
     job_kind_t kind;
@@ -523,7 +579,7 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
         }
     }
     rc = jobs_start(kind, &c, src, dst, overwrite, read_ahead, id);
-    smbconn_clear(&c);
+    rconn_clear(&c);
     if (rc != 0) {
         reply_err(b, rc, NULL);
         return;
@@ -534,12 +590,12 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
     sj_raw(b, "}");
     return;
 bad:
-    smbconn_clear(&c);
+    rconn_clear(&c);
     reply_err(b, rc, NULL);
 }
 
 static void op_scan(const char *r, size_t n, sj_buf_t *b) {
-    smbconn_t c;
+    rconn_t c;
     char source[LIB_SOURCE_MAX], path[SMBP_PATH_MAX], id[33];
     int rc, local = 0;
     memset(&c, 0, sizeof c);
@@ -549,12 +605,12 @@ static void op_scan(const char *r, size_t n, sj_buf_t *b) {
         return;
     }
     if (!local && ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0)) {
-        smbconn_clear(&c);
+        rconn_clear(&c);
         reply_err(b, rc, NULL);
         return;
     }
     rc = jobs_start(local ? JOB_SCAN_LOCAL : JOB_SCAN_SMB, &c, path, source, 0, 0, id);
-    smbconn_clear(&c);
+    rconn_clear(&c);
     if (rc != 0) {
         reply_err(b, rc, NULL);
         return;
