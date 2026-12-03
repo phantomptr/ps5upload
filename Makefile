@@ -1213,6 +1213,12 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
 	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-ftpfs-selftest $(PAYLOAD_DIR)/tests/ftpfs_selftest.c $(PAYLOAD_DIR)/smb/ftpfs.c \
+		$(PAYLOAD_DIR)/smb/ftp_parse.c $(PAYLOAD_DIR)/smb/nio.c $(PAYLOAD_DIR)/smb/smbd_path.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftpfs-selftest
 	@echo "Running HTTP/1.1 response reader self-test and fuzz loop (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-http1-selftest $(PAYLOAD_DIR)/tests/http1_selftest.c $(PAYLOAD_DIR)/src/http1.c

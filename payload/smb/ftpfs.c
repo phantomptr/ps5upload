@@ -246,6 +246,14 @@ static int sess_open(ftp_t *f, ftp_sess_t **out, char *detail, size_t dcap, rfs_
             if (detail) snprintf(detail, dcap, "the server does not offer FTPS (AUTH TLS): %.120s", s->last);
             goto fail;
         }
+        /* Bytes already read past the 234 came in the clear: read after the handshake they would
+         * pass for replies over TLS (anyone on the path could add "257 /their/folder"). A real
+         * server sends nothing until the client's handshake. */
+        if (s->pos != s->end) {
+            rc = XE_TLS;
+            if (detail) snprintf(detail, dcap, "the server sent more after agreeing to FTPS (AUTH TLS)");
+            goto fail;
+        }
         rc = nio_tls(s->ctl, f->c.host, f->c.host_key, NULL, cert);
         if (rc != 0) goto fail;
     }
