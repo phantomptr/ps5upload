@@ -337,6 +337,35 @@ code {
   gap: 12px;
   margin-top: 28px;
 }
+/* Rooms open now (app.js, from the Play Rooms hub): a quiet line with a live dot. */
+.rooms-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.rooms-live[hidden] {
+  display: none;
+}
+.rooms-live a {
+  color: inherit;
+}
+.live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent);
+}
+.together-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 22px;
+}
 .fine {
   margin: 14px 0 0;
   font-size: 14px;
@@ -1019,7 +1048,8 @@ code {
   .lead {
     margin-inline: auto;
   }
-  .hero-cta {
+  .hero-cta,
+  .hero .rooms-live {
     justify-content: center;
   }
   .tilt-l img,

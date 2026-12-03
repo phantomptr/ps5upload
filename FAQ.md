@@ -1074,8 +1074,8 @@ reorder. Up to 12. Nothing changes until you pin something.
   **Android** section below for setup, permissions, and uploading from
   your phone.
 - **iPhone** — `-ios-unsigned.ipa` (sideload with AltStore or
-  Sideloadly, iOS 15 or later, arm64). Same interface as Android. See
-  the **iPhone** section below for how to install it.
+  Sideloadly, iOS 15 or later, arm64; Play needs iOS 16 or later). Same interface as Android.
+  See the **iPhone** section below for how to install it.
 
 There is no 32-bit x86 (i386 / i686) build for any desktop OS.
 
@@ -1446,8 +1446,9 @@ screen or in the banner. The
 Yes. Each release has `PS5Upload-<version>-ios-unsigned.ipa`: the same app as on Android, with the
 engine built in, so the phone talks to the PS5 directly. It is not on the App Store, so you
 install ("sideload") it yourself; no jailbreak is needed. You need a computer (Mac or Windows) for
-the install, an Apple ID (a free one works), and iOS 15 or later. The iPhone app is new and has had
-little testing on real phones, so please report what you find.
+the install, an Apple ID (a free one works), and iOS 15 or later; Play needs iOS 16 or later (see
+"Does Play work on iOS 15?"). The iPhone app is new and has had little testing on real phones, so
+please report what you find.
 
 A spare Apple ID made just for sideloading is a good idea: the tool needs your Apple ID password to
 sign the app, and a spare one keeps your main account (iCloud, purchases, payment) out of it. Your
@@ -1533,6 +1534,11 @@ wide screen the app shows the sidebar like the desktop app; held upright, a tabl
 narrow icon rail so screens keep their width (the arrow at the bottom of the rail opens the full
 sidebar, and the app remembers your choice). Buttons that appear on mouse hover on a computer are
 shown on a touch screen.
+
+**Q: Does Play work on iOS 15?**
+No. Play needs iOS 16 or later. On iOS 15 (for example an iPad Air 2, which can't update further)
+the app installs and the rest of it works, but Play has no sound and a controller may not be
+recognised. Play on a device with iOS 16 or later, or on a computer or Android device.
 
 **Q: Updating the iPhone app.**
 When a new version is out, the app's update check offers the new `.ipa`. Install it the same way
@@ -3356,6 +3362,29 @@ controller: nothing they press reaches the PS5. On PS5Upload Play (a friend's PS
 TOUCHPAD** for the PS button. With a phone as the controller for Play on your computer, use **PS** on
 the phone's on-screen controller.
 
+**Q: On a phone or tablet, how do I press L3, R3 and PS, and type?**
+The on-screen controller (in the app on a phone or tablet, and on the page a friend opens from a
+Play Room link) has both sticks, the D-pad, the face buttons, L1, R1, L2, R2, Create, Options, PS
+and a touchpad strip.
+
+- **PS:** the **PS** button at the bottom middle. Tap it for the control center, hold it for the
+  home screen. In full screen the **⋯** menu has **PS** too.
+- **L3 and R3** (pressing a stick in): the on-screen sticks can't be pressed in. Connect a
+  controller by USB or Bluetooth, or a keyboard: **F** is L3 and **G** is R3. In Play on your own
+  PS5 you can change the keys in **Play › Settings › Controls › Keyboard controls**, and make
+  another button of a controller send L3 or R3 in **Controller buttons**.
+- **Touchpad:** slide on the strip to swipe, tap it to press it.
+- **Typing:** when a game or the PS5 opens its keyboard, a text box shows over the stream and your
+  phone's keyboard opens. What you type goes to the PS5 as you go, in any language. **Done** keeps
+  it, **Cancel** drops it.
+- **Touchpad mode:** the **Controller / Touchpad** switch over the picture turns the screen into
+  the PS5's mouse: drag to move, tap to click, two fingers to right-click or scroll. **⌨** opens
+  your phone's keyboard and types as a real keyboard on the PS5, with a US layout: only English
+  letters, numbers and symbols. For other letters, use a text box on the PS5. Touchpad mode needs
+  the PS5's keyboard and mouse to be available (the helper running); otherwise the switch says why.
+- **Size and opacity:** **Controller size** and **Controller opacity** in Play's settings. **On-screen
+  controller** chooses when it shows: on touch screens, always or never.
+
 **Q: What is Hush, and why does Play ask to pause it?**
 Hush is a third-party payload that stops the console recording gameplay. It also turns off the
 encoder Remote Play needs, so with Hush on a stream has no picture. When you start Play, the app
@@ -4747,6 +4776,30 @@ stopped. Press **Restart engine** if the notice stays. If it keeps
 happening, allow `ps5upload-engine` in your firewall or antivirus. "Payload didn't come up" with
 `error sending request for url (http://127.0.0.1:…)` was this problem, not the PS5: the app now
 says so.
+
+**Q: Why is my upload slow?**
+Check these, in order:
+
+1. **MB/s or Mbps?** The app shows megabytes per second (MB/s). Network gear and internet plans
+   count megabits (Mbps): 8 of them make one megabyte. A gigabit link (1000 Mbps) tops out near
+   110 MB/s, and a 100 Mbps link near 11 MB/s. Your internet speed doesn't matter here: an upload
+   goes over your home network.
+2. **A 100 Mbit port or cable.** About 11 MB/s means one link in the path runs at 100 Mbit: an old
+   switch or router port, a powerline adapter, or a worn or thin cable. Use Cat5e or better and
+   gigabit ports all the way. **Health Check › Diagnose slow transfers** shows the link speed.
+3. **Wi-Fi.** The PS5 on Wi-Fi gets about 30 MB/s, and a computer on Wi-Fi is held back the same
+   way. A network cable to the PS5, and to the computer, helps most.
+4. **The source.** A USB hard drive, an SD card or a network share can be slower than your network.
+   An archive is unpacked on the way, so your computer's processor counts too. Thousands of small
+   files go slower than one big file.
+5. **Where it goes on the PS5.** The internal storage writes more slowly than a fast M.2 drive, so
+   at full speed an upload to an M.2 drive can be faster than one to the internal storage.
+6. **Faster than gigabit.** The PS5's own port is gigabit. A USB 2.5G, 5G or 10G network adapter
+   on the PS5 (experimental) can carry uploads faster: see "Can I use a USB 2.5G, 5G or 10G network
+   adapter on the PS5 for faster transfers?"
+
+Then run the **Speed test** below. Still slow? Send a bug report after a slow upload: it shows
+where the time went.
 
 **Q: My transfers are slow. How fast should they be?**
 Run the **Speed test** in **Health Check**. It sends a test file to the PS5 and reads it back
