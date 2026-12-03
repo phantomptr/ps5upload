@@ -3607,6 +3607,16 @@ USB device, so there is no device ID to change. The mouse reaches the PS5 only a
 picture (or, where the browser won't capture the pointer, while it is over the picture). If a game
 that supports a mouse still ignores it, try **Mixed**, and send us a log with the game's name.
 
+**Q: A stream kept my keyboard and mouse. How do I get them back?**
+Press and let go of Ctrl+Alt (Ctrl+Option on a Mac), or hold Esc for about 1.5 seconds (unless
+**Hold Esc to release too** is off in Play › Settings › Controls). In the desktop app on Windows,
+Ctrl+Alt is also read from the system, so it works even when the picture isn't getting your keys
+and even if you changed the release shortcut. Switching to another window (Alt+Tab), or the stream
+ending, gives them back too. If nothing else works on Windows, press Ctrl+Alt+Del and pick Cancel:
+Windows frees the mouse, and you can click outside the app. If keys still act strangely after
+that, press and let go of Ctrl, Alt, Shift and the Windows key once each. Then send a bug report
+from the app: it records when the keyboard and mouse were taken and given back, and why.
+
 **Q: Can I sharpen the Play picture or crop an ultrawide game?**
 Play › Settings › **Picture**: Sharpen, Brightness, Contrast, Colour, Crop to 21:9 and
 Sharp pixels, applied at once. If the device cannot keep up (or has no WebGL 2) they turn off by

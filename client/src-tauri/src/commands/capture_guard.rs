@@ -34,6 +34,10 @@ pub const ESC_HOLD: Duration = Duration::from_millis(1500);
 /// A page that has not beaten for this long is taken as hung or gone (it beats every 200 ms;
 /// a busy page's timers can run late, so not much shorter).
 pub const BEAT_TIMEOUT: Duration = Duration::from_millis(1000);
+/// After a release here, beats for that capture are taken as late (already on their way) for
+/// this long. Later ones are a new capture with the same number: a reloaded page counts from 1
+/// again, and its first capture has to be watched too.
+pub const LATE_BEAT: Duration = Duration::from_millis(2000);
 
 /// Why the mouse was given back from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,15 +96,19 @@ struct Armed {
 #[derive(Debug, Default)]
 pub struct Guard {
     armed: Option<Armed>,
-    /// The last capture given back from here: its late beats do not arm it again.
-    released_id: Option<u64>,
+    /// The last capture given back from here, and when: its late beats do not arm it again.
+    released: Option<(u64, Instant)>,
 }
 
 impl Guard {
     /// The page holds capture `id` (also its beat). True when this armed a new one.
     pub fn arm(&mut self, id: u64, esc_hold: bool, now: Instant) -> bool {
-        if self.released_id == Some(id) {
-            return false;
+        if let Some((rid, at)) = self.released {
+            if now.saturating_duration_since(at) >= LATE_BEAT {
+                self.released = None;
+            } else if rid == id {
+                return false;
+            }
         }
         if let Some(a) = self.armed.as_mut().filter(|a| a.id == id) {
             a.last_beat = now;
@@ -145,7 +153,7 @@ impl Guard {
         let a = self.armed.as_mut()?;
         let reason = Self::decide(a, now, keys, in_front);
         if reason.is_some() {
-            self.released_id = Some(a.id);
+            self.released = Some((a.id, now));
             self.armed = None;
         }
         reason
@@ -608,6 +616,31 @@ mod tests {
         assert!(!g.is_armed());
         // A new capture arms.
         assert!(g.arm(8, true, ms(b, 4020)));
+        // A late beat of the released one after it does not take its place.
+        assert!(!g.arm(7, true, ms(b, 4030)));
+        assert!(g.disarm(8));
+    }
+
+    #[test]
+    fn a_reloaded_page_reusing_the_released_number_is_watched_again() {
+        // The page hung, the mouse was given back from here, the page was reloaded: its
+        // numbering starts over, so its first capture has the released number again.
+        let b = t0();
+        let mut g = Guard::default();
+        g.arm(1, true, b);
+        assert_eq!(g.step(ms(b, 1000), None, None), Some(Reason::PageSilent));
+        // A beat still on its way right after the release: ignored.
+        assert!(!g.arm(1, true, ms(b, 1100)));
+        // The reloaded page's capture, later: watched.
+        assert!(g.arm(1, true, ms(b, 6000)));
+        assert!(g.is_armed());
+        g.step(ms(b, 6000), Some(NONE), Some(true));
+        g.arm(1, true, ms(b, 6020));
+        g.step(ms(b, 6020), Some(k(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 6040), Some(NONE), Some(true)),
+            Some(Reason::Chord)
+        );
     }
 
     #[test]
