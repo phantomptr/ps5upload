@@ -87,7 +87,7 @@ static int pre_rpc(uint16_t method, const uint8_t *body, uint32_t len, uint8_t *
         hex_of(ava1_server_rpc_peer(), hex);
         n = method == AVA1_METHOD_LEASE ? leases_call(hex, (const char *)q.body, q.body_len, reply, LEASE_REPLY_MAX)
                                         : cev_call((const char *)q.body, q.body_len, reply, CEV_REPLY_MAX);
-        st = n < 0 ? AVA1_ERR_INTERNAL : text_reply(reply, n, out, cap, out_len);
+        st = n < 0 ? (int)AVA1_ERR_INTERNAL : text_reply(reply, n, out, cap, out_len);
         free(reply);
         return st;
     }

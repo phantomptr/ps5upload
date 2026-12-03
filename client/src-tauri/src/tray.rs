@@ -100,7 +100,8 @@ fn hide_main<R: Runtime>(window: &Window<R>) {
 
 /// Hiding the app (Cmd+H) goes to the menu bar while "Keep running in the menu bar" is on: the
 /// Dock icon goes as it does on close. Off, Cmd+H is the system's own, Dock icon kept.
-pub fn hidden_goes_to_menu_bar() -> bool {
+#[cfg(target_os = "macos")]
+fn hidden_goes_to_menu_bar() -> bool {
     SHOWN.load(Ordering::SeqCst) && CLOSE.load(Ordering::SeqCst)
 }
 

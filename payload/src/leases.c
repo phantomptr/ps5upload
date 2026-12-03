@@ -169,11 +169,14 @@ static void queue_event(const char *kind, const entry_t *e) {
         esc(dev, sizeof dev, e->owner.device);
         esc(sur, sizeof sur, e->owner.surface);
         esc(job, sizeof job, e->owner.job);
-        snprintf(p->fields, sizeof p->fields,
-                 "\"id\":%llu,\"key\":\"%s\",\"mode\":\"%s\",\"surface\":\"%s\",\"device\":\"%s\",\"job\":\"%s\","
-                 "\"label\":\"%s\",\"implicit\":%s",
-                 (unsigned long long)e->id, k, mode_name(e->req.mode), sur, dev, job, l,
-                 e->implicit ? "true" : "false");
+        int w = snprintf(p->fields, sizeof p->fields,
+                         "\"id\":%llu,\"key\":\"%s\",\"mode\":\"%s\",\"surface\":\"%s\",\"device\":\"%s\","
+                         "\"job\":\"%s\",\"label\":\"%s\",\"implicit\":%s",
+                         (unsigned long long)e->id, k, mode_name(e->req.mode), sur, dev, job, l,
+                         e->implicit ? "true" : "false");
+        /* Too long for the event (a very long key and label): the id and key, still valid JSON. */
+        if (w < 0 || (size_t)w >= sizeof p->fields)
+            snprintf(p->fields, sizeof p->fields, "\"id\":%llu,\"key\":\"%s\"", (unsigned long long)e->id, k);
     } else {
         snprintf(p->fields, sizeof p->fields, "\"id\":%llu,\"key\":\"%s\"", (unsigned long long)e->id, k);
     }

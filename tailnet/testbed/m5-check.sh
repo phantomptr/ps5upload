@@ -63,7 +63,7 @@ LAN=$("$TB" tn sh -c "hostname -i | cut -d' ' -f1")
 	($B/tnecho serve-tcp 8084 127.0.0.1 &); ($B/tnecho serve-tcp 22 127.0.0.1 &)
 	($B/tnecho serve-tcp 9181 127.0.0.1 &); ($B/tnecho serve-tcp 6000 $LAN &)
 	($B/tnecho serve-udp 5000 127.0.0.1 &); ($B/tnecho serve-udp 5001 127.0.0.1 &)
-	(python3 /src/tailnet/testbed/ftpd.py 2121 /tmp/ftproot >/tmp/ftpd.log 2>&1 &); true"
+	(python3 /src/tailnet/testbed/ftpd.py 2121 /tmp/ftproot 0.0.0.0 >/tmp/ftpd.log 2>&1 &); true"
 start_node --extra 8084,5000,6000,7000 --ftp 2121 --reserved 9181
 IP=$("$TB" tn sh -c "sed -n 's/^netmap #[0-9]*: self [^ ]* \([0-9.]*\) .*/\1/p' /tmp/m5.log | head -1")
 echo "   forwarder node tn-ps5 at $IP (LAN address in its box: $LAN)"
