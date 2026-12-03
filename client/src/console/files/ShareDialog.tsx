@@ -5,6 +5,8 @@ import { errorText } from "../home/Home";
 import { t } from "../strings";
 import { formatDate } from "../time";
 import { Modal } from "../ui/Modal";
+import { refocusIfLost } from "../ui/restoreFocus";
+import { topModal } from "../nav";
 import { PhoneHandoff } from "../ui/PhoneHandoff";
 import {
   discoverShares,
@@ -245,6 +247,11 @@ export function HostKeyPanel({
 /** The longest key text the helper keeps (smb_shares.h SMB_KEY_MAX, less the line end). */
 const SSH_KEY_MAX = 8000;
 
+/** A picked key file that cannot be a key the PS5 takes (too large to be one), in words; null when it may be. */
+export function keyFileProblem(size: number): string | null {
+  return size > SSH_KEY_MAX ? t("cw_files_net_err_key_format") : null;
+}
+
 /**
  * SFTP's private key: pasted, or read from a file (an ed25519 or RSA key without a passphrase).
  * It goes to the PS5 once, is stored there encrypted, and never comes back: editing shows only
@@ -265,8 +272,13 @@ export function SshKeyField({
   onChange: (v: string) => void;
   onDrop: (d: boolean) => void;
 }) {
+  // A file too large to be a key: said, instead of picking nothing without a word.
+  const [fileError, setFileError] = useState<string | null>(null);
   const pickFile = (file: File | undefined) => {
-    if (!file || file.size > SSH_KEY_MAX) return;
+    if (!file) return;
+    const why = keyFileProblem(file.size);
+    setFileError(why);
+    if (why) return;
     const r = new FileReader();
     r.onload = () => {
       if (typeof r.result === "string") onChange(r.result);
@@ -285,7 +297,10 @@ export function SshKeyField({
         autoCapitalize="off"
         spellCheck={false}
         placeholder={kept ? t("cw_files_net_ssh_key_saved") : t("cw_files_net_ssh_key_hint")}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          setFileError(null);
+          onChange(e.target.value);
+        }}
       />
       <input
         className="cw-focusable"
@@ -293,6 +308,11 @@ export function SshKeyField({
         aria-label={t("cw_files_net_ssh_key_pick")}
         onChange={(e) => pickFile(e.target.files?.[0])}
       />
+      {fileError ? (
+        <p className="cw-field-error" role="alert">
+          {fileError}
+        </p>
+      ) : null}
       {saved ? (
         <button type="button" role="switch" aria-checked={drop} className="cw-focusable cw-button" data-field="drop_key" onClick={() => onDrop(!drop)}>
           <span>{t("cw_files_net_ssh_key_drop")}</span>
@@ -338,6 +358,11 @@ export function ShareDialog({
       mounted.current = false;
     };
   }, []);
+  // Save turns into the trust question (its buttons replace the form's) and back: focus follows
+  // instead of falling out of the dialog, where the D-pad would start over at the top of the form.
+  useEffect(() => {
+    refocusIfLost(topModal(), ask ? ['[data-action="trust-key"]'] : ['[data-action="smb-save"]']);
+  }, [ask]);
   const set = (k: keyof ShareFields) => (v: string) => {
     setF((o) => ({ ...o, [k]: v }));
     setError(null);
