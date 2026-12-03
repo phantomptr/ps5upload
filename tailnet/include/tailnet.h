@@ -218,8 +218,9 @@ typedef struct {
 	/* FTP passive mode helper: on connections to this port (0 = off; the port is then reachable
 	 * too), a "227 Entering Passive Mode (a,b,c,d,p1,p2)" reply gets this node's tailnet address
 	 * in place of a,b,c,d (the server only knows the 127.0.0.1 or LAN address it was reached
-	 * on), and the passive port it names (also from a "229 ... (|||p|)" reply) is let in for that
-	 * same peer for TN_FTP_PASV_MS, through the same gate. */
+	 * on), and the passive port it names (also from a "229 ... (|||p|)" reply; 1024 and up only,
+	 * never a reserved one) is let in for that same peer, once, within TN_FTP_PASV_MS, through the
+	 * same gate. */
 	uint16_t ftp_port;
 	uint16_t max_conns;     /* 0 = 16; at most TN_EXTRA_CONNS_MAX */
 	uint32_t idle_ms;       /* 0 = 15 minutes */

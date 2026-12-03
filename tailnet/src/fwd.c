@@ -56,6 +56,10 @@
 #define EXTRA_DEF_IDLE_MS (15 * 60 * 1000)
 #define FTP_CARRY 128 /* the start of an FTP reply line, held until its end arrives */
 #define FTP_READ 1024 /* an FTP control connection reads this much at a time */
+/* A rewritten read: each passive reply line of at least 18 bytes ("227 (0,0,0,0,0,1)\n") grows by
+ * at most 8 ("0,0,0,0" -> "255,255,255,255"). */
+#define FTP_FBUF (FTP_CARRY + FTP_READ + 8 * ((FTP_CARRY + FTP_READ) / 18 + 1))
+#define PASV_MIN_PORT 1024 /* a passive port below this is never let in */
 #define MAPS 32
 #define LOCAL_CONNECT_MS 5000
 #define DIAL_MS 15000
@@ -134,7 +138,7 @@ struct tn_fwd {
 	uint16_t next_tport;
 	uint8_t buf[TN_MTU];
 	uint8_t rbuf[16384];
-	char fbuf[FTP_CARRY + FTP_READ + 512]; /* an FTP control read, rewritten */
+	char fbuf[FTP_FBUF]; /* an FTP control read, rewritten */
 	uint64_t udp_in, udp_out, tcp_accepted;
 };
 
@@ -201,6 +205,8 @@ static int pasv_offered(const tn_fwd *w, uint32_t rip, uint16_t port, int64_t no
 static void pasv_offer(tn_fwd *w, uint32_t rip, uint16_t port, int64_t now)
 {
 	int slot = 0;
+	if (port < PASV_MIN_PORT)
+		return; /* a server's passive port is an unprivileged one: nothing else is let in */
 	for (int i = 0; i < PASV_MAX; i++) {
 		if (w->pasv[i].until && w->pasv[i].rip == rip && w->pasv[i].port == port) {
 			slot = i;

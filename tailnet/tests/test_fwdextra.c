@@ -558,6 +558,14 @@ static void test_ftp_helper(void)
 	ip = info(TN_IPPROTO_TCP, PEER, 46002, data_port, 0x02);
 	CHECK(tn_dp_inbound_ok(c, &ip) == 0); /* one connection per offer */
 	CHECK(stats(c).active == 2 && stats(c).total == 2);
+	/* a passive reply naming a privileged port lets nothing in */
+	if (fd >= 0) {
+		const char *low = "227 Entering Passive Mode (127,0,0,1,0,22).\r\n";
+		CHECK(write(fd, low, strlen(low)) == (ssize_t)strlen(low));
+		pump(c, 60);
+	}
+	ip = info(TN_IPPROTO_TCP, PEER, 46003, 22, 0x02);
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
 	if (dconn >= 0)
 		close(dconn);
 	if (fd >= 0)
