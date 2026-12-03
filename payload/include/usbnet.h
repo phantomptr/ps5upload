@@ -26,8 +26,10 @@
  *                                               again for it (the chip's sizes are set at bring-up).
  *   {"op":"mtu_16k"} / {"op":"mtu_9000"}        receive tuning, experimental (#986; kept in
  *   {"op":"rx_classic"} / {"op":"rx_pipelined"} USBNET_TUNING_PATH, usbnet_proto.h): large packets at
- *   {"op":"rx_kib_0|64|96|128"}                 16K, the receive path as up to 13.0.19 (the kill
- *                                               switch), the receive transfer size (0: the chip's).
+ *   {"op":"rx_kib_0|48|64|96|128"}              16K, the receive path as up to 13.0.19 (the kill
+ *   {"op":"rx_deep"} / {"op":"rx_normal"}       switch), the receive transfer size (0: automatic,
+ *                                               128 KiB on the RTL8157/8159; 48: the chip's own),
+ *                                               "Maximum speed" (more receive buffers, 16 waiting).
  *                                               A change starts the adapter again, as large packets do.
  * Answer:
  *   {"ok":true,"experimental":true,"enabled":bool,"state":S,"error":"…",
@@ -37,8 +39,8 @@
  *    "errors":N,"link_changes":N,"uptime_s":N,"restarts":N,
  *    "large_packets":bool,"large_active":bool,"mtu":N,"large_error":"…",
  *    "rx_too_large":N,"rx_csum_chip":N,"rx_csum_soft":N,
- *    "tuning":{"mtu16k":bool,"classic":bool,"rx_kib":N},"rx_mode":"pipelined|classic|","rx_kib":N,
- *    "rx_buffers":N,"big_buffers":N,"rx_whole":N,"rx_chained":N,"rx_why":"…","mtu_why":"…",
+ *    "tuning":{"mtu16k":bool,"classic":bool,"rx_kib":N,"deep":bool},"rx_mode":"pipelined|classic|","rx_kib":N,
+ *    "rx_buffers":N,"big_buffers":N,"rx_whole":N,"rx_chained":N,"rx_deep":bool,"rx_depth":N,"rx_why":"…","mtu_why":"…",
  *    "perf":{…}|null,"seen":["vvvv:pppp",…]}
  * tuning is the setting; rx_mode, rx_kib (the receive transfer size in use), rx_buffers, big_buffers
  * (the large-frame pool), rx_whole / rx_chained (large frames taken in one buffer / chained) are the

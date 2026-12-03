@@ -26,6 +26,13 @@
  * transfer size (vendor_regs.c). 48 KiB is Linux's and Realtek's own size for the RTL8156B and
  * RTL8159 (32 KiB of aggregate on the RTL8157); larger ones are the user's choice. */
 #define VND_RX_POOL (VND_MAX_RX * VND_RX_BYTES)
+/* "Maximum speed" (#986, experimental, off unless chosen): a pool of its own, allocated at the start
+ * (the usual one when that fails), with VND_RX_DEEP_DEPTH transfers waiting for the chip. The
+ * tester's RTL8159 at 128 KiB (12 buffers, 8 waiting) ran out of free buffers 9450 times a second
+ * and had no transfer waiting 310 times a second, so the chip dropped 0.34% of frames; with 32
+ * buffers there are 16 for lwIP to work through while 16 wait for the chip. */
+#define VND_RX_DEEP_POOL (VND_MAX_RX * VND_RX_MAX_KIB * 1024)
+#define VND_RX_DEEP_DEPTH 16
 #define VND_RX_MIN_KIB 32
 #define VND_RX_MAX_KIB 128
 #define VND_TX_BYTES (60 * 1024)
@@ -54,6 +61,12 @@ enum vnd_rx_mode { VND_RX_CLASSIC = 0, VND_RX_PIPELINED = 1 };
 /* Before vnd_open: the receive transfer size in KiB (0: VND_RX_BYTES; else VND_RX_MIN_KIB to
  * VND_RX_MAX_KIB, rounded to 16) and the mode. */
 void vnd_set_rx(int kib, enum vnd_rx_mode mode);
+/* Before vnd_open: "Maximum speed" on or off (pipelined only; see VND_RX_DEEP_POOL). */
+void vnd_set_rx_deep(int on);
+/* After vnd_open: whether it is in use (0 when not asked for, classic, or the memory was not there:
+ * vnd_rx_why then says so), and the receive depth to serve with. */
+int vnd_rx_deep(void);
+int vnd_rx_serving_depth(void);
 /* After vnd_open: what is in use. vnd_rx_kib may be VND_RX_BYTES / 1024 although more was asked
  * for, when the console's USB layer did not take the larger transfers; vnd_rx_why then says so. */
 int vnd_rx_kib(void);
@@ -63,6 +76,10 @@ const char *vnd_rx_why(void);
 /* Pure: the number of receive buffers for transfers of `bytes` (the pool's share, at most
  * VND_MAX_RX), and the size asked for rounded into range (0 for the default). */
 int vnd_rx_buffers_for(int bytes);
+/* The same for a pool of `pool` bytes, and how many receive endpoints a run opens: one per buffer,
+ * except "Maximum speed", which needs only as many as wait for the chip. */
+int vnd_rx_buffers_in(size_t pool, int bytes);
+int vnd_rx_endpoints_for(int buffers, int deep);
 int vnd_rx_kib_clamp(int kib);
 
 /* Opens every transfer on these endpoints of the active configuration. */
@@ -116,6 +133,18 @@ static inline int vnd_rx_depth_after_refusal(int depth, int pending)
     if (depth <= VND_RX_SAFE) return depth;
     if (pending <= VND_RX_SAFE) return VND_RX_SAFE;
     return pending < depth ? pending : depth - 1;
+}
+
+/* The receive transfer size a run asks for (KiB; 0: the chip's own, as up to 13.0.21), from the
+ * setting (usbnet_proto.h): the previous receive method always the chip's own; a size chosen by hand
+ * kept (48 is the chip's own); otherwise 128 KiB on the RTL8157 and RTL8159 (#986: a tester's
+ * RTL8159 went from about 260 to 350 MB/s with it) and with "Maximum speed", else the chip's own.
+ * A console that refuses the larger transfers falls back to the chip's own (vnd_open). */
+static inline int vnd_auto_rx_kib(enum rtl_chip chip, int asked, int classic, int deep)
+{
+    if (classic) return 0;
+    if (asked) return asked == VND_RX_BYTES / 1024 ? 0 : asked;
+    return chip == RTL_8157 || chip == RTL_8159 || deep ? VND_RX_MAX_KIB : 0;
 }
 
 /* ---- the chip ---- */

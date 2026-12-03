@@ -208,6 +208,8 @@ static void status_json(sj_buf_t *b)
     sj_kv_str(b, 1, "rx_mode", rx_classic ? "classic" : "pipelined");
     sj_fmt(b, ",\"rx_kib\":%d,\"rx_buffers\":%d,\"big_buffers\":%d,\"rx_whole\":%llu,\"rx_chained\":%llu", rx_kib, rx_buffers,
            big_buffers, net.rx_whole, net.rx_chained);
+    /* "Maximum speed" in use (1/0, a number for the helper's reader) and the receive depth */
+    sj_fmt(b, ",\"rx_deep_on\":%d,\"rx_depth\":%d", have_chip && vnd_rx_deep() ? 1 : 0, have_chip ? vnd_rx_serving_depth() : 0);
     sj_kv_str(b, 1, "rx_why", rx_why ? rx_why : "");
     sj_kv_str(b, 1, "mtu_why", mtu_why ? mtu_why : "");
     sj_fmt(b, ",\"usb_errors\":{\"out\":%lu,\"in\":%lu,\"start\":%lu,\"complete\":%lu,\"scan\":%lu}", usb.errors[0], usb.errors[1],
@@ -488,8 +490,8 @@ static void watch(long long now, long long *last_poll, int *forwarding, char ip[
 static void run_network(void)
 {
     static const struct vnd_settings joining = {8, 1, 16 * 1024};
-    static const struct vnd_settings serving = {VND_RX_SERVING, 1, VND_TX_BYTES};
-    static const struct vnd_settings serving_linux = {VND_RX_SERVING, 1, VND_LINUX_TX_BYTES};
+    struct vnd_settings serving = {VND_RX_SERVING, 1, VND_TX_BYTES};
+    struct vnd_settings serving_linux = {VND_RX_SERVING, 1, VND_LINUX_TX_BYTES};
     char ip[16] = "", sip[16], smask[16], sgw[16];
     long long last_poll = 0, wall = wall_s(), mono = mono_ms();
     int forwarding = 0;
@@ -525,6 +527,7 @@ static void run_network(void)
      * 13.0.11. 13.0.12 kept all 32 pending: the ring then never ran dry, but nothing got faster and
      * uploads through the adapter ended early more often (#986, vendor.h).
      * Linux's aggregate size for the RTL8156B and RTL8157: nothing larger has been sent to them. */
+    serving.rx_depth = serving_linux.rx_depth = vnd_rx_serving_depth(); /* 16 with "Maximum speed" */
     vnd_configure(g.chip == RTL_8159 ? &serving : &serving_linux);
     fwd_set_down_hook(on_network_down);
     set_state(USBNET_ST_NO_ADDRESS, "");
@@ -545,6 +548,20 @@ static void run_network(void)
             __atomic_store_n(&g_perf.net_bytes, (uint64_t)net.rx_bytes, __ATOMIC_RELAXED);
             __atomic_store_n(&g_perf.net_whole, (uint64_t)net.rx_whole, __ATOMIC_RELAXED);
             __atomic_store_n(&g_perf.net_chained, (uint64_t)net.rx_chained, __ATOMIC_RELAXED);
+        }
+        /* 16K packets that do not get through (huge_watch.h): 9000 for the rest of the session. */
+        {
+            enum huge_verdict v = net_huge_verdict();
+
+            if (v != HUGE_KEEP) {
+                net_huge_fall_back();
+                pthread_mutex_lock(&g_mu);
+                g.mtu = net_mtu();
+                g.mtu_why = huge_verdict_why(v);
+                pthread_mutex_unlock(&g_mu);
+                __atomic_store_n(&g_perf.mtu, (uint64_t)net_mtu(), __ATOMIC_RELAXED);
+                say("16K packets: %s", huge_verdict_why(v));
+            }
         }
         perf_tick(now);
         pthread_mutex_lock(&g_mu);
@@ -664,10 +681,12 @@ static void run(struct adapter *a)
     }
     /* Receive tuning (#986): the classic path is everything as up to 13.0.19; otherwise pipelined,
      * with the transfer size asked for (0: the chip's own). */
-    rx_kib = g.tune.classic ? 0 : g.tune.rx_kib;
+    rx_kib = vnd_auto_rx_kib(chip, g.tune.rx_kib, g.tune.classic, g.tune.deep);
     vnd_set_rx(rx_kib, g.tune.classic ? VND_RX_CLASSIC : VND_RX_PIPELINED);
+    vnd_set_rx_deep(g.tune.deep && !g.tune.classic);
     vnd_regs_want_rx_kib(rx_kib);
-    if (g.tune.classic || g.tune.rx_kib) say("receive tuning asked for: %s%s%d KiB", g.tune.classic ? "classic, " : "", "transfers of ", rx_kib ? rx_kib : VND_RX_BYTES / 1024);
+    say("receive tuning: %s%s%d KiB%s%s", g.tune.classic ? "classic, " : "", "transfers of ", rx_kib ? rx_kib : VND_RX_BYTES / 1024,
+        g.tune.rx_kib ? " (chosen)" : " (automatic)", g.tune.deep && !g.tune.classic ? ", maximum speed asked for" : "");
     checkpoint();
     if (vnd_regs_bring_up(mac) != 0) {
         say("chip bring-up failed");
@@ -719,8 +738,8 @@ static void run(struct adapter *a)
             say("large packets %s, MTU %d%s%s%s%s", large ? "on" : "not in use", net_mtu(), large_why[0] ? ": " : "", large_why,
                 g.mtu_why[0] ? ": " : "", g.mtu_why);
         if (tx_frame < mtu + 14u) say("frames out: at most %u bytes (one bulk OUT transfer)", (unsigned)tx_frame);
-        say("receive: %s, %d transfers of %d KiB, %d pending%s%s", g.rx_classic ? "classic" : "pipelined", g.rx_buffers, g.rx_kib,
-            VND_RX_SERVING, g.rx_why[0] ? ": " : "", g.rx_why);
+        say("receive: %s, %d transfers of %d KiB, %d pending%s%s%s", g.rx_classic ? "classic" : "pipelined", g.rx_buffers, g.rx_kib,
+            vnd_rx_serving_depth(), vnd_rx_deep() ? " (maximum speed)" : "", g.rx_why[0] ? ": " : "", g.rx_why);
         if (net_start(mac, &link) != 0) {
             say("the network stack did not start: errno %d", errno);
             set_state(USBNET_ST_FAILED, "not enough memory for the adapter's network");

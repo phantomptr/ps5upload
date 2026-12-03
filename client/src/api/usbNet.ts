@@ -87,6 +87,9 @@ export interface UsbNetStatus {
   rx_mode?: string;
   /** Its USB receive transfer size in KiB (0 while it is not running). */
   rx_kib?: number;
+  /** Whether it runs with "Maximum speed", and how many receive transfers it keeps waiting. */
+  rx_deep?: boolean;
+  rx_depth?: number;
   /** Why a size chosen in `tuning` is not in use ("" otherwise). */
   rx_why?: string;
   mtu_why?: string;
@@ -126,8 +129,11 @@ export interface UsbNetTuning {
   mtu16k: boolean;
   /** The receive method as up to 13.0.19 (the kill switch). */
   classic: boolean;
-  /** USB receive transfer size in KiB: 0 (the adapter's own), 64, 96 or 128. */
+  /** USB receive transfer size in KiB: 0 (automatic: 128 on the RTL8157/8159 since 13.0.22),
+   *  48 (the old size), 64, 96 or 128. */
   rx_kib: number;
+  /** "Maximum speed" (#986): more receive buffers, 16 transfers waiting. Absent from older helpers. */
+  deep?: boolean;
 }
 
 /** The figures of the adapter's last busy stretch that the app reads. */
@@ -153,9 +159,12 @@ export type UsbNetOp =
   | "rx_classic"
   | "rx_pipelined"
   | "rx_kib_0"
+  | "rx_kib_48"
   | "rx_kib_64"
   | "rx_kib_96"
-  | "rx_kib_128";
+  | "rx_kib_128"
+  | "rx_deep"
+  | "rx_normal";
 
 /** op "address": a static address, or `ip: ""` for DHCP. */
 export interface UsbNetAddress {

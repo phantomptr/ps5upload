@@ -495,6 +495,44 @@ static void test_huge(size_t tx_frame_max) {
     check(exchange(16322, 20000, 60000, RTL_CSUM_TCP, &offered, &longest) && longest == out_mss,
           "a 16K computer sending its SYN twice: lwIP's segments still fit one frame out");
     g_syn_twice = 0;
+    check(net_huge_verdict() == HUGE_KEEP && net_mtu() == HUGE_MTU, "16K frames arrived: 16K stays (#986)");
+}
+
+/* #986: a 16K computer behind a switch that drops 16K frames. Only the short segments that end
+ * each write get through, past a hole: the adapter falls back to 9000 for the session, the stalled
+ * connection completes once the computer sends smaller segments, and a new connection agrees on
+ * 8960. */
+static void test_huge_dropped(void) {
+    static uint8_t data[1000];
+    const size_t big = 16322, small = sizeof data, total = 3 * (big + small);
+    struct conn c;
+    size_t at = 0, i;
+    uint32_t base;
+    unsigned offered = 0, longest = 0;
+    int k;
+
+    printf("16K packets a switch drops: back to 9000 for the session\n");
+    check(net_huge_verdict() == HUGE_KEEP, "nothing to say before anything arrived");
+    check(open_conn(&c, 16322, total, 0), "a 16K computer connects (its small SYN gets through)");
+    base = c.snd;
+    for (k = 0; k < 3; k++) {
+        c.snd += (uint32_t)big; /* a 16K segment the switch dropped */
+        at += big;
+        for (i = 0; i < small; i++) data[i] = pattern(at + i);
+        pc_send(&c, 0x18, data, small, 0, BAD_NONE, RTL_CSUM_TCP);
+        at += small;
+        pc_pump(&c, 50, NULL);
+        if (k < 2) check(net_huge_verdict() == HUGE_KEEP, "a hole or two: not yet");
+    }
+    check(net_huge_verdict() == HUGE_DROPPED, "16K offered, none arrived, segments past holes: they are dropped on the way");
+    net_huge_fall_back();
+    check(net_mtu() == LARGE_MTU && net_huge_verdict() == HUGE_KEEP, "9000 for the rest of the session, decided once");
+    c.snd = base;
+    at = 0;
+    check(upload(&c, total, 8960, &at, RTL_CSUM_TCP) && finish(&c) && g_job.read == total && !g_job.bad,
+          "the stalled connection completes once the computer sends 8960-byte segments");
+    check(exchange(16322, 90000, 90000, RTL_CSUM_TCP, &offered, &longest) && offered == 8960 && longest <= 8960,
+          "a new connection from the 16K computer agrees on 8960 and works");
 }
 
 int main(int argc, char **argv) {
@@ -503,12 +541,17 @@ int main(int argc, char **argv) {
     pthread_t t;
     const char *mode = argc > 1 ? argv[1] : "";
     int on = !strcmp(mode, "on"), pool = !strcmp(mode, "pool"), huge = !strcmp(mode, "huge"), huge16 = !strcmp(mode, "huge16");
+    int hugedrop = !strcmp(mode, "hugedrop");
 
-    if (!on && !pool && !huge && !huge16 && strcmp(mode, "off")) {
-        fprintf(stderr, "usage: %s off|on|pool|huge|huge16\n", argv[0]);
+    if (!on && !pool && !huge && !huge16 && !hugedrop && strcmp(mode, "off")) {
+        fprintf(stderr, "usage: %s off|on|pool|huge|huge16|hugedrop\n", argv[0]);
         return 2;
     }
     printf("usbnet TCP over a fake link (%s)\n", mode);
+    if (hugedrop) {
+        net_set_mtu(HUGE_MTU, HUGE_FRAME);
+        huge = 1;
+    }
     if (huge || huge16) net_set_mtu(HUGE_MTU, huge ? HUGE_FRAME : 16 * 1024 - 16);
     else net_set_large(on || pool);
     net_set_big_pool(pool || huge || huge16);
@@ -521,7 +564,8 @@ int main(int argc, char **argv) {
     else if (pool) {
         test_pool();
         test_on();
-    } else if (huge || huge16) test_huge(huge ? HUGE_FRAME : 16 * 1024 - 16);
+    } else if (hugedrop) test_huge_dropped();
+    else if (huge || huge16) test_huge(huge ? HUGE_FRAME : 16 * 1024 - 16);
     else test_off();
     if (!pool && !huge && !huge16) check(net_big_buffers() == 0, "no large-frame pool unless asked for");
     printf("%s (%d failed)\n", failures ? "FAILED" : "ok", failures);
