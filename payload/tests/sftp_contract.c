@@ -88,6 +88,7 @@ int main(int argc, char **argv) {
         c.key_pem = key;
         c.key_len = keylen;
     }
+    ssh_cipher_pref = atoi(env("SFTP_CIPHER", "0"));
     t0 = now();
     rc = sftpfs_open(&fs, &c, fp, detail, sizeof detail);
     if (fp[0]) printf("fingerprint %s\n", fp);
