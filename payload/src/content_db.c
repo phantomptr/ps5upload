@@ -1048,6 +1048,61 @@ fail:
     return -1;
 }
 
+/* ── console play time (#1072) ───────────────────────────────────────── */
+
+int content_db_console_play_time(void *ctx,
+                                 int (*cb)(void *ctx, const char *title_id, long long seconds)) {
+    if (!cb) return -1;
+    sqlite3 *db = NULL;
+    if (cdb_open_ro(CONTENT_DB_APP, &db, NULL) != SQLITE_OK || !db) return -1;
+
+    /* Found by shape, never by a guessed name: the tables are named by user id. */
+    char tables[CDB_MAX_ICON_TABLES][96];
+    int nt = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+                           -1, &st, NULL) != SQLITE_OK) {
+        sqlite3_close(db);
+        return -1;
+    }
+    while (nt < CDB_MAX_ICON_TABLES && sqlite3_step(st) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(st, 0);
+        char col[64];
+        if (!name || strlen(name) >= 96 || strchr(name, '"')) continue;
+        if (cdb_has_column(db, name, "titleId", col, sizeof col) &&
+            cdb_has_column(db, name, "playedTimeOnConsole", col, sizeof col))
+            snprintf(tables[nt++], 96, "%s", name);
+    }
+    sqlite3_finalize(st);
+    if (nt == 0) {
+        sqlite3_close(db);
+        return -1;
+    }
+
+    int rows = 0, stop = 0;
+    for (int t = 0; t < nt && !stop; t++) {
+        char sql[256];
+        snprintf(sql, sizeof sql,
+                 "SELECT titleId, playedTimeOnConsole FROM \"%s\" WHERE playedTimeOnConsole > 0",
+                 tables[t]);
+        st = NULL;
+        if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) continue;
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *tid = (const char *)sqlite3_column_text(st, 0);
+            long long secs = sqlite3_column_int64(st, 1);
+            if (!tid || !cdb_valid_title_id(tid) || secs <= 0) continue;
+            rows++;
+            if (cb(ctx, tid, secs) != 0) {
+                stop = 1;
+                break;
+            }
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return rows;
+}
+
 int content_db_hidden_json(char *buf, size_t cap, size_t *written) {
     if (!buf || cap < 64) return -1;
     sqlite3 *db = NULL;

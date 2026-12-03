@@ -10611,6 +10611,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "noconsole_play_title": "추가된 PS5 없음",
 "noconsole_play_body": "친구의 플레이 룸에 참가하거나 관전하기: PS5가 필요 없습니다. 내 PS5로 플레이하거나 방을 호스트하려면 먼저 PS5를 추가하세요.",
 "noconsole_find_room": "방 찾기",
+"fs_copy_here_from_server": "{name}에서 여기로 복사…",
 };
 
 export default ko;

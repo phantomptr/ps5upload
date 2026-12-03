@@ -82,11 +82,24 @@ static void make_app_db(const char *path) {
                     " ('CUSA00900', 101, 'Bloodborne'),"
                     " ('PPSA01650', 102, 'Astro''s Playroom'),"
                     " ('NPXS40000', 103, 'Media Gallery');");
+    /* The console's own running totals, per user (#1072): Bloodborne played by both users,
+     * Astro's Playroom only in app.db (its sessions are older than the log keeps). */
+    exec_or_die(db, "CREATE TABLE tbl_iconinfo_1000000 ("
+                    "  titleId TEXT, visible INTEGER, playedTimeOnConsole INT);");
+    exec_or_die(db, "CREATE TABLE tbl_iconinfo_1000001 ("
+                    "  titleId TEXT, visible INTEGER, playedTimeOnConsole INT);");
+    exec_or_die(db, "INSERT INTO tbl_iconinfo_1000000 VALUES"
+                    " ('CUSA00900', 1, 7000),"
+                    " ('PPSA01650', 1, 300),"
+                    " ('NPXS40000', 1, NULL);");
+    exec_or_die(db, "INSERT INTO tbl_iconinfo_1000001 VALUES"
+                    " ('CUSA00900', 1, 2000);");
     sqlite3_close(db);
 }
 
 /* The system logger keeps one JSON document per session in a TEXT
- * column, newest rowid last. totalFgTime is cumulative, not per-session. */
+ * column, newest rowid last. totalFgTime is that session's foreground time
+ * (a 13.60 console's rows for one title read 21, 1190, 170 in date order). */
 static void make_sl2_db(const char *path) {
     unlink(path);
     sqlite3 *db = NULL;
@@ -99,7 +112,11 @@ static void make_sl2_db(const char *path) {
         " ('ApplicationSessionEndBi','{\"appTitleId\":\"CUSA00900\","
         "\"totalFgTime\":3600}'),"
         " ('ApplicationSessionEndBi','{\"appTitleId\":\"CUSA99999\","
-        "\"totalFgTime\":60}');");
+        "\"totalFgTime\":60}'),"
+        " ('ApplicationSessionEndBi','{\"appTitleId\":\"CUSA99999\","
+        "\"totalFgTime\":1190}'),"
+        " ('ApplicationSessionEndBi','{\"appTitleId\":\"CUSA99999\","
+        "\"totalFgTime\":170}');");
     sqlite3_close(db);
 }
 
@@ -196,10 +213,14 @@ int main(void) {
     assert(activity_db_query_json("play_time", buf, sizeof(buf), &written) == 0);
     check(strstr(buf, "\"name\":\"Bloodborne\"") != NULL,
           "joins the app.db name onto a play-time row");
-    check(strstr(buf, "\"total_seconds\":3600") != NULL,
-          "keeps the newest cumulative total, not the older one");
-    check(strstr(buf, "CUSA99999") != NULL,
-          "a logged title missing from app.db is still listed");
+    check(strstr(buf, "\"title_id\":\"CUSA00900\",\"total_seconds\":9000") != NULL,
+          "uses the console's own total, summed over its users (#1072)");
+    check(strstr(buf, "\"title_id\":\"CUSA99999\",\"total_seconds\":1420") != NULL,
+          "a title app.db keeps no total for adds up all its sessions, not just the newest");
+    check(strstr(buf, "\"title_id\":\"PPSA01650\",\"total_seconds\":300") != NULL,
+          "a title with a console total but no logged session is listed");
+    check(strstr(buf, "NPXS40000") == NULL, "a title with no time anywhere is not listed");
+    check(strstr(buf, "\"source\":\"app_db\"") != NULL, "says the totals came from app.db");
 
     /* ── 4. recently played did not regress ─────────────────────────── */
     printf("recently played\n");

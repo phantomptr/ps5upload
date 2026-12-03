@@ -11200,6 +11200,7 @@ tv_stay: "Stay",
 "noconsole_play_title": "No PS5 added",
 "noconsole_play_body": "Join a friend's Play Room or watch one: no PS5 needed. Playing your own PS5 or hosting a room needs one added first.",
 "noconsole_find_room": "Find a room",
+"fs_copy_here_from_server": "Copy here from {name}…",
 };
 
 export default en;

@@ -10872,6 +10872,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "noconsole_play_title": "هیچ PS5ای اضافه نشده",
 "noconsole_play_body": "به اتاق بازی یک دوست بپیوندید یا آن را تماشا کنید: نیازی به PS5 نیست. برای بازی با PS5 خودتان یا میزبانی یک اتاق، ابتدا یکی اضافه کنید.",
 "noconsole_find_room": "پیدا کردن اتاق",
+"fs_copy_here_from_server": "کپی به اینجا از {name}…",
 };
 
 export default fa;

@@ -10608,6 +10608,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "noconsole_play_title": "Keine PS5 hinzugefügt",
 "noconsole_play_body": "Tritt dem Spieleraum eines Freundes bei oder schau zu: Dafür brauchst du keine PS5. Um deine eigene PS5 zu spielen oder einen Raum zu eröffnen, füge zuerst eine hinzu.",
 "noconsole_find_room": "Raum finden",
+"fs_copy_here_from_server": "Von {name} hierher kopieren…",
 };
 
 export default de;

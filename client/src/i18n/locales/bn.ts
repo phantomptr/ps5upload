@@ -10594,6 +10594,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "noconsole_play_title": "কোনো PS5 যোগ করা হয়নি",
 "noconsole_play_body": "বন্ধুর প্লে রুম-এ যোগ দিন বা দেখুন: PS5 লাগবে না। নিজের PS5 খেলতে বা রুম হোস্ট করতে আগে একটি যোগ করতে হবে।",
 "noconsole_find_room": "একটি রুম খুঁজুন",
+"fs_copy_here_from_server": "{name} থেকে এখানে কপি করুন…",
 };
 
 export default bn;

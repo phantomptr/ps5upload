@@ -3481,6 +3481,15 @@ export default function FileSystemScreen() {
    *  button offers (BrowseButton), in the same order. The app reads this device; the web UI the
    *  server or the device the browser runs on. Files can come from a saved server too. */
   const app = isTauriEnv();
+  /** Pick a file on a saved server and copy it into the open folder on the PS5. */
+  const copyFromServer = (connectionId: string) =>
+    void pickPath({
+      mode: "file",
+      title: tr("fs_add_files_dialog_title", undefined, "Pick files to copy onto the PS5"),
+      source: { connectionId },
+    }).then((p) => {
+      if (typeof p === "string") void addPicked([p], "file");
+    });
   const addSources: Record<"file" | "folder", RowMenuItem[]> = {
     file: [
       ...(app
@@ -3494,14 +3503,7 @@ export default function FileSystemScreen() {
       ...savedServers.map((c) => ({
         icon: Network,
         label: c.name,
-        run: () =>
-          void pickPath({
-            mode: "file",
-            title: tr("fs_add_files_dialog_title", undefined, "Pick files to copy onto the PS5"),
-            source: { connectionId: c.id },
-          }).then((p) => {
-            if (typeof p === "string") void addPicked([p], "file");
-          }),
+        run: () => copyFromServer(c.id),
       })),
     ],
     folder: [
@@ -3586,6 +3588,15 @@ export default function FileSystemScreen() {
           run: () => void ejectUsb(v.path),
           disabled: ejectingPath !== null,
         })),
+      // Saved servers (Shared Folders): pick a file there and it is copied into the folder open
+      // here, the same as Add files › the server (#1068).
+      ...savedServers.map((c, i) => ({
+        icon: Network,
+        label: tr("fs_copy_here_from_server", { name: c.name }, `Copy here from ${c.name}…`),
+        run: () => copyFromServer(c.id),
+        disabled: addBusy,
+        separator: i === 0,
+      })),
     ],
     "add-file": addSources.file,
     "add-folder": addSources.folder,
@@ -4388,7 +4399,7 @@ export default function FileSystemScreen() {
                 searchLabel={tr("search", undefined, "Search")}
                 onSearch={runToolbarSearch}
                 driveIcon={
-                  volumes?.length || meshDrives.length
+                  volumes?.length || meshDrives.length || savedServers.length
                     ? currentVolumePath?.startsWith("/mnt/usb") || currentVolumePath?.startsWith("/mnt/ext")
                       ? Usb
                       : HardDrive

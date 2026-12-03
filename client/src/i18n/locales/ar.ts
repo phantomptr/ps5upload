@@ -10594,6 +10594,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "noconsole_play_title": "لم تتم إضافة PS5",
 "noconsole_play_body": "انضم إلى غرفة لعب صديق أو شاهدها: لا حاجة إلى PS5. اللعب على PS5 الخاص بك أو استضافة غرفة يتطلب إضافة جهاز أولاً.",
 "noconsole_find_room": "ابحث عن غرفة",
+"fs_copy_here_from_server": "انسخ إلى هنا من {name}…",
 };
 
 export default ar;

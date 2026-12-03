@@ -10608,6 +10608,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "noconsole_play_title": "कोई PS5 नहीं जोड़ा गया",
 "noconsole_play_body": "किसी दोस्त के प्ले रूम से जुड़ें या उसे देखें: PS5 की ज़रूरत नहीं। अपना PS5 खेलने या रूम होस्ट करने के लिए पहले एक जोड़ें।",
 "noconsole_find_room": "रूम ढूँढें",
+"fs_copy_here_from_server": "{name} से यहाँ कॉपी करें…",
 };
 
 export default hi;

@@ -10601,6 +10601,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "noconsole_play_title": "PS5 eklenmedi",
 "noconsole_play_body": "Bir arkadaşının Oyun Odası'na katıl ya da izle: PS5 gerekmez. Kendi PS5'ini oynamak ya da oda açmak için önce bir PS5 ekle.",
 "noconsole_find_room": "Oda bul",
+"fs_copy_here_from_server": "{name} konumundan buraya kopyala…",
 };
 
 export default tr;
