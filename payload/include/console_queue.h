@@ -159,6 +159,11 @@ int cq_serialize(char *out, size_t cap);
  * (header comment). How many items were read, -1 when the text is not a queue file. */
 int cq_deserialize(const char *text, size_t n, int64_t now);
 
+/* `path` is the queue's own staged copy: `prefix` (a folder and a name start, "/dir/queue-")
+ * followed by the rest of ONE name (no '/', so no "..": a dest from the page or a tampered queue
+ * file cannot point the clean-up's unlink anywhere else). 1 yes, 0 no. */
+int cq_own_stage(const char *path, const char *prefix);
+
 /* Tests only. */
 void cq_reset(void);
 

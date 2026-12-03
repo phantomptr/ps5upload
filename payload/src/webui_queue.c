@@ -211,8 +211,7 @@ static int extract_stage(const cq_item_t *it, char *out, size_t cap) {
 /* The staging copy of a package (or an archive) from a share is ours to remove when the install (or
  * the unpacking) never got it, or did not finish with it. */
 static void drop_stage(const cq_item_t *it) {
-    if (it->kind == CQ_INSTALL && !strncmp(it->dest, WEBUI_PKG_STAGE_DIR "/" STAGE_PREFIX, sizeof WEBUI_PKG_STAGE_DIR + sizeof STAGE_PREFIX - 1))
-        (void)unlink(it->dest);
+    if (it->kind == CQ_INSTALL && cq_own_stage(it->dest, WEBUI_PKG_STAGE_DIR "/" STAGE_PREFIX)) (void)unlink(it->dest);
     if (it->kind == CQ_EXTRACT && !strncmp(it->src, "smb://", 6)) {
         char stage[CQ_PATH_MAX];
         if (extract_stage(it, stage, sizeof stage) == 0) (void)unlink(stage);
