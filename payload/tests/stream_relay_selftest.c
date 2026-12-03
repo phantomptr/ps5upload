@@ -391,6 +391,35 @@ static void stop_relay(const started_t *st, char *out, size_t cap) {
     call(body, out, cap);
 }
 
+static long long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Waits until the relay's status shows `section`.`key` at least `lo` and at most `hi` (60 s at
+ * most, by the clock: a throttled runner stretches every nap); 1 when it did. Tests wait on what the
+ * relay reports, not on a fixed nap: a slow (sanitized, loaded) runner can take longer than any nap
+ * to dial a lane in, and with no lane for the grace (200 ms here) the relay rightly fetches over its
+ * fallback instead, so the lanes carry nothing. */
+static int wait_status(const started_t *st, const char *section, const char *key, uint64_t lo, uint64_t hi) {
+    char out[8192];
+    long long until = mono_ms() + 60000;
+    for (;;) {
+        uint64_t v;
+        status_of(st, out, sizeof out);
+        v = jnum(out, section, key);
+        if (v != UINT64_MAX && v >= lo && v <= hi) return 1;
+        if (mono_ms() >= until) return 0;
+        nap(2);
+    }
+}
+
+/* The lanes dialed in are all live, so the fallback cannot start while the test reads. */
+static void lanes_live(const started_t *st, int n) {
+    CHECK(wait_status(st, "lanes", "live", (uint64_t)n, UINT64_MAX - 1), "%d lane(s) came up", n);
+}
+
 static lane_t lane_for(const started_t *st, uint64_t size) {
     lane_t l;
     memset(&l, 0, sizeof l);
@@ -451,7 +480,7 @@ static void test_ranges(void) {
     l2 = lane_for(&st, size);
     lane_go(&l1, &t1);
     lane_go(&l2, &t2);
-    nap(100);
+    lanes_live(&st, 2);
     code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
     CHECK(code == 200 && got == size && bad == 0, "whole file: %d %" PRIu64 " bad %" PRIu64, code, got, bad);
     code = get_range(st.http_port, st.url_path, SRELAY_CHUNK - 10, 3 * SRELAY_CHUNK + 10, &bad, &got);
@@ -533,7 +562,7 @@ static void test_concurrency(void) {
         l[i].delay_ms = 2;
         lane_go(&l[i], &lt[i]);
     }
-    nap(100);
+    lanes_live(&st, 4);
     for (int i = 0; i < 8; i++) {
         memset(&rd[i], 0, sizeof rd[i]);
         rd[i].port = st.http_port;
@@ -572,23 +601,28 @@ static void test_cache_bound(void) {
         l[i] = lane_for(&st, size);
         lane_go(&l[i], &lt[i]);
     }
-    nap(100);
-    /* the installer's way: in pieces, front to back */
+    lanes_live(&st, 3);
+    /* the installer's way: in pieces, front to back. Like the installer, it works on each piece
+     * before the next: it waits until the read-ahead the piece started (at least the next 7 chunks)
+     * has all come in, so a slow runner's chunks still on their way do not count as misses. */
     for (uint64_t off = 0; off < size; off += 4 * SRELAY_CHUNK) {
         code = get_range(st.http_port, st.url_path, off, off + 4 * SRELAY_CHUNK - 1, &bad, &got);
         CHECK(code == 206 && bad == 0 && got == 4 * SRELAY_CHUNK, "piece at %" PRIu64 ": %d", off, code);
+        CHECK(wait_status(&st, "cache", "pending", 0, 0), "read-ahead past %" PRIu64 " came in", off);
     }
     status_of(&st, out, sizeof out);
     CHECK(jnum(out, "cache", "slots") == 16 && jnum(out, "cache", "mb") == 16, "16 MB of cache: %s", out);
     CHECK(jnum(out, "cache", "readahead") == 8, "read-ahead leaves room for what is served: %" PRIu64,
           jnum(out, "cache", "readahead"));
     CHECK(jnum(out, "cache", "depth") <= 8, "prefetch depth bounded");
-    for (int i = 0; i < 3; i++) fetched += l[i].bytes;
-    CHECK(fetched >= size && fetched <= size + 8 * SRELAY_CHUNK, "each chunk fetched about once: %" PRIu64, fetched);
+    CHECK(jnum(out, "fallback", "bytes") == 0, "the lanes carried it all: %s", out);
     CHECK(jnum(out, "cache", "evicted_unread") == 0, "read-ahead was never thrown away unread");
     CHECK(jnum(out, "cache", "hits") > jnum(out, "cache", "misses"), "read-ahead turned misses into hits: %s", out);
     stop_relay(&st, out, sizeof out);
     for (int i = 0; i < 3; i++) pthread_join(lt[i], NULL);
+    /* counted once the lanes are done: a lane adds its bytes after the relay already has them */
+    for (int i = 0; i < 3; i++) fetched += l[i].bytes;
+    CHECK(fetched >= size && fetched <= size + 8 * SRELAY_CHUNK, "each chunk fetched about once: %" PRIu64, fetched);
     /* the clamp */
     CHECK(start_relay(size, ",\"cache_mb\":4096", &st) == 0, "start big");
     status_of(&st, out, sizeof out);
@@ -615,7 +649,7 @@ static void test_tail_first_readahead(void) {
         l[i].delay_ms = 1;
         lane_go(&l[i], &lt[i]);
     }
-    nap(100);
+    lanes_live(&st, 2);
     code = get_range(st.http_port, st.url_path, size - 65536, size - 1, &bad, &got);
     CHECK(code == 206 && bad == 0 && got == 65536, "tail: %d", code);
     for (uint64_t off = 0; off < size; off += 256 * 1024) {
@@ -655,7 +689,7 @@ static void test_lane_pipelining(void) {
     l = lane_for(&st, size);
     l.delay_ms = 3;
     lane_go(&l, &t);
-    nap(100);
+    lanes_live(&st, 1);
     code = get_range(st.http_port, st.url_path, 0, size - 1, &bad, &got);
     CHECK(code == 206 && bad == 0 && got == size, "whole package through one lane: %d, %" PRIu64 " bad", code, bad);
     status_of(&st, out, sizeof out);
@@ -678,7 +712,7 @@ static void test_lane_drop_fallback(void) {
     l = lane_for(&st, size);
     l.drop_after = 5;
     lane_go(&l, &t);
-    nap(100);
+    lanes_live(&st, 1);
     code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
     CHECK(code == 200 && got == size && bad == 0, "the whole package although the lane dropped: %d %" PRIu64 " bad %" PRIu64,
           code, got, bad);
@@ -691,10 +725,15 @@ static void test_lane_drop_fallback(void) {
     /* the lane comes back: the fallback gives way */
     l = lane_for(&st, size);
     lane_go(&l, &t);
-    nap(400);
+    lanes_live(&st, 1);
     code = get_range(st.http_port, st.url_path, 0, 2 * SRELAY_CHUNK - 1, &bad, &got);
     CHECK(code == 206 && bad == 0, "after the lane is back: %d", code);
-    status_of(&st, out, sizeof out);
+    /* the relay's manager turns the fallback off on its next tick */
+    for (long long until = mono_ms() + 60000; mono_ms() < until;) {
+        status_of(&st, out, sizeof out);
+        if (strstr(out, "\"fallback\":{\"active\":false")) break;
+        nap(5);
+    }
     CHECK(strstr(out, "\"fallback\":{\"active\":false") != NULL, "fallback off once a lane is back: %s", out);
     stop_relay(&st, out, sizeof out);
     pthread_join(t, NULL);
@@ -745,7 +784,7 @@ static void test_truncated(void) {
     /* Lane a is the only lane until it has cut an answer short; only then does b come to carry the rest.
      * With both up from the start, the relay may give every request to b, and nothing is cut short. */
     lane_go(&a, &ta);
-    nap(100);
+    lanes_live(&st, 1);
     {
         getter_t g = {st.http_port, st.url_path, 0, UINT64_MAX, 0, 0, 0};
         pthread_t tg;
@@ -798,7 +837,7 @@ static void test_lane_only(void) {
     l = lane_for(&st, size);
     l.drop_after = 2;
     lane_go(&l, &t);
-    nap(100);
+    lanes_live(&st, 1);
     memset(&w, 0, sizeof w);
     w.port = st.http_port;
     w.path = st.url_path;
@@ -815,6 +854,57 @@ static void test_lane_only(void) {
     CHECK(jnum(out, "lanes", "drops") == 1 && jnum(out, "lanes", "ever") == 2, "one drop, two lanes: %s", out);
     stop_relay(&st, out, sizeof out);
     pthread_join(t2, NULL);
+}
+
+/* A lane's thread reads what the listener hands it the moment it starts. Until 13.0.23 the listener
+ * filled that in only after starting the thread, so a lane that dialed in could get a thread with no
+ * relay and no socket, and the listener then wrote into memory the thread had freed (ASan: a
+ * heap-use-after-free in lane_listener, 1 in 50 loaded runs). Many lanes dialing in at once, each
+ * saying hello and leaving, give the race many chances; ASan stops the test if it happens. */
+typedef struct {
+    const started_t *st;
+    int dials, acked;
+} dialer_t;
+
+static void *dialer_main(void *arg) {
+    dialer_t *d = arg;
+    for (int i = 0; i < d->dials; i++) {
+        uint8_t h[32], ack[8];
+        int fd = dial(d->st->lane_port);
+        if (fd < 0) continue;
+        memset(h, 0, sizeof h);
+        memcpy(h, "SRL1", 4);
+        srelay_put_le32(h + 4, 1);
+        memcpy(h + 8, d->st->token, 16);
+        if (!send_all(fd, h, sizeof h) && !recv_all(fd, ack, sizeof ack) && !memcmp(ack, "SRLA", 4)) d->acked++;
+        close(fd);
+    }
+    return NULL;
+}
+
+static void test_lane_dial_storm(void) {
+    const uint64_t size = 4 * 1024 * 1024;
+    started_t st;
+    dialer_t d[4];
+    pthread_t t[4];
+    char out[8192];
+    int acked = 0;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"policy\":\"lane\"", &st) == 0, "start");
+    for (int i = 0; i < 4; i++) {
+        d[i].st = &st;
+        d[i].dials = 150;
+        d[i].acked = 0;
+        pthread_create(&t[i], NULL, dialer_main, &d[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        pthread_join(t[i], NULL);
+        acked += d[i].acked;
+    }
+    CHECK(acked == 600, "every lane that dialed in was answered: %d of 600", acked);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "lanes", "ever") >= 1, "lanes were taken: %s", out);
+    stop_relay(&st, out, sizeof out);
 }
 
 static void test_refusals(void) {
@@ -848,7 +938,10 @@ int main(void) {
     pthread_t ot;
     signal(SIGPIPE, SIG_IGN);
     stream_relay_test_ports(0, 0);
-    stream_relay_test_timing(20000, 200, 3000);
+    /* A lane gets the relay's own 10 s for one answer: no test stalls a lane (drops and cut-short
+     * answers close the socket), and a slow (sanitized, background-QoS) runner's fake engine took
+     * over 3 s for a pipelined 1 MB answer, so the relay dropped a lane that was only slow. */
+    stream_relay_test_timing(20000, 200, 10000);
     g_origin_fd = listen_any(&g_origin_port);
     if (g_origin_fd < 0) {
         fprintf(stderr, "no loopback listener\n");
@@ -870,6 +963,7 @@ int main(void) {
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},
             {"lane-only policy", test_lane_only},
+            {"many lanes dialing in at once", test_lane_dial_storm},
             {"refusals", test_refusals},
         };
         for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
