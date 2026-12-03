@@ -1392,6 +1392,40 @@ pub struct InstallRequest {
     pub category: Option<String>,
     #[serde(default)]
     pub options: InstallOptions,
+    /// For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the
+    /// link and serves it to the console); `direct` or none, the console is given the link first.
+    /// It used to be dropped unread, so a request that asked to stream gave the console the link.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// A link asked for in `stream` mode goes through this engine, whatever `options` says.
+fn apply_link_mode(req: &mut InstallRequest) {
+    if matches!(req.source, Source::Url(_))
+        && req
+            .mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("stream"))
+    {
+        req.options.proxy_link = true;
+    }
+}
+
+/// Whether a refusal of a link the console was given to fetch itself is retried through this
+/// engine's proxy: the staged-route refusals, and a network error (it could not reach or speak to
+/// the link's server: an https release download answered 0x80431073 on FW 13.60).
+fn link_refusal_proxied(code: u32) -> bool {
+    STAGED_ROUTE_REFUSALS.contains(&code) || is_network_class(code)
+}
+
+/// What the user is told when this engine could not set up the stream of a link: when it could not
+/// read the package there, it says so, rather than the console being handed a link to nothing.
+fn link_serve_failure_message(e: &ServeFailure) -> String {
+    if e.reason == Some(FailReason::SourceGone) {
+        format!("Couldn't read the package from the link: {}", e.message)
+    } else {
+        e.message.clone()
+    }
 }
 
 /// Where the install history log lives: `<data>/install-history/`
@@ -1637,6 +1671,7 @@ async fn ended_by_stop(
 /// is: every wait goes through `unless_stopped` or checks the flag, and `ended_by_stop` follows.
 async fn run_install(state: PkgInstallStateHandle, job: String, mut req: InstallRequest) {
     let started = std::time::Instant::now();
+    apply_link_mode(&mut req);
     let tag = correlation_tag(&job);
     let ip = console_id(&req.ps5_addr);
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&req.ps5_addr);
@@ -2127,9 +2162,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 // refusal was the daemon's own call, fixed in 1.3.9). This
                 // engine's link proxy is the second try either way.
                 match &r {
-                    Ok(ic::InstallReply::Sony { code, .. })
-                        if STAGED_ROUTE_REFUSALS.contains(code) =>
-                    {
+                    Ok(ic::InstallReply::Sony { code, .. }) if link_refusal_proxied(*code) => {
                         if proxied {
                             crate::log_at!(
                                 Info,
@@ -2140,6 +2173,18 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                             crate::log_at!(Info, "install", 
                                 "{tag}: the console refused the link (0x{code:08X}); proxying it through this engine instead"
                             );
+                            // A network refusal stays with Sony's library for the life of the
+                            // daemon: the proxy's link would fail the same way (see recycle_daemon).
+                            if is_network_class(*code) {
+                                recycle_daemon(&ip).await;
+                                let (i, e) = (ip.clone(), elf.clone());
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let lock = crate::elfldr_guard::loader_lock(&i);
+                                    let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                    ic::ensure(&i, e.as_deref(), false)
+                                })
+                                .await;
+                            }
                         }
                         // As for the console's own copy above: this engine's proxy is no use to a
                         // console that cannot reach it.
@@ -2179,7 +2224,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                                 // failure is the answer, not a made-up refusal code.
                                 if proxied {
                                     serve_failure = e.reason;
-                                    (Err(e.message), None, was_short)
+                                    (Err(link_serve_failure_message(&e)), None, was_short)
                                 } else {
                                     (r, None, was_short)
                                 }
@@ -3206,7 +3251,7 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
 }
 
 #[cfg(test)]
-mod certainly_a_game_tests {
+pub(crate) mod certainly_a_game_tests {
     #[test]
     fn only_a_known_game_category_is_a_game() {
         assert!(super::certainly_a_game("gd"));
@@ -3235,7 +3280,11 @@ mod certainly_a_game_tests {
         )
     }
 
-    fn ps5_pkg_with_id(content_type: u32, content_flags: u32, content_id: &str) -> Vec<u8> {
+    pub(crate) fn ps5_pkg_with_id(
+        content_type: u32,
+        content_flags: u32,
+        content_id: &str,
+    ) -> Vec<u8> {
         let base = 0x1000usize;
         let mut pkg = vec![0u8; base + 0x100];
         pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
@@ -3705,7 +3754,85 @@ mod tests {
             package_app_ver: None,
             category: None,
             options: InstallOptions::default(),
+            mode: None,
         }
+    }
+
+    /// The request from the PS5Upload Play update report: a release link in `stream` mode. The
+    /// mode was dropped unread, so the console was handed the https link to fetch itself and
+    /// refused it (0x80431073) without this engine ever serving a byte.
+    #[test]
+    fn a_link_in_stream_mode_goes_through_this_engine() {
+        let mut req: InstallRequest = serde_json::from_str(
+            r#"{"addr":"192.168.86.99","source":{"url":"https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg"},"mode":"stream","display_name":"PS5Upload Play 13.0.21"}"#,
+        )
+        .expect("parse");
+        assert!(!req.options.proxy_link);
+        apply_link_mode(&mut req);
+        assert!(req.options.proxy_link, "stream mode proxies the link");
+
+        let mut direct = bare_req(Source::Url("https://h/x.pkg".into()));
+        direct.mode = Some("direct".into());
+        apply_link_mode(&mut direct);
+        assert!(
+            !direct.options.proxy_link,
+            "direct mode gives the console the link"
+        );
+
+        // A mode means nothing for a file that already streams.
+        let mut file = bare_req(Source::HostFile("/tmp/x.pkg".into()));
+        file.mode = Some("stream".into());
+        apply_link_mode(&mut file);
+        assert!(!file.options.proxy_link);
+    }
+
+    /// A link the console could not fetch itself (a network error before it read a byte) is
+    /// retried through this engine, as the staged-route refusals already were.
+    #[test]
+    fn a_network_refusal_of_a_link_falls_back_to_this_engines_proxy() {
+        assert!(
+            link_refusal_proxied(0x8043_1073),
+            "the Play update's refusal"
+        );
+        assert!(link_refusal_proxied(0x8043_1084));
+        for code in STAGED_ROUTE_REFUSALS {
+            assert!(link_refusal_proxied(*code));
+        }
+        // A verdict on the package itself is not a reason to fetch it again.
+        assert!(!link_refusal_proxied(0x80A3_0010));
+        assert!(!link_refusal_proxied(0));
+    }
+
+    /// When this engine cannot read the package behind a link, the install ends saying so, and
+    /// the console is never handed a link: the session fails before any URL exists.
+    #[tokio::test]
+    async fn a_link_whose_package_cannot_be_read_fails_with_a_clear_message() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let url = format!("http://127.0.0.1:{port}/PS5Upload-Play.pkg");
+        let state = std::sync::Arc::new(crate::pkg_install::PkgInstallState::default());
+        let job = state.jobs.begin("10.0.0.9").unwrap();
+        let mut req = bare_req(Source::Url(url.clone()));
+        req.ps5_addr = "10.0.0.9".into();
+        req.options.proxy_link = true;
+        let failure = match serve_session_unless_stopped(&state, &job, &req, &url, None).await {
+            Ok((sid, purl)) => panic!("no session may be made: {sid} {purl}"),
+            Err(e) => e,
+        };
+        assert_eq!(failure.reason, Some(FailReason::SourceGone));
+        let message = link_serve_failure_message(&failure);
+        assert!(
+            message.starts_with("Couldn't read the package from the link: "),
+            "{message}"
+        );
+        assert!(state.sessions.lock().unwrap().is_empty(), "no session left");
+
+        let busy = ServeFailure {
+            reason: Some(FailReason::Busy),
+            message: "already running".into(),
+        };
+        assert_eq!(link_serve_failure_message(&busy), "already running");
     }
 
     #[test]

@@ -173,3 +173,31 @@ export const playAppInstallApi = {
     }),
   open: (addr: string) => call("/api/play/app/open", { addr }),
 };
+
+/** What one link install answered: the parts of the install queue's result the update reads. */
+export interface PkgUpdateResult {
+  ok: boolean;
+  message?: string;
+  /** The PS5 could not reach this computer: a downloaded copy would not reach it either. */
+  streamUnreachable?: boolean;
+}
+
+/**
+ * Update an install made from the app's package with the release's package. Streamed through this
+ * computer first; when that fails, the computer downloads the package and installs the downloaded
+ * file, which needs nothing from the link once the download is done.
+ */
+export async function updatePlayAppFromPkg(
+  installUrl: (
+    url: string,
+    opts: { mode: "stream" | "download"; displayName: string; existing?: "replace" },
+  ) => Promise<PkgUpdateResult>,
+  url: string,
+  displayName: string,
+): Promise<PkgUpdateResult & { downloaded: boolean }> {
+  const streamed = await installUrl(url, { mode: "stream", displayName });
+  if (streamed.ok || streamed.streamUnreachable) return { ...streamed, downloaded: false };
+  // A file left by an earlier try of this download is replaced, not asked about.
+  const downloaded = await installUrl(url, { mode: "download", displayName, existing: "replace" });
+  return { ...downloaded, downloaded: true };
+}

@@ -658,6 +658,19 @@ fn build_agent_guarded(
     build_agent_with(parallelism, insecure_tls, refused, false)
 }
 
+/// How many redirects a link fetch follows before it gives up.
+pub(crate) const LINK_MAX_REDIRECTS: u32 = 10;
+
+/// The probe's words for a fetch that did not get an answer.
+fn unreachable_message(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::TooManyRedirects => format!(
+            "the link redirects more than {LINK_MAX_REDIRECTS} times without reaching a file"
+        ),
+        e => format!("could not reach the package URL: {e}"),
+    }
+}
+
 fn build_agent_with(
     parallelism: usize,
     insecure_tls: bool,
@@ -692,6 +705,9 @@ fn build_agent_with(
         // so it was retried four times in a second and then failed the whole
         // install, instead of waiting the moment the host asked for.
         .http_status_as_error(false)
+        // A release download is a redirect to a signed, short-lived storage URL (GitHub sends
+        // one of ~1000 characters): every request follows it, ranges and all, and a loop ends.
+        .max_redirects(LINK_MAX_REDIRECTS)
         .max_idle_connections_per_host(keep)
         .max_idle_connections(keep.saturating_mul(2).max(10))
         .build();
@@ -769,7 +785,7 @@ impl RemoteSource {
             .header("User-Agent", "ps5upload")
             .header("Range", "bytes=0-0")
             .call()
-            .map_err(|e| format!("could not reach the package URL: {e}"))?;
+            .map_err(|e| unreachable_message(&e))?;
         let round_trip = probe_started.elapsed();
         let final_url = {
             use ureq::ResponseExt;
@@ -2618,6 +2634,112 @@ pub(crate) mod origin_tests {
         // No PS5UPLOAD_ALLOW_IP in a test run: a link to this computer works, as it must for the
         // desktop app and for every test here that serves from loopback.
         assert!(!links_are_guarded());
+    }
+
+    /// An origin that answers every request with a redirect to `location(asked path)`, counting
+    /// them. One request per connection.
+    fn spawn_redirector(
+        location: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let location = Arc::new(location);
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut stream) = conn else { break };
+                let (counter, location) = (counter.clone(), location.clone());
+                std::thread::spawn(move || {
+                    let Ok(peer) = stream.try_clone() else { return };
+                    let mut reader = BufReader::new(peer);
+                    let mut first = String::new();
+                    if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                            break;
+                        }
+                    }
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\
+                         Connection: close\r\n\r\n",
+                        location(&path)
+                    );
+                });
+            }
+        });
+        (addr, hits)
+    }
+
+    /// What a release download does: the link answers 302 with a signed storage URL of about a
+    /// thousand characters, and only that URL serves the bytes. The probe, every range read and
+    /// the package header all go through it (the Range header survives the hop). The console is
+    /// never shown that URL: it is far over the 127 bytes its installer takes.
+    #[test]
+    fn a_link_that_redirects_to_a_long_signed_url_is_read_through_the_redirect() {
+        let mut data = crate::install::certainly_a_game_tests::ps5_pkg_with_id(
+            1,
+            0,
+            "UP9000-FAKE99261_00-PS5UPLOADPLAY000",
+        );
+        data.resize(256 * 1024, 0xA5);
+        let origin = spawn_origin(data.clone(), 0, false);
+        let signed = format!(
+            "http://{}/production-release-asset/1131512003/06ba9cd5?sp=r&sig={}&\
+             response-content-disposition=attachment%3B%20filename%3DPS5Upload-Play.pkg",
+            origin.addr,
+            "A".repeat(900)
+        );
+        assert!(signed.len() > 900);
+        let target = signed.clone();
+        let (link, hops) = spawn_redirector(move |_| target.clone());
+        let url = format!("http://{link}/releases/download/v13.0.21/PS5Upload-Play.pkg");
+
+        let probe = RemoteSource::probe_with_options(&url, false).expect("probe follows the 302");
+        assert_eq!(probe.total_size, data.len() as u64);
+        assert!(probe.ranges);
+        let source = RemoteSource::new_with_options(url, probe.total_size, false);
+        let at = 200_000usize;
+        assert_eq!(
+            source
+                .read_range(at as u64, at as u64 + 99)
+                .expect("a range read on the final URL"),
+            &data[at..at + 100],
+            "the Range header must reach the final URL"
+        );
+        let head = ps5upload_pkg::metadata_from_reader(|off, len| {
+            if len == 0 {
+                return Some(Vec::new());
+            }
+            source.read_range(off, off + len - 1).ok()
+        })
+        .expect("the header reads through the redirect");
+        assert_eq!(head.content_id, "UP9000-FAKE99261_00-PS5UPLOADPLAY000");
+        assert!(
+            hops.load(Ordering::SeqCst) >= 2,
+            "every request went through the link"
+        );
+    }
+
+    /// A link that redirects to itself ends with a clear answer, not a hang.
+    #[test]
+    fn a_redirect_loop_ends_with_a_clear_error() {
+        let me = Arc::new(std::sync::OnceLock::<std::net::SocketAddr>::new());
+        let at = me.clone();
+        let (link, hops) =
+            spawn_redirector(move |path| format!("http://{}{path}x", at.get().expect("set")));
+        me.set(link).unwrap();
+        let err = RemoteSource::probe_with_options(&format!("http://{link}/a.pkg"), false)
+            .expect_err("a loop is refused");
+        assert!(err.contains("redirects more than"), "{err}");
+        let n = hops.load(Ordering::SeqCst) as u32;
+        assert!(n <= LINK_MAX_REDIRECTS + 1, "capped, followed {n}");
     }
 
     /// Deterministic, position-dependent body: every byte encodes its own
