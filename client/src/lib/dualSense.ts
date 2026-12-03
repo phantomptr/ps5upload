@@ -264,6 +264,10 @@ const LIGHT_REPEAT_MS = 1000;
  * own light back when the stream ends (`pad_dualsense_reset`, sent by [`PadRumble.stop`]).
  * Browsers have no way to set a controller's light (the Gamepad API has none), so elsewhere
  * nothing is written.
+ *
+ * #1009: black before any colour is "no colour set", not "light off": a console that never sets
+ * one sends 0,0,0 the whole stream, and writing that put the light bar out. The pad keeps its own
+ * light until the console names a colour; black after one is written (a game turning it off).
  */
 export class PadLight {
   private last = "";
@@ -275,6 +279,7 @@ export class PadLight {
   light(rgb: readonly number[]): boolean {
     const [r, g, b] = [0, 1, 2].map((i) => Math.max(0, Math.min(255, Math.round(Number(rgb[i])) || 0)));
     const key = `${r},${g},${b}`;
+    if (key === "0,0,0" && this.last === "") return false;
     const t = this.now();
     if (key === this.last && t - this.at < LIGHT_REPEAT_MS) return false;
     this.last = key;
