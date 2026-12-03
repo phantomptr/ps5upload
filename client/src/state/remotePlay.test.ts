@@ -58,6 +58,17 @@ describe("loadRpPrefs", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps the controller playing in the background only when turned on (#1078)", () => {
+    expect(DEFAULT_RP_PREFS.padInBackground).toBe(false);
+    stored({});
+    expect(loadRpPrefs().padInBackground).toBe(false);
+    stored({ padInBackground: "yes" });
+    expect(loadRpPrefs().padInBackground).toBe(false);
+    stored({ padInBackground: true });
+    expect(loadRpPrefs().padInBackground).toBe(true);
+    vi.restoreAllMocks();
+  });
+
   it("keeps the system media player as the video decoding (#720)", () => {
     stored({ decoding: "mse" });
     expect(loadRpPrefs().decoding).toBe("mse");
