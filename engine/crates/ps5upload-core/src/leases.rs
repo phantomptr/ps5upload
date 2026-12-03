@@ -318,7 +318,7 @@ impl HeldLease {
         owner: Owner,
         label: &str,
     ) -> Result<std::result::Result<HeldLease, LeaseHit>> {
-        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::atomic::AtomicU64;
         use std::sync::{Arc, Condvar, Mutex};
         let id = match take(addr, &keys, &owner, label, LEASE_TTL_S, 0)? {
             None => 0,
