@@ -618,8 +618,9 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         let t = std::thread::spawn(move || {
             let mut b = [0u8; 512];
             let (_, from) = console.recv_from(&mut b).unwrap();
-            // Slower than the caller's wait, well within the Tailscale one.
-            std::thread::sleep(Duration::from_millis(1200));
+            // Slower than the caller's wait (300 ms), well within the Tailscale one (6 s), with
+            // room for a slow runner that wakes this thread late.
+            std::thread::sleep(Duration::from_millis(700));
             console
                 .send_to(b"HTTP/1.1 200 Ok\nhost-type:PS5\n", from)
                 .unwrap();
@@ -703,9 +704,9 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         assert!(r.is_none());
         // Both resends fit well inside the wait even when timers run late on a slow runner.
         assert_eq!(sends, 2);
-        // Ends with the wait, not after it: a generous bound so a slow runner's late timers
-        // don't count, while a loop that ignored the wait would still blow past it.
-        assert!(t0.elapsed() < Duration::from_secs(6));
+        // Ends with the wait, not long after it. The bound is generous because a throttled
+        // runner (macOS background priority) was measured taking over 6 s for this 1.5 s wait.
+        assert!(t0.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
