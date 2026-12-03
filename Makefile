@@ -105,7 +105,7 @@ ADB ?= $(ANDROID_HOME)/platform-tools/adb
 .PHONY: build payload installer engine client _engine-release _payload-if-ready _android-build-if-ready
 .PHONY: test test-root test-engine test-engine-coverage test-desktop test-payload test-client test-client-coverage
 .PHONY: lint lint-scripts lint-client audit-scripts coverage coverage-engine coverage-client
-.PHONY: quality quality-full quality-hardware ci ci-full release-check fast-release
+.PHONY: quality quality-full quality-hardware ci ci-full release-check fast-release stress-new-tests console-smoke
 .PHONY: clean clean-payload clean-engine clean-client
 .PHONY: verify info install-hooks
 .PHONY: test-ava1 test-ava1-sanitize ava1-app-gen ava1-version-check check-no-ftx2
@@ -163,6 +163,8 @@ help:
 	@echo "  make quality-hardware - quality + live PS5 validate"
 	@echo "  make release-check    - Before a release: quality, then Playwright e2e, then"
 	@echo "  make fast-release V=X.Y.Z - A small change out now as a pre-release: bare checks, no CI wait"
+	@echo "  make stress-new-tests - Run each new or changed test 20 times (ASan + UBSan, CPU load, slowed); FLAKY fails"
+	@echo "  make console-smoke HOST=<ip> [V=X.Y.Z] - After a release: helper, upload, Minion, Play on a real PS5"
 	@echo "                          test-payload (BUILD_LOCK=<file> serializes the heavy builds)"
 	@echo "  make coverage         - Rust + frontend coverage reports"
 	@echo "  make coverage-engine  - Rust coverage report only"
@@ -921,6 +923,16 @@ release-check:
 fast-release:
 	@test -n "$(V)" || { echo "usage: make fast-release V=X.Y.Z"; exit 2; }
 	@bash scripts/release/fast-release.sh "$(V)" $(if $(GATE),--gate)
+
+# Each test this branch added or changed, about 20 times (quiet, CPUs busy, slowed down), C under
+# ASan + UBSan. See scripts/stress-new-tests.mjs and RELEASING.md "Stress gate".
+stress-new-tests:
+	@node scripts/stress-new-tests.mjs $(STRESS_ARGS)
+
+# After a release, against a real console. See scripts/release/console-smoke.sh.
+console-smoke:
+	@test -n "$(HOST)" || { echo "usage: make console-smoke HOST=<ip> [V=X.Y.Z]"; exit 2; }
+	@bash scripts/release/console-smoke.sh "$(HOST)" $(V)
 
 quality-hardware:
 	@npm run validate:hardware

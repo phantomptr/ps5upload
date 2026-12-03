@@ -15,7 +15,8 @@
 #   3. Bare checks, a few minutes at most, on what the branch changed: i18n coverage, the
 #      old-protocol check, the embedded guest/pad pages (rebuilt and committed when stale), the C rename
 #      audit when payload C changed, engine fmt when Rust changed, client typecheck + lint when
-#      the client changed.
+#      the client changed, and the stress gate on new or changed tests (scripts/stress-new-tests.mjs;
+#      STRESS=0 skips it).
 #   4. Pushes, opens a PR and squash-merges it with --admin at once (no CI wait).
 #      With --gate: through scripts/release/merge-when-green.sh instead, which waits for the PR
 #      gate, re-runs an infrastructure failure once, and merges ONLY on a pass (about 20 minutes
@@ -23,6 +24,9 @@
 #   5. Dispatches release-tag with prerelease=true and force=true (tags without CI on main; with
 #      --gate, force=false: the gate that just passed vouches for the commit), waits for the tag,
 #      then for publish, then runs verify-release.sh.
+#   6. Optional: with PS5UPLOAD_SMOKE_HOST=<console ip>, scripts/release/console-smoke.sh on that
+#      console (PS5UPLOAD_SMOKE_BEFORE: a command run first, once v$V's Docker image is out, e.g.
+#      one that updates the engine the smoke check uses). A failed smoke check exits 1.
 #
 # Full CI still runs on the PR and on main afterwards; it just does not hold the release. Use the
 # normal path (RELEASING.md) for anything big: helper/payload changes, installs, transfers.
@@ -176,6 +180,21 @@ if has '^client/'; then
   check client-typecheck bash -c "cd client && npm run typecheck"
   check client-lint bash -c "cd client && npm run lint"
 fi
+# New or changed tests, ~20 runs each (quiet, CPUs busy, slowed down), C under ASan + UBSan: a timing test
+# that passes here once and then fails CI's slower runners (13.0.22's gate failed four times so)
+# fails here instead. Minutes per test set at most (STRESS_BUDGET, seconds); STRESS=0 skips it.
+if has '^payload/tests/.*\.c$|\.rs$|^client/.*\.test\.tsx?$'; then
+  if [ "${STRESS:-1}" = 0 ]; then
+    echo "skipped stress-new-tests (STRESS=0)"
+  else
+    log="$(mktemp -t fast-release-stress.XXXXXX)"
+    if timeout 3600 node scripts/stress-new-tests.mjs >"$log" 2>&1; then
+      echo "ok      stress-new-tests"; rm -f "$log"
+    else
+      echo "FAILED  stress-new-tests (log: $log)"; sed -n '/^== Stress result/,$p' "$log" >&2; exit 1
+    fi
+  fi
+fi
 
 step "4. PR and merge"
 git push -q -u origin "$BRANCH"
@@ -237,7 +256,39 @@ done
 echo "publish run $PUB (about 25 minutes)"
 gh run watch "$PUB" --exit-status --interval 60 >/dev/null || fail "publish failed: gh run view $PUB --log-failed"
 scripts/release/verify-release.sh "v$V"
+SMOKE=""
+if [ -n "${PS5UPLOAD_SMOKE_HOST:-}" ]; then
+  # Optional: the release on a real console (scripts/release/console-smoke.sh). The engine it uses
+  # must run v$V: PS5UPLOAD_SMOKE_BEFORE, when set, is run first (e.g. a script that updates a
+  # Docker engine), after the docker-engine workflow has published v$V's image.
+  step "6. Console smoke on $PS5UPLOAD_SMOKE_HOST"
+  if [ -n "${PS5UPLOAD_SMOKE_BEFORE:-}" ]; then
+    IMG=""
+    for _ in $(seq 1 60); do
+      IMG="$(gh run list --workflow docker-engine.yml --limit 10 --json databaseId,headBranch,event \
+        --jq "[.[] | select(.headBranch==\"v$V\" and .event!=\"release\")][0].databaseId // empty")"
+      [ -n "$IMG" ] && break
+      sleep 10
+    done
+    if [ -n "$IMG" ] && gh run watch "$IMG" --exit-status --interval 30 >/dev/null; then
+      bash -c "$PS5UPLOAD_SMOKE_BEFORE" || SMOKE="the PS5UPLOAD_SMOKE_BEFORE command failed"
+    else
+      SMOKE="the docker-engine image for v$V was not published"
+    fi
+  fi
+  if [ -z "$SMOKE" ]; then
+    scripts/release/console-smoke.sh "$PS5UPLOAD_SMOKE_HOST" "$V" || SMOKE="console-smoke failed (above)"
+  fi
+fi
 git switch -q main && git pull -q --ff-only || true
 echo
 echo "v$V is out as a pre-release: https://github.com/phantomptr/ps5upload/releases/tag/v$V"
-echo "Promote it after a console test: scripts/release/verify-release.sh v$V --promote"
+if [ -n "$SMOKE" ]; then
+  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST: FAILED ($SMOKE). Do not promote it until that is understood." >&2
+  exit 1
+fi
+if [ -n "${PS5UPLOAD_SMOKE_HOST:-}" ]; then
+  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST passed. Promote it: scripts/release/verify-release.sh v$V --promote"
+else
+  echo "Promote it after a console test (scripts/release/console-smoke.sh <ip> $V): scripts/release/verify-release.sh v$V --promote"
+fi
