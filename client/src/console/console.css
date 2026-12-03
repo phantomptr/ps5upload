@@ -2673,3 +2673,88 @@ button {
 .cw-libplace-drive {
   padding-inline-start: 2rem;
 }
+
+/* ---- library care (R3/R4): duplicates, hold to delete, trash, organize ---- */
+
+.cw-care-dups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.cw-hold-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+/* The fill shows how long ✕ has been held (--cw-hold: 0..1). */
+.cw-hold {
+  position: relative;
+  overflow: hidden;
+}
+
+.cw-hold::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  inline-size: 100%;
+  block-size: 0.3rem;
+  background: currentColor;
+  transform: scaleX(var(--cw-hold, 0));
+  transform-origin: 0 50%; /* left in both directions here: the rule below turns it for right-to-left */
+}
+
+[dir="rtl"] .cw-hold::after {
+  transform-origin: 100% 50%; /* right: the start side of a right-to-left page */
+}
+
+.cw-hold-hint {
+  font-size: 0.9em;
+}
+
+.cw-care-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.cw-care-item {
+  inline-size: 100%;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.cw-care-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cw-care-trash-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cw-care-trash-item .cw-care-item-text {
+  flex: 1 1 20rem;
+}
+
+.cw-org-move {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  overflow-wrap: anywhere;
+}

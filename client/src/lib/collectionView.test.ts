@@ -5,13 +5,13 @@ import {
   addOnCount,
   consoleCounts,
   consoleFilterOf,
-  extraCopies,
   filterCounts,
   formatCollectionBytes,
   locationKind,
   viewGames,
   type CollectionQuery,
 } from "./collectionView";
+import { extraCopies } from "./extraCopies";
 
 function loc(type: string, kind?: string, path = "x"): CollectionLocation {
   return {

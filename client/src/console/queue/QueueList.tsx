@@ -4,7 +4,7 @@
  * what waits, Clear finished, Pause / Resume. Hidden while the queue is empty.
  */
 import { useState } from "react";
-import { ArrowUpToLine, CircleX, Copy, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
+import { ArrowUpToLine, CircleX, Copy, FileArchive, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError } from "../api";
 import { filesErrorText } from "../files/Files";
@@ -27,7 +27,10 @@ export function failText(error: string): string {
 export function itemLine(q: Queue, i: QueueItem): string {
   if (i.state === "running") {
     if (i.cancel) return t("cw_files_batch_cancelling");
-    const doing = t(i.kind === "copy" ? "cw_queue_copying" : i.step === 0 && i.src.startsWith("smb://") ? "cw_queue_staging" : "cw_queue_installing");
+    const staging = i.step === 0 && i.src.startsWith("smb://");
+    const doing = t(
+      i.kind === "copy" ? "cw_queue_copying" : staging ? "cw_queue_staging" : i.kind === "extract" ? "cw_queue_extracting" : "cw_queue_installing",
+    );
     if (!(i.bytes_total > 0)) return doing;
     const pct = Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100));
     return `${doing} · ${t("cw_home_percent", { n: pct })} · ${t("cw_home_progress_bytes", { done: formatBytes(i.bytes_done), total: formatBytes(i.bytes_total) })}`;
@@ -39,7 +42,7 @@ export function itemLine(q: Queue, i: QueueItem): string {
 }
 
 function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unknown) => void }) {
-  const Icon = i.kind === "copy" ? Copy : PackagePlus;
+  const Icon = i.kind === "copy" ? Copy : i.kind === "extract" ? FileArchive : PackagePlus;
   const running = i.state === "running";
   const pos = i.state === "pending" ? linePosition(q, i.id) : 0;
   const pct = running && i.bytes_total > 0 ? Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100)) : null;
@@ -51,7 +54,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
         <div className="cw-task-text">
           <div className="cw-task-title">
             <span>
-              {t(i.kind === "copy" ? "cw_home_kind_copy" : "cw_lib_install")}
+              {t(i.kind === "copy" ? "cw_home_kind_copy" : i.kind === "extract" ? "cw_queue_kind_extract" : "cw_lib_install")}
               {i.name ? <span className="cw-dim"> · <span dir="auto">{i.name}</span></span> : null}
             </span>
           </div>

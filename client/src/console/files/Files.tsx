@@ -1536,6 +1536,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   const params = ctx.params;
   /** Focus the Network shares section once the drive list has it (opened at view "shares"). */
   const sharesFocus = useRef(false);
+  const pendingExtract = useRef<{ dir: string; name: string } | null>(null);
   useEffect(() => {
     if (params?.view === "shares") {
       // The Library's "Network shares" (#994): the drive list, at its shares (add, edit, remove).
@@ -1552,7 +1553,19 @@ export function Files({ ctx }: { ctx: SectionContext }) {
       return;
     }
     go(params.path, params.focus ?? "");
+    // A game page's "Extract…" (R4): the extract dialog of that archive, once its folder is shown.
+    pendingExtract.current = params.ask === "extract" && params.focus ? { dir: params.path, name: params.focus } : null;
+    if (pendingExtract.current && pathRef.current === params.path) {
+      pendingExtract.current = null;
+      setAsk({ kind: "extract", name: params.focus ?? "" });
+    }
   }, [params, go]);
+  useEffect(() => {
+    const want = pendingExtract.current;
+    if (!want || path !== want.dir) return;
+    pendingExtract.current = null;
+    setAsk({ kind: "extract", name: want.name });
+  }, [path]);
   useEffect(() => {
     const el = root.current;
     if (!sharesFocus.current || path != null || shares == null || !el || topModal()) return;

@@ -13,7 +13,8 @@ export const STAGE_DIR = "/user/data/ps5upload/pkg_temp";
 export const CONSOLE_SOURCE = "console";
 
 export interface LibItem {
-  kind: "pkg" | "folder" | "image";
+  /** "archive": a .zip, .7z or .rar (first volume of a split set), listed by name and size only (R4). */
+  kind: "pkg" | "folder" | "image" | "archive";
   /** Share-relative for a share, absolute on the console. */
   path: string;
   /** The file or folder name. */
@@ -63,7 +64,7 @@ export interface Entry extends LibItem {
   at: string;
 }
 
-const KINDS = new Set(["pkg", "folder", "image"]);
+const KINDS = new Set(["pkg", "folder", "image", "archive"]);
 const TYPES = new Set(["game", "patch", "dlc", "app", "other"]);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -132,7 +133,7 @@ export async function startScan(source: string): Promise<string> {
 /** What the grid calls it: the title, else the file name without its extension. */
 export function displayName(i: Pick<LibItem, "title" | "name" | "title_id">): string {
   if (i.title) return i.title;
-  const base = i.name.replace(/\.(pkg|exfat|ffpkg|ffpfsc?|)$/i, "");
+  const base = i.name.replace(/\.(pkg|exfat|ffpkg|ffpfsc?|zip|7z|rar|7z\.001|zip\.001|part0*1\.rar)$/i, "");
   return base || i.title_id || "?";
 }
 
