@@ -1895,10 +1895,13 @@ static void rb_hook(ava1_job_t *j, int point, uint32_t id) {
 }
 /* AVA1 1.0.9 reads a large file back while it still arrives, so the byte is changed right before the read
  * that covers it (live or at the commit), not once before the commit's pass: by then it may be checked. */
+static uint32_t g_rb_delay_ms; /* #986: every live read first waits this long (a drive slower to read than write) */
 static void rb_read_hook(ava1_job_t *j, uint32_t id, uint64_t off, uint64_t len, int fd, int live) {
     uint64_t at = __atomic_load_n(&g_rb_corrupt_at, __ATOMIC_SEQ_CST);
+    uint32_t delay = __atomic_load_n(&g_rb_delay_ms, __ATOMIC_SEQ_CST);
     uint8_t b;
-    (void)j, (void)id, (void)live;
+    (void)j, (void)id;
+    if (live && delay) ava1_platform_sleep_ms(delay);
     if (at < off || at >= off + len || __atomic_load_n(&g_rb_corrupt_n, __ATOMIC_SEQ_CST) <= 0) return;
     if (pread(fd, &b, 1, (off_t)at) == 1) {
         b ^= 0xa5;
@@ -1915,6 +1918,12 @@ void ava1_test_readback_corrupt(int n, uint64_t at) {
 }
 int ava1_test_readback_corrupt_left(void) { return __atomic_load_n(&g_rb_corrupt_n, __ATOMIC_SEQ_CST); }
 int ava1_test_readback_last(void) { return __atomic_load_n(&g_rb_last, __ATOMIC_SEQ_CST); }
+/* #986: the read-back's pacing lag (0: the default) and each live read's delay; holds taken so far. */
+void ava1_test_readback_pace(uint64_t bytes, uint32_t delay_ms) {
+    __atomic_store_n(&ava1_apply_rb_pace_bytes, bytes, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g_rb_delay_ms, delay_ms, __ATOMIC_SEQ_CST);
+}
+uint64_t ava1_test_readback_pace_holds(void) { return __atomic_load_n(&ava1_apply_rb_pace_holds_all, __ATOMIC_SEQ_CST); }
 
 int ava1_test_server_start_data(const uint8_t secret[32], const char *peers_path, const char *jobs_dir,
                                 uint32_t ping_ms, uint32_t dead_ms, uint32_t handshake_ms, uint32_t fsync_delay_us,
