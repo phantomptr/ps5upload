@@ -20,6 +20,7 @@ const item = (over: Partial<QueueItem> = {}): QueueItem => ({
   kind: "copy",
   state: "pending",
   step: 0,
+  via: "",
   src: "smb://nas/Games/A",
   dest: "/data/games/A",
   name: "A",

@@ -53,11 +53,11 @@ export function TaskRow({ job, onCancel }: { job: Job; onCancel: (job: Job) => v
         <div className="cw-task-text">
           <div className="cw-task-title">
             <span>
-              {kindLabel(job.kind)}
+              {job.lock ? t("cw_lib_badge_installing") : kindLabel(job.kind)}
               {job.name ? <span className="cw-dim"> · <span dir="auto">{job.name}</span></span> : null}
             </span>
-            <span className={`cw-tag${job.mine ? "" : " is-pc"}`}>
-              {t(job.mine ? "cw_task_from_console" : "cw_task_from_pc")}
+            <span className={`cw-tag${job.mine ? "" : " is-pc"}`} dir="auto">
+              {job.mine ? t("cw_task_from_console") : job.device || t("cw_task_from_pc")}
             </span>
           </div>
           {running ? (
@@ -79,14 +79,14 @@ export function TaskRow({ job, onCancel }: { job: Job; onCancel: (job: Job) => v
               : t(job.state === "done" ? "cw_home_state_done" : "cw_home_state_failed")}
             {progress ? <span className="cw-dim">{` · ${progress}`}</span> : null}
           </div>
-          {running ? (
+          {running && !job.lock ? (
             <div className="cw-task-sub">
               <RateLine id={job.job} done={job.bytes_done} total={job.bytes_total} elapsedS={job.elapsed_s} />
             </div>
           ) : null}
         </div>
       </div>
-      {running ? (
+      {running && !job.lock ? (
         <button type="button" className="cw-focusable cw-button" data-action="cancel" onClick={() => onCancel(job)}>
           <CircleX aria-hidden />
           <span>{t("cw_home_cancel_task")}</span>

@@ -19,8 +19,12 @@ export interface QueueItem {
   id: number;
   kind: QueueKind;
   state: QueueState;
-  /** An install from a share: 0 while its package is copied in, 1 while the console installs it. */
+  /** An install from a share: 0 while its package is copied in, 1 while the console installs it,
+   *  2 while the console installs it straight from the share (#1073). */
   step: number;
+  /** How an install from a share reaches the console: "stream" (read from the share as it
+   *  installs), "copy" (copied in first), "" (not decided yet, or not from a share). */
+  via: "stream" | "copy" | "";
   src: string;
   dest: string;
   name: string;
@@ -68,6 +72,7 @@ export function parseQueue(raw: unknown): Queue {
       kind,
       state,
       step: num(o.step),
+      via: o.via === "stream" || o.via === "copy" ? o.via : "",
       src: str(o.src),
       dest: str(o.dest),
       name: str(o.name),

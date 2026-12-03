@@ -12,15 +12,15 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { addToQueue, cancelQueued, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
+import { addToQueue, cancelQueued, fetchQueue, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
 import { itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
+import { useJobs } from "../home/useJobs";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import {
   ALL_PLACES,
   compareVersions,
   entriesIn,
-  filterGroups,
-  filterPlatform,
   gameSize,
   groupEntries,
   newestUpdate,
@@ -46,7 +46,24 @@ import {
   type LibScan,
   type LibSource,
 } from "./model";
+import {
+  PAGE_SIZE,
+  autoScanSources,
+  badgeOf,
+  cardVersion,
+  filterShow,
+  filterStorePlatform,
+  installPlan,
+  mergeStore,
+  searchStore,
+  type Badge,
+  type InstalledTitle,
+  type ShowFilter,
+  type StoreGame,
+} from "./store";
 import { loadLibView, saveLibView, type LibView } from "./view";
+
+export type { InstalledTitle } from "./store";
 
 /** A running scan, copy or install: what the page shows, and whether Stop can end it. */
 interface Task {
@@ -54,11 +71,6 @@ interface Task {
   text: string;
   /** False once the console's installer has the package (or for a one-call task): no Stop. */
   stoppable: boolean;
-}
-
-/** What this console has installed, by title id (its version once the detail asked for it). */
-export interface InstalledTitle {
-  version: string | null;
 }
 
 /** A grid cover is drawn at this size: sharp on a 1080p TV card, still small in memory. */
@@ -72,7 +84,7 @@ const noIcon = () => Promise.resolve(null);
 const loadAppIcon = (titleId: string) => loadImage(`lib-app:${titleId}@${CARD_PX}`, [`/user/appmeta/${titleId}/icon0.png`], CARD_PX);
 const appIconPath = (titleId: string) => `/user/appmeta/${titleId}/icon0.png`;
 
-function CardCover({ icon, titleId }: { icon: string; titleId: string }) {
+export function CardCover({ icon, titleId }: { icon: string; titleId: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const url = useLazyImage(icon || titleId, ref, icon ? loadIcon : titleId ? loadAppIcon : noIcon);
   return (
@@ -140,7 +152,7 @@ export interface FolderSize {
 }
 
 export interface LibraryViewProps {
-  /** Games' Installed / On Drives & Shares switch, under the title. */
+  /** Games' Library / Installed switch, under the title. */
   switcher?: ReactNode;
   /** Opens Files at its Network shares section (add, edit, remove: #994); hidden without Files. */
   onShares?: (() => void) | null;
@@ -172,7 +184,15 @@ export interface LibraryViewProps {
   onScan: () => void;
   onStop: () => void;
   onOpen: (g: GameGroup | null) => void;
-  onInstall: (e: Entry) => void;
+  /** Queue these installs, in this order (a game, then its update); asked after the confirm. */
+  onInstall: (entries: Entry[]) => void;
+  /** Installed, Not installed, Updates or all (#1073). */
+  show?: ShowFilter;
+  onShow?: (show: ShowFilter) => void;
+  /** Open the installed game's own page (start, close, hide, uninstall); null without it. */
+  onOpenInstalled?: ((titleId: string) => void) | null;
+  /** What another device is installing on this console now (its install lock's label), or null. */
+  installLock?: string | null;
   onCopy: (e: Entry, drive: string) => void;
   onRegister: (path: string, name: string) => void;
   /** The console's queue (#982): each part shows its own item, never another game's. */
@@ -192,7 +212,21 @@ const parentOf = (path: string) => {
   return i > 0 ? path.slice(0, i) : path;
 };
 
-function PartRow({ g, part, first, p, onCopyPick }: { g: GameGroup; part: Part; first: boolean; p: LibraryViewProps; onCopyPick: (e: Entry) => void }) {
+function PartRow({
+  g,
+  part,
+  first,
+  p,
+  onCopyPick,
+  onAskInstall,
+}: {
+  g: GameGroup;
+  part: Part;
+  first: boolean;
+  p: LibraryViewProps;
+  onCopyPick: (e: Entry) => void;
+  onAskInstall: (entries: Entry[]) => void;
+}) {
   const e = part.entry;
   // A scan or a registration holds the buttons; a copy or install of another game never does (#982).
   const busy = p.task !== null;
@@ -235,7 +269,7 @@ function PartRow({ g, part, first, p, onCopyPick }: { g: GameGroup; part: Part; 
           </button>
         ) : null}
         {e.kind === "pkg" && !queued ? (
-          <button type="button" className="cw-focusable cw-button is-primary" data-nav-default={def()} disabled={busy} onClick={() => p.onInstall(e)}>
+          <button type="button" className="cw-focusable cw-button is-primary" data-nav-default={def()} disabled={busy} data-action="lib-install-part" onClick={() => onAskInstall([e])}>
             <Download aria-hidden />
             <span>{t("cw_lib_install")}</span>
           </button>
@@ -300,11 +334,32 @@ export function DrivePicker({ e, p, onClose }: { e: Entry; p: LibraryViewProps; 
   );
 }
 
+/**
+ * What the confirm before Install says (#1073): each package's name, version and size, in the
+ * order they install, and where it goes. The console installs where its own install location is
+ * set, and needs about the package's size free there (no copy is kept on the way).
+ */
+export function installConfirmText(entries: readonly Entry[]): string {
+  const one = (e: Entry) =>
+    t("cw_lib_confirm_item", { name: displayName(e), version: e.version || "?", size: e.size > 0 ? formatBytes(e.size) : "?" });
+  const what =
+    entries.length > 1 ? t("cw_lib_confirm_two", { base: one(entries[0]), update: one(entries[1]) }) : t("cw_lib_confirm_one", { item: one(entries[0]) });
+  const total = entries.reduce((n, e) => n + (e.size > 0 ? e.size : 0), 0);
+  return `${what} ${t("cw_lib_confirm_where", { size: formatBytes(total) })}`;
+}
+
 /** The game's full-screen detail: its cover, everything known about it, and each part with what can be done with it. */
 function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [pick, setPick] = useState<Entry | null>(null);
+  const [confirm, setConfirm] = useState<Entry[] | null>(null);
   const close = useCallback(() => p.onOpen(null), [p]);
   const inst = g.titleId ? p.installed?.get(g.titleId) : undefined;
+  // "Install game + update" (not installed), or "Install update" (an older version installed), #1073.
+  const plan = p.installed ? installPlan({ key: g.key, title: g.title, titleId: g.titleId, platform: platformOf(g), group: g, installed: inst ?? null }) : [];
+  const planQueued = plan.some((x) => {
+    const it = itemFor(p.queue, x.entry.key);
+    return it != null && unfinished(it);
+  });
   const size = groupSize(g, p.sizes);
   // a PS4 title names a PS4 firmware: nothing to hold against this PS5's
   const ps5fw = g.platform !== "ps4" && p.firmware ? p.firmware : null;
@@ -367,6 +422,28 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
               {p.message.text}
             </div>
           ) : null}
+          {plan.length || (inst && p.onOpenInstalled) ? (
+            <div className="cw-toolbar cw-libview-actions">
+              {plan.length && !planQueued ? (
+                <button
+                  type="button"
+                  className="cw-focusable cw-button is-primary"
+                  data-action={plan.length > 1 ? "lib-install-game-update" : plan[0].role === "update" ? "lib-install-update" : "lib-install-game"}
+                  disabled={p.task !== null}
+                  onClick={() => setConfirm(plan.map((x) => x.entry))}
+                >
+                  <Download aria-hidden />
+                  <span>{t(plan.length > 1 ? "cw_lib_install_game_update" : plan[0].role === "update" ? "cw_lib_install_update" : "cw_lib_install")}</span>
+                </button>
+              ) : null}
+              {inst && p.onOpenInstalled ? (
+                <button type="button" className="cw-focusable cw-button" data-action="lib-open-installed" onClick={() => p.onOpenInstalled?.(g.titleId)}>
+                  <Gamepad2 aria-hidden />
+                  <span>{t("cw_lib_open_installed")}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
       <h3 className="cw-libview-h3">
@@ -375,10 +452,22 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
       </h3>
       <ul className="cw-libparts">
         {g.parts.map((part, i) => (
-          <PartRow key={part.entry.key} g={g} part={part} first={i === 0} p={p} onCopyPick={setPick} />
+          <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={setConfirm} />
         ))}
       </ul>
       {pick ? <DrivePicker e={pick} p={p} onClose={() => setPick(null)} /> : null}
+      {confirm ? (
+        <ConfirmDialog
+          title={t("cw_lib_confirm_title")}
+          body={installConfirmText(confirm)}
+          confirmLabel={t("cw_lib_install")}
+          onConfirm={() => {
+            p.onInstall(confirm);
+            setConfirm(null);
+          }}
+          onCancel={() => setConfirm(null)}
+        />
+      ) : null}
     </Modal>
   );
 }
@@ -433,32 +522,73 @@ export function PlacePicker({ places, current, onPick, onClose }: { places: Plac
 
 const PLATFORMS: PlatformFilter[] = ["all", "ps4", "ps5"];
 
-function GameCard({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
-  const inst = g.titleId ? p.installed?.has(g.titleId) : false;
-  const size = groupSize(g, p.sizes);
-  const meta = [platformText(g.platform), size.bytes > 0 ? formatBytes(size.bytes) : "", g.formats.map(formatText)[0] ?? ""].filter(Boolean).join(" · ");
+const SHOWS: ShowFilter[] = ["all", "installed", "not_installed", "updates"];
+
+const SHOW_KEYS: Record<ShowFilter, string> = {
+  all: "cw_lib_show_all",
+  installed: "cw_lib_show_installed",
+  not_installed: "cw_lib_show_not_installed",
+  updates: "cw_lib_show_updates",
+};
+
+/** A card's badge as words (#1073); "" when nothing is known yet. */
+export function badgeText(b: Badge): string {
+  switch (b.kind) {
+    case "installing":
+      return b.pct == null ? t("cw_lib_badge_installing") : t("cw_lib_badge_installing_pct", { n: b.pct });
+    case "queued":
+      return t("cw_lib_badge_queued");
+    case "update":
+      return t("cw_lib_badge_update_available", { from: b.from, to: b.to });
+    case "installed":
+      return t("cw_lib_installed");
+    case "not_installed":
+      return t("cw_lib_show_not_installed");
+    default:
+      return "";
+  }
+}
+
+/** One game of the grid: its cover, name, version and what this console has of it. */
+function GameCard({ s, p }: { s: StoreGame; p: LibraryViewProps }) {
+  const g = s.group;
+  const inst = !!s.installed;
+  const size = g ? groupSize(g, p.sizes) : { bytes: 0, partial: false };
+  const version = cardVersion(s);
+  const meta = [platformText(s.platform), version ? `v${version}` : "", size.bytes > 0 ? formatBytes(size.bytes) : "", g ? (g.formats.map(formatText)[0] ?? "") : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const badge = badgeOf(s, p.queue, p.installed != null, p.installLock ?? null);
+  const text = badgeText(badge);
   return (
     <li className="cw-gcard-item">
-      <button type="button" className="cw-focusable cw-gcard cw-libcard" data-lib-key={g.key} onClick={() => p.onOpen(g)}>
-        <CardCover icon={g.cover?.icon ?? ""} titleId={inst ? g.titleId : ""} />
+      <button
+        type="button"
+        className="cw-focusable cw-gcard cw-libcard"
+        data-lib-key={s.key}
+        data-badge={badge.kind}
+        onClick={() => (g ? p.onOpen(g) : p.onOpenInstalled?.(s.titleId))}
+      >
+        <CardCover icon={g?.cover?.icon ?? ""} titleId={inst ? s.titleId : ""} />
         {inst ? (
           <span className="cw-libcard-installed" title={t("cw_lib_installed")}>
             <Check aria-hidden />
           </span>
         ) : null}
-        <span className="cw-libcard-name">{g.title}</span>
+        <span className="cw-libcard-name">{s.title}</span>
         <span className="cw-libcard-meta cw-dim">{meta}</span>
         <span className="cw-gcard-tags">
-          {g.titleUnread ? <span className="cw-tag">{t("cw_lib_title_unread")}</span> : null}
-          {g.updates ? <span className="cw-tag">{kindText("patch")}</span> : null}
-          {g.dlc ? <span className="cw-tag">{t("cw_lib_badge_dlc", { n: g.dlc })}</span> : null}
-          {g.backports ? (
+          {text ? <span className={`cw-tag cw-libbadge is-${badge.kind}`}>{text}</span> : null}
+          {g?.titleUnread ? <span className="cw-tag">{t("cw_lib_title_unread")}</span> : null}
+          {g?.updates && badge.kind !== "update" ? <span className="cw-tag">{kindText("patch")}</span> : null}
+          {g?.dlc ? <span className="cw-tag">{t("cw_lib_badge_dlc", { n: g.dlc })}</span> : null}
+          {g?.backports ? (
             <span className="cw-tag">
               <Wrench aria-hidden />
               {t("cw_lib_role_backport")}
             </span>
           ) : null}
-          {g.parts.length > 1 && !g.updates && !g.dlc && !g.backports ? <span className="cw-tag">{t("cw_lib_badge_copies", { n: g.parts.length })}</span> : null}
+          {g && g.parts.length > 1 && !g.updates && !g.dlc && !g.backports ? <span className="cw-tag">{t("cw_lib_badge_copies", { n: g.parts.length })}</span> : null}
         </span>
       </button>
     </li>
@@ -468,24 +598,29 @@ function GameCard({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
 /** The Library without state: everything comes in through props (tests render it directly). */
 export function LibraryView(p: LibraryViewProps) {
   const [picking, setPicking] = useState(false);
+  // Cards drawn so far (#1073): a big library draws PAGE_SIZE at a time, "Show more" adds the next.
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const entries = useMemo(() => entriesOf(p.sources, p.scans), [p.sources, p.scans]);
   const places = useMemo(() => placesOf(p.sources, entries), [p.sources, entries]);
   // A remembered place that is gone (its share removed, its drive unplugged) shows everything.
   const place = places.find((pl) => pl.id === p.place) ?? places[0];
-  const inPlace = useMemo(() => groupEntries(entriesIn(entries, place.id)), [entries, place.id]);
+  const groups = useMemo(() => groupEntries(entriesIn(entries, place.id)), [entries, place.id]);
+  // The installed titles join their games; one the library has no copy of is a card of its own.
+  const inPlace = useMemo(() => mergeStore(groups, p.installed, place.id), [groups, p.installed, place.id]);
   // The PS4 / PS5 choice is only offered, and only applied, where the place holds both: a
   // remembered "PS4" never empties a place that has none without a button to undo it.
-  const mixed = useMemo(() => inPlace.some((g) => platformOf(g) === "ps4") && inPlace.some((g) => platformOf(g) === "ps5"), [inPlace]);
+  const mixed = useMemo(() => inPlace.some((s) => s.platform === "ps4") && inPlace.some((s) => s.platform === "ps5"), [inPlace]);
   const platform: PlatformFilter = mixed ? (p.platform ?? "all") : "all";
-  const all = useMemo(() => filterPlatform(inPlace, platform), [inPlace, platform]);
-  const shown = useMemo(() => filterGroups(all, p.query), [all, p.query]);
-  const open = p.open ? all.find((g) => g.key === p.open) ?? null : null;
+  const show: ShowFilter = p.installed ? (p.show ?? "all") : "all";
+  const all = useMemo(() => filterStorePlatform(inPlace, platform), [inPlace, platform]);
+  const shown = useMemo(() => searchStore(filterShow(all, show, p.queue, p.installed != null), p.query), [all, show, p.queue, p.installed, p.query]);
+  const open = p.open ? (groups.find((g) => g.key === p.open) ?? null) : null;
   const notes: string[] = [];
   for (const s of p.sources) {
     const scan = p.scans.get(s.id);
     if (scan && !scan.complete) notes.push(t("cw_lib_partial", { name: s.name }));
   }
-  const never = p.loaded && p.sources.every((s) => !p.scans.get(s.id));
+  const never = p.loaded && p.sources.every((s) => !p.scans.get(s.id)) && !inPlace.length;
   let body;
   if (!p.loaded) body = <p className="cw-dim">{t("cw_games_loading")}</p>;
   else if (never) body = <p className="cw-dim">{t("cw_lib_never")}</p>;
@@ -493,11 +628,18 @@ export function LibraryView(p: LibraryViewProps) {
     body = <p className="cw-dim">{p.query.trim() ? t("cw_games_no_match", { query: p.query.trim() }) : t("cw_lib_none")}</p>;
   else
     body = (
-      <ul className="cw-games cw-libgrid" aria-label={t("cw_lib_title")}>
-        {shown.map((g) => (
-          <GameCard key={g.key} g={g} p={p} />
-        ))}
-      </ul>
+      <>
+        <ul className="cw-games cw-libgrid" aria-label={t("cw_lib_title")}>
+          {shown.slice(0, limit).map((s) => (
+            <GameCard key={s.key} s={s} p={p} />
+          ))}
+        </ul>
+        {shown.length > limit ? (
+          <button type="button" className="cw-focusable cw-button cw-libmore" data-action="lib-more" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+            <span>{t("cw_lib_show_more", { n: shown.length - limit })}</span>
+          </button>
+        ) : null}
+      </>
     );
   return (
     <div className="cw-games-section">
@@ -555,6 +697,25 @@ export function LibraryView(p: LibraryViewProps) {
             : null}
         </div>
       ) : null}
+      {p.loaded && p.installed ? (
+        <div className="cw-toolbar cw-libfilter" role="group" aria-label={t("cw_lib_show_label")}>
+          {SHOWS.map((f) => (
+            <button
+              key={f}
+              type="button"
+              className="cw-focusable cw-button"
+              data-action={`lib-show-${f}`}
+              aria-pressed={show === f}
+              onClick={() => {
+                setLimit(PAGE_SIZE);
+                p.onShow?.(f);
+              }}
+            >
+              <span>{t(SHOW_KEYS[f])}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <p className="cw-dim">{p.sources.length > 1 ? t("cw_lib_sources", { n: p.sources.length - 1 }) : t("cw_lib_no_shares")}</p>
       {p.task && !open ? <p className="cw-dim" role="status">{p.task.text}</p> : null}
       {notes.map((n) => (
@@ -606,13 +767,26 @@ function patch(p: Partial<LibState>): void {
 
 const stopped = () => stopAsked;
 
-/** This console's titles (no details: one detail is read when its game opens). Never throws. */
+/**
+ * This console's titles with their names and versions (the grid's badges compare them with the
+ * library's updates, #1073). The ids come first, so the cards say "Installed" at once; the
+ * versions follow. Never throws.
+ */
 async function loadInstalledIds(): Promise<void> {
   try {
     const { sources } = await loadSources(call);
+    const games = assemble(sources);
     const next = new Map<string, InstalledTitle>();
-    for (const g of assemble(sources)) next.set(g.titleId, { version: lib.installed?.get(g.titleId)?.version ?? null });
+    for (const g of games) next.set(g.titleId, { version: lib.installed?.get(g.titleId)?.version ?? null, name: g.name });
     patch({ installed: next });
+    const info = await loadInfo(
+      call,
+      games.map((g) => g.titleId),
+    );
+    if (!info.size) return;
+    const withVersions = new Map<string, InstalledTitle>();
+    for (const [id, v] of Array.from(next.entries())) withVersions.set(id, { ...v, version: info.get(id)?.version ?? v.version });
+    patch({ installed: withVersions });
   } catch {
     // unknown: the cards and the detail say nothing about it
   }
@@ -640,8 +814,11 @@ async function load(): Promise<void> {
   void loadInstalledIds();
 }
 
-/** Scans `place`'s sources (#1001: the place chosen, not every share), all of them by default. */
-async function scanAll(place: string = ALL_PLACES): Promise<void> {
+/**
+ * Scans `place`'s sources (#1001: the place chosen, not every share), all of them by default;
+ * `only` (source ids) narrows it to those (the automatic scan of stale ones, #1073).
+ */
+async function scanAll(place: string = ALL_PLACES, only?: readonly string[]): Promise<void> {
   if (lib.task) return;
   stopAsked = false;
   // busy before the first await, so a second press cannot start a second run
@@ -655,7 +832,7 @@ async function scanAll(place: string = ALL_PLACES): Promise<void> {
   } catch {
     // keep the list we have
   }
-  for (const s of sourcesToScan(list, place)) {
+  for (const s of sourcesToScan(list, place).filter((x) => !only || only.includes(x.id))) {
     if (stopped()) break;
     patch({ task: { key: "scan", text: t("cw_lib_scanning", { name: s.name, n: 0 }), stoppable: true } });
     try {
@@ -678,13 +855,49 @@ async function scanAll(place: string = ALL_PLACES): Promise<void> {
   void loadInstalledIds();
 }
 
-/** An install goes into the console's queue (#982): it runs when the ones before it are done, with
- *  the page open or not. One on a share is copied into the staging folder first (by the helper). */
-async function install(e: Entry): Promise<void> {
-  const name = displayName(e);
+/** The page's automatic scan ran (once per page load: a failure is not tried again in a loop). */
+let autoScanned = false;
+
+/**
+ * Games or Home opened (#1073): scan, by itself, each source last scanned a day ago or never (a
+ * share; this console's drives only once a share is set up), except a share a running install
+ * reads from. Once per page load; the Scan button stays for anything else.
+ */
+export async function autoScanLibrary(queue: Queue | null): Promise<void> {
+  if (autoScanned || lib.task) return;
+  autoScanned = true;
+  if (!lib.loaded) await load();
+  const due = autoScanSources(lib.sources, lib.scans, Math.floor(Date.now() / 1000), queue, CONSOLE_SOURCE);
+  if (due.length) await scanAll(ALL_PLACES, due.map((s) => s.id));
+}
+
+/** The library as last read, for Home's "Your library" row; loads it once when nothing was read yet. */
+export function useLibrarySnapshot(): { sources: LibSource[]; scans: ReadonlyMap<string, LibScan | null>; loaded: boolean } {
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    listeners.add(bump);
+    if (!lib.loaded && lib.task?.key !== "scan") void load();
+    return () => {
+      listeners.delete(bump);
+    };
+  }, []);
+  return { sources: lib.sources, scans: lib.scans, loaded: lib.loaded };
+}
+
+/**
+ * Installs go into the console's queue (#982), in the order given (a game, then its update:
+ * the queue runs strictly in order). Each runs when the ones before it are done, with the page
+ * open or not. One on a share is installed straight from the share by the helper.
+ */
+async function install(entries: readonly Entry[]): Promise<void> {
+  const names: string[] = [];
   try {
-    await addToQueue({ kind: "install", src: e.at, name, key: e.key });
-    patch({ message: { tone: "info", text: t("cw_queue_added", { name }) } });
+    for (const e of entries) {
+      const name = displayName(e);
+      await addToQueue({ kind: "install", src: e.at, name, key: e.key });
+      names.push(name);
+    }
+    patch({ message: { tone: "info", text: t("cw_queue_added", { name: names.join(", ") }) } });
   } catch (err) {
     patch({ message: { tone: "error", text: queueAddError(err) } });
   }
@@ -770,7 +983,8 @@ export function Library({
   scan = false,
   ctx,
   switcher,
-}: { scan?: boolean; ctx?: SectionContext; switcher?: ReactNode } = {}) {
+  onOpenInstalled,
+}: { scan?: boolean; ctx?: SectionContext; switcher?: ReactNode; onOpenInstalled?: ((titleId: string) => void) | null } = {}) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -787,6 +1001,8 @@ export function Library({
   const root = useRef<HTMLDivElement>(null);
   const stopCount = useRef<(() => void) | null>(null);
   const viewNow = useRef<LibView>(view);
+  // Opened to scan (Home's USB card): that scan is this opening's, no automatic one on top.
+  const openedToScan = useRef(scan);
 
   // Opened to scan (a USB drive just connected): start one, unless one is running already.
   useEffect(() => {
@@ -796,8 +1012,14 @@ export function Library({
   useEffect(() => {
     live.current = true;
     listeners.add(bump);
-    // A scan running keeps the store current itself; otherwise read the cache again (a share may have been added).
-    if (lib.task?.key !== "scan") void load();
+    // A scan running keeps the store current itself; otherwise read the cache again (a share may have been added),
+    // then scan what is a day old (#1073), unless this opening is a scan already (Home's USB card).
+    if (lib.task?.key !== "scan")
+      void load().then(async () => {
+        if (openedToScan.current) return;
+        const q = await fetchQueue().catch(() => null);
+        if (live.current) await autoScanLibrary(q);
+      });
     return () => {
       live.current = false;
       listeners.delete(bump);
@@ -835,6 +1057,9 @@ export function Library({
 
   const showInFiles = ctx?.canOpen("files") ? (path: string) => ctx.openSection("files", { path }) : null;
   const { queue } = useQueue();
+  // Another device's install on this console (its install lock), so its game's card says Installing.
+  const { jobs } = useJobs();
+  const installLock = jobs.find((j) => j.lock)?.name ?? null;
 
   return (
     <div ref={root}>
@@ -864,6 +1089,10 @@ export function Library({
         }}
         onOpen={openGame}
         onInstall={(e) => void install(e)}
+        show={view.show}
+        onShow={(show) => changeView({ show })}
+        onOpenInstalled={onOpenInstalled ?? null}
+        installLock={installLock}
         onCopy={(e, d) => void copy(e, d)}
         onRegister={(path, name) => void register(path, name)}
         queue={queue}
