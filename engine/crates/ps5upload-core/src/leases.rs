@@ -125,6 +125,9 @@ pub struct LeaseHit {
     pub mode: String,
     #[serde(default)]
     pub id: u64,
+    /// Derived by the helper from running work (an upload, a job), not taken by a client.
+    #[serde(default)]
+    pub implicit: bool,
     #[serde(default)]
     pub surface: String,
     #[serde(default)]
@@ -294,6 +297,105 @@ fn refusal(v: &Value) -> Result<()> {
         anyhow::bail!("payload rejected LEASE: {err}");
     }
     Ok(())
+}
+
+/// A lease held for as long as this value lives: renewed every [`LEASE_RENEW_S`] on a thread of
+/// its own, released when dropped. A helper restart forgets it (`lease_unknown` on renew): the
+/// renewer takes it again with the same keys.
+pub struct HeldLease {
+    addr: String,
+    id: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    stop: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl HeldLease {
+    /// Takes `keys` on `addr` and keeps them. `Ok(Ok(lease))` got; `Ok(Err(hit))` someone else
+    /// holds one; `Err` the call failed. An older helper (no lease table) answers
+    /// `Ok(Ok(lease))` with a lease that holds nothing, so the work goes ahead as before.
+    pub fn take(
+        addr: &str,
+        keys: Vec<LeaseKey>,
+        owner: Owner,
+        label: &str,
+    ) -> Result<std::result::Result<HeldLease, LeaseHit>> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Condvar, Mutex};
+        let id = match take(addr, &keys, &owner, label, LEASE_TTL_S, 0)? {
+            None => 0,
+            Some(Take::Got { id, .. }) => id,
+            Some(Take::Refused(hit)) => return Ok(Err(hit)),
+        };
+        let held = HeldLease {
+            addr: addr.to_string(),
+            id: Arc::new(AtomicU64::new(id)),
+            stop: Arc::new((Mutex::new(false), Condvar::new())),
+        };
+        if id != 0 {
+            let (a, idc, stop, label) = (
+                held.addr.clone(),
+                held.id.clone(),
+                held.stop.clone(),
+                label.to_string(),
+            );
+            std::thread::spawn(move || loop {
+                let (lock, cv) = &*stop;
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let (guard, _) = cv
+                    .wait_timeout(guard, Duration::from_secs(LEASE_RENEW_S))
+                    .unwrap_or_else(|e| e.into_inner());
+                if *guard {
+                    return;
+                }
+                drop(guard);
+                let cur = idc.load(Ordering::SeqCst);
+                if let Ok(Some(false)) = renew(&a, cur, LEASE_TTL_S) {
+                    // the helper restarted: take the same keys again
+                    if let Ok(Some(Take::Got { id, .. })) =
+                        take(&a, &keys, &owner, &label, LEASE_TTL_S, 0)
+                    {
+                        idc.store(id, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+        Ok(Ok(held))
+    }
+
+    /// The lease's id (its fencing number); 0 when the helper keeps no leases.
+    pub fn id(&self) -> u64 {
+        self.id.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for HeldLease {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.stop;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cv.notify_all();
+        let id = self.id();
+        if id != 0 {
+            let addr = self.addr.clone();
+            // never block the caller on the network: it lapses by itself if this fails
+            std::thread::spawn(move || {
+                let _ = release(&addr, id);
+            });
+        }
+    }
+}
+
+/// The keys an install holds (leases.h, design 2.1 IN/SI): the console's install slot, the
+/// title, and the package read (a console path) when there is one.
+pub fn install_keys(title_id: Option<&str>, console_path: Option<&str>) -> Vec<LeaseKey> {
+    let mut k = vec![LeaseKey::new("slot:install", "exclusive")];
+    if let Some(t) = title_id.filter(|t| !t.trim().is_empty()) {
+        k.push(LeaseKey::new(format!("title:{}", t.trim()), "exclusive"));
+    }
+    if let Some(p) = console_path.filter(|p| p.starts_with('/')) {
+        let mut r = LeaseKey::path(p, "read");
+        r.file = true;
+        k.push(r);
+    }
+    k
 }
 
 // ---- the console journal (console_events.h) ----

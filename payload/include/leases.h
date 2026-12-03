@@ -239,6 +239,12 @@ int leases_release(uint64_t id, const lease_owner_t *owner);
 int leases_check(const lease_req_t *keys, int n, const lease_owner_t *caller, lease_hit_t *hit,
                  lease_hit_t *warn, int max_warn, int *nwarn);
 
+/* leases_check against the table as it stands, calling NO hook (no implicit refresh, no liveness,
+ * no names): for callers that hold a lock a hook would take again, such as the data layer's
+ * may_write, which AVA1 calls with its own job-table locks held (the implicit hook reads that
+ * table: a self-deadlock). LEASE_OK, LEASE_WARN or LEASE_CONFLICT. */
+int leases_check_quick(const lease_req_t *keys, int n);
+
 /* 1 when lease `id` is still held (fencing), else 0. */
 int leases_fence_ok(uint64_t id);
 

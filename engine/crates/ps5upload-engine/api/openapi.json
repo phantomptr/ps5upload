@@ -2352,25 +2352,6 @@
         ],
         "type": "object"
       },
-      "CheckBody": {
-        "properties": {
-          "confirm_friends": {
-            "description": "Go ahead even though friends are playing through Play Together (together_guard.rs).",
-            "type": "boolean"
-          },
-          "helper": {
-            "description": "The file is a ps5upload helper: sending it stops the helper that runs now.",
-            "type": "boolean"
-          },
-          "host": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "host"
-        ],
-        "type": "object"
-      },
       "CheckCategory": {
         "enum": [
           "connectivity",
@@ -9160,6 +9141,27 @@
         ],
         "type": "string"
       },
+      "LeaseKey": {
+        "description": "One key of a take or check: `slot:install`, `title:PPSA01234`, `path:/data/x`,\n`share:smb://nas/games/x`, `drive:/mnt/usb0`, or a mesh alias (`install`, `write:<p>`).",
+        "properties": {
+          "file": {
+            "description": "The key names one file (write over write on it conflicts instead of warning).",
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "`read`, `write`, `change` or `exclusive`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "mode"
+        ],
+        "type": "object"
+      },
       "LevelReq": {
         "properties": {
           "categories": {
@@ -9225,6 +9227,60 @@
         "required": [
           "name",
           "builds"
+        ],
+        "type": "object"
+      },
+      "LibrarySource": {
+        "description": "One library source (`S` in library_manifest.h).",
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icons": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The scan result on the console (read it with fs.read).",
+            "type": "string"
+          },
+          "rev": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scanned_at": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scanned_by": {
+            "type": "string"
+          },
+          "scanning": {
+            "type": "boolean"
+          },
+          "source": {
+            "description": "`console`, or a saved share's id.",
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "rev",
+          "scanned_at",
+          "scanned_by",
+          "count",
+          "bytes",
+          "stale",
+          "scanning",
+          "path",
+          "icons"
         ],
         "type": "object"
       },
@@ -19498,6 +19554,25 @@
         ],
         "type": "string"
       },
+      "engine.browser_payload.CheckBody": {
+        "properties": {
+          "confirm_friends": {
+            "description": "Go ahead even though friends are playing through Play Together (together_guard.rs).",
+            "type": "boolean"
+          },
+          "helper": {
+            "description": "The file is a ps5upload helper: sending it stops the helper that runs now.",
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
       "engine.collection_check_api.CheckReq": {
         "properties": {
           "paths": {
@@ -19772,6 +19847,33 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "engine.console_sync_api.CheckBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "client": {
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/LeaseKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
         ],
         "type": "object"
       },
@@ -32952,7 +33054,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CheckBody"
+                "$ref": "#/components/schemas/engine.browser_payload.CheckBody"
               }
             }
           },
@@ -40630,6 +40732,121 @@
         }
       }
     },
+    "/api/ps5/console-library": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "sources": {
+                          "items": {
+                            "$ref": "#/components/schemas/LibrarySource"
+                          },
+                          "type": "array"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "sources": {
+                          "type": "array"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The console's shared library cache: each scanned source with its revision",
+        "tags": [
+          "games"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/ps5/console-shares": {
       "get": {
         "parameters": [
@@ -40917,6 +41134,78 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/console-sync": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "boot": {},
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "leases": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "rev": {},
+                    "seq": {},
+                    "supported": {},
+                    "titles_rev": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Who uses what on the console, as this engine follows it (leases, the journal's position, titles_rev)",
+        "tags": [
+          "jobs"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
         }
       }
     },
@@ -46106,6 +46395,269 @@
             "in": "body",
             "name": "addr",
             "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/leases": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "leases": {},
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "rev": {},
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "leases": {
+                          "type": "array"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The console's lease table: installs, uploads, copies, deletes in progress and who runs them",
+        "tags": [
+          "jobs"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/leases/check": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.console_sync_api.CheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "free": {
+                          "type": "boolean"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "warn": {}
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "conflict": {},
+                        "free": {
+                          "type": "boolean"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "free": {
+                          "type": "boolean"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "warn": {
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether a delete, move or install on the console may start now, and who is in the way",
+        "tags": [
+          "jobs"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
           },
           "response_schema": "literal"
         }

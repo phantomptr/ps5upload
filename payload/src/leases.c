@@ -714,6 +714,21 @@ int leases_check(const lease_req_t *keys, int n, const lease_owner_t *caller, le
     return v;
 }
 
+int leases_check_quick(const lease_req_t *keys, int n) {
+    gather_t g;
+    int v;
+    if (!valid_keys(keys, n)) return LEASE_OK;
+    memset(&g, 0, sizeof g);
+    g.nonline = -1; /* no hook: only time runs a lease out here */
+    g.nimpl = -1;
+    pthread_mutex_lock(&g_mu);
+    expire_locked(&g, mono_ms());
+    v = check_locked(keys, n, NULL, NULL, NULL, 0, NULL);
+    pthread_mutex_unlock(&g_mu);
+    flush_events();
+    return v;
+}
+
 int leases_fence_ok(uint64_t id) {
     gather_t g;
     int i, held = 0;

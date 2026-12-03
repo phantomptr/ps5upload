@@ -749,8 +749,11 @@ int lease_runtime_may_write(const char *path) {
     char key[LEASE_KEY_MAX];
     if (!path || snprintf(key, sizeof key, "path:%s", path) >= (int)sizeof key) return 1;
     if (lease_req_fill(&r, key, LEASE_WRITE, 0) != 0) return 1;
-    /* a write meets a change (refused) and another write (allowed, the apps warn) */
-    return leases_check(&r, 1, NULL, &h, NULL, 0, NULL) != LEASE_CONFLICT;
+    (void)h;
+    /* a write meets a change (refused) and another write (allowed, the apps warn). The quick
+     * check: AVA1 calls may_write with its job-table locks held, and the implicit hook reads that
+     * table. */
+    return leases_check_quick(&r, 1) != LEASE_CONFLICT;
 }
 
 int lease_runtime_list_json(char *out, size_t cap) {
