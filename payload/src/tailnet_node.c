@@ -38,6 +38,8 @@ static const tn_serve SERVE[] = {
  * list). Never these: the helper's own console-only ports, whose callers are trusted because they
  * can only come from the console itself (the forwarder's connections arrive from 127.0.0.1). */
 static const uint16_t EXTRA_RESERVED[] = {
+    WEBUI_PORT,            /* 9180 Minion's page: 127.0.0.1 only unless "access from other devices" is on,
+                            * and a caller through the forwarder would look like the console itself */
     PLAY_APP_API_PORT,     /* 9181 PS5Upload Play's app API (app_api.h) */
     PLAY_APP_FORWARD_PORT, /* 9182 PS5Upload Play's forward (tailnet_node_forward_open) */
     9183,                  /* SMBD_PORT: the SMB daemon, the helper its one client */
