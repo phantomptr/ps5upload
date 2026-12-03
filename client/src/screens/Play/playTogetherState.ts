@@ -25,6 +25,8 @@ export interface JoinGuest {
   behind: boolean;
   /** On this stream's own controller (Player 1): plays as the host's PS5 user. */
   streamSeat: boolean;
+  /** The host passed them the controller and keeps watching (an older engine says nothing). */
+  passed?: boolean;
   /** How they reached this computer: the home network, or an internet invite (WebRTC). */
   via: "lan" | "internet";
   /** An internet guest's connection: "direct", "connecting", "failed", "closed" (null on the LAN). */
@@ -466,6 +468,7 @@ export function readJoinState(v: unknown): JoinHostState {
       behind: g.behind === true,
       // An older engine says nothing: Player 1 was the stream's controller there.
       streamSeat: typeof g.stream_seat === "boolean" ? g.stream_seat : num(g.player) === 1,
+      passed: g.passed === true,
       // An older engine says nothing: the home network.
       via: g.via === "internet" ? ("internet" as const) : ("lan" as const),
       path: str(g.path),

@@ -28,6 +28,14 @@
 //!   (the lowest free player) or `to: 2-4` with a viewer's `id` gives them a seat: 409 `full`
 //!   (no seat free), `not_free`, `old_client`, `old_helper`, `failed`. Neither needs a reconnect:
 //!   the guest is told `{"role": {"role", "player", "was"}}`.
+//!   `to: "pass"` (#1076, a player's number or anyone's `id`): the host passes the stream's own
+//!   controller (Player 1, the host's PS5 user) to a viewer or a player and keeps watching: the
+//!   host's controller stops driving it, the picture stays on, and "Friends may get Player 1"
+//!   is not needed (it is about a host with no picture). Taken back with `to: "back"` (a viewer
+//!   then watches again, a player gets a pad of their own); a phone playing on the stream or a
+//!   new session takes it back too. 409 `stranger` (from the public Rooms list), `not_free`
+//!   (someone has it), `no_session`, `old_client` (a viewer's page from before viewers),
+//!   `group`, `failed`. The guest is told `{"role": {"role": "player", "player": 1, "was"}}`.
 //! * `POST /api/join/viewer {addr, id | all: true, pause?: bool, talk?: bool}` → `{ok, changed}`:
 //!   the host pauses (`pause: true`) or resumes a viewer's picture and sound (a viewer the host
 //!   paused stays paused until resumed; resuming also ends a pause the room made for the
@@ -1015,6 +1023,118 @@ pub(crate) fn to_viewer(addr: &str, who: Sel) -> Result<u8, &'static str> {
     Ok(0)
 }
 
+/// What a pass needs, checked under the party's lock: `None` the guest may have it.
+pub(crate) fn pass_refusal(p: &Party, g: &Guest) -> Option<&'static str> {
+    if !g.active() {
+        return Some("no_guest");
+    }
+    // Never the host's own PS5 user for someone from the public Rooms list.
+    if g.meta.stranger() {
+        return Some("stranger");
+    }
+    if g.seat_move != SeatMove::No {
+        return Some("failed");
+    }
+    if g.viewer() && !g.meta.caps.iter().any(|c| c == "viewers") {
+        return Some("old_client");
+    }
+    // One of several controllers on one PS5: their picture is the group's, not one player's.
+    if p.group_of(g).is_some() {
+        return Some("group");
+    }
+    if p.guests
+        .iter()
+        .any(|x| x.active() && x.player == STREAM_SEAT && x.id != g.id)
+    {
+        return Some("not_free");
+    }
+    None
+}
+
+/// The party's side of a pass ([`pass_seat`]): `claim` takes the stream's controller for the guest
+/// on the engine's side (false: someone has it). A viewer keeps their viewer's place and takes no
+/// player's: they sit in the host's own seat, so the room's player count stays as it was.
+pub(crate) fn pass_in(
+    p: &mut Party,
+    who: Sel,
+    now: Instant,
+    claim: impl FnOnce(u64) -> bool,
+) -> Result<(Vec<Effect>, u64, bool), &'static str> {
+    let g = who.pick(p).ok_or("no_guest")?;
+    if let Some(why) = pass_refusal(p, g) {
+        return Err(why);
+    }
+    let id = g.id;
+    if g.on_seat() {
+        return Err("not_free"); // already theirs
+    }
+    if !claim(id) {
+        return Err("not_free");
+    }
+    p.room.ready_gone(id, now);
+    let g = p.guest_mut(id).ok_or("no_guest")?;
+    let viewer = g.viewer();
+    let was = g.player;
+    let mut fx = Vec::new();
+    if g.slot_open {
+        g.slot_open = false;
+        fx.push(Effect::Link(link::Cmd::Close {
+            slot: g.player,
+            token: g.pad_token.clone(),
+        }));
+    }
+    g.passed_from = Some(if viewer { 0 } else { was });
+    g.player = STREAM_SEAT;
+    g.playing = true;
+    g.cross_guard = false;
+    g.seat_ask = None;
+    g.watch_since = None;
+    g.pause = None;
+    // The role last: from here their pad states drive the stream's controller.
+    g.stats.watch.paused.store(false, Ordering::Relaxed);
+    g.stats.watch.on.store(false, Ordering::Relaxed);
+    if let Some(c) = &g.conn {
+        fx.push(Effect::Say(
+            c.tx.clone(),
+            Out::Text(serde_json::json!({
+                "role": {"role": "player", "player": STREAM_SEAT, "was": was},
+            })),
+        ));
+    }
+    fx.push(Effect::Log(format!(
+        "join: the host passed the stream's controller on {} to guest {id} and watches",
+        p.console
+    )));
+    Ok((fx, id, viewer))
+}
+
+/// The host passes the stream's own controller to a viewer or a player and keeps watching
+/// (#1076). 409 words: the module's header.
+pub(crate) fn pass_seat(addr: &str, who: Sel) -> Result<u8, &'static str> {
+    let key = host_key(addr);
+    let console = with_party(&key, |p| p.console.clone()).ok_or("not_open")?;
+    if !crate::rp_stream_api::seat_passable(&console) {
+        return Err(if session_of(&console).is_some() {
+            "not_free"
+        } else {
+            "no_session"
+        });
+    }
+    let (fx, id, was_viewer) = with_party(&key, |p| {
+        // The engine's own record first (under the party's lock, as the watch reads it): the
+        // stream's controller is theirs, passed; their input reaches it from here on.
+        pass_in(p, who, Instant::now(), |id| {
+            crate::rp_stream_api::pass_seat(&console, id)
+        })
+    })
+    .ok_or("not_open")??;
+    apply(&console, fx);
+    if was_viewer {
+        crate::join_comms::set_role(&console, id, false, false, Some(STREAM_SEAT));
+    }
+    Ok(STREAM_SEAT)
+}
+
 /// What giving a viewer a seat needs next.
 enum ToSeat {
     Try(u8, String, bool),
@@ -1185,6 +1305,9 @@ pub(crate) async fn move_sel(
 ) -> Result<u8, &'static str> {
     if to.as_str() == Some("watch") {
         return to_viewer(addr, who);
+    }
+    if to.as_str() == Some("pass") {
+        return pass_seat(addr, who);
     }
     // (id, a viewer, their player number)
     let found = with_party(&host_key(addr), |p| {

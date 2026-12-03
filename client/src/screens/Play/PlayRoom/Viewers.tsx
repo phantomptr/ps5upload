@@ -101,16 +101,18 @@ export type ViewerAction =
   | { kind: "mute_voice"; on: boolean }
   | { kind: "mute_chat"; on: boolean }
   | { kind: "seat"; to: number }
+  | { kind: "pass" }
   | { kind: "remove" };
 
 /**
  * What the host may do to one viewer: pause or resume their picture, let them talk (they only
  * listen otherwise), mute, give a free seat (Player 2 and up, and only when their app can take
- * one), remove. Pure, for tests.
+ * one), pass them the host's own controller while the host keeps watching (`pass`: nobody has it;
+ * never someone from the public Rooms list), remove. Pure, for tests.
  */
 export function viewerActions(
   v: Pick<JoinViewer, "status" | "pause" | "talk" | "canPlay" | "room">,
-  o: { seats: number[]; voice: boolean; chat: boolean },
+  o: { seats: number[]; voice: boolean; chat: boolean; pass?: boolean },
 ): ViewerAction[] {
   if (v.status === "left") return [];
   const out: ViewerAction[] = [{ kind: "pause", on: v.status !== "paused" && !v.pause }];
@@ -120,6 +122,7 @@ export function viewerActions(
   }
   if (o.chat) out.push({ kind: "mute_chat", on: !v.room.muted.chat });
   if (v.canPlay) for (const to of o.seats) out.push({ kind: "seat", to });
+  if (v.canPlay && o.pass && !v.room.fromRooms && v.status !== "reconnecting") out.push({ kind: "pass" });
   out.push({ kind: "remove" });
   return out;
 }
@@ -136,6 +139,8 @@ function actionLabel(tr: Tr, a: ViewerAction): string {
       return a.on ? tr("room_mute_chat", undefined, "Mute chat") : tr("room_unmute_chat", undefined, "Unmute chat");
     case "seat":
       return tr("room_viewer_seat", { n: a.to }, `Give a seat: Player ${a.to}`);
+    case "pass":
+      return tr("room_pass_controller", undefined, "Pass your controller (you watch)");
     case "remove":
       return tr("room_remove", undefined, "Remove…");
   }
@@ -161,6 +166,8 @@ function ViewerMenu({ viewer, name, actions, list }: { viewer: JoinViewer; name:
         return actions.muteViewer(viewer.id, { chat: a.on });
       case "seat":
         return actions.toSeat(viewer.id, a.to);
+      case "pass":
+        return actions.toSeat(viewer.id, "pass");
       case "remove": {
         const room = { value: "room", label: tr("room_remove_block_room", undefined, "Remove, and don't let them back in this room") };
         const plain = { value: "none", label: tr("room_remove_plain", undefined, "Remove (they can ask again)") };
@@ -225,7 +232,9 @@ export function ViewersGroup({ state, actions }: { state: JoinHostState; actions
     state.room.size,
     friendsIn(state).map((g) => g.player),
   );
-  const options = { seats, voice: state.room.voice !== "off", chat: state.room.chat !== "off" };
+  // Nobody on Player 1 (the host's own controller): it may be passed to a viewer.
+  const pass = !friendsIn(state).some((g) => g.player === 1);
+  const options = { seats, voice: state.room.voice !== "off", chat: state.room.chat !== "off", pass };
   const connected = inRoom.filter((v) => v.status !== "reconnecting");
   const anyPlaying = connected.some((v) => v.status === "watching");
   const anyPaused = connected.some((v) => v.status === "paused");

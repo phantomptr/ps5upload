@@ -1068,6 +1068,61 @@ fn a_players_trouble_is_skipped_pictures_a_stuttering_page_or_a_jump_in_round_tr
     assert!(!new.trouble(now));
 }
 
+/// Passing the controller to a viewer (#1076) hands over the host's own seat: the room's player
+/// count stays as it was (a full room stays full, not over), the viewer's place is kept for them,
+/// and taking it back puts every count back.
+#[test]
+fn a_passed_viewer_takes_the_hosts_seat_not_a_players_place() {
+    let now = Instant::now();
+    let mut p = party();
+    p.settings.max_players = 1;
+    let sam = admit(&mut p, "Sam", now);
+    let vic = p.admit_viewer("Vic", now).unwrap().id;
+    p.guest_mut(vic).unwrap().meta.caps = vec!["viewers".into()];
+    let (tx, _rx) = conn();
+    let _ = p.attach(vic, 7, tx);
+    assert_eq!((p.guests_in(), p.viewers_in()), (1, 1));
+    assert_eq!(p.next_player(&[], false), None, "full before");
+
+    let mut claimed = None;
+    let (_fx, id, was_viewer) = room_api::pass_in(&mut p, room_api::Sel::Id(vic), now, |id| {
+        claimed = Some(id);
+        true
+    })
+    .unwrap();
+    assert_eq!((id, was_viewer, claimed), (vic, true, Some(vic)));
+    let g = p.guests.iter().find(|g| g.id == vic).unwrap();
+    assert!(g.on_seat() && !g.viewer());
+    assert_eq!(
+        (p.guests_in(), p.viewers_in()),
+        (1, 1),
+        "no player added, their viewer's place kept"
+    );
+    assert_eq!(p.next_player(&[], false), None, "still full, not over");
+    let room = p.snapshot(now, serde_json::Value::Null);
+    assert_eq!(room["players_in"], 1);
+    // Only one at a time, and nobody from the engine's side twice.
+    assert_eq!(
+        room_api::pass_in(&mut p, room_api::Sel::Id(sam), now, |_| true).err(),
+        Some("not_free")
+    );
+    // The engine's side said no (someone has it): nothing changes.
+    let mut q = party();
+    let v2 = q.admit_viewer("Val", now).unwrap().id;
+    q.guest_mut(v2).unwrap().meta.caps = vec!["viewers".into()];
+    assert_eq!(
+        room_api::pass_in(&mut q, room_api::Sel::Id(v2), now, |_| false).err(),
+        Some("not_free")
+    );
+    assert!(q.guests.iter().find(|g| g.id == v2).unwrap().viewer());
+
+    // Taken back: a viewer again, counts as before.
+    let fx = p.give_back_seat("the host took it back");
+    assert!(!fx.iter().any(|e| matches!(e, Effect::MoveOff(_))));
+    assert_eq!((p.guests_in(), p.viewers_in()), (1, 1));
+    assert!(p.guests.iter().find(|g| g.id == vic).unwrap().viewer());
+}
+
 /// The room's own counts and guards, without sockets: seats and viewers' places apart, a viewer
 /// has nowhere for input to go, and leaving frees the place.
 #[test]

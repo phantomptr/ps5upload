@@ -419,6 +419,11 @@ pub(crate) fn last() -> Option<(Report, u64)> {
         .map(|(r, at)| (r.clone(), at.elapsed().as_secs()))
 }
 
+/// Held by a test that sets the last report and reads what follows from it: the report is one
+/// for the whole process, and tests run side by side.
+#[cfg(test)]
+pub(crate) static LAST_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The tests' own last report: just the word (None: as before any check).
 #[cfg(test)]
 pub(crate) fn set_last(tier: Option<Tier>) {
