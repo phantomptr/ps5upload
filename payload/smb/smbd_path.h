@@ -34,7 +34,9 @@ typedef enum {
     XE_BUSY = -17,
     XE_TOO_DEEP = -18,
     XE_INTO_ITSELF = -19,
-    XE_NOT_SUPPORTED = -20 /* the server refuses the operation (some NAS / FUSE-backed shares: rename) */
+    XE_NOT_SUPPORTED = -20, /* the server refuses the operation (some NAS / FUSE-backed shares: rename) */
+    XE_HOST_KEY_UNKNOWN = -21, /* SFTP: no fingerprint accepted for this server yet (detail: the one shown) */
+    XE_HOST_KEY_CHANGED = -22  /* SFTP: the server shows another key than the accepted one (detail: the new one) */
 } xerr_t;
 
 const char *smbp_err_token(int e);
