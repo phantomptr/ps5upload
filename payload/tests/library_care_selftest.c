@@ -427,6 +427,40 @@ static void test_fencing(void) {
     }
 }
 
+/* A trashed item whose path is all control characters (each escapes to 6 bytes in JSON): the list
+ * either fits or says it does not; it never writes past the buffer (ASan watches the heap copy). */
+static void test_trash_list_escapes(void) {
+    char seg[201], path[1024], id[64], why[32];
+    const char *drives[] = { "/mnt/usb9" };
+    size_t cap;
+    int i, n;
+    memset(seg, 1, 200);
+    seg[200] = '\0';
+    mk("/mnt");
+    mk("/mnt/usb9");
+    snprintf(path, sizeof path, "/mnt/usb9");
+    for (i = 0; i < 4; i++) {
+        size_t l = strlen(path);
+        snprintf(path + l, sizeof path - l, "/%s", seg);
+        mk(path);
+    }
+    CHECK(lc_trash_move(&W, path, "Minion", "Game", 1000, id, sizeof id, why, sizeof why, NULL, 0) == 0);
+    /* every size from too small to enough: -1 or a whole list, nothing in between */
+    for (cap = 32; cap <= 8192; cap += 61) {
+        char *out = malloc(cap);
+        CHECK(out != NULL);
+        if (!out) return;
+        n = lc_trash_list_json(&W, drives, 1, out, cap);
+        CHECK(n < 0 || ((size_t)n < cap && out[n - 1] == '}' && strstr(out, "\\u0001")));
+        free(out);
+    }
+    {
+        char *out = malloc(65536);
+        CHECK(out != NULL && lc_trash_list_json(&W, drives, 1, out, 65536) > 4000);
+        free(out);
+    }
+}
+
 int main(void) {
     lease_runtime_t rt;
     char cmd[400];
@@ -440,6 +474,7 @@ int main(void) {
     test_trash();
     test_organize();
     test_fencing();
+    test_trash_list_escapes();
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_root);
     if (system(cmd) != 0) fprintf(stderr, "could not remove %s\n", g_root);
     if (g_fail) return 1;

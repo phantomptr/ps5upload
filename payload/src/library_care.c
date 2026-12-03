@@ -428,6 +428,16 @@ static int entry_item(const lc_ops_t *ops, const char *entry, char *name, size_t
     return rc;
 }
 
+/* The bytes put_esc writes for s. */
+static size_t esc_len(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        n += (c == '"' || c == '\\') ? 2 : c < 0x20 ? 6 : 1;
+    }
+    return n;
+}
+
 static void put_esc(char *out, size_t cap, size_t *at, const char *s) {
     for (; *s && *at + 8 < cap; s++) {
         unsigned char c = (unsigned char)*s;
@@ -462,7 +472,12 @@ int lc_trash_list_json(const lc_ops_t *ops, const char *const *drives, size_t nd
         for (i = 0; i < c.n; i++) {
             if (!id_ok(names[i]) || join(entry, sizeof entry, trash, names[i]) != 0) continue;
             if (read_info(ops, entry, inf) != 0 || entry_item(ops, entry, item, sizeof item) != 0) continue;
-            if (at + 3 * LC_PATH_MAX + 1200 >= cap) {
+            /* the entry's exact size (a name of control characters escapes to 6 bytes each): a fixed
+             * guess let a long escaped origin run past the end, and the next snprintf with
+             * cap - at wrapped round wrote past the buffer */
+            if (at + 256 + strlen(names[i]) + esc_len(drives[d]) + esc_len(item) + esc_len(inf->origin) + esc_len(inf->by) +
+                    esc_len(inf->title) >=
+                cap) {
                 free(names);
                 free(inf);
                 return -1;
