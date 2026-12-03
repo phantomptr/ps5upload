@@ -179,23 +179,23 @@ typedef struct {
     char label[LEASE_LABEL_MAX];
 } lease_hit_t;
 
-/* What the table needs from the outside world. Every hook is called with the table's mutex
- * RELEASED (before it is taken, or after it is let go): the leaf rule. NULL hooks: no devices
- * online, no implicit leases, names "Another device", CLOCK_MONOTONIC / CLOCK_REALTIME. */
-typedef struct {
-    int (*online)(char (*out)[65], int max);              /* devices with a live AVA1 session */
-    int (*implicit)(struct lease_implicit_s *out, int max); /* lease_implicit.c */
-    int (*name)(const char *device_hex, char *out, size_t cap); /* nickname, else its own name */
-    uint64_t (*mono_ms)(void);
-    uint64_t (*wall_ms)(void);
-} lease_runtime_t;
-
 /* One implicit lease, from work the helper tracks (lease_implicit.c). */
 typedef struct lease_implicit_s {
     lease_req_t req;
     lease_owner_t owner;
     char label[LEASE_LABEL_MAX];
 } lease_implicit_t;
+
+/* What the table needs from the outside world. Every hook is called with the table's mutex
+ * RELEASED (before it is taken, or after it is let go): the leaf rule. NULL hooks: no devices
+ * online, no implicit leases, names "Another device", CLOCK_MONOTONIC / CLOCK_REALTIME. */
+typedef struct {
+    int (*online)(char (*out)[65], int max);              /* devices with a live AVA1 session */
+    int (*implicit)(lease_implicit_t *out, int max);     /* lease_implicit.c */
+    int (*name)(const char *device_hex, char *out, size_t cap); /* nickname, else its own name */
+    uint64_t (*mono_ms)(void);
+    uint64_t (*wall_ms)(void);
+} lease_runtime_t;
 
 /* ---- the table (leases.c; host-tested in payload/tests/lease_selftest.c) ---- */
 
