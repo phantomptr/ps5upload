@@ -239,6 +239,14 @@ int leases_release(uint64_t id, const lease_owner_t *owner);
 int leases_check(const lease_req_t *keys, int n, const lease_owner_t *caller, lease_hit_t *hit,
                  lease_hit_t *warn, int max_warn, int *nwarn);
 
+/* After `caller` was refused by `hit`: was that the caller's device's own running job (an implicit
+ * lease with a job id), and nothing else? 1: every lease in the way of `keys` belongs to that one
+ * job of the caller's device. 0: someone else is in the way too (or `hit` is not such a job), and
+ * *other names who (hit itself when it is not the caller's own job). Lets the console's page pass
+ * its own install's lease without letting a second holder through. */
+int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *caller, const lease_hit_t *hit,
+                        lease_hit_t *other);
+
 /* leases_check against the table as it stands, calling NO hook (no implicit refresh, no liveness,
  * no names): for callers that hold a lock a hook would take again, such as the data layer's
  * may_write, which AVA1 calls with its own job-table locks held (the implicit hook reads that

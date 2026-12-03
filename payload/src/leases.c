@@ -714,6 +714,19 @@ int leases_check(const lease_req_t *keys, int n, const lease_owner_t *caller, le
     return v;
 }
 
+int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *caller, const lease_hit_t *hit,
+                        lease_hit_t *other) {
+    lease_owner_t self;
+    if (!caller || !hit || !hit->implicit || !hit->owner.job[0] || strcasecmp(hit->owner.device, caller->device) != 0) {
+        if (other && hit) *other = *hit;
+        return 0;
+    }
+    self = *caller;
+    snprintf(self.job, sizeof self.job, "%s", hit->owner.job);
+    /* is_self skips exactly that job's leases on the caller's device; anything left is someone else */
+    return leases_check(keys, n, &self, other, NULL, 0, NULL) != LEASE_CONFLICT;
+}
+
 int leases_check_quick(const lease_req_t *keys, int n) {
     gather_t g;
     int v;

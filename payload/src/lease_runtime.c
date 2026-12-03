@@ -682,7 +682,13 @@ int lease_runtime_mesh_before(const uint8_t caller[32], const char *body, size_t
      * job started, before the job takes the mesh "install" lock as This PS5): its own work, not
      * someone else's, so the mesh answers. Refusing here refused every page install with
      * "pkg_install_busy_by: This PS5" (13.1.0 integration of the sync layer with #1073). */
-    if (!strcmp(dev, LEASE_DEVICE_CONSOLE) && !strcmp(hit.owner.device, LEASE_DEVICE_CONSOLE)) return -1;
+    if (!strcmp(dev, LEASE_DEVICE_CONSOLE) && !strcmp(hit.owner.device, LEASE_DEVICE_CONSOLE)) {
+        /* Only that one job of the console's and nobody else: a device whose lease sits behind the
+         * page's in the table (taken in the moment between a check and a job's note) still refuses. */
+        lease_hit_t other;
+        if (leases_only_own_job(&r, 1, &o, &hit, &other)) return -1;
+        hit = other;
+    }
     /* someone else holds it here: the same answer the mesh gives (older apps read by_name) */
     {
         char bn[160], lb[260];

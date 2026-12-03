@@ -324,6 +324,50 @@ static void test_implicit(void) {
     CHECK(count_ev("lease.released") == 1);
 }
 
+/* The page's own install job (an implicit console lease with a job id) lets the page's mesh lock
+ * through; a second holder of the same slot, from anywhere, does not, whatever the table order. */
+static void set_impl(int i, const char *dev, const char *surface, const char *job) {
+    g_impl[i].req = req("slot:install", LEASE_EXCLUSIVE);
+    snprintf(g_impl[i].owner.device, sizeof g_impl[i].owner.device, "%s", dev);
+    snprintf(g_impl[i].owner.surface, sizeof g_impl[i].owner.surface, "%s", surface);
+    snprintf(g_impl[i].owner.job, sizeof g_impl[i].owner.job, "%s", job);
+}
+
+static void test_own_job(void) {
+    lease_owner_t page = owner(LEASE_DEVICE_CONSOLE, "page");
+    lease_req_t k;
+    lease_hit_t hit, other;
+    uint64_t id;
+    int order;
+    /* the page's own job alone: passes */
+    setup();
+    memset(g_impl, 0, sizeof g_impl);
+    set_impl(0, LEASE_DEVICE_CONSOLE, "minion", "00aa");
+    g_nimpl = 1;
+    k = req("slot:install", 0);
+    CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+    CHECK(!strcmp(hit.owner.device, LEASE_DEVICE_CONSOLE) && leases_only_own_job(&k, 1, &page, &hit, &other) == 1);
+    /* a phone's install job holds the slot too, before or after the page's in the table */
+    for (order = 0; order < 2; order++) {
+        setup();
+        memset(g_impl, 0, sizeof g_impl);
+        set_impl(order, LEASE_DEVICE_CONSOLE, "minion", "00aa");
+        set_impl(1 - order, DEV_B, "app", "00bb");
+        g_nimpl = 2;
+        CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+        CHECK(leases_only_own_job(&k, 1, &page, &hit, &other) == 0 && !strcmp(other.owner.device, DEV_B));
+    }
+    /* an explicit console lease (no job) is not "its own job" */
+    setup();
+    {
+        lease_owner_t q = owner(LEASE_DEVICE_CONSOLE, "queue");
+        k = req("slot:install", 0);
+        CHECK(leases_take(&k, 1, &q, "", 90, 0, &id, &hit, NULL, 0, NULL) == 1);
+        CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+        CHECK(leases_only_own_job(&k, 1, &page, &hit, &other) == 0 && !strcmp(other.owner.client, "queue"));
+    }
+}
+
 /* ---- waiting ---- */
 
 typedef struct {
@@ -597,6 +641,7 @@ int main(void) {
     test_console_and_paths();
     test_full();
     test_implicit();
+    test_own_job();
     test_waiting();
     test_json();
     test_guard();
