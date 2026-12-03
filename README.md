@@ -85,7 +85,8 @@
   - **Away from home:** Tailscale is built in. Put the PS5 on your tailnet from its card in
     **Connection** and sign in on each device under **Settings › Tailscale**, with no Tailscale
     app needed. A phone that was never at home finds the PS5 on Tailscale by itself; only
-    Remote Play and PS5Upload are reachable through it.
+    Remote Play and PS5Upload are reachable through it, unless you add more ports (FTP, a
+    payload's web page) on the PS5's Tailscale panel, which is off until you do.
   - Or give the PS5 your computer's keyboard and mouse as its own (any firmware), and use a
     phone as its touchpad and keyboard.
   - If the user has a PS5 passcode, the app asks for it (never saved).
@@ -95,7 +96,10 @@
     sound.
   - A step-by-step setup (Play › Set up) that checks each requirement on the console and fixes
     what it can (sign-in, account ID, Remote Play switches, pairing, or pairing with the PIN the
-    PS5 shows). If you prefer another Remote Play app, **Accounts** has a PIN for it.
+    PS5 shows). The offline sign-in step gets the sign-in payload from its own project page, shows
+    its version and checksum before sending, lists what it needs in order, and after the restart
+    says why the sign-in didn't take. If you prefer another Remote Play app, **Accounts** has a PIN
+    for it.
   - **Stick dead zones** per controller (Play › Settings › Controls › Controllers) for a stick
     that drifts.
   - **Play Rooms:** open a room for the game you're playing and friends join as Player 2, 3 and
@@ -142,12 +146,27 @@
 - **Power.** Rest mode, reboot, shut down, and wake over the network (optionally straight
   into your signed-in user).
 - **PS5Upload Minion.** A page the helper serves to the PS5's own browser (a tile on the home
-  screen, port 9180), made for the controller: installed games and the games on your network
-  shares and drives, save backups, files (SMB shares, archive extraction, package install,
-  payload loading), cheats, fan, processes, clean-up and settings, with no PC nearby. A **queue**
-  runs game copies and installs one after another, Minion closed too, with speed and time left;
-  extracting can **delete the archive as it unpacks** so a game needs about its own size of free
-  space; and it installs PS5Upload Play, shows your Play Room and has Thanks & Support.
+  screen, port 9180), made for the controller: games, save backups, files, payloads, cheats, fan,
+  processes, clean-up and settings, with no PC nearby.
+  - **Games** is one grid of the games installed on the PS5 and the ones in your **Library** (your
+    network servers and drives), each marked **Installed**, **Update available** or **Not
+    installed**, with filters and search. A game's page installs the game and its update in one
+    go, or a newer full copy over the installed one, and asks first with the size and free space
+    it needs. A package on an SMB share installs straight from the share, so the PS5 needs room
+    for it only once.
+  - **Files › Network servers** connects the PS5 itself to SMB, FTP, FTPS, WebDAV and SFTP
+    servers to browse, copy and install from. On the PC, **Servers on the PS5** adds them too.
+  - **Library care:** remove extra copies of a game (on the PS5's drives they go to a trash you
+    can undo for 7 days; a network server has no trash), **Organize…** folders with a preview and
+    **Undo**, **Check this copy**, mount an image, make a compressed image, and unpack `.zip`,
+    `.7z` and `.rar` files.
+  - A **queue** runs game copies and installs one after another, Minion closed too, with speed
+    and time left; extracting can **delete the archive as it unpacks** so a game needs about its
+    own size of free space; and it installs PS5Upload Play, shows your Play Room and has Thanks &
+    Support.
+  - The app, Minion and your other devices see what each other is doing: installs take turns,
+    something still being copied or installed can't be moved or deleted, and Minion shows
+    **In use by** with the device's name.
 - **USB Ethernet adapter (experimental).** Plug a USB 2.5G, 5G or 10G adapter (Realtek RTL8156B,
   RTL8157, RTL8159) into the PS5 and uploads and Stream & install from your computer go through it
   when they can, through the PS5's own network otherwise. It hasn't been tried with every adapter

@@ -2441,6 +2441,13 @@ refuses to start the title. Check these in order.
    game's own, and if that file is ampr_emu, zstd games won't start. Convert
    warns about this for a game on the PS5; turn emulator updates off in
    ShadowMount+'s settings, or remove that file.
+7. **A package you made with Convert waits at the title screen for ever,
+   shows missing or wrong text, or says its data is damaged.** Many games,
+   Unreal Engine games especially, ask the PS5 whether each part of the game
+   is installed before they load it. Packages made before 13.1.0 declared only
+   one part, so the PS5 answered "no such part" for the rest. Convert the
+   game again with 13.1.0 or later and install the new package: it declares
+   every part the game uses, and each part shows as installed.
 
 ## Games and the Collection
 
@@ -3264,8 +3271,13 @@ Two things to know before you trust the numbers:
 
 The **Recently Played** list is separate — it reads the console's own app
 database, so it shows titles regardless of whether the tracker was
-running. It is not Sony's play-time record; the console does not expose
-that to us.
+running.
+
+Where the app shows the **console's own** play time for a game, it is the total the PS5 keeps
+for that game, added up for every user on the console. For a game the PS5 keeps no total for,
+it adds up every session the PS5's log still has. Before 13.1.0 only the newest session was
+read, so a game played for days could show a few hours (#1072); send the helper again after
+updating.
 
 **Q: What is the Cheats screen?**
 It applies memory patches to a **running** game. A watcher polls every few seconds for a game
@@ -4402,8 +4414,9 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
   it also shows where the games you keep in step with another PS5 stand (see "How does save sync
   between two PS5s work?").
 - **Files**: browse, copy, move, rename, delete, view, verify and search; set permissions, make
-  and edit text files. **Network servers** adds an SMB share, or an FTP, FTPS or WebDAV server
-  (a PC or NAS), you can browse like a drive and copy to and from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
+  and edit text files. **Network servers** (before 13.1.0: Network shares) adds an SMB share, or
+  an FTP, FTPS, WebDAV or SFTP server (a PC or NAS), you can browse like a drive and copy to and
+  from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
   `.tar` on the console into a folder there. Password-protected `.zip`, `.7z` and `.rar` work: it
   asks for the password, also when a `.rar` hides its file list behind it. For a multi-part
   `.rar`, pick the first part (`.part1.rar`, or the `.rar` of an old `.r00` set) with the others in
@@ -4465,14 +4478,14 @@ page on port 9180, and it stays off after a restart (the helper keeps the choice
 In the app on your PC, **Settings → PS5Upload Minion → Remove Minion from this PS5**. It turns
 Minion off (no tile, no page on port 9180) and deletes what Minion keeps on the PS5: its Files
 favourites and recent folders, its cache of games on drives and shares, and its controller log.
-It keeps saved network shares, cheats and backups, which the PC app uses too. Minion is part of
+It keeps saved network servers, cheats and backups, which the PC app uses too. Minion is part of
 the helper, so nothing is installed again when the helper starts: the helper reads its `webui.json`, which says
 off. If that file is lost (the `/data/ps5upload` folder was wiped), the next connection from a
 computer that turned Minion off turns it off again. You can turn Minion back on from the same
 place at any time. The same Settings section can also let other devices on your network open
 Minion, and shows the address to open.
 
-**Q: Which network shares does Minion's Games see, and where do I set them up?**
+**Q: Which network servers does Minion's Games see, and where do I set them up?**
 The SMB shares and FTP, FTPS, WebDAV and SFTP servers kept on the PS5: add them in Minion's
 **Files → Network servers**, or from the PC in **Shared Folders → Servers on the PS5**, which adds,
 edits and removes them and can copy a server you already saved (type the password again: the PS5
@@ -4579,7 +4592,7 @@ top**, **Pause** / **Resume** and **Clear finished**.
 - The app on your computer lists what waits in the PS5's queue too.
 
 **Q: Can I browse and install games on the PS5 itself?**
-Yes. Add the computer or NAS that holds your games in Minion's **Files → Network shares** (or
+Yes. Add the computer or NAS that holds your games in Minion's **Files → Network servers** (or
 plug in a USB drive), then open **Games**: it shows every game in one grid, the installed ones
 and the ones on your shares and drives, each with its version and **Installed**, **Update
 available** or **Not installed**. Home's **Your library** shows a few of them and takes you there.
@@ -4589,6 +4602,31 @@ package on a network share is installed straight from the share, so it needs abo
 free on the PS5, not twice that; if streaming from the share can't start, it is copied to the PS5
 first and installed from there. The library is scanned again by itself when it is a day old, and
 **Scan** looks right away.
+
+**Q: Can Minion install a newer full copy of a game I already have installed?**
+Yes. When a network server or drive has a full game package with a higher version than the one
+installed, the game shows **Update available** and its page offers **Reinstall with version …**.
+It asks first and says plainly what happens: the installed game is removed before the new one
+installs, your saves are kept, and if the install fails the game is gone until you install it
+again. A copy with the same or a lower version is never installed over it; the page says which
+version is installed. Send the helper again after updating to 13.1.0.
+
+**Q: Minion says "In use by …", or an install waits for another device. Why?**
+The PS5 keeps one list of what each device is doing: installs, uploads, copies to and from
+network servers, deletes and moves. The app on your computer, Minion and your other devices all
+read it, so they don't get in each other's way:
+
+- Only one install runs on the PS5 at a time. An install started in Minion waits while the app
+  installs, and the other way round, and says which device it waits for ("This PS5" is Minion on
+  the console itself). The same game twice is refused.
+- A folder that is still being copied to the PS5, or a package that is being installed, can't be
+  deleted or moved until that is done. The message says who is using it, for example "X is still
+  being copied to the PS5 from Desktop. Stop that copy first, or try again when it finishes."
+- Clean-up skips what is in use and says so.
+
+Minion's Home also shows an install the app started and which computer each upload comes from,
+and the app's list of installed games updates by itself when you install or uninstall in Minion.
+This needs the 13.1.0 helper; older helpers and apps keep working as before.
 
 **Q: Can Minion remove duplicate copies of a game, and can I get them back?**
 Yes. When a game page in Minion's Library lists more than one full copy, it offers **Keep the
