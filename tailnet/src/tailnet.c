@@ -502,6 +502,42 @@ int tn_set_peer_allow(tn_ctx *c, const uint32_t *ips, int n)
 	return TN_OK;
 }
 
+int tn_set_extra_ports(tn_ctx *c, const tn_extra_ports *x)
+{
+	if (!c)
+		return TN_E_ARG;
+	if (x && (x->n_ranges > TN_EXTRA_RANGES_MAX || x->n_reserved > TN_EXTRA_RESERVED_MAX ||
+		  x->max_conns > TN_EXTRA_CONNS_MAX))
+		return TN_E_ARG;
+	for (uint16_t i = 0; x && i < x->n_ranges; i++)
+		if (!x->ranges[i].lo || x->ranges[i].hi < x->ranges[i].lo)
+			return TN_E_ARG;
+	int on = x && (x->all || x->n_ranges || x->ftp_port);
+	if (on && !c->n_serve)
+		return TN_E_STATE; /* only a serving node forwards */
+	tn_mutex_lock(&c->dp_mu);
+	memset(&c->extra, 0, sizeof c->extra);
+	if (on)
+		c->extra = *x;
+	c->extra_on = on;
+	tn_fwd_extra_changed(c);
+	tn_mutex_unlock(&c->dp_mu);
+	tn_dp_wake(c); /* the forwarder's sockets may have changed */
+	return TN_OK;
+}
+
+void tn_get_extra_stats(tn_ctx *c, tn_extra_stats *st)
+{
+	memset(st, 0, sizeof *st);
+	if (!c)
+		return;
+	tn_mutex_lock(&c->dp_mu);
+	st->active = tn_fwd_extra_active(c);
+	st->total = c->extra_total;
+	st->refused = c->extra_refused;
+	tn_mutex_unlock(&c->dp_mu);
+}
+
 int tn_peer_denied(tn_ctx *c, tn_denied *out, int max)
 {
 	if (!c || !out || max <= 0)
