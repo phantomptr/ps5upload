@@ -269,6 +269,32 @@ function reasonGuidance(reason: string | null, replaces?: string | null): string
   return g ? trStatic(g[0], g[1]) : "";
 }
 
+/** A stream that stopped part way (#1060): where, how, and whether it stopped there before. */
+function stoppedText(at: NonNullable<InstallStatus["stopped"]>): string {
+  const pct = Math.floor((at.covered * 100) / at.total);
+  const how = at.rereading
+    ? tx(
+        "pkg.stopped_rereading",
+        { pct },
+        "The PS5 stopped taking new data at {pct}% and only asked again for parts it already had. The package was kept.",
+      )
+    : tx(
+        "pkg.stopped_quiet",
+        { pct },
+        "The PS5 stopped asking for the package at {pct}% and has not asked for 5 minutes. If its download is paused, it can still resume. The package was kept.",
+      );
+  const why = at.same_as_before
+    ? trStatic(
+        "pkg.stopped_same_place",
+        "An earlier try of this package stopped at the same place, so the package file is the likely cause, not the connection. Check it with Check the copy in Collection, or copy the package again.",
+      )
+    : trStatic(
+        "pkg.stopped_watch_place",
+        "If it stops at the same place again, the package file is the likely cause.",
+      );
+  return `${how} ${why}`;
+}
+
 function reapplyUpdateText(): string {
   return trStatic(
     "pkg.reason.replaces_update",
@@ -349,6 +375,8 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
       // The engine's reach check or its no-request watchdog (#942): its facts, in the user's
       // language. The engine's own hint says the same in English, for the log.
       errMessage = reachFailText(st.reach);
+    } else if (st.reason === "stalled" && st.stopped && st.stopped.total > 0) {
+      errMessage = stoppedText(st.stopped);
     } else if (st.patch_verdict === "regressed") {
       errMessage = trStatic("pkg.patch_regressed", PKG_PATCH_REGRESSED_HINT);
     } else if (st.patch_verdict === "did_not_apply") {
