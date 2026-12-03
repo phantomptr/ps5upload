@@ -1260,6 +1260,24 @@ test-payload: payload
 		tailnet/build/asan/libtailnet.a tailnet/build/asan/liblwip.a tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest
 	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
+	@echo "Running the SFTP client's SSH self-tests (host build, ASan + UBSan; BearSSL from the tailnet build above)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
+		-o $(SELFTEST_DIR)/ps5upload-ssh-selftest $(PAYLOAD_DIR)/tests/ssh_selftest.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_buf.c $(PAYLOAD_DIR)/smb/ssh/ssh_crypto.c $(PAYLOAD_DIR)/smb/ssh/ssh_kex.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/sftp_wire.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
+		-o $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest $(PAYLOAD_DIR)/tests/ssh_hostile_selftest.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_buf.c $(PAYLOAD_DIR)/smb/ssh/ssh_crypto.c $(PAYLOAD_DIR)/smb/ssh/ssh_kex.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/ssh.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest
+	@echo "✓ SFTP: Ed25519/X25519 vectors, OpenSSH fingerprints, strict key exchange or AES-GCM only, no CBC/SHA-1/group1, both ciphers refuse a flipped bit, RSA and ed25519 keys sign; a hostile server (bad length, padding, tag, signature, downgrade, strict-kex break) is refused before any user data is sent"
 	@echo "Running console page tasks self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-tasks-selftest \

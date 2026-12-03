@@ -814,7 +814,13 @@ int ssh_open(ssh_t **out, const ssh_opts_t *o, char fp[SSH_FP_LEN], char *detail
         return XE_NOMEM;
     }
     s->initial_kex = 1;
-    if ((rc = tcp_connect(s, o->host, o->port)) != 0 || (rc = version_exchange(s)) != 0) goto bad;
+    if (o->test_fd > 0) {
+        s->fd = o->test_fd - 1;
+        (void)fcntl(s->fd, F_SETFL, fcntl(s->fd, F_GETFL, 0) | O_NONBLOCK);
+    } else if ((rc = tcp_connect(s, o->host, o->port)) != 0) {
+        goto bad;
+    }
+    if ((rc = version_exchange(s)) != 0) goto bad;
     /* the server's KEXINIT first: ours depends on what it offers (ssh_kex.h) */
     for (;;) {
         if ((rc = pkt_recv(s, &p, &n)) != 0) goto bad;
@@ -875,3 +881,35 @@ void ssh_close(ssh_t *s) {
     ssh_wipe(s, sizeof *s);
     free(s);
 }
+
+#ifdef SSH_FUZZ
+/* Fuzzing: a session as if the key exchange and sign-in were done, with no encryption and the
+ * channel open, so the fuzzer can play a server past the key exchange (a re-key, channel
+ * messages, SFTP replies). */
+ssh_t *ssh_fuzz_session(int fd) {
+    ssh_t *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->fd = fd;
+    (void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    s->timeout_ms = 20;
+    s->in = malloc(IN_BUF);
+    s->rx = malloc(RX_CAP);
+    s->tx = malloc(TX_CAP);
+    s->cin_cap = 4096;
+    s->cin = malloc(s->cin_cap);
+    if (!s->in || !s->rx || !s->tx || !s->cin) {
+        ssh_close(s);
+        return NULL;
+    }
+    snprintf(s->v_s, sizeof s->v_s, "SSH-2.0-fuzz");
+    memset(s->sid, 0x5a, sizeof s->sid);
+    s->have_sid = 1;
+    s->strict = 1;
+    snprintf(s->fp, sizeof s->fp, "SHA256:fuzz");
+    s->chan_open = 1;
+    s->rwin = 1u << 20;
+    s->rmax = 32768;
+    s->lwin = SSH_CHAN_WINDOW;
+    return s;
+}
+#endif

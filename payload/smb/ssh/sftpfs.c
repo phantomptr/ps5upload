@@ -768,13 +768,10 @@ static int extended(sfs_t *s, const char *name, uint8_t *t, const uint8_t **b, s
     return call(s, &w, id, t, b, bl);
 }
 
+static int sftp_start(sfs_t *s, char *detail, size_t cap);
+
 static int session(sfs_t *s, char fp[SSH_FP_LEN], char *detail, size_t cap) {
     ssh_opts_t o;
-    sshw_t w;
-    uint8_t t;
-    uint32_t id;
-    const uint8_t *b;
-    size_t bl;
     int rc;
     memset(&o, 0, sizeof o);
     o.host = s->conn.host;
@@ -790,6 +787,21 @@ static int session(sfs_t *s, char fp[SSH_FP_LEN], char *detail, size_t cap) {
     memset(s->ring, 0, sizeof s->ring);
     memset(s->g, 0, sizeof s->g);
     if ((rc = ssh_open(&s->ssh, &o, fp, detail, cap)) != 0) return rc;
+    if ((rc = sftp_start(s, detail, cap)) != 0) {
+        ssh_close(s->ssh);
+        s->ssh = NULL;
+    }
+    return rc;
+}
+
+/* INIT / VERSION, the server's limits, and the root folder. */
+static int sftp_start(sfs_t *s, char *detail, size_t cap) {
+    sshw_t w;
+    uint8_t t;
+    uint32_t id;
+    const uint8_t *b;
+    size_t bl;
+    int rc;
     /* INIT / VERSION */
     sshw_init(&w, s->req, sizeof s->req);
     sshw_u32(&w, 5);
@@ -855,10 +867,31 @@ static int session(sfs_t *s, char fp[SSH_FP_LEN], char *detail, size_t cap) {
     }
     return 0;
 bad:
-    ssh_close(s->ssh);
-    s->ssh = NULL;
     return rc;
 }
+
+#ifdef SSH_FUZZ
+/* Fuzzing: the SFTP layer over a session the fuzzer plays the server of (ssh_fuzz_session). */
+int sftpfs_fuzz_open(xfs_t *fs, ssh_t *ssh) {
+    sfs_t *s = calloc(1, sizeof *s);
+    int rc;
+    if (!s) {
+        ssh_close(ssh);
+        return XE_NOMEM;
+    }
+    s->ssh = ssh;
+    s->next_id = 1;
+    s->conn.timeout_s = 1;
+    if ((rc = sftp_start(s, NULL, 0)) != 0) {
+        ssh_close(ssh);
+        free(s);
+        return rc;
+    }
+    fs->ops = &k_sftp_ops;
+    fs->impl = s;
+    return 0;
+}
+#endif
 
 int sftpfs_open(xfs_t *fs, const sftp_conn_t *c, char fp[SSH_FP_LEN], char *detail, size_t cap) {
     sfs_t *s = calloc(1, sizeof *s);

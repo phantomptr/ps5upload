@@ -32,6 +32,7 @@ typedef struct {
     const ssh_userkey_t *key; /* NULL = none */
     const char *host_key;     /* the accepted "SHA256:..." fingerprint; "" = none yet */
     int timeout_s;            /* per wait; 0 = 15 */
+    int test_fd;              /* tests only: a connected socket + 1 (0 = connect to host:port) */
 } ssh_opts_t;
 
 typedef struct ssh ssh_t;
