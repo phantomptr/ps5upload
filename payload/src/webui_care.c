@@ -747,7 +747,9 @@ void webui_care_check_start(const char *b, size_t n, uint8_t *out, int fd) {
         reply_err(fd, 400, "bad_path", NULL);
         return;
     }
-    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1) snprintf(kind, sizeof kind, "file");
+    /* one of the three words cc_run knows (it also goes back into the status JSON as it is) */
+    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1 || (strcmp(kind, "pkg") && strcmp(kind, "folder")))
+        snprintf(kind, sizeof kind, "file");
     pthread_mutex_lock(&g_cc_mu);
     if (g_cc_state == 1) {
         pthread_mutex_unlock(&g_cc_mu);

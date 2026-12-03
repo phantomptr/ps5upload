@@ -110,6 +110,16 @@ static const xfs_ops_t k_dav_ops;
 
 int davfs_owns(const xfs_t *fs) { return fs->ops == &k_dav_ops; }
 
+/* A request head held an Authorization header (Basic is the password in base64): wiped before free. */
+static void req_free(char *req) {
+    if (req) {
+        volatile char *v = req;
+        size_t i;
+        for (i = 0; i < DAV_REQ_MAX; i++) v[i] = 0;
+        free(req);
+    }
+}
+
 /* ---- connections ---- */
 
 static int cancelled(const dav_t *d) { return d->c.cancel && *d->c.cancel; }
@@ -343,10 +353,10 @@ static int request(dav_t *d, const char *method, const char *target, const char 
             continue;
         }
         *out = k;
-        free(req);
+        req_free(req);
         return 0;
     }
-    free(req);
+    req_free(req);
     return rc;
 }
 
@@ -1071,10 +1081,10 @@ static int put_start(dav_t *d, dfile_t *f) {
             }
         }
         f->wc = k;
-        free(req);
+        req_free(req);
         return 0;
     }
-    free(req);
+    req_free(req);
     return rc;
 }
 
