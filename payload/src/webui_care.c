@@ -65,6 +65,7 @@ static int gate(int fd) {
 /* A console path the page may name (path_policy) and act on: never a protected folder, by any name,
  * nor one of its ancestors (/data/ps5upload moved to the trash would take them along). */
 static int local_path_ok(const char *p) { return path_care_ok(p); }
+static int unmount_path_ok(const char *p) { return p[0] == '/' && !path_in_protected(p); }
 
 /* ---- bound state: a registered folder, a mounted image ---- */
 
@@ -330,11 +331,14 @@ void webui_care_unmount(const char *b, size_t n, uint8_t *out, int fd) {
         goto done;
     }
     if (gate(fd) != 0) goto done;
-    if (webui_json_str(b, n, "path", mp, LC_PATH_MAX) != 1 || !local_path_ok(mp)) {
+    /* unmount changes no files, and webui_api_unmount_image takes image mounts only: an image
+     * mounted inside the helper folder (the old mount-location choice) must still come off, so only
+     * the protected folders are refused here, not the whole helper folder as care is */
+    if (webui_json_str(b, n, "path", mp, LC_PATH_MAX) != 1 || !unmount_path_ok(mp)) {
         reply_err(fd, 400, "bad_path", NULL);
         goto done;
     }
-    if (webui_json_str(b, n, "image", img, LC_PATH_MAX) != 1 || !local_path_ok(img)) img[0] = '\0';
+    if (webui_json_str(b, n, "image", img, LC_PATH_MAX) != 1 || !unmount_path_ok(img)) img[0] = '\0';
     snprintf(k1, sizeof k1, "path:%s", mp);
     if (lease_req_fill(&r[0], k1, LEASE_CHANGE, 0) != 0) {
         reply_err(fd, 400, "bad_path", NULL);
