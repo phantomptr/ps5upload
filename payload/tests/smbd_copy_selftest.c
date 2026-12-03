@@ -906,15 +906,17 @@ static int big_same(big_t *t, const char *name) {
 
 /* The copy, and on its way out: the reader it started (read-ahead on) has ended, and none ran with it off.
  * A joined thread can still be counted for a moment while the system tears it down (macOS), so the
- * count is given up to two seconds to come back; a reader left running never would. */
+ * count is given up to two seconds to come back; a reader left running never would. The count is the
+ * whole process's, so a thread from an earlier test that ends meanwhile makes it lower, never higher:
+ * only more threads than before means a reader was left running. */
 static int big_run(big_t *t) {
     int before = thread_count(), rc, after, waited = 0;
     rc = copy_run(&t->src, "big.bin", &t->dst, "big.bin", &t->o, &t->pr, t->failed, sizeof t->failed);
-    while ((after = thread_count()) != before && waited < 2000) {
+    while ((after = thread_count()) > before && waited < 2000) {
         usleep(1000);
         waited++;
     }
-    CHECK(before < 0 || after == before);
+    CHECK(before < 0 || after <= before);
     CHECK(g_no_pipe ? g_readers == 0 : g_readers >= 1);
     return rc;
 }
