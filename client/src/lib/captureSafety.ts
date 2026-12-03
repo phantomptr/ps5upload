@@ -10,8 +10,8 @@
 //   - checks every TICK_MS that the window still has the focus and the picture the keys (it is
 //     given them back once; if it cannot take them, the capture ends);
 //   - in the desktop app, tells the app's native side (commands/capture_guard.rs), which reads
-//     Ctrl+Alt and Esc from the system on Windows (no page involved) and frees the cursor if
-//     this page stops beating;
+//     Ctrl+Alt and Esc from the system on Windows (no page involved), frees the cursor if this
+//     page stops beating, and minimizes the window if this page does not let go after that;
 //   - logs every start and end with the reason, so a report shows what happened.
 // Ending the capture always goes through releaseCapture, which ends the "engaged" state; the
 // stream lets go of every key and button it holds on the PS5 when that happens (useNativeKbm).
@@ -185,8 +185,14 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     deps.log(`capture end (${captureEndReason()})`);
   };
 
+  // The native side waits for this page to say it let go (stop() below); a page that does not
+  // answer has its window minimized, the one way out of a lock no page will leave. Already let
+  // go: say so again, so a release that crossed the page's own is not taken as unanswered.
   native?.onRelease((reason) => {
-    if (!held) return;
+    if (!held) {
+      native.set(id, false, deps.escHold());
+      return;
+    }
     end(`native_${reason}`);
   });
   const unsub = subscribeCapture(() => {
