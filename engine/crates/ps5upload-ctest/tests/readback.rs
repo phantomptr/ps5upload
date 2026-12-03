@@ -251,10 +251,12 @@ impl Drop for Pace {
 fn a_console_that_reads_back_slower_than_it_writes_holds_the_data_and_still_finds_a_bad_byte() {
     let lines = log_lines();
     let rig = Rig::new("rb-pace", true);
-    let src = rig.src(&[("big.bin", 200 * MIB + 7), ("small.txt", 1000)]);
+    let src = rig.src(&[("big.bin", 48 * MIB + 7), ("small.txt", 1000)]);
     let holds = unsafe { ava1_test_readback_pace_holds() };
-    let _p = Pace::new(4 * MIB as u64, 250);
-    unsafe { ava1_test_readback_corrupt(1, 150 * MIB as u64 + 3) };
+    // Six read-back threads at 2 s a read read back far slower than any build sends (the sanitized
+    // one included), so the read-back falls more than 4 MiB behind whatever the machine.
+    let _p = Pace::new(4 * MIB as u64, 2000);
+    unsafe { ava1_test_readback_corrupt(1, 40 * MIB as u64 + 3) };
     let r = rig.upload(&src, true, 0x87).expect("the upload ends OK");
     assert_eq!(
         unsafe { ava1_test_readback_corrupt_left() },
