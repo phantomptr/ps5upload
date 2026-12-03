@@ -34,9 +34,11 @@ export function accountIdConfirmMessage(
  *  shows the same section). */
 export function npSignInConfirmMessage(
   tr: Translator,
-  { user, slotWarn }: { user: string; slotWarn: string | null },
+  { user, slotWarn, build }: { user: string; slotWarn: string | null; build?: string | null },
 ): string {
   return [
+    // Which copy goes: its version and checksum, before anything about what it does.
+    build,
     tr(
       "profile.np.confirm_body_v2",
       { user },

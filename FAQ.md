@@ -3290,7 +3290,7 @@ changed.
 From 10.0.0, Remote Play is called **Play** and sits right under Home in the sidebar (and in the phone tab bar). It is the same thing: your PS5's screen streamed into the app, played with a controller, the keyboard or touch, and it wakes the console from rest mode on its own. Home shows a **Play** card (Play, or Continue the last game); a game's page has **Play** (start the game and stream it here) next to **Launch on PS5** (start it on the TV only); search has "Play {game}". Everything else in the app works without it, and the Home card can be hidden (Play › Set up brings it back). "Remote Play" is still the name of the console's own feature underneath, so the PS5's setting keeps that name.
 
 **Q: How do I set Play up? (np-fake-signin, pairing, and the rest)**
-Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads the console every few seconds and ticks each step by itself: connect to the PS5 (the helper running), sign in to a user, give that user an account ID (Accounts), sign the account in offline with np-fake-signin (run from the checklist; restart the PS5 afterwards and the step ticks once it is back), turn Remote Play on (one button, and allow it for the user on newer firmware), let the PS5 be woken from rest mode (only the console shows these settings, so you tick that one yourself), pair this app (one button), and play. The open step is always the next one to do.
+Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads the console every few seconds and ticks each step by itself: connect to the PS5 (the helper running), sign in to a user, give that user an account ID (Accounts), sign the account in offline with np-fake-signin (**Sign in** in the checklist gets it from its project page and sends it; restart the PS5 afterwards, run your jailbreak and send the helper again, and the step checks the sign-in by itself once the console is back), turn Remote Play on (one button, and allow it for the user on newer firmware), let the PS5 be woken from rest mode (only the console shows these settings, so you tick that one yourself), pair this app (one button), and play. The open step is always the next one to do.
 
 Need help setting up Remote Play on a jailbroken PS5? This video by Modded Warfare walks through it step by step: [Play Online with your friends via Remote Play on a Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc). The console side (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload, so the video is the best place to start for it. Play uses the PS5's own Remote Play, so that has to work on the console first; once it does, the checklist above takes care of the rest.
 
@@ -3441,6 +3441,21 @@ If the PS5's user at the start is the same one the stream uses, the room and Go 
 before you pick at the couch. If the stream still ends, Play says whether the stream's own user was
 picked on the PS5. Don't use a controller at this computer or phone at the same time, and mute the
 TV or the stream if you hear the sound twice.
+
+**Q: A friend joins, my controller at the PS5 turns off, and when I turn it on and pick my profile, the whole session ends.**
+That is the PS5's rule above: Play streams as the PS5 user it was paired as, and the PS5 gives
+that user to the stream, so a controller at the PS5 that was using it can go off. When a
+controller at the PS5 picks that same user again, the PS5 ends Remote Play for everyone. The app
+can't turn that rule off. What works:
+
+1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
+   when your controller at the PS5 asks who is using it, pick **your main user**, not the one
+   Play streams as.
+2. In a Play Room, choose who friends play as in **Settings › This PS5 › Play Room › Guests play
+   as** (a profile such as Guest 1, signed in on the PS5), so a friend's controller never asks
+   for the stream's user.
+
+If the stream still ends, Play says whether the stream's own user was picked on the PS5.
 
 **Q: I share the PS5Upload window on Discord, but my friends don't hear the game.**
 On Windows, the app's sound comes from a helper process that draws the app, not from the PS5Upload
@@ -3871,12 +3886,34 @@ User.
 The PS5 offers Settings › System › Remote Play only to an account signed in to PlayStation
 Network. Open **Accounts** › **Sign in to PlayStation Network (offline)**: it checks that the
 signed-in user has an activated account, then sends earthonion's np-fake-signin and runs it on
-the PS5. ps5upload doesn't download it: get the PS5 build from its project page, and **Sign in**
-asks for the file. Nothing is sent to Sony. Restart the PS5 afterwards. Before it runs, the
-helper keeps a copy on the PS5 of every setting and file np-fake-signin changes; **Undo sign-in**
-on the same card puts them back (restart again afterwards). In the web UI, send np-fake-signin
-from **Payloads** instead (Undo works there too, but nothing is kept unless the desktop app ran
-the sign-in).
+the PS5. **Sign in** gets the newest PS5 build from np-fake-signin's project page when you press
+it, shows its version and checksum before sending, and keeps the copy under **Payloads › Your
+payload sources**; **Use a file instead…** (desktop app) sends a PS5 build you downloaded
+yourself. Nothing is sent to Sony. Restart the PS5 afterwards. Before it runs, the helper keeps a
+copy on the PS5 of every setting and file np-fake-signin changes; **Undo sign-in** on the same
+card puts them back (restart again afterwards). The same steps are in **Play › Set up**, and this
+video walks through the whole console setup: [Play Online with your friends via Remote Play on a
+Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc)
+
+**Q: I signed in offline and restarted, but the PS5 still isn't signed in (or Enable Remote Play is still greyed out).**
+The PS5 uses np-fake-signin's sign-in only after a restart, and **Play › Set up** checks it for
+you when the console is back: it shows what it can read and the most likely reason first. In
+order, what to check:
+
+1. **Do a full restart**, not rest mode. The jailbreak and the helper don't survive it: run your
+   jailbreak again, then send the helper again (Connection). Until the helper answers, the app
+   can't check anything.
+2. **Sign in to the same user** on the PS5 that the sign-in was run for. np-fake-signin works on
+   the user in front, and finds that user's account by name: the account and the user must have
+   the same name, and the account needs an account ID (step 3 of Play › Set up). A restart can
+   drop an account ID; step 3 offers to put the same one back.
+3. **Use the newest PS5 build.** **Sign in** gets it from the project page by itself; a file you
+   picked yourself may be an old copy or the PS4 build.
+4. Still not signed in after all that? Run **Sign in** once more with that user signed in on the
+   PS5, restart, and if it is the same again, save a report on the **Bug Report** page.
+
+Then turn on **Settings › System › Remote Play** on the PS5 (or with the button in step 5).
+np-fake-signin itself isn't part of PS5Upload; its project page lists its own requirements.
 
 **Q: Pairing refused (80108b03) on a console whose language was changed.**
 **Change a user's account information only while the PS5 is in the language it was sold with.**

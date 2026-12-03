@@ -45,6 +45,17 @@ describe("the offline sign-in this app last ran (#971)", () => {
     expect(signInMark("192.0.2.10")).toEqual({ uid: NEW, slot: 0, name: "", bootSec: null });
   });
 
+  it("keeps which np-fake-signin was sent and where it came from, for the check after the restart", () => {
+    keepSignInMark("192.0.2.10", { ...MARK, version: "v1.4", from: "project" });
+    expect(signInMark("192.0.2.10")).toMatchObject({ version: "v1.4", from: "project" });
+    keepSignInMark("192.0.2.10", { ...MARK, version: null, from: "file" });
+    const m = signInMark("192.0.2.10");
+    expect(m?.from).toBe("file");
+    expect(m?.version).toBeUndefined();
+    disk.items.set("ps5upload.np_signin_runs.v1", JSON.stringify({ "192.0.2.10": { uid: NEW, from: "elsewhere" } }));
+    expect(signInMark("192.0.2.10")?.from).toBeUndefined();
+  });
+
   it("waits for a restart while the console's boot time is the one from the run", () => {
     const both = [slot(1, FIRST), slot(2, NEW)];
     expect(signInPhase(MARK, { boot_time_sec: 1_795_882_000, slots: both }, null).kind).toBe("restart");
