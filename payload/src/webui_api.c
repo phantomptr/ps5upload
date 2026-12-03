@@ -2555,6 +2555,48 @@ static int g_saved = 0;
  * threads ran in. */
 static pthread_mutex_t g_rebind_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* Library care's unmount of a disk image, already under its lease (webui_care.c): webui_image_unmount_refusal
+ * against FS_VOLUMES and the running game (a failed focus read counts as running), then FS_UNMOUNT. */
+void webui_api_unmount_image(const char *path, uint8_t *out, int fd) {
+    char req[API_PATH * 2 + 32], title[16];
+    const uint8_t *t;
+    size_t ol, tl, at = 0;
+    uint32_t app_id = 0;
+    char *vols;
+    const char *why;
+    int st, running;
+    st = call_text(AVA1_METHOD_FS_VOLUMES, NULL, 0, out, &ol, &t, &tl);
+    if (st != AVA1_STATUS_OK) {
+        send_status_error(fd, st, out, ol);
+        return;
+    }
+    vols = malloc(tl + 1);
+    if (!vols) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    memcpy(vols, t, tl);
+    vols[tl] = '\0';
+    running = call_text(AVA1_METHOD_PROC_FOCUS, NULL, 0, out, &ol, &t, &tl) != AVA1_STATUS_OK ||
+              webui_focus_running((const char *)t, tl, title, sizeof title, &app_id) != 0;
+    why = webui_image_unmount_refusal(path, vols, strlen(vols), running);
+    free(vols);
+    if (why) {
+        send_error(fd, strcmp(why, "game_running") == 0 ? 409 : 403, why, strlen(why));
+        return;
+    }
+    put_fmt(req, sizeof req, &at, "{");
+    put_str(req, sizeof req, &at, "mount_point", path);
+    put_fmt(req, sizeof req, &at, "}");
+    if (at + 1 >= sizeof req) {
+        send_bad(fd, "bad_path");
+        return;
+    }
+    st = call_text(AVA1_METHOD_FS_UNMOUNT, req, at, out, &ol, &t, &tl);
+    if (st != AVA1_STATUS_OK) send_status_error(fd, st, out, ol);
+    else send_json(fd, 200, "{}", 2);
+}
+
 int webui_api_remote_refused(void) {
     uint32_t peer = g_peer;
     int lan;

@@ -342,14 +342,13 @@ done:
 /* ---- unmount, under a lease on the image and its mount ---- */
 
 void webui_care_unmount(const char *b, size_t n, uint8_t *out, int fd) {
-    char *mp = malloc(LC_PATH_MAX), *img = malloc(LC_PATH_MAX), *body = malloc(6 * LC_PATH_MAX + 32);
+    char *mp = malloc(LC_PATH_MAX), *img = malloc(LC_PATH_MAX);
     char k1[LEASE_KEY_MAX], k2[LEASE_KEY_MAX], msg[400];
     lease_req_t r[2];
     lease_hit_t hit;
     uint64_t id = 0;
-    int nk = 1, rc, st;
-    size_t at;
-    if (!mp || !img || !body) {
+    int nk = 1, rc;
+    if (!mp || !img) {
         reply_err(fd, 500, "out_of_memory", NULL);
         goto done;
     }
@@ -379,18 +378,13 @@ void webui_care_unmount(const char *b, size_t n, uint8_t *out, int fd) {
         reply_err(fd, 409, "fence", trash_message("fence"));
         goto done;
     }
-    at = (size_t)snprintf(body, 16, "{\"path\":\"");
-    at += webui_json_escape(body + at, 6 * LC_PATH_MAX, mp, strlen(mp));
-    memcpy(body + at, "\"}", 3);
-    /* the route's own guards stay: no unmount while a game runs, never a system volume */
-    st = webui_api_call("/api/volumes/unmount", body, (char *)out, CARE_REPLY_MAX);
+    /* an image mount only (never a drive), never while a game runs: webui_image_unmount_refusal */
+    webui_api_unmount_image(mp, out, fd);
     (void)leases_release(id, &k_owner);
-    if (st < 0) reply_err(fd, 500, "internal", NULL);
-    else webui_send(fd, st, "application/json", out, strlen((char *)out));
 done:
     free(mp);
     free(img);
-    free(body);
+    
 }
 
 /* ---- organize ---- */

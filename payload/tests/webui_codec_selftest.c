@@ -836,6 +836,23 @@ static void unmount_refusal(void) {
     CHECK(strcmp(webui_unmount_refusal(NULL, 0), "system_volume") == 0);
 }
 
+/* Library care's unmount: an image mount anywhere, never a drive, only what the volumes call an image. */
+static void image_unmount_refusal(void) {
+    static const char vols[] = "{\"volumes\":[{\"path\":\"/data\",\"source_image\":\"\"},"
+                               "{\"path\":\"/data/homebrew/Game\",\"fs_type\":\"exfatfs\",\"source_image\":\"/data/homebrew/Game.exfat\"},"
+                               "{\"path\":\"/mnt/usb0\"},{\"path\":\"/mnt/ext1/x\",\"source_image\":\"\"}]}";
+    size_t n = sizeof vols - 1;
+    CHECK(webui_image_unmount_refusal("/data/homebrew/Game", vols, n, 0) == NULL);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew/Game", vols, n, 1), "game_running") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/usb0", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/usb12/", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/system_ex/app", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/ext1/x", vols, n, 0), "not_image_mount") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew", vols, n, 0), "not_image_mount") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew/Game", NULL, 0, 0), "not_image_mount") == 0);
+}
+
 /* The Games and Processes sections' guards. */
 static void app_refusals(void) {
     CHECK(webui_app_refusal("PPSA01650", 0) == NULL);
@@ -1171,6 +1188,7 @@ int main(void) {
     array_span();
     array_strings();
     unmount_refusal();
+    image_unmount_refusal();
     app_refusals();
     proc_guards();
     surrogate_pair_decodes();
