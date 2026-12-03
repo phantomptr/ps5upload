@@ -15,15 +15,33 @@
 #include "smbd_path.h"
 
 #define LINE_MAX_BYTES 8192u
-#define FILE_MAX_BYTES (SMB_SHARES_MAX * LINE_MAX_BYTES)
+#define FILE_MAX_BYTES (SMB_SHARES_PER_FILE * LINE_MAX_BYTES)
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *g_file = SMB_SHARES_PATH;
+static const char *g_src_file = SMB_SOURCES_PATH;
 static const char *g_key_file = SMB_SHARES_KEY_PATH;
+static char g_src_buf[600];
 
 void smb_shares_set_paths(const char *file, const char *key_file) {
     g_file = file ? file : SMB_SHARES_PATH;
     g_key_file = key_file ? key_file : SMB_SHARES_KEY_PATH;
+    g_src_file = SMB_SOURCES_PATH;
+    if (file) {
+        const char *slash = strrchr(file, '/');
+        int k = snprintf(g_src_buf, sizeof g_src_buf, "%.*ssources.jsonl", slash ? (int)(slash - file + 1) : 0, file);
+        if (k > 0 && (size_t)k < sizeof g_src_buf) g_src_file = g_src_buf;
+    }
+}
+
+int smb_share_is_smb(const smb_share_t *s) { return !s->proto[0] || !strcmp(s->proto, "smb"); }
+
+unsigned smb_proto_port(const char *proto) {
+    if (!proto[0] || !strcmp(proto, "smb")) return 445;
+    if (!strcmp(proto, "ftp") || !strcmp(proto, "ftps")) return 21;
+    if (!strcmp(proto, "webdav")) return 80;
+    if (!strcmp(proto, "webdavs")) return 443;
+    return 0;
 }
 
 /* ---- pure ---- */
@@ -63,11 +81,17 @@ int smb_share_to_line(const smb_share_t *s, const uint8_t key[32], char *out, si
     sj_kv_str(&b, 0, "id", s->id);
     sj_kv_str(&b, 1, "name", s->name);
     sj_kv_str(&b, 1, "host", s->host);
-    sj_fmt(&b, ",\"port\":%u", (unsigned)(s->port ? s->port : 445));
+    sj_fmt(&b, ",\"port\":%u", (unsigned)(s->port ? s->port : smb_proto_port(s->proto)));
     sj_kv_str(&b, 1, "share", s->share);
     sj_kv_str(&b, 1, "user", s->user);
     sj_kv_str(&b, 1, "domain", s->domain);
     sj_kv_str(&b, 1, "start_path", s->start_path);
+    if (!smb_share_is_smb(s)) {
+        sj_kv_str(&b, 1, "proto", s->proto);
+        sj_kv_str(&b, 1, "base", s->base);
+        sj_fmt(&b, ",\"from_root\":%s", s->from_root ? "true" : "false");
+        sj_kv_str(&b, 1, "host_key", s->host_key);
+    }
     if (s->password[0]) {
         size_t pl = strlen(s->password);
         uint8_t nonce[24], mac[16], *ct = malloc(pl);
@@ -103,7 +127,14 @@ int smb_share_from_line(const char *line, size_t n, const uint8_t key[32], smb_s
     memset(s, 0, sizeof *s);
     if (sj_str(line, n, "id", s->id, sizeof s->id) != 1 || strlen(s->id) != SMB_ID_LEN) return -1;
     if (sj_str(line, n, "host", s->host, sizeof s->host) != 1) return -1;
-    if (sj_str(line, n, "share", s->share, sizeof s->share) != 1) return -1;
+    if (sj_str(line, n, "proto", s->proto, sizeof s->proto) < 0) return -1;
+    {
+        int sr = sj_str(line, n, "share", s->share, sizeof s->share);
+        if (sr < 0 || (smb_share_is_smb(s) && sr != 1)) return -1; /* a share is SMB's */
+    }
+    if (sj_str(line, n, "base", s->base, sizeof s->base) < 0) return -1;
+    if (sj_bool(line, n, "from_root", &s->from_root) < 0) return -1;
+    if (sj_str(line, n, "host_key", s->host_key, sizeof s->host_key) < 0) return -1;
     if (sj_str(line, n, "name", s->name, sizeof s->name) < 0) return -1;
     if (sj_str(line, n, "user", s->user, sizeof s->user) < 0) return -1;
     if (sj_str(line, n, "domain", s->domain, sizeof s->domain) < 0) return -1;
@@ -140,22 +171,53 @@ static int text_ok(const char *s, size_t max) {
     return 1;
 }
 
+/* "" or "SHA256:" + 43 characters of unpadded base64 (a SHA-256). */
+static int host_key_ok(const char *k) {
+    size_t i;
+    if (!k[0]) return 1;
+    if (strncmp(k, "SHA256:", 7) != 0 || strlen(k) != 7 + 43) return 0;
+    for (i = 7; k[i]; i++) {
+        char c = k[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/')) return 0;
+    }
+    return 1;
+}
+
 int smb_share_check(smb_share_t *s, const char **why) {
-    char norm[sizeof s->start_path];
+    char norm[sizeof s->start_path], bnorm[sizeof s->base];
     const char *w = NULL;
-    if (!smbp_host_ok(s->host)) w = "bad_host";
-    else if (!smbp_share_ok(s->share)) w = "bad_share";
+    int smb = smb_share_is_smb(s);
+    if (!smb_proto_port(s->proto)) w = "bad_proto";
+    else if (!smbp_host_ok(s->host)) w = "bad_host";
+    else if (smb && !smbp_share_ok(s->share)) w = "bad_share";
     else if (!text_ok(s->name, SMB_NAME_MAX)) w = "bad_name";
-    else if (!text_ok(s->user, SMB_FIELD_MAX) || strchr(s->user, '\\') || strchr(s->user, '/')) w = "bad_user";
-    else if (!text_ok(s->domain, SMB_FIELD_MAX) || strchr(s->domain, '\\') || strchr(s->domain, '/')) w = "bad_domain";
+    else if (!text_ok(s->user, SMB_FIELD_MAX) || (smb && (strchr(s->user, '\\') || strchr(s->user, '/')))) w = "bad_user";
+    else if (smb && (!text_ok(s->domain, SMB_FIELD_MAX) || strchr(s->domain, '\\') || strchr(s->domain, '/'))) w = "bad_domain";
     else if (smbp_rel_normalize(s->start_path, norm, sizeof norm) != 0) w = "bad_path";
+    else if (!smb && smbp_rel_normalize(s->base, bnorm, sizeof bnorm) != 0) w = "bad_base";
+    else if (!host_key_ok(s->host_key)) w = "bad_host_key";
     if (w) {
         if (why) *why = w;
         return -1;
     }
     memcpy(s->start_path, norm, sizeof norm);
-    if (!s->port) s->port = 445;
-    if (!s->name[0]) snprintf(s->name, sizeof s->name, "%.60s/%.60s", s->host, s->share);
+    if (smb) {
+        snprintf(s->proto, sizeof s->proto, "smb");
+        s->base[0] = '\0';
+        s->from_root = 0;
+        s->host_key[0] = '\0';
+    } else {
+        memcpy(s->base, bnorm, sizeof bnorm);
+        s->share[0] = '\0';
+        s->domain[0] = '\0';
+        if (strcmp(s->proto, "ftp") && strcmp(s->proto, "ftps")) s->from_root = 0;
+        if (strcmp(s->proto, "ftps") && strcmp(s->proto, "webdavs")) s->host_key[0] = '\0'; /* no TLS, no certificate */
+    }
+    if (!s->port) s->port = (uint16_t)smb_proto_port(s->proto);
+    if (!s->name[0]) {
+        if (smb) snprintf(s->name, sizeof s->name, "%.60s/%.60s", s->host, s->share);
+        else snprintf(s->name, sizeof s->name, "%.100s", s->host);
+    }
     return 0;
 }
 
@@ -261,13 +323,14 @@ static int load_key(uint8_t key[32]) {
     return 0;
 }
 
-static int load_locked(smb_share_t *out, int max, const uint8_t key[32]) {
+/* One file's servers (SMB ones from the shares file, the others from the sources file). */
+static int load_file_locked(const char *file, int want_smb, smb_share_t *out, int max, const uint8_t key[32]) {
     char *buf;
     int fd, n = 0;
     ssize_t got;
     size_t len = 0;
     char *p;
-    fd = open(g_file, O_RDONLY);
+    fd = open(file, O_RDONLY);
     if (fd < 0) return errno == ENOENT ? 0 : SMB_SHARES_E_IO;
     buf = malloc(FILE_MAX_BYTES + 1);
     if (!buf) {
@@ -295,7 +358,8 @@ static int load_locked(smb_share_t *out, int max, const uint8_t key[32]) {
     while (*p && n < max) {
         char *nl = strchr(p, '\n');
         size_t l = nl ? (size_t)(nl - p) : strlen(p);
-        if (l && smb_share_from_line(p, l, key, &out[n]) == 0) n++; /* a bad line is dropped */
+        /* a bad line, or one of the other file's kind, is dropped */
+        if (l && smb_share_from_line(p, l, key, &out[n]) == 0 && smb_share_is_smb(&out[n]) == want_smb) n++;
         if (!nl) break;
         p = nl + 1;
     }
@@ -304,7 +368,17 @@ static int load_locked(smb_share_t *out, int max, const uint8_t key[32]) {
     return n;
 }
 
-static int save_locked(const smb_share_t *v, int n, const uint8_t key[32]) {
+/* Every saved server: SMB shares first, then the others. */
+static int load_locked(smb_share_t *out, int max, const uint8_t key[32]) {
+    int a = load_file_locked(g_file, 1, out, max < SMB_SHARES_PER_FILE ? max : SMB_SHARES_PER_FILE, key), b;
+    if (a < 0) return a;
+    b = load_file_locked(g_src_file, 0, out + a, max - a < SMB_SHARES_PER_FILE ? max - a : SMB_SHARES_PER_FILE, key);
+    if (b < 0) return b;
+    return a + b;
+}
+
+/* One file: the servers of its kind among v[0..n). */
+static int save_file_locked(const char *file, int want_smb, const smb_share_t *v, int n, const uint8_t key[32]) {
     char *buf = malloc(FILE_MAX_BYTES), *line = malloc(LINE_MAX_BYTES);
     size_t len = 0;
     int i, rc = 0;
@@ -314,7 +388,9 @@ static int save_locked(const smb_share_t *v, int n, const uint8_t key[32]) {
         return SMB_SHARES_E_IO;
     }
     for (i = 0; i < n && rc == 0; i++) {
-        int k = smb_share_to_line(&v[i], key, line, LINE_MAX_BYTES);
+        int k;
+        if (smb_share_is_smb(&v[i]) != want_smb) continue;
+        k = smb_share_to_line(&v[i], key, line, LINE_MAX_BYTES);
         if (k < 0 || len + (size_t)k + 1 > FILE_MAX_BYTES) {
             rc = SMB_SHARES_E_FULL;
             break;
@@ -323,9 +399,21 @@ static int save_locked(const smb_share_t *v, int n, const uint8_t key[32]) {
         len += (size_t)k;
         buf[len++] = '\n';
     }
-    if (rc == 0 && (ensure_dir() != 0 || write_whole(g_file, buf, len, 0600) != 0)) rc = SMB_SHARES_E_IO;
+    /* no other-protocol servers and no file yet: none is made (nothing changes for SMB-only users) */
+    if (rc == 0 && !want_smb && len == 0 && access(file, F_OK) != 0) {
+        free(buf);
+        free(line);
+        return 0;
+    }
+    if (rc == 0 && (ensure_dir() != 0 || write_whole(file, buf, len, 0600) != 0)) rc = SMB_SHARES_E_IO;
     free(buf);
     free(line);
+    return rc;
+}
+
+static int save_locked(const smb_share_t *v, int n, const uint8_t key[32]) {
+    int rc = save_file_locked(g_file, 1, v, n, key);
+    if (rc == 0) rc = save_file_locked(g_src_file, 0, v, n, key);
     return rc;
 }
 
@@ -399,13 +487,17 @@ static int change(smb_share_t *put, const char *remove_id) {
         }
         for (i = 0; i < n; i++)
             if (strcmp(v[i].id, put->id) == 0) at = i;
-        if (at < 0) {
-            if (n >= SMB_SHARES_MAX) {
+        {
+            /* each file holds SMB_SHARES_PER_FILE (an edit that changes the protocol moves the server) */
+            int same = 0;
+            for (i = 0; i < n; i++)
+                if (i != at && smb_share_is_smb(&v[i]) == smb_share_is_smb(put)) same++;
+            if (same >= SMB_SHARES_PER_FILE) {
                 rc = SMB_SHARES_E_FULL;
                 goto out;
             }
-            at = n++;
         }
+        if (at < 0) at = n++;
         v[at] = *put;
     }
     rc = save_locked(v, n, key);
@@ -423,3 +515,103 @@ int smb_shares_put(smb_share_t *s) {
 }
 
 int smb_shares_remove(const char *id) { return change(NULL, id); }
+
+/* ---- an FTP or WebDAV server as typed ---- */
+
+static int lower_c(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
+
+static int scheme_is(const char *t, size_t n, const char *name) {
+    size_t i;
+    if (n != strlen(name)) return 0;
+    for (i = 0; i < n; i++)
+        if (lower_c((unsigned char)t[i]) != name[i]) return 0;
+    return 1;
+}
+
+/* The protocol a URL scheme names ("" for none it knows). */
+static const char *scheme_proto(const char *t, size_t n) {
+    if (scheme_is(t, n, "ftp")) return "ftp";
+    if (scheme_is(t, n, "ftps")) return "ftps";
+    if (scheme_is(t, n, "http") || scheme_is(t, n, "dav") || scheme_is(t, n, "webdav")) return "webdav";
+    if (scheme_is(t, n, "https") || scheme_is(t, n, "davs") || scheme_is(t, n, "webdavs")) return "webdavs";
+    if (scheme_is(t, n, "smb") || scheme_is(t, n, "cifs")) return "smb";
+    return "";
+}
+
+int smb_parse_source_server(const char *in, const char *proto, char *host, size_t host_cap, uint16_t *port,
+                            char *path, size_t path_cap) {
+    char buf[2048];
+    const char *p, *auth_end, *h, *he, *colon_slash;
+    size_t len, o = 0;
+    unsigned long pv = 0;
+    if (!in || !host_cap || !path_cap) return -1;
+    host[0] = path[0] = '\0';
+    *port = 0;
+    while (*in == ' ' || *in == '\t') in++;
+    len = strlen(in);
+    while (len && (in[len - 1] == ' ' || in[len - 1] == '\t')) len--;
+    if (len == 0 || len >= sizeof buf) return -1;
+    memcpy(buf, in, len);
+    buf[len] = '\0';
+    p = buf;
+    colon_slash = strstr(p, "://");
+    if (colon_slash) {
+        const char *named = scheme_proto(p, (size_t)(colon_slash - p));
+        if (!named[0] || strcmp(named, proto) != 0) return -1; /* another protocol's address */
+        p = colon_slash + 3;
+    }
+    auth_end = strchr(p, '/');
+    if (!auth_end) auth_end = p + strlen(p);
+    if (memchr(p, '@', (size_t)(auth_end - p))) return -1; /* credentials have their own fields */
+    h = p;
+    if (*h == '[') {
+        const char *rb = memchr(h, ']', (size_t)(auth_end - h));
+        size_t hl;
+        if (!rb) return -1;
+        hl = (size_t)(rb - h - 1);
+        if (hl == 0 || hl >= host_cap) return -1;
+        memcpy(host, h + 1, hl);
+        host[hl] = '\0';
+        he = rb + 1;
+        if (he < auth_end && *he != ':') return -1;
+    } else {
+        const char *colon = memchr(h, ':', (size_t)(auth_end - h));
+        size_t hl;
+        if (colon && memchr(colon + 1, ':', (size_t)(auth_end - colon - 1))) colon = NULL; /* a bare IPv6 */
+        he = colon ? colon : auth_end;
+        hl = (size_t)(he - h);
+        if (hl == 0 || hl >= host_cap) return -1;
+        memcpy(host, h, hl);
+        host[hl] = '\0';
+    }
+    if (he < auth_end && *he == ':') {
+        const char *d = he + 1;
+        if (d == auth_end) return -1;
+        for (; d < auth_end; d++) {
+            if (*d < '0' || *d > '9') return -1;
+            pv = pv * 10 + (unsigned long)(*d - '0');
+            if (pv > 65535) return -1;
+        }
+        if (pv == 0) return -1;
+    }
+    if (!smbp_host_ok(host)) {
+        host[0] = '\0';
+        return -1;
+    }
+    *port = (uint16_t)pv;
+    /* the path, percent-decoded (a pasted URL has %20 for a space) */
+    for (p = auth_end; *p; p++) {
+        char c = *p;
+        if (c == '%' && nib(p[1]) >= 0 && nib(p[2]) >= 0) {
+            c = (char)(nib(p[1]) << 4 | nib(p[2]));
+            p += 2;
+        } else if (c == '?' || c == '#') {
+            break;
+        }
+        if (o + 1 >= sizeof buf) return -1;
+        if (!c) return -1;
+        buf[o++] = c; /* buf's own bytes before p were already read */
+    }
+    buf[o] = '\0';
+    return smbp_rel_normalize(buf, path, path_cap) == 0 ? 0 : -1;
+}

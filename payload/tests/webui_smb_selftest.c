@@ -176,7 +176,103 @@ static void t_save_list_remove(void) {
     call(webui_smb_remove, body);
     CHECK(g_status == 404);
     call(webui_smb_shares, "{}");
-    CHECK(strcmp(g_body, "{\"shares\":[]}") == 0);
+    CHECK(strcmp(g_body, "{\"shares\":[],\"protocols\":[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\"]}") == 0);
+}
+
+static int src_file_has(const char *needle) {
+    char path[400], buf[65536];
+    FILE *f;
+    size_t n;
+    snprintf(path, sizeof path, "%s/sources.jsonl", g_dir);
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return strstr(buf, needle) != NULL;
+}
+
+/* FTP, FTPS and WebDAV servers: their own file, their fields to the daemon, the certificate prompt. */
+static void t_sources(void) {
+    char id[16], id2[16], body[1024], host[64], path[256];
+    uint16_t port;
+    char *out = malloc(65536);
+    int n;
+    /* the address as typed */
+    CHECK(smb_parse_source_server("ftps://nas:2121/Games/PS5", "ftps", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(host, "nas") && port == 2121 && !strcmp(path, "Games/PS5"));
+    CHECK(smb_parse_source_server("https://[fe80::1]:5006/remote.php/dav/files/me/", "webdavs", host, sizeof host, &port, path,
+                                  sizeof path) == 0 &&
+          !strcmp(host, "fe80::1") && port == 5006 && !strcmp(path, "remote.php/dav/files/me"));
+    CHECK(smb_parse_source_server("davs://nas/My%20Games", "webdavs", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(path, "My Games") && port == 0);
+    CHECK(smb_parse_source_server("192.168.1.5", "ftp", host, sizeof host, &port, path, sizeof path) == 0 && port == 0 && !path[0]);
+    CHECK(smb_parse_source_server("https://nas/dav", "webdav", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://u:p@nas", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://nas/../etc", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://nas:0", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+
+    /* a TLS server seen for the first time: 409 with what to trust, nothing saved */
+    g_next_reply = "{\"error\":\"host_key_unknown\",\"fingerprint\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\","
+                   "\"subject\":\"nas.local\",\"issuer\":\"nas.local\",\"not_after\":1798881141}";
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"ftps://nas/Games\",\"user\":\"t\",\"password\":\"pw-ftp\"}");
+    CHECK(g_status == 409 && strstr(g_body, "host_key_unknown") && strstr(g_body, "SHA256:IPGP") && strstr(g_body, "nas.local"));
+    CHECK(strstr(g_req, "\"proto\":\"ftps\"") && strstr(g_req, "\"port\":21") && strstr(g_req, "\"host_key\":\"\"") &&
+          strstr(g_req, "\"path\":\"Games\""));
+    /* the PC's refusal carries the same fields */
+    n = webui_smb_pc_save("{\"proto\":\"ftps\",\"server\":\"nas\"}", 31, out, 65536);
+    CHECK(n > 0 && strstr(out, "\"err\":\"host_key_unknown\"") && strstr(out, "\"fingerprint\":\"SHA256:IPGP") &&
+          strstr(out, "\"not_after\":1798881141"));
+    g_next_reply = NULL;
+    /* trusted: saved in sources.jsonl, never in shares.jsonl */
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"ftps://nas/Games\",\"user\":\"t\",\"password\":\"pw-ftp\","
+                         "\"host_key\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\",\"from_root\":true}");
+    CHECK(g_status == 200 && strstr(g_body, "\"proto\":\"ftps\"") && strstr(g_body, "\"start_path\":\"Games\"") &&
+          strstr(g_body, "\"from_root\":true") && strstr(g_body, "\"host_key\":\"SHA256:IPGP") && !strstr(g_body, "pw-ftp"));
+    CHECK(strstr(g_req, "\"from_root\":true"));
+    id_of(g_body, id);
+    CHECK(src_file_has(id) && src_file_has("\"proto\":\"ftps\"") && !src_file_has("pw-ftp") && !file_has(id));
+    /* an edit without password or fingerprint keeps both */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"ftps\",\"server\":\"nas\",\"user\":\"t\",\"name\":\"Box\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "\"password\":\"pw-ftp\"") && strstr(g_req, "\"host_key\":\"SHA256:IPGP"));
+    /* another port: the certificate is asked about again */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"ftps\",\"server\":\"nas:990\",\"user\":\"t\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "\"port\":990") && strstr(g_req, "\"host_key\":\"\""));
+    /* WebDAV: a URL's path is the DAV root; an http server never keeps a fingerprint */
+    call(webui_smb_save, "{\"proto\":\"webdav\",\"server\":\"http://nas:8080/remote.php/dav/files/me\",\"user\":\"t\","
+                         "\"password\":\"pw-dav\",\"host_key\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\"}");
+    CHECK(g_status == 200 && strstr(g_body, "\"base\":\"remote.php/dav/files/me\"") && strstr(g_body, "\"port\":8080") &&
+          strstr(g_body, "\"host_key\":\"\"") && strstr(g_req, "\"base\":\"remote.php/dav/files/me\""));
+    id_of(g_body, id2);
+    /* refusals */
+    call(webui_smb_save, "{\"proto\":\"nfs\",\"server\":\"nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_proto"));
+    call(webui_smb_save, "{\"proto\":\"webdav\",\"server\":\"https://nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_host"));
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"nas\",\"host_key\":\"MD5:xx\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_host_key"));
+    call(webui_smb_discover, "{\"proto\":\"ftp\",\"server\":\"nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_proto"));
+    /* the list: both kinds, with the protocols this helper can save */
+    call(webui_smb_shares, "{}");
+    CHECK(g_status == 200 && strstr(g_body, id) && strstr(g_body, id2) && strstr(g_body, "\"protocols\":[") && !strstr(g_body, "pw-"));
+    /* a route on the server: its fields go to the daemon; a changed certificate is 409 with it */
+    g_next_reply = "{\"error\":\"host_key_changed\",\"fingerprint\":\"SHA256:vQGpiePG4JV497u9RooyuqDlCo2OOZvCdi2JbvlL6mQ\"}";
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/Games\"}", id);
+    call(webui_smb_list, body);
+    g_next_reply = NULL;
+    CHECK(g_status == 409 && strstr(g_body, "host_key_changed") && strstr(g_body, "SHA256:vQGp"));
+    CHECK(strstr(g_req, "\"op\":\"list\"") && strstr(g_req, "\"proto\":\"ftps\"") && strstr(g_req, "\"from_root\":true"));
+    /* an SMB request stays as it was: no proto */
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200 && !src_file_has(id));
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id2);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200);
+    free(out);
 }
 
 /* The PC app's smb.shares_* and the Library's scan route (#498). */
@@ -192,7 +288,7 @@ static void t_pc_and_library(void) {
     CHECK(strlen(id) == 8);
     n = webui_smb_pc_list(out, 65536);
     CHECK(n > 0 && strstr(out, "{\"ok\":true,\"shares\":[") == out && strstr(out, id) && !strstr(out, "pw-") &&
-          strstr(out, "\"max\":16"));
+          strstr(out, "\"max\":16") && strstr(out, "\"protocols\":[\"smb\""));
     /* a refused sign-in: the daemon's token (and detail) as the method's refusal */
     g_next_reply = "{\"error\":\"smb_auth\",\"detail\":\"STATUS_LOGON_FAILURE\"}";
     n = webui_smb_pc_save("{\"server\":\"nas\",\"share\":\"x\"}", 29, out, 65536);
@@ -475,6 +571,7 @@ int main(void) {
     g_cfg.may_read = allow_read;
     t_lines();
     t_save_list_remove();
+    t_sources();
     t_pc_and_library();
     t_paths_and_copy();
     t_status();
@@ -483,6 +580,11 @@ int main(void) {
     t_read_error();
     unlink(g_file);
     unlink(g_key);
+    {
+        char sp[400];
+        snprintf(sp, sizeof sp, "%s/sources.jsonl", g_dir);
+        unlink(sp);
+    }
     rmdir(g_dir);
     if (g_fail) {
         fprintf(stderr, "%d check(s) failed\n", g_fail);

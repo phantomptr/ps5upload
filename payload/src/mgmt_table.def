@@ -172,7 +172,7 @@ MGMT_H1(AVA1_METHOD_CLEANUP_APPLY_STATUS, MGMT_FRAME_CLEANUP_APPLY_STATUS, MGMT_
 MGMT_H1(AVA1_METHOD_CLEANUP_CANCEL, MGMT_FRAME_CLEANUP_CANCEL, MGMT_FRAME_CLEANUP_CANCEL_ACK, 0, handle_cleanup_cancel, mgmt_call_text)
 /* ---- the console's saved network shares (webui_smb.c): list, save (signs in first), remove ---- */
 MGMT_H1(AVA1_METHOD_SMB_SHARES_LIST, MGMT_FRAME_SMB_SHARES_LIST, MGMT_FRAME_SMB_SHARES_LIST_ACK, 0, handle_smb_shares_list, mgmt_call_text)
-MGMT_H1(AVA1_METHOD_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE_ACK, 0, handle_smb_shares_save, mgmt_call_text)
+MGMT_H1(AVA1_METHOD_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE_ACK, 0, handle_smb_shares_save, mgmt_call_text_keep)
 MGMT_H1(AVA1_METHOD_SMB_SHARES_REMOVE, MGMT_FRAME_SMB_SHARES_REMOVE, MGMT_FRAME_SMB_SHARES_REMOVE_ACK, 0, handle_smb_shares_remove, mgmt_call_text)
 /* ---- tasks started on the console page, for the apps' Activity (console_tasks.c, #658) ---- */
 MGMT_H0(AVA1_METHOD_CONSOLE_TASKS, MGMT_FRAME_CONSOLE_TASKS, MGMT_FRAME_CONSOLE_TASKS_ACK, 0, handle_console_tasks, mgmt_call_text)
