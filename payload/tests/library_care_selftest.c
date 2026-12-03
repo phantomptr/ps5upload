@@ -461,6 +461,59 @@ static void test_trash_list_escapes(void) {
     }
 }
 
+/* A planted trash .info and a planted organize journal (anyone who can write /data can write them)
+ * never move anything into the helper's protected folders or outside the plan's scope. */
+static void test_tampered(void) {
+    char id[64], why[32], info[2048], r[2048];
+    lc_org_t *o = calloc(1, sizeof *o);
+    static const char good[] = "PS5UORG\t1\nscope\t/data\nwhen\t1\ndir\t/data/lib/PS5\n"
+                               "move\tD\t-\t/data/lib/a\t/data/lib/PS5/a\t1\t0\t0\n"
+                               "move\tS\tbad_path\t/..\t/data/x\t0\t0\t0\n";
+    static const char *const bad[] = {
+        /* into the trust store */
+        "PS5UORG\t1\nscope\t/data\nwhen\t1\nmove\tD\t-\t/data/lib/a\t/data/ps5upload/ava/a\t1\t0\t0\n",
+        /* the helper's own folder as the scope (not a drive) */
+        "PS5UORG\t1\nscope\t/data/ps5upload\nwhen\t1\nmove\tD\t-\t/data/ps5upload/x\t/data/ps5upload/y\t1\t0\t0\n",
+        /* out of the scope */
+        "PS5UORG\t1\nscope\t/mnt/usb0\nwhen\t1\nmove\tD\t-\t/mnt/usb0/a\t/data/other/a\t1\t0\t0\n",
+        /* dot-dot */
+        "PS5UORG\t1\nscope\t/data\nwhen\t1\nmove\tD\t-\t/data/lib/../x\t/data/lib/a\t1\t0\t0\n",
+        /* a folder to remove outside the scope */
+        "PS5UORG\t1\nscope\t/mnt/usb0\nwhen\t1\ndir\t/data/other\n",
+        /* a share scope with a path in it, a move off that share */
+        "PS5UORG\t1\nscope\tsmb://s1/x\nwhen\t1\n",
+        "PS5UORG\t1\nscope\tsmb://s1\nwhen\t1\nmove\tD\t-\tsmb://s1/a\tsmb://s2/a\t1\t0\t0\n",
+    };
+    size_t i;
+    CHECK(o != NULL);
+    if (!o) return;
+    CHECK(lc_org_parse(good, strlen(good), o) == 0 && o->n == 2);
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        int rc = lc_org_parse(bad[i], strlen(bad[i]), o);
+        CHECK(rc != 0);
+        if (rc == 0) fprintf(stderr, "  journal %zu was taken\n", i);
+    }
+    {
+        static const char odd_why[] = "PS5UORG\t1\nscope\t/data\nwhen\t1\n"
+                                      "move\tS\tx\\\"}<b>\t/data/lib/a\t/data/lib/b\t1\t0\t0\n";
+        CHECK(lc_org_parse(odd_why, strlen(odd_why), o) == 0 && o->m[0].why[0] == '\0');
+    }
+    free(o);
+
+    /* a trash entry whose .info names the trust store: restore refuses, the item stays */
+    if (!there("/data/homebrew")) mk("/data/homebrew");
+    put("/data/homebrew/t.bin", "t");
+    CHECK(lc_trash_move(&W, "/data/homebrew/t.bin", "Minion", "T", 1000, id, sizeof id, why, sizeof why, NULL, 0) == 0);
+    snprintf(info, sizeof info, "/data/.ps5upload-trash/%s/.info", id);
+    put(info, "origin\t/data/ps5upload/ava/peers\nwhen\t1000\nsize\t1\ndir\t0\n");
+    CHECK(lc_trash_restore(&W, "/data", id, why, sizeof why) != 0);
+    CHECK(!there("/data/ps5upload/ava/peers"));
+    snprintf(info, sizeof info, "/data/.ps5upload-trash/%s/t.bin", id);
+    CHECK(there(info));
+    (void)r;
+    (void)lc_trash_empty(&W, "/data", id);
+}
+
 int main(void) {
     lease_runtime_t rt;
     char cmd[400];
@@ -475,6 +528,7 @@ int main(void) {
     test_organize();
     test_fencing();
     test_trash_list_escapes();
+    test_tampered();
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_root);
     if (system(cmd) != 0) fprintf(stderr, "could not remove %s\n", g_root);
     if (g_fail) return 1;

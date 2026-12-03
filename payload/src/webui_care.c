@@ -500,6 +500,11 @@ void webui_care_organize_preview(const char *b, size_t n, uint8_t *out, int fd) 
             continue;
         }
         *tab = '\0';
+        /* a part too long for a path is refused, not cut: cut at a '/', it would name the folder above */
+        if (strlen(line) >= sizeof m->from || strlen(tab + 1) >= sizeof m->to) {
+            reply_err(fd, 400, "bad_path", NULL);
+            goto fail;
+        }
         snprintf(m->from, sizeof m->from, "%s", line);
         snprintf(m->to, sizeof m->to, "%s", tab + 1);
     }
