@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { containerPath, crashLines, instanceId, newLogLines, pkgTitleId, writableMount } from "./console-smoke.mjs";
+import { containerPath, crashLines, instanceId, newLogLines, pkgCntOffset, pkgTitleId, writableMount } from "./console-smoke.mjs";
 
 test("instance ids are read exactly, not as a rounded JS number", () => {
   const text = '{"command_count":1,"instance_id":7715003458366010123,"version":"13.0.22"}';
@@ -55,6 +55,22 @@ const mounts = [
   { Type: "bind", Source: "/home/u/Downloads", Destination: "/pkgs/Downloads" },
   { Type: "bind", Source: "/home/u/payloads/", Destination: "/pkgs/payloads" },
 ];
+
+test("a PS5 package (\\x7FFIH) is read through the CNT it embeds; a CNT package is read where it is", () => {
+  // Every PS5 package starts \x7FFIH (the 13.1.0 hardware test's FAKE99270 and a real PPSA fPKG):
+  // read as CNT it was "not a package" and the Stream & Install step could never run.
+  const fih = Buffer.alloc(0x80);
+  fih.writeUInt32BE(0x7f464948, 0);
+  fih.writeBigUInt64LE(0x10128n, 0x58);
+  assert.equal(pkgCntOffset(fih), 0x10128);
+  assert.equal(pkgTitleId(fih), null); // its own head names nothing
+  assert.equal(pkgCntOffset(pkgHead("UP9000-PPSA01234_00-SMOKETESTPACKAGE")), 0);
+  const zero = Buffer.from(fih);
+  zero.writeBigUInt64LE(0n, 0x58);
+  assert.equal(pkgCntOffset(zero), null);
+  assert.equal(pkgCntOffset(Buffer.alloc(0x80)), null);
+  assert.equal(pkgCntOffset(fih.subarray(0, 0x20)), null);
+});
 
 test("host paths through the container's bind mounts", () => {
   assert.equal(containerPath(mounts, "/home/u/Downloads/test.pkg"), "/pkgs/Downloads/test.pkg");

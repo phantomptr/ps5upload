@@ -77,6 +77,18 @@ export function pkgTitleId(head) {
   return m ? m[1] : null;
 }
 
+/**
+ * Where a PS5 package's metadata container starts: a PS5 package is a finalized image (`\x7FFIH`)
+ * whose embedded CNT (content id at its +0x40) sits at the little-endian offset at +0x58. 0 for a
+ * CNT package (PS4, or a PS5 one in the old container), null for anything else.
+ */
+export function pkgCntOffset(head) {
+  if (head.length >= 4 && head.readUInt32BE(0) === 0x7f434e54) return 0;
+  if (head.length < 0x60 || head.readUInt32BE(0) !== 0x7f464948) return null;
+  const off = head.readBigUInt64LE(0x58);
+  return off > 0n && off <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(off) : null;
+}
+
 /** The helper's instance_id as written in the status reply's text (exact, unlike a JS number). */
 export function instanceId(text) {
   return /"instance_id"\s*:\s*"?(\d+)/.exec(text ?? "")?.[1] ?? null;
@@ -404,18 +416,26 @@ async function stepPkg(o) {
     skip("Stream & Install", "no test package configured (PS5UPLOAD_SMOKE_PKG: a small known-good PS5 .pkg)");
     return;
   }
-  let head;
+  let head, cntAt;
   try {
     const fd = fs.openSync(o.pkg, "r");
     head = Buffer.alloc(0x80);
     fs.readSync(fd, head, 0, 0x80, 0);
+    // A PS5 package (\x7FFIH) keeps its content id in the CNT it embeds; read that one's head.
+    cntAt = pkgCntOffset(head);
+    if (cntAt) {
+      head = Buffer.alloc(0x80);
+      fs.readSync(fd, head, 0, 0x80, cntAt);
+    }
     fs.closeSync(fd);
   } catch (e) {
     fail("Stream & Install", `cannot read ${o.pkg} here: ${e.message}`);
     return;
   }
   const title = pkgTitleId(head);
-  if (!title || !title.startsWith("PPSA")) {
+  // A finalized PS5 image is a PS5 package whatever its title id (FAKE#####, IV...); a CNT one
+  // must be a PPSA title (CUSA is PS4: never sent).
+  if (!title || !(cntAt > 0 || title.startsWith("PPSA"))) {
     fail("Stream & Install", `${path.basename(o.pkg)} is ${title ?? "not a package"}: only a PS5 (PPSA) package is installed; PS4 packages are never sent`);
     return;
   }
