@@ -198,6 +198,9 @@ const PICK_BLAME_PICKED: Duration = Duration::from_secs(10);
 /// After a guest's pick on the TV, ✕ still needs a move first this long: the menus after it
 /// (Add User, the one-time guest's Quick Play) may offer the host's user again.
 const PICK_SETTLE: Duration = Duration::from_secs(20);
+/// States the PS5 refused in a row (none taken since) before a guest and the host are told their
+/// presses aren't reaching the TV (#1079: a PS5 on 4.03 refused every state of every guest pad).
+const PAD_REFUSED_RUN: u64 = 3;
 /// The d-pad: a press of one moves the console's focus off the user it offered.
 const DPAD: u32 = vpad::button::UP | vpad::button::DOWN | vpad::button::LEFT | vpad::button::RIGHT;
 /// The left stick this far from its centre moves the focus as the d-pad does.
@@ -265,6 +268,8 @@ pub(crate) struct PadTrace {
     taken: u64,
     refused: u64,
     err: Option<i32>,
+    /// States refused since the console last took one (all of them while it took none).
+    refused_run: u64,
 }
 
 impl PadTrace {
@@ -276,7 +281,32 @@ impl PadTrace {
             "taken": self.taken,
             "refused": self.refused,
             "err": self.err,
+            "refused_run": self.refused_run,
         })
+    }
+
+    /// The link's counts (cumulative for the pad it has now; lower ones are a new pad's).
+    fn counts(&mut self, taken: u64, refused: u64) {
+        if taken < self.taken || refused < self.refused {
+            // A new pad: its own counts.
+            self.refused_run = if taken == 0 { refused } else { 0 };
+        } else if taken > self.taken {
+            self.refused_run = 0;
+        } else {
+            self.refused_run += refused - self.refused;
+        }
+        self.taken = taken;
+        self.refused = refused;
+    }
+
+    /// The PS5 keeps refusing this guest's controller: nothing they press reaches the TV.
+    fn input_refused(&self) -> bool {
+        self.refused_run >= PAD_REFUSED_RUN
+    }
+
+    /// Their input can have reached the TV: the PS5 took a state and isn't refusing them now.
+    fn reaches_tv(&self) -> bool {
+        self.taken > 0 && !self.input_refused()
     }
 }
 
@@ -2625,6 +2655,17 @@ impl Party {
         if first_ps {
             g.ps_pressed = true;
         }
+        if new_press && g.cross_open && !g.trace.reaches_tv() {
+            // No state of theirs reached the TV (#1079): this ✕ picked nothing, and PS has to
+            // keep working for them.
+            let (taken, refused) = (g.trace.taken, g.trace.refused);
+            return g.cross_log.pass(now).map(|skipped| {
+                format!(
+                    "join: Player {player} pressed ✕, but the PS5 took none of their input ({taken} states taken, {refused} refused): no user picked{}",
+                    LogGate::more(skipped)
+                )
+            });
+        }
         if new_press && g.cross_open {
             g.playing = true;
             g.picked_at = Some(now);
@@ -2985,6 +3026,8 @@ impl Party {
             });
             // The host passed them the controller and keeps watching (#1076).
             v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
+            // The PS5 keeps refusing their controller: nothing they press reaches the TV.
+            v["pad_refused"] = g.trace.input_refused().into();
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
@@ -3090,6 +3133,8 @@ impl Party {
             "rtt_ms": g.stats.rtt_now(),
             "host": self.host_name,
             "block_system": (self.settings.block_system_buttons || g.meta.stranger()) && g.playing,
+            // The PS5 keeps refusing their controller: nothing they press reaches the TV.
+            "pad_refused": g.trace.input_refused(),
             // On the stream's own controller: they play as the host's PS5 user, nothing to pick.
             "stream_seat": g.on_seat(),
             // The profile the host gave them (they play as it, nothing to pick), or null.
@@ -3711,13 +3756,22 @@ fn on_link_event(console: &str, ev: link::Event) {
             };
             let first_refusal = refused > 0 && g.trace.refused == 0;
             let first_taken = taken > 0 && g.trace.taken == 0 && refused == 0;
-            g.trace.taken = taken;
-            g.trace.refused = refused;
+            let was_refused = g.trace.input_refused();
+            g.trace.counts(taken, refused);
+            let now_refused = g.trace.input_refused();
             if err.is_some() {
                 g.trace.err = err;
             }
             let errno = err.map(|e| format!(" (errno {e})")).unwrap_or_default();
-            if first_refusal {
+            if now_refused && !was_refused {
+                vec![Effect::Log(format!(
+                    "join: the PS5 keeps refusing Player {slot}'s controller{errno}: told to them and the host ({taken} states taken, {refused} refused)"
+                ))]
+            } else if was_refused && !now_refused {
+                vec![Effect::Log(format!(
+                    "join: the PS5 takes Player {slot}'s controller input again ({taken} states taken, {refused} refused)"
+                ))]
+            } else if first_refusal {
                 vec![Effect::Log(format!(
                     "join: the PS5 refused Player {slot}'s controller input{errno}: their presses do nothing on the TV ({taken} states taken, {refused} refused)"
                 ))]
@@ -9586,6 +9640,11 @@ mod tests {
         Party::new("10.0.0.5", 1, "Desk".into(), Settings::default())
     }
 
+    /// The PS5 took a state of the guest's pad (the link's first [`link::Event::Io`]).
+    fn on_tv(p: &mut Party, id: u64) {
+        p.guest_mut(id).unwrap().trace.counts(1, 0);
+    }
+
     fn admit(p: &mut Party, name: &str, now: Instant) -> u64 {
         let player = p.free_player(&[]).unwrap();
         let id = p.admit(name, player, now).unwrap().id;
@@ -9770,6 +9829,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         let ps = vpad::button::PS;
         let cross = vpad::button::CROSS;
         let right = vpad::button::RIGHT;
@@ -9847,6 +9907,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         p.guest_mut(id)
             .unwrap()
             .pad_made(&OpenResult::Ok, Some(None));
@@ -10016,6 +10077,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         p.guest_mut(id)
             .unwrap()
             .pad_made(&OpenResult::Ok, Some(None));
@@ -10043,6 +10105,7 @@ mod tests {
         let id2 = admit(&mut p, "B", t);
         let (tx, _rx2) = conn();
         p.attach(id2, 1, tx);
+        on_tv(&mut p, id2);
         p.guest_mut(id2)
             .unwrap()
             .pad_made(&OpenResult::Ok, Some(None));
@@ -10104,6 +10167,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         p.guest_mut(id)
             .unwrap()
             .pad_made(&OpenResult::Kept, Some(None));
@@ -10140,6 +10204,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         let ps = vpad::button::PS;
         let cross = vpad::button::CROSS;
         // Both at once, with no move before: held back, not a pick.
@@ -10482,6 +10547,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         p.guest_mut(id)
             .unwrap()
             .pad_made(&OpenResult::Ok, Some(None));
@@ -10497,6 +10563,7 @@ mod tests {
         assert_eq!(p.blame_pick(now), None);
         let (tx, _rx) = conn();
         p.attach(id, 2, tx);
+        on_tv(&mut p, id);
         // picked a moment ago: blamed, even past the asked window
         p.saw_input(id, vpad::button::RIGHT, now);
         assert!(p
@@ -10515,6 +10582,7 @@ mod tests {
         let b = admit(&mut q, "B", t);
         let (tx, _rx) = conn();
         q.attach(b, 1, tx);
+        on_tv(&mut q, b);
         q.guest_mut(b)
             .unwrap()
             .pad_made(&OpenResult::Seated(0x2000), Some(None));
@@ -10550,6 +10618,7 @@ mod tests {
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
+        on_tv(&mut p, id);
         p.front_user = Some("Pat".into());
         let s = p.guest_status(id).unwrap();
         assert_eq!(s["status"]["host_user"], "Pat");

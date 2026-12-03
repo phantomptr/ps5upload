@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MessageCircle, Mic, MicOff, Users, X } from "lucide-react";
 
 import { PingBars } from "../components/PingBars";
@@ -9,6 +9,7 @@ import { DEFAULT_PTT_KEY, releasePttOnLeave, voiceForTier } from "../lib/room/vo
 import { useTr } from "../state/lang";
 import { readTier } from "./routeTier";
 import { commsRefusedText, useRoomLink, type RoomLink } from "./roomLink";
+import { useRoomStripWidth } from "./roomStrip";
 
 /**
  * The room over a guest's game (design 7.2, 7.5, 7A): a strip top-right with their own ping, the
@@ -99,6 +100,9 @@ export function RoomOverlay({
   useEffect(() => {
     if (!mayTalk) voice.stop();
   }, [mayTalk, voice]);
+  // The top bar keeps this much clear, so the strip is never drawn over it.
+  const strip = useRef<HTMLDivElement>(null);
+  useRoomStripWidth(strip, !!(room || snap.comms));
   if (!room && !snap.comms) return null;
   const chatMode = snap.comms?.chat ?? room?.chat ?? "off";
   const chatOn = chatMode !== "off";
@@ -124,7 +128,7 @@ export function RoomOverlay({
   const chip = "pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white";
   return (
     <>
-      <div className="pointer-events-none absolute end-2 top-2 z-20 flex flex-wrap items-center justify-end gap-1.5" data-testid="room-strip">
+      <div ref={strip} className="pointer-events-none absolute end-2 top-2 z-20 flex max-w-[min(60%,26rem)] flex-wrap items-center justify-end gap-1.5" data-testid="room-strip">
         <span className={chip} data-testid="room-strip-you">
           {tr("room_you", undefined, "You")}
           <PingBars compact tier={youTier} ms={room?.you?.rttMs ?? ownRttMs} testId="room-strip-you-bars" />

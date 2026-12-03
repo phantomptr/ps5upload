@@ -43,6 +43,8 @@ export interface JoinGuest {
   /** A profile was chosen for their player but couldn't be used, so the TV asks who they are:
    *  why ("signed_out", "owner", "starting", "unavailable", "failed", "old_helper", "unknown"). */
   seatNote: string | null;
+  /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
+  padRefused: boolean;
   /** How the picture looks on their side, from their page's own report: "smooth", "stutters",
    *  "poor", or null (no report yet, or an older engine or page). */
   quality: "smooth" | "stutters" | "poor" | null;
@@ -478,6 +480,7 @@ export function readJoinState(v: unknown): JoinHostState {
       // An older engine says nothing: the TV asks every guest.
       playsAs: str((g.plays_as as Record<string, unknown> | null | undefined)?.name),
       seatNote: str(g.seat_note),
+      padRefused: g.pad_refused === true,
       quality: readQuality(g.quality),
       carries: readCarries(g.link),
       link: readLink(g.link),

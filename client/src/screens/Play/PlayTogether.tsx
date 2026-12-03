@@ -322,6 +322,15 @@ function PlayerCard({
               {seatNoteText(tr, guest.seatNote)}
             </p>
           )}
+          {guest.padRefused && guest.status !== "left" && (
+            <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="pt-player-pad-refused">
+              {tr(
+                "pt_pad_refused",
+                { name: friendName(tr, guest.name) },
+                `Your PS5 isn't taking ${friendName(tr, guest.name)}'s controller: their presses don't reach the TV. Older PS5 firmware may not support extra controllers.`,
+              )}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${CHIP[guest.status]}`} data-testid="pt-player-status">
               {guestStatusText(tr, guest)}
