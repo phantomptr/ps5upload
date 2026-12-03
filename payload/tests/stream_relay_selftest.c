@@ -674,6 +674,57 @@ static void test_tail_first_readahead(void) {
     for (int i = 0; i < 2; i++) pthread_join(lt[i], NULL);
 }
 
+/* #986, 13.0.22: the installer also reads a little at a few places near the package's end before it
+ * reads front to back. Each such read started read-ahead past it, and those chunks then waited unread
+ * until the front-to-back reads got there, near the end of the install. They filled the read-ahead's
+ * whole budget ("prefetch depth 16" all through the tester's install), so nothing more was read
+ * ahead: every chunk was fetched on demand again (54 MB/s). Read-ahead nobody is reading toward any
+ * more no longer holds the budget, and its slots can be taken for the reads that go on. */
+static void test_stale_readahead(void) {
+    const uint64_t size = 96ull * 1024 * 1024 + 77, piece = 4ull * SRELAY_CHUNK;
+    started_t st;
+    lane_t l[3];
+    pthread_t lt[3];
+    uint64_t bad, got, misses;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 3; i++) {
+        l[i] = lane_for(&st, size);
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 3);
+    /* the end, then two small reads near it (one chunk, then 64 KiB), as the installer does */
+    {
+        const uint64_t at[3][2] = {{size - 65536, size - 1}, {size - 30ull * SRELAY_CHUNK, size - 29ull * SRELAY_CHUNK - 1},
+                                   {size - 20ull * SRELAY_CHUNK, size - 20ull * SRELAY_CHUNK + 65535}};
+        for (int i = 0; i < 3; i++) {
+            code = get_range(st.http_port, st.url_path, at[i][0], at[i][1], &bad, &got);
+            CHECK(code == 206 && bad == 0 && got == at[i][1] - at[i][0] + 1, "read near the end %d: %d", i, code);
+            CHECK(wait_status(&st, "cache", "pending", 0, 0), "its read-ahead came in");
+        }
+    }
+    status_of(&st, out, sizeof out);
+    misses = jnum(out, "cache", "misses");
+    /* front to back up to the reads near the end, in the installer's big pieces; each piece's
+     * read-ahead is let come in, so only chunks never asked ahead of time are misses */
+    for (uint64_t off = 0; off + piece <= size - 32ull * SRELAY_CHUNK; off += piece) {
+        code = get_range(st.http_port, st.url_path, off, off + piece - 1, &bad, &got);
+        CHECK(code == 206 && bad == 0 && got == piece, "piece at %" PRIu64 ": %d", off, code);
+        if (code != 206) break;
+        CHECK(wait_status(&st, "cache", "pending", 0, 0), "read-ahead past %" PRIu64 " came in", off);
+    }
+    status_of(&st, out, sizeof out);
+    misses = jnum(out, "cache", "misses") - misses;
+    /* 64 chunks read: on 13.0.22 every one was a miss (64); with read-ahead following the reads,
+     * only the first piece's and those while the reads near the end still count as live */
+    CHECK(misses <= 24, "read-ahead kept going after reads near the end: %" PRIu64 " misses of 64 chunks: %s", misses, out);
+    CHECK(jnum(out, "cache", "depth") <= jnum(out, "cache", "readahead"), "prefetch depth bounded: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 3; i++) pthread_join(lt[i], NULL);
+}
+
 /* #986: a lane keeps a second request waiting while the engine answers the first, so the link does
  * not idle for a round trip between chunks; the answers still come back in order. */
 static void test_lane_pipelining(void) {
@@ -959,6 +1010,7 @@ int main(void) {
             {"concurrent installer reads", test_concurrency},
             {"cache bound and read-ahead", test_cache_bound},
             {"read-ahead after a read at the end", test_tail_first_readahead},
+            {"read-ahead after reads near the end", test_stale_readahead},
             {"pipelined lane requests", test_lane_pipelining},
             {"lane drop -> fallback -> lane back", test_lane_drop_fallback},
             {"no lane at all", test_no_lane_at_all},
