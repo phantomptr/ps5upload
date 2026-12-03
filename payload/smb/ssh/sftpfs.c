@@ -82,7 +82,8 @@ void sftp_conn_clear(sftp_conn_t *c) { ssh_wipe(c->password, sizeof c->password)
 /* ---- messages ---- */
 
 static int dead(sfs_t *s, int e) {
-    if (e == XE_TIMEOUT || e == XE_DISCONNECTED || e == XE_IO || e == XE_NOMEM) s->dead = 1;
+    /* a cancelled wait leaves a message half read or half sent: the connection is done too */
+    if (e == XE_TIMEOUT || e == XE_DISCONNECTED || e == XE_IO || e == XE_NOMEM || e == XE_CANCELLED) s->dead = 1;
     return e;
 }
 
@@ -745,8 +746,8 @@ static int f_read_wait(xfs_t *fs) {
         size_t bl;
         int rc = pump_one(s, 0, 0, &t, &b, &bl);
         if (rc < 0) {
-            give_up(s, XE_DISCONNECTED);
-            return XE_DISCONNECTED;
+            give_up(s, rc);
+            return rc;
         }
     }
     return 0;
@@ -781,6 +782,7 @@ static int session(sfs_t *s, char fp[SSH_FP_LEN], char *detail, size_t cap) {
     o.key = s->have_key ? &s->key : NULL;
     o.host_key = s->conn.host_key;
     o.timeout_s = s->conn.timeout_s;
+    o.cancel = s->conn.cancel;
     s->dead = 0;
     s->pending = 0;
     s->inflight = 0;

@@ -33,6 +33,9 @@ typedef struct {
     const char *host_key;     /* the accepted "SHA256:..." fingerprint; "" = none yet */
     int timeout_s;            /* per wait; 0 = 15 */
     int test_fd;              /* tests only: a connected socket + 1 (0 = connect to host:port) */
+    /* Set by anyone to end every wait early with XE_CANCELLED (a job's cancel); may be NULL. Checked
+     * at least four times a second while the connection waits on the network. */
+    const volatile int *cancel;
 } ssh_opts_t;
 
 typedef struct ssh ssh_t;
