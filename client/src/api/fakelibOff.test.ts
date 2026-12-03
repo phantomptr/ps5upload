@@ -3,9 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const files = new Map<string, string>();
 const writes: Array<{ path: string; text: string }> = [];
 let readFails = false;
+const dirs = new Set<string>();
+const failing = new Set<string>();
 
 vi.mock("./ps5", () => ({
-  fsPathPresent: vi.fn(async (_addr: string, path: string) => files.has(path)),
+  fsPathPresent: vi.fn(async (_addr: string, path: string) => {
+    if (failing.has(path)) throw new Error("busy");
+    return files.has(path) || dirs.has(path);
+  }),
   fsReadPreview: vi.fn(async (_addr: string, path: string) => {
     if (readFails) throw new Error("timeout");
     const text = files.get(path) ?? "";
@@ -21,6 +26,8 @@ vi.mock("./ps5", () => ({
 import {
   FAKELIB_OFF_PATH,
   FAKELIB_SEEN_PATH,
+  fakelibCandidates,
+  hasFakelibFolder,
   parseTitleList,
   readFakelibLists,
   setFakelibOff,
@@ -52,6 +59,26 @@ describe("the switch on the console", () => {
     files.clear();
     writes.length = 0;
     readFails = false;
+    dirs.clear();
+    failing.clear();
+  });
+
+  it("finds a fakelib folder without starting the game", async () => {
+    expect(fakelibCandidates("ppsa38500", "/mnt/ext0/games/Game/")).toEqual([
+      "/system_ex/app/PPSA38500/fakelib",
+      "/user/app/PPSA38500/fakelib",
+      "/mnt/ext0/games/Game/fakelib",
+    ]);
+    expect(fakelibCandidates("PPSA38500", null)).toHaveLength(2);
+    expect(await hasFakelibFolder("10.0.0.2:9114", "PPSA38500")).toBe(false);
+    // An installed package: its contents are mounted under /system_ex/app.
+    dirs.add("/system_ex/app/PPSA38500/fakelib");
+    expect(await hasFakelibFolder("10.0.0.2:9114", "PPSA38500")).toBe(true);
+    // A folder game: found in the folder it was registered from, even when another place fails.
+    dirs.clear();
+    dirs.add("/data/games/Game/fakelib");
+    failing.add("/system_ex/app/PPSA38500/fakelib");
+    expect(await hasFakelibFolder("10.0.0.2:9114", "PPSA38500", "/data/games/Game")).toBe(true);
   });
 
   it("reads both lists; missing files name nobody", async () => {

@@ -60,7 +60,7 @@ static inline int fakelib_overlay_smp_fakelib_off(const char *text) {
         while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;
         if (a == b || *a == '#' || *a == ';') continue;
         if (*a == '[') {
-            const char *s = a + 1, *e = memchr(a, ']', (size_t)(b - a));
+            const char *s = a + 1, *e = (const char *)memchr(a, ']', (size_t)(b - a));
             if (!e) e = s;
             while (s < e && (*s == ' ' || *s == '\t')) s++;
             while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
@@ -70,7 +70,7 @@ static inline int fakelib_overlay_smp_fakelib_off(const char *text) {
             section[n] = '\0';
             continue;
         }
-        const char *eq = memchr(a, '=', (size_t)(b - a));
+        const char *eq = (const char *)memchr(a, '=', (size_t)(b - a));
         if (!eq) continue;
         const char *ke = eq;
         while (ke > a && (ke[-1] == ' ' || ke[-1] == '\t')) ke--;
@@ -99,7 +99,7 @@ static inline int fakelib_overlay_title_listed(const char *text, const char *tit
         size_t len = end ? (size_t)(end - p) : strlen(p);
         const char *a = p, *b = p + len;
         p = end ? end + 1 : p + len;
-        const char *hash = memchr(a, '#', (size_t)(b - a));
+        const char *hash = (const char *)memchr(a, '#', (size_t)(b - a));
         if (hash) b = hash;
         while (a < b && (*a == ' ' || *a == '\t')) a++;
         while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;

@@ -56,6 +56,26 @@ export interface FakelibLists {
   seen: string[];
 }
 
+/** Where an installed game's `fakelib` folder can be looked at without starting it: the game's
+ *  contents as the PS5 mounts them (an installed package, or a folder game PS5Upload registered),
+ *  its app folder, and the folder it was registered from when the app knows it. */
+export function fakelibCandidates(titleId: string, source?: string | null): string[] {
+  const id = titleId.trim().toUpperCase();
+  const out = [`/system_ex/app/${id}/fakelib`, `/user/app/${id}/fakelib`];
+  const src = source?.trim().replace(/\/+$/, "");
+  if (src && src.startsWith("/")) out.push(`${src}/fakelib`);
+  return [...new Set(out)];
+}
+
+/** Does the installed game have a `fakelib` folder? Each place is asked on its own; one that
+ *  cannot be read counts as "not there", so one failing path never hides the switch. */
+export async function hasFakelibFolder(addr: string, titleId: string, source?: string | null): Promise<boolean> {
+  const found = await Promise.all(
+    fakelibCandidates(titleId, source).map((p) => fsPathPresent(addr, p).catch(() => false)),
+  );
+  return found.some(Boolean);
+}
+
 export async function readFakelibLists(addr: string): Promise<FakelibLists> {
   const [off, seen] = await Promise.all([readList(addr, FAKELIB_OFF_PATH), readList(addr, FAKELIB_SEEN_PATH)]);
   return { off: parseTitleList(off), seen: parseTitleList(seen) };

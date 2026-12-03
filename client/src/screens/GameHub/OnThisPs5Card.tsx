@@ -24,7 +24,7 @@ import {
   type InstalledTitle,
   type SdkScanResponse,
 } from "../../api/ps5";
-import { readFakelibLists, setFakelibOff } from "../../api/fakelibOff";
+import { hasFakelibFolder, readFakelibLists, setFakelibOff } from "../../api/fakelibOff";
 import { hiddenIcons, setIconHidden } from "../../api/hiddenIcons";
 import { Button, Card, ErrorCard } from "../../components";
 // Direct import to avoid the barrel's circular-dep warning at build.
@@ -137,10 +137,16 @@ export function OnThisPs5Card({
     setLibsOff(undefined);
     setSdk({ titles: [] });
     if (!title.system) {
-      readFakelibLists(mgmtAddr(host))
-        .then(({ off, seen }) => {
+      // Shown when the game has a fakelib folder (looked at without starting it), when the helper
+      // has seen it start with one, or when it is already turned off.
+      const addr = mgmtAddr(host);
+      Promise.all([
+        readFakelibLists(addr),
+        hasFakelibFolder(addr, title.titleId, title.source).catch(() => false),
+      ])
+        .then(([{ off, seen }, present]) => {
           const id = title.titleId.toUpperCase();
-          if (!cancelled && (off.includes(id) || seen.includes(id))) setLibsOff(off.includes(id));
+          if (!cancelled && (present || off.includes(id) || seen.includes(id))) setLibsOff(off.includes(id));
         })
         .catch(() => {});
     }
