@@ -96,6 +96,14 @@ typedef struct relay {
     path_stat_t path[2];
     uint64_t inst_requests, inst_bytes, hits, misses, waits, prefetched, evicted_unused, refetches, timeouts,
         truncated, passthrough, failed;
+    /* #986, Stream & Install over the adapter: what the installer's reads look like and where the
+     * time goes. Requests that started where an earlier one ended (seq) or not (jumps), the most
+     * installer connections at once, the time the installer waited for a chunk, the time lanes
+     * waited for work, and requests sent while an earlier one on the same lane was unanswered. */
+    uint64_t inst_seq, inst_jumps, inst_wait_ms, lane_idle_ms, lane_pipelined;
+    uint64_t recent_end[8];
+    unsigned recent_next;
+    int conns_max;
     srelay_ranges_t covered;
     long long started_ms, last_touch_ms, last_log_ms;
     volatile int stopping;
@@ -378,11 +386,13 @@ static void summary_locked(relay_t *r, const char *why) {
     say("%s %s: installer %" PRIu64 " requests, %" PRIu64 " MB read (%" PRIu64 " MB distinct of %" PRIu64
         " MB); lanes %" PRIu64 " MB at %.1f MB/s (%d connected, %d drops); console network %" PRIu64
         " MB at %.1f MB/s (%d fallbacks); cache %u MB: %" PRIu64 " hits, %" PRIu64 " misses, %" PRIu64
-        " prefetched, %" PRIu64 " evicted unread, %" PRIu64 " retried; %" PRIu64 " timeouts, %" PRIu64 " truncated",
+        " prefetched, %" PRIu64 " evicted unread, %" PRIu64 " retried; %" PRIu64 " timeouts, %" PRIu64 " truncated; "
+        "%" PRIu64 " sequential / %" PRIu64 " jumps, at most %d connections, waited %" PRIu64 " ms for chunks",
         r->id, why, r->inst_requests, r->inst_bytes / 1000000, srelay_ranges_bytes(&r->covered) / 1000000,
         r->size / 1000000, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE), r->lanes_ever, r->lane_drops,
         r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->fb_starts, r->cache_mb, r->hits, r->misses,
-        r->prefetched, r->evicted_unused, r->refetches, r->timeouts, r->truncated);
+        r->prefetched, r->evicted_unused, r->refetches, r->timeouts, r->truncated, r->inst_seq, r->inst_jumps, r->conns_max,
+        r->inst_wait_ms);
 }
 
 /* Ends the current relay (any thread but its own). Waits a bounded time for its threads; a relay
@@ -453,19 +463,24 @@ static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
     return best;
 }
 
-static void prefetch_locked(relay_t *r) {
-    unsigned queued = 0;
-    if (r->hi < 0) return;
-    for (unsigned k = 1; k <= r->readahead; k++) {
-        int64_t c = r->hi + (int64_t)k;
+/* Read-ahead past chunk `from`, the one the installer just asked for: up to `readahead` chunks
+ * after it, while fewer than `readahead` fetched-ahead chunks wait unread in all. It follows each
+ * request, not the furthest chunk asked for: until 13.0.21 it ran past the highest chunk the
+ * installer had touched, so one read near the package's end (the installer reads there early) left
+ * nothing to read ahead for the rest of the install, every chunk was a miss fetched on demand, and
+ * Stream & Install through the adapter ran at about 80 MB/s (#986). Several installer connections
+ * reading in different places each get read-ahead. */
+static void prefetch_locked(relay_t *r, int64_t from) {
+    unsigned depth = depth_locked(r);
+    for (unsigned k = 1; k <= r->readahead && depth < r->readahead; k++) {
+        int64_t c = from + (int64_t)k;
         slot_t *s;
-        if ((uint64_t)c >= r->nchunks) break;
-        s = find_locked(r, c);
-        if (s) continue;
-        if (++queued > r->readahead) break;
+        if (c < 0 || (uint64_t)c >= r->nchunks) break;
+        if (find_locked(r, c)) continue;
         s = claim_locked(r, c, 0);
         if (!s) break;
         r->prefetched++;
+        depth++;
     }
     pthread_cond_broadcast(&r->cv);
 }
@@ -532,7 +547,7 @@ static slot_t *acquire(relay_t *r, int64_t c) {
             s->pins++;
             s->used = 1;
             s->stamp = ++r->clock;
-            prefetch_locked(r);
+            prefetch_locked(r, c);
             pthread_mutex_unlock(&g_mu);
             return s;
         }
@@ -547,14 +562,16 @@ static slot_t *acquire(relay_t *r, int64_t c) {
         if (!s) s = claim_locked(r, c, 1);
         if (s) {
             struct timespec ts;
+            long long waited = now_ms();
             s->waiters++;
             r->waits++;
-            prefetch_locked(r);
+            prefetch_locked(r, c);
             while (!r->stopping && s->chunk == c && s->state != SL_READY && s->state != SL_FAILED && now_ms() < until) {
                 abs_deadline(&ts, TICK_MS);
                 pthread_cond_timedwait(&r->cv, &g_mu, &ts);
             }
             s->waiters--;
+            r->inst_wait_ms += (uint64_t)(now_ms() - waited);
             if (s->chunk == c && s->state == SL_READY && !r->stopping) {
                 s->pins++;
                 s->used = 1;
@@ -595,16 +612,24 @@ typedef struct {
     int fd;
 } conn_arg_t;
 
-static int lane_fetch(relay_t *r, int fd, slot_t *s, uint32_t id, uint32_t *got) {
+/* A chunk request goes out (lane_ask) and its answer is read later (lane_take): a lane keeps up to
+ * SRELAY_LANE_PIPE requests unanswered, so the engine has the next one before it finishes the
+ * last and the link never idles for a round trip between chunks. The engine answers a lane's
+ * requests one by one, in order (every engine so far does), so nothing changes in the frames. */
+static int lane_ask(relay_t *r, int fd, const slot_t *s, uint32_t id) {
     uint8_t h[SRELAY_LANE_HDR];
-    uint64_t off = (uint64_t)s->chunk * SRELAY_CHUNK;
-    uint32_t want = chunk_len(r, s->chunk), len;
     memset(h, 0, sizeof h);
     memcpy(h, "SRQ1", 4);
     srelay_put_le32(h + 4, id);
-    srelay_put_le64(h + 8, off);
-    srelay_put_le32(h + 16, want);
-    if (send_all(r, fd, h, sizeof h, (int)g_lane_io_ms) != 0) return -1;
+    srelay_put_le64(h + 8, (uint64_t)s->chunk * SRELAY_CHUNK);
+    srelay_put_le32(h + 16, chunk_len(r, s->chunk));
+    return send_all(r, fd, h, sizeof h, (int)g_lane_io_ms) != 0 ? -1 : 0;
+}
+
+static int lane_take(relay_t *r, int fd, slot_t *s, uint32_t id, uint32_t *got) {
+    uint8_t h[SRELAY_LANE_HDR];
+    uint64_t off = (uint64_t)s->chunk * SRELAY_CHUNK;
+    uint32_t want = chunk_len(r, s->chunk), len;
     if (recv_all(r, fd, h, sizeof h, (int)g_lane_io_ms) != 0) return -1;
     len = srelay_le32(h + 16);
     if (memcmp(h, "SRP1", 4) || srelay_le32(h + 4) != id || srelay_le64(h + 8) != off) return -1; /* out of step */
@@ -626,9 +651,10 @@ static int lane_fetch(relay_t *r, int fd, slot_t *s, uint32_t id, uint32_t *got)
 static void *lane_thread(void *arg) {
     conn_arg_t *a = arg;
     relay_t *r = a->r;
-    int fd = a->fd, slot_i = -1, ok = 0;
+    int fd = a->fd, slot_i = -1, ok = 0, nq = 0;
     uint8_t h[SRELAY_LANE_HDR], ack[8];
-    uint32_t id = 0, status = 1;
+    uint32_t id = 0, status = 1, qid[SRELAY_LANE_PIPE];
+    slot_t *q[SRELAY_LANE_PIPE];
     free(a);
     if (recv_all(r, fd, h, sizeof h, HELLO_MS) == 0 && !memcmp(h, "SRL1", 4) && srelay_le32(h + 4) == 1) {
         uint8_t diff = 0;
@@ -673,29 +699,52 @@ static void *lane_thread(void *arg) {
         return NULL;
     }
     for (;;) {
-        slot_t *s;
+        slot_t *s = NULL;
         uint32_t got = 0;
         int rc;
         pthread_mutex_lock(&g_mu);
-        while (!r->stopping && !(s = work_locked(r))) {
-            struct timespec ts;
-            abs_deadline(&ts, TICK_MS);
-            pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+        if (!nq) {
+            long long idle = now_ms();
+            while (!r->stopping && !(s = work_locked(r))) {
+                struct timespec ts;
+                abs_deadline(&ts, TICK_MS);
+                pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+            }
+            r->lane_idle_ms += (uint64_t)(now_ms() - idle);
+        } else if (nq < SRELAY_LANE_PIPE && !r->stopping) {
+            s = work_locked(r); /* no wait: an answer is due */
         }
         if (r->stopping) {
+            if (s) fetched_locked(r, s, 0, 0);
             pthread_mutex_unlock(&g_mu);
             break;
         }
-        path_begin(r, PATH_LANE);
+        if (s) {
+            path_begin(r, PATH_LANE);
+            if (nq) r->lane_pipelined++;
+        }
         pthread_mutex_unlock(&g_mu);
-        rc = lane_fetch(r, fd, s, ++id, &got);
+        if (s) {
+            q[nq] = s;
+            qid[nq++] = ++id;
+            if (lane_ask(r, fd, s, id) != 0) break;
+            if (nq < SRELAY_LANE_PIPE) continue; /* another request before the oldest answer */
+        }
+        rc = lane_take(r, fd, q[0], qid[0], &got);
         pthread_mutex_lock(&g_mu);
         path_end(r, PATH_LANE, rc == 0 ? got : 0);
-        fetched_locked(r, s, rc == 0, got);
+        fetched_locked(r, q[0], rc == 0, got);
         pthread_mutex_unlock(&g_mu);
+        for (int i = 1; i < nq; i++) q[i - 1] = q[i], qid[i - 1] = qid[i];
+        nq--;
         if (rc == -1) break;
     }
     pthread_mutex_lock(&g_mu);
+    /* requests this lane sent and never got answered go back to be fetched again */
+    for (int i = 0; i < nq; i++) {
+        path_end(r, PATH_LANE, 0);
+        fetched_locked(r, q[i], 0, 0);
+    }
     r->lane_fds[slot_i] = -1;
     r->lanes_live--;
     if (!r->stopping) {
@@ -952,6 +1001,19 @@ static int passthrough(relay_t *r, int fd, const char *name, const char *range, 
     return -1; /* Connection: close */
 }
 
+/* What the installer's reads look like (#986): a request that starts where one of the last few
+ * ended (on any connection) is sequential, any other a jump. */
+static void note_request(relay_t *r, uint64_t start, uint64_t end) {
+    int seq = 0;
+    pthread_mutex_lock(&g_mu);
+    for (unsigned i = 0; i < sizeof r->recent_end / sizeof r->recent_end[0]; i++)
+        if (r->recent_end[i] && r->recent_end[i] == start) seq = 1;
+    if (seq || start == 0) r->inst_seq++;
+    else r->inst_jumps++;
+    r->recent_end[r->recent_next++ % (sizeof r->recent_end / sizeof r->recent_end[0])] = end + 1;
+    pthread_mutex_unlock(&g_mu);
+}
+
 /* Serves [start, end] of the package from the cache. 0 (the connection can serve more), -1. */
 static int serve_range(relay_t *r, int fd, uint64_t start, uint64_t end, int partial, int keep, int head_only) {
     char h[512];
@@ -1055,6 +1117,7 @@ static void *http_conn(void *arg) {
                     rc = n > 0 && send_all(r, fd, x, (size_t)n, 5000) == 0 && keep ? 0 : -1;
                 } else {
                     if (rr == INST_RANGE_NONE) s = 0, en = r->size - 1;
+                    note_request(r, s, en);
                     rc = serve_range(r, fd, s, en, rr == INST_RANGE_OK, keep, h.is_head);
                 }
             }
@@ -1100,7 +1163,7 @@ static void *http_listener(void *arg) {
         a->r = r;
         a->fd = fd;
         r->conns[slot] = fd;
-        r->nconns++;
+        if (++r->nconns > r->conns_max) r->conns_max = r->nconns;
         if (spawn(r, http_conn, a) != 0) {
             r->conns[slot] = -1;
             r->nconns--;
@@ -1161,6 +1224,11 @@ static void *manager(void *arg) {
                 r->id, r->lanes_live, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE),
                 r->fb_active ? "on" : "off", r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->hits, r->misses,
                 depth_locked(r), r->inst_bytes / 1000000);
+            say("%s: installer %d connections (at most %d), %" PRIu64 " requests of %" PRIu64 " KiB on average, %" PRIu64
+                " sequential / %" PRIu64 " jumps, waited %" PRIu64 " ms for chunks; lanes waited %" PRIu64
+                " ms for work, %" PRIu64 " requests sent ahead of an answer",
+                r->id, r->nconns, r->conns_max, r->inst_requests, r->inst_requests ? r->inst_bytes / r->inst_requests / 1024 : 0,
+                r->inst_seq, r->inst_jumps, r->inst_wait_ms, r->lane_idle_ms, r->lane_pipelined);
         }
         if (now - r->last_touch_ms >= (long long)SRELAY_IDLE_S * 1000) {
             idle = 1;
@@ -1224,9 +1292,15 @@ static int status_json_locked(relay_t *r, uint64_t from, char *out, size_t cap, 
         sj_fmt(&b, "%s[%" PRIu64 ",%" PRIu64 "]", k ? "," : "", r->covered.start[i], r->covered.end[i]);
         k++;
     }
-    sj_fmt(&b, "],\"ranges_next\":%" PRIu64 "}", next);
-    sj_fmt(&b, ",\"lanes\":{\"live\":%d,\"ever\":%d,\"drops\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}", r->lanes_live,
-           r->lanes_ever, r->lane_drops, r->path[PATH_LANE].bytes, path_mbps(r, PATH_LANE));
+    sj_fmt(&b,
+           "],\"ranges_next\":%" PRIu64 ",\"sequential\":%" PRIu64 ",\"jumps\":%" PRIu64 ",\"conns_max\":%d,\"wait_ms\":%" PRIu64
+           "}",
+           next, r->inst_seq, r->inst_jumps, r->conns_max, r->inst_wait_ms);
+    sj_fmt(&b,
+           ",\"lanes\":{\"live\":%d,\"ever\":%d,\"drops\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f,\"idle_ms\":%" PRIu64
+           ",\"pipelined\":%" PRIu64 "}",
+           r->lanes_live, r->lanes_ever, r->lane_drops, r->path[PATH_LANE].bytes, path_mbps(r, PATH_LANE), r->lane_idle_ms,
+           r->lane_pipelined);
     sj_fmt(&b, ",\"fallback\":{\"active\":%s,\"starts\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}",
            r->fb_active ? "true" : "false", r->fb_starts, r->path[PATH_FB].bytes, path_mbps(r, PATH_FB));
     sj_fmt(&b,

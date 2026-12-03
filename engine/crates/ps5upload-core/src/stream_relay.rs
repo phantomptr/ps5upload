@@ -185,6 +185,15 @@ pub struct Status {
     pub timeouts: u64,
     pub truncated: u64,
     pub failed: u64,
+    /// How the installer reads (#986; 0 from a helper before 13.0.22): requests that started where
+    /// an earlier one ended or not, the most connections at once, the time it waited for chunks.
+    pub installer_sequential: u64,
+    pub installer_jumps: u64,
+    pub installer_conns_max: u64,
+    pub installer_wait_ms: u64,
+    /// The time lanes waited for work, and requests sent ahead of an answer (pipelined).
+    pub lane_idle_ms: u64,
+    pub lane_pipelined: u64,
 }
 
 /// `relay_status` / `relay_stop`'s answer. `None`: not a status (a refusal: no such relay).
@@ -243,6 +252,12 @@ pub fn parse_status(v: &Value) -> Option<Status> {
         timeouts: n(&err, "timeouts"),
         truncated: n(&err, "truncated"),
         failed: n(&err, "failed"),
+        installer_sequential: n(&inst, "sequential"),
+        installer_jumps: n(&inst, "jumps"),
+        installer_conns_max: n(&inst, "conns_max"),
+        installer_wait_ms: n(&inst, "wait_ms"),
+        lane_idle_ms: n(&lanes, "idle_ms"),
+        lane_pipelined: n(&lanes, "pipelined"),
     })
 }
 
@@ -424,7 +439,7 @@ mod tests {
         let v = json!({"ok":true,"id":"x","active":true,"size":1000,
             "installer":{"requests":3,"bytes":1200,"covered":900,"ranges_count":2,"ranges_lost":0,
                 "ranges":[[0,499],[600,999],[5,1]],"ranges_next":0},
-            "lanes":{"live":2,"ever":3,"drops":1,"bytes":800,"mbps":241.5},
+            "lanes":{"live":2,"ever":3,"drops":1,"bytes":800,"mbps":241.5,"idle_ms":40,"pipelined":7},
             "fallback":{"active":false,"starts":1,"bytes":200,"mbps":98.0},
             "cache":{"mb":48,"slots":48,"readahead":16,"depth":7,"hits":10,"misses":2,"waits":2,
                 "prefetched":9,"evicted_unread":0,"retried":1},
@@ -437,6 +452,7 @@ mod tests {
             "a backwards range is dropped"
         );
         assert_eq!((s.lanes_live, s.lane_drops, s.fallback_starts), (2, 1, 1));
+        assert_eq!((s.lane_idle_ms, s.lane_pipelined), (40, 7));
         assert_eq!((s.depth, s.hits, s.truncated), (7, 10, 1));
         assert!((s.lane_mbps - 241.5).abs() < 1e-9);
         assert!(parse_status(&json!({"ok":false,"error":"no_relay"})).is_none());

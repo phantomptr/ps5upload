@@ -193,6 +193,7 @@ typedef struct {
     int delay_ms;       /* per answer */
     int bad_token;
     volatile int answered, refused, done;
+    volatile int ahead; /* requests that were already waiting when an answer was due (pipelining) */
     volatile uint64_t bytes;
     int fd;
 } lane_t;
@@ -226,6 +227,10 @@ static void *lane_main(void *arg) {
         off = srelay_le64(h + 8);
         len = srelay_le32(h + 16);
         if (l->delay_ms) nap(l->delay_ms);
+        {
+            struct pollfd pf = {fd, POLLIN, 0};
+            if (poll(&pf, 1, 0) == 1) l->ahead++;
+        }
         memcpy(h, "SRP1", 4);
         b = malloc(len);
         for (i = 0; i < len; i++) b[i] = pat(off + i);
@@ -591,6 +596,73 @@ static void test_cache_bound(void) {
     stop_relay(&st, out, sizeof out);
 }
 
+/* #986: the PS5's installer reads near the package's end early. Read-ahead used to follow the
+ * furthest chunk asked for, so after that read there was nothing past it to fetch: every later
+ * chunk was a miss fetched on demand (the tester's install: 700 hits, 16048 misses, depth 0, about
+ * 80 MB/s). Now it follows each request: a tail read, then front to back, mostly hits. */
+static void test_tail_first_readahead(void) {
+    const uint64_t size = 48ull * 1024 * 1024 + 321;
+    started_t st;
+    lane_t l[2];
+    pthread_t lt[2];
+    uint64_t bad, got, hits, misses;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 2; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].delay_ms = 1;
+        lane_go(&l[i], &lt[i]);
+    }
+    nap(100);
+    code = get_range(st.http_port, st.url_path, size - 65536, size - 1, &bad, &got);
+    CHECK(code == 206 && bad == 0 && got == 65536, "tail: %d", code);
+    for (uint64_t off = 0; off < size; off += 256 * 1024) {
+        uint64_t e = off + 256 * 1024 - 1;
+        if (e >= size) e = size - 1;
+        code = get_range(st.http_port, st.url_path, off, e, &bad, &got);
+        CHECK(code == 206 && bad == 0 && got == e - off + 1, "piece at %" PRIu64 ": %d", off, code);
+        if (code != 206) break;
+    }
+    status_of(&st, out, sizeof out);
+    hits = jnum(out, "cache", "hits");
+    misses = jnum(out, "cache", "misses");
+    CHECK(jnum(out, "cache", "prefetched") > 0, "read-ahead ran after a read at the end: %s", out);
+    /* 49 chunks: without read-ahead every chunk's first piece is a miss (49+), with it only the first few */
+    CHECK(misses <= 8, "read-ahead turned the front-to-back reads into hits: %" PRIu64 " hits, %" PRIu64 " misses", hits,
+          misses);
+    CHECK(jnum(out, "installer", "jumps") >= 1 && jnum(out, "installer", "sequential") >= 100,
+          "the installer's pattern is counted: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 2; i++) pthread_join(lt[i], NULL);
+}
+
+/* #986: a lane keeps a second request waiting while the engine answers the first, so the link does
+ * not idle for a round trip between chunks; the answers still come back in order. */
+static void test_lane_pipelining(void) {
+    const uint64_t size = 24ull * 1024 * 1024 + 5;
+    started_t st;
+    lane_t l;
+    pthread_t t;
+    uint64_t bad, got;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"policy\":\"lane\"", &st) == 0, "start");
+    l = lane_for(&st, size);
+    l.delay_ms = 3;
+    lane_go(&l, &t);
+    nap(100);
+    code = get_range(st.http_port, st.url_path, 0, size - 1, &bad, &got);
+    CHECK(code == 206 && bad == 0 && got == size, "whole package through one lane: %d, %" PRIu64 " bad", code, bad);
+    status_of(&st, out, sizeof out);
+    CHECK(l.ahead > 0, "the lane had a request waiting before it answered the last: %d", l.ahead);
+    CHECK(jnum(out, "lanes", "pipelined") > 0, "pipelined requests counted: %s", out);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(t, NULL);
+}
+
 static void test_lane_drop_fallback(void) {
     const uint64_t size = 24 * 1024 * 1024 + 99;
     started_t st;
@@ -761,6 +833,8 @@ int main(void) {
             {"ranges, 404, 416, .crc pass-through", test_ranges},
             {"concurrent installer reads", test_concurrency},
             {"cache bound and read-ahead", test_cache_bound},
+            {"read-ahead after a read at the end", test_tail_first_readahead},
+            {"pipelined lane requests", test_lane_pipelining},
             {"lane drop -> fallback -> lane back", test_lane_drop_fallback},
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},

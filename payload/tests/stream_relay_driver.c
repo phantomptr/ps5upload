@@ -41,11 +41,67 @@ static int jstr(const char *j, const char *key, char *out, size_t cap) {
     return 1;
 }
 
+static uint64_t env_u64(const char *k, uint64_t dflt) {
+    const char *v = getenv(k);
+    return v && *v ? strtoull(v, NULL, 10) : dflt;
+}
+
+static double mono_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* GET [off, end] on port and check it; the bytes read, or -1. One kept-alive connection, as the
+ * installer does (a connection per request would run a benchmark out of local ports). */
+static int64_t read_range(uint16_t http_port, const char *path, uint64_t off, uint64_t end, uint64_t *bad) {
+    static int kept = -1;
+    char req[256], head[2048];
+    size_t have = 0;
+    int fd, n;
+    char *e;
+    uint64_t cl, i = 0;
+    if (kept < 0) kept = dial(http_port);
+    fd = kept;
+    kept = -1; /* given back below only when the answer was read whole */
+    if (fd < 0) return fprintf(stderr, "driver: no connection at %" PRIu64 "\n", off), -1;
+    n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n\r\n", path, off, end);
+    send(fd, req, (size_t)n, 0);
+    for (;;) {
+        ssize_t k = recv(fd, head + have, sizeof head - 1 - have, 0);
+        if (k <= 0) return fprintf(stderr, "driver: closed before the head at %" PRIu64 "\n", off), close(fd), -1;
+        have += (size_t)k;
+        head[have] = 0;
+        if ((e = strstr(head, "\r\n\r\n"))) break;
+    }
+    if (strncmp(head, "HTTP/1.1 206", 12)) return fprintf(stderr, "driver: at %" PRIu64 ": %.40s\n", off, head), close(fd), -1;
+    cl = strtoull(strstr(head, "Content-Length: ") + 16, NULL, 10);
+    for (char *p = e + 4; p < head + have; p++, i++) *bad += (uint8_t)*p != pat(off + i);
+    while (i < cl) {
+        uint8_t b[65536];
+        ssize_t k = recv(fd, b, sizeof b, 0);
+        if (k <= 0) return fprintf(stderr, "driver: body cut at %" PRIu64 "+%" PRIu64 "\n", off, i), close(fd), -1;
+        for (ssize_t j = 0; j < k; j++, i++) *bad += b[j] != pat(off + i);
+    }
+    if (i == cl) kept = fd;
+    else close(fd);
+    return (int64_t)i;
+}
+
+/* Environment (all optional; the defaults are the cross check's):
+ *   PS5U_RELAY_SIZE_MB  the package's size in MiB (default 37 MiB and a bit)
+ *   PS5U_RELAY_REQ_KIB  the installer's request size in KiB (default 3 MiB and a bit)
+ *   PS5U_RELAY_TAIL     1: read the package's last 64 KiB first, then from the start */
 int main(void) {
-    const uint64_t size = 37ull * 1024 * 1024 + 4321;
+    const uint64_t size_mb = env_u64("PS5U_RELAY_SIZE_MB", 0);
+    const uint64_t size = size_mb ? size_mb * 1024 * 1024 : 37ull * 1024 * 1024 + 4321;
+    const uint64_t req_kib = env_u64("PS5U_RELAY_REQ_KIB", 0);
+    const uint64_t step = req_kib ? req_kib * 1024 : 3 * 1024 * 1024 + 17;
+    const int tail = env_u64("PS5U_RELAY_TAIL", 0) != 0;
     char out[8192], id[20], url[256], tok[40], body[512];
     uint16_t http_port, lane_port;
     uint64_t bad = 0, got = 0;
+    double t0;
     signal(SIGPIPE, SIG_IGN);
     stream_relay_test_ports(0, 0);
     snprintf(body, sizeof body,
@@ -60,37 +116,26 @@ int main(void) {
     http_port = (uint16_t)strtoul(strstr(url, "127.0.0.1:") + 10, NULL, 10);
     printf("LANE %u TOKEN %s SIZE %" PRIu64 "\n", lane_port, tok, size);
     fflush(stdout);
-    for (uint64_t off = 0; off < size; off += 3 * 1024 * 1024 + 17) {
-        uint64_t end = off + 3 * 1024 * 1024 + 16;
-        char req[256], head[2048];
-        size_t have = 0;
-        int fd = dial(http_port), n;
-        char *e;
-        uint64_t cl, i = 0;
+    t0 = mono_s();
+    if (tail && size > 65536) {
+        uint64_t t_bad = 0;
+        if (read_range(http_port, strstr(url, "/r/"), size - 65536, size - 1, &t_bad) != 65536 || t_bad) return 6;
+    }
+    for (uint64_t off = 0; off < size; off += step) {
+        uint64_t end = off + step - 1;
+        int64_t k;
         if (end >= size) end = size - 1;
-        n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n\r\n", strstr(url, "/r/"), off, end);
-        send(fd, req, (size_t)n, 0);
-        for (;;) {
-            ssize_t k = recv(fd, head + have, sizeof head - 1 - have, 0);
-            if (k <= 0) return 3;
-            have += (size_t)k;
-            head[have] = 0;
-            if ((e = strstr(head, "\r\n\r\n"))) break;
-        }
-        if (strncmp(head, "HTTP/1.1 206", 12)) return 4;
-        cl = strtoull(strstr(head, "Content-Length: ") + 16, NULL, 10);
-        for (char *p = e + 4; p < head + have; p++, i++) bad += (uint8_t)*p != pat(off + i);
-        while (i < cl) {
-            uint8_t b[65536];
-            ssize_t k = recv(fd, b, sizeof b, 0);
-            if (k <= 0) return 5;
-            for (ssize_t j = 0; j < k; j++, i++) bad += b[j] != pat(off + i);
-        }
-        got += i;
-        close(fd);
+        k = read_range(http_port, strstr(url, "/r/"), off, end, &bad);
+        if (k < 0) return 3;
+        got += (uint64_t)k;
+    }
+    {
+        double secs = mono_s() - t0;
+        fprintf(stderr, "driver: %.1f MB in %.2f s = %.1f MB/s (requests of %" PRIu64 " KiB%s)\n", (double)size / 1e6, secs,
+                (double)size / 1e6 / (secs > 0 ? secs : 1), step / 1024, tail ? ", tail first" : "");
     }
     snprintf(body, sizeof body, "{\"op\":\"relay_stop\",\"id\":\"%s\"}", id);
     stream_relay_call(body, strlen(body), out, sizeof out);
-    fprintf(stderr, "driver: read %" PRIu64 " of %" PRIu64 " bytes, %" PRIu64 " wrong\nfinal: %.300s\n", got, size, bad, out);
+    fprintf(stderr, "driver: read %" PRIu64 " of %" PRIu64 " bytes, %" PRIu64 " wrong\nfinal: %.600s\n", got, size, bad, out);
     return got == size && bad == 0 ? 0 : 1;
 }
