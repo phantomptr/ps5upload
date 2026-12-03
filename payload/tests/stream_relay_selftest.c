@@ -713,6 +713,20 @@ static void test_no_lane_at_all(void) {
     stop_relay(&st, out, sizeof out);
 }
 
+typedef struct {
+    uint16_t port;
+    const char *path;
+    uint64_t from, to;
+    int code;
+    uint64_t bad, got;
+} getter_t;
+
+static void *getter_main(void *arg) {
+    getter_t *g = arg;
+    g->code = get_range(g->port, g->path, g->from, g->to, &g->bad, &g->got);
+    return NULL;
+}
+
 static void test_truncated(void) {
     const uint64_t size = 8 * 1024 * 1024;
     started_t st;
@@ -726,11 +740,26 @@ static void test_truncated(void) {
     a = lane_for(&st, size);
     a.truncate_at = 2;
     b = lane_for(&st, size);
-    b.delay_ms = 5;
+    /* Lane a is the only lane until it has cut an answer short; only then does b come to carry the rest.
+     * With both up from the start, the relay may give every request to b, and nothing is cut short. */
     lane_go(&a, &ta);
-    lane_go(&b, &tb);
     nap(100);
-    code = get_range(st.http_port, st.url_path, 0, UINT64_MAX, &bad, &got);
+    {
+        getter_t g = {st.http_port, st.url_path, 0, UINT64_MAX, 0, 0, 0};
+        pthread_t tg;
+        int waited = 0;
+        pthread_create(&tg, NULL, getter_main, &g);
+        while (!a.done && waited < 10000) {
+            nap(5);
+            waited += 5;
+        }
+        CHECK(a.done && a.answered >= 2, "lane a cut an answer short: answered %d", a.answered);
+        lane_go(&b, &tb);
+        pthread_join(tg, NULL);
+        code = g.code;
+        bad = g.bad;
+        got = g.got;
+    }
     CHECK(code == 200 && got == size && bad == 0, "a truncated answer is fetched again: %d bad %" PRIu64, code, bad);
     pthread_join(ta, NULL);
     status_of(&st, out, sizeof out);
