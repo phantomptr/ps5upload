@@ -152,6 +152,7 @@ static void conn_fields(sj_buf_t *b, const smb_share_t *s) {
         sj_fmt(b, ",\"from_root\":%s", s->from_root ? "true" : "false");
         sj_kv_str(b, 1, "host_key", s->host_key);
     }
+    if (!strcmp(s->proto, "sftp") && s->ssh_key[0]) sj_kv_str(b, 1, "ssh_key", s->ssh_key);
 }
 
 static void share_json(sj_buf_t *b, const smb_share_t *s) {
@@ -171,6 +172,7 @@ static void share_json(sj_buf_t *b, const smb_share_t *s) {
     sj_fmt(b, ",\"from_root\":%s", s->from_root ? "true" : "false");
     sj_kv_str(b, 1, "host_key", s->host_key); /* not a secret: what the user accepted */
     sj_fmt(b, ",\"has_password\":%s", s->password[0] ? "true" : "false");
+    sj_fmt(b, ",\"has_key\":%s", s->ssh_key[0] ? "true" : "false"); /* the key itself never leaves */
     sj_kv_str(b, 1, "path", path);
     sj_raw(b, "}");
 }
@@ -194,7 +196,10 @@ static int share_path(int fd, const char *b, size_t n, const char *key, smb_shar
     return 0;
 }
 
-static void wipe_share(smb_share_t *s) { crypto_wipe(s->password, sizeof s->password); }
+static void wipe_share(smb_share_t *s) {
+    crypto_wipe(s->password, sizeof s->password);
+    crypto_wipe(s->ssh_key, sizeof s->ssh_key);
+}
 
 /* ---- routes ---- */
 
@@ -395,6 +400,22 @@ static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t t
     if (s->id[0] && !given && !strcmp(old->host, s->host) && !strcmp(old->user, s->user) &&
         smb_share_is_smb(old) == smb_share_is_smb(s) && !strcmp(old->proto, s->proto))
         memcpy(s->password, old->password, sizeof s->password);
+    if (!strcmp(s->proto, "sftp")) {
+        /* a private key (its text; it is sealed like the password and never sent back), or none */
+        int kr = sj_str(b, n, "ssh_key", s->ssh_key, sizeof s->ssh_key), drop = 0;
+        if (kr < 0 || sj_bool(b, n, "drop_key", &drop) < 0) {
+            why = "bad_key";
+            goto done;
+        }
+        /* editing without a new key keeps the saved one (for the same server and user) */
+        if (kr == 0 && !drop && s->id[0] && !strcmp(old->proto, "sftp") && !strcmp(old->host, s->host) &&
+            !strcmp(old->user, s->user))
+            memcpy(s->ssh_key, old->ssh_key, sizeof s->ssh_key);
+        if (!s->ssh_key[0] && !s->password[0]) {
+            why = "bad_password"; /* SFTP has no guest sign-in */
+            goto done;
+        }
+    }
     if (smb_share_check(s, &why) != 0) goto done;
     pthread_mutex_lock(&g_mu);
     rc = g_inflight < SMB_INFLIGHT_MAX;

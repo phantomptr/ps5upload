@@ -89,13 +89,20 @@ describe("Servers on the PS5", () => {
     expect(f).toMatchObject({ id: "", name: "Home NAS", proto: "smb", server: "nas.local", share: "Media", start_path: "Games/PS5", user: "bob", fromPc: true, password: "" });
   });
 
-  it("copies an FTPS or WebDAV server with its trusted certificate, never SFTP or NFS", () => {
+  it("copies an FTPS, WebDAV or SFTP server with its trusted key, never NFS", () => {
     const ftps = formOfConnection(pc({ protocol: "ftps", port: 2121, share: "", start_path: "/mnt/games", from_root: true, host_key: "SHA256:abc" }));
     expect(ftps).toMatchObject({ proto: "ftps", server: "nas.local", port: "2121", start_path: "mnt/games", from_root: true, host_key: "SHA256:abc" });
     expect(shareInput(ftps, ["smb", "ftps"])).toMatchObject({ proto: "ftps", port: 2121, host_key: "SHA256:abc", from_root: true, share: "" });
     const dav = formOfConnection(pc({ protocol: "webdavs", port: 443, share: "", start_path: "/dav/games", host_key: null }));
     expect(dav).toMatchObject({ proto: "webdavs", port: "", start_path: "dav/games", host_key: "" });
-    expect(consoleProtoOf(pc({ protocol: "sftp" }))).toBeNull();
+    const sftp = formOfConnection(pc({ protocol: "sftp", port: 2222, share: "", start_path: "/games", from_root: true, host_key: "SHA256:k" }));
+    expect(sftp).toMatchObject({ proto: "sftp", server: "nas.local", port: "2222", from_root: true, host_key: "SHA256:k", ssh_key: "" });
+    expect(shareInput({ ...sftp, ssh_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nk" }, ["smb", "sftp"])).toMatchObject({
+      proto: "sftp",
+      host_key: "SHA256:k",
+      ssh_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
+    });
+    expect("ssh_key" in shareInput(sftp, ["smb", "sftp"])).toBe(false);
     expect(consoleProtoOf(pc({ protocol: "nfs" }))).toBeNull();
     expect(consoleProtoOf(pc({ protocol: "webdav" }))).toBe("webdav");
   });
@@ -125,9 +132,9 @@ describe("Servers on the PS5", () => {
 
   it("reads the protocols list, and none from an older helper", async () => {
     const reply = (body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
-    vi.stubGlobal("fetch", reply({ ok: true, shares: [{ id: "a1b2c3d4", name: "F", proto: "ftp", host: "nas", port: 21, share: "" }], protocols: ["smb", "ftp", "sftp"] }));
+    vi.stubGlobal("fetch", reply({ ok: true, shares: [{ id: "a1b2c3d4", name: "F", proto: "ftp", host: "nas", port: 21, share: "" }], protocols: ["smb", "ftp", "sftp", "nfs"] }));
     const info = await listConsoleSharesInfo("192.168.1.5");
-    expect(info?.protocols).toEqual(["smb", "ftp"]);
+    expect(info?.protocols).toEqual(["smb", "ftp", "sftp"]);
     expect(info?.shares[0]).toMatchObject({ proto: "ftp", base: "", from_root: false, host_key: "" });
     vi.stubGlobal("fetch", reply({ ok: true, shares: [{ id: "a1b2c3d4", name: "S", host: "nas", port: 445, share: "M" }] }));
     const old = await listConsoleSharesInfo("192.168.1.5");

@@ -37,6 +37,8 @@ int sftpfs_open(xfs_t *fs, const sftp_conn_t *c, char fp[SSH_FP_LEN], char *deta
 void sftpfs_close(xfs_t *fs);
 /* "SFTP chacha20-poly1305@openssh.com ssh-ed25519" */
 const char *sftpfs_info(xfs_t *fs);
+/* 1 when `fs` is an SFTP connection (rfs.c picks the close and info calls by it). */
+int sftpfs_owns(const xfs_t *fs);
 /* Wipes the password (the key text is not owned). */
 void sftp_conn_clear(sftp_conn_t *c);
 

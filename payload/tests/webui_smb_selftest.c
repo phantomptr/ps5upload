@@ -176,7 +176,7 @@ static void t_save_list_remove(void) {
     call(webui_smb_remove, body);
     CHECK(g_status == 404);
     call(webui_smb_shares, "{}");
-    CHECK(strcmp(g_body, "{\"shares\":[],\"protocols\":[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\"]}") == 0);
+    CHECK(strcmp(g_body, "{\"shares\":[],\"protocols\":[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\",\"sftp\"]}") == 0);
 }
 
 static int src_file_has(const char *needle) {
@@ -273,6 +273,57 @@ static void t_sources(void) {
     call(webui_smb_remove, body);
     CHECK(g_status == 200);
     free(out);
+}
+
+/* SFTP: a user, a password or a private key; the key is sealed in sources.jsonl like the password,
+ * goes to the daemon as "ssh_key" and never back to the page; an edit keeps or drops it. */
+static void t_sftp(void) {
+    static const char key[] = "-----BEGIN OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXktdjEAAAAA-secret-key-body\\n"
+                              "-----END OPENSSH PRIVATE KEY-----\\n";
+    char id[16], body[2048], host[64], path[256];
+    uint16_t port;
+    CHECK(smb_parse_source_server("sftp://nas:2222/games", "sftp", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(host, "nas") && port == 2222 && !strcmp(path, "games"));
+    CHECK(smb_parse_source_server("ftp://nas", "sftp", host, sizeof host, &port, path, sizeof path) == -1);
+    /* first contact: 409 with the server key's fingerprint, nothing saved */
+    g_next_reply = "{\"error\":\"host_key_unknown\",\"fingerprint\":\"SHA256:AmnfRP8Bn/M0+9xuk13/6FyOjiBEKt7tVZNpd7a71CE\"}";
+    snprintf(body, sizeof body, "{\"proto\":\"sftp\",\"server\":\"sftp://nas/games\",\"user\":\"amy\",\"ssh_key\":\"%s\"}", key);
+    call(webui_smb_save, body);
+    g_next_reply = NULL;
+    CHECK(g_status == 409 && strstr(g_body, "SHA256:Amnf") && !strstr(g_body, "secret-key-body"));
+    CHECK(strstr(g_req, "\"proto\":\"sftp\"") && strstr(g_req, "\"port\":22") && strstr(g_req, "secret-key-body") &&
+          strstr(g_req, "\"ssh_key\":"));
+    /* trusted: saved with the key sealed, has_key, never the key itself */
+    snprintf(body, sizeof body,
+             "{\"proto\":\"sftp\",\"server\":\"sftp://nas/games\",\"user\":\"amy\",\"from_root\":true,\"ssh_key\":\"%s\","
+             "\"host_key\":\"SHA256:AmnfRP8Bn/M0+9xuk13/6FyOjiBEKt7tVZNpd7a71CE\"}",
+             key);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_body, "\"proto\":\"sftp\"") && strstr(g_body, "\"has_key\":true") &&
+          strstr(g_body, "\"from_root\":true") && !strstr(g_body, "secret-key-body"));
+    id_of(g_body, id);
+    CHECK(src_file_has(id) && src_file_has("\"key_secret\"") && !src_file_has("secret-key-body") && !file_has(id));
+    /* browsing sends the key to the daemon */
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/games\"}", id);
+    call(webui_smb_list, body);
+    CHECK(strstr(g_req, "secret-key-body") && strstr(g_req, "\"host_key\":\"SHA256:Amnf"));
+    /* an edit without a key keeps it; drop_key forgets it (and then a password is needed) */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"name\":\"Box\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "secret-key-body") && strstr(g_body, "\"has_key\":true"));
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"drop_key\":true}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 400 && strstr(g_body, "bad_password"));
+    snprintf(body, sizeof body,
+             "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"drop_key\":true,\"password\":\"pw-s\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_body, "\"has_key\":false") && !strstr(g_req, "secret-key-body") && !src_file_has("key_secret"));
+    /* not a key: refused before any call */
+    call(webui_smb_save, "{\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"ssh_key\":\"hello\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_key"));
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200 && !src_file_has(id));
 }
 
 /* The PC app's smb.shares_* and the Library's scan route (#498). */
@@ -572,6 +623,7 @@ int main(void) {
     t_lines();
     t_save_list_remove();
     t_sources();
+    t_sftp();
     t_pc_and_library();
     t_paths_and_copy();
     t_status();

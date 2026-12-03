@@ -14,7 +14,7 @@
 #include "smbd_json.h"
 #include "smbd_path.h"
 
-#define LINE_MAX_BYTES 8192u
+#define LINE_MAX_BYTES (8192u + 2u * (40u + SMB_KEY_MAX)) /* an SFTP line carries its encrypted key */
 #define FILE_MAX_BYTES (SMB_SHARES_PER_FILE * LINE_MAX_BYTES)
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -41,6 +41,7 @@ unsigned smb_proto_port(const char *proto) {
     if (!strcmp(proto, "ftp") || !strcmp(proto, "ftps")) return 21;
     if (!strcmp(proto, "webdav")) return 80;
     if (!strcmp(proto, "webdavs")) return 443;
+    if (!strcmp(proto, "sftp")) return 22;
     return 0;
 }
 
@@ -73,6 +74,51 @@ static int unhex(const char *s, uint8_t *out, size_t n) {
     return 0;
 }
 
+/* `text` sealed under `key` as "<name>":"<hex nonce || mac || ciphertext>". 0 or -1. */
+static int seal_field(sj_buf_t *b, const char *name, const char *text, const uint8_t key[32]) {
+    size_t pl = strlen(text);
+    uint8_t nonce[24], mac[16], *ct = malloc(pl ? pl : 1);
+    char *hex = malloc(2 * (24 + 16 + pl) + 1);
+    if (!ct || !hex) {
+        free(ct);
+        free(hex);
+        return -1;
+    }
+    arc4random_buf(nonce, sizeof nonce);
+    crypto_aead_lock(ct, mac, key, nonce, NULL, 0, (const uint8_t *)text, pl);
+    hex_of(nonce, 24, hex);
+    hex_of(mac, 16, hex + 48);
+    hex_of(ct, pl, hex + 80);
+    sj_kv_str(b, 1, name, hex);
+    crypto_wipe(ct, pl);
+    free(ct);
+    free(hex);
+    return 0;
+}
+
+/* The text of a sealed field into out (cap bytes, NUL-terminated): its length, or 0 when the field
+ * is missing or does not open (a NUL inside is not text we wrote). */
+static size_t open_field(const char *line, size_t n, const char *name, const uint8_t key[32], char *out, size_t cap) {
+    size_t hcap = 2 * (24 + 16 + cap) + 2, hl, pl, got = 0;
+    char *hex = malloc(hcap);
+    uint8_t nonce[24], mac[16], *ct = malloc(cap);
+    out[0] = '\0';
+    if (hex && ct && sj_str(line, n, name, hex, hcap) == 1) {
+        hl = strlen(hex);
+        pl = hl >= 80 && hl % 2 == 0 ? (hl - 80) / 2 : 0;
+        if (pl > 0 && pl < cap && unhex(hex, nonce, 24) == 0 && unhex(hex + 48, mac, 16) == 0 &&
+            unhex(hex + 80, ct, pl) == 0 && crypto_aead_unlock((uint8_t *)out, mac, key, nonce, NULL, 0, ct, pl) == 0) {
+            out[pl] = '\0';
+            if (strlen(out) == pl) got = pl;
+            else crypto_wipe(out, cap);
+        }
+    }
+    if (ct) crypto_wipe(ct, cap);
+    free(ct);
+    free(hex);
+    return got;
+}
+
 int smb_share_to_line(const smb_share_t *s, const uint8_t key[32], char *out, size_t cap) {
     sj_buf_t b;
     int len = -1;
@@ -92,25 +138,11 @@ int smb_share_to_line(const smb_share_t *s, const uint8_t key[32], char *out, si
         sj_fmt(&b, ",\"from_root\":%s", s->from_root ? "true" : "false");
         sj_kv_str(&b, 1, "host_key", s->host_key);
     }
-    if (s->password[0]) {
-        size_t pl = strlen(s->password);
-        uint8_t nonce[24], mac[16], *ct = malloc(pl);
-        char *hex = malloc(2 * (24 + 16 + pl) + 1);
-        if (!ct || !hex) {
-            free(ct);
-            free(hex);
-            sj_free(&b);
-            return -1;
-        }
-        arc4random_buf(nonce, sizeof nonce);
-        crypto_aead_lock(ct, mac, key, nonce, NULL, 0, (const uint8_t *)s->password, pl);
-        hex_of(nonce, 24, hex);
-        hex_of(mac, 16, hex + 48);
-        hex_of(ct, pl, hex + 80);
-        sj_kv_str(&b, 1, "secret", hex);
-        crypto_wipe(ct, pl);
-        free(ct);
-        free(hex);
+    if ((s->password[0] && seal_field(&b, "secret", s->password, key) != 0) ||
+        (s->ssh_key[0] && !strcmp(s->proto, "sftp") && seal_field(&b, "key_secret", s->ssh_key, key) != 0)) {
+        if (b.buf) crypto_wipe(b.buf, b.cap);
+        sj_free(&b);
+        return -1;
     }
     sj_raw(&b, "}");
     if (!b.err && b.buf && b.len < cap) {
@@ -122,7 +154,6 @@ int smb_share_to_line(const smb_share_t *s, const uint8_t key[32], char *out, si
 }
 
 int smb_share_from_line(const char *line, size_t n, const uint8_t key[32], smb_share_t *s) {
-    char *hex;
     uint64_t port = 445;
     memset(s, 0, sizeof *s);
     if (sj_str(line, n, "id", s->id, sizeof s->id) != 1 || strlen(s->id) != SMB_ID_LEN) return -1;
@@ -141,23 +172,11 @@ int smb_share_from_line(const char *line, size_t n, const uint8_t key[32], smb_s
     if (sj_str(line, n, "start_path", s->start_path, sizeof s->start_path) < 0) return -1;
     if (sj_u64(line, n, "port", &port) < 0 || port == 0 || port > 65535) return -1;
     s->port = (uint16_t)port;
-    hex = malloc(2 * (24 + 16 + SMB_FIELD_MAX) + 2);
-    if (!hex) return -1;
-    if (sj_str(line, n, "secret", hex, 2 * (24 + 16 + SMB_FIELD_MAX) + 2) == 1) {
-        size_t hl = strlen(hex);
-        uint8_t nonce[24], mac[16], ct[SMB_FIELD_MAX];
-        size_t pl = hl >= 80 && hl % 2 == 0 ? (hl - 80) / 2 : 0;
-        if (pl > 0 && pl < SMB_FIELD_MAX && unhex(hex, nonce, 24) == 0 && unhex(hex + 48, mac, 16) == 0 &&
-            unhex(hex + 80, ct, pl) == 0 &&
-            crypto_aead_unlock((uint8_t *)s->password, mac, key, nonce, NULL, 0, ct, pl) == 0) {
-            s->password[pl] = '\0';
-            s->has_password = strlen(s->password) == pl; /* a NUL inside: not a password we wrote */
-            if (!s->has_password) crypto_wipe(s->password, sizeof s->password);
-        }
-    }
-    free(hex);
+    s->has_password = open_field(line, n, "secret", key, s->password, sizeof s->password) > 0;
+    if (!strcmp(s->proto, "sftp")) s->has_key = open_field(line, n, "key_secret", key, s->ssh_key, sizeof s->ssh_key) > 0;
     if (smb_share_check(s, NULL) != 0) {
         crypto_wipe(s->password, sizeof s->password);
+        crypto_wipe(s->ssh_key, sizeof s->ssh_key);
         return -1;
     }
     return 0;
@@ -168,6 +187,16 @@ static int text_ok(const char *s, size_t max) {
     if (strlen(s) >= max) return 0;
     for (; *p; p++)
         if (*p < 0x20 || *p == 0x7f) return 0;
+    return 1;
+}
+
+/* "" or a PEM-armoured private key: "-----BEGIN ", printable text and line breaks. */
+static int key_text_ok(const char *k) {
+    const unsigned char *p = (const unsigned char *)k;
+    if (!k[0]) return 1;
+    if (strncmp(k, "-----BEGIN ", 11) != 0 || strlen(k) >= SMB_KEY_MAX) return 0;
+    for (; *p; p++)
+        if ((*p < 0x20 && *p != '\n' && *p != '\r') || *p == 0x7f) return 0;
     return 1;
 }
 
@@ -196,6 +225,7 @@ int smb_share_check(smb_share_t *s, const char **why) {
     else if (smbp_rel_normalize(s->start_path, norm, sizeof norm) != 0) w = "bad_path";
     else if (!smb && smbp_rel_normalize(s->base, bnorm, sizeof bnorm) != 0) w = "bad_base";
     else if (!host_key_ok(s->host_key)) w = "bad_host_key";
+    else if (!strcmp(s->proto, "sftp") && !key_text_ok(s->ssh_key)) w = "bad_key";
     if (w) {
         if (why) *why = w;
         return -1;
@@ -206,12 +236,19 @@ int smb_share_check(smb_share_t *s, const char **why) {
         s->base[0] = '\0';
         s->from_root = 0;
         s->host_key[0] = '\0';
+        crypto_wipe(s->ssh_key, sizeof s->ssh_key);
+        s->has_key = 0;
     } else {
         memcpy(s->base, bnorm, sizeof bnorm);
         s->share[0] = '\0';
         s->domain[0] = '\0';
-        if (strcmp(s->proto, "ftp") && strcmp(s->proto, "ftps")) s->from_root = 0;
-        if (strcmp(s->proto, "ftps") && strcmp(s->proto, "webdavs")) s->host_key[0] = '\0'; /* no TLS, no certificate */
+        if (strcmp(s->proto, "sftp")) {
+            crypto_wipe(s->ssh_key, sizeof s->ssh_key);
+            s->has_key = 0;
+        }
+        if (strcmp(s->proto, "ftp") && strcmp(s->proto, "ftps") && strcmp(s->proto, "sftp")) s->from_root = 0;
+        /* no TLS and no SSH, no key to pin */
+        if (strcmp(s->proto, "ftps") && strcmp(s->proto, "webdavs") && strcmp(s->proto, "sftp")) s->host_key[0] = '\0';
     }
     if (!s->port) s->port = (uint16_t)smb_proto_port(s->proto);
     if (!s->name[0]) {
@@ -535,6 +572,7 @@ static const char *scheme_proto(const char *t, size_t n) {
     if (scheme_is(t, n, "http") || scheme_is(t, n, "dav") || scheme_is(t, n, "webdav")) return "webdav";
     if (scheme_is(t, n, "https") || scheme_is(t, n, "davs") || scheme_is(t, n, "webdavs")) return "webdavs";
     if (scheme_is(t, n, "smb") || scheme_is(t, n, "cifs")) return "smb";
+    if (scheme_is(t, n, "sftp") || scheme_is(t, n, "ssh")) return "sftp";
     return "";
 }
 

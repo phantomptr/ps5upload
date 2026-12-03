@@ -9,10 +9,11 @@
  * File: SMB_SHARES_PATH, one JSON object per line:
  *   {"id":"3fa2c1d0","name":"NAS","host":"192.168.1.10","port":445,"share":"Media","user":"bob",
  *    "domain":"","start_path":"Games","secret":"<hex>"}
- * SMB_SOURCES_PATH lines add "proto" ("ftp", "ftps", "webdav", "webdavs"), "base" (WebDAV: the DAV
+ * SMB_SOURCES_PATH lines add "proto" ("ftp", "ftps", "webdav", "webdavs", "sftp"), "base" (WebDAV: the DAV
  * root, paths are under it), "from_root" (FTP: paths from the server's "/") and "host_key" (FTPS and
- * WebDAV over https: the accepted certificate fingerprint, "SHA256:<base64>"; not a secret); "share"
- * and "domain" are "".
+ * WebDAV over https: the accepted certificate fingerprint; SFTP: the accepted host key's, both
+ * "SHA256:<base64>"; not a secret); "share" and "domain" are "". An SFTP server signed in to with a key
+ * adds "key_secret": the private key's text sealed exactly like the password.
  * The field names follow the desktop app's saved connections (engine remote/store.rs Connection:
  * id, name, host, port, share, user, start_path), plus "domain"; a later import between the two can
  * map them one to one.
@@ -37,8 +38,9 @@
 #define SMB_SHARES_KEY_PATH SMBD_DIR "/shares.key"
 #define SMB_SHARES_PER_FILE 16
 #define SMB_SHARES_MAX (2 * SMB_SHARES_PER_FILE) /* every saved server, both files */
-#define SMB_PROTOS_JSON "[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\"]" /* what this helper can save */
+#define SMB_PROTOS_JSON "[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\",\"sftp\"]" /* what this helper can save */
 #define SMB_HOST_KEY_MAX 64u
+#define SMB_KEY_MAX 8192u /* an SFTP private key's text (RFS_KEY_MAX in the daemon) */
 #define SMB_ID_LEN 8
 #define SMB_NAME_MAX 128u
 #define SMB_FIELD_MAX 256u
@@ -46,7 +48,7 @@
 
 typedef struct {
     char id[SMB_ID_LEN + 1];
-    char proto[8]; /* "smb" (also when empty), "ftp", "ftps", "webdav", "webdavs" */
+    char proto[8]; /* "smb" (also when empty), "ftp", "ftps", "webdav", "webdavs", "sftp" */
     char name[SMB_NAME_MAX];
     char host[SMB_FIELD_MAX];
     uint16_t port;
@@ -56,10 +58,12 @@ typedef struct {
     char start_path[1024];
     char base[1024];                  /* WebDAV */
     int from_root;                    /* FTP */
-    char host_key[SMB_HOST_KEY_MAX];  /* FTPS, WebDAV over https */
+    char host_key[SMB_HOST_KEY_MAX];  /* FTPS, WebDAV over https: the certificate; SFTP: the host key */
     char password[SMB_FIELD_MAX];
     int has_password;
-} smb_share_t; /* ~4 KiB: keep arrays of them on the heap */
+    char ssh_key[SMB_KEY_MAX];        /* SFTP: a private key's text (stored encrypted, "key_secret") */
+    int has_key;
+} smb_share_t; /* ~12 KiB: keep arrays of them on the heap */
 
 /* 1 for an SMB share (proto "smb" or empty). */
 int smb_share_is_smb(const smb_share_t *s);

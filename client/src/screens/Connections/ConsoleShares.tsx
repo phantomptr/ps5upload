@@ -27,15 +27,17 @@ import { useTr } from "../../state/lang";
 type Tr = ReturnType<typeof useTr>;
 
 /** The port each kind uses when none is typed. */
-const PROTO_PORT: Record<ConsoleShareProto, number> = { smb: 445, ftp: 21, ftps: 21, webdav: 80, webdavs: 443 };
+const PROTO_PORT: Record<ConsoleShareProto, number> = { smb: 445, ftp: 21, ftps: 21, webdav: 80, webdavs: 443, sftp: 22 };
 const PROTO_LABEL: Record<ConsoleShareProto, string> = {
   smb: "SMB",
   ftp: "FTP",
   ftps: "FTPS",
   webdav: "WebDAV",
   webdavs: "WebDAV (HTTPS)",
+  sftp: "SFTP",
 };
-const isFtp = (p: ConsoleShareProto) => p === "ftp" || p === "ftps";
+/** Kinds whose address is a host and port and that can start at the server's "/" (FTP, SFTP). */
+const isFtp = (p: ConsoleShareProto) => p === "ftp" || p === "ftps" || p === "sftp";
 /** The password crosses the network as plain text. */
 export const isClearText = (p: ConsoleShareProto) => p === "ftp" || p === "webdav";
 
@@ -58,6 +60,8 @@ export interface ShareForm {
   host_key: string;
   /** Prefilled from a server on this computer: its password must be typed again. */
   fromPc: boolean;
+  /** SFTP: a private key's text to send ("" = keep the console's saved one, or none). */
+  ssh_key: string;
 }
 
 export const emptyShareForm = (): ShareForm => ({
@@ -74,6 +78,7 @@ export const emptyShareForm = (): ShareForm => ({
   from_root: false,
   host_key: "",
   fromPc: false,
+  ssh_key: "",
 });
 
 const portText = (proto: ConsoleShareProto, port: number) => (port && port !== PROTO_PORT[proto] ? String(port) : "");
@@ -94,7 +99,7 @@ export function formOfShare(s: ConsoleShare): ShareForm {
   };
 }
 
-/** Whether the console can keep a server of this computer's kind (never SFTP or NFS). */
+/** Whether the console can keep a server of this computer's kind (never NFS). */
 export function consoleProtoOf(c: Connection): ConsoleShareProto | null {
   return (CONSOLE_SHARE_PROTOS as readonly string[]).includes(c.protocol) ? (c.protocol as ConsoleShareProto) : null;
 }
@@ -155,6 +160,7 @@ export function shareInput(f: ShareForm, protocols: ConsoleShareProto[] | null =
     ...(f.id && !f.password ? {} : { password: f.password }),
     ...(isFtp(f.proto) ? { from_root: f.from_root } : {}),
     ...(!smb && f.host_key ? { host_key: f.host_key } : {}),
+    ...(f.proto === "sftp" && f.ssh_key.trim() ? { ssh_key: `${f.ssh_key.trim()}\n` } : {}),
   };
 }
 
@@ -166,13 +172,18 @@ export function formProblem(f: ShareForm, protocols: ConsoleShareProto[] | null,
 }
 
 const oldHelperText = (tr: Tr) => tr("cshares_old_helper", undefined, "Update the helper on this PS5 to add FTP or WebDAV servers.");
+const keyErrorText = (tr: Tr) =>
+  tr("cshares_err_key", undefined, "The PS5 cannot use that key. Use an ed25519 or RSA (2048 to 4096 bits) private key without a passphrase.");
 
 /** A refusal as one line. */
 export function shareErrorText(e: unknown, tr: Tr): string {
   const reason = e instanceof ConsoleShareError ? e.reason : "";
   switch (reason) {
     case "smb_auth":
+      if (e instanceof Error && /\bkey_(passphrase|format|type|rsa_size)\b/.test(e.message)) return keyErrorText(tr);
       return tr("cshares_err_auth", undefined, "The server refused that user name or password.");
+    case "bad_key":
+      return keyErrorText(tr);
     case "smb_unreachable":
     case "smb_timeout":
       return tr("cshares_err_unreachable", undefined, "The PS5 could not reach that server.");
@@ -423,6 +434,24 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
                 placeholder={form.id ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""}
                 onChange={(e) => set({ password: e.target.value })}
               />
+              {form.proto === "sftp" ? (
+                <label className="flex flex-col gap-1 text-xs md:col-span-2">
+                  <span>{tr("conn_key_file", undefined, "Key file")}</span>
+                  <textarea
+                    className="min-h-[4.5rem] rounded-[var(--radius-input)] border border-[var(--glass-edge)] bg-transparent p-2 font-mono text-xs"
+                    value={form.ssh_key}
+                    spellCheck={false}
+                    autoComplete="off"
+                    data-field="ssh_key"
+                    placeholder={tr(
+                      "cshares_ssh_key_hint",
+                      undefined,
+                      "Paste a private key (ed25519 or RSA, no passphrase). The PS5 keeps it encrypted. Leave empty to keep the saved one.",
+                    )}
+                    onChange={(e) => set({ ssh_key: e.target.value })}
+                  />
+                </label>
+              ) : null}
               {form.proto === "smb" ? (
                 <Input
                   label={tr("cshares_domain", undefined, "Domain (optional)")}

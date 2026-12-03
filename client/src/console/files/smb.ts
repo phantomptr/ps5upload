@@ -21,10 +21,10 @@ import { ReplaceError, replaceItem, type Placed, type ReplaceSide } from "./repl
 export const SMB_PREFIX = "smb://";
 
 /** The kinds of server the helper can keep ("smb" when a saved one names none: an older helper). */
-export type ShareProto = "smb" | "ftp" | "ftps" | "webdav" | "webdavs";
-export const SHARE_PROTOS: readonly ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+export type ShareProto = "smb" | "ftp" | "ftps" | "webdav" | "webdavs" | "sftp";
+export const SHARE_PROTOS: readonly ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
 /** The port each kind uses when none is typed. */
-export const PROTO_PORT: Record<ShareProto, number> = { smb: 445, ftp: 21, ftps: 21, webdav: 80, webdavs: 443 };
+export const PROTO_PORT: Record<ShareProto, number> = { smb: 445, ftp: 21, ftps: 21, webdav: 80, webdavs: 443, sftp: 22 };
 
 export interface SmbShare {
   id: string;
@@ -40,11 +40,13 @@ export interface SmbShare {
   start_path: string;
   /** WebDAV: the server's DAV folder ("/remote.php/dav/files/me"; "" = "/"). */
   base?: string;
-  /** FTP: paths start at the server's "/" instead of the folder it signs in to. */
+  /** FTP and SFTP: paths start at the server's "/" instead of the folder it signs in to. */
   from_root?: boolean;
-  /** FTPS / WebDAV over https: the certificate fingerprint accepted ("SHA256:…"), "" none. */
+  /** FTPS / WebDAV over https: the certificate fingerprint accepted; SFTP: the server's key ("SHA256:…"), "" none. */
   host_key?: string;
   has_password: boolean;
+  /** SFTP: a private key is saved for it (the key itself never comes back). */
+  has_key?: boolean;
   /** Where it opens: "smb://<id>/<start_path>" (every kind: the id decides the protocol). */
   path: string;
 }
@@ -78,6 +80,8 @@ const SCHEMES: [string, ShareProto][] = [
   ["davs://", "webdavs"],
   ["http://", "webdav"],
   ["dav://", "webdav"],
+  ["sftp://", "sftp"],
+  ["ssh://", "sftp"],
 ];
 
 /**
@@ -203,7 +207,7 @@ export function shareAddress(
   const host = s.host.includes(":") ? `[${s.host}]` : s.host;
   const port = s.port && s.port !== PROTO_PORT[proto] ? `:${s.port}` : "";
   if (proto === "smb") return `${host}${port}/${s.share}`;
-  const rel = proto === "ftp" || proto === "ftps" ? (s.start_path ?? "") : `${s.base ?? ""}/${s.start_path ?? ""}`;
+  const rel = proto === "ftp" || proto === "ftps" || proto === "sftp" ? (s.start_path ?? "") : `${s.base ?? ""}/${s.start_path ?? ""}`;
   return `${schemeOf(proto)}://${host}${port}/${rel.split("/").filter(Boolean).join("/")}`;
 }
 
@@ -243,8 +247,12 @@ export interface ShareForm {
   domain: string;
   start_path: string;
   from_root?: boolean;
-  /** The certificate fingerprint the user trusted (left out: the saved one stays). */
+  /** The certificate (SFTP: server key) fingerprint the user trusted (left out: the saved one stays). */
   host_key?: string;
+  /** SFTP: a private key's text (left out when editing: the saved one stays). */
+  ssh_key?: string;
+  /** SFTP: forget the saved key. */
+  drop_key?: boolean;
 }
 
 /**

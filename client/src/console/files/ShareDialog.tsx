@@ -36,9 +36,13 @@ export interface ShareFields {
   password: string;
   domain: string;
   folder: string;
-  /** FTP: paths from the server's top folder. */
+  /** FTP and SFTP: paths from the server's top folder. */
   fromRoot: boolean;
   name: string;
+  /** SFTP: a private key's text to save ("" = keep the saved one, or none). */
+  sshKey: string;
+  /** SFTP: forget the saved key. */
+  dropKey: boolean;
 }
 
 /** The picker's names: protocol names, the same in every language. */
@@ -48,9 +52,12 @@ const PROTO_LABEL: Record<ShareProto, string> = {
   ftps: "FTPS",
   webdav: "WebDAV",
   webdavs: "WebDAV (HTTPS)",
+  sftp: "SFTP",
 };
 
 const isFtp = (p: ShareProto) => p === "ftp" || p === "ftps";
+/** Kinds whose address is a host and port (no folder in it) and that can start at "/". */
+const isHostOnly = (p: ShareProto) => isFtp(p) || p === "sftp";
 
 export function fieldsOf(s: SmbShare | null): ShareFields {
   const empty: ShareFields = {
@@ -64,6 +71,8 @@ export function fieldsOf(s: SmbShare | null): ShareFields {
     folder: "",
     fromRoot: false,
     name: "",
+    sshKey: "",
+    dropKey: false,
   };
   if (!s) return empty;
   const proto = protoOf(s);
@@ -76,7 +85,7 @@ export function fieldsOf(s: SmbShare | null): ShareFields {
   return {
     ...common,
     // WebDAV: the address with its DAV folder, as it was pasted (the helper takes the folder from it).
-    server: isFtp(proto) ? host : `${schemeOf(proto)}://${host}${base ? `/${base}` : ""}`,
+    server: isHostOnly(proto) ? host : `${schemeOf(proto)}://${host}${base ? `/${base}` : ""}`,
     port: s.port && s.port !== PROTO_PORT[proto] ? String(s.port) : "",
     fromRoot: s.from_root === true,
   };
@@ -105,7 +114,16 @@ export function fieldsProblem(f: ShareFields, protocols: ShareProto[] | null = n
     return null;
   }
   if (Number.isNaN(portOf(f))) return t("cw_files_net_bad_port");
+  if (f.proto === "sftp") {
+    if (!f.user.trim()) return t("cw_files_net_sftp_need_user");
+    if (f.sshKey.trim() && !/^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(f.sshKey.trim())) return t("cw_files_net_err_key_format");
+  }
   return null;
+}
+
+/** SFTP: a saved key is kept unless a new one is given or it is dropped. */
+export function keptKey(f: ShareFields, share: SmbShare | null): boolean {
+  return !!share?.has_key && !f.dropKey && !f.sshKey.trim();
 }
 
 /**
@@ -126,12 +144,20 @@ export function saveBody(f: ShareFields, share: SmbShare | null, protocols: Shar
     ...(share && share.has_password && !f.password ? {} : { password: f.password }),
     domain: smb ? f.domain.trim() : "",
     start_path: f.folder.trim(),
-    ...(isFtp(f.proto) ? { from_root: f.fromRoot } : {}),
+    ...(isHostOnly(f.proto) ? { from_root: f.fromRoot } : {}),
+    ...(f.proto === "sftp" && f.sshKey.trim() ? { ssh_key: `${f.sshKey.trim()}\n` } : {}),
+    ...(f.proto === "sftp" && f.dropKey && !f.sshKey.trim() ? { drop_key: true } : {}),
   };
 }
 
 /** The text a failed save / listing shows in the dialog. */
 export function shareErrorText(e: unknown): string {
+  // SFTP: a key the PS5 cannot use says why (a passphrase, a kind it does not take).
+  if (e instanceof ApiError && (e.code === "smb_auth" || e.code === "bad_key")) {
+    const detail = e.body && typeof e.body === "object" ? (e.body as Record<string, unknown>).detail : undefined;
+    if (detail === "key_passphrase") return t("cw_files_net_err_key_passphrase");
+    if (e.code === "bad_key" || (typeof detail === "string" && detail.startsWith("key_"))) return t("cw_files_net_err_key_format");
+  }
   const own = smbCallErrorText(e);
   // A failed TLS handshake says why (an old TLS version, a server that only speaks TLS 1.3...).
   if (own && e instanceof ApiError && e.code === "tls_failed" && e.body && typeof e.body === "object") {
@@ -164,6 +190,7 @@ export function HostKeyPanel({
   busy,
   onTrust,
   onCancel,
+  ssh = false,
 }: {
   ask: HostKeyAsk;
   /** The fingerprint trusted before (a changed certificate), "" when unknown. */
@@ -171,8 +198,11 @@ export function HostKeyPanel({
   busy: boolean;
   onTrust: () => void;
   onCancel: () => void;
+  /** An SFTP server: its key, not a certificate. */
+  ssh?: boolean;
 }) {
   const changed = ask.kind === "changed";
+  const k = (cert: string, key: string) => (ssh ? key : cert);
   const row = (label: string, value: string, attr: string) =>
     value ? (
       <div data-key-row={attr}>
@@ -181,11 +211,11 @@ export function HostKeyPanel({
       </div>
     ) : null;
   return (
-    <section className="cw-hostkey" data-hostkey={ask.kind} role="alertdialog" aria-label={t(changed ? "cw_files_net_key_changed_title" : "cw_files_net_key_unknown_title")}>
+    <section className="cw-hostkey" data-hostkey={ask.kind} role="alertdialog" aria-label={t(changed ? k("cw_files_net_key_changed_title", "cw_files_net_ssh_key_changed_title") : k("cw_files_net_key_unknown_title", "cw_files_net_ssh_key_unknown_title"))}>
       <h3 className={changed ? "cw-field-error" : undefined}>
-        <ShieldAlert aria-hidden /> {t(changed ? "cw_files_net_key_changed_title" : "cw_files_net_key_unknown_title")}
+        <ShieldAlert aria-hidden /> {t(changed ? k("cw_files_net_key_changed_title", "cw_files_net_ssh_key_changed_title") : k("cw_files_net_key_unknown_title", "cw_files_net_ssh_key_unknown_title"))}
       </h3>
-      <p className={changed ? "cw-field-error" : "cw-dim"}>{t(changed ? "cw_files_net_key_changed_body" : "cw_files_net_key_unknown_body")}</p>
+      <p className={changed ? "cw-field-error" : "cw-dim"}>{t(changed ? k("cw_files_net_key_changed_body", "cw_files_net_ssh_key_changed_body") : k("cw_files_net_key_unknown_body", "cw_files_net_ssh_key_unknown_body"))}</p>
       <dl className="cw-hostkey-list">
         {changed ? row(t("cw_files_net_fingerprint_old"), old, "old") : null}
         {row(t(changed ? "cw_files_net_fingerprint_new" : "cw_files_net_fingerprint"), ask.fingerprint, "fingerprint")}
@@ -205,15 +235,76 @@ export function HostKeyPanel({
           aria-busy={busy || undefined}
           onClick={onTrust}
         >
-          <span>{busy ? t("cw_files_smb_connecting") : t(changed ? "cw_files_net_trust_new" : "cw_files_net_trust")}</span>
+          <span>{busy ? t("cw_files_smb_connecting") : t(changed ? k("cw_files_net_trust_new", "cw_files_net_ssh_trust_new") : "cw_files_net_trust")}</span>
         </button>
       </div>
     </section>
   );
 }
 
+/** The longest key text the helper keeps (smb_shares.h SMB_KEY_MAX, less the line end). */
+const SSH_KEY_MAX = 8000;
+
 /**
- * Add or edit a network server: its kind (SMB, FTP, FTPS, WebDAV, WebDAV over HTTPS), then the
+ * SFTP's private key: pasted, or read from a file (an ed25519 or RSA key without a passphrase).
+ * It goes to the PS5 once, is stored there encrypted, and never comes back: editing shows only
+ * that one is saved, with a switch to forget it.
+ */
+export function SshKeyField({
+  value,
+  saved,
+  kept,
+  drop,
+  onChange,
+  onDrop,
+}: {
+  value: string;
+  saved: boolean;
+  kept: boolean;
+  drop: boolean;
+  onChange: (v: string) => void;
+  onDrop: (d: boolean) => void;
+}) {
+  const pickFile = (file: File | undefined) => {
+    if (!file || file.size > SSH_KEY_MAX) return;
+    const r = new FileReader();
+    r.onload = () => {
+      if (typeof r.result === "string") onChange(r.result);
+    };
+    r.readAsText(file);
+  };
+  return (
+    <div className="cw-field" data-field="ssh_key">
+      <span className="cw-dim">{t("cw_files_net_ssh_key")}</span>
+      <textarea
+        className="cw-focusable cw-input cw-mono"
+        rows={3}
+        value={value}
+        maxLength={SSH_KEY_MAX}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        placeholder={kept ? t("cw_files_net_ssh_key_saved") : t("cw_files_net_ssh_key_hint")}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <input
+        className="cw-focusable"
+        type="file"
+        aria-label={t("cw_files_net_ssh_key_pick")}
+        onChange={(e) => pickFile(e.target.files?.[0])}
+      />
+      {saved ? (
+        <button type="button" role="switch" aria-checked={drop} className="cw-focusable cw-button" data-field="drop_key" onClick={() => onDrop(!drop)}>
+          <span>{t("cw_files_net_ssh_key_drop")}</span>
+          <span className={`cw-tag${drop ? " is-on" : ""}`}>{t(drop ? "cw_settings_on" : "cw_settings_off")}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Add or edit a network server:its kind (SMB, FTP, FTPS, WebDAV, WebDAV over HTTPS), then the
  * server (a pasted ftp://, ftps://, http(s)://, dav(s):// address picks the kind), and per kind:
  * SMB's share (or "Find shares") and domain; FTP's port and "paths from the server's top folder";
  * WebDAV's port. User and password (empty user = guest), a folder to open at, and a name. Save
@@ -337,8 +428,15 @@ export function ShareDialog({
     </label>
   );
   const smb = f.proto === "smb";
-  const ftp = isFtp(f.proto);
-  const serverHint = smb ? t("cw_files_smb_server_hint") : ftp ? t("cw_files_net_server_hint_ftp") : t("cw_files_net_server_hint_dav");
+  const ftp = isHostOnly(f.proto);
+  const sftp = f.proto === "sftp";
+  const serverHint = smb
+    ? t("cw_files_smb_server_hint")
+    : sftp
+      ? t("cw_files_net_server_hint_sftp")
+      : ftp
+        ? t("cw_files_net_server_hint_ftp")
+        : t("cw_files_net_server_hint_dav");
   const port = portOf(f);
   const address = f.server.trim()
     ? (() => {
@@ -425,12 +523,25 @@ export function ShareDialog({
               ))}
             </ul>
           ) : null}
-          {field("user", t("cw_files_smb_user"), { hint: t("cw_files_smb_user_hint") })}
+          {field("user", t("cw_files_smb_user"), { hint: sftp ? undefined : t("cw_files_smb_user_hint") })}
           {field("password", t("cw_files_smb_password"), {
             type: "password",
             hint: share?.has_password ? t("cw_files_smb_password_kept") : undefined,
           })}
           {smb ? field("domain", t("cw_files_smb_domain"), { hint: t("cw_files_smb_optional") }) : null}
+          {sftp ? (
+            <SshKeyField
+              value={f.sshKey}
+              saved={!!share?.has_key}
+              kept={keptKey(f, share)}
+              drop={f.dropKey}
+              onChange={(v) => set("sshKey")(v)}
+              onDrop={(d) => {
+                setF((o) => ({ ...o, dropKey: d, sshKey: d ? "" : o.sshKey }));
+                setAsk(null);
+              }}
+            />
+          ) : null}
           {field("folder", t("cw_files_smb_folder"), { hint: t("cw_files_smb_optional") })}
           {field("name", t("cw_files_smb_name"), { hint: address || t("cw_files_smb_optional") })}
           {ftp ? (
@@ -462,6 +573,7 @@ export function ShareDialog({
           <HostKeyPanel
             ask={ask}
             old={share?.host_key ?? ""}
+            ssh={sftp}
             busy={busy === "save"}
             onTrust={() => save(ask.fingerprint)}
             onCancel={() => setAsk(null)}

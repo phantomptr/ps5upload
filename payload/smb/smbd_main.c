@@ -195,6 +195,8 @@ static int conn_from(const char *r, size_t n, rconn_t *c, int need_share) {
         if (rc == 1 && smbp_rel_normalize(raw, c->base, sizeof c->base) != 0) return XE_BAD_NAME;
         if (sj_bool(r, n, "from_root", &c->from_root) < 0) return XE_BAD_REQUEST;
         if (sj_str(r, n, "host_key", c->host_key, sizeof c->host_key) < 0) return XE_BAD_REQUEST;
+        /* SFTP public-key sign-in: the private key's text ("key" is the request's own secret) */
+        if (c->proto == RP_SFTP && sj_str(r, n, "ssh_key", c->ssh_key, sizeof c->ssh_key) < 0) return XE_BAD_REQUEST;
     }
     if (sj_str(r, n, "user", c->user, sizeof c->user) < 0) return XE_BAD_REQUEST;
     if (sj_str(r, n, "password", c->password, sizeof c->password) < 0) return XE_BAD_REQUEST;

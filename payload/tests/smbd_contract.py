@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Contract checks for the network sources daemon (payload/smb) built for the host
-(make -C payload/smb -f Makefile.host), against a real FTP or WebDAV server.
+(make -C payload/smb -f Makefile.host), against a real FTP, WebDAV or SFTP server.
 
 Opt-in, not part of `make test-payload`: it needs a server. Example with Docker:
 
@@ -11,7 +11,7 @@ Opt-in, not part of `make test-payload`: it needs a server. Example with Docker:
 The daemon gets a fresh key in --data and is stopped at the end. Checks: probe, a paged listing of
 --many (every entry once), stat, ranged-read equivalence through a copy down (sha256 of --big
 against --big-local), a copy back up and its rename, the library scan of --folder, and removal.
-For a TLS server, the first probe must answer host_key_unknown with a fingerprint; the run then
+For a TLS or SFTP server, the first probe must answer host_key_unknown with a fingerprint; the run then
 trusts it (or --host-key) and goes on. Passwords are never printed.
 """
 import argparse
@@ -75,6 +75,7 @@ def main():
     ap.add_argument("--password", default="")
     ap.add_argument("--base", default="")
     ap.add_argument("--host-key", default="")
+    ap.add_argument("--ssh-key", default="", help="SFTP: a private key file for public-key sign-in")
     ap.add_argument("--folder", default="")
     ap.add_argument("--many", default="")
     ap.add_argument("--big", default="")
@@ -107,6 +108,9 @@ def main():
             conn["port"] = a.port
         if a.host_key:
             conn["host_key"] = a.host_key
+        if a.ssh_key:
+            with open(a.ssh_key) as f:
+                conn["ssh_key"] = f.read()
         r = ask(dict(conn, op="probe", path=a.folder))
         if r.get("error") == "host_key_unknown":
             check(r.get("fingerprint", "").startswith("SHA256:"), f"first contact asks to trust {r.get('fingerprint')} ({r.get('subject')})")

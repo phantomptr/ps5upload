@@ -936,6 +936,8 @@ void sftpfs_close(xfs_t *fs) {
     fs->impl = NULL;
 }
 
+int sftpfs_owns(const xfs_t *fs) { return fs->ops == &k_sftp_ops; }
+
 const char *sftpfs_info(xfs_t *fs) {
     sfs_t *s = fs->impl ? SFS(fs) : NULL;
     return s && s->ssh ? ssh_info(s->ssh) : "SFTP";

@@ -4447,6 +4447,30 @@ A WebDAV copy starts the file that was cut off again from the beginning; the fil
 copied stay done. A server that can't send part of a file at all says **The server does not support
 that**, which also means a cut-off copy can't continue.
 
+**Q: How do I add an SFTP server in Minion, and can it sign in with a key?**
+Open **Files → Network servers → Add network server** and pick **SFTP**, or paste an address such
+as `sftp://nas:2222/games`. Type the user name, then a password, a private key, or both. Paste the
+key into **Private key**, or choose its file: an ed25519 or RSA key (2048 to 4096 bits) without a
+passphrase. A key with a passphrase is refused with a note: make a copy of the key without the
+passphrase, or sign in with a password. The key is sent to the PS5 once and kept there encrypted,
+like the passwords; it never comes back to the page, which only says that a key is saved. When you
+edit the server, leave the box empty to keep the saved key, or turn on **Forget the saved key**.
+**Paths from the server's top folder** works as for FTP.
+
+The first time the PS5 connects, Minion shows the server's key fingerprint (`SHA256:…`, the same
+form your server's own tools print for its host key). Check it, then press **Trust and save**. From
+then on the PS5 connects only while the server shows that same key; before any user name, password
+or key is sent, it checks the key. If the key changes (the server was set up again, or another
+device answers in its place), Minion says **The server's key changed**, shows the old and the new
+fingerprint, and connects again only after **Trust the new key**. A server copied from the PC
+brings the key fingerprint you already accepted there.
+
+The PS5 speaks only current SSH: curve25519 key exchange, ed25519, ECDSA P-256 or RSA with SHA-2
+host keys, and chacha20-poly1305 or AES-256-GCM encryption. A server that also offers strict key
+exchange (most servers updated since early 2024 do) can use either cipher; one that does not is
+used with AES-256-GCM only, and one with neither is refused with a note to update it. A copy that
+is cut off picks up where it stopped when the server is back, as an SMB copy does.
+
 **Q: Can Minion reach a server I only reach over my tailnet?**
 No. Minion's network servers are reached by the PS5 itself, over your home network. A server that
 is reachable only over a tailnet (for example a NAS at home that you open from elsewhere through

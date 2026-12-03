@@ -45,12 +45,14 @@ pub fn list(addr: &str) -> Result<Value> {
 }
 
 /// The fields the helper reads for a save: `id` (absent: a new share), `name`, `proto` ("smb",
-/// "ftp", "ftps", "webdav", "webdavs"; absent: SMB, and never sent to a helper that lists no
+/// "ftp", "ftps", "webdav", "webdavs", "sftp"; absent: SMB, and never sent to a helper that lists no
 /// `protocols`), `server` (an address as typed: "nas", "192.168.1.10:445",
 /// "smb://nas/Share/folder", "ftps://nas/games", "https://nas/dav"), `port` (a number over the
 /// server text's), `share`, `user`, `password` (absent with an `id`: the saved one is kept),
 /// `domain`, `start_path`, `base` (WebDAV's DAV folder), `from_root` (FTP: paths from the server's
-/// "/"), `host_key` (the TLS certificate fingerprint the user trusted). Anything else, and a field
+/// "/"), `host_key` (the TLS certificate or SFTP server key fingerprint the user trusted), `ssh_key`
+/// (SFTP: a private key's text; the console keeps it encrypted), `drop_key` (SFTP: forget the
+/// saved key). Anything else, and a field
 /// of the wrong type, is left out.
 pub fn save_body(req: &Value) -> Value {
     let mut out = serde_json::Map::new();
@@ -66,6 +68,7 @@ pub fn save_body(req: &Value) -> Value {
         "start_path",
         "base",
         "host_key",
+        "ssh_key",
     ] {
         if let Some(v) = req.get(key).filter(|v| v.is_string()) {
             out.insert(key.to_string(), v.clone());
@@ -77,8 +80,10 @@ pub fn save_body(req: &Value) -> Value {
     {
         out.insert("port".to_string(), v.clone());
     }
-    if let Some(v) = req.get("from_root").filter(|v| v.is_boolean()) {
-        out.insert("from_root".to_string(), v.clone());
+    for key in ["from_root", "drop_key"] {
+        if let Some(v) = req.get(key).filter(|v| v.is_boolean()) {
+            out.insert(key.to_string(), v.clone());
+        }
     }
     Value::Object(out)
 }
@@ -170,5 +175,27 @@ mod tests {
         assert_eq!(bad, serde_json::json!({ "server": "nas" }));
         let zero = save_body(&serde_json::json!({ "server": "nas", "port": 0 }));
         assert!(zero.get("port").is_none());
+    }
+
+    #[test]
+    fn a_save_forwards_the_sftp_key_fields() {
+        let body = save_body(&serde_json::json!({
+            "proto": "sftp",
+            "server": "nas",
+            "user": "amy",
+            "ssh_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...\n",
+            "host_key": "SHA256:abc",
+            "drop_key": false,
+        }));
+        assert_eq!(body["proto"], "sftp");
+        assert_eq!(
+            body["ssh_key"],
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n...\n"
+        );
+        assert_eq!(body["drop_key"], false);
+        // a key of the wrong type stays out
+        let bad =
+            save_body(&serde_json::json!({ "server": "nas", "ssh_key": 5, "drop_key": "yes" }));
+        assert_eq!(bad, serde_json::json!({ "server": "nas" }));
     }
 }

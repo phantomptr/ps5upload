@@ -213,6 +213,8 @@ describe("the share dialog", () => {
       folder: "",
       fromRoot: false,
       name: "",
+      sshKey: "",
+      dropKey: false,
     });
     expect(fieldsOf(share({ port: 4450, start_path: "游戏" }))).toEqual({
       proto: "smb",
@@ -225,6 +227,8 @@ describe("the share dialog", () => {
       folder: "游戏",
       fromRoot: false,
       name: "NAS",
+      sshKey: "",
+      dropKey: false,
     });
     expect(fieldsOf(share({ host: "fe80::1", port: 4450 })).server).toBe("[fe80::1]:4450");
   });
@@ -323,6 +327,55 @@ describe("the share dialog", () => {
     // another failure is a line of text
     mockCall.mockRejectedValueOnce(new ApiError(403, "smb_auth"));
     expect(await submitShare(body)).toEqual({ error: t("cw_files_smb_err_auth") });
+  });
+
+  it("SFTP: a user and a key or password, the key sent once, kept or forgotten when editing", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const f = { ...fieldsOf(null), proto: "sftp" as const, server: "sftp://nas:2222", fromRoot: true };
+    expect(fieldsProblem(f, all)).toBe(t("cw_files_net_sftp_need_user"));
+    expect(fieldsProblem({ ...f, user: "amy", sshKey: "not a key" }, all)).toBe(t("cw_files_net_err_key_format"));
+    expect(fieldsProblem({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" }, all)).toBeNull();
+    // an older helper that lists no sftp is told to update
+    expect(fieldsProblem({ ...f, user: "amy" }, ["smb", "ftp"])).toBe(t("cw_files_net_old_helper"));
+    const body = saveBody({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----" }, null, all);
+    expect(body).toMatchObject({ proto: "sftp", server: "sftp://nas:2222", user: "amy", from_root: true });
+    expect(body.ssh_key).toBe("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n");
+    // editing a server with a saved key: nothing sent keeps it, the switch forgets it
+    const saved = share({ proto: "sftp", share: "", host: "nas", port: 2222, has_key: true, has_password: false });
+    const edit = fieldsOf(saved);
+    expect(edit).toMatchObject({ proto: "sftp", server: "nas", port: "2222", sshKey: "" });
+    const kept = saveBody(edit, saved, all);
+    expect("ssh_key" in kept || "drop_key" in kept).toBe(false);
+    expect(saveBody({ ...edit, dropKey: true }, saved, all).drop_key).toBe(true);
+  });
+
+  it("SFTP: the server's key is asked about in its own words, and key problems read plainly", () => {
+    const ask = { kind: "unknown" as const, fingerprint: "SHA256:q1w2", subject: "", issuer: "", notAfter: 0 };
+    const html = renderToStaticMarkup(<HostKeyPanel ask={ask} old="" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} ssh />);
+    expect(html).toContain(t("cw_files_net_ssh_key_unknown_title").replace("'", "&#x27;"));
+    expect(html).not.toContain('data-key-row="subject"');
+    const changed = renderToStaticMarkup(
+      <HostKeyPanel ask={{ ...ask, kind: "changed" }} old="SHA256:old" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} ssh />,
+    );
+    expect(changed).toContain(t("cw_files_net_ssh_key_changed_title").replace("'", "&#x27;"));
+    expect(changed).toContain(t("cw_files_net_ssh_trust_new"));
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth", detail: "key_passphrase" }))).toBe(
+      t("cw_files_net_err_key_passphrase"),
+    );
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth", detail: "key_type" }))).toBe(t("cw_files_net_err_key_format"));
+    expect(shareErrorText(new ApiError(400, "bad_key"))).toBe(t("cw_files_net_err_key_format"));
+    // a refused password stays a refused password
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth" }))).toBe(t("cw_files_smb_err_auth"));
+  });
+
+  it("SFTP's dialog has the key box and the top-folder switch", () => {
+    const html = renderToStaticMarkup(
+      <ShareDialog share={share({ proto: "sftp", share: "", host: "nas", port: 22, has_key: true })} protocols={["smb", "sftp"]} onSaved={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(html).toContain('data-field="ssh_key"');
+    expect(html).toContain('data-field="drop_key"');
+    expect(html).toContain('data-field="from_root"');
+    expect(html).toContain(t("cw_files_net_ssh_key_saved"));
   });
 
   it("shows the certificate: fingerprint, who it is for, who issued it, until when; a changed one shows both", () => {

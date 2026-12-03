@@ -7,8 +7,8 @@ import { getEngineUrl } from "../state/engine";
 import { consoleAddr } from "../lib/addr";
 
 /** The kinds of server a console can keep. */
-export type ConsoleShareProto = "smb" | "ftp" | "ftps" | "webdav" | "webdavs";
-export const CONSOLE_SHARE_PROTOS: readonly ConsoleShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+export type ConsoleShareProto = "smb" | "ftp" | "ftps" | "webdav" | "webdavs" | "sftp";
+export const CONSOLE_SHARE_PROTOS: readonly ConsoleShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
 
 export interface ConsoleShare {
   id: string;
@@ -25,9 +25,11 @@ export interface ConsoleShare {
   base: string;
   /** FTP: paths from the server's "/" rather than the folder it signs in to. */
   from_root: boolean;
-  /** FTPS / WebDAV over https: the trusted certificate fingerprint, "" none. */
+  /** FTPS / WebDAV over https: the trusted certificate fingerprint; SFTP: the server key's; "" none. */
   host_key: string;
   has_password: boolean;
+  /** SFTP: a private key is saved on the console (never sent back). */
+  has_key?: boolean;
 }
 
 export interface ConsoleShareInput {
@@ -46,10 +48,12 @@ export interface ConsoleShareInput {
   password?: string;
   domain: string;
   start_path: string;
-  /** FTP / FTPS only. */
+  /** FTP / FTPS / SFTP only. */
   from_root?: boolean;
-  /** The certificate fingerprint the user trusted (absent when editing: the saved one stays). */
+  /** The certificate (SFTP: server key) fingerprint the user trusted (absent when editing: the saved one stays). */
   host_key?: string;
+  /** SFTP: a private key's text (absent when editing: the saved one stays). */
+  ssh_key?: string;
 }
 
 /** The certificate a TLS server showed when it is not the trusted one (409 host_key_*). */
@@ -126,6 +130,7 @@ function toShare(v: unknown): ConsoleShare | null {
     from_root: s.from_root === true,
     host_key: typeof s.host_key === "string" ? s.host_key : "",
     has_password: s.has_password === true,
+    has_key: s.has_key === true,
   };
 }
 

@@ -19,9 +19,10 @@
 #include "smbd_copy.h"
 #include "smbd_path.h"
 
-typedef enum { RP_SMB = 1, RP_FTP, RP_FTPS, RP_WEBDAV, RP_WEBDAVS } rproto_t;
+typedef enum { RP_SMB = 1, RP_FTP, RP_FTPS, RP_WEBDAV, RP_WEBDAVS, RP_SFTP } rproto_t;
 
 #define RFS_FP_MAX 64u /* "SHA256:" + 43 base64 characters + NUL */
+#define RFS_KEY_MAX 8192u /* an SFTP private key's text (RSA 4096 is about 3.4 KB) */
 
 typedef struct {
     rproto_t proto;
@@ -33,7 +34,8 @@ typedef struct {
     char user[256];             /* "" = guest (SMB) / anonymous (FTP) / no sign-in (WebDAV) */
     char password[256];
     char domain[256];           /* SMB only */
-    char host_key[RFS_FP_MAX];  /* the accepted certificate fingerprint; "" = none yet */
+    char host_key[RFS_FP_MAX];  /* the accepted certificate (SFTP: host key) fingerprint; "" = none yet */
+    char ssh_key[RFS_KEY_MAX];  /* SFTP: a private key's text for public-key sign-in; "" = none */
     int timeout_s;              /* per network step; 0 = 10 */
     /* Set by anyone to make the connection's waits end early (a job's cancel); may be NULL. */
     const volatile int *cancel;
@@ -54,7 +56,7 @@ const char *rfs_proto_name(rproto_t p);
 /* The protocol's usual port (445, 21, 21, 80, 443). */
 uint16_t rfs_default_port(rproto_t p);
 
-/* Wipes the password. */
+/* Wipes the password and the private key. */
 void rconn_clear(rconn_t *c);
 
 /* Connect, sign in and fill `fs`. 0 or a negative xerr_t; `detail` gets a message for the user

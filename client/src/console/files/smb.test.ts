@@ -509,12 +509,14 @@ describe("FTP and WebDAV servers", () => {
     // a share from an older helper has no kind: SMB
     expect(shareAddress(share({ proto: undefined }))).toBe("192.168.1.10/Media");
     expect(protoOf({})).toBe("smb");
-    expect(protoOf({ proto: "sftp" })).toBe("smb");
+    expect(protoOf({ proto: "sftp" })).toBe("sftp");
+    expect(protoOf({ proto: "nfs" })).toBe("smb");
+    expect(shareAddress(share({ proto: "sftp", share: "", port: 2222, start_path: "games" }))).toBe("sftp://192.168.1.10:2222/games");
   });
 
   it("knows which kinds the helper can save; an older helper lists none (SMB only)", async () => {
-    mockCall.mockResolvedValueOnce({ shares: [share()], protocols: ["smb", "ftp", "webdavs", "sftp"] });
-    expect((await listSharesInfo()).protocols).toEqual(["smb", "ftp", "webdavs"]);
+    mockCall.mockResolvedValueOnce({ shares: [share()], protocols: ["smb", "ftp", "webdavs", "sftp", "nfs"] });
+    expect((await listSharesInfo()).protocols).toEqual(["smb", "ftp", "webdavs", "sftp"]);
     mockCall.mockResolvedValueOnce({ shares: [share()] });
     const old = await listSharesInfo();
     expect(old.protocols).toBeNull();
