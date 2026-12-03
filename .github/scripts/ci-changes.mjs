@@ -137,6 +137,20 @@ export const RULES = [
   { pattern: "**/README.md", lanes: [] },
 ];
 
+// Paths that may hold a test the stress gate runs (scripts/stress-new-tests.mjs picks the exact
+// tests from the diff; this only decides whether its job starts). Not a lane: an unreadable change
+// list or a push to main leaves it off, since the gate is about what a PR adds.
+const STRESS_CANDIDATE = [
+  /^payload\/tests\/[^/]+\.c$/,
+  /^engine\/crates\/[^/]+\/(?:src|tests)\/.+\.rs$/,
+  /^client\/(?!e2e\/|src-tauri\/).+\.test\.tsx?$/,
+];
+
+/** True when a changed path may hold a test for the stress gate. */
+export function stressCandidate(file) {
+  return STRESS_CANDIDATE.some((re) => re.test(file));
+}
+
 function toRegex(pattern) {
   if (pattern.startsWith("**/")) {
     const rest = pattern.slice(3).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
@@ -182,17 +196,24 @@ export function classify(files) {
     const targets = rule ? rule.lanes : ALL;
     for (const l of targets) on(l, rule ? file : `${file} (no rule: run everything)`);
   }
-  return { lanes, why, all: ALL.every((l) => lanes[l]) };
+  const newTests = list.some(stressCandidate);
+  // The payload's host self-tests are made and checked on macOS (the payload-selftests job), so
+  // their stress runs there too; everything else on Linux.
+  const newCTests = list.some((f) => STRESS_CANDIDATE[0].test(f));
+  return { lanes, why, all: ALL.every((l) => lanes[l]), newTests, newCTests };
 }
 
 /** The `$GITHUB_OUTPUT` lines for a result. */
-export function outputLines({ lanes, all }) {
+export function outputLines({ lanes, all, newTests = false, newCTests = false }) {
   const out = ALL.map((l) => `${l}=${lanes[l]}`);
   // The hub has its own short job only when the engine lane, which tests it too, is off.
   out.push(`hub_only=${lanes.hub && !lanes.engine}`);
   // The docs job runs a subset of the client lane's tests: only when that lane is off.
   out.push(`docs_only=${lanes.docs && !lanes.client}`);
   out.push(`all=${all}`);
+  // The stress gate's job (stress-new-tests): a PR that adds or changes a test.
+  out.push(`new_tests=${newTests}`);
+  out.push(`new_tests_os=${newCTests ? "macos-15" : "ubuntu-24.04"}`);
   return out;
 }
 

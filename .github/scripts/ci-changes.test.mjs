@@ -148,3 +148,21 @@ test("every lane the PR gate knows is a lane this script outputs", () => {
     if (lane !== "always") assert.ok(outputs.has(lane), `${job}: ${lane}`);
   }
 });
+
+test("new_tests: on for a PR that adds or changes a test, off for everything run because of --all", () => {
+  const out = (files) => outputLines(classify(files)).find((l) => l.startsWith("new_tests="));
+  assert.equal(out(["payload/tests/smbd_copy_selftest.c"]), "new_tests=true");
+  assert.equal(out(["engine/crates/ps5upload-ctest/tests/readback.rs"]), "new_tests=true");
+  assert.equal(out(["engine/crates/ps5upload-engine/src/join_net.rs"]), "new_tests=true");
+  assert.equal(out(["client/src/lib/format.test.ts"]), "new_tests=true");
+  assert.equal(out(["client/e2e/upload.spec.ts", "client/src-tauri/src/lib.rs", "README.md"]), "new_tests=false");
+  assert.equal(out(["payload/src/stream_relay.c"]), "new_tests=false");
+  assert.equal(out([]), "new_tests=false", "an unreadable list or --all: every lane, but not this job");
+});
+
+test("new_tests_os: macOS when a payload self-test changed (make test-payload runs them there), else Linux", () => {
+  const os = (files) => outputLines(classify(files)).find((l) => l.startsWith("new_tests_os="));
+  assert.equal(os(["payload/tests/smbd_copy_selftest.c", "client/src/lib/format.test.ts"]), "new_tests_os=macos-15");
+  assert.equal(os(["engine/crates/ps5upload-ctest/tests/readback.rs"]), "new_tests_os=ubuntu-24.04");
+  assert.equal(os([]), "new_tests_os=ubuntu-24.04");
+});

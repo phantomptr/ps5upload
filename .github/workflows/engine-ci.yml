@@ -77,6 +77,8 @@ jobs:
       scripts: ${{ steps.lanes.outputs.scripts }}
       play: ${{ steps.lanes.outputs.play }}
       all: ${{ steps.lanes.outputs.all }}
+      new_tests: ${{ steps.lanes.outputs.new_tests }}
+      new_tests_os: ${{ steps.lanes.outputs.new_tests_os }}
     steps:
       # A PR run checks out the PR's merge commit: its first parent is the base it merges into,
       # so HEAD^1..HEAD is exactly what the PR changes there.
@@ -1590,6 +1592,92 @@ jobs:
         run: make -o payload test-payload
 
   # ─────────────────────────────────────────────────────────────────────
+  # Stress gate: each test this PR adds or changes, 20 runs (quiet, CPUs busy, slowed down), payload
+  # C under ASan + UBSan and ps5upload-ctest sanitized (scripts/stress-new-tests.mjs). A timing
+  # test that passed once on a fast machine fails here as FLAKY instead of failing other PRs'
+  # gates later (13.0.22's gate failed four times on such tests). Starts only when a changed path
+  # can hold a test (ci-changes.mjs, new_tests); sets up only the toolchains the tests need; each
+  # test set stops at 8 minutes (cut-off rounds are noted, not failed).
+  # ─────────────────────────────────────────────────────────────────────
+  stress-new-tests:
+    name: stress new and changed tests
+    needs: changes
+    if: needs.changes.outputs.new_tests == 'true'
+    # macOS when a payload self-test changed (make test-payload runs those there), else Linux.
+    runs-on: ${{ needs.changes.outputs.new_tests_os || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (the base): the diff the tests come from.
+          fetch-depth: 2
+          submodules: true
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          check-latest: true
+
+      - name: Which tests changed
+        id: plan
+        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ --list --github-output >> "$GITHUB_OUTPUT"
+
+      - name: Install clang + sanitizer runtimes
+        if: runner.os == 'Linux' && (steps.plan.outputs.c == 'true' || steps.plan.outputs.rust == 'true')
+        timeout-minutes: 20
+        run: bash scripts/ci-apt.sh clang libclang-rt-18-dev
+
+      # Self-tests that compile the payload's SQLite need the pinned amalgamation (not committed).
+      - name: Fetch the pinned SQLite amalgamation
+        if: steps.plan.outputs.c == 'true'
+        run: PS5_SDK_INSTALL_DIR="$RUNNER_TEMP/ps5-payload-sdk" bash scripts/install-ps5-sdk.sh
+
+      - name: Install Rust stable
+        if: steps.plan.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - name: Cargo cache key
+        if: steps.plan.outputs.rust == 'true'
+        id: cache-key
+        shell: bash
+        run: node .github/scripts/cargo-cache.mjs key engine/Cargo.lock >> "$GITHUB_OUTPUT"
+
+      # main's cache, read only: the sanitized ctest build's when ps5upload-ctest is stressed (it
+      # is built the same way), else the ctest job's (the crates most changed tests build on).
+      - name: Restore cargo cache
+        if: steps.plan.outputs.rust == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: ${{ runner.os }}-${{ steps.plan.outputs.ctest == 'true' && 'ava1-san' || 'engine-ctest' }}-${{ steps.cache-key.outputs.key }}
+          restore-keys: ${{ runner.os }}-${{ steps.plan.outputs.ctest == 'true' && 'ava1-san' || 'engine-ctest' }}-${{ steps.cache-key.outputs.rust }}-
+
+      - name: Install cargo-nextest
+        if: steps.plan.outputs.rust == 'true'
+        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2
+        with:
+          tool: cargo-nextest
+
+      - name: Install client deps
+        if: steps.plan.outputs.vitest == 'true'
+        working-directory: client
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Stress the new and changed tests
+        if: steps.plan.outputs.any == 'true'
+        env:
+          CC: clang
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/engine/crates/ps5upload-ctest/lsan.supp:print_suppressions=0
+          RUST_BACKTRACE: 1
+        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ --budget 480
+
+  # ─────────────────────────────────────────────────────────────────────
   # Android APK (Tauri mobile). Verifies the whole mobile pipeline builds
   # end-to-end: the engine linked in-process, the payload embedded, the
   # Tauri lib cross-compiled to aarch64-linux-android, and Gradle
@@ -1920,6 +2008,7 @@ jobs:
       - payload-selftests
       - android
       - play-app
+      - stress-new-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
