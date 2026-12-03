@@ -53,6 +53,9 @@ int ssh_chan_need(ssh_t *s, size_t need, const uint8_t **p);
 int ssh_chan_consume(ssh_t *s, size_t n);
 /* Unread bytes buffered now (no waiting). */
 size_t ssh_chan_avail(const ssh_t *s);
+/* Test hook: 1 puts AES-GCM first, 2 ChaCha20 first, 0 (default) AES-GCM first only when the CPU
+ * has AES-NI. */
+extern int ssh_cipher_pref;
 /* Change the per-wait timeout. */
 void ssh_set_timeout(ssh_t *s, int seconds);
 

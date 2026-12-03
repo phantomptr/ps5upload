@@ -240,6 +240,14 @@ static int kex_recv(ssh_t *s, uint8_t want, uint8_t **p, size_t *n) {
     }
 }
 
+int ssh_cipher_pref;
+
+static int aes_first(void) {
+    if (ssh_cipher_pref == 1) return 1;
+    if (ssh_cipher_pref == 2) return 0;
+    return br_aes_x86ni_ctr_get_vtable() != NULL;
+}
+
 static int kex_run(ssh_t *s, const uint8_t *srv_p, size_t srv_n) {
     uint8_t *i_s = NULL, *i_c = NULL, sk[32], pk[32], k[32], h[32], *p;
     uint8_t keys[2][64], ivs[2][12];
@@ -263,7 +271,7 @@ static int kex_run(ssh_t *s, const uint8_t *srv_p, size_t srv_n) {
         rc = fail(s, XE_IO, "the server sent a malformed KEXINIT");
         goto out;
     }
-    i_c_len = ssh_kexinit_build(i_c, 2048, &srv, rekey, s->strict, br_aes_x86ni_ctr_get_vtable() != NULL, &why);
+    i_c_len = ssh_kexinit_build(i_c, 2048, &srv, rekey, s->strict, aes_first(), &why);
     if (i_c_len < 0) {
         rc = fail(s, XE_NOT_SUPPORTED, why ? why : "key exchange setup failed");
         goto out;
