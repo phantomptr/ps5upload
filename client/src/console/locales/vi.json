@@ -1171,7 +1171,7 @@
   "cw_org_skip_no_id": "không có ID trò chơi",
   "cw_org_skip_other": "không di chuyển ({why})",
   "cw_org_skip_taken": "đã có thứ mang tên đó",
-  "cw_org_skip_too_many": "nhiều hơn số một lần sắp xếp có thể di chuyển: hãy chạy lại sau đó",
+  "cw_org_skip_too_many": "vượt quá số mục một lần sắp xếp có thể di chuyển: hãy chạy lại sau",
   "cw_org_skipped": "{n} mục giữ nguyên",
   "cw_org_title": "Sắp xếp một thư mục",
   "cw_org_undo_last": "Hoàn tác lần sắp xếp gần nhất",

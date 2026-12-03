@@ -10794,7 +10794,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "cw_org_skip_archive": "tệp nén: hãy giải nén trước",
 "cw_org_skip_in_use": "đang được một trò chơi trên màn hình chính dùng, hoặc đang được gắn",
 "cw_org_skip_in_place": "đã ở đúng chỗ",
-"cw_org_skip_too_many": "nhiều hơn số một lần sắp xếp có thể di chuyển: hãy chạy lại sau đó",
+"cw_org_skip_too_many": "vượt quá số mục một lần sắp xếp có thể di chuyển: hãy chạy lại sau",
 "cw_org_skip_taken": "đã có thứ mang tên đó",
 "cw_org_skip_missing": "không còn ở đó",
 "cw_org_skip_changed": "đã thay đổi kể từ lúc xem trước",

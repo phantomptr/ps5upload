@@ -7227,7 +7227,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "send_on_ps5_help": "Paquetes en una unidad USB conectada a la PS5 y copias de paquetes puestas antes en la PS5. Instálalos desde aquí.",
 "cw_games_view_installed": "Instalados",
 "cw_games_view_library": "Biblioteca",
-"cw_tour1_games_v2": "Juegos: todos los juegos en una cuadrícula, instalados o en tus carpetas de red y unidades, para instalarlos o copiarlos. «Instalados» inicia, cierra, oculta o desinstala tus juegos.",
+"cw_tour1_games_v2": "Juegos: todos los juegos en una cuadrícula, instalados o en tus carpetas compartidas de red y unidades, para instalarlos o copiarlos. «Instalados» inicia, cierra, oculta o desinstala tus juegos.",
 "cheats_other_version": "Otra versión del juego",
 "cheats_applied_ok": "Aplicado ✓",
 "cw_cheats_applied_ok": "Aplicado ✓",
