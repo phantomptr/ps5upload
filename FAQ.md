@@ -4402,8 +4402,8 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
   it also shows where the games you keep in step with another PS5 stand (see "How does save sync
   between two PS5s work?").
 - **Files**: browse, copy, move, rename, delete, view, verify and search; set permissions, make
-  and edit text files. **Network shares** adds an SMB share (a PC or NAS) you can browse like a
-  drive and copy to and from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
+  and edit text files. **Network servers** adds an SMB share, or an FTP, FTPS or WebDAV server
+  (a PC or NAS), you can browse like a drive and copy to and from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
   `.tar` on the console into a folder there. Password-protected `.zip`, `.7z` and `.rar` work: it
   asks for the password, also when a `.rar` hides its file list behind it. For a multi-part
   `.rar`, pick the first part (`.part1.rar`, or the `.rar` of an old `.r00` set) with the others in
@@ -4473,14 +4473,78 @@ place at any time. The same Settings section can also let other devices on your 
 Minion, and shows the address to open.
 
 **Q: Which network shares does Minion's Games see, and where do I set them up?**
-The SMB shares kept on the PS5: add them in Minion's **Files → Network shares**, or from the
-PC in **Shared Folders → Shares on the PS5**, which adds, edits and removes them and can copy a server
-you already saved (type the password again: the PS5 keeps its own encrypted copy). Minion
+The SMB shares and FTP, FTPS, WebDAV and SFTP servers kept on the PS5: add them in Minion's
+**Files → Network servers**, or from the PC in **Shared Folders → Servers on the PS5**, which adds,
+edits and removes them and can copy a server you already saved (type the password again: the PS5
+keeps its own encrypted copy). Minion
 browses them in Files, and **Games → Library** shows the games on them. A game image
 (`.exfat`, `.ffpkg`, `.ffpfs`) shows the title and cover stored inside it, and copies of one game
 on different shares or under different names are one card. A compressed `.ffpfsc` can't be read
 on the console: it shows the title id from its file name, tagged **Title not read**. A rescan reads
 only the images that are new or changed since the last one.
+
+**Q: How do I add an FTP, FTPS or WebDAV server in Minion?**
+In Minion, open **Files → Network servers → Add network server** and pick the kind: SMB, FTP,
+FTPS, WebDAV or WebDAV (HTTPS). You can also paste the server's address into **Server**, such as
+`ftp://nas:2121/games`, `ftps://nas/games` or `https://nas:5006/remote.php/dav/files/me`: the kind
+follows what you paste, and for WebDAV the folder in the address is where the server's files start.
+Then type the user name and password, and optionally a port, a folder to open and a name. For FTP,
+**Paths from the server's top folder** makes folders start at the server's `/` instead of the
+folder it signs you in to. **Connect and save** signs in first and saves only when that works.
+FTP and WebDAV without HTTPS send the password unencrypted, and the form says so: use FTPS or
+WebDAV (HTTPS) when your server offers them. The helper needs to be up to date: an older one offers
+SMB only and says to update it. From the PC, **Shared Folders → Servers on the PS5** does the same and
+can copy a server you saved on the computer.
+
+**Q: Minion asks me to trust a certificate, or says the certificate changed. What does that mean?**
+FTPS and WebDAV (HTTPS) servers prove who they are with a certificate. The first time the PS5
+connects to one, Minion shows the certificate's fingerprint, who it was issued to and by, and the
+date it is valid until. Check that the fingerprint is the one your server shows (in its settings or
+admin page), then press **Trust and save**. From then on the PS5 connects only while the server
+shows that same certificate. A server copied from the PC brings the certificate you already trusted
+there, so it doesn't ask again.
+
+If the server later shows a different certificate, Minion says **The server's certificate changed**
+and stops using it until you decide. That is normal after the server renewed its certificate (many
+do every few months), but it can also mean another device is answering in its place. Open the
+server's **⋯ → Edit** and press **Connect and save**: Minion shows the old and the new fingerprint.
+Press **Trust the new certificate** only if you expected the change.
+
+**Q: What happens when a copy from an FTP or WebDAV server is cut off?**
+An FTP or FTPS copy picks up where it stopped when the connection comes back, as an SMB copy does.
+A WebDAV copy starts the file that was cut off again from the beginning; the files that were already
+copied stay done. A server that can't send part of a file at all says **The server does not support
+that**, which also means a cut-off copy can't continue.
+
+**Q: How do I add an SFTP server in Minion, and can it sign in with a key?**
+Open **Files → Network servers → Add network server** and pick **SFTP**, or paste an address such
+as `sftp://nas:2222/games`. Type the user name, then a password, a private key, or both. Paste the
+key into **Private key**, or choose its file: an ed25519 or RSA key (2048 to 4096 bits) without a
+passphrase. A key with a passphrase is refused with a note: make a copy of the key without the
+passphrase, or sign in with a password. The key is sent to the PS5 once and kept there encrypted,
+like the passwords; it never comes back to the page, which only says that a key is saved. When you
+edit the server, leave the box empty to keep the saved key, or turn on **Forget the saved key**.
+**Paths from the server's top folder** works as for FTP.
+
+The first time the PS5 connects, Minion shows the server's key fingerprint (`SHA256:…`, the same
+form your server's own tools print for its host key). Check it, then press **Trust and save**. From
+then on the PS5 connects only while the server shows that same key; before any user name, password
+or key is sent, it checks the key. If the key changes (the server was set up again, or another
+device answers in its place), Minion says **The server's key changed**, shows the old and the new
+fingerprint, and connects again only after **Trust the new key**. A server copied from the PC
+brings the key fingerprint you already accepted there.
+
+The PS5 speaks only current SSH: curve25519 key exchange, ed25519, ECDSA P-256 or RSA with SHA-2
+host keys, and chacha20-poly1305 or AES-256-GCM encryption. A server that also offers strict key
+exchange (most servers updated since early 2024 do) can use either cipher; one that does not is
+used with AES-256-GCM only, and one with neither is refused with a note to update it. A copy that
+is cut off picks up where it stopped when the server is back, as an SMB copy does.
+
+**Q: Can Minion reach a server I only reach over my tailnet?**
+No. Minion's network servers are reached by the PS5 itself, over your home network. A server that
+is reachable only over a tailnet (for example a NAS at home that you open from elsewhere through
+your tailnet) can't be added there. Add a server the PS5 can reach on its own network, or copy
+through the app on your computer instead.
 
 **Q: Can I convert a game on the PS5 itself, without a computer?**
 Yes: Minion's **Convert** section makes an `.exfat`, `.ffpkg`, `.ffpfs` or a plain folder from a
@@ -4552,8 +4616,9 @@ Renaming *within* one drive works normally.
 It keeps your **NAS and servers** (SMB, FTP, FTPS, SFTP, WebDAV) in one place. Anywhere you
 browse for a game or file, pick from them with the ▾ next to **Browse**: upload a file or folder
 from a share straight to the PS5, or install a package from it, without copying it to this
-computer first. The Collection can also scan a saved server in place. Its **Shares on the PS5**
-card manages the SMB shares PS5Upload Minion uses on the console (see "PS5Upload Minion").
+computer first. The Collection can also scan a saved server in place. Its **Servers on the PS5**
+card manages the SMB shares and FTP, FTPS and WebDAV servers PS5Upload Minion uses on the console
+(see "PS5Upload Minion").
 
 **Q: My SFTP or FTP start folder says "No such file", or I can't leave my home folder.**
 Before 9.11, SFTP and FTP servers were browsed from the folder the server signs you in to: `/`

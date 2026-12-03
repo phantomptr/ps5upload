@@ -105,8 +105,9 @@ import { PhoneUploadDialog, UploadDialog } from "./UploadDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
   isSmbPath,
-  listShares,
+  listSharesInfo,
   removeShare,
+  shareAddress,
   SmbJobError,
   smbCallErrorText,
   smbErrorText,
@@ -114,6 +115,8 @@ import {
   smbParts,
   smbUp,
   transferItems,
+  type SharesInfo,
+  type ShareProto,
   type SmbShare,
 } from "./smb";
 
@@ -404,6 +407,8 @@ export interface FilesViewProps {
   onOpenSettings?: () => void;
   /** Saved network shares (null: not read, or a helper without them). */
   shares?: SmbShare[] | null;
+  /** The kinds of server the helper can save; null: an older helper (SMB only). */
+  shareProtocols?: ShareProto[] | null;
   /** A share was added or edited (the dialog closed). */
   onShareSaved?: (s: SmbShare, added: boolean) => void;
   onShareRemove?: (id: string) => void;
@@ -669,7 +674,7 @@ function placeAskView(p: FilesViewProps) {
           title={s.name}
           actions={["open", "shareedit", "shareremove"]}
           busy={false}
-          note={`${s.host}/${s.share}`}
+          note={shareAddress(s)}
           onClose={p.onDismiss}
           onChoose={(act) => {
             if (act === "open") p.onOpen(s.path);
@@ -682,7 +687,7 @@ function placeAskView(p: FilesViewProps) {
     case "shareedit": {
       const s = a.id ? (p.shares?.find((x) => x.id === a.id) ?? null) : null;
       if (a.id && !s) return null;
-      return <ShareDialog share={s} onSaved={(saved) => p.onShareSaved?.(saved, !s)} onCancel={p.onDismiss} />;
+      return <ShareDialog share={s} protocols={p.shareProtocols ?? null} onSaved={(saved) => p.onShareSaved?.(saved, !s)} onCancel={p.onDismiss} />;
     }
     case "shareremove": {
       const s = p.shares?.find((x) => x.id === a.id);
@@ -1401,13 +1406,13 @@ function useVolumes(path: string | null, tick: number): { volumes: Volume[] | nu
   return { volumes, error };
 }
 
-/** The saved network shares, read on open and each time the drive list shows again (null until read). */
-function useShares(path: string | null, tick: number): SmbShare[] | null {
-  const [shares, setShares] = useState<SmbShare[] | null>(null);
+/** The saved network servers and the kinds the helper can save, read on open and each time the drive list shows again (null until read). */
+function useShares(path: string | null, tick: number): SharesInfo | null {
+  const [shares, setShares] = useState<SharesInfo | null>(null);
   const atDrives = path == null;
   useEffect(() => {
     let live = true;
-    listShares().then(
+    listSharesInfo().then(
       (v) => {
         if (live) setShares(v);
       },
@@ -1434,7 +1439,8 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   const [volumesTick, setVolumesTick] = useState(0);
   const { volumes, error: volumesError } = useVolumes(path, volumesTick);
   const [sharesTick, setSharesTick] = useState(0);
-  const shares = useShares(path, sharesTick);
+  const sharesInfo = useShares(path, sharesTick);
+  const shares = sharesInfo?.shares ?? null;
   const dir = useDir(path);
   const { jobs, uploading } = useJobs();
   const [selecting, setSelecting] = useState(false);
@@ -2523,6 +2529,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
         }}
         onReveal={onReveal}
         shares={shares}
+        shareProtocols={sharesInfo?.protocols ?? null}
         onShareSaved={onShareSaved}
         onShareRemove={onShareRemove}
       />

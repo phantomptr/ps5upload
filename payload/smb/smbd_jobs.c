@@ -22,7 +22,9 @@ typedef struct {
     job_state_t state;
     job_kind_t kind;
     char id[33];
-    smbconn_t conn;
+    rconn_t conn;
+    rfs_cert_t cert; /* a TLS server's certificate when the job failed on it */
+    char info[48];   /* rfs_info: "SMB 3.1.1", "FTPS TLS1.2 MLSD" */
     char src[SMBP_PATH_MAX];
     char dst[SMBP_PATH_MAX];
     int overwrite;
@@ -58,14 +60,16 @@ static void *job_main(void *arg) {
     unsigned chunk = 0, win = 0;
     int rc;
     smbd_name_thread();
+    j->conn.cancel = &j->pr.cancel; /* a cancel ends the connection's waits too */
     localfs_init(&local);
     memset(&smb, 0, sizeof smb);
     if (j->kind == JOB_SCAN_LOCAL) {
         rc = lib_scan(&local, j->dst, SMBD_LIB_CONSOLE_ROOTS, SMBD_LIB_CONSOLE_SKIP, SMBD_LIB_DIR, NULL, &j->pr);
-    } else if ((rc = smbfs_open(&smb, &j->conn, j->detail, sizeof j->detail)) == 0) {
+    } else if ((rc = rfs_open(&smb, &j->conn, j->detail, sizeof j->detail, &j->cert)) == 0) {
         copy_opts_t o;
         memset(&o, 0, sizeof o);
-        j->dialect = smbfs_dialect(&smb);
+        j->dialect = rfs_dialect(&smb);
+        rfs_info(&smb, j->info, sizeof j->info);
         chunk = smb.ops->chunk ? (unsigned)smb.ops->chunk(&smb) : 0;
         /* 0: the server takes no multi-credit reads, so no window (one read at a time) */
         win = smb.ops->read_window && j->read_ahead ? (unsigned)smb.ops->read_window(&smb) : 0;
@@ -91,9 +95,9 @@ static void *job_main(void *arg) {
         } else {
             rc = copy_remove_tree(&smb, j->src, &j->pr);
         }
-        smbfs_close(&smb);
+        rfs_close(&smb);
     }
-    smbconn_clear(&j->conn);
+    rconn_clear(&j->conn);
     pthread_mutex_lock(&g_mu);
     j->err = rc;
     j->state = rc == 0 ? ST_DONE : (rc == XE_CANCELLED || j->pr.cancel) ? ST_CANCELLED : ST_FAILED;
@@ -103,11 +107,11 @@ static void *job_main(void *arg) {
     if (j->kind == JOB_DOWN || j->kind == JOB_UP) {
         long long secs = (long long)(j->ended - j->started);
         unsigned long long mib10 = secs > 0 ? (unsigned long long)(j->pr.bytes_done * 10ull / 1048576ull / (unsigned long long)secs) : 0;
-        smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects, %lld s, %llu.%llu MiB/s, SMB %x, %u KiB reads, "
+        smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects, %lld s, %llu.%llu MiB/s, %s, %u KiB reads, "
                  "read-ahead %s, window %u x %u KiB)",
                  j->id, kind_name(j->kind), state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "",
                  j->failed, (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects, secs,
-                 mib10 / 10, mib10 % 10, j->dialect, chunk / 1024u, j->read_ahead ? "on" : "off",
+                 mib10 / 10, mib10 % 10, j->info[0] ? j->info : rfs_proto_name(j->conn.proto), chunk / 1024u, j->read_ahead ? "on" : "off",
                  j->kind == JOB_DOWN && win ? (unsigned)COPY_WIN_BLOCKS : 0u, j->kind == JOB_DOWN ? win / 1024u : 0u);
     } else {
         smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
@@ -147,7 +151,7 @@ static job_t *slot_locked(void) {
     return best;
 }
 
-int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
+int jobs_start(job_kind_t kind, const rconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
                char id[33]) {
     pthread_attr_t at;
     pthread_t th;
@@ -173,7 +177,9 @@ int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char 
     for (i = 0; i < 16; i++) snprintf(j->id + 2 * i, 3, "%02x", raw[i]);
     j->kind = kind;
     j->conn = *c;
-    j->conn.timeout_s = 15;
+    /* FTP and WebDAV servers get the desktop app's 30 s a step (a NAS spinning a disk up) */
+    j->conn.timeout_s = c->proto == RP_SMB ? 15 : 30;
+    j->conn.cancel = NULL;
     snprintf(j->src, sizeof j->src, "%s", src);
     snprintf(j->dst, sizeof j->dst, "%s", dst ? dst : "");
     j->overwrite = overwrite;
@@ -187,7 +193,7 @@ int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char 
     rc = pthread_create(&th, &at, job_main, j);
     pthread_attr_destroy(&at);
     if (rc != 0) {
-        smbconn_clear(&j->conn);
+        rconn_clear(&j->conn);
         memset(j, 0, sizeof *j);
         pthread_mutex_unlock(&g_mu);
         return XE_NOMEM;
@@ -234,6 +240,16 @@ static void status_locked(const job_t *j, sj_buf_t *b) {
     }
     sj_kv_str(b, 1, "failed", j->failed);
     sj_kv_str(b, 1, "detail", j->detail);
+    if (j->kind != JOB_SCAN_LOCAL) {
+        char lk[SMBP_HOST_MAX + SMBP_PATH_MAX + 64];
+        sj_kv_str(b, 1, "proto", rfs_proto_name(j->conn.proto));
+        sj_kv_str(b, 1, "info", j->info);
+        /* the share path the job works on, as a lease key (leases.h: the helper's implicit leases) */
+        jobs_lease_key(&j->conn, j->kind == JOB_UP ? j->dst : j->src, lk, sizeof lk);
+        sj_kv_str(b, 1, "lease_key", lk);
+        if (j->cert.fingerprint[0] && (j->err == XE_HOST_KEY_UNKNOWN || j->err == XE_HOST_KEY_CHANGED))
+            sj_kv_str(b, 1, "fingerprint", j->cert.fingerprint);
+    }
     sj_raw(b, "}");
 }
 
@@ -275,4 +291,44 @@ void jobs_cancel_all(void) {
     for (i = 0; i < SMBD_JOBS_MAX; i++)
         if (g_jobs[i].state == ST_RUNNING) g_jobs[i].pr.cancel = 1;
     pthread_mutex_unlock(&g_mu);
+}
+
+static void lower_into(char *out, size_t cap, size_t *at, const char *s) {
+    for (; *s && *at + 1 < cap; s++) {
+        char ch = *s;
+        out[(*at)++] = ch >= 'A' && ch <= 'Z' ? (char)(ch - 'A' + 'a') : ch;
+    }
+    out[*at] = '\0';
+}
+
+void jobs_lease_key(const rconn_t *c, const char *path, char *out, size_t cap) {
+    size_t at = 0;
+    const char *share;
+    int k;
+    if (!cap) return;
+    k = snprintf(out, cap, "share:%s://", c->proto == RP_WEBDAVS ? "webdavs" : rfs_proto_name(c->proto));
+    if (k < 0 || (size_t)k >= cap) {
+        out[0] = '\0';
+        return;
+    }
+    at = (size_t)k;
+    lower_into(out, cap, &at, c->host);
+    share = c->proto == RP_SMB ? c->share
+            : (c->proto == RP_WEBDAV || c->proto == RP_WEBDAVS) ? c->base
+            : c->from_root ? "" : "~";
+    while (*share == '/') share++;
+    lower_into(out, cap, &at, "/");
+    lower_into(out, cap, &at, share);
+    {
+        size_t n = strlen(out);
+        while (n > 0 && out[n - 1] == '/' && n > 6) out[--n] = '\0';
+        at = n;
+    }
+    if (path && *path) {
+        lower_into(out, cap, &at, "/");
+        /* the path keeps its case for FTP and WebDAV servers, which are case-sensitive; leases.h
+         * compares share keys case-insensitively anyway */
+        for (; *path && at + 1 < cap; path++) out[at++] = *path;
+        out[at] = '\0';
+    }
 }

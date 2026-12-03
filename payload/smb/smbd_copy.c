@@ -17,6 +17,9 @@ typedef struct {
     size_t failed_cap;
     uint8_t *buf;
     size_t chunk;
+    /* The destination could not open the part file again where it broke off (a WebDAV server: no
+     * partial upload exists): the file is copied again from its start (copy_file). */
+    volatile int no_resume;
 } ctx_t;
 
 static void nap(const copy_opts_t *o, unsigned s) {
@@ -176,6 +179,7 @@ static int write_at(ctx_t *c, const char *part, void **out, const uint8_t *buf, 
             if ((rc = recover(c, c->dst, rc, dtries)) != 0) return rc;
             if ((rc = c->dst->ops->open_write(c->dst, part, 1, out)) != 0) {
                 *out = NULL;
+                if (rc == XE_NOT_SUPPORTED) c->no_resume = 1;
                 return rc;
             }
             continue;
@@ -655,7 +659,8 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp, uint64_t size) {
     file_t f;
     xstat_t ds;
     size_t bs;
-    int rc, existed = 0;
+    int rc, existed = 0, restarts = 0;
+    uint64_t base = c->pr->bytes_done;
 
     set_current(c->pr, sp);
     rc = c->dst->ops->stat(c->dst, dp, &ds);
@@ -668,6 +673,7 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp, uint64_t size) {
     }
     if (smbp_part_name(dp, part, sizeof part) != 0) return XE_BAD_NAME;
 
+restart:
     memset(&f, 0, sizeof f);
     f.sp = sp;
     f.part = part;
@@ -717,6 +723,14 @@ static int copy_file(ctx_t *c, const char *sp, const char *dp, uint64_t size) {
 fail:
     if (f.in) c->src->ops->close(c->src, f.in);
     if (f.out) c->dst->ops->close(c->dst, f.out);
+    if (c->no_resume && restarts < COPY_RETRIES && !cancelled(c)) {
+        /* a destination that cannot go on from where it broke: the file again, from its start */
+        c->no_resume = 0;
+        restarts++;
+        c->pr->bytes_done = base;
+        goto restart;
+    }
+    c->no_resume = 0;
     drop_part(c, part);
     return rc;
 }

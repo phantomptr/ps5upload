@@ -57,6 +57,8 @@ typedef struct {
     int fail_at_read;      /* that read fails with fail_code (not a dropped connection) */
     int fail_at_write;
     int fail_code;
+    int no_resume;         /* open_write(resume=1) is refused (a WebDAV server: no partial upload) */
+    int resume_refused;    /* how often it was */
     int cancel_at_write;
     int short_reads;       /* every third read gives half of what was asked */
     unsigned read_delay_us;
@@ -231,7 +233,13 @@ static int m_open(xfs_t *fs, const char *p, int write, int trunc, void **fh) {
 }
 
 static int m_open_read(xfs_t *fs, const char *p, void **fh) { return m_open(fs, p, 0, 0, fh); }
-static int m_open_write(xfs_t *fs, const char *p, int resume, void **fh) { return m_open(fs, p, 1, !resume, fh); }
+static int m_open_write(xfs_t *fs, const char *p, int resume, void **fh) {
+    if (resume && M(fs)->no_resume) {
+        M(fs)->resume_refused++;
+        return XE_NOT_SUPPORTED;
+    }
+    return m_open(fs, p, 1, !resume, fh);
+}
 
 static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
     mem_t *m = M(fs);
@@ -765,6 +773,41 @@ static void t_upload(void) {
     rc = copy_remove_tree(&dst, "Backup/up", &pr);
     CHECK(rc == 0 && !find(&m, "Backup/up") && !find(&m, "Backup/up/a.txt") && find(&m, "Backup"));
     CHECK(copy_remove_tree(&dst, "Backup/nothing", &pr) == XE_NOT_FOUND);
+    rm_rf(s);
+    mem_free(&m);
+}
+
+/* A destination that cannot go on with a file where it broke (WebDAV): that file is written again
+ * from its start, and the copy ends complete, counting each byte once. */
+static void t_upload_restart(void) {
+    xfs_t src, dst;
+    mem_t m;
+    copy_progress_t pr;
+    copy_opts_t o = {0};
+    char s[1024], f[1024], failed[256];
+    node_t *x;
+    int rc;
+    mem_init(&dst, &m);
+    localfs_init(&src);
+    o.sleep_s = no_sleep;
+    o.no_pipe = g_no_pipe;
+    lp(s, "uprs");
+    mkdir(s, 0777);
+    lp(f, "uprs/big.bin");
+    write_file(f, k_big);
+    lp(f, "uprs/a.txt");
+    write_file(f, "alpha");
+    add(&m, "Backup", XK_DIR, NULL, 0);
+    m.no_resume = 1;
+    m.drop_at_write = 3;
+    memset(&pr, 0, sizeof pr);
+    rc = copy_run(&src, s, &dst, "Backup/uprs", &o, &pr, failed, sizeof failed);
+    CHECK(rc == 0);
+    CHECK(m.resume_refused >= 1 && pr.reconnects >= 1);
+    x = find(&m, "Backup/uprs/big.bin");
+    CHECK(x && x->size == sizeof k_big - 1 && memcmp(x->data, k_big, x->size) == 0);
+    CHECK(pr.bytes_done == pr.bytes_total && pr.files_done == 2);
+    CHECK(mem_parts(&m) == 0);
     rm_rf(s);
     mem_free(&m);
 }
@@ -1463,6 +1506,7 @@ static void run_all(void) {
     t_cancel();
     t_no_space();
     t_upload();
+    t_upload_restart();
     t_depth();
     t_long_name();
     t_big_order_and_bound();
