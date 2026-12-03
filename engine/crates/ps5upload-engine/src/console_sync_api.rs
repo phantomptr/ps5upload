@@ -4,7 +4,8 @@
 //! The engine holds ONE subscription per console (a long-poll of the helper's journal, `events`
 //! with `wait_ms`) while a client cares about that console, and fans it out on `GET /api/events`
 //! as SSE kind `console`: `{console, event}` per journal event, or `{console, resync:true}` when
-//! the journal says events were missed. Clients keep their tick and read the cached snapshot
+//! events may have been missed (the journal's gap, a helper restart, or the console unreachable
+//! for a while). Clients keep their tick and read the cached snapshot
 //! here; they never each poll the console. A subscription nobody asked about for
 //! [`IDLE_STOP`] ends by itself.
 //!
