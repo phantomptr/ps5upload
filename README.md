@@ -19,6 +19,11 @@
   <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2" /></a>
 </p>
 
+<p align="center">
+  <b>Looking for a game to join?</b> See the open Play Rooms at
+  <a href="https://ps5upload.phantomptr.com/rooms/">ps5upload.phantomptr.com/rooms</a>, from any browser.
+</p>
+
 ---
 
 ## What it does
@@ -96,7 +101,10 @@
   - **Play Rooms:** open a room for the game you're playing and friends join as Player 2, 3 and
     4, each with their own controller on the PS5. Keep it **Private** (only people you invite),
     **Friends** (people you've played with see it's open) or **Public** (anyone finds it in
-    **Rooms**, in the app and on the website), with an optional password; you still decide who
+    **Rooms**, in the app and [on the website](https://ps5upload.phantomptr.com/rooms/)), with an
+    optional password. Rooms has a Public and a Private tab; a Private or Friends room shows there
+    only as a locked card (the game and the player count). People can also watch a room without
+    taking a seat. You still decide who
     plays, and can remove, block, move or lock. Friends join from a link, a QR code, a short code,
     the Rooms list, **Play again**, or nearby on your Wi-Fi; from any browser (a phone, a TV
     with its remote, Android TV), the PS5Upload app, or their own PS5 with **PS5Upload Play**.
@@ -108,7 +116,7 @@
     them off) and pings per player, and the app asks before anything ends friends' game. Phone
     controllers and watch links work over the internet too. The hub only introduces you: picture,
     sound, chat and voice go straight between you.
-- **PS5Upload Play** (new in 13.0.0): a native app on the PS5. On a friend's PS5 it joins your Play
+- **PS5Upload Play:** a native app on the PS5. On a friend's PS5 it joins your Play
   Room full screen with their own controller (picture, sound, rumble, chat and voice with the
   DualSense mic), several controllers on one PS5 if they like; on your own PS5 it runs your room
   from the couch (who's asking, who's playing, the invite QR code). Install it from ProsperoStore,
@@ -141,11 +149,13 @@
   extracting can **delete the archive as it unpacks** so a game needs about its own size of free
   space; and it installs PS5Upload Play, shows your Play Room and has Thanks & Support.
 - **USB Ethernet adapter (experimental).** Plug a USB 2.5G, 5G or 10G adapter (Realtek RTL8156B,
-  RTL8157, RTL8159) into the PS5 and transfers from your computer go through it when they can,
-  through the PS5's own network otherwise. Not yet tried with an adapter on a PS5: use it at your
-  own risk. A separate **Large packets** switch (off unless you turn it on, not yet tested on a
-  console) uses 9000-byte packets for more speed where your computer's network adapter and the
-  switch between them have jumbo frames turned on.
+  RTL8157, RTL8159) into the PS5 and uploads and Stream & install from your computer go through it
+  when they can, through the PS5's own network otherwise. It hasn't been tried with every adapter
+  or PS5: use it at your own risk. A separate **Large packets** switch (off unless you turn it on)
+  uses 9000-byte packets for more speed where your computer's network adapter and the switch
+  between them have jumbo frames turned on; Settings › This PS5 › USB Ethernet adapter has more
+  speed settings to try. Slow uploads in general: see "Why is my upload slow?" in the
+  [FAQ](FAQ.md).
 - **Your PS5s on one page.** **Connection** shows each PS5 as a card: online or not, how this
   device reaches it, its helper and firmware. **Add a PS5** scans your home network and your
   Tailscale network, opens an invite, or takes an address. **Invite a device** gives a new phone
@@ -191,7 +201,8 @@ Pre-built downloads land on the
 | Linux — AppImage (x64 / ARM64) | `PS5Upload-<ver>-linux-{x64,arm64}.AppImage` | The bare AppImage, for AppImage managers (Gear Lever, AppImageLauncher). `chmod +x` and run it. On Wayland with an NVIDIA card it restarts itself once with the system `libwayland-client`, which is what the `.zip`'s `PS5Upload.sh` does. |
 | Linux — NixOS (x64 / ARM64) | no release artifact | Packaged in [NUR](https://github.com/GriefNorth/nur-packages) as `ps5upload` — see **NixOS** below. |
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
-| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
+| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
+| PS5Upload Play (on the PS5) | `PS5Upload-Play-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
 
 ### NixOS
@@ -437,7 +448,7 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Desktop:** macOS, Linux and Windows, x64 and arm64.
 - **Android:** the `.apk` from Releases.
 - **iPhone:** the unsigned `.ipa` from Releases, sideloaded with AltStore or Sideloadly (see the
-  FAQ). New and not yet widely tested.
+  FAQ). iOS 15 or later; Play needs iOS 16 or later. New and not yet widely tested.
 - **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
