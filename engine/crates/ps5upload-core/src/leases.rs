@@ -347,15 +347,19 @@ impl HeldLease {
                     return;
                 }
                 drop(guard);
-                let cur = idc.load(Ordering::SeqCst);
-                if let Ok(Some(false)) = renew(&a, cur, LEASE_TTL_S) {
-                    // the helper restarted: take the same keys again
-                    if let Ok(Some(Take::Got { id, .. })) =
-                        take(&a, &keys, &owner, &label, LEASE_TTL_S, 0)
-                    {
-                        idc.store(id, Ordering::SeqCst);
-                    }
-                }
+                let stopped = || *lock.lock().unwrap_or_else(|e| e.into_inner());
+                renew_or_retake(
+                    &idc,
+                    stopped,
+                    |cur| renew(&a, cur, LEASE_TTL_S),
+                    || match take(&a, &keys, &owner, &label, LEASE_TTL_S, 0) {
+                        Ok(Some(Take::Got { id, .. })) => Some(id),
+                        _ => None,
+                    },
+                    |id| {
+                        let _ = release(&a, id);
+                    },
+                );
             });
         }
         Ok(Ok(held))
@@ -364,6 +368,32 @@ impl HeldLease {
     /// The lease's id (its fencing number); 0 when the helper keeps no leases.
     pub fn id(&self) -> u64 {
         self.id.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// One renewal of a [`HeldLease`]: renew `id`; when the helper no longer knows it (it restarted),
+/// take the same keys again and keep the new id. A lease dropped while that take was on its way
+/// (`stopped`) is released at once: the drop released the id it read, the old one, and the new one
+/// would hold the keys (the install slot) until its TTL ran out.
+fn renew_or_retake(
+    id: &std::sync::atomic::AtomicU64,
+    stopped: impl Fn() -> bool,
+    renew: impl FnOnce(u64) -> Result<Option<bool>>,
+    retake: impl FnOnce() -> Option<u64>,
+    release: impl FnOnce(u64),
+) {
+    use std::sync::atomic::Ordering;
+    let cur = id.load(Ordering::SeqCst);
+    if !matches!(renew(cur), Ok(Some(false))) {
+        return;
+    }
+    if let Some(new) = retake() {
+        // stored before the stop is read: a drop that reads the id after setting the stop sees
+        // either this id (and releases it) or the stop is seen here
+        id.store(new, Ordering::SeqCst);
+        if stopped() {
+            release(new);
+        }
     }
 }
 
@@ -589,4 +619,69 @@ pub fn installer_ensure(addr: &str) -> Result<Option<InstallerEnsure>> {
         return Ok(None);
     };
     Ok(Some(serde_json::from_value(v)?))
+}
+
+#[cfg(test)]
+mod renew_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn a_lease_the_helper_still_knows_is_only_renewed() {
+        let id = AtomicU64::new(5);
+        let taken = Cell::new(false);
+        renew_or_retake(
+            &id,
+            || false,
+            |_| Ok(Some(true)),
+            || {
+                taken.set(true);
+                Some(9)
+            },
+            |_| panic!("released"),
+        );
+        assert_eq!(id.load(Ordering::SeqCst), 5);
+        assert!(!taken.get());
+        // a failed renew (the console away) keeps the id; the helper lets it lapse by itself
+        renew_or_retake(
+            &id,
+            || false,
+            |_| anyhow::bail!("unreachable"),
+            || Some(9),
+            |_| panic!("released"),
+        );
+        assert_eq!(id.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn after_a_helper_restart_the_keys_are_taken_again() {
+        let id = AtomicU64::new(5);
+        renew_or_retake(
+            &id,
+            || false,
+            |cur| {
+                assert_eq!(cur, 5);
+                Ok(Some(false))
+            },
+            || Some(9),
+            |_| panic!("released"),
+        );
+        assert_eq!(id.load(Ordering::SeqCst), 9);
+    }
+
+    #[test]
+    fn a_lease_dropped_while_it_was_taken_again_is_released() {
+        // the drop ran while the take was on its way: it released 5, so 9 must go too
+        let id = AtomicU64::new(5);
+        let released = Cell::new(0u64);
+        renew_or_retake(
+            &id,
+            || true,
+            |_| Ok(Some(false)),
+            || Some(9),
+            |n| released.set(n),
+        );
+        assert_eq!(released.get(), 9);
+    }
 }
