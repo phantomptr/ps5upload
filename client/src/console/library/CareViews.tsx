@@ -15,6 +15,8 @@ import { errorText, volumeLabel, type Volume } from "../home/Home";
 import { watchSmbJob } from "../files/smb";
 import { t } from "../strings";
 import { Modal } from "../ui/Modal";
+import { refocusIfLost } from "../ui/restoreFocus";
+import { topModal } from "../nav";
 import {
   cancelCheck,
   careErrorText,
@@ -24,6 +26,7 @@ import {
   duplicatesOf,
   emptyTrash,
   listTrash,
+  loadBound,
   mountImage,
   readCheck,
   removalPlan,
@@ -202,8 +205,9 @@ export function DuplicatesBox({ g, sizeOf, bound, onRemoved }: { g: GameGroup; s
           keep={d.keep}
           items={removalPlan(d.extra, sizeOf, bound)}
           onClose={() => setAsking(false)}
-          onRemoved={(gone) => {
-            setAsking(false);
+          onRemoved={(gone, done) => {
+            // Some failed: the dialog stays open and says why (the page says what went).
+            if (done) setAsking(false);
             onRemoved(gone);
           }}
         />
@@ -212,9 +216,40 @@ export function DuplicatesBox({ g, sizeOf, bound, onRemoved }: { g: GameGroup; s
   );
 }
 
+/** Removes each copy in turn: what went, and each failure in words ("name: why"). */
+export async function runRemoval(
+  chosen: RemovalItem[],
+  title: string,
+  remove: (i: RemovalItem, title: string) => Promise<void>,
+): Promise<{ gone: Entry[]; failed: string[] }> {
+  const gone: Entry[] = [];
+  const failed: string[] = [];
+  for (const i of chosen) {
+    try {
+      await remove(i, title);
+      gone.push(i.entry);
+    } catch (e) {
+      failed.push(`${i.entry.name}: ${errText(e, i.entry.name)}`);
+    }
+  }
+  return { gone, failed };
+}
+
 /** What the removal of `items` frees, ticked ones only. */
 export function removalBytes(items: RemovalItem[]): number {
   return items.reduce((n, i) => n + (i.selected && i.size ? i.size : 0), 0);
+}
+
+/** Organize's plan for `root`. What the console uses is read first when it is not known yet (Organize
+ *  opened from the grid, before any game page), so the preview never lists a move of a registered
+ *  game or a mounted image (the helper would skip it anyway). */
+export async function organizePlan(
+  entries: Entry[],
+  root: string,
+  bound: Bound | null,
+  load: () => Promise<Bound | null> = () => loadBound(),
+): Promise<ReturnType<typeof planOrganize>> {
+  return planOrganize(entries, root, bound ?? (await load()));
 }
 
 export function RemovalDialog({
@@ -229,7 +264,8 @@ export function RemovalDialog({
   keep: Entry[];
   items: RemovalItem[];
   onClose: () => void;
-  onRemoved: (gone: Entry[]) => void;
+  /** `done`: nothing failed (the dialog may close); otherwise it stays open with the failures. */
+  onRemoved: (gone: Entry[], done: boolean) => void;
   /** One copy's removal (tests pass their own). */
   remove?: (i: RemovalItem, title: string) => Promise<void>;
 }) {
@@ -241,19 +277,12 @@ export function RemovalDialog({
   const anyTrash = chosen.some((i) => !i.final);
   const go = async () => {
     setBusy(true);
-    const gone: Entry[] = [];
-    const failed: string[] = [];
-    for (const i of chosen) {
-      try {
-        await remove(i, title);
-        gone.push(i.entry);
-      } catch (e) {
-        failed.push(`${i.entry.name}: ${errText(e, i.entry.name)}`);
-      }
-    }
+    const { gone, failed } = await runRemoval(chosen, title, remove);
     setBusy(false);
     setErrors(failed);
-    if (gone.length) onRemoved(gone);
+    // what went leaves the list: a second hold only retries what failed
+    if (gone.length) setItems((now) => now.filter((i) => !gone.includes(i.entry)));
+    if (gone.length) onRemoved(gone, failed.length === 0);
     else if (!failed.length) onClose();
   };
   return (
@@ -505,13 +534,15 @@ export function OrganizeSheet({ entries, bound, onClose, onChanged }: { entries:
     setPreview(null);
     setResult(null);
     setError(null);
-    const plan = planOrganize(entries, r, bound);
+    setBusy("preview");
+    const plan = await organizePlan(entries, r, bound);
+    if (!live.current) return;
     setLocalSkips(plan.skipped.filter((s) => s.reason !== "in_place").map((s) => ({ name: s.entry.name, reason: s.reason })));
     if (!plan.moves.length) {
       setPreview({ token: "", scope: scopeOf(r), when: 0, total: 0, done: 0, undone: 0, skipped: 0, moves: [] });
+      setBusy(null);
       return;
     }
-    setBusy("preview");
     try {
       const p = await previewOrganize(scopeOf(r), plan.moves);
       if (live.current) setPreview(p);
@@ -549,6 +580,12 @@ export function OrganizeSheet({ entries, bound, onClose, onChanged }: { entries:
   const planned = preview?.moves.filter((m) => m.state === "P") ?? [];
   const refused = preview?.moves.filter((m) => m.state === "S") ?? [];
   const canUndo = !!last && last.done > 0 && busy == null;
+  // The folder buttons go once one is picked, and Apply once it ran: focus follows instead of
+  // falling out of the sheet.
+  const showsApply = planned.length > 0 && !result;
+  useEffect(() => {
+    refocusIfLost(topModal(), ['[data-action="org-apply"]', '[data-action="org-close"]']);
+  }, [root, showsApply, busy]);
   return (
     <Modal label={t("cw_org_title")} className="cw-sheet cw-care-org" onBack={onClose}>
       <h2 className="cw-sheet-title">{t("cw_org_title")}</h2>
@@ -645,32 +682,62 @@ export function OrganizeSheet({ entries, bound, onClose, onChanged }: { entries:
 
 // ---- check the copy ----
 
+/**
+ * Starts the check of `e` and reads how it goes every second until it ends. The returned stop
+ * (the dialog closing) also stops the check on the PS5 while it still runs: the helper runs one
+ * check at a time, and one left running would refuse the next ("another copy is being checked")
+ * with nothing on the page to stop it.
+ */
+export function followCheck(
+  e: Entry,
+  on: { onStatus: (s: CheckStatus) => void; onError: (err: unknown) => void },
+  api: { start: (e: Entry) => Promise<void>; read: () => Promise<CheckStatus>; cancel: () => Promise<void> } = {
+    start: startCheck,
+    read: readCheck,
+    cancel: cancelCheck,
+  },
+): () => void {
+  let live = true;
+  // started and not seen to end
+  let going = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    try {
+      const s = await api.read();
+      going = s.state === "running";
+      if (!live) return;
+      on.onStatus(s);
+      if (going) timer = setTimeout(() => void poll(), 1000);
+    } catch (err) {
+      if (live) on.onError(err);
+    }
+  };
+  api.start(e).then(
+    () => {
+      going = true;
+      if (live) void poll();
+      else void api.cancel().catch(() => {});
+    },
+    (err: unknown) => live && on.onError(err),
+  );
+  return () => {
+    live = false;
+    clearTimeout(timer);
+    if (going) void api.cancel().catch(() => {});
+  };
+}
+
 export function CheckDialog({ e, onClose }: { e: Entry; onClose: () => void }) {
   const [st, setSt] = useState<CheckStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const s = await readCheck();
-        if (!live.current) return;
-        setSt(s);
-        if (s.state === "running") timer = setTimeout(() => void poll(), 1000);
-      } catch (err) {
-        if (live.current) setError(errText(err, e.name));
-      }
-    };
-    startCheck(e).then(
-      () => void poll(),
-      (err: unknown) => live.current && setError(errText(err, e.name)),
-    );
-    return () => {
-      live.current = false;
-      clearTimeout(timer);
-    };
-  }, [e]);
+  useEffect(
+    () =>
+      followCheck(e, {
+        onStatus: setSt,
+        onError: (err) => setError(errText(err, e.name)),
+      }),
+    [e],
+  );
   const running = st?.state === "running";
   const pct = st && st.bytesTotal > 0 ? Math.min(100, Math.floor((st.bytesDone / st.bytesTotal) * 100)) : null;
   const verdict = st && st.state === "done" ? checkVerdict(st, formatBytes) : null;
