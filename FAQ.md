@@ -3568,6 +3568,16 @@ says it isn't available and keeps Controller; turn the mode on again to retry, a
 firmware. On a phone or tablet, the **Controller / Touchpad** switch over the picture makes it the
 PS5's touchpad, and ⌨ types on the PS5.
 
+**Q: A stream kept my keyboard and mouse. How do I get them back?**
+Press and let go of Ctrl+Alt (Ctrl+Option on a Mac), or hold Esc for about 1.5 seconds (unless
+**Hold Esc to release too** is off in Play › Settings › Controls). In the desktop app on Windows,
+Ctrl+Alt is also read from the system, so it works even when the picture isn't getting your keys
+and even if you changed the release shortcut. Switching to another window (Alt+Tab), or the stream
+ending, gives them back too. If nothing else works on Windows, press Ctrl+Alt+Del and pick Cancel:
+Windows frees the mouse, and you can click outside the app. If keys still act strangely after
+that, press and let go of Ctrl, Alt, Shift and the Windows key once each. Then send a bug report
+from the app: it records when the keyboard and mouse were taken and given back, and why.
+
 **Q: Can I sharpen the Play picture or crop an ultrawide game?**
 Play › Settings › **Picture**: Sharpen, Brightness, Contrast, Colour, Crop to 21:9 and
 Sharp pixels, applied at once. If the device cannot keep up (or has no WebGL 2) they turn off by
