@@ -663,8 +663,13 @@ int lease_runtime_mesh_before(const uint8_t caller[32], const char *body, size_t
         a = alias_find(name, dev, client);
         if (!a) {
             int i;
+            /* a free entry, else one whose lease is gone (a client that crashed or let its lock
+             * lapse never releases it: the table would fill for good, and a later mesh release
+             * could not find its lease) */
             for (i = 0; i < 32 && g_alias[i].used; i++) {
             }
+            for (int j = 0; i == 32 && j < 32; j++)
+                if (!leases_fence_ok(g_alias[j].id)) i = j;
             if (i < 32) a = &g_alias[i];
         }
         if (a) {
