@@ -7968,6 +7968,13 @@
           "content_id": {
             "type": "string"
           },
+          "mode": {
+            "description": "For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the\nlink and serves it to the console); `direct` or none, the console is given the link first.\nIt used to be dropped unread, so a request that asked to stream gave the console the link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "options": {
             "$ref": "#/components/schemas/InstallOptions"
           },

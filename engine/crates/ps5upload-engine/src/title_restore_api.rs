@@ -815,6 +815,7 @@ async fn run_one(
         package_app_ver: None,
         category: None,
         options: InstallOptions::default(),
+        mode: None,
     };
     install::run_reserved(state.clone(), job.clone(), req).await;
     let st = state.jobs.get(&job);
