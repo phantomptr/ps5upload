@@ -1,6 +1,6 @@
 # libarchive (RAR readers only) — vendored for the on-console extractor
 
-Upstream: libarchive 3.8.10, <https://github.com/libarchive/libarchive> (tag `v3.8.10`).
+Upstream: libarchive 3.8.11, <https://github.com/libarchive/libarchive> (tag `v3.8.11`).
 License: BSD 2-clause (see `COPYING`; a few files carry their own permissive notices, listed
 there).
 

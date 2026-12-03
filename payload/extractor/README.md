@@ -83,7 +83,7 @@ with `free` reports the plan without decoding anything (`free_mode`, `parts`, `a
 
 - 7-Zip 26.05, decoders only (`../third_party/7zip`, LGPL-2.1+): everything but RAR, including
   7z AES, zip AES and ZipCrypto passwords.
-- libarchive 3.8.10, RAR readers only (`../third_party/libarchive`, BSD-2): RAR 1.5–4 and RAR5,
+- libarchive 3.8.11, RAR readers only (`../third_party/libarchive`, BSD-2): RAR 1.5–4 and RAR5,
   single and multi-volume. 7-Zip's own RAR decoders come from UnRAR, whose license this GPL build
   cannot take (see `LICENSES/UnRAR-exception.md`).
 - Password-protected RAR (#958): libarchive cannot decrypt RAR, so `src/xrarc.c` reads the
