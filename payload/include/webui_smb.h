@@ -77,5 +77,12 @@ char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap);
 /* The session's status (heap), or NULL with `err` ("unknown_job" once the daemon is gone). */
 char *webui_smb_serve_status(const char *session, char *err, size_t err_cap);
 void webui_smb_serve_stop(const char *session);
+/* Minion's library care (webui_care.c). The lease key of a share path "smb://<id>/<rel>"
+ * (leases.h: share:<scheme>://<host>/<root>[/rel], as the daemon names its jobs): 0, or -1 for an
+ * unknown share. And one daemon op (stat, mkdir, rmdir, move with `to` on the same share) on a
+ * saved share: the reply
+ * (malloc'd: the caller frees it; it may hold {"error":..}), or NULL with a token in err. */
+int webui_smb_lease_key(const char *smb_path, char *out, size_t cap);
+char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap);
 
 #endif

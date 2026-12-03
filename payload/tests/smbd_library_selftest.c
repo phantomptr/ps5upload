@@ -734,6 +734,35 @@ int main(void) {
     memset(&pr, 0, sizeof pr);
     CHECK(lib_scan(&fs, "../x", roots, skip, g_out, NULL, &pr) == XE_BAD_REQUEST);
 
+    /* archives (R4): listed as kind "archive", only the first volume of a split set; the trash and
+     * other dot folders are never looked into */
+    CHECK(smbd_lib_is_archive("Game.zip") && smbd_lib_is_archive("Game.7Z") && smbd_lib_is_archive("Game.rar"));
+    CHECK(smbd_lib_is_archive("Game.part1.rar") && smbd_lib_is_archive("Game.part01.rar") &&
+          smbd_lib_is_archive("Game.7z.001") && smbd_lib_is_archive("Game.zip.001"));
+    CHECK(!smbd_lib_is_archive("Game.part2.rar") && !smbd_lib_is_archive("Game.part10.rar") &&
+          !smbd_lib_is_archive("Game.7z.002") && !smbd_lib_is_archive("Game.r00") && !smbd_lib_is_archive("Game.z01") &&
+          !smbd_lib_is_archive("Game.pkg") && !smbd_lib_is_archive("rar"));
+    {
+        char aroots[1200];
+        mkdirs("arc");
+        mkdirs("arc/.ps5upload-trash/1-ab");
+        put("arc/Packed Game.7z", "7z", 2);
+        put("arc/Big.part1.rar", "r1", 2);
+        put("arc/Big.part2.rar", "r2", 2);
+        put("arc/.ps5upload-trash/1-ab/Gone.zip", "pk", 2);
+        snprintf(aroots, sizeof aroots, "%s/arc", g_root);
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&fs, "console", aroots, NULL, g_out, NULL, &pr) == 0);
+        j = slurp(json_path);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(count_items(j) == 2);
+            CHECK(strstr(j, "\"kind\":\"archive\",\"path\":\"") && strstr(j, "arc/Packed Game.7z\"") &&
+                  strstr(j, "arc/Big.part1.rar\"") && !strstr(j, "part2") && !strstr(j, "Gone.zip"));
+            free(j);
+        }
+    }
+
     {
         char cmd[700];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", base);

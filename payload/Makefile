@@ -276,7 +276,7 @@ SRCS :=src/main.c src/runtime.c src/shell_builtin.c src/takeover.c src/takeover_
         src/tailnet_node.c src/console_download.c src/dl_inflight.c src/http_download.c src/http1.c src/dl_net.c src/usbnet.c src/usbnet_util.c src/stream_relay.c installer/http_range.c $(USBNET_ELF_C) src/app_api.c src/app_api_server.c src/play_app.c src/play_host.c src/rate_gate.c \
         src/save_sfo.c src/save_owner.c src/trophy_fix.c src/title_restore.c \
         src/helper_uninstall.c src/home_restart.c src/reg_scan.c \
-        src/file_compare.c \
+        src/file_compare.c src/library_care.c src/copy_check.c src/webui_care.c \
         $(WEBUI_PAGE_C) $(WEBUI_STRINGS_C) $(WEBUI_OFFLINE_C) \
         third_party/tiny_aes/aes.c \
         $(BLAKE3_SRCS)

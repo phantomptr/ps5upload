@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, Download, FolderOpen, Gamepad2, HardDrive, HousePlus, Layers, MapPin, Network, RefreshCw, Search, Square, Wrench, X } from "lucide-react";
+import { Archive, Check, Copy, Download, FileArchive, FolderOpen, FolderTree, Gamepad2, HardDrive, HousePlus, Layers, MapPin, Network, PackageOpen, RefreshCw, Search, ShieldCheck, Square, Trash2, Wrench, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError, call } from "../api";
 import { errorText, isDrive, volumeLabel, type Message, type Volume } from "../home/Home";
@@ -64,6 +64,9 @@ import {
   type StoreGame,
 } from "./store";
 import { loadLibView, saveLibView, type LibView } from "./view";
+import { careErrorText, loadBound, mountOf, unmountImage, type Bound, type SizeOf } from "./care";
+import { careActions, CheckDialog, DuplicatesBox, MountDialog, OrganizeSheet, TrashSheet } from "./CareViews";
+import { archiveFolderName } from "../../lib/archiveName";
 
 export type { InstalledTitle } from "./store";
 
@@ -130,6 +133,8 @@ export function formatText(f: Format): string {
       return t("cw_lib_fmt_ffpkg");
     case "ffpfs":
       return t("cw_lib_fmt_ffpfs");
+    case "archive":
+      return t("cw_lib_fmt_archive");
     default:
       return t("cw_lib_kind_image");
   }
@@ -203,12 +208,47 @@ export interface LibraryViewProps {
   onCancelQueued: (id: number) => void;
   /** Show the folder holding `path` in Files (null: Files cannot be opened from here). */
   onShowInFiles: ((path: string) => void) | null;
+  /** Library care (R3/R4): what the console uses (null: not known, nothing is offered for removal). */
+  bound?: Bound | null;
+  /** Every volume, mounted images included (null while read). */
+  volumes?: Volume[] | null;
+  /** Copies moved to the trash or deleted: the grid forgets them until the next scan. */
+  onRemoved?: (gone: Entry[]) => void;
+  /** Files moved (organize, undo, a restore): the place under `root` is scanned again. */
+  onCareChanged?: (root: string) => void;
+  /** Opens a section (Files at an archive's extract, Convert for a compressed image); null: none. */
+  onOpenSection?: ((id: string, params: Record<string, string>) => void) | null;
+  /** An archive on a share: copied to `drive` and unpacked there, through the queue. */
+  onCopyExtract?: (e: Entry, drive: string) => void;
+  /** An image mounted or unmounted: the volumes are read again. */
+  onMountChanged?: (text: string, error: boolean) => void;
 }
 
 /** The game's size with the folders counted so far; whether some are still uncounted. */
 export function groupSize(g: GameGroup, sizes: ReadonlyMap<string, FolderSize>): { bytes: number; partial: boolean } {
   return gameSize(g.parts, sizes);
 }
+
+/** A copy's size as far as it is known (a folder's once counted), for duplicates. */
+export function sizeOfIn(sizes: ReadonlyMap<string, FolderSize>): SizeOf {
+  return (e) => {
+    if (e.size > 0) return e.size;
+    const c = sizes.get(e.key);
+    return c?.done ? c.bytes : e.kind === "folder" ? null : 0;
+  };
+}
+
+type CareAsk = { kind: "check" | "mount" | "copy-extract"; e: Entry };
+
+const CARE_ICON = { check: ShieldCheck, mount: Archive, unmount: Archive, extract: FileArchive, "copy-extract": FileArchive, compress: PackageOpen } as const;
+const CARE_LABEL = {
+  check: "cw_check_go",
+  mount: "cw_mount_go",
+  unmount: "cw_mount_unmount",
+  extract: "cw_lib_extract",
+  "copy-extract": "cw_lib_copy_extract",
+  compress: "cw_lib_compress",
+} as const;
 
 const parentOf = (path: string) => {
   const i = path.lastIndexOf("/");
@@ -222,6 +262,7 @@ function PartRow({
   p,
   onCopyPick,
   onAskInstall,
+  onCare,
 }: {
   g: GameGroup;
   part: Part;
@@ -229,6 +270,7 @@ function PartRow({
   p: LibraryViewProps;
   onCopyPick: (e: Entry) => void;
   onAskInstall: (ask: InstallAsk) => void;
+  onCare: (a: ReturnType<typeof careActions>[number], e: Entry, mounted: string | null) => void;
 }) {
   const e = part.entry;
   // A full copy of an installed game (#1073): a higher version replaces it, any other is refused.
@@ -242,6 +284,7 @@ function PartRow({
   const copiedTo = item?.kind === "copy" && item.state === "done" && e.kind === "folder" ? item.dest : null;
   const registerPath = !onShare && e.kind === "folder" ? e.path : (copiedTo ?? (p.copied?.key === e.key ? p.copied.path : null));
   const counted = p.sizes.get(e.key);
+  const mounted = e.kind === "image" && e.source === CONSOLE_SOURCE ? mountOf(e.at, p.volumes ?? []) : null;
   const size = e.size > 0 ? formatBytes(e.size) : counted ? (counted.done ? formatBytes(counted.bytes) : t("cw_lib_size_counting", { size: formatBytes(counted.bytes) })) : "—";
   const meta = [e.version ? `v${e.version}` : "", size, e.sourceName].filter(Boolean).join(" · ");
   let n = 0;
@@ -306,6 +349,17 @@ function PartRow({
             <span>{t("cw_lib_register")}</span>
           </button>
         ) : null}
+        {careActions(e, mounted)
+          .filter((a) => (a !== "extract" && a !== "compress") || p.onOpenSection)
+          .map((a) => {
+            const Icon = CARE_ICON[a];
+            return (
+              <button key={a} type="button" className="cw-focusable cw-button" data-nav-default={def()} data-care-action={a} disabled={busy} onClick={() => onCare(a, e, mounted)}>
+                <Icon aria-hidden />
+                <span>{t(CARE_LABEL[a])}</span>
+              </button>
+            );
+          })}
         {p.onShowInFiles ? (
           <button type="button" className="cw-focusable cw-button" data-nav-default={def()} onClick={() => p.onShowInFiles?.(parentOf(e.at))}>
             <FolderOpen aria-hidden />
@@ -318,7 +372,7 @@ function PartRow({
 }
 
 /** Which drive a copy goes to. */
-export function DrivePicker({ e, p, onClose }: { e: Entry; p: LibraryViewProps; onClose: () => void }) {
+export function DrivePicker({ e, p, onClose, onPick }: { e: Entry; p: LibraryViewProps; onClose: () => void; onPick?: (drive: string) => void }) {
   return (
     <Modal label={t("cw_lib_copy_where")} className="cw-sheet" onBack={onClose}>
       <h2 className="cw-sheet-title">{t("cw_lib_copy_where")}</h2>
@@ -333,7 +387,8 @@ export function DrivePicker({ e, p, onClose }: { e: Entry; p: LibraryViewProps; 
               data-nav-default={i === 0 ? "" : undefined}
               onClick={() => {
                 onClose();
-                p.onCopy(e, d.path);
+                if (onPick) onPick(d.path);
+                else p.onCopy(e, d.path);
               }}
             >
               <Copy aria-hidden />
@@ -395,6 +450,20 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [confirm, setConfirm] = useState<InstallAsk | null>(null);
   // An Install refused here (the game is installed already, #1073), shown with the messages.
   const [refused, setRefused] = useState<string | null>(null);
+  const [care, setCare] = useState<CareAsk | null>(null);
+  const sizeOf = useMemo(() => sizeOfIn(p.sizes), [p.sizes]);
+  const onCare = (a: ReturnType<typeof careActions>[number], e: Entry, mounted: string | null) => {
+    if (a === "check" || a === "mount" || a === "copy-extract") setCare({ kind: a, e });
+    else if (a === "extract") {
+      const i = e.at.lastIndexOf("/");
+      p.onOpenSection?.("files", { path: e.at.slice(0, i) || "/", focus: e.at.slice(i + 1), ask: "extract" });
+    } else if (a === "compress") p.onOpenSection?.("convert", { path: e.at, format: "ffpfsc" });
+    else if (a === "unmount" && mounted)
+      void unmountImage(mounted, e.at).then(
+        () => p.onMountChanged?.(t("cw_mount_unmounted", { path: mounted }), false),
+        (err: unknown) => p.onMountChanged?.(careErrorText(err, e.name) ?? failText(err) ?? String(err), true),
+      );
+  };
   const close = useCallback(() => p.onOpen(null), [p]);
   const inst = g.titleId ? p.installed?.get(g.titleId) : undefined;
   const here = { key: g.key, title: g.title, titleId: g.titleId, platform: platformOf(g), group: g, installed: inst ?? null };
@@ -521,12 +590,28 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
         <Layers aria-hidden />
         <span>{t("cw_lib_parts", { n: g.parts.length })}</span>
       </h3>
+      {p.onRemoved ? <DuplicatesBox g={g} sizeOf={sizeOf} bound={p.bound ?? null} onRemoved={p.onRemoved} /> : null}
       <ul className="cw-libparts">
         {g.parts.map((part, i) => (
-          <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={ask} />
+          <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={ask} onCare={onCare} />
         ))}
       </ul>
       {pick ? <DrivePicker e={pick} p={p} onClose={() => setPick(null)} /> : null}
+      {care?.kind === "copy-extract" ? (
+        <DrivePicker e={care.e} p={p} onClose={() => setCare(null)} onPick={(drive) => p.onCopyExtract?.(care.e, drive)} />
+      ) : null}
+      {care?.kind === "check" ? <CheckDialog e={care.e} onClose={() => setCare(null)} /> : null}
+      {care?.kind === "mount" ? (
+        <MountDialog
+          e={care.e}
+          drives={p.drives}
+          onClose={() => setCare(null)}
+          onMounted={(at) => {
+            setCare(null);
+            p.onMountChanged?.(t("cw_mount_done", { path: at }), false);
+          }}
+        />
+      ) : null}
       {confirm ? (
         <ConfirmDialog
           title={confirm.replace ? t("cw_pkg_reinstall_title", { name: displayName(confirm.entries[0]) }) : t("cw_lib_confirm_title")}
@@ -672,6 +757,7 @@ export function LibraryView(p: LibraryViewProps) {
   const [picking, setPicking] = useState(false);
   // Cards drawn so far (#1073): a big library draws PAGE_SIZE at a time, "Show more" adds the next.
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [sheet, setSheet] = useState<"organize" | "trash" | null>(null);
   const entries = useMemo(() => entriesOf(p.sources, p.scans), [p.sources, p.scans]);
   const places = useMemo(() => placesOf(p.sources, entries), [p.sources, entries]);
   // A remembered place that is gone (its share removed, its drive unplugged) shows everything.
@@ -751,7 +837,23 @@ export function LibraryView(p: LibraryViewProps) {
             <span>{t("cw_files_smb_title")}</span>
           </button>
         ) : null}
+        {p.onCareChanged && p.loaded ? (
+          <>
+            <button type="button" className="cw-focusable cw-button" data-action="lib-organize" disabled={!!p.task} onClick={() => setSheet("organize")}>
+              <FolderTree aria-hidden />
+              <span>{t("cw_org_open")}</span>
+            </button>
+            <button type="button" className="cw-focusable cw-button" data-action="lib-trash" onClick={() => setSheet("trash")}>
+              <Trash2 aria-hidden />
+              <span>{t("cw_care_trash_open")}</span>
+            </button>
+          </>
+        ) : null}
       </div>
+      {sheet === "organize" ? (
+        <OrganizeSheet entries={entries} bound={p.bound ?? null} onClose={() => setSheet(null)} onChanged={(root) => p.onCareChanged?.(root)} />
+      ) : null}
+      {sheet === "trash" ? <TrashSheet onClose={() => setSheet(null)} onRestored={() => p.onCareChanged?.("/data")} /> : null}
       {p.loaded && (places.length > 2 || mixed) ? (
         <div className="cw-toolbar cw-libfilter" role="group" aria-label={t("cw_lib_place_pick")}>
           {places.length > 2 ? (
@@ -986,6 +1088,29 @@ async function copy(e: Entry, drive: string): Promise<void> {
   }
 }
 
+/** Copies moved to the trash or deleted: left out of the cached scans until the next scan says so. */
+function forget(gone: Entry[]): void {
+  const next = new Map(lib.scans);
+  for (const [id, scan] of lib.scans) {
+    if (!scan) continue;
+    const drop = new Set(gone.filter((e) => e.source === id).map((e) => e.path));
+    if (drop.size) next.set(id, { ...scan, items: scan.items.filter((i) => !drop.has(i.path)) });
+  }
+  patch({ scans: next, message: { tone: "info", text: t("cw_care_removed", { n: gone.length }) } });
+}
+
+/** An archive on a share: copied to `drive`'s homebrew folder and unpacked there (R4), through the queue. */
+async function copyExtract(e: Entry, drive: string): Promise<void> {
+  const name = displayName(e);
+  const folder = archiveFolderName(e.name) || name;
+  try {
+    await addToQueue({ kind: "extract", src: e.at, dest: `${drive === "/" ? "" : drive}/homebrew/${folder}`, name, key: e.key });
+    patch({ message: { tone: "info", text: t("cw_queue_added", { name }) } });
+  } catch (err) {
+    patch({ message: { tone: "error", text: queueAddError(err) } });
+  }
+}
+
 function queueAddError(err: unknown): string {
   if (err instanceof ApiError && err.code === "queue_full") return t("cw_queue_full");
   if (err instanceof ApiError && (err.status === 404 || err.code === "not_found")) return t("cw_queue_unsupported");
@@ -1069,6 +1194,8 @@ export function Library({
     setView(merged);
   }, []);
   const [drives, setDrives] = useState<Volume[] | null>(null);
+  const [volumes, setVolumes] = useState<Volume[] | null>(null);
+  const [bound, setBound] = useState<Bound | null>(null);
   const live = useRef(true);
   const root = useRef<HTMLDivElement>(null);
   const stopCount = useRef<(() => void) | null>(null);
@@ -1111,6 +1238,22 @@ export function Library({
     [],
   );
 
+  const readVolumes = useCallback(() => {
+    void call<{ volumes?: unknown }>("/api/volumes").then(
+      (r) => {
+        if (!live.current) return;
+        const all = Array.isArray(r?.volumes) ? (r.volumes as Volume[]) : [];
+        setVolumes(all);
+        setDrives(all.filter((v) => isDrive(v) && v.writable));
+      },
+      () => {
+        if (!live.current) return;
+        setVolumes([]);
+        setDrives([]);
+      },
+    );
+  }, []);
+
   const openGame = useCallback((g: GameGroup | null) => {
     stopCount.current?.();
     stopCount.current = null;
@@ -1118,14 +1261,12 @@ export function Library({
     if (!g) return;
     stopCount.current = countFolders(g);
     if (g.titleId) void loadInstalledVersion(g.titleId);
-    if (g.parts.some((p) => p.entry.source !== CONSOLE_SOURCE && p.entry.kind !== "pkg")) {
-      setDrives(null);
-      void call<{ volumes?: unknown }>("/api/volumes").then(
-        (r) => live.current && setDrives((Array.isArray(r?.volumes) ? (r.volumes as Volume[]) : []).filter((v) => isDrive(v) && v.writable)),
-        () => live.current && setDrives([]),
-      );
-    }
-  }, []);
+    // the drives (copy, mount, unpack), every volume (what is mounted) and what the console uses (R3)
+    setDrives(null);
+    readVolumes();
+    void loadBound().then((b) => live.current && setBound(b));
+  }, [readVolumes]);
+
 
   const showInFiles = ctx?.canOpen("files") ? (path: string) => ctx.openSection("files", { path }) : null;
   const { queue } = useQueue();
@@ -1172,6 +1313,20 @@ export function Library({
           void cancelQueued(id).catch((err: unknown) => patch({ message: { tone: "error", text: failText(err) || String(err) } }))
         }
         onShowInFiles={showInFiles}
+        bound={bound}
+        volumes={volumes}
+        onRemoved={(gone) => forget(gone)}
+        onCareChanged={(root) => {
+          void loadBound().then((b) => live.current && setBound(b));
+          void scanAll(root.startsWith("smb://") ? root.slice(6).split("/")[0] : CONSOLE_SOURCE);
+        }}
+        onOpenSection={ctx ? (id, params) => ctx.openSection(id, params) : null}
+        onCopyExtract={(e, drive) => void copyExtract(e, drive)}
+        onMountChanged={(text, error) => {
+          patch({ message: { tone: error ? "error" : "info", text } });
+          readVolumes();
+          void loadBound().then((b) => live.current && setBound(b));
+        }}
       />
     </div>
   );

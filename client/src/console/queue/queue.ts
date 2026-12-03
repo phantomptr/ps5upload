@@ -12,7 +12,7 @@ import { latestOnly } from "../ui/latest";
 import { pollWhileSignedIn } from "../ui/tokenPoll";
 import { consoleFeed, type FeedNotice } from "../sync/feed";
 
-export type QueueKind = "copy" | "install";
+export type QueueKind = "copy" | "install" | "extract";
 export type QueueState = "pending" | "running" | "done" | "failed" | "cancelled";
 
 /** One item as the helper lists it (payload/include/console_queue.h). */
@@ -67,7 +67,7 @@ export function parseQueue(raw: unknown): Queue {
   for (const x of Array.isArray(r.items) ? r.items : []) {
     if (!x || typeof x !== "object") continue;
     const o = x as Record<string, unknown>;
-    const kind = o.kind === "copy" || o.kind === "install" ? o.kind : null;
+    const kind = o.kind === "copy" || o.kind === "install" || o.kind === "extract" ? o.kind : null;
     const state = ["pending", "running", "done", "failed", "cancelled"].includes(str(o.state)) ? (o.state as QueueState) : null;
     if (!kind || !state || !num(o.id) || !str(o.src)) continue;
     items.push({

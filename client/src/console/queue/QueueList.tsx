@@ -4,7 +4,7 @@
  * what waits, Clear finished, Pause / Resume. Hidden while the queue is empty.
  */
 import { useState } from "react";
-import { ArrowUpToLine, CircleX, Copy, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
+import { ArrowUpToLine, CircleX, Copy, FileArchive, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError } from "../api";
 import { filesErrorText } from "../files/Files";
@@ -38,9 +38,10 @@ export function failText(error: string, kind: QueueItem["kind"] = "copy"): strin
   return filesErrorText(new ApiError(500, error)) ?? error;
 }
 
-/** What a running item does: a copy, a package copied in, an install straight from the share, or an install. */
+/** What a running item does: a copy, an extract, a package copied in, an install straight from the share, or an install. */
 export function doingText(i: QueueItem): string {
   if (i.kind === "copy") return t("cw_queue_copying");
+  if (i.kind === "extract") return t("cw_queue_extracting");
   if (i.step === 2 || i.via === "stream") return t("cw_queue_streaming");
   if (i.step === 0 && i.src.startsWith("smb://")) return t("cw_queue_staging");
   return t("cw_queue_installing");
@@ -62,7 +63,7 @@ export function itemLine(q: Queue, i: QueueItem): string {
 }
 
 function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unknown) => void }) {
-  const Icon = i.kind === "copy" ? Copy : PackagePlus;
+  const Icon = i.kind === "copy" ? Copy : i.kind === "extract" ? FileArchive : PackagePlus;
   const running = i.state === "running";
   const pos = i.state === "pending" ? linePosition(q, i.id) : 0;
   const pct = running && i.bytes_total > 0 ? Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100)) : null;
@@ -74,7 +75,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
         <div className="cw-task-text">
           <div className="cw-task-title">
             <span>
-              {t(i.kind === "copy" ? "cw_home_kind_copy" : "cw_lib_install")}
+              {t(i.kind === "copy" ? "cw_home_kind_copy" : i.kind === "extract" ? "cw_queue_kind_extract" : "cw_lib_install")}
               {i.name ? <span className="cw-dim"> · <span dir="auto">{i.name}</span></span> : null}
             </span>
           </div>

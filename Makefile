@@ -1056,6 +1056,17 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/stream_relay_selftest.c $(PAYLOAD_DIR)/src/stream_relay.c \
 		$(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/smb/smbd_json.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-stream-relay-selftest
+	@echo "Running Minion's library care self-test: trash, organize, leases (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
+		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/leases.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
+		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."

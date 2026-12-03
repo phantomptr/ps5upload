@@ -7,6 +7,9 @@
  *
  * Items:
  * - copy: `src` (a network share's smb:// path, or a console path) to the console path `dest`.
+ * - extract (R4): the archive at `src` (a console path, or a share's: copied first, step 0, to
+ *   "<dest's folder>/.ps5u-extract-<id>-<name>", then unpacked with "free" so that copy goes as it
+ *   is unpacked) into the console folder `dest`, step 1.
  * - install: the package at `src`; one on a share is first copied into the install staging
  *   folder (`step` 0, then 1 while the console installs it). `replace`: a full game that is
  *   installed already is replaced (Sony removes the installed copy first; a failed install leaves
@@ -42,7 +45,7 @@
 #define CQ_ERR_MAX 64u
 #define CQ_FILE "/data/ps5upload/console-queue.json"
 
-enum { CQ_COPY = 1, CQ_INSTALL = 2 };
+enum { CQ_COPY = 1, CQ_INSTALL = 2, CQ_EXTRACT = 3 };
 enum { CQ_FREE = 0, CQ_PENDING, CQ_RUNNING, CQ_DONE, CQ_FAILED, CQ_CANCELLED };
 
 typedef struct {

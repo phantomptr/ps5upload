@@ -1097,6 +1097,36 @@ const char *webui_unmount_refusal(const char *p, int game_running) {
     return game_running ? "game_running" : NULL;
 }
 
+static int drive_root(const char *p) {
+    size_t i = 8;
+    if (!strcmp(p, "/") || !strcmp(p, "/data") || !strcmp(p, "/user")) return 1;
+    if (strncmp(p, "/mnt/usb", 8) && strncmp(p, "/mnt/ext", 8)) return 0;
+    while (p[i] >= '0' && p[i] <= '9') i++;
+    return i > 8 && (p[i] == '\0' || (p[i] == '/' && p[i + 1] == '\0'));
+}
+
+const char *webui_image_unmount_refusal(const char *p, const char *volumes, size_t n, int game_running) {
+    const char *at, *end;
+    int found = 0;
+    if (!p || !p[0] || drive_root(p) || starts(p, "/system") || starts(p, "/preinst") || starts(p, "/dev"))
+        return "system_volume";
+    end = volumes ? volumes + n : NULL;
+    /* every flat object of the list that has a "path" */
+    for (at = volumes; at && at < end && !found;) {
+        const char *o = memchr(at, '{', (size_t)(end - at)), *e;
+        char path[1024], img[1024];
+        if (!o) break;
+        e = memchr(o + 1, '}', (size_t)(end - o - 1));
+        if (!e) break;
+        if (webui_json_str(o, (size_t)(e - o + 1), "path", path, sizeof path) == 1 && !strcmp(path, p) &&
+            webui_json_str(o, (size_t)(e - o + 1), "source_image", img, sizeof img) == 1 && img[0])
+            found = 1;
+        at = o + 1;
+    }
+    if (!found) return "not_image_mount";
+    return game_running ? "game_running" : NULL;
+}
+
 /* ---- games and processes ---- */
 
 const char *webui_app_refusal(const char *tid, int destructive) {

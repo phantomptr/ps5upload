@@ -13,6 +13,10 @@
  *   stat    path             -> {"kind","size","mtime"}
  *   mkdir   path             -> {"ok":true}
  *   rename  path to          -> {"ok":true}  (inside one folder, never over something: a Replace's swap)
+ *   move    path to          -> {"ok":true}  (anywhere inside the one share, never over something:
+ *                            Minion's Organize, which made the folders first; refused when the
+ *                            target is there, or is inside the source)
+ *   rmdir   path             -> {"ok":true}  (an empty folder only: Organize's undo)
  *   copy    dir src dest overwrite -> {"job"}  dir "down": share src -> console dest; "up": back
  *   remove  path             -> {"job"}  (a file or folder tree on the share)
  *   scan    source (path | local:true) -> {"job"}  a game library scan (smbd_library.h) of the folder
@@ -485,6 +489,12 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
         if (rc == 0)
             sj_fmt(b, "{\"kind\":\"%s\",\"size\":%llu,\"mtime\":%llu}", kind_str(st.kind), (unsigned long long)st.size,
                    (unsigned long long)st.mtime);
+    } else if (strcmp(op, "rmdir") == 0) {
+        rc = !path[0] ? XE_BAD_REQUEST : fs.ops->rmdir(&fs, path);
+        if (rc == 0) {
+            cache_drop();
+            sj_raw(b, "{\"ok\":true}");
+        }
     } else { /* mkdir: a name we create, so the strict (Windows-safe) rule for its last component */
         const char *leaf = strrchr(path, '/');
         leaf = leaf ? leaf + 1 : path;
@@ -496,6 +506,53 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
     }
     rfs_close(&fs);
     if (rc != 0) reply_err(b, rc, NULL);
+}
+
+/* Organize on a share (Minion): a rename anywhere inside the share. The folders above `to` are made
+ * by the caller first; `to` must not be there (looked at first, and s_rename with replace 0 never
+ * overwrites) and must not be inside `path`. The new name is one we create: the strict
+ * (Windows-safe) rule. */
+static void op_move(const char *r, size_t n, sj_buf_t *b) {
+    rconn_t c;
+    char from[SMBP_PATH_MAX], to[SMBP_PATH_MAX], detail[160];
+    const char *leaf;
+    size_t fl;
+    xfs_t fs;
+    xstat_t st;
+    int rc;
+    if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", from, sizeof from)) != 0 ||
+        (rc = rel_from(r, n, "to", to, sizeof to)) != 0) {
+        rconn_clear(&c);
+        reply_err(b, rc, NULL);
+        return;
+    }
+    leaf = strrchr(to, '/');
+    leaf = leaf ? leaf + 1 : to;
+    fl = strlen(from);
+    if (!from[0] || !to[0] || !strcmp(from, to) || (!strncmp(to, from, fl) && to[fl] == '/')) rc = XE_BAD_REQUEST;
+    else if (!smbp_name_ok(leaf)) rc = XE_BAD_NAME;
+    if (rc != 0) {
+        rconn_clear(&c);
+        reply_err(b, rc, NULL);
+        return;
+    }
+    {
+        rfs_cert_t ct;
+        rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
+        rconn_clear(&c);
+        if (rc != 0) {
+            reply_open_err(b, rc, detail, &ct, c.proto);
+            return;
+        }
+    }
+    rc = fs.ops->stat(&fs, to, &st) == 0 ? XE_EXISTS : fs.ops->rename(&fs, from, to, 0);
+    rfs_close(&fs);
+    if (rc != 0) {
+        reply_err(b, rc, NULL);
+        return;
+    }
+    cache_drop();
+    sj_raw(b, "{\"ok\":true}");
 }
 
 /* The page's Replace on a share: the old item moves aside and the finished copy takes its name, so a
@@ -778,10 +835,13 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
         op_shares(r, n, b);
     } else if (strcmp(op, "list") == 0) {
         op_list(r, n, b);
-    } else if (strcmp(op, "probe") == 0 || strcmp(op, "stat") == 0 || strcmp(op, "mkdir") == 0) {
+    } else if (strcmp(op, "probe") == 0 || strcmp(op, "stat") == 0 || strcmp(op, "mkdir") == 0 ||
+               strcmp(op, "rmdir") == 0) {
         op_simple(op, r, n, b);
     } else if (strcmp(op, "rename") == 0) {
         op_rename(r, n, b);
+    } else if (strcmp(op, "move") == 0) {
+        op_move(r, n, b);
     } else if (strcmp(op, "copy") == 0) {
         op_copy(r, n, b, 0);
     } else if (strcmp(op, "remove") == 0) {

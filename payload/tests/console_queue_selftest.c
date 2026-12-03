@@ -295,9 +295,33 @@ static void test_replace(void) {
     CHECK(cq_install_body(&it, 0, body, 8) == -1);
 }
 
+/* R4: unpacking an archive is an item of its own; it needs a folder to unpack into and survives a restart */
+static void test_extract(void) {
+    long a, b;
+    int n;
+    cq_reset();
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", NULL, "Game", "", 0, 1) == -1);
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", "", "Game", "", 0, 1) == -1);
+    a = cq_add(CQ_EXTRACT, "smb://s/Game.7z", "/data/homebrew/Game", "Game", "lib|x", 0, 1);
+    CHECK(a > 0);
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", "/data/homebrew/Game", "Game", "lib|x", 0, 2) == a); /* the same: joined */
+    b = cq_add(CQ_EXTRACT, "/data/dl/Other.zip", "/data/homebrew/Other", "Other", "", 0, 3);
+    CHECK(b > a);
+    CHECK(cq_json(json, sizeof json, 4) > 0);
+    CHECK(strstr(json, "\"kind\":\"extract\"") != NULL && strstr(json, "\"dest\":\"/data/homebrew/Game\"") != NULL);
+    CHECK((long)next_id() == a);
+    n = cq_serialize(file, sizeof file);
+    cq_reset();
+    CHECK(cq_deserialize(file, (size_t)n, 5) == 2);
+    CHECK(!cq_paused()); /* an interrupted unpacking is not an install: the rest goes on */
+    CHECK(cq_json(json, sizeof json, 6) > 0 && strstr(json, "\"kind\":\"extract\"") != NULL);
+    CHECK((long)next_id() == b);
+}
+
 int main(void) {
     test_replace();
     test_stream_and_waits();
+    test_extract();
     test_order_and_failures_go_on();
     test_cancel_and_top();
     test_waits_for_the_console();

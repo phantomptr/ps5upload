@@ -214,6 +214,14 @@ const char *webui_cheats_toggle_error(const char *cause, size_t n);
  * unmount, so a running game is never asked about: it would lose its image (ruling R20). */
 const char *webui_unmount_refusal(const char *p, int game_running);
 
+/* Library care's unmount of a disk image (Minion's Mount puts one at <drive>/<folder>/<name>, as the app's
+ * Mount does, so webui_unmount_refusal's "a drive's path" rule would refuse it): why `p` is refused, or
+ * NULL. `volumes` is FS_VOLUMES' JSON. "system_volume" for "/" and the drives themselves (/data, /user,
+ * /mnt/usbN, /mnt/extN) and anything under /system*, /preinst*, /dev*; "not_image_mount" unless the
+ * volumes list `p` exactly with a non-empty "source_image" (a drive never has one); then "game_running"
+ * as webui_unmount_refusal. The helper's FS_UNMOUNT still refuses a mount it did not make. */
+const char *webui_image_unmount_refusal(const char *p, const char *volumes, size_t n, int game_running);
+
 /* ---- games and processes (APP_LAUNCH / APP_UNREGISTER / APP_ICON_SET / PROCESS_LIST / PROCESS_KILL) ---- */
 
 /* Why the Games section may not act on `tid`, or NULL: "bad_title_id" (not 4-15 ASCII letters and
