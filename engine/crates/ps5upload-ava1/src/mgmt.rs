@@ -88,6 +88,8 @@ fn is_read_only(method: u16) -> bool {
             | gen::METHOD_NET_REACH
             | gen::METHOD_HW_FPS
             | gen::METHOD_REG_READ
+            // the console journal: a read, safe to send again
+            | gen::METHOD_EVENTS
             | gen::METHOD_HW_INFO
             | gen::METHOD_HW_TEMPS
             | gen::METHOD_HW_POWER
