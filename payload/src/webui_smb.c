@@ -400,9 +400,11 @@ static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t t
             old->port == (s->port ? s->port : smb_proto_port(s->proto)))
             memcpy(s->host_key, old->host_key, sizeof s->host_key);
     }
-    /* editing without retyping the password keeps the saved one (for the same server and user) */
+    /* editing without retyping the password keeps the saved one (for the same server and user; the
+     * same port too: another port of that host could be anything listening there) */
     if (s->id[0] && !given && !strcmp(old->host, s->host) && !strcmp(old->user, s->user) &&
-        smb_share_is_smb(old) == smb_share_is_smb(s) && !strcmp(old->proto, s->proto))
+        smb_share_is_smb(old) == smb_share_is_smb(s) && !strcmp(old->proto, s->proto) &&
+        (old->port ? old->port : smb_proto_port(old->proto)) == (s->port ? s->port : smb_proto_port(s->proto)))
         memcpy(s->password, old->password, sizeof s->password);
     if (!strcmp(s->proto, "sftp")) {
         /* a private key (its text; it is sealed like the password and never sent back), or none */
