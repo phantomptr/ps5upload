@@ -309,6 +309,23 @@ int leases_release(uint64_t id, const lease_owner_t *owner) {
     return hit;
 }
 
+int leases_renew(uint64_t id, const lease_owner_t *owner, uint32_t ttl_s) {
+    int j, hit = 0;
+    uint64_t now;
+    if (!id) return 0;
+    if (!ttl_s) ttl_s = LEASE_TTL_DEFAULT_S;
+    if (ttl_s > LEASE_TTL_MAX_S) ttl_s = LEASE_TTL_MAX_S;
+    pthread_mutex_lock(&g_mu);
+    now = mono();
+    for (j = 0; j < LEASES_MAX; j++)
+        if (g_slot[j].id == id && g_slot[j].until_ms > now && (!owner || same_owner(&g_slot[j].owner, owner))) {
+            g_slot[j].until_ms = now + 1000u * ttl_s;
+            hit = 1;
+        }
+    pthread_mutex_unlock(&g_mu);
+    return hit;
+}
+
 int leases_fence_ok(uint64_t id) {
     int j, ok = 0;
     uint64_t now;

@@ -48,8 +48,9 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     cq_item_t *it;
     unsigned i;
     long id;
-    if ((kind != CQ_COPY && kind != CQ_INSTALL) || !src || !src[0] || strlen(src) >= CQ_PATH_MAX) return -1;
-    if (kind == CQ_COPY && (!dest || !dest[0] || strlen(dest) >= CQ_PATH_MAX)) return -1;
+    if ((kind != CQ_COPY && kind != CQ_INSTALL && kind != CQ_EXTRACT) || !src || !src[0] || strlen(src) >= CQ_PATH_MAX)
+        return -1;
+    if (kind != CQ_INSTALL && (!dest || !dest[0] || strlen(dest) >= CQ_PATH_MAX)) return -1;
     pthread_mutex_lock(&g_mu);
     for (i = 0; i < CQ_MAX; i++) {
         it = &g_items[i];
@@ -72,7 +73,7 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     it->state = CQ_PENDING;
     it->order = ++g_order_hi;
     copy_str(it->src, sizeof it->src, src);
-    copy_str(it->dest, sizeof it->dest, kind == CQ_COPY ? dest : "");
+    copy_str(it->dest, sizeof it->dest, kind != CQ_INSTALL ? dest : "");
     copy_str(it->name, sizeof it->name, name);
     copy_str(it->key, sizeof it->key, key);
     it->added = now;
@@ -331,10 +332,12 @@ static int put_str(char *out, size_t cap, size_t *pos, const char *key, const ch
     return 0;
 }
 
+static const char *kind_name(uint8_t k) { return k == CQ_COPY ? "copy" : k == CQ_EXTRACT ? "extract" : "install"; }
+
 /* One item as a JSON object. `live`: with what only the page needs (bytes, elapsed). */
 static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, int live, int64_t now) {
     int k = snprintf(out + *pos, cap - *pos, "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"order\":%lld,",
-                     (unsigned long)it->id, it->kind == CQ_COPY ? "copy" : "install", state_name(it->state),
+                     (unsigned long)it->id, kind_name(it->kind), state_name(it->state),
                      (unsigned)it->step, (long long)it->order);
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
@@ -493,7 +496,9 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
             webui_json_str(p, len, "src", slot->src, sizeof slot->src) == 1 && slot->src[0]) {
             int st = state_of(state);
             slot->id = (uint32_t)num(p, len, "id");
-            slot->kind = !strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "install") ? CQ_INSTALL : 0;
+            slot->kind = !strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "install") ? CQ_INSTALL
+                         : !strcmp(kind, "extract")                       ? CQ_EXTRACT
+                                                                           : 0;
             if (st != CQ_FREE && slot->id && slot->kind) {
                 if (webui_json_str(p, len, "dest", slot->dest, sizeof slot->dest) != 1) slot->dest[0] = '\0';
                 if (webui_json_str(p, len, "name", slot->name, sizeof slot->name) != 1) slot->name[0] = '\0';

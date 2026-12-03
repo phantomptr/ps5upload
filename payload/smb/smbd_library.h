@@ -80,4 +80,7 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
 /* A title id ("PPSA01234", "CUSA12345") inside a file name, into out (10 bytes); 1 found, 0 not. */
 int lib_title_id_in(const char *name, char out[10]);
 
+/* A .zip, .7z or .rar the scan lists (kind "archive"), the first volume of a split set only. */
+int smbd_lib_is_archive(const char *name);
+
 #endif

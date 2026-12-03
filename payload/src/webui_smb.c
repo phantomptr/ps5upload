@@ -856,3 +856,83 @@ int webui_smb_pc_remove(const char *b, size_t n, char *out, size_t cap) {
     drop_library_cache(id);
     return snprintf(out, cap, "{\"ok\":true}");
 }
+
+/* ---- Minion's library care (webui_care.c) ---- */
+
+int webui_smb_lease_key(const char *smb_path, char *out, size_t cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char id[SMB_ID_LEN + 1], *rel = malloc(SMBP_PATH_MAX);
+    size_t i, at;
+    int k, rc = -1;
+    if (!s || !rel) goto done;
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 || smb_shares_get(id, s) != 0) goto done;
+    /* leases.h: share:<scheme>://<host lower>/<share lower>[/path] */
+    k = snprintf(out, cap, "share:smb://%s/%s", s->host, s->share);
+    if (k < 0 || (size_t)k >= cap) goto done;
+    for (i = 6; out[i]; i++)
+        if (out[i] >= 'A' && out[i] <= 'Z') out[i] = (char)(out[i] + 32);
+    at = (size_t)k;
+    if (rel[0]) {
+        k = snprintf(out + at, cap - at, "%s%s", rel[0] == '/' ? "" : "/", rel);
+        if (k < 0 || (size_t)k >= cap - at) goto done;
+    }
+    rc = 0;
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    return rc;
+}
+
+char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char id[SMB_ID_LEN + 1], id2[SMB_ID_LEN + 1], *rel = malloc(SMBP_PATH_MAX), *rel2 = malloc(SMBP_PATH_MAX), *r = NULL;
+    sj_buf_t req;
+    int rc;
+    if (err_cap) err[0] = '\0';
+    if (!s || !rel || !rel2) {
+        snprintf(err, err_cap, "out_of_memory");
+        goto done;
+    }
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 ||
+        (to_smb_path && (smb_path_parse(to_smb_path, id2, rel2, SMBP_PATH_MAX) != 0 || strcmp(id, id2) != 0))) {
+        snprintf(err, err_cap, "bad_path");
+        goto done;
+    }
+    if (smb_shares_get(id, s) != 0) {
+        snprintf(err, err_cap, "unknown_share");
+        goto done;
+    }
+    pthread_mutex_lock(&g_mu);
+    rc = g_inflight < SMB_INFLIGHT_MAX;
+    if (rc) g_inflight++;
+    pthread_mutex_unlock(&g_mu);
+    if (!rc) {
+        snprintf(err, err_cap, "busy");
+        goto done;
+    }
+    sj_init(&req, 0);
+    sj_fmt(&req, "\"op\":\"%s\"", op);
+    conn_fields(&req, s);
+    sj_kv_str(&req, 1, "path", rel);
+    if (to_smb_path) sj_kv_str(&req, 1, "to", rel2);
+    if (req.err || !req.buf) {
+        sj_free(&req);
+        snprintf(err, err_cap, "out_of_memory");
+    } else {
+        rc = smbc_request(req.buf, req.len, SMB_WAIT_MS, 1, &r, err, err_cap);
+        crypto_wipe(req.buf, req.cap);
+        sj_free(&req);
+        if (rc != 0) {
+            if (!err[0]) snprintf(err, err_cap, "smb_daemon_unavailable");
+            r = NULL;
+        }
+    }
+    leave();
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    free(rel2);
+    return r;
+}

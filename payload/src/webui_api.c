@@ -64,6 +64,7 @@
 #include "play_host.h"
 #include "mesh.h"
 #include "register.h"
+#include "webui_care.h"
 
 #define API_OUT_MAX (256u * 1024u)   /* an AVA1 reply's ceiling (the server's RPC_OUT_MAX) */
 #define API_LIST_JSON (64u * 1024u)  /* one fs.list page as JSON: entries past it page on */
@@ -76,6 +77,10 @@
 #define API_CAUSE_MAX 200u
 #define API_UPLOAD_ROOTS 8u           /* running uploads named in /api/jobs "uploading" */
 #define API_UPLOADS_JSON (API_UPLOAD_ROOTS * (6u * API_PATH + 3u) + 32u)
+
+/* The device the request this thread serves came from (host order; 0: the PS5 itself or a call from
+ * inside the helper, webui_api_call), for webui_api_remote_refused. */
+static __thread uint32_t g_peer;
 
 /* The console page's identity: the owner of the jobs it starts (constraints: fixed value). */
 static const uint8_t k_console_id[32] = "ps5upload-console-webui";
@@ -2328,6 +2333,36 @@ static void r_volumes_unmount(const char *b, size_t n, uint8_t *out, int fd) {
     else send_json(fd, 200, "{}", 2);
 }
 
+/* FS_MOUNT {"image_path","mount_point","read_only":0|1} (fs_ops.rs fs_mount): Minion's "Mount" on a game
+ * page (R4), with the same volume / folder choice as the app's Mount dialog. {"image","mount_point",
+ * "read_only":bool} -> the helper's MountResult ({"mount_point","dev_node","fstype","source_image",
+ * "read_only","layout_valid",...}). The helper checks both paths itself (is_path_allowed). */
+static void r_fs_mount(const char *b, size_t n, uint8_t *out, int fd) {
+    char img[API_PATH], mp[API_PATH], *req;
+    const uint8_t *t;
+    size_t ol, tl, at = 0, cap = 6 * 2 * API_PATH + 96;
+    int ro = 0, st;
+    if (need_path(fd, b, n, "image", img, sizeof img) != 0) return;
+    if (need_path(fd, b, n, "mount_point", mp, sizeof mp) != 0) return;
+    if (webui_json_bool(b, n, "read_only", &ro) < 0) {
+        send_bad(fd, "bad_read_only");
+        return;
+    }
+    req = malloc(cap);
+    if (!req) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    put_fmt(req, cap, &at, "{");
+    put_str(req, cap, &at, "image_path", img);
+    put_fmt(req, cap, &at, ",");
+    put_str(req, cap, &at, "mount_point", mp);
+    put_fmt(req, cap, &at, ",\"read_only\":%d}", ro ? 1 : 0);
+    st = call_text(AVA1_METHOD_FS_MOUNT, req, at, out, &ol, &t, &tl);
+    free(req);
+    send_text_reply(fd, st, out, ol, t, tl);
+}
+
 /* ---- the fan (Fan page): read and set it the way the desktop does ---- */
 
 #define API_FAN_JSON 512u /* webui_fan_status_json's object is under 300 bytes */
@@ -2520,6 +2555,16 @@ static int g_saved = 0;
  * threads ran in. */
 static pthread_mutex_t g_rebind_mu = PTHREAD_MUTEX_INITIALIZER;
 
+int webui_api_remote_refused(void) {
+    uint32_t peer = g_peer;
+    int lan;
+    if (!peer || (peer >> 24) == 127u) return 0;
+    pthread_mutex_lock(&g_set_mu);
+    lan = g_set.lan;
+    pthread_mutex_unlock(&g_set_mu);
+    return !lan;
+}
+
 static void tz_setting(int *set, int *min) {
     pthread_mutex_lock(&g_set_mu);
     *set = g_set.tz_set;
@@ -2632,6 +2677,7 @@ int webui_api_server_start(void) {
     webui_cfg_t wc;
     int lan;
     if (webui_running()) return 0;
+    webui_care_start(); /* what has been in a trash 7 days goes */
     pthread_mutex_lock(&g_set_mu);
     lan = g_set.lan;
     pthread_mutex_unlock(&g_set_mu);
@@ -3885,6 +3931,7 @@ static const struct {
     { "/api/volumes", r_volumes },
     { "/api/volumes/eject", r_volumes_eject },
     { "/api/volumes/unmount", r_volumes_unmount },
+    { "/api/fs/mount", r_fs_mount },
     { "/api/fan", r_fan },
     { "/api/fan/set", r_fan_set },
     { "/api/files/prefs", r_files_prefs },
@@ -3974,6 +4021,21 @@ static const struct {
     { "/api/cleanup/apply", r_cleanup_apply },
     { "/api/cleanup/apply_status", r_cleanup_apply_status },
     { "/api/cleanup/cancel", r_cleanup_cancel },
+    { "/api/care/trash", webui_care_trash },
+    { "/api/care/trash/list", webui_care_trash_list },
+    { "/api/care/trash/restore", webui_care_trash_restore },
+    { "/api/care/trash/empty", webui_care_trash_empty },
+    { "/api/care/delete", webui_care_delete },
+    { "/api/care/organize/preview", webui_care_organize_preview },
+    { "/api/care/organize/apply", webui_care_organize_apply },
+    { "/api/care/organize/undo", webui_care_organize_undo },
+    { "/api/care/organize/status", webui_care_organize_status },
+    { "/api/care/organize/last", webui_care_organize_last },
+    { "/api/care/check/start", webui_care_check_start },
+    { "/api/care/check/status", webui_care_check_status },
+    { "/api/care/check/cancel", webui_care_check_cancel },
+    { "/api/care/unmount", webui_care_unmount },
+    { "/api/care/leases", webui_care_leases },
 };
 
 /* The page's own headers: same-origin fetches plus the two GitHub hosts the cheat finder reads
@@ -4181,6 +4243,7 @@ int webui_api_route(const webui_req_t *r, const uint8_t *body, size_t body_len, 
     }
     /* Every call acts as the console page, never as whichever device this thread served last. */
     ava1_server_set_rpc_peer(k_console_id);
+    g_peer = r->peer;
     out = malloc(API_OUT_MAX);
     if (!out) {
         ava1_server_local_rpc_leave();
@@ -4192,6 +4255,7 @@ int webui_api_route(const webui_req_t *r, const uint8_t *body, size_t body_len, 
     else
         k_routes[i].fn((const char *)body, body_len, out, fd);
     free(out);
+    g_peer = 0;
     ava1_server_local_rpc_leave();
     return 0;
 }

@@ -75,4 +75,8 @@ int webui_api_route(const webui_req_t *r, const uint8_t *body, size_t body_len, 
 int webui_api_stream_for(const webui_req_t *r);
 int webui_api_stream(const webui_req_t *r, const uint8_t *pre, size_t pre_len, int fd);
 
+/* Library care (webui_care.c): 1 when the request this worker thread serves came from another device
+ * (not the PS5's own browser, not the helper itself) while Minion's LAN access is off. */
+int webui_api_remote_refused(void);
+
 #endif

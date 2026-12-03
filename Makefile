@@ -1037,6 +1037,10 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
 		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/lease_fallback.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
+		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."

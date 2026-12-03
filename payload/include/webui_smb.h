@@ -67,4 +67,11 @@ int webui_smb_pc_cancel(const char *id, char *err, size_t err_cap);
 /* The HTTP status for a daemon / route error token (pure, host-tested). */
 int webui_smb_http_status(const char *token);
 
+/* Minion's library care (webui_care.c). The lease key of a share path "smb://<id>/<rel>"
+ * (leases.h: share:smb://<host lower>/<share lower>[/rel]): 0, or -1 for an unknown share. And one
+ * daemon op (stat, mkdir, rmdir, move with `to` on the same share) on a saved share: the reply
+ * (malloc'd: the caller frees it; it may hold {"error":..}), or NULL with a token in err. */
+int webui_smb_lease_key(const char *smb_path, char *out, size_t cap);
+char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap);
+
 #endif
