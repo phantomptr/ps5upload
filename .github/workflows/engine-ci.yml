@@ -360,6 +360,18 @@ jobs:
           cargo nextest run --profile ci --no-run ${{ matrix.select }}
           TMPDIR="$TEST_TMP" cargo nextest run --profile ci ${{ matrix.select }}
 
+      # Per-test results (engine/.config/nextest.toml [profile.ci.junit]) for the flake ledger:
+      # pulled later with `gh run download -n nextest-junit-<part>`. Uploaded right away, as the
+      # SMB step below runs nextest with the same profile and rewrites the file.
+      - name: Upload nextest JUnit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nextest-junit-${{ matrix.part }}
+          path: engine/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
       # After the main run and with its exact package set (matrix.select), so nothing recompiles:
       # a `cargo test -p ps5upload-engine` here first built the engine a second time. --no-capture
       # also lifts nextest's slow-test timeout, as the old --nocapture run had none.
