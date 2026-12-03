@@ -8,7 +8,9 @@
  * Items:
  * - copy: `src` (a network share's smb:// path, or a console path) to the console path `dest`.
  * - install: the package at `src`; one on a share is first copied into the install staging
- *   folder (`step` 0, then 1 while the console installs it). The console installs one package at a
+ *   folder (`step` 0, then 1 while the console installs it). `replace`: a full game that is
+ *   installed already is replaced (Sony removes the installed copy first; a failed install leaves
+ *   neither), the same on every way it installs (stream, copy, from the console). The console installs one package at a
  *   time, whoever asked: an install refused as busy waits and is tried again (cq_wait), it does not
  *   fail.
  *
@@ -22,7 +24,7 @@
  * lets the rest go on.
  *
  * JSON (cq_json): {"paused":bool,"reason":"..","items":[{"id":N,"kind":"copy","state":"pending",
- * "src":"..","dest":"..","name":"..","key":"..","job":"..","error":"..","wait":"..","step":0,
+ * "replace":bool,"src":"..","dest":"..","name":"..","key":"..","job":"..","error":"..","wait":"..","step":0,
  * "added":T,"started":T,"ended":T,"elapsed_s":N,"bytes_done":N,"bytes_total":N}]} in run order:
  * finished first (oldest first), then the running one, then the pending ones. Times are unix
  * seconds on the console's clock. */
@@ -46,6 +48,8 @@ enum { CQ_FREE = 0, CQ_PENDING, CQ_RUNNING, CQ_DONE, CQ_FAILED, CQ_CANCELLED };
 typedef struct {
     uint32_t id;
     uint8_t kind, state, step, cancel;
+    /* An install that replaces the installed copy of its game (header comment). */
+    uint8_t replace;
     int64_t order;
     char src[CQ_PATH_MAX];
     char dest[CQ_PATH_MAX];
@@ -64,10 +68,11 @@ typedef struct {
     uint64_t retry_at_ms;
 } cq_item_t;
 
-/* Add an item; its id (> 0). The same kind and src already pending or running: that one's id.
- * 0 when the queue is full of unfinished items (the oldest finished one makes room otherwise),
- * -1 for a bad request (kind, src, a copy without dest). */
-long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int64_t now);
+/* Add an item; its id (> 0). The same kind and src already pending or running: that one's id (a
+ * pending install asked again with `replace` takes it on). 0 when the queue is full of unfinished
+ * items (the oldest finished one makes room otherwise), -1 for a bad request (kind, src, a copy
+ * without dest). `replace` counts for an install only. */
+long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now);
 
 /* Cancel item `id`: 1 a pending one was cancelled; 2 the running one is asked to stop (its job,
  * when it has one, copied to `job`: the caller cancels it); 0 not found; -1 it had ended. */
@@ -104,6 +109,11 @@ const char *cq_via(const cq_item_t *it);
  * installs something else now, whoever started it (this page, a conversion, an app through the
  * installer daemon or the install lock, the same game from another device). */
 int cq_install_waits(const char *err);
+
+/* The body of the install call (POST /api/pkg/install) for install item `it`: its package on the
+ * share (`stream`), its staged copy (removed once installed), or where it is; with "replace":true
+ * when the item replaces. Its length, or -1 when it does not fit. */
+int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap);
 
 /* 1 when an install's failure cause means "streaming could not start: copy it instead". */
 int cq_stream_falls_back(const char *err);

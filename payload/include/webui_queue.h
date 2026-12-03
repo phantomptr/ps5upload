@@ -4,7 +4,8 @@
  * the apps like one. The queue is kept in CQ_FILE.
  *
  * Routes (POST, JSON): /api/queue -> the queue (console_queue.h cq_json);
- * /api/queue/add {kind:"copy"|"install", src, dest?, name?, key?} -> {id};
+ * /api/queue/add {kind:"copy"|"install", src, dest?, name?, key?, replace?} -> {id} (replace: an
+ *   install over the installed game, #1073);
  * /api/queue/cancel {id}; /api/queue/top {id}; /api/queue/clear; /api/queue/pause {paused}. */
 #ifndef PS5UPLOAD_WEBUI_QUEUE_H
 #define PS5UPLOAD_WEBUI_QUEUE_H

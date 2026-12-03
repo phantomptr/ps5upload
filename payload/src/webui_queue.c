@@ -165,20 +165,16 @@ static int start_copy(const char *src, const char *dest, char *job, char *reply,
     return 0;
 }
 
-/* Starts the console's install of the package at `path`. 0 started, 1 the console is busy (try
- * later), -1 failed (err). */
-static int start_install(const char *path, int remove_after, char *job, char *reply, char err[CQ_ERR_MAX]) {
+/* Starts the console's install of item `it` (cq_install_body: its package on the share when
+ * `stream`, else its staged copy or where it is; replacing the installed game when it says so).
+ * 0 started, 1 the console is busy (try later), -1 failed (err). */
+static int start_install(const cq_item_t *it, int stream, char *job, char *reply, char err[CQ_ERR_MAX]) {
     char body[CQ_PATH_MAX * 6 + 64];
-    size_t pos = 1;
     int st;
-    body[0] = '{';
-    body[1] = '\0';
-    put(body, sizeof body, &pos, "path", path);
-    if (pos >= sizeof body - 24) {
+    if (cq_install_body(it, stream, body, sizeof body) < 0) {
         snprintf(err, CQ_ERR_MAX, "path_too_long");
         return -1;
     }
-    snprintf(body + pos, sizeof body - pos, "%s}", remove_after ? ",\"remove_after\":true" : "");
     st = call("/api/pkg/install", body, reply, err);
     if (st == 409 && cq_install_waits(err)) {
         char who[40];
@@ -204,8 +200,7 @@ static void drop_stage(const cq_item_t *it) {
 /* The install step of an item: from its staged copy (removed once installed) or where it is. */
 static void install_step(cq_item_t *it, char *reply) {
     char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
-    int staged = it->dest[0] != '\0', rc;
-    rc = start_install(staged ? it->dest : it->src, staged, job, reply, err);
+    int rc = start_install(it, 0, job, reply, err);
     if (rc == 1) {
         /* stopped while it waited for the console: its staged package is not kept for nothing */
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
@@ -225,7 +220,7 @@ static void stream_step(cq_item_t *it, char *reply) {
     int rc;
     cq_set_job(it->id, "", CQ_STEP_STREAM);
     it->step = CQ_STEP_STREAM;
-    rc = start_install(it->src, 0, job, reply, err);
+    rc = start_install(it, 1, job, reply, err);
     if (rc == 1) (void)cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
     else if (rc < 0 && cq_stream_falls_back(err)) fall_back(it, reply);
     else if (rc < 0) cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
@@ -415,7 +410,7 @@ void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
 void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     char kind[16], *src = malloc(CQ_PATH_MAX), *dest = malloc(CQ_PATH_MAX), *key = malloc(CQ_KEY_MAX), name[CQ_NAME_MAX];
     long id;
-    int k;
+    int k, replace = 0;
     (void)out;
     webui_queue_start();
     if (!src || !dest || !key) {
@@ -434,7 +429,12 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     }
     if (webui_json_str(b, n, "name", name, sizeof name) != 1) name[0] = '\0';
     if (webui_json_str(b, n, "key", key, CQ_KEY_MAX) != 1) key[0] = '\0';
-    id = cq_add(!strcmp(kind, "copy") ? CQ_COPY : CQ_INSTALL, src, dest, name, key, (int64_t)time(NULL));
+    /* "replace":true (an install): the installed game is removed first (#1073) */
+    if (webui_json_bool(b, n, "replace", &replace) < 0) {
+        send_err(fd, 400, "bad_replace");
+        goto done;
+    }
+    id = cq_add(!strcmp(kind, "copy") ? CQ_COPY : CQ_INSTALL, src, dest, name, key, replace, (int64_t)time(NULL));
     if (id == 0) send_err(fd, 409, "queue_full");
     else if (id < 0) send_err(fd, 400, "bad_request");
     else {

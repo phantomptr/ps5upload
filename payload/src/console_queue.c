@@ -65,7 +65,7 @@ static cq_item_t *slot_locked(void) {
     return best;
 }
 
-long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int64_t now) {
+long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now) {
     cq_item_t *it;
     unsigned i;
     long id;
@@ -76,6 +76,11 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
         it = &g_items[i];
         if ((it->state == CQ_PENDING || it->state == CQ_RUNNING) && it->kind == kind && !strcmp(it->src, src) &&
             (kind == CQ_INSTALL || !strcmp(it->dest, dest))) {
+            /* asked again to replace: a pending install takes it on (a running one started without) */
+            if (kind == CQ_INSTALL && replace && !it->replace && it->state == CQ_PENDING) {
+                it->replace = 1;
+                g_dirty = 1;
+            }
             id = (long)it->id;
             pthread_mutex_unlock(&g_mu);
             return id;
@@ -91,6 +96,7 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     if (!g_next_id) g_next_id = 1;
     it->kind = (uint8_t)kind;
     it->state = CQ_PENDING;
+    it->replace = (uint8_t)(kind == CQ_INSTALL && replace);
     it->order = ++g_order_hi;
     copy_str(it->src, sizeof it->src, src);
     copy_str(it->dest, sizeof it->dest, kind == CQ_COPY ? dest : "");
@@ -355,9 +361,10 @@ static int put_str(char *out, size_t cap, size_t *pos, const char *key, const ch
 /* One item as a JSON object. `live`: with what only the page needs (bytes, elapsed). */
 static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, int live, int64_t now) {
     int k = snprintf(out + *pos, cap - *pos,
-                     "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"via\":\"%s\",\"order\":%lld,",
+                     "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"via\":\"%s\",\"replace\":%s,"
+                     "\"order\":%lld,",
                      (unsigned long)it->id, it->kind == CQ_COPY ? "copy" : "install", state_name(it->state),
-                     (unsigned)it->step, cq_via(it), (long long)it->order);
+                     (unsigned)it->step, cq_via(it), it->replace ? "true" : "false", (long long)it->order);
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
     if (put_str(out, cap, pos, "src", it->src, 1) || put_str(out, cap, pos, "dest", it->dest, 0) ||
@@ -381,6 +388,18 @@ static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, in
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
     return 0;
+}
+
+int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap) {
+    int staged = !stream && it->dest[0] != '\0', k;
+    size_t pos = 1;
+    if (cap < 2) return -1;
+    out[0] = '{';
+    out[1] = '\0';
+    if (put_str(out, cap, &pos, "path", staged ? it->dest : it->src, 1) != 0) return -1;
+    k = snprintf(out + pos, cap - pos, "%s%s}", staged ? ",\"remove_after\":true" : "", it->replace ? ",\"replace\":true" : "");
+    if (k < 0 || (size_t)k >= cap - pos) return -1;
+    return (int)(pos + (size_t)k);
 }
 
 /* Indexes of the used slots in run order: finished (by end), running, pending (by order). */
@@ -522,6 +541,10 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
                 if (webui_json_str(p, len, "key", slot->key, sizeof slot->key) != 1) slot->key[0] = '\0';
                 if (webui_json_str(p, len, "error", slot->error, sizeof slot->error) != 1) slot->error[0] = '\0';
                 slot->order = snum(p, len, "order");
+                {
+                    int rep = 0; /* absent (a file from before #1073): no */
+                    slot->replace = (uint8_t)(slot->kind == CQ_INSTALL && webui_json_bool(p, len, "replace", &rep) == 1 && rep);
+                }
                 slot->step = (uint8_t)(num(p, len, "step") >= CQ_STEP_STREAM ? CQ_STEP_STREAM : num(p, len, "step") ? 1 : 0);
                 slot->added = num(p, len, "added");
                 slot->started = num(p, len, "started");
