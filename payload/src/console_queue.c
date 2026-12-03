@@ -18,6 +18,27 @@ static void copy_str(char *dst, size_t cap, const char *src) { snprintf(dst, cap
 
 static int finished(const cq_item_t *it) { return it->state >= CQ_DONE; }
 
+const char *cq_via(const cq_item_t *it) {
+    if (it->kind != CQ_INSTALL || strncmp(it->src, "smb://", 6) != 0) return "";
+    if (it->step == CQ_STEP_STREAM) return "stream";
+    return it->dest[0] ? "copy" : "";
+}
+
+int cq_install_waits(const char *err) {
+    static const char *const waits[] = { "pkg_install_busy", "convert_busy", "pkg_install_daemon_busy", "title_busy" };
+    size_t i;
+    if (!err) return 0;
+    /* "pkg_install_busy_by: <device>": an app holds the console's install lock */
+    if (!strncmp(err, "pkg_install_busy_by", 19)) return 1;
+    for (i = 0; i < sizeof waits / sizeof waits[0]; i++)
+        if (!strcmp(err, waits[i])) return 1;
+    return 0;
+}
+
+int cq_stream_falls_back(const char *err) {
+    return err && !strncmp(err, "pkg_install_stream_unavailable", 30);
+}
+
 static cq_item_t *find_locked(uint32_t id) {
     unsigned i;
     for (i = 0; i < CQ_MAX; i++)
@@ -333,9 +354,10 @@ static int put_str(char *out, size_t cap, size_t *pos, const char *key, const ch
 
 /* One item as a JSON object. `live`: with what only the page needs (bytes, elapsed). */
 static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, int live, int64_t now) {
-    int k = snprintf(out + *pos, cap - *pos, "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"order\":%lld,",
+    int k = snprintf(out + *pos, cap - *pos,
+                     "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"via\":\"%s\",\"order\":%lld,",
                      (unsigned long)it->id, it->kind == CQ_COPY ? "copy" : "install", state_name(it->state),
-                     (unsigned)it->step, (long long)it->order);
+                     (unsigned)it->step, cq_via(it), (long long)it->order);
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
     if (put_str(out, cap, pos, "src", it->src, 1) || put_str(out, cap, pos, "dest", it->dest, 0) ||
@@ -500,7 +522,7 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
                 if (webui_json_str(p, len, "key", slot->key, sizeof slot->key) != 1) slot->key[0] = '\0';
                 if (webui_json_str(p, len, "error", slot->error, sizeof slot->error) != 1) slot->error[0] = '\0';
                 slot->order = snum(p, len, "order");
-                slot->step = (uint8_t)(num(p, len, "step") ? 1 : 0);
+                slot->step = (uint8_t)(num(p, len, "step") >= CQ_STEP_STREAM ? CQ_STEP_STREAM : num(p, len, "step") ? 1 : 0);
                 slot->added = num(p, len, "added");
                 slot->started = num(p, len, "started");
                 slot->ended = num(p, len, "ended");

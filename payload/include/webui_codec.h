@@ -62,6 +62,10 @@ int webui_list_to_json(const uint8_t *res, size_t n, char *out, size_t cap);
  * then (#981). Returns the number of jobs written or -1 (does not decode, or does not fit). */
 int webui_jobs_to_json(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
                        int64_t (*elapsed)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap);
+/* The same, with "device":"<name>" on a job `device` names (a paired PC's, #1073; NULL or "" = none). */
+int webui_jobs_to_json_dev(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
+                           int64_t (*elapsed)(const uint8_t id[16], void *ctx),
+                           const char *(*device)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap);
 
 /* The longest operation result /api/jobs/status carries (a HASH result is ~2.2 KiB with a long
  * path; CRC32 and FFPFSC_UNPACK far less). A longer one is answered as "result":null. */

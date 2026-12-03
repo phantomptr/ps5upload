@@ -180,7 +180,13 @@ static int start_install(const char *path, int remove_after, char *job, char *re
     }
     snprintf(body + pos, sizeof body - pos, "%s}", remove_after ? ",\"remove_after\":true" : "");
     st = call("/api/pkg/install", body, reply, err);
-    if (st == 409 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) return 1;
+    if (st == 409 && cq_install_waits(err)) {
+        char who[40];
+        /* "pkg_install_busy_by" names the device that holds the console's install lock */
+        if (!strcmp(err, "pkg_install_busy_by") && webui_json_str(reply, strlen(reply), "detail", who, sizeof who) == 1)
+            snprintf(err, CQ_ERR_MAX, "pkg_install_busy_by: %s", who);
+        return 1;
+    }
     if (st != 200) return -1;
     if (webui_json_str(reply, strlen(reply), "job", job, CQ_JOB_MAX) != 1 || !job[0]) {
         snprintf(err, CQ_ERR_MAX, "bad_reply");
@@ -210,6 +216,32 @@ static void install_step(cq_item_t *it, char *reply) {
         cq_set_job(it->id, job, 1);
 }
 
+static void fall_back(cq_item_t *it, char *reply);
+
+/* The stream install of a package on a share (step CQ_STEP_STREAM): the install job serves it from
+ * the share itself (webui_pkg.c). Busy: waits as any install does. */
+static void stream_step(cq_item_t *it, char *reply) {
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
+    int rc;
+    cq_set_job(it->id, "", CQ_STEP_STREAM);
+    it->step = CQ_STEP_STREAM;
+    rc = start_install(it->src, 0, job, reply, err);
+    if (rc == 1) (void)cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
+    else if (rc < 0 && cq_stream_falls_back(err)) fall_back(it, reply);
+    else if (rc < 0) cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
+    else cq_set_job(it->id, job, CQ_STEP_STREAM);
+}
+
+static void copy_step(cq_item_t *it, char *reply);
+
+/* Streaming could not start: the copy way instead, at once. */
+static void fall_back(cq_item_t *it, char *reply) {
+    fprintf(stderr, "queue: item %lu streams no more; copying it first\n", (unsigned long)it->id);
+    cq_set_job(it->id, "", 0);
+    it->step = 0;
+    copy_step(it, reply);
+}
+
 static void begin(cq_item_t *it, char *reply) {
     char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
     if (it->kind == CQ_COPY) {
@@ -217,11 +249,22 @@ static void begin(cq_item_t *it, char *reply) {
         else cq_set_job(it->id, job, 0);
         return;
     }
-    /* an install: one on a share is copied into the staging folder first (as the Library does) */
+    /* an install: one on a share streams from it (#1073), or, when that cannot start, is copied into
+     * the staging folder first (as the Library did before) */
     if (strncmp(it->src, "smb://", 6) != 0 || it->step == 1) {
         install_step(it, reply);
         return;
     }
+    if (it->step == CQ_STEP_STREAM || !it->dest[0]) {
+        stream_step(it, reply);
+        return;
+    }
+    copy_step(it, reply);
+}
+
+/* The copy into the staging folder of an install from a share (step 0). */
+static void copy_step(cq_item_t *it, char *reply) {
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
     {
         char stage[CQ_PATH_MAX];
         snprintf(stage, sizeof stage, "%s/%s%lu-%lld.pkg", WEBUI_PKG_STAGE_DIR, STAGE_PREFIX, (unsigned long)it->id,
@@ -282,14 +325,21 @@ static void watch(cq_item_t *it, char *reply) {
         return;
     }
     /* failed or cancelled: the cause is the job's error (a share copy) or message (an operation) */
-    if (webui_json_str(reply, strlen(reply), smb ? "error" : "message", err, sizeof err) != 1 || !err[0])
+    if (webui_json_str(reply, strlen(reply), smb ? "error" : "message", err, sizeof err) != 1 || !err[0]) {
         snprintf(err, sizeof err, "%s", !strcmp(state, "cancelled") ? "cancelled" : "failed");
-    else {
+    } else if (strncmp(err, "pkg_install_busy_by", 19) != 0) {
+        /* (the device that installs is kept: the page names it while the item waits) */
         char *cut = strpbrk(err, ": ");
         if (cut) *cut = '\0';
     }
-    if (it->kind == CQ_INSTALL && it->step == 1 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) {
+    /* Another install runs (the app's, through the installer daemon or the install lock, or the
+     * same game from elsewhere): wait for it, never fail (#1073). */
+    if (it->kind == CQ_INSTALL && it->step >= 1 && !it->cancel && cq_install_waits(err)) {
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
+        return;
+    }
+    if (it->kind == CQ_INSTALL && it->step == CQ_STEP_STREAM && !it->cancel && cq_stream_falls_back(err)) {
+        fall_back(it, reply);
         return;
     }
     if (it->step == 0) drop_stage(it);

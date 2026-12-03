@@ -1165,6 +1165,41 @@ static int64_t job_elapsed(const uint8_t id[16], void *ctx) {
     return ctasks_elapsed_ms(id, (uint64_t)mono_ms());
 }
 
+/* Which paired device a job belongs to (#1073): the known devices' keys tried against the job's owner. */
+#define API_DEVICES_MAX 16
+typedef struct {
+    uint8_t keys[API_DEVICES_MAX][32];
+    char names[API_DEVICES_MAX][64];
+    int n;
+} devices_t;
+
+static const char *job_device(const uint8_t id[16], void *ctx) {
+    const devices_t *d = ctx;
+    int i;
+    if (!d) return NULL;
+    for (i = 0; i < d->n; i++)
+        if (ava1_jobs_owner_is(id, d->keys[i])) return d->names[i];
+    return NULL;
+}
+
+/* ,"install_lock":{"by_name","label"} when an app holds the console's install lock: the page shows
+ * "Installing X · Desktop" (an install it did not start). Appended inside the closing brace. */
+static void add_install_lock(char *json, size_t cap) {
+    char who[64], label[128];
+    int console = 0;
+    size_t len = strlen(json), at;
+    if (!len || json[len - 1] != '}' || !mesh_lock_holder("install", who, sizeof who, label, sizeof label, &console) ||
+        console)
+        return;
+    at = len - 1;
+    if (cap - at < 64 + 6 * (sizeof who + sizeof label)) return;
+    at += (size_t)snprintf(json + at, cap - at, ",\"install_lock\":{\"by_name\":\"");
+    at += webui_json_escape(json + at, cap - at, who, strlen(who));
+    at += (size_t)snprintf(json + at, cap - at, "\",\"label\":\"");
+    at += webui_json_escape(json + at, cap - at, label, strlen(label));
+    snprintf(json + at, cap - at, "\"}}");
+}
+
 /* "uploading": the destinations of running uploads (a PC's), for the Files badge. Left out when
  * the list cannot be read (the jobs answer stands on its own). */
 static void add_uploads(char *json, size_t cap) {
@@ -1197,7 +1232,13 @@ static void r_jobs(const char *b, size_t n, uint8_t *out, int fd) {
         send_error(fd, 500, "out_of_memory", 13);
         return;
     }
-    if (webui_jobs_to_json(out, ol, is_mine, job_elapsed, NULL, json, API_JOBS_JSON) < 0) {
+    {
+        devices_t *dev = calloc(1, sizeof *dev);
+        if (dev) dev->n = mesh_device_names(dev->keys, dev->names, API_DEVICES_MAX);
+        st = webui_jobs_to_json_dev(out, ol, is_mine, job_elapsed, job_device, dev, json, API_JOBS_JSON);
+        free(dev);
+    }
+    if (st < 0) {
         send_error(fd, 500, "bad_jobs_reply", 14);
     } else {
         /* The page has now seen how its finished jobs ended: release them (after a short grace, so
@@ -1205,6 +1246,7 @@ static void r_jobs(const char *b, size_t n, uint8_t *out, int fd) {
          * every owner shares for the full park age. A paired PC's jobs are left alone. */
         ava1_jobs_release_seen(k_console_id);
         add_uploads(json, API_JOBS_JSON + API_UPLOADS_JSON);
+        add_install_lock(json, API_JOBS_JSON + API_UPLOADS_JSON);
         send_json(fd, 200, json, strlen(json));
     }
     free(json);
@@ -1243,7 +1285,9 @@ int webui_console_tasks(char *out, size_t cap) {
     if (ava1_jobs_list_all(k_console_id, res, API_OUT_MAX, &ol) == AVA1_STATUS_OK)
         (void)ctasks_observe(res, ol, (uint64_t)mono_ms());
     free(res);
-    pos = (size_t)snprintf(out, cap, "{\"ok\":true,\"now\":%lld,\"tasks\":[", (long long)time(NULL));
+    /* titles_rev (#1073): moves when the page installs, uninstalls or registers a title */
+    pos = (size_t)snprintf(out, cap, "{\"ok\":true,\"now\":%lld,\"titles_rev\":%llu,\"tasks\":[", (long long)time(NULL),
+                           (unsigned long long)ctasks_titles_rev());
     if (pos >= cap) return snprintf(out, cap, "{\"ok\":false,\"err\":\"too_long\"}");
     k = ctasks_json(out + pos, cap - pos, (uint64_t)mono_ms());
     if (k < 0) return snprintf(out, cap, "{\"ok\":false,\"err\":\"too_long\"}");
@@ -1423,7 +1467,7 @@ static void r_pkg_icon(const char *b, size_t n, uint8_t *out, int fd) {
  * job. remove_after (the Library's copy of a package from a share, in WEBUI_PKG_STAGE_DIR) has the
  * job remove the package like its own staging copy. */
 static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
-    char path[API_PATH], tail[48];
+    char path[API_PATH], tail[48], who[64];
     const char *cause = "internal";
     int replace = 0, remove_after = 0, st;
     if (need_path(fd, b, n, "path", path, sizeof path) != 0) return;
@@ -1435,9 +1479,19 @@ static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_remove_after");
         return;
     }
-    st = webui_pkg_install_check(path, replace, &cause);
+    st = webui_pkg_install_check(path, replace, &cause, who, sizeof who);
     if (st != 200) {
-        send_error(fd, st, cause, strlen(cause));
+        if (who[0]) {
+            /* {"error":"pkg_install_busy_by","detail":"<device>"}: the queue names who installs */
+            char body[256];
+            size_t at = (size_t)snprintf(body, sizeof body, "{\"error\":\"%s\",\"detail\":\"", cause);
+            at += webui_json_escape(body + at, sizeof body - at - 3, who, strlen(who));
+            if (at + 3 > sizeof body) at = sizeof body - 3;
+            memcpy(body + at, "\"}", 3);
+            send_json(fd, st, body, at + 2);
+        } else {
+            send_error(fd, st, cause, strlen(cause));
+        }
         return;
     }
     snprintf(tail, sizeof tail, "%s%s", replace ? ",\"replace\":true" : "", remove_after ? ",\"remove_after\":1" : "");
@@ -1803,6 +1857,7 @@ static void r_apps_uninstall(const char *b, size_t n, uint8_t *out, int fd) {
     k = snprintf(req, sizeof req, reg_only ? "{\"title_id\":\"%s\",\"registration_only\":true}" : "{\"title_id\":\"%s\"}",
                  tid);
     st = call_text(AVA1_METHOD_APP_UNREGISTER, req, (size_t)k, out, &ol, &t, &tl);
+    if (st == AVA1_STATUS_OK) ctasks_titles_changed(); /* the apps read their installed list again */
     send_text_reply(fd, st, out, ol, t, tl);
 }
 
@@ -1829,6 +1884,7 @@ static void r_apps_register(const char *b, size_t n, uint8_t *out, int fd) {
     }
     memcpy(req + k, "\"}", 3);
     st = call_text(AVA1_METHOD_APP_REGISTER, req, k + 2, out, &ol, &t, &tl);
+    if (st == AVA1_STATUS_OK) ctasks_titles_changed();
     free(req);
     send_text_reply(fd, st, out, ol, t, tl);
 }

@@ -1172,6 +1172,14 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-library-selftest
 	@echo "✓ the library scan finds packages, folder dumps and images with their covers, stays inside its limits and never walks a dump"
+	@echo "Running stream install serve session self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest $(PAYLOAD_DIR)/tests/smbd_serve_selftest.c \
+		$(PAYLOAD_DIR)/smb/smbd_serve.c $(PAYLOAD_DIR)/smb/smbd_localfs.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/installer/jobs.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest
+	@echo "✓ a share's package is served to Sony's installer by range, tail first and head again, never cut short by a read that recovers, counted by exact coverage, and ends when done, stalled or unreadable"
 	@echo "Running disk image metadata self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-image-selftest $(PAYLOAD_DIR)/tests/smbd_image_selftest.c \

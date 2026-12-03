@@ -51,14 +51,14 @@ static void drop_library_cache(const char *id) {
 int webui_smb_http_status(const char *t) {
     if (!t) return 500;
     if (!strcmp(t, "bad_request") || !strcmp(t, "bad_name") || !strncmp(t, "bad_", 4) || !strcmp(t, "too_deep") ||
-        !strcmp(t, "into_itself"))
+        !strcmp(t, "into_itself") || !strcmp(t, "not_a_pkg"))
         return 400;
     if (!strcmp(t, "smb_auth") || !strcmp(t, "access_denied") || !strcmp(t, "path_not_allowed")) return 403;
     if (!strcmp(t, "smb_no_share") || !strcmp(t, "not_found") || !strcmp(t, "unknown_share") ||
         !strcmp(t, "unknown_job"))
         return 404;
     if (!strcmp(t, "exists") || !strcmp(t, "not_dir") || !strcmp(t, "is_dir") || !strcmp(t, "cancelled") ||
-        !strcmp(t, "smb_not_supported"))
+        !strcmp(t, "smb_not_supported") || !strcmp(t, "share_busy_installing"))
         return 409;
     if (!strcmp(t, "no_space") || !strcmp(t, "shares_full")) return 507;
     if (!strcmp(t, "busy") || !strncmp(t, "smb_daemon_", 11) || !strcmp(t, "smb_loader_unavailable")) return 503;
@@ -776,6 +776,87 @@ void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd) {
     }
     if (s) wipe_share(s);
     free(s);
+}
+
+/* ---- stream install (#1073) ---- */
+
+static int session_ok(const char *s) {
+    size_t i;
+    if (strlen(s) != 16) return 0;
+    for (i = 0; i < 16; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
+    return 1;
+}
+
+char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char *rel = malloc(SMBP_PATH_MAX), *r = NULL, id[SMB_ID_LEN + 1], tok[48] = "";
+    sj_buf_t req;
+    int rc;
+    err[0] = '\0';
+    if (!s || !rel) {
+        snprintf(err, err_cap, "out_of_memory");
+        goto done;
+    }
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 || !rel[0]) {
+        snprintf(err, err_cap, "bad_path");
+        goto done;
+    }
+    rc = smb_shares_get(id, s);
+    if (rc != 0) {
+        snprintf(err, err_cap, "%s", rc == SMB_SHARES_E_NOT_FOUND ? "unknown_share" : "io_error");
+        goto done;
+    }
+    sj_init(&req, 0);
+    sj_raw(&req, "\"op\":\"serve\"");
+    conn_fields(&req, s);
+    sj_kv_str(&req, 1, "path", rel);
+    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, 45000, 1, &r, tok, sizeof tok);
+    if (req.buf) crypto_wipe(req.buf, req.cap);
+    sj_free(&req);
+    if (rc != 0) {
+        snprintf(err, err_cap, "%s", tok[0] && rc ? tok : "smb_daemon_unavailable");
+        r = NULL;
+        goto done;
+    }
+    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "key") ? "smb_daemon_unavailable" : tok);
+        free(r);
+        r = NULL;
+    }
+    fprintf(stderr, "[smb] serve from %s share %s: %s\n", s->host, s->share, r ? "serving" : err);
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    return r;
+}
+
+char *webui_smb_serve_status(const char *session, char *err, size_t err_cap) {
+    char fields[96], *r = NULL, tok[48];
+    err[0] = '\0';
+    if (!session_ok(session)) {
+        snprintf(err, err_cap, "bad_job");
+        return NULL;
+    }
+    snprintf(fields, sizeof fields, "\"op\":\"serve_status\",\"session\":\"%s\"", session);
+    if (smbc_request(fields, strlen(fields), SMB_QUICK_MS, 0, &r, tok, sizeof tok) != 0) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "smb_daemon_not_running") ? "unknown_job" : tok);
+        return NULL;
+    }
+    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "not_found") ? "unknown_job" : tok);
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
+void webui_smb_serve_stop(const char *session) {
+    char fields[96], *r = NULL, tok[48];
+    if (!session_ok(session)) return;
+    snprintf(fields, sizeof fields, "\"op\":\"serve_stop\",\"session\":\"%s\"", session);
+    if (smbc_request(fields, strlen(fields), SMB_QUICK_MS, 0, &r, tok, sizeof tok) == 0) free(r);
 }
 
 /* ---- the PC app (mgmt smb.shares_*) ---- */

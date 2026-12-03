@@ -196,7 +196,46 @@ static void test_full(void) {
     CHECK(cq_serialize(file, sizeof file) > 0);
 }
 
+/* #1073: an install the console cannot start now waits, whoever holds the console (before, the
+ * daemon's "busy" while an app installed failed a queued page install: pkg_install_daemon_busy was
+ * not one of the waits); a stream that cannot start goes the copy way; the page is told which. */
+static void test_stream_and_waits(void) {
+    cq_item_t it;
+    long a;
+    int n;
+    CHECK(cq_install_waits("pkg_install_busy") && cq_install_waits("convert_busy"));
+    CHECK(cq_install_waits("pkg_install_daemon_busy"));
+    CHECK(cq_install_waits("title_busy"));
+    CHECK(cq_install_waits("pkg_install_busy_by: Mac"));
+    CHECK(!cq_install_waits("pkg_install_refused") && !cq_install_waits("pkg_install_already_installed") &&
+          !cq_install_waits("") && !cq_install_waits(NULL));
+    CHECK(cq_stream_falls_back("pkg_install_stream_unavailable"));
+    CHECK(!cq_stream_falls_back("pkg_install_stream_failed") && !cq_stream_falls_back("pkg_install_stalled") &&
+          !cq_stream_falls_back(NULL));
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "smb://abcdefgh/Games/A.pkg", NULL, "A", "k:A", 10);
+    CHECK((long)next_id() == a);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), ""));
+    cq_set_job((uint32_t)a, "0123456789abcdef0123456789abcdef", CQ_STEP_STREAM);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), "stream"));
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"step\":2,\"via\":\"stream\""));
+    /* a pending stream (waiting for the console) keeps its step over a restart */
+    CHECK(cq_wait((uint32_t)a, "pkg_install_busy_by: Mac", 0) == 0);
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"wait\":\"pkg_install_busy_by: Mac\""));
+    n = cq_serialize(file, sizeof file);
+    CHECK(n > 0 && cq_deserialize(file, (size_t)n, 30) == 1);
+    CHECK(cq_get((uint32_t)a, &it) && it.step == CQ_STEP_STREAM);
+    /* the copy way: a staging copy */
+    CHECK((long)next_id() == a);
+    cq_set_job((uint32_t)a, "", 0);
+    cq_set_dest((uint32_t)a, "/user/data/ps5upload/pkg_temp/queue-1.pkg");
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), "copy"));
+    a = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 11);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), ""));
+}
+
 int main(void) {
+    test_stream_and_waits();
     test_order_and_failures_go_on();
     test_cancel_and_top();
     test_waits_for_the_console();

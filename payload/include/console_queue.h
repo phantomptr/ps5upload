@@ -90,6 +90,24 @@ int cq_take_next(cq_item_t *out, int64_t now, uint64_t now_ms);
 /* The running item, copied to `out` (1), or 0. */
 int cq_running(cq_item_t *out);
 
+/* An install from a share streams first (#1073): the helper serves the package from the share to
+ * Sony's installer (step CQ_STEP_STREAM). When that cannot start (an older SMB daemon, Sony
+ * refusing the loopback URL, no daemon: cause pkg_install_stream_unavailable, before Sony took the
+ * package) the item goes on the old way: copied into the staging folder (step 0, `dest` set), then
+ * installed (step 1). */
+#define CQ_STEP_STREAM 2
+
+/* "stream" while an install streams from its share, "copy" once it went the copy way, "" else. */
+const char *cq_via(const cq_item_t *it);
+
+/* 1 when an install refused with `err` waits and is tried again instead of failing: the console
+ * installs something else now, whoever started it (this page, a conversion, an app through the
+ * installer daemon or the install lock, the same game from another device). */
+int cq_install_waits(const char *err);
+
+/* 1 when an install's failure cause means "streaming could not start: copy it instead". */
+int cq_stream_falls_back(const char *err);
+
 /* Item `id`'s job for its step. */
 void cq_set_job(uint32_t id, const char *job, int step);
 
