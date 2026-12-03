@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "Tailscale-এ সাইন ইন করুন",
   "cw_tn_sign_out": "Tailscale থেকে সাইন আউট",
   "cw_tn_sign_out_confirm": "এই PS5-কে Tailscale থেকে সাইন আউট করবেন? সাইন-ইন মুছে যাবে: আবার সাইন ইন করতে হবে, এবং এটি নতুন ঠিকানা পেতে পারে। কিছুক্ষণের জন্য থামাতে বরং বন্ধ করুন।",
-  "cw_tn_sub": "আপনার Tailscale নেটওয়ার্ক দিয়ে যেকোনো জায়গা থেকে এই PS5-এ খেলুন। এভাবে শুধু Remote Play আর PS5Upload এতে পৌঁছায়। PS5Upload অ্যাপ থেকেও সেট আপ করতে পারেন: সংযোগ › এই PS5-এর জন্য Tailscale।",
+  "cw_tn_sub": "আপনার Tailscale নেটওয়ার্ক দিয়ে যেকোনো জায়গা থেকে এই PS5-এ খেলুন। এভাবে শুধু Remote Play, PS5Upload আর PS5Upload অ্যাপে আপনার যোগ করা অতিরিক্ত পোর্ট এতে পৌঁছায়। PS5Upload অ্যাপ থেকেও সেট আপ করতে পারেন: সংযোগ › এই PS5-এর জন্য Tailscale।",
   "cw_tn_switch": "এই PS5-এ Tailscale",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "আপনার Tailscale অ্যাডমিন পেজে এই PS5 অনুমোদনের অপেক্ষায়।",

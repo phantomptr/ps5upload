@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "Bejelentkezés a Tailscale-be",
   "cw_tn_sign_out": "Kijelentkezés a Tailscale-ből",
   "cw_tn_sign_out_confirm": "Kijelentkezteted ezt a PS5-öt a Tailscale-ből? A bejelentkezés elvész: újra be kell jelentkezned, és új címet kaphat. Ha csak egy időre állítanád le, inkább kapcsold ki.",
-  "cw_tn_sub": "Bárhonnan játszhatsz ezen a PS5-ön a Tailscale-hálózatodon keresztül. Így csak a Remote Play és a PS5Upload éri el. A PS5Upload appban is beállíthatod: Kapcsolat › Tailscale ehhez a PS5-höz.",
+  "cw_tn_sub": "Bárhonnan játszhatsz ezen a PS5-ön a Tailscale-hálózatodon keresztül. Így csak a Remote Play, a PS5Upload és a PS5Upload appban hozzáadott további portok érik el. A PS5Upload appban is beállíthatod: Kapcsolat › Tailscale ehhez a PS5-höz.",
   "cw_tn_switch": "Tailscale ezen a PS5-ön",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "Várakozás, hogy a Tailscale adminoldalán jóváhagyják ezt a PS5-öt.",

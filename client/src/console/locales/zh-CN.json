@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "登录 Tailscale",
   "cw_tn_sign_out": "退出 Tailscale 登录",
   "cw_tn_sign_out_confirm": "让这台 PS5 退出 Tailscale 登录？登录信息会被清除：需要重新登录，地址也可能改变。如果只是暂时停用，请改为关闭。",
-  "cw_tn_sub": "通过你的 Tailscale 网络，随时随地玩这台 PS5。通过这种方式，只有 Remote Play 和 PS5Upload 可以访问。也可以在 PS5Upload 应用中设置：连接 › 这台 PS5 的 Tailscale。",
+  "cw_tn_sub": "通过你的 Tailscale 网络，随时随地玩这台 PS5。通过这种方式，只有 Remote Play、PS5Upload 和你在 PS5Upload 应用中添加的额外端口可以访问。也可以在 PS5Upload 应用中设置：连接 › 这台 PS5 的 Tailscale。",
   "cw_tn_switch": "这台 PS5 的 Tailscale",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "正在等待在 Tailscale 管理页面中批准这台 PS5。",

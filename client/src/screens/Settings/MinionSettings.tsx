@@ -301,7 +301,7 @@ export function MinionView({
                 {tr(
                   "minion_remove_note",
                   undefined,
-                  "Remove turns Minion off and deletes what it keeps on the PS5: its Files favourites and recent folders, its game Library cache and its controller log. Network shares, cheats and backups stay; the PC app uses them too.",
+                  "Remove turns Minion off and deletes what it keeps on the PS5: its Files favourites and recent folders, its saved list of games and its controller log. Network servers, cheats and backups stay; the PC app uses them too.",
                 )}
               </p>
               <Button

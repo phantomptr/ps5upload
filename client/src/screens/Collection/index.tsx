@@ -260,7 +260,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
   const playSeconds = useCallback((id: string) => playOf(id).seconds, [playOf]);
   // What runs on this PS5 now, for the cards' "Playing" tag.
   const runningIds = useRunningTitleIds(helperUp ? host : null);
-  // Games another device (or the PS5 itself) is installing there now, for "Installing on ...".
+  // Games another device (or the PS5 itself) is installing there now, for "{device} is installing".
   const installingOn = useInstallingTitles(helperUp ? host : null);
 
   // Play and Close game on the cards of games this PS5 has installed: the game page's own

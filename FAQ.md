@@ -3273,8 +3273,10 @@ The **Recently Played** list is separate — it reads the console's own app
 database, so it shows titles regardless of whether the tracker was
 running.
 
-Where the app shows the **console's own** play time for a game, it is the total the PS5 keeps
-for that game, added up for every user on the console. For a game the PS5 keeps no total for,
+A game's page in **Games** also uses the **console's own** play time: when the app tracked
+nothing it shows that number, and when the two differ by a minute or more it adds "… by the
+console's own count". That number is the total the PS5 keeps for the game, added up for every
+user on the console. For a game the PS5 keeps no total for,
 it adds up every session the PS5's log still has. Before 13.1.0 only the newest session was
 read, so a game played for days could show a few hours (#1072); send the helper again after
 updating.

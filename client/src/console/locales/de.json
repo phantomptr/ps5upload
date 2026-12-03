@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "Bei Tailscale anmelden",
   "cw_tn_sign_out": "Von Tailscale abmelden",
   "cw_tn_sign_out_confirm": "Diese PS5 von Tailscale abmelden? Sie vergisst die Anmeldung: Du musst dich neu anmelden, und sie bekommt eventuell eine neue Adresse. Um nur eine Weile anzuhalten, schalte sie stattdessen aus.",
-  "cw_tn_sub": "Spiele auf dieser PS5 von überall über dein Tailscale-Netzwerk. Auf diesem Weg erreichen nur Remote Play und PS5Upload sie. Du kannst das auch in der PS5Upload-App einrichten: Verbindung › Tailscale für diese PS5.",
+  "cw_tn_sub": "Spiele auf dieser PS5 von überall über dein Tailscale-Netzwerk. Auf diesem Weg erreichen nur Remote Play, PS5Upload und zusätzliche Ports, die du in der PS5Upload-App hinzufügst, sie. Du kannst das auch in der PS5Upload-App einrichten: Verbindung › Tailscale für diese PS5.",
   "cw_tn_switch": "Tailscale auf dieser PS5",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "Warte, bis diese PS5 auf deiner Tailscale-Admin-Seite freigegeben ist.",

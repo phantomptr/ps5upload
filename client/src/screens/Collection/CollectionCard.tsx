@@ -440,7 +440,7 @@ export const CollectionCard = memo(function CollectionCard({
                 >
                   {installingOn ? (
                     <CoverTag tone="accent" icon={<Download size={11} aria-hidden />}>
-                      {tr("cw_lease_installing_on", { device: installingOn }, "Installing on {device}")}
+                      {tr("cw_lease_installing_on", { device: installingOn }, "{device} is installing")}
                     </CoverTag>
                   ) : running ? (
                     <CoverTag

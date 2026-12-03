@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "Masuk ke Tailscale",
   "cw_tn_sign_out": "Keluar dari Tailscale",
   "cw_tn_sign_out_confirm": "Keluarkan PS5 ini dari Tailscale? Info masuknya dilupakan: Anda perlu masuk lagi, dan alamatnya bisa berubah. Untuk berhenti sementara, matikan saja.",
-  "cw_tn_sub": "Main di PS5 ini dari mana saja lewat jaringan Tailscale Anda. Lewat jalur ini hanya Remote Play dan PS5Upload yang bisa menjangkaunya. Anda juga bisa menyiapkannya dari aplikasi PS5Upload: Koneksi › Tailscale untuk PS5 ini.",
+  "cw_tn_sub": "Main di PS5 ini dari mana saja lewat jaringan Tailscale Anda. Lewat jalur ini hanya Remote Play, PS5Upload, dan port tambahan yang Anda tambahkan di aplikasi PS5Upload yang bisa menjangkaunya. Anda juga bisa menyiapkannya dari aplikasi PS5Upload: Koneksi › Tailscale untuk PS5 ini.",
   "cw_tn_switch": "Tailscale di PS5 ini",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "Menunggu PS5 ini disetujui di halaman admin Tailscale Anda.",

@@ -1486,7 +1486,7 @@
   "cw_tn_scan_title": "Đăng nhập Tailscale",
   "cw_tn_sign_out": "Đăng xuất khỏi Tailscale",
   "cw_tn_sign_out_confirm": "Đăng xuất PS5 này khỏi Tailscale? Nó sẽ quên đăng nhập: bạn cần đăng nhập lại, và nó có thể nhận địa chỉ mới. Nếu chỉ muốn dừng một thời gian, hãy tắt.",
-  "cw_tn_sub": "Chơi PS5 này từ bất cứ đâu qua mạng Tailscale của bạn. Theo cách này, chỉ Remote Play và PS5Upload truy cập được. Bạn cũng có thể thiết lập từ ứng dụng PS5Upload: Kết nối › Tailscale cho PS5 này.",
+  "cw_tn_sub": "Chơi PS5 này từ bất cứ đâu qua mạng Tailscale của bạn. Theo cách này, chỉ Remote Play, PS5Upload và các cổng bổ sung bạn thêm trong ứng dụng PS5Upload truy cập được. Bạn cũng có thể thiết lập từ ứng dụng PS5Upload: Kết nối › Tailscale cho PS5 này.",
   "cw_tn_switch": "Tailscale trên PS5 này",
   "cw_tn_title": "Tailscale",
   "cw_tn_wait_approval": "Đang chờ PS5 này được phê duyệt trong trang quản trị Tailscale.",

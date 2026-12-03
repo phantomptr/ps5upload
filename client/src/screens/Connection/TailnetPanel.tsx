@@ -208,7 +208,7 @@ export default function TailnetPanel({
         />
       </ol>
       <p className="text-xs text-[var(--color-muted)]">
-        {tr("tn_only_rp", undefined, "Only Remote Play and PS5Upload can reach the PS5 this way.")}{" "}
+        {tr("tn_only_rp", undefined, "Only Remote Play, PS5Upload and the extra ports you add below can reach the PS5 this way.")}{" "}
         {tr("tn_no_wake", undefined, "A PS5 in rest mode is off Tailscale, so it can only be woken at home.")}
       </p>
       {unsupported ? (
