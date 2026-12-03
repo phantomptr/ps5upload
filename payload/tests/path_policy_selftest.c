@@ -85,6 +85,14 @@ int main(void) {
     for (i = 0; i < sizeof elsewhere / sizeof elsewhere[0]; i++) {
         check("path_contains_protected", elsewhere[i], path_contains_protected(elsewhere[i]), 0);
     }
+    /* Library care (trash, organize, undo, restore, mount, check): the protected folders AND their
+     * ancestors are refused; /data/ps5upload itself passed path_in_protected and could be trashed. */
+    for (i = 0; i < sizeof in / sizeof in[0]; i++) check("path_care_ok", in[i], path_care_ok(in[i]), 0);
+    for (i = 0; i < sizeof ancestors / sizeof ancestors[0]; i++)
+        check("path_care_ok", ancestors[i], path_care_ok(ancestors[i]), 0);
+    for (i = 0; i < sizeof out / sizeof out[0]; i++) check("path_care_ok", out[i], path_care_ok(out[i]), 1);
+    check("path_care_ok", "relative/x", path_care_ok("relative/x"), 0);
+    check("path_care_ok", "/data/ps5upload (in_protected)", path_in_protected("/data/ps5upload"), 0);
     /* A walker from above both folders (a folder size) skips each by every name it can meet on
      * the way: the SMB store and the /user, /original_user names, not only the trust store. */
     {

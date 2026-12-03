@@ -62,8 +62,9 @@ static int gate(int fd) {
     return -1;
 }
 
-/* A console path the page may name (path_policy) and act on. */
-static int local_path_ok(const char *p) { return p[0] == '/' && !path_in_protected(p); }
+/* A console path the page may name (path_policy) and act on: never a protected folder, by any name,
+ * nor one of its ancestors (/data/ps5upload moved to the trash would take them along). */
+static int local_path_ok(const char *p) { return path_care_ok(p); }
 
 /* ---- bound state: a registered folder, a mounted image ---- */
 

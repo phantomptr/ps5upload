@@ -193,6 +193,8 @@ int path_resolve_allowed(const char *p, int (*lexical_ok)(const char *)) {
 
 int path_tree_op_refused(const char *p) { return path_in_protected(p) || path_contains_protected(p); }
 
+int path_care_ok(const char *p) { return p && p[0] == '/' && !path_tree_op_refused(p); }
+
 void path_protected_forms(char *lex, char *canon) {
     lex_normalize(g_protected, lex, PATH_MAX);
     canonical_of(g_protected, canon, PATH_MAX);
