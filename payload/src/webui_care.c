@@ -62,8 +62,9 @@ static int gate(int fd) {
     return -1;
 }
 
-/* A console path the page may name (path_policy) and act on. */
-static int local_path_ok(const char *p) { return p[0] == '/' && !path_in_protected(p); }
+/* A console path the page may name (path_policy) and act on: never a protected folder, by any name,
+ * nor one of its ancestors (/data/ps5upload moved to the trash would take them along). */
+static int local_path_ok(const char *p) { return path_care_ok(p); }
 
 /* ---- bound state: a registered folder, a mounted image ---- */
 
@@ -499,6 +500,11 @@ void webui_care_organize_preview(const char *b, size_t n, uint8_t *out, int fd) 
             continue;
         }
         *tab = '\0';
+        /* a part too long for a path is refused, not cut: cut at a '/', it would name the folder above */
+        if (strlen(line) >= sizeof m->from || strlen(tab + 1) >= sizeof m->to) {
+            reply_err(fd, 400, "bad_path", NULL);
+            goto fail;
+        }
         snprintf(m->from, sizeof m->from, "%s", line);
         snprintf(m->to, sizeof m->to, "%s", tab + 1);
     }
@@ -741,7 +747,9 @@ void webui_care_check_start(const char *b, size_t n, uint8_t *out, int fd) {
         reply_err(fd, 400, "bad_path", NULL);
         return;
     }
-    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1) snprintf(kind, sizeof kind, "file");
+    /* one of the three words cc_run knows (it also goes back into the status JSON as it is) */
+    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1 || (strcmp(kind, "pkg") && strcmp(kind, "folder")))
+        snprintf(kind, sizeof kind, "file");
     pthread_mutex_lock(&g_cc_mu);
     if (g_cc_state == 1) {
         pthread_mutex_unlock(&g_cc_mu);

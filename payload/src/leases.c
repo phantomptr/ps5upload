@@ -460,6 +460,14 @@ static int free_slots(void) {
     return n;
 }
 
+/* Slots an explicit take may still use: the table less the implicit reserve. */
+static int explicit_room(void) {
+    int i, used = 0;
+    for (i = 0; i < LEASES_MAX; i++) used += g_e[i].used && !g_e[i].implicit;
+    used = LEASES_MAX - LEASES_IMPLICIT_RESERVE - used;
+    return used < free_slots() ? used : free_slots();
+}
+
 static entry_t *slot(void) {
     int i;
     for (i = 0; i < LEASES_MAX; i++)
@@ -593,7 +601,7 @@ int leases_take(const lease_req_t *keys, int n, const lease_owner_t *owner, cons
         expire_locked(&g, mono_ms());
         v = check_locked(keys, n, owner, hit, warn, max_warn, nwarn);
         if (v != LEASE_CONFLICT) {
-            if (free_slots() < n) {
+            if (explicit_room() < n) {
                 r = -1;
             } else {
                 uint64_t lid = g_next_id++;
@@ -712,6 +720,19 @@ int leases_check(const lease_req_t *keys, int n, const lease_owner_t *caller, le
     if (nwarn)
         for (i = 0; i < *nwarn; i++) name_hit(&warn[i]);
     return v;
+}
+
+int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *caller, const lease_hit_t *hit,
+                        lease_hit_t *other) {
+    lease_owner_t self;
+    if (!caller || !hit || !hit->implicit || !hit->owner.job[0] || strcasecmp(hit->owner.device, caller->device) != 0) {
+        if (other && hit) *other = *hit;
+        return 0;
+    }
+    self = *caller;
+    snprintf(self.job, sizeof self.job, "%s", hit->owner.job);
+    /* is_self skips exactly that job's leases on the caller's device; anything left is someone else */
+    return leases_check(keys, n, &self, other, NULL, 0, NULL) != LEASE_CONFLICT;
 }
 
 int leases_check_quick(const lease_req_t *keys, int n) {
@@ -987,6 +1008,7 @@ int leases_call(const char *caller_hex, const char *body, size_t n, char *out, s
     (void)webui_json_u64(body, n, "id", &id);
     (void)webui_json_u64(body, n, "ttl", &ttl);
     (void)webui_json_u64(body, n, "wait_ms", &wait);
+    if (ttl == 0) ttl = LEASE_TTL_DEFAULT_S; /* as leases_take applies it: the reply's "until" says so too */
     if (ttl > LEASE_TTL_MAX_S) ttl = LEASE_TTL_MAX_S;
     if (!strcmp(op, "take") || !strcmp(op, "check")) {
         lease_req_t *reqs = calloc(LEASE_KEYS_PER_TAKE, sizeof *reqs);

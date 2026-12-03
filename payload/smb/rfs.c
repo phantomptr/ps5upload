@@ -82,6 +82,7 @@ static int sftp_open_rconn(xfs_t *fs, const rconn_t *c, char *detail, size_t det
         s.key_len = strnlen(c->ssh_key, sizeof c->ssh_key);
     }
     s.timeout_s = c->timeout_s;
+    s.cancel = c->cancel;
     rc = sftpfs_open(fs, &s, fp, detail, detail_cap);
     sftp_conn_clear(&s);
     if (cert && fp[0]) snprintf(cert->fingerprint, sizeof cert->fingerprint, "%s", fp);

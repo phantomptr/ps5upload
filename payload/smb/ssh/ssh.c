@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "smbd_path.h"
@@ -32,10 +33,12 @@
 #define CIN_HARD (SSH_CHAN_WINDOW + SSH_CHAN_MAXPKT + 64u)
 #define BANNER_LINES_MAX 64
 #define AUTH_ROUNDS_MAX 8
+#define WAIT_SLICE_MS 250 /* how often a wait looks at the cancel flag */
 
 struct ssh {
     int fd;
     int timeout_ms;
+    const volatile int *cancel;
     /* socket input, buffered */
     uint8_t *in;
     size_t in_off, in_len;
@@ -75,18 +78,29 @@ static int fail(ssh_t *s, int e, const char *why) {
 
 /* ---- socket ---- */
 
+static long long now_ms(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+/* Wait for the socket; the timeout covers the whole wait, and a cancel ends it within a slice. */
 static int io_wait(ssh_t *s, short ev) {
-    struct pollfd p;
-    int rc;
-    p.fd = s->fd;
-    p.events = ev;
-    p.revents = 0;
-    do {
-        rc = poll(&p, 1, s->timeout_ms);
-    } while (rc < 0 && errno == EINTR);
-    if (rc == 0) return XE_TIMEOUT;
-    if (rc < 0) return XE_DISCONNECTED;
-    return 0;
+    long long until = now_ms() + s->timeout_ms;
+    for (;;) {
+        struct pollfd p;
+        long long left;
+        int rc;
+        if (s->cancel && *s->cancel) return XE_CANCELLED;
+        left = until - now_ms();
+        if (left <= 0) return XE_TIMEOUT;
+        p.fd = s->fd;
+        p.events = ev;
+        p.revents = 0;
+        rc = poll(&p, 1, left < WAIT_SLICE_MS ? (int)left : WAIT_SLICE_MS);
+        if (rc > 0) return 0;
+        if (rc < 0 && errno != EINTR) return XE_DISCONNECTED;
+    }
 }
 
 static int io_fill(ssh_t *s) {
@@ -103,7 +117,8 @@ static int io_fill(ssh_t *s) {
         if (r == 0) return fail(s, XE_DISCONNECTED, "the server closed the connection");
         if (errno == EINTR) continue;
         if (errno != EAGAIN && errno != EWOULDBLOCK) return fail(s, XE_DISCONNECTED, "the connection broke");
-        if ((rc = io_wait(s, POLLIN)) != 0) return fail(s, rc, rc == XE_TIMEOUT ? "the server stopped answering" : NULL);
+        if ((rc = io_wait(s, POLLIN)) != 0)
+            return fail(s, rc, rc == XE_TIMEOUT ? "the server stopped answering" : rc == XE_CANCELLED ? "cancelled" : NULL);
     }
 }
 
@@ -133,7 +148,8 @@ static int io_write(ssh_t *s, const uint8_t *p, size_t n) {
         }
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if ((rc = io_wait(s, POLLOUT)) != 0) return fail(s, rc, "the server stopped taking data");
+            if ((rc = io_wait(s, POLLOUT)) != 0)
+                return fail(s, rc, rc == XE_CANCELLED ? "cancelled" : "the server stopped taking data");
             continue;
         }
         return fail(s, XE_DISCONNECTED, "the connection broke");
@@ -168,8 +184,13 @@ static int tcp_connect(ssh_t *s, const char *host, uint16_t port) {
         }
         close(fd);
         s->fd = -1;
+        if (s->cancel && *s->cancel) {
+            rc = XE_CANCELLED;
+            break;
+        }
     }
     freeaddrinfo(res);
+    if (rc == XE_CANCELLED) return fail(s, rc, "cancelled");
     return rc == 0 ? 0 : fail(s, rc, "nothing answered on the server's SSH port");
 }
 
@@ -811,6 +832,7 @@ int ssh_open(ssh_t **out, const ssh_opts_t *o, char fp[SSH_FP_LEN], char *detail
     s->detail = detail;
     s->detail_cap = cap;
     ssh_set_timeout(s, o->timeout_s);
+    s->cancel = o->cancel;
     snprintf(s->pin, sizeof s->pin, "%s", o->host_key ? o->host_key : "");
     s->in = malloc(IN_BUF);
     s->rx = malloc(RX_CAP);

@@ -254,6 +254,8 @@ static void t_sources(void) {
     snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"ftps\",\"server\":\"nas:990\",\"user\":\"t\"}", id);
     call(webui_smb_save, body);
     CHECK(g_status == 200 && strstr(g_req, "\"port\":990") && strstr(g_req, "\"host_key\":\"\""));
+    /* ... and the saved password is not sent to whatever listens on the new port */
+    CHECK(!strstr(g_req, "pw-ftp"));
     /* WebDAV: a URL's path is the DAV root; an http server never keeps a fingerprint */
     call(webui_smb_save, "{\"proto\":\"webdav\",\"server\":\"http://nas:8080/remote.php/dav/files/me\",\"user\":\"t\","
                          "\"password\":\"pw-dav\",\"host_key\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\"}");

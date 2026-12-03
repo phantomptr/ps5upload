@@ -282,17 +282,28 @@ static void test_full(void) {
     int i, nw, r = 1;
     char key[64];
     setup();
-    for (i = 0; i < LEASES_MAX && r == 1; i++) {
+    for (i = 0; i < LEASES_MAX - LEASES_IMPLICIT_RESERVE && r == 1; i++) {
         lease_req_t k;
         snprintf(key, sizeof key, "path:/data/f%d", i);
         k = req(key, LEASE_WRITE);
         r = leases_take(&k, 1, &a, "", 90, 0, &id, &hit, warn, 4, &nw);
     }
-    CHECK(r == 1 && leases_count() == LEASES_MAX);
+    CHECK(r == 1 && leases_count() == LEASES_MAX - LEASES_IMPLICIT_RESERVE);
     {
         lease_req_t k = req("path:/data/zz", LEASE_CHANGE);
         CHECK(leases_take(&k, 1, &a, "", 90, 0, &id, &hit, warn, 4, &nw) == -1); /* fail closed */
     }
+    /* running work still shows up in a full table: an upload's implicit lease refuses a delete */
+    memset(g_impl, 0, sizeof g_impl);
+    g_impl[0].req = req("path:/data/up/X", LEASE_WRITE);
+    snprintf(g_impl[0].owner.device, sizeof g_impl[0].owner.device, "%s", DEV_B);
+    snprintf(g_impl[0].owner.surface, sizeof g_impl[0].owner.surface, "app");
+    g_nimpl = 1;
+    {
+        lease_req_t d = req("path:/data/up", LEASE_CHANGE);
+        CHECK(leases_check(&d, 1, &a, &hit, warn, 4, &nw) == LEASE_CONFLICT && hit.implicit);
+    }
+    g_nimpl = 0;
 }
 
 static void test_implicit(void) {
@@ -322,6 +333,50 @@ static void test_implicit(void) {
     g_nimpl = 0; /* the upload ended */
     CHECK(leases_check(&d, 1, &a, &hit, warn, 4, &nw) == LEASE_OK);
     CHECK(count_ev("lease.released") == 1);
+}
+
+/* The page's own install job (an implicit console lease with a job id) lets the page's mesh lock
+ * through; a second holder of the same slot, from anywhere, does not, whatever the table order. */
+static void set_impl(int i, const char *dev, const char *surface, const char *job) {
+    g_impl[i].req = req("slot:install", LEASE_EXCLUSIVE);
+    snprintf(g_impl[i].owner.device, sizeof g_impl[i].owner.device, "%s", dev);
+    snprintf(g_impl[i].owner.surface, sizeof g_impl[i].owner.surface, "%s", surface);
+    snprintf(g_impl[i].owner.job, sizeof g_impl[i].owner.job, "%s", job);
+}
+
+static void test_own_job(void) {
+    lease_owner_t page = owner(LEASE_DEVICE_CONSOLE, "page");
+    lease_req_t k;
+    lease_hit_t hit, other;
+    uint64_t id;
+    int order;
+    /* the page's own job alone: passes */
+    setup();
+    memset(g_impl, 0, sizeof g_impl);
+    set_impl(0, LEASE_DEVICE_CONSOLE, "minion", "00aa");
+    g_nimpl = 1;
+    k = req("slot:install", 0);
+    CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+    CHECK(!strcmp(hit.owner.device, LEASE_DEVICE_CONSOLE) && leases_only_own_job(&k, 1, &page, &hit, &other) == 1);
+    /* a phone's install job holds the slot too, before or after the page's in the table */
+    for (order = 0; order < 2; order++) {
+        setup();
+        memset(g_impl, 0, sizeof g_impl);
+        set_impl(order, LEASE_DEVICE_CONSOLE, "minion", "00aa");
+        set_impl(1 - order, DEV_B, "app", "00bb");
+        g_nimpl = 2;
+        CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+        CHECK(leases_only_own_job(&k, 1, &page, &hit, &other) == 0 && !strcmp(other.owner.device, DEV_B));
+    }
+    /* an explicit console lease (no job) is not "its own job" */
+    setup();
+    {
+        lease_owner_t q = owner(LEASE_DEVICE_CONSOLE, "queue");
+        k = req("slot:install", 0);
+        CHECK(leases_take(&k, 1, &q, "", 90, 0, &id, &hit, NULL, 0, NULL) == 1);
+        CHECK(leases_take(&k, 1, &page, "", 90, 0, &id, &hit, NULL, 0, NULL) == 0);
+        CHECK(leases_only_own_job(&k, 1, &page, &hit, &other) == 0 && !strcmp(other.owner.client, "queue"));
+    }
 }
 
 /* ---- waiting ---- */
@@ -399,6 +454,12 @@ static void test_json(void) {
     setup();
     n = leases_call(DEV_A, take, strlen(take), out, sizeof out);
     CHECK(n > 0 && strstr(out, "\"got\":true") && strstr(out, "\"id\":"));
+    {
+        /* no "ttl": the default 90 s, and "until" says so (it said "now") */
+        char want[48];
+        snprintf(want, sizeof want, "\"until\":%llu", (unsigned long long)(fake_wall() + LEASE_TTL_DEFAULT_S * 1000u));
+        CHECK(strstr(out, want) != NULL);
+    }
     fixture("lease_take_got", out);
     n = leases_call(DEV_B, take, strlen(take), out, sizeof out);
     CHECK(n > 0 && strstr(out, "\"got\":false") && strstr(out, "\"token\":\"install_busy\"") &&
@@ -567,6 +628,16 @@ static void test_guard(void) {
     CHECK(rpc_delete(KEY_A, "/mnt/usb0/PKGS", cause) == (int)AVA1_ERR_BUSY); /* exFAT folds case */
     CHECK(strstr(cause, "path_reading: This PS5") == cause);
     CHECK(rpc_delete(PAGE, "/mnt/usb0/pkgs/game.pkg", cause) == (int)AVA1_ERR_BUSY); /* the page too */
+    /* an install whose path no lease can name (a share URL, a relative path): the install slot and
+     * the title still count (a bad path key used to switch the whole check off) */
+    {
+        const char *odd[1] = { "smb://nas/games/x.pkg" };
+        const char *rel[1] = { "games/x.pkg" };
+        CHECK(lease_guard_check(LEASE_OP_INSTALL, odd, 1, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "*", &hit, cause, sizeof cause, NULL, 0) == 1);
+        CHECK(lease_guard_check(LEASE_OP_INSTALL, rel, 1, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "*", &hit, cause, sizeof cause, NULL, 0) == 1);
+    }
     {
         lease_owner_t eng = owner("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "win1");
         lease_req_t mine = req("path:/data/organize", LEASE_CHANGE);
@@ -597,6 +668,7 @@ int main(void) {
     test_console_and_paths();
     test_full();
     test_implicit();
+    test_own_job();
     test_waiting();
     test_json();
     test_guard();

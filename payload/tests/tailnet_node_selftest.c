@@ -416,7 +416,7 @@ int main(void) {
         CHECK(strstr(out, "\"extra_ports\":{\"on\":true,\"all\":false,\"list\":\"2121,8084,744,2122-2130\",\"ftp\":false"));
         CHECK(file_has(sp, "\"extra_ports\":\"2121,8084,744,2122-2130\"") && file_has(sp, "\"all_ports\":false"));
         const char *bad[] = {"0",     "65536", "2130-2122", "21a",  "-5",   "5-",          "1-2-3",
-                             "9181",  "9187",  "1-1025",    "8,9,", "123456", "2121;2122"};
+                             "9181",  "9187",  "1-1025",    "8,9,", "123456", "2121;2122", "9180"};
         for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
             char body[128];
             snprintf(body, sizeof body, "{\"op\":\"ports\",\"extra_ports\":\"%s\"}", bad[i]);
@@ -424,7 +424,7 @@ int main(void) {
             int refused = n > 0 && strstr(out, "\"ok\":false");
             /* "8,9," is fine (a trailing comma) */
             CHECK(!strcmp(bad[i], "8,9,") ? !refused : refused);
-            if (!strcmp(bad[i], "9181")) CHECK(strstr(out, "reserved_port") != NULL);
+            if (!strcmp(bad[i], "9181") || !strcmp(bad[i], "9180")) CHECK(strstr(out, "reserved_port") != NULL);
             if (!strcmp(bad[i], "1-1025")) CHECK(strstr(out, "too_many_ports") != NULL);
         }
         CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"9100-9200\"}") > 0 && boolean("ok") == 1); /* a range around 9181: fine */

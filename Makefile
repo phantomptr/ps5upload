@@ -1061,6 +1061,7 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
 		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/leases.c \
+		$(PAYLOAD_DIR)/src/path_policy.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
@@ -1212,6 +1213,12 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
 	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-ftpfs-selftest $(PAYLOAD_DIR)/tests/ftpfs_selftest.c $(PAYLOAD_DIR)/smb/ftpfs.c \
+		$(PAYLOAD_DIR)/smb/ftp_parse.c $(PAYLOAD_DIR)/smb/nio.c $(PAYLOAD_DIR)/smb/smbd_path.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftpfs-selftest
 	@echo "Running HTTP/1.1 response reader self-test and fuzz loop (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-http1-selftest $(PAYLOAD_DIR)/tests/http1_selftest.c $(PAYLOAD_DIR)/src/http1.c
@@ -1377,7 +1384,7 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/ssh.c $(PAYLOAD_DIR)/smb/smbd_path.c \
 		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest
-	@echo "✓ SFTP: Ed25519/X25519 vectors, OpenSSH fingerprints, strict key exchange or AES-GCM only, no CBC/SHA-1/group1, both ciphers refuse a flipped bit, RSA and ed25519 keys sign; a hostile server (bad length, padding, tag, signature, downgrade, strict-kex break) is refused before any user data is sent"
+	@echo "✓ SFTP: Ed25519/X25519 vectors, OpenSSH fingerprints, strict key exchange or AES-GCM only, no CBC/SHA-1/group1, both ciphers refuse a flipped bit, RSA and ed25519 keys sign; a hostile server (bad length, padding, tag, signature, downgrade, strict-kex break) is refused before any user data is sent; a cancel ends a wait at once"
 	@echo "Running console page tasks self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-tasks-selftest \

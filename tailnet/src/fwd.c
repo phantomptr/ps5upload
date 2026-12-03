@@ -245,11 +245,17 @@ static void pasv_offer(tn_fwd *w, uint32_t rip, uint16_t port, int64_t now)
 	w->pasv[slot].until = now + TN_FTP_PASV_MS;
 }
 
-static void pasv_take(tn_fwd *w, uint32_t rip, uint16_t port)
+/* Uses up the offer of `port` to this peer: 1 when there was one (the connection is that
+ * transfer's data connection, whatever else lets the port in). */
+static int pasv_take(tn_fwd *w, uint32_t rip, uint16_t port)
 {
+	int had = 0;
 	for (int i = 0; i < PASV_MAX; i++)
-		if (w->pasv[i].rip == rip && w->pasv[i].port == port)
+		if (w->pasv[i].rip == rip && w->pasv[i].port == port) {
+			had |= w->pasv[i].until != 0;
 			w->pasv[i].until = 0;
+		}
+	return had;
 }
 
 /* "a,b,c,d,p1,p2": six numbers 0-255 from s (n bytes); *end just past the last. */
@@ -619,8 +625,10 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 		pcb->keep_intvl = EXTRA_KEEP_INTVL_MS;
 		pcb->keep_cnt = EXTRA_KEEP_CNT;
 		k->ftp = w->c->extra.ftp_port && k->port == w->c->extra.ftp_port;
-		k->data = !extra_port_on(w->c, k->port);
-		pasv_take(w, rip, k->port); /* a passive port is good for one connection */
+		/* a passive port is good for one connection; one that was offered is a data connection
+		 * even when the port is also on by itself (listed, or "All TCP ports"): the control
+		 * connection stays while it moves bytes */
+		k->data = pasv_take(w, rip, k->port) || !extra_port_on(w->c, k->port);
 		w->c->extra_total++;
 	}
 	conn_attach(k, pcb);

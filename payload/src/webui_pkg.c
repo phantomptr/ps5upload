@@ -518,8 +518,15 @@ static int daemon_hello(char *reply, size_t cap) {
     return pkg_version_older(ver, webui_installer_version) ? 2 : 1;
 }
 
-/* The daemon up and current: 0, or -1 with *cause. Sends the embedded one when needed. */
-static int ensure_daemon(const char **cause) {
+/* installer.ensure (leases.h, G10): the helper is the one owner of the daemon. One ensure at a time
+ * (an install's own ensure too: two at once both sent the daemon to the loader); a daemon that refuses
+ * to stop because it serves an install is kept (an older version included), and the next ensure
+ * upgrades it. */
+static pthread_mutex_t g_ensure_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* The daemon up and current: 0, or -1 with *cause. Sends the embedded one when needed. Caller holds
+ * g_ensure_mu. */
+static int ensure_daemon_locked(const char **cause) {
     char *reply = malloc(REPLY_MAX);
     long long until;
     int h;
@@ -569,10 +576,30 @@ static int ensure_daemon(const char **cause) {
     return -1;
 }
 
-/* installer.ensure (leases.h, G10): the helper is the one owner of the daemon. One ensure at a time;
- * a daemon that refuses to stop because it serves an install is kept (an older version included),
- * and the next ensure upgrades it. */
-static pthread_mutex_t g_ensure_mu = PTHREAD_MUTEX_INITIALIZER;
+static int ensure_daemon(const char **cause) {
+    int rc;
+    pthread_mutex_lock(&g_ensure_mu);
+    rc = ensure_daemon_locked(cause);
+    pthread_mutex_unlock(&g_ensure_mu);
+    return rc;
+}
+
+/* Someone installs now (the page, or a surface holding the install slot): an older daemon, which
+ * cannot say it is busy, must not be stopped under them. */
+static int install_running(void) {
+    lease_hit_t hit;
+    if (webui_pkg_installing()) return 1;
+    return lease_guard_check(LEASE_OP_INSTALL, NULL, 0, "", LEASE_DEVICE_CONSOLE, "installer.ensure", &hit, NULL, 0, NULL,
+                             0);
+}
+
+/* A daemon's version or state word, for the JSON reply: plain characters only. */
+static void plain_word(char *s) {
+    for (; *s; s++)
+        if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
+              *s == '-' || *s == '_'))
+            *s = '_';
+}
 
 int webui_pkg_installer_ensure_json(char *out, size_t cap) {
     char *reply = malloc(REPLY_MAX), ver[32] = "", state[32] = "";
@@ -582,7 +609,11 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap) {
     if (!reply) return snprintf(out, cap, "{\"ok\":false,\"err\":\"out_of_memory\"}");
     pthread_mutex_lock(&g_ensure_mu);
     h = daemon_hello(reply, REPLY_MAX);
-    if (h == 2) {
+    if (h == 2 && install_running()) {
+        listening = 1;
+        reason = "upgrade_skipped_serving";
+        h = 1;
+    } else if (h == 2) {
         char stop[256];
         if (daemon_talk("{\"op\":\"stop\"}", stop, sizeof stop, 5) == 0 && !reply_ok(stop) && strstr(stop, "\"busy\"")) {
             listening = 1;
@@ -591,7 +622,7 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap) {
         }
     }
     if (h == 1) listening = 1;
-    else if (ensure_daemon(&cause) == 0) {
+    else if (ensure_daemon_locked(&cause) == 0) {
         listening = 1;
         sent = 1;
     } else {
@@ -600,6 +631,8 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap) {
     if (listening && daemon_talk("{\"op\":\"hello\"}", reply, REPLY_MAX, 5) == 0) {
         (void)webui_json_str(reply, strlen(reply), "version", ver, sizeof ver);
         (void)webui_json_str(reply, strlen(reply), "state", state, sizeof state);
+        plain_word(ver);
+        plain_word(state);
     }
     pthread_mutex_unlock(&g_ensure_mu);
     free(reply);

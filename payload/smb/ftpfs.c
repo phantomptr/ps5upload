@@ -246,6 +246,14 @@ static int sess_open(ftp_t *f, ftp_sess_t **out, char *detail, size_t dcap, rfs_
             if (detail) snprintf(detail, dcap, "the server does not offer FTPS (AUTH TLS): %.120s", s->last);
             goto fail;
         }
+        /* Bytes already read past the 234 came in the clear: read after the handshake they would
+         * pass for replies over TLS (anyone on the path could add "257 /their/folder"). A real
+         * server sends nothing until the client's handshake. */
+        if (s->pos != s->end) {
+            rc = XE_TLS;
+            if (detail) snprintf(detail, dcap, "the server sent more after agreeing to FTPS (AUTH TLS)");
+            goto fail;
+        }
         rc = nio_tls(s->ctl, f->c.host, f->c.host_key, NULL, cert);
         if (rc != 0) goto fail;
     }
@@ -359,23 +367,30 @@ static int sess_take(ftp_t *f, const void *owner, uint64_t at, int want, ftp_ses
         }
         if (f->n < f->limit) {
             ftp_sess_t *s = NULL;
-            int slot = f->n++;
-            f->s[slot] = NULL;
+            /* A NULL entry is a reservation. Its index is not kept across the unlock: a reconnect or
+             * another taker may compact the array meanwhile, and writing back by the old index
+             * overwrote a live session (or landed past n). Reservations are all alike, so the
+             * first NULL is ours to fill or to give back. */
+            f->s[f->n++] = NULL;
             pthread_mutex_unlock(&f->mu);
             rc = sess_open(f, &s, NULL, 0, NULL);
             pthread_mutex_lock(&f->mu);
+            for (i = 0; i < f->n && f->s[i]; i++) {
+            }
             if (rc == 0) {
                 s->busy = 1;
                 s->gen = f->gen;
                 s->used = ++f->tick;
-                f->s[slot] = s;
+                if (i < f->n) f->s[i] = s;
                 pthread_mutex_unlock(&f->mu);
                 *out = s;
                 return 0;
             }
             /* give the slot back (compact) */
-            for (i = slot; i + 1 < f->n; i++) f->s[i] = f->s[i + 1];
-            f->n--;
+            if (i < f->n) {
+                for (; i + 1 < f->n; i++) f->s[i] = f->s[i + 1];
+                f->n--;
+            }
             if (rc == XE_BUSY && f->n > 0) {
                 /* the server allows us no more than we have: never ask again */
                 f->limit = f->n;

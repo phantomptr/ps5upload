@@ -29,6 +29,7 @@ typedef struct {
     char base[SMBP_PATH_MAX];
     int from_root;
     int timeout_s;
+    const volatile int *cancel; /* a job's cancel: ends every network wait early (ssh_opts_t) */
 } sftp_conn_t;
 
 /* Connect and fill `fs`. 0 or a negative xerr_t; `fp` gets the server's fingerprint when the key

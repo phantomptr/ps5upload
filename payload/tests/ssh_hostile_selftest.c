@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "monocypher.h"
@@ -32,6 +33,7 @@ enum {
     M_NO_STRICT_GCM,
     M_LOW_ORDER_POINT,
     M_ZERO_LEN_STRING,
+    M_STALL, /* says its version, then nothing: the client waits for a KEXINIT that never comes */
 };
 
 typedef struct {
@@ -135,6 +137,12 @@ static void *server(void *arg) {
     if (li && line[li - 1] == '\r') li--;
     line[li] = '\0';
 
+    if (s->mode == M_STALL) {
+        char c;
+        while (rd(s->fd, &c, 1) == 0) {
+        }
+        goto out;
+    }
     if (s->mode == M_BAD_LEN) {
         uint8_t b[8] = {0x7f, 0xff, 0xff, 0xff, 4, 0, 0, 0};
         wr(s->fd, b, sizeof b);
@@ -290,6 +298,56 @@ static int run(int mode, const char *pin_mode, int *auth_seen, char *cipher, siz
     return rc;
 }
 
+/* A job's cancel while the client waits on a silent server: the wait ends at once (well inside the
+ * 30 s timeout) with XE_CANCELLED, not after the timeout. */
+static volatile int g_cancel;
+
+static void *canceller(void *arg) {
+    (void)arg;
+    usleep(300 * 1000);
+    g_cancel = 1;
+    return NULL;
+}
+
+static long long ms_now(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static int run_cancel(long long *took_ms) {
+    int sv[2], rc;
+    srv_t s;
+    pthread_t th, ct;
+    ssh_opts_t o;
+    ssh_t *c = NULL;
+    char fp[SSH_FP_LEN], d[160];
+    long long t0;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -999;
+    memset(&s, 0, sizeof s);
+    s.fd = sv[1];
+    s.mode = M_STALL;
+    pthread_create(&th, NULL, server, &s);
+    memset(&o, 0, sizeof o);
+    o.host = "silent";
+    o.user = "alice";
+    o.password = "secret";
+    o.host_key = "";
+    o.timeout_s = 30;
+    o.test_fd = sv[0] + 1;
+    o.cancel = &g_cancel;
+    g_cancel = 0;
+    pthread_create(&ct, NULL, canceller, NULL);
+    t0 = ms_now();
+    rc = ssh_open(&c, &o, fp, d, sizeof d); /* closes sv[0] on failure: the server sees EOF */
+    *took_ms = ms_now() - t0;
+    if (rc == 0) ssh_close(c);
+    pthread_join(ct, NULL);
+    pthread_join(th, NULL);
+    close(sv[1]);
+    return rc;
+}
+
 int main(void) {
     int seen, rc;
     char ciph[64], d[160];
@@ -339,6 +397,13 @@ int main(void) {
 
     rc = run(M_LOW_ORDER_POINT, "pinned", &seen, ciph, sizeof ciph, d, sizeof d);
     CHECK(rc == XE_IO && !seen, "an all-zero key share refused (rc %d %s)", rc, d);
+
+    {
+        long long took = 0;
+        rc = run_cancel(&took);
+        CHECK(rc == XE_CANCELLED && took < 5000, "a cancel ends a wait on a silent server at once (rc %d, %lld ms)", rc,
+              took);
+    }
 
     if (failures) {
         fprintf(stderr, "ssh_hostile_selftest: %d failure(s)\n", failures);

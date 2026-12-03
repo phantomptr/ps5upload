@@ -24,6 +24,11 @@ const char *cq_via(const cq_item_t *it) {
     return it->dest[0] ? "copy" : "";
 }
 
+int cq_own_stage(const char *path, const char *prefix) {
+    size_t pl = strlen(prefix);
+    return path && !strncmp(path, prefix, pl) && path[pl] && !strchr(path + pl, '/');
+}
+
 int cq_install_waits(const char *err) {
     /* The same game twice (title_busy: another surface installs or changes this title, leases.h)
      * is refused, not waited on. */

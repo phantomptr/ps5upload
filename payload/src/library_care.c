@@ -13,6 +13,7 @@
 
 #include "cross_device.h"
 #include "leases.h"
+#include "path_policy.h"
 
 #define LC_REMOVE_DEPTH 64
 
@@ -428,6 +429,16 @@ static int entry_item(const lc_ops_t *ops, const char *entry, char *name, size_t
     return rc;
 }
 
+/* The bytes put_esc writes for s. */
+static size_t esc_len(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        n += (c == '"' || c == '\\') ? 2 : c < 0x20 ? 6 : 1;
+    }
+    return n;
+}
+
 static void put_esc(char *out, size_t cap, size_t *at, const char *s) {
     for (; *s && *at + 8 < cap; s++) {
         unsigned char c = (unsigned char)*s;
@@ -462,7 +473,12 @@ int lc_trash_list_json(const lc_ops_t *ops, const char *const *drives, size_t nd
         for (i = 0; i < c.n; i++) {
             if (!id_ok(names[i]) || join(entry, sizeof entry, trash, names[i]) != 0) continue;
             if (read_info(ops, entry, inf) != 0 || entry_item(ops, entry, item, sizeof item) != 0) continue;
-            if (at + 3 * LC_PATH_MAX + 1200 >= cap) {
+            /* the entry's exact size (a name of control characters escapes to 6 bytes each): a fixed
+             * guess let a long escaped origin run past the end, and the next snprintf with
+             * cap - at wrapped round wrote past the buffer */
+            if (at + 256 + strlen(names[i]) + esc_len(drives[d]) + esc_len(item) + esc_len(inf->origin) + esc_len(inf->by) +
+                    esc_len(inf->title) >=
+                cap) {
                 free(names);
                 free(inf);
                 return -1;
@@ -542,8 +558,11 @@ int lc_trash_restore(const lc_ops_t *ops, const char *drive, const char *id, cha
         set_why(why, why_cap, "not_found");
         return -1;
     }
-    /* it goes back to the drive it came from, nowhere else */
-    if (lc_drive_of(inf->origin, d2, sizeof d2) != 0 || strcmp(d2, drive) != 0) {
+    /* it goes back to the drive it came from, nowhere else; the .info file is only as trustworthy as
+     * the folder it sits in (anyone who can write the drive can plant one), so the origin passes the
+     * same rule a path from the page does: never a protected folder, never "..". */
+    if (lc_drive_of(inf->origin, d2, sizeof d2) != 0 || strcmp(d2, drive) != 0 || !clean_path(inf->origin) ||
+        !path_care_ok(inf->origin)) {
         free(inf);
         set_why(why, why_cap, "not_found");
         return -1;
@@ -878,6 +897,40 @@ int lc_org_serialize(const lc_org_t *o, char *out, size_t cap) {
     return (int)at;
 }
 
+/* A journal read back from the drive is only as trustworthy as the drive (anyone who can write
+ * /data can plant one), so before an undo acts on it: the scope is a drive's root or one share, every
+ * move that may be acted on and every folder to remove lies inside it, and a console path passes
+ * the page's own rule (never a protected folder). A `why` is a plain token. */
+static int org_plan_ok(lc_org_t *o) {
+    int local = local_scope(o->scope);
+    size_t i;
+    if (local) {
+        /* a drive's root, as the page's preview requires (lc_drive_of of a path just below it) */
+        char below[LC_PATH_MAX + 2], d[LC_PATH_MAX];
+        if (!clean_path(o->scope) || snprintf(below, sizeof below, "%s/x", o->scope) >= (int)sizeof below ||
+            lc_drive_of(below, d, sizeof d) != 0 || strcmp(d, o->scope) != 0)
+            return 0;
+    } else if (strncmp(o->scope, "smb://", 6) != 0 || !o->scope[6] || strchr(o->scope + 6, '/')) {
+        return 0;
+    }
+    for (i = 0; i < o->n; i++) {
+        lc_move_t *m = &o->m[i];
+        char *w;
+        for (w = m->why; *w; w++)
+            if (!((*w >= 'a' && *w <= 'z') || *w == '_')) {
+                m->why[0] = '\0';
+                break;
+            }
+        if (m->state == 'S') continue; /* never acted on */
+        if (m->state != 'P' && m->state != 'D' && m->state != 'U') return 0;
+        if (!in_scope(o->scope, m->from) || !in_scope(o->scope, m->to)) return 0;
+        if (local && (!path_care_ok(m->from) || !path_care_ok(m->to))) return 0;
+    }
+    for (i = 0; i < o->ndirs; i++)
+        if (!in_scope(o->scope, o->dirs[i]) || (local && !path_care_ok(o->dirs[i]))) return 0;
+    return 1;
+}
+
 int lc_org_parse(const char *text, size_t n, lc_org_t *o) {
     char *buf = malloc(n + 1), *line, *save = NULL;
     int seen_head = 0;
@@ -908,7 +961,8 @@ int lc_org_parse(const char *text, size_t n, lc_org_t *o) {
         }
     }
     free(buf);
-    return seen_head && o->scope[0] ? 0 : -1;
+    if (!seen_head || !o->scope[0]) return -1;
+    return org_plan_ok(o) ? 0 : -1;
 }
 
 int lc_org_json(const lc_org_t *o, size_t max_moves, char *out, size_t cap) {

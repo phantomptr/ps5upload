@@ -184,28 +184,31 @@ static int parse_der_rsa(const uint8_t *der, size_t n, ssh_userkey_t *k, const c
     uint8_t nbuf[RSA_MAX_BYTES], ebuf[4];
     size_t nl;
     uint32_t e;
+    int rc = -1;
     br_skey_decoder_init(&dc);
     br_skey_decoder_push(&dc, der, n);
-    if (br_skey_decoder_last_error(&dc) != 0) return -1;
+    if (br_skey_decoder_last_error(&dc) != 0) goto out;
     if (br_skey_decoder_key_type(&dc) != BR_KEYTYPE_RSA) {
         *why = "key_type";
-        return -1;
+        goto out;
     }
     sk = br_skey_decoder_get_rsa(&dc);
     if (!sk || sk->n_bitlen < 2048 || sk->n_bitlen > 4096) {
         *why = "key_rsa_size";
-        return -1;
+        goto out;
     }
     nl = br_rsa_compute_modulus_get_default()(NULL, sk);
-    if (nl == 0 || nl > sizeof nbuf || br_rsa_compute_modulus_get_default()(nbuf, sk) != nl) return -1;
+    if (nl == 0 || nl > sizeof nbuf || br_rsa_compute_modulus_get_default()(nbuf, sk) != nl) goto out;
     e = br_rsa_compute_pubexp_get_default()(sk);
-    if (e == 0) return -1;
+    if (e == 0) goto out;
     ssh_put_u32(ebuf, e);
     if (rsa_store(k, sk->n_bitlen, sk->p, sk->plen, sk->q, sk->qlen, sk->dp, sk->dplen, sk->dq, sk->dqlen, sk->iq,
                   sk->iqlen) != 0)
-        return -1;
-    ssh_wipe(&dc, sizeof dc);
-    return rsa_pub_blob(k, nbuf, nl, ebuf, 4);
+        goto out;
+    rc = rsa_pub_blob(k, nbuf, nl, ebuf, 4);
+out:
+    ssh_wipe(&dc, sizeof dc); /* the decoder holds the private key: wiped on every way out */
+    return rc;
 }
 
 int ssh_userkey_parse(const char *text, size_t len, ssh_userkey_t *k, const char **why) {

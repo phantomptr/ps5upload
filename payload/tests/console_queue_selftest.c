@@ -318,7 +318,19 @@ static void test_extract(void) {
     CHECK((long)next_id() == b);
 }
 
+/* The clean-up unlinks only the queue's own staged copy: one name right in the staging folder. */
+static void test_own_stage(void) {
+    const char *pre = "/user/data/ps5upload/pkg_temp/queue-";
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-3-1700000000.pkg", pre) == 1);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-a/../../ava/identity", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-/x", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/other.pkg", pre) == 0);
+    CHECK(cq_own_stage("", pre) == 0);
+}
+
 int main(void) {
+    test_own_stage();
     test_replace();
     test_stream_and_waits();
     test_extract();
