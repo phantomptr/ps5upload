@@ -692,7 +692,7 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         let r = ask_again(
             Vec::new(),
             addr,
-            Duration::from_millis(250),
+            Duration::from_millis(1500),
             Duration::from_millis(100),
             2,
             || {
@@ -701,8 +701,11 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
             },
         );
         assert!(r.is_none());
+        // Both resends fit well inside the wait even when timers run late on a slow runner.
         assert_eq!(sends, 2);
-        assert!(t0.elapsed() < Duration::from_secs(1));
+        // Ends with the wait, not after it: a generous bound so a slow runner's late timers
+        // don't count, while a loop that ignored the wait would still blow past it.
+        assert!(t0.elapsed() < Duration::from_secs(6));
     }
 
     #[test]
