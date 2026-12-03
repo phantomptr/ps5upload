@@ -856,6 +856,57 @@ static void test_lane_only(void) {
     pthread_join(t2, NULL);
 }
 
+/* A lane's thread reads what the listener hands it the moment it starts. Until 13.0.23 the listener
+ * filled that in only after starting the thread, so a lane that dialed in could get a thread with no
+ * relay and no socket, and the listener then wrote into memory the thread had freed (ASan: a
+ * heap-use-after-free in lane_listener, 1 in 50 loaded runs). Many lanes dialing in at once, each
+ * saying hello and leaving, give the race many chances; ASan stops the test if it happens. */
+typedef struct {
+    const started_t *st;
+    int dials, acked;
+} dialer_t;
+
+static void *dialer_main(void *arg) {
+    dialer_t *d = arg;
+    for (int i = 0; i < d->dials; i++) {
+        uint8_t h[32], ack[8];
+        int fd = dial(d->st->lane_port);
+        if (fd < 0) continue;
+        memset(h, 0, sizeof h);
+        memcpy(h, "SRL1", 4);
+        srelay_put_le32(h + 4, 1);
+        memcpy(h + 8, d->st->token, 16);
+        if (!send_all(fd, h, sizeof h) && !recv_all(fd, ack, sizeof ack) && !memcmp(ack, "SRLA", 4)) d->acked++;
+        close(fd);
+    }
+    return NULL;
+}
+
+static void test_lane_dial_storm(void) {
+    const uint64_t size = 4 * 1024 * 1024;
+    started_t st;
+    dialer_t d[4];
+    pthread_t t[4];
+    char out[8192];
+    int acked = 0;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"policy\":\"lane\"", &st) == 0, "start");
+    for (int i = 0; i < 4; i++) {
+        d[i].st = &st;
+        d[i].dials = 150;
+        d[i].acked = 0;
+        pthread_create(&t[i], NULL, dialer_main, &d[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        pthread_join(t[i], NULL);
+        acked += d[i].acked;
+    }
+    CHECK(acked == 600, "every lane that dialed in was answered: %d of 600", acked);
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "lanes", "ever") >= 1, "lanes were taken: %s", out);
+    stop_relay(&st, out, sizeof out);
+}
+
 static void test_refusals(void) {
     char out[1024];
     started_t st;
@@ -912,6 +963,7 @@ int main(void) {
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},
             {"lane-only policy", test_lane_only},
+            {"many lanes dialing in at once", test_lane_dial_storm},
             {"refusals", test_refusals},
         };
         for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {

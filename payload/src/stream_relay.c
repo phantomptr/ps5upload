@@ -781,6 +781,11 @@ static void *lane_listener(void *arg) {
             (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         }
         a = malloc(sizeof *a);
+        if (a) {
+            /* filled in before the thread starts: it reads and frees `a` at once, without the lock */
+            a->r = r;
+            a->fd = fd;
+        }
         pthread_mutex_lock(&g_mu);
         if (!a || r->stopping || spawn(r, lane_thread, a) != 0) {
             pthread_mutex_unlock(&g_mu);
@@ -788,8 +793,6 @@ static void *lane_listener(void *arg) {
             close(fd);
             continue;
         }
-        a->r = r;
-        a->fd = fd;
         pthread_mutex_unlock(&g_mu);
     }
     put_ref(r);
