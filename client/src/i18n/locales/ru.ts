@@ -7902,6 +7902,7 @@ library_compressed_hint: "Для запуска сжатых образов ну
 "rp_touch_touchpad": "Сенсорная панель",
 "rp_touch_left_stick": "Левый стик",
 "rp_touch_right_stick": "Правый стик",
+"rp_touch_stick_click": "Дважды коснитесь и удерживайте, чтобы нажать {button}",
 "send_description2": "Устанавливайте пакеты на PS5 и копируйте на неё игры и файлы.",
 "send_choice_link_btn": "По ссылке",
 "send_choice_drive_btn": "На PS5 или USB",

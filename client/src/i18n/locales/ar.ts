@@ -7948,6 +7948,7 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "rp_touch_touchpad": "لوحة اللمس",
 "rp_touch_left_stick": "العصا اليسرى",
 "rp_touch_right_stick": "العصا اليمنى",
+"rp_touch_stick_click": "انقر مرتين مع الاستمرار للضغط على {button}",
 "send_description2": "ثبّت الحزم على PS5، وانسخ الألعاب والملفات إليه.",
 "send_choice_link_btn": "من رابط",
 "send_choice_drive_btn": "على PS5 أو USB",

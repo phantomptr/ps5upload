@@ -7967,6 +7967,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "rp_touch_touchpad": "タッチパッド",
 "rp_touch_left_stick": "左スティック",
 "rp_touch_right_stick": "右スティック",
+"rp_touch_stick_click": "ダブルタップして押し続けると {button} を押せます",
 "send_description2": "PS5 にパッケージをインストールし、ゲームやファイルをコピーします。",
 "send_choice_link_btn": "リンクから",
 "send_choice_drive_btn": "PS5 または USB 上",

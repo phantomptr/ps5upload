@@ -7908,6 +7908,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_touch_touchpad": "触摸板",
 "rp_touch_left_stick": "左摇杆",
 "rp_touch_right_stick": "右摇杆",
+"rp_touch_stick_click": "双击并按住以按下 {button}",
 "send_description2": "在 PS5 上安装软件包，并向其复制游戏和文件。",
 "send_choice_link_btn": "从链接",
 "send_choice_drive_btn": "PS5 或 USB 上",

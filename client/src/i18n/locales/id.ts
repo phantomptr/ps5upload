@@ -7957,6 +7957,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_touch_touchpad": "Touchpad",
 "rp_touch_left_stick": "Stik kiri",
 "rp_touch_right_stick": "Stik kanan",
+"rp_touch_stick_click": "Ketuk dua kali dan tahan untuk menekan {button}",
 "send_description2": "Instal paket di PS5, dan salin game serta file ke sana.",
 "send_choice_link_btn": "Dari tautan",
 "send_choice_drive_btn": "Di PS5 atau USB",

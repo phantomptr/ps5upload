@@ -7950,6 +7950,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_touch_touchpad": "Bàn di cảm ứng",
 "rp_touch_left_stick": "Cần trái",
 "rp_touch_right_stick": "Cần phải",
+"rp_touch_stick_click": "Chạm hai lần và giữ để nhấn {button}",
 "send_description2": "Cài gói lên PS5 và sao chép trò chơi, tệp vào máy.",
 "send_choice_link_btn": "Từ liên kết",
 "send_choice_drive_btn": "Trên PS5 hoặc USB",

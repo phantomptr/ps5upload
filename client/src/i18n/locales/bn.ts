@@ -7948,6 +7948,7 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "rp_touch_touchpad": "টাচপ্যাড",
 "rp_touch_left_stick": "বাম স্টিক",
 "rp_touch_right_stick": "ডান স্টিক",
+"rp_touch_stick_click": "{button} চাপতে দুবার ট্যাপ করে ধরে রাখুন",
 "send_description2": "PS5-এ প্যাকেজ ইনস্টল করুন, এবং গেম ও ফাইল কপি করুন।",
 "send_choice_link_btn": "লিংক থেকে",
 "send_choice_drive_btn": "PS5 বা USB-তে",

@@ -7962,6 +7962,7 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "rp_touch_touchpad": "टचपैड",
 "rp_touch_left_stick": "बायाँ स्टिक",
 "rp_touch_right_stick": "दायाँ स्टिक",
+"rp_touch_stick_click": "{button} दबाने के लिए दो बार टैप करके दबाए रखें",
 "send_description2": "PS5 पर पैकेज इंस्टॉल करें, और गेम व फ़ाइलें कॉपी करें।",
 "send_choice_link_btn": "लिंक से",
 "send_choice_drive_btn": "PS5 या USB पर",
