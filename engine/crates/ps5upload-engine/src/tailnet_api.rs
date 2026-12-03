@@ -663,7 +663,7 @@ fn check_blocking(addr: &str) -> Value {
 
 /// How long the check waits for each answer through the engine's own node: a first contact over
 /// a relay takes a few round trips through it.
-const CHECK_TAILNET_WAIT: Duration = Duration::from_secs(5);
+const CHECK_TAILNET_WAIT: Duration = Duration::from_secs(10);
 
 /// The built-in node's checks: nothing is asked of a console Tailscale does not have online; one
 /// that is online is asked on the helper's port and on Remote Play's discovery (`helper`, `rp`:

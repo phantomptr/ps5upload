@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 /// The port the console listens on. `ps5-wake`'s README says 987, but its own
 /// source defaults to 9302, and 9302 is the one that answers.
 pub const DDP_PORT: u16 = 9302;
+/// How long [`probe`] waits for an answer through Tailscale at least.
+pub const TAILNET_WAIT: Duration = Duration::from_secs(6);
 
 /// Protocol version string every request carries.
 pub const DDP_VERSION: &str = "00030010";
@@ -103,6 +105,10 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     // tailnet allow-list), which Remote Play's readiness check needs (`route`).
     let bare = host.split(':').next().unwrap_or(host);
     let routed = crate::route::dial(bare, DDP_PORT, true);
+    // Through Tailscale the question and its answer cross a relay that can take over a second
+    // each way from a phone on mobile data (#1055: the answer came in 1.8 s once, and the 2 s
+    // Remote Play's start waited ran out the other times).
+    let away_wait = timeout.max(TAILNET_WAIT);
     let addr = match routed {
         Some(a) => {
             crate::clog!(
@@ -116,7 +122,8 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
         None => resolve(host, DDP_PORT)?,
     };
     let t0 = std::time::Instant::now();
-    match probe_at(addr, timeout) {
+    let first_wait = if routed.is_some() { away_wait } else { timeout };
+    match probe_at(addr, first_wait) {
         Err(home) if routed.is_none() => {
             // No answer at home: the router looks again now (#1055: the phone had just left the
             // home Wi-Fi), and a console it now sends through Tailscale is asked there.
@@ -132,7 +139,7 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
                 "ddp: {bare}: no answer at home in {} ms; asking through Tailscale ({away})",
                 t0.elapsed().as_millis()
             );
-            probe_at(away, timeout).map_err(|e| {
+            probe_at(away, away_wait).map_err(|e| {
                 crate::clog!(
                     Info,
                     "rp",
@@ -141,6 +148,10 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
                 anyhow!("{home:#}; through Tailscale: {e:#}")
             })
         }
+        Err(e) if routed.is_some() => Err(anyhow!(
+            "through Tailscale, waited {} s: {e:#}",
+            first_wait.as_secs()
+        )),
         r => r,
     }
 }
@@ -595,6 +606,28 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         // A console the router has no other way to: the home error, as before.
         let e = probe("192.0.2.247", Duration::from_millis(300)).unwrap_err();
         assert!(!format!("{e:#}").contains("Tailscale"), "{e:#}");
+    }
+
+    /// #1055: through a relay from a phone on mobile data the answer took close to 2 s, and
+    /// Remote Play's start asked with a 2 s wait. Through Tailscale discovery waits
+    /// [`TAILNET_WAIT`] at least, whatever the caller's home-sized wait.
+    #[test]
+    fn discovery_through_tailscale_waits_for_a_slow_relay() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let away = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 512];
+            let (_, from) = console.recv_from(&mut b).unwrap();
+            // Slower than the caller's wait, well within the Tailscale one.
+            std::thread::sleep(Duration::from_millis(1200));
+            console
+                .send_to(b"HTTP/1.1 200 Ok\nhost-type:PS5\n", from)
+                .unwrap();
+        });
+        crate::route::tests::away_after_home_fails("192.0.2.244", away);
+        let st = probe("192.0.2.244", Duration::from_millis(300)).expect("a slow relay answers");
+        assert_eq!(st.code, 200);
+        t.join().unwrap();
     }
 
     /// #1055: after a failed connection the AVA1 pool asks DDP whether the console rests. A

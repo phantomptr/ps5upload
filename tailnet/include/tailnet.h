@@ -312,7 +312,13 @@ enum {
 void tn_set_net_policy(tn_ctx *ctx, int flags);
 /* Tests: go down as if a socket call of the data plane had failed with errno `raw`. */
 void tn_test_net_down(tn_ctx *ctx, int raw);
-/* Tests: the healthy time a first self-resume needs, in ms (0 = the default 30 s). */
+/* The healthy time a first self-resume needs, in ms (0 = the default 30 s); it still doubles
+ * with each suspend in a row, up to 5 min. The default suits a machine whose network went away
+ * (a PS5 going to rest, a laptop closing). A phone that only moved from Wi-Fi to mobile data has
+ * its new network at once: 30 s there was 30 s of nothing reaching the PS5 (#1055). Takes effect
+ * from the next suspend. Any thread. */
+void tn_set_resume_ms(tn_ctx *ctx, int ms);
+/* Tests: the same as tn_set_resume_ms. */
 void tn_test_resume_ms(tn_ctx *ctx, int ms);
 /* Free everything (calls tn_stop first). */
 void tn_destroy(tn_ctx *ctx);

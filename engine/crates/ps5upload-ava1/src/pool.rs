@@ -25,6 +25,34 @@ fn routed(addr: &str) -> String {
     ps5upload_core::route::dial_str(addr, crate::gen::DEFAULT_PORT)
 }
 
+/// The whole AVA1 handshake through Tailscale may take this long: the tunnel's own handshake,
+/// then TCP, then AVA1's, each a round trip through a relay that took 0.5 to 1.2 s from a phone
+/// on mobile data (#1055: handshakes finished in 7 to 8.5 s, and as many ran out at 10 s).
+pub const TAILNET_HANDSHAKE: Duration = Duration::from_secs(20);
+/// A session through Tailscale is dead after this long without a byte (12 s at home): a relay
+/// round trip of over a second makes the 2 s pings' answers late and bunched.
+pub const TAILNET_DEAD_AFTER: Duration = Duration::from_secs(20);
+
+/// The session timing for a handshake to `own` (the console's own "host:port") dialled at
+/// `dial`: longer through Tailscale, as it is at home otherwise (the console's USB adapter is
+/// the home network).
+fn timing_for(own: &str, dial: &str) -> Timing {
+    let host = ps5upload_core::events::console_host(own);
+    tailnet_timing(dial != own && ps5upload_core::route::via(&host).is_tailnet())
+}
+
+fn tailnet_timing(tailnet: bool) -> Timing {
+    let home = Timing::default();
+    if !tailnet {
+        return home;
+    }
+    Timing {
+        handshake: home.handshake.max(TAILNET_HANDSHAKE),
+        dead_after: home.dead_after.max(TAILNET_DEAD_AFTER),
+        ..home
+    }
+}
+
 pub fn ava1_addr(console: &str) -> String {
     format!("{}:{}", host_of(console), crate::gen::DEFAULT_PORT)
 }
@@ -916,7 +944,7 @@ impl Pool {
             me.clone(),
             self.peers.clone(),
             "ps5upload",
-            Timing::default(),
+            timing_for(&own, &dial),
         )
         .await;
         if dial == own && matches!(r, Err(Ava1Error::Io(_) | Ava1Error::Timeout)) {
@@ -938,7 +966,7 @@ impl Pool {
                         me,
                         self.peers.clone(),
                         "ps5upload",
-                        Timing::default(),
+                        timing_for(&own, &dial),
                     )
                     .await;
                 }
@@ -1462,6 +1490,30 @@ pub fn pool() -> &'static Pool {
             Pool::unavailable()
         }
     })
+}
+
+#[cfg(test)]
+mod tailnet_timing_tests {
+    use super::*;
+
+    /// #1055: through a relay from a phone on mobile data AVA1 handshakes took 7 to 8.5 s and as
+    /// many were cut off at 10 s. Through Tailscale the handshake and the silence a session
+    /// survives are longer; at home (and to the console's own address) they are as they were.
+    #[test]
+    fn a_handshake_through_tailscale_gets_more_time() {
+        let home = Timing::default();
+        let t = tailnet_timing(true);
+        assert_eq!(t.handshake, TAILNET_HANDSHAKE);
+        assert!(t.handshake >= Duration::from_secs(20));
+        assert_eq!(t.dead_after, TAILNET_DEAD_AFTER);
+        assert_eq!(t.ping_every, home.ping_every);
+        let h = tailnet_timing(false);
+        assert_eq!(h.handshake, home.handshake);
+        assert_eq!(h.dead_after, home.dead_after);
+        // The console's own address is never the Tailscale way, whatever the router says.
+        let own = timing_for("192.0.2.31:9120", "192.0.2.31:9120");
+        assert_eq!(own.handshake, home.handshake);
+    }
 }
 
 #[cfg(test)]

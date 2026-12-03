@@ -130,6 +130,7 @@ mod ffi {
         pub fn tn_start(ctx: *mut Ctx) -> c_int;
         pub fn tn_pause(ctx: *mut Ctx);
         pub fn tn_resume(ctx: *mut Ctx);
+        pub fn tn_set_resume_ms(ctx: *mut Ctx, ms: c_int);
         pub fn tn_reauth(ctx: *mut Ctx) -> c_int;
         pub fn tn_destroy(ctx: *mut Ctx);
         pub fn tn_map(
@@ -486,6 +487,15 @@ impl Node {
 
     pub fn resume(&self) {
         unsafe { ffi::tn_resume(self.ctx) }
+    }
+
+    /// After the network went away (every socket closed), how long it must be healthy before
+    /// the node comes back by itself; doubled for each time in a row, up to 5 min. The node's
+    /// default is 30 s. From the next time on.
+    pub fn set_resume_after(&self, healthy: std::time::Duration) {
+        let ms = c_int::try_from(healthy.as_millis()).unwrap_or(c_int::MAX);
+        // SAFETY: ctx is valid until Drop.
+        unsafe { ffi::tn_set_resume_ms(self.ctx, ms) }
     }
 
     /// Renew the sign-in keeping this node (its address and name): a new login URL follows.

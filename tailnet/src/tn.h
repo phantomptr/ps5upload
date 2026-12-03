@@ -694,7 +694,7 @@ struct tn_ctx {
 	tn_atomic down_kind, down_errno, down_seq; /* the signal that did it (TN_NK_*, platform errno) */
 	tn_atomic pol_self_resume, pol_streak;     /* tn_set_net_policy */
 	tn_atomic route_ip;      /* the control address last dialed: the health probe's route check */
-	tn_atomic resume_base_ms;/* tests: TN_RESUME_BASE_MS */
+	tn_atomic resume_base_ms;/* tn_set_resume_ms; 0 = TN_RESUME_BASE_MS */
 	int64_t probe_ms;        /* last confirming probe (under mu): at most one a second */
 	int probe_res, probe_valid;
 	tn_susp susp;            /* control thread */

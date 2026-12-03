@@ -240,7 +240,8 @@ pub(crate) fn session_init_for_wake(
         );
         anyhow!("connecting for session init: {e}")
     })?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let wait = session_init_wait(host);
+    stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
     let req = format!(
@@ -267,7 +268,7 @@ pub(crate) fn session_init_for_wake(
             t0.elapsed().as_millis(),
             raw.len()
         );
-        anyhow!("reading session init reply: {e}")
+        session_init_silence(host, &e, wait)
     })?;
     if raw.is_empty() {
         // Info, not debug: how long the console took to close is the one thing about a held slot
@@ -311,6 +312,32 @@ pub(crate) fn session_init_for_wake(
 
 /// How long the console has to answer a session init.
 const SESSION_INIT_WAIT: Duration = Duration::from_secs(10);
+/// The same through Tailscale: the request and the answer each cross a relay that can take over
+/// a second each way from a phone on mobile data (#1055: the answer had not come after 10.5 s).
+const SESSION_INIT_WAIT_TAILNET: Duration = Duration::from_secs(25);
+
+/// How long `host` has to answer a session init the way the router sends it now.
+fn session_init_wait(host: &str) -> Duration {
+    crate::route::wait_for(host, SESSION_INIT_WAIT, SESSION_INIT_WAIT_TAILNET)
+}
+
+/// A session init whose reply did not come: said in plain words. A read timeout reached the
+/// screen as "reading session init reply: Try again (os error 11)" (#1055; os error 11 is
+/// Android's and Linux's EAGAIN, which is how a socket read timeout ends).
+fn session_init_silence(host: &str, e: &std::io::Error, wait: Duration) -> anyhow::Error {
+    if !crate::net::is_read_timeout(e) {
+        return anyhow!("reading session init reply: {e}");
+    }
+    let through = if crate::route::via(&crate::events::console_host(host)).is_tailnet() {
+        " through Tailscale"
+    } else {
+        ""
+    };
+    anyhow!(
+        "the PS5 did not answer the Remote Play request{through} within {} s",
+        wait.as_secs().max(1)
+    )
+}
 /// A session init answered slower than this is logged at info: the PS5 had work to do first
 /// (letting go of a session that just ended, or one a controller at the console took over).
 const SESSION_INIT_SLOW: Duration = Duration::from_millis(500);
@@ -367,12 +394,13 @@ fn session_init_at(
     // then (most likely seeing our FIN) treated the client as gone. That lasted until a
     // restart, while chiaki, which keeps its side open, got its nonce from the same console.
 
-    let raw = read_http_head(&mut stream, SESSION_INIT_WAIT).map_err(|(e, n)| {
+    let wait = session_init_wait(host);
+    let raw = read_http_head(&mut stream, wait).map_err(|(e, n)| {
         crate::core_debug!(
             "rp session init: {host}: reading the reply failed after {} ms ({n} bytes in): {e}",
             t0.elapsed().as_millis()
         );
-        anyhow!("reading session init reply: {e}")
+        session_init_silence(host, &e, wait)
     })?;
     let _ = stream.shutdown(Shutdown::Both);
     let took = t0.elapsed();
@@ -547,7 +575,12 @@ fn ctrl_connect(
                     break;
                 }
             }
-            Err(e) => return Err(anyhow!("reading ctrl reply: {e}")),
+            Err(e) => {
+                return Err(anyhow!(
+                    "reading ctrl reply: {}",
+                    crate::net::read_error_words(&e, Duration::from_secs(15))
+                ))
+            }
         }
     }
     if raw.is_empty() {
@@ -1320,6 +1353,42 @@ mod tests {
         let e = session_init_at("ps5.test", addr, &[1; KEY_SIZE]).unwrap_err();
         assert!(format!("{e:#}").contains(SESSION_INIT_CLOSED), "{e:#}");
         t.join().unwrap();
+    }
+
+    /// #1055: through Tailscale the reply had not come after 10.5 s and the start ended with
+    /// "reading session init reply: Try again (os error 11)". The wait is longer there, and a
+    /// reply that never comes is said in plain words.
+    #[test]
+    fn a_session_init_with_no_reply_says_so_in_plain_words() {
+        crate::route::install(std::sync::Arc::new(crate::route::tests::Fake));
+        // 192.0.2.250 is reached through Tailscale (relayed) by the test router.
+        assert_eq!(session_init_wait("192.0.2.250"), SESSION_INIT_WAIT_TAILNET);
+        assert_eq!(session_init_wait("192.0.2.251"), SESSION_INIT_WAIT);
+        let eagain = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.250", &eagain, SESSION_INIT_WAIT_TAILNET)
+        );
+        assert_eq!(
+            m,
+            "the PS5 did not answer the Remote Play request through Tailscale within 25 s"
+        );
+        assert!(!m.contains("os error"), "{m}");
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.251", &eagain, SESSION_INIT_WAIT)
+        );
+        assert_eq!(
+            m,
+            "the PS5 did not answer the Remote Play request within 10 s"
+        );
+        // Anything else keeps what the network said.
+        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.251", &reset, SESSION_INIT_WAIT)
+        );
+        assert!(m.starts_with("reading session init reply: "), "{m}");
     }
 
     #[test]
