@@ -40,7 +40,9 @@
 //!   through it is cut and goes on over the console's own network), or a receive tuning op:
 //!   `mtu_16k` / `mtu_9000` (large packets at 16K on the RTL8157 and RTL8159), `rx_classic` /
 //!   `rx_pipelined` (the receive path as up to 13.0.19, or the new default), `rx_kib_0` /
-//!   `rx_kib_64` / `rx_kib_96` / `rx_kib_128` (the receive transfer size; 0 the adapter's own),
+//!   `rx_kib_48` / `rx_kib_64` / `rx_kib_96` / `rx_kib_128` (the receive transfer size; 0
+//!   automatic: 128 KiB on the RTL8157/8159, 48 the old size), `rx_deep` / `rx_normal`
+//!   ("Maximum speed": more receive buffers, 16 transfers waiting),
 //!   each kept on the console and starting the adapter again. Answers the same as the GET.
 //!   Needs an explicit `addr`.
 //!

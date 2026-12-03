@@ -1595,7 +1595,7 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest $(PAYLOAD_DIR)/tests/usbnet_vendor_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/vendor.c $(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest
-	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more; the pipelined receive keeps transfers waiting while lwIP works, in order; larger transfers from the same pool, and back to 48 KiB if refused (#986)"
+	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more; the pipelined receive keeps transfers waiting while lwIP works, in order; larger transfers from the same pool, and back to 48 KiB if refused; automatic 128 KiB on the RTL8157/8159; Maximum speed with 32 buffers and 16 waiting, back to the usual ones if refused (#986)"
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
@@ -1613,7 +1613,8 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest pool
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest huge
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest huge16
-	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served), large frames in one buffer each, and 16K (a 9014 computer still at 8960)"
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest hugedrop
+	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served), large frames in one buffer each, and 16K (a 9014 computer still at 8960; 16K frames a switch drops: back to 9000 for the session)"
 	@echo "Running save param.sfo self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-sfo-selftest \

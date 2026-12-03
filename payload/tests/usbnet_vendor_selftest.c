@@ -498,8 +498,53 @@ static void test_larger(void) {
     vnd_set_rx(0, VND_RX_PIPELINED);
 }
 
+/* #986: the automatic size (128 KiB on the RTL8157/8159), and "Maximum speed": 32 buffers of 128 KiB
+ * of their own with 16 waiting, back to the usual ones by itself. */
+static void test_auto_and_deep(void) {
+    printf("automatic transfer size and maximum speed\n");
+    check(vnd_auto_rx_kib(RTL_8159, 0, 0, 0) == 128 && vnd_auto_rx_kib(RTL_8157, 0, 0, 0) == 128 &&
+              vnd_auto_rx_kib(RTL_8156B, 0, 0, 0) == 0,
+          "automatic: 128 KiB on the RTL8157 and RTL8159, the chip's own on the RTL8156B");
+    check(vnd_auto_rx_kib(RTL_8159, 64, 0, 0) == 64 && vnd_auto_rx_kib(RTL_8159, 48, 0, 0) == 0 &&
+              vnd_auto_rx_kib(RTL_8157, 96, 0, 1) == 96,
+          "a size chosen by hand is kept; 48 KiB is the chip's own, exactly as before");
+    check(vnd_auto_rx_kib(RTL_8159, 128, 1, 1) == 0 && vnd_auto_rx_kib(RTL_8156B, 0, 0, 1) == 128,
+          "the previous method always the chip's own; maximum speed with 128 KiB");
+
+    vnd_set_rx_deep(1);
+    check(open_mode(128, VND_RX_PIPELINED, VND_RX_DEEP_DEPTH) == 0 && vnd_rx_deep() && vnd_rx_kib() == 128 &&
+              vnd_rx_buffers() == 32 && g_opens == VND_RX_DEEP_DEPTH && vnd_rx_serving_depth() == VND_RX_DEEP_DEPTH &&
+              !vnd_rx_why()[0],
+          "maximum speed: 32 buffers of 128 KiB, 16 transfers opened");
+    check(wait_pending(VND_RX_DEEP_DEPTH, 1) && g_perf.rx_depth == VND_RX_DEEP_DEPTH, "sixteen waiting for the chip");
+    (void)complete_one(1);
+    (void)complete_one(2);
+    settle();
+    check(in_order(2), "frames through it, in order");
+    vnd_close();
+
+    reset(VND_MAX_RX);
+    g_max_rx = 64 * 1024; /* a console that gives no more than 64 KiB */
+    {
+        static const struct vnd_hooks hooks = {note_frames};
+        vnd_set_rx(128, VND_RX_PIPELINED);
+        check(vnd_open(3, RTL_8159, 1, 2, &hooks) == 0 && !vnd_rx_deep() && vnd_rx_kib() == 48 && vnd_rx_buffers() == 32 &&
+                  vnd_rx_serving_depth() == VND_RX_SERVING && vnd_rx_why()[0] &&
+                  said("maximum speed: 16 receive transfers of 128 KiB refused") == 1,
+              "maximum speed refused: the usual buffers, then 48 KiB as before, said");
+        vnd_close();
+    }
+    g_max_rx = 0;
+    check(open_mode(128, VND_RX_CLASSIC, VND_RX_SERVING) == 0 && !vnd_rx_deep() && vnd_rx_buffers() == 12,
+          "the previous method never uses it");
+    vnd_close();
+    vnd_set_rx_deep(0);
+    vnd_set_rx(0, VND_RX_PIPELINED);
+}
+
 int main(void) {
     test_pool();
+    test_auto_and_deep();
     test_pipelined();
     test_classic();
     test_larger();

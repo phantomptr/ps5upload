@@ -50,6 +50,9 @@ class RoomsNet
         char detail_key[72] = {}; // the room id, or addr:port for a nearby game
         rooms::Preview preview;
         int measured_ms = -1; // a real round trip (a direct way), -1 none
+        // Home's "N public rooms open now" (rooms::open_count): -1 not known (not asked yet, the
+        // hub not reached, or rooms off), so nothing is shown.
+        int open_now = -1;
     };
 
     void init(const char *hub_ws_url) noexcept;
@@ -82,6 +85,16 @@ class RoomsNet
         return st == State::ok && pages <= 1 && next_auto != 0 && now >= next_auto && now >= next_ok;
     }
     void more() noexcept;
+    // Home is up: its count of public rooms open now is asked for when it is due (at most every
+    // rooms::kOpenCountS seconds). Off: not asked, and the Join list's refresh by itself runs only
+    // while the list is up.
+    void set_home(bool on) noexcept;
+    // Is home's count due? Only on home, at most every rooms::kOpenCountS seconds (`next_count`),
+    // never before the hub's own wait for the list (a 429's Retry-After: `next_ok`).
+    static bool count_due(bool home, std::uint64_t now, std::uint64_t next_count, std::uint64_t next_ok) noexcept
+    {
+        return home && now >= next_count && now >= next_ok;
+    }
     // The friends' lobbies to look up (Play again passes that carry one); asked at the hub's pace.
     void set_friends(const char *const *lobbies, const char *const *names, int n) noexcept;
     // Details for a card (the preview, and a round trip on a direct way: a nearby game).
@@ -102,6 +115,9 @@ class RoomsNet
     void main() noexcept;
     bool wait_turn(std::uint64_t &next_ok) noexcept;
     void fetch_list(bool more, bool quiet = false) noexcept;
+    void fetch_count() noexcept;
+    // the count from a list of the default query (the Join list's or home's own ask)
+    void note_count(const rooms::List &l, bool ok, int status) noexcept;
     void fetch_friends() noexcept;
     void fetch_details() noexcept;
     int hub_get(const char *path, std::uint64_t &next_ok, int *status) noexcept;
@@ -130,5 +146,8 @@ class RoomsNet
     // the list asked again by itself (rooms::kRefreshS), and how many pages it holds
     std::uint64_t next_auto_ = 0;
     int pages_ = 0;
+    // home's count (set_home), and when it may be asked again
+    bool home_ = false;
+    std::uint64_t next_count_ = 0;
 };
 } // namespace play

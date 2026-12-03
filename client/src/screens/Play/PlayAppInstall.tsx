@@ -12,6 +12,7 @@ import {
   playAppStatusText,
   type PlayAppResult,
   type PlayAppStatus,
+  updatePlayAppFromPkg,
 } from "./playAppInstallState";
 
 /** How often the card looks again while it shows (the app opened or closed on the PS5). */
@@ -83,9 +84,12 @@ export function PlayAppInstall({ host, bare = false }: { host: string | null; ba
     }
     setBusy("install");
     setNote(null);
-    const r = await pkgLibraryStore(host)
-      .getState()
-      .installUrl(url, host, { mode: "stream", displayName: `PS5Upload Play ${version}` });
+    const store = pkgLibraryStore(host).getState();
+    const r = await updatePlayAppFromPkg(
+      (link, opts) => store.installUrl(link, host, opts),
+      url,
+      `PS5Upload Play ${version}`,
+    );
     setBusy(null);
     setNote(
       r.ok

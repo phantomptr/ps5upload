@@ -17,6 +17,7 @@ import { SaveSyncPrompt } from "./screens/Saves/SaveSyncPrompt";
 import { useRosterStore } from "./state/roster";
 import { isTauriEnv } from "./lib/tauriEnv";
 import { isTvRoute, useTvMode } from "./state/tvMode";
+import { ROOMS_ROUTE } from "./layout/navItems";
 
 /**
  * Code-splitting strategy:
@@ -398,6 +399,8 @@ function AppRoutes({ location }: { location: Location }) {
         {/* Profile and Remote Play are one Accounts screen now. */}
         <Route path="/profile" element={<Navigate to="/accounts" replace />} />
         <Route path="/remote-play" element={<Navigate to="/play/setup" replace />} />
+        {/* Rooms (the sidebar's, and links): Play on its Rooms tab. */}
+        <Route path="/rooms" element={<Navigate to={ROOMS_ROUTE} replace />} />
         <Route
           path="/play"
           element={

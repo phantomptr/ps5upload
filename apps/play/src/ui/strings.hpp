@@ -11,6 +11,8 @@ namespace play::ui
     X(tagline, "Play together with friends, from the couch.")                                                   \
     X(home_join, "Join a friend's game")                                                                        \
     X(home_join_sub, "Rooms, games on this network, invites and codes")                                         \
+    X(home_open_one, "1 public room open now")                                                                  \
+    X(home_open_many, "%d public rooms open now")                                                               \
     X(home_host, "Host from this PS5")                                                                          \
     X(home_host_sub, "Your room: who's asking, who's playing, your invite")                           \
     X(home_settings, "Settings")                                                                                \

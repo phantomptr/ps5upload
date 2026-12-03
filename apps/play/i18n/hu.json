@@ -3,6 +3,8 @@
   "tagline": "Játssz a barátaiddal, kényelmesen a kanapéról.",
   "home_join": "Csatlakozás egy baráthoz",
   "home_join_sub": "Szobák, játékok ezen a hálózaton, meghívók és kódok",
+  "home_open_one": "Most 1 nyilvános szoba van nyitva",
+  "home_open_many": "Most %d nyilvános szoba van nyitva",
   "home_host": "Házigazdaként erről a PS5-ről",
   "home_host_sub": "A szobád: ki kér, ki játszik, a meghívód",
   "home_settings": "Beállítások",

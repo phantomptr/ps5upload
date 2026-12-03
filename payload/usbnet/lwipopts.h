@@ -90,9 +90,15 @@ extern unsigned char *usbn_net_heap;
  * hands a segment on, writes the MTU's limit into a larger (or zero) segment size option, so
  * lwIP never reads more than the interface can send: 1460 unless large packets are on, exactly
  * the old ceiling. */
-#define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) \
-    usbn_tcp_inpacket((unsigned char *)(hdr) + 20, (optlen), (opt1len), (opt2))
-int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2);
+/* `ahead` (#986, 16K packets' safety net, huge_watch.h): a segment of an open connection that
+ * starts past the next byte expected, so something before it went missing. A listening pcb is
+ * never ESTABLISHED, so its smaller struct is never read as a full one; tcp_input has put the
+ * header's sequence number in host order by then. */
+#define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p)                                       \
+    usbn_tcp_inpacket((pcb)->state == ESTABLISHED &&                                                    \
+                          (s32_t)((hdr)->seqno - ((struct tcp_pcb *)(pcb))->rcv_nxt) > 0,                \
+                      (unsigned char *)(hdr) + 20, (optlen), (opt1len), (opt2))
+int usbn_tcp_inpacket(int ahead, unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2);
 /* lwIP's default is four of TCP_MSS; kept at what that was with 1460. */
 #define TCP_WND_UPDATE_THRESHOLD (4 * 1460)
 #define LWIP_WND_SCALE 1

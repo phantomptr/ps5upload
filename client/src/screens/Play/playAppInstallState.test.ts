@@ -1,6 +1,56 @@
 import { describe, expect, it } from "vitest";
 
-import { playAppErrorText, playAppStatusText, readPlayAppStatus } from "./playAppInstallState";
+import {
+  playAppErrorText,
+  playAppStatusText,
+  readPlayAppStatus,
+  updatePlayAppFromPkg,
+  type PkgUpdateResult,
+} from "./playAppInstallState";
+
+const PKG = "https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg";
+
+function installer(answers: PkgUpdateResult[]) {
+  const calls: { url: string; mode: string; existing?: string }[] = [];
+  const fn = async (url: string, opts: { mode: string; existing?: string }) => {
+    calls.push({ url, mode: opts.mode, existing: opts.existing });
+    return answers.shift() ?? { ok: false, message: "no answer" };
+  };
+  return { fn, calls };
+}
+
+describe("updating PS5Upload Play from its package", () => {
+  it("streams the release's package through this computer", async () => {
+    const { fn, calls } = installer([{ ok: true }]);
+    const r = await updatePlayAppFromPkg(fn, PKG, "PS5Upload Play 13.0.21");
+    expect(r).toMatchObject({ ok: true, downloaded: false });
+    expect(calls).toEqual([{ url: PKG, mode: "stream", existing: undefined }]);
+  });
+
+  it("downloads the package and installs the file when the link install fails", async () => {
+    const { fn, calls } = installer([
+      { ok: false, message: "The PS5 refused the install (0x80431073)" },
+      { ok: true },
+    ]);
+    const r = await updatePlayAppFromPkg(fn, PKG, "PS5Upload Play 13.0.21");
+    expect(r).toMatchObject({ ok: true, downloaded: true });
+    expect(calls.map((c) => c.mode)).toEqual(["stream", "download"]);
+    expect(calls[1].existing).toBe("replace");
+  });
+
+  it("does not download when the PS5 cannot reach this computer at all", async () => {
+    const { fn, calls } = installer([{ ok: false, message: "unreachable", streamUnreachable: true }]);
+    const r = await updatePlayAppFromPkg(fn, PKG, "PS5Upload Play 13.0.21");
+    expect(r).toMatchObject({ ok: false, downloaded: false, message: "unreachable" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reports the download's failure when both fail", async () => {
+    const { fn } = installer([{ ok: false, message: "stream" }, { ok: false, message: "download failed" }]);
+    const r = await updatePlayAppFromPkg(fn, PKG, "PS5Upload Play 13.0.21");
+    expect(r).toMatchObject({ ok: false, downloaded: true, message: "download failed" });
+  });
+});
 
 const tr = (_key: string, _vars: Record<string, string | number> | undefined, fallback: string) => fallback;
 

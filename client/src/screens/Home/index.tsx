@@ -43,6 +43,7 @@ import { greetingPart } from "./greeting";
 import { initials, useGreetedUser } from "./consoleUser";
 import { hostOf, mgmtAddr } from "../../lib/addr";
 import { TvJoinCard } from "../Play/TvJoinCard";
+import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 import {
   evaluateOperationReadiness,
   helperNotConnected,
@@ -181,6 +182,8 @@ export default function HomeScreen() {
           <div className="@container min-w-0 space-y-6">
             {/* Play (10.0.0): first on Home. Hidden on request; nothing below needs it. */}
             <PlayCard />
+            {/* Rooms open now, a link to them (hidden when none, or the hub can't be reached). */}
+            <RoomsOpenLine testId="home-rooms-open" />
 
             {/* The main actions: six even tiles, each a plain glass card. */}
             <section

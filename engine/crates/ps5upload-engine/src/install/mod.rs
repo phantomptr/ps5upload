@@ -1287,6 +1287,64 @@ pub fn patch_check_version(category: &str, package_app_ver: Option<&str>) -> Opt
 /// must never be written off for a pause.
 pub const DELIVERY_STALL_MS: u64 = 5 * 60 * 1000;
 
+/// How long a stream install may go on with the console asking only again for parts of the
+/// package it already has, never for a new one, before it is judged stalled (#1060). A re-read
+/// is movement for [`DELIVERY_STALL_MS`], so a console stuck in a retry loop (measured: a PS5 Pro
+/// on 13.60 stopped taking new data at 94% and asked for the same 900 KiB again every 120 s)
+/// kept the install "running" for ever and held up everything queued after it. Three stall
+/// windows: a console that pauses and re-reads is given far longer than a silent one.
+pub const DELIVERY_NO_NEW_DATA_MS: u64 = 3 * DELIVERY_STALL_MS;
+
+/// Whether a console that keeps asking, but only for bytes it already has, is stuck: no new
+/// byte of the package for [`DELIVERY_NO_NEW_DATA_MS`] (`no_growth_ms` since the distinct-byte
+/// count last grew), and the package not complete.
+pub fn rereads_only_stall(covered: u64, total: u64, no_growth_ms: u64) -> bool {
+    total > 0 && covered < total && no_growth_ms >= DELIVERY_NO_NEW_DATA_MS
+}
+
+/// How close two stops of the same package must be to count as the same place: a range or two
+/// of the 18 MiB the PS5 asks for at a time.
+const SAME_STOP_SLACK: u64 = 64 << 20;
+
+/// Whether an earlier failed try in `history` (this console's, newest first) of the package
+/// `content_id` of `total` bytes stopped where this one did (`covered` distinct bytes). Only a
+/// stop past the header counts: every refused install stops there.
+pub fn stopped_there_before(
+    history: &[HistoryEntry],
+    content_id: &str,
+    total: u64,
+    covered: u64,
+) -> bool {
+    if content_id.is_empty() || covered <= space::HEADER_READ_MAX || covered >= total {
+        return false;
+    }
+    history.iter().any(|e| {
+        e.content_id == content_id
+            && e.metrics.total_bytes == total
+            && e.verdict == Some(status::Verdict::Failed)
+            && e.metrics.served_bytes.abs_diff(covered) <= SAME_STOP_SLACK
+    })
+}
+
+/// The engine's English account of a stream that stopped part way (#1060), for the log and an
+/// older app; the app words `status::Stopped` itself.
+pub fn stopped_hint(at: &status::Stopped) -> String {
+    let pct = at.covered.saturating_mul(100) / at.total.max(1);
+    let how = if at.rereading {
+        format!("the console stopped taking new data at {pct}% and only asked again for parts it already had")
+    } else {
+        format!(
+            "the console stopped asking for the package at {pct}% and has not asked for 5 minutes"
+        )
+    };
+    let why = if at.same_as_before {
+        "; an earlier try of this package stopped at the same place, which points at the package file rather than the connection: check it with Check the copy in Collection, or copy it again"
+    } else {
+        "; if it stops at the same place again, the package file is the likely cause"
+    };
+    format!("{how}{why}. This engine goes on serving it and the package was kept")
+}
+
 /// Where the console is in pulling the package after Sony accepted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryProgress {
@@ -1392,6 +1450,40 @@ pub struct InstallRequest {
     pub category: Option<String>,
     #[serde(default)]
     pub options: InstallOptions,
+    /// For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the
+    /// link and serves it to the console); `direct` or none, the console is given the link first.
+    /// It used to be dropped unread, so a request that asked to stream gave the console the link.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// A link asked for in `stream` mode goes through this engine, whatever `options` says.
+fn apply_link_mode(req: &mut InstallRequest) {
+    if matches!(req.source, Source::Url(_))
+        && req
+            .mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("stream"))
+    {
+        req.options.proxy_link = true;
+    }
+}
+
+/// Whether a refusal of a link the console was given to fetch itself is retried through this
+/// engine's proxy: the staged-route refusals, and a network error (it could not reach or speak to
+/// the link's server: an https release download answered 0x80431073 on FW 13.60).
+fn link_refusal_proxied(code: u32) -> bool {
+    STAGED_ROUTE_REFUSALS.contains(&code) || is_network_class(code)
+}
+
+/// What the user is told when this engine could not set up the stream of a link: when it could not
+/// read the package there, it says so, rather than the console being handed a link to nothing.
+fn link_serve_failure_message(e: &ServeFailure) -> String {
+    if e.reason == Some(FailReason::SourceGone) {
+        format!("Couldn't read the package from the link: {}", e.message)
+    } else {
+        e.message.clone()
+    }
 }
 
 /// Where the install history log lives: `<data>/install-history/`
@@ -1637,6 +1729,7 @@ async fn ended_by_stop(
 /// is: every wait goes through `unless_stopped` or checks the flag, and `ended_by_stop` follows.
 async fn run_install(state: PkgInstallStateHandle, job: String, mut req: InstallRequest) {
     let started = std::time::Instant::now();
+    apply_link_mode(&mut req);
     let tag = correlation_tag(&job);
     let ip = console_id(&req.ps5_addr);
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&req.ps5_addr);
@@ -2127,9 +2220,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 // refusal was the daemon's own call, fixed in 1.3.9). This
                 // engine's link proxy is the second try either way.
                 match &r {
-                    Ok(ic::InstallReply::Sony { code, .. })
-                        if STAGED_ROUTE_REFUSALS.contains(code) =>
-                    {
+                    Ok(ic::InstallReply::Sony { code, .. }) if link_refusal_proxied(*code) => {
                         if proxied {
                             crate::log_at!(
                                 Info,
@@ -2140,6 +2231,18 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                             crate::log_at!(Info, "install", 
                                 "{tag}: the console refused the link (0x{code:08X}); proxying it through this engine instead"
                             );
+                            // A network refusal stays with Sony's library for the life of the
+                            // daemon: the proxy's link would fail the same way (see recycle_daemon).
+                            if is_network_class(*code) {
+                                recycle_daemon(&ip).await;
+                                let (i, e) = (ip.clone(), elf.clone());
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let lock = crate::elfldr_guard::loader_lock(&i);
+                                    let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                    ic::ensure(&i, e.as_deref(), false)
+                                })
+                                .await;
+                            }
                         }
                         // As for the console's own copy above: this engine's proxy is no use to a
                         // console that cannot reach it.
@@ -2179,7 +2282,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                                 // failure is the answer, not a made-up refusal code.
                                 if proxied {
                                     serve_failure = e.reason;
-                                    (Err(e.message), None, was_short)
+                                    (Err(link_serve_failure_message(&e)), None, was_short)
                                 } else {
                                     (r, None, was_short)
                                 }
@@ -2476,6 +2579,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut last_served: u64 = 0;
     let mut last_covered: u64 = 0;
     let mut last_move = std::time::Instant::now();
+    // When a new byte of the package last went out (`covered` grew): re-reads move `last_move`
+    // but not this, so a console asking only again for what it has is seen (#1060).
+    let mut last_grow = std::time::Instant::now();
+    let mut stalled_rereading = false;
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
@@ -2529,6 +2636,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 last_served = last_served.max(served);
                 last_move = std::time::Instant::now();
             }
+            if covered > last_covered {
+                last_grow = std::time::Instant::now();
+            }
             last_covered = covered;
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
@@ -2558,6 +2668,19 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     DELIVERY_STALL_MS,
                 )
             };
+            if p == DeliveryProgress::Pending
+                && session_id.is_some()
+                && rereads_only_stall(covered, total, last_grow.elapsed().as_millis() as u64)
+            {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the PS5 has taken no new part of the package for {} s ({covered} of {total} bytes) and only asks again for parts it already has",
+                    last_grow.elapsed().as_secs()
+                );
+                stalled_rereading = true;
+                break DeliveryProgress::Stalled;
+            }
             if p != DeliveryProgress::Pending {
                 break p;
             }
@@ -2695,10 +2818,38 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 (true, Some(o)) => net_diag_for(&ip, o).await,
                 _ => None,
             };
+            // Where a stream stopped past the header (#1060), and whether it stopped there before.
+            let stopped = if plain_path_refusal.is_some() || never_reached || session_id.is_none() {
+                None
+            } else {
+                let (cid, total) = state
+                    .jobs
+                    .get(&job)
+                    .map(|s| (s.content_id.clone(), s.metrics.total_bytes))
+                    .unwrap_or_default();
+                if last_covered > space::HEADER_READ_MAX && last_covered < total {
+                    let addr = req.ps5_addr.clone();
+                    let before = tokio::task::spawn_blocking(move || {
+                        history::read_recent(&history_dir(), &addr, 50)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    Some(status::Stopped {
+                        covered: last_covered,
+                        total,
+                        rereading: stalled_rereading,
+                        same_as_before: stopped_there_before(&before, &cid, total, last_covered),
+                    })
+                } else {
+                    None
+                }
+            };
             let stall_hint = if let Some(code) = plain_path_refusal {
                 path_fallback_refused_hint(code)
             } else if never_reached {
                 stream_unreachable_hint(served_from.as_deref(), 0, stall_diag.as_ref())
+            } else if let Some(at) = &stopped {
+                stopped_hint(at)
             } else {
                 "the console has not asked for the package for 5 minutes; this engine goes on serving it, so a paused download can still resume, and the package was kept"
                 .into()
@@ -2713,6 +2864,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 });
                 s.hint = Some(stall_hint.clone());
                 s.net_diag = stall_diag.clone();
+                s.stopped = stopped;
                 s.shortened = shortened;
                 s.metrics.phase_ms.insert("deliver".into(), deliver_ms);
             });
@@ -3206,7 +3358,7 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
 }
 
 #[cfg(test)]
-mod certainly_a_game_tests {
+pub(crate) mod certainly_a_game_tests {
     #[test]
     fn only_a_known_game_category_is_a_game() {
         assert!(super::certainly_a_game("gd"));
@@ -3235,7 +3387,11 @@ mod certainly_a_game_tests {
         )
     }
 
-    fn ps5_pkg_with_id(content_type: u32, content_flags: u32, content_id: &str) -> Vec<u8> {
+    pub(crate) fn ps5_pkg_with_id(
+        content_type: u32,
+        content_flags: u32,
+        content_id: &str,
+    ) -> Vec<u8> {
         let base = 0x1000usize;
         let mut pkg = vec![0u8; base + 0x100];
         pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
@@ -3705,7 +3861,85 @@ mod tests {
             package_app_ver: None,
             category: None,
             options: InstallOptions::default(),
+            mode: None,
         }
+    }
+
+    /// The request from the PS5Upload Play update report: a release link in `stream` mode. The
+    /// mode was dropped unread, so the console was handed the https link to fetch itself and
+    /// refused it (0x80431073) without this engine ever serving a byte.
+    #[test]
+    fn a_link_in_stream_mode_goes_through_this_engine() {
+        let mut req: InstallRequest = serde_json::from_str(
+            r#"{"addr":"192.168.86.99","source":{"url":"https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg"},"mode":"stream","display_name":"PS5Upload Play 13.0.21"}"#,
+        )
+        .expect("parse");
+        assert!(!req.options.proxy_link);
+        apply_link_mode(&mut req);
+        assert!(req.options.proxy_link, "stream mode proxies the link");
+
+        let mut direct = bare_req(Source::Url("https://h/x.pkg".into()));
+        direct.mode = Some("direct".into());
+        apply_link_mode(&mut direct);
+        assert!(
+            !direct.options.proxy_link,
+            "direct mode gives the console the link"
+        );
+
+        // A mode means nothing for a file that already streams.
+        let mut file = bare_req(Source::HostFile("/tmp/x.pkg".into()));
+        file.mode = Some("stream".into());
+        apply_link_mode(&mut file);
+        assert!(!file.options.proxy_link);
+    }
+
+    /// A link the console could not fetch itself (a network error before it read a byte) is
+    /// retried through this engine, as the staged-route refusals already were.
+    #[test]
+    fn a_network_refusal_of_a_link_falls_back_to_this_engines_proxy() {
+        assert!(
+            link_refusal_proxied(0x8043_1073),
+            "the Play update's refusal"
+        );
+        assert!(link_refusal_proxied(0x8043_1084));
+        for code in STAGED_ROUTE_REFUSALS {
+            assert!(link_refusal_proxied(*code));
+        }
+        // A verdict on the package itself is not a reason to fetch it again.
+        assert!(!link_refusal_proxied(0x80A3_0010));
+        assert!(!link_refusal_proxied(0));
+    }
+
+    /// When this engine cannot read the package behind a link, the install ends saying so, and
+    /// the console is never handed a link: the session fails before any URL exists.
+    #[tokio::test]
+    async fn a_link_whose_package_cannot_be_read_fails_with_a_clear_message() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let url = format!("http://127.0.0.1:{port}/PS5Upload-Play.pkg");
+        let state = std::sync::Arc::new(crate::pkg_install::PkgInstallState::default());
+        let job = state.jobs.begin("10.0.0.9").unwrap();
+        let mut req = bare_req(Source::Url(url.clone()));
+        req.ps5_addr = "10.0.0.9".into();
+        req.options.proxy_link = true;
+        let failure = match serve_session_unless_stopped(&state, &job, &req, &url, None).await {
+            Ok((sid, purl)) => panic!("no session may be made: {sid} {purl}"),
+            Err(e) => e,
+        };
+        assert_eq!(failure.reason, Some(FailReason::SourceGone));
+        let message = link_serve_failure_message(&failure);
+        assert!(
+            message.starts_with("Couldn't read the package from the link: "),
+            "{message}"
+        );
+        assert!(state.sessions.lock().unwrap().is_empty(), "no session left");
+
+        let busy = ServeFailure {
+            reason: Some(FailReason::Busy),
+            message: "already running".into(),
+        };
+        assert_eq!(link_serve_failure_message(&busy), "already running");
     }
 
     #[test]
@@ -4446,6 +4680,123 @@ mod tests {
             DeliveryProgress::Pending
         );
         assert_eq!(delivery_progress(1, 10, t, t), DeliveryProgress::Stalled);
+    }
+
+    // #1060, from the reporter's log: 38,825,982,793 of 41,295,379,273 bytes, then only the same
+    // 896 KiB at 18.36 GB asked for again every 120 s. Each re-read reset the idle clock, so the
+    // install never ended and held up the queue.
+    const STUCK_COVERED: u64 = 38_825_982_793;
+    const STUCK_TOTAL: u64 = 41_295_379_273;
+
+    #[test]
+    fn a_console_asking_only_for_what_it_has_is_stalled_after_the_no_new_data_window() {
+        // Re-reads every 120 s: never idle for the plain window.
+        assert_eq!(
+            delivery_progress(STUCK_COVERED, STUCK_TOTAL, 120_000, DELIVERY_STALL_MS),
+            DeliveryProgress::Pending
+        );
+        const { assert!(DELIVERY_NO_NEW_DATA_MS > DELIVERY_STALL_MS) };
+        assert!(!rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS - 1
+        ));
+        assert!(rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS
+        ));
+        // A complete package, or one with no total yet, is never stalled this way.
+        assert!(!rereads_only_stall(STUCK_TOTAL, STUCK_TOTAL, u64::MAX));
+        assert!(!rereads_only_stall(0, 0, u64::MAX));
+    }
+
+    fn tried(content_id: &str, total: u64, served: u64, verdict: Verdict) -> HistoryEntry {
+        HistoryEntry {
+            job: "1796185933-1".into(),
+            at: 1_796_185_933,
+            source_kind: "host_file".into(),
+            content_id: content_id.into(),
+            title_id: None,
+            route: Some(Route::Stream),
+            verdict: Some(verdict),
+            code: 0,
+            metrics: status::Metrics {
+                total_bytes: total,
+                served_bytes: served,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_stop_where_an_earlier_try_of_the_same_package_stopped_is_recognised() {
+        let cid = "UP0102-PPSA27836_00-0000000000000001";
+        let earlier = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Failed)];
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // A range or so apart is the same place (PPSA22999 in the same report: 851,968 bytes).
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED + 851_968
+        ));
+        // Elsewhere in the package, another package, another file of it, or a try that worked.
+        assert!(!stopped_there_before(&earlier, cid, STUCK_TOTAL, 20 << 30));
+        assert!(!stopped_there_before(
+            &earlier,
+            "EP7579-PPSA17599_00-EXP33000000PS5EU",
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        assert!(!stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL + 1,
+            STUCK_COVERED
+        ));
+        let worked = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Installed)];
+        assert!(!stopped_there_before(
+            &worked,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // Every refused install stops after the header: that is no sign of the file.
+        let header = [tried(cid, STUCK_TOTAL, 300 << 20, Verdict::Failed)];
+        assert!(!stopped_there_before(&header, cid, STUCK_TOTAL, 300 << 20));
+        assert!(!stopped_there_before(&[], cid, STUCK_TOTAL, STUCK_COVERED));
+    }
+
+    #[test]
+    fn a_stop_part_way_is_worded_with_where_and_why() {
+        let at = status::Stopped {
+            covered: STUCK_COVERED,
+            total: STUCK_TOTAL,
+            rereading: true,
+            same_as_before: true,
+        };
+        let h = stopped_hint(&at);
+        assert!(h.contains("94%"), "{h}");
+        assert!(h.contains("only asked again"), "{h}");
+        assert!(h.contains("same place"), "{h}");
+        assert!(h.contains("Collection"), "{h}");
+        let first = stopped_hint(&status::Stopped {
+            rereading: false,
+            same_as_before: false,
+            ..at
+        });
+        assert!(first.contains("has not asked for 5 minutes"), "{first}");
+        assert!(
+            first.contains("if it stops at the same place again"),
+            "{first}"
+        );
+        assert!(!first.contains("Collection"), "{first}");
     }
 
     #[test]

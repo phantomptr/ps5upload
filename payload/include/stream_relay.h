@@ -16,8 +16,8 @@
  *    port on 127.0.0.1) a few times; each connection is a "lane". It authenticates with the token
  *    from `relay_start`, then answers the helper's chunk requests (binary frames, below).
  *  - The installer's ranges are served from a cache of SRELAY_CHUNK-sized chunks, bounded to
- *    cache_mb. A miss asks a lane; misses and read-ahead (prefetch past the highest chunk the
- *    installer asked for) keep several lanes busy at once.
+ *    cache_mb. A miss asks a lane; misses and read-ahead (prefetch past each chunk the
+ *    installer asks for, bounded in all) keep several lanes busy at once.
  *  - The lanes drop (a cable out, the adapter lost): with policy "fallback" (the default) the
  *    chunks the installer waits for are fetched from the engine's own URL over the console's own
  *    network until a lane is back; with policy "lane" the relay waits for the engine to dial again.
@@ -39,7 +39,8 @@
  *   request  helper→engine  "SRQ1" u32 id u64 offset u32 len u32 0 u64 0
  *   response engine→helper  "SRP1" u32 id u64 offset u32 len u32 status u64 0, then len bytes
  *            status 0: len == the request's len (less only at the package's end); else len is 0.
- * One request in flight per lane; the relay keeps several lanes busy.
+ * Up to SRELAY_LANE_PIPE requests in flight per lane, answered in order (#986: one at a time left
+ * the link idle for a round trip after every chunk); the relay keeps several lanes busy.
  *
  * Fallback fetches over the built-in port carry "X-PS5Upload-Relay: 1" so the engine does not
  * count them as the installer's progress.
@@ -58,6 +59,7 @@
 #define SRELAY_CACHE_MB_MAX 64u
 #define SRELAY_READAHEAD_DEFAULT 16u
 #define SRELAY_LANES_MAX 8
+#define SRELAY_LANE_PIPE 2 /* chunk requests a lane keeps unanswered */
 #define SRELAY_FALLBACK_CONNS 3
 #define SRELAY_HTTP_CONNS_MAX 16
 #define SRELAY_IDLE_S 3600

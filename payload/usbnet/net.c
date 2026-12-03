@@ -35,6 +35,8 @@ static struct net_counts g_counts; /* rx under the core lock; tx under it too (l
 static int g_large;
 static u16_t g_mtu = 1500;
 static size_t g_frame_max = MAX_FRAME, g_tx_frame_max = MAX_FRAME;
+/* 16K packets' safety net (huge_watch.h): fed under the core lock. */
+static struct huge_watch g_huge;
 
 /* The large-frame pool (net.h): buffers one frame long, each a custom pbuf that goes back to the
  * free list when lwIP frees it, from whichever thread (lwIP's own lock guards the list). */
@@ -56,6 +58,29 @@ void net_set_mtu(unsigned mtu, size_t tx_frame_max)
     g_mtu = (u16_t)(g_large ? mtu : 1500);
     g_frame_max = g_large ? (size_t)g_mtu + 14 : MAX_FRAME;
     g_tx_frame_max = tx_frame_max && tx_frame_max < g_frame_max ? tx_frame_max : g_frame_max;
+    huge_watch_arm(&g_huge, g_mtu > LARGE_MTU);
+}
+
+enum huge_verdict net_huge_verdict(void)
+{
+    enum huge_verdict v;
+
+    LOCK_TCPIP_CORE();
+    v = huge_watch_verdict(&g_huge);
+    UNLOCK_TCPIP_CORE();
+    return v;
+}
+
+void net_huge_fall_back(void)
+{
+    LOCK_TCPIP_CORE();
+    huge_watch_arm(&g_huge, 0);
+    /* New connections offer and accept 9000's segment size from now on; the receive side still
+     * takes a larger frame should one come, and connections already open keep what they agreed. */
+    g_mtu = LARGE_MTU;
+    if (g_tx_frame_max > LARGE_FRAME) g_tx_frame_max = LARGE_FRAME;
+    g_netif.mtu = LARGE_MTU;
+    UNLOCK_TCPIP_CORE();
 }
 
 void net_set_large(int on)
@@ -148,11 +173,12 @@ static int chip_vouches(const struct frame *f)
  * arriving TCP segment to what the MTU carries, in place, before lwIP reads it. The options are
  * walked as tcp_parseopt walks them (they may continue in a second buffer, `opt2`), and nothing
  * else in them is touched. Always lets the segment through. Called under the core lock. */
-int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2)
+int usbn_tcp_inpacket(int ahead, unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2)
 {
 #define OPT(i) (*((!opt2 || (i) < opt1len) ? &options[(i)] : &opt2[(i) - opt1len]))
     unsigned limit = (unsigned)g_tx_frame_max - 14 - 40, i = 0;
 
+    if (ahead) huge_watch_gap(&g_huge);
     while (i < optlen) {
         unsigned kind = OPT(i), length;
 
@@ -167,6 +193,7 @@ int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len,
 
             if (length != 4 || i + 2 > optlen) break;
             mss = (unsigned)OPT(i) << 8 | OPT(i + 1);
+            huge_watch_mss(&g_huge, mss);
             if (mss == 0 || mss > limit) {
                 OPT(i) = (unsigned char)(limit >> 8);
                 OPT(i + 1) = (unsigned char)limit;
@@ -270,6 +297,7 @@ void net_frames(const struct frame *frames, int count)
         }
         g_counts.rx_frames++;
         g_counts.rx_bytes += frames[i].len;
+        huge_watch_frame(&g_huge, frames[i].len);
         /* The frame is taken in right here, under the core lock, so the switch covers this frame
          * and no other. Checksums lwIP makes for what it sends are not touched. */
         vouched = g_large && chip_vouches(&frames[i]);

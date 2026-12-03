@@ -85,6 +85,17 @@ export function KbmModeSection({ running }: { running: boolean }) {
           `PS5 sees: mouse ${mark(on && status?.mouse)} keyboard ${mark(on && status?.keyboard)}`,
         )}
       </p>
+      {/* "mouse ✓" means the PS5 has the mouse (it says "Mouse connected"), not that the screen on
+          the TV reacts to it: the console's own menus have no pointer (tested on FW 13.60). */}
+      {mode !== "controller" && (
+        <p className="text-xs text-[var(--color-muted)]" data-testid="rp-kbm-menus">
+          {tr(
+            "rp_kbm_menus_no_mouse",
+            undefined,
+            "The PS5's menus don't use a mouse, so moving or clicking it there does nothing. The mouse works in games that support a mouse. Use the keyboard for the menus: the arrow keys, Enter and Esc.",
+          )}
+        </p>
+      )}
       <p className="text-xs text-[var(--color-muted)]">
         {title
           ? tr("rp_kbm_per_game", { title }, `Kept for ${title}.`)

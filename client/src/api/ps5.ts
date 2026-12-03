@@ -6850,6 +6850,14 @@ export async function hostNetAllowFirewall(profile: "public" | "private"): Promi
   await invoke("host_net_allow_firewall", { profile, confirm: true });
 }
 
+/** Where a stream install stopped part way (the engine's `install::status::Stopped`). */
+interface InstallStopped {
+  covered: number;
+  total: number;
+  rereading: boolean;
+  same_as_before: boolean;
+}
+
 export interface InstallStatus {
   job: string;
   ps5_addr: string;
@@ -6892,6 +6900,10 @@ export interface InstallStatus {
   reach?: ReachFail | null;
   /** On a running job: what it waits for before the PS5 has moved a byte. */
   waiting?: InstallWaiting | null;
+  /** With `reason: "stalled"` once the PS5 had more than the header (#1060): where it stopped,
+   *  whether it went on asking only for parts it already had, and whether an earlier try of the
+   *  same package stopped at the same place. Absent from an older engine. */
+  stopped?: InstallStopped | null;
   started_at: number;
   updated_at: number;
 }

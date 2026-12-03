@@ -7968,6 +7968,13 @@
           "content_id": {
             "type": "string"
           },
+          "mode": {
+            "description": "For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the\nlink and serves it to the console); `direct` or none, the console is given the link first.\nIt used to be dropped unread, so a request that asked to stream gave the console the link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "options": {
             "$ref": "#/components/schemas/InstallOptions"
           },
@@ -8197,6 +8204,17 @@
             "description": "Epoch seconds (the engine has no date crate and stamps time this way\neverywhere, e.g. session `created_at_unix`); the client formats it.",
             "minimum": 0,
             "type": "integer"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `FailReason::Stalled` once the console had more than the header: where it stopped\n(#1060)."
           },
           "title_id": {
             "type": [
@@ -17375,6 +17393,35 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Stopped": {
+        "description": "Where a stream install stopped (#1060), in facts: the app words it in the user's language.",
+        "properties": {
+          "covered": {
+            "description": "Distinct bytes of the package the console had received when it stopped taking new ones.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rereading": {
+            "description": "It went on asking, but only again for parts it already had: not quiet, stuck.",
+            "type": "boolean"
+          },
+          "same_as_before": {
+            "description": "An earlier try of the same package on this console stopped at the same place, which\npoints at the package file (or at something the console's installer refuses in it), not\nat the connection.",
+            "type": "boolean"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "covered",
+          "total",
+          "rereading",
+          "same_as_before"
+        ],
         "type": "object"
       },
       "StoreState": {

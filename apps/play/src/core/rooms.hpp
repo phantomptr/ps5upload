@@ -180,6 +180,16 @@ void private_counts(const List &l, int *rooms, int *players) noexcept;
 // else its many form (one %d). Returns the length written (0: did not fit).
 std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
                                const char *games, const char *players_one, const char *players_many) noexcept;
+// Home's "N public rooms open now" under "Join a friend's game": the rooms of the Join list's first
+// page (its default query: list_query(best, Filter{}, 0)) that this app can join. 0 for a list the
+// hub has switched off.
+int open_count(const List &l) noexcept;
+// That line: nothing (0, out "") when no room is open, the one form (no %d) at 1, else the many
+// form (one %d). Returns the length written.
+std::size_t open_line(char *out, std::size_t cap, int n, const char *one, const char *many) noexcept;
+// How often home asks the hub for that count again, at most (it asks when home is shown and it is
+// due, and while home stays up).
+constexpr int kOpenCountS = 60;
 // This locked card is the room of a friend already shown in full (its `lid`).
 bool friend_has(const Locked &l, const Card *friends, int n) noexcept;
 // Public cards only are sorted; the other groups keep their order (friends first, never paged away).

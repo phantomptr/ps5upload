@@ -147,6 +147,45 @@ fn status_json(
     }})
 }
 
+/// What one session got to the console, logged when it ends: a mouse that "does nothing" is then
+/// either reports that never left this computer (0 mouse reports), ones the console refused, or
+/// ones it took (the screen on the TV just doesn't use a mouse).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sent {
+    /// Reports the console took that moved the mouse, turned its wheel or changed its buttons.
+    pub(crate) mouse: u64,
+    /// Reports the console took that changed the keys or modifiers held.
+    pub(crate) keyboard: u64,
+    /// Reports the console answered with an error, or that never reached it.
+    pub(crate) refused: u64,
+    /// What was last taken (a report counts for the mouse or the keyboard only when it changes
+    /// something there, as the console applies it).
+    last: Report,
+}
+
+impl Sent {
+    fn taken(&mut self, batch: &[Report]) {
+        for r in batch {
+            if r.dx != 0
+                || r.dy != 0
+                || r.wheel != 0
+                || r.hwheel != 0
+                || r.buttons != self.last.buttons
+            {
+                self.mouse += 1;
+            }
+            if r.mods != self.last.mods || r.keys != self.last.keys {
+                self.keyboard += 1;
+            }
+            self.last = *r;
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.mouse + self.keyboard + self.refused > 0
+    }
+}
+
 /// One console's link: the state machine the thread drives (time passed in, for tests).
 pub(crate) struct LinkState<P: Port> {
     host: String,
@@ -169,6 +208,8 @@ pub(crate) struct LinkState<P: Port> {
     owned_at: Instant,
     /// Turned off: the devices are removed at this time unless it is turned on again.
     linger_until: Option<Instant>,
+    /// This session's reports so far (logged and reset when it ends).
+    sent: Sent,
 }
 
 impl<P: Port> LinkState<P> {
@@ -190,7 +231,14 @@ impl<P: Port> LinkState<P> {
             last_sent: None,
             owned_at: now,
             linger_until: None,
+            sent: Sent::default(),
         }
+    }
+
+    /// This session's reports so far.
+    #[cfg(test)]
+    pub(crate) fn sent(&self) -> Sent {
+        self.sent
     }
 
     fn tell(&mut self, reason: Option<&str>) {
@@ -213,6 +261,18 @@ impl<P: Port> LinkState<P> {
 
     /// Lets go of the helper's session (it lets go of every key and button) and forgets the owner.
     fn end(&mut self, reason: &'static str) {
+        if self.sent.any() || self.helper.open {
+            crate::log_info!(
+                "vinput: {} session ended ({reason}): the console took {} mouse and {} keyboard reports, {} refused or lost (mouse {}, keyboard {})",
+                self.host,
+                self.sent.mouse,
+                self.sent.keyboard,
+                self.sent.refused,
+                if self.helper.mouse { "on" } else { "off" },
+                if self.helper.keyboard { "on" } else { "off" },
+            );
+        }
+        self.sent = Sent::default();
         if self.helper.open || self.asked.is_some() {
             let _ = self.port.session(&self.host, SessionOp::Close, self.token);
         }
@@ -381,7 +441,12 @@ impl<P: Port> LinkState<P> {
         }
         if !self.pending.is_empty() {
             let batch = coalesce(self.pending.drain(..));
-            match self.port.report(&self.host, self.token, &batch) {
+            let answer = self.port.report(&self.host, self.token, &batch);
+            match &answer {
+                Ok(Some(a)) if a.ok => self.sent.taken(&batch),
+                _ => self.sent.refused += batch.len() as u64,
+            }
+            match answer {
                 Ok(Some(a)) if a.ok => {
                     self.helper_hb = now;
                     self.err = None;
@@ -1210,6 +1275,8 @@ mod tests {
         starting: Mutex<u32>,
         /// Heartbeats say the process is being started again.
         restarting: Mutex<bool>,
+        /// Reports are answered with an error.
+        refuse: Mutex<bool>,
     }
 
     impl Fake {
@@ -1276,6 +1343,13 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("report {}", vinput::to_hex(r)));
+            if *self.refuse.lock().unwrap() {
+                return Ok(Some(ReportAck {
+                    ok: false,
+                    applied: 0,
+                    err: Some("vinput_failed".into()),
+                }));
+            }
             Ok(Some(ReportAck {
                 ok: true,
                 applied: r.len() as u32,
@@ -1477,6 +1551,59 @@ mod tests {
         assert_eq!(port.log(), vec!["Heartbeat".to_string()]);
         l.tick(t1 + LINGER);
         assert_eq!(port.log(), vec!["Close".to_string()]);
+    }
+
+    #[test]
+    fn a_session_counts_the_mouse_and_keyboard_reports_the_console_took() {
+        let port = Arc::new(Fake::default());
+        *port.can.lock().unwrap() = (true, true);
+        let t0 = Instant::now();
+        let mut l = LinkState::new("h", port.clone(), t0);
+        let (st, _seen) = sink();
+        l.on_cmd(want_cmd(P1, true, true, &st), t0);
+        let send = |l: &mut LinkState<Fake>, r: Report, at: Instant| {
+            l.on_cmd(
+                Cmd::Report {
+                    owner: P1,
+                    report: r,
+                },
+                at,
+            );
+            l.tick(at);
+        };
+        // motion, a click (down and up), a wheel notch: four mouse reports
+        send(&mut l, rep(0, 5), t0);
+        send(&mut l, rep(1, 0), t0);
+        send(&mut l, rep(0, 0), t0);
+        send(
+            &mut l,
+            Report {
+                wheel: -1,
+                ..Default::default()
+            },
+            t0,
+        );
+        // a key down and up: two keyboard reports, no mouse
+        let mut key = Report::default();
+        key.keys[0] = 0x28;
+        send(&mut l, key, t0);
+        send(&mut l, Report::default(), t0);
+        let s = l.sent();
+        assert_eq!((s.mouse, s.keyboard, s.refused), (4, 2, 0));
+        // the console refusing: counted apart, never as taken
+        *port.refuse.lock().unwrap() = true;
+        send(&mut l, rep(0, 7), t0);
+        let s = l.sent();
+        assert_eq!((s.mouse, s.keyboard, s.refused), (4, 2, 1));
+        // the session ends: the counts start again for the next one
+        l.on_cmd(
+            Cmd::Off {
+                owner: P1,
+                why: "left",
+            },
+            t0,
+        );
+        assert_eq!(l.sent(), Sent::default());
     }
 
     #[test]

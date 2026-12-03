@@ -9,6 +9,7 @@
 #define USBN_NET_H
 
 #include "frame.h"
+#include "huge_watch.h"
 
 #include <stdint.h>
 
@@ -48,6 +49,10 @@ void net_set_large(int on);
 void net_set_mtu(unsigned mtu, size_t tx_frame_max);
 /* The interface's MTU: 1500, LARGE_MTU or HUGE_MTU. */
 int net_mtu(void);
+/* 16K packets (huge_watch.h): what arrived says about them, and the fall back to 9000 for the rest
+ * of the session (new connections; net_mtu then says LARGE_MTU). */
+enum huge_verdict net_huge_verdict(void);
+void net_huge_fall_back(void);
 /* Large frames in one buffer each (#986; before net_start, with large packets): a pool of
  * NET_BIG_POOL bytes of buffers one frame of the MTU long, so a 9014-byte frame is one buffer and
  * one copy instead of six chained 1600-byte ones. When the pool is empty (or could not be had), a

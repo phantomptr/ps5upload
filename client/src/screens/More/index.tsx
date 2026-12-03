@@ -54,6 +54,7 @@ import NotificationInbox from "../../layout/NotificationInbox";
 import { UpdateCheckButton } from "../../layout/UpdateCheckButton";
 import {
   BUG_REPORT_NAV_ITEM,
+  ROOMS_NAV_ITEM,
   isFixedNav,
   MAX_PINNED,
   NAV_ITEMS,
@@ -93,7 +94,8 @@ export default function MoreScreen() {
     [betaEnabled],
   );
   const matches = useMemo(
-    () => filterNavItems([BUG_REPORT_NAV_ITEM, ...visible], query, tr),
+    // Rooms is a tab of Play (the tab bar's), found here by its name too.
+    () => filterNavItems([BUG_REPORT_NAV_ITEM, ROOMS_NAV_ITEM, ...visible], query, tr),
     [visible, query, tr],
   );
   const groups = useMemo(() => groupNavItems(matches.filter((i) => !isFixedNav(i.to))), [matches]);

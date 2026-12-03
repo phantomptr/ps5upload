@@ -10,6 +10,7 @@
 #include "webui_http.h"
 
 #include "../usbnet/frame.h"
+#include "../usbnet/huge_watch.h"
 #include "../usbnet/fwd.h"
 #include "../usbnet/link.h"
 #include "../usbnet/ncm.h"
@@ -307,6 +308,53 @@ static void test_tuning_words(void) {
     check(usbnet_tuning_words(&t, w, sizeof w) == 0 && !w[0], "the default: no words");
     t.huge = 1, t.classic = 1, t.rx_kib = 96;
     check(usbnet_tuning_words(&t, w, 10) < 0, "a buffer too small says so");
+    /* #986, 13.0.22: 48 KiB chosen by hand (the old size, now that automatic means 128 KiB on the
+     * RTL8157/8159), and "Maximum speed" */
+    check(!usbnet_tuning_parse("rx_kib=48 rxdeep", &t) && t.rx_kib == 48 && t.deep && !t.huge, "48 KiB and maximum speed");
+    check(!usbnet_tuning_parse("rx_kib=32 rxdeepx", &t) && !t.rx_kib && !t.deep, "other sizes and near words left out");
+    t.huge = 1, t.classic = 1, t.rx_kib = 128, t.deep = 1;
+    check(usbnet_tuning_words(&t, w, 48) > 0 && !strcmp(w, "mtu16k classic rx_kib=128 rxdeep"),
+          "every word fits the helper's 48-byte buffers");
+    t.huge = 0, t.classic = 0, t.rx_kib = 48, t.deep = 0;
+    check(usbnet_tuning_words(&t, w, sizeof w) > 0 && !strcmp(w, "rx_kib=48") && usbnet_tuning_parse(w, &t) == 0 && t.rx_kib == 48,
+          "48 written and read back");
+}
+
+/* #986: 16K packets fall back to 9000 for the session when they never arrive or go missing. */
+static void test_huge_watch(void) {
+    struct huge_watch w;
+    int k;
+
+    huge_watch_arm(&w, 0);
+    for (k = 0; k < 20000; k++) huge_watch_frame(&w, 9014);
+    check(huge_watch_verdict(&w) == HUGE_KEEP, "not armed (9000 or no large packets): never a verdict");
+
+    huge_watch_arm(&w, 1);
+    for (k = 0; k < 7000; k++) huge_watch_frame(&w, 9018);
+    check(huge_watch_verdict(&w) == HUGE_KEEP, "under 64 MiB of 9000-size frames: too early to say");
+    for (k = 0; k < 1000; k++) huge_watch_frame(&w, 9018);
+    check(huge_watch_verdict(&w) == HUGE_NONE_ARRIVED && huge_verdict_why(HUGE_NONE_ARRIVED)[0],
+          "64 MiB and not one 16K frame: the computer or a switch uses 9000");
+
+    huge_watch_arm(&w, 1);
+    huge_watch_frame(&w, 16376);
+    for (k = 0; k < 20000; k++) huge_watch_frame(&w, 9018);
+    huge_watch_mss(&w, 16322);
+    for (k = 0; k < 10; k++) huge_watch_gap(&w);
+    check(huge_watch_verdict(&w) == HUGE_KEEP, "one 16K frame got through: 16K works, losses later are just losses");
+
+    huge_watch_arm(&w, 1);
+    huge_watch_mss(&w, 16322);
+    huge_watch_gap(&w);
+    huge_watch_gap(&w);
+    check(huge_watch_verdict(&w) == HUGE_KEEP, "two holes: not yet");
+    huge_watch_gap(&w);
+    check(huge_watch_verdict(&w) == HUGE_DROPPED, "the PC offered 16K, none arrived, and segments came past holes: dropped");
+
+    huge_watch_arm(&w, 1);
+    huge_watch_mss(&w, 8960);
+    for (k = 0; k < 10; k++) huge_watch_gap(&w);
+    check(huge_watch_verdict(&w) == HUGE_KEEP, "a PC at 9000 with some loss is not a 16K problem");
 }
 
 #define BIT(n) (1u << (n))
@@ -437,6 +485,7 @@ int main(void) {
     test_large_frames();
     test_huge_frames();
     test_tuning_words();
+    test_huge_watch();
     test_checksum_flags();
     test_rx_nap();
     test_link();

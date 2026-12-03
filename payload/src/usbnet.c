@@ -96,7 +96,7 @@ static struct {
     /* its receive path (#986): the tuning words it was started with, the mode, the transfer size,
      * its buffers, the large-frame pool, and why something asked for is not in use */
     char d_tuning[48], rx_mode[12], rx_why[96], mtu_why[96];
-    unsigned rx_kib, rx_buffers, big_buffers;
+    unsigned rx_kib, rx_buffers, big_buffers, rx_deep, rx_depth;
     unsigned long long rx_whole, rx_chained;
     /* where the daemon's last busy stretch spent its time (#986), as it said it; "" without one */
     char perf[1280];
@@ -698,6 +698,8 @@ static void note_status(const char *j) {
         str_field(j, n, "rx_why", g.rx_why, sizeof g.rx_why);
         str_field(j, n, "mtu_why", g.mtu_why, sizeof g.mtu_why);
         g.rx_kib = kib;
+        g.rx_deep = (unsigned)u64_field(j, n, "rx_deep_on");
+        g.rx_depth = (unsigned)u64_field(j, n, "rx_depth");
         g.rx_buffers = (unsigned)u64_field(j, n, "rx_buffers");
         g.big_buffers = (unsigned)u64_field(j, n, "big_buffers");
         g.rx_whole = u64_field(j, n, "rx_whole");
@@ -953,11 +955,12 @@ static int status_json(char *out, size_t cap) {
                live ? g.rx_csum_chip : 0ULL, live ? g.rx_csum_soft : 0ULL);
         /* Receive tuning (#986): the setting, then what the running daemon has (its words, mode,
          * transfer size, buffers, the large-frame pool and why something is not as asked). */
-        sj_fmt(&b, ",\"tuning\":{\"mtu16k\":%s,\"classic\":%s,\"rx_kib\":%d}", g.tune.huge ? "true" : "false",
-               g.tune.classic ? "true" : "false", g.tune.rx_kib);
+        sj_fmt(&b, ",\"tuning\":{\"mtu16k\":%s,\"classic\":%s,\"rx_kib\":%d,\"deep\":%s}", g.tune.huge ? "true" : "false",
+               g.tune.classic ? "true" : "false", g.tune.rx_kib, g.tune.deep ? "true" : "false");
         sj_kv_str(&b, 1, "rx_mode", live ? g.rx_mode : "");
         sj_fmt(&b, ",\"rx_kib\":%u,\"rx_buffers\":%u,\"big_buffers\":%u,\"rx_whole\":%llu,\"rx_chained\":%llu", live ? g.rx_kib : 0,
                live ? g.rx_buffers : 0, live ? g.big_buffers : 0, live ? g.rx_whole : 0ULL, live ? g.rx_chained : 0ULL);
+        sj_fmt(&b, ",\"rx_deep\":%s,\"rx_depth\":%u", live && g.rx_deep ? "true" : "false", live ? g.rx_depth : 0);
         sj_kv_str(&b, 1, "rx_why", live ? g.rx_why : "");
         sj_kv_str(&b, 1, "mtu_why", live ? g.mtu_why : "");
         /* Where the last busy stretch's time went, in the daemon's own figures (null: none yet). */
@@ -1022,9 +1025,12 @@ int usbnet_call(const char *body, size_t len, char *out, size_t cap) {
         else if (!strcmp(op, "rx_classic")) t.classic = 1;
         else if (!strcmp(op, "rx_pipelined")) t.classic = 0;
         else if (!strcmp(op, "rx_kib_0")) t.rx_kib = 0;
+        else if (!strcmp(op, "rx_kib_48")) t.rx_kib = 48;
         else if (!strcmp(op, "rx_kib_64")) t.rx_kib = 64;
         else if (!strcmp(op, "rx_kib_96")) t.rx_kib = 96;
         else if (!strcmp(op, "rx_kib_128")) t.rx_kib = 128;
+        else if (!strcmp(op, "rx_deep")) t.deep = 1;
+        else if (!strcmp(op, "rx_normal")) t.deep = 0;
         else known = 0;
         if (known) {
             int rc;

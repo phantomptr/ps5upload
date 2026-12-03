@@ -29,6 +29,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -68,8 +69,12 @@ struct tx_transfer {
 static uint8_t g_rx_pool[VND_RX_POOL] __attribute__((aligned(64)));
 static uint8_t g_tx_data[TX_TRANSFERS][VND_TX_BYTES] __attribute__((aligned(16)));
 /* Set before vnd_open, fixed while it runs. */
-static int g_rx_want_kib;
+static int g_rx_want_kib, g_rx_want_deep;
 static enum vnd_rx_mode g_rx_want_mode = VND_RX_PIPELINED;
+/* The receive buffers: the static pool, or "Maximum speed"'s own (malloc'd at vnd_open, freed at
+ * vnd_close after the console's USB layer let go of the endpoints). */
+static uint8_t *g_rx_mem = g_rx_pool;
+static size_t g_rx_mem_bytes = VND_RX_POOL;
 static void *g_buffer[EP_COUNT][1];
 static uint32_t g_length[EP_COUNT][1];
 static struct usb_fs_endpoint g_endpoints[EP_COUNT];
@@ -87,7 +92,7 @@ static struct {
     int tx_limit;
     int rx_cap;                         /* the most receive transfers the console took (#986) */
     /* receive buffers: how large, how many, the mode, and why the size is not what was asked */
-    int rx_bytes, rx_bufs;
+    int rx_bytes, rx_bufs, rx_eps, deep;
     enum vnd_rx_mode mode;
     const char *rx_why;
     unsigned char rx_busy[VND_MAX_RX];
@@ -183,7 +188,7 @@ static int start_endpoint(int index)
 
 static uint8_t *rx_buffer(int b)
 {
-    return g_rx_pool + (size_t)b * (size_t)g.rx_bytes;
+    return g_rx_mem + (size_t)b * (size_t)g.rx_bytes;
 }
 
 /* Starts receive endpoint `i` into buffer `b`. 0, or -1 if the console refused it (the buffer
@@ -446,7 +451,7 @@ static void refill_rx(void)
 {
     int i;
 
-    for (i = 0; i < g.rx_bufs && g.rx_pending < g.set.rx_depth && !g.gone; i++) {
+    for (i = 0; i < g.rx_eps && g.rx_pending < g.set.rx_depth && !g.gone; i++) {
         if (g.rx_busy[i]) continue;
         if (g.mode != VND_RX_PIPELINED) {
             start_rx(i);
@@ -586,11 +591,36 @@ int vnd_rx_kib_clamp(int kib)
     return kib < VND_RX_MIN_KIB ? VND_RX_MIN_KIB : kib > VND_RX_MAX_KIB ? VND_RX_MAX_KIB : kib;
 }
 
-int vnd_rx_buffers_for(int bytes)
+int vnd_rx_buffers_in(size_t pool, int bytes)
 {
-    int n = bytes > 0 ? (int)(VND_RX_POOL / (size_t)bytes) : 0;
+    int n = bytes > 0 ? (int)(pool / (size_t)bytes) : 0;
 
     return n > VND_MAX_RX ? VND_MAX_RX : n;
+}
+
+int vnd_rx_buffers_for(int bytes)
+{
+    return vnd_rx_buffers_in(VND_RX_POOL, bytes);
+}
+
+int vnd_rx_endpoints_for(int buffers, int deep)
+{
+    return deep && buffers > VND_RX_DEEP_DEPTH ? VND_RX_DEEP_DEPTH : buffers;
+}
+
+void vnd_set_rx_deep(int on)
+{
+    g_rx_want_deep = on != 0;
+}
+
+int vnd_rx_deep(void)
+{
+    return g.deep;
+}
+
+int vnd_rx_serving_depth(void)
+{
+    return g.deep ? VND_RX_DEEP_DEPTH : VND_RX_SERVING;
 }
 
 void vnd_set_rx(int kib, enum vnd_rx_mode mode)
@@ -624,7 +654,7 @@ const char *vnd_rx_why(void)
 static int open_rx(unsigned bulk_in, int bytes)
 {
     uint32_t got = 0, packet = 0;
-    int i, n = vnd_rx_buffers_for(bytes);
+    int i, bufs = vnd_rx_buffers_in(g_rx_mem_bytes, bytes), n = vnd_rx_endpoints_for(bufs, g.deep);
 
     for (i = 0; i < n; i++) {
         got = 0;
@@ -636,7 +666,8 @@ static int open_rx(unsigned bulk_in, int bytes)
         }
     }
     g.rx_bytes = bytes;
-    g.rx_bufs = n;
+    g.rx_bufs = bufs;
+    g.rx_eps = n;
     return 0;
 }
 
@@ -678,13 +709,36 @@ int vnd_open(int fd, enum rtl_chip chip, unsigned bulk_in, unsigned bulk_out, co
         return -1;
     }
     g.opened = 1;
-    if (open_rx(bulk_in, want) != 0) {
-        /* A larger size the console does not take: the size every console took. */
-        if (want == VND_RX_BYTES || open_rx(bulk_in, VND_RX_BYTES) != 0) return -1;
-        g.rx_why = "the console's USB layer did not take the larger receive transfers";
-        say("receive transfers: %d KiB refused, %d KiB as before", want / 1024, VND_RX_BYTES / 1024);
+    if (g_rx_want_deep && g.mode == VND_RX_PIPELINED) {
+        uint8_t *mem = malloc(VND_RX_DEEP_POOL);
+
+        if (mem) {
+            g_rx_mem = mem;
+            g_rx_mem_bytes = VND_RX_DEEP_POOL;
+            g.deep = 1;
+        } else {
+            g.rx_why = "not enough memory for more receive buffers";
+            say("maximum speed: no memory for %d KiB of receive buffers, the usual ones instead", VND_RX_DEEP_POOL / 1024);
+        }
     }
-    for (i = 0; i < g.rx_bufs; i++) g_buffer[i][0] = rx_buffer(i);
+    if (open_rx(bulk_in, want) != 0 && g.deep) {
+        /* "Maximum speed"'s endpoints refused: the usual buffers and endpoints, then as below. */
+        say("maximum speed: %d receive transfers of %d KiB refused, the usual ones instead", VND_RX_DEEP_DEPTH, want / 1024);
+        g.deep = 0;
+        g.rx_why = "the console's USB layer did not take more receive transfers";
+        free(g_rx_mem);
+        g_rx_mem = g_rx_pool;
+        g_rx_mem_bytes = VND_RX_POOL;
+        if (open_rx(bulk_in, want) == 0) goto opened;
+    } else if (g.rx_bytes) {
+        goto opened;
+    }
+    /* A larger size the console does not take: the size every console took. */
+    if (want == VND_RX_BYTES || open_rx(bulk_in, VND_RX_BYTES) != 0) return -1;
+    g.rx_why = "the console's USB layer did not take the larger receive transfers";
+    say("receive transfers: %d KiB refused, %d KiB as before", want / 1024, VND_RX_BYTES / 1024);
+opened:
+    for (i = 0; i < g.rx_eps; i++) g_buffer[i][0] = rx_buffer(i);
     if (g.mode == VND_RX_PIPELINED)
         for (i = g.rx_bufs - 1; i >= 0; i--) free_push(i);
     __atomic_store_n(&g_perf.rx_kib, (uint64_t)(g.rx_bytes / 1024), __ATOMIC_RELAXED);
@@ -720,7 +774,7 @@ int vnd_start(void)
     pthread_mutex_lock(&g_lock);
     if (g.mode == VND_RX_PIPELINED) refill_rx();
     else
-        for (i = 0; i < g.set.rx_depth && i < g.rx_bufs; i++) start_rx(i);
+        for (i = 0; i < g.set.rx_depth && i < g.rx_eps; i++) start_rx(i);
     pthread_mutex_unlock(&g_lock);
     if (g.mode == VND_RX_PIPELINED) {
         if (spawn(&g.deliver, deliver_thread) != 0) return -1;
@@ -751,6 +805,13 @@ void vnd_close(void)
     }
     if (g.gone) adapter_gone = 1;
     g.opened = 0;
+    /* "Maximum speed"'s buffers, once nothing can reach them: kept when the adapter was lost
+     * without an uninit (the process ends soon after). */
+    if (g_rx_mem != g_rx_pool && !g.gone) {
+        free(g_rx_mem);
+        g_rx_mem = g_rx_pool;
+        g_rx_mem_bytes = VND_RX_POOL;
+    }
 }
 
 static int clamp(int value, int low, int high)
@@ -772,7 +833,7 @@ int vnd_tx_limit(void)
 void vnd_configure(const struct vnd_settings *wanted)
 {
     pthread_mutex_lock(&g_lock);
-    set_rx_depth(clamp(wanted->rx_depth, 1, g.rx_cap < g.rx_bufs ? g.rx_cap : g.rx_bufs));
+    set_rx_depth(clamp(wanted->rx_depth, 1, g.rx_cap < g.rx_eps ? g.rx_cap : g.rx_eps));
     g.set.queue = clamp(wanted->queue, 1, VND_MAX_QUEUE);
     g.set.tx_bytes = clamp(wanted->tx_bytes, VND_MIN_TX, g.tx_limit);
     if (g.fill >= 0 && g.tx[g.fill].frames) launch();

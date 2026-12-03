@@ -268,9 +268,12 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     const html = render({ st: tuned(), onTune: noop });
     expect(html).toContain('data-testid="usbnet-tuning"');
     expect(html).toContain("Large packet size");
-    expect(html).toContain("16K (5G and 10G adapters)");
+    expect(html).toContain("16K (direct cable only)");
+    expect(html).toContain("16K packets only work over a direct cable");
+    expect(html).toContain("goes back to 9000 by itself");
     expect(html).toContain("USB transfer size");
-    expect(html).toContain("Adapter default");
+    expect(html).toContain("Automatic");
+    expect(html).toContain("48 KiB (previous default)");
     expect(html).toContain("128 KiB");
     expect(html).toContain("Previous receive method");
     expect(html).toContain("Each change restarts the adapter&#x27;s connection.");
@@ -279,11 +282,27 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     // Without large packets the packet size choice is not offered.
     const small = render({ st: tuned({ large_packets: false, large_active: false, mtu: 1500 }), onTune: noop });
     expect(small).not.toContain("Large packet size");
+    expect(small).not.toContain("usbnet-mtu-help");
     expect(small).toContain("USB transfer size");
     // The previous method: said, and the transfer size cannot be chosen with it.
     const classic = render({ st: tuned({ tuning: { mtu16k: false, classic: true, rx_kib: 0 }, rx_mode: "classic" }), onTune: noop });
     expect(classic).toContain("Receiving with the previous method, 48 KiB USB transfers");
     expect(classic).toMatch(/data-testid="usbnet-rx-kib"[^>]*disabled|disabled[^>]*data-testid="usbnet-rx-kib"/);
+  });
+
+  it("offers Maximum speed (#986) only from a helper that has it, and says when it runs", () => {
+    expect(render({ st: tuned(), onTune: noop })).not.toContain("usbnet-max");
+    const off = render({ st: tuned({ tuning: { mtu16k: false, classic: false, rx_kib: 0, deep: false } }), onTune: noop });
+    expect(off).toContain('data-testid="usbnet-max"');
+    expect(off).toContain("Maximum speed (experimental)");
+    expect(off).toContain("4 MB instead of 1.5 MB");
+    expect(off).not.toContain("usbnet-receive-deep");
+    const on = render({
+      st: tuned({ tuning: { mtu16k: false, classic: false, rx_kib: 0, deep: true }, rx_kib: 128, rx_deep: true, rx_depth: 16 }),
+      onTune: noop,
+    });
+    expect(on).toContain("Receiving on two threads, 128 KiB USB transfers");
+    expect(on).toContain("Maximum speed in use: 16 USB transfers ready");
   });
 
   it("says when a tuning choice is not in use, and hides the tuning on an older helper", () => {

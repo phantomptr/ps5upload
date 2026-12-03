@@ -65,6 +65,46 @@ void RoomsNet::more() noexcept
     pthread_mutex_unlock(&lock_);
 }
 
+void RoomsNet::set_home(bool on) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    home_ = on;
+    pthread_mutex_unlock(&lock_);
+}
+
+// Under lock_. A list of the default query answered: home's count is that list's, and home need
+// not ask for another for kOpenCountS. No answer, a hub with rooms off or without them: not known
+// (nothing shown). A 429 keeps what was known.
+void RoomsNet::note_count(const rooms::List &l, bool ok, int status) noexcept
+{
+    if (status == 429)
+        return;
+    v_.open_now = ok && !l.off ? rooms::open_count(l) : -1;
+    next_count_ = net::now_us() + jitter_us(static_cast<std::uint64_t>(rooms::kOpenCountS) * 1000000);
+}
+
+void RoomsNet::fetch_count() noexcept
+{
+    char path[320];
+    // The Join list's own first ask (the same words: the hub's cache answers both).
+    if (!rooms::list_query(path, sizeof path, rooms::Sort::best, rooms::Filter{}, 0))
+        return;
+    int st = 0;
+    hub_get(path, next_list_, &st);
+    static rooms::List l;
+    l = rooms::List{};
+    const bool ok = st == 200 && rooms::parse_list(body_, std::strlen(body_), l);
+    pthread_mutex_lock(&lock_);
+    const int was = v_.open_now;
+    note_count(l, ok, st);
+    if (st == 429)
+        next_count_ = next_list_; // its turn after the hub's wait
+    if (v_.open_now != was)
+        rev_.fetch_add(1);
+    pthread_mutex_unlock(&lock_);
+    log("rooms: home count: http %d, %d open", st, ok ? rooms::open_count(l) : -1);
+}
+
 void RoomsNet::set_friends(const char *const *lobbies, const char *const *names, int n) noexcept
 {
     pthread_mutex_lock(&lock_);
@@ -209,6 +249,9 @@ void RoomsNet::fetch_list(bool more, bool quiet) noexcept
         pthread_mutex_unlock(&lock_);
         return;
     }
+    // The first page of the default Public list is home's count too (no second ask for it).
+    if (tab == rooms::Tab::pub && !more && s == rooms::Sort::best && !f.any())
+        note_count(l, ok, st);
     if (ok)
     {
         v_.list = l;
@@ -345,6 +388,8 @@ void RoomsNet::main() noexcept
         pthread_mutex_lock(&lock_);
         const bool list = want_list_, more = want_more_, detail = want_detail_;
         const bool friends = n_lobbies_ > 0 && net::now_us() >= next_friends_;
+        const bool home = home_;
+        const std::uint64_t next_count = next_count_;
         const State st = v_.state;
         const int pages = pages_;
         const std::uint64_t next_auto = next_auto_;
@@ -366,7 +411,9 @@ void RoomsNet::main() noexcept
         }
         else if (friends && now >= next_status_)
             fetch_friends();
-        else if (auto_due(st, pages, now, next_auto, next_list_))
+        else if (count_due(home, now, next_count, next_list_))
+            fetch_count();
+        else if (!home && auto_due(st, pages, now, next_auto, next_list_))
             fetch_list(false, true);
         else
             net::sleep_ms(100);

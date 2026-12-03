@@ -333,7 +333,7 @@ export function UsbNetCard({
                   data-testid="usbnet-mtu"
                 >
                   <option value="9000">9000</option>
-                  <option value="16k">{tr("usbnet_mtu_16k", undefined, "16K (5G and 10G adapters)")}</option>
+                  <option value="16k">{tr("usbnet_mtu_16k", undefined, "16K (direct cable only)")}</option>
                 </Select>
               )}
               <Select
@@ -345,7 +345,8 @@ export function UsbNetCard({
                 className="text-xs"
                 data-testid="usbnet-rx-kib"
               >
-                <option value="0">{tr("usbnet_rx_kib_default", undefined, "Adapter default")}</option>
+                <option value="0">{tr("usbnet_rx_kib_default", undefined, "Automatic")}</option>
+                <option value="48">{tr("usbnet_rx_kib_48", undefined, "48 KiB (previous default)")}</option>
                 {[64, 96, 128].map((n) => (
                   <option key={n} value={String(n)}>
                     {tr("usbnet_rx_kib_n", { n }, `${n} KiB`)}
@@ -353,6 +354,15 @@ export function UsbNetCard({
                 ))}
               </Select>
             </div>
+            {st.large_packets && (
+              <p className="text-xs text-[var(--color-muted)]" data-testid="usbnet-mtu-help">
+                {tr(
+                  "usbnet_mtu_16k_help",
+                  undefined,
+                  "16K packets only work over a direct cable from the adapter to your computer, or through a switch that passes 16K frames (most don't, even 10G ones). The computer also needs Jumbo Packet set to 16K. If 16K packets don't get through, the adapter goes back to 9000 by itself for that session and says why below.",
+                )}
+              </p>
+            )}
             <Toggle
               checked={st.tuning.classic}
               disabled={busy}
@@ -363,9 +373,26 @@ export function UsbNetCard({
               {tr(
                 "usbnet_tuning_help",
                 undefined,
-                "Experimental speed settings for uploads through the adapter. A larger USB transfer size and 16K packets may be faster; 16K packets also need Jumbo Packet set to 16K on your computer and switch. If the adapter becomes unstable, set these back or turn on “Previous receive method”. Each change restarts the adapter's connection.",
+                "Speed settings for uploads through the adapter. Automatic uses 128 KiB USB transfers on 5G and 10G adapters, which tested faster. If the adapter becomes unstable, pick 48 KiB or turn on “Previous receive method”. Each change restarts the adapter's connection.",
               )}
             </p>
+            {st.tuning.deep !== undefined && (
+              <div className="grid gap-1" data-testid="usbnet-max">
+                <Toggle
+                  checked={!!st.tuning.deep}
+                  disabled={busy || st.tuning.classic}
+                  onChange={(on) => onTune(on ? "rx_deep" : "rx_normal")}
+                  label={tr("usbnet_max_switch", undefined, "Maximum speed (experimental)")}
+                />
+                <p className="text-xs text-[var(--color-muted)]">
+                  {tr(
+                    "usbnet_max_help",
+                    undefined,
+                    "For 10G adapters: more memory on the console for receiving (4 MB instead of 1.5 MB) and twice as many USB transfers kept ready, so fewer packets are lost at full speed. If the console can't give it, the adapter uses the usual settings and says why below.",
+                  )}
+                </p>
+              </div>
+            )}
             {live && !!st.rx_mode && (
               <div className="text-xs text-[var(--color-muted)]" data-testid="usbnet-receive">
                 {st.rx_mode === "classic"
@@ -379,6 +406,16 @@ export function UsbNetCard({
                       { kib: st.rx_kib ?? 0 },
                       `Receiving on two threads, ${st.rx_kib ?? 0} KiB USB transfers`,
                     )}
+                {st.rx_deep && (
+                  <span data-testid="usbnet-receive-deep">
+                    {" · "}
+                    {tr(
+                      "usbnet_receive_deep",
+                      { n: st.rx_depth ?? 0 },
+                      `Maximum speed in use: ${st.rx_depth ?? 0} USB transfers ready`,
+                    )}
+                  </span>
+                )}
               </div>
             )}
             {live && (st.rx_why || st.mtu_why) && (

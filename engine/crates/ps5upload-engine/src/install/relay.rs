@@ -37,7 +37,9 @@ use crate::pkg_install::PkgInstallStateHandle;
 /// The header the helper's fallback fetches carry (they are not the installer's reads).
 pub const RELAY_HEADER: &str = "x-ps5upload-relay";
 /// Lanes the engine keeps dialled.
-pub const LANES: usize = 4;
+/// Six since 13.0.22 (#986): with the helper's read-ahead fixed, a loopback benchmark with a 2 ms
+/// pause per chunk moved 250-310 MB/s over 4 lanes and about 455 over 6; the helper takes 8.
+pub const LANES: usize = 6;
 /// How long the first lane may take to come up before the install goes the usual way.
 pub const LANE_WAIT: Duration = Duration::from_secs(3);
 pub const LOG_EVERY: Duration = Duration::from_secs(10);
@@ -346,7 +348,9 @@ impl Run {
             "install",
             "{}: USB relay {} ended ({why}) after {} s: the installer read {} MB ({} MB distinct of {} MB) in {} requests; \
              adapter lanes {} MB at {:.1} MB/s ({} connects, {} drops); console network {} MB at {:.1} MB/s ({} fallbacks); \
-             cache {} MB: {} hits, {} misses, {} prefetched, {} evicted unread, {} retried; {} timeouts, {} truncated",
+             cache {} MB: {} hits, {} misses, {} prefetched, {} evicted unread, {} retried; {} timeouts, {} truncated; \
+             installer: {} sequential / {} jumps, at most {} connections, waited {} ms for chunks; lanes waited {} ms for work, \
+             {} requests sent ahead of an answer",
             self.0.tag,
             self.0.started.id,
             self.0.began.elapsed().as_secs(),
@@ -369,6 +373,12 @@ impl Run {
             s.retried,
             s.timeouts,
             s.truncated,
+            s.installer_sequential,
+            s.installer_jumps,
+            s.installer_conns_max,
+            s.installer_wait_ms,
+            s.lane_idle_ms,
+            s.lane_pipelined,
         );
     }
 }
@@ -592,7 +602,7 @@ fn watch(state: PkgInstallStateHandle, run: Run) {
                     Info,
                     "install",
                     "{}: USB relay: installer {} of {} MB; lanes {} up, {} MB at {:.1} MB/s; console network {} ({} MB at {:.1} MB/s); \
-                     cache {} hits / {} misses, prefetch depth {}",
+                     cache {} hits / {} misses, prefetch depth {}; installer waited {} ms, lanes idle {} ms",
                     inner.tag,
                     s.installer_covered / 1_000_000,
                     s.size / 1_000_000,
@@ -605,6 +615,8 @@ fn watch(state: PkgInstallStateHandle, run: Run) {
                     s.hits,
                     s.misses,
                     s.depth,
+                    s.installer_wait_ms,
+                    s.lane_idle_ms,
                 );
             }
             *inner.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
@@ -825,7 +837,9 @@ mod tests {
     ///   cc -pthread -Ipayload/include -o /tmp/relay-driver payload/tests/stream_relay_driver.c \
     ///      payload/src/stream_relay.c payload/installer/http_range.c payload/smb/smbd_json.c
     ///   PS5U_RELAY_DRIVER=/tmp/relay-driver cargo nextest run -p ps5upload-engine \
-    ///      --run-ignored only the_helpers_relay
+    ///      --run-ignored only the_helpers_relay --no-capture
+    /// As a loopback benchmark: PS5U_RELAY_SIZE_MB=1024 PS5U_RELAY_REQ_KIB=256 (the driver's knobs),
+    /// PS5U_RELAY_LANES=n and PS5U_RELAY_DELAY_US=n (a pause per chunk, standing in for the link).
     #[test]
     #[ignore = "needs the helper's relay built as a host program (PS5U_RELAY_DRIVER)"]
     fn the_helpers_relay_reads_the_whole_package_through_these_lanes() {
@@ -847,12 +861,27 @@ mod tests {
             *t = u8::from_str_radix(&w[3][2 * i..2 * i + 2], 16).unwrap();
         }
         let size: u64 = w[5].parse().unwrap();
+        // Benchmark knobs (the driver has its own, in its header): the lanes, and a pause per
+        // chunk standing in for the USB link's time per request.
+        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+        let count = env("PS5U_RELAY_LANES").map_or(LANES, |n| n as usize);
+        let delay = Duration::from_micros(env("PS5U_RELAY_DELAY_US").unwrap_or(0));
+        let inner = pattern_readers(size);
+        let readers: ReaderFactory = Arc::new(move || {
+            let mut r = inner();
+            Box::new(move |a: u64, b: u64| {
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+                r(a, b)
+            })
+        });
         let lanes = Lanes::spawn(
             SocketAddr::from(([127, 0, 0, 1], port)),
             token,
-            LANES,
+            count,
             size,
-            pattern_readers(size),
+            readers,
             Arc::new(|_| {}),
         );
         let status = child.wait().unwrap();

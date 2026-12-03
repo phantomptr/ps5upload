@@ -40,6 +40,7 @@ import {
   FolderSync,
   ArchiveRestore,
   Inbox,
+  Globe,
 } from "lucide-react";
 
 export interface NavItem {
@@ -256,6 +257,19 @@ export const PLAY_NAV_ITEM: NavItem = {
   icon: MonitorPlay,
 };
 
+/** The Rooms list in the app: Play › Play Room › Rooms. */
+export const ROOMS_ROUTE = "/play?mode=rooms";
+
+/** Rooms: the public rooms to join and the private games running (Play › Play Room › Rooms),
+ *  right under Play so people find them. /rooms opens Play on that tab (Play stays the screen
+ *  that shows as open). */
+export const ROOMS_NAV_ITEM: NavItem = {
+  to: "/rooms",
+  key: "rooms_title",
+  fallback: "Rooms",
+  icon: Globe,
+};
+
 /** Bug report: under Home and Play, outside the sections and never hidden — when something goes
  *  wrong, the way to report it must be where anyone can find it. */
 export const BUG_REPORT_NAV_ITEM: NavItem = {
@@ -274,7 +288,7 @@ export const THANKS_NAV_ITEM: NavItem = {
 };
 
 /** Above every section, in this order; none can be hidden. */
-export const FIXED_NAV_ITEMS: readonly NavItem[] = [HOME_NAV_ITEM, PLAY_NAV_ITEM, BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM];
+export const FIXED_NAV_ITEMS: readonly NavItem[] = [HOME_NAV_ITEM, PLAY_NAV_ITEM, ROOMS_NAV_ITEM, BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM];
 
 /** Whether a screen is pinned (never hidden, never counted as hidden). */
 export function isFixedNav(to: string): boolean {

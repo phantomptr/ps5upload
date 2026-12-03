@@ -40,15 +40,20 @@ pub enum Op {
 }
 
 /// The receive tuning ops the helper takes (`payload/include/usbnet.h`), each the whole request.
-pub const TUNE_OPS: [&str; 8] = [
+/// `rx_kib_0` is automatic (128 KiB on the RTL8157/8159 since 13.0.22), `rx_kib_48` the old size
+/// chosen by hand; `rx_deep` / `rx_normal` is "Maximum speed" (more receive buffers, #986).
+pub const TUNE_OPS: [&str; 11] = [
     "mtu_16k",
     "mtu_9000",
     "rx_classic",
     "rx_pipelined",
     "rx_kib_0",
+    "rx_kib_48",
     "rx_kib_64",
     "rx_kib_96",
     "rx_kib_128",
+    "rx_deep",
+    "rx_normal",
 ];
 
 /// A dotted IPv4 address the helper takes: four plain numbers, no leading zeros, no spaces
@@ -250,7 +255,10 @@ fn receive_fields(status: &Value) -> Option<Value> {
             "mtu16k": b("mtu16k"),
             "classic": b("classic"),
             "rx_kib": t.get("rx_kib").and_then(Value::as_u64).unwrap_or(0),
+            "deep": b("deep"),
         },
+        "rx_deep": status.get("rx_deep").and_then(Value::as_bool).unwrap_or(false),
+        "rx_depth": n("rx_depth"),
         "rx_mode": text("rx_mode"),
         "rx_kib": n("rx_kib"),
         "rx_buffers": n("rx_buffers"),
@@ -423,8 +431,25 @@ mod tests {
         let r = p.receive.as_ref().unwrap();
         assert_eq!(
             r["tuning"],
-            json!({ "mtu16k": true, "classic": false, "rx_kib": 128 })
+            json!({ "mtu16k": true, "classic": false, "rx_kib": 128, "deep": false })
         );
+        assert_eq!(
+            (r["rx_deep"].as_bool(), r["rx_depth"].as_u64()),
+            (Some(false), Some(0))
+        );
+        // "Maximum speed" (13.0.22): the setting and whether the adapter runs with it.
+        let deep = packets_from_status(&json!({
+            "mtu": 9000, "tuning": { "mtu16k": false, "classic": false, "rx_kib": 0, "deep": true },
+            "rx_mode": "pipelined", "rx_kib": 128, "rx_buffers": 32, "rx_deep": true, "rx_depth": 16,
+        }))
+        .unwrap();
+        let d = deep.receive.as_ref().unwrap();
+        assert_eq!(d["tuning"]["deep"], true);
+        assert_eq!(
+            (d["rx_deep"].as_bool(), d["rx_depth"].as_u64()),
+            (Some(true), Some(16))
+        );
+        assert!(Op::parse("rx_kib_32", "", "", "").is_err());
         assert_eq!(r["rx_mode"], "pipelined");
         assert_eq!(
             (r["rx_kib"].as_u64(), r["rx_buffers"].as_u64()),
