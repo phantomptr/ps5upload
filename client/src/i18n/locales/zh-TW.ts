@@ -7905,6 +7905,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_touch_touchpad": "觸控板",
 "rp_touch_left_stick": "左類比搖桿",
 "rp_touch_right_stick": "右類比搖桿",
+"rp_touch_stick_click": "點兩下並按住以按下 {button}",
 "send_description2": "在 PS5 上安裝套件，並將遊戲和檔案複製到主機。",
 "send_choice_link_btn": "從連結",
 "send_choice_drive_btn": "PS5 或 USB 上",

@@ -7958,6 +7958,7 @@ library_compressed_hint: "อิมเมจที่บีบอัดต้อ
 "rp_touch_touchpad": "ทัชแพด",
 "rp_touch_left_stick": "สติกซ้าย",
 "rp_touch_right_stick": "สติกขวา",
+"rp_touch_stick_click": "แตะสองครั้งค้างไว้เพื่อกด {button}",
 "send_description2": "ติดตั้งแพ็กเกจบน PS5 และคัดลอกเกมและไฟล์ไปยังเครื่อง",
 "send_choice_link_btn": "จากลิงก์",
 "send_choice_drive_btn": "บน PS5 หรือ USB",

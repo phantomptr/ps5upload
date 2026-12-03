@@ -7967,6 +7967,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_touch_touchpad": "Pavé tactile",
 "rp_touch_left_stick": "Joystick gauche",
 "rp_touch_right_stick": "Joystick droit",
+"rp_touch_stick_click": "Touchez deux fois et maintenez pour appuyer sur {button}",
 "send_description2": "Installez des paquets sur la PS5 et copiez-y des jeux et des fichiers.",
 "send_choice_link_btn": "Depuis un lien",
 "send_choice_drive_btn": "Sur la PS5 ou USB",

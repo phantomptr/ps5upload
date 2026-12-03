@@ -87,8 +87,9 @@ pub fn parse_reply(text: &str) -> Result<DdpStatus> {
 }
 
 fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
-    format!("{bare}:{port}")
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
+    (bare, port)
         .to_socket_addrs()
         .map_err(|e| anyhow!("resolving {bare}: {e}"))?
         .next()
@@ -103,7 +104,8 @@ fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
 pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     // Home first; a console away on Tailscale answers discovery there too (UDP 9302 is on its
     // tailnet allow-list), which Remote Play's readiness check needs (`route`).
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     let routed = crate::route::dial(bare, DDP_PORT, true);
     // Through Tailscale the question and its answer cross a relay that can take over a second
     // each way from a phone on mobile data (#1055: the answer came in 1.8 s once, and the 2 s
@@ -402,7 +404,8 @@ pub fn standby_probe(host: &str, budget: Duration, sends: u32) -> Option<u16> {
 fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> {
     // A console reached through Tailscale is asked there (#1055): its home address says nothing
     // away from home, and "no answer" there read as "off or on another network".
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     if let Some(away) = crate::route::dial(bare, DDP_PORT, true) {
         return probe_at(away, budget).ok().map(|s| s.code);
     }

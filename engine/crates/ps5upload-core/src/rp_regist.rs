@@ -274,7 +274,8 @@ fn pin_not_answering(detail: &str) -> anyhow::Error {
 /// sends through Tailscale is searched for there (UDP 9295 is on the helper's tailnet allow-list
 /// since #1055; an older helper drops it, and the error says to send the helper again).
 fn regist_search(host: &str, timeout: Duration) -> Result<()> {
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     let routed = crate::route::dial(bare, REGIST_PORT, true);
     let addr = match routed {
         Some(a) => a,
@@ -305,7 +306,8 @@ fn regist_search(host: &str, timeout: Duration) -> Result<()> {
 
 /// Where pairing's TCP request goes: the console, or the router's way to it when away.
 fn regist_addr(host: &str) -> Result<std::net::SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     match crate::route::dial(bare, REGIST_PORT, false) {
         Some(a) => Ok(a),
         None => resolve(host, REGIST_PORT),
@@ -388,8 +390,9 @@ fn search_at(addr: std::net::SocketAddr, timeout: Duration, tailnet: bool) -> Re
 }
 
 pub(crate) fn resolve(host: &str, port: u16) -> Result<std::net::SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
-    format!("{bare}:{port}")
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
+    (bare, port)
         .to_socket_addrs()
         .map_err(|e| anyhow!("resolving {bare}: {e}"))?
         .next()
@@ -699,6 +702,19 @@ fn getrandom_bytes(buf: &mut [u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An IPv6 console address (a Tailscale fd7a:… one) was cut at its first colon and pairing
+    /// said "resolving fd7a: No such host is known". The whole literal is the host now.
+    #[test]
+    fn an_ipv6_address_is_resolved_whole() {
+        let v6: std::net::SocketAddr = "[fd7a:115c:a1e0::2]:9295".parse().unwrap();
+        assert_eq!(resolve("fd7a:115c:a1e0::2", 9295).unwrap(), v6);
+        assert_eq!(resolve("[fd7a:115c:a1e0::2]:9120", 9295).unwrap(), v6);
+        assert_eq!(
+            resolve("192.0.2.7:9120", 9295).unwrap(),
+            "192.0.2.7:9295".parse().unwrap()
+        );
+    }
 
     /// #1055: pairing over Tailscale failed with "Resource temporarily unavailable (os error
     /// 11)": the search's receive ran out of time (Rust gives a read timeout as WouldBlock, which

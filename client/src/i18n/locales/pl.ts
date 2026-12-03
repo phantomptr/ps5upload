@@ -8188,6 +8188,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_touch_touchpad": "Panel dotykowy",
 "rp_touch_left_stick": "Lewa gałka",
 "rp_touch_right_stick": "Prawa gałka",
+"rp_touch_stick_click": "Stuknij dwukrotnie i przytrzymaj, aby nacisnąć {button}",
 "send_description2": "Instaluj pakiety na PS5 i kopiuj na nią gry i pliki.",
 "send_choice_link_btn": "Z linku",
 "send_choice_drive_btn": "Na PS5 lub USB",

@@ -7958,6 +7958,7 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "rp_touch_touchpad": "Dokunmatik yüzey",
 "rp_touch_left_stick": "Sol çubuk",
 "rp_touch_right_stick": "Sağ çubuk",
+"rp_touch_stick_click": "{button} için iki kez dokunup basılı tutun",
 "send_description2": "PS5'e paket yükleyin, oyun ve dosya kopyalayın.",
 "send_choice_link_btn": "Bağlantıdan",
 "send_choice_drive_btn": "PS5'te veya USB'de",

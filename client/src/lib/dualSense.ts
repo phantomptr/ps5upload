@@ -272,6 +272,7 @@ const LIGHT_REPEAT_MS = 1000;
 export class PadLight {
   private last = "";
   private at = 0;
+  private playerIndex: number | null = null;
 
   constructor(private now: () => number = () => Date.now()) {}
 
@@ -286,7 +287,21 @@ export class PadLight {
     this.at = t;
     // Not logged: many a second.
     void rawInvoke("pad_dualsense_light", { r, g, b }).catch(() => {});
+    // The player number rides along, so an app reader that started again has it back too.
+    if (this.playerIndex !== null) this.sendPlayer(this.playerIndex);
     return true;
+  }
+
+  /** The console's player number for this pad (from 0; the engine sends it when it changes): a
+   *  DualSense shows it on its player lights. */
+  player(index: number): void {
+    if (!Number.isInteger(index) || index < 0 || index > 255) return;
+    this.playerIndex = index;
+    this.sendPlayer(index);
+  }
+
+  private sendPlayer(index: number): void {
+    void rawInvoke("pad_dualsense_player", { index }).catch(() => {});
   }
 }
 

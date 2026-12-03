@@ -8243,6 +8243,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_touch_touchpad": "Érintőpad",
 "rp_touch_left_stick": "Bal kar",
 "rp_touch_right_stick": "Jobb kar",
+"rp_touch_stick_click": "Koppints kétszer, és tartsd nyomva a(z) {button} lenyomásához",
 "send_description2": "Csomagok telepítése a PS5-re, játékok és fájlok másolása rá.",
 "send_choice_link_btn": "Hivatkozásból",
 "send_choice_drive_btn": "A PS5-ön vagy USB-n",

@@ -8229,6 +8229,7 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "rp_touch_touchpad": "صفحه لمسی",
 "rp_touch_left_stick": "استیک چپ",
 "rp_touch_right_stick": "استیک راست",
+"rp_touch_stick_click": "برای فشردن {button} دو بار ضربه بزنید و نگه دارید",
 "send_description2": "بسته‌ها را روی PS5 نصب کنید و بازی‌ها و فایل‌ها را در آن کپی کنید.",
 "send_choice_link_btn": "از لینک",
 "send_choice_drive_btn": "روی PS5 یا USB",

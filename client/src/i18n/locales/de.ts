@@ -7959,6 +7959,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_touch_touchpad": "Touchpad",
 "rp_touch_left_stick": "Linker Stick",
 "rp_touch_right_stick": "Rechter Stick",
+"rp_touch_stick_click": "Doppelt tippen und halten, um {button} zu drücken",
 "send_description2": "Pakete auf der PS5 installieren und Spiele und Dateien darauf kopieren.",
 "send_choice_link_btn": "Über Link",
 "send_choice_drive_btn": "Auf der PS5 oder USB",

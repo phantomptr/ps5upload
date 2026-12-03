@@ -7966,6 +7966,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_touch_touchpad": "Touchpad",
 "rp_touch_left_stick": "Analógico esquerdo",
 "rp_touch_right_stick": "Analógico direito",
+"rp_touch_stick_click": "Toque duas vezes e segure para pressionar {button}",
 "send_description2": "Instale pacotes no PS5 e copie jogos e arquivos para ele.",
 "send_choice_link_btn": "De um link",
 "send_choice_drive_btn": "No PS5 ou USB",

@@ -1097,7 +1097,7 @@ export interface StreamOptions {
   padRumble?: Pick<DualSenseSink, "rumble">;
   /** The desktop app's HID light-bar writer (#1013, lib/dualSense.ts `PadLight`): each light-bar
    *  colour the console sends goes to it (it hands only changes to the app). True: handed over. */
-  padLight?: { light(rgb: readonly number[]): boolean };
+  padLight?: { light(rgb: readonly number[]): boolean; player?(index: number): void };
   /** Picture tools to start with (rpPicture.ts). */
   picture?: PictureTools;
   /** "software": never the hardware decoder; "mse": the system's media player from the start,
@@ -2971,6 +2971,7 @@ export class RemotePlayStream {
       host?: string;
       rumble?: [number, number];
       light?: [number, number, number];
+      pad_player?: number;
       pong?: unknown;
       engine_us?: unknown;
       triggers?: { left: number[]; right: number[] };
@@ -3027,6 +3028,10 @@ export class RemotePlayStream {
       // Not while the controller is not played here (as rumble).
       if (this.pictureOn && this.o.padLight?.light(s.light)) this.feedback.light_sent++;
       this.o.onLight?.(s.light);
+      return;
+    }
+    if (typeof s.pad_player === "number") {
+      this.o.padLight?.player?.(s.pad_player);
       return;
     }
     if (s.triggers) {
