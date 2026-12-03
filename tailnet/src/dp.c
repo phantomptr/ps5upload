@@ -991,10 +991,29 @@ int tn_dp_inbound_ok(tn_ctx *c, const tn_ip_info *ip)
 	return inbound_ok(c, c->dp, ip);
 }
 
+/* A client with filter_inbound (its packet_cb is a whole network stack): new TCP connections and
+ * UDP flows as a serving node's served ports; replies to what this node opened pass. */
+static int client_inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
+{
+	switch (ip->proto) {
+	case TN_IPPROTO_ICMP:
+		if (ip->icmp_type == 8) /* answered by the core (deliver) */
+			return tn_peer_allowed(&c->allow, ip->src) && filter_allows(d, ip->src, ip->proto, 0);
+		return ip->icmp_type == 0 || ip->icmp_type == 3 || ip->icmp_type == 11; /* replies, errors */
+	case TN_IPPROTO_TCP: /* only a SYN opens a connection */
+		return (ip->tcp_flags & 0x12) != 0x02 || new_flow_ok(c, d, ip);
+	case TN_IPPROTO_UDP:
+		return tn_udp_out_has(&c->udp_out, ip->src, ip->sport, ip->dport, d->now) ||
+		       tn_fwd_udp_mapped(c, ip) || new_flow_ok(c, d, ip);
+	default:
+		return 0;
+	}
+}
+
 static int inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
 {
 	if (!c->n_serve)
-		return 1;
+		return !c->cfg.filter_inbound || client_inbound_ok(c, d, ip);
 	if (ip->proto == TN_IPPROTO_ICMP)
 		return ip->icmp_type == 8 && tn_peer_allowed(&c->allow, ip->src) && filter_allows(d, ip->src, ip->proto, 0);
 	int listed = 0;
@@ -1867,6 +1886,10 @@ int tn_send_ip(tn_ctx *c, const uint8_t *pkt, size_t len)
 		d->now = tn_now_ms();
 		dp_peer *p = peer_by_ip(d, tn_be32(pkt + 16));
 		r = p ? wg_send(c, d, p, pkt, len) : TN_E_ARG;
+		size_t hl = (size_t)(pkt[0] & 15) * 4;
+		if (r == TN_OK && c->cfg.filter_inbound && pkt[9] == TN_IPPROTO_UDP && hl >= 20 && len >= hl + 8 &&
+		    !(tn_be16(pkt + 6) & 0x1fff)) /* the first fragment, or none: it has the ports */
+			tn_udp_out_note(&c->udp_out, tn_be32(pkt + 16), tn_be16(pkt + hl + 2), tn_be16(pkt + hl), d->now);
 	}
 	tn_mutex_unlock(&c->dp_mu);
 	return r;

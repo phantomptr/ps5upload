@@ -87,6 +87,7 @@ mod ffi {
         pub n_serve: u32,
         pub thread_cb: ThreadCb,
         pub thread_stack: usize,
+        pub filter_inbound: c_int,
     }
 
     #[repr(C)]
@@ -435,6 +436,7 @@ impl Node {
             n_serve: serve.len() as u32,
             thread_cb: None,
             thread_stack: 0,
+            filter_inbound: 0,
         };
         let mut ctx: *mut ffi::Ctx = std::ptr::null_mut();
         // SAFETY: c and the strings and rules it points to outlive the call; tn_create copies

@@ -14,7 +14,19 @@
  * 127.0.0.1:PLAY_APP_FORWARD_PORT is mapped to one TCP port of one tailnet peer the node
  * knows now (the host's PS5Upload engine), so the app on a friend's PS5 reaches that engine.
  * Only TCP, only one mapping at a time, only a current peer's address, only loopback on the
- * console side; it goes with the node (off, sign-out, restart) and is never saved. Rest mode: the wake watchdog's power phase (power_phase.h) pauses the node
+ * console side; it goes with the node (off, sign-out, restart) and is never saved.
+ *
+ * "All ports" (op all_ports, off unless the user turns it on): on FW 13.20 with
+ * Byepervisor-Reborn, the node hands its packets to a kernel tun instead (tn0.h), so every
+ * port of the console is reachable from the tailnet as it is from the LAN (ps5debug, FTP,
+ * other payloads' web servers), and apps on the console can dial tailnet devices. The same
+ * gate still applies to each new connection or flow: the tailnet's ACL and the device list
+ * below (tailnet/src/dp.c client_inbound_ok). Where tn0 cannot run (another firmware,
+ * Byepervisor not run since boot, a kernel patched by something else) the node serves the
+ * five ports above as usual; status says why. Byepervisor-Reborn finishes on a wake from
+ * rest, so every resume checks again and switches over without a restart of the helper.
+ *
+ * Rest mode: the wake watchdog's power phase (power_phase.h) pauses the node
  * (no sockets) while the console goes to rest and until it has settled after a wake, then
  * resumes it; the core also notices the clock jump on wake by itself, rebinds,
  * re-handshakes and opens a new control session. errno 163 (or another "network going
@@ -50,6 +62,8 @@ void tailnet_node_shutdown(void);
  *       itself when it talks to the PS5 at home)
  *   {"op":"blocked_ignore","ip":"100.a.b.c"}          stop showing a device the list turned
  *       away (in memory, until the helper restarts)
+ *   {"op":"all_ports","on":true|false}                 "All ports" (see above); saved, applied
+ *       now when on (the node starts again; the address stays)
  * Answers the status JSON (see tailnet_node.c status_json) into out. Its "blocked_recent" lists
  * the devices the list turned away lately (the core's tn_peer_denied: at most 8, one per
  * address, nothing logged). Returns its length or -1. */

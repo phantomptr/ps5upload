@@ -21,6 +21,14 @@
 #define OTHER 0x64400003u
 
 static char g_dir[64];
+static int g_filter_inbound; /* the next node's cfg.filter_inbound, and a packet_cb */
+
+static void drop_packet(void *user, const uint8_t *pkt, size_t len)
+{
+	(void)user;
+	(void)pkt;
+	(void)len;
+}
 
 static tn_ctx *node(const tn_serve *serve, uint32_t n)
 {
@@ -33,6 +41,8 @@ static tn_ctx *node(const tn_serve *serve, uint32_t n)
 	cfg.hostname = "fwdserve-test";
 	cfg.serve = serve;
 	cfg.n_serve = n;
+	cfg.filter_inbound = g_filter_inbound;
+	cfg.packet_cb = g_filter_inbound ? drop_packet : NULL;
 	tn_ctx *c = NULL;
 	CHECK(tn_create(&cfg, &c) == TN_OK);
 	if (c)
@@ -282,7 +292,7 @@ static void test_serving_node_takes_its_udp_map_replies(void)
 	node_done(c);
 }
 
-/* A client node (serves nothing) lets everything through to its own handling, as before. */
+/* A client node (serves nothing, no filter_inbound) lets everything through to its own handling. */
 static void test_client_node_unchanged(void)
 {
 	tn_ctx *c = node(NULL, 0);
@@ -292,6 +302,52 @@ static void test_client_node_unchanged(void)
 	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
 	ip = info(TN_IPPROTO_TCP, PEER, 40000, 8080, 0x02);
 	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	CHECK(tn_fwd_expects(c, &ip) == 1); /* no packet_cb: lwIP answers (a RST) */
+	node_done(c);
+}
+
+/* A client whose packet_cb is a whole network stack (filter_inbound: the PS5's kernel tun): a new
+ * TCP connection or UDP flow needs the tailnet's filter and the peer list; replies to what it
+ * opened pass; other protocols are dropped. The node is never started: its data plane's clock
+ * stays at 0, the time the flows below are noted at. */
+static void test_client_node_filtered(void)
+{
+	g_filter_inbound = 1;
+	tn_ctx *c = node(NULL, 0);
+	g_filter_inbound = 0;
+	if (!c)
+		return;
+	c->allow.all = 1;
+	tn_ip_info ip = info(TN_IPPROTO_TCP, PEER, 40000, 8080, 0x02); /* a SYN: no filter from control yet */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip = info(TN_IPPROTO_TCP, PEER, 40000, 8080, 0x12); /* a SYN-ACK: a connection we opened */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip = info(TN_IPPROTO_TCP, PEER, 40000, 8080, 0x10); /* an ACK: the stack RSTs one it does not know */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip = info(TN_IPPROTO_UDP, PEER, 53, 6000, 0); /* UDP nobody asked for */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	tn_udp_out_note(&c->udp_out, PEER, 53, 6000, 0); /* we sent PEER:53 a datagram from port 6000 */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip = info(TN_IPPROTO_UDP, OTHER, 53, 6000, 0); /* another peer */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip = info(TN_IPPROTO_UDP, PEER, 54, 6000, 0); /* another port of the peer */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip = info(TN_IPPROTO_UDP, PEER, 53, 6001, 0); /* another of our ports */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip = info(TN_IPPROTO_ICMP, PEER, 0, 0, 0);
+	ip.icmp_type = 0; /* an echo reply */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip.icmp_type = 3; /* unreachable */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 1);
+	ip.icmp_type = 8; /* an echo request needs the filter */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip.icmp_type = 13; /* a timestamp request */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	ip = info(47, PEER, 0, 0, 0); /* GRE */
+	CHECK(tn_dp_inbound_ok(c, &ip) == 0);
+	/* TCP that is not lwIP's own goes to packet_cb (the stack answers it), never an lwIP RST */
+	ip = info(TN_IPPROTO_TCP, PEER, 40000, 2121, 0x02);
+	CHECK(tn_fwd_expects(c, &ip) == 0);
 	node_done(c);
 }
 
@@ -303,5 +359,6 @@ int main(void)
 	test_line_not_written_fails_the_dial();
 	test_serving_node_takes_its_udp_map_replies();
 	test_client_node_unchanged();
+	test_client_node_filtered();
 	return tt_done("test_fwdserve");
 }

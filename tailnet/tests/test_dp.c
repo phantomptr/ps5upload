@@ -254,6 +254,29 @@ static void test_denied_log(void)
 	CHECK(out[0].ip == 0x64400200u + 19 && out[TN_DENIED_MAX - 1].ip == 0x64400200u + 12);
 }
 
+/* UDP flows a filter_inbound client opened: a reply matches the exact tuple while fresh, a repeat
+ * refreshes its flow, and a full log reuses the flow idle longest. */
+static void test_udp_out_log(void)
+{
+	tn_udp_out_log log;
+	memset(&log, 0, sizeof log);
+	CHECK(!tn_udp_out_has(&log, 0x64400002u, 53, 6000, 0));
+	tn_udp_out_note(&log, 0x64400002u, 53, 6000, 1000);
+	CHECK(tn_udp_out_has(&log, 0x64400002u, 53, 6000, 1000 + TN_UDP_OUT_MS));
+	CHECK(!tn_udp_out_has(&log, 0x64400002u, 53, 6000, 1001 + TN_UDP_OUT_MS)); /* gone quiet */
+	CHECK(!tn_udp_out_has(&log, 0x64400003u, 53, 6000, 1000));
+	CHECK(!tn_udp_out_has(&log, 0x64400002u, 54, 6000, 1000));
+	CHECK(!tn_udp_out_has(&log, 0x64400002u, 53, 6001, 1000));
+	tn_udp_out_note(&log, 0x64400002u, 53, 6000, 5000); /* another datagram out: fresh again */
+	CHECK(tn_udp_out_has(&log, 0x64400002u, 53, 6000, 1001 + TN_UDP_OUT_MS));
+	for (uint16_t i = 1; i < TN_UDP_OUT_MAX; i++) /* fill the log */
+		tn_udp_out_note(&log, 0x64400100u + i, 9000, 7000, 6000 + i);
+	tn_udp_out_note(&log, 0x64400200u, 9000, 7000, 9000); /* full: the oldest (the first flow) goes */
+	CHECK(!tn_udp_out_has(&log, 0x64400002u, 53, 6000, 9000));
+	CHECK(tn_udp_out_has(&log, 0x64400200u, 9000, 7000, 9000));
+	CHECK(tn_udp_out_has(&log, 0x64400101u, 9000, 7000, 9000));
+}
+
 /* Rest mode takes the network away: a failed poll() waits instead of spinning. */
 static void test_poll_fail_wait(void)
 {
@@ -343,6 +366,7 @@ int main(void)
 	test_no_spin_on_dead_sockets();
 	test_peer_allow();
 	test_denied_log();
+	test_udp_out_log();
 	test_wg();
 	test_disco();
 	test_stun();

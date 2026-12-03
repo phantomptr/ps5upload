@@ -19,9 +19,10 @@
 #include "json_escape.h"
 #include "proc_identity.h"
 #include "tailnet.h"
+#include "tn0.h"
 #include "webui_codec.h"
 
-/* The allow-list. The core accepts nothing else from the tailnet. Plain splices (flags 0): the
+/* The allow-list. The core accepts nothing else from the tailnet (unless "All ports" runs: tn0). Plain splices (flags 0): the
  * helper and Remote Play take a tailnet peer as they take a LAN one. */
 static const tn_serve SERVE[] = {
     {6, 9295, 0, 0},  /* Remote Play session (TCP) */
@@ -50,6 +51,8 @@ typedef struct {
      * console has no DNS). Saved, so a relay still works after a restart with the app away. */
     tn_host_addr derp[TN_DERP_ADDRS_MAX];
     int n_derp;
+    /* "All ports": the kernel tun (tn0.h) instead of SERVE, where it can run. Off by default. */
+    int all_ports;
 } tn_settings;
 
 /* "host=a.b.c.d,…": up to TN_DERP_ADDRS_MAX entries. */
@@ -83,6 +86,14 @@ static atomic_int g_down_pending, g_down_errno;
  * resumed since: only such an episode may be resumed by a set_paused(0) that changes nothing. */
 static atomic_int g_down_taken;
 static char g_down_what[160]; /* under g_msg_mu */
+/* "All ports" (tn0.h). g_tun: the running node hands its packets to tn0, whose outbound side a
+ * reader thread drains into the node; g_tun_why: why not, with the setting on (TN0_E_*). Under
+ * g_mu. g_self4: the node's address from its netmap (set on the node's thread), applied to lo1 by
+ * the reader. */
+static int g_tun, g_tun_why;
+static pthread_t g_tun_thr;
+static atomic_int g_tun_stop;
+static _Atomic uint32_t g_self4;
 
 void tailnet_node_set_dir(const char *dir) {
     snprintf(g_dir, sizeof g_dir, "%s", dir);
@@ -246,6 +257,7 @@ static void load_settings(void) {
     }
     char derp[DERP_LIST_MAX];
     if (webui_json_str(buf, n, "derp_addrs", derp, sizeof derp) == 1) (void)parse_derp(derp, &g_set);
+    if (webui_json_bool(buf, n, "all_ports", &b) == 1) g_set.all_ports = b;
 }
 
 /* "a.b.c.d,…" of the saved list. */
@@ -273,8 +285,9 @@ static int save_settings(void) {
     derp_str(derp, sizeof derp); /* names and IPv4s only (parse_derp): nothing to escape */
     int n = snprintf(buf, sizeof buf,
                      "{\"enabled\":%s,\"control_url\":\"%s\",\"hostname\":\"%s\",\"control_addr\":\"%s\","
-                     "\"allow_mode\":\"%s\",\"allow\":\"%s\",\"derp_addrs\":\"%s\"}\n",
-                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list, derp);
+                     "\"allow_mode\":\"%s\",\"allow\":\"%s\",\"derp_addrs\":\"%s\",\"all_ports\":%s}\n",
+                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list, derp,
+                     g_set.all_ports ? "true" : "false");
     if (n <= 0 || (size_t)n >= sizeof buf) return -1;
     return atomic_file_write(path, tmp, buf, (size_t)n, 0600);
 }
@@ -339,6 +352,9 @@ static void on_event(void *user, const tn_event *ev) {
             pthread_mutex_unlock(&g_msg_mu);
         }
         break;
+    case TN_EV_NETMAP:
+        if (ev->netmap) atomic_store(&g_self4, ev->netmap->self_addr4); /* lo1 follows (tun_reader) */
+        break;
     case TN_EV_LOGIN_URL:
         fprintf(stderr, "[tailnet] waiting for sign-in\n"); /* the URL itself goes to the app only */
         break;
@@ -380,6 +396,47 @@ static void on_event(void *user, const tn_event *ev) {
     }
 }
 
+/* "All ports": a packet from a peer (the core's data-plane thread), already through its filter. */
+static void on_packet(void *user, const uint8_t *pkt, size_t len) {
+    (void)user;
+    (void)tn0_inject(pkt, len);
+}
+
+/* "All ports": the kernel's packets for the tailnet (lo1's outbound side) into the node, and lo1's
+ * address kept at the node's. Stopped (g_tun_stop) and joined before the node and tn0 go. */
+static void *tun_reader(void *arg) {
+    tn_ctx *c = arg;
+    static uint8_t buf[64 * 1024];
+    uint32_t addr = 0;
+    int failed = 0;
+    proc_name_set_self("ps5upload-tailnet");
+    while (!atomic_load(&g_tun_stop)) {
+        uint32_t want = atomic_load(&g_self4);
+        if (want != addr) {
+            char ip[16];
+            if (tn0_set_addr(want) == 0) fprintf(stderr, "[tailnet] all ports: %s on lo1\n", tn_ip4_str(want, ip));
+            addr = want; /* a failure is logged by tn0, not retried in a loop */
+        }
+        long n = tn0_read(buf, sizeof buf, 200000); /* wakes at least every 200 ms to see g_tun_stop */
+        if (n < 0) {
+            if (!failed++) fprintf(stderr, "[tailnet] all ports: reading the kernel's packets failed\n");
+            usleep(200000);
+            continue;
+        }
+        for (long off = 0; off + 4 <= n;) {
+            uint32_t plen;
+            memcpy(&plen, buf + off, 4);
+            if (plen < 20 || (long)plen > n - off - 4) break;
+            /* From our address only: lo1 also takes what an app sends from another one. */
+            if (plen <= TN_MTU && addr && ((uint32_t)buf[off + 16] << 24 | (uint32_t)buf[off + 17] << 16 |
+                                           (uint32_t)buf[off + 18] << 8 | buf[off + 19]) == addr)
+                (void)tn_send_ip(c, buf + off + 4, plen);
+            off += (4 + (long)plen + 3) & ~3L;
+        }
+    }
+    return NULL;
+}
+
 /* Start with the current settings; caller holds g_mu. */
 static int start_locked(const char *authkey) {
     if (g_ctx) return 0;
@@ -396,8 +453,21 @@ static int start_locked(const char *authkey) {
     cfg.os = "ps5";
     cfg.app = "ps5upload";
     cfg.cb = on_event;
-    cfg.serve = SERVE;
-    cfg.n_serve = sizeof SERVE / sizeof SERVE[0];
+    g_tun = 0;
+    g_tun_why = TN0_OK;
+    if (g_set.all_ports) {
+        g_tun_why = tn0_up();
+        g_tun = g_tun_why == TN0_OK;
+        if (!g_tun) fprintf(stderr, "[tailnet] all ports not available (%s): serving the usual ports\n", tn0_code(g_tun_why));
+    }
+    if (g_tun) {
+        /* Everything to the kernel, behind the same gate as SERVE (tn_config.filter_inbound). */
+        cfg.packet_cb = on_packet;
+        cfg.filter_inbound = 1;
+    } else {
+        cfg.serve = SERVE;
+        cfg.n_serve = sizeof SERVE / sizeof SERVE[0];
+    }
     cfg.thread_cb = on_thread;
     cfg.thread_stack = 256 * 1024;
     /* A console needs far less than the desktop defaults (6.4 MiB): a home tailnet. */
@@ -407,18 +477,25 @@ static int start_locked(const char *authkey) {
     cfg.map_msg_max = 1u << 20;
     cfg.json_tokens_max = 16384;
     tn_ctx *c = NULL;
+    atomic_store(&g_self4, 0);
     int r = tn_create(&cfg, &c);
     if (r == 0) r = tn_start(c);
+    if (r == 0 && g_tun) {
+        atomic_store(&g_tun_stop, 0);
+        if (pthread_create(&g_tun_thr, NULL, tun_reader, c) != 0) r = TN_E_NOMEM;
+    }
     if (r != 0) {
         pthread_mutex_lock(&g_msg_mu);
         snprintf(g_last_error, sizeof g_last_error, "%s", tn_strerror(r));
         pthread_mutex_unlock(&g_msg_mu);
         fprintf(stderr, "[tailnet] could not start: %s\n", tn_strerror(r));
         if (c) tn_destroy(c);
+        if (g_tun) tn0_down();
+        g_tun = 0;
         return -1;
     }
-    fprintf(stderr, "[tailnet] started (%zu KiB)%s\n", tn_memory_footprint(c) / 1024,
-            g_paused ? ", paused until the console has settled" : "");
+    fprintf(stderr, "[tailnet] started (%zu KiB)%s%s\n", tn_memory_footprint(c) / 1024,
+            g_tun ? ", all ports (kernel tun)" : "", g_paused ? ", paused until the console has settled" : "");
     g_ctx = c;
     /* The console's rest/wake tracking (power_phase) decides when it comes back, never the core on
      * its own; two control errors in a row also count as the network going away (what the PS5
@@ -445,6 +522,8 @@ static void push_derp_locked(void) {
     (void)tn_set_derp_addrs(g_ctx, g_set.derp, g_set.n_derp);
 }
 
+static void *tun_recheck(void *arg);
+
 int tailnet_node_set_paused(int paused) {
     /* Never wait here: the caller is the wake watchdog, and a start or stop holding g_mu can take a
      * while (tn_destroy joins the node's threads). It asks again on its next poll. */
@@ -458,6 +537,8 @@ int tailnet_node_set_paused(int paused) {
             } else {
                 tn_resume(g_ctx); /* also ends a down episode of the core */
                 atomic_store(&g_down_taken, 0);
+                pthread_t t;
+                if (g_set.all_ports && !g_tun && pthread_create(&t, NULL, tun_recheck, NULL) == 0) pthread_detach(t);
             }
             fprintf(stderr, "[tailnet] %s\n",
                     paused ? "paused: the console is going to rest or still waking (no sockets until it settles)"
@@ -562,7 +643,28 @@ static void stop_locked(void) {
     tn_ctx *c = g_ctx;
     g_ctx = NULL;
     g_fwd_on = 0; /* the node's mappings go with it */
+    if (g_tun) { /* the reader feeds the node: it goes first; then the node, which feeds tn0 */
+        atomic_store(&g_tun_stop, 1);
+        pthread_join(g_tun_thr, NULL);
+    }
     tn_destroy(c);
+    if (g_tun) tn0_down();
+    g_tun = 0;
+}
+
+/* After a wake: "All ports" is on but the node serves the usual ports, and tn0 can run now
+ * (Byepervisor-Reborn finishes on a wake from rest): start the node again under it. Its own
+ * thread: a restart holds g_mu for a while, and the wake watchdog never waits for it. */
+static void *tun_recheck(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&g_mu);
+    if (g_ctx && g_set.all_ports && !g_tun && !g_paused && tn0_check() == TN0_OK) {
+        fprintf(stderr, "[tailnet] all ports available now: starting again\n");
+        stop_locked();
+        (void)start_locked(NULL);
+    }
+    pthread_mutex_unlock(&g_mu);
+    return NULL;
 }
 
 /* ---- PS5Upload Play's forward: the ONE exception to "the console never dials out" ----
@@ -688,7 +790,7 @@ static int put(char *out, size_t cap, size_t *len, const char *fmt, const char *
 /* {"ok":true,"enabled":…,"state":"running","login_url":…,"control_url":…,"hostname":…,
  *  "ip":"100.x.y.z","name":…,"home_derp":900,"derp_connected":true,"home_latency_ms":1.2,
  *  "udp_port":41641,"endpoints":["a.b.c.d:p",…],"key_expiry":unix|0,"warning":…,"error":…,
- *  "serving":{"udp_flows":n,"tcp_conns":n},"peers":[{"name","ip","online","path","direct",
+ *  "serving":{"udp_flows":n,"tcp_conns":n},"all_ports":{"on","active","why","queued","dropped"},"peers":[{"name","ip","online","path","direct",
  *  "derp_region","latency_ms","last_rx_ms"}…],"blocked_recent":[{"ip","name","port","proto",
  *  "count","first","last"}…]} — caller holds g_mu. */
 static int status_json(char *out, size_t cap) {
@@ -750,6 +852,19 @@ static int status_json(char *out, size_t cap) {
     json_escape_into(g_last_error, e3, sizeof e3);
     pthread_mutex_unlock(&g_msg_mu);
     if (put(out, cap, &len, "],\"warning\":\"%s\"", e2) < 0) return -1;
+    {
+        /* "why": "" while active or available, else what stops it (tn0_code): with the setting on
+         * and the node running, what stopped it at start; otherwise whether it could run now. */
+        uint64_t queued = 0, dropped = 0;
+        if (g_tun) tn0_counters(&queued, &dropped);
+        int why = g_tun ? TN0_OK : g_ctx && g_set.all_ports ? g_tun_why : tn0_check();
+        n = snprintf(out + len, cap - len,
+                     ",\"all_ports\":{\"on\":%s,\"active\":%s,\"why\":\"%s\",\"queued\":%llu,\"dropped\":%llu}",
+                     g_set.all_ports ? "true" : "false", g_tun ? "true" : "false", tn0_code(why),
+                     (unsigned long long)queued, (unsigned long long)dropped);
+        if (n < 0 || (size_t)n >= cap - len) return -1;
+        len += (size_t)n;
+    }
     memcpy(e2, e3, sizeof e2);
     if (put(out, cap, &len, ",\"error\":\"%s\",\"peers\":[", e2) < 0) return -1;
     for (uint32_t i = 0; i < st.n_peers && i < 64; i++) {
@@ -919,6 +1034,21 @@ int tailnet_node_call(const char *body, size_t len, char *out, size_t cap) {
             return err_json(out, cap, "bad_request");
         }
         ignore_locked(ip);
+    } else if (!strcmp(op, "all_ports")) {
+        int on = 0;
+        if (webui_json_bool(body, len, "on", &on) != 1) {
+            pthread_mutex_unlock(&g_mu);
+            return err_json(out, cap, "bad_request");
+        }
+        on = on ? 1 : 0;
+        if (on != g_set.all_ports) {
+            g_set.all_ports = on;
+            if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
+            if (g_ctx) {
+                stop_locked();
+                r = start_locked(NULL);
+            }
+        }
     } else if (strcmp(op, "status") != 0) {
         pthread_mutex_unlock(&g_mu);
         return err_json(out, cap, "unknown_op");

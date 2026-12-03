@@ -150,6 +150,38 @@ int tn_peer_allowed(const tn_peer_allow *a, uint32_t ip)
 	return 0;
 }
 
+void tn_udp_out_note(tn_udp_out_log *log, uint32_t rip, uint16_t rport, uint16_t lport, int64_t now_ms)
+{
+	int slot = -1;
+	for (int i = 0; i < TN_UDP_OUT_MAX; i++) {
+		if (log->e[i].used && log->e[i].rip == rip && log->e[i].rport == rport && log->e[i].lport == lport) {
+			slot = i;
+			break;
+		}
+		if (slot < 0 && !log->e[i].used)
+			slot = i;
+	}
+	if (slot < 0) {
+		slot = 0; /* full: the flow idle longest goes */
+		for (int i = 1; i < TN_UDP_OUT_MAX; i++)
+			if (log->e[i].last_ms < log->e[slot].last_ms)
+				slot = i;
+	}
+	log->e[slot].rip = rip;
+	log->e[slot].rport = rport;
+	log->e[slot].lport = lport;
+	log->e[slot].last_ms = now_ms;
+	log->e[slot].used = 1;
+}
+
+int tn_udp_out_has(const tn_udp_out_log *log, uint32_t rip, uint16_t rport, uint16_t lport, int64_t now_ms)
+{
+	for (int i = 0; i < TN_UDP_OUT_MAX; i++)
+		if (log->e[i].used && log->e[i].rip == rip && log->e[i].rport == rport && log->e[i].lport == lport)
+			return now_ms - log->e[i].last_ms <= TN_UDP_OUT_MS;
+	return 0;
+}
+
 void tn_denied_note(tn_denied_log *log, uint32_t ip, uint8_t proto, uint16_t port, int64_t now_s)
 {
 	uint32_t n = log->n < TN_DENIED_MAX ? log->n : TN_DENIED_MAX;

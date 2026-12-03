@@ -973,7 +973,9 @@ int tn_fwd_expects(tn_ctx *c, const tn_ip_info *ip)
 	if (!w)
 		return 0;
 	if (ip->proto == TN_IPPROTO_TCP)
-		return 1; /* lwIP: our connections, or a RST for anything else */
+		/* lwIP: our connections, or a RST for anything else; with a stack behind packet_cb (the
+		 * PS5's kernel tun), anything else is that stack's to answer. */
+		return !c->cfg.packet_cb || tn_fwd_tcp_known(c, ip);
 	return tn_fwd_udp_mapped(c, ip);
 }
 

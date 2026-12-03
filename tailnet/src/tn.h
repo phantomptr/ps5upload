@@ -495,6 +495,19 @@ void tn_denied_prune(tn_denied_log *log, const tn_peer_allow *a);
 /* ip.c: up to max entries into out, most recent first; how many. */
 int tn_denied_copy(const tn_denied_log *log, tn_denied *out, int max);
 
+/* UDP flows this node opened (tn_send_ip with filter_inbound): their replies pass the inbound
+ * filter for TN_UDP_OUT_MS after the last datagram out. Under dp_mu. */
+#define TN_UDP_OUT_MAX 64
+#define TN_UDP_OUT_MS 120000
+typedef struct {
+	struct { uint32_t rip; uint16_t rport, lport; int64_t last_ms; uint8_t used; } e[TN_UDP_OUT_MAX];
+} tn_udp_out_log;
+/* ip.c: note a datagram from our port lport to rip:rport at now_ms; a full log reuses the slot
+ * idle longest. */
+void tn_udp_out_note(tn_udp_out_log *log, uint32_t rip, uint16_t rport, uint16_t lport, int64_t now_ms);
+/* ip.c: a datagram from rip:rport to our port lport replies on a noted flow that is still fresh. */
+int tn_udp_out_has(const tn_udp_out_log *log, uint32_t rip, uint16_t rport, uint16_t lport, int64_t now_ms);
+
 /* dp.c: a DERP node's address (tn_set_derp_addrs). Where it came from, for the log: */
 enum { TN_DIP_NONE = 0, TN_DIP_MAP, TN_DIP_LITERAL, TN_DIP_APP, TN_DIP_LOOKUP };
 /* The IPv4 to dial for node n, host order: the map's IPv4, else the HostName when it is an IPv4
@@ -664,6 +677,7 @@ struct tn_ctx {
 	tn_host_addr derp_addrs[TN_DERP_ADDRS_MAX]; /* tn_set_derp_addrs; under dp_mu */
 	uint32_t n_derp_addrs;
 	tn_denied_log denied;    /* what `allow` turned away; under dp_mu */
+	tn_udp_out_log udp_out;  /* cfg.filter_inbound: UDP flows we opened; under dp_mu */
 	tn_fwd *fwd;
 
 	/* network-down self-suspend */

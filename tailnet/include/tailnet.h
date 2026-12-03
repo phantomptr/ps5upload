@@ -231,9 +231,17 @@ typedef struct {
 	tn_packet_cb packet_cb;  /* inbound packets; NULL = dropped (pings still answered) */
 	int no_direct;           /* debug: never use direct UDP paths (DERP only) */
 	const tn_serve *serve;   /* inbound allow-list + forwarding; copied by tn_create */
-	uint32_t n_serve;        /* 0 = no forwarder, no inbound filter (a client) */
+	uint32_t n_serve;        /* 0 = no forwarder, no inbound filter (a client; see filter_inbound) */
 	tn_thread_cb thread_cb;
 	size_t thread_stack;     /* bytes for each internal thread; 0 = 256 KiB */
+	/* A client (n_serve == 0) whose packet_cb feeds a whole network stack (the PS5's kernel tun):
+	 * gate what reaches packet_cb as a serving node gates its forwarder. A new TCP connection (a
+	 * bare SYN) or a new UDP flow needs the tailnet's filter AND the peer list (tn_set_peer_allow;
+	 * refusals go to tn_peer_denied). Passing: other TCP segments (the stack answers one it has no
+	 * connection for with a RST), UDP from a peer address and port this node sent to through
+	 * tn_send_ip in the last TN_UDP_OUT_MS, ICMP echo replies and errors; echo requests are
+	 * answered by the core when allowed. Anything else is dropped. 0: everything passes. */
+	int filter_inbound;
 } tn_config;
 
 typedef struct tn_ctx tn_ctx;
