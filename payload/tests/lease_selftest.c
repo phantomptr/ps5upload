@@ -611,6 +611,16 @@ static void test_guard(void) {
     CHECK(rpc_delete(KEY_A, "/mnt/usb0/PKGS", cause) == (int)AVA1_ERR_BUSY); /* exFAT folds case */
     CHECK(strstr(cause, "path_reading: This PS5") == cause);
     CHECK(rpc_delete(PAGE, "/mnt/usb0/pkgs/game.pkg", cause) == (int)AVA1_ERR_BUSY); /* the page too */
+    /* an install whose path no lease can name (a share URL, a relative path): the install slot and
+     * the title still count (a bad path key used to switch the whole check off) */
+    {
+        const char *odd[1] = { "smb://nas/games/x.pkg" };
+        const char *rel[1] = { "games/x.pkg" };
+        CHECK(lease_guard_check(LEASE_OP_INSTALL, odd, 1, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "*", &hit, cause, sizeof cause, NULL, 0) == 1);
+        CHECK(lease_guard_check(LEASE_OP_INSTALL, rel, 1, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "*", &hit, cause, sizeof cause, NULL, 0) == 1);
+    }
     {
         lease_owner_t eng = owner("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "win1");
         lease_req_t mine = req("path:/data/organize", LEASE_CHANGE);

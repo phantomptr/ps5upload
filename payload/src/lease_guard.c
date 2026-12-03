@@ -39,11 +39,14 @@ static const char *last_name(const char *p, char *out, size_t cap) {
 
 static int add(lease_req_t *r, int *n, const char *kind, const char *v, int mode) {
     char key[LEASE_KEY_MAX];
+    int is_path = !strcmp(kind, "path:") || !strcmp(kind, "drive:");
     if (!v || !*v || *n >= LEASE_KEYS_PER_TAKE) return 0;
     /* a share path comes as its whole key (share:smb://host/share/path) */
     if (!strncmp(v, "share:", 6)) kind = "";
-    if (snprintf(key, sizeof key, "%s%s", kind, v) >= (int)sizeof key) return -1;
-    if (lease_req_fill(&r[*n], key, mode, 0) != 0) return -1;
+    /* A path no lease can name (a share URL, a relative or too-long path) is left out on its own:
+     * failing the whole build switched off the op's other keys too (an install's slot and title). */
+    if (snprintf(key, sizeof key, "%s%s", kind, v) >= (int)sizeof key) return is_path ? 0 : -1;
+    if (lease_req_fill(&r[*n], key, mode, 0) != 0) return is_path ? 0 : -1;
     (*n)++;
     return 0;
 }
