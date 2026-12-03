@@ -28,6 +28,7 @@ import { humanizeCaught } from "../../lib/humanizeError";
 import { TailnetProblems } from "./TailnetProblems";
 import { KeyExpiryHint, NameField, OnPausedSwitch, RenewButton } from "./TailnetBits";
 import { DeviceRow, orderDevices, peerRows } from "./TailnetDevices";
+import { ExtraPortsSection } from "./TailnetPorts";
 import { useRosterStore } from "../../state/roster";
 
 /** "Test it now" sends the PS5 through Tailscale from home for this long. */
@@ -334,6 +335,7 @@ export default function TailnetPanel({
                 onIgnore={(ip) => void run("blocked_ignore", { ip })}
               />
               <AllowSection st={st} busy={busy} listed={listed} onSave={(mode, list) => void run("allow", { allow_mode: mode, allow: list.join(",") })} />
+              <ExtraPortsSection ports={st.extra_ports} busy={busy} onSave={(opts) => void run("ports", opts)} />
             </div>
           ) : state === "wait-approval" ? (
             <p className="text-xs">

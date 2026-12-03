@@ -197,8 +197,8 @@ the same.
 it was last seen) or **Connected** (direct with its delay, or relayed), and **Refresh** reads the
 list again.
 
-**Who can reach the PS5:** only Remote Play and PS5Upload are reachable on it through Tailscale,
-and only from the devices on its list: the ones signed in through PS5Upload (each adds itself the
+**Who can reach the PS5:** only Remote Play and PS5Upload are reachable on it through Tailscale
+(unless you add more ports, see the next question), and only from the devices on its list: the ones signed in through PS5Upload (each adds itself the
 next time it talks to the PS5 at home) and the ones you tick in the PS5's panel. **Every device on
 my Tailscale network** is a choice you can make there; don't, if you share your tailnet with other
 people.
@@ -225,6 +225,33 @@ own server instead of Tailscale's, see
 - **Friends without a Tailscale account** don't need one: a Play Room's invite link works over the
   internet too (see "Can a friend who isn't at my place play together").
 - **The web UI:** see the next question.
+
+**Q: Can I reach FTP, a payload manager or a payload's web page on the PS5 over Tailscale?**
+Yes, if you turn it on. The PS5's Tailscale panel (Connection, or Settings › This PS5) has **Also
+reach these ports on the PS5 over Tailscale**. It is off until you use it.
+
+- **A list of ports:** type them with commas, for example `2121, 8084`, and ranges like
+  `2122-2130` work too (up to 32 entries and 1024 ports). Typical uses: FTP (2121), a payload
+  manager (8084), a payload's own web page.
+- **All TCP ports:** every TCP port on the PS5 becomes reachable, including whatever other payloads
+  open. Use it only if you trust every device on the PS5's list.
+- PS5Upload's own console-only ports (9181 to 9187) are never shared. Remote Play and PS5Upload
+  keep working as before.
+- Only TCP. Ping works too (the PS5's Tailscale address answers it).
+
+Each connection goes to the same port on the PS5 itself. The same rules as for Remote Play apply:
+your tailnet's access rules and the PS5's device list. Anything else is refused at once. The panel
+shows how many connections are open, how many there were since Tailscale started on the PS5 and
+how many were refused (a port that isn't on, nothing listening there, or too many at once: up to
+16 at a time). A connection that sends nothing for 15 minutes is closed.
+
+**FTP:** use the PS5's Tailscale address (100.x.y.z) and port 2121. The PS5's FTP server only
+offers passive mode with the address it was reached on, which is not one your device can use, and
+a new port for each listing or copy. Turn on **Make FTP passive mode work on port 2121**: the PS5
+then gives your FTP app its Tailscale address and lets that one passive connection in. Without it,
+your FTP app needs both **All TCP ports** on the PS5 and its own setting to use the server's
+address instead of the one in the passive reply (many apps do this by themselves for a 127.0.0.1
+reply). Extended passive mode (EPSV) doesn't help: the PS5's FTP server doesn't support it.
 
 **Q: How do I select several files on a phone?**
 Long-press a row in **Files** (or ⋮ → **Select**). The top bar then shows how many are selected

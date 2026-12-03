@@ -11023,6 +11023,12 @@
               "host"
             ]
           },
+          "all_ports": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "allow": {
             "type": "string"
           },
@@ -11034,6 +11040,18 @@
           },
           "control_url": {
             "type": "string"
+          },
+          "extra_ports": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ftp_pasv": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "hostname": {
             "type": "string"

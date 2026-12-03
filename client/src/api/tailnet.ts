@@ -63,6 +63,26 @@ export interface TailnetStatus {
   /** Devices the list turned away lately, newest first (empty while every device is let in).
    *  Absent from an older helper. */
   blocked_recent?: TailnetBlocked[];
+  /** "Also reach these ports on the PS5 over Tailscale". Absent from an older helper. */
+  extra_ports?: TailnetExtraPorts;
+}
+
+/** More TCP ports reachable over Tailscale (off by default), and how they have been used since
+ *  the PS5's Tailscale started. */
+export interface TailnetExtraPorts {
+  on: boolean;
+  /** Every TCP port. */
+  all: boolean;
+  /** Ports and ranges, "2121,8084,2122-2130" ("" none). */
+  list: string;
+  /** The FTP passive helper for port 2121 (which also turns that port on). */
+  ftp: boolean;
+  /** Connections open now. */
+  active: number;
+  /** Connections accepted. */
+  total: number;
+  /** New connections answered with a reset: port not on, nothing listening there, too many. */
+  refused: number;
 }
 
 /** A device that tried to reach the PS5 over Tailscale and was not on its list. */
@@ -109,9 +129,22 @@ export interface TailnetEnable {
   allow?: string;
   /** op "allow_add": one device's Tailscale address. */
   ip?: string;
+  /** op "ports": any of the three; an absent one keeps what the PS5 has saved. */
+  extra_ports?: string;
+  all_ports?: boolean;
+  ftp_pasv?: boolean;
 }
 
-export type TailnetConsoleOp = "enable" | "disable" | "logout" | "rename" | "renew" | "allow" | "allow_add" | "blocked_ignore";
+export type TailnetConsoleOp =
+  | "enable"
+  | "disable"
+  | "logout"
+  | "rename"
+  | "renew"
+  | "allow"
+  | "allow_add"
+  | "blocked_ignore"
+  | "ports";
 
 export function tailnetOp(host: string, op: TailnetConsoleOp, opts: TailnetEnable = {}): Promise<TailnetStatus> {
   return call("/api/ps5/tailnet", {
@@ -282,6 +315,38 @@ export function allowList(st: Pick<TailnetStatus, "allow"> | null | undefined): 
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** PS5Upload's own ports on the console that are never shared over Tailscale (the helper refuses
+ *  them too). */
+export const EXTRA_PORTS_RESERVED = [9181, 9182, 9183, 9184, 9185, 9186, 9187];
+const EXTRA_ENTRIES_MAX = 32;
+const EXTRA_PORTS_MAX = 1024;
+
+export type ParsedPorts =
+  | { ok: true; list: string }
+  | { ok: false; err: "bad" | "reserved" | "too_many"; port?: number };
+
+/** "2121, 8084 744,2122-2130" as the helper saves it ("2121,8084,744,2122-2130"), or why it is
+ *  refused: not a port or a range, one of PS5Upload's own ports alone, or too many (more than 32
+ *  entries or 1024 ports: "All TCP ports" is for that). */
+export function parseExtraPorts(text: string): ParsedPorts {
+  const out: [number, number][] = [];
+  let total = 0;
+  const num = (s: string) => (/^\d{1,5}$/.test(s) ? Number(s) : NaN);
+  for (const item of text.split(/[\s,]+/).filter(Boolean)) {
+    const parts = item.split("-");
+    if (parts.length > 2) return { ok: false, err: "bad" };
+    const lo = num(parts[0]);
+    const hi = parts.length === 2 ? num(parts[1]) : lo;
+    if (!(lo >= 1 && hi <= 65535 && hi >= lo)) return { ok: false, err: "bad" };
+    if (lo === hi && EXTRA_PORTS_RESERVED.includes(lo)) return { ok: false, err: "reserved", port: lo };
+    if (out.some(([a, b]) => a === lo && b === hi)) continue;
+    total += hi - lo + 1;
+    if (out.length >= EXTRA_ENTRIES_MAX || total > EXTRA_PORTS_MAX) return { ok: false, err: "too_many" };
+    out.push([lo, hi]);
+  }
+  return { ok: true, list: out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(",") };
 }
 
 /** The list with `ip` ticked on or off. */

@@ -381,6 +381,13 @@ places to start.
   it from the notice. This device's `POST /api/tailnet {op: "test_path", host, secs}` sends that
   console through Tailscale for `secs` seconds (0 ends it); `GET /api/tailnet`'s
   `consoles[].tested_at` (unix ms, 0 never) records the last time it was reached that way.
+- More ports on the console over Tailscale (off by default): `POST /api/ps5/tailnet {addr, op:
+  "ports", extra_ports?, all_ports?, ftp_pasv?}`. `extra_ports` is a list of TCP ports and ranges
+  ("2121,8084,2122-2130"; "" none; at most 32 entries and 1024 ports, never 9181-9187),
+  `all_ports` every TCP port, `ftp_pasv` the FTP passive helper for port 2121; an absent field
+  keeps what the console has saved. 400 for a bad list. The status's `extra_ports` is `{on, all,
+  list, ftp, active, total, refused}` (connections open now, accepted and refused since the
+  console's Tailscale started).
 - New devices: with `require_approval` on (`POST /api/mesh/settings`), a device that isn't on a
   console's list is listed in `asks` of `GET /api/mesh` instead of being let in. `POST
   /api/mesh/device {addr, op: "allow" | "decline", id}` answers it, from any device the console
