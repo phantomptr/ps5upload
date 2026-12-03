@@ -444,6 +444,13 @@ interface InstallAsk {
   refused?: string | null;
 }
 
+/** Runs `run` for `key` unless the last one for it is still on its way (a second press). */
+export function oneAtATime(inFlight: Set<string>, key: string, run: () => Promise<void>): void {
+  if (inFlight.has(key)) return;
+  inFlight.add(key);
+  void run().finally(() => inFlight.delete(key));
+}
+
 /** The game's full-screen detail: its cover, everything known about it, and each part with what can be done with it. */
 function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [pick, setPick] = useState<Entry | null>(null);
@@ -452,6 +459,8 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [refused, setRefused] = useState<string | null>(null);
   const [care, setCare] = useState<CareAsk | null>(null);
   const sizeOf = useMemo(() => sizeOfIn(p.sizes), [p.sizes]);
+  // Unmount stays on screen until the volumes are read again: a second press must not send it twice.
+  const unmounting = useRef(new Set<string>());
   const onCare = (a: ReturnType<typeof careActions>[number], e: Entry, mounted: string | null) => {
     if (a === "check" || a === "mount" || a === "copy-extract") setCare({ kind: a, e });
     else if (a === "extract") {
@@ -459,9 +468,11 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
       p.onOpenSection?.("files", { path: e.at.slice(0, i) || "/", focus: e.at.slice(i + 1), ask: "extract" });
     } else if (a === "compress") p.onOpenSection?.("convert", { path: e.at, format: "ffpfsc" });
     else if (a === "unmount" && mounted)
-      void unmountImage(mounted, e.at).then(
-        () => p.onMountChanged?.(t("cw_mount_unmounted", { path: mounted }), false),
-        (err: unknown) => p.onMountChanged?.(careErrorText(err, e.name) ?? failText(err) ?? String(err), true),
+      oneAtATime(unmounting.current, mounted, () =>
+        unmountImage(mounted, e.at).then(
+          () => p.onMountChanged?.(t("cw_mount_unmounted", { path: mounted }), false),
+          (err: unknown) => p.onMountChanged?.(careErrorText(err, e.name) ?? failText(err) ?? String(err), true),
+        ),
       );
   };
   const close = useCallback(() => p.onOpen(null), [p]);
@@ -1172,7 +1183,17 @@ async function loadInstalledVersion(titleId: string): Promise<void> {
   if (!lib.installed?.has(titleId) || lib.installed.get(titleId)?.version) return;
   const info = await loadInfo(call, [titleId]);
   const v = info.get(titleId)?.version ?? null;
-  if (v && lib.installed?.has(titleId)) patch({ installed: new Map(lib.installed).set(titleId, { version: v }) });
+  if (v && lib.installed?.has(titleId)) patch({ installed: withInstalledVersion(lib.installed, titleId, v) });
+}
+
+/** The installed titles with `titleId`'s version read in, keeping what else is known of it (its
+ *  name: a card with no library copy is titled by it). */
+export function withInstalledVersion(
+  installed: ReadonlyMap<string, InstalledTitle>,
+  titleId: string,
+  version: string,
+): Map<string, InstalledTitle> {
+  return new Map(installed).set(titleId, { ...installed.get(titleId), version });
 }
 
 /** The Library section: one card per game on the saved shares and this console's drives; its detail installs or copies each part. */

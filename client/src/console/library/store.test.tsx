@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Queue, QueueItem } from "../queue/queue";
 import { failText, itemLine, waitText } from "../queue/QueueList";
 import { t } from "../strings";
-import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, replaceConfirmText, type LibraryViewProps } from "./Library";
+import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
 import { LibraryRowView, rowGames } from "./LibraryRow";
 import { groupEntries } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
@@ -80,6 +80,31 @@ const qItem = (over: Partial<QueueItem>): QueueItem => ({
   bytes_total: 1000,
   cancel: false,
   ...over,
+});
+
+describe("an installed game's version, read when its page opens", () => {
+  it("keeps the name the console gave it, so its card and search still use it", () => {
+    const before = new Map([["PPSA01234", { version: null, name: "Demo Game" }]]);
+    const after = withInstalledVersion(before, "PPSA01234", "01.020");
+    expect(after.get("PPSA01234")).toEqual({ version: "01.020", name: "Demo Game" });
+    expect(mergeStore([], after)[0].title).toBe("Demo Game");
+    expect(before.get("PPSA01234")?.version).toBeNull();
+  });
+});
+
+describe("a care action pressed twice", () => {
+  it("is sent once while the first is on its way, and again after it ended", async () => {
+    const inFlight = new Set<string>();
+    let finish: () => void = () => {};
+    const run = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    oneAtATime(inFlight, "/mnt/ps5upload/img/a", run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Games grid model (#1073)", () => {
