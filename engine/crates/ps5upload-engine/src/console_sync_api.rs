@@ -112,11 +112,20 @@ fn refresh_leases(addr: &str) -> Option<bool> {
     }
 }
 
+/// Whether an answer means the followers may have missed news: the journal says so (`gap`), the
+/// helper started again (another `boot`), or the console could not be asked for a while (`lost`:
+/// the read after that starts over from the newest event, so what happened meanwhile never comes).
+fn missed_news(lost: bool, gap: bool, boot_before: u64, boot_now: u64) -> bool {
+    lost || gap || (boot_before != 0 && boot_now != boot_before)
+}
+
 /// One console's follower: a long-poll of the journal, re-published on the engine's bus.
 fn follow(addr: String) {
     let bus = crate::event_bus::bus();
     let (mut since, mut boot) = (0u64, 0u64);
     let mut fails = 0u32;
+    // A read failed since the last answer: the next answer starts over (since 0).
+    let mut lost = false;
     if refresh_leases(&addr) == Some(false) {
         stop(&addr);
         return;
@@ -148,10 +157,15 @@ fn follow(addr: String) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 let first = since == 0;
-                if r.gap || (boot != 0 && r.boot != boot) {
+                if missed_news(lost, r.gap, boot, r.boot) {
                     bus.publish_json("console", &json!({"console": addr, "resync": true}));
                     let _ = refresh_leases(&addr);
+                } else if first {
+                    // The table as of this answer's seq: a lease taken or dropped between the read
+                    // before the loop and this answer has no event after it.
+                    let _ = refresh_leases(&addr);
                 }
+                lost = false;
                 let mut leases_moved = false;
                 for e in &r.events {
                     leases_moved |= e.kind.starts_with("lease.");
@@ -185,6 +199,7 @@ fn follow(addr: String) {
                 // the console asleep or away: back off, the snapshot keeps its last picture
                 std::thread::sleep(Duration::from_secs(u64::from(fails.min(6)) * 5));
                 since = 0;
+                lost = true;
             }
         }
     }
@@ -392,5 +407,19 @@ mod tests {
     #[test]
     fn a_wanted_console_is_remembered_by_its_lower_case_name() {
         assert_eq!(key_of(" PS5.Local "), "ps5.local");
+    }
+
+    #[test]
+    fn news_missed_while_the_console_was_away_is_a_resync() {
+        // the first answer ever: nothing was followed before it
+        assert!(!missed_news(false, false, 0, 7));
+        // a quiet answer from the same helper
+        assert!(!missed_news(false, false, 7, 7));
+        // the journal's own gap, and a helper started again
+        assert!(missed_news(false, true, 7, 7));
+        assert!(missed_news(false, false, 7, 8));
+        // the console could not be asked (asleep, away): the answer after that starts from the
+        // newest event, so leases taken or dropped meanwhile must be read again, same helper or not
+        assert!(missed_news(true, false, 7, 7));
     }
 }
