@@ -458,7 +458,7 @@ function keepLog(name, text) {
   savedLogs.set(name, file);
 }
 
-function sh(cmd, { cwd = repoRoot, env = process.env, timeoutSec = 900 } = {}) {
+export function sh(cmd, { cwd = repoRoot, env = process.env, timeoutSec = 900 } = {}) {
   const r = spawnSync("sh", ["-c", cmd], {
     cwd,
     env,
@@ -574,16 +574,20 @@ function runC(files, opts, tally, problems, notes) {
     notes.push(
       ...rounds(file, opts, (condition, timeoutSec) => {
         let failed = false;
-        runs.forEach((cmd, i) => {
+        for (const [i, cmd] of runs.entries()) {
           const pre = throttle(condition);
           const run = condition === "slow" ? longerLimit(cmd, SLOW_LIMIT_FACTOR) : cmd;
           const r = sh(pre.length ? `${pre.join(" ")} ${run}` : run, { env, timeoutSec });
+          // Killed here because the set's time budget ran out (timeoutSec is what was left of it):
+          // a round cut off, not a failure of the test (the test's own limit is run-limited's,
+          // which exits 124 with a TIMEOUT line and counts).
+          if (r.timedOut) return "stop";
           tally.add(names[i], r.code === 0, condition);
           if (r.code !== 0) {
             failed = true;
             keepLog(names[i], `$ ${cmd}\n(exit ${r.code}, ${condition} run)\n${r.out}`);
           }
-        });
+        }
         return failed ? "failed" : undefined;
       }),
     );

@@ -14,6 +14,7 @@ import {
   phases,
   throttlePrefix,
   selftestCommands,
+  sh,
   Tally,
   touchesTestCode,
   verdict,
@@ -197,4 +198,15 @@ test("vitest JSON report", () => {
 test("a slow run gets a longer hang limit", () => {
   assert.equal(longerLimit("perl /w/scripts/run-limited.pl 240 /w/bin on", 5), "perl /w/scripts/run-limited.pl 1200 /w/bin on");
   assert.equal(longerLimit("/w/bin", 5), "/w/bin");
+});
+
+// A run the set's time budget cut off is killed here (timedOut: a round cut off, not counted); a
+// test that exits 128 on its own is not (13.1.0: the smbd copy self-test, 220 s at background QoS,
+// was counted FLAKY when the slow phase's budget ran out under it).
+test("a run killed at the time budget is told apart from one that failed", () => {
+  const cut = sh("sleep 5", { timeoutSec: 1 });
+  assert.equal(cut.timedOut, true);
+  const own = sh("exit 128", { timeoutSec: 10 });
+  assert.equal(own.timedOut, false);
+  assert.equal(own.code, 128);
 });
