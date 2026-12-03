@@ -391,7 +391,8 @@ int webui_pkg_install_check(const char *path, int replace, const char **cause, c
         int local = strncmp(path, "smb://", 6) != 0;
         if (lease_guard_check(LEASE_OP_INSTALL, paths, local ? 1 : 0, valid_title_id(info.title_id) ? info.title_id : "",
                               LEASE_DEVICE_CONSOLE, "page", &hit, NULL, 0, NULL, 0)) {
-            *cause = hit.token && !strcmp(hit.token, "title_busy") ? "title_busy" : "pkg_install_busy";
+            /* another device's install names it ("pkg_install_busy_by" + who), as the mesh lock does */
+            *cause = lease_install_cause(&hit, who, who ? who_cap : 0);
             return 409;
         }
     }

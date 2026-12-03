@@ -168,6 +168,16 @@ static int guard_job(lease_op_t op, const char *const *paths, int n, const char 
     return refused;
 }
 
+const char *lease_install_cause(const lease_hit_t *hit, char *who, size_t who_cap) {
+    if (who && who_cap) who[0] = '\0';
+    if (!hit) return "pkg_install_busy";
+    if (hit->token && !strcmp(hit->token, "title_busy")) return "title_busy";
+    if (!strcmp(hit->owner.device, LEASE_DEVICE_CONSOLE) || !hit->device_name[0] || !who || !who_cap)
+        return "pkg_install_busy";
+    snprintf(who, who_cap, "%s", hit->device_name);
+    return "pkg_install_busy_by";
+}
+
 int lease_path_in_use(const char *path, lease_hit_t *hit) {
     lease_req_t r;
     lease_hit_t h;

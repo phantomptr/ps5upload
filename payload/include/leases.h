@@ -329,6 +329,12 @@ typedef void (*lease_job_note_fn)(const uint8_t job_id[16], lease_op_t op, const
                                   const char *device_hex);
 void lease_guard_set_job_note(lease_job_note_fn fn);
 
+/* How a page install names a refusal from lease_guard_check(LEASE_OP_INSTALL): "title_busy" (the
+ * same title), "pkg_install_busy_by" with the holder's name in `who` when another device holds the
+ * install slot (Minion's queue then says "Waiting: <device> is installing"), else "pkg_install_busy"
+ * (the console's own work). `who` is always set ("" when not named). */
+const char *lease_install_cause(const lease_hit_t *hit, char *who, size_t who_cap);
+
 /* For sweeps: 1 when a change of `path` would be refused now (*hit filled when not NULL). */
 int lease_path_in_use(const char *path, lease_hit_t *hit);
 

@@ -675,6 +675,33 @@ static void test_guard(void) {
                                 NULL, 0) == 1);
         (void)leases_release(oid, &other);
     }
+    /* A page install while another device installs: the cause names it, so Minion's queue says who
+     * it waits for (it said only "another install" while the engine held the slot, 13.1.0 hardware
+     * test); the console's own work and the same title keep their causes. */
+    {
+        lease_owner_t eng = owner(DEV_B, "install:1");
+        lease_req_t slot = req("slot:install", 0);
+        const char *none[1] = { "" };
+        char who[64];
+        uint64_t sid;
+        lease_hit_t h;
+        CHECK(leases_release(id, NULL) == 1); /* Minion's install above has ended */
+        snprintf(g_online[3], 65, "%s", eng.device);
+        g_nonline = 4;
+        CHECK(leases_take(&slot, 1, &eng, "Installing FAKE99270", 90, 0, &sid, &hit, NULL, 0, NULL) == 1);
+        CHECK(lease_guard_check(LEASE_OP_INSTALL, none, 0, "", LEASE_DEVICE_CONSOLE, "page", &h, NULL, 0, NULL, 0) == 1);
+        CHECK(!strcmp(lease_install_cause(&h, who, sizeof who), "pkg_install_busy_by"));
+        CHECK(who[0] && !strcmp(who, h.device_name));
+        CHECK(!strcmp(lease_install_cause(&h, NULL, 0), "pkg_install_busy")); /* nowhere to name it */
+        (void)leases_release(sid, &eng);
+        memset(&h, 0, sizeof h);
+        snprintf(h.owner.device, sizeof h.owner.device, "%s", LEASE_DEVICE_CONSOLE);
+        snprintf(h.device_name, sizeof h.device_name, "This PS5");
+        CHECK(!strcmp(lease_install_cause(&h, who, sizeof who), "pkg_install_busy") && !who[0]);
+        h.token = "title_busy";
+        CHECK(!strcmp(lease_install_cause(&h, who, sizeof who), "title_busy"));
+        CHECK(!strcmp(lease_install_cause(NULL, who, sizeof who), "pkg_install_busy"));
+    }
     /* a method that is not guarded, or a body that does not decode, passes untouched */
     {
         uint8_t out[64];
