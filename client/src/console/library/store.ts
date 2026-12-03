@@ -106,6 +106,49 @@ export function installItemFor(s: StoreGame, queue: Queue | null): QueueItem | n
 }
 
 /**
+ * What the library has that is newer than the installed copy (#1073): its newest update package, or a
+ * full copy with a higher version, which replaces the installed game (Sony removes it first). The
+ * higher of the two; an update when they are the same version (nothing is removed then). Null when
+ * the installed version is not known or nothing is newer.
+ */
+export interface Upgrade {
+  part: Part;
+  /** A full copy: the installed game is removed first. */
+  replace: boolean;
+  from: string;
+  to: string;
+}
+
+export function upgradeOf(s: Pick<StoreGame, "group" | "installed">): Upgrade | null {
+  const have = s.installed?.version;
+  if (!have) return null;
+  const up = newestUpdatePart(s.group);
+  const base = basePackage(s.group);
+  const upNewer = up && compareVersions(up.entry.version, have) > 0 ? up : null;
+  const baseNewer = base && base.entry.version && compareVersions(base.entry.version, have) > 0 ? base : null;
+  if (upNewer && (!baseNewer || compareVersions(upNewer.entry.version, baseNewer.entry.version) >= 0)) {
+    return { part: upNewer, replace: false, from: have, to: upNewer.entry.version };
+  }
+  if (baseNewer) return { part: baseNewer, replace: true, from: have, to: baseNewer.entry.version };
+  return null;
+}
+
+/**
+ * What a part's own Install does (#1073): installs it, replaces the installed game with it (a full
+ * copy with a higher version), or is refused because the game is installed already (a full copy of
+ * the same or a lower version, or one whose versions are not known: `version` the installed one).
+ * Updates and add-ons always install; so does anything while the console's list is not read.
+ */
+export type PartOffer = { kind: "install" } | { kind: "replace"; from: string; to: string } | { kind: "installed"; version: string | null };
+
+export function partOffer(part: Part, installed: InstalledTitle | null): PartOffer {
+  if (part.role !== "base" || part.entry.kind !== "pkg" || !installed) return { kind: "install" };
+  const have = installed.version;
+  if (have && part.entry.version && compareVersions(part.entry.version, have) > 0) return { kind: "replace", from: have, to: part.entry.version };
+  return { kind: "installed", version: have };
+}
+
+/**
  * Whether another device's install (the console's install lock, its label "Installing <name>")
  * is this game's: the label names its title id, or its title.
  */
@@ -116,7 +159,8 @@ export function lockedBy(s: Pick<StoreGame, "title" | "titleId">, lockLabel: str
   return s.title.trim().length >= 3 && l.includes(s.title.trim().toLowerCase());
 }
 
-/** The card's badge. An update is offered only when the installed version is known and lower.
+/** The card's badge. An update is offered only when the installed version is known and lower: an
+ *  update package's, or a full copy's (upgradeOf).
  *  `lockLabel`: what another device is installing on the console now (#1073), or null. */
 export function badgeOf(s: StoreGame, queue: Queue | null, installedKnown: boolean, lockLabel: string | null = null): Badge {
   const item = installItemFor(s, queue);
@@ -127,10 +171,9 @@ export function badgeOf(s: StoreGame, queue: Queue | null, installedKnown: boole
   if (item) return { kind: "queued" };
   if (!installedKnown) return { kind: "unknown" };
   if (!s.installed) return { kind: "not_installed" };
-  const up = newestUpdatePart(s.group);
-  const have = s.installed.version;
-  if (up && have && compareVersions(up.entry.version, have) > 0) return { kind: "update", from: have, to: up.entry.version };
-  return { kind: "installed", version: have };
+  const up = upgradeOf(s);
+  if (up) return { kind: "update", from: up.from, to: up.to };
+  return { kind: "installed", version: s.installed.version };
 }
 
 /** The grid narrowed to Installed, Not installed or Updates (a game being installed counts as not installed yet). */
@@ -164,15 +207,16 @@ export const PAGE_SIZE = 48;
 
 /**
  * What an install of the game queues, in order: the full copy and then the newer update when the
- * game is not installed ("Install game + update"); only the update when an older version is
- * installed. Empty when there is nothing to offer.
+ * game is not installed ("Install game + update"); over an older installed version, what upgradeOf
+ * offers (the update, or the newer full copy, which replaces it: "Reinstall with version b"). Empty
+ * when there is nothing to offer.
  */
 export function installPlan(s: StoreGame): Part[] {
-  const up = newestUpdatePart(s.group);
   if (s.installed) {
-    const have = s.installed.version;
-    return up && have && compareVersions(up.entry.version, have) > 0 ? [up] : [];
+    const up = upgradeOf(s);
+    return up ? [up.part] : [];
   }
+  const up = newestUpdatePart(s.group);
   const base = basePackage(s.group);
   if (!base) return [];
   return up && compareVersions(up.entry.version, base.entry.version) > 0 ? [base, up] : [base];

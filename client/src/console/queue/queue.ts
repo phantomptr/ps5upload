@@ -25,6 +25,8 @@ export interface QueueItem {
   /** How an install from a share reaches the console: "stream" (read from the share as it
    *  installs), "copy" (copied in first), "" (not decided yet, or not from a share). */
   via: "stream" | "copy" | "";
+  /** An install that replaces the installed copy of its game (removed first, #1073). */
+  replace: boolean;
   src: string;
   dest: string;
   name: string;
@@ -73,6 +75,7 @@ export function parseQueue(raw: unknown): Queue {
       state,
       step: num(o.step),
       via: o.via === "stream" || o.via === "copy" ? o.via : "",
+      replace: o.replace === true,
       src: str(o.src),
       dest: str(o.dest),
       name: str(o.name),
@@ -114,8 +117,9 @@ export async function fetchQueue(): Promise<Queue> {
   return parseQueue(await call<unknown>("/api/queue"));
 }
 
-/** Add an item; its id. A copy needs `dest` (the console path it becomes). */
-export async function addToQueue(item: { kind: QueueKind; src: string; dest?: string; name?: string; key?: string }): Promise<number> {
+/** Add an item; its id. A copy needs `dest` (the console path it becomes). `replace`: an install
+ *  over the installed game (Sony removes the installed copy first). */
+export async function addToQueue(item: { kind: QueueKind; src: string; dest?: string; name?: string; key?: string; replace?: boolean }): Promise<number> {
   const r = await call<{ id?: unknown }>("/api/queue/add", item);
   if (!r || typeof r.id !== "number") throw new ApiError(500, "bad_reply");
   queueChanged();

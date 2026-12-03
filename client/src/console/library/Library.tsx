@@ -55,7 +55,9 @@ import {
   filterStorePlatform,
   installPlan,
   mergeStore,
+  partOffer,
   searchStore,
+  upgradeOf,
   type Badge,
   type InstalledTitle,
   type ShowFilter,
@@ -184,8 +186,9 @@ export interface LibraryViewProps {
   onScan: () => void;
   onStop: () => void;
   onOpen: (g: GameGroup | null) => void;
-  /** Queue these installs, in this order (a game, then its update); asked after the confirm. */
-  onInstall: (entries: Entry[]) => void;
+  /** Queue these installs, in this order (a game, then its update); asked after the confirm.
+   *  `replace`: a full copy over the installed game, which is removed first (#1073). */
+  onInstall: (entries: Entry[], replace?: boolean) => void;
   /** Installed, Not installed, Updates or all (#1073). */
   show?: ShowFilter;
   onShow?: (show: ShowFilter) => void;
@@ -225,9 +228,11 @@ function PartRow({
   first: boolean;
   p: LibraryViewProps;
   onCopyPick: (e: Entry) => void;
-  onAskInstall: (entries: Entry[]) => void;
+  onAskInstall: (ask: InstallAsk) => void;
 }) {
   const e = part.entry;
+  // A full copy of an installed game (#1073): a higher version replaces it, any other is refused.
+  const offer = partOffer(part, g.titleId ? (p.installed?.get(g.titleId) ?? null) : null);
   // A scan or a registration holds the buttons; a copy or install of another game never does (#982).
   const busy = p.task !== null;
   const onShare = e.source !== CONSOLE_SOURCE;
@@ -269,9 +274,24 @@ function PartRow({
           </button>
         ) : null}
         {e.kind === "pkg" && !queued ? (
-          <button type="button" className="cw-focusable cw-button is-primary" data-nav-default={def()} disabled={busy} data-action="lib-install-part" onClick={() => onAskInstall([e])}>
+          <button
+            type="button"
+            className="cw-focusable cw-button is-primary"
+            data-nav-default={def()}
+            disabled={busy}
+            data-action={offer.kind === "replace" ? "lib-reinstall-part" : "lib-install-part"}
+            onClick={() =>
+              onAskInstall(
+                offer.kind === "replace"
+                  ? { entries: [e], replace: { from: offer.from } }
+                  : offer.kind === "installed"
+                    ? { entries: [e], refused: offer.version }
+                    : { entries: [e] },
+              )
+            }
+          >
             <Download aria-hidden />
-            <span>{t("cw_lib_install")}</span>
+            <span>{offer.kind === "replace" ? t("cw_lib_reinstall_version", { version: offer.to }) : t("cw_lib_install")}</span>
           </button>
         ) : null}
         {onShare && e.kind !== "pkg" && !queued ? (
@@ -348,14 +368,49 @@ export function installConfirmText(entries: readonly Entry[]): string {
   return `${what} ${t("cw_lib_confirm_where", { size: formatBytes(total) })}`;
 }
 
+/**
+ * What the confirm before replacing the installed game says (#1073): what installs, then plainly
+ * that the installed copy is removed first, saves are kept, and a failed install leaves no copy.
+ */
+export function replaceConfirmText(entry: Entry, from: string): string {
+  return `${installConfirmText([entry])} ${t("cw_lib_replace_note", { version: from })}`;
+}
+
+/** Why a full copy is not installed over the installed game (the same or a lower version). */
+export function alreadyInstalledText(version: string | null): string {
+  return version ? t("cw_lib_err_installed_v", { version }) : t("cw_pkg_err_installed");
+}
+
+/** An Install press: what it would queue; `replace` over the installed version `from`; `refused`
+ *  (set, even to null) when the game is installed already and this copy is not newer. */
+interface InstallAsk {
+  entries: Entry[];
+  replace?: { from: string };
+  refused?: string | null;
+}
+
 /** The game's full-screen detail: its cover, everything known about it, and each part with what can be done with it. */
 function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [pick, setPick] = useState<Entry | null>(null);
-  const [confirm, setConfirm] = useState<Entry[] | null>(null);
+  const [confirm, setConfirm] = useState<InstallAsk | null>(null);
+  // An Install refused here (the game is installed already, #1073), shown with the messages.
+  const [refused, setRefused] = useState<string | null>(null);
   const close = useCallback(() => p.onOpen(null), [p]);
   const inst = g.titleId ? p.installed?.get(g.titleId) : undefined;
-  // "Install game + update" (not installed), or "Install update" (an older version installed), #1073.
-  const plan = p.installed ? installPlan({ key: g.key, title: g.title, titleId: g.titleId, platform: platformOf(g), group: g, installed: inst ?? null }) : [];
+  const here = { key: g.key, title: g.title, titleId: g.titleId, platform: platformOf(g), group: g, installed: inst ?? null };
+  // "Install game + update" (not installed), "Install update" or "Reinstall with version b" (an
+  // older version installed: its update, or a newer full copy that replaces it), #1073.
+  const plan = p.installed ? installPlan(here) : [];
+  const upgrade = p.installed ? upgradeOf(here) : null;
+  const replacing = !!upgrade?.replace && plan.length === 1;
+  const ask = (a: InstallAsk) => {
+    if (a.refused !== undefined) {
+      setRefused(alreadyInstalledText(a.refused));
+      return;
+    }
+    setRefused(null);
+    setConfirm(a);
+  };
   const planQueued = plan.some((x) => {
     const it = itemFor(p.queue, x.entry.key);
     return it != null && unfinished(it);
@@ -388,6 +443,11 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
           <span className="cw-libview-tags">
             {platformText(g.platform) ? <span className="cw-tag">{platformText(g.platform)}</span> : null}
             {state ? <span className={`cw-tag${inst ? " is-on" : ""}`}>{inst ? <Check aria-hidden /> : null}{state}</span> : null}
+            {upgrade ? (
+              <span className="cw-tag cw-libbadge is-update" data-upgrade={upgrade.replace ? "full" : "patch"}>
+                {t("cw_lib_badge_update_available", { from: upgrade.from, to: upgrade.to })}
+              </span>
+            ) : null}
             {g.updates ? <span className="cw-tag">{t("cw_lib_badge_update", { version: newestUpdate(g) })}</span> : null}
             {g.dlc ? <span className="cw-tag">{t("cw_lib_badge_dlc", { n: g.dlc })}</span> : null}
             {g.backports ? <span className="cw-tag">{t("cw_lib_role_backport")}</span> : null}
@@ -422,18 +482,29 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
               {p.message.text}
             </div>
           ) : null}
+          {refused ? (
+            <div className="cw-msg is-error" role="alert" data-install-refused>
+              {refused}
+            </div>
+          ) : null}
           {plan.length || (inst && p.onOpenInstalled) ? (
             <div className="cw-toolbar cw-libview-actions">
               {plan.length && !planQueued ? (
                 <button
                   type="button"
                   className="cw-focusable cw-button is-primary"
-                  data-action={plan.length > 1 ? "lib-install-game-update" : plan[0].role === "update" ? "lib-install-update" : "lib-install-game"}
+                  data-action={
+                    replacing ? "lib-reinstall-version" : plan.length > 1 ? "lib-install-game-update" : plan[0].role === "update" ? "lib-install-update" : "lib-install-game"
+                  }
                   disabled={p.task !== null}
-                  onClick={() => setConfirm(plan.map((x) => x.entry))}
+                  onClick={() => ask(replacing && upgrade ? { entries: [plan[0].entry], replace: { from: upgrade.from } } : { entries: plan.map((x) => x.entry) })}
                 >
                   <Download aria-hidden />
-                  <span>{t(plan.length > 1 ? "cw_lib_install_game_update" : plan[0].role === "update" ? "cw_lib_install_update" : "cw_lib_install")}</span>
+                  <span>
+                    {replacing && upgrade
+                      ? t("cw_lib_reinstall_version", { version: upgrade.to })
+                      : t(plan.length > 1 ? "cw_lib_install_game_update" : plan[0].role === "update" ? "cw_lib_install_update" : "cw_lib_install")}
+                  </span>
                 </button>
               ) : null}
               {inst && p.onOpenInstalled ? (
@@ -452,17 +523,18 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
       </h3>
       <ul className="cw-libparts">
         {g.parts.map((part, i) => (
-          <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={setConfirm} />
+          <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={ask} />
         ))}
       </ul>
       {pick ? <DrivePicker e={pick} p={p} onClose={() => setPick(null)} /> : null}
       {confirm ? (
         <ConfirmDialog
-          title={t("cw_lib_confirm_title")}
-          body={installConfirmText(confirm)}
-          confirmLabel={t("cw_lib_install")}
+          title={confirm.replace ? t("cw_pkg_reinstall_title", { name: displayName(confirm.entries[0]) }) : t("cw_lib_confirm_title")}
+          body={confirm.replace ? replaceConfirmText(confirm.entries[0], confirm.replace.from) : installConfirmText(confirm.entries)}
+          confirmLabel={confirm.replace ? t("cw_lib_reinstall_version", { version: confirm.entries[0].version || "?" }) : t("cw_lib_install")}
+          danger={!!confirm.replace}
           onConfirm={() => {
-            p.onInstall(confirm);
+            p.onInstall(confirm.entries, !!confirm.replace);
             setConfirm(null);
           }}
           onCancel={() => setConfirm(null)}
@@ -889,12 +961,12 @@ export function useLibrarySnapshot(): { sources: LibSource[]; scans: ReadonlyMap
  * the queue runs strictly in order). Each runs when the ones before it are done, with the page
  * open or not. One on a share is installed straight from the share by the helper.
  */
-async function install(entries: readonly Entry[]): Promise<void> {
+async function install(entries: readonly Entry[], replace = false): Promise<void> {
   const names: string[] = [];
   try {
     for (const e of entries) {
       const name = displayName(e);
-      await addToQueue({ kind: "install", src: e.at, name, key: e.key });
+      await addToQueue({ kind: "install", src: e.at, name, key: e.key, ...(replace ? { replace: true } : {}) });
       names.push(name);
     }
     patch({ message: { tone: "info", text: t("cw_queue_added", { name: names.join(", ") }) } });
@@ -1088,7 +1160,7 @@ export function Library({
           stopAsked = true;
         }}
         onOpen={openGame}
-        onInstall={(e) => void install(e)}
+        onInstall={(e, replace) => void install(e, replace)}
         show={view.show}
         onShow={(show) => changeView({ show })}
         onOpenInstalled={onOpenInstalled ?? null}

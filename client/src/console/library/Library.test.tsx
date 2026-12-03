@@ -371,6 +371,7 @@ describe("Library section", () => {
       state: "running" as const,
       step: 0,
       via: "" as const,
+      replace: false,
       src: folder.at,
       dest: "/mnt/usb0/homebrew/CUSA07842",
       name: "CUSA07842",

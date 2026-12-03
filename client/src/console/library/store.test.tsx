@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Queue, QueueItem } from "../queue/queue";
 import { failText, itemLine, waitText } from "../queue/QueueList";
 import { t } from "../strings";
-import { badgeText, installConfirmText, LibraryView, type LibraryViewProps } from "./Library";
+import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, replaceConfirmText, type LibraryViewProps } from "./Library";
 import { LibraryRowView, rowGames } from "./LibraryRow";
 import { groupEntries } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
@@ -17,7 +17,9 @@ import {
   lockedBy,
   mergeStore,
   PAGE_SIZE,
+  partOffer,
   searchStore,
+  upgradeOf,
   type InstalledTitle,
 } from "./store";
 
@@ -65,6 +67,7 @@ const qItem = (over: Partial<QueueItem>): QueueItem => ({
   state: "running",
   step: 2,
   via: "stream",
+  replace: false,
   src: "smb://nas00001/PS5/Astro.pkg",
   dest: "",
   name: "Astro Bot",
@@ -237,6 +240,100 @@ describe("Games grid view (#1073)", () => {
     expect(both).toContain('data-action="lib-install-game-update"');
     expect(both).toContain(t("cw_lib_install_game_update"));
     expect(both).not.toContain('data-action="lib-open-installed"');
+  });
+});
+
+describe("a newer full copy over the installed game (#1073)", () => {
+  // Venus on the share: full copies 01.000.002 and 01.000.010; Moon: a full copy and an older update.
+  const SCANS2 = new Map<string, LibScan | null>([
+    [
+      "nas00001",
+      scan([
+        item({ path: "PS5/Venus-2.pkg", name: "Venus-2.pkg", title: "Venus", title_id: "PPSA09999", version: "01.000.002", size: 50 }),
+        item({ path: "PS5/Venus-10.pkg", name: "Venus-10.pkg", title: "Venus", title_id: "PPSA09999", version: "01.000.010", size: 60 }),
+        item({ path: "PS5/Moon.pkg", name: "Moon.pkg", title: "Moon", title_id: "PPSA08888", version: "01.000.005", size: 50 }),
+        item({ path: "PS5/Moon-patch.pkg", name: "Moon-patch.pkg", title: "Moon", title_id: "PPSA08888", version: "01.000.003", type: "patch", size: 5 }),
+      ]),
+    ],
+  ]);
+  const G2 = groupEntries(entriesOf(SOURCES, SCANS2));
+  const game = (id: string, version: string | null) => mergeStore(G2, new Map([[id, { version }]])).find((s) => s.titleId === id)!;
+
+  it("badges Update available for a full copy with a higher version, compared by numbers", () => {
+    // 01.000.010 is newer than 1.0.9 (by numbers; as text "0" sorts before "1")
+    expect(badgeOf(game("PPSA09999", "1.0.9"), EMPTY_Q, true)).toEqual({ kind: "update", from: "1.0.9", to: "01.000.010" });
+    expect(upgradeOf(game("PPSA09999", "1.0.9"))).toMatchObject({ replace: true, from: "1.0.9", to: "01.000.010" });
+    expect(installPlan(game("PPSA09999", "01.000.001")).map((p) => p.entry.name)).toEqual(["Venus-10.pkg"]);
+    // the same version (written either way) or a lower one: no badge, nothing offered
+    expect(badgeOf(game("PPSA09999", "1.0.10"), EMPTY_Q, true)).toEqual({ kind: "installed", version: "1.0.10" });
+    expect(badgeOf(game("PPSA09999", "01.000.011"), EMPTY_Q, true).kind).toBe("installed");
+    expect(installPlan(game("PPSA09999", "01.000.010"))).toEqual([]);
+    // the installed version unknown: nothing to compare, no badge
+    expect(upgradeOf(game("PPSA09999", null))).toBeNull();
+    const list = mergeStore(G2, new Map([["PPSA09999", { version: "01.000.002" }]]));
+    expect(filterShow(list, "updates", EMPTY_Q, true).map((s) => s.titleId)).toEqual(["PPSA09999"]);
+  });
+
+  it("prefers an update package over a full copy unless the full copy is newer", () => {
+    // Moon: the full copy 01.000.005 is newer than its update 01.000.003: the full copy replaces
+    expect(upgradeOf(game("PPSA08888", "01.000.001"))).toMatchObject({ replace: true, to: "01.000.005" });
+    expect(badgeOf(game("PPSA08888", "01.000.001"), EMPTY_Q, true)).toEqual({ kind: "update", from: "01.000.001", to: "01.000.005" });
+    // Astro: only an update is newer
+    const astro = mergeStore(GROUPS, new Map([["PPSA01650", { version: "01.000.000" }]])).find((s) => s.titleId === "PPSA01650")!;
+    expect(upgradeOf(astro)).toMatchObject({ replace: false, to: "01.020.000" });
+    // the same version as a full copy and as an update: the update (nothing is removed)
+    const tieScan = scan([
+      item({ path: "T.pkg", name: "T.pkg", title: "T", title_id: "PPSA07777", version: "01.000.004" }),
+      item({ path: "T-p.pkg", name: "T-p.pkg", title: "T", title_id: "PPSA07777", version: "1.0.4", type: "patch" }),
+    ]);
+    const tie = groupEntries(entriesOf(SOURCES, new Map([["nas00001", tieScan]])));
+    const t1 = mergeStore(tie, new Map([["PPSA07777", { version: "01.000.000" }]]))[0];
+    expect(upgradeOf(t1)).toMatchObject({ replace: false });
+    expect(badgeOf(t1, EMPTY_Q, true)).toEqual({ kind: "update", from: "01.000.000", to: "1.0.4" });
+  });
+
+  it("a part's Install: replaces with a newer full copy, refuses one that is not newer", () => {
+    const venus = G2.find((g) => g.titleId === "PPSA09999")!;
+    const v2 = venus.parts.find((p) => p.entry.name === "Venus-2.pkg")!;
+    const v10 = venus.parts.find((p) => p.entry.name === "Venus-10.pkg")!;
+    expect(partOffer(v10, { version: "01.000.002" })).toEqual({ kind: "replace", from: "01.000.002", to: "01.000.010" });
+    expect(partOffer(v2, { version: "01.000.002" })).toEqual({ kind: "installed", version: "01.000.002" });
+    expect(partOffer(v2, { version: "1.0.9" })).toEqual({ kind: "installed", version: "1.0.9" });
+    expect(partOffer(v2, { version: null })).toEqual({ kind: "installed", version: null });
+    expect(partOffer(v2, null)).toEqual({ kind: "install" });
+    const patch = G2.find((g) => g.titleId === "PPSA08888")!.parts.find((p) => p.role === "update")!;
+    expect(partOffer(patch, { version: "01.000.001" })).toEqual({ kind: "install" });
+    expect(alreadyInstalledText("01.000.002")).toBe(t("cw_lib_err_installed_v", { version: "01.000.002" }));
+    expect(alreadyInstalledText("01.000.002")).toContain("01.000.002");
+    expect(alreadyInstalledText(null)).toBe(t("cw_pkg_err_installed"));
+  });
+
+  it("the replace confirm says the installed game is removed first, saves are kept, and a failure leaves none", () => {
+    const v10 = G2.find((g) => g.titleId === "PPSA09999")!.parts.find((p) => p.entry.name === "Venus-10.pkg")!.entry;
+    const text = replaceConfirmText(v10, "01.000.002");
+    expect(text).toContain("01.000.010");
+    expect(text).toContain(t("cw_lib_replace_note", { version: "01.000.002" }));
+    expect(text).toContain("removes the installed copy first");
+    expect(text).toContain("Saves are kept");
+    expect(text).toContain("no copy is left");
+    // in the words the Files page's own Reinstall uses
+    expect(t("cw_pkg_installed_note")).toContain("Reinstalling removes the installed copy first, and if the install fails, no copy is left");
+    expect(text).toContain("Reinstalling removes the installed copy first, and if the install fails, no copy is left");
+  });
+
+  it("the game page offers Reinstall with version b and its badge, and a part's own Reinstall", () => {
+    const venusKey = G2.find((g) => g.titleId === "PPSA09999")!.key;
+    const h = html({ scans: SCANS2, open: venusKey, installed: new Map([["PPSA09999", { version: "01.000.002" }]]) });
+    expect(h).toContain('data-action="lib-reinstall-version"');
+    expect(h).toContain(t("cw_lib_reinstall_version", { version: "01.000.010" }));
+    expect(h).toContain(t("cw_lib_badge_update_available", { from: "01.000.002", to: "01.000.010" }));
+    expect(h).toContain('data-action="lib-reinstall-part"');
+    // the installed version's own copy keeps Install (refused when pressed)
+    expect(h).toContain('data-action="lib-install-part"');
+    const current = html({ scans: SCANS2, open: venusKey, installed: new Map([["PPSA09999", { version: "01.000.010" }]]) });
+    expect(current).not.toContain('data-action="lib-reinstall-version"');
+    expect(current).not.toContain('data-action="lib-reinstall-part"');
+    expect(current).not.toContain('data-upgrade=');
   });
 });
 
