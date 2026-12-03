@@ -61,7 +61,8 @@ use crate::rp_regist::{generate_iv, resolve, split_http};
 
 /// TCP 9295 on the console, or the engine's tailnet mapping of it when away (route.rs).
 fn session_addr(host: &str) -> Result<std::net::SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     match crate::route::dial(bare, SESSION_PORT, false) {
         Some(a) => {
             crate::clog!(
