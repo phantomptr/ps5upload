@@ -16,7 +16,7 @@ describe("remote play mic", () => {
     resetMicSupportedForTest();
   });
 
-  it("encodes the way chiaki-ng sends: 48 kHz stereo, 10 ms, 40-byte CBR frames", () => {
+  it("encodes the way the console takes it: 48 kHz stereo, 10 ms, 40-byte CBR frames", () => {
     expect(MIC_ENCODER_CONFIG.codec).toBe("opus");
     expect(MIC_ENCODER_CONFIG.sampleRate).toBe(48000);
     expect(MIC_ENCODER_CONFIG.numberOfChannels).toBe(2);

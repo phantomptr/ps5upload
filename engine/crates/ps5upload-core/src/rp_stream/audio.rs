@@ -3,7 +3,6 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Audio frames out of Takion audio packets.
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/audioreceiver.c`, `audio.c`).
 //! Each packet carries `source` consecutive Opus frames starting at its frame
 //! index, then `fec` copies of the frames just before it (redundancy, so a
 //! lost packet's audio usually arrives in the next one). Every unit is the
@@ -104,19 +103,19 @@ pub struct AudioAssembler {
     /// such codec: a console that sends sound we can't play is told apart from one sending none.
     pub other_codec: u64,
     pub last_other_codec: Option<u8>,
-    /// Packet sequence stats since the last [`AudioAssembler::take_seq`]
-    /// (chiaki's "seq" stats over audio packet frame indexes).
+    /// Packet sequence stats since the last [`AudioAssembler::take_seq`],
+    /// over audio packet frame indexes.
     seq_min: Option<u16>,
     seq_max: u16,
     seq_received: u64,
 }
 
 impl AudioAssembler {
-    /// Packets received and lost since the last call, as chiaki counts them:
+    /// Packets received and lost since the last call:
     /// the spread of frame indexes seen against how many packets came.
     ///
-    /// chiaki-ng (`packetstats.c`) reports the whole spread as lost when more packets came
-    /// than it spans: the first window (its first packet is counted and spans nothing), or a
+    /// Counting the whole spread as lost when more packets came than it spans is wrong in two
+    /// cases: the first window (its first packet is counted and spans nothing), or a
     /// late packet from the window before. That told the console a burst of loss that never
     /// happened, and it cuts its bitrate on that. More packets than the spread means none of it
     /// was lost. A repeated packet is counted once, so it cannot hide a real loss.
@@ -184,8 +183,8 @@ impl AudioAssembler {
 /// The DualSense's haptics: audio packets flagged 0x02 (v12), framed and protected like the
 /// sound, but each unit is raw PCM (3 kHz, stereo s16le, 10 ms = 120 bytes) for the pad's
 /// actuators. Only a frame newer than the last one played is passed on: a late copy (FEC) of an
-/// older frame would buzz out of turn (chiaki `chiaki_audio_receiver_frame`, `is_haptics`).
-/// Not counted in the congestion reports (chiaki's haptics receiver has no packet stats).
+/// older frame would buzz out of turn.
+/// Not counted in the congestion reports.
 #[derive(Default)]
 pub struct HapticsAssembler {
     inner: AudioAssembler,
@@ -274,7 +273,7 @@ mod tests {
     #[test]
     fn audio_loss_counts_only_missing_packets() {
         let mut a = AudioAssembler::default();
-        // The first window: 10..=14, nothing missing. chiaki-ng called this 4 lost.
+        // The first window: 10..=14, nothing missing (not 4 lost).
         for f in 10..=14 {
             a.push(&pkt(f, 1, 0, 4));
         }
@@ -284,7 +283,7 @@ mod tests {
             a.push(&pkt(f, 1, 0, 4));
         }
         assert_eq!(a.take_seq(), (3, 2));
-        // 20..=23 with one repeated: counted once, none lost (chiaki-ng: 4).
+        // 20..=23 with one repeated: counted once, none lost (not 4).
         for f in [20, 21, 21, 22, 23] {
             a.push(&pkt(f, 1, 0, 4));
         }

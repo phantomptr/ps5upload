@@ -7,8 +7,8 @@
 // passes them on to the app, which writes the triggers to the pad over HID
 // (commands/pad_dualsense.rs) and plays the haptics on its USB audio device
 // (commands/pad_haptics.rs). Where the haptics cannot be played there (Bluetooth, or a Mac
-// whose DualSense audio is still set to stereo), they are turned into rumble as chiaki-ng
-// does, so the pad still vibrates. Games may still send plain rumble in this mode (#1009): the
+// whose DualSense audio is still set to stereo), they are turned into rumble
+// instead, so the pad still vibrates. Games may still send plain rumble in this mode (#1009): the
 // app writes it to the pad over HID too (`rumble`), since the page's own vibration cannot reach a
 // pad the app holds open. A stream started without DualSense mode does the same (`PadRumble`),
 // so a DualSense found only after the start still vibrates; its triggers and haptics need a new
@@ -160,13 +160,12 @@ export interface DualSenseSink {
   rumble?(strong: number, weak: number): Promise<boolean>;
 }
 
-/** Haptics this quiet are not rumble (chiaki HAPTIC_RUMBLE_MIN_STRENGTH). */
+/** Haptics this quiet are not rumble. */
 const RUMBLE_MIN = 100;
-/** Haptics frames averaged into one rumble level (chiaki RUMBLE_HAPTICS_PACKETS_PER_RUMBLE). */
+/** Haptics frames averaged into one rumble level. */
 const FRAMES_PER_RUMBLE = 3;
 
-/** Haptics as rumble, for a pad that cannot play them (chiaki-ng `PushHapticsFrame` without a
- *  haptics device, at its Normal setting): each frame's mean loudness, the louder side, then
+/** Haptics as rumble, for a pad that cannot play them (normal strength): each frame's mean loudness, the louder side, then
  *  averaged over three frames. `push` returns a rumble level (0-255) every third frame,
  *  otherwise null; a zero is returned once after rumbling, to stop it. */
 export class HapticsRumble {
@@ -187,7 +186,7 @@ export class HapticsRumble {
       l = Math.floor(l / count);
       r = Math.floor(r / count);
       let strength = Math.max(l > RUMBLE_MIN ? l : 0, r > RUMBLE_MIN ? r : 0);
-      // chiaki's floor for pads that drop the low bits.
+      // A floor for pads that drop the low bits.
       if (strength > 0 && strength < 512) strength = 512;
       this.sum += Math.min(strength, 0xffff);
     }

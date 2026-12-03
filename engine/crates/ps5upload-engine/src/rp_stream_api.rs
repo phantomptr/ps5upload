@@ -1,7 +1,7 @@
 //! Remote Play over a WebSocket.
 //!
 //! `GET /api/ps5/rp/ws` upgrades to a WebSocket that views the stream with a
-//! paired console (see `ps5upload_core::rp_stream`, ported from chiaki-ng,
+//! paired console (see `ps5upload_core::rp_stream`,
 //! AGPL-3.0):
 //!
 //! * client → engine, text JSON: first `{"host", "regist_key", "rp_key",
@@ -2507,7 +2507,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
     let mut cfg = StreamConfig::default();
     // PS5 Remote Play streams at most 1080p: asked for 2160p, the Pro (FW
     // 13.60) ends the stream with "Nagare did not init! AvCap failed to
-    // initialize video: [InitResult:-6]", and chiaki-ng has no preset above
+    // initialize video: [InitResult:-6]", and no client preset goes above
     // 1080p. So anything taller is asked for as 1080p.
     if let (Some(w), Some(h)) = (start.width, start.height) {
         let (w, h) = if h > 1080 { (1920, 1080) } else { (w, h) };

@@ -19,11 +19,11 @@ export function canPairWithPin(pin: string, accountId: string): boolean {
 }
 
 /**
- * Pairing with the PIN the PS5 itself shows (#609), the way PS Remote Play and chiaki-ng pair:
+ * Pairing with the PIN the PS5 itself shows (#609), the console's own Remote Play pairing:
  * Settings › System › Remote Play › Link Device shows eight digits, the user types them here and
  * the engine registers with them. No helper is involved, so it works on any firmware, also where
  * the automatic pairing cannot make a PIN. The account id is the signed-in user's when the helper
- * can read it, else typed (0x… hex, decimal or the base64 chiaki-ng shows).
+ * can read it, else typed (0x… hex, decimal or base64).
  */
 export function PinPairForm({
   host,

@@ -2,10 +2,8 @@
 // (LICENSES/playactor-ISC.txt); the rest of this file is part of ps5upload (GPL-3.0).
 //! Remote Play registration — how a console hands us a wake credential.
 //!
-//! Ported from playactor (ISC), cross-checked against chiaki. chiaki is
-//! AGPL-3.0 and this project is GPL-3.0, so chiaki was read to confirm
-//! behaviour and never copied; the algorithm and key tables here come from
-//! the ISC implementation.
+//! Ported from the ISC-licensed code named in the header; the algorithm and
+//! key tables here come from that implementation.
 //!
 //! Registration is the only way to obtain the `user-credential` that a DDP
 //! WAKEUP needs (see [`crate::ddp`]). It needs two things: the console's
@@ -79,8 +77,7 @@ pub struct Registration {
 ///
 /// The conversion is genuinely strange, and both reference implementations
 /// do exactly this: read the hex into bytes, read *those bytes* as ASCII,
-/// then parse that text as a hexadecimal number. playactor's author left a
-/// "this is so bizarre, but here it is" next to it.
+/// then parse that text as a hexadecimal number.
 /// NUL-pad a key the console reported as bare text out to the 16-byte form.
 ///
 /// `PS5-RegistKey` arrives as the ASCII characters only (e.g. 16 hex chars for
@@ -844,7 +841,7 @@ mod tests {
         .is_ok());
     }
 
-    /// Vector from playactor's own test suite. If this drifts, the port of
+    /// Vector from the ported code's own test suite. If this drifts, the port of
     /// the key table or the PIN mixing is wrong.
     #[test]
     fn seed_matches_the_reference_implementation() {
@@ -858,7 +855,7 @@ mod tests {
         );
     }
 
-    /// Also from playactor's suite, and the reason the HMAC key is pinned.
+    /// Also from that suite, and the reason the HMAC key is pinned.
     #[test]
     fn iv_matches_the_reference_implementation() {
         let nonce = [
@@ -1069,7 +1066,7 @@ pub struct PairResult {
     pub credential: String,
     /// Session credentials returned by the same registration handshake.
     /// Keeping these in the result lets the client configure Wake & sign in
-    /// without asking the user to copy secrets out of Chiaki manually.
+    /// without asking the user to copy secrets out of another app by hand.
     ///
     /// Both are the 16-byte form as 32 hex characters — what
     /// [`crate::rp_session::SessionCreds::from_hex`] parses and what the UI
@@ -1340,7 +1337,7 @@ fn with_retries<T>(
 }
 
 /// Pair with the PIN the PS5 itself shows (Settings › System › Remote Play › Link Device), the
-/// way PS Remote Play and chiaki-ng do: no helper, so any firmware. `account_id_b64` is the PSN
+/// way the console's own Remote Play pairing works: no helper, so any firmware. `account_id_b64` is the PSN
 /// account id of the user the console pairs (the base64 of its 8 bytes).
 pub fn pair_with_pin(host: &str, account_id_b64: &str, pin: &str) -> Result<PairResult> {
     let pin = parse_manual_pin(pin)?;
@@ -1525,8 +1522,8 @@ mod manual_pin_tests {
 
     #[test]
     fn a_typed_pin_builds_the_same_request_as_a_helper_pin() {
-        // The registration body is the helper path's, keyed on the typed PIN (chiaki regist.c:
-        // the PIN seeds the AES key the request and the reply are encrypted with).
+        // The registration body is the helper path's, keyed on the typed PIN (the PIN
+        // seeds the AES key the request and the reply are encrypted with).
         let nonce = [4u8; NONCE_LEN];
         let typed = build_request_body(
             "AAAAAAAAAAE=",

@@ -1,6 +1,6 @@
 // A phone's motion sensors as a controller's (gyro aiming, tilt): DeviceMotionEvent readings
 // turned into the controller's axes and sent with the pad (engine rp_stream/feedback.rs
-// MotionSample; the engine tracks the orientation as chiaki-ng does, orientation.rs).
+// MotionSample; the engine tracks the orientation, orientation.rs).
 //
 // Axes: the phone held sideways with its screen toward you is a controller held in front of
 // you, so screen-right is the controller's x, screen-up its y (gravity reads +1 g there at rest,

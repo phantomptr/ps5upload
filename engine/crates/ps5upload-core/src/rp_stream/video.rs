@@ -3,8 +3,7 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Rebuilds whole video frames from Takion video units.
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/videoreceiver.c`,
-//! `lib/src/frameprocessor.c`). A frame is `k` source units then `m` FEC
+//! A frame is `k` source units then `m` FEC
 //! units, all padded to one unit size; a source unit's first 2 bytes say how
 //! much of that size is padding, the rest is the next slice of the Annex-B
 //! bitstream. A frame is flushed as soon as `k` of its units are in: missing
@@ -48,7 +47,7 @@ pub struct FrameAssembler {
     arrived: Vec<bool>,
     pub stats: VideoStats,
     /// Units received / missing in frames finished since the last
-    /// [`FrameAssembler::take_generation`] (chiaki's "generation" stats).
+    /// [`FrameAssembler::take_generation`].
     gen_received: u64,
     gen_lost: u64,
 }
@@ -87,8 +86,7 @@ impl FrameAssembler {
     fn start(&mut self, p: &AvPacket, out: &mut Vec<Output>) {
         // The frame we are leaving: how many of its units ever came.
         // Counted from `arrived`, not the stored units: FEC units that come
-        // after the frame was already rebuilt still arrived (chiaki counts
-        // them), and calling them lost would make the console cut its bitrate.
+        // after the frame was already rebuilt still arrived, and calling them lost would make the console cut its bitrate.
         if self.frame_index.is_some() {
             let got = self.arrived.iter().filter(|&&a| a).count() as u64;
             self.gen_received += got;

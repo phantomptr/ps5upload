@@ -11,8 +11,8 @@
 //! What was asked for and what reached the pad is counted (`pad_dualsense_stats`), and the
 //! readers' own lines go to the app's log (`note`), so a bug report shows both.
 //!
-//! The report is the one SDL builds (`SDL_hidapi_ps5.c`, `DS5EffectsState_t`) with what
-//! chiaki-ng's `Controller::SetTriggerEffects` puts in it: the trigger bits in the first flag
+//! The report is the one SDL builds (`SDL_hidapi_ps5.c`, `DS5EffectsState_t`), filled
+//! from the Remote Play trigger-effects message: the trigger bits in the first flag
 //! byte, 0x40 in the second (the effect-strength byte is valid), each trigger's mode and 10
 //! parameters, and the strength the console's settings ask for. USB: report 0x02, 48 bytes.
 //! Bluetooth: report 0x31, 78 bytes, `0x02` then the same state, and a CRC-32 over a 0xA2
@@ -221,7 +221,7 @@ pub fn pad_dualsense_stats() -> PadStats {
 /// One trigger's effect: its mode and 10 parameter bytes.
 pub type TriggerEffect = (u8, [u8; 10]);
 
-/// chiaki's clear effect: mode 0x05 with no parameters, which leaves a trigger free.
+/// The clear effect: mode 0x05 with no parameters, which leaves a trigger free.
 pub const TRIGGER_OFF: TriggerEffect = (0x05, [0; 10]);
 
 /// How the controller is connected, as its input reports show.
@@ -255,7 +255,7 @@ pub fn crc32(crc: u32, data: &[u8]) -> u32 {
 
 /// The effect-strength byte (`rgucUnknown1[4]` in SDL's struct): the triggers in the high
 /// nibble, rumble and haptics in the low one; 0 is full strength. From the console's settings,
-/// 0 off, 1 strong, 2 medium, 3 weak (chiaki streamsession.cpp, HAPTIC_/TRIGGER_INTENSITY).
+/// 0 off, 1 strong, 2 medium, 3 weak (the console's haptics and trigger intensity settings).
 pub fn strength_byte(haptics: u8, triggers: u8) -> u8 {
     let t = match triggers {
         0 => 0xf0,
@@ -881,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn strengths_map_like_chiaki() {
+    fn strengths_map_from_console_settings() {
         assert_eq!(strength_byte(1, 1), 0x00);
         assert_eq!(strength_byte(2, 2), 0x62);
         assert_eq!(strength_byte(3, 3), 0x93);

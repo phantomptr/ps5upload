@@ -3,8 +3,7 @@
 //! When the user a session signs in has a login passcode, the console sends `LOGIN_PIN_REQ`
 //! (0x0004, empty) on ctrl and waits. The client answers `LOGIN_PIN_REP` (0x8004): the digits as
 //! ASCII, encrypted on its ctrl counter like any payload. The console's verdict is `LOGIN`
-//! (0x0005), one byte: 0 signed in, 1 wrong (and it asks again). See chiaki-ng `ctrl.c`
-//! (`ctrl_message_received_login`) and `session.c` (`CHIAKI_EVENT_LOGIN_PIN_REQUEST`).
+//! (0x0005), one byte: 0 signed in, 1 wrong (and it asks again).
 //!
 //! Both ctrl users run the same [`PinFlow`]: starting a stream (rp_stream) and Wake & sign in
 //! (rp_session). The passcode never leaves it except encrypted on the wire: not logged, not kept.
@@ -23,7 +22,7 @@ pub(crate) const CTRL_LOGIN: u16 = 0x0005;
 pub(crate) const LOGIN_STATE_SUCCESS: u8 = 0;
 pub(crate) const LOGIN_STATE_PIN_INCORRECT: u8 = 1;
 
-/// How long the user has to type the passcode. chiaki waits for ever; a start nobody answers
+/// How long the user has to type the passcode. The console would wait for ever; a start nobody answers
 /// has to end, and the console drops ctrl on its own if it tires first (that is reported too).
 pub const PASSCODE_WAIT: Duration = Duration::from_secs(180);
 /// Wrong passcodes in one attempt before we stop asking (the PS5 keeps its own count too).
@@ -71,7 +70,7 @@ pub trait PasscodePrompt {
 }
 
 /// `[size BE32][kind BE16][0, 0]` then the payload, encrypted with the ctrl
-/// cipher at `counter` (chiaki `ctrl_message_send`).
+/// cipher at `counter`.
 pub(crate) fn ctrl_message(
     kind: u16,
     payload: &[u8],
@@ -127,7 +126,7 @@ impl PinFlow {
     ) -> Result<bool> {
         let ask = match kind {
             CTRL_LOGIN_PIN_REQ => true,
-            // chiaki re-requests only after one was asked for; success needs nothing here.
+            // A wrong one is asked again only after one was sent; success needs nothing here.
             CTRL_LOGIN => payload.first() == Some(&LOGIN_STATE_PIN_INCORRECT) && self.sent > 0,
             _ => false,
         };

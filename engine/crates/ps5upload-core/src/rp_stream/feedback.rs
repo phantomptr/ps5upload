@@ -3,8 +3,7 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Controller input: what the console reads as "the pad".
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/feedback.c`,
-//! `lib/src/feedbacksender.c`, `lib/src/controller.c`). Two packet kinds:
+//! Two packet kinds:
 //!
 //! * **state** (sticks + motion), sent on change and at least every 200 ms;
 //! * **history** (buttons, triggers, touchpad), a list of the most recent
@@ -17,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::orientation::{Motion, OrientationTracker};
 
-/// Button bits, as chiaki numbers them.
+/// Button bits, as the console numbers them.
 pub mod button {
     pub const CROSS: u32 = 1 << 0;
     pub const CIRCLE: u32 = 1 << 1;
@@ -82,7 +81,7 @@ pub struct MotionSample {
 pub const TOUCHPAD_W: u16 = 1920;
 pub const TOUCHPAD_H: u16 = 942;
 
-/// A touch event (chiaki `feedback_history_event_set_touchpad`).
+/// A touch event.
 fn touch_event(down: bool, id: u8, x: u16, y: u16) -> Vec<u8> {
     let x = x.min(TOUCHPAD_W - 1);
     let y = y.min(TOUCHPAD_H - 1);
@@ -101,7 +100,7 @@ const STATE_MAX_INTERVAL: Duration = Duration::from_millis(200);
 const TAIL_MS: [u64; 4] = [20, 50, 100, 200];
 pub const STATE_SIZE_V12: usize = 0x1c;
 
-/// The button event bytes (chiaki `feedback_history_event_set_button`).
+/// The button event bytes.
 fn button_event(bit: u32, value: u8) -> Option<Vec<u8>> {
     let code = match bit {
         button::CROSS => 0x88,
@@ -128,7 +127,7 @@ fn button_event(bit: u32, value: u8) -> Option<Vec<u8>> {
 const L2_CODE: u8 = 0x86;
 const R2_CODE: u8 = 0x87;
 
-/// chiaki `compress_quat`: the largest component's index and sign, and the other three in 9 bits
+/// The quaternion packed into 32 bits: the largest component's index and sign, and the other three in 9 bits
 /// each.
 fn compress_quat(q: [f32; 4]) -> u32 {
     let mut largest = 0usize;
@@ -147,7 +146,7 @@ fn compress_quat(q: [f32; 4]) -> u32 {
     r
 }
 
-/// The v12 state payload (chiaki `feedback_state_format_v9` + v12 tail). `motion`: the pad's
+/// The v12 state payload. `motion`: the pad's
 /// sensors and orientation (orientation.rs); its default is held still and level.
 pub fn format_state(s: &ControllerState, motion: &Motion) -> [u8; STATE_SIZE_V12] {
     fn scaled(v: f32, min: f32, max: f32) -> u16 {
@@ -243,8 +242,8 @@ impl FeedbackSender {
         if prev == now {
             return;
         }
-        // Releases first, then the finger, then presses (chiaki's order: a
-        // touchpad click and its finger released together must not lift the
+        // Releases first, then the finger, then presses (the order the console
+        // needs: a touchpad click and its finger released together must not lift the
         // finger while the click is still held), then the triggers.
         self.buttons_changed(prev.buttons, now.buttons, false);
         match (prev.touch, now.touch) {
@@ -404,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_state_matches_chiaki_layout() {
+    fn idle_state_matches_the_reference_layout() {
         let b = format_state(&ControllerState::default(), &Motion::default());
         assert_eq!(b[0], 0xa0);
         assert_eq!(u16::from_le_bytes([b[1], b[2]]), 0x7fff);

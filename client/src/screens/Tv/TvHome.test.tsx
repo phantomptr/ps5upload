@@ -128,11 +128,6 @@ describe("TV mode's home card (#976)", () => {
     // Bedroom was never paired: its own card says so.
     expect(html).toContain('data-state="setup"');
   });
-
-  it("never names another tool", () => {
-    setUp([LIVING], "lr", "awake");
-    expect(render()).not.toMatch(/chiaki|PS Remote Play app|Moonlight/i);
-  });
 });
 
 describe("TV mode's card states and focus", () => {

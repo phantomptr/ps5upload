@@ -1,7 +1,9 @@
-//! The controller's orientation from its gyro and accelerometer, ported from chiaki-ng
-//! (`lib/src/orientation.c`, AGPL-3.0): Madgwick's IMU filter, warmed up with a strong
-//! correction for the first samples, smoothed with the same "fuzz" filter, and turned into the
-//! frame the console expects (`chiaki_orientation_tracker_apply_to_controller_state`).
+// SPDX-License-Identifier: AGPL-3.0-only
+// Ported from chiaki-ng: Copyright (C) the Chiaki and chiaki-ng authors. Rust port for
+// ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
+//! The controller's orientation from its gyro and accelerometer: Madgwick's IMU filter,
+//! warmed up with a strong correction for the first samples, smoothed with a "fuzz" filter,
+//! and turned into the frame the console expects.
 //!
 //! A phone used as a controller sends its motion (feedback.rs `MotionSample`); the console gets
 //! the gyro, the accelerometer and this orientation in every state packet.
@@ -17,7 +19,7 @@ const ORIENT_FUZZ: f32 = 0.0007;
 const FUZZ_FILTER_PREV_WEIGHT: f32 = 0.75;
 const FUZZ_FILTER_PREV_WEIGHT_2X: f32 = 0.6;
 
-/// A quaternion (chiaki `ChiakiOrientation`).
+/// A quaternion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quat {
     pub x: f32,
@@ -27,7 +29,7 @@ pub struct Quat {
 }
 
 impl Quat {
-    /// chiaki_orientation_init: 90° around x, the frame Madgwick works in.
+    /// The starting orientation: 90° around x, the frame Madgwick works in.
     fn madgwick_start() -> Self {
         Quat {
             x: SIN_1_4_PI,
@@ -38,7 +40,7 @@ impl Quat {
     }
 }
 
-/// What a state packet carries for motion (chiaki's controller state fields).
+/// What a state packet carries for motion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     /// rad/s.
@@ -50,7 +52,7 @@ pub struct Motion {
 }
 
 impl Default for Motion {
-    /// chiaki_controller_state_set_idle: still and level.
+    /// The idle state: still and level.
     fn default() -> Self {
         Motion {
             gyro: [0.0; 3],
@@ -60,7 +62,7 @@ impl Default for Motion {
     }
 }
 
-/// chiaki `ChiakiOrientationTracker`.
+/// Tracks the orientation from motion samples.
 #[derive(Debug, Clone)]
 pub struct OrientationTracker {
     gyro: [f32; 3],
@@ -83,7 +85,7 @@ impl Default for OrientationTracker {
 }
 
 impl OrientationTracker {
-    /// chiaki_orientation_tracker_update (accel already zeroed by the sender).
+    /// One motion sample in (accel already zeroed by the sender).
     pub fn update(&mut self, gyro: [f32; 3], accel: [f32; 3], timestamp_us: u32) {
         self.gyro = gyro;
         self.accel = accel;
@@ -112,7 +114,7 @@ impl OrientationTracker {
         );
     }
 
-    /// chiaki_orientation_tracker_apply_to_controller_state: -90° around x back from Madgwick.
+    /// The motion the console gets: -90° around x back from Madgwick.
     pub fn motion(&self) -> Motion {
         let o = self.orient;
         Motion {
@@ -128,7 +130,7 @@ impl OrientationTracker {
     }
 }
 
-/// chiaki_orientation_update: one step of Madgwick's IMU algorithm.
+/// One step of Madgwick's IMU algorithm.
 fn orientation_update(orient: &mut Quat, g: [f32; 3], a: [f32; 3], beta: f32, dt: f32) {
     let (gx, gy, gz) = (g[0], g[1], g[2]);
     let (mut ax, mut ay, mut az) = (a[0], a[1], a[2]);
@@ -193,7 +195,7 @@ fn orientation_update(orient: &mut Quat, g: [f32; 3], a: [f32; 3], beta: f32, dt
     fuzz(q3, &mut orient.z);
 }
 
-/// chiaki's `fuzz`: the kernel input system's jitter filter.
+/// `fuzz`: the kernel input system's jitter filter.
 fn fuzz(cur: f32, prev: &mut f32) {
     let f = ORIENT_FUZZ;
     if cur < *prev + f / 2.0 && cur > *prev - f / 2.0 {
@@ -220,8 +222,8 @@ mod tests {
 
     #[test]
     fn a_still_level_pad_reads_level() {
-        // Held still with gravity along +y (chiaki's idle state): the orientation the console
-        // gets stays the identity, as chiaki's idle state has it.
+        // Held still with gravity along +y: the orientation the console
+        // gets stays the identity, as the idle state has it.
         let mut t = OrientationTracker::default();
         for i in 0..200u32 {
             t.update([0.0; 3], [0.0, 1.0, 0.0], i * 10_000);

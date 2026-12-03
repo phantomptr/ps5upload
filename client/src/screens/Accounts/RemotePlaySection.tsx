@@ -18,7 +18,7 @@ import { useConnectionStore } from "../../state/connection";
 import { useDocumentVisible } from "../../lib/visibility";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
 import { transferAddr } from "../../lib/addr";
-import { accountIdToChiakiNumeric, accountIdToHex, accountIdToPairingB64 } from "../../lib/remoteplay";
+import { accountIdToNumeric, accountIdToHex, accountIdToPairingB64 } from "../../lib/remoteplay";
 import {
   remoteplayRequest,
   remoteplayStatus,
@@ -60,7 +60,7 @@ export function RemotePlaySection({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedAcct, setCopiedAcct] = useState(false);
-  const [copiedChiaki, setCopiedChiaki] = useState(false);
+  const [copiedNumber, setCopiedNumber] = useState(false);
   const [readiness, setReadiness] = useState<RemotePlayReadiness | null>(null);
 
   /* Refreshed alongside status, and again after any enable, so the panel
@@ -92,8 +92,8 @@ export function RemotePlaySection({
   }, [hash]);
 
   const accountId = status?.account_id;
-  const chiakiNumeric = useMemo(
-    () => (accountId ? accountIdToChiakiNumeric(accountId) : ""),
+  const accountNumber = useMemo(
+    () => (accountId ? accountIdToNumeric(accountId) : ""),
     [accountId],
   );
 
@@ -143,7 +143,7 @@ export function RemotePlaySection({
 
   const handleRequest = useCallback(async () => {
     if (!addr) return;
-    // The id may be typed as hex, base64 or pxplay's number; the payload
+    // The id may be typed as hex, base64 or a decimal number; the payload
     // shows it back as given, so send the console's base64 spelling.
     const typed = manualAccountId.trim();
     const manual = typed ? accountIdToPairingB64(typed) : null;
@@ -152,7 +152,7 @@ export function RemotePlaySection({
         tr(
           "remotePlay_account_id_invalid",
           undefined,
-          "That is not an account ID. Use the hex ID (with or without 0x), the base64 ID, or the pxplay number.",
+          "That is not an account ID. Use the hex ID (with or without 0x), the base64 ID, or the decimal number.",
         ),
       );
       return;
@@ -351,8 +351,11 @@ export function RemotePlaySection({
                 )}
               </dt>
               <dd className="space-y-1">
-                {/* Base64 account ID (Chiaki / chiaki-ng) */}
+                {/* The account ID in base64, as the console reports it */}
                 <div className="flex items-center gap-2">
+                  {status.account_id && (
+                    <span className="text-xs text-[var(--color-muted)]">{tr("remotePlay_account_b64_label", undefined, "Base64:")}</span>
+                  )}
                   <span className="font-mono break-all text-sm">
                     {status.account_id || "—"}
                   </span>
@@ -376,25 +379,25 @@ export function RemotePlaySection({
                     </Button>
                   )}
                 </div>
-                {/* Numeric ID for pxplay / Chiaki classic */}
-                {chiakiNumeric && (
+                {/* The same account ID as a decimal number */}
+                {accountNumber && (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-[var(--color-muted)]">{tr("remotePlay_pxplay_label", "pxplay:")}</span>
+                    <span className="text-xs text-[var(--color-muted)]">{tr("remotePlay_account_number_label", undefined, "Number:")}</span>
                     <span className="font-mono break-all text-sm text-[var(--color-text)]">
-                      {chiakiNumeric}
+                      {accountNumber}
                     </span>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={async () => {
-                        if (await writeClipboard(chiakiNumeric)) {
-                          setCopiedChiaki(true);
-                          setTimeout(() => setCopiedChiaki(false), 2_000);
+                        if (await writeClipboard(accountNumber)) {
+                          setCopiedNumber(true);
+                          setTimeout(() => setCopiedNumber(false), 2_000);
                         }
                       }}
                       className="shrink-0 text-[var(--color-muted)]"
                     >
-                      {copiedChiaki ? (
+                      {copiedNumber ? (
                         <Check size={12} className="text-[var(--color-good)]" />
                       ) : (
                         <Copy size={12} />

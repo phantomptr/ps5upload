@@ -3434,10 +3434,11 @@ roster_share_unsaved: "تغییرات فهرست کنسول‌های شما هن
   // Subtitles / descriptions
 
   remotePlay_account_id_label: "شناسه‌ی حساب (اختیاری)",
-  remotePlay_account_id_invalid: "این شناسهٔ حساب نیست. از شناسهٔ هگز (با یا بدون 0x)، شناسهٔ base64 یا شمارهٔ pxplay استفاده کنید.",
+  remotePlay_account_id_invalid: "این شناسهٔ حساب نیست. از شناسهٔ هگز (با یا بدون 0x)، شناسهٔ base64 یا شمارهٔ دهدهی استفاده کنید.",
   remotePlay_field_account_id: "شناسه‌ی حساب",
   remotePlay_field_seconds_left: "ثانیه‌های باقی‌مانده",
-  remotePlay_pxplay_label: "pxplay:",
+  remotePlay_account_b64_label: "Base64:",
+  remotePlay_account_number_label: "عدد:",
 
   // ── Pre-existing tr() keys that were missing ─────────────────────
   "profile.username.deleteConfirm": "این پروفایل کاربر حذف شود؟",
