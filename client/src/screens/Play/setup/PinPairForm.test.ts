@@ -14,7 +14,7 @@ describe("pairing with the PIN shown on the PS5", () => {
 
   it("needs all eight digits and a readable account id", () => {
     expect(canPairWithPin("12345678", "0x1122334455667788")).toBe(true);
-    // The base64 chiaki-ng shows works too.
+    // The base64 spelling works too.
     expect(canPairWithPin("12345678", "iHdmVUQzIhE=")).toBe(true);
     expect(canPairWithPin("1234567", "0x1122334455667788")).toBe(false);
     expect(canPairWithPin("12345678", "")).toBe(false);

@@ -1983,7 +1983,7 @@ export default function FileSystemScreen() {
   // Cut / Copy: stage selection into the shared clipboard. Clears local
   // selection so the UI reflects that the items are "in flight" via
   // the toolbar instead of by highlighting.
-  // ── FileZilla-style browsing: sort columns, keyboard, row menu, typed path ──
+  // ── File-manager browsing: sort columns, keyboard, row menu, typed path ──
   const [sort, setSort] = useState<SortState>({ key: "name", desc: false });
   // Folder sizes already known (#974): measured on request, by What takes space?, or by a transfer.
   // Fetched once per listing; nothing is measured unless asked.
@@ -2172,7 +2172,7 @@ export default function FileSystemScreen() {
     },
   });
   // Set permissions to 777 (folders recursively): what games and payload folders need to be
-  // readable and runnable, and what users reached for FileZilla to do (#411).
+  // readable and runnable, and what users reached for an FTP client to do (#411).
   const [chmodBusy, setChmodBusy] = useState(false);
 
   // Decompressing a .ffpfsc on the console (#453): one at a time, followed by its op id.

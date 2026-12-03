@@ -3228,10 +3228,11 @@ roster_share_unsaved: "A konzollista módosításai még nincsenek mentve a kisz
   // Alcímek / leírások
 
   remotePlay_account_id_label: "Fiókazonosító (opcionális)",
-  remotePlay_account_id_invalid: "Ez nem fiókazonosító. Használd a hexa azonosítót (0x-szel vagy anélkül), a base64 azonosítót vagy a pxplay számot.",
+  remotePlay_account_id_invalid: "Ez nem fiókazonosító. Használd a hexa azonosítót (0x-szel vagy anélkül), a base64 azonosítót vagy a decimális számot.",
   remotePlay_field_account_id: "Fiókazonosító",
   remotePlay_field_seconds_left: "Hátralévő másodpercek",
-  remotePlay_pxplay_label: "pxplay:",
+  remotePlay_account_b64_label: "Base64:",
+  remotePlay_account_number_label: "Szám:",
 
   // ── Már létező tr() kulcsok, amelyek hiányoztak ─────────────────────
   "profile.username.deleteConfirm": "Törlöd ezt a felhasználói profilt?",

@@ -11494,7 +11494,7 @@
             "type": "string"
           },
           "regist_key": {
-            "description": "Session credentials returned by the same registration handshake.\nKeeping these in the result lets the client configure Wake & sign in\nwithout asking the user to copy secrets out of Chiaki manually.\n\nBoth are the 16-byte form as 32 hex characters — what\n[`crate::rp_session::SessionCreds::from_hex`] parses and what the UI\nstores. The console reports the regist key as the ASCII text alone\n(16 hex chars), so it is NUL-padded here: an unpadded value fails the\nclient's 32-hex check and the sign-in keys are silently dropped.",
+            "description": "Session credentials returned by the same registration handshake.\nKeeping these in the result lets the client configure Wake & sign in\nwithout asking the user to copy secrets out of another app by hand.\n\nBoth are the 16-byte form as 32 hex characters — what\n[`crate::rp_session::SessionCreds::from_hex`] parses and what the UI\nstores. The console reports the regist key as the ASCII text alone\n(16 hex chars), so it is NUL-padded here: an unpadded value fails the\nclient's 32-hex check and the sign-in keys are silently dropped.",
             "type": "string"
           },
           "rp_key": {

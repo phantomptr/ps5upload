@@ -27,7 +27,7 @@ export type PlayMode = "mine" | "together" | "rooms" | "friend";
 
 /**
  * Play (was "Remote Play" before 10.0.0): a console's screen streamed into the app, played with a
- * controller or the keyboard (the chiaki-ng port, engine rp_stream). Getting a console ready is
+ * controller or the keyboard (the engine's Remote Play stream, rp_stream). Getting a console ready is
  * Play › Set up (setup/); pairing Sony's own PS Remote Play app is in Accounts.
  */
 export default function PlayScreen() {

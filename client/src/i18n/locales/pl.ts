@@ -2903,7 +2903,7 @@ shortcuts_activate: "Otwórz / aktywuj",
   // Subtitles / descriptions
 
   remotePlay_account_id_label: "Identyfikator konta (opcjonalnie)",
-  remotePlay_account_id_invalid: "To nie jest identyfikator konta. Użyj identyfikatora szesnastkowego (z 0x lub bez), identyfikatora base64 albo numeru pxplay.",
+  remotePlay_account_id_invalid: "To nie jest identyfikator konta. Użyj identyfikatora szesnastkowego (z 0x lub bez), identyfikatora base64 albo numeru dziesiętnego.",
   remotePlay_field_account_id: "Identyfikator konta",
   remotePlay_field_seconds_left: "Pozostało sekund",
 
@@ -2971,7 +2971,8 @@ games_title: "Gry",
 // --- translated batch (v5.1.0) ---
 a11y_high_contrast_hint: "Wzmacnia semantyczny kontrast kolorów tekstu, obramowań i obwódek fokusu.",
 err_fs_read_path_not_allowed: "Ten plik znajduje się w systemowej partycji tylko do odczytu, która jest zwykle zablokowana. Włącz Ustawienia → „Zezwalaj na pobieranie plików systemowych”, aby czytać z /system, /system_data i innych chronionych ścieżek. Dotyczy to wyłącznie pobierania — usuwanie, przenoszenie i zapis nigdy nie są tam dozwolone.",
-remotePlay_pxplay_label: "pxplay:",
+remotePlay_account_b64_label: "Base64:",
+remotePlay_account_number_label: "Liczba:",
 sdk_patch: "Załataj",
 sdk_restore: "Przywróć",
 sendpayload_checking_file: "Sprawdzanie pliku…",

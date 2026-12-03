@@ -4,8 +4,6 @@
 //! Remote Play stream crypto: the ECDH key exchange and the "GKCrypt" stream
 //! cipher + GMAC that protect every Takion packet once the stream is up.
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/gkcrypt.c`, `lib/src/ecdh.c`).
-//!
 //! * **ECDH** on secp256k1. Each side signs its uncompressed public key with
 //!   HMAC-SHA256 keyed by the 16-byte handshake key sent in the launch spec.
 //!   The shared secret is the x coordinate (OpenSSL `ECDH_compute_key`, no KDF).
@@ -271,9 +269,9 @@ mod tests {
         assert!(a.derive(&pb, &sa, &hk).is_err());
     }
 
-    // Vectors from chiaki-ng test/gkcrypt.c.
+    // Known-good reference vectors.
     #[test]
-    fn chiaki_ecdh_vector() {
+    fn ecdh_reference_vector() {
         let hk = [
             0xfc, 0x5d, 0x4b, 0xa0, 0x3a, 0x35, 0x3a, 0xbb, 0x6a, 0x7f, 0xac, 0x79, 0x1b, 0x17,
             0xbb, 0x34,
@@ -314,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn chiaki_key_stream_vector() {
+    fn key_stream_reference_vector() {
         let hk = [
             0x83, 0xcf, 0x93, 0x1a, 0x6a, 0xa7, 0x69, 0xa6, 0xc4, 0x48, 0x5d, 0x19, 0xc1, 0x5c,
             0xcc, 0x52,
@@ -345,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn chiaki_gmac_vectors() {
+    fn gmac_reference_vectors() {
         let key = [
             0xb6, 0x4b, 0x1e, 0x65, 0x3f, 0xbb, 0xa7, 0xab, 0x80, 0xb3, 0x1e, 0x5a, 0x32, 0x4d,
             0xec, 0xc0,
@@ -370,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn chiaki_gmac_key_vector() {
+    fn gmac_key_reference_vector() {
         let key = [
             0xbe, 0xeb, 0xa0, 0xf0, 0x3d, 0x05, 0x70, 0x7d, 0x3a, 0xc7, 0x3c, 0xd7, 0x32, 0xb9,
             0x48, 0x01,

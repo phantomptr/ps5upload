@@ -1,6 +1,6 @@
 // Remote Play in the app: one stream from the engine's /api/ps5/rp/ws, decoded with WebCodecs.
 //
-// The engine runs the session with the console (ps5upload_core::rp_stream, a port of chiaki-ng)
+// The engine runs the session with the console (ps5upload_core::rp_stream)
 // and relays it over a WebSocket: binary records out ([kind][payload]: 0 video header, 1 video
 // access unit, 3 audio header, 4 audio frame, 6 haptics, 7 video access unit after the engine's
 // u64 BE µs time it had it whole — sent only because this page asks with "timing": an older
@@ -41,7 +41,7 @@ import {
 // A file of the app's own: the apps' Content-Security-Policy refuses a worklet from a blob: URL.
 import audioWorkletUrl from "./rpAudioWorklet.js?url&no-inline";
 
-/** Button bits, as the console (and chiaki) number them. */
+/** Button bits, as the console numbers them. */
 export const PadButton = {
   CROSS: 1,
   CIRCLE: 2,

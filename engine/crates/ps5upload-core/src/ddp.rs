@@ -442,9 +442,8 @@ pub fn wake(host: &str, credential: &str) -> Result<()> {
     }
     let addr = resolve(host, DDP_PORT)?;
 
-    // Byte-for-byte what chiaki-ng sends, which is the client verified to
-    // wake these consoles. Two details matter and both were wrong before:
-    // `model:w` (not `m`), and the trailing NUL — chiaki transmits the
+    // Byte-for-byte the WAKEUP verified to wake these consoles. Two details matter and both were wrong before:
+    // `model:w` (not `m`), and the trailing NUL — the datagram carries the
     // formatted string *plus* its terminator (`len + 1` bytes). Without the
     // NUL the console's standby responder reads past the datagram and stops
     // answering discovery entirely, rather than waking.

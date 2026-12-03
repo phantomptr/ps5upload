@@ -1,6 +1,6 @@
 import { compareNames } from "../../lib/collate";
 
-// FileZilla-style browsing helpers for the Files screen: column sorting and the keyboard map.
+// File-manager browsing helpers for the Files screen: column sorting and the keyboard map.
 // Pure, so the screen stays a thin wiring layer and these stay tested.
 
 export type SortKey = "name" | "size" | "mtime";
@@ -79,7 +79,7 @@ export interface KeyLike {
 
 /**
  * The Files screen's keyboard map. Ctrl on Windows/Linux, ⌘ on macOS. Plain Backspace goes up
- * a folder (as FileZilla's remote pane does); Delete and ⌘⌫ delete the selection.
+ * a folder (as FTP clients' remote panes do); Delete and ⌘⌫ delete the selection.
  */
 export function fsKeyAction(e: KeyLike): FsKeyAction | null {
   const mod = e.ctrlKey || e.metaKey;

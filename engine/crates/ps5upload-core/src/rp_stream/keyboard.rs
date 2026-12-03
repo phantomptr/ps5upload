@@ -3,21 +3,18 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! The console's on-screen keyboard, typed into from the page.
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/ctrl.c`: `ctrl_enable_features`,
-//! `chiaki_ctrl_keyboard_set_text` / `_accept` / `_reject`, and
-//! `ctrl_message_received_keyboard_open` / `_close` / `_text_change`). All on ctrl:
+//! All on ctrl:
 //!
 //! * At session start, with the feature asked for: ENABLE (0x0d, a 16-byte "signature"
-//!   chiaki itself marks as not understood) then ENABLE_TOGGLE (0x20, `[1]`).
+//!   whose meaning is not known) then ENABLE_TOGGLE (0x20, `[1]`).
 //! * The console says when its keyboard opens (0x21, with the text already in the field),
 //!   when the text changed (0x24, the answer to each of ours) and when it closed on its
 //!   own (0x22).
 //! * We send the whole text (0x23, with a counter that goes up by one each time), and
 //!   close it: 0x25 with `[0,0,0,0]` to accept, `[0,0,0,1]` to cancel.
 //!
-//! The text is raw bytes in both directions: chiaki passes a C string through untouched,
-//! so UTF-8 is assumed. Experimental: chiaki-ng's own GUI never switches this on, and it
-//! has not been tried on a console here yet.
+//! The text is raw bytes in both directions, so UTF-8 is assumed. Experimental: it has not
+//! been tried on a console here yet.
 
 pub const CTRL_KEYBOARD_ENABLE: u16 = 0x0d;
 pub const CTRL_KEYBOARD_ENABLE_TOGGLE: u16 = 0x20;
@@ -61,7 +58,7 @@ pub enum KeyboardInput {
     Reject,
 }
 
-/// The two messages that switch the feature on (chiaki `ctrl_enable_features`).
+/// The two messages that switch the feature on.
 pub fn enable_messages() -> Vec<(u16, Vec<u8>)> {
     vec![
         (
@@ -87,7 +84,7 @@ fn capped(text: &str) -> &str {
     &text[..end]
 }
 
-/// The TEXT_CHANGE_REQ payload for `text` (chiaki `chiaki_ctrl_keyboard_set_text`);
+/// The TEXT_CHANGE_REQ payload for `text`;
 /// `counter` is this message's number, 1 for the first of the session.
 pub fn set_text_payload(counter: u32, text: &str) -> Vec<u8> {
     let t = capped(text).as_bytes();
@@ -105,8 +102,8 @@ pub fn close_payload(accept: bool) -> [u8; 4] {
     [0, 0, 0, if accept { 0 } else { 1 }]
 }
 
-/// The text after a header whose length field is at `len_at`, as chiaki reads it. Too short
-/// or a length past the end: None (chiaki asserts the length fits exactly).
+/// The text after a header whose length field is at `len_at`. Too short
+/// or a length past the end: None.
 fn text_after(p: &[u8], header: usize, len_at: usize) -> Option<String> {
     if p.len() < header {
         return None;
@@ -133,7 +130,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enable_matches_chiaki() {
+    fn enable_matches_the_protocol() {
         let m = enable_messages();
         assert_eq!(m[0].0, 0x0d);
         assert_eq!(m[0].1.len(), 0x10);
@@ -142,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn set_text_layout_matches_chiaki() {
+    fn set_text_layout_matches_the_protocol() {
         let p = set_text_payload(3, "hi");
         assert_eq!(p.len(), 0x24 + 2);
         assert_eq!(&p[0..4], &[0, 0, 0, 3]);

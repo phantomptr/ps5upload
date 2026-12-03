@@ -4,10 +4,7 @@
 //! Remote Play streaming (spike): open a session with a paired PS5 and receive
 //! its video.
 //!
-//! Ported from chiaki-ng (AGPL-3.0: `lib/src/session.c`, `ctrl.c`,
-//! `streamconnection.c`, `launchspec.c`, `takion.c`, `gkcrypt.c`, `ecdh.c`,
-//! `videoreceiver.c`, `frameprocessor.c`), reusing this crate's pairing and
-//! control-session pieces (`rp_regist`, `rp_session`).
+//! Reuses this crate's pairing and control-session pieces (`rp_regist`, `rp_session`).
 //!
 //! The order, each step waiting on the last:
 //! 1. **session-init** (TCP 9295, plain): the console hands out a nonce.
@@ -20,8 +17,8 @@
 //!    connected and send our mic's audio header → video and audio flow; we
 //!    heartbeat every second and report congestion every 200 ms.
 //!
-//! Senkusha (the MTU/RTT probe on 9297) is skipped: chiaki falls back to an
-//! MTU of 1454 and 1 ms RTT when it fails and streams anyway.
+//! Senkusha (the MTU/RTT probe on 9297) is skipped: an MTU of 1454 and
+//! 1 ms RTT are assumed, the values a client falls back to when the probe fails.
 
 pub mod audio;
 pub mod crypto;
@@ -83,7 +80,7 @@ const CTRL_ATTEMPTS: u32 = 8;
 const CTRL_HEARTBEAT_REQ: u16 = 0x00fe;
 const CTRL_HEARTBEAT_REP: u16 = 0x01fe;
 /// How long the ctrl handshake waits for the session id (and, after a passcode went out, for
-/// the console's verdict; chiaki allows 10 s there).
+/// the console's verdict).
 const CTRL_SESSION_WAIT: Duration = Duration::from_secs(15);
 /// The console took the session (session init and ctrl answered) and then never sent its session
 /// id (#720: seen twice right after a restart at a new bitrate, while a game another PS5 user
@@ -100,7 +97,7 @@ pub enum Codec {
     H264,
     H265,
     /// H.265 Main10 in HDR (PQ, BT.2020): streaming type 3 and `"dynamicRange":"HDR"` in
-    /// the launch spec, as chiaki-ng asks for it (ctrl.c, launchspec.c).
+    /// the launch spec.
     H265Hdr,
 }
 
@@ -143,7 +140,7 @@ pub struct StreamConfig {
 
 impl Default for StreamConfig {
     fn default() -> Self {
-        // chiaki's 720p60 preset.
+        // 720p60.
         Self {
             width: 1280,
             height: 720,
@@ -214,13 +211,12 @@ struct Ctrl {
     amb: [u8; 16],
     /// The console's keyboard opening, changing and closing (sessions with `keyboard`).
     keyboard: Option<std::sync::mpsc::Receiver<KeyboardEvent>>,
-    /// The number of our last keyboard text message (chiaki `keyboard_text_counter`).
+    /// The number of our last keyboard text message.
     keyboard_counter: u32,
 }
 
 impl Ctrl {
-    /// A message with a payload, encrypted on our counter (chiaki
-    /// `ctrl_message_send`). Used for the microphone (see mic.rs) and the DualSense.
+    /// A message with a payload, encrypted on our counter. Used for the microphone (see mic.rs) and the DualSense.
     fn send(&mut self, kind: u16, payload: &[u8]) -> Result<()> {
         let msg = ctrl_message(kind, payload, &self.brt, &self.amb, self.counter_local);
         self.counter_local += 1;
@@ -457,8 +453,7 @@ fn ctrl_open(
 }
 
 /// Read ctrl until the console's SESSION_ID, answering its heartbeats; when it asks for the
-/// user's passcode first, ask the page and pass the answer on, again after a wrong one (chiaki
-/// `session.c` around `CHIAKI_EVENT_LOGIN_PIN_REQUEST`, `ctrl.c` `ctrl_message_received_login`).
+/// user's passcode first, ask the page and pass the answer on, again after a wrong one.
 /// The passcode never leaves this function except encrypted on the wire.
 fn await_session_id(
     s: &mut TcpStream,
@@ -497,8 +492,8 @@ fn await_session_id(
                 match kind {
                     CTRL_HEARTBEAT_REQ => s.write_all(&ctrl_msg(CTRL_HEARTBEAT_REP))?,
                     CTRL_SESSION_ID => {
-                        // A length byte, then the id. chiaki takes the console's
-                        // id only when it is 24+ alphanumeric characters and
+                        // A length byte, then the id. The console's id is
+                        // taken only when it is 24+ alphanumeric characters and
                         // otherwise makes one up, which the console accepts:
                         // FW 13.60 sends 16 characters, so the fallback is the
                         // path that runs there (measured).
@@ -588,7 +583,7 @@ impl PasscodePrompt for SinkPrompt<'_> {
     }
 }
 
-/// chiaki's stand-in session id: seconds of uptime, then 48 random bytes in base64.
+/// A stand-in session id: seconds of uptime, then 48 random bytes in base64.
 fn fallback_session_id() -> Result<String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -599,7 +594,7 @@ fn fallback_session_id() -> Result<String> {
     Ok(format!("{secs}{}", b64(&r)))
 }
 
-/// `[len][len alphanumeric bytes]` with at least 24 characters, as chiaki accepts.
+/// `[len][len alphanumeric bytes]` with at least 24 characters.
 fn session_id_ok(p: &[u8]) -> bool {
     p.len() >= 25
         && p[0] as usize == p.len() - 1
@@ -617,11 +612,11 @@ fn heartbeat_reply(ts: &mut TcpStream, shared: Option<&Mutex<TcpStream>>) -> boo
     }
 }
 
-/// chiaki `CTRL_MESSAGE_TYPE_ENABLE_DUALSENSE_FEATURES`, and the message it sends right after.
+/// ENABLE_DUALSENSE_FEATURES, and the message sent right after it.
 const CTRL_ENABLE_DUALSENSE: u16 = 0x13;
 const CTRL_DUALSENSE_CONNECT: u16 = 0x11;
 
-/// What a session sends on ctrl right after the session id (chiaki `ctrl_enable_features`):
+/// What a session sends on ctrl right after the session id:
 /// with a DualSense, its features switched on; then the keyboard's, when asked for; with the
 /// mic set up, the mic muted twice. Without any, nothing, as before they existed.
 fn start_ctrl_messages(mic: bool, dualsense: bool, keyboard: bool) -> Vec<(u16, Vec<u8>)> {
@@ -648,7 +643,7 @@ fn start_ctrl_messages(mic: bool, dualsense: bool, keyboard: bool) -> Vec<(u16, 
 
 /// The Takion messages after STREAMINFO, as (channel, protobuf): the ack,
 /// the controller (a DualSense or a DualShock 4), and with the mic the uplink
-/// audio header (chiaki `stream_connection_enable_microphone`).
+/// audio header.
 fn after_streaminfo_messages(mic: bool, dualsense: bool) -> Vec<(u16, Vec<u8>)> {
     let mut v = vec![
         (9, proto::bare(proto::kind::STREAMINFOACK)),
@@ -664,7 +659,7 @@ fn after_streaminfo_messages(mic: bool, dualsense: bool) -> Vec<(u16, Vec<u8>)> 
 pub type TriggerEffect = (u8, [u8; 10]);
 
 /// Trigger effects (data type 11): `[?, left mode, right mode, ?, ?, left 10 bytes, right 10
-/// bytes]`, 25 bytes at least (chiaki `stream_connection_takion_data_trigger_effects`).
+/// bytes]`, 25 bytes at least.
 fn parse_trigger_effects(b: &[u8]) -> Option<(TriggerEffect, TriggerEffect)> {
     if b.len() < 25 {
         return None;
@@ -676,7 +671,7 @@ fn parse_trigger_effects(b: &[u8]) -> Option<(TriggerEffect, TriggerEffect)> {
 }
 
 /// The haptics and trigger strength the console's settings ask for, from pad info: at 20/21
-/// in the 0x19-byte form, 12/13 in the 0x11-byte one (chiaki ..._data_pad_info).
+/// in the 0x19-byte form, 12/13 in the 0x11-byte one.
 fn pad_info_intensity(b: &[u8]) -> Option<(u8, u8)> {
     match b.len() {
         0x19 => Some((b[20], b[21])),
@@ -764,7 +759,7 @@ pub trait StreamSink {
     /// mode and its 10 parameter bytes, as the pad's output report takes them.
     fn trigger_effects(&mut self, _left: TriggerEffect, _right: TriggerEffect) {}
     /// The console's DualSense effect strength settings, when they change: haptics and
-    /// triggers, each 0 off, 1 strong, 2 medium, 3 weak (chiaki `ChiakiDualSenseEffectIntensity`).
+    /// triggers, each 0 off, 1 strong, 2 medium, 3 weak.
     fn dualsense_intensity(&mut self, _haptics: u8, _triggers: u8) {}
     /// One 10 ms haptics frame: 3 kHz stereo s16le PCM (sessions with `dualsense` only).
     fn haptics(&mut self, _pcm: &[u8]) {}
@@ -831,7 +826,7 @@ fn clean_end(console_reason: Option<&str>, result: &Result<()>) -> guard::Sessio
 
 const CTRL_CLOSED_BY_CONSOLE: &str = "the console closed the Remote Play control connection";
 
-/// Puts video packets back in order (chiaki-ng's video reorder queue): a
+/// Puts video packets back in order: a
 /// missing packet is waited for up to 16 ms (about a frame), then skipped.
 #[derive(Default)]
 struct VideoReorder {
@@ -1040,8 +1035,8 @@ pub fn run_stream(
     if sink.stopped() {
         return Ok(holding_report());
     }
-    // DualSense features and the keyboard on, the mic muted twice (chiaki
-    // `ctrl_enable_features`); like chiaki, a failed send is not fatal.
+    // DualSense features and the keyboard on, the mic muted twice; a failed
+    // send is not fatal.
     for (kind, payload) in start_ctrl_messages(cfg.mic, cfg.dualsense, cfg.keyboard) {
         let _ = ctrl.send(kind, &payload);
     }
@@ -1067,7 +1062,7 @@ pub fn run_stream(
     let (pub_key, sig) = ecdh.public_key_and_sig(&handshake_key);
 
     // The launch spec is XORed with the ctrl cipher's keystream at counter 0
-    // (chiaki encrypts zeros, then XORs), NUL terminator included.
+    // (zeros encrypted, then XORed), NUL terminator included.
     let mut spec = launch_spec(&cfg, &handshake_key, takion.mtu).into_bytes();
     spec.push(0);
     let ks = auth_encrypt(&brt, &amb, 0, &vec![0u8; spec.len()]);
@@ -1218,8 +1213,7 @@ pub fn run_stream(
         while let Some(next) = pads.next(Instant::now()) {
             feedback.set(next);
         }
-        // The microphone (chiaki StreamSession::ToggleMute and the audio
-        // sender): CONNECT once, then unmute/mute; frames only while live.
+        // The microphone: CONNECT once, then unmute/mute; frames only while live.
         while let Some(m) = if cfg.mic { sink.mic() } else { None } {
             match m {
                 MicInput::On if !mic_live => {
@@ -1236,7 +1230,7 @@ pub fn run_stream(
                 }
                 MicInput::Frame(f) if mic_live => {
                     if let Some(mut pkt) = mic_sender.opus_data(&f, true) {
-                        // chiaki logs a failed send and carries on.
+                        // A failed send is logged and the stream carries on.
                         let _ = takion.send_mic(&mut pkt, true);
                     }
                 }
@@ -1281,8 +1275,8 @@ pub fn run_stream(
                 }
             }
         }
-        // Every 200 ms: what arrived and what did not (chiaki's congestion
-        // control). Reported loss is capped at 5%, as chiaki does by default:
+        // Every 200 ms: what arrived and what did not (congestion
+        // control). Reported loss is capped at 5% by default:
         // the console cuts its bitrate on what it is told.
         if last_stats.elapsed() >= Duration::from_secs(1) {
             last_stats = Instant::now();
@@ -1380,11 +1374,10 @@ pub fn run_stream(
                 Ok(Message::ConnectionQuality(q)) => quality = Some(q),
                 _ => {}
             },
-            // Rumble: [?, left (strong), right (weak)] (chiaki
-            // stream_connection_takion_data_rumble).
+            // Rumble: [?, left (strong), right (weak)].
             Event::Data(DATA_TYPE_RUMBLE, b) if b.len() >= 3 => sink.rumble(b[1], b[2]),
             // Pad info carries the light-bar colour: at 1..4 in the 0x11-byte
-            // form, 9..12 in the 0x19-byte one (chiaki ..._data_pad_info).
+            // form, 9..12 in the 0x19-byte one.
             Event::Data(DATA_TYPE_PAD_INFO, b) => {
                 match b.len() {
                     0x11 => sink.light_bar([b[1], b[2], b[3]]),
@@ -1446,7 +1439,7 @@ pub fn run_stream(
             }
         }
     };
-    // Clean stop, in chiaki's order: DISCONNECT over Takion, then close ctrl. Ctrl stays open
+    // Clean stop, in this order: DISCONNECT over Takion, then close ctrl. Ctrl stays open
     // until the console has the DISCONNECT (or a second passes): closing both at once left the
     // goodbye unsent again if lost and unconfirmed either way. A PS5 on FW 13.00 held its one
     // slot for minutes after such a stop (#720); `bye_acked_ms` in the log now says whether the
@@ -1575,7 +1568,7 @@ mod tests {
         assert_eq!(v["dynamicRange"], "SDR");
     }
 
-    /// HDR is H.265 with `"dynamicRange":"HDR"` (chiaki-ng launchspec.c); plain H.265 stays SDR.
+    /// HDR is H.265 with `"dynamicRange":"HDR"`; plain H.265 stays SDR.
     #[test]
     fn launch_spec_asks_for_hdr_only_with_the_hdr_codec() {
         let spec = |codec| {
@@ -1632,10 +1625,10 @@ mod tests {
         assert!(!StreamConfig::default().keyboard);
     }
 
-    /// The keyboard, asked for: chiaki's two enable messages, after the DualSense's and
-    /// before the mic's mutes, as chiaki's `ctrl_enable_features` orders them.
+    /// The keyboard, asked for: its two enable messages, after the DualSense's and
+    /// before the mic's mutes.
     #[test]
-    fn with_the_keyboard_it_is_switched_on_in_chiakis_order() {
+    fn with_the_keyboard_it_is_switched_on_in_order() {
         let kb = start_ctrl_messages(false, false, true);
         assert_eq!(kb, keyboard::enable_messages());
         assert_eq!(kb.iter().map(|m| m.0).collect::<Vec<_>>(), vec![0x0d, 0x20]);
@@ -1653,7 +1646,7 @@ mod tests {
         );
     }
 
-    /// With a DualSense: chiaki's two ctrl messages first, and the controller is type 6.
+    /// With a DualSense: its two ctrl messages first, and the controller is type 6.
     #[test]
     fn with_a_dualsense_the_console_is_told_so() {
         let ctrl = start_ctrl_messages(false, true, false);
@@ -1677,7 +1670,7 @@ mod tests {
     }
 
     #[test]
-    fn trigger_effects_and_intensity_parse_like_chiaki() {
+    fn trigger_effects_and_intensity_parse() {
         let mut b = vec![0u8; 25];
         b[1] = 0x21;
         b[2] = 0x26;
@@ -1708,7 +1701,7 @@ mod tests {
     }
 
     #[test]
-    fn with_the_mic_setup_adds_chiaki_mutes_and_audio_header() {
+    fn with_the_mic_setup_adds_mutes_and_audio_header() {
         let ctrl = start_ctrl_messages(true, false, false);
         assert_eq!(
             ctrl,
@@ -1721,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_message_layout_matches_chiaki() {
+    fn ctrl_message_layout_matches_the_protocol() {
         let (brt, amb) = ([3u8; 16], [5u8; 16]);
         // ctrl_message_toggle_microphone(ctrl, false), sent as the sixth
         // payload (counter 5, after the five auth headers).
@@ -1834,7 +1827,7 @@ mod tests {
     }
 
     #[test]
-    fn a_passcode_request_is_answered_like_chiaki() {
+    fn a_passcode_request_is_answered() {
         let mut page = PinPage {
             asked: vec![],
             answers: [None, None, None, Some(Passcode::Digits("1234".into()))].into(),
@@ -1855,7 +1848,7 @@ mod tests {
             };
             assert!(heartbeat, "the heartbeat went unanswered");
             // LOGIN_PIN_REP (0x8004): the digits as ASCII, encrypted on our next counter (5,
-            // after the five auth headers), as chiaki's ctrl_message_send does.
+            // after the five auth headers).
             let mut raw = (payload.len() as u32).to_be_bytes().to_vec();
             raw.extend_from_slice(&kind.to_be_bytes());
             raw.extend_from_slice(&[0, 0]);
