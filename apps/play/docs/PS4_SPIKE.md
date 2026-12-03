@@ -104,9 +104,38 @@ To tell them apart next time: launch an untouched OpenOrbis sample fPKG (`hello_
 same way. If that also takes the console down, it is the fself/kstuff path or the launch route,
 not Play. Launching from the home screen by hand (not the helper's route) separates 1 from 2.
 
+### Cause test (2026-12-02, 17:03, same Pro)
+
+Setup: the Pro freshly powered on, kstuff-ng 1.02 logged "FPKG patch installed successfully",
+ShadowMount+ and the helper running, no game open. Syslog and klog were polled once a second
+from before the launch, so the last lines before the power-off were kept.
+
+- The **stock OpenOrbis v0.5.4 `hello_world` sample** (release checksum checked; only the title
+  id changed, to `FAKE99263`; packaged with the toolchain's own `create-fself` and
+  `PkgTool.Core`) installed fine and showed on the home screen as a PS4 tile.
+- **Launched by hand**: ✕ on its home-screen tile through Remote Play. The helper's launch route
+  was not used.
+- **The console powered off again.** The helper stopped answering at once, ping failed within
+  about 10 s, Remote Play was lost at about 17 s. The console was fully off, not in rest mode.
+- Last syslog lines: `launchApp(FAKE99263)` (BIG_APP, category `gd`) -> `BeginAppMount` ->
+  `launch bigapp: category 0x0000f000` -> `PrepareProcessLaunchDir()` ->
+  `[PlayGoCore][GetPfsBitmapInfoToMountHdd] end (FAKE99263, 0x00000000)`. Nothing after that.
+  It goes down while the app's package file system is being mounted, before any app process
+  exists.
+
+Conclusion: the cause is **not** Play's code (the stock sample does the same, and the eboot is
+never started), and **not** PS5Upload's launch route (a launch by hand does the same). Launching
+an OpenOrbis PS4 fPKG powers this PS5 (FW 13.60, kstuff-ng 1.02) off at the mount step. The
+likely cause is how the kernel, with kstuff's FPKG patch, handles a PS4 fake package's file
+system on 13.60. This is not proven, and it is outside this repo. Candidate 2 above is ruled out,
+and the 2026-11-27 ShellUI lesson does not apply here. No fix branch was made for the launch
+route: it does not cause this.
+
 ## Blockers
 
-- The launch-time power-off above. No further console tests until the cause is known.
+- The launch-time power-off above: any PS4 fPKG launch on this 13.60 console with kstuff-ng 1.02.
+  The PS4 guest cannot be tested on a PS5 until kstuff supports PS4 fake packages on 13.60;
+  testing on a real PS4 is the other way forward.
 - Video: no H.264 decoder yet (`sceVideodec2` on the PS4; not started).
 - Sound: `sceAudioOut` not done (straightforward: the PS5 sound code uses the same calls).
 - Room voice: `sceAudioIn` + libopus encode not ported (libopus builds already).
