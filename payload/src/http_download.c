@@ -9,19 +9,16 @@
 
 #include "http_download.h"
 #include "dl_net.h"
+#include "http1.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
+/* The response is read by http1.c (its line, header and trailer limits are the ones this client
+ * always had). */
 enum {
-    LINE_CAP = 8192,           /* one status or header line */
-    HEADER_BYTES_CAP = 65536,  /* all header lines of one response together */
-    HEADER_COUNT_CAP = 128,    /* header lines in one response */
-    TRAILER_BYTES_CAP = 16384, /* a chunked body's trailer section */
-    BUF_CAP = 32768,           /* bytes read from the network at once */
-    INTERIM_CAP = 8,           /* 1xx answers skipped before the real one */
     REQUEST_CAP = HTTP_DL_URL_CAP + 512,
 };
 
@@ -39,9 +36,9 @@ typedef struct {
     dl_conn *conn;
     const http_dl_sink *sink;
     char *msg;
-    size_t pos, end;
-    unsigned char buf[BUF_CAP];
-    char line[LINE_CAP];
+    http1_rd rd;
+    const char *header_err; /* why the header callback refused a header */
+    int web_page, has_location;
     char location[HTTP_DL_URL_CAP];
     char urls[2][HTTP_DL_URL_CAP];
     char request[REQUEST_CAP];
@@ -196,170 +193,81 @@ static const char *net_error(dl_state *s, int rc) {
     }
 }
 
-static const char *fill(dl_state *s) {
-    if (s->sink->cancelled(s->sink->arg)) return HTTP_DL_CANCELLED;
-    if (s->pos < s->end) return NULL;
-    int n = dl_net_read(s->conn, s->buf, sizeof s->buf);
-    if (n <= 0) return net_error(s, n);
-    if ((size_t)n > sizeof s->buf) return E_BROKEN; /* never: the transport broke its contract */
-    s->pos = 0;
-    s->end = (size_t)n;
-    return NULL;
+static long rd_read(void *arg, void *buf, size_t len) {
+    dl_state *s = arg;
+    return dl_net_read(s->conn, buf, len);
 }
 
-/* One line ending in CRLF (or a bare LF) into s->line, NUL-terminated and without the ending.
- * Control characters other than TAB are refused; so is a line of LINE_CAP bytes or more. */
-static const char *read_line(dl_state *s, size_t *out_len) {
-    size_t n = 0;
-    for (;;) {
-        const char *err = fill(s);
-        if (err) return err;
-        unsigned char c = s->buf[s->pos++];
-        if (c == '\n') {
-            if (n && s->line[n - 1] == '\r') n--;
-            s->line[n] = '\0';
-            *out_len = n;
-            return NULL;
+static int rd_cancelled(void *arg) {
+    dl_state *s = arg;
+    return s->sink->cancelled(s->sink->arg);
+}
+
+/* A reader error as the message this client always gave for it. */
+static const char *rd_error(dl_state *s, int rc) {
+    switch (rc) {
+    case HTTP1_E_NET: return net_error(s, (int)s->rd.net);
+    case HTTP1_E_CANCELLED: return HTTP_DL_CANCELLED;
+    case HTTP1_E_BIG: return E_HEADERS_BIG;
+    case HTTP1_E_LENGTH: return "The server sent an invalid file size";
+    case HTTP1_E_TE: return "The server used a transfer encoding this download does not support";
+    case HTTP1_E_HEADER: return s->header_err ? s->header_err : E_BAD_HTTP;
+    case HTTP1_E_CHUNK: return "The server sent an invalid chunk size";
+    case HTTP1_E_CHUNK_END: return "The server sent an invalid chunk ending";
+    default: return E_BAD_HTTP;
+    }
+}
+
+static int on_header(void *arg, const char *name, char *value, size_t value_len) {
+    dl_state *s = arg;
+    if (!name) { /* a new response (a 1xx one is followed by the real one) */
+        s->web_page = 0;
+        s->has_location = 0;
+        s->header_err = NULL;
+        return 0;
+    }
+    if (strcasecmp(name, "Content-Encoding") == 0) {
+        if (strcasecmp(value, "identity") != 0) {
+            s->header_err = "The server sent the file compressed; it was asked for the original file";
+            return -1;
         }
-        if (n && s->line[n - 1] == '\r') return E_BAD_HTTP; /* a CR inside a line */
-        if ((c < 0x20 && c != '\t' && c != '\r') || c == 0x7f) return E_BAD_HTTP;
-        if (n + 1 >= sizeof s->line) return E_HEADERS_BIG;
-        s->line[n++] = (char)c;
-    }
-}
-
-/* A decimal (base 10) or hex (base 16) number filling all of s[0..n): 1 with *out, 0 on any
- * other character, an empty string or overflow. */
-static int parse_number(const char *s, size_t n, unsigned base, uint64_t *out) {
-    uint64_t v = 0;
-    if (n == 0 || n > 20) return 0;
-    for (size_t i = 0; i < n; i++) {
-        unsigned d;
-        int c = lower((unsigned char)s[i]);
-        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
-        else if (base == 16 && c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
-        else return 0;
-        if (v > (UINT64_MAX - d) / base) return 0;
-        v = v * base + d;
-    }
-    *out = v;
-    return 1;
-}
-
-static int is_tchar(int c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-           (c && strchr("!#$%&'*+-.^_`|~", c));
-}
-
-typedef struct {
-    int code;
-    int has_length, chunked, web_page, has_location;
-    uint64_t length;
-} head_info;
-
-static const char *read_head(dl_state *s, head_info *h) {
-    size_t len;
-    for (int interim = 0;; interim++) {
-        memset(h, 0, sizeof *h);
-        const char *err = read_line(s, &len);
-        if (err) return err == E_CLOSED ? "The server closed the connection without answering" : err;
-        /* "HTTP/1.x NNN[ reason]" */
-        const char *l = s->line;
-        if (len < 12 || strncmp(l, "HTTP/1.", 7) != 0 || (l[7] != '0' && l[7] != '1') || l[8] != ' ' ||
-            l[9] < '1' || l[9] > '5' || l[10] < '0' || l[10] > '9' || l[11] < '0' || l[11] > '9' ||
-            (len > 12 && l[12] != ' '))
-            return E_BAD_HTTP;
-        h->code = (l[9] - '0') * 100 + (l[10] - '0') * 10 + (l[11] - '0');
-
-        size_t total = 0;
-        for (int count = 0;; count++) {
-            err = read_line(s, &len);
-            if (err) return err;
-            if (len == 0) break;
-            total += len + 2;
-            if (count >= HEADER_COUNT_CAP || total > HEADER_BYTES_CAP) return E_HEADERS_BIG;
-            char *line = s->line;
-            /* A folded line (leading space) and space before the colon are refused. */
-            size_t name_len = 0;
-            while (name_len < len && is_tchar((unsigned char)line[name_len])) name_len++;
-            if (name_len == 0 || name_len >= len || line[name_len] != ':') return E_BAD_HTTP;
-            line[name_len] = '\0';
-            char *value = line + name_len + 1;
-            size_t value_len = len - name_len - 1;
-            while (value_len && (*value == ' ' || *value == '\t')) {
-                value++;
-                value_len--;
-            }
-            while (value_len && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t')) value_len--;
-            value[value_len] = '\0';
-
-            if (strcasecmp(line, "Content-Length") == 0) {
-                uint64_t v;
-                if (!parse_number(value, value_len, 10, &v) || (h->has_length && v != h->length))
-                    return "The server sent an invalid file size";
-                h->has_length = 1;
-                h->length = v;
-            } else if (strcasecmp(line, "Transfer-Encoding") == 0) {
-                if (h->chunked || strcasecmp(value, "chunked") != 0)
-                    return "The server used a transfer encoding this download does not support";
-                h->chunked = 1;
-            } else if (strcasecmp(line, "Content-Encoding") == 0) {
-                if (strcasecmp(value, "identity") != 0)
-                    return "The server sent the file compressed; it was asked for the original file";
-            } else if (strcasecmp(line, "Content-Type") == 0) {
-                size_t media = strcspn(value, "; \t");
-                h->web_page = (media == 9 && strncasecmp(value, "text/html", 9) == 0) ||
-                              (media == 21 && strncasecmp(value, "application/xhtml+xml", 21) == 0);
-            } else if (strcasecmp(line, "Location") == 0) {
-                if (h->has_location || value_len >= sizeof s->location) return "The server sent an invalid redirect";
-                memcpy(s->location, value, value_len + 1);
-                h->has_location = 1;
-            }
+    } else if (strcasecmp(name, "Content-Type") == 0) {
+        size_t media = strcspn(value, "; \t");
+        s->web_page = (media == 9 && strncasecmp(value, "text/html", 9) == 0) ||
+                      (media == 21 && strncasecmp(value, "application/xhtml+xml", 21) == 0);
+    } else if (strcasecmp(name, "Location") == 0) {
+        if (s->has_location || value_len >= sizeof s->location) {
+            s->header_err = "The server sent an invalid redirect";
+            return -1;
         }
-        /* 100 Continue, 102, 103 Early Hints: the real answer follows. 101 is never asked for. */
-        if (h->code >= 200 || h->code == 101) return NULL;
-        if (interim + 1 >= INTERIM_CAP) return E_BAD_HTTP;
+        memcpy(s->location, value, value_len + 1);
+        s->has_location = 1;
     }
+    return 0;
 }
 
-static const char *body_bytes(dl_state *s, uint64_t size) {
-    while (size) {
-        const char *err = fill(s);
-        if (err) return err;
-        size_t n = s->end - s->pos;
-        if ((uint64_t)n > size) n = (size_t)size;
-        err = s->sink->write(s->sink->arg, s->buf + s->pos, n);
-        if (err) return err;
-        s->pos += n;
-        size -= n;
-    }
-    return NULL;
+static const char *read_head(dl_state *s, http1_head *h) {
+    int rc = http1_read_head(&s->rd, h, on_header, s);
+    const char *err;
+    if (rc == 0) return NULL;
+    err = rd_error(s, rc);
+    return s->rd.status_line && err == E_CLOSED ? "The server closed the connection without answering" : err;
 }
 
-static const char *chunked_body(dl_state *s) {
-    size_t len;
+/* The body, as the head framed it, to the sink. */
+static const char *body(dl_state *s, const http1_head *h) {
+    http1_body b;
+    if (http1_body_init(&b, h, 0, 0) != 0) return E_BAD_HTTP;
     for (;;) {
-        const char *err = read_line(s, &len);
+        const unsigned char *p;
+        size_t n;
+        const char *err;
+        int rc = http1_body_peek(&s->rd, &b, &p, &n);
+        if (rc == 1) return NULL;
+        if (rc < 0) return rd_error(s, rc);
+        err = s->sink->write(s->sink->arg, p, n);
         if (err) return err;
-        /* "SIZE[;extensions]", hex, optionally followed by spaces. */
-        size_t digits = strcspn(s->line, "; \t");
-        uint64_t size;
-        if (!parse_number(s->line, digits, 16, &size)) return "The server sent an invalid chunk size";
-        if (size == 0) break;
-        err = body_bytes(s, size);
-        if (err) return err;
-        err = read_line(s, &len);
-        if (err) return err;
-        if (len != 0) return "The server sent an invalid chunk ending";
-    }
-    /* The trailer section, up to its blank line. Its fields are read and ignored. */
-    size_t total = 0;
-    for (;;) {
-        const char *err = read_line(s, &len);
-        if (err) return err;
-        if (len == 0) return NULL;
-        total += len + 2;
-        if (total > TRAILER_BYTES_CAP) return E_HEADERS_BIG;
+        http1_body_consume(&s->rd, &b, n);
     }
 }
 
@@ -414,20 +322,20 @@ static const char *exchange(dl_state *s, const char *url, const http_dl_url *u, 
         s->conn = NULL;
         return open_error(s, rc, u->host);
     }
-    s->pos = s->end = 0;
+    http1_init(&s->rd, rd_read, s, rd_cancelled);
     const char *err = NULL;
     rc = dl_net_write(s->conn, s->request, (size_t)n);
     if (rc != 0) err = net_error(s, rc);
-    head_info h;
+    http1_head h;
     if (!err) err = read_head(s, &h);
     if (!err) {
         int redirect = h.code == 301 || h.code == 302 || h.code == 303 || h.code == 307 || h.code == 308;
         if (redirect) {
-            if (!h.has_location || !http_dl_resolve(url, s->location, next))
+            if (!s->has_location || !http_dl_resolve(url, s->location, next))
                 err = "The server sent an invalid redirect";
         } else if (h.code != 200) {
             err = status_message(s, h.code, u->host);
-        } else if (h.web_page) {
+        } else if (s->web_page) {
             err = E_WEB_PAGE;
         } else if (h.has_length && h.chunked) {
             err = E_BAD_HTTP; /* both: a sign of a broken or hostile server */
@@ -435,7 +343,7 @@ static const char *exchange(dl_state *s, const char *url, const http_dl_url *u, 
             err = "The server did not say how big the file is";
         } else {
             err = s->sink->start(s->sink->arg, h.has_length ? h.length : 0);
-            if (!err) err = h.chunked ? chunked_body(s) : body_bytes(s, h.length);
+            if (!err) err = body(s, &h);
         }
     }
     dl_net_close(s->conn);

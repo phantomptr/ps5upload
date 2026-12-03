@@ -405,8 +405,9 @@ static void op_shares(const char *r, size_t n, sj_buf_t *b) {
         detail[0] = '\0';
 #else
         rc = smbfs_list_shares(&sc, s, 128, detail, sizeof detail);
-#endif
         smbconn_clear(&sc);
+#endif
+        memset(&sc, 0, sizeof sc);
     }
     rconn_clear(&c);
     if (rc < 0) {

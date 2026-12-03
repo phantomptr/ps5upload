@@ -7,7 +7,7 @@
 #   printf '%s\n' "$$(openssl rand -hex 32)" host > /tmp/smbd-test/daemon.key
 #   build/host/ps5upload-smb-host &
 #
-# scripts/smbd-contract.py drives it (see its header).
+# payload/tests/smbd_contract.py drives it against a server (see its header).
 HOST_DIR ?= $(CURDIR)/build/host/data
 HOST_PORT ?= 19183
 SAN ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined
