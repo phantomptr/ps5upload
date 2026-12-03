@@ -5,7 +5,7 @@ import { ApiError, call } from "../api";
 import { errorText, isDrive, volumeLabel, type Message, type Volume } from "../home/Home";
 import { kindText } from "../files/pkg";
 import { startFolderSize, type ListPage } from "../files/folderSize";
-import { listShares, smbCallErrorText, watchSmbJob, type SmbJob } from "../files/smb";
+import { jobEndError, listShares, smbCallErrorText, watchSmbJob, type SmbJob } from "../files/smb";
 import { loadFullImage, loadImage, useLazyImage } from "../games/covers";
 import { assemble, loadInfo, loadSources } from "../games/model";
 import { onNavAction } from "../nav";
@@ -1026,8 +1026,7 @@ async function scanAll(place: string = ALL_PLACES, only?: readonly string[]): Pr
         stopped,
         onStatus: (st: SmbJob) => patch({ task: { key: "scan", text: t("cw_lib_scanning", { name: s.name, n: st.files_total }), stoppable: true } }),
       });
-      if (end.end === "failed") failed.push(`${s.name}: ${failText(new ApiError(502, end.status.error ?? "io_error"))}`);
-      else if (end.end === "gone") failed.push(`${s.name}: ${failText(new ApiError(502, "smb_job_lost"))}`);
+      if (end.end === "failed" || end.end === "gone") failed.push(`${s.name}: ${failText(jobEndError(end))}`);
       const scan = await readScan(s.id);
       // loaded: a scan started before the section's first load (Home's USB card) is that load
       patch({ scans: new Map(lib.scans).set(s.id, scan), loaded: true });

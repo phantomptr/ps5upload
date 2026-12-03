@@ -415,6 +415,15 @@ const defaultJobDeps: SmbJobDeps = {
 export type SmbJobEnd = { end: "done" | "failed" | "cancelled"; status: SmbJob } | { end: "gone" };
 
 /**
+ * The error a job that did not finish stands for, carrying its last status: the status names the
+ * server's kind ("proto"), so an SFTP refusal reads as a host key, not a certificate.
+ */
+export function jobEndError(end: SmbJobEnd): ApiError {
+  if (end.end === "gone") return new ApiError(502, "smb_job_lost");
+  return new ApiError(502, end.status.error ?? "io_error", end.status);
+}
+
+/**
  * Read `job` until it ends. `stopped()` turning true cancels it (the daemon
  * stops at the next chunk and removes its part file), then waits for its end.
  */

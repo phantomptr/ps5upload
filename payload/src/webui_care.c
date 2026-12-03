@@ -516,9 +516,7 @@ void webui_care_organize_preview(const char *b, size_t n, uint8_t *out, int fd) 
         reply_err(fd, 400, "bad_moves", NULL);
         goto fail;
     }
-    if (!share_scope(o->scope))
-        for (i = 0; i < o->n; i++)
-            if (!local_path_ok(o->m[i].from) || !local_path_ok(o->m[i].to)) snprintf(o->m[i].from, 8, "/..");
+    /* a protected path (path_care_ok) is skipped by the preview itself, its paths kept for the page */
     (void)lc_org_preview(ops_for(o->scope), o);
     /* a game registered from a folder, or a mounted image, is left where it is */
     if (!share_scope(o->scope))

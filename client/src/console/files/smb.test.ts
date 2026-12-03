@@ -13,6 +13,7 @@ import {
   hostKeyAsk,
   isClearText,
   isSmbPath,
+  jobEndError,
   jobOfError,
   listSharesInfo,
   parseServer,
@@ -564,6 +565,12 @@ describe("FTP and WebDAV servers", () => {
       t("cw_files_net_err_hostkey_changed"),
     );
     expect(t("cw_files_net_err_hostkey_changed")).not.toMatch(/certificate/i);
+    // a watched job that failed (Library's scan, its share delete): its status names the server
+    const failed = (proto: string) =>
+      jobEndError({ end: "failed", status: job({ state: "failed", error: "host_key_changed", proto }) });
+    expect(smbErrorText(failed("sftp"))).toBe(t("cw_files_net_err_hostkey_changed"));
+    expect(smbErrorText(failed("ftps"))).toBe(t("cw_files_net_err_key_changed"));
+    expect(jobEndError({ end: "gone" }).code).toBe("smb_job_lost");
     expect(smbErrorText(new ApiError(502, "tls_failed"))).toBe(t("cw_files_net_err_tls"));
     expect(smbErrorText(new ApiError(400, "bad_proto"))).toBe(t("cw_files_net_err_bad_proto"));
     expect(isClearText("ftp") && isClearText("webdav")).toBe(true);

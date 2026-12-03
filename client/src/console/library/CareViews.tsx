@@ -12,7 +12,7 @@ import { formatBytes } from "../../lib/format";
 import { MOUNT_DEFAULT_SUBPATH, MOUNT_PRESETS, resolveMountPath } from "../../lib/mountDest";
 import { ApiError } from "../api";
 import { errorText, volumeLabel, type Volume } from "../home/Home";
-import { watchSmbJob } from "../files/smb";
+import { jobEndError, watchSmbJob } from "../files/smb";
 import { t } from "../strings";
 import { Modal } from "../ui/Modal";
 import { refocusIfLost } from "../ui/restoreFocus";
@@ -357,7 +357,7 @@ async function removeOne(i: RemovalItem, title: string): Promise<void> {
   }
   const job = await deleteShareCopy(i.entry);
   const end = await watchSmbJob(job, { stopped: () => false });
-  if (end.end !== "done") throw new ApiError(502, end.end === "failed" ? (end.status.error ?? "io_error") : "smb_job_lost");
+  if (end.end !== "done") throw jobEndError(end);
 }
 
 // ---- the trash ----

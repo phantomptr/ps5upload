@@ -728,6 +728,12 @@ size_t lc_org_preview(const lc_ops_t *ops, lc_org_t *o) {
             skip(m, "bad_path");
             continue;
         }
+        /* a console path the page may not act on (a protected folder, the helper's own): skipped with
+         * both paths kept, so the preview names the item it refused */
+        if (local_scope(o->scope) && (!path_care_ok(m->from) || !path_care_ok(m->to))) {
+            skip(m, "bad_path");
+            continue;
+        }
         /* never into itself */
         {
             size_t fl = strlen(m->from);

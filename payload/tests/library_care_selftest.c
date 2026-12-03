@@ -320,6 +320,20 @@ static void test_organize(void) {
     CHECK(o->m[5].state == 'S' && !strcmp(o->m[5].why, "bad_path"));
     CHECK(o->m[6].state == 'S' && !strcmp(o->m[6].why, "bad_path"));
 
+    /* a protected or helper-folder path: skipped at preview with its real paths kept (the page showed
+     * "/.." as the source when the route overwrote it) */
+    {
+        lc_org_t *p = new_plan("/data");
+        add(p, "/data/ps5upload/installer.log", "/data/org/installer.log");
+        add(p, "/data/org/a.pkg", "/data/ps5upload/ava/a.pkg");
+        CHECK(lc_org_preview(&W, p) == 0);
+        CHECK(p->m[0].state == 'S' && !strcmp(p->m[0].why, "bad_path"));
+        CHECK(!strcmp(p->m[0].from, "/data/ps5upload/installer.log") && !strcmp(p->m[0].to, "/data/org/installer.log"));
+        CHECK(p->m[1].state == 'S' && !strcmp(p->m[1].why, "bad_path"));
+        CHECK(!strcmp(p->m[1].from, "/data/org/a.pkg") && !strcmp(p->m[1].to, "/data/ps5upload/ava/a.pkg"));
+        free(p);
+    }
+
     /* b changed after the preview: aborted for that item only */
     put("/data/org/b.pkg", "bbbbbbbb");
     /* Fold is in use by another surface: skipped as in use */
