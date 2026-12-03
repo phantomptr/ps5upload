@@ -1332,12 +1332,15 @@ code {
 .together-more .ico {
   font-size: 21px;
 }
-/* PS5Upload Play (13.0): a sub-heading and cards inside Play Rooms, no screenshot. */
-.ps5play {
+/* PS5Upload Play (13.0) inside Play Rooms, and Minion (13.1) inside the tour: a sub-heading and
+   cards, no screenshot. */
+.ps5play,
+.minion {
   position: relative;
   margin-top: 56px;
 }
-.ps5play .together-head h3 {
+.ps5play .together-head h3,
+.minion .together-head h3 {
   font-size: clamp(24px, 3.2vw, 32px);
   letter-spacing: -0.02em;
 }
