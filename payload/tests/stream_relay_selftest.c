@@ -624,13 +624,15 @@ static void test_tail_first_readahead(void) {
         code = get_range(st.http_port, st.url_path, off, e, &bad, &got);
         CHECK(code == 206 && bad == 0 && got == e - off + 1, "piece at %" PRIu64 ": %d", off, code);
         if (code != 206) break;
+        nap(3); /* the installer works on what it read; a reader with no pause at all outruns any read-ahead */
     }
     status_of(&st, out, sizeof out);
     hits = jnum(out, "cache", "hits");
     misses = jnum(out, "cache", "misses");
     CHECK(jnum(out, "cache", "prefetched") > 0, "read-ahead ran after a read at the end: %s", out);
-    /* 49 chunks: without read-ahead every chunk's first piece is a miss (49+), with it only the first few */
-    CHECK(misses <= 8, "read-ahead turned the front-to-back reads into hits: %" PRIu64 " hits, %" PRIu64 " misses", hits,
+    /* 49 chunks: without read-ahead every chunk's first piece is a miss (49+), with it a few. A chunk
+     * still on its way counts as a miss too, so a slow (sanitized) build gets more than a fast one. */
+    CHECK(misses <= 16, "read-ahead turned the front-to-back reads into hits: %" PRIu64 " hits, %" PRIu64 " misses", hits,
           misses);
     CHECK(jnum(out, "installer", "jumps") >= 1 && jnum(out, "installer", "sequential") >= 100,
           "the installer's pattern is counted: %s", out);
