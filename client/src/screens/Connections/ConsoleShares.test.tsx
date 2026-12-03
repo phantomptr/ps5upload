@@ -10,6 +10,7 @@ import {
   formProblem,
   isClearText,
   keyAskOf,
+  keyAskWords,
   shareErrorText,
   shareInput,
 } from "./ConsoleShares";
@@ -128,6 +129,19 @@ describe("Servers on the PS5", () => {
     expect(shareErrorText(new ConsoleShareError("x", "shares_full"), tr)).toContain("16");
     expect(shareErrorText(new ConsoleShareError("x", "tls_failed"), tr)).toContain("TLS 1.2");
     expect(shareErrorText(new Error("boom"), tr)).toBe("boom");
+    // an SFTP server has a key, not a certificate
+    expect(shareErrorText(new ConsoleShareError("x", "host_key_changed"), tr, "sftp")).toBe(
+      "The server's key changed. Choose Edit on this server to check it and trust the new one.",
+    );
+    expect(shareErrorText(new ConsoleShareError("x", "host_key_changed"), tr, "ftps")).toContain("certificate");
+  });
+
+  it("asks about an SFTP server's key, not a certificate", () => {
+    const ssh = keyAskWords(true, "sftp", tr);
+    expect(`${ssh.body} ${ssh.button}`).not.toMatch(/certificate/i);
+    expect(ssh.button).toBe("Trust the new key");
+    expect(keyAskWords(true, "ftps", tr).button).toBe("Trust the new certificate");
+    expect(keyAskWords(false, "sftp", tr).body).not.toMatch(/certificate/i);
   });
 
   it("reads the protocols list, and none from an older helper", async () => {

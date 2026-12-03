@@ -176,7 +176,7 @@ const keyErrorText = (tr: Tr) =>
   tr("cshares_err_key", undefined, "The PS5 cannot use that key. Use an ed25519 or RSA (2048 to 4096 bits) private key without a passphrase.");
 
 /** A refusal as one line. */
-export function shareErrorText(e: unknown, tr: Tr): string {
+export function shareErrorText(e: unknown, tr: Tr, proto?: ConsoleShareProto): string {
   const reason = e instanceof ConsoleShareError ? e.reason : "";
   switch (reason) {
     case "smb_auth":
@@ -207,6 +207,10 @@ export function shareErrorText(e: unknown, tr: Tr): string {
     case "smb_not_supported":
       return tr("cshares_err_not_supported", undefined, "The server does not support what the PS5 needs (for example reading part of a file).");
     case "host_key_changed":
+      // An SFTP server has a key, not a certificate.
+      if (proto === "sftp") {
+        return tr("cshares_err_ssh_key_changed", undefined, "The server's key changed. Choose Edit on this server to check it and trust the new one.");
+      }
       return tr("cshares_err_key_changed", undefined, "The server's certificate changed. Edit the server here to check it and trust the new one.");
     default:
       return e instanceof Error ? e.message : String(e);
@@ -223,6 +227,34 @@ export function keyAskOf(e: unknown): KeyAsk | null {
   if (!(e instanceof ConsoleShareError) || !e.hostKey) return null;
   if (e.reason !== "host_key_unknown" && e.reason !== "host_key_changed") return null;
   return { ...e.hostKey, changed: e.reason === "host_key_changed" };
+}
+
+/** The trust question's words: an SFTP server has a key, the others a certificate. */
+export function keyAskWords(changed: boolean, proto: ConsoleShareProto, tr: Tr): { body: string; button: string } {
+  if (!changed) {
+    return {
+      body: tr("conn_host_key_new", undefined, "First connection to this server. Its key fingerprint is:"),
+      button: tr("cshares_trust", undefined, "Trust and save"),
+    };
+  }
+  if (proto === "sftp") {
+    return {
+      body: tr(
+        "cshares_ssh_key_changed",
+        undefined,
+        "The server shows a different key than the one trusted before. This happens when the server is set up again, but it can also mean that another device answers in its place. Trust the new one only if you expected the change.",
+      ),
+      button: tr("cshares_ssh_trust_new", undefined, "Trust the new key"),
+    };
+  }
+  return {
+    body: tr(
+      "cshares_key_changed",
+      undefined,
+      "The server shows a different certificate than the one trusted before. This happens when its certificate is renewed, but it can also mean that another device answers in its place. Trust the new one only if you expected the change.",
+    ),
+    button: tr("cshares_trust_new", undefined, "Trust the new certificate"),
+  };
 }
 
 export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
@@ -295,7 +327,7 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
       if (hostRef.current !== asked) return;
       const ask = keyAskOf(e);
       if (ask) setKeyAsk(ask);
-      else setFormError(shareErrorText(e, tr));
+      else setFormError(shareErrorText(e, tr, sent.proto));
     } finally {
       setBusy(false);
     }
@@ -483,13 +515,7 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
                 <p className="flex items-start gap-2">
                   <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[var(--color-warn)]" />
                   <span>
-                    {keyAsk.changed
-                      ? tr(
-                          "cshares_key_changed",
-                          undefined,
-                          "The server shows a different certificate than the one trusted before. This happens when it is renewed, but it can also mean another device answers in its place. Trust the new one only if you expected the change.",
-                        )
-                      : tr("conn_host_key_new", undefined, "First connection to this server. Its key fingerprint is:")}
+                    {keyAskWords(keyAsk.changed, form.proto, tr).body}
                   </span>
                 </p>
                 {keyAsk.changed && (form.host_key || list.find((s) => s.id === form.id)?.host_key) ? (
@@ -513,9 +539,7 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
                   </p>
                 ) : null}
                 <Button variant={keyAsk.changed ? "danger" : "secondary"} size="sm" disabled={busy} onClick={() => void onSave(keyAsk.fingerprint)}>
-                  {keyAsk.changed
-                    ? tr("cshares_trust_new", undefined, "Trust the new certificate")
-                    : tr("cshares_trust", undefined, "Trust and save")}
+                  {keyAskWords(keyAsk.changed, form.proto, tr).button}
                 </Button>
               </div>
             ) : null}
