@@ -163,15 +163,23 @@ static void reply_err(sj_buf_t *b, int e, const char *detail) {
     sj_raw(b, "}");
 }
 
-/* A refusal from opening a connection: with what a TLS server showed, when it did. */
-static void reply_open_err(sj_buf_t *b, int e, const char *detail, const rfs_cert_t *ct) {
-    if (!ct || !ct->fingerprint[0] || (e != XE_HOST_KEY_UNKNOWN && e != XE_HOST_KEY_CHANGED)) {
+/* A refusal from opening a connection: with what a TLS server showed, when it did. A host key
+ * refusal names the protocol ("proto"), so the page can say "key" for an SFTP server and
+ * "certificate" for a TLS one. */
+static void reply_open_err(sj_buf_t *b, int e, const char *detail, const rfs_cert_t *ct, rproto_t p) {
+    int hk = e == XE_HOST_KEY_UNKNOWN || e == XE_HOST_KEY_CHANGED;
+    if (!hk) {
         reply_err(b, e, detail);
         return;
     }
     sj_raw(b, "{");
     sj_kv_str(b, 0, "error", smbp_err_token(e));
     if (detail && detail[0]) sj_kv_str(b, 1, "detail", detail);
+    sj_kv_str(b, 1, "proto", rfs_proto_name(p));
+    if (!ct || !ct->fingerprint[0]) {
+        sj_raw(b, "}");
+        return;
+    }
     sj_kv_str(b, 1, "fingerprint", ct->fingerprint);
     sj_kv_str(b, 1, "subject", ct->subject);
     sj_kv_str(b, 1, "issuer", ct->issuer);
@@ -339,7 +347,7 @@ static void op_list(const char *r, size_t n, sj_buf_t *b) {
         rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
         if (rc != 0) {
             rconn_clear(&c);
-            reply_open_err(b, rc, detail, &ct);
+            reply_open_err(b, rc, detail, &ct, c.proto);
             return;
         }
         rc = read_listing(&fs, path, &v, &cnt, &truncated);
@@ -455,7 +463,7 @@ static void op_simple(const char *op, const char *r, size_t n, sj_buf_t *b) {
     rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
     rconn_clear(&c);
     if (rc != 0) {
-        reply_open_err(b, rc, detail, &ct);
+        reply_open_err(b, rc, detail, &ct, c.proto);
         return;
     }
     if (strcmp(op, "probe") == 0) {
@@ -521,7 +529,7 @@ static void op_rename(const char *r, size_t n, sj_buf_t *b) {
         rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
         rconn_clear(&c);
         if (rc != 0) {
-            reply_open_err(b, rc, detail, &ct);
+            reply_open_err(b, rc, detail, &ct, c.proto);
             return;
         }
     }
@@ -695,7 +703,7 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
         rconn_clear(&c);
         if (rc != 0) {
-            reply_open_err(b, rc, detail, &ct);
+            reply_open_err(b, rc, detail, &ct, c.proto);
             return;
         }
     }

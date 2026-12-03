@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "連接埠是 1 到 65535 之間的數字。",
   "cw_files_net_clear_text": "未加密：密碼將以明文傳送。",
   "cw_files_net_err_bad_proto": "這台 PS5 上的助手不認識這種伺服器。請更新助手。",
+  "cw_files_net_err_hostkey_changed": "伺服器的金鑰已變更。請在此伺服器上選擇「編輯」，檢查並信任新金鑰。",
+  "cw_files_net_err_hostkey_unknown": "尚未信任伺服器的金鑰。請在此伺服器上選擇「編輯」，檢查並信任它。",
   "cw_files_net_err_key_changed": "伺服器的憑證已變更。請在此伺服器上選擇「編輯」，檢查並信任新憑證。",
   "cw_files_net_err_key_format": "PS5 無法使用此金鑰。請使用不含密語的 ed25519 或 RSA（2048 至 4096 位元）私密金鑰。",
   "cw_files_net_err_key_passphrase": "此金鑰設有密語。請從金鑰的副本中移除密語，或使用密碼登入。",

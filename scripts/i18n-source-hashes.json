@@ -2287,6 +2287,8 @@
   "cw_files_net_bad_port": "3475f551 51LuBu9Z052wrF_CGwoLcqL3_gV0HzIOy0CHLlClrSrt7E1asL1Zig5IVaTq",
   "cw_files_net_clear_text": "7ba7a79e d9Pt8b5ZdXUCgJAOLejWZfPOKZdrrh8Qwsl5DoyIvf_pNFW_uq56_QDo2udu",
   "cw_files_net_err_bad_proto": "fc7572c5 Vn_xDNqzJDUVMrdfsHxhhn-LR16ho4NuyBAHGUaQGe8xtpINtjwX72GJhUkI",
+  "cw_files_net_err_hostkey_changed": "69024293 s3T1jOoKI8d4tv8ksDYCZG2xfUOJqWJXs3T9Q0zPZNn2zoaRwYkKjo71ajh6",
+  "cw_files_net_err_hostkey_unknown": "db420c5a ruQbHj9m2GSuMgukMNguiLnMvYY-2cLxkcawEDoZeV1vwYJoxq9BupM-gPUD",
   "cw_files_net_err_key_changed": "c1a687bd WIuj4qwV9vaW2yzruRu-PAqC2MvY3SBmJkQAKWiz-imXycI07dmvQZORSoY3",
   "cw_files_net_err_key_format": "29543e73 39k-gv5_tV4dn4UXGvZKFceR8vv764PzAgGkmX33NUwlJUCb_ya2Eox82-Fl",
   "cw_files_net_err_key_passphrase": "88bda0b7 C7exbnPv4l9eeJgq44-ahjc0Ygc4UPW3jVeScWvBfHZlZokL6CGAddAvTFV8",

@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "Bağlantı noktası 1 ile 65535 arasında bir sayıdır.",
   "cw_files_net_clear_text": "Şifrelenmez: parola düz metin olarak gönderilir.",
   "cw_files_net_err_bad_proto": "Bu PS5'teki yardımcı bu tür sunucuyu tanımıyor. Yardımcıyı güncelleyin.",
+  "cw_files_net_err_hostkey_changed": "Sunucunun anahtarı değişti. Kontrol edip yeni anahtara güvenmek için bu sunucuda Düzenle'yi seçin.",
+  "cw_files_net_err_hostkey_unknown": "Sunucunun anahtarına henüz güvenilmiyor. Kontrol edip güvenmek için bu sunucuda Düzenle'yi seçin.",
   "cw_files_net_err_key_changed": "Sunucunun sertifikası değişti. Kontrol edip yeni sertifikaya güvenmek için bu sunucuda Düzenle'yi seçin.",
   "cw_files_net_err_key_format": "PS5 bu anahtarı kullanamıyor. Parolasız bir ed25519 veya RSA (2048 ile 4096 bit arası) özel anahtar kullanın.",
   "cw_files_net_err_key_passphrase": "Bu anahtarın parolası var. Anahtarın bir kopyasından parolayı kaldırın ya da şifreyle oturum açın.",

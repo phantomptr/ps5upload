@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "Port to liczba od 1 do 65535.",
   "cw_files_net_clear_text": "Bez szyfrowania: hasło jest wysyłane jawnym tekstem.",
   "cw_files_net_err_bad_proto": "Pomocnik na tej PS5 nie zna tego rodzaju serwera. Zaktualizuj pomocnika.",
+  "cw_files_net_err_hostkey_changed": "Klucz serwera się zmienił. Wybierz „Edytuj” przy tym serwerze, aby go sprawdzić i zaufać nowemu.",
+  "cw_files_net_err_hostkey_unknown": "Klucz serwera nie jest jeszcze zaufany. Wybierz „Edytuj” przy tym serwerze, aby go sprawdzić i zaufać mu.",
   "cw_files_net_err_key_changed": "Certyfikat serwera się zmienił. Wybierz „Edytuj” przy tym serwerze, aby go sprawdzić i zaufać nowemu.",
   "cw_files_net_err_key_format": "PS5 nie może użyć tego klucza. Użyj klucza prywatnego ed25519 lub RSA (od 2048 do 4096 bitów) bez hasła.",
   "cw_files_net_err_key_passphrase": "Ten klucz ma hasło. Usuń hasło z kopii klucza albo zaloguj się hasłem.",

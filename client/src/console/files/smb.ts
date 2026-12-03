@@ -364,6 +364,8 @@ export interface SmbJob {
   reconnects: number;
   /** Entries the copy left out (links…); absent from a daemon before #953, which no move trusts. */
   skipped?: number;
+  /** The server's kind ("smb", "ftp", "sftp"…); absent from a daemon before 13.1.0. */
+  proto?: string;
 }
 
 export interface SmbJobDeps {
@@ -469,8 +471,9 @@ export interface TransferDeps {
 /** A job that ended failed, as the error the batch reports ("smb_disconnected" …). */
 export class SmbJobError extends ApiError {
   readonly failedAt: string;
-  constructor(code: string, failedAt: string) {
-    super(502, code);
+  /** `status`: the job's last status (its "proto" says which kind of server refused). */
+  constructor(code: string, failedAt: string, status: unknown = null) {
+    super(502, code, status);
     this.name = "SmbJobError";
     this.failedAt = failedAt;
   }
@@ -548,7 +551,7 @@ export async function transferItems(
       if (end.end === "done") return { end: "done" };
       if (end.end === "cancelled") return { end: "stopped" };
       if (end.end === "gone") return { end: "failed", why: new ApiError(502, "smb_job_lost") };
-      return { end: "failed", why: new SmbJobError(end.status.error ?? "io_error", end.status.failed) };
+      return { end: "failed", why: new SmbJobError(end.status.error ?? "io_error", end.status.failed, end.status) };
     };
     const r = await replaceItem(side, dir, dest, place);
     const name = baseName(dest);
@@ -598,7 +601,7 @@ export async function transferItems(
       return;
     }
     if (end.end === "gone") throw new ApiError(502, "smb_job_lost");
-    throw new SmbJobError(end.status.error ?? "io_error", end.status.failed);
+    throw new SmbJobError(end.status.error ?? "io_error", end.status.failed, end.status);
   });
 
   const notDone = new Set<string>(declined.concat(cancelled, halted, r.skipped, r.jobFailed, r.failed.map((f) => f.item)));
@@ -616,6 +619,12 @@ export async function transferItems(
 }
 
 /* ---- words ---- */
+
+/** A refusal that came from an SFTP server ("proto":"sftp" in the reply or the job's status). */
+function isSftpRefusal(err: ApiError): boolean {
+  const body = err.body;
+  return !!body && typeof body === "object" && (body as { proto?: unknown }).proto === "sftp";
+}
 
 /** Why a share call or copy failed, by the helper's / daemon's token; null when it is not an SMB one. */
 export function smbErrorText(err: unknown): string | null {
@@ -643,10 +652,12 @@ export function smbErrorText(err: unknown): string | null {
       return t("cw_files_smb_err_full");
     case "smb_not_supported":
       return t("cw_files_smb_err_not_supported");
+    // An SFTP server has a host key, a TLS one (FTPS, WebDAV over https) a certificate: the
+    // helper's reply (or the job's status) names the protocol.
     case "host_key_changed":
-      return t("cw_files_net_err_key_changed");
+      return t(isSftpRefusal(err) ? "cw_files_net_err_hostkey_changed" : "cw_files_net_err_key_changed");
     case "host_key_unknown":
-      return t("cw_files_net_err_key_unknown");
+      return t(isSftpRefusal(err) ? "cw_files_net_err_hostkey_unknown" : "cw_files_net_err_key_unknown");
     case "tls_failed":
       return t("cw_files_net_err_tls");
     case "bad_proto":

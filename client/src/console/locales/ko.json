@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "포트는 1에서 65535 사이의 숫자입니다.",
   "cw_files_net_clear_text": "암호화되지 않음: 비밀번호가 일반 텍스트로 전송됩니다.",
   "cw_files_net_err_bad_proto": "이 PS5의 헬퍼는 이 종류의 서버를 알지 못합니다. 헬퍼를 업데이트하세요.",
+  "cw_files_net_err_hostkey_changed": "서버의 키가 바뀌었습니다. 이 서버에서 '편집'을 선택해 확인하고 새 키를 신뢰하세요.",
+  "cw_files_net_err_hostkey_unknown": "서버의 키를 아직 신뢰하지 않았습니다. 이 서버에서 '편집'을 선택해 확인하고 신뢰하세요.",
   "cw_files_net_err_key_changed": "서버의 인증서가 바뀌었습니다. 이 서버에서 '편집'을 선택해 확인하고 새 인증서를 신뢰하세요.",
   "cw_files_net_err_key_format": "PS5에서 이 키를 사용할 수 없습니다. 암호 문구가 없는 ed25519 또는 RSA(2048~4096비트) 개인 키를 사용하세요.",
   "cw_files_net_err_key_passphrase": "이 키에는 암호 문구가 있습니다. 키 사본에서 암호 문구를 제거하거나 비밀번호로 로그인하세요.",

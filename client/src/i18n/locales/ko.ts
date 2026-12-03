@@ -6636,6 +6636,8 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_files_net_trust_new": "새 인증서 신뢰",
 "cw_files_net_err_key_changed": "서버의 인증서가 바뀌었습니다. 이 서버에서 '편집'을 선택해 확인하고 새 인증서를 신뢰하세요.",
 "cw_files_net_err_key_unknown": "서버의 인증서를 아직 신뢰하지 않았습니다. 이 서버에서 '편집'을 선택해 확인하고 신뢰하세요.",
+"cw_files_net_err_hostkey_changed": "서버의 키가 바뀌었습니다. 이 서버에서 '편집'을 선택해 확인하고 새 키를 신뢰하세요.",
+"cw_files_net_err_hostkey_unknown": "서버의 키를 아직 신뢰하지 않았습니다. 이 서버에서 '편집'을 선택해 확인하고 신뢰하세요.",
 "cw_files_net_err_tls": "서버와의 보안 연결에 실패했습니다. PS5에는 TLS 1.2를 허용하는 서버가 필요합니다.",
 "cw_files_net_err_bad_proto": "이 PS5의 헬퍼는 이 종류의 서버를 알지 못합니다. 헬퍼를 업데이트하세요.",
 "cw_files_net_server_hint_sftp": "IP 주소 또는 이름 (예: 192.168.1.10 또는 sftp://nas:2222)",

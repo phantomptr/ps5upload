@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "A porta é um número de 1 a 65535.",
   "cw_files_net_clear_text": "Sem criptografia: a senha é enviada como texto simples.",
   "cw_files_net_err_bad_proto": "O auxiliar neste PS5 não conhece este tipo de servidor. Atualize o auxiliar.",
+  "cw_files_net_err_hostkey_changed": "A chave do servidor mudou. Escolha “Editar” neste servidor para verificá-la e confiar na nova.",
+  "cw_files_net_err_hostkey_unknown": "A chave do servidor ainda não é confiável. Escolha “Editar” neste servidor para verificá-la e confiar nela.",
   "cw_files_net_err_key_changed": "O certificado do servidor mudou. Escolha “Editar” neste servidor para verificá-lo e confiar no novo.",
   "cw_files_net_err_key_format": "O PS5 não consegue usar esta chave. Use uma chave privada ed25519 ou RSA (de 2048 a 4096 bits) sem frase secreta.",
   "cw_files_net_err_key_passphrase": "Esta chave tem uma frase secreta. Remova a frase secreta de uma cópia da chave ou entre com uma senha.",

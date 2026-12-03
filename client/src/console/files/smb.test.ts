@@ -550,6 +550,20 @@ describe("FTP and WebDAV servers", () => {
   it("names the certificate and TLS failures", () => {
     expect(smbErrorText(new ApiError(409, "host_key_changed"))).toBe(t("cw_files_net_err_key_changed"));
     expect(smbErrorText(new ApiError(409, "host_key_unknown"))).toBe(t("cw_files_net_err_key_unknown"));
+    expect(smbErrorText(new ApiError(409, "host_key_changed", { error: "host_key_changed", proto: "ftps" }))).toBe(
+      t("cw_files_net_err_key_changed"),
+    );
+    // an SFTP server has a host key, not a certificate: the reply (or a job's status) says which
+    expect(smbErrorText(new ApiError(409, "host_key_changed", { error: "host_key_changed", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_changed"),
+    );
+    expect(smbErrorText(new ApiError(409, "host_key_unknown", { error: "host_key_unknown", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_unknown"),
+    );
+    expect(smbErrorText(new SmbJobError("host_key_changed", "a.bin", { state: "failed", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_changed"),
+    );
+    expect(t("cw_files_net_err_hostkey_changed")).not.toMatch(/certificate/i);
     expect(smbErrorText(new ApiError(502, "tls_failed"))).toBe(t("cw_files_net_err_tls"));
     expect(smbErrorText(new ApiError(400, "bad_proto"))).toBe(t("cw_files_net_err_bad_proto"));
     expect(isClearText("ftp") && isClearText("webdav")).toBe(true);

@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "Der Port ist eine Zahl von 1 bis 65535.",
   "cw_files_net_clear_text": "Nicht verschlüsselt: Das Passwort wird als Klartext gesendet.",
   "cw_files_net_err_bad_proto": "Der Helfer auf dieser PS5 kennt diese Art von Server nicht. Aktualisiere den Helfer.",
+  "cw_files_net_err_hostkey_changed": "Der Schlüssel des Servers hat sich geändert. Wähle Bearbeiten für diesen Server, um ihn zu prüfen und dem neuen zu vertrauen.",
+  "cw_files_net_err_hostkey_unknown": "Dem Schlüssel des Servers wird noch nicht vertraut. Wähle Bearbeiten für diesen Server, um ihn zu prüfen und ihm zu vertrauen.",
   "cw_files_net_err_key_changed": "Das Zertifikat des Servers hat sich geändert. Wähle Bearbeiten für diesen Server, um es zu prüfen und dem neuen zu vertrauen.",
   "cw_files_net_err_key_format": "Die PS5 kann diesen Schlüssel nicht verwenden. Nutze einen privaten ed25519- oder RSA-Schlüssel (2048 bis 4096 Bit) ohne Passphrase.",
   "cw_files_net_err_key_passphrase": "Dieser Schlüssel hat eine Passphrase. Entferne die Passphrase aus einer Kopie des Schlüssels oder melde dich mit einem Passwort an.",

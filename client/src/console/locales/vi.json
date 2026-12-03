@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "Cổng là một số từ 1 đến 65535.",
   "cw_files_net_clear_text": "Không mã hóa: mật khẩu được gửi dưới dạng văn bản thuần.",
   "cw_files_net_err_bad_proto": "Trình trợ giúp trên PS5 này không nhận ra loại máy chủ này. Hãy cập nhật trình trợ giúp.",
+  "cw_files_net_err_hostkey_changed": "Khóa của máy chủ đã thay đổi. Chọn Sửa trên máy chủ này để kiểm tra và tin cậy khóa mới.",
+  "cw_files_net_err_hostkey_unknown": "Khóa của máy chủ chưa được tin cậy. Chọn Sửa trên máy chủ này để kiểm tra và tin cậy.",
   "cw_files_net_err_key_changed": "Chứng chỉ của máy chủ đã thay đổi. Chọn Sửa trên máy chủ này để kiểm tra và tin cậy chứng chỉ mới.",
   "cw_files_net_err_key_format": "PS5 không dùng được khóa này. Hãy dùng khóa riêng ed25519 hoặc RSA (2048 đến 4096 bit) không có cụm mật khẩu.",
   "cw_files_net_err_key_passphrase": "Khóa này có cụm mật khẩu. Hãy gỡ cụm mật khẩu khỏi một bản sao của khóa, hoặc đăng nhập bằng mật khẩu.",

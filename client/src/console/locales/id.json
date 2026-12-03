@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "Port adalah angka dari 1 sampai 65535.",
   "cw_files_net_clear_text": "Tidak terenkripsi: kata sandi dikirim sebagai teks biasa.",
   "cw_files_net_err_bad_proto": "Helper di PS5 ini tidak mengenal jenis server ini. Perbarui helper.",
+  "cw_files_net_err_hostkey_changed": "Kunci server berubah. Pilih Ubah pada server ini untuk memeriksanya dan memercayai yang baru.",
+  "cw_files_net_err_hostkey_unknown": "Kunci server belum dipercaya. Pilih Ubah pada server ini untuk memeriksanya dan memercayainya.",
   "cw_files_net_err_key_changed": "Sertifikat server berubah. Pilih Ubah pada server ini untuk memeriksanya dan memercayai yang baru.",
   "cw_files_net_err_key_format": "PS5 tidak dapat memakai kunci ini. Gunakan kunci privat ed25519 atau RSA (2048 hingga 4096 bit) tanpa frasa sandi.",
   "cw_files_net_err_key_passphrase": "Kunci ini memiliki frasa sandi. Hapus frasa sandi dari salinan kunci, atau masuk dengan kata sandi.",

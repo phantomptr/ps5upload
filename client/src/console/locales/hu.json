@@ -546,6 +546,8 @@
   "cw_files_net_bad_port": "A port egy 1 és 65535 közötti szám.",
   "cw_files_net_clear_text": "Nincs titkosítva: a jelszó egyszerű szövegként kerül elküldésre.",
   "cw_files_net_err_bad_proto": "A PS5-ön lévő segédprogram nem ismeri ezt a szervertípust. Frissítsd a segédprogramot.",
+  "cw_files_net_err_hostkey_changed": "A szerver kulcsa megváltozott. Válaszd a Szerkesztés lehetőséget ennél a szervernél, hogy ellenőrizd, és megbízz az újban.",
+  "cw_files_net_err_hostkey_unknown": "A szerver kulcsában még nem bíztál meg. Válaszd a Szerkesztés lehetőséget ennél a szervernél, hogy ellenőrizd, és megbízz benne.",
   "cw_files_net_err_key_changed": "A szerver tanúsítványa megváltozott. Válaszd a Szerkesztés lehetőséget ennél a szervernél, hogy ellenőrizd, és megbízz az újban.",
   "cw_files_net_err_key_format": "A PS5 nem tudja használni ezt a kulcsot. Használj jelmondat nélküli ed25519 vagy RSA (2048–4096 bites) privát kulcsot.",
   "cw_files_net_err_key_passphrase": "Ennek a kulcsnak jelmondata van. Távolítsd el a jelmondatot a kulcs egy másolatáról, vagy jelentkezz be jelszóval.",
