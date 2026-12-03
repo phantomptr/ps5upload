@@ -1287,6 +1287,64 @@ pub fn patch_check_version(category: &str, package_app_ver: Option<&str>) -> Opt
 /// must never be written off for a pause.
 pub const DELIVERY_STALL_MS: u64 = 5 * 60 * 1000;
 
+/// How long a stream install may go on with the console asking only again for parts of the
+/// package it already has, never for a new one, before it is judged stalled (#1060). A re-read
+/// is movement for [`DELIVERY_STALL_MS`], so a console stuck in a retry loop (measured: a PS5 Pro
+/// on 13.60 stopped taking new data at 94% and asked for the same 900 KiB again every 120 s)
+/// kept the install "running" for ever and held up everything queued after it. Three stall
+/// windows: a console that pauses and re-reads is given far longer than a silent one.
+pub const DELIVERY_NO_NEW_DATA_MS: u64 = 3 * DELIVERY_STALL_MS;
+
+/// Whether a console that keeps asking, but only for bytes it already has, is stuck: no new
+/// byte of the package for [`DELIVERY_NO_NEW_DATA_MS`] (`no_growth_ms` since the distinct-byte
+/// count last grew), and the package not complete.
+pub fn rereads_only_stall(covered: u64, total: u64, no_growth_ms: u64) -> bool {
+    total > 0 && covered < total && no_growth_ms >= DELIVERY_NO_NEW_DATA_MS
+}
+
+/// How close two stops of the same package must be to count as the same place: a range or two
+/// of the 18 MiB the PS5 asks for at a time.
+const SAME_STOP_SLACK: u64 = 64 << 20;
+
+/// Whether an earlier failed try in `history` (this console's, newest first) of the package
+/// `content_id` of `total` bytes stopped where this one did (`covered` distinct bytes). Only a
+/// stop past the header counts: every refused install stops there.
+pub fn stopped_there_before(
+    history: &[HistoryEntry],
+    content_id: &str,
+    total: u64,
+    covered: u64,
+) -> bool {
+    if content_id.is_empty() || covered <= space::HEADER_READ_MAX || covered >= total {
+        return false;
+    }
+    history.iter().any(|e| {
+        e.content_id == content_id
+            && e.metrics.total_bytes == total
+            && e.verdict == Some(status::Verdict::Failed)
+            && e.metrics.served_bytes.abs_diff(covered) <= SAME_STOP_SLACK
+    })
+}
+
+/// The engine's English account of a stream that stopped part way (#1060), for the log and an
+/// older app; the app words `status::Stopped` itself.
+pub fn stopped_hint(at: &status::Stopped) -> String {
+    let pct = at.covered.saturating_mul(100) / at.total.max(1);
+    let how = if at.rereading {
+        format!("the console stopped taking new data at {pct}% and only asked again for parts it already had")
+    } else {
+        format!(
+            "the console stopped asking for the package at {pct}% and has not asked for 5 minutes"
+        )
+    };
+    let why = if at.same_as_before {
+        "; an earlier try of this package stopped at the same place, which points at the package file rather than the connection: check it with Check the copy in Collection, or copy it again"
+    } else {
+        "; if it stops at the same place again, the package file is the likely cause"
+    };
+    format!("{how}{why}. This engine goes on serving it and the package was kept")
+}
+
 /// Where the console is in pulling the package after Sony accepted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryProgress {
@@ -2521,6 +2579,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut last_served: u64 = 0;
     let mut last_covered: u64 = 0;
     let mut last_move = std::time::Instant::now();
+    // When a new byte of the package last went out (`covered` grew): re-reads move `last_move`
+    // but not this, so a console asking only again for what it has is seen (#1060).
+    let mut last_grow = std::time::Instant::now();
+    let mut stalled_rereading = false;
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
@@ -2574,6 +2636,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 last_served = last_served.max(served);
                 last_move = std::time::Instant::now();
             }
+            if covered > last_covered {
+                last_grow = std::time::Instant::now();
+            }
             last_covered = covered;
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
@@ -2603,6 +2668,19 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     DELIVERY_STALL_MS,
                 )
             };
+            if p == DeliveryProgress::Pending
+                && session_id.is_some()
+                && rereads_only_stall(covered, total, last_grow.elapsed().as_millis() as u64)
+            {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the PS5 has taken no new part of the package for {} s ({covered} of {total} bytes) and only asks again for parts it already has",
+                    last_grow.elapsed().as_secs()
+                );
+                stalled_rereading = true;
+                break DeliveryProgress::Stalled;
+            }
             if p != DeliveryProgress::Pending {
                 break p;
             }
@@ -2740,10 +2818,38 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 (true, Some(o)) => net_diag_for(&ip, o).await,
                 _ => None,
             };
+            // Where a stream stopped past the header (#1060), and whether it stopped there before.
+            let stopped = if plain_path_refusal.is_some() || never_reached || session_id.is_none() {
+                None
+            } else {
+                let (cid, total) = state
+                    .jobs
+                    .get(&job)
+                    .map(|s| (s.content_id.clone(), s.metrics.total_bytes))
+                    .unwrap_or_default();
+                if last_covered > space::HEADER_READ_MAX && last_covered < total {
+                    let addr = req.ps5_addr.clone();
+                    let before = tokio::task::spawn_blocking(move || {
+                        history::read_recent(&history_dir(), &addr, 50)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    Some(status::Stopped {
+                        covered: last_covered,
+                        total,
+                        rereading: stalled_rereading,
+                        same_as_before: stopped_there_before(&before, &cid, total, last_covered),
+                    })
+                } else {
+                    None
+                }
+            };
             let stall_hint = if let Some(code) = plain_path_refusal {
                 path_fallback_refused_hint(code)
             } else if never_reached {
                 stream_unreachable_hint(served_from.as_deref(), 0, stall_diag.as_ref())
+            } else if let Some(at) = &stopped {
+                stopped_hint(at)
             } else {
                 "the console has not asked for the package for 5 minutes; this engine goes on serving it, so a paused download can still resume, and the package was kept"
                 .into()
@@ -2758,6 +2864,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 });
                 s.hint = Some(stall_hint.clone());
                 s.net_diag = stall_diag.clone();
+                s.stopped = stopped;
                 s.shortened = shortened;
                 s.metrics.phase_ms.insert("deliver".into(), deliver_ms);
             });
@@ -4573,6 +4680,123 @@ mod tests {
             DeliveryProgress::Pending
         );
         assert_eq!(delivery_progress(1, 10, t, t), DeliveryProgress::Stalled);
+    }
+
+    // #1060, from the reporter's log: 38,825,982,793 of 41,295,379,273 bytes, then only the same
+    // 896 KiB at 18.36 GB asked for again every 120 s. Each re-read reset the idle clock, so the
+    // install never ended and held up the queue.
+    const STUCK_COVERED: u64 = 38_825_982_793;
+    const STUCK_TOTAL: u64 = 41_295_379_273;
+
+    #[test]
+    fn a_console_asking_only_for_what_it_has_is_stalled_after_the_no_new_data_window() {
+        // Re-reads every 120 s: never idle for the plain window.
+        assert_eq!(
+            delivery_progress(STUCK_COVERED, STUCK_TOTAL, 120_000, DELIVERY_STALL_MS),
+            DeliveryProgress::Pending
+        );
+        const { assert!(DELIVERY_NO_NEW_DATA_MS > DELIVERY_STALL_MS) };
+        assert!(!rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS - 1
+        ));
+        assert!(rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS
+        ));
+        // A complete package, or one with no total yet, is never stalled this way.
+        assert!(!rereads_only_stall(STUCK_TOTAL, STUCK_TOTAL, u64::MAX));
+        assert!(!rereads_only_stall(0, 0, u64::MAX));
+    }
+
+    fn tried(content_id: &str, total: u64, served: u64, verdict: Verdict) -> HistoryEntry {
+        HistoryEntry {
+            job: "1796185933-1".into(),
+            at: 1_796_185_933,
+            source_kind: "host_file".into(),
+            content_id: content_id.into(),
+            title_id: None,
+            route: Some(Route::Stream),
+            verdict: Some(verdict),
+            code: 0,
+            metrics: status::Metrics {
+                total_bytes: total,
+                served_bytes: served,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_stop_where_an_earlier_try_of_the_same_package_stopped_is_recognised() {
+        let cid = "UP0102-PPSA27836_00-0000000000000001";
+        let earlier = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Failed)];
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // A range or so apart is the same place (PPSA22999 in the same report: 851,968 bytes).
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED + 851_968
+        ));
+        // Elsewhere in the package, another package, another file of it, or a try that worked.
+        assert!(!stopped_there_before(&earlier, cid, STUCK_TOTAL, 20 << 30));
+        assert!(!stopped_there_before(
+            &earlier,
+            "EP7579-PPSA17599_00-EXP33000000PS5EU",
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        assert!(!stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL + 1,
+            STUCK_COVERED
+        ));
+        let worked = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Installed)];
+        assert!(!stopped_there_before(
+            &worked,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // Every refused install stops after the header: that is no sign of the file.
+        let header = [tried(cid, STUCK_TOTAL, 300 << 20, Verdict::Failed)];
+        assert!(!stopped_there_before(&header, cid, STUCK_TOTAL, 300 << 20));
+        assert!(!stopped_there_before(&[], cid, STUCK_TOTAL, STUCK_COVERED));
+    }
+
+    #[test]
+    fn a_stop_part_way_is_worded_with_where_and_why() {
+        let at = status::Stopped {
+            covered: STUCK_COVERED,
+            total: STUCK_TOTAL,
+            rereading: true,
+            same_as_before: true,
+        };
+        let h = stopped_hint(&at);
+        assert!(h.contains("94%"), "{h}");
+        assert!(h.contains("only asked again"), "{h}");
+        assert!(h.contains("same place"), "{h}");
+        assert!(h.contains("Collection"), "{h}");
+        let first = stopped_hint(&status::Stopped {
+            rereading: false,
+            same_as_before: false,
+            ..at
+        });
+        assert!(first.contains("has not asked for 5 minutes"), "{first}");
+        assert!(
+            first.contains("if it stops at the same place again"),
+            "{first}"
+        );
+        assert!(!first.contains("Collection"), "{first}");
     }
 
     #[test]

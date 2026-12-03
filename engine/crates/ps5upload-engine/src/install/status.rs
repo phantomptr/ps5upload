@@ -98,6 +98,20 @@ pub enum FailReason {
     ReplyLost,
 }
 
+/// Where a stream install stopped (#1060), in facts: the app words it in the user's language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    /// Distinct bytes of the package the console had received when it stopped taking new ones.
+    pub covered: u64,
+    pub total: u64,
+    /// It went on asking, but only again for parts it already had: not quiet, stuck.
+    pub rereading: bool,
+    /// An earlier try of the same package on this console stopped at the same place, which
+    /// points at the package file (or at something the console's installer refuses in it), not
+    /// at the connection.
+    pub same_as_before: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metrics {
     #[serde(default)]
@@ -157,6 +171,10 @@ pub struct InstallStatus {
     /// install's call, the reach check, the console's first request). Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<super::reach::Waiting>,
+    /// With `FailReason::Stalled` once the console had more than the header: where it stopped
+    /// (#1060).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stopped>,
     /// Epoch seconds (the engine has no date crate and stamps time this way
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
@@ -190,6 +208,7 @@ impl InstallStatus {
             net_diag: None,
             reach: None,
             waiting: None,
+            stopped: None,
             started_at: now,
             updated_at: now,
         }
@@ -251,6 +270,7 @@ mod tests {
             net_diag: None,
             reach: None,
             waiting: None,
+            stopped: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
         };
