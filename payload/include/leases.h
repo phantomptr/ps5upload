@@ -179,25 +179,23 @@ typedef struct {
     char label[LEASE_LABEL_MAX];
 } lease_hit_t;
 
-/* What the table needs from the outside world. Every hook is called with the table's mutex
- * RELEASED (before it is taken, or after it is let go): the leaf rule. NULL hooks: no devices
- * online, no implicit leases, names "Another device", CLOCK_MONOTONIC / CLOCK_REALTIME. */
-struct lease_implicit_s;
-
-typedef struct {
-    int (*online)(char (*out)[65], int max);              /* devices with a live AVA1 session */
-    int (*implicit)(struct lease_implicit_s *out, int max); /* lease_implicit.c */
-    int (*name)(const char *device_hex, char *out, size_t cap); /* nickname, else its own name */
-    uint64_t (*mono_ms)(void);
-    uint64_t (*wall_ms)(void);
-} lease_runtime_t;
-
 /* One implicit lease, from work the helper tracks (lease_implicit.c). */
 typedef struct lease_implicit_s {
     lease_req_t req;
     lease_owner_t owner;
     char label[LEASE_LABEL_MAX];
 } lease_implicit_t;
+
+/* What the table needs from the outside world. Every hook is called with the table's mutex
+ * RELEASED (before it is taken, or after it is let go): the leaf rule. NULL hooks: no devices
+ * online, no implicit leases, names "Another device", CLOCK_MONOTONIC / CLOCK_REALTIME. */
+typedef struct {
+    int (*online)(char (*out)[65], int max);              /* devices with a live AVA1 session */
+    int (*implicit)(lease_implicit_t *out, int max);     /* lease_implicit.c */
+    int (*name)(const char *device_hex, char *out, size_t cap); /* nickname, else its own name */
+    uint64_t (*mono_ms)(void);
+    uint64_t (*wall_ms)(void);
+} lease_runtime_t;
 
 /* ---- the table (leases.c; host-tested in payload/tests/lease_selftest.c) ---- */
 
@@ -306,6 +304,13 @@ int lease_guard_check(lease_op_t op, const char *const *paths, int n, const char
  * (ERR_BUSY) with the cause written into out (*out_len set). */
 int lease_guard_rpc(uint16_t method, const uint8_t *body, uint32_t n, const uint8_t caller[32],
                     uint8_t *out, size_t cap, size_t *out_len);
+
+/* Called by lease_guard_rpc when it lets a job start (job.copy, job.run delete or install), with
+ * the job's id: the helper notes it, so the job holds implicit leases while it runs
+ * (lease_implicit.c). src/dest may be "". */
+typedef void (*lease_job_note_fn)(const uint8_t job_id[16], lease_op_t op, const char *src, const char *dest,
+                                  const char *device_hex);
+void lease_guard_set_job_note(lease_job_note_fn fn);
 
 /* For sweeps: 1 when a change of `path` would be refused now (*hit filled when not NULL). */
 int lease_path_in_use(const char *path, lease_hit_t *hit);

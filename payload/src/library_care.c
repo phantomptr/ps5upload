@@ -390,6 +390,13 @@ static int read_info(const lc_ops_t *ops, const char *entry, lc_info_t *inf) {
     return clean_path(inf->origin) ? 0 : -1;
 }
 
+/* The trash folder is a real folder on its drive (never a link: everything below it is listed and
+ * removed); 1 when it is. */
+static int trash_dir_ok(const lc_ops_t *ops, const char *trash) {
+    lc_stat_t st;
+    return ops->stat(ops->ctx, trash, &st) == 0 && st.is_dir;
+}
+
 typedef struct {
     char (*names)[256];
     size_t n, cap;
@@ -450,7 +457,7 @@ int lc_trash_list_json(const lc_ops_t *ops, const char *const *drives, size_t nd
     at = (size_t)snprintf(out, cap, "{\"items\":[");
     for (d = 0; d < nd; d++) {
         names_t c = { names, 0, LC_TRASH_LIST_MAX, 1 };
-        if (join(trash, sizeof trash, drives[d], LC_TRASH_DIR) != 0) continue;
+        if (join(trash, sizeof trash, drives[d], LC_TRASH_DIR) != 0 || !trash_dir_ok(ops, trash)) continue;
         if (ops->list(ops->ctx, trash, collect, &c) != 0) continue;
         for (i = 0; i < c.n; i++) {
             if (!id_ok(names[i]) || join(entry, sizeof entry, trash, names[i]) != 0) continue;
@@ -527,7 +534,8 @@ int lc_trash_restore(const lc_ops_t *ops, const char *drive, const char *id, cha
         set_why(why, why_cap, "io");
         return -1;
     }
-    if (!id_ok(id) || join(trash, sizeof trash, drive, LC_TRASH_DIR) != 0 || join(entry, sizeof entry, trash, id) != 0 ||
+    if (!id_ok(id) || join(trash, sizeof trash, drive, LC_TRASH_DIR) != 0 || !trash_dir_ok(ops, trash) ||
+        join(entry, sizeof entry, trash, id) != 0 ||
         read_info(ops, entry, inf) != 0 || entry_item(ops, entry, item, sizeof item) != 0 ||
         join(src, sizeof src, entry, item) != 0) {
         free(inf);
@@ -587,6 +595,7 @@ int lc_trash_empty(const lc_ops_t *ops, const char *drive, const char *id) {
     size_t i;
     int removed = 0;
     if (join(trash, sizeof trash, drive, LC_TRASH_DIR) != 0) return -1;
+    if (!trash_dir_ok(ops, trash)) return 0;
     if (id && id[0]) {
         uint64_t t = 0;
         lease_hit_t h;
@@ -615,7 +624,7 @@ int lc_trash_purge(const lc_ops_t *ops, const char *drive, int64_t now) {
     names_t c;
     size_t i;
     int removed = 0;
-    if (!names || !inf || join(trash, sizeof trash, drive, LC_TRASH_DIR) != 0) {
+    if (!names || !inf || join(trash, sizeof trash, drive, LC_TRASH_DIR) != 0 || !trash_dir_ok(ops, trash)) {
         free(names);
         free(inf);
         return 0;

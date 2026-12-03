@@ -4445,6 +4445,49 @@ top**, **Pause** / **Resume** and **Clear finished**.
   says so: check that game on the PS5, then press **Resume**.
 - The app on your computer lists what waits in the PS5's queue too.
 
+**Q: Can Minion remove duplicate copies of a game, and can I get them back?**
+Yes. When a game page in Minion's Library lists more than one full copy, it offers **Keep the
+largest copy, free …**. It uses the same rule as the app: the largest copy of each release stays,
+and updates and DLC are never removed.
+
+- The confirmation lists every file it would remove, with its size and where it is. **Keep all**
+  is selected first, and you have to hold ✕ for about a second to remove.
+- A copy on the PS5's own drives goes to the **PS5Upload trash** on the same drive. Open **Trash**
+  in the Library to put it back. After 7 days it is removed by itself, or you can empty the trash
+  sooner.
+- A network share has no trash. A copy there is deleted for good, and the confirmation says so.
+- A copy that a game on the home screen plays from, or a mounted image, is kept and can't be
+  selected.
+- Nothing is removed while another device is still copying into it or reading it. Minion tells
+  you who is using it.
+
+**Q: Can Minion tidy up a folder of games?**
+Yes. **Organize…** in the Library uses the same layout as the app's Collection:
+`PS5/PPSA01234 - Title/Title - PPSA01234 - v01.000.000 - US - BASE.pkg` (`PS4` for PS4 games).
+Choose a folder, and Minion first shows every move it would make. Nothing moves until you press
+**Move**. Just before each move, Minion checks that the file hasn't changed since you saw the
+list; one that changed, or that something now uses, is left where it is. Files are only renamed
+on their own drive or share: nothing is copied, deleted or overwritten. **Undo last organize**
+puts everything back.
+
+**Q: Can Minion check a copy, mount an image or unpack an archive?**
+Yes, from a game's page in the Library:
+
+- **Check this copy** reads a copy on the PS5 from start to end. For a package it also checks
+  that the file is as long as its header says. A game folder is read file by file, and Minion
+  checks that it has `eboot.bin` and `sce_sys/param.json`. The answers are worded as in the app.
+  The app on your computer can also check a package's data against its own digests.
+- **Mount** a disk image with the same drive and folder choices as the app, and **Unmount** it
+  again.
+- The Library also lists `.zip`, `.7z` and `.rar` files. On the PS5's drives, **Extract…** opens
+  the extract dialog from Files. On a network share, **Copy and extract here** copies the archive
+  to the drive you pick and unpacks it there (the copy is removed as it unpacks). An archive split
+  into parts is unpacked on the PS5's drives only.
+- **Make a compressed image** opens Convert with the compressed image format selected.
+
+From another device (not the PS5's own browser), these changes only work when access from other
+devices is turned on in Minion's Settings.
+
 **Q: Where is Thanks & Support on the PS5?**
 In Minion (on **Home** and in **Settings**) and in PS5Upload Play (on its home screen and in its
 Settings), since 13.0.0: the same page as the app's, with the same supporter list, Ko-fi and the

@@ -250,6 +250,26 @@ static void test_trash(void) {
     CHECK(count_trash() == 1);
     CHECK(lc_trash_empty(&W, "/data", NULL) == 1);
     CHECK(count_trash() == 0);
+
+    /* a trash folder that is a link is never followed: nothing listed, purged or emptied through it */
+    {
+        char r[2048], target[2048];
+        mk("/data/elsewhere");
+        mk("/data/elsewhere/1-ab");
+        put("/data/elsewhere/1-ab/.info", "origin\t/data/x\nwhen\t1\n");
+        put("/data/elsewhere/1-ab/keep.bin", "k");
+        real("/data/.ps5upload-trash", r, sizeof r);
+        CHECK(lc_local_ops.remove_tree(NULL, r) == 0);
+        real("/data/elsewhere", target, sizeof target);
+        CHECK(symlink(target, r) == 0);
+        CHECK(count_trash() == 0);
+        CHECK(lc_trash_purge(&W, "/data", 99999999) == 0);
+        CHECK(lc_trash_empty(&W, "/data", NULL) == 0);
+        CHECK(lc_trash_empty(&W, "/data", "1-ab") == 0);
+        CHECK(there("/data/elsewhere/1-ab/keep.bin"));
+        CHECK(lc_trash_move(&W, "/data/homebrew/GameA", "M", "", 1, id, sizeof id, why, sizeof why, NULL, 0) != 0);
+        CHECK(unlink(r) == 0);
+    }
 }
 
 static lc_org_t *new_plan(const char *scope) {

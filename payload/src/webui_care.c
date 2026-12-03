@@ -17,6 +17,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "ava1_data.h"
+#include "ava1_op.h"
 #include "copy_check.h"
 #include "leases.h"
 #include "library_care.h"
@@ -151,7 +153,37 @@ static void purge_now(int force) {
     }
 }
 
-void webui_care_start(void) { purge_now(1); }
+/* STAND-IN, goes with lease_fallback.c: the helper's real table gets its runtime (devices online,
+ * implicit leases from every job it tracks: lease_implicit.c) from the sync layer. Until then the
+ * one implicit lease library care must never miss is a running upload's destination (AVA1 upload
+ * roots: a write lease each), so a trash, organize or unmount over a folder a PC is still copying
+ * into is refused with path_writing. */
+#define CARE_UPLOAD_ROOTS 16
+static int care_implicit(lease_implicit_t *out, int max) {
+    char (*roots)[AVA1_MAX_PATH + 1] = calloc(CARE_UPLOAD_ROOTS, sizeof *roots);
+    int n, i, k = 0;
+    if (!roots) return -1;
+    n = ava1_jobs_upload_roots(roots, CARE_UPLOAD_ROOTS);
+    for (i = 0; i < n && k < max; i++) {
+        char key[LEASE_KEY_MAX];
+        if (snprintf(key, sizeof key, "path:%s", roots[i]) >= (int)sizeof key) continue;
+        memset(&out[k], 0, sizeof out[k]);
+        if (lease_req_fill(&out[k].req, key, LEASE_WRITE, 0) != 0) continue;
+        snprintf(out[k].owner.surface, sizeof out[k].owner.surface, "app");
+        snprintf(out[k].label, sizeof out[k].label, "Uploading");
+        k++;
+    }
+    free(roots);
+    return n < 0 ? -1 : k;
+}
+
+void webui_care_start(void) {
+    lease_runtime_t rt;
+    memset(&rt, 0, sizeof rt);
+    rt.implicit = care_implicit;
+    leases_set_runtime(&rt);
+    purge_now(1);
+}
 
 /* ---- trash ---- */
 
