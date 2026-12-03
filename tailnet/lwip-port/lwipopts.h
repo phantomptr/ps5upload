@@ -41,6 +41,9 @@
 #define TCP_QUEUE_OOSEQ 1
 #define LWIP_TCP_SACK_OUT 0
 #define LWIP_WND_SCALE 0
+/* Extra ports (fwd.c extra_listen): a port's listener can be opened again while connections on
+ * it are still open or in TIME_WAIT (SOF_REUSEADDR on those listeners only). */
+#define SO_REUSE 1
 
 /* Memory: from malloc, only while a node runs (no BSS when Tailscale is off; big
  * static pools also made Mach-O linkers warn about their alignment). Counts below cap
@@ -49,8 +52,8 @@
 #define MEMP_MEM_MALLOC 1
 #define MEM_ALIGNMENT 8
 #define MEM_SIZE (256 * 1024)
-#define MEMP_NUM_TCP_PCB 16
-#define MEMP_NUM_TCP_PCB_LISTEN 4
+#define MEMP_NUM_TCP_PCB 64        /* served ports, extra ports (fwd.c TCP_CONNS), maps */
+#define MEMP_NUM_TCP_PCB_LISTEN 16 /* served ports + extra ports' listeners (DYN_LISTEN) */
 #define MEMP_NUM_TCP_SEG (2 * TCP_SND_QUEUELEN)
 #define MEMP_NUM_PBUF 64
 #define PBUF_POOL_SIZE 96

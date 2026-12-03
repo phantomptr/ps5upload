@@ -4,19 +4,28 @@
 //!   name, hostname, signed_in, allow_mode, allow, home_derp, derp_connected, home_latency_ms,
 //!   udp_port, endpoints[], key_expiry, warning, error, serving:{udp_flows, tcp_conns},
 //!   peers:[{name, ip, online, path, direct, derp_region, latency_ms, last_rx_ms}],
+//!   extra_ports:{on, all, list, ftp, active, total, refused},
 //!   blocked_recent:[{ip, name, port, proto, count, first, last}]}`; `state` is
 //!   `off`, `connecting`, `needs-login` (open `login_url`), `wait-approval`, `running`, `paused`,
 //!   `backoff` or `signed-out`. `allow_mode` is `listed` (only the devices in `allow`, a
 //!   comma-separated list of tailnet IPs, may reach the PS5) or `all`. `blocked_recent`: the devices
 //!   the list turned away lately (at most 8, newest first, unix-second times; empty with `all`):
 //!   the app offers Allow (`allow_add`) or Ignore (`blocked_ignore`). Absent from an older helper.
+//!   `extra_ports`: "Also reach these ports on the PS5 over Tailscale" (off by default): `list` the
+//!   TCP ports and ranges ("2121,8084,2122-2130"), `all` every TCP port, `ftp` the FTP passive
+//!   helper for port 2121, and since the console's node started: `active` connections open now,
+//!   `total` accepted, `refused` answered with a reset (port not on, nothing listening there, or too
+//!   many at once). Absent from an older helper.
 //! * `POST /api/ps5/tailnet` `{addr, op, control_url?, hostname?, authkey?, allow_mode?, allow?,
-//!   ip?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
+//!   ip?, extra_ports?, all_ports?, ftp_pasv?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
 //!   to open, unless an `authkey` was given; with no `hostname` and none saved, the console's own
 //!   name + "-ps5u"), `disable` (pause: leave, keep the keys), `logout` (leave and forget them),
 //!   `rename` (`hostname`, any time), `renew` (sign in again keeping the node, its address and
 //!   name: a `login_url` follows), `allow` (`allow_mode`, `allow`), `allow_add` (`ip`) or
-//!   `blocked_ignore` (`ip`: stop listing it in `blocked_recent` until the helper restarts).
+//!   `blocked_ignore` (`ip`: stop listing it in `blocked_recent` until the helper restarts), or
+//!   `ports` (any of `extra_ports`: TCP ports and ranges, at most 32 entries and 1024 ports, never
+//!   PS5Upload's own console-only ports 9181-9187; `all_ports`: every TCP port; `ftp_pasv`: the
+//!   FTP passive helper for port 2121; an absent one keeps what the console has saved).
 //!   Answers the same status. Needs an explicit `addr`.
 //!
 //! The engine's own node (Settings › Tailscale; `tailnet_engine.rs`):
@@ -42,7 +51,7 @@
 //!   Tailscale network, met at home or not (`tailnet_discover.rs`)
 //!
 //! The console then serves only Remote Play (TCP 9295, UDP 9295, 9296, 9302) and the helper (TCP 9120)
-//! to the tailnet. Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
+//! to the tailnet, plus the ports turned on with `ports` (TCP; the listed ones UDP too). Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -83,6 +92,12 @@ pub(crate) struct OpBody {
     allow: String,
     #[serde(default)]
     ip: String,
+    #[serde(default)]
+    extra_ports: Option<String>,
+    #[serde(default)]
+    all_ports: Option<bool>,
+    #[serde(default)]
+    ftp_pasv: Option<bool>,
 }
 
 fn reply(r: anyhow::Result<Option<Value>>) -> Response {
@@ -795,10 +810,8 @@ fn default_console_hostname(addr: &str) -> String {
     crate::tailnet_system::default_console_name(&ddp)
 }
 
-pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
-    let Some(addr) = required_console_addr(req.addr) else {
-        return crate::missing_console_addr();
-    };
+/// The op a request asks for, checked (a bad one is a 400 before the console is called).
+fn parse_op(req: &OpBody) -> anyhow::Result<tn::Op> {
     let fields = tn::OpFields {
         control_url: &req.control_url,
         hostname: &req.hostname,
@@ -806,8 +819,18 @@ pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
         allow_mode: &req.allow_mode,
         allow: &req.allow,
         ip: &req.ip,
+        extra_ports: req.extra_ports.as_deref(),
+        all_ports: req.all_ports,
+        ftp_pasv: req.ftp_pasv,
     };
-    let op = match tn::Op::parse_fields(&req.op, &fields) {
+    tn::Op::parse_fields(&req.op, &fields)
+}
+
+pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
+        return crate::missing_console_addr();
+    };
+    let op = match parse_op(&req) {
         Ok(op) => op,
         Err(e) => {
             return (
@@ -850,6 +873,48 @@ pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Also reach these ports": the request's fields reach the console as the helper reads them
+    /// (only the ones given), and a bad list is refused before the console is called.
+    #[test]
+    fn ports_request_reaches_the_console_checked() {
+        let req = |v: Value| -> OpBody { serde_json::from_value(v).unwrap() };
+        let op = parse_op(&req(json!({
+            "addr": "192.0.2.5", "op": "ports", "extra_ports": "2121, 8084,2122-2130", "ftp_pasv": true
+        })))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "extra_ports": "2121,8084,2122-2130", "ftp_pasv": true })
+        );
+        let op = parse_op(&req(
+            json!({ "addr": "192.0.2.5", "op": "ports", "all_ports": true }),
+        ))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "all_ports": true })
+        );
+        let op = parse_op(&req(
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "" }),
+        ))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "extra_ports": "" })
+        );
+        for bad in [
+            json!({ "addr": "192.0.2.5", "op": "ports" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "9181" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "1-5000" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "ftp" }),
+        ] {
+            assert!(parse_op(&req(bad.clone())).is_err(), "{bad}");
+        }
+        // the other ops are unchanged by the new fields
+        let op = parse_op(&req(json!({ "addr": "192.0.2.5", "op": "status" }))).unwrap();
+        assert_eq!(op, tn::Op::Status);
+    }
 
     /// #1055: through this app's own Tailscale the check showed both ports answering whenever
     /// Tailscale had the PS5 online, while nothing behind it did. Each port is now asked.

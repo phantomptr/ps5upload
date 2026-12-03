@@ -2,7 +2,8 @@
 //! management method 198 `tailnet`; the C core is `tailnet/` in the repo root).
 //!
 //! The console then serves exactly TCP 9295 + 9120 and UDP 9295 + 9296 + 9302 to the user's tailnet
-//! (an allow-list in the core AND the tailnet's own ACL). Every call answers `Ok(None)` when
+//! (an allow-list in the core AND the tailnet's own ACL), plus the TCP ports the user turns on
+//! with `ports` (off by default: a list, or every TCP port; the same gate). Every call answers `Ok(None)` when
 //! the helper predates this feature (`ERR_UNKNOWN_METHOD`); a refusal is an `Err` whose cause
 //! carries the helper's `{"ok":false,"err":..}`.
 
@@ -46,6 +47,74 @@ pub enum Op {
     /// The addresses of the DERP relays the console's map names only by host name (it has no
     /// DNS), as "host=a.b.c.d,…": the whole list. Sent by the engine, never by the user.
     DerpAddrs { list: String },
+    /// "Also reach these ports on the PS5 over Tailscale": TCP ports and ranges as
+    /// "2121,8084,2122-2130" (empty: none), every TCP port, and the FTP passive helper for 2121.
+    /// `None` keeps what the console has saved.
+    Ports {
+        list: Option<String>,
+        all: Option<bool>,
+        ftp: Option<bool>,
+    },
+}
+
+/// The helper's own console-only ports: never forwarded over Tailscale (`tailnet_node.c`
+/// EXTRA_RESERVED). A range around one is fine (that port is skipped); naming one alone is refused.
+pub const EXTRA_RESERVED: [u16; 7] = [9181, 9182, 9183, 9184, 9185, 9186, 9187];
+/// At most this many entries in the list (the core's TN_EXTRA_RANGES_MAX) ...
+pub const EXTRA_ENTRIES_MAX: usize = 32;
+/// ... naming at most this many ports in all; more is what "All TCP ports" is for.
+pub const EXTRA_PORTS_MAX: u32 = 1024;
+
+/// "2121, 8084 744,2122-2130" -> "2121,8084,744,2122-2130" (repeats dropped), or why not.
+pub fn normalize_ports(list: &str) -> Result<String> {
+    let mut out: Vec<(u16, u16)> = Vec::new();
+    let mut total = 0u32;
+    for item in list
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+    {
+        let parse = |s: &str| -> Option<u16> {
+            if s.is_empty() || s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            s.parse::<u16>().ok().filter(|p| *p > 0)
+        };
+        let (lo, hi) = match item.split_once('-') {
+            Some((a, b)) => (parse(a), parse(b)),
+            None => (parse(item), parse(item)),
+        };
+        let (Some(lo), Some(hi)) = (lo, hi) else {
+            bail!("{item:?} is not a port (1-65535) or a range like 2122-2130");
+        };
+        if hi < lo {
+            bail!("{item:?}: the range must go from low to high");
+        }
+        if lo == hi && EXTRA_RESERVED.contains(&lo) {
+            bail!("port {lo} is one of PS5Upload's own console-only ports and is never shared");
+        }
+        if out.contains(&(lo, hi)) {
+            continue;
+        }
+        total += u32::from(hi - lo) + 1;
+        if out.len() >= EXTRA_ENTRIES_MAX || total > EXTRA_PORTS_MAX {
+            bail!(
+                "too many ports: at most {EXTRA_ENTRIES_MAX} entries and {EXTRA_PORTS_MAX} ports; \
+                 use \"All TCP ports\" instead"
+            );
+        }
+        out.push((lo, hi));
+    }
+    Ok(out
+        .iter()
+        .map(|(lo, hi)| {
+            if lo == hi {
+                lo.to_string()
+            } else {
+                format!("{lo}-{hi}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(","))
 }
 
 /// The fields of an op request beyond its name.
@@ -57,6 +126,10 @@ pub struct OpFields<'a> {
     pub allow_mode: &'a str,
     pub allow: &'a str,
     pub ip: &'a str,
+    /// `ports`: the list (None keeps it), every TCP port, the FTP helper.
+    pub extra_ports: Option<&'a str>,
+    pub all_ports: Option<bool>,
+    pub ftp_pasv: Option<bool>,
 }
 
 impl Op {
@@ -117,6 +190,17 @@ impl Op {
                     Op::AllowAdd { ip }
                 } else {
                     Op::BlockedIgnore { ip }
+                }
+            }
+            "ports" => {
+                let list = f.extra_ports.map(normalize_ports).transpose()?;
+                if list.is_none() && f.all_ports.is_none() && f.ftp_pasv.is_none() {
+                    bail!("ports needs extra_ports, all_ports or ftp_pasv");
+                }
+                Op::Ports {
+                    list,
+                    all: f.all_ports,
+                    ftp: f.ftp_pasv,
                 }
             }
             other => bail!("unknown op {other:?}"),
@@ -275,6 +359,20 @@ pub fn request_body(op: &Op) -> Value {
         Op::AllowAdd { ip } => json!({ "op": "allow_add", "ip": ip }),
         Op::BlockedIgnore { ip } => json!({ "op": "blocked_ignore", "ip": ip }),
         Op::DerpAddrs { list } => json!({ "op": "derp_addrs", "derp_addrs": list }),
+        Op::Ports { list, all, ftp } => {
+            let mut b = Map::new();
+            b.insert("op".into(), json!("ports"));
+            if let Some(list) = list {
+                b.insert("extra_ports".into(), json!(list));
+            }
+            if let Some(all) = all {
+                b.insert("all_ports".into(), json!(all));
+            }
+            if let Some(ftp) = ftp {
+                b.insert("ftp_pasv".into(), json!(ftp));
+            }
+            Value::Object(b)
+        }
         Op::Enable {
             control_url,
             hostname,
@@ -377,6 +475,63 @@ mod tests {
             json!({ "op": "blocked_ignore", "ip": "100.64.0.7" })
         );
         assert!(Op::parse_fields("blocked_ignore", &OpFields::default()).is_err());
+    }
+
+    #[test]
+    fn ports_op_checks_the_list_and_sends_only_what_changes() {
+        assert_eq!(
+            normalize_ports("2121, 8084 744,2122-2130,8084,").unwrap(),
+            "2121,8084,744,2122-2130"
+        );
+        assert_eq!(normalize_ports("").unwrap(), "");
+        assert_eq!(normalize_ports("9100-9200").unwrap(), "9100-9200"); // around 9181: fine
+        for bad in [
+            "0",
+            "65536",
+            "2130-2122",
+            "21a",
+            "-5",
+            "5-",
+            "1-2-3",
+            "9181",
+            "9187",
+            "1-1025",
+            "123456",
+            "2121;2122",
+            "+80",
+        ] {
+            assert!(normalize_ports(bad).is_err(), "{bad} should be refused");
+        }
+        let many = (3000..3033)
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(normalize_ports(&many).is_err());
+        assert!(normalize_ports(&many[..many.rfind(',').unwrap()]).is_ok()); // 32 entries
+        let f = OpFields {
+            extra_ports: Some("2121, 8084"),
+            ftp_pasv: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            request_body(&Op::parse_fields("ports", &f).unwrap()),
+            json!({ "op": "ports", "extra_ports": "2121,8084", "ftp_pasv": true })
+        );
+        let all = OpFields {
+            all_ports: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            request_body(&Op::parse_fields("ports", &all).unwrap()),
+            json!({ "op": "ports", "all_ports": false })
+        );
+        assert!(Op::parse_fields("ports", &OpFields::default()).is_err());
+        let bad = OpFields {
+            extra_ports: Some("9182"),
+            ..Default::default()
+        };
+        assert!(Op::parse_fields("ports", &bad).is_err());
+        assert!(Op::parse_fields("ports", &f).unwrap().mutates());
     }
 
     #[test]
