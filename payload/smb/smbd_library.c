@@ -375,9 +375,16 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
         s->fs->ops->close(s->fs, r.fh);
         put_item(s, "pkg", path, name, p, size, icon, 0, NULL, 0);
     } else {
+        /* #1096: an unknown start is logged by its first bytes, so a report shows what the file is */
+        uint8_t head[8];
+        char hex[sizeof head * 2 + 1] = "";
+        if (s->pkg_bad < 20 && strcmp(why, "pkg_not_pkg") == 0 && size >= sizeof head && rd_exact(&r, 0, head, sizeof head) == 0) {
+            size_t k;
+            for (k = 0; k < sizeof head; k++) snprintf(hex + k * 2, 3, "%02x", head[k]);
+        }
         s->fs->ops->close(s->fs, r.fh); /* not a package (a split part, something else named .pkg) */
         /* said in the log (the first few: a folder of split parts is not worth a line each) */
-        if (s->pkg_bad++ < 20) smbd_log("library: %s: not listed (%s)", path, why);
+        if (s->pkg_bad++ < 20) smbd_log("library: %s: not listed (%s%s%s)", path, why, hex[0] ? ", starts " : "", hex);
     }
     free(p);
 }

@@ -374,7 +374,8 @@ int main(void) {
         CHECK(strstr(j, "\"name\":\"PPSA09999 Venus Vacation.exfat\"") && strstr(j, "\"title_id\":\"PPSA09999\"") &&
               strstr(j, "\"name\":\"other.FFPKG\"") && strstr(j, "\"name\":\"ok.exfat\""));
         /* the .pkg that is no package is left out, and the log says which and why */
-        CHECK(strstr(g_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg)") != NULL);
+        /* with its first bytes ("not a pa"), so a report shows what the file really is */
+        CHECK(strstr(g_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg, starts 6e6f742061207061)") != NULL);
         CHECK(strstr(g_left_out, "console: 0 folders too deep, 1 packages not read") != NULL);
         CHECK(!strstr(j, "never.pkg") && !strstr(j, "broken") && !strstr(j, "._Jak") && !strstr(j, "hid.exfat") &&
               !strstr(j, "bin.exfat") && !strstr(j, "thumb.exfat") && !strstr(j, "inner.exfat") &&
