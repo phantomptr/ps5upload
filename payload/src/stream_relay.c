@@ -57,6 +57,7 @@ typedef struct {
     int state, pins, waiters, used, prefetch, tries;
     uint32_t len;
     uint64_t stamp;
+    uint64_t want; /* range-ahead: the installer request (its tag) that asked for it; 0 none */
     uint8_t *data;
 } slot_t;
 
@@ -76,6 +77,11 @@ typedef struct relay {
     char fb_path[512]; /* the package's path on the engine; its directory is the pass-through base */
     int lane_only;
     unsigned readahead, cache_mb;
+    /* #986 range-ahead: on (1) unless relay_start turned it off; it turns itself off after a chunk
+     * failed or an installer request timed out. Tags of installer requests, chunks it asked for,
+     * chunks given back unfetched when a request ended early, requests whose installer went away. */
+    int range_ahead;
+    uint64_t req_serial, ranged, range_cancelled, inst_gone;
     uint16_t http_port, lane_port;
     int http_fd, lane_fd;
     /* cache */
@@ -230,6 +236,20 @@ uint64_t srelay_ranges_bytes(const srelay_ranges_t *r) {
     uint64_t t = 0;
     for (size_t i = 0; i < r->n; i++) t += r->end[i] - r->start[i] + 1;
     return t;
+}
+
+uint64_t srelay_range_chunks(uint64_t start, uint64_t end, uint64_t size, int64_t *c0, int64_t *c1) {
+    *c0 = 0;
+    *c1 = -1;
+    if (size == 0 || start >= size || end < start) return 0;
+    if (end >= size) end = size - 1;
+    *c0 = (int64_t)(start / SRELAY_CHUNK);
+    *c1 = (int64_t)(end / SRELAY_CHUNK);
+    return (uint64_t)(*c1 - *c0) + 1;
+}
+
+unsigned srelay_range_budget(unsigned nslots) {
+    return nslots > 16 ? nslots - 8 : nslots / 2;
 }
 
 /* ---- sockets ---- */
@@ -418,9 +438,17 @@ static void head_locked(relay_t *r, int64_t c) {
 static unsigned depth_locked(const relay_t *r) {
     unsigned d = 0;
     for (unsigned i = 0; i < r->nslots; i++)
-        if (r->slots[i].prefetch && !r->slots[i].used && r->slots[i].state != SL_FREE && r->slots[i].state != SL_FAILED &&
-            live_locked(r, r->slots[i].chunk))
+        if (r->slots[i].prefetch && !r->slots[i].want && !r->slots[i].used && r->slots[i].state != SL_FREE &&
+            r->slots[i].state != SL_FAILED && live_locked(r, r->slots[i].chunk))
             d++;
+    return d;
+}
+
+/* Chunks installer requests asked for ahead (range-ahead) and have not read yet. */
+static unsigned range_depth_locked(const relay_t *r) {
+    unsigned d = 0;
+    for (unsigned i = 0; i < r->nslots; i++)
+        if (r->slots[i].want && !r->slots[i].used && r->slots[i].state != SL_FREE && r->slots[i].state != SL_FAILED) d++;
     return d;
 }
 
@@ -437,12 +465,13 @@ static void summary_locked(relay_t *r, const char *why) {
         " MB); lanes %" PRIu64 " MB at %.1f MB/s (%d connected, %d drops); console network %" PRIu64
         " MB at %.1f MB/s (%d fallbacks); cache %u MB: %" PRIu64 " hits, %" PRIu64 " misses, %" PRIu64
         " prefetched, %" PRIu64 " evicted unread, %" PRIu64 " retried; %" PRIu64 " timeouts, %" PRIu64 " truncated; "
-        "%" PRIu64 " sequential / %" PRIu64 " jumps, at most %d connections, waited %" PRIu64 " ms for chunks",
+        "%" PRIu64 " sequential / %" PRIu64 " jumps, at most %d connections, waited %" PRIu64 " ms for chunks; "
+        "range-ahead %s: %" PRIu64 " chunks asked, %" PRIu64 " given back, %" PRIu64 " requests ended early",
         r->id, why, r->inst_requests, r->inst_bytes / 1000000, srelay_ranges_bytes(&r->covered) / 1000000,
         r->size / 1000000, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE), r->lanes_ever, r->lane_drops,
         r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->fb_starts, r->cache_mb, r->hits, r->misses,
         r->prefetched, r->evicted_unused, r->refetches, r->timeouts, r->truncated, r->inst_seq, r->inst_jumps, r->conns_max,
-        r->inst_wait_ms);
+        r->inst_wait_ms, r->range_ahead ? "on" : "off", r->ranged, r->range_cancelled, r->inst_gone);
 }
 
 /* Ends the current relay (any thread but its own). Waits a bounded time for its threads; a relay
@@ -490,7 +519,7 @@ static slot_t *find_locked(relay_t *r, int64_t c) {
  * toward (#986), 2 unread and still wanted. */
 static int keep_rank(const relay_t *r, const slot_t *s) {
     if (s->used || s->state == SL_FAILED) return 0;
-    return live_locked(r, s->chunk) ? 2 : 1;
+    return s->want || live_locked(r, s->chunk) ? 2 : 1;
 }
 
 /* A slot for chunk c. Demand may evict any idle chunk (read ones first, then read-ahead left
@@ -518,6 +547,7 @@ static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
     best->state = SL_WANTED;
     best->used = 0;
     best->prefetch = !demand;
+    best->want = 0;
     best->tries = 0;
     best->len = 0;
     best->stamp = ++r->clock;
@@ -532,8 +562,14 @@ static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
  * Stream & Install through the adapter ran at about 80 MB/s (#986). Several installer connections
  * reading in different places each get read-ahead. */
 static void prefetch_locked(relay_t *r, int64_t from) {
-    unsigned depth = depth_locked(r);
-    for (unsigned k = 1; k <= r->readahead && depth < r->readahead; k++) {
+    unsigned depth = depth_locked(r), limit = r->readahead;
+    if (r->range_ahead) {
+        /* the read-ahead past a request shares range-ahead's budget, the request's own chunks first */
+        unsigned budget = srelay_range_budget(r->nslots), ranged = range_depth_locked(r);
+        unsigned left = ranged < budget ? budget - ranged : 0;
+        if (left < limit) limit = left;
+    }
+    for (unsigned k = 1; k <= r->readahead && depth < limit; k++) {
         int64_t c = from + (int64_t)k;
         slot_t *s;
         if (c < 0 || (uint64_t)c >= r->nchunks) break;
@@ -546,22 +582,78 @@ static void prefetch_locked(relay_t *r, int64_t from) {
     pthread_cond_broadcast(&r->cv);
 }
 
+/* Range-ahead (#986): the installer request tagged `tag` will read chunks [from, last]; ask for
+ * every one not in the cache yet, while fewer than srelay_range_budget() chunks asked for ahead
+ * wait unread. Read-ahead already on its way for one of them now belongs to the request. Takes only
+ * the slots read-ahead may take, so it never pushes out data a reader still needs. Topped up as
+ * the request is served (each chunk read gives back room). */
+static void range_ahead_locked(relay_t *r, uint64_t tag, int64_t from, int64_t last) {
+    unsigned budget, depth;
+    if (!r->range_ahead || !tag || from > last) return;
+    budget = srelay_range_budget(r->nslots);
+    depth = range_depth_locked(r);
+    for (int64_t c = from; c <= last && depth < budget; c++) {
+        slot_t *s;
+        if (c < 0 || (uint64_t)c >= r->nchunks) break;
+        s = find_locked(r, c);
+        if (s) {
+            if (!s->want && !s->used && s->state != SL_FAILED) {
+                s->want = tag;
+                depth++;
+            }
+            continue;
+        }
+        s = claim_locked(r, c, 0);
+        if (!s) break;
+        s->want = tag;
+        r->ranged++;
+        depth++;
+    }
+    pthread_cond_broadcast(&r->cv);
+}
+
+/* The request tagged `tag` is over (served, or ended early): what it asked for and no fetcher has
+ * taken yet is given back; what is on its way or in stays as ordinary read-ahead. */
+static void range_drop_locked(relay_t *r, uint64_t tag) {
+    for (unsigned i = 0; i < r->nslots; i++) {
+        slot_t *s = &r->slots[i];
+        if (!tag || s->want != tag) continue;
+        s->want = 0;
+        if (s->state == SL_WANTED && !s->waiters && !s->pins && !s->used) {
+            s->state = SL_FREE;
+            r->range_cancelled++;
+        }
+    }
+    pthread_cond_broadcast(&r->cv);
+}
+
+/* Range-ahead turns itself off for this relay: the read-ahead before it takes over. */
+static void range_off_locked(relay_t *r, const char *why) {
+    if (!r->range_ahead) return;
+    r->range_ahead = 0;
+    say("%s: range-ahead off (%s): reading ahead as before", r->id, why);
+}
+
 static uint32_t chunk_len(const relay_t *r, int64_t c) {
     uint64_t off = (uint64_t)c * SRELAY_CHUNK;
     uint64_t left = r->size - off;
     return left < SRELAY_CHUNK ? (uint32_t)left : SRELAY_CHUNK;
 }
 
-/* Work for a fetcher: a chunk someone waits for (lowest first), then read-ahead (lowest first).
- * Marks it FETCHING. NULL when there is none. */
+/* How soon a wanted chunk is fetched: someone waits for it (2), an installer request asked for it
+ * (1, range-ahead), read-ahead (0). */
+static int urgency(const slot_t *s) {
+    return s->waiters > 0 ? 2 : s->want ? 1 : 0;
+}
+
+/* Work for a fetcher: a chunk someone waits for, then one a request asked for, then read-ahead;
+ * lowest first within each. Marks it FETCHING. NULL when there is none. */
 static slot_t *work_locked(relay_t *r) {
     slot_t *best = NULL;
     for (unsigned i = 0; i < r->nslots; i++) {
         slot_t *s = &r->slots[i];
         if (s->state != SL_WANTED) continue;
-        if (!best || (s->waiters > 0 && best->waiters == 0) ||
-            ((s->waiters > 0) == (best->waiters > 0) && s->chunk < best->chunk))
-            best = s;
+        if (!best || urgency(s) > urgency(best) || (urgency(s) == urgency(best) && s->chunk < best->chunk)) best = s;
     }
     if (best) best->state = SL_FETCHING;
     return best;
@@ -576,7 +668,10 @@ static void fetched_locked(relay_t *r, slot_t *s, int ok, uint32_t len) {
         s->tries++;
         r->refetches++;
         s->state = s->tries >= TRIES_MAX ? SL_FAILED : SL_WANTED;
-        if (s->state == SL_FAILED) r->failed++;
+        if (s->state == SL_FAILED) {
+            r->failed++;
+            range_off_locked(r, "a chunk could not be fetched");
+        }
     }
     pthread_cond_broadcast(&r->cv);
 }
@@ -591,12 +686,43 @@ static void abs_deadline(struct timespec *ts, int ms) {
     }
 }
 
-/* The installer wants chunk c: a pinned READY slot, or NULL (it timed out, failed, or the relay
- * ends). Asks for it and for the read-ahead past it. */
-static slot_t *acquire(relay_t *r, int64_t c) {
+/* The installer's connection `fd` closed (or broke) while it waited: nothing more it asked for is
+ * worth fetching. A request it sent ahead on the same connection is not a close. Never under g_mu. */
+static int peer_gone(int fd) {
+    struct pollfd p = {fd, POLLIN, 0};
+    char b;
+    ssize_t n;
+    if (fd < 0 || poll(&p, 1, 0) != 1) return 0;
+    if (p.revents & (POLLERR | POLLNVAL)) return 1;
+    if (!(p.revents & (POLLIN | POLLHUP))) return 0;
+    n = recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+}
+
+/* One wait on the cache (g_mu held, and held again on return). At most once a tick (*checked: when
+ * it was last) the installer's connection is looked at, outside the lock: 1 when it went away. */
+static int wait_tick(relay_t *r, int fd, long long *checked) {
+    struct timespec ts;
+    int gone;
+    abs_deadline(&ts, TICK_MS);
+    pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+    if (fd < 0 || r->stopping || now_ms() - *checked < TICK_MS) return 0;
+    *checked = now_ms();
+    pthread_mutex_unlock(&g_mu);
+    gone = peer_gone(fd);
+    pthread_mutex_lock(&g_mu);
+    if (gone) r->inst_gone++;
+    return gone;
+}
+
+/* The installer wants chunk c, on connection fd (-1: not looked at), for the request tagged `tag`
+ * that reads on to chunk `last`: a pinned READY slot, or NULL (it timed out, failed, the
+ * installer went away, or the relay ends). Asks for it, for the rest of the request (range-ahead)
+ * and for the read-ahead past it. */
+static slot_t *acquire(relay_t *r, int64_t c, int fd, uint64_t tag, int64_t last) {
     slot_t *s;
-    long long until = now_ms() + g_wait_ms;
-    int counted = 0;
+    long long until = now_ms() + g_wait_ms, checked = now_ms();
+    int counted = 0, gone = 0;
     pthread_mutex_lock(&g_mu);
     r->last_touch_ms = now_ms();
     if (c > r->hi) r->hi = c;
@@ -609,6 +735,7 @@ static slot_t *acquire(relay_t *r, int64_t c) {
             s->pins++;
             s->used = 1;
             s->stamp = ++r->clock;
+            range_ahead_locked(r, tag, c + 1, last);
             prefetch_locked(r, c);
             pthread_mutex_unlock(&g_mu);
             return s;
@@ -623,15 +750,14 @@ static slot_t *acquire(relay_t *r, int64_t c) {
         }
         if (!s) s = claim_locked(r, c, 1);
         if (s) {
-            struct timespec ts;
             long long waited = now_ms();
             s->waiters++;
             r->waits++;
+            range_ahead_locked(r, tag, c + 1, last);
             prefetch_locked(r, c);
-            while (!r->stopping && s->chunk == c && s->state != SL_READY && s->state != SL_FAILED && now_ms() < until) {
-                abs_deadline(&ts, TICK_MS);
-                pthread_cond_timedwait(&r->cv, &g_mu, &ts);
-            }
+            while (!r->stopping && s->chunk == c && s->state != SL_READY && s->state != SL_FAILED && now_ms() < until &&
+                   !gone)
+                gone = wait_tick(r, fd, &checked);
             s->waiters--;
             r->inst_wait_ms += (uint64_t)(now_ms() - waited);
             if (s->chunk == c && s->state == SL_READY && !r->stopping) {
@@ -647,12 +773,12 @@ static slot_t *acquire(relay_t *r, int64_t c) {
             }
         } else {
             /* every slot is in use: wait for one to come free */
-            struct timespec ts;
-            abs_deadline(&ts, TICK_MS);
-            pthread_cond_timedwait(&r->cv, &g_mu, &ts);
+            gone = wait_tick(r, fd, &checked);
         }
+        if (gone) break;
         if (now_ms() >= until) {
             r->timeouts++;
+            range_off_locked(r, "the installer waited too long for a chunk");
             break;
         }
     }
@@ -1083,27 +1209,31 @@ static void note_request(relay_t *r, uint64_t start, uint64_t end) {
 static int serve_range(relay_t *r, int fd, uint64_t start, uint64_t end, int partial, int keep, int head_only) {
     char h[512];
     int hl;
-    uint64_t pos = start;
-    int sent_head = 0;
+    uint64_t pos = start, tag;
+    int64_t c0, last;
+    int sent_head = 0, rc = -1;
     if (partial)
         hl = inst_http_hdr_206(h, sizeof h, start, end, r->size, time(NULL), FIXED_LAST_MODIFIED, keep);
     else
         hl = inst_http_hdr_200(h, sizeof h, r->size, time(NULL), FIXED_LAST_MODIFIED, keep);
     if (hl < 0) return -1;
     if (head_only) return send_all(r, fd, h, (size_t)hl, 10000) == 0 && keep ? 0 : -1;
+    (void)srelay_range_chunks(start, end, r->size, &c0, &last);
+    pthread_mutex_lock(&g_mu);
+    tag = ++r->req_serial;
+    pthread_mutex_unlock(&g_mu);
     while (pos <= end) {
         int64_t c = (int64_t)(pos / SRELAY_CHUNK);
         uint64_t coff = pos - (uint64_t)c * SRELAY_CHUNK;
-        slot_t *s = acquire(r, c);
+        slot_t *s = acquire(r, c, fd, tag, last);
         uint64_t take;
-        int rc;
         if (!s) {
             if (!sent_head) send_simple(r, fd, 503, "Service Unavailable", 0);
-            return -1;
+            goto done;
         }
         if (s->len <= coff) {
             release(r, s);
-            return -1;
+            goto done;
         }
         take = s->len - coff;
         if (take > end - pos + 1) take = end - pos + 1;
@@ -1114,7 +1244,7 @@ static int serve_range(relay_t *r, int fd, uint64_t start, uint64_t end, int par
         }
         if (rc == 0) rc = send_all(r, fd, s->data + coff, (size_t)take, 30000);
         release(r, s);
-        if (rc != 0) return -1;
+        if (rc != 0) goto done;
         pthread_mutex_lock(&g_mu);
         r->inst_bytes += take;
         srelay_ranges_add(&r->covered, pos, pos + take - 1);
@@ -1122,7 +1252,13 @@ static int serve_range(relay_t *r, int fd, uint64_t start, uint64_t end, int par
         pthread_mutex_unlock(&g_mu);
         pos += take;
     }
-    return keep ? 0 : -1;
+    rc = keep ? 0 : -1;
+done:
+    /* what this request asked for ahead and nobody fetched yet goes back (it ended early) */
+    pthread_mutex_lock(&g_mu);
+    range_drop_locked(r, tag);
+    pthread_mutex_unlock(&g_mu);
+    return pos <= end ? -1 : rc;
 }
 
 static int plain_name(const char *n) {
@@ -1285,10 +1421,11 @@ static void *manager(void *arg) {
         if (now - r->last_log_ms >= LOG_EVERY_MS && now - r->last_touch_ms < LOG_EVERY_MS) {
             r->last_log_ms = now;
             say("%s: lanes %d (%" PRIu64 " MB, %.1f MB/s), console network %s (%" PRIu64 " MB, %.1f MB/s), cache %" PRIu64
-                " hits / %" PRIu64 " misses, prefetch depth %u, installer %" PRIu64 " MB",
+                " hits / %" PRIu64 " misses, prefetch depth %u, range-ahead %s (%u unread, %" PRIu64 " asked), installer %" PRIu64
+                " MB",
                 r->id, r->lanes_live, r->path[PATH_LANE].bytes / 1000000, path_mbps(r, PATH_LANE),
                 r->fb_active ? "on" : "off", r->path[PATH_FB].bytes / 1000000, path_mbps(r, PATH_FB), r->hits, r->misses,
-                depth_locked(r), r->inst_bytes / 1000000);
+                depth_locked(r), r->range_ahead ? "on" : "off", range_depth_locked(r), r->ranged, r->inst_bytes / 1000000);
             say("%s: installer %d connections (at most %d), %" PRIu64 " requests of %" PRIu64 " KiB on average, %" PRIu64
                 " sequential / %" PRIu64 " jumps, waited %" PRIu64 " ms for chunks; lanes waited %" PRIu64
                 " ms for work, %" PRIu64 " requests sent ahead of an answer",
@@ -1373,6 +1510,11 @@ static int status_json_locked(relay_t *r, uint64_t from, char *out, size_t cap, 
            ",\"waits\":%" PRIu64 ",\"prefetched\":%" PRIu64 ",\"evicted_unread\":%" PRIu64 ",\"retried\":%" PRIu64 "}",
            r->cache_mb, r->nslots, r->readahead, depth_locked(r), pending_locked(r), r->hits, r->misses, r->waits, r->prefetched,
            r->evicted_unused, r->refetches);
+    sj_fmt(&b,
+           ",\"range_ahead\":{\"on\":%s,\"budget\":%u,\"depth\":%u,\"asked\":%" PRIu64 ",\"given_back\":%" PRIu64
+           ",\"ended_early\":%" PRIu64 "}",
+           r->range_ahead ? "true" : "false", srelay_range_budget(r->nslots), range_depth_locked(r), r->ranged,
+           r->range_cancelled, r->inst_gone);
     sj_fmt(&b, ",\"errors\":{\"timeouts\":%" PRIu64 ",\"truncated\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"passthrough\":%" PRIu64
                "}}",
            r->timeouts, r->truncated, r->failed, r->passthrough);
@@ -1397,6 +1539,8 @@ static int relay_start(const char *body, size_t len, char *out, size_t cap) {
     relay_t *r, *old;
     unsigned i;
     uint8_t tok[8];
+    int range_ahead = 1;
+    if (sj_bool(body, len, "range_ahead", &range_ahead) < 0) return refuse(out, cap, "bad_request");
     if (sj_str(body, len, "name", name, sizeof name) != 1 || sj_str(body, len, "fallback", fb, sizeof fb) != 1 ||
         sj_u64(body, len, "size", &size) != 1 || size == 0 || sj_str(body, len, "policy", policy, sizeof policy) < 0 ||
         sj_u64(body, len, "cache_mb", &cache_mb) < 0 || sj_u64(body, len, "readahead", &ra) < 0 || !plain_name(name))
@@ -1426,6 +1570,7 @@ static int relay_start(const char *body, size_t len, char *out, size_t cap) {
     r->size = size;
     r->nchunks = (size + SRELAY_CHUNK - 1) / SRELAY_CHUNK;
     r->lane_only = !strcmp(policy, "lane");
+    r->range_ahead = range_ahead != 0;
     r->cache_mb = (unsigned)cache_mb;
     r->nslots = (unsigned)cache_mb * (1024u * 1024u / SRELAY_CHUNK);
     if ((uint64_t)r->nslots > r->nchunks + 1) r->nslots = (unsigned)r->nchunks + 1;
@@ -1465,16 +1610,18 @@ static int relay_start(const char *body, size_t len, char *out, size_t cap) {
         return refuse(out, cap, "no_listener");
     }
     g_r = r;
-    say("%s started: %" PRIu64 " MB, cache %u MB (%u chunks), read-ahead %u, policy %s", r->id, size / 1000000,
-        r->cache_mb, r->nslots, r->readahead, r->lane_only ? "lane only" : "fall back to the console's network");
+    say("%s started: %" PRIu64 " MB, cache %u MB (%u chunks), read-ahead %u, range-ahead %s (up to %u chunks), policy %s",
+        r->id, size / 1000000, r->cache_mb, r->nslots, r->readahead, r->range_ahead ? "on" : "off",
+        srelay_range_budget(r->nslots), r->lane_only ? "lane only" : "fall back to the console's network");
     {
         char t[2 * SRELAY_TOKEN_BYTES + 1];
         int n;
         hex(t, r->token, sizeof r->token);
         n = snprintf(out, cap,
                      "{\"ok\":true,\"id\":\"%s\",\"token\":\"%s\",\"url\":\"http://127.0.0.1:%u/r/%s/%s\",\"lane_port\":%u,"
-                     "\"cache_mb\":%u,\"readahead\":%u}",
-                     r->id, t, r->http_port, r->id, r->name, r->lane_port, r->cache_mb, r->readahead);
+                     "\"cache_mb\":%u,\"readahead\":%u,\"range_ahead\":%s}",
+                     r->id, t, r->http_port, r->id, r->name, r->lane_port, r->cache_mb, r->readahead,
+                     r->range_ahead ? "true" : "false");
         pthread_mutex_unlock(&g_mu);
         return n;
     }
