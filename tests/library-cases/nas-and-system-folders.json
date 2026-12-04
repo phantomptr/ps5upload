@@ -1,0 +1,22 @@
+{
+  "about": "Folders a NAS, Windows or macOS keeps for itself (recycle bins, snapshots, thumbnails) and hidden ones are never walked: a game deleted into the recycle bin is not a second copy of the one still kept.",
+  "files": [
+    { "path": "Games/Ghost of Tsushima CUSA13323.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Ghost of Tsushima", "title_id": "CUSA13323", "content_id": "UP9000-CUSA13323_00-GHOSTOFTSUSHIMA0", "version": "01.00" } },
+    { "path": "#recycle/Games/Ghost of Tsushima CUSA13323.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Ghost of Tsushima", "title_id": "CUSA13323", "content_id": "UP9000-CUSA13323_00-GHOSTOFTSUSHIMA0", "version": "01.00" } },
+    { "path": "$RECYCLE.BIN/S-1-5-21/Ghost of Tsushima CUSA13323.zip", "size": 7000000 },
+    { "path": "@eaDir/Ghost of Tsushima CUSA13323.zip", "size": 7000000 },
+    { "path": "#snapshot/daily/Ghost of Tsushima CUSA13323.zip", "size": 7000000 },
+    { "path": ".Trashes/501/Ghost of Tsushima CUSA13323.zip", "size": 7000000 },
+    { "path": "System Volume Information/Ghost of Tsushima CUSA13323.zip", "size": 7000000 }
+  ],
+  "items": [
+    { "path": "Games/Ghost of Tsushima CUSA13323.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA13323", "version": "01.00" }
+  ],
+  "games": [
+    { "id": "CUSA13323", "copies": 1, "duplicate": false, "parts": [
+      "Games/Ghost of Tsushima CUSA13323.pkg"
+    ] }
+  ]
+}

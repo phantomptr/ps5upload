@@ -1,0 +1,22 @@
+{
+  "about": "A whole game packed as a split .7z set (.7z.001, .7z.002, ...) beside its package. The set is one archive, listed by its first volume, and its size is all of its volumes: each volume alone is under a quarter of the package, the set is not, so it is a second copy.",
+  "files": [
+    { "path": "Demon's Souls PPSA01341/UP9000-PPSA01341_00-DEMONSSOULS00000.pkg", "size": 8000000,
+      "pkg": { "platform": "ps5", "type": "game", "title": "Demon's Souls", "title_id": "PPSA01341", "content_id": "UP9000-PPSA01341_00-DEMONSSOULS00000", "version": "01.000.004" } },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.001", "size": 1500000 },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.002", "size": 1500000 },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.003", "size": 1500000 },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.004", "size": 1500000 },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.005", "size": 1000000 }
+  ],
+  "items": [
+    { "path": "Demon's Souls PPSA01341/UP9000-PPSA01341_00-DEMONSSOULS00000.pkg", "kind": "pkg", "type": "game", "title_id": "PPSA01341", "version": "01.000.004" },
+    { "path": "Demon's Souls PPSA01341/Demon's Souls.7z.001", "kind": "archive", "type": null, "title_id": "", "version": "", "size": 7000000 }
+  ],
+  "games": [
+    { "id": "PPSA01341", "copies": 2, "duplicate": true, "parts": [
+      "Demon's Souls PPSA01341/UP9000-PPSA01341_00-DEMONSSOULS00000.pkg",
+      "Demon's Souls PPSA01341/Demon's Souls.7z.001"
+    ] }
+  ]
+}
