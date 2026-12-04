@@ -104,6 +104,7 @@ import { useStreamLaunch, useStreamLaunchRunner } from "./game/streamLaunch";
 import { rpControls, useGameControlsStore } from "../../state/gameControls";
 import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
+import { padTouchpadBusy } from "../../lib/padTouchpad";
 import { installCaptureSafety } from "../../lib/captureSafety";
 import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
@@ -1197,6 +1198,9 @@ export function StreamPanel({
       return;
     }
     if (!(prefs.capturePointer || kbm.mouseNative) || !document.hasFocus() || isCaptured(el)) return;
+    // A press from a PlayStation controller's touchpad that Android let through as a mouse click
+    // is the controller's, not a mouse: capturing on it turned the touchpad into mouse moves (#1095).
+    if (padTouchpadBusy()) return;
     requestCapture(el);
   }, [prefs.capturePointer, kbm.mouseNative]);
 
