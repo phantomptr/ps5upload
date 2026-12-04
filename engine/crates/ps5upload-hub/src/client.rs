@@ -37,6 +37,12 @@ pub const PLAY: &str = "play";
 /// What Play releases from before [`CLIENT_HEADER`] send as their `User-Agent`.
 pub const PLAY_LEGACY_AGENT: &str = "PS5UploadPlay";
 
+/// The first engine release that names itself in [`CLIENT_HEADER`]: every engine the hub sees as
+/// [`Client::Unidentified`] is older than this.
+pub const FIRST_NAMED_ENGINE: Version = Version(13, 0, 17);
+/// Where an old app is told to get a new one (no scheme: the apps show it as plain text).
+pub const RELEASES: &str = "github.com/phantomptr/ps5upload/releases/latest";
+
 /// The value of [`CLIENT_HEADER`] for `product` at `version`.
 pub fn client_id(product: &str, version: &str) -> String {
     format!("{product}/{version}")
@@ -99,6 +105,12 @@ impl Version {
     }
 }
 
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
 /// Who opened a socket or asked for the list, from its headers alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Client {
@@ -155,6 +167,11 @@ pub struct Policy {
     pub min_engine: Option<Version>,
     /// Play below this (or a Play that does not say its version) is refused under `enforce`.
     pub min_play: Option<Version>,
+    /// Under `enforce`, a client that does not name itself (an engine from before 13.0.17, which
+    /// can't be changed) is refused in words its app shows: a rooms list with one card that says
+    /// to update, and the update text as the socket's error (`HUB_CLIENT_TELL_OLD`, control line
+    /// `tell_old`; on by default). Off: the plain `unknown_client` refusal.
+    pub tell_old: bool,
 }
 
 /// What a client is counted as (`hub_clients_total{client=...}`).
@@ -240,6 +257,30 @@ impl Policy {
         }
     }
 
+    /// Refused, but told in words an old app shows that it must update (see [`Policy::tell_old`]):
+    /// a client that names nothing, under `enforce`. One that names something that is not ours
+    /// keeps the plain `unknown_client`.
+    pub fn tells_update(&self, kind: Kind) -> bool {
+        self.gate == Gate::Enforce && self.tell_old && kind == Kind::Unidentified
+    }
+
+    /// The version an old app is told to update to: the first that names itself, or the minimum
+    /// engine when that is higher.
+    pub fn update_to(&self) -> Version {
+        self.min_engine
+            .map_or(FIRST_NAMED_ENGINE, |m| m.max(FIRST_NAMED_ENGINE))
+    }
+
+    /// What an old engine's socket is refused with (the error's `why`): engines 12.4 to 13.0.16
+    /// show this text in the invite panel, after "Couldn't reach the PS5Upload invite service".
+    pub fn update_text(&self) -> String {
+        format!(
+            "This PS5Upload is too old for internet invites and rooms: update to {} or newer \
+             from {RELEASES}",
+            self.update_to()
+        )
+    }
+
     /// A browser page asked to host a room: refused under `enforce`.
     pub fn browser_may_host(&self) -> bool {
         self.gate != Gate::Enforce
@@ -266,6 +307,8 @@ pub struct ClientMetrics {
     refused_unknown: AtomicU64,
     refused_old: AtomicU64,
     refused_browser_host: AtomicU64,
+    /// Refused under `enforce` with the update text or the update card (`Policy::tells_update`).
+    refused_update_shown: AtomicU64,
 }
 
 impl ClientMetrics {
@@ -291,6 +334,11 @@ impl ClientMetrics {
             _ => &self.refused_unknown,
         };
         c.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// A client was refused with the words that tell it to update (`Policy::tells_update`).
+    pub fn update_shown(&self) {
+        self.refused_update_shown.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn browser_host(&self, refused: bool) {
@@ -344,13 +392,15 @@ impl ClientMetrics {
         );
         let _ = writeln!(
             s,
-            "# HELP hub_clients_refused_total Refused by the client gate (enforce mode).\n\
+            "# HELP hub_clients_refused_total Refused by the client gate (enforce mode); \
+             update_shown: an app that does not name itself, told to update.\n\
              # TYPE hub_clients_refused_total counter"
         );
         for (why, c) in [
             ("unknown_client", &self.refused_unknown),
             ("update_app", &self.refused_old),
             ("browser_host", &self.refused_browser_host),
+            ("update_shown", &self.refused_update_shown),
         ] {
             let _ = writeln!(
                 s,
@@ -432,6 +482,7 @@ mod tests {
             gate: Gate::Report,
             min_engine: Some(Version(13, 0, 17)),
             min_play: Some(Version(1, 1, 0)),
+            tell_old: true,
         };
         let old = Client::Engine(Version(13, 0, 16));
         assert_eq!(p.kind(old), Kind::Old);
@@ -458,7 +509,37 @@ mod tests {
             assert_eq!(p.refusal(ok), None);
         }
         assert!(!p.browser_may_host());
+        // Only a client that names nothing is told to update, and only under enforce.
+        for k in Kind::ALL {
+            assert_eq!(p.tells_update(k), k == Kind::Unidentified, "{k:?}");
+        }
+        p.tell_old = false;
+        assert!(!p.tells_update(Kind::Unidentified));
+        p.tell_old = true;
+        p.gate = Gate::Report;
+        assert!(!p.tells_update(Kind::Unidentified));
+        p.gate = Gate::Enforce;
         p.min_play = None;
         assert_eq!(p.kind(Client::Play(None)), Kind::PlayLegacy);
+    }
+
+    #[test]
+    fn old_apps_are_told_the_first_version_that_names_itself_or_the_minimum() {
+        let mut p = Policy {
+            gate: Gate::Enforce,
+            tell_old: true,
+            ..Policy::default()
+        };
+        assert_eq!(p.update_to(), FIRST_NAMED_ENGINE);
+        p.min_engine = Some(Version(13, 0, 9));
+        assert_eq!(p.update_to(), FIRST_NAMED_ENGINE, "never below 13.0.17");
+        p.min_engine = Some(Version(13, 1, 0));
+        assert_eq!(p.update_to(), Version(13, 1, 0));
+        assert_eq!(
+            p.update_text(),
+            "This PS5Upload is too old for internet invites and rooms: update to 13.1.0 or newer \
+             from github.com/phantomptr/ps5upload/releases/latest"
+        );
+        assert_eq!(Version(13, 0, 17).to_string(), "13.0.17");
     }
 }

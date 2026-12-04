@@ -132,10 +132,11 @@ The hub tells our apps and pages from other programs (PROTOCOL.md "Clients"): br
 `X-PS5Upload-Client` header they send since 13.0.17 (older Play by its User-Agent). The gate has
 three modes, `HUB_CLIENT_GATE` in `fly.toml`:
 
-- `report` (what `fly.toml` sets now): nobody is refused; every client is counted by kind.
-- `enforce`: sockets and rooms asks from anything that does not name itself as ours are refused
-  (`unknown_client`), and so are apps below `HUB_CLIENT_MIN_ENGINE` / `HUB_CLIENT_MIN_PLAY`
-  (`update_app`). A browser page may join but not host.
+- `report`: nobody is refused; every client is counted by kind.
+- `enforce` (what `fly.toml` sets since 2026-12-04): sockets and rooms asks from anything that
+  does not name itself as ours are refused (`unknown_client`), and so are apps below
+  `HUB_CLIENT_MIN_ENGINE` / `HUB_CLIENT_MIN_PLAY` (`update_app`). A browser page may join but not
+  host.
 - `off`: no gate.
 
 Rollout, in this order:
@@ -172,6 +173,25 @@ Rollout, in this order:
 5. Later, to retire an app version: `min_engine 13.0.20` (or `HUB_CLIENT_MIN_ENGINE`); hosts
    below it get `update_app`. Watch `hub_clients_total{client="old"}` in report mode first: the
    minimum versions are counted in every mode.
+
+**Old apps are told to update** (`HUB_CLIENT_TELL_OLD`, on by default; PROTOCOL.md "Clients").
+PS5Upload before 13.0.17 sends no header and can't be changed, so under `enforce` the hub refuses
+it in words it already shows: its Rooms list gets one card, "Update PS5Upload to use rooms",
+with "Update to 13.0.17 or newer: github.com/phantomptr/ps5upload/releases/latest" and a greyed
+"Update to join" button (13.0.0 to 13.0.16); its internet invite panel (12.4 to 13.0.16) shows
+"Couldn't reach the PS5Upload invite service, … (This PS5Upload is too old for internet invites
+and rooms: update to 13.0.17 or newer from …)". Nothing can be joined from the card, and the
+socket is still closed. The version is 13.0.17, or `HUB_CLIENT_MIN_ENGINE` when higher. Counted
+in `hub_clients_refused_total{why="update_shown"}` (`unknown_client` now counts only clients
+whose header names nothing of ours) and `hub_rooms_list_total{result="update"}`. To go back to
+the plain 403, at run time:
+
+```sh
+curl -s -H "authorization: Bearer $TOKEN" --data 'tell_old off' http://127.0.0.1:9091/admin/control
+```
+
+(the POST replaces the overlay: send `client_gate`/blocklist lines along when the overlay has
+any), or `HUB_CLIENT_TELL_OLD = "off"` in `fly.toml` and a deploy.
 
 What it does not stop: the apps are open source, so a program can copy the header. That is the
 honest limit; the counts make such use visible, and the per-client limits, the proof of work on
