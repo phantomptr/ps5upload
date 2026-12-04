@@ -67,7 +67,7 @@ ps5upload-archive = { path = "../ps5upload-archive" }
 tar = { version = "0.4.46", default-features = false }
 zstd = { version = "0.13.3", default-features = false }
 flate2 = "1"
-lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 bzip2 = "0.6"
 crc32fast = "1"
 thiserror.workspace = true
@@ -94,7 +94,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 [dev-dependencies]
 # The tar tests compress their own fixtures with xz (the decode side needs no encoder).
-lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "encoder"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 # Writes the small .7z archives the in-place archive reader is tested on (archive_stream.rs).
 # The same crate and version as above, with its encoder.
 sevenz-rust2 = { version = "0.23", default-features = false, features = ["compress"] }
