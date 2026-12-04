@@ -10850,6 +10850,18 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "cw_lib_fmt_archive": "压缩包",
 "cw_queue_extracting": "正在解压",
 "cw_queue_kind_extract": "解压",
+"hub_status_checking": "房间服务器：正在检查…",
+"hub_status_online": "房间服务器：在线",
+"hub_status_online_ms": "房间服务器：在线 · {ms} 毫秒",
+"hub_status_unreachable": "无法连接房间服务器",
+"hub_status_update": "请更新 PS5Upload 以使用互联网房间",
+"hub_status_why_online": "房间、互联网邀请和手机链接都能连到房间服务器。",
+"hub_status_why_update": "房间服务器已不再接受此版本。请更新 PS5Upload 以重新使用互联网房间和邀请。Wi-Fi 邀请仍可使用。",
+"hub_status_why_internet": "你的网络似乎断开了：我们的网站也没有响应。",
+"hub_status_why_server": "你的网络正常，但房间服务器目前没有响应。请过几分钟再试。",
+"hub_status_why_unknown": "房间服务器没有响应。请检查网络后重试。",
+"hub_status_checked": "检查于 {time}",
+"hub_status_aria": "房间服务器状态",
 };
 
 export default zh_CN;

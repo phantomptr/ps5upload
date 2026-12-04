@@ -175,14 +175,30 @@ bool RoomsNet::wait_turn(std::uint64_t &next_ok) noexcept
 
 // GET base+path: the status, the body in body_. 429: the next try waits Retry-After (jittered)
 // and nothing is said; other failures back off a little more each time.
-int RoomsNet::hub_get(const char *path, std::uint64_t &next_ok, int *status) noexcept
+int RoomsNet::hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server) noexcept
 {
     char url[400];
     std::snprintf(url, sizeof url, "%s%s", base_, path);
     int retry = 0;
+    const std::uint64_t asked = net::now_us();
     const int st = http_.get(url, body_, sizeof body_, kTimeoutMs, &retry);
     *status = st;
     const std::uint64_t now = net::now_us();
+    if (server)
+    {
+        // the status line (no ask of its own: what the list's own GETs found)
+        const rooms::Server s = rooms::server_status(st, body_, st < 0 ? 0 : std::strlen(body_));
+        const int ms = static_cast<int>((now - asked) / 1000);
+        pthread_mutex_lock(&lock_);
+        if (s != v_.server || (s == rooms::Server::online && ms != v_.server_ms))
+            rev_.fetch_add(1);
+        v_.server = s;
+        if (s == rooms::Server::online)
+            v_.server_ms = ms;
+        pthread_mutex_unlock(&lock_);
+        if (s == rooms::Server::update)
+            log("rooms: the hub turns this release away (http %d): %.80s", st, body_);
+    }
     if (st == 429)
     {
         next_ok = now + jitter_us(static_cast<std::uint64_t>(retry > 0 ? retry : 5) * 1000000);
@@ -355,7 +371,7 @@ void RoomsNet::fetch_details() noexcept
         char path[96];
         std::snprintf(path, sizeof path, "/rooms/%s/preview", c.room);
         int st = 0;
-        hub_get(path, next_preview_, &st);
+        hub_get(path, next_preview_, &st, false);
         if (st == 429)
         {
             pthread_mutex_lock(&lock_);

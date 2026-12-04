@@ -365,6 +365,42 @@ void test_rooms_refresh_by_itself()
     CHECK(!RoomsNet::auto_due(St::ok, 1, 40 * s, 30 * s, 50 * s)); // the hub said wait
 }
 
+// The rooms server's status line on the Join screen, from the answers the list's own GETs got:
+// no answer, a timeout or a 5xx is unreachable; the client gate's 403 is "update"; any other
+// answer (a 429, an old hub's 404) means the hub is there.
+void test_server_status()
+{
+    using rooms::Server;
+    CHECK(rooms::server_status(200, "{\"rooms\":[]}", 12) == Server::online);
+    CHECK(rooms::server_status(429, "", 0) == Server::online);
+    CHECK(rooms::server_status(404, "not found\n", 10) == Server::online);
+    CHECK(rooms::server_status(-1, nullptr, 0) == Server::unreachable);
+    CHECK(rooms::server_status(502, "", 0) == Server::unreachable);
+    CHECK(rooms::server_status(503, "", 0) == Server::unreachable);
+    const char *old = R"({"why":"update_app"})";
+    const char *unknown = R"({"why":"unknown_client"})";
+    const char *blocked = R"({"why":"blocked"})";
+    CHECK(rooms::server_status(403, old, std::strlen(old)) == Server::update);
+    CHECK(rooms::server_status(403, unknown, std::strlen(unknown)) == Server::update);
+    CHECK(rooms::server_status(403, blocked, std::strlen(blocked)) == Server::unreachable);
+    CHECK(rooms::server_status(403, "origin not allowed\n", 19) == Server::unreachable);
+    CHECK(rooms::server_status(403, nullptr, 0) == Server::unreachable);
+
+    char line[80];
+    const auto say = [&](Server s, int ms) {
+        return rooms::server_line(line, sizeof line, s, ms, "checking", "online", "online · %d ms", "down", "update");
+    };
+    CHECK(say(Server::checking, -1) && !std::strcmp(line, "checking"));
+    CHECK(say(Server::online, 42) && !std::strcmp(line, "online · 42 ms"));
+    CHECK(say(Server::online, -1) && !std::strcmp(line, "online"));
+    CHECK(say(Server::unreachable, 42) && !std::strcmp(line, "down"));
+    CHECK(say(Server::update, -1) && !std::strcmp(line, "update"));
+    char tiny[4];
+    CHECK(rooms::server_line(tiny, sizeof tiny, Server::online, 42, "c", "o", "online · %d ms", "d", "u") == 0 && !tiny[0]);
+    // a new RoomsNet says "checking" until an answer comes
+    CHECK(RoomsNet::View{}.server == Server::checking && RoomsNet::View{}.server_ms == -1);
+}
+
 // Home's "N public rooms open now": the rooms of the default list this app can join, asked for
 // only on home, at most once a minute, never before a 429's wait; the line only when some are open.
 void test_home_open_count()
@@ -2699,6 +2735,7 @@ int main()
     test_close_to_you();
     test_local_sort();
     test_rooms_refresh_by_itself();
+    test_server_status();
     test_home_open_count();
     test_status_preview_push();
     test_names();

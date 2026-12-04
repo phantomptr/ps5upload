@@ -3,6 +3,7 @@ import { RefreshCw, Search, X } from "lucide-react";
 
 import { fetchHubPreview, fetchRoomsWhy, type HubFailure, type HubMiss, type RoomsSource } from "../lib/room/hubRooms";
 import { hubFailText, hubMissText } from "../lib/room/hubRoomsText";
+import { HubStatusPillView, useHubStatus } from "./HubStatusPill";
 import { LANGUAGE_LIST } from "../lib/languageNames";
 import { playerNameProblem } from "../lib/room/names";
 import { nameProblemText } from "../lib/room/nameText";
@@ -222,6 +223,8 @@ export function RoomsBrowserCore({
   // hidden, sooner when it is looked at again, later after a try that failed. Not past the first
   // page: a refresh would take the rooms a person paged to from under them.
   const visible = useDocumentVisible();
+  // The rooms server's own status, beside the list's heading (on both tabs).
+  const hubStatus = useHubStatus(source);
   const back = useRef(false);
   // The browser says the device is online again: as coming back to the page, a reason to ask now.
   const [online, setOnline] = useState(0);
@@ -352,6 +355,7 @@ export function RoomsBrowserCore({
               {ago === 0 ? tr("rooms_updated_now", undefined, "Updated just now") : tr("rooms_updated_min", { n: ago }, `Updated ${ago} min ago`)}
             </p>
           )}
+          <HubStatusPillView view={hubStatus.view} busy={hubStatus.busy} onRetry={hubStatus.refresh} dark={dark} testId={`${testId}-hub`} />
         </div>
         <button
           type="button"

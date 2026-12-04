@@ -11116,6 +11116,18 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "cw_lib_fmt_archive": "Archiwum",
 "cw_queue_extracting": "Rozpakowywanie",
 "cw_queue_kind_extract": "Rozpakowanie",
+"hub_status_checking": "Serwer pokojów: sprawdzanie…",
+"hub_status_online": "Serwer pokojów: online",
+"hub_status_online_ms": "Serwer pokojów: online · {ms} ms",
+"hub_status_unreachable": "Serwer pokojów jest nieosiągalny",
+"hub_status_update": "Zaktualizuj PS5Upload, aby korzystać z pokojów przez internet",
+"hub_status_why_online": "Pokoje, zaproszenia przez internet i linki na telefon docierają do serwera pokojów.",
+"hub_status_why_update": "Serwer pokojów nie przyjmuje już tej wersji. Zaktualizuj PS5Upload, aby znów korzystać z pokojów i zaproszeń przez internet. Zaproszenia przez Wi-Fi nadal działają.",
+"hub_status_why_internet": "Wygląda na to, że nie masz internetu: nasza strona też nie odpowiada.",
+"hub_status_why_server": "Internet działa, ale serwer pokojów w tej chwili nie odpowiada. Spróbuj ponownie za kilka minut.",
+"hub_status_why_unknown": "Serwer pokojów nie odpowiada. Sprawdź połączenie z internetem i spróbuj ponownie.",
+"hub_status_checked": "Sprawdzono o {time}",
+"hub_status_aria": "Stan serwera pokojów",
 };
 
 export default pl;

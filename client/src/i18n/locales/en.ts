@@ -11486,6 +11486,18 @@ tv_stay: "Stay",
 "cw_lib_fmt_archive": "Archive",
 "cw_queue_extracting": "Extracting",
 "cw_queue_kind_extract": "Extract",
+"hub_status_checking": "Rooms server: checking…",
+"hub_status_online": "Rooms server: online",
+"hub_status_online_ms": "Rooms server: online · {ms} ms",
+"hub_status_unreachable": "Rooms server unreachable",
+"hub_status_update": "Update PS5Upload to use internet rooms",
+"hub_status_why_online": "Rooms, internet invites and phone links can reach the rooms server.",
+"hub_status_why_update": "The rooms server no longer accepts this version. Update PS5Upload to use internet rooms and invites again. Wi-Fi invites still work.",
+"hub_status_why_internet": "Your internet seems to be down: our website doesn't answer either.",
+"hub_status_why_server": "Your internet works, but the rooms server isn't answering right now. Try again in a few minutes.",
+"hub_status_why_unknown": "The rooms server doesn't answer. Check your internet, then try again.",
+"hub_status_checked": "Checked at {time}",
+"hub_status_aria": "Rooms server status",
 };
 
 export default en;

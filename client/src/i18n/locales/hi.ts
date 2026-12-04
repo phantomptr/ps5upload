@@ -10893,6 +10893,18 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "cw_lib_fmt_archive": "आर्काइव",
 "cw_queue_extracting": "एक्सट्रैक्ट हो रहा है",
 "cw_queue_kind_extract": "एक्सट्रैक्ट",
+"hub_status_checking": "रूम सर्वर: जाँच हो रही है…",
+"hub_status_online": "रूम सर्वर: ऑनलाइन",
+"hub_status_online_ms": "रूम सर्वर: ऑनलाइन · {ms} ms",
+"hub_status_unreachable": "रूम सर्वर तक पहुँच नहीं हो रही",
+"hub_status_update": "इंटरनेट रूम इस्तेमाल करने के लिए PS5Upload अपडेट करें",
+"hub_status_why_online": "रूम, इंटरनेट न्योते और फ़ोन लिंक रूम सर्वर तक पहुँच रहे हैं।",
+"hub_status_why_update": "रूम सर्वर अब यह वर्शन स्वीकार नहीं करता। इंटरनेट रूम और न्योते फिर से इस्तेमाल करने के लिए PS5Upload अपडेट करें। Wi-Fi न्योते अब भी काम करते हैं।",
+"hub_status_why_internet": "लगता है आपका इंटरनेट बंद है: हमारी वेबसाइट भी जवाब नहीं दे रही।",
+"hub_status_why_server": "आपका इंटरनेट चल रहा है, पर रूम सर्वर अभी जवाब नहीं दे रहा। कुछ मिनट बाद फिर कोशिश करें।",
+"hub_status_why_unknown": "रूम सर्वर जवाब नहीं दे रहा। अपना इंटरनेट जाँचें, फिर दोबारा कोशिश करें।",
+"hub_status_checked": "{time} पर जाँचा गया",
+"hub_status_aria": "रूम सर्वर की स्थिति",
 };
 
 export default hi;

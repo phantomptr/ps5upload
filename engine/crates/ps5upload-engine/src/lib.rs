@@ -86,6 +86,7 @@ mod helper_stop;
 mod home_restart_api;
 mod host_guard;
 mod https_serve;
+mod hub_status;
 mod icon_cache;
 mod image_browse;
 mod image_build;
@@ -14885,6 +14886,8 @@ fn build_app_and_mcp(
         .route("/api/join/history/forget", post(join_history::forget_route))
         .route("/api/join/preview", get(join::preview))
         .route("/api/join/rooms", get(join::rooms_proxy))
+        // Is the rooms server working (hub_status.rs): the Rooms list and the invite show it.
+        .route("/api/join/hub-status", get(hub_status::route))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         .route(
@@ -15871,6 +15874,7 @@ mod loopback_guard_tests {
             "/api/join/kick",
             "/api/join/room",
             "/api/join/rooms",
+            "/api/join/hub-status",
             "/api/join/seat",
             "/api/join/viewer",
             "/api/join/unblock",

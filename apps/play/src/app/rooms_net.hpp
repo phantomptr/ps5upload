@@ -53,6 +53,11 @@ class RoomsNet
         // Home's "N public rooms open now" (rooms::open_count): -1 not known (not asked yet, the
         // hub not reached, or rooms off), so nothing is shown.
         int open_now = -1;
+        // The rooms server's status line (rooms::server_status of the last list, count or friends
+        // GET; a preview's answer is the host's, not the hub's), and the round trip of its last
+        // answer that came (ms, -1 none).
+        rooms::Server server = rooms::Server::checking;
+        int server_ms = -1;
     };
 
     void init(const char *hub_ws_url) noexcept;
@@ -120,7 +125,8 @@ class RoomsNet
     void note_count(const rooms::List &l, bool ok, int status) noexcept;
     void fetch_friends() noexcept;
     void fetch_details() noexcept;
-    int hub_get(const char *path, std::uint64_t &next_ok, int *status) noexcept;
+    // `server`: this answer says how the hub is (the list, the count, a friends lookup; not a preview).
+    int hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server = true) noexcept;
 
     net::HubLink http_;
     char base_[128] = {};

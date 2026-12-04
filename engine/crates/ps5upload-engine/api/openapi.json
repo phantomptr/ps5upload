@@ -6948,6 +6948,88 @@
         "description": "Written by hand in the engine: the source has no field list for this.",
         "x-rust-type": "Hub"
       },
+      "HubCause": {
+        "description": "Whose side an `unreachable` is on.",
+        "enum": [
+          "internet",
+          "server"
+        ],
+        "type": "string"
+      },
+      "HubState": {
+        "description": "The rooms server's state. Stable values.",
+        "enum": [
+          "online",
+          "unreachable",
+          "update"
+        ],
+        "type": "string"
+      },
+      "HubStatus": {
+        "description": "`GET /api/join/hub-status`: whether the rooms server (the hub in Settings › Play Together)\nanswers and takes this engine (hub_status.rs).",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubCause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose side an `unreachable` is on, when the engine could tell."
+          },
+          "checked_at": {
+            "description": "When this was learnt (Unix ms).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "A few plain characters for a bug report: `update_app`, `http 503`, the connect error.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ms": {
+            "description": "The round trip of the probe's last ask (only when `online` and probed).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/HubState"
+          },
+          "url": {
+            "description": "The hub's address (`wss://…/ws`).",
+            "type": "string"
+          },
+          "via": {
+            "$ref": "#/components/schemas/HubVia",
+            "description": "Learnt by the probe, or by a live connection to the hub (an invite, the Rooms list)."
+          }
+        },
+        "required": [
+          "cause",
+          "checked_at",
+          "detail",
+          "ms",
+          "state",
+          "url",
+          "via"
+        ],
+        "type": "object"
+      },
+      "HubVia": {
+        "description": "Where a [`HubStatus`] was learnt.",
+        "enum": [
+          "probe",
+          "live"
+        ],
+        "type": "string"
+      },
       "HwInfo": {
         "description": "Static hardware info. `physmem` is in bytes.",
         "properties": {
@@ -29122,6 +29204,53 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/hub-status": {
+      "get": {
+        "description": "`GET /api/join/hub-status[?refresh=1]`: the rooms server's status ([`HubStatus`]), for the\nRooms list and Play Together's invite. The host's own screens only, like the list.",
+        "parameters": [
+          {
+            "description": "`1`: probe again now (unless the last answer is seconds old).",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubStatus"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The rooms server's status ([`HubStatus`]), for the Rooms list and Play Together's invite",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
         }
       }
     },

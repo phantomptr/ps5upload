@@ -297,6 +297,11 @@ namespace play::ui
     X(rooms_unreachable, "Can't reach the rooms list. Check your internet. ✕ on this line tries again.") \
     X(rooms_off, "Your rooms service has no public rooms.") \
     X(rooms_loading, "Getting the rooms…") \
+    X(srv_checking, "Rooms server: checking…") \
+    X(srv_online, "Rooms server: online") \
+    X(srv_online_ms, "Rooms server: online · %d ms") \
+    X(srv_unreachable, "Rooms server unreachable") \
+    X(srv_update, "Update PS5Upload Play to use rooms") \
     X(rooms_more, "More rooms") \
     X(friends_none, "None of the people you've played with has a room open.") \
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \

@@ -1863,8 +1863,27 @@ async fn hub_proxy(path: Option<String>) -> Response {
         Ok::<_, String>((code, retry, body))
     })
     .await;
+    let hub = settings().hub_url;
     match got {
         Ok(Ok((code, retry, body))) => {
+            // What the list learnt about the rooms server (hub_status.rs): answered, refused as
+            // too old, or failed.
+            if code == 200 {
+                crate::hub_status::note_live(&hub, crate::api_types::HubState::Online, None);
+            } else if code == 403 {
+                let why = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("why").and_then(|w| w.as_str()).map(str::to_string));
+                if let Some(w) = why {
+                    crate::hub_status::note_frame_error(&hub, &w);
+                }
+            } else if code >= 500 {
+                crate::hub_status::note_live(
+                    &hub,
+                    crate::api_types::HubState::Unreachable,
+                    Some(format!("http {code}")),
+                );
+            }
             if code == 429 {
                 let wait = Duration::from_secs(retry.unwrap_or(10).clamp(1, 600));
                 let mut b = [0u8; 1];
@@ -1887,6 +1906,7 @@ async fn hub_proxy(path: Option<String>) -> Response {
             // Why the hub didn't answer (DNS, refused, TLS, timeout): the app only says "can't
             // reach", so the reason lives in the log and the bug report.
             crate::log_warn!("rooms: hub {base} unreachable: {e}");
+            crate::hub_status::note_connect_failed(&hub, &e);
             bad(StatusCode::BAD_GATEWAY, "hub")
         }
         Err(e) => {

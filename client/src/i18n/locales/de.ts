@@ -10893,6 +10893,18 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "cw_lib_fmt_archive": "Archiv",
 "cw_queue_extracting": "Wird entpackt",
 "cw_queue_kind_extract": "Entpacken",
+"hub_status_checking": "Raumserver: wird geprüft…",
+"hub_status_online": "Raumserver: online",
+"hub_status_online_ms": "Raumserver: online · {ms} ms",
+"hub_status_unreachable": "Raumserver nicht erreichbar",
+"hub_status_update": "Aktualisiere PS5Upload, um Internet-Räume zu nutzen",
+"hub_status_why_online": "Räume, Internet-Einladungen und Handy-Links erreichen den Raumserver.",
+"hub_status_why_update": "Der Raumserver nimmt diese Version nicht mehr an. Aktualisiere PS5Upload, um Internet-Räume und Einladungen wieder zu nutzen. Einladungen im WLAN funktionieren weiterhin.",
+"hub_status_why_internet": "Deine Internetverbindung scheint getrennt zu sein: Auch unsere Website antwortet nicht.",
+"hub_status_why_server": "Dein Internet funktioniert, aber der Raumserver antwortet gerade nicht. Versuche es in ein paar Minuten erneut.",
+"hub_status_why_unknown": "Der Raumserver antwortet nicht. Prüfe deine Internetverbindung und versuche es erneut.",
+"hub_status_checked": "Geprüft um {time}",
+"hub_status_aria": "Status des Raumservers",
 };
 
 export default de;

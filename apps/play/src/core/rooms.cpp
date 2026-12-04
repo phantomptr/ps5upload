@@ -473,6 +473,45 @@ std::size_t private_count_line(char *out, std::size_t cap, int rooms, int player
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 
+Server server_status(int status, const char *body, std::size_t len) noexcept
+{
+    if (status < 0 || status >= 500)
+        return Server::unreachable;
+    if (status != 403)
+        return Server::online;
+    if (!body || !len)
+        return Server::unreachable;
+    json::Token toks[16]; // {"why": "…"} and a little more
+    json::Doc d(toks, 16);
+    if (!d.parse(body, len) || d.type(0) != json::Type::object)
+        return Server::unreachable;
+    const int why = d.get(0, "why");
+    return d.str_is(why, "update_app") || d.str_is(why, "unknown_client") ? Server::update : Server::unreachable;
+}
+
+std::size_t server_line(char *out, std::size_t cap, Server s, int ms, const char *checking, const char *online,
+                        const char *online_ms, const char *unreachable, const char *update) noexcept
+{
+    if (!cap)
+        return 0;
+    int w = 0;
+    switch (s)
+    {
+    case Server::checking: w = std::snprintf(out, cap, "%s", checking); break;
+    case Server::online:
+        w = ms >= 0 ? std::snprintf(out, cap, online_ms, ms) : std::snprintf(out, cap, "%s", online);
+        break;
+    case Server::unreachable: w = std::snprintf(out, cap, "%s", unreachable); break;
+    case Server::update: w = std::snprintf(out, cap, "%s", update); break;
+    }
+    if (w <= 0 || static_cast<std::size_t>(w) >= cap)
+    {
+        out[0] = 0;
+        return 0;
+    }
+    return static_cast<std::size_t>(w);
+}
+
 int open_count(const List &l) noexcept
 {
     if (l.off)

@@ -10886,6 +10886,18 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "cw_lib_fmt_archive": "Arşiv",
 "cw_queue_extracting": "Çıkartılıyor",
 "cw_queue_kind_extract": "Çıkartma",
+"hub_status_checking": "Oda sunucusu: denetleniyor…",
+"hub_status_online": "Oda sunucusu: çevrimiçi",
+"hub_status_online_ms": "Oda sunucusu: çevrimiçi · {ms} ms",
+"hub_status_unreachable": "Oda sunucusuna ulaşılamıyor",
+"hub_status_update": "İnternet odalarını kullanmak için PS5Upload'u güncelleyin",
+"hub_status_why_online": "Odalar, internet davetleri ve telefon bağlantıları oda sunucusuna ulaşabiliyor.",
+"hub_status_why_update": "Oda sunucusu artık bu sürümü kabul etmiyor. İnternet odalarını ve davetlerini yeniden kullanmak için PS5Upload'u güncelleyin. Wi-Fi davetleri çalışmaya devam ediyor.",
+"hub_status_why_internet": "İnternetiniz kesik görünüyor: web sitemiz de yanıt vermiyor.",
+"hub_status_why_server": "İnternetiniz çalışıyor ama oda sunucusu şu anda yanıt vermiyor. Birkaç dakika sonra yeniden deneyin.",
+"hub_status_why_unknown": "Oda sunucusu yanıt vermiyor. İnternet bağlantınızı denetleyip yeniden deneyin.",
+"hub_status_checked": "Denetlenme saati: {time}",
+"hub_status_aria": "Oda sunucusu durumu",
 };
 
 export default tr;

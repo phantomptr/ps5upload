@@ -187,6 +187,24 @@ int open_count(const List &l) noexcept;
 // That line: nothing (0, out "") when no room is open, the one form (no %d) at 1, else the many
 // form (one %d). Returns the length written.
 std::size_t open_line(char *out, std::size_t cap, int n, const char *one, const char *many) noexcept;
+// The rooms server (the hub) as the Join screen's status line says it, from the answers to the
+// GETs the list already makes (no asks of its own): checking (no answer yet), online (it answered
+// and serves this app; a 429 or a 404 is still an answer), unreachable (no answer, a timeout, a
+// 5xx, or a refusal that is not about the app), update (403 {"why":"update_app"} or
+// {"why":"unknown_client"}: the hub's client gate turns this release away).
+enum class Server : std::uint8_t
+{
+    checking,
+    online,
+    unreachable,
+    update,
+};
+// One GET's answer: `status` its HTTP status (< 0: no answer), `body` its body (may be null).
+Server server_status(int status, const char *body, std::size_t len) noexcept;
+// The status line: "Rooms server: checking…", "Rooms server: online · 42 ms" (`ms` < 0: no
+// latency, the online word alone), or the unreachable / update line. Returns the length written.
+std::size_t server_line(char *out, std::size_t cap, Server s, int ms, const char *checking, const char *online,
+                        const char *online_ms, const char *unreachable, const char *update) noexcept;
 // How often home asks the hub for that count again, at most (it asks when home is shown and it is
 // due, and while home stays up).
 constexpr int kOpenCountS = 60;

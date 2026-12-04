@@ -10888,6 +10888,18 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "cw_lib_fmt_archive": "Arsip",
 "cw_queue_extracting": "Mengekstrak",
 "cw_queue_kind_extract": "Ekstrak",
+"hub_status_checking": "Server room: memeriksa…",
+"hub_status_online": "Server room: online",
+"hub_status_online_ms": "Server room: online · {ms} ms",
+"hub_status_unreachable": "Server room tidak terjangkau",
+"hub_status_update": "Perbarui PS5Upload untuk memakai room internet",
+"hub_status_why_online": "Room, undangan internet, dan tautan ponsel bisa menjangkau server room.",
+"hub_status_why_update": "Server room tidak lagi menerima versi ini. Perbarui PS5Upload untuk memakai room dan undangan internet lagi. Undangan Wi-Fi tetap berfungsi.",
+"hub_status_why_internet": "Internet Anda sepertinya mati: situs web kami juga tidak menjawab.",
+"hub_status_why_server": "Internet Anda berfungsi, tetapi server room sedang tidak menjawab. Coba lagi beberapa menit lagi.",
+"hub_status_why_unknown": "Server room tidak menjawab. Periksa internet Anda, lalu coba lagi.",
+"hub_status_checked": "Diperiksa pukul {time}",
+"hub_status_aria": "Status server room",
 };
 
 export default id;
