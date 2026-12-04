@@ -146,7 +146,8 @@ const COMPILERS = /^(?:\S*\/)?(?:cc|gcc|clang|c\+\+|g\+\+|clang\+\+)(?:-\d+)?(?:
  * {builds: [cmd], runs: [cmd], preps: [cmd]} from a `make -n -o payload MAKE=: test-payload`
  * listing. A build is a compiler command naming the file; a run is any later command naming the
  * binary a build writes (-o); a prep is a fixture `mkdir -p` under the self-test folder, or a
- * sub-make (`: ... -C <dir> ...` under MAKE=:) whose folder the build reads from.
+ * sub-make (`: ... -C <dir> ...` under MAKE=:) whose folder the build reads from, or one of a
+ * file target the build links (`: --no-print-directory <dir>/libx.a`).
  */
 export function selftestCommands(cmds, testFile) {
   const builds = [];
@@ -171,6 +172,10 @@ export function selftestCommands(cmds, testFile) {
     if (sub && builds.some((b) => b.includes(` ${sub[1]}/`))) {
       preps.push(c.replace(/^: /, "make "));
     }
+    // A sub-make of a file the build links (`$(MAKE) --no-print-directory <lib.a>`, e.g. the
+    // host BearSSL library): built first, or a fresh checkout has nothing to link.
+    const file = /^: ((?:-\S+ )*)(\S+\.(?:a|o|so|dylib))$/.exec(c);
+    if (file && builds.some((b) => b.split(" ").includes(file[2]))) preps.push(`make ${file[1]}${file[2]}`);
     if (/^mkdir -p \S+$/.test(c)) preps.push(c);
   }
   return { builds, runs, preps: [...new Set(preps)] };
