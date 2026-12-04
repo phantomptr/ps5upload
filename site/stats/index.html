@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Public numbers only, read from the repository's `stats` branch. No trackers, nothing
+       third-party: the page talks to raw.githubusercontent.com for the data and nothing else. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'" />
+  <meta name="robots" content="noindex" />
+  <meta name="color-scheme" content="light dark" />
+  <title>PS5Upload stats</title>
+  <link rel="icon" href="../assets/favicon.png" />
+  <link rel="stylesheet" href="stats.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <h1>PS5Upload stats</h1>
+      <p class="muted">
+        Public numbers, collected once a day by
+        <a href="https://github.com/phantomptr/ps5upload/blob/main/.github/workflows/stats-snapshot.yml">a workflow</a>
+        into the <a href="https://github.com/phantomptr/ps5upload/tree/stats">stats branch</a>:
+        release downloads, update checks, website page views counted on our own server, and repository activity.
+        Nothing about any person is collected. <span id="updated"></span>
+      </p>
+      <div class="range" role="group" aria-label="Time range">
+        <button type="button" data-days="30">30 days</button>
+        <button type="button" data-days="90" aria-pressed="true">90 days</button>
+        <button type="button" data-days="365">1 year</button>
+        <button type="button" data-days="0">All</button>
+      </div>
+    </header>
+
+    <p id="status" class="muted" role="status">Loading…</p>
+
+    <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
+
+    <section class="card">
+      <h2>Downloads per day, by platform</h2>
+      <p class="muted">Release assets a person downloaded (the updater manifest and checksums are not counted).</p>
+      <div class="chart" id="c-downloads"></div>
+    </section>
+
+    <section class="card">
+      <h2>Update checks per day</h2>
+      <p class="muted">Each app checks for updates by fetching latest.json, so this follows how many apps are in use. Not people: one app checks more than once a day.</p>
+      <div class="chart" id="c-updates"></div>
+    </section>
+
+    <section class="card">
+      <h2>New releases: downloads by days since release</h2>
+      <p class="muted">The newest releases, downloads so far against their age.</p>
+      <div class="chart" id="c-adoption"></div>
+    </section>
+
+    <section class="card">
+      <h2>Website page views per day</h2>
+      <p class="muted">Counted on our own hub with no personal data. A lower bound: the hub restarts its counters when it restarts.</p>
+      <div class="chart" id="c-site"></div>
+      <div id="t-sources"></div>
+    </section>
+
+    <section class="card">
+      <h2>Repository views per day</h2>
+      <p class="muted">GitHub's traffic numbers for the repository page, recorded from the owner's computer.</p>
+      <div class="chart" id="c-traffic"></div>
+      <div id="t-referrers"></div>
+    </section>
+
+    <section class="card">
+      <h2>Issues per day</h2>
+      <div class="chart" id="c-issues"></div>
+    </section>
+
+    <section class="card">
+      <h2>Stars</h2>
+      <div class="chart" id="c-stars"></div>
+    </section>
+
+    <section class="card">
+      <h2>Docker image downloads (GHCR, all time)</h2>
+      <div class="chart" id="c-ghcr"></div>
+    </section>
+
+    <footer class="muted foot"><a href="../">PS5Upload</a> · This page sets no cookies and loads no third-party scripts.</footer>
+  </main>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+  <script src="stats.js" defer></script>
+</body>
+</html>
