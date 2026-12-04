@@ -34,7 +34,7 @@
 
 # ── Stage 1: build the React frontend ────────────────────────────────────────
 # Pinned to a release with the October 2026 Node security fixes (Brotli, TLS hostname checks).
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend
 
 # The client at its repo-relative place: the FAQ and Changelog screens bundle
 # ../FAQ.md and ../CHANGELOG.md from the repo root.
@@ -53,7 +53,7 @@ ENV VITE_BASE_URL=$PS5UPLOAD_BASE_URL
 RUN npm run build:vite
 
 # ── Stage 2: build the Rust engine with embedded web UI ──────────────────────
-FROM rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS builder
+FROM rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS builder
 
 # g++ compiles unrar's bundled C++ (for the ps5upload-unrar helper) against
 # musl; musl target links static.
