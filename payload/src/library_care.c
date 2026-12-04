@@ -1,5 +1,6 @@
 /* Minion's library care: trash and Organize. See include/library_care.h. */
 #include "library_care.h"
+#include "atomic_file.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -150,7 +151,7 @@ static int l_write_file(void *ctx, const char *path, const char *data, size_t n)
     int fd, ok;
     (void)ctx;
     if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     ok = write(fd, data, n) == (ssize_t)n;
     if (fsync(fd) != 0) ok = 0;

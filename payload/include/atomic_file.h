@@ -10,8 +10,37 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+/* Modes for the files the helper keeps for itself (settings, records, logs, temps). The helper runs
+ * with umask 0 (main.c), so fopen's 0666 would leave them writable by any process on the console.
+ * Content made for the user or the system (uploads, games, dumps, packages) keeps 0777/0666 by
+ * design: the PS5 reads and runs it as other users. */
+#define STATE_FILE_MODE 0644  /* owner read/write, others read */
+#define SECRET_FILE_MODE 0600 /* keys, passwords, tokens, account rows: owner only */
+
+/* open(2) for one of the helper's own files: created with `mode`, and an existing file (an older
+ * helper's 0666 one) is set to `mode` too. A link at the name is refused (O_NOFOLLOW). `flags` holds
+ * the access and O_TRUNC/O_APPEND/O_EXCL; O_CREAT is added. -1 on failure, errno set. */
+static inline int state_file_open_fd(const char *path, int flags, mode_t mode) {
+    int fd = open(path, flags | O_CREAT | O_NOFOLLOW, mode);
+    if (fd >= 0) (void)fchmod(fd, mode);
+    return fd;
+}
+
+/* fopen for one of the helper's own files: `how` is "w"/"wb" (truncate) or "a"/"ab" (append), and
+ * the file is made as state_file_open_fd makes it. NULL on failure. */
+static inline FILE *state_file_fopen(const char *path, const char *how, mode_t mode) {
+    int append = how && how[0] == 'a';
+    int fd = state_file_open_fd(path, O_WRONLY | (append ? O_APPEND : O_TRUNC), mode);
+    FILE *f;
+    if (fd < 0) return NULL;
+    f = fdopen(fd, append ? "a" : "w");
+    if (!f) close(fd);
+    return f;
+}
 
 /* Finish a temp written through stdio. Closes it either way. 0 only when every byte written so far,
  * earlier failed fprintf calls included, is on disk. */

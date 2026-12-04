@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "atomic_file.h"
 
 #include "content_db.h"
 
@@ -189,7 +190,7 @@ static int activity_save_due(int dirty, int play_dirty, int64_t since_save) {
 static void save_state(void) {
     char tmp[256];
     snprintf(tmp, sizeof(tmp), "%s.tmp", ACTIVITY_FILE);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return;
 
     fprintf(f, "{");

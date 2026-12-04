@@ -1,6 +1,7 @@
 /* PS5Upload Play's install, the homebrew store app's way (see include/play_app.h for the rules;
  * the engine's twin is engine/crates/ps5upload-engine/src/play_app_install.rs). */
 #include "play_app.h"
+#include "atomic_file.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -408,7 +409,7 @@ static int write_via_tmp(const char *path, const char *text) {
     size_t n = strlen(text), off = 0;
     int fd;
     if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     while (off < n) {
         ssize_t w = write(fd, text + off, n - off);

@@ -1,5 +1,6 @@
 /* The console web UI's settings file: see include/webui_settings.h. */
 #include "webui_settings.h"
+#include "atomic_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -106,7 +107,7 @@ int webui_settings_save(const char *path, const webui_settings_t *s) {
     else k = snprintf(text + len, sizeof text - len, "}");
     if (k < 0 || (size_t)k >= sizeof text - len) return -1;
     len += (size_t)k;
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     while (done < len) {
         ssize_t w = write(fd, text + done, len - done);

@@ -1,4 +1,5 @@
 #include "fakelib_overlay.h"
+#include "atomic_file.h"
 
 #include "app_info.h"
 #include "fakelib_overlay_paths.h"
@@ -129,22 +130,11 @@ static int mount_overlay(const char *source, const char *target) {
     return rc;
 }
 
-/* A file for the helper's own state, opened for writing: owner read/write, others read only
- * (fopen's 0666 less the umask could leave it writable by any process). */
-static FILE *open_state_file(const char *path) {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    FILE *f;
-    if (fd < 0) return NULL;
-    f = fdopen(fd, "w");
-    if (!f) close(fd);
-    return f;
-}
-
 static void record_write(pid_t pid, const char *title_id, const char *target) {
     char tmp[sizeof(OVERLAY_RECORD) + 8];
     FILE *f;
     snprintf(tmp, sizeof tmp, "%s.tmp", OVERLAY_RECORD);
-    f = open_state_file(tmp);
+    f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return;
     fprintf(f, "%d\n%s\n%s\n", (int)pid, title_id ? title_id : "", target);
     if (fclose(f) == 0) (void)rename(tmp, OVERLAY_RECORD);
@@ -345,7 +335,7 @@ static void crash_list_set(const char *title_id, long long when) {
     if (n >= 0) {
         char tmp[sizeof(FAKELIB_CRASH_LIST) + 8];
         snprintf(tmp, sizeof tmp, "%s.tmp", FAKELIB_CRASH_LIST);
-        FILE *f = open_state_file(tmp);
+        FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
         if (f) {
             size_t w = fwrite(out, 1, (size_t)n, f);
             if (fclose(f) == 0 && w == (size_t)n) (void)rename(tmp, FAKELIB_CRASH_LIST);

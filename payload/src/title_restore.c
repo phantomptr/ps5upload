@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "cross_device.h"
+#include "atomic_file.h"
 #include "install_guard.h"
 #include "statvfs_avail.h"
 #include "title_restore.h"
@@ -336,7 +337,7 @@ static int write_record(const title_restore_env_t *env, const tr_vol_t *v, const
     if (record_path(v, rec, sizeof rec) != 0 || real_path(env, rec, p, sizeof p) != 0) return -1;
     char tmp[TR_PATH + 8];
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return -1;
     int ok = fprintf(f, "app=%d\npatch=%d\ncleared=%d\nunavailable=%d\nbackup=%s\n", r->app, r->patch, r->cleared,
                      r->unavailable, r->backup) > 0;
