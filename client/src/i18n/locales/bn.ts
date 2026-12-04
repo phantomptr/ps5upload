@@ -4399,6 +4399,7 @@ keep_awake_mode_transfers_v2: "আপলোড ও ইনস্টলের স�
 "collection.kind.base": "গেম",
 "collection.kind.dlc": "DLC",
 "collection.kind.patch": "আপডেট",
+"collection.kind.unknown": "এখনও জানা নেই",
 "collection.last_scan": "শেষ স্ক্যান {date}",
 "collection.loading": "সংগ্রহ লোড হচ্ছে…",
 "collection.no_match": "কোনো গেম মেলেনি",

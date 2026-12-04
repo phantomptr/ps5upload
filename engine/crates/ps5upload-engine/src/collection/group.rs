@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 use super::{Game, Location, Summary};
 
 /// A game's full copies, one set per release they are: copies are the same release only when
-/// they carry the same content ID (`UP9000-CUSA00900_00-BLOODBORNE000000`). Two packages under
-/// one Game ID with different content IDs are different things (a game and a DLC the reader
-/// could not tell apart, two DLCs), never a duplicate (#638). A copy that names no content ID
-/// (an archive, an unreadable package) joins the largest set: a missed duplicate costs more
-/// than a spurious one.
+/// they carry the same content ID (`UP9000-CUSA00900_00-BLOODBORNE000000`) and the same
+/// version. Two packages under one Game ID with different content IDs are different things (a
+/// game and a DLC the reader could not tell apart, two DLCs), never a duplicate (#638); one
+/// content ID at two versions is a game and an update built as a whole package (a backport's
+/// 1.0.301 beside the game's 1.0.300), never a spare copy to remove (#1093). A copy that names
+/// no version joins the largest version of its content ID, and one that names no content ID
+/// (an archive) joins the largest set: a missed duplicate costs more than a spurious one.
 pub fn copy_sets(locations: &[Location]) -> Vec<Vec<&Location>> {
     let mut known: BTreeMap<String, Vec<&Location>> = BTreeMap::new();
     let mut unknown: Vec<&Location> = Vec::new();
@@ -25,17 +27,45 @@ pub fn copy_sets(locations: &[Location]) -> Vec<Vec<&Location>> {
             known.entry(cid).or_default().push(l);
         }
     }
-    let mut sets: Vec<Vec<&Location>> = known.into_values().collect();
+    let mut sets: Vec<Vec<&Location>> = known.into_values().flat_map(by_version).collect();
     if !unknown.is_empty() {
-        // The largest set, the first by content ID on a tie.
-        let largest = sets
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(&a.0)))
-            .map(|(i, _)| i);
-        match largest {
+        match largest(&sets) {
             Some(i) => sets[i].extend(unknown),
             None => sets.push(unknown),
+        }
+    }
+    sets
+}
+
+/// The largest set, the first on a tie.
+fn largest(sets: &[Vec<&Location>]) -> Option<usize> {
+    sets.iter()
+        .enumerate()
+        .max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(&a.0)))
+        .map(|(i, _)| i)
+}
+
+/// One content ID's copies, one set per version; those that name none join the largest.
+fn by_version(copies: Vec<&Location>) -> Vec<Vec<&Location>> {
+    let mut versions: BTreeMap<String, Vec<&Location>> = BTreeMap::new();
+    let mut blank = Vec::new();
+    for l in copies {
+        let v = l
+            .pkg
+            .as_ref()
+            .map(|p| ps5upload_pkg::kind::normalize_version(&p.version))
+            .unwrap_or_default();
+        if v.is_empty() {
+            blank.push(l);
+        } else {
+            versions.entry(v).or_default().push(l);
+        }
+    }
+    let mut sets: Vec<Vec<&Location>> = versions.into_values().collect();
+    if !blank.is_empty() {
+        match largest(&sets) {
+            Some(i) => sets[i].extend(blank),
+            None => sets.push(blank),
         }
     }
     sets
@@ -322,15 +352,81 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_package_counts_as_a_copy() {
+    fn an_item_of_no_known_kind_is_no_copy_but_an_archive_is() {
+        // #1093: a package not read (a dropped connection), cut short, or no package at all
+        // is not known to be the game: it never makes the game a duplicate.
         let l = Location {
+            kind: "pkg".into(),
             pkg: Some(PkgInfo {
                 error: Some("unreadable".into()),
                 ..PkgInfo::default()
             }),
             ..Location::default()
         };
-        assert!(l.is_copy());
+        assert!(!l.is_copy());
+        let short = Location {
+            kind: "pkg".into(),
+            pkg: Some(PkgInfo {
+                complete: false,
+                ..PkgInfo::default()
+            }),
+            ..Location::default()
+        };
+        assert!(!short.is_copy());
+        assert!(loc("g.rar", "rar", 4, None, 0).is_copy());
+        assert!(loc("g.pkg", "pkg", 4, Some("base"), 0).is_copy());
+
+        let mut games = BTreeMap::new();
+        place(
+            &mut games,
+            "PPSA25063",
+            loc("g.pkg", "pkg", 50, Some("base"), 1),
+        );
+        place(&mut games, "PPSA25063", l);
+        finish(games.get_mut("PPSA25063").unwrap());
+        let g = &games["PPSA25063"];
+        assert_eq!((g.copies, g.is_duplicate), (1, false));
+        assert_eq!(summarize(&games).reclaimable_bytes, 0);
+    }
+
+    fn versioned(path: &str, size: u64, version: &str) -> Location {
+        let mut l = with_cid(loc(path, "pkg", size, Some("base"), 1), GAME);
+        l.pkg.as_mut().unwrap().version = version.into();
+        l
+    }
+
+    #[test]
+    fn one_content_id_at_two_versions_is_not_a_duplicate() {
+        // #1093: a backport built as a whole package (1.0.301, small) beside the game
+        // (1.0.300): not a spare copy, and never offered for removal.
+        let mut games = BTreeMap::new();
+        place(
+            &mut games,
+            "CUSA12345",
+            versioned("g.pkg", 4890, "01.000.300"),
+        );
+        place(
+            &mut games,
+            "CUSA12345",
+            versioned("bp.pkg", 238, "01.000.301"),
+        );
+        finish(games.get_mut("CUSA12345").unwrap());
+        let g = &games["CUSA12345"];
+        assert_eq!((g.copies, g.is_duplicate), (1, false));
+        assert_eq!(summarize(&games).reclaimable_bytes, 0);
+
+        // The same version again is a duplicate ("1.0.300" and "01.000.300" are one), and a
+        // copy that names no version joins the version stored most.
+        place(
+            &mut games,
+            "CUSA12345",
+            versioned("again.pkg", 4890, "1.0.300"),
+        );
+        place(&mut games, "CUSA12345", versioned("old.pkg", 4000, ""));
+        finish(games.get_mut("CUSA12345").unwrap());
+        let g = &games["CUSA12345"];
+        assert_eq!((g.copies, g.is_duplicate), (3, true));
+        assert_eq!(summarize(&games).reclaimable_bytes, 4890 + 4000);
     }
 
     #[test]

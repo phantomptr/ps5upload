@@ -4406,6 +4406,7 @@ keep_awake_mode_transfers_v2: "ระหว่างอัปโหลดแล�
 "collection.kind.base": "เกม",
 "collection.kind.dlc": "DLC",
 "collection.kind.patch": "อัปเดต",
+"collection.kind.unknown": "ยังไม่ทราบ",
 "collection.last_scan": "สแกนล่าสุด {date}",
 "collection.loading": "กำลังโหลดคอลเลกชัน…",
 "collection.no_match": "ไม่มีเกมที่ตรงกัน",

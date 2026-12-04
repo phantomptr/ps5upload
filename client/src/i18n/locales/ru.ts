@@ -4353,6 +4353,7 @@ keep_awake_mode_transfers_v2: "Во время загрузок и устано�
 "collection.kind.base": "Игра",
 "collection.kind.dlc": "DLC",
 "collection.kind.patch": "Обновление",
+"collection.kind.unknown": "Пока неизвестно",
 "collection.last_scan": "Последнее сканирование {date}",
 "collection.loading": "Загрузка коллекции…",
 "collection.no_match": "Нет подходящих игр",

@@ -115,13 +115,16 @@ pub struct Location {
 }
 
 impl Location {
-    /// A full copy of the game, as opposed to an add-on. A package whose kind could not be read
-    /// counts as a copy: a missed duplicate costs more than a spurious one.
+    /// A full copy of the game, as opposed to an add-on. An item that was read and named no
+    /// kind (a package not read yet because the connection dropped, one still being copied,
+    /// one that is no package) is not known to be the game, so it is no copy: called one, an
+    /// update read as nothing made the game look stored twice, and "keep the largest copy"
+    /// offered to remove it (#1093). An archive, which is never read, still counts.
     pub fn is_copy(&self) -> bool {
-        !matches!(
-            self.pkg.as_ref().map(|p| p.kind.as_str()),
-            Some("patch") | Some("dlc")
-        )
+        match self.pkg.as_ref() {
+            Some(p) => !matches!(p.kind.as_str(), "patch" | "dlc" | ""),
+            None => true,
+        }
     }
 }
 
@@ -194,7 +197,7 @@ pub struct PkgCacheEntry {
 }
 
 /// Raised whenever identification changes, so cached identities are read again.
-pub const IDENTIFY_VERSION: u32 = 7;
+pub const IDENTIFY_VERSION: u32 = 8;
 
 /// The whole index, written to `<data dir>/collection/index.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

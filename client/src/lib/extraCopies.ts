@@ -3,33 +3,80 @@
 
 import type { CollectionGame, CollectionLocation } from "../api/collection";
 
+/** The engine's `normalize_version`: "01.000.300" and "1.0.300" are one version. */
+function normalVersion(v: string | undefined): string {
+  return (v ?? "")
+    .trim()
+    .split(".")
+    .map((s) => s.trim())
+    .map((s, i) => (/^\d+$/.test(s) && (i === 0 || s.length > 2) ? s.replace(/^0+/, "") || "0" : s))
+    .filter((s) => s !== "")
+    .join(".");
+}
+
+/** The largest list, the first on a tie; -1 when there is none. */
+function largest(groups: CollectionLocation[][]): number {
+  let at = -1;
+  groups.forEach((ls, i) => {
+    if (at < 0 || ls.length > groups[at].length) at = i;
+  });
+  return at;
+}
+
+/** `extra` joins the largest of `groups` (or is one of its own when there is none). */
+function joinLargest(groups: CollectionLocation[][], extra: CollectionLocation[]): void {
+  if (!extra.length) return;
+  const at = largest(groups);
+  if (at < 0) groups.push(extra);
+  else groups[at] = groups[at].concat(extra);
+}
+
+/** A location the engine counts as a full copy: not an add-on, and not an item read as no
+ *  kind at all (a package not read yet, cut short, or no package): that is not known to be
+ *  the game (#1093). An archive, which is never read, still counts. */
+function isCopy(l: CollectionLocation): boolean {
+  if (!l.pkg) return true;
+  const k = l.pkg.kind ?? "";
+  return k !== "patch" && k !== "dlc" && k !== "";
+}
+
 /** A game's full copies beyond the largest of each release: what "Reclaimable" counts (never
- *  an add-on). Copies are one release only when they carry the same content ID, as the
- *  engine decides: a package under the game's ID with another content ID (a DLC read as a
- *  game) is never offered for the Trash (#638). A copy with no content ID (an archive) is
- *  counted with the largest release, as the engine does. */
+ *  an add-on). Copies are one release only when they carry the same content ID and version,
+ *  as the engine decides: a package under the game's ID with another content ID (a DLC read
+ *  as a game) is never offered for the Trash (#638), nor one at another version (an update
+ *  built as a whole package, #1093). A copy with no version joins the version stored most;
+ *  one with no content ID (an archive) is counted with the largest release, as the engine
+ *  does. */
 export function extraCopies(
   g: Pick<CollectionGame, "locations">,
 ): CollectionLocation[] {
   const sets = new Map<string, CollectionLocation[]>();
   const unknown: CollectionLocation[] = [];
   for (const l of g.locations) {
-    if (l.pkg?.kind === "patch" || l.pkg?.kind === "dlc") continue;
+    if (!isCopy(l)) continue;
     const cid = (l.pkg?.content_id ?? "").trim().toUpperCase();
     if (!cid) unknown.push(l);
     else sets.set(cid, [...(sets.get(cid) ?? []), l]);
   }
-  const groups = [...sets.entries()]
+  const byId = [...sets.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .map(([, ls]) => ls);
-  if (unknown.length) {
-    let largest = -1;
-    groups.forEach((ls, i) => {
-      if (largest < 0 || ls.length > groups[largest].length) largest = i;
-    });
-    if (largest < 0) groups.push(unknown);
-    else groups[largest] = groups[largest].concat(unknown);
+  const groups: CollectionLocation[][] = [];
+  for (const ls of byId) {
+    const versions = new Map<string, CollectionLocation[]>();
+    const blank: CollectionLocation[] = [];
+    for (const l of ls) {
+      const v = normalVersion(l.pkg?.version);
+      if (!v) blank.push(l);
+      else versions.set(v, [...(versions.get(v) ?? []), l]);
+    }
+    const own = [...versions.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([, vs]) => vs);
+    joinLargest(own, blank);
+    groups.push(...own);
   }
+  joinLargest(groups, unknown);
   return groups.flatMap((ls) =>
     [...ls].sort((a, b) => b.size_bytes - a.size_bytes).slice(1),
   );

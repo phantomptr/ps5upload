@@ -81,7 +81,10 @@ export function CopyRow({
         ? tr("collection.kind.dlc", undefined, "DLC")
         : p?.kind === "base"
           ? tr("collection.kind.base", undefined, "Game")
-          : null;
+          : p && !p.kind
+            ? // Read as nothing (a dropped connection, a file still being copied): never a guess (#1093).
+              tr("collection.kind.unknown", undefined, "Not known yet")
+            : null;
   // A copy on a saved server is read in place: the tools that touch files here do not apply.
   const onServer = isRemotePath(loc.absolute_path);
   // A file manager can open it only when the engine's disk is this computer's.

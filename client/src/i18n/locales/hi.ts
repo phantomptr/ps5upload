@@ -4413,6 +4413,7 @@ keep_awake_mode_transfers_v2: "अपलोड और इंस्टॉल क�
 "collection.kind.base": "गेम",
 "collection.kind.dlc": "DLC",
 "collection.kind.patch": "अपडेट",
+"collection.kind.unknown": "अभी पता नहीं",
 "collection.last_scan": "आख़िरी स्कैन {date}",
 "collection.loading": "संग्रह लोड हो रहा है…",
 "collection.no_match": "कोई गेम मेल नहीं खाता",
