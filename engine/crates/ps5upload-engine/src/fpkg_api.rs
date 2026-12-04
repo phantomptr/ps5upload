@@ -6041,8 +6041,10 @@ mod source_option_tests {
     }
 
     /// The job's end: `Ok(dest)` or `Err(error)`, waited for (two minutes at most).
+    /// The first job's end, waited for as long as a starved machine needs: a package build that
+    /// takes half a second here took minutes on a slowed, loaded one.
     async fn ended(jobs: &Jobs) -> Result<String, String> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let deadline = std::time::Instant::now() + Duration::from_secs(600);
         loop {
             let end = jobs.lock().unwrap().values().find_map(|j| match j {
                 JobState::Done { dest, .. } => Some(Ok(dest.clone())),
@@ -6311,9 +6313,13 @@ mod source_option_tests {
         );
         let out = root.join("out");
         let (st, jobs) = state();
+        // The quickest package there is (fast compression, one language): what is checked is
+        // the files in it, not how it was packed.
         let req: BuildReq = serde_json::from_value(serde_json::json!({
             "source": img.display().to_string(),
             "output_dir": out.display().to_string(),
+            "compression": "fast",
+            "language": "en-US",
         }))
         .unwrap();
         let resp = fpkg_build_handler(State(st), Json(req))
