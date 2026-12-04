@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { rpUserLabel, rpUserOption } from "./PairedUsers";
 
-const tr = ((_k: string, v: Record<string, unknown> | undefined, fallback: string) => fallback) as never;
+const tr = ((_k: string, _v: Record<string, unknown> | undefined, fallback: string) => fallback) as never;
 
 // Fake keys and made-up account ids, never a real pairing.
-const ALICE = { account_id: "AQIDBAUGBwg=", name: "Alice", wake_regist_key: "31613262336334640000000000000000", wake_rp_key: "ffeeddccbbaa99887766554433221100" };
-const BOB = { account_id: "/+7dzLuqmYg=", name: "Bob", wake_regist_key: "35653666376138620000000000000000", wake_rp_key: "00112233445566778899aabbccddeeff" };
+const ALICE = { account_id: "AQIDBAUGBwg=", name: "Alice", wake_regist_key: "31613262336334640000000000000000", wake_rp_key: "ffeeddccbbaa99887766554433221100" }; // gitleaks:allow (made-up test value)
+const BOB = { account_id: "/+7dzLuqmYg=", name: "Bob", wake_regist_key: "35653666376138620000000000000000", wake_rp_key: "00112233445566778899aabbccddeeff" }; // gitleaks:allow (made-up test value)
 
 describe("how a paired user is named (#1009)", () => {
   it("says in the Play as list when the user is no longer on the PS5", () => {
