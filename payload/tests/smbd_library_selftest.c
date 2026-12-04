@@ -324,7 +324,9 @@ static void title_ids(void) {
     CHECK(lib_title_id_in("[CUSA12345] x", t) == 1 && strcmp(t, "CUSA12345") == 0);
     CHECK(lib_title_id_in("xPPSA09999", t) == 0);  /* glued to a word */
     CHECK(lib_title_id_in("PPSA099991", t) == 0);  /* ten digits */
-    CHECK(lib_title_id_in("ppsa09999", t) == 0);
+    CHECK(lib_title_id_in("ppsa09999", t) == 1 && strcmp(t, "PPSA09999") == 0); /* any case, as the PC app */
+    CHECK(lib_title_id_in("EP0001-CUSA03333_00-GAME", t) == 1 && strcmp(t, "CUSA03333") == 0);
+    CHECK(lib_title_id_in("PPSA09999x", t) == 0);
     CHECK(lib_title_id_in("Game.exfat", t) == 0 && t[0] == '\0');
     CHECK(lib_source_ok("console") && lib_source_ok("3fa2c1d0") && !lib_source_ok("") && !lib_source_ok("../x") &&
           !lib_source_ok("a/b") && !lib_source_ok("0123456789012345678901234567890123"));

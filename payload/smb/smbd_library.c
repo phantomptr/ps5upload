@@ -71,17 +71,20 @@ static int is_upper(char c) { return c >= 'A' && c <= 'Z'; }
 static int is_digit(char c) { return c >= '0' && c <= '9'; }
 static int is_alnum(char c) { return is_upper(c) || is_digit(c) || (c >= 'a' && c <= 'z'); }
 
+/* docs/library-rules.md: four letters (any case) and five digits with no letter or digit right
+ * before or after ("_" and "-" part words, as in a content id), upper-cased; the PC app's
+ * collection::game_id_in. */
 int lib_title_id_in(const char *name, char out[10]) {
     size_t n = strlen(name), i, k;
     for (i = 0; i + 9 <= n; i++) {
         if (i > 0 && is_alnum(name[i - 1])) continue;
-        for (k = 0; k < 4 && is_upper(name[i + k]); k++) {
+        for (k = 0; k < 4 && (is_upper(name[i + k]) || (name[i + k] >= 'a' && name[i + k] <= 'z')); k++) {
         }
         if (k < 4) continue;
         for (; k < 9 && is_digit(name[i + k]); k++) {
         }
-        if (k < 9 || (i + 9 < n && is_digit(name[i + 9]))) continue;
-        memcpy(out, name + i, 9);
+        if (k < 9 || (i + 9 < n && is_alnum(name[i + 9]))) continue;
+        for (k = 0; k < 9; k++) out[k] = (char)(name[i + k] >= 'a' && name[i + k] <= 'z' ? name[i + k] - 32 : name[i + k]);
         out[9] = '\0';
         return 1;
     }
@@ -128,6 +131,41 @@ int smbd_lib_is_archive(const char *name) {
     return 1;
 }
 
+/* 1 when `name` is a later volume of the split archive whose first volume is `lead` in the same
+ * folder: lead "x.7z.001" / "x.zip.001" takes "x.7z.NNN"; "x.part1.rar" takes "x.partN.rar"; "x.rar"
+ * takes "x.r00".."x.z99". Case is not looked at. */
+static int volume_of(const char *lead, const char *name) {
+    size_t ll = strlen(lead), nl = strlen(name), stem, i;
+    if (!strcasecmp(lead, name)) return 0;
+    if (ends_with_ci(lead, ".001")) {
+        stem = ll - 3;
+        if (nl != ll || strncasecmp(lead, name, stem) != 0) return 0;
+        for (i = stem; i < nl; i++)
+            if (!is_digit(name[i])) return 0;
+        return 1;
+    }
+    if (!ends_with_ci(lead, ".rar")) return 0;
+    stem = ll - 4;
+    {
+        /* "x.part01.rar": the stem is "x.part" */
+        size_t p = stem;
+        while (p > 0 && is_digit(lead[p - 1])) p--;
+        if (p < stem && p >= 5 && !strncasecmp(lead + p - 5, ".part", 5)) {
+            if (nl <= p + 4 || strncasecmp(lead, name, p) != 0 || !ends_with_ci(name, ".rar")) return 0;
+            for (i = p; i < nl - 4; i++)
+                if (!is_digit(name[i])) return 0;
+            return 1;
+        }
+    }
+    /* "x.rar" and "x.r00", "x.s01", ... */
+    if (nl != stem + 4 || strncasecmp(lead, name, stem + 1) != 0) return 0;
+    {
+        char c = name[stem + 1];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        return c >= 'r' && c <= 'z' && is_digit(name[stem + 2]) && is_digit(name[stem + 3]);
+    }
+}
+
 /* Folders a NAS, Windows or macOS keeps for itself. */
 static int skip_folder(const char *name) {
     static const char *const k[] = { "$RECYCLE.BIN", "System Volume Information", "@eaDir", "#recycle", "#snapshot",
@@ -137,6 +175,16 @@ static int skip_folder(const char *name) {
     for (i = 0; k[i]; i++)
         if (strcmp(name, k[i]) == 0) return 1;
     return 0;
+}
+
+/* An archive's size: its own, and for the first volume of a split set every volume's beside it
+ * (docs/library-rules.md: a set is one archive, as large as all its volumes). */
+static uint64_t archive_size(const lent_t *v, size_t n, size_t at) {
+    uint64_t sum = v[at].size;
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (i != at && v[i].kind == XK_FILE && volume_of(v[at].name, v[i].name)) sum += v[i].size;
+    return sum;
 }
 
 static int over(scan_t *s) {
@@ -707,7 +755,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
             if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
-            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, e->size);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
         }
         free(full);
         free_ents(v, n);
@@ -728,7 +776,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         } else if (e->kind == XK_FILE) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
-            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, e->size);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
         } else if (s->odd++ < 20) {
             /* a link the server reports as one instead of resolving it: not followed */
             smbd_log("library: %s: not looked into (a link or special file)", full);
