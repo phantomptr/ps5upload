@@ -712,6 +712,43 @@ static void test_guard(void) {
     lease_guard_set_job_note(NULL);
 }
 
+/* #1080: the app takes its "install" turn (the mesh lock, aliased to slot:install as its window)
+ * before it asks its engine to install; the engine then takes the install's own lease from the same
+ * device. Taken as another client ("install:<job>"), the window's turn refused it: "Another install is
+ * running on this PS5" with nothing installing. Taken as the asking window (the request's
+ * lease_client), it is that window's own work; another window or device is still refused. */
+static void test_window_turn_then_engine_install(void) {
+    lease_owner_t win = owner(DEV_A, "k3x9q2l0m1lz8w");
+    lease_owner_t eng_old = owner(DEV_A, "install:1796357145-2");
+    lease_owner_t eng = owner(DEV_A, "k3x9q2l0m1lz8w");
+    lease_owner_t other_win = owner(DEV_A, "w9"), phone = owner(DEV_B, "w2");
+    lease_req_t turn = req("slot:install", 0), k[2];
+    lease_hit_t hit, warn[4];
+    uint64_t turn_id = 0, id = 0, id2 = 0;
+    int nw;
+    setup();
+    snprintf(eng_old.surface, sizeof eng_old.surface, "engine");
+    snprintf(eng_old.job, sizeof eng_old.job, "1796357145-2");
+    snprintf(eng.surface, sizeof eng.surface, "engine");
+    snprintf(eng.job, sizeof eng.job, "1796357145-2");
+    CHECK(leases_take(&turn, 1, &win, "Installing Game", 90, 0, &turn_id, &hit, warn, 4, &nw) == 1);
+    k[0] = req("slot:install", 0);
+    k[1] = req("title:FAKE99271", 0);
+    /* the old owner: refused by its own window's turn, the holder being this very device */
+    CHECK(leases_take(k, 2, &eng_old, "Installing FAKE99271", 90, 0, &id, &hit, warn, 4, &nw) == 0);
+    CHECK(!strcmp(hit.token, "install_busy") && !strcmp(hit.device_name, "Desktop") && hit.id == turn_id);
+    /* as the asking window: its own turn */
+    CHECK(leases_take(k, 2, &eng, "Installing FAKE99271", 90, 0, &id, &hit, warn, 4, &nw) == 1);
+    /* the window renews or takes its turn again while the install runs: still its own */
+    CHECK(leases_renew(turn_id, &win, 90) == 1);
+    CHECK(leases_check(&turn, 1, &win, &hit, warn, 4, &nw) == LEASE_OK);
+    /* anyone else still waits: another window of the same computer, another device */
+    CHECK(leases_take(&turn, 1, &other_win, "", 90, 0, &id2, &hit, warn, 4, &nw) == 0 &&
+          !strcmp(hit.token, "install_busy"));
+    CHECK(leases_take(&turn, 1, &phone, "", 90, 0, &id2, &hit, warn, 4, &nw) == 0 &&
+          !strcmp(hit.token, "install_busy"));
+}
+
 int main(void) {
     test_canon();
     test_overlap();
@@ -721,6 +758,7 @@ int main(void) {
     test_full();
     test_implicit();
     test_own_job();
+    test_window_turn_then_engine_install();
     test_waiting();
     test_json();
     test_guard();

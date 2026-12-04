@@ -1455,6 +1455,30 @@ pub struct InstallRequest {
     /// It used to be dropped unread, so a request that asked to stream gave the console the link.
     #[serde(default)]
     pub mode: Option<String>,
+    /// The asking window's own lease client (the app's mesh client id, which owns its "install"
+    /// turn lock on the console). The install's lease is taken as that client, so the helper sees
+    /// the window's turn and this install as one holder instead of refusing the install as busy
+    /// (#1080). None (MCP, the API, the engine queue): the install is its own client.
+    #[serde(default)]
+    pub lease_client: Option<String>,
+}
+
+/// The lease client an install holds the console's install slot as: the asking window's own
+/// (its "install" turn lock on the console is then this same install's), or the job itself.
+/// Only a short plain id is taken (the helper keeps 47 bytes of it).
+pub fn install_lease_client(asked: Option<&str>, job: &str) -> String {
+    match asked.map(str::trim) {
+        Some(c)
+            if !c.is_empty()
+                && c.len() <= 47
+                && c.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')
+                }) =>
+        {
+            c.to_string()
+        }
+        _ => format!("install:{job}"),
+    }
 }
 
 /// A link asked for in `stream` mode goes through this engine, whatever `options` says.
@@ -1985,7 +2009,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         );
         let owner = ps5upload_core::leases::Owner {
             surface: "engine".into(),
-            client: format!("install:{job}"),
+            client: install_lease_client(req.lease_client.as_deref(), &job),
             job: job.clone(),
         };
         match tokio::task::spawn_blocking(move || {
@@ -3904,6 +3928,53 @@ mod tests {
         );
     }
 
+    // ── #1080: the asking window's install turn is this install's own ──
+
+    /// The app takes its "install" turn lock on the console as its window (its mesh client id)
+    /// before it asks for the install; the install's lease taken as another client of the same
+    /// device was refused as "another install is running". The window's id is now the lease's
+    /// client, and anything else asking stays its own job.
+    #[test]
+    fn the_install_lease_is_held_as_the_asking_window() {
+        assert_eq!(
+            install_lease_client(Some("k3x9q2l0m1lz8w"), "7-1"),
+            "k3x9q2l0m1lz8w"
+        );
+        assert_eq!(
+            install_lease_client(Some("  w-1.a_b:c "), "7-1"),
+            "w-1.a_b:c"
+        );
+        assert_eq!(install_lease_client(None, "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some(""), "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some("a b"), "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some("x\"y"), "7-1"), "install:7-1");
+        assert_eq!(
+            install_lease_client(Some(&"w".repeat(48)), "7-1"),
+            "install:7-1"
+        );
+        assert_eq!(
+            install_lease_client(Some(&"w".repeat(47)), "7-1"),
+            "w".repeat(47)
+        );
+    }
+
+    #[test]
+    fn an_install_request_carries_the_window_as_its_lease_client() {
+        let req: InstallRequest = serde_json::from_value(serde_json::json!({
+            "ps5_addr": "192.0.2.1",
+            "source": {"host_file": "/tmp/x.pkg"},
+            "lease_client": "k3x9q2l0m1lz8w",
+        }))
+        .unwrap();
+        assert_eq!(req.lease_client.as_deref(), Some("k3x9q2l0m1lz8w"));
+        let old: InstallRequest = serde_json::from_value(serde_json::json!({
+            "ps5_addr": "192.0.2.1",
+            "source": {"host_file": "/tmp/x.pkg"},
+        }))
+        .unwrap();
+        assert_eq!(old.lease_client, None);
+    }
+
     // ── console-path installs learn their identity from the package header ──
 
     fn bare_req(source: Source) -> InstallRequest {
@@ -3916,6 +3987,7 @@ mod tests {
             category: None,
             options: InstallOptions::default(),
             mode: None,
+            lease_client: None,
         }
     }
 

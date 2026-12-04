@@ -3,6 +3,7 @@ import { displayPath, isRemotePath } from "../lib/remotePath";
 import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { askInstall } from "./installAsk";
+import { meshClientId } from "./mesh";
 import { declineDetails } from "../lib/installDecline";
 import { installBusyText } from "../lib/consoleLeases";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
@@ -2354,6 +2355,10 @@ async function runUnifiedInstallOnce(
     title_id: meta.titleId ?? null,
     package_app_ver: meta.packageAppVer ?? null,
     category: meta.category ?? null,
+    // The queue took this console's "install" turn as this window (takeMeshLock); the engine
+    // holds the install's lease as the same window, or the console refuses it as "another
+    // install is running" because of that very turn (#1080).
+    lease_client: meshClientId(),
     // The trial switch (Settings › This PS5, the target console's own) only lets the engine
     // consider its last resort; the engine's own guards decide whether it runs.
     options: { ...options, ...installPathFallbackOptionsFor(host) },
