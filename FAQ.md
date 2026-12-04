@@ -4069,6 +4069,14 @@ that PS5.
 
 ## Play Rooms: play with friends
 
+**Q: Internet rooms stopped working: "Can't reach the rooms list", or invites over the internet fail. Why?**
+Since 2026-12-04 the rooms server only serves PS5Upload 13.0.17 or newer (older versions don't say
+which app they are, so the server can't tell them apart from other programs and turns them away).
+**Update PS5Upload** on every device that hosts or joins: the desktop app, the phone app and the
+Docker image. Rooms on your home network (Playing nearby) don't use the server and keep working on
+any version. From 13.1.1 the Rooms list and Play Room show the server's status ("Rooms server:
+online", "unreachable", or "Update PS5Upload to use internet rooms").
+
 **Q: What is a Play Room?**
 Your PS5 game, opened to friends (13.0.0; it used to be called Play Together). You stream your PS5
 with Play, and friends join as Player 2, 3 and 4 from a phone, a computer, a TV or their own PS5,
