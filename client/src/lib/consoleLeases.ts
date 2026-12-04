@@ -177,6 +177,27 @@ export function deviceNameText(name: string, tr: LeaseTr): string {
   return leaseDeviceName({ device_name: name }, tr);
 }
 
+/** Who holds something, as the desktop and phone apps name them: "The PS5's own page" for
+ *  Minion, "This PS5" for the console's own work, "PS5Upload on <device>" for an app, engine,
+ *  queue, API or MCP on another device. */
+export function leaseHolderName(x: { surface?: string; device?: string; device_name?: string }, tr: LeaseTr): string {
+  const surface = (x.surface ?? "").trim();
+  if (surface === "minion") return tr("lease_who_page", {});
+  const name = (x.device_name ?? "").trim();
+  if (x.device === CONSOLE_DEVICE || (!x.device && name === CONSOLE_NAME_EN)) return tr("cw_lease_this_ps5", {});
+  if (!name || UNNAMED_EN.has(name)) return tr("lease_who_app_unnamed", {});
+  return tr("lease_who_app", { device: name });
+}
+
+/** Why an install was refused because someone else holds the console's installer or the game
+ *  (`install_busy`, `title_busy`), naming them in the user's words. */
+export function installBusyText(hit: LeaseHit, tr: LeaseTr): string {
+  const who = leaseHolderName(hit, tr);
+  const what = (hit.label ?? "").trim();
+  if (hit.token === "title_busy") return tr("pkg.reason.title_busy_by", { who });
+  return what ? tr("pkg.reason.busy_by_doing", { who, what }) : tr("pkg.reason.busy_by", { who });
+}
+
 /** The last part of a key's path ("path:/data/games/X/" -> "X"). */
 export function leaseKeyName(key: string): string {
   const i = key.indexOf(":");

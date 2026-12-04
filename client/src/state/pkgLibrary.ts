@@ -4,6 +4,7 @@ import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { askInstall } from "./installAsk";
 import { declineDetails } from "../lib/installDecline";
+import { installBusyText } from "../lib/consoleLeases";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -377,6 +378,10 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
       errMessage = reachFailText(st.reach);
     } else if (st.reason === "stalled" && st.stopped && st.stopped.total > 0) {
       errMessage = stoppedText(st.stopped);
+    } else if (st.reason === "busy" && st.held_by) {
+      // Someone else holds the console's installer (the lease table): name who, not just "another
+      // install".
+      errMessage = installBusyText(st.held_by, (k, v) => tx(k, v));
     } else if (st.patch_verdict === "regressed") {
       errMessage = trStatic("pkg.patch_regressed", PKG_PATCH_REGRESSED_HINT);
     } else if (st.patch_verdict === "did_not_apply") {
