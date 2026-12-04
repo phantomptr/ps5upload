@@ -138,6 +138,9 @@ sevenz-rust2 = { version = "0.23", default-features = false, features = ["compre
 tokio = { workspace = true, features = ["test-util"] }
 # Cuts an in-place edit at every journal step (image_edit_in_place.rs tests).
 ps5-dump-forge-patch = { path = "../ps5-dump-forge-patch", features = ["fault-injection"] }
+# The TypeScript types of the typed API bodies (api_types.rs): a test writes and checks
+# client/src/api/generated/. Test-only, so the engine binary does not carry it.
+ts-rs = "12.0.1"
 
 [[test]]
 name = "live_pkg_meta"

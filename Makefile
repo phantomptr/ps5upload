@@ -2196,6 +2196,17 @@ ava1-version-check:
 		fi; \
 	done; echo "ava1 $$want: crates.io pin matches the submodule"
 
+# Regenerates client/src/api/generated/ from the engine's typed API bodies (api_types.rs).
+# `make api-types ARGS=--check` only checks (the engine's tests check it too, in CI).
+.PHONY: api-types
+api-types:
+	@if [ "$(ARGS)" = "--check" ]; then \
+		cd engine && cargo test -q -p ps5upload-engine --lib api_types::ts_tests; \
+	else \
+		cd engine && PS5UPLOAD_WRITE_API_TYPES=1 cargo test -q -p ps5upload-engine --lib api_types::ts_tests \
+			&& echo "wrote client/src/api/generated/engine.ts"; \
+	fi
+
 # Regenerates ps5upload's AVA1 application codecs from protocol/ps5upload-ava1/app.toml.
 ava1-app-gen:
 	cargo run -q --manifest-path third_party/ava1/Cargo.toml -p ava1-gen -- --ext app \

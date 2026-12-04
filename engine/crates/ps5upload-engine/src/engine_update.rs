@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 
+use crate::api_types::{EngineUpdateCheck, FriendsPlaying};
+
 const MANIFEST_URL: &str =
     "https://github.com/phantomptr/ps5upload/releases/latest/download/latest.json";
 const CACHE_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// The last answer and when it was fetched.
-static CACHE: Mutex<Option<(Instant, serde_json::Value)>> = Mutex::new(None);
+/// The last answer and when it was fetched (`friends_playing` is filled in on each call).
+static CACHE: Mutex<Option<(Instant, EngineUpdateCheck)>> = Mutex::new(None);
 
 /// True when `latest` is a higher `major.minor.patch` than `current` (anything after a `-` or
 /// `+` is ignored; an unreadable version is never newer).
@@ -60,24 +62,24 @@ fn fetch_latest() -> Result<(String, String), String> {
 /// also says who plays through Play Together now (`friends_playing`: `[{console, friends}]`, empty
 /// when nobody is in), read fresh on each call, for the app to ask "Friends are playing on this
 /// PS5. Update anyway?" first.
-pub(crate) async fn check() -> Json<serde_json::Value> {
-    let Json(mut answer) = cached_check().await;
-    answer["friends_playing"] = friends_now();
+pub(crate) async fn check() -> Json<EngineUpdateCheck> {
+    let mut answer = cached_check().await;
+    answer.friends_playing = friends_now();
     Json(answer)
 }
 
 /// Who plays through Play Together now, on every console.
-fn friends_now() -> serde_json::Value {
+fn friends_now() -> Vec<FriendsPlaying> {
     crate::join::friends_playing_any()
         .into_iter()
-        .map(|(console, friends)| serde_json::json!({ "console": console, "friends": friends }))
+        .map(|(console, friends)| FriendsPlaying { console, friends })
         .collect()
 }
 
-async fn cached_check() -> Json<serde_json::Value> {
+async fn cached_check() -> EngineUpdateCheck {
     if let Some((at, v)) = CACHE.lock().ok().and_then(|g| g.clone()) {
         if at.elapsed() < CACHE_FOR {
-            return Json(v);
+            return v;
         }
     }
     let current = env!("CARGO_PKG_VERSION");
@@ -85,24 +87,32 @@ async fn cached_check() -> Json<serde_json::Value> {
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     let body = match fetched {
-        Ok((latest, notes)) => serde_json::json!({
-            "current": current,
-            "latest": latest,
-            "available": is_newer(current, &latest),
-            "notes": notes,
-            "docker": in_container(),
-        }),
+        Ok((latest, notes)) => EngineUpdateCheck {
+            available: is_newer(current, &latest),
+            current: current.to_string(),
+            docker: in_container(),
+            error: None,
+            friends_playing: Vec::new(),
+            latest: Some(latest),
+            notes: Some(notes),
+        },
         // Not cached: the next page load tries again.
         Err(e) => {
-            return Json(serde_json::json!({
-                "current": current, "available": false, "docker": in_container(), "error": e,
-            }))
+            return EngineUpdateCheck {
+                available: false,
+                current: current.to_string(),
+                docker: in_container(),
+                error: Some(e),
+                friends_playing: Vec::new(),
+                latest: None,
+                notes: None,
+            }
         }
     };
     if let Ok(mut g) = CACHE.lock() {
         *g = Some((Instant::now(), body.clone()));
     }
-    Json(body)
+    body
 }
 
 #[cfg(test)]
@@ -113,18 +123,14 @@ mod tests {
     fn the_check_names_friends_playing() {
         let console = "10.0.94.1";
         crate::join::test_party_with_guest(console, "Lee");
-        let v = super::friends_now();
+        let v = serde_json::to_value(super::friends_now()).unwrap();
         assert!(v
             .as_array()
             .unwrap()
             .iter()
             .any(|e| e["console"] == console && e["friends"] == serde_json::json!(["Lee"])));
         crate::join::test_close_party(console);
-        assert!(!super::friends_now()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["console"] == console));
+        assert!(!super::friends_now().iter().any(|e| e.console == console));
     }
 
     #[test]
