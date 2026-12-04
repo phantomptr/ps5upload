@@ -35,6 +35,19 @@ describe("picture in picture Keep on top", () => {
   });
 });
 
+describe("picture in picture Keep the picture's shape", () => {
+  it("is on by default and in settings saved before it existed", () => {
+    expect(DEFAULT_RP_PREFS.pipKeepShape).toBe(true);
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ rumble: false }));
+    expect(loadRpPrefs().pipKeepShape).toBe(true);
+  });
+
+  it("stays off once turned off", () => {
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ pipKeepShape: false }));
+    expect(loadRpPrefs().pipKeepShape).toBe(false);
+  });
+});
+
 describe("loadRpPrefs", () => {
   const stored = (v: unknown) => vi.spyOn(storage, "safeGetItem").mockReturnValue(v === null ? null : JSON.stringify(v));
 

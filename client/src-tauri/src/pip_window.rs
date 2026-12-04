@@ -29,7 +29,7 @@ static ON_TOP: AtomicBool = AtomicBool::new(true);
 
 /// Whether a window label is one of the picture-in-picture windows.
 #[cfg(desktop)]
-fn is_pip(label: &str) -> bool {
+pub(crate) fn is_pip(label: &str) -> bool {
     label.starts_with(PIP_PREFIX)
 }
 
@@ -52,6 +52,17 @@ pub fn pip_set_on_top<R: Runtime>(app: AppHandle<R>, on: bool) {
 #[cfg(mobile)]
 #[tauri::command]
 pub fn pip_set_on_top(_on: bool) {}
+
+/// Keep the picture's shape on or off, and the stream's shape (width / height): see pip_place.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn pip_set_shape<R: Runtime>(app: AppHandle<R>, keep: bool, shape: f64) {
+    crate::pip_place::set_shape(&app, keep, shape);
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn pip_set_shape(_keep: bool, _shape: f64) {}
 
 /// Create the main window from its tauri.conf.json entry (the one Tauri would have created).
 pub fn build_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -111,6 +122,14 @@ fn open_popup<R: Runtime>(
         return NewWindowResponse::Deny;
     }
     let label = format!("{PIP_PREFIX}{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    // Where the last one was left on these monitors (pip_place): built hidden, moved there,
+    // then shown, so it never jumps. Otherwise the page's size at the system's place.
+    let saved =
+        crate::crash_hook::optional("reading the picture-in-picture window's place", || {
+            crate::pip_place::saved_place(app)
+        })
+        .flatten();
+    crate::pip_place::opened();
     let built = tauri::WebviewWindowBuilder::new(
         app,
         label,
@@ -122,13 +141,19 @@ fn open_popup<R: Runtime>(
     .title("Remote Play")
     .always_on_top(ON_TOP.load(Ordering::SeqCst))
     .resizable(true)
-    .min_inner_size(240.0, 135.0)
+    .min_inner_size(crate::pip_place::MIN_SIZE.0, crate::pip_place::MIN_SIZE.1)
+    .visible(saved.is_none())
     .on_document_title_changed(|w, title| {
         let _ = w.set_title(&title);
     })
     .build();
     match built {
-        Ok(window) => NewWindowResponse::Create { window },
+        Ok(window) => {
+            if let Some(p) = saved {
+                crate::pip_place::show_at(&window, &p);
+            }
+            NewWindowResponse::Create { window }
+        }
         Err(e) => {
             eprintln!("[tauri] picture in picture window failed: {e}");
             NewWindowResponse::Deny
