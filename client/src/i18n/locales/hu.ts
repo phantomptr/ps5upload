@@ -11171,6 +11171,18 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "cw_lib_fmt_archive": "Archívum",
 "cw_queue_extracting": "Kibontás",
 "cw_queue_kind_extract": "Kibontás",
+"hub_status_checking": "Szobaszerver: ellenőrzés…",
+"hub_status_online": "Szobaszerver: elérhető",
+"hub_status_online_ms": "Szobaszerver: elérhető · {ms} ms",
+"hub_status_unreachable": "A szobaszerver nem érhető el",
+"hub_status_update": "Frissítsd a PS5Uploadot az internetes szobák használatához",
+"hub_status_why_online": "A szobák, az internetes meghívók és a telefonos linkek elérik a szobaszervert.",
+"hub_status_why_update": "A szobaszerver már nem fogadja ezt a verziót. Frissítsd a PS5Uploadot, hogy újra használhasd az internetes szobákat és meghívókat. A Wi-Fi-s meghívók továbbra is működnek.",
+"hub_status_why_internet": "Úgy tűnik, nincs internet: a weboldalunk sem válaszol.",
+"hub_status_why_server": "Az internet működik, de a szobaszerver most nem válaszol. Próbáld újra néhány perc múlva.",
+"hub_status_why_unknown": "A szobaszerver nem válaszol. Ellenőrizd az internetkapcsolatot, majd próbáld újra.",
+"hub_status_checked": "Ellenőrizve: {time}",
+"hub_status_aria": "A szobaszerver állapota",
 };
 
 export default hu;

@@ -10833,6 +10833,18 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "cw_lib_fmt_archive": "Archivo comprimido",
 "cw_queue_extracting": "Extrayendo",
 "cw_queue_kind_extract": "Extraer",
+"hub_status_checking": "Servidor de salas: comprobando…",
+"hub_status_online": "Servidor de salas: en línea",
+"hub_status_online_ms": "Servidor de salas: en línea · {ms} ms",
+"hub_status_unreachable": "Servidor de salas inaccesible",
+"hub_status_update": "Actualiza PS5Upload para usar las salas por internet",
+"hub_status_why_online": "Las salas, las invitaciones por internet y los enlaces del móvil llegan al servidor de salas.",
+"hub_status_why_update": "El servidor de salas ya no acepta esta versión. Actualiza PS5Upload para volver a usar las salas y las invitaciones por internet. Las invitaciones por Wi-Fi siguen funcionando.",
+"hub_status_why_internet": "Parece que no tienes internet: nuestra web tampoco responde.",
+"hub_status_why_server": "Tu internet funciona, pero el servidor de salas no responde ahora mismo. Vuelve a intentarlo en unos minutos.",
+"hub_status_why_unknown": "El servidor de salas no responde. Comprueba tu internet y vuelve a intentarlo.",
+"hub_status_checked": "Comprobado a las {time}",
+"hub_status_aria": "Estado del servidor de salas",
 };
 
 export default es;

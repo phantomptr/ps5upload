@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Rooms: see whether the rooms server is working.** The Rooms list (in the app, the web UI and the website's Rooms page), Play Together's invite and PS5Upload Play's Join screen now show a small line: **Rooms server: online · 42 ms**, **Rooms server unreachable**, or **Update PS5Upload to use internet rooms** when the server no longer accepts your version. Tap it for what it means (your internet or the server, when the app can tell) and **Try again**. Not tested on a PS5 yet.
 - **Play: picture in picture can stop staying on top.** In the desktop app, the small picture-in-picture window now has a pin button next to its sound and Back buttons: tap it to let other windows go over the picture, tap again to keep it on top. On by default, as before, and the app remembers your choice. A browser's or Android's picture in picture always stays on top, so the button isn't there. Not tested on Windows yet.
 - **Install: "another install is running" says who.** When an install is refused because something else is installing on the PS5, the message now names it, for example "The PS5's own page is using this PS5's installer (Installing Astro Bot)" or "PS5Upload on Office PC is installing on this PS5". Not tested on a PS5 yet.
 - **Accounts: the sign-in section no longer shows another console's or user's state.** Switching console or user quickly could leave the PlayStation Network sign-in section showing the answer of the one picked before; only the newest answer is shown now.

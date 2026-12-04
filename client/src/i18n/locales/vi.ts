@@ -10881,6 +10881,18 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "cw_lib_fmt_archive": "Tệp nén",
 "cw_queue_extracting": "Đang giải nén",
 "cw_queue_kind_extract": "Giải nén",
+"hub_status_checking": "Máy chủ phòng: đang kiểm tra…",
+"hub_status_online": "Máy chủ phòng: trực tuyến",
+"hub_status_online_ms": "Máy chủ phòng: trực tuyến · {ms} ms",
+"hub_status_unreachable": "Không kết nối được máy chủ phòng",
+"hub_status_update": "Hãy cập nhật PS5Upload để dùng phòng qua internet",
+"hub_status_why_online": "Phòng, lời mời qua internet và liên kết điện thoại đều đến được máy chủ phòng.",
+"hub_status_why_update": "Máy chủ phòng không còn nhận phiên bản này. Hãy cập nhật PS5Upload để dùng lại phòng và lời mời qua internet. Lời mời qua Wi-Fi vẫn hoạt động.",
+"hub_status_why_internet": "Có vẻ internet của bạn đang mất: trang web của chúng tôi cũng không phản hồi.",
+"hub_status_why_server": "Internet của bạn vẫn hoạt động, nhưng máy chủ phòng hiện không phản hồi. Hãy thử lại sau vài phút.",
+"hub_status_why_unknown": "Máy chủ phòng không phản hồi. Hãy kiểm tra internet rồi thử lại.",
+"hub_status_checked": "Đã kiểm tra lúc {time}",
+"hub_status_aria": "Trạng thái máy chủ phòng",
 };
 
 export default vi;

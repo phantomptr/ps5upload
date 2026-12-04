@@ -10895,6 +10895,18 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "cw_lib_fmt_archive": "Archive",
 "cw_queue_extracting": "Extraction",
 "cw_queue_kind_extract": "Extraire",
+"hub_status_checking": "Serveur des salons : vérification…",
+"hub_status_online": "Serveur des salons : en ligne",
+"hub_status_online_ms": "Serveur des salons : en ligne · {ms} ms",
+"hub_status_unreachable": "Serveur des salons injoignable",
+"hub_status_update": "Mettez à jour PS5Upload pour utiliser les salons sur internet",
+"hub_status_why_online": "Les salons, les invitations par internet et les liens pour téléphone atteignent le serveur des salons.",
+"hub_status_why_update": "Le serveur des salons n'accepte plus cette version. Mettez à jour PS5Upload pour utiliser de nouveau les salons et les invitations par internet. Les invitations en Wi-Fi fonctionnent toujours.",
+"hub_status_why_internet": "Votre connexion internet semble coupée : notre site ne répond pas non plus.",
+"hub_status_why_server": "Votre internet fonctionne, mais le serveur des salons ne répond pas pour le moment. Réessayez dans quelques minutes.",
+"hub_status_why_unknown": "Le serveur des salons ne répond pas. Vérifiez votre connexion internet, puis réessayez.",
+"hub_status_checked": "Vérifié à {time}",
+"hub_status_aria": "État du serveur des salons",
 };
 
 export default fr;

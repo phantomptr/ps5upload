@@ -10898,6 +10898,18 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "cw_lib_fmt_archive": "アーカイブ",
 "cw_queue_extracting": "展開中",
 "cw_queue_kind_extract": "展開",
+"hub_status_checking": "ルームサーバー: 確認中…",
+"hub_status_online": "ルームサーバー: オンライン",
+"hub_status_online_ms": "ルームサーバー: オンライン · {ms} ms",
+"hub_status_unreachable": "ルームサーバーに接続できません",
+"hub_status_update": "インターネットのルームを使うには PS5Upload を更新してください",
+"hub_status_why_online": "ルーム、インターネット招待、スマホ用リンクはルームサーバーに届いています。",
+"hub_status_why_update": "ルームサーバーはこのバージョンを受け付けなくなりました。インターネットのルームと招待を再び使うには PS5Upload を更新してください。Wi-Fi の招待は引き続き使えます。",
+"hub_status_why_internet": "インターネットに接続されていないようです。こちらのウェブサイトも応答しません。",
+"hub_status_why_server": "インターネットは使えますが、ルームサーバーが今は応答していません。数分後にもう一度お試しください。",
+"hub_status_why_unknown": "ルームサーバーが応答しません。インターネット接続を確認してから、もう一度お試しください。",
+"hub_status_checked": "{time} に確認",
+"hub_status_aria": "ルームサーバーの状態",
 };
 
 export default ja;

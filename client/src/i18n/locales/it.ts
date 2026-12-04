@@ -10833,6 +10833,18 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "cw_lib_fmt_archive": "Archivio",
 "cw_queue_extracting": "Estrazione",
 "cw_queue_kind_extract": "Estrai",
+"hub_status_checking": "Server delle stanze: verifica…",
+"hub_status_online": "Server delle stanze: online",
+"hub_status_online_ms": "Server delle stanze: online · {ms} ms",
+"hub_status_unreachable": "Server delle stanze non raggiungibile",
+"hub_status_update": "Aggiorna PS5Upload per usare le stanze su internet",
+"hub_status_why_online": "Stanze, inviti via internet e link per il telefono raggiungono il server delle stanze.",
+"hub_status_why_update": "Il server delle stanze non accetta più questa versione. Aggiorna PS5Upload per usare di nuovo stanze e inviti via internet. Gli inviti in Wi-Fi funzionano ancora.",
+"hub_status_why_internet": "Sembra che la connessione internet non funzioni: nemmeno il nostro sito risponde.",
+"hub_status_why_server": "Internet funziona, ma il server delle stanze al momento non risponde. Riprova tra qualche minuto.",
+"hub_status_why_unknown": "Il server delle stanze non risponde. Controlla la connessione internet e riprova.",
+"hub_status_checked": "Verificato alle {time}",
+"hub_status_aria": "Stato del server delle stanze",
 };
 
 export default it;

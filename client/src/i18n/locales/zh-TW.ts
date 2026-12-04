@@ -10844,6 +10844,18 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "cw_lib_fmt_archive": "封存檔",
 "cw_queue_extracting": "正在解壓縮",
 "cw_queue_kind_extract": "解壓縮",
+"hub_status_checking": "房間伺服器：正在檢查…",
+"hub_status_online": "房間伺服器：線上",
+"hub_status_online_ms": "房間伺服器：線上 · {ms} 毫秒",
+"hub_status_unreachable": "無法連線到房間伺服器",
+"hub_status_update": "請更新 PS5Upload 以使用網際網路房間",
+"hub_status_why_online": "房間、網際網路邀請和手機連結都能連到房間伺服器。",
+"hub_status_why_update": "房間伺服器已不再接受此版本。請更新 PS5Upload 以重新使用網際網路房間和邀請。Wi-Fi 邀請仍可使用。",
+"hub_status_why_internet": "你的網路似乎斷線了：我們的網站也沒有回應。",
+"hub_status_why_server": "你的網路正常，但房間伺服器目前沒有回應。請過幾分鐘再試。",
+"hub_status_why_unknown": "房間伺服器沒有回應。請檢查網路後再試一次。",
+"hub_status_checked": "檢查於 {time}",
+"hub_status_aria": "房間伺服器狀態",
 };
 
 export default zh_TW;

@@ -10879,6 +10879,18 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "cw_lib_fmt_archive": "আর্কাইভ",
 "cw_queue_extracting": "এক্সট্র্যাক্ট হচ্ছে",
 "cw_queue_kind_extract": "এক্সট্র্যাক্ট",
+"hub_status_checking": "রুম সার্ভার: যাচাই করা হচ্ছে…",
+"hub_status_online": "রুম সার্ভার: অনলাইন",
+"hub_status_online_ms": "রুম সার্ভার: অনলাইন · {ms} ms",
+"hub_status_unreachable": "রুম সার্ভারে পৌঁছানো যাচ্ছে না",
+"hub_status_update": "ইন্টারনেট রুম ব্যবহার করতে PS5Upload আপডেট করুন",
+"hub_status_why_online": "রুম, ইন্টারনেট আমন্ত্রণ আর ফোনের লিংক রুম সার্ভারে পৌঁছাচ্ছে।",
+"hub_status_why_update": "রুম সার্ভার আর এই সংস্করণ গ্রহণ করে না। ইন্টারনেট রুম ও আমন্ত্রণ আবার ব্যবহার করতে PS5Upload আপডেট করুন। Wi-Fi আমন্ত্রণ এখনও কাজ করে।",
+"hub_status_why_internet": "মনে হচ্ছে আপনার ইন্টারনেট বন্ধ: আমাদের ওয়েবসাইটও সাড়া দিচ্ছে না।",
+"hub_status_why_server": "আপনার ইন্টারনেট চলছে, কিন্তু রুম সার্ভার এখন সাড়া দিচ্ছে না। কয়েক মিনিট পরে আবার চেষ্টা করুন।",
+"hub_status_why_unknown": "রুম সার্ভার সাড়া দিচ্ছে না। ইন্টারনেট পরীক্ষা করে আবার চেষ্টা করুন।",
+"hub_status_checked": "{time}-এ যাচাই করা হয়েছে",
+"hub_status_aria": "রুম সার্ভারের অবস্থা",
 };
 
 export default bn;

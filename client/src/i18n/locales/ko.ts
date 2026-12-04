@@ -10896,6 +10896,18 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "cw_lib_fmt_archive": "압축 파일",
 "cw_queue_extracting": "압축 푸는 중",
 "cw_queue_kind_extract": "압축 풀기",
+"hub_status_checking": "룸 서버: 확인 중…",
+"hub_status_online": "룸 서버: 온라인",
+"hub_status_online_ms": "룸 서버: 온라인 · {ms} ms",
+"hub_status_unreachable": "룸 서버에 연결할 수 없음",
+"hub_status_update": "인터넷 룸을 사용하려면 PS5Upload를 업데이트하세요",
+"hub_status_why_online": "룸, 인터넷 초대, 휴대폰 링크가 룸 서버에 연결됩니다.",
+"hub_status_why_update": "룸 서버가 더 이상 이 버전을 받지 않습니다. 인터넷 룸과 초대를 다시 사용하려면 PS5Upload를 업데이트하세요. Wi-Fi 초대는 계속 작동합니다.",
+"hub_status_why_internet": "인터넷이 끊긴 것 같습니다. 저희 웹사이트도 응답하지 않습니다.",
+"hub_status_why_server": "인터넷은 되지만 룸 서버가 지금 응답하지 않습니다. 몇 분 뒤에 다시 시도하세요.",
+"hub_status_why_unknown": "룸 서버가 응답하지 않습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.",
+"hub_status_checked": "{time}에 확인함",
+"hub_status_aria": "룸 서버 상태",
 };
 
 export default ko;

@@ -113,6 +113,71 @@ pub(crate) struct ArtworkCacheCleared {
 
 // ── Errors ──────────────────────────────────────────────────────────────────────────────────────
 
+// ── GET /api/join/hub-status ────────────────────────────────────────────────────────────────────
+
+/// `GET /api/join/hub-status`: whether the rooms server (the hub in Settings › Play Together)
+/// answers and takes this engine (hub_status.rs).
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct HubStatus {
+    /// Whose side an `unreachable` is on, when the engine could tell.
+    pub cause: Option<HubCause>,
+    /// When this was learnt (Unix ms).
+    pub checked_at: u64,
+    /// A few plain characters for a bug report: `update_app`, `http 503`, the connect error.
+    pub detail: Option<String>,
+    /// The round trip of the probe's last ask (only when `online` and probed).
+    pub ms: Option<u32>,
+    pub state: HubState,
+    /// The hub's address (`wss://…/ws`).
+    pub url: String,
+    /// Learnt by the probe, or by a live connection to the hub (an invite, the Rooms list).
+    pub via: HubVia,
+}
+
+/// The rooms server's state. Stable values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HubState {
+    /// It answers and takes this engine.
+    Online,
+    /// No answer, or a broken one (DNS, refused, TLS, timeout, 5xx).
+    Unreachable,
+    /// It refuses this engine as too old or unknown: update PS5Upload.
+    Update,
+}
+
+impl HubState {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            HubState::Online => "online",
+            HubState::Unreachable => "unreachable",
+            HubState::Update => "update",
+        }
+    }
+}
+
+/// Whose side an `unreachable` is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HubCause {
+    /// Our website does not answer either: this computer is offline.
+    Internet,
+    /// The website answers and the hub does not, or the hub answered with an error.
+    Server,
+}
+
+/// Where a [`HubStatus`] was learnt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HubVia {
+    Probe,
+    Live,
+}
+
 /// What kind of failure an error body is, for a client to word without reading the text.
 ///
 /// Stable: a value is never renamed or reused; a new kind is a new value, and a client that does
@@ -412,6 +477,10 @@ mod ts_tests {
             ArtworkCacheCleared::decl(cfg),
             ApiError::decl(cfg),
             ApiErrorCode::decl(cfg),
+            HubStatus::decl(cfg),
+            HubState::decl(cfg),
+            HubCause::decl(cfg),
+            HubVia::decl(cfg),
         ]
     }
 

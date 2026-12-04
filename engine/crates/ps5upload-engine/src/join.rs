@@ -6676,7 +6676,7 @@ pub(crate) fn host_only(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Opt
     guard(peer, headers)
 }
 
-fn guard(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
+pub(crate) fn guard(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
     (!host_allowed(
         peer.ip(),
         headers,
@@ -7915,6 +7915,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         )
         .route("/api/join/preview", get(preview))
         .route("/api/join/rooms", get(rooms_proxy))
+        .route("/api/join/hub-status", get(crate::hub_status::route))
         .route("/api/join/rooms/status", get(rooms_status_proxy))
         .route("/api/join/rooms/art", get(rooms_art_proxy))
         .route("/api/join/rooms/{id}/preview", get(rooms_preview_proxy))

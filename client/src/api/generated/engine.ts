@@ -72,3 +72,35 @@ detail?: string,
 error: string, };
 
 export type ApiErrorCode = "payload_rejected" | "helper_not_ava1" | "not_paired" | "console_rest_mode" | "ava1_unreachable";
+
+export type HubStatus = { 
+/**
+ * Whose side an `unreachable` is on, when the engine could tell.
+ */
+cause: HubCause | null, 
+/**
+ * When this was learnt (Unix ms).
+ */
+checked_at: number, 
+/**
+ * A few plain characters for a bug report: `update_app`, `http 503`, the connect error.
+ */
+detail: string | null, 
+/**
+ * The round trip of the probe's last ask (only when `online` and probed).
+ */
+ms: number | null, state: HubState, 
+/**
+ * The hub's address (`wss://…/ws`).
+ */
+url: string, 
+/**
+ * Learnt by the probe, or by a live connection to the hub (an invite, the Rooms list).
+ */
+via: HubVia, };
+
+export type HubState = "online" | "unreachable" | "update";
+
+export type HubCause = "internet" | "server";
+
+export type HubVia = "probe" | "live";

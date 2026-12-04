@@ -11157,6 +11157,18 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "cw_lib_fmt_archive": "آرشیو",
 "cw_queue_extracting": "در حال استخراج",
 "cw_queue_kind_extract": "استخراج",
+"hub_status_checking": "سرور اتاق‌ها: در حال بررسی…",
+"hub_status_online": "سرور اتاق‌ها: آنلاین",
+"hub_status_online_ms": "سرور اتاق‌ها: آنلاین · {ms} میلی‌ثانیه",
+"hub_status_unreachable": "سرور اتاق‌ها در دسترس نیست",
+"hub_status_update": "برای استفاده از اتاق‌های اینترنتی، PS5Upload را به‌روز کنید",
+"hub_status_why_online": "اتاق‌ها، دعوت‌های اینترنتی و پیوندهای گوشی به سرور اتاق‌ها می‌رسند.",
+"hub_status_why_update": "سرور اتاق‌ها دیگر این نسخه را نمی‌پذیرد. برای استفادهٔ دوباره از اتاق‌ها و دعوت‌های اینترنتی، PS5Upload را به‌روز کنید. دعوت‌های Wi-Fi همچنان کار می‌کنند.",
+"hub_status_why_internet": "به نظر می‌رسد اینترنت شما قطع است: وب‌سایت ما هم پاسخ نمی‌دهد.",
+"hub_status_why_server": "اینترنت شما کار می‌کند، اما سرور اتاق‌ها اکنون پاسخ نمی‌دهد. چند دقیقهٔ دیگر دوباره امتحان کنید.",
+"hub_status_why_unknown": "سرور اتاق‌ها پاسخ نمی‌دهد. اینترنت خود را بررسی کنید و دوباره امتحان کنید.",
+"hub_status_checked": "بررسی‌شده در {time}",
+"hub_status_aria": "وضعیت سرور اتاق‌ها",
 };
 
 export default fa;

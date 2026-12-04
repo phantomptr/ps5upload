@@ -10879,6 +10879,18 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "cw_lib_fmt_archive": "أرشيف",
 "cw_queue_extracting": "جارٍ الاستخراج",
 "cw_queue_kind_extract": "استخراج",
+"hub_status_checking": "خادم الغرف: جارٍ التحقق…",
+"hub_status_online": "خادم الغرف: متصل",
+"hub_status_online_ms": "خادم الغرف: متصل · {ms} مللي ثانية",
+"hub_status_unreachable": "تعذّر الوصول إلى خادم الغرف",
+"hub_status_update": "حدّث PS5Upload لاستخدام غرف الإنترنت",
+"hub_status_why_online": "تصل الغرف ودعوات الإنترنت وروابط الهاتف إلى خادم الغرف.",
+"hub_status_why_update": "لم يعد خادم الغرف يقبل هذا الإصدار. حدّث PS5Upload لتستخدم غرف الإنترنت والدعوات من جديد. دعوات Wi-Fi ما زالت تعمل.",
+"hub_status_why_internet": "يبدو أن الإنترنت لديك منقطع: موقعنا لا يستجيب أيضًا.",
+"hub_status_why_server": "الإنترنت لديك يعمل، لكن خادم الغرف لا يستجيب الآن. حاول مجددًا بعد بضع دقائق.",
+"hub_status_why_unknown": "خادم الغرف لا يستجيب. تحقّق من اتصالك بالإنترنت ثم حاول مجددًا.",
+"hub_status_checked": "تم التحقق في {time}",
+"hub_status_aria": "حالة خادم الغرف",
 };
 
 export default ar;
