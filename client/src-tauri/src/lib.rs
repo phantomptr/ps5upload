@@ -782,6 +782,8 @@ pub fn run() {
             // Android: the APK into the app cache with progress, for the system installer.
             commands::update_download_apk,
             tray::tray_configure,
+            // Play's picture in picture: Keep on top on or off (no-op on phones).
+            pip_window::pip_set_on_top,
             // Linux: Safe graphics mode (WebKitGTK's rescues), read at the next launch.
             linux_gpu::linux_graphics_get,
             linux_gpu::linux_graphics_safe_mode_set,
