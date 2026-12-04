@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.0
 
 - **Play Together: a friend whose controller the PS5 won't take is told so (#1079).** On some PS5s (one on firmware 4.03 in the report) the console accepted a friend's controller but refused everything pressed on it, so pressing PS did nothing on the TV. The app then took a later ✕ as the friend picking a user and turned PS off for them. Now nothing counts as a pick until the PS5 has taken some of their input, PS keeps working for them, and when the PS5 keeps refusing their controller both your page and theirs say so instead of "Your controller is ready". The top bar on a friend's page no longer runs under the ping and chat buttons at the top right. Extra controllers on firmware 4.03 still don't work; not tested on a PS5 with that firmware.
 - **Accounts › Remote Play: the account ID's two spellings are labelled plainly.** The base64 ID and the same ID as a decimal number now read **Base64** and **Number**, each with its copy button, and a wrong account ID's message asks for the hex, base64 or decimal form.
