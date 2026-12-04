@@ -1,0 +1,17 @@
+{
+  "about": "The same game in two archives and nothing else. With no package or folder to compare them with, neither is too small: two copies.",
+  "files": [
+    { "path": "Bloodborne CUSA00900.zip", "size": 3000000 },
+    { "path": "Backup/Bloodborne CUSA00900.7z", "size": 2900000 }
+  ],
+  "items": [
+    { "path": "Bloodborne CUSA00900.zip", "kind": "archive", "type": null, "title_id": "", "version": "" },
+    { "path": "Backup/Bloodborne CUSA00900.7z", "kind": "archive", "type": null, "title_id": "", "version": "" }
+  ],
+  "games": [
+    { "id": "CUSA00900", "copies": 2, "duplicate": true, "parts": [
+      "Bloodborne CUSA00900.zip",
+      "Backup/Bloodborne CUSA00900.7z"
+    ] }
+  ]
+}

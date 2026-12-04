@@ -3,9 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DS4_ADAPTER_PID,
   Follower,
+  PAD_TOUCH_QUIET_MS,
+  applyNativePadTouch,
+  fingersFromNative,
   installPadTouchReceiver,
   applyPadTouchForTest,
   padTouchState,
+  padTouchpadBusy,
   parseDs4Report,
   parseDualSenseReport,
   parseTouchReport,
@@ -158,6 +162,64 @@ describe("the touchpad state", () => {
     expect(padTouchState().click).toBe(false);
     expect(sent).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
+  });
+
+  it("maps the Android app's fingers to the DualSense's grid with their ids", () => {
+    expect(fingersFromNative([{ id: 3, x: 0, y: 0 }])).toEqual([{ id: 3, x: 0, y: 0 }, null]);
+    const three = [
+      { id: 0, x: 1, y: 1 },
+      { id: 1, x: 0.5, y: 0.5 },
+      { id: 2, x: 0.2, y: 0.2 },
+    ];
+    expect(fingersFromNative(three)).toEqual([
+      { id: 0, x: 1919, y: 1079 },
+      { id: 1, x: 960, y: 540 },
+    ]);
+    // Out of range and junk are held to the pad.
+    expect(fingersFromNative([{ id: 4, x: -1, y: 2 }])).toEqual([{ id: 4, x: 0, y: 1079 }, null]);
+    expect(fingersFromNative([{ id: 5, x: Number.NaN, y: 0.5 }])).toEqual([{ id: 5, x: 0, y: 540 }, null]);
+    expect(fingersFromNative(undefined)).toEqual([null, null]);
+    expect(fingersFromNative([])).toEqual([null, null]);
+  });
+
+  it("takes the Android app's fingers as the touchpad, following the first finger", () => {
+    const sent = vi.fn();
+    setPadTouchpad(false, sent);
+    applyNativePadTouch({ fingers: [{ id: 7, x: 0.5, y: 0.5 }] }, 1000);
+    expect(padTouchState()).toEqual({ touch: touchFromRaw([960, 540]), click: false });
+    expect(padTouchState().touch).toEqual([960, 471]);
+    // A second finger does not move the point; the first one does.
+    applyNativePadTouch({ fingers: [{ id: 7, x: 1, y: 1 }, { id: 8, x: 0, y: 0 }] }, 1010);
+    expect(padTouchState().touch).toEqual([1919, 941]);
+    // The press keeps the finger, and the finger keeps the press.
+    applyNativePadTouch({ click: true }, 1020);
+    expect(padTouchState()).toEqual({ touch: [1919, 941], click: true });
+    applyNativePadTouch({ fingers: [{ id: 7, x: 0, y: 0 }] }, 1030);
+    expect(padTouchState()).toEqual({ touch: [0, 0], click: true });
+    applyNativePadTouch({ click: false }, 1040);
+    // The followed finger lifts while another stays: a lift first, then the other one.
+    applyNativePadTouch({ fingers: [{ id: 8, x: 0, y: 0 }] }, 1050);
+    expect(padTouchState().touch).toBeNull();
+    applyNativePadTouch({ fingers: [{ id: 8, x: 0.4, y: 0 }] }, 1060);
+    expect(padTouchState().touch).toBeNull();
+    applyNativePadTouch({ fingers: [{ id: 8, x: 0.5, y: 0 }] }, 1070);
+    expect(padTouchState().touch).toEqual([960, 0]);
+    applyNativePadTouch({ fingers: [] }, 1080);
+    expect(padTouchState()).toEqual({ touch: null, click: false });
+    expect(sent).toHaveBeenCalled();
+  });
+
+  it("calls the Android app's touchpad busy while it is used and a moment after", () => {
+    expect(padTouchpadBusy(0)).toBe(false);
+    applyNativePadTouch({ fingers: [{ id: 0, x: 0.1, y: 0.1 }] }, 1000);
+    expect(padTouchpadBusy(1000 + 10 * PAD_TOUCH_QUIET_MS)).toBe(true); // a finger is down
+    applyNativePadTouch({ fingers: [] }, 2000);
+    expect(padTouchpadBusy(2000 + PAD_TOUCH_QUIET_MS - 1)).toBe(true);
+    expect(padTouchpadBusy(2000 + PAD_TOUCH_QUIET_MS)).toBe(false);
+    applyNativePadTouch({ click: true }, 3000);
+    expect(padTouchpadBusy(3000 + 10 * PAD_TOUCH_QUIET_MS)).toBe(true); // held
+    applyNativePadTouch({ click: false }, 4000);
+    expect(padTouchpadBusy(4000 + PAD_TOUCH_QUIET_MS)).toBe(false);
   });
 
   it("offers WebHID only in a browser that has it", () => {

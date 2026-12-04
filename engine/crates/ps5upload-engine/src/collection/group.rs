@@ -12,10 +12,21 @@ use super::{Game, Location, Summary};
 /// 1.0.301 beside the game's 1.0.300), never a spare copy to remove (#1093). A copy that names
 /// no version joins the largest version of its content ID, and one that names no content ID
 /// (an archive) joins the largest set: a missed duplicate costs more than a spurious one.
+/// An archive far smaller than the game's other copies (a 5 MB zip of add-ons beside a 200 GB
+/// package) is not the game, so it is no copy at all (#1093): see [`archive_too_small`].
 pub fn copy_sets(locations: &[Location]) -> Vec<Vec<&Location>> {
     let mut known: BTreeMap<String, Vec<&Location>> = BTreeMap::new();
     let mut unknown: Vec<&Location> = Vec::new();
-    for l in locations.iter().filter(|l| l.is_copy()) {
+    let biggest = locations
+        .iter()
+        .filter(|l| l.is_copy() && !is_archive(l))
+        .map(|l| l.size_bytes)
+        .max()
+        .unwrap_or(0);
+    for l in locations
+        .iter()
+        .filter(|l| l.is_copy() && !archive_too_small(l, biggest))
+    {
         let cid = l
             .pkg
             .as_ref()
@@ -35,6 +46,19 @@ pub fn copy_sets(locations: &[Location]) -> Vec<Vec<&Location>> {
         }
     }
     sets
+}
+
+/// An archive packs a game's files, so it is never read; `zip`, `7z` and `rar` locations.
+fn is_archive(l: &Location) -> bool {
+    l.pkg.is_none() && matches!(l.kind.as_str(), "zip" | "7z" | "rar")
+}
+
+/// An archive under a quarter of the game's largest other copy (`biggest`, 0 when it has none)
+/// is not that game: game data barely compresses, so a packed game is never that much smaller.
+/// It is an add-on pack, an unlock or a save kept beside the game, and "keep the largest copy"
+/// must not offer it for removal.
+fn archive_too_small(l: &Location, biggest: u64) -> bool {
+    is_archive(l) && l.size_bytes < biggest / 4
 }
 
 /// The largest set, the first on a tie.
@@ -387,6 +411,57 @@ mod tests {
         let g = &games["PPSA25063"];
         assert_eq!((g.copies, g.is_duplicate), (1, false));
         assert_eq!(summarize(&games).reclaimable_bytes, 0);
+    }
+
+    #[test]
+    fn a_small_archive_beside_the_game_is_no_copy() {
+        // #1093: "Game [PPSA38500]_ALL DLC_(v.01.002).zip" (5 MB) beside the game's 205 GB
+        // package said Duplicate, and "keep the largest copy" offered to remove the zip.
+        let mut games = BTreeMap::new();
+        place(
+            &mut games,
+            "PPSA38500",
+            with_cid(
+                loc(
+                    "GTA/GTA [PPSA38500] [v01.002].pkg",
+                    "pkg",
+                    205_000,
+                    Some("base"),
+                    1,
+                ),
+                "EP1004-PPSA38500_00-GRANDTHEFTAUTO00",
+            ),
+        );
+        place(
+            &mut games,
+            "PPSA38500",
+            loc(
+                "GTA/GTA[PPSA38500]_ALL DLC_(v.01.002).zip",
+                "zip",
+                5,
+                None,
+                2,
+            ),
+        );
+        finish(games.get_mut("PPSA38500").unwrap());
+        let g = &games["PPSA38500"];
+        assert_eq!((g.copies, g.is_duplicate), (1, false));
+        assert_eq!(summarize(&games).reclaimable_bytes, 0);
+
+        // A packed copy of the game (most of its size) still is one, and two archives of a
+        // game with no other copy are two copies.
+        place(
+            &mut games,
+            "PPSA38500",
+            loc("GTA/GTA [PPSA38500].7z", "7z", 180_000, None, 3),
+        );
+        finish(games.get_mut("PPSA38500").unwrap());
+        assert_eq!(games["PPSA38500"].copies, 2);
+        let mut only = BTreeMap::new();
+        place(&mut only, "PPSA00001", loc("a.zip", "zip", 3, None, 1));
+        place(&mut only, "PPSA00001", loc("b.rar", "rar", 90, None, 2));
+        finish(only.get_mut("PPSA00001").unwrap());
+        assert_eq!(only["PPSA00001"].copies, 2);
     }
 
     fn versioned(path: &str, size: u64, version: &str) -> Location {

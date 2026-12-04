@@ -1352,3 +1352,85 @@ async fn joins_from_apps_and_guest_time_are_counted() {
     assert_eq!(metric(&m, "hub_guests_left_total"), 2, "{m}");
     assert!(metric(&m, "hub_guest_connected_ms_total") >= 50, "{m}");
 }
+
+async fn http_post(addr: SocketAddr, path: &str, headers: &[(&str, &str)], body: &str) -> String {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    tokio::time::timeout(WAIT, s.read_to_string(&mut out))
+        .await
+        .unwrap()
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
+    let t = start(cfg()).await;
+    let a = t.hub.http_addr;
+    let site = ("origin", "https://ps5upload.phantomptr.com");
+
+    // Counted: the site's origin, a known page and a referrer host.
+    let r = http_post(a, "/v", &[site], r#"{"p":"/faq/","r":"old.reddit.com"}"#).await;
+    assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+    assert!(
+        r.to_ascii_lowercase()
+            .contains("access-control-allow-origin: https://ps5upload.phantomptr.com"),
+        "{r}"
+    );
+    http_post(a, "/v", &[site], r#"{"p":"/","r":""}"#).await;
+
+    // Not counted: another origin (403, no CORS header), no origin, DNT/GPC, junk, too big.
+    let r = http_post(a, "/v", &[("origin", "https://evil.example")], "{}").await;
+    assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+    assert!(!r
+        .to_ascii_lowercase()
+        .contains("access-control-allow-origin"));
+    let r = http_post(a, "/v", &[], "{}").await;
+    assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+    http_post(a, "/v", &[site, ("sec-gpc", "1")], "{}").await;
+    http_post(a, "/v", &[site, ("dnt", "1")], "{}").await;
+    http_post(a, "/v", &[site], "not json").await;
+    let r = http_post(a, "/v", &[site], &"x".repeat(4096)).await;
+    assert!(!r.starts_with("HTTP/1.1 2"), "{r}");
+
+    let stats = http_get(a, "/site-stats").await;
+    let body = stats.split("\r\n\r\n").nth(1).unwrap();
+    let j: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(j["total"], 2, "{j}");
+    assert_eq!(j["views"]["/faq/"]["reddit"], 1);
+    assert_eq!(j["views"]["/"]["direct"], 1);
+    assert!(j["started"].as_u64().unwrap() > 0);
+
+    let m = http_get(a, "/metrics").await;
+    assert!(m.contains("hub_site_views_total{page=\"/faq/\",source=\"reddit\"} 1"));
+    assert!(m.contains("hub_site_beacons_refused_total{why=\"origin\"} 2"));
+    assert!(m.contains("hub_site_beacons_refused_total{why=\"dnt\"} 2"));
+    assert!(m.contains("hub_site_beacons_refused_total{why=\"bad\"} 1"));
+
+    // Over the per-client limit: answered the same, not counted.
+    for _ in 0..(ps5upload_hub::site::PER_MINUTE + 5) {
+        http_post(a, "/v", &[site], "{}").await;
+    }
+    let stats = http_get(a, "/site-stats").await;
+    let j: Value = serde_json::from_str(stats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(
+        j["total"],
+        u64::from(ps5upload_hub::site::PER_MINUTE),
+        "{j}"
+    );
+
+    // Nothing a visitor sent reaches a log line.
+    for l in t.logs.lock().unwrap().iter() {
+        assert!(!l.contains("reddit") && !l.contains("127.0.0.1"), "{l}");
+    }
+}

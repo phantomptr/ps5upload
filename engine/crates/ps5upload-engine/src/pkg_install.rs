@@ -3339,6 +3339,7 @@ async fn serve_handler(
             source,
             start,
             end,
+            format!("session={served_session_id} seq={seq} peer={peer}"),
             {
                 let state = state.clone();
                 let sid = served_session_id.clone();
@@ -3530,12 +3531,20 @@ fn range_body(
     source: ServeSource,
     start: u64,
     end: u64,
+    label: String,
     on_sent: impl Fn(u64, u64) + Send + 'static,
     on_end: impl FnOnce(u64, crate::install::serve_log::Outcome) + Send + 'static,
 ) -> Body {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
     tokio::task::spawn_blocking(move || {
         use crate::install::serve_log::Outcome;
+        // Where this response's time went (#1098), written at debug level when it ends.
+        let mut timing = TimingLine {
+            label,
+            start,
+            end,
+            t: RangeTiming::new(std::time::Instant::now()),
+        };
         let mut done = RangeEnd {
             on_end: Some(on_end),
             sent: 0,
@@ -3547,6 +3556,7 @@ fn range_body(
         let chunk = read_chunk_for(&session, &source);
         while cursor <= end {
             let stop = end.min(cursor + chunk - 1);
+            let read_at = std::time::Instant::now();
             let read = match &source {
                 ServeSource::Package => read_split_range_keeping(&session, cursor, stop, &mut open),
                 ServeSource::EmbeddedCrc { offset, .. } => {
@@ -3564,6 +3574,7 @@ fn range_body(
                         )
                     }),
             };
+            timing.t.read(read_at.elapsed());
             match read {
                 Ok(b) => {
                     // Sent a megabyte at a time whatever was read at once, so what is counted
@@ -3572,10 +3583,15 @@ fn range_body(
                     let mut at = 0usize;
                     while at < b.len() {
                         let n = (b.len() - at).min(PKG_HOST_STREAM_CHUNK as usize);
-                        // A send error means the console hung up; stop reading.
+                        // A send error means the console hung up; stop reading. The wait here is
+                        // the console not taking what was sent (the channel and the socket full).
+                        let send_at = std::time::Instant::now();
                         if tx.blocking_send(Ok(b.slice(at..at + n))).is_err() {
                             return;
                         }
+                        timing
+                            .t
+                            .handed(n as u64, send_at, std::time::Instant::now());
                         let from = cursor + at as u64;
                         on_sent(from, from + n as u64 - 1);
                         done.sent += n as u64;
@@ -3593,6 +3609,95 @@ fn range_body(
         done.outcome = Outcome::Done;
     });
     Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))
+}
+
+/// Where one range response's time went (#1098): reading the package here, waiting for the
+/// console to take what was sent (the body channel full means the socket is full: the console is
+/// not reading), and the longest single wait. Tells "the PS5 reads slowly" from "we send slowly".
+#[derive(Debug, Clone)]
+pub(crate) struct RangeTiming {
+    begun: std::time::Instant,
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+    bytes: u64,
+    chunks: u64,
+    read: std::time::Duration,
+    wait: std::time::Duration,
+    longest_wait: std::time::Duration,
+}
+
+impl RangeTiming {
+    pub(crate) fn new(begun: std::time::Instant) -> Self {
+        Self {
+            begun,
+            first: None,
+            last: None,
+            bytes: 0,
+            chunks: 0,
+            read: std::time::Duration::ZERO,
+            wait: std::time::Duration::ZERO,
+            longest_wait: std::time::Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn read(&mut self, took: std::time::Duration) {
+        self.read += took;
+    }
+
+    /// `n` bytes handed to the response, the hand-over waited from `asked` to `done`.
+    pub(crate) fn handed(&mut self, n: u64, asked: std::time::Instant, done: std::time::Instant) {
+        let waited = done.saturating_duration_since(asked);
+        self.wait += waited;
+        self.longest_wait = self.longest_wait.max(waited);
+        self.first.get_or_insert(done);
+        self.last = Some(done);
+        self.bytes += n;
+        self.chunks += 1;
+    }
+
+    /// One log line's worth, measured to `now`.
+    pub(crate) fn summary(&self, now: std::time::Instant) -> String {
+        let ms = |d: std::time::Duration| d.as_millis();
+        let total = now.saturating_duration_since(self.begun);
+        let first = self.first.map_or("-".to_string(), |f| {
+            ms(f.saturating_duration_since(self.begun)).to_string()
+        });
+        let secs = total.as_secs_f64().max(0.001);
+        format!(
+            "{} bytes in {} chunks, {} ms (first chunk at {first} ms), {:.1} MB/s; reading {} ms, waiting for the console {} ms (longest {} ms)",
+            self.bytes,
+            self.chunks,
+            ms(total),
+            self.bytes as f64 / secs / 1_000_000.0,
+            ms(self.read),
+            ms(self.wait),
+            ms(self.longest_wait),
+        )
+    }
+}
+
+/// Writes a range response's timing at debug level when the response ends, however it ends.
+struct TimingLine {
+    label: String,
+    start: u64,
+    end: u64,
+    t: RangeTiming,
+}
+
+impl Drop for TimingLine {
+    fn drop(&mut self) {
+        if self.label.is_empty() {
+            return;
+        }
+        crate::log_debug!(
+            "pkg-host range: {} bytes={}-{} ({} asked): {}",
+            self.label,
+            self.start,
+            self.end,
+            self.end - self.start + 1,
+            self.t.summary(std::time::Instant::now())
+        );
+    }
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────
@@ -6064,6 +6169,37 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A range's timing says where its time went (#1098): reading here, or waiting for the
+    /// console to take what was sent.
+    #[test]
+    fn range_timing_tells_reading_from_waiting_for_the_console() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut t = RangeTiming::new(t0);
+        assert!(t.summary(t0).contains("first chunk at - ms"));
+        t.read(Duration::from_millis(3));
+        t.handed(
+            1 << 20,
+            t0 + Duration::from_millis(5),
+            t0 + Duration::from_millis(10),
+        );
+        t.read(Duration::from_millis(2));
+        t.handed(
+            1 << 20,
+            t0 + Duration::from_millis(12),
+            t0 + Duration::from_millis(1012),
+        );
+        let line = t.summary(t0 + Duration::from_millis(2000));
+        assert!(
+            line.starts_with("2097152 bytes in 2 chunks, 2000 ms (first chunk at 10 ms)"),
+            "{line}"
+        );
+        assert!(
+            line.contains("reading 5 ms, waiting for the console 1005 ms (longest 1000 ms)"),
+            "{line}"
+        );
+    }
+
     /// The body task used to index the bytes directly: `bytes[0..=0]` of an empty file panicked.
     #[tokio::test]
     async fn an_empty_sibling_crc_ends_the_body_with_an_error_not_a_panic() {
@@ -6076,6 +6212,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             ServeSource::SiblingCrc(Arc::new(Vec::new())),
             0,
             0,
+            String::new(),
             |_, _| {},
             |_, _| {},
         );
@@ -6085,6 +6222,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             ServeSource::SiblingCrc(Arc::new(b"sidecar".to_vec())),
             2,
             4,
+            String::new(),
             |_, _| {},
             |_, _| {},
         );
@@ -6132,6 +6270,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             ServeSource::Package,
             start,
             end,
+            String::new(),
             move |a, b| log.lock().unwrap().push((a, b)),
             |_, _| {},
         );

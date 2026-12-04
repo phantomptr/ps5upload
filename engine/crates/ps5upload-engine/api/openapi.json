@@ -13898,6 +13898,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "ah": {
+            "description": "A short tag of the slot's account id (FNV-1a of its 8 bytes, 8 hex digits), when one is\nset: which pairing belongs to a user still on the console (#1009), never the id itself.\nAbsent from an older helper and for a user with no account id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lf": {
             "description": "`login_flag`.",
             "type": "integer"

@@ -8,6 +8,9 @@
  *                                     the share, through the session's own SMB connection
  *
  * Rules:
+ * - The last block is read before serve_start answers: a server that cannot read from the middle
+ *   fails there (the helper copies the package in instead), never after Sony has it. Mid-install, such
+ *   a refusal (XE_NOT_SUPPORTED) fails the session at once; other read errors are tried again.
  * - One session at a time (the console installs one package at a time); a new one ends the old.
  * - Requests and answers use the installer daemon's HTTP code (installer/http_range.c), and what
  *   Sony has read is counted with its exact merged-interval coverage (installer/jobs.h): progress
@@ -23,7 +26,8 @@
  *   more, or SERVE_STALL_S with no request at all; serve_stop ends it at once. While one lives the
  *   daemon does not exit for idleness (serve_active).
  *
- * The share side is an xfs_t (smbd_copy.h): the daemon passes an SMB connection, the host test the
+ * The share side is an xfs_t (smbd_copy.h): the daemon passes the server's connection (SMB, FTP, FTPS,
+ * WebDAV or SFTP), the host test the
  * local filesystem behind a wrapper that fails on cue (payload/tests/smbd_serve_selftest.c). */
 #ifndef PS5UPLOAD_SMBD_SERVE_H
 #define PS5UPLOAD_SMBD_SERVE_H
@@ -60,6 +64,20 @@ typedef struct {
     uint16_t port;
     uint64_t size;
 } serve_info_t;
+
+/* The package header's reader for pkg_info_read over an open file on a share (op_serve). It keeps
+ * the first read error in `err`, so a server that cannot read from the middle (no FTP REST, no HTTP
+ * Range: XE_NOT_SUPPORTED) is told from a file that is not a package: the header's own reads past
+ * offset 0 meet that refusal before serve_start's read of the end does (#1073). */
+typedef struct {
+    xfs_t *fs;
+    void *fh;
+    int err; /* 0, or the first negative xerr_t a read gave */
+} serve_hdr_t;
+
+/* 0 when `len` bytes at `off` were read into buf, else -1 (a read error is kept in h->err; a file
+ * that ends early leaves it 0). */
+int serve_hdr_read(void *ctx, uint64_t off, void *buf, size_t len);
 
 /* Start serving `path` on `fs` (which the session takes over: `fs_close` is called on it when the
  * session ends, also when this fails). `name` is the URL's file name ("PPSA01234.pkg", [A-Za-z0-9._-]

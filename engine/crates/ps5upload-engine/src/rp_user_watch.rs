@@ -10,6 +10,11 @@
 //! stream used is named by a short fingerprint of its key (the same pairing reads the same in
 //! every report), never by the key.
 //!
+//! The start line also says which console user the pairing belongs to (#1009): the helper tags each
+//! user's account id ([`account_tag`]) and the pairing's account is tagged the same way, so a
+//! report shows whether the stream was paired as the user in front, another user, or one no longer
+//! on the PS5, still with no account id in it.
+//!
 //! The page is told two things, from the account of the user in front compared with the account
 //! the stream was paired as (neither is logged): whether that user was in front when the stream
 //! started ([`same_at_start`], so Play can warn before someone picks it on the couch), and, when
@@ -39,6 +44,9 @@ pub struct Users {
 pub struct Snap {
     pub users: Users,
     pub front_account: Option<String>,
+    /// Each console user with an account id, by its tag ([`account_tag`]): None from a helper
+    /// that does not tag them (or a console where no user has an account id).
+    pub tagged: Option<Vec<(i64, String)>>,
 }
 
 impl Snap {
@@ -46,8 +54,64 @@ impl Snap {
         Snap {
             users: Users::from_readiness(r),
             front_account: front_account(r),
+            tagged: tagged_users(r),
         }
     }
+}
+
+/// The helper's tag of an account id (remoteplay.c rp_account_tag): FNV-1a (32-bit) over its 8
+/// bytes, 8 lower-case hex digits. None for an id that is not 8 bytes of base64, or all zero.
+pub fn account_tag(account_b64: &str) -> Option<String> {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(account_b64.trim())
+        .ok()?;
+    if raw.len() != 8 || raw.iter().all(|b| *b == 0) {
+        return None;
+    }
+    let mut h: u32 = 2_166_136_261;
+    for b in raw {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    Some(format!("{h:08x}"))
+}
+
+fn tagged_users(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Option<Vec<(i64, String)>> {
+    let list: Vec<(i64, String)> = r
+        .slots
+        .as_ref()?
+        .iter()
+        .filter_map(|s| {
+            let tag = s.ah.as_deref()?.trim().to_ascii_lowercase();
+            (s.uid > 0 && !tag.is_empty()).then_some((s.uid, tag))
+        })
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
+
+/// Which console user a pairing made for `account` (base64) belongs to, for the start line: its
+/// user number, or that no user on the PS5 has that account any more. None when either is not
+/// known (a pairing from before accounts were kept, or a helper that does not tag users).
+pub fn pairing_owner(account: Option<&str>, snap: Option<&Snap>) -> Option<String> {
+    let tag = account_tag(account?)?;
+    let tagged = snap?.tagged.as_ref()?;
+    let users: Vec<i64> = tagged
+        .iter()
+        .filter(|(_, t)| *t == tag)
+        .map(|(u, _)| *u)
+        .collect();
+    Some(match users.as_slice() {
+        [] => "its user is not on this PS5".to_string(),
+        [one] => format!("for user 0x{:08x}", *one as u32),
+        many => format!(
+            "for users {} (one account id on several users)",
+            many.iter()
+                .map(|u| format!("0x{:08x}", *u as u32))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    })
 }
 
 /// The account (base64) of the user in front, only when the helper read it for that very user:
@@ -245,6 +309,7 @@ pub fn begin(host: &str, regist_key: &[u8], account: Option<String>) {
     }
     let host = host.to_string();
     let tag = pairing_tag(regist_key);
+    let account_for_line = w.seen.lock().ok().and_then(|s| s.account.clone());
     let _ = std::thread::Builder::new()
         .name("rp-user-watch".into())
         .spawn(move || {
@@ -252,10 +317,13 @@ pub fn begin(host: &str, regist_key: &[u8], account: Option<String>) {
             if let Ok(mut s) = w.seen.lock() {
                 s.start = first.clone();
             }
+            let owner = pairing_owner(account_for_line.as_deref(), first.as_ref())
+                .map(|o| format!(", {o}"))
+                .unwrap_or_default();
             crate::log_at!(
                 Info,
                 "rp",
-                "rp_stream: {host}: PS5 users at start (pairing {tag}): {}",
+                "rp_stream: {host}: PS5 users at start (pairing {tag}{owner}): {}",
                 first
                     .as_ref()
                     .map_or("the helper did not say".into(), |s| describe(s.users))
@@ -410,7 +478,65 @@ mod tests {
                 signed_in: Some(2),
             },
             front_account: acct.map(str::to_string),
+            tagged: None,
         }
+    }
+
+    #[test]
+    fn the_account_tag_is_the_helpers() {
+        // The same vectors as the payload's rp_account_tag and the client's accountTag.
+        assert_eq!(account_tag("AQIDBAUGBwg=").as_deref(), Some("2804678d"));
+        assert_eq!(account_tag("/+7dzLuqmYg=").as_deref(), Some("c11540b5"));
+        assert_eq!(account_tag("AAAAAAAAAAA="), None);
+        assert_eq!(account_tag("AQID"), None);
+        assert_eq!(account_tag("not base64"), None);
+    }
+
+    #[test]
+    fn the_start_line_says_whose_pairing_it_is() {
+        let r: ps5upload_core::remoteplay::RemotePlayReadiness =
+            serde_json::from_value(serde_json::json!({
+                "foreground_uid": 0x1000_0001, "login_count": 1, "fg_rc": 0,
+                "slots": [
+                    {"slot": 1, "uid": 0x1000_0001, "ah": "2804678d"},
+                    {"slot": 2, "uid": 0x1000_0002},
+                ]
+            }))
+            .unwrap();
+        let snap = Snap::from_readiness(&r);
+        assert_eq!(
+            pairing_owner(Some("AQIDBAUGBwg="), Some(&snap)).as_deref(),
+            Some("for user 0x10000001")
+        );
+        assert_eq!(
+            pairing_owner(Some("/+7dzLuqmYg="), Some(&snap)).as_deref(),
+            Some("its user is not on this PS5")
+        );
+        // A pairing with no account kept, or nothing to compare with: nothing said.
+        assert_eq!(pairing_owner(None, Some(&snap)), None);
+        assert_eq!(pairing_owner(Some("AQIDBAUGBwg="), None), None);
+        // An older helper sends slots without tags.
+        let old: ps5upload_core::remoteplay::RemotePlayReadiness =
+            serde_json::from_value(serde_json::json!({
+                "foreground_uid": 7, "slots": [{"slot": 1, "uid": 7, "acct": 1}]
+            }))
+            .unwrap();
+        assert_eq!(
+            pairing_owner(Some("AQIDBAUGBwg="), Some(&Snap::from_readiness(&old))),
+            None
+        );
+        let twice: ps5upload_core::remoteplay::RemotePlayReadiness =
+            serde_json::from_value(serde_json::json!({
+                "slots": [
+                    {"slot": 1, "uid": 0x1000_0001, "ah": "2804678d"},
+                    {"slot": 2, "uid": 0x1000_0002, "ah": "2804678D"},
+                ]
+            }))
+            .unwrap();
+        assert_eq!(
+            pairing_owner(Some("AQIDBAUGBwg="), Some(&Snap::from_readiness(&twice))).as_deref(),
+            Some("for users 0x10000001, 0x10000002 (one account id on several users)")
+        );
     }
 
     const MAIN: &str = "AAAAAAAAAAE=";

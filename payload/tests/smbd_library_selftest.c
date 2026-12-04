@@ -24,7 +24,7 @@
 /* The daemon's log (smbd_main.c): the last line kept, for the checks. */
 static char g_log[1024];
 /* The last lines that say what a scan left out: a package not read, and the scan's count of them. */
-static char g_not_listed[1024], g_left_out[1024];
+static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024];
 void smbd_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -32,6 +32,8 @@ void smbd_log(const char *fmt, ...) {
     va_end(ap);
     if (strstr(g_log, "not listed")) memcpy(g_not_listed, g_log, sizeof g_not_listed);
     if (strstr(g_log, "folders too deep")) memcpy(g_left_out, g_log, sizeof g_left_out);
+    if (strstr(g_log, "not looked into")) memcpy(g_not_looked, g_log, sizeof g_not_looked);
+    if (strstr(g_log, "could not be listed")) memcpy(g_unlisted, g_log, sizeof g_unlisted);
 }
 
 static int g_fail;
@@ -124,6 +126,12 @@ static void put(const char *rel, const void *b, size_t n) {
     fclose(f);
 }
 
+static void chmod_rel(const char *rel, mode_t m) {
+    char p[2048];
+    snprintf(p, sizeof p, "%s/%s", g_root, rel);
+    chmod(p, m);
+}
+
 /* A PS4 package with PARAM.SFO and icon0.png: `cat` its CATEGORY ("gd" a game, "gp" its update,
  * "ac" an add-on), `cid` its 36-character content id. */
 static void put_pkg_as(const char *rel, const char *ver, const char *cat, const char *title, const char *tid,
@@ -152,6 +160,38 @@ static void put_pkg_as(const char *rel, const char *ver, const char *cat, const 
     memcpy(b + data, k_png, sizeof k_png);
     data += sizeof k_png;
     put(rel, b, data + 64);
+    free(b);
+}
+
+/* A PS5 patch package (\x7FLIH, #1096): the patched package's \x7FFIH block at 0x1000 and its \x7FCNT
+ * container (param.json only, the game's own: category 0) at 0x2000. */
+static void put_lih_patch(const char *rel, const char *ver, const char *title, const char *tid, const char *cid) {
+    uint8_t *b = calloc(1, 16384), *h;
+    char js[512];
+    int jl = snprintf(js, sizeof js,
+                      "{\"applicationCategoryType\":0,\"contentId\":\"%s\",\"contentVersion\":\"%s\","
+                      "\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"%s\"}},"
+                      "\"titleId\":\"%s\"}",
+                      cid, ver, title, tid);
+    size_t end = 0x2000 + 0x100 + 0x20 + (size_t)jl;
+    memcpy(b, "\x7FLIH", 4);
+    put_le32(b + 0x18, (uint32_t)end);
+    put_le32(b + 0x20, 0x1000);
+    put_le32(b + 0x28, 0x1000);
+    put_le32(b + 0x30, 0x2000);
+    put_le32(b + 0x38, (uint32_t)(end - 0x2000));
+    put_be32(b + 0x1000, 0x7F464948);
+    put_le16(b + 0x1006, 3);
+    h = b + 0x2000;
+    put_be32(h, 0x7F434E54);
+    put_be32(h + 0x10, 1);
+    put_be32(h + 0x18, 0x100);
+    memcpy(h + 0x40, cid, strlen(cid));
+    put_be32(h + 0x100, 0x2000);
+    put_be32(h + 0x110, 0x120);
+    put_be32(h + 0x114, (uint32_t)jl);
+    memcpy(h + 0x120, js, (size_t)jl);
+    put(rel, b, end);
     free(b);
 }
 
@@ -284,7 +324,9 @@ static void title_ids(void) {
     CHECK(lib_title_id_in("[CUSA12345] x", t) == 1 && strcmp(t, "CUSA12345") == 0);
     CHECK(lib_title_id_in("xPPSA09999", t) == 0);  /* glued to a word */
     CHECK(lib_title_id_in("PPSA099991", t) == 0);  /* ten digits */
-    CHECK(lib_title_id_in("ppsa09999", t) == 0);
+    CHECK(lib_title_id_in("ppsa09999", t) == 1 && strcmp(t, "PPSA09999") == 0); /* any case, as the PC app */
+    CHECK(lib_title_id_in("EP0001-CUSA03333_00-GAME", t) == 1 && strcmp(t, "CUSA03333") == 0);
+    CHECK(lib_title_id_in("PPSA09999x", t) == 0);
     CHECK(lib_title_id_in("Game.exfat", t) == 0 && t[0] == '\0');
     CHECK(lib_source_ok("console") && lib_source_ok("3fa2c1d0") && !lib_source_ok("") && !lib_source_ok("../x") &&
           !lib_source_ok("a/b") && !lib_source_ok("0123456789012345678901234567890123"));
@@ -332,7 +374,8 @@ int main(void) {
         CHECK(strstr(j, "\"name\":\"PPSA09999 Venus Vacation.exfat\"") && strstr(j, "\"title_id\":\"PPSA09999\"") &&
               strstr(j, "\"name\":\"other.FFPKG\"") && strstr(j, "\"name\":\"ok.exfat\""));
         /* the .pkg that is no package is left out, and the log says which and why */
-        CHECK(strstr(g_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg)") != NULL);
+        /* with its first bytes ("not a pa"), so a report shows what the file really is */
+        CHECK(strstr(g_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg, starts 6e6f742061207061)") != NULL);
         CHECK(strstr(g_left_out, "console: 0 folders too deep, 1 packages not read") != NULL);
         CHECK(!strstr(j, "never.pkg") && !strstr(j, "broken") && !strstr(j, "._Jak") && !strstr(j, "hid.exfat") &&
               !strstr(j, "bin.exfat") && !strstr(j, "thumb.exfat") && !strstr(j, "inner.exfat") &&
@@ -728,6 +771,128 @@ int main(void) {
             CHECK(!strstr(j, "never.pkg") && !strstr(j, "._Backported"));
             free(j);
         }
+    }
+
+    /* #1096: a PS5 game's folder as release groups lay it out: the game's package, a patch package
+     * (\x7FLIH) for older firmware next to it, two "backport (...)" folders with one patch each, and
+     * a checksum folder. The patches were "not a package" on the console and never listed; each is
+     * now an update of the game, with its version and title. */
+    {
+        static const char game[] = "PKGs/Poppy Playtime - Chapter 5 PPSA36543-Compressed";
+        static const char cid[] = "UP8103-PPSA36543_00-POPPYCHAPTERFIVE";
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
+        xfs_t share = { &k_share_ops, &sh };
+        char share_json[700], rel[512];
+        snprintf(share_json, sizeof share_json, "%s/share5.json", g_out);
+        snprintf(rel, sizeof rel, "%s/UP8103-PPSA36543_00-POPPYCHAPTERFIVE.pkg", game);
+        put_pkg_as(rel, "01.000.000", "gd", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/_SHA256/sums.sha256", game);
+        put(rel, "x", 1);
+        memset(&pr, 0, sizeof pr);
+        g_not_listed[0] = '\0';
+        CHECK(lib_scan(&share, "share5", "PKGs", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(strstr(j, "\"complete\":true") != NULL);
+            CHECK(count_items(j) == 4);
+            CHECK(strstr(j, "POPPYCHAPTERFIVE.pkg\"") != NULL);
+            CHECK(strstr(j, "Compressed/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg\"") != NULL);
+            CHECK(strstr(j, "backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg\"") != NULL);
+            CHECK(strstr(j, "backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg\"") != NULL);
+            CHECK(strstr(j, "\"title\":\"Poppy Playtime\",\"title_id\":\"PPSA36543\",\"content_id\":\"UP8103-PPSA36543_00-"
+                            "POPPYCHAPTERFIVE\",\"version\":\"01.003.000\",\"category\":\"gp\",\"type\":\"patch\","
+                            "\"platform\":\"ps5\"") != NULL);
+            CHECK(strstr(j, "\"version\":\"01.000.000\",\"category\":\"gd\",\"type\":\"game\"") != NULL);
+            free(j);
+        }
+        CHECK(!strstr(g_not_listed, "POPPYCHAPTERFIVE"));
+    }
+
+    /* #1096: a PS4 share holding a game twice: extracted in app/<title id> (with its patch folder
+     * and the ".complete" markers an extractor leaves) and as packages in a folder named after it
+     * (the game, a backport update and an add-on pack, each in its own subfolder; another game's
+     * packages loose in its folder). Every one of them is listed. */
+    {
+        static const char *gk[] = { "CATEGORY", "TITLE", "TITLE_ID", "APP_VER" };
+        static const char *gv[] = { "gd", "Beat Saber", "CUSA12878", "01.00" };
+        static const char *pv[] = { "gp", "Beat Saber", "CUSA12878", "01.79" };
+        static const char *tv[] = { "gd", "It Takes Two", "CUSA16746", "01.00" };
+        static const char cid[] = "EP4207-CUSA12878_00-BEATSABERGAME000";
+        static const char tcid[] = "EP0006-CUSA16746_00-ITTAKESTWO000000";
+        uint8_t sfo2[4096];
+        size_t l2;
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
+        xfs_t share = { &k_share_ops, &sh };
+        char share_json[700];
+        snprintf(share_json, sizeof share_json, "%s/share6.json", g_out);
+        l2 = build_sfo(sfo2, gk, gv, 4);
+        put("PS4/app/CUSA12878/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA12878/eboot.bin", "elf", 3);
+        l2 = build_sfo(sfo2, gk, pv, 4);
+        put("PS4/app/CUSA12878-patch/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA12878.complete", "", 0);
+        put("PS4/app/CUSA12878-patch.complete", "", 0);
+        /* its param file names neither the title nor the title id: the folder's name says the id */
+        l2 = build_sfo(sfo2, gk, tv, 1);
+        put("PS4/app/CUSA16746/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA16746.complete", "", 0);
+        put_pkg_as("PS4/Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "01.00", "gd", "Beat Saber",
+                   "CUSA12878", cid);
+        put_pkg_as("PS4/Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "02.04", "gp",
+                   "Beat Saber", "CUSA12878", cid);
+        put_pkg_as("PS4/Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "01.00", "ac",
+                   "Beat Saber DLC Pack", "CUSA12878", "EP4207-CUSA12878_00-BEATSABERDLCPACK");
+        put_pkg_as("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", "01.00", "gd", "It Takes Two",
+                   "CUSA16746", tcid);
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(strstr(j, "\"complete\":true") != NULL);
+            CHECK(count_items(j) == 7);
+            CHECK(strstr(j, "\"kind\":\"folder\",\"path\":\"PS4/app/CUSA12878\"") != NULL);
+            CHECK(strstr(j, "\"kind\":\"folder\",\"path\":\"PS4/app/CUSA12878-patch\"") != NULL);
+            CHECK(strstr(j, "OPOISSO893/game.pkg\"") != NULL);
+            CHECK(strstr(j, "_OPOISSO893/update.pkg\"") != NULL);
+            CHECK(strstr(j, "[DLPSGAME.COM]/dlc.pkg\"") != NULL);
+            CHECK(strstr(j, "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg\"") != NULL);
+            CHECK(strstr(j, "\"path\":\"PS4/app/CUSA16746\",\"name\":\"CUSA16746\",\"title\":\"\",\"title_id\":\"CUSA16746\"") != NULL);
+            {
+                const char *f = strstr(j, "\"path\":\"PS4/app/CUSA16746\"");
+                const char *end = f ? strchr(f, '}') : NULL;
+                const char *pl = f ? strstr(f, "\"platform\":\"ps4\"") : NULL;
+                CHECK(f && end && pl && pl < end);
+            }
+            free(j);
+        }
+        /* A folder the share will not list and a package it will not open are no longer left out
+         * without a word: the log names each and why, the rest is listed as before. */
+        sh.drop = "PS4/Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]";
+        sh.drop_rc = XE_ACCESS;
+        g_not_looked[0] = g_unlisted[0] = '\0';
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j && count_items(j) == 6 && !strstr(j, "dlc.pkg") && strstr(j, "OPOISSO893/game.pkg\""));
+        free(j);
+        CHECK(strstr(g_not_looked, "B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]: not looked into (") != NULL);
+        CHECK(strstr(g_unlisted, "share6: 1 folders could not be listed, 0 links") != NULL);
+        sh.drop = NULL;
+        chmod_rel("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", 0);
+        g_not_listed[0] = '\0';
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        if (geteuid() != 0) /* root opens it anyway */
+            CHECK(strstr(g_not_listed, "EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg: not listed (open: ") != NULL);
+        chmod_rel("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", 0644);
     }
 
     /* a bad source id is refused before anything is read */

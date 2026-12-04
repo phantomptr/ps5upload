@@ -37,7 +37,8 @@ import { useAndroidPipStore } from "../../lib/androidPip";
 import { useRosterStore } from "../../state/roster";
 import { usePlaySetupMarks } from "../../state/playSetup";
 import { chosenRpUser, rpUsersOf } from "../../lib/rpUsers";
-import { rpUserLabel } from "./setup/PairedUsers";
+import { rpUserLabel, rpUserOption } from "./setup/PairedUsers";
+import { useRpUserPlaces } from "./useRpUserPlaces";
 import { SameUserEndAction, SameUserHeadsUp, StreamsAs } from "./StreamUserNotes";
 import { showSameUserHeadsUp, streamsAsName, streamUserTarget } from "./streamUser";
 import { deviceName, meshFor, othersRemotePlaying, remotePlayPads, useMeshStore } from "../../state/mesh";
@@ -103,6 +104,7 @@ import { useStreamLaunch, useStreamLaunchRunner } from "./game/streamLaunch";
 import { rpControls, useGameControlsStore } from "../../state/gameControls";
 import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
+import { padTouchpadBusy } from "../../lib/padTouchpad";
 import { installCaptureSafety } from "../../lib/captureSafety";
 import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
@@ -592,6 +594,10 @@ export function StreamPanel({
   // stream offered (show it, or stop it and play this one).
   const streaming = !!stream && phase !== null && phase !== "ended";
   const running = streaming && !!profile && target?.host === profile.host;
+  // Which paired users are still on this PS5 (#1009): read once while the page waits to start.
+  const rpPlaces = useRpUserPlaces(profile?.host, rpUsers, paired && !running);
+  const rpChosenIndex = rpUsers.findIndex((u) => u.wake_regist_key === rpUser);
+  const rpChosenGone = rpChosenIndex >= 0 && rpPlaces.get(rpUser ?? "")?.state === "gone";
   // "Create a Play Room" was left before its stream came up (the form is gone, nothing is
   // starting): its choices are not for a room opened later.
   useEffect(() => {
@@ -1192,6 +1198,9 @@ export function StreamPanel({
       return;
     }
     if (!(prefs.capturePointer || kbm.mouseNative) || !document.hasFocus() || isCaptured(el)) return;
+    // A press from a PlayStation controller's touchpad that Android let through as a mouse click
+    // is the controller's, not a mouse: capturing on it turned the touchpad into mouse moves (#1095).
+    if (padTouchpadBusy()) return;
     requestCapture(el);
   }, [prefs.capturePointer, kbm.mouseNative]);
 
@@ -1889,7 +1898,7 @@ export function StreamPanel({
                   className="w-40"
                   value={rpUser ?? ""}
                   onChange={(e) => chooseRpUser(profile.id, e.target.value)}
-                  options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
+                  options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserOption(u, i, tr, rpPlaces.get(u.wake_regist_key)) }))}
                   data-testid="pt-play-as"
                 />
               )}
@@ -1923,7 +1932,7 @@ export function StreamPanel({
               className="w-40"
               value={rpUser ?? ""}
               onChange={(e) => chooseRpUser(profile.id, e.target.value)}
-              options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
+              options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserOption(u, i, tr, rpPlaces.get(u.wake_regist_key)) }))}
               data-testid="rp-play-as"
             />
           )}
@@ -1966,6 +1975,23 @@ export function StreamPanel({
           (#1041). With several users the Play as picker names it. */}
       {!running && !togetherOpen && paired && (
         <StreamsAs name={rpUsers.length > 1 ? null : streamsAsName(profile)} />
+      )}
+      {/* The chosen pairing is for a user no longer on this PS5 (#1009): say so, never switch on
+          the user's behalf. */}
+      {!running && paired && rpChosenGone && (
+        <Callout
+          tone="warn"
+          title={tr(
+            "rp_user_gone_chosen",
+            { name: rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr) },
+            `Play as is set to ${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)}, who is no longer on this PS5. Pick another user under Play as, or forget this pairing in Set up.`,
+          )}
+          action={
+            <Button size="sm" onClick={() => navigate("/play/setup")} data-testid="rp-user-gone-setup">
+              {tr("play_setup_title", undefined, "Set up Play")}
+            </Button>
+          }
+        />
       )}
 
       {otherStream && (

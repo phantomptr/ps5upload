@@ -4,7 +4,7 @@ import { gamesViewOf } from "../games/GamesSection";
 import { SECTIONS } from "../sections";
 import { t } from "../strings";
 import { DrivePicker, LibraryView, groupSize, type LibraryViewProps } from "./Library";
-import { baseTitleId, compareVersions, filterGroups, formatOf, groupEntries, nameKey, roleOf, titleFromFileName } from "./group";
+import { baseTitleId, compareVersions, copiesOf, filterGroups, formatOf, groupEntries, nameKey, roleOf, titleFromFileName } from "./group";
 import { copyDest, displayName, entriesOf, parseScan, stagePath, STAGE_DIR, type Entry, type LibItem, type LibScan } from "./model";
 
 const SCAN_JSON = JSON.stringify({
@@ -125,6 +125,63 @@ describe("library grouping (#526)", () => {
     expect(astro.backports).toBe(1);
     expect(astro.cover?.icon).toBe("nas-1-0.png");
     expect(astro.places).toEqual(["This PS5", "NAS"]);
+  });
+
+  it("keeps a game's packages with its extracted folder when both are on one share (#1096)", () => {
+    // The items a scan of the reporter's PS4 share lists: app/<id> extracted (game and patch
+    // folders) and the same game as packages in its own folder (game, backport update, add-on).
+    const item = (kind: LibItem["kind"], path: string, type: LibItem["type"], version: string, content_id = ""): LibItem => ({
+      kind, path, name: path.split("/").pop() ?? path, title: "Beat Saber", title_id: "CUSA12878", content_id, version,
+      type, platform: "ps4", fw: "", sdk: "", backport: false, fake: false, size: kind === "pkg" ? 1000 : 0, icon: "", meta: "",
+    });
+    const cid = "EP4207-CUSA12878_00-BEATSABERGAME000";
+    const scan: LibScan = {
+      scanned: 1, complete: true, stopped: null,
+      items: [
+        item("folder", "app/CUSA12878", "game", "01.00"),
+        item("folder", "app/CUSA12878-patch", "patch", "01.79"),
+        item("pkg", "Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "game", "01.00", cid),
+        item("pkg", "Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "patch", "02.04", cid),
+        item("pkg", "Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "dlc", "01.00", "EP4207-CUSA12878_00-BEATSABERDLCPACK"),
+      ],
+    };
+    const gs = groupEntries(entriesOf([{ id: "e731c846", name: "PS4 NFS" }], new Map([["e731c846", scan]])));
+    expect(gs.length).toBe(1);
+    expect(gs[0].titleId).toBe("CUSA12878");
+    expect(gs[0].parts.map((p) => `${p.role}:${p.format}:${p.entry.version}`).sort()).toEqual(
+      ["base:folder:01.00", "base:pkg:01.00", "dlc:pkg:01.00", "update:folder:01.79", "update:pkg:02.04"].sort(),
+    );
+    // An extracted folder whose param file named nothing: the helper takes its id from the folder's
+    // name, so it joins the packages of the same game, which name the title.
+    const bare: LibItem = { ...item("folder", "app/CUSA16746", "game", ""), title: "", title_id: "CUSA16746" };
+    const pkg: LibItem = { ...item("pkg", "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000.pkg", "game", "01.00"), title: "It Takes Two", title_id: "CUSA16746" };
+    const two = groupEntries(entriesOf([{ id: "e731c846", name: "PS4 NFS" }], new Map([["e731c846", { ...scan, items: [bare, pkg] }]])));
+    expect(two.map((g) => [g.title, g.titleId, g.parts.length])).toEqual([["It Takes Two", "CUSA16746", 2]]);
+  });
+
+  it("counts no small archive beside the game as a copy of it (#1093)", () => {
+    const at = (kind: LibItem["kind"], path: string, size: number, type: LibItem["type"] = "game"): Entry => ({
+      ...entries[0],
+      kind,
+      path,
+      name: path.split("/").pop() ?? path,
+      key: `nas:${path}`,
+      type,
+      title_id: "PPSA38500",
+      content_id: kind === "archive" ? "" : "EP1004-PPSA38500_00-GRANDTHEFTAUTO00",
+      platform: "ps5",
+      backport: false,
+      size,
+    });
+    const pkg = at("pkg", "GTA/GTA [PPSA38500].pkg", 205_000);
+    const dlcZip = at("archive", "GTA/GTA[PPSA38500]_ALL DLC_(v.01.002).zip", 5);
+    const [g] = groupEntries([pkg, dlcZip]);
+    expect(g.parts.length).toBe(2);
+    expect(copiesOf(g.parts)).toBe(1);
+    // a packed copy of the whole game is one; an update is never one
+    const packed = at("archive", "GTA/GTA [PPSA38500].7z", 180_000);
+    const update = at("pkg", "GTA/GTA-5xx.pkg", 900, "patch");
+    expect(copiesOf(groupEntries([pkg, dlcZip, packed, update])[0].parts)).toBe(2);
   });
 
   it("orders the parts: base copies (this console's first), updates newest first, backports, DLC", () => {

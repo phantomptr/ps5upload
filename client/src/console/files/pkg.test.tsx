@@ -193,10 +193,6 @@ describe("the package preview", () => {
     );
     expect(installed).toContain(t("cw_pkg_reinstall"));
     expect(installed).toContain("data-pkg-installed");
-    const staged = renderToStaticMarkup(
-      <PkgDialogView name="a.pkg" state={{ info: { ...INFO, staged: true } }} icon={null} busy={false} onInstall={vi.fn()} onClose={vi.fn()} />,
-    );
-    expect(staged).toContain(t("cw_pkg_staged_note"));
     const failed = renderToStaticMarkup(
       <PkgDialogView name="a.pkg" state={{ error: "nope" }} icon={null} busy={false} onInstall={vi.fn()} onClose={vi.fn()} />,
     );

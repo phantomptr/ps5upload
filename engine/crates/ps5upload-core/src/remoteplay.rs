@@ -290,6 +290,11 @@ pub struct ReadinessSlot {
     /// An online id is set (0 or 1).
     #[serde(default)]
     pub oid: u8,
+    /// A short tag of the slot's account id (FNV-1a of its 8 bytes, 8 hex digits), when one is
+    /// set: which pairing belongs to a user still on the console (#1009), never the id itself.
+    /// Absent from an older helper and for a user with no account id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ah: Option<String>,
 }
 
 impl RemotePlayReadiness {

@@ -366,7 +366,7 @@ export default function PlaySetupScreen() {
               )}
             </p>
           )}
-          <PairedUsers profileId={s.profileId} />
+          <PairedUsers profileId={s.profileId} readiness={s.readiness} info={s.info} />
           {/* The refusal's text names a user the PS5 removed after an ID change (#971): the step
               where that shows, one press away. */}
           {error?.step === "pair" && error.account && (

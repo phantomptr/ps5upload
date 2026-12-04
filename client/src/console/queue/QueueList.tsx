@@ -38,12 +38,14 @@ export function failText(error: string, kind: QueueItem["kind"] = "copy"): strin
   return filesErrorText(new ApiError(500, error)) ?? error;
 }
 
-/** What a running item does: a copy, an extract, a package copied in, an install straight from the share, or an install. */
+/** What a running item does: a copy, an extract, a package copied in, an install straight from the
+ *  share or from a USB/extended drive (#1073), or an install. */
 export function doingText(i: QueueItem): string {
   if (i.kind === "copy") return t("cw_queue_copying");
   if (i.kind === "extract") return t("cw_queue_extracting");
   if (i.step === 2 || i.via === "stream") return t("cw_queue_streaming");
   if (i.step === 0 && i.src.startsWith("smb://")) return t("cw_queue_staging");
+  if (/^\/mnt\/(usb|ext)\d+\//.test(i.src)) return t("cw_queue_streaming_drive");
   return t("cw_queue_installing");
 }
 

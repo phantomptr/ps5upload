@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{ConnectInfo, State as AxState};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::Router;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
@@ -227,7 +228,13 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         .route("/rooms", get(rooms::list_handler))
         .route("/rooms/status", get(rooms::status_handler))
         .route("/rooms/art", get(rooms::art_handler))
-        .route("/rooms/{id}/preview", get(rooms::preview_handler));
+        .route("/rooms/{id}/preview", get(rooms::preview_handler))
+        // Website visit counts (site.rs): one beacon per page view, and the totals.
+        .route(
+            "/v",
+            post(crate::site::beacon_handler).layer(DefaultBodyLimit::max(crate::site::MAX_BODY)),
+        )
+        .route("/site-stats", get(crate::site::stats_handler));
     let r = if with_metrics {
         r.route("/metrics", get(metrics_handler))
     } else {
@@ -1316,6 +1323,7 @@ mod tests {
             metrics: Metrics::default(),
             rooms: rooms::RoomMetrics::default(),
             clients: crate::client::ClientMetrics::default(),
+            site: crate::site::SiteStats::default(),
             shutdown,
             next_conn: AtomicU64::new(1),
             connections: AtomicUsize::new(0),

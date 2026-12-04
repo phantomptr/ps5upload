@@ -54,8 +54,8 @@ describe("SendPanel: the zip is dragged in by hand", () => {
     const html = render("/Users/me/Desktop/ps5upload-report-2026-11-27.zip");
     expect(html).toContain("I&#x27;ll drag the zip into the issue before I submit it");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="br-post-github"|<button[^>]*data-testid="br-post-github"[^>]*disabled=""/);
-    expect(html).toContain("The app can&#x27;t attach the zip for you");
-    expect(html).toContain("drag ps5upload-report-2026-11-27.zip into the &quot;Bug report zip&quot; box");
+    expect(html).toContain("The app can&#x27;t attach files for you");
+    expect(html).toContain("drag ps5upload-report-2026-11-27.zip (and any screenshots you want shown) into the &quot;Bug report zip or screenshots&quot; box");
     expect(html).toContain("/Users/me/Desktop/ps5upload-report-2026-11-27.zip");
     expect(html).toContain('data-testid="br-show-zip"');
     expect(html).toContain("Show in folder");

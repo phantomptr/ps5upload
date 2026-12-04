@@ -332,7 +332,7 @@
   "fold.less": "收起",
   "fold.more": "顯示更多",
   "foot.made": "由 <a href=\"https://phantomptr.com/\">PhantomPtr</a> 製作。PS5Upload 是採用 GPL-3.0 授權的自由軟體。",
-  "foot.privacy": "本網站不設定任何 Cookie，也不使用任何流量分析。",
+  "foot.privacy": "本網站不設定任何 Cookie。它在我們自己的伺服器上匿名統計頁面造訪次數（不涉及個人資料，不做追蹤）。",
   "foot.sony": "與 Sony Interactive Entertainment 無關。",
   "foot.terms": "免費，不提供任何擔保：使用風險由你自行承擔，並且只能用於你擁有的內容。<a href=\"https://github.com/phantomptr/ps5upload/blob/main/DISCLAIMER.md\">條款、隱私與聯絡方式</a>",
   "guide.kicker": "指南",

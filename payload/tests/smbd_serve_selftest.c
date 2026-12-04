@@ -7,7 +7,9 @@
  * body (never a short answer) and counts a reconnect; coverage is exact (re-reads never fill a gap);
  * a session that is done and idle, or stalled, ends by itself (the daemon's idle exit); a share that
  * stays unreadable fails the session; the scan refusal (serve_busy_on) holds only while Sony still
- * has bytes to read. */
+ * has bytes to read; a server that cannot read from the middle is refused before Sony is handed the
+ * package (its end is read at the start), and one that starts refusing mid-install fails the session at
+ * once instead of after the retry time. */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -54,9 +56,11 @@ static volatile int g_fail_reads;   /* this many reads fail (XE_DISCONNECTED) */
 static volatile int g_fail_forever; /* every read fails */
 static volatile int g_reconnects;
 static volatile int g_reads;
+static volatile int g_no_seek;      /* reads past offset 0 are refused (an FTP server with no REST) */
 
 static long long flaky_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
     __sync_add_and_fetch(&g_reads, 1);
+    if (g_no_seek && off > 0) return XE_NOT_SUPPORTED;
     if (g_fail_forever) return XE_DISCONNECTED;
     if (g_fail_reads > 0) {
         __sync_sub_and_fetch(&g_fail_reads, 1);
@@ -298,6 +302,52 @@ int main(void) {
     CHECK(!strcmp(state, "failed"));
     CHECK(!serve_active());
     g_fail_forever = 0;
+
+    /* ---- a server that cannot read from the middle: refused at the start (the copy way takes it) ---- */
+    g_no_seek = 1;
+    CHECK(start(&si, &o) == XE_NOT_SUPPORTED);
+    CHECK(!serve_active());
+    g_no_seek = 0;
+
+    /* ---- the header read meets that refusal first: kept as the server's answer, not "no package" ---- */
+    {
+        xfs_t fs;
+        serve_hdr_t h;
+        uint8_t buf[64];
+        share_init(&fs);
+        h.fs = &fs;
+        h.err = 0;
+        CHECK(fs.ops->open_read(&fs, g_path, &h.fh) == 0);
+        g_no_seek = 1;
+        CHECK(serve_hdr_read(&h, 0, buf, sizeof buf) == 0 && h.err == 0 && !memcmp(buf, g_data, sizeof buf));
+        CHECK(serve_hdr_read(&h, 4096, buf, sizeof buf) == -1 && h.err == XE_NOT_SUPPORTED);
+        g_no_seek = 0;
+        h.err = 0;
+        CHECK(serve_hdr_read(&h, 4096, buf, sizeof buf) == 0 && h.err == 0 && !memcmp(buf, g_data + 4096, sizeof buf));
+        /* past the end: the file is short, not unreadable (no error kept) */
+        CHECK(serve_hdr_read(&h, FILE_SIZE - 10, buf, sizeof buf) == -1 && h.err == 0);
+        fs.ops->close(&fs, h.fh);
+    }
+
+    /* ---- one that starts refusing mid-install: the session fails at once, not after retry_s ---- */
+    {
+        serve_opts_t slow = o;
+        struct timespec t0, t1;
+        slow.retry_s = 30;
+        CHECK(start(&si, &slow) == 0);
+        snprintf(target, sizeof target, "/%s/PPSA01234.pkg", si.id);
+        g_no_seek = 1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        http(si.port, "GET", target, "bytes=2000000-2099999", &r);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        CHECK(r.status == 206 && r.closed_early);
+        CHECK(t1.tv_sec - t0.tv_sec < 25); /* well under retry_s, however slow the run */
+        resp_free(&r);
+        status_of(si.id, &covered, state, sizeof state);
+        CHECK(!strcmp(state, "failed"));
+        CHECK(!serve_active());
+        g_no_seek = 0;
+    }
 
     /* ---- a new session ends the old one; a bad name or a folder is refused ---- */
     {

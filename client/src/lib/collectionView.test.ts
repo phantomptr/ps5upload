@@ -280,4 +280,20 @@ describe("freeing a duplicate's space", () => {
     const g2 = game("PPSA25063", "Game", { locations: [base, backport, unread, again, noVer] });
     expect(extraCopies(g2).map((l) => l.path)).toEqual(["again.pkg", "nover.pkg"]);
   });
+
+  it("never offers a small archive kept beside the game (#1093)", () => {
+    // "Game [PPSA38500]_ALL DLC_(v.01.002).zip" (5 MB) beside the game's 205 GB package
+    const base = {
+      ...loc("pkg", "base", "GTA/GTA [PPSA38500].pkg"),
+      size_bytes: 205_000,
+      pkg: { kind: "base", content_id: "EP1004-PPSA38500_00-GRANDTHEFTAUTO00", version: "01.002" },
+    };
+    const dlcZip = { ...loc("zip", undefined, "GTA/GTA[PPSA38500]_ALL DLC.zip"), size_bytes: 5 };
+    expect(extraCopies(game("PPSA38500", "GTA", { locations: [base, dlcZip] }))).toEqual([]);
+    // a packed copy of the game is one, and the smaller copy is the extra one
+    const packed = { ...loc("7z", undefined, "GTA/GTA [PPSA38500].7z"), size_bytes: 180_000 };
+    expect(
+      extraCopies(game("PPSA38500", "GTA", { locations: [base, dlcZip, packed] })).map((l) => l.path),
+    ).toEqual(["GTA/GTA [PPSA38500].7z"]);
+  });
 });

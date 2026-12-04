@@ -1,0 +1,19 @@
+{
+  "about": "An archive says nothing about itself but its name and where it is. A title id in its name is found in any case, and between \"-\" and \"_\" as in a content id; one with no title id in its name or its folders is a game of its own, named by the file.",
+  "files": [
+    { "path": "Packs/my game [ppsa07777].zip", "size": 1000000 },
+    { "path": "Packs/EP0001-CUSA03333_00-SOMEGAME00000000.rar", "size": 1000000 },
+    { "path": "Packs/Homebrew Pack.zip", "size": 1000000 }
+  ],
+  "items": [
+    { "path": "Packs/my game [ppsa07777].zip", "kind": "archive", "type": null, "title_id": "", "version": "" },
+    { "path": "Packs/EP0001-CUSA03333_00-SOMEGAME00000000.rar", "kind": "archive", "type": null, "title_id": "", "version": "" },
+    { "path": "Packs/Homebrew Pack.zip", "kind": "archive", "type": null, "title_id": "", "version": "" }
+  ],
+  "games": [
+    { "id": "PPSA07777", "copies": 1, "duplicate": false, "parts": ["Packs/my game [ppsa07777].zip"] },
+    { "id": "CUSA03333", "copies": 1, "duplicate": false, "parts": ["Packs/EP0001-CUSA03333_00-SOMEGAME00000000.rar"] },
+    { "name": "homebrewpack", "copies": 1, "duplicate": false, "parts": ["Packs/Homebrew Pack.zip"],
+      "skip": { "engine": "the app's Collection is keyed by title id: an item with none in its name or its folders is left out of it" } }
+  ]
+}

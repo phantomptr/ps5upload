@@ -20,6 +20,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import {
   ALL_PLACES,
   compareVersions,
+  copiesOf,
   entriesIn,
   gameSize,
   groupEntries,
@@ -756,7 +757,7 @@ function GameCard({ s, p }: { s: StoreGame; p: LibraryViewProps }) {
               {t("cw_lib_role_backport")}
             </span>
           ) : null}
-          {g && g.parts.length > 1 && !g.updates && !g.dlc && !g.backports ? <span className="cw-tag">{t("cw_lib_badge_copies", { n: g.parts.length })}</span> : null}
+          {g && copiesOf(g.parts) > 1 && !g.updates && !g.dlc && !g.backports ? <span className="cw-tag">{t("cw_lib_badge_copies", { n: copiesOf(g.parts) })}</span> : null}
         </span>
       </button>
     </li>

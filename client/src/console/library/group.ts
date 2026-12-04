@@ -4,9 +4,14 @@
  * engine/crates/ps5upload-engine/src/collection): the same game on two shares, as a folder and
  * as a package, or with its update and DLC next to it is ONE card, and its detail lists the parts.
  *
- * No I/O here (tested directly). The key is the platform and the base title id ("PPSA01234");
- * an item without one (a disk image named without its id) groups by its name instead.
+ * No I/O here (tested directly). The key is the platform and the base title id ("PPSA01234"): the
+ * item's own, else one in its name, else one in the folders it is in; an item with none anywhere
+ * groups by its name instead. The rules are written down in docs/library-rules.md and checked
+ * against the shared cases in tests/library-cases (cases.test.ts), which the PC app's reader and
+ * the console's scan run too.
  */
+import type { CollectionLocation } from "../../api/collection";
+import { copySets } from "../../lib/extraCopies";
 import { CONSOLE_SOURCE, displayName, type Entry } from "./model";
 
 /** What a part is to its game. */
@@ -109,9 +114,27 @@ export function nameKey(name: string): string {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+/**
+ * The first title id in `s`: four letters (any case) and five digits with no letter or digit right
+ * before or after ("_" and "-" part words, so the one in a content id is found), upper-cased; "" for
+ * none. The PC app's collection::game_id_in. No lookbehind: the console's browser is old WebKit.
+ */
+export function titleIdIn(s: string): string {
+  const m = /(?:^|[^A-Za-z0-9])([A-Za-z]{4}\d{5})(?![A-Za-z0-9])/.exec(s);
+  return m ? m[1].toUpperCase() : "";
+}
+
+/**
+ * The game an item belongs to: its own title id, else one in its file name, else the first one in
+ * the folders it is kept in (an archive says nothing about itself: "Astro Bot [PPSA01234]/astro.7z"
+ * joins its game, as in the PC app). "" when there is none anywhere.
+ */
+export function gameIdOf(e: Pick<Entry, "title_id" | "content_id" | "name" | "path">): string {
+  return baseTitleId(e) || titleIdIn(e.name) || titleIdIn(e.path);
+}
+
 export function groupKey(e: Entry): string {
-  // an archive says nothing about itself but its name: "Astro Bot PPSA01234.7z" joins its game (R4)
-  const id = baseTitleId(e) || (e.kind === "archive" ? (/\b(CUSA|PPSA)\d{5}\b/i.exec(e.name)?.[0].toUpperCase() ?? "") : "");
+  const id = gameIdOf(e);
   const plat = e.platform || (id.startsWith("CUSA") ? "ps4" : id.startsWith("PPSA") ? "ps5" : "");
   return id ? `${plat}:${id}` : `name:${nameKey(displayName(e)) || e.key}`;
 }
@@ -212,7 +235,7 @@ export function groupEntries(entries: Entry[]): GameGroup[] {
     out.push({
       key,
       title: bestTitle(parts),
-      titleId: baseTitleId(first) || parts.map((p) => baseTitleId(p.entry)).find(Boolean) || "",
+      titleId: baseTitleId(first) || parts.map((p) => gameIdOf(p.entry)).find(Boolean) || "",
       platform: parts.map((p) => p.entry.platform).find(Boolean) ?? "",
       cover: withIcon ? withIcon.entry : null,
       parts,
@@ -264,6 +287,41 @@ export function gameSize(parts: Part[], counted: ReadonlyMap<string, { bytes: nu
     if (!s.known) partial = true;
   }
   return { bytes, partial };
+}
+
+/**
+ * A part as the PC app's Collection sees it (an `api/collection` location), for the app's own copy
+ * rule: an archive is never read; anything else is a base, an update or an add-on by its type, with
+ * its content id and version.
+ */
+export function asLocation(e: Entry, size = e.size): CollectionLocation {
+  const ext = /\.(zip|7z|rar)(\.\d{3})?$/i.exec(e.name)?.[1]?.toLowerCase() ?? "zip";
+  return {
+    root: "",
+    container: "",
+    name: e.name,
+    type: e.kind === "archive" ? ext : e.kind,
+    path: e.path,
+    absolute_path: e.at,
+    size_bytes: size,
+    added_ts: 0,
+    pkg:
+      e.kind === "archive"
+        ? undefined
+        : { kind: e.type === "patch" ? "patch" : e.type === "dlc" ? "dlc" : "base", content_id: e.content_id, version: e.version },
+  };
+}
+
+/**
+ * How many copies of the game the card says it has (its "N copies" tag; more than one is a
+ * duplicate): the PC app's rule (lib/extraCopies copySets, the engine's collection::group,
+ * docs/library-rules.md). An update or DLC is never a copy, wherever it is kept; an archive under a
+ * quarter of the game's largest other copy is an add-on pack or an unlock, not a copy (#1093); and
+ * copies are one release: a whole package of the game at another version (a backport's 1.0.301
+ * beside 1.0.300) is no spare copy.
+ */
+export function copiesOf(parts: Part[]): number {
+  return copySets({ locations: parts.map((p) => asLocation(p.entry)) }).reduce((m, s) => Math.max(m, s.length), 0);
 }
 
 export function filterGroups(list: GameGroup[], query: string): GameGroup[] {

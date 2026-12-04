@@ -118,6 +118,12 @@ Reading it:
   invite, a host that closed Play Together or is asleep). The page tells them to ask for a new link.
 - `hub_clients_total{via,client}`, `hub_browser_hosts_total`, `hub_clients_refused_total{why}`
   and `hub_client_gate`: the client gate ("Client gate" below).
+- `hub_site_views_total{page,source}`: the website's page views (`POST /v`, PROTOCOL.md "Other
+  endpoints"); counts only, by page and referring site. They start from 0 when the machine
+  starts, so read them with `increase(...)` in Grafana, which handles the resets. The daily stats
+  snapshot also reads `GET /site-stats` (a lower bound: views between its last read and a stop
+  are only in Prometheus). `hub_site_beacons_refused_total{why}` counts beacons not counted
+  (`origin`, `size`, `rate`, `bad`, `dnt`).
 - `hub_http_strays_total{class=...}`: plain HTTP requests that were not a WebSocket to `/ws`,
   by class of path only. These are the 404s in Fly's HTTP status chart: the hub's name is in
   public certificate logs, so scanners and crawlers ask for `/`, `/.env`, `/phpinfo` and so on

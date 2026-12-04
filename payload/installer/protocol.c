@@ -110,6 +110,42 @@ static int json_get_true(const char *buf, size_t len, const char *key) {
     return 0;
 }
 
+/* `"key"` at an object-key position with a plain decimal value (no sign, no fraction): stored in
+ * *out, clamped to UINT32_MAX. Returns 1 found, 0 absent or not such a number. Same token walk as
+ * json_get_string, so a string value's bytes can never look like the key. */
+static int json_get_u32(const char *buf, size_t len, const char *key, uint32_t *out) {
+    const char *p = buf;
+    const char *end = buf + len;
+    size_t klen = strlen(key);
+    while (p < end) {
+        if (*p != '"') { p++; continue; }
+        const char *tok = p + 1;
+        while (tok < end && *tok != '"') {
+            if (*tok == '\\' && tok + 1 < end) tok++;
+            tok++;
+        }
+        if ((size_t)(tok - (p + 1)) == klen && memcmp(p + 1, key, klen) == 0) {
+            const char *v = (tok < end) ? tok + 1 : end;
+            while (v < end && (*v == ' ' || *v == '\t')) v++;
+            if (v < end && *v == ':') {
+                v++;
+                while (v < end && (*v == ' ' || *v == '\t')) v++;
+                if (v >= end || *v < '0' || *v > '9') return 0;
+                uint64_t n = 0;
+                while (v < end && *v >= '0' && *v <= '9') {
+                    if (n < UINT32_MAX) n = n * 10u + (uint64_t)(*v - '0');
+                    v++;
+                }
+                if (v < end && (*v == '.' || *v == 'e' || *v == 'E')) return 0;
+                *out = n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+                return 1;
+            }
+        }
+        p = (tok < end) ? tok + 1 : end;
+    }
+    return 0;
+}
+
 int inst_icon_url_ok(const char *u) {
     if (u == NULL || strncmp(u, "http://", 7) != 0 || u[7] == '\0') return 0;
     for (const unsigned char *c = (const unsigned char *)u; *c; c++)
@@ -173,6 +209,7 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
                             sizeof(req->icon_url)) != 1
             || !inst_icon_url_ok(req->icon_url))
             req->icon_url[0] = '\0';
+        if (json_get_u32(buf, len, "wait_s", &req->wait_s) != 1) req->wait_s = 0;
         if (have_url < 0 || have_path < 0) { req->error = "bad_request"; return; }
         if (have_url == 1 && have_path == 1) { req->error = "bad_request"; return; }
         if (have_url == 0 && have_path == 0) { req->error = "bad_request"; return; }

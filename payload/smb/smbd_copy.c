@@ -20,6 +20,10 @@ typedef struct {
     /* The destination could not open the part file again where it broke off (a WebDAV server: no
      * partial upload exists): the file is copied again from its start (copy_file). */
     volatile int no_resume;
+    /* The source refused a windowed read from the middle (a WebDAV server with no Range, an FTP
+     * server with no REST): 1 while that file starts again from its first byte, 2 after, and the
+     * rest of the copy reads one chunk after another (copy_file). */
+    int window_refused;
 } ctx_t;
 
 static void nap(const copy_opts_t *o, unsigned s) {
@@ -700,7 +704,10 @@ restart:
         rc = pump_serial(c, &f, 0);
     } else {
         rc = 1;
-        if (!c->o->no_window && (bs = win_block(c->src)) != 0 && size > bs) rc = pump_window(c, &f, bs);
+        if (!c->o->no_window && !c->window_refused && (bs = win_block(c->src)) != 0 && size > bs) {
+            rc = pump_window(c, &f, bs);
+            if (rc == XE_NOT_SUPPORTED) c->window_refused = 1;
+        }
         if (rc == 1) rc = pump_serial(c, &f, (uint64_t)c->chunk * COPY_PIPE_AFTER);
         if (rc == 1) rc = pump_piped(c, &f);
         if (rc == 1) rc = pump_serial(c, &f, 0);
@@ -723,6 +730,12 @@ restart:
 fail:
     if (f.in) c->src->ops->close(c->src, f.in);
     if (f.out) c->dst->ops->close(c->dst, f.out);
+    if (c->window_refused == 1 && !cancelled(c)) {
+        /* reads from the middle refused: the file again from its start, one read after another */
+        c->window_refused = 2;
+        c->pr->bytes_done = base;
+        goto restart;
+    }
     if (c->no_resume && restarts < COPY_RETRIES && !cancelled(c)) {
         /* a destination that cannot go on from where it broke: the file again, from its start */
         c->no_resume = 0;

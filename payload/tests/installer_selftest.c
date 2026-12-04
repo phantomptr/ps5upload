@@ -46,7 +46,27 @@ static void test_parse(void) {
     CHECK(strcmp(r.name_hint, "CUSA1 (Base)") == 0);
     /* No title or cover: the request every engine before 1.6.4 sent, installed as before. */
     CHECK(r.card_name[0] == '\0' && r.icon_url[0] == '\0');
+    CHECK(r.wait_s == 0); /* no wait named: the fixed ceiling */
     CHECK(strcmp(inst_card_name(&r), "CUSA1 (Base)") == 0);
+
+    /* The engine's wait for a large package (#1098, 1.6.5): a plain number, read as such. */
+    const char *iw = "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":3727}";
+    inst_parse_request(iw, strlen(iw), &r);
+    CHECK(r.error == NULL && r.wait_s == 3727);
+    const char *iw_big = "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":99999999999}";
+    inst_parse_request(iw_big, strlen(iw_big), &r);
+    CHECK(r.error == NULL && r.wait_s == UINT32_MAX);
+    /* Not a plain number: ignored, never a refusal (the wait only stretches a watchdog). */
+    const char *iw_bad[] = {
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":\"3727\"}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":-5}",
+        "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":1.5}",
+        "{\"op\":\"install\",\"url\":\"http://h/wait_s.pkg\"}",
+    };
+    for (size_t i = 0; i < sizeof(iw_bad) / sizeof(iw_bad[0]); i++) {
+        inst_parse_request(iw_bad[i], strlen(iw_bad[i]), &r);
+        CHECK(r.error == NULL && r.wait_s == 0);
+    }
     CHECK(!inst_card_retry_plain(INST_SONY_ERROR_PARAM, &r));
 
     /* The Downloads card: a raw UTF-8 title and an http:// cover. */

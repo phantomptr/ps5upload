@@ -192,11 +192,25 @@ typedef struct {
     int truncate_at;    /* on this answer, send half the body and close (0: never) */
     int delay_ms;       /* per answer */
     int bad_token;
+    int refuse_reads;   /* answer every request "could not read" (status 1, no body) */
+    volatile int hold;  /* while set, a request read is not answered (the test lets go) */
+    volatile int received; /* requests read */
     volatile int answered, refused, done;
     volatile int ahead; /* requests that were already waiting when an answer was due (pipelining) */
     volatile uint64_t bytes;
     int fd;
 } lane_t;
+
+/* A fake engine's lane hangs up: its side first (the relay reads its end), then whatever requests the
+ * relay sent ahead are read and dropped until the relay closes. Closing with requests unread makes
+ * the host reset the connection, and macOS's loopback at times loses that reset, so the relay waited
+ * its whole lane time (10 s) for an answer that never came: the test, not the relay. */
+static void hang_up(int fd) {
+    uint8_t junk[256];
+    shutdown(fd, SHUT_WR);
+    while (recv(fd, junk, sizeof junk, 0) > 0) {
+    }
+}
 
 static void *lane_main(void *arg) {
     lane_t *l = arg;
@@ -226,6 +240,16 @@ static void *lane_main(void *arg) {
         if (recv_all(fd, h, sizeof h) || memcmp(h, "SRQ1", 4)) break;
         off = srelay_le64(h + 8);
         len = srelay_le32(h + 16);
+        l->received++;
+        while (l->hold) nap(1);
+        if (l->refuse_reads) {
+            memcpy(h, "SRP1", 4);
+            srelay_put_le32(h + 16, 0);
+            srelay_put_le32(h + 20, 1);
+            l->answered++;
+            if (send_all(fd, h, sizeof h)) break;
+            continue;
+        }
         if (l->delay_ms) nap(l->delay_ms);
         {
             struct pollfd pf = {fd, POLLIN, 0};
@@ -240,6 +264,7 @@ static void *lane_main(void *arg) {
             send_all(fd, h, sizeof h);
             send_all(fd, b, len / 2);
             free(b);
+            hang_up(fd);
             break;
         }
         if (send_all(fd, h, sizeof h) || send_all(fd, b, len)) {
@@ -248,7 +273,10 @@ static void *lane_main(void *arg) {
         }
         l->bytes += len;
         free(b);
-        if (l->drop_after && l->answered >= l->drop_after) break;
+        if (l->drop_after && l->answered >= l->drop_after) {
+            hang_up(fd);
+            break;
+        }
     }
     close(fd);
     l->done = 1;
@@ -907,6 +935,225 @@ static void test_lane_only(void) {
     pthread_join(t2, NULL);
 }
 
+/* ---- range-ahead (#986) ---- */
+
+/* Waits (60 s at most, by the clock) until *v is at least lo; 1 when it was. */
+static int wait_int(volatile int *v, int lo) {
+    long long until = mono_ms() + 60000;
+    while (*v < lo) {
+        if (mono_ms() >= until) return 0;
+        nap(1);
+    }
+    return 1;
+}
+
+/* An installer request the test sends and then hangs up on without reading the answer. */
+static int send_get(uint16_t port, const char *path, uint64_t s, uint64_t e) {
+    char req[512];
+    int fd = dial(port), n;
+    if (fd < 0) return -1;
+    n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: x\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n\r\n", path, s, e);
+    if (send_all(fd, req, (size_t)n)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static void test_range_pure(void) {
+    int64_t c0, c1;
+    const uint64_t M = SRELAY_CHUNK;
+    CHECK(srelay_range_chunks(0, M - 1, 10 * M, &c0, &c1) == 1 && c0 == 0 && c1 == 0, "one chunk");
+    CHECK(srelay_range_chunks(M - 1, M, 10 * M, &c0, &c1) == 2 && c0 == 0 && c1 == 1, "a byte either side of a border");
+    CHECK(srelay_range_chunks(3 * M + 5, 21 * M - 1, 64 * M, &c0, &c1) == 18 && c0 == 3 && c1 == 20,
+          "the installer's 18 MB: %" PRId64 "-%" PRId64, c0, c1);
+    CHECK(srelay_range_chunks(0, UINT64_MAX - 1, 5 * M + 1, &c0, &c1) == 6 && c1 == 5, "clamped to the package");
+    CHECK(srelay_range_chunks(5 * M + 1, 6 * M, 5 * M + 1, &c0, &c1) == 0, "past the end");
+    CHECK(srelay_range_chunks(9, 8, 5 * M, &c0, &c1) == 0, "backwards");
+    CHECK(srelay_range_chunks(0, 0, 0, &c0, &c1) == 0, "empty package");
+    CHECK(srelay_range_budget(32) == 24 && srelay_range_budget(64) == 56, "8 chunks stay for serving");
+    CHECK(srelay_range_budget(16) == 8 && srelay_range_budget(9) == 4 && srelay_range_budget(2) == 1 &&
+              srelay_range_budget(1) == 0,
+          "half of a small cache");
+}
+
+/* One request asks for every chunk of its range the moment it arrives, spread over the lanes, and
+ * read-ahead past it stays within the same budget. The lanes hold every answer until the test has
+ * looked, so nothing here depends on how fast anything runs. */
+static void test_range_ahead_spread(void) {
+    const uint64_t size = 64ull * SRELAY_CHUNK + 99;
+    started_t st;
+    lane_t l[4];
+    pthread_t lt[4];
+    getter_t g;
+    pthread_t tg;
+    char out[8192];
+    uint64_t fetched = 0;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 4; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].hold = 1;
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 4);
+    memset(&g, 0, sizeof g);
+    g.port = st.http_port;
+    g.path = st.url_path;
+    g.from = 0;
+    g.to = 12ull * SRELAY_CHUNK - 1;
+    pthread_create(&tg, NULL, getter_main, &g);
+    /* chunk 0 is waited for; 1-11 are the request's own; read-ahead adds 12-16 (16 past chunk 0) */
+    CHECK(wait_status(&st, "range_ahead", "asked", 11, 11), "the whole request was asked for at once");
+    CHECK(wait_status(&st, "cache", "pending", 17, 17), "the request and the read-ahead past it");
+    for (int i = 0; i < 4; i++) CHECK(wait_int(&l[i].received, 1), "lane %d was given part of the request", i);
+    status_of(&st, out, sizeof out);
+    CHECK(strstr(out, "\"range_ahead\":{\"on\":true") != NULL, "on by default: %s", out);
+    CHECK(jnum(out, "range_ahead", "depth") == 11, "11 of the request's chunks wait: %s", out);
+    CHECK(jnum(out, "range_ahead", "depth") + jnum(out, "cache", "depth") <= jnum(out, "range_ahead", "budget"),
+          "the request and the read-ahead stay within one budget: %s", out);
+    for (int i = 0; i < 4; i++) l[i].hold = 0;
+    pthread_join(tg, NULL);
+    CHECK(g.code == 206 && g.bad == 0 && g.got == 12ull * SRELAY_CHUNK, "the request: %d, %" PRIu64 " bad", g.code, g.bad);
+    CHECK(wait_status(&st, "cache", "pending", 0, 0), "everything asked for came in");
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "range_ahead", "given_back") == 0 && jnum(out, "range_ahead", "ended_early") == 0,
+          "a request read to its end gives nothing back: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 4; i++) {
+        pthread_join(lt[i], NULL);
+        fetched += l[i].bytes;
+    }
+    /* the request's 12 chunks and at most 16 of read-ahead past its last: nothing fetched twice */
+    CHECK(fetched >= 12ull * SRELAY_CHUNK && fetched <= 28ull * SRELAY_CHUNK, "each chunk fetched once: %" PRIu64, fetched);
+}
+
+/* A request larger than the budget asks for as much as the budget allows and tops up as it is read;
+ * the cache never grows past its slots. */
+static void test_range_ahead_bound(void) {
+    const uint64_t size = 40ull * SRELAY_CHUNK;
+    started_t st;
+    lane_t l[2];
+    pthread_t lt[2];
+    getter_t g;
+    pthread_t tg;
+    char out[8192];
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"cache_mb\":16", &st) == 0, "start");
+    for (int i = 0; i < 2; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].hold = 1;
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 2);
+    memset(&g, 0, sizeof g);
+    g.port = st.http_port;
+    g.path = st.url_path;
+    g.to = 30ull * SRELAY_CHUNK - 1;
+    pthread_create(&tg, NULL, getter_main, &g);
+    /* 16 slots: a budget of 8 (chunks 1-8), none left for read-ahead past chunk 0 */
+    CHECK(wait_status(&st, "range_ahead", "asked", 8, 8), "as much as the budget allows");
+    CHECK(wait_status(&st, "cache", "pending", 9, 9), "chunk 0 and the budget");
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "range_ahead", "depth") == jnum(out, "range_ahead", "budget") && jnum(out, "cache", "depth") == 0,
+          "the budget is full and read-ahead waits: %s", out);
+    for (int i = 0; i < 2; i++) l[i].hold = 0;
+    pthread_join(tg, NULL);
+    CHECK(g.code == 206 && g.bad == 0 && g.got == 30ull * SRELAY_CHUNK, "the request: %d, %" PRIu64 " bad", g.code, g.bad);
+    CHECK(wait_status(&st, "cache", "pending", 0, 0), "everything asked for came in");
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "range_ahead", "asked") >= 20 && jnum(out, "range_ahead", "asked") <= 29,
+          "topped up as it was read: %s", out);
+    CHECK(jnum(out, "cache", "slots") == 16 && jnum(out, "cache", "evicted_unread") == 0, "within the cache: %s", out);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 2; i++) pthread_join(lt[i], NULL);
+}
+
+/* The installer closes a request before it is served: what it asked for and no lane has taken yet
+ * is given back, and the relay goes on serving. */
+static void test_range_ahead_cancel(void) {
+    const uint64_t size = 48ull * SRELAY_CHUNK;
+    started_t st;
+    lane_t l[2];
+    pthread_t lt[2];
+    uint64_t bad, got;
+    char out[8192];
+    int fd, code;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 2; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].hold = 1;
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 2);
+    fd = send_get(st.http_port, st.url_path, 0, 20ull * SRELAY_CHUNK - 1);
+    CHECK(fd >= 0, "request sent");
+    CHECK(wait_status(&st, "range_ahead", "asked", 19, 19), "the request was asked for");
+    /* each lane holds two requests: chunk 0 and the three lowest of the request */
+    CHECK(wait_int(&l[0].received, 1) && wait_int(&l[1].received, 1), "the lanes took their share");
+    CHECK(wait_status(&st, "lanes", "pipelined", 2, 2), "both lanes have a second request out");
+    close(fd);
+    CHECK(wait_status(&st, "range_ahead", "ended_early", 1, 1), "the closed request was noticed");
+    CHECK(wait_status(&st, "cache", "pending", 4, 4), "only what the lanes hold is still on its way");
+    status_of(&st, out, sizeof out);
+    CHECK(jnum(out, "range_ahead", "given_back") >= 10 && jnum(out, "range_ahead", "depth") <= 3,
+          "what nobody had taken was given back: %s", out);
+    for (int i = 0; i < 2; i++) l[i].hold = 0;
+    CHECK(wait_status(&st, "cache", "pending", 0, 0), "the lanes' answers came in");
+    code = get_range(st.http_port, st.url_path, 2ull * SRELAY_CHUNK, 9ull * SRELAY_CHUNK - 1, &bad, &got);
+    CHECK(code == 206 && bad == 0 && got == 7ull * SRELAY_CHUNK, "the relay goes on: %d", code);
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 2; i++) pthread_join(lt[i], NULL);
+}
+
+/* "range_ahead":false keeps the read-ahead as before; a chunk that cannot be fetched turns
+ * range-ahead off by itself. */
+static void test_range_ahead_off(void) {
+    const uint64_t size = 30ull * SRELAY_CHUNK + 7;
+    started_t st;
+    lane_t l;
+    pthread_t lt;
+    getter_t g;
+    pthread_t tg;
+    uint64_t bad, got;
+    char out[8192];
+    int code;
+    g_origin_size = size;
+    CHECK(start_relay(size, ",\"range_ahead\":false", &st) == 0, "start");
+    l = lane_for(&st, size);
+    l.hold = 1;
+    lane_go(&l, &lt);
+    lanes_live(&st, 1);
+    memset(&g, 0, sizeof g);
+    g.port = st.http_port;
+    g.path = st.url_path;
+    g.to = 12ull * SRELAY_CHUNK - 1;
+    pthread_create(&tg, NULL, getter_main, &g);
+    /* as before: chunk 0 and 16 chunks of read-ahead past it, nothing more */
+    CHECK(wait_status(&st, "cache", "pending", 17, 17), "chunk 0 and the read-ahead");
+    status_of(&st, out, sizeof out);
+    CHECK(strstr(out, "\"range_ahead\":{\"on\":false") && jnum(out, "range_ahead", "asked") == 0, "off: %s", out);
+    l.hold = 0;
+    pthread_join(tg, NULL);
+    CHECK(g.code == 206 && g.bad == 0 && g.got == 12ull * SRELAY_CHUNK, "served as before: %d", g.code);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(lt, NULL);
+
+    CHECK(start_relay(size, ",\"policy\":\"lane\"", &st) == 0, "start");
+    l = lane_for(&st, size);
+    l.refuse_reads = 1;
+    lane_go(&l, &lt);
+    lanes_live(&st, 1);
+    code = get_range(st.http_port, st.url_path, 0, SRELAY_CHUNK - 1, &bad, &got);
+    CHECK(code == 503, "a chunk the engine cannot read: %d", code);
+    status_of(&st, out, sizeof out);
+    CHECK(strstr(out, "\"range_ahead\":{\"on\":false") && jnum(out, "errors", "failed") >= 1,
+          "range-ahead turned itself off: %s", out);
+    stop_relay(&st, out, sizeof out);
+    pthread_join(lt, NULL);
+}
+
 /* A lane's thread reads what the listener hands it the moment it starts. Until 13.0.23 the listener
  * filled that in only after starting the thread, so a lane that dialed in could get a thread with no
  * relay and no socket, and the listener then wrote into memory the thread had freed (ASan: a
@@ -1012,6 +1259,11 @@ int main(void) {
             {"read-ahead after a read at the end", test_tail_first_readahead},
             {"read-ahead after reads near the end", test_stale_readahead},
             {"pipelined lane requests", test_lane_pipelining},
+            {"range-ahead: pure parts", test_range_pure},
+            {"range-ahead: a request spread over lanes", test_range_ahead_spread},
+            {"range-ahead: within the cache", test_range_ahead_bound},
+            {"range-ahead: a request closed early", test_range_ahead_cancel},
+            {"range-ahead: off, and off by itself", test_range_ahead_off},
             {"lane drop -> fallback -> lane back", test_lane_drop_fallback},
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},

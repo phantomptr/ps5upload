@@ -1249,6 +1249,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-library-selftest
 	@echo "✓ the library scan finds packages, folder dumps and images with their covers, stays inside its limits and never walks a dump"
+	@echo "Running the shared library cases through the PS5 page's reader (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-library-cases-selftest $(PAYLOAD_DIR)/tests/library_cases_selftest.c \
+		$(PAYLOAD_DIR)/smb/smbd_library.c $(PAYLOAD_DIR)/smb/smbd_image.c $(PAYLOAD_DIR)/smb/smbd_localfs.c \
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-cases-selftest tests/library-cases
+	@echo "✓ every case in tests/library-cases (docs/library-rules.md) lists as the case says"
 	@echo "Running stream install serve session self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \

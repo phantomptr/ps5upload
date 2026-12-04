@@ -1,0 +1,17 @@
+{
+  "about": "Folders are walked twelve deep: a package in the twelfth folder down is found, one in the thirteenth is not (the scan says it stopped at the depth limit).",
+  "files": [
+    { "path": "1/2/3/4/5/6/7/8/9/10/11/Deep Game CUSA31111/game.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Deep Game", "title_id": "CUSA31111", "content_id": "UP0001-CUSA31111_00-DEEPGAME00000000", "version": "01.00" } },
+    { "path": "1/2/3/4/5/6/7/8/9/10/11/12/Too Deep CUSA32222/game.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Too Deep", "title_id": "CUSA32222", "content_id": "UP0001-CUSA32222_00-TOODEEPGAME00000", "version": "01.00" } }
+  ],
+  "items": [
+    { "path": "1/2/3/4/5/6/7/8/9/10/11/Deep Game CUSA31111/game.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA31111", "version": "01.00" }
+  ],
+  "games": [
+    { "id": "CUSA31111", "copies": 1, "duplicate": false, "parts": [
+      "1/2/3/4/5/6/7/8/9/10/11/Deep Game CUSA31111/game.pkg"
+    ] }
+  ]
+}

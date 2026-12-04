@@ -353,12 +353,36 @@ static void rp_json_escape(const char *src, char *dst, size_t dst_cap);
  *   lf    login_flag                 us    user_status
  *   sf    NP_sub_account (the offline sign-in sets it)
  *   oid   an online id is set
+ *   ah    a short tag of the slot's account id (rp_account_tag), only when one is set: lets the
+ *         app tell which of its Remote Play pairings belong to a user still on this console
+ *         (#1009) without the id itself going into a report
  * An int the registry would not give reads -1.
  *
  * Callers hold the answer in 1 KiB, so slots stop being added before the whole answer would pass
  * RP_READINESS_MAX; the object is always closed. Kept last, so the readers that take the first
  * match of a key (app_api.c) meet the top-level values first. */
 #define RP_READINESS_MAX 1000u
+
+/* FNV-1a (32-bit) over an account id's 8 raw bytes, as 8 lower-case hex digits: the same bytes
+ * the base64 account id is made of, so the engine and the app work out the same tag from a
+ * pairing's account id (rp_user_watch.rs account_tag, client lib/rpUsers.ts accountTag). Not
+ * reversible to the id. An unset (all zero) id has no tag: out is left empty. */
+static void rp_account_tag(const uint8_t raw[8], char out[9]) {
+    static const char hex[] = "0123456789abcdef";
+    uint32_t h = 2166136261u;
+    int any = 0;
+    out[0] = '\0';
+    for (int i = 0; i < 8; i++) {
+        if (raw[i]) any = 1;
+        h ^= raw[i];
+        h *= 16777619u;
+    }
+    if (!any) return;
+    for (int i = 0; i < 8; i++) {
+        out[i] = hex[(h >> (28 - 4 * i)) & 0xfu];
+    }
+    out[8] = '\0';
+}
 static int rp_append_slots(char *out, size_t out_size, size_t len) {
     size_t cap = out_size < RP_READINESS_MAX ? out_size : RP_READINESS_MAX;
     static const char open_list[] = ",\"slots\":[";
@@ -387,13 +411,20 @@ static int rp_append_slots(char *out, size_t out_size, size_t len) {
         (void)sys_registry_get_str(rp_key_account_type(i), type, sizeof(type), NULL);
         char online[18] = "";
         (void)sys_registry_get_str(125874188u + off, online, 17, NULL);
-        char one[160];
+        uint8_t acct_raw[8] = {0};
+        char tag[9] = "";
+        if (sys_registry_get_bin(rp_key_account_id(i), acct_raw, sizeof(acct_raw), NULL) == 0) {
+            rp_account_tag(acct_raw, tag);
+        }
+        char tag_field[20] = "";
+        if (tag[0]) (void)snprintf(tag_field, sizeof(tag_field), ",\"ah\":\"%s\"", tag);
+        char one[192];
         int m = snprintf(one, sizeof(one),
                          "%s{\"slot\":%u,\"uid\":%d,\"acct\":%d,\"np\":%d,\"lf\":%d,"
-                         "\"us\":%d,\"sf\":%d,\"oid\":%d}",
+                         "\"us\":%d,\"sf\":%d,\"oid\":%d%s}",
                          first ? "" : ",", (unsigned)i, reg_uid,
                          rp_slot_has_account((int)i), strcmp(type, "np") == 0 ? 1 : 0,
-                         lf, us, sf, online[0] ? 1 : 0);
+                         lf, us, sf, online[0] ? 1 : 0, tag_field);
         if (m <= 0 || (size_t)m >= sizeof(one)) continue;
         if (len + (size_t)m + 3 > cap) break; /* room for "]}" and the NUL */
         memcpy(out + len, one, (size_t)m);

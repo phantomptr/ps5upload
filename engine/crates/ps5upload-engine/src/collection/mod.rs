@@ -13,6 +13,8 @@
 //! Where ps5upload reads more than the Python scanner could, it does: `.ffpkg` (UFS2),
 //! `.ffpfs`/`.ffpfsc` (PFS) and PS3 packages describe themselves here too.
 
+#[cfg(test)]
+mod cases;
 pub mod console;
 pub mod group;
 pub mod identify;
@@ -119,7 +121,8 @@ impl Location {
     /// kind (a package not read yet because the connection dropped, one still being copied,
     /// one that is no package) is not known to be the game, so it is no copy: called one, an
     /// update read as nothing made the game look stored twice, and "keep the largest copy"
-    /// offered to remove it (#1093). An archive, which is never read, still counts.
+    /// offered to remove it (#1093). An archive, which is never read, still counts, unless it
+    /// is far smaller than the game (`group::copy_sets`).
     pub fn is_copy(&self) -> bool {
         match self.pkg.as_ref() {
             Some(p) => !matches!(p.kind.as_str(), "patch" | "dlc" | ""),
@@ -311,13 +314,15 @@ pub fn is_bare_file_name(s: &str) -> bool {
         )
 }
 
-/// The first `XXXX12345` Game ID in `s` (four letters, five digits, on word boundaries).
+/// The first `XXXX12345` Game ID in `s`: four letters (any case) and five digits, with no
+/// letter or digit right before or after. `_` and `-` part words, so the id in a content id
+/// (`EP0001-CUSA03333_00-…`) is found (docs/library-rules.md).
 pub fn game_id_in(s: &str) -> Option<String> {
     let b = s.as_bytes();
     if b.len() < 9 {
         return None;
     }
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let word = |c: u8| c.is_ascii_alphanumeric();
     for i in 0..=b.len() - 9 {
         let w = &b[i..i + 9];
         if w[..4].iter().all(u8::is_ascii_alphabetic)
@@ -374,5 +379,10 @@ mod tests {
         assert_eq!(game_id_in("xCUSA00900"), None);
         assert_eq!(game_id_in("CUSA009001"), None);
         assert_eq!(game_id_in("ppsa01234.exfat"), Some("PPSA01234".into()));
+        assert_eq!(
+            game_id_in("EP0001-CUSA03333_00-SOMEGAME00000000.rar"),
+            Some("CUSA03333".into())
+        );
+        assert_eq!(game_id_in("CUSA00900x"), None);
     }
 }

@@ -12,7 +12,7 @@ import type { CollectionLocation } from "../../api/collection";
 import { extraCopies } from "../../lib/extraCopies";
 import { ApiError, call } from "../api";
 import { t } from "../strings";
-import type { GameGroup } from "./group";
+import { asLocation, type GameGroup } from "./group";
 import { CONSOLE_SOURCE, type Entry } from "./model";
 
 /** Why a copy is not offered for removal. */
@@ -72,17 +72,15 @@ export interface Duplicates {
 
 /** The game's full copies (no update, no DLC, no archive) as the app's rule sees them. */
 export function duplicatesOf(g: Pick<GameGroup, "parts">, sizeOf: SizeOf): Duplicates {
-  const parts = g.parts.filter((p) => p.role !== "update" && p.role !== "dlc" && p.entry.kind !== "archive");
+  // an update or DLC by its type wherever it is kept (a backport folder of an update is an update)
+  const parts = g.parts.filter((p) => p.entry.type !== "patch" && p.entry.type !== "dlc" && p.entry.kind !== "archive");
   const byLoc = new Map<CollectionLocation, Entry>();
   let sizing = false;
   const locs = parts.map((p) => {
     const size = sizeOf(p.entry);
     if (size == null) sizing = true;
-    const loc = {
-      absolute_path: p.entry.at,
-      size_bytes: size ?? 0,
-      pkg: { kind: p.role === "update" ? "patch" : "base", content_id: p.entry.content_id },
-    } as unknown as CollectionLocation;
+    // with its version: a whole package at another version is another release, never an extra copy
+    const loc = asLocation(p.entry, size ?? 0);
     byLoc.set(loc, p.entry);
     return loc;
   });

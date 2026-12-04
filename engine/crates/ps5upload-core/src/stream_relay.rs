@@ -59,6 +59,10 @@ pub struct StartReq {
     pub policy: Policy,
     pub cache_mb: Option<u32>,
     pub readahead: Option<u32>,
+    /// Range-ahead (#986): the helper asks the lanes for every chunk of an installer request as
+    /// soon as it arrives. `None`: the helper's default (on); `Some(false)` keeps the read-ahead
+    /// before it. A helper before it ignores the field.
+    pub range_ahead: Option<bool>,
 }
 
 impl StartReq {
@@ -76,6 +80,9 @@ impl StartReq {
         if let Some(r) = self.readahead {
             b["readahead"] = json!(r);
         }
+        if let Some(on) = self.range_ahead {
+            b["range_ahead"] = json!(on);
+        }
         b
     }
 }
@@ -90,6 +97,8 @@ pub struct Started {
     pub lane_port: u16,
     pub cache_mb: u32,
     pub readahead: u32,
+    /// The helper asks for an installer request's whole range at once (false from a helper before it).
+    pub range_ahead: bool,
 }
 
 impl std::fmt::Debug for Started {
@@ -101,6 +110,7 @@ impl std::fmt::Debug for Started {
             .field("lane_port", &self.lane_port)
             .field("cache_mb", &self.cache_mb)
             .field("readahead", &self.readahead)
+            .field("range_ahead", &self.range_ahead)
             .finish()
     }
 }
@@ -149,6 +159,10 @@ pub fn parse_started(v: &Value) -> Result<Option<Started>> {
             .unwrap_or(LANE_PORT),
         cache_mb: n("cache_mb").unwrap_or(0) as u32,
         readahead: n("readahead").unwrap_or(0) as u32,
+        range_ahead: v
+            .get("range_ahead")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }))
 }
 
@@ -194,6 +208,13 @@ pub struct Status {
     /// The time lanes waited for work, and requests sent ahead of an answer (pipelined).
     pub lane_idle_ms: u64,
     pub lane_pipelined: u64,
+    /// Range-ahead (#986; off and 0 from a helper before it): on now (it turns itself off after a
+    /// failed chunk or a request that timed out), chunks asked for ahead, those given back when a
+    /// request ended early, and requests the installer closed while they waited.
+    pub range_ahead: bool,
+    pub range_asked: u64,
+    pub range_given_back: u64,
+    pub range_ended_early: u64,
 }
 
 /// `relay_status` / `relay_stop`'s answer. `None`: not a status (a refusal: no such relay).
@@ -204,12 +225,13 @@ pub fn parse_status(v: &Value) -> Option<Status> {
     let sec = |s: &str| v.get(s).cloned().unwrap_or(Value::Null);
     let n = |o: &Value, k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
     let f = |o: &Value, k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    let (inst, lanes, fb, cache, err) = (
+    let (inst, lanes, fb, cache, err, ra) = (
         sec("installer"),
         sec("lanes"),
         sec("fallback"),
         sec("cache"),
         sec("errors"),
+        sec("range_ahead"),
     );
     let ranges = inst
         .get("ranges")
@@ -258,6 +280,10 @@ pub fn parse_status(v: &Value) -> Option<Status> {
         installer_wait_ms: n(&inst, "wait_ms"),
         lane_idle_ms: n(&lanes, "idle_ms"),
         lane_pipelined: n(&lanes, "pipelined"),
+        range_ahead: ra.get("on").and_then(Value::as_bool).unwrap_or(false),
+        range_asked: n(&ra, "asked"),
+        range_given_back: n(&ra, "given_back"),
+        range_ended_early: n(&ra, "ended_early"),
     })
 }
 
@@ -412,6 +438,10 @@ mod tests {
             "lane_port":9186,"cache_mb":48,"readahead":16});
         let s = parse_started(&v).unwrap().unwrap();
         assert_eq!(s.id, "0011223344556677");
+        assert!(!s.range_ahead, "a helper that does not say has none");
+        let mut on = v.clone();
+        on["range_ahead"] = json!(true);
+        assert!(parse_started(&on).unwrap().unwrap().range_ahead);
         assert_eq!(s.token[15], 15);
         assert_eq!(s.lane_port, 9186);
         assert!(
@@ -443,8 +473,14 @@ mod tests {
             "fallback":{"active":false,"starts":1,"bytes":200,"mbps":98.0},
             "cache":{"mb":48,"slots":48,"readahead":16,"depth":7,"hits":10,"misses":2,"waits":2,
                 "prefetched":9,"evicted_unread":0,"retried":1},
-            "errors":{"timeouts":0,"truncated":1,"failed":0,"passthrough":0}});
+            "errors":{"timeouts":0,"truncated":1,"failed":0,"passthrough":0},
+            "range_ahead":{"on":true,"budget":24,"depth":5,"asked":300,"given_back":16,"ended_early":1}});
         let s = parse_status(&v).unwrap();
+        assert!(s.range_ahead);
+        assert_eq!(
+            (s.range_asked, s.range_given_back, s.range_ended_early),
+            (300, 16, 1)
+        );
         assert!(s.active);
         assert_eq!(
             s.ranges,
@@ -467,11 +503,21 @@ mod tests {
             policy: Policy::Lane,
             cache_mb: None,
             readahead: Some(8),
+            range_ahead: None,
         };
         let b = r.body();
         assert_eq!(b["op"], "relay_start");
         assert_eq!(b["policy"], "lane");
         assert_eq!(b["readahead"], 8);
         assert!(b.get("cache_mb").is_none());
+        assert!(
+            b.get("range_ahead").is_none(),
+            "the helper's default unless turned off"
+        );
+        let off = StartReq {
+            range_ahead: Some(false),
+            ..r
+        };
+        assert_eq!(off.body()["range_ahead"], false);
     }
 }

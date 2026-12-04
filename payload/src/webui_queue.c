@@ -270,7 +270,7 @@ static void install_step(cq_item_t *it, char *reply) {
         cq_set_job(it->id, job, 1);
 }
 
-static void fall_back(cq_item_t *it, char *reply);
+static void fall_back(cq_item_t *it, char *reply, const char *why);
 
 /* The stream install of a package on a share (step CQ_STEP_STREAM): the install job serves it from
  * the share itself (webui_pkg.c). Busy: waits as any install does. */
@@ -281,16 +281,18 @@ static void stream_step(cq_item_t *it, char *reply) {
     it->step = CQ_STEP_STREAM;
     rc = start_install(it, 1, job, reply, err);
     if (rc == 1) (void)cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
-    else if (rc < 0 && cq_stream_falls_back(err)) fall_back(it, reply);
+    else if (rc < 0 && cq_stream_falls_back(err)) fall_back(it, reply, err);
     else if (rc < 0) cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
     else cq_set_job(it->id, job, CQ_STEP_STREAM);
 }
 
 static void copy_step(cq_item_t *it, char *reply);
 
-/* Streaming could not start: the copy way instead, at once. */
-static void fall_back(cq_item_t *it, char *reply) {
-    fprintf(stderr, "queue: item %lu streams no more; copying it first\n", (unsigned long)it->id);
+/* Streaming could not start: the copy way instead, at once. `why` is the install's own message
+ * ("pkg_install_stream_unavailable: <cause>"), logged so a bug report says why it copied (#1073). */
+static void fall_back(cq_item_t *it, char *reply, const char *why) {
+    fprintf(stderr, "queue: item %lu cannot install straight from the share (%s); copying it first\n",
+            (unsigned long)it->id, why && why[0] ? why : "no cause");
     cq_set_job(it->id, "", 0);
     it->step = 0;
     copy_step(it, reply);
@@ -407,6 +409,10 @@ static void watch(cq_item_t *it, char *reply) {
     /* failed or cancelled: the cause is the job's error (a share copy) or message (an operation) */
     if (webui_json_str(reply, strlen(reply), smb ? "error" : "message", err, sizeof err) != 1 || !err[0]) {
         snprintf(err, sizeof err, "%s", !strcmp(state, "cancelled") ? "cancelled" : "failed");
+    } else if (it->kind == CQ_INSTALL && it->step == CQ_STEP_STREAM && !it->cancel && cq_stream_falls_back(err)) {
+        /* kept whole: its cause goes to the log (fall_back) */
+        fall_back(it, reply, err);
+        return;
     } else if (strncmp(err, "pkg_install_busy_by", 19) != 0) {
         /* (the device that installs is kept: the page names it while the item waits) */
         char *cut = strpbrk(err, ": ");
@@ -416,10 +422,6 @@ static void watch(cq_item_t *it, char *reply) {
      * the install slot): wait for it, never fail (#1073). */
     if (it->kind == CQ_INSTALL && it->step >= 1 && !it->cancel && cq_install_waits(err)) {
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
-        return;
-    }
-    if (it->kind == CQ_INSTALL && it->step == CQ_STEP_STREAM && !it->cancel && cq_stream_falls_back(err)) {
-        fall_back(it, reply);
         return;
     }
     if (it->step == 0 || it->kind == CQ_EXTRACT) drop_stage(it);

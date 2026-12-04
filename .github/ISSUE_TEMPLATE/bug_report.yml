@@ -13,31 +13,11 @@ body:
         3. Drag the zip into the **Bug report zip or screenshots** box below.
 
         If the app won't open, or the problem is on the PS5's own screen, attach a screenshot or a phone photo that shows the error instead (Windows `Win+Shift+S`, macOS `Shift+Cmd+4`).
-  - type: dropdown
+  - type: input
     id: area
     attributes:
       label: Where in the app?
-      options:
-        - Connecting to the PS5 / the helper payload
-        - Games library / launching / stopping games
-        - Files (browse, copy, move, delete, mount)
-        - Saves (backup, restore, copy)
-        - Payloads (send, autoload, updates, Payload Manager)
-        - Cheats
-        - Console page on the PS5 (PS5Upload tile)
-        - Minion queue (copies and installs on the PS5)
-        - Play Room
-        - PS5Upload Play (on the PS5)
-        - Chat & voice
-        - USB network adapter
-        - Save sync
-        - Hardware / temperatures / fan / power
-        - Tailscale
-        - Web UI (browser)
-        - Phone app (Android / iOS)
-        - AI agents (MCP)
-        - Settings / updates / language
-        - Something else
+      description: "One of: Connecting to the PS5 / the helper payload · Games library / launching / stopping games · Files (browse, copy, move, delete, mount) · Saves (backup, restore, copy) · Payloads (send, autoload, updates, Payload Manager) · Cheats · Console page on the PS5 (PS5Upload tile) · Minion queue (copies and installs on the PS5) · Play Room · PS5Upload Play (on the PS5) · Chat & voice · USB network adapter · Save sync · Hardware / temperatures / fan / power · Tailscale · Web UI (browser) · Phone app (Android / iOS) · AI agents (MCP) · Settings / updates / language · Something else"
     validations:
       required: true
   - type: textarea
@@ -53,23 +33,16 @@ body:
     attributes:
       label: Steps to make it happen again
       placeholder: "1. ...\n2. ...\n3. ..."
-  - type: dropdown
+  - type: input
     id: frequency
     attributes:
       label: How often?
-      options:
-        - Every time
-        - Sometimes
-        - Once
-  - type: dropdown
+      description: "One of: Every time · Sometimes · Once"
+  - type: input
     id: started
     attributes:
       label: When did it start?
-      options:
-        - After updating the app
-        - After a firmware update
-        - Always
-        - Don't know
+      description: "One of: After updating the app · After a firmware update · Always · Don't know"
   - type: input
     id: version
     attributes:
@@ -77,31 +50,18 @@ body:
       placeholder: "e.g. 13.0.4 (Help › About)"
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: platform
     attributes:
       label: The app runs on
-      options:
-        - macOS (Apple Silicon)
-        - macOS (Intel)
-        - Windows (x64)
-        - Windows (ARM64)
-        - Linux (x64)
-        - Linux (ARM64)
-        - Android
-        - iOS / iPadOS
-        - Browser (web UI or Docker engine)
+      description: "One of: macOS (Apple Silicon) · macOS (Intel) · Windows (x64) · Windows (ARM64) · Linux (x64) · Linux (ARM64) · Android · iOS / iPadOS · Browser (web UI or Docker engine)"
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: model
     attributes:
       label: PS5 model
-      options:
-        - PS5 (original / "phat")
-        - PS5 Slim
-        - PS5 Pro
-        - Not sure
+      description: "One of: PS5 (original / \"phat\") · PS5 Slim · PS5 Pro · Not sure"
   - type: input
     id: firmware
     attributes:

@@ -740,6 +740,14 @@ button {
   white-space: nowrap;
   font-weight: 500;
 }
+/* #1096: on a phone a file's whole name, wrapped, rather than cut off */
+@media (max-width: 40rem) {
+  .cw-file-name,
+  .cw-finder-meta {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
 .cw-file-meta {
   flex: none;
   min-width: 6rem;
@@ -1514,11 +1522,10 @@ button {
   margin-top: 0.2rem;
 }
 .cw-libpart-path {
+  /* #1096: the whole path, wrapped, so two copies with near names can be told apart on a phone */
   display: block;
   font-size: 0.75rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .cw-libpart-actions {
   flex: none;

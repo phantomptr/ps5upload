@@ -1851,7 +1851,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         req.category.as_deref().unwrap_or("?"),
         req.package_app_ver.as_deref().unwrap_or("?")
     );
-    log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
+    // The package's size also sets how long Sony's answer is waited for (#1098).
+    let package_bytes =
+        log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
     // PS5 or PS4 from the package's own header where it was read: a PS5 package's title id need
     // not be PPSA (a fake package can be FAKE99261), and typed PS4 its install was held to an
     // exact size the PS5 never keeps (it rewrites a package on install), so a finished install
@@ -2155,16 +2157,21 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         }
         _ => card::card_without_cover(&card_facts),
     };
+    let hint_name = ic::Card {
+        package_bytes,
+        ..hint_name
+    };
     crate::log_at!(
         Info,
         "install",
-        "{tag}: card name {:?}, cover {}",
+        "{tag}: card name {:?}, cover {}; the PS5's answer is waited for up to {} s",
         hint_name.name,
         if hint_name.icon_url.is_empty() {
             "none"
         } else {
             hint_name.icon_url.as_str()
-        }
+        },
+        ic::install_wait(hint_name.package_bytes).as_secs()
     );
     state.jobs.update(&job, |s| s.phase = Phase::Install);
     let mut served_from: Option<String> = None;
@@ -3758,7 +3765,8 @@ async fn read_source_header(
 /// estimate, the `appSizeInGib`/`acSizeInGib` its `param.json` declares, and every install drive's
 /// free and usable bytes. Reads the header of a file here or on the console when nothing has yet
 /// (kept in `known_header` for the checks after this); a link and a server package are not read
-/// again for it. Says only: nothing here stands in the way of the install.
+/// again for it. Says only: nothing here stands in the way of the install. Returns the package's
+/// size when it was read (0 otherwise).
 async fn log_install_space(
     state: &PkgInstallStateHandle,
     job: &str,
@@ -3766,7 +3774,7 @@ async fn log_install_space(
     mgmt: &str,
     known_header: &mut Option<ps5upload_pkg::ReaderMetadata>,
     remote_opened: &Option<(String, crate::pkg_install::OpenedRemote)>,
-) {
+) -> u64 {
     let tag = correlation_tag(job);
     if known_header.is_none() && matches!(req.source, Source::HostFile(_) | Source::ConsolePath(_))
     {
@@ -3801,7 +3809,7 @@ async fn log_install_space(
     .await
     .and_then(Result::ok);
     let Some((size, drives)) = read else {
-        return;
+        return 0;
     };
     let h = known_header.as_ref();
     crate::log_at!(
@@ -3815,6 +3823,7 @@ async fn log_install_space(
             drives.as_deref(),
         )
     );
+    size.unwrap_or(0)
 }
 
 /// What refuses an install before anything reaches the console, when it is certain. Reads that

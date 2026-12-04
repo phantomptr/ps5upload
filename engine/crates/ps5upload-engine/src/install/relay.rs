@@ -44,6 +44,28 @@ pub const LANES: usize = 6;
 pub const LANE_WAIT: Duration = Duration::from_secs(3);
 pub const LOG_EVERY: Duration = Duration::from_secs(10);
 const ENV_KILL: &str = "PS5UPLOAD_USB_STREAM_INSTALL";
+/// Opt-in tuning of the helper's chunk cache and read-ahead (#986), in MB / chunks. Unset: the
+/// helper's defaults (32 MB, 16). The helper clamps both (cache 16-64 MB, read-ahead at most the
+/// cache less 8). For measuring a fast adapter: its installer waited for chunks most of the time
+/// while the lanes sat a third idle, with the read-ahead budget full all through.
+const ENV_CACHE_MB: &str = "PS5UPLOAD_USB_RELAY_CACHE_MB";
+const ENV_READAHEAD: &str = "PS5UPLOAD_USB_RELAY_READAHEAD";
+/// Range-ahead (#986): the helper asks the lanes for the whole of each installer request as soon
+/// as it arrives, within its cache. On unless this is 0 / off / false / no, which keeps the
+/// read-ahead the relay had before.
+const ENV_RANGE_AHEAD: &str = "PS5UPLOAD_USB_RELAY_RANGE_AHEAD";
+
+/// What the engine asks of range-ahead: off when the variable turns it off, else the helper's
+/// default (on).
+fn range_ahead(v: Option<String>) -> Option<bool> {
+    v.as_deref().is_some_and(env_off).then_some(false)
+}
+
+/// A tuning variable's value: a positive whole number, else not set.
+fn tuning(v: Option<String>) -> Option<u32> {
+    v.and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+}
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const BACKOFF_FIRST: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
@@ -350,7 +372,7 @@ impl Run {
              adapter lanes {} MB at {:.1} MB/s ({} connects, {} drops); console network {} MB at {:.1} MB/s ({} fallbacks); \
              cache {} MB: {} hits, {} misses, {} prefetched, {} evicted unread, {} retried; {} timeouts, {} truncated; \
              installer: {} sequential / {} jumps, at most {} connections, waited {} ms for chunks; lanes waited {} ms for work, \
-             {} requests sent ahead of an answer",
+             {} requests sent ahead of an answer; range-ahead {}: {} chunks asked, {} given back, {} requests ended early",
             self.0.tag,
             self.0.started.id,
             self.0.began.elapsed().as_secs(),
@@ -379,6 +401,10 @@ impl Run {
             s.installer_wait_ms,
             s.lane_idle_ms,
             s.lane_pipelined,
+            if s.range_ahead { "on" } else { "off" },
+            s.range_asked,
+            s.range_given_back,
+            s.range_ended_early,
         );
     }
 }
@@ -433,8 +459,9 @@ pub async fn begin(
         name,
         fallback: url.to_string(),
         policy: Policy::Fallback,
-        cache_mb: None,
-        readahead: None,
+        cache_mb: tuning(std::env::var(ENV_CACHE_MB).ok()),
+        readahead: tuning(std::env::var(ENV_READAHEAD).ok()),
+        range_ahead: range_ahead(std::env::var(ENV_RANGE_AHEAD).ok()),
     };
     let m = mgmt.clone();
     let started = match tokio::task::spawn_blocking(move || sr::start(&m, &req)).await {
@@ -498,12 +525,17 @@ pub async fn begin(
     crate::log_at!(
         Info,
         "install",
-        "{tag}: Stream & Install through the USB adapter: relay {} ({} lanes to {lane_addr}, cache {} MB, read-ahead {} MB); \
-         the console's own network takes over if the adapter drops",
+        "{tag}: Stream & Install through the USB adapter: relay {} ({} lanes to {lane_addr}, cache {} MB, read-ahead {} MB, \
+         range-ahead {}); the console's own network takes over if the adapter drops",
         run.id(),
         LANES,
         run.0.started.cache_mb,
         run.0.started.readahead,
+        if run.0.started.range_ahead {
+            "on"
+        } else {
+            "off"
+        },
     );
     watch(state.clone(), run.clone());
     Some(run)
@@ -631,6 +663,26 @@ mod tests {
 
     fn addr() -> SocketAddr {
         "192.168.1.77:9120".parse().unwrap()
+    }
+
+    #[test]
+    fn range_ahead_is_on_unless_turned_off() {
+        assert_eq!(range_ahead(None), None);
+        assert_eq!(range_ahead(Some("1".into())), None);
+        assert_eq!(range_ahead(Some("on".into())), None);
+        assert_eq!(range_ahead(Some("0".into())), Some(false));
+        assert_eq!(range_ahead(Some(" Off ".into())), Some(false));
+        assert_eq!(range_ahead(Some("false".into())), Some(false));
+    }
+
+    #[test]
+    fn relay_tuning_is_a_positive_number_or_the_helpers_default() {
+        assert_eq!(tuning(None), None);
+        assert_eq!(tuning(Some("48".into())), Some(48));
+        assert_eq!(tuning(Some(" 32 ".into())), Some(32));
+        assert_eq!(tuning(Some("0".into())), None);
+        assert_eq!(tuning(Some("-4".into())), None);
+        assert_eq!(tuning(Some("lots".into())), None);
     }
 
     fn inputs(setting: bool, env: Option<&str>, request: Option<bool>, up: bool) -> RouteInputs {

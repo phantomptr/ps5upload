@@ -982,6 +982,9 @@ export interface AudioHealth {
   concealed: number;
   /** Sound dropped to catch up after the page stalled, ms. */
   trimmedMs: number;
+  /** The buffer the player keeps now, ms: above the size set while the sound comes in bursts and
+   *  ran dry between them (rpAudioWorklet.js); 0 when not said (no worklet). */
+  targetNowMs?: number;
 }
 
 /** A video record's picture bytes, for the Mbit/s: what follows its kind byte (1: an access unit),
@@ -1001,9 +1004,10 @@ export function audioLogText(h: AudioHealth, underruns: number, targetMs: number
         ? "decoded on the page, played by the worklet"
         : "decoded on the page, each frame scheduled (no worklet)";
   const s = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+  const raised = Math.round(h.targetNowMs ?? 0) > Math.round(targetMs);
   return (
     `sound ${where}: ${underruns} underruns, buffer avg ${Math.round(h.avgMs)} / min ${Math.round(h.minMs)} ms ` +
-    `(target ${Math.round(targetMs)}), speed corrected for ${s(h.corrMs)}, ${h.concealed} frames covered` +
+    `(target ${Math.round(targetMs)}${raised ? `, raised to ${Math.round(h.targetNowMs ?? 0)} as the sound came in bursts` : ""}), speed corrected for ${s(h.corrMs)}, ${h.concealed} frames covered` +
     (h.trimmedMs > 0 ? `, ${s(h.trimmedMs)} dropped after stalls` : "")
   );
 }
@@ -2348,6 +2352,7 @@ export class RemotePlayStream {
     h.minMs = n(s.minMs);
     h.corrMs = n(s.corrMs);
     h.trimmedMs = n(s.trimmedMs);
+    h.targetNowMs = n(s.targetMs);
   }
 
   private currentAudioHealth(): AudioHealth {

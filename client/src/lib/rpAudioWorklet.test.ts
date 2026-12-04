@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SPEED_CHANGE, RpRing } from "./rpAudioWorklet.js";
+import { MAX_SPEED_CHANGE, MAX_TARGET_MS, RpRing } from "./rpAudioWorklet.js";
 
 const RATE = 48000;
 const FRAME = 480; // 10 ms, as the console sends
@@ -40,6 +40,26 @@ function run(o: { k?: number; seconds: number; targetMs?: number; pauseAt?: numb
   return { out, fill, ring };
 }
 
+/** Sound that reaches the ring in bursts: every `everyMs`, all the 10 ms frames due by then at
+ *  once (the clocks agree), for `seconds`; from `steadyAfter` s on, each frame as it is due. */
+function bursts(o: { targetMs: number; everyMs: number; seconds: number; steadyAfter?: number }) {
+  const ring = new RpRing(RATE, RATE);
+  ring.setTarget((o.targetMs / 1000) * RATE);
+  const blocks = Math.round((o.seconds * RATE) / BLOCK);
+  let made = 0;
+  for (let b = 0; b < blocks; b++) {
+    const t = ((b + 1) * BLOCK) / RATE;
+    const steady = o.steadyAfter !== undefined && t >= o.steadyAfter;
+    const due = steady ? t : (Math.floor((t * 1000) / o.everyMs) * o.everyMs) / 1000;
+    while ((made * FRAME) / RATE <= due) {
+      ring.push([new Float32Array(FRAME).fill(0.1)], 1);
+      made++;
+    }
+    ring.pull([new Float32Array(BLOCK), new Float32Array(BLOCK)], BLOCK);
+  }
+  return { ring };
+}
+
 /** The largest second difference in `x` from `from` on: a clean tone's is AMP·ω² (~0.002 here);
  *  a skipped or repeated sample shows as a spike of about AMP·ω (~0.03), a click. */
 function maxKink(x: Float32Array, from: number): number {
@@ -49,7 +69,8 @@ function maxKink(x: Float32Array, from: number): number {
 }
 const CLEAN_KINK = AMP * W * W;
 
-describe("RpRing (the Remote Play sound buffer)", () => {
+// Long simulations and file reads: a slow CI runner needs more than the 5 s default.
+describe("RpRing (the Remote Play sound buffer)", { timeout: 60_000 }, () => {
   it("waits for its target, fades in, then plays the tone untouched when the clocks agree", () => {
     const { out, ring, fill } = run({ seconds: 5 });
     // Nothing until 60 ms are in.
@@ -111,6 +132,44 @@ describe("RpRing (the Remote Play sound buffer)", () => {
     for (let i = 0; i < 40; i++) ring.push([f], 1); // 400 ms at once
     expect(ring.n).toBeLessThanOrEqual(2880 * 3);
     expect(ring.stats().trimmedMs).toBeGreaterThan(0);
+  });
+
+  it("raises its buffer when the sound comes in bursts, instead of running dry and dropping sound (#1095)", () => {
+    // A phone's web view handed the page its sound every ~150 ms: with a 40 ms buffer it ran dry
+    // at every burst (avg 20 / min 3 ms) and dropped most of the sound as it piled up.
+    const { ring } = bursts({ targetMs: 40, everyMs: 150, seconds: 60 });
+    const s = ring.stats();
+    expect(s.under).toBeLessThan(15);
+    expect(s.trimmedMs).toBeLessThan(1000);
+    expect(s.targetMs).toBeGreaterThan(40);
+    expect(s.targetMs).toBeLessThanOrEqual(MAX_TARGET_MS);
+  });
+
+  it("never raises its buffer past the most allowed, however bursty the sound", () => {
+    const { ring } = bursts({ targetMs: 40, everyMs: 400, seconds: 60 });
+    expect(ring.stats().targetMs).toBe(MAX_TARGET_MS);
+  });
+
+  it("keeps the size set after a single stall", () => {
+    const { ring } = run({ seconds: 30, pauseAt: 1, pauseMs: 300 });
+    expect(ring.stats().under).toBe(1);
+    expect(ring.stats().targetMs).toBe(60);
+  });
+
+  it("comes back down to the size set once the sound flows evenly again", () => {
+    const { ring } = bursts({ targetMs: 40, everyMs: 150, seconds: 400, steadyAfter: 30 });
+    const s = ring.stats();
+    expect(s.targetMs).toBe(40);
+    // Sound that flows evenly does not run dry on the way down.
+    const before = bursts({ targetMs: 40, everyMs: 150, seconds: 30 }).ring.stats().under;
+    expect(s.under).toBeLessThanOrEqual(before + 1);
+  });
+
+  it("goes back to the size set when a new one is chosen", () => {
+    const { ring } = bursts({ targetMs: 40, everyMs: 150, seconds: 20 });
+    expect(ring.stats().targetMs).toBeGreaterThan(40);
+    ring.setTarget(0.08 * RATE);
+    expect(ring.stats().targetMs).toBe(80);
   });
 
   it("starts over on reset and keeps its stats", () => {

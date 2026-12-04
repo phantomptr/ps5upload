@@ -31,7 +31,7 @@
 #include "authid.h"          /* ps5_detect_firmware_major */
 
 #define INST_PORT     9115
-#define INST_VERSION  "1.6.4"
+#define INST_VERSION  "1.6.5"
 #define BOOT_STEP_MS  500
 #define BOOT_STEPS    50     /* 50 * 500ms = 25s */
 /* A replaced daemon releases :9115 within a poll slice of its `stop`; the new
@@ -75,6 +75,7 @@ typedef struct {
     volatile int     conns;       /* live connection workers */
     /* For the watchdog, which takes no lock: */
     uint64_t         sony_since_ms; /* when the install in flight started; 0 = none */
+    uint64_t         sony_ceiling_ms; /* how long that install may stay in flight (its wait_s) */
     int              listen_fd;     /* the :9115 listener; -1 = none */
     int              log_fd;        /* stderr's descriptor (fileno takes the stdio lock) */
 } daemon_t;
@@ -197,6 +198,7 @@ static int do_install(const inst_request_t *req, char *out, size_t cap) {
     make_job_id(job_id, sizeof(job_id));
 
     inst_loopback_t *lb = NULL;
+    __atomic_store_n(&g_d.sony_ceiling_ms, inst_sony_ceiling_ms(req->wait_s), __ATOMIC_RELEASE);
     __atomic_store_n(&g_d.sony_since_ms, inst_mono_ms(), __ATOMIC_RELEASE);
     inst_install_result_t res = inst_sony_install(req, &g_d.sony, &lb, job_id);
     __atomic_store_n(&g_d.sony_since_ms, 0, __ATOMIC_RELEASE);
@@ -381,7 +383,8 @@ static void *sony_watchdog(void *arg) {
     inst_thread_name(INST_THREAD_WATCHDOG);
     (void)arg;
     while (!g_d.stop) {
-        if (inst_sony_wedged(__atomic_load_n(&g_d.sony_since_ms, __ATOMIC_ACQUIRE), inst_mono_ms())) {
+        if (inst_sony_wedged(__atomic_load_n(&g_d.sony_since_ms, __ATOMIC_ACQUIRE), inst_mono_ms(),
+                             __atomic_load_n(&g_d.sony_ceiling_ms, __ATOMIC_ACQUIRE))) {
             static const char k_msg[] =
                 "[installer] an install call never returned; exiting so a fresh daemon can start\n";
             int fd = __atomic_load_n(&g_d.listen_fd, __ATOMIC_ACQUIRE);

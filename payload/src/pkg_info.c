@@ -8,6 +8,7 @@
 
 #define PKG_MAGIC_CNT 0x7F434E54u
 #define PKG_MAGIC_FIH 0x7F464948u
+#define PKG_MAGIC_LIH 0x7F4C4948u
 #define ENTRY_PARAM_SFO 0x1000u
 #define ENTRY_PARAM_JSON 0x2000u
 #define ENTRY_ICON0_PNG 0x1200u
@@ -360,7 +361,7 @@ const char *pkg_info_read(pkg_read_fn rd, void *ctx, uint64_t size, pkg_info_t *
     uint64_t base = 0, table_off;
     uint32_t magic, count, i, sys_ver = 0;
     uint32_t sfo_off = 0, sfo_len = 0, js_off = 0, js_len = 0, ic_off = 0, ic_len = 0, ic_flags = 0;
-    int have_sfo = 0, have_js = 0, have_ic = 0;
+    int have_sfo = 0, have_js = 0, have_ic = 0, lih = 0;
     uint8_t *table = NULL, *meta = NULL;
     memset(o, 0, sizeof *o);
     if (size < 0x60) return "pkg_not_pkg";
@@ -371,6 +372,21 @@ const char *pkg_info_read(pkg_read_fn rd, void *ctx, uint64_t size, pkg_info_t *
         base = le64(outer + 0x58);
         o->fih = 1;
         o->fake = outer[5] == 0x00;
+        if (!in_file(base, HEAD_LEN, size)) return "pkg_truncated";
+        if (rd(ctx, base, head, HEAD_LEN) != 0) return "pkg_truncated";
+    } else if (magic == PKG_MAGIC_LIH) {
+        /* A PS5 patch package (#1096, the engine's ps5upload_fpkg::lih): the changed blocks of the
+         * patched package plus its \x7FFIH header block (offset at 0x20) and whole \x7FCNT container
+         * (offset at 0x30), whose entries (param.json, icon0.png) sit at their offsets from it.
+         * An update by its format: its param.json is the game's own, category and all. */
+        uint64_t fih_at = le64(outer + 0x20);
+        uint8_t fih[8];
+        base = le64(outer + 0x30);
+        lih = 1;
+        if (in_file(fih_at, sizeof fih, size) && rd(ctx, fih_at, fih, sizeof fih) == 0 && be32(fih) == PKG_MAGIC_FIH) {
+            o->fih = 1;
+            o->fake = fih[5] == 0x00;
+        }
         if (!in_file(base, HEAD_LEN, size)) return "pkg_truncated";
         if (rd(ctx, base, head, HEAD_LEN) != 0) return "pkg_truncated";
     } else if (magic == PKG_MAGIC_CNT) {
@@ -425,7 +441,9 @@ const char *pkg_info_read(pkg_read_fn rd, void *ctx, uint64_t size, pkg_info_t *
             o->icon_len = ic_len;
         }
     }
-    if (o->fih && !o->category[0]) {
+    if (lih) {
+        memcpy(o->category, "gp", 3);
+    } else if (o->fih && !o->category[0]) {
         /* param.json has no category: the header says patch, add-on (0x21, #724) or game. */
         uint32_t type = be32(head + 0x74), flags = be32(head + 0x78);
         const char *cat = (flags & 0x00100000u) || (flags & 0x40000000u) ? "gp"

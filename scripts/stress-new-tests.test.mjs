@@ -80,6 +80,11 @@ cc -O2 -Wall -Wextra -Werror -pthread -Ipayload/include \\
 perl /w/scripts/run-limited.pl 240 /w/payload/build/selftests/ps5upload-usbnet-tcp-selftest off
 perl /w/scripts/run-limited.pl 240 /w/payload/build/selftests/ps5upload-usbnet-tcp-selftest on
 echo "✓ /w/payload/build/selftests/ps5upload-usbnet-tcp-selftest passed"
+: --no-print-directory /w/payload/build/selftests/bearssl/libbearssl.a
+cc -O2 -Wall -Wextra -Werror -Ipayload/smb \\
+		-o /w/payload/build/selftests/ps5upload-ftpfs-selftest payload/tests/ftpfs_selftest.c \\
+		payload/smb/nio.c /w/payload/build/selftests/bearssl/libbearssl.a
+perl /w/scripts/run-limited.pl 240 /w/payload/build/selftests/ps5upload-ftpfs-selftest
 `;
 
 test("the Makefile's commands for one self-test: builds, runs, and what they need first", () => {
@@ -91,6 +96,14 @@ test("the Makefile's commands for one self-test: builds, runs, and what they nee
 
   const node = selftestCommands(cmds, "payload/tests/tailnet_node_selftest.c");
   assert.deepEqual(node.preps, ["make -j10 -s -C tailnet SAN=1 lib", "mkdir -p /w/payload/build/selftests/ps5upload-cdb"]);
+
+  // a library the build links is made first (a fresh CI checkout has none)
+  const ftp = selftestCommands(cmds, "payload/tests/ftpfs_selftest.c");
+  assert.deepEqual(ftp.preps, [
+    "mkdir -p /w/payload/build/selftests/ps5upload-cdb",
+    "make --no-print-directory /w/payload/build/selftests/bearssl/libbearssl.a",
+  ]);
+  assert.deepEqual(relay.preps, ["mkdir -p /w/payload/build/selftests/ps5upload-cdb"], "no library for a build that links none");
 
   const usb = selftestCommands(cmds, "payload/tests/usbnet_tcp_selftest.c");
   assert.equal(usb.runs.length, 2, "both modes, and not the echo naming the binary");

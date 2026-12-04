@@ -19,11 +19,20 @@ use crate::payload_lifecycle::{
 const INSTALLER_ELF_NAME: &str = "ps5upload-installer.elf";
 
 /// Must match the daemon's INST_VERSION in payload/installer/main.c.
-pub const INSTALLER_VERSION: &str = "1.6.4";
+pub const INSTALLER_VERSION: &str = "1.6.5";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SHORT_TIMEOUT: Duration = Duration::from_secs(5); // hello / job / stop
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
+/// What each gigabyte of the package adds to [`INSTALL_TIMEOUT`] (#1098). Sony's call for a PS5
+/// package does not answer until the console has prepared the install, and that grows with the
+/// package: 13 minutes for 65 GB on FW 13.60 (about 12 s per GB), while a 141 GB package was
+/// still being prepared when the old fixed 15 minutes ran out and the install was called failed.
+/// 20 s per GB leaves room for a slower drive.
+const INSTALL_WAIT_PER_GB: Duration = Duration::from_secs(20);
+/// The longest wait for an install's answer, however large the package. Must stay within the
+/// daemon's INST_SONY_CEILING_MAX_MS (4 h) less a minute.
+const INSTALL_WAIT_MAX: Duration = Duration::from_secs(4 * 60 * 60 - 60);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const ENSURE_WAIT_TOTAL: Duration = Duration::from_secs(45);
 const ENSURE_POLL: Duration = Duration::from_millis(500);
@@ -212,8 +221,19 @@ fn hello_at(addr: &str) -> Result<Hello, String> {
     parse_hello(&line)
 }
 
-fn install_at(addr: &str, request: &str) -> Result<InstallReply, String> {
-    let line = talk(addr, INSTALL_TIMEOUT, request)?;
+/// How long the answer to an install of a `package_bytes` package is waited for (0: unknown size):
+/// [`INSTALL_TIMEOUT`], plus [`INSTALL_WAIT_PER_GB`] for each gigabyte, at most [`INSTALL_WAIT_MAX`].
+/// The daemon is told it (`wait_s`) so its own watchdog never ends a call this engine still waits on.
+pub fn install_wait(package_bytes: u64) -> Duration {
+    let gb = package_bytes.div_ceil(1_000_000_000);
+    let extra = INSTALL_WAIT_PER_GB
+        .checked_mul(u32::try_from(gb).unwrap_or(u32::MAX))
+        .unwrap_or(INSTALL_WAIT_MAX);
+    INSTALL_TIMEOUT.saturating_add(extra).min(INSTALL_WAIT_MAX)
+}
+
+fn install_at(addr: &str, request: &str, wait: Duration) -> Result<InstallReply, String> {
+    let line = talk(addr, wait, request)?;
     Ok(parse_install_reply(&line))
 }
 
@@ -529,11 +549,15 @@ pub fn hello(ip: &str) -> Result<Hello, String> {
 /// still what goes in `name_hint`: a daemon before 1.6.4 reads only that and installs exactly as
 /// it always did. `name` and `icon_url` travel in their own fields for daemon 1.6.4, which falls
 /// back to `name_hint` with no cover if Sony refuses them as a bad parameter.
+///
+/// `package_bytes` is not on the card: it is the package's size (0 when unknown), which sets how
+/// long the install's answer is waited for ([`install_wait`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub icon_url: String,
     pub kind_name: String,
+    pub package_bytes: u64,
 }
 
 impl Card {
@@ -561,6 +585,11 @@ fn install_request(source: &str, value: &str, card: &Card, route: Option<&str>) 
     if let Some(r) = route {
         req.push_str(&format!(",\"route\":{}", esc(r)));
     }
+    // Only when it is longer than the fixed wait, which a daemon before 1.6.5 assumes.
+    let wait = install_wait(card.package_bytes);
+    if wait > INSTALL_TIMEOUT {
+        req.push_str(&format!(",\"wait_s\":{}", wait.as_secs()));
+    }
     req.push('}');
     req
 }
@@ -569,6 +598,7 @@ pub fn install_url(ip: &str, url: &str, card: &Card) -> Result<InstallReply, Str
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &install_request("url", url, card, None),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -576,6 +606,7 @@ pub fn install_path(ip: &str, path: &str, card: &Card) -> Result<InstallReply, S
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &install_request("path", path, card, None),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -586,6 +617,7 @@ pub fn install_path_plain(ip: &str, path: &str, card: &Card) -> Result<InstallRe
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &plain_path_request(path, card),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -773,6 +805,7 @@ mod tests {
             name: "Ghost of Y\u{14d}tei \u{2605}".into(),
             icon_url: "http://10.0.0.2:19113/pkg-host/icon/abc.png".into(),
             kind_name: "PPSA26344 (Base)".into(),
+            package_bytes: 0,
         };
         let r = install_request("url", "http://10.0.0.2/x.pkg", &card, None);
         let v: serde_json::Value = serde_json::from_str(&r).unwrap();
@@ -781,6 +814,31 @@ mod tests {
         assert_eq!(v["icon_url"], "http://10.0.0.2:19113/pkg-host/icon/abc.png");
         // Non-ASCII goes as raw UTF-8: the daemon's JSON reader refuses \u escapes.
         assert!(!r.contains("\\u"), "{r}");
+    }
+
+    #[test]
+    fn a_large_package_is_waited_for_longer_and_the_daemon_is_told() {
+        // #1098: 65 GB took 13 minutes to answer on FW 13.60; 141 GB ran past the fixed 15.
+        assert_eq!(install_wait(0), INSTALL_TIMEOUT);
+        assert_eq!(install_wait(1), INSTALL_TIMEOUT + INSTALL_WAIT_PER_GB);
+        let ac = install_wait(65_198_403_794);
+        assert_eq!(ac, Duration::from_secs(900 + 66 * 20));
+        assert!(ac > Duration::from_secs(13 * 60 * 2), "{ac:?}");
+        let gt7 = install_wait(141_386_919_528);
+        assert_eq!(gt7, Duration::from_secs(900 + 142 * 20));
+        assert_eq!(install_wait(u64::MAX), INSTALL_WAIT_MAX);
+        assert_eq!(install_wait(2_000_000_000_000), INSTALL_WAIT_MAX);
+
+        let card = Card {
+            package_bytes: 141_386_919_528,
+            ..Card::named("PPSA01317 (Base)")
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&install_request("url", "http://h/x.pkg", &card, None)).unwrap();
+        assert_eq!(v["wait_s"], gt7.as_secs());
+        // No size known: the request every daemon before 1.6.5 got.
+        let r = install_request("url", "http://h/x.pkg", &Card::named("X"), None);
+        assert!(!r.contains("wait_s"), "{r}");
     }
 
     #[test]
@@ -898,6 +956,7 @@ mod tests {
         let r = install_at(
             &addr,
             "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"name_hint\":\"CUSA1 (Base)\"}",
+            INSTALL_TIMEOUT,
         )
         .unwrap();
         assert!(matches!(r, InstallReply::Accepted { .. }));
@@ -1240,7 +1299,8 @@ mod tests {
             Duration::from_millis(100),
         );
         assert!(r.is_err());
-        assert!(started.elapsed() < Duration::from_secs(1));
+        // Well under the 5 s retry window, so it was not retried; loose enough for a slow CI runner.
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
 

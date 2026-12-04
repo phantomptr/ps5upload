@@ -170,6 +170,18 @@ static int read_block(session_t *s, int64_t b, uint8_t *buf, uint32_t len) {
     return 0;
 }
 
+int serve_hdr_read(void *ctx, uint64_t off, void *buf, size_t len) {
+    serve_hdr_t *h = ctx;
+    size_t got = 0;
+    while (got < len) {
+        long long k = h->fs->ops->pread(h->fs, h->fh, (char *)buf + got, len - got, off + got);
+        if (k < 0 && !h->err) h->err = (int)k;
+        if (k <= 0) return -1;
+        got += (size_t)k;
+    }
+    return 0;
+}
+
 static uint32_t block_len(const session_t *s, int64_t b) {
     uint64_t off = (uint64_t)b * s->block;
     uint64_t left = s->size - off;
@@ -201,6 +213,10 @@ static slot_t *next_locked(session_t *s) {
     }
     return NULL;
 }
+
+/* A read error no reconnect mends: the server cannot read from the middle (an FTP server with no
+ * REST, a WebDAV server with no Range). Anything else may be a NAS coming back: tried again. */
+static int refused_for_good(int rc) { return rc == XE_NOT_SUPPORTED; }
 
 static void *fetcher(void *arg) {
     session_t *s = arg;
@@ -244,6 +260,14 @@ static void *fetcher(void *arg) {
         /* not read: a request waiting for it keeps waiting; read-ahead lets it go */
         x->state = x->waiters ? SL_WANTED : SL_FREE;
         if (!fail_since) fail_since = mono_s();
+        if (refused_for_good(rc)) {
+            /* the server says no, not "not now": waiting the retry time out would only hold Sony */
+            smbd_log("serve %s: block %lld refused (%d); the session fails", s->id, (long long)b, rc);
+            s->failed = 1;
+            snprintf(s->err, sizeof s->err, "share_refused");
+            pthread_cond_broadcast(&s->cv);
+            break;
+        }
         smbd_log("serve %s: block %lld not read (%d); trying again", s->id, (long long)b, rc);
         if (mono_s() - fail_since >= (double)s->opts.retry_s) {
             s->failed = 1;
@@ -623,6 +647,28 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
         s->fh = NULL;
         teardown(s);
         return rc;
+    }
+    /* The last block, read now: Sony reads the end of a package first, and a server that cannot
+     * read from the middle (no FTP REST, no HTTP Range) says so here, before Sony is handed the
+     * package, so the helper can copy it in instead. The block stays in the cache. */
+    if (s->size) {
+        int64_t last = (int64_t)(s->nblocks - 1);
+        slot_t *x = claim_locked(s, last); /* no thread runs yet: nothing to lock against */
+        uint32_t len = block_len(s, last);
+        if (!x) {
+            teardown(s);
+            return XE_NOMEM;
+        }
+        rc = read_block(s, last, x->buf, len);
+        if (rc != 0) {
+            smbd_log("serve: the end of %s could not be read (%d); not served", s->path, rc);
+            x->state = SL_FREE;
+            teardown(s);
+            return rc;
+        }
+        x->len = len;
+        x->state = SL_READY;
+        x->used = mono_s();
     }
     s->listen_fd = listen_loopback(&s->port);
     if (s->listen_fd < 0) {

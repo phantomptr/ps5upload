@@ -26,6 +26,20 @@ const AVG_PER_BLOCK = 0.02;
 const SPEED_SLEW = 0.0002;
 /** Fade in over 10 ms after a gap (48 kHz), out by 5 % a sample. */
 const FADE_IN = 480;
+/** Sound that comes in bursts (a phone's web view handing the page its messages a few at a time,
+ *  #1095) runs a small buffer dry between bursts, again and again: each time it fades out, waits
+ *  for its target and drops what piled up meanwhile, which is heard as broken, crackling sound.
+ *  So running dry again within RAISE_WITHIN_S of the last time raises the buffer by RAISE_MS, up
+ *  to MAX_TARGET_MS (sound that far behind the picture is still better than broken sound); after
+ *  CALM_S without running dry it comes back down by LOWER_MS, toward the size that was set. A
+ *  step down that had to be taken back waits twice as long the next time (up to MAX_CALM_S), so
+ *  sound that keeps coming in bursts is not made to run dry every half minute. */
+export const RAISE_MS = 20;
+export const RAISE_WITHIN_S = 10;
+export const MAX_TARGET_MS = 200;
+export const CALM_S = 30;
+export const LOWER_MS = 20;
+export const MAX_CALM_S = 480;
 
 export class RpRing {
   /** `cap` samples per channel; `rate` the sound card's sample rate. */
@@ -39,6 +53,16 @@ export class RpRing {
     // The read position between sample r and r + 1.
     this.frac = 0;
     this.target = 2880;
+    // The size that was set (the target is it plus what running dry added).
+    this.base = 2880;
+    // Samples played since the start (silence too): the clock raising and lowering go by.
+    this.clock = 0;
+    // When it last ran dry, and when the target last moved, on that clock.
+    this.lastUnder = -1;
+    this.lastMove = 0;
+    // When it last came down (-1: not yet), and how long it waits to (s).
+    this.lastLower = -1;
+    this.calmS = CALM_S;
     this.primed = false;
     this.gain = 0;
     this.last = [0, 0];
@@ -57,8 +81,43 @@ export class RpRing {
 
   /** The fill to keep, in samples. */
   setTarget(samples) {
-    this.target = Math.max(48, Math.min(Math.floor(this.cap / 4), Math.round(samples)));
+    this.base = Math.max(48, Math.min(Math.floor(this.cap / 4), Math.round(samples)));
+    this.target = this.base;
+    this.lastMove = this.clock;
+    this.lastLower = -1;
+    this.calmS = CALM_S;
     this.avg = -1;
+  }
+
+  /** The most the target may be raised to, in samples (never below the size set). */
+  maxTarget() {
+    return Math.max(this.base, Math.min(Math.floor(this.cap / 4), Math.round((MAX_TARGET_MS * this.rate) / 1000)));
+  }
+
+  /** Ran dry at `at` (the clock): a second time soon after raises the target. */
+  ranDry(at) {
+    if (this.lastUnder >= 0 && at - this.lastUnder < RAISE_WITHIN_S * this.rate) {
+      const t = Math.min(this.maxTarget(), this.target + Math.round((RAISE_MS * this.rate) / 1000));
+      if (t !== this.target) {
+        // Down too far: the step down is taken back, and the next one waits longer.
+        if (this.lastLower >= 0 && at - this.lastLower < this.calmS * this.rate) {
+          this.calmS = Math.min(MAX_CALM_S, this.calmS * 2);
+        }
+        this.target = t;
+        this.lastMove = at;
+      }
+    }
+    this.lastUnder = at;
+  }
+
+  /** Long without running dry: the target comes back down a step toward the size set. */
+  calm() {
+    if (this.target <= this.base) return;
+    const since = Math.max(this.lastUnder, this.lastMove);
+    if (this.clock - since < this.calmS * this.rate) return;
+    this.target = Math.max(this.base, this.target - Math.round((LOWER_MS * this.rate) / 1000));
+    this.lastMove = this.clock;
+    this.lastLower = this.clock;
   }
 
   /** Empty, waiting for `target` again (a new stream; the stats go on). */
@@ -142,6 +201,7 @@ export class RpRing {
           this.under++;
           this.correcting = 0;
           this.speed = 1;
+          this.ranDry(this.clock + i);
         }
         // Ease the last sample to silence instead of a hard step (a click).
         this.last[0] *= 0.95;
@@ -167,6 +227,8 @@ export class RpRing {
         this.n--;
       }
     }
+    this.clock += len;
+    this.calm();
     if (this.speed !== 1) this.corrSamples += len;
     if (this.primed) {
       this.blocks++;
@@ -176,7 +238,8 @@ export class RpRing {
   }
 
   /** What the page shows and logs: ms waiting now, underruns, the average and lowest fill (ms)
-   *  while playing, ms played at a corrected speed, ms dropped after stalls. */
+   *  while playing, ms played at a corrected speed, ms dropped after stalls, and the target now
+   *  (ms; above the size set while sound comes in bursts). */
   stats() {
     const ms = (s) => (s * 1000) / this.rate;
     return {
@@ -186,6 +249,7 @@ export class RpRing {
       minMs: this.minFill < 0 ? 0 : ms(this.minFill),
       corrMs: ms(this.corrSamples),
       trimmedMs: ms(this.trimmed),
+      targetMs: ms(this.target),
     };
   }
 }

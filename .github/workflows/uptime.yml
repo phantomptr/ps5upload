@@ -1,0 +1,59 @@
+name: uptime
+
+# Every 30 minutes: is the Play Rooms hub answering (/health), is the website up, and is
+# latest.json on the latest release (the apps' update check)? Two failed checks in a row open one
+# issue "Down: <target>" (label `uptime`), which notifies the owner; when the check passes again
+# the issue gets a comment and is closed. The rules and their tests: .github/scripts/uptime.mjs.
+#
+# The count of failures in a row is kept in the Actions cache between runs (saved only when it
+# changes). Note: the hub scales to zero, so a check can start its machine for a few minutes.
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: Failures so far
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: uptime-state.json
+          key: uptime-state-${{ github.run_id }}
+          restore-keys: uptime-state-
+      - name: Remember what was restored
+        run: cp uptime-state.json uptime-state.before 2>/dev/null || echo '{}' > uptime-state.before
+      - name: Check
+        run: node .github/scripts/uptime.mjs uptime-state.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Did the counts change?
+        id: changed
+        run: |
+          if node -e 'const f=require("fs");const a=JSON.parse(f.readFileSync("uptime-state.before","utf8")).fails||{};const b=JSON.parse(f.readFileSync("uptime-state.json","utf8")).fails||{};process.exit(JSON.stringify(Object.entries(a).filter(([,n])=>n).sort())===JSON.stringify(Object.entries(b).filter(([,n])=>n).sort())?1:0)'; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep the counts for the next run
+        if: steps.changed.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: uptime-state.json
+          key: uptime-state-${{ github.run_id }}

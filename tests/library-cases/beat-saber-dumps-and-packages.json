@@ -1,0 +1,34 @@
+{
+  "about": "#1096: a PS4 game kept twice on one share: extracted in app/<title id> with its patch folder (and the .complete markers an extractor leaves), and as packages in a folder named after it (the game, a backport update and a DLC pack, each in its own subfolder). One game; the extracted folder and the game package are the same release, so two copies.",
+  "files": [
+    { "path": "app/CUSA12878/sce_sys/param.sfo",
+      "param": { "category": "gd", "title": "Beat Saber", "title_id": "CUSA12878", "content_id": "EP4207-CUSA12878_00-BEATSABERGAME000", "version": "01.00" } },
+    { "path": "app/CUSA12878/eboot.bin", "size": 3000 },
+    { "path": "app/CUSA12878-patch/sce_sys/param.sfo",
+      "param": { "category": "gp", "title": "Beat Saber", "title_id": "CUSA12878", "content_id": "EP4207-CUSA12878_00-BEATSABERGAME000", "version": "01.79" } },
+    { "path": "app/CUSA12878.complete", "size": 0 },
+    { "path": "app/CUSA12878-patch.complete", "size": 0 },
+    { "path": "Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Beat Saber", "title_id": "CUSA12878", "content_id": "EP4207-CUSA12878_00-BEATSABERGAME000", "version": "01.00" } },
+    { "path": "Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "size": 2000000,
+      "pkg": { "platform": "ps4", "type": "update", "title": "Beat Saber", "title_id": "CUSA12878", "content_id": "EP4207-CUSA12878_00-BEATSABERGAME000", "version": "02.04" } },
+    { "path": "Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "size": 500000,
+      "pkg": { "platform": "ps4", "type": "dlc", "title": "Beat Saber DLC Pack", "title_id": "CUSA12878", "content_id": "EP4207-CUSA12878_00-BEATSABERDLCPACK", "version": "01.00" } }
+  ],
+  "items": [
+    { "path": "app/CUSA12878", "kind": "folder", "type": "game", "title_id": "CUSA12878", "version": "01.00", "backport": false },
+    { "path": "app/CUSA12878-patch", "kind": "folder", "type": "update", "title_id": "CUSA12878", "version": "01.79", "backport": false },
+    { "path": "Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA12878", "version": "01.00" },
+    { "path": "Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "kind": "pkg", "type": "update", "title_id": "CUSA12878", "version": "02.04" },
+    { "path": "Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "kind": "pkg", "type": "dlc", "title_id": "CUSA12878", "version": "01.00" }
+  ],
+  "games": [
+    { "id": "CUSA12878", "copies": 2, "duplicate": true, "parts": [
+      "app/CUSA12878",
+      "app/CUSA12878-patch",
+      "Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg",
+      "Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg",
+      "Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg"
+    ] }
+  ]
+}

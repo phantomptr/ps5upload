@@ -18,6 +18,13 @@
  *  - The installer's ranges are served from a cache of SRELAY_CHUNK-sized chunks, bounded to
  *    cache_mb. A miss asks a lane; misses and read-ahead (prefetch past each chunk the
  *    installer asks for, bounded in all) keep several lanes busy at once.
+ *  - Range-ahead (#986, on unless relay_start says "range_ahead":false): the installer asks for
+ *    about 18 MB at a time, so as soon as a request arrives every chunk of it is asked for at once
+ *    (spread over the lanes), not only the chunk it waits for and a small read-ahead window. What
+ *    a request has asked for and not yet read stays within srelay_range_budget(slots), and the
+ *    read-ahead past it shares that budget, so the cache never grows. A request that ends early
+ *    (the installer closed it, a timeout) gives back what it asked for and nobody fetched yet.
+ *    After a chunk failed or an installer request timed out it turns itself off for the relay.
  *  - The lanes drop (a cable out, the adapter lost): with policy "fallback" (the default) the
  *    chunks the installer waits for are fetched from the engine's own URL over the console's own
  *    network until a lane is back; with policy "lane" the relay waits for the engine to dial again.
@@ -69,9 +76,9 @@
 
 /* The usbnet method's relay ops (usbnet_call hands them here). Body JSON:
  *   {"op":"relay_start","size":N,"name":"X.pkg","fallback":"http://a.b.c.d:port/path/X.pkg",
- *    "policy":"fallback"|"lane","cache_mb":N,"readahead":N}
+ *    "policy":"fallback"|"lane","cache_mb":N,"readahead":N,"range_ahead":true|false}
  *     -> {"ok":true,"id":"<16 hex>","token":"<32 hex>","url":"http://127.0.0.1:9187/r/<id>/X.pkg",
- *         "lane_port":9186,"cache_mb":N,"readahead":N}
+ *         "lane_port":9186,"cache_mb":N,"readahead":N,"range_ahead":true|false}
  *   {"op":"relay_status","id":"…","from":N}  -> the relay's status (stream_relay_status_json)
  *   {"op":"relay_stop","id":"…"}             -> its last status, and it ends
  * Refusals: {"ok":false,"error":"bad_request"|"bad_url"|"no_memory"|"no_listener"|"no_relay"}.
@@ -98,6 +105,14 @@ void srelay_put_le32(uint8_t *p, uint32_t v);
 void srelay_put_le64(uint8_t *p, uint64_t v);
 uint32_t srelay_le32(const uint8_t *p);
 uint64_t srelay_le64(const uint8_t *p);
+
+/* Range-ahead (#986): the chunks [*c0, *c1] that bytes [start, end] of a `size`-byte package lie
+ * in; their count, 0 when the range is empty or past the end (end is clamped to the package). */
+uint64_t srelay_range_chunks(uint64_t start, uint64_t end, uint64_t size, int64_t *c0, int64_t *c1);
+/* How many chunks asked for ahead and not yet read (a request's own chunks and the read-ahead past
+ * it together) a cache of `nslots` chunks keeps: all but 8, which stay for the chunks being served
+ * and those waited for (half of a tiny cache). */
+unsigned srelay_range_budget(unsigned nslots);
 
 /* Exact merged byte ranges (inclusive): never coalesces a gap, so it never says more was read than
  * was. Full: the range is not added and `lost` counts it (the report then says less, never more). */

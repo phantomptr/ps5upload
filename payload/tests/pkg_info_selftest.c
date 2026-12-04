@@ -1,5 +1,5 @@
 /* Host-side tests for the console's package reader (pkg_info.c): a PS4 CNT with PARAM.SFO and
- * icon0.png, a PS5 \x7FFIH envelope with param.json, and damaged packages (offsets past the end,
+ * icon0.png, a PS5 \x7FFIH envelope with param.json, a PS5 \x7FLIH patch, and damaged packages (offsets past the end,
  * huge sizes, an encrypted icon, garbage) that must answer a cause or leave fields empty, never
  * read out of bounds. With a path argument it prints what it read from that file instead (a real
  * package: compare with the engine's /api/pkg/inspect).
@@ -200,6 +200,64 @@ static void ps5_image(void) {
     CHECK(strcmp(pkg_info_kind(&o), "game") == 0);
 }
 
+/* #1096: a PS5 patch package (\x7FLIH): its header names the patched package's \x7FFIH block (0x20)
+ * and \x7FCNT container (0x30). It carries the game's own param.json (category 0, like any game), so
+ * it is an update by its format; it was "not a package" and never listed. */
+static void ps5_patch(void) {
+    static const char js[] =
+        "{\"applicationCategoryType\":0,\"contentId\":\"UP8103-PPSA36543_00-POPPYCHAPTERFIVE\","
+        "\"contentVersion\":\"01.003.000\",\"localizedParameters\":{\"defaultLanguage\":\"en-US\","
+        "\"en-US\":{\"titleName\":\"Poppy Playtime\"}},"
+        "\"requiredSystemSoftwareVersion\":\"0x0400000000000000\",\"titleId\":\"PPSA36543\"}";
+    ent_t e[2] = { { 0x2000, 0, js, sizeof js - 1 }, { 0x1200, 0, k_png, sizeof k_png } };
+    pkg_info_t o;
+    size_t n;
+    memset(g_buf, 0, sizeof g_buf);
+    memcpy(g_buf, "\x7FLIH", 4);
+    put_le32(g_buf + 0x20, 0x1000); /* the FIH block */
+    put_le32(g_buf + 0x28, 0x1000);
+    put_le32(g_buf + 0x30, 0x3000); /* the container */
+    put_be32(g_buf + 0x1000, 0x7F464948);
+    g_buf[0x1005] = 0x00; /* fake-signed */
+    put_le16(g_buf + 0x1006, 3);
+    n = build_cnt(g_buf, 0x3000, "UP8103-PPSA36543_00-POPPYCHAPTERFIVE", e, 2);
+    put_le32(g_buf + 0x18, (uint32_t)n);
+    put_le32(g_buf + 0x38, (uint32_t)(n - 0x3000));
+    CHECK(parse(n, &o) == NULL);
+    CHECK(strcmp(o.content_id, "UP8103-PPSA36543_00-POPPYCHAPTERFIVE") == 0);
+    CHECK(strcmp(o.title_id, "PPSA36543") == 0);
+    CHECK(strcmp(o.title, "Poppy Playtime") == 0);
+    CHECK(strcmp(o.app_ver, "01.003.000") == 0);
+    CHECK(strcmp(o.fw, "4.00") == 0);
+    CHECK(strcmp(o.platform, "ps5") == 0);
+    CHECK(strcmp(o.category, "gp") == 0);
+    CHECK(strcmp(pkg_info_kind(&o), "patch") == 0);
+    CHECK(o.fih && o.fake);
+    CHECK(o.icon_len == sizeof k_png && memcmp(g_buf + o.icon_off, k_png, 8) == 0);
+
+    /* no FIH block where the header says: still the patch, from its container */
+    put_le32(g_buf + 0x20, 0xFFFFFFF0u);
+    CHECK(parse(n, &o) == NULL);
+    CHECK(!o.fih && strcmp(o.platform, "ps5") == 0 && strcmp(pkg_info_kind(&o), "patch") == 0);
+    /* the container past the end, or not a container */
+    put_le32(g_buf + 0x30, 0xFFFFFFF0u);
+    CHECK(parse(n, &o) != NULL);
+    put_le32(g_buf + 0x30, 0x2000);
+    CHECK(parse(n, &o) != NULL);
+    put_le32(g_buf + 0x30, 0x3000);
+    /* every prefix and single-byte corruption: no crash, no read past the end */
+    {
+        size_t i;
+        for (i = 0; i <= n; i += 7) (void)parse(i, &o);
+        for (i = 0; i < 0x40; i++) {
+            uint8_t keep = g_buf[i];
+            g_buf[i] ^= 0xA5;
+            (void)parse(n, &o);
+            g_buf[i] = keep;
+        }
+    }
+}
+
 static void damaged(void) {
     pkg_info_t o;
     size_t n, i;
@@ -335,6 +393,7 @@ int main(int argc, char **argv) {
     }
     ps4_game();
     ps5_image();
+    ps5_patch();
     damaged();
     fw_text();
     install_logic();

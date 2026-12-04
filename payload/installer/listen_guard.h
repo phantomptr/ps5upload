@@ -27,13 +27,22 @@ inst_accept_action_t inst_accept_classify(int err);
 int inst_listen_broken(uint64_t err_since_ms, uint64_t now_ms);
 
 /* How long one install (its Sony calls, a fallback included) may stay in flight before the daemon gives
- * up on itself. Past the engine's own 900 s deadline on the request (INSTALL_TIMEOUT in
- * installer_client.rs): by then nobody is waiting for the answer, so this can only end a call that
- * will never return. Monotonic: a console in rest mode does not count. */
+ * up on itself, when the request names no longer wait. Past the engine's own 900 s deadline on the
+ * request (INSTALL_TIMEOUT in installer_client.rs): by then nobody is waiting for the answer, so this
+ * can only end a call that will never return. Monotonic: a console in rest mode does not count. */
 #define INST_SONY_CEILING_MS (16u * 60u * 1000u)
 
-/* 1 when a Sony call in flight since `since_ms` (0 = none) has passed INST_SONY_CEILING_MS by `now_ms`. */
-int inst_sony_wedged(uint64_t since_ms, uint64_t now_ms);
+/* The most an install's `wait_s` can stretch the ceiling to (4 h). */
+#define INST_SONY_CEILING_MAX_MS (4u * 60u * 60u * 1000u)
+
+/* The ceiling for one install whose engine waits `wait_s` seconds for the answer (0: absent): a
+ * minute past that wait, never below INST_SONY_CEILING_MS nor above INST_SONY_CEILING_MAX_MS. A
+ * large PS5 package keeps Sony's call busy for many minutes before it answers (#1098); ending it
+ * at 16 minutes failed a 141 GB install that was still being prepared. */
+uint64_t inst_sony_ceiling_ms(uint32_t wait_s);
+
+/* 1 when a Sony call in flight since `since_ms` (0 = none) has passed `ceiling_ms` by `now_ms`. */
+int inst_sony_wedged(uint64_t since_ms, uint64_t now_ms, uint64_t ceiling_ms);
 
 /* The whole request line must arrive within this of the accept, however it trickles in: a client
  * sending a byte every few seconds would otherwise hold a connection slot for hours (each recv waits

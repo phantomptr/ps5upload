@@ -710,22 +710,6 @@ static void op_scan(const char *r, size_t n, sj_buf_t *b) {
 
 /* ---- stream install (smbd_serve.h) ---- */
 
-typedef struct {
-    xfs_t *fs;
-    void *fh;
-} hdr_ctx_t;
-
-static int hdr_read(void *ctx, uint64_t off, void *buf, size_t len) {
-    hdr_ctx_t *h = ctx;
-    size_t got = 0;
-    while (got < len) {
-        long long k = h->fs->ops->pread(h->fs, h->fh, (char *)buf + got, len - got, off + got);
-        if (k <= 0) return -1;
-        got += (size_t)k;
-    }
-    return 0;
-}
-
 /* "host|port|share": what a session reads from, for the scan's refusal. */
 static void serve_tag(const rconn_t *c, char *out, size_t cap) {
     snprintf(out, cap, "%s|%u|%s", c->host, (unsigned)c->port, c->share);
@@ -738,7 +722,7 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     const char *bad = NULL;
     serve_info_t si;
     xstat_t st;
-    hdr_ctx_t h;
+    serve_hdr_t h;
     xfs_t fs;
     int rc;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
@@ -746,13 +730,9 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
         return;
     }
-    if (c.proto != RP_SMB) {
-        /* Stream install was built and measured on SMB shares only: another kind of server answers
-         * "not supported", and the page's queue copies the package in instead (cq_stream_falls_back). */
-        rconn_clear(&c);
-        reply_err(b, XE_NOT_SUPPORTED, NULL);
-        return;
-    }
+    /* Every kind of server streams (SMB, FTP, FTPS, WebDAV, SFTP: each reads at an offset). One that
+     * cannot read from the middle (no FTP REST, no HTTP Range) fails serve_start's read of the end,
+     * and the page's queue copies the package in instead (cq_stream_falls_back). */
     c.timeout_s = 20; /* reads for Sony: a NAS waking its disks is not a failure */
     serve_tag(&c, tag, sizeof tag);
     {
@@ -768,13 +748,20 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     info = calloc(1, sizeof *info);
     h.fs = &fs;
     h.fh = NULL;
+    h.err = 0;
     rc = !info ? XE_NOMEM : fs.ops->stat(&fs, path, &st);
     if (rc == 0 && st.kind != XK_FILE) rc = XE_IS_DIR;
     if (rc == 0) rc = fs.ops->open_read(&fs, path, &h.fh);
     if (rc == 0) {
-        bad = pkg_info_read(hdr_read, &h, st.size, info);
+        bad = pkg_info_read(serve_hdr_read, &h, st.size, info);
         if (fs.ops->close_read) fs.ops->close_read(&fs, h.fh);
         else fs.ops->close(&fs, h.fh);
+    }
+    /* a header read the server refused (no REST, no Range) is the server's answer, not the package's:
+     * the queue copies the package in instead (#1073) */
+    if (rc == 0 && bad && h.err) {
+        smbd_log("serve: the header of %s could not be read (%d); not served", path, h.err);
+        rc = h.err;
     }
     if (rc != 0 || bad) {
         rfs_close(&fs);
