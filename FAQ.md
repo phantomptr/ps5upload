@@ -257,6 +257,31 @@ your FTP app needs both **All TCP ports** on the PS5 and its own setting to use 
 address instead of the one in the passive reply (many apps do this by themselves for a 127.0.0.1
 reply). Extended passive mode (EPSV) doesn't help: the PS5's FTP server doesn't support it.
 
+**Q: Away from home every device shows "relayed", and Remote Play is too slow. Can I fix that?**
+"Relayed" means Tailscale found no direct way between your device and the PS5, so everything goes
+through Tailscale's shared relay servers, which are too slow for a steady stream. At home the
+same device usually shows **direct**. The usual cause is a home router you can't open ports on (for
+example one your internet provider locks, or one behind the provider's own shared address).
+
+If you have a server with a public internet address (a rented cloud server, say), you can give
+Tailscale a direct way in through it:
+
+1. On that server and a computer at home, run **a UDP port forwarder or tunnel you control** that
+   forwards one UDP port of the server (for example `40000`) to the PS5's Tailscale port on your
+   home network: UDP, the PS5's home address and port `41641` (the panel shows the exact port).
+   The server's firewall must let that UDP port in.
+2. In the PS5's Tailscale panel, open **Extra public address (advanced)**, enter the server's
+   public address and that port, for example `203.0.113.5:40000`, and press **Save**. Up to 4,
+   IPv4 only, separated by commas.
+3. Connect from away again. The PS5 offers that address to your devices as one more way to reach
+   it; when it works, your device shows **direct** instead of relayed, and the panel counts the
+   devices that came in through a forwarded port.
+
+It only adds an address for Tailscale to try: if the forward is wrong or down, Tailscale doesn't
+use it and keeps relaying, as before. It doesn't open anything else on the PS5: the traffic is
+the same end-to-end encrypted Tailscale traffic, and only the devices on the PS5's list get in.
+Leave the field empty if your router already allows direct connections.
+
 **Q: How do I select several files on a phone?**
 Long-press a row in **Files** (or ⋮ → **Select**). The top bar then shows how many are selected
 and **Select all**, and a bar at the bottom has **Copy**, **Move**, **Rename**, **Delete** and

@@ -381,6 +381,29 @@ int tn_set_derp_addrs(tn_ctx *ctx, const tn_host_addr *a, int n);
  * max. Returns how many. Any thread. */
 int tn_derp_hosts_unresolved(tn_ctx *ctx, char (*out)[TN_HOST_MAX], int max);
 
+/* Extra public addresses (the PS5 helper's opt-in "Extra public address"; none until set): UDP
+ * addresses on another machine that the user forwards to this node's UDP port (tn_status.udp_port)
+ * with a port forwarder or tunnel of their own, for a home router that allows no direct path. Each
+ * one is added to the endpoints this node announces (to control, so peers get it in their netmap,
+ * and in disco CallMeMaybe), after the STUN results and before the local addresses. A peer pings it
+ * like any other candidate: disco is authenticated end to end, so a wrong or hostile forward can
+ * only fail to answer (the peer stays relayed), never stand in for this node. IPv4 only (the data
+ * plane has one IPv4 UDP socket). Replaces the list (n = 0 clears it). Any thread. TN_OK, or
+ * TN_E_ARG (more than TN_EXTRA_EPS_MAX, or an address tn_parse_extra_endpoints would refuse). */
+#define TN_EXTRA_EPS_MAX 4
+int tn_set_extra_endpoints(tn_ctx *ctx, const tn_ep4 *eps, int n);
+/* "a.b.c.d:port, …" (commas or spaces; repeats dropped) into out (up to max). Returns how many
+ * (0 for an empty list), or -1 with *err (if not NULL) set to "bad_endpoint" (not an IPv4 literal
+ * with a port 1-65535: host names are not looked up), "ipv6_unsupported" ("[…]:port"),
+ * "not_public" (an address no peer on the internet can reach: 0/8, 10/8, 100.64/10, 127/8,
+ * 169.254/16, 172.16/12, 192.168/16, 224/3 and up) or "too_many_endpoints". Pure; any thread. */
+int tn_parse_extra_endpoints(const char *list, tn_ep4 *out, int max, const char **err);
+/* New paths through a forwarder, as far as this node can tell: since tn_create, the times a peer's
+ * disco ping first arrived from an address that peer never announced while an extra public address
+ * was set (the forwarder's own address; which announced address the peer pinged is not visible
+ * here). Each is also logged once. Any thread. */
+uint64_t tn_extra_endpoint_hits(tn_ctx *ctx);
+
 /* Tests: run the wake sequence a wall-clock jump (rest mode) runs on the data plane,
  * now, as if the machine had just woken. Any thread. */
 void tn_test_rewake(tn_ctx *ctx);

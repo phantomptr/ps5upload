@@ -56,13 +56,17 @@ void tailnet_node_shutdown(void);
  *       more TCP ports reachable over Tailscale (any field; absent keeps it). Errors: bad_ports,
  *       reserved_port (one of the helper's own console-only ports), too_many_ports (more than 32
  *       entries or 1024 ports: use all_ports)
+ *   {"op":"endpoints","extra_endpoints":"203.0.113.5:40000,…"}
+ *       extra public addresses (the whole list, "" none): UDP addresses the user forwards to the
+ *       node's UDP port, announced as more direct-path candidates (tn_set_extra_endpoints).
+ *       Errors: bad_endpoint, ipv6_unsupported, not_public, too_many_endpoints (more than 4)
  *   {"op":"blocked_ignore","ip":"100.a.b.c"}          stop showing a device the list turned
  *       away (in memory, until the helper restarts)
  * Answers the status JSON (see tailnet_node.c status_json) into out. Its "blocked_recent" lists
  * the devices the list turned away lately (the core's tn_peer_denied: at most 8, one per
  * address, nothing logged). Its "extra_ports" is {on, all, list, ftp, active, total, refused}: the
  * setting and the core's counters (connections open now, accepted and refused since the node
- * started). Returns its length or -1. */
+ * started). Its "extra_endpoints" is {list, max, hits}. Returns its length or -1. */
 int tailnet_node_call(const char *body, size_t len, char *out, size_t cap);
 
 /* Rest mode (power_phase.c): 1 drops every connection and keeps the node idle with no sockets

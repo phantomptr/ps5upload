@@ -389,6 +389,13 @@ places to start.
   keeps what the console has saved. 400 for a bad list. The status's `extra_ports` is `{on, all,
   list, ftp, active, total, refused}` (connections and UDP flows open now, accepted and refused since the
   console's Tailscale started).
+- Extra public address (none by default, #1055): `POST /api/ps5/tailnet {addr, op: "endpoints",
+  extra_endpoints}` with the whole list, "203.0.113.5:40000,…" ("" none; IPv4 `address:port`
+  only, public addresses only, at most 4). These are UDP addresses on a server the user controls
+  that they forward to the console's Tailscale `udp_port`; the console announces them as more
+  direct-path candidates. 400 for a bad list. The status's `extra_endpoints` is `{list, max,
+  hits}` (`hits`: times a device first reached the console from an address it never announced
+  while one was set, since the console's Tailscale started). Absent from an older helper.
 - New devices: with `require_approval` on (`POST /api/mesh/settings`), a device that isn't on a
   console's list is listed in `asks` of `GET /api/mesh` instead of being let in. `POST
   /api/mesh/device {addr, op: "allow" | "decline", id}` answers it, from any device the console

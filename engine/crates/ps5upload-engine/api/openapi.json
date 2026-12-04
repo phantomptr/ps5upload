@@ -11387,6 +11387,12 @@
           "control_url": {
             "type": "string"
           },
+          "extra_endpoints": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "extra_ports": {
             "type": [
               "string",

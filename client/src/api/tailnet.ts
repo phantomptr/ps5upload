@@ -65,6 +65,20 @@ export interface TailnetStatus {
   blocked_recent?: TailnetBlocked[];
   /** "Also reach these ports on the PS5 over Tailscale". Absent from an older helper. */
   extra_ports?: TailnetExtraPorts;
+  /** "Extra public address". Absent from an older helper. */
+  extra_endpoints?: TailnetExtraEndpoints;
+}
+
+/** Addresses on a server the user controls whose UDP port they forward to this PS5's Tailscale
+ *  port (`udp_port`), announced as more ways to reach it directly (#1055). None by default. */
+export interface TailnetExtraEndpoints {
+  /** "203.0.113.5:40000,…" ("" none). */
+  list: string;
+  /** How many the PS5 takes. */
+  max: number;
+  /** Times a device first reached the PS5 from an address it never announced while one was set
+   *  (what a forwarder looks like), since the PS5's Tailscale started. */
+  hits: number;
 }
 
 /** More TCP ports reachable over Tailscale (off by default), and how they have been used since
@@ -133,6 +147,8 @@ export interface TailnetEnable {
   extra_ports?: string;
   all_ports?: boolean;
   ftp_pasv?: boolean;
+  /** op "endpoints": the whole list ("" none). */
+  extra_endpoints?: string;
 }
 
 export type TailnetConsoleOp =
@@ -144,7 +160,8 @@ export type TailnetConsoleOp =
   | "allow"
   | "allow_add"
   | "blocked_ignore"
-  | "ports";
+  | "ports"
+  | "endpoints";
 
 export function tailnetOp(host: string, op: TailnetConsoleOp, opts: TailnetEnable = {}): Promise<TailnetStatus> {
   return call("/api/ps5/tailnet", {
@@ -347,6 +364,49 @@ export function parseExtraPorts(text: string): ParsedPorts {
     out.push([lo, hi]);
   }
   return { ok: true, list: out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(",") };
+}
+
+export const EXTRA_ENDPOINTS_MAX = 4;
+
+export type ParsedEndpoints =
+  | { ok: true; list: string }
+  | { ok: false; err: "bad" | "ipv6" | "not_public" | "too_many"; item?: string };
+
+/** An IPv4 no device on the internet can reach (private, Tailscale/CGNAT, loopback, link-local,
+ *  multicast and up). */
+function notPublic(o: number[]): boolean {
+  const [a, b] = o;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && (b & 0xc0) === 64) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && (b & 0xf0) === 16) ||
+    (a === 192 && b === 168)
+  );
+}
+
+/** "203.0.113.5:40000, 198.51.100.7:1" as the PS5 saves it ("203.0.113.5:40000,198.51.100.7:1"),
+ *  or why it is refused: not an IPv4 address with a port (names are not looked up: the PS5 has no
+ *  DNS), IPv6, not a public address, or more than 4. The helper checks the same. */
+export function parseExtraEndpoints(text: string): ParsedEndpoints {
+  const out: string[] = [];
+  for (const item of text.split(/[\s,]+/).filter(Boolean)) {
+    if (item.startsWith("[") || (item.split(":").length > 2 && /^[0-9a-fA-F:.]+$/.test(item))) return { ok: false, err: "ipv6", item };
+    const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2}):([1-9]\d{0,4})$/.exec(item);
+    if (!m) return { ok: false, err: "bad", item };
+    const o = m.slice(1, 5).map(Number);
+    const port = Number(m[5]);
+    if (o.some((x) => x > 255) || port < 1 || port > 65535) return { ok: false, err: "bad", item };
+    if (notPublic(o)) return { ok: false, err: "not_public", item };
+    const norm = `${o.join(".")}:${port}`;
+    if (out.includes(norm)) continue;
+    if (out.length >= EXTRA_ENDPOINTS_MAX) return { ok: false, err: "too_many" };
+    out.push(norm);
+  }
+  return { ok: true, list: out.join(",") };
 }
 
 /** The list with `ip` ticked on or off. */
