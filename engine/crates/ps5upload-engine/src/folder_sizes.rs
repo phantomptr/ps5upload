@@ -471,7 +471,7 @@ fn store_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::remote::store::data_dir().map(|d| d.join("state").join("folder-sizes.json"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("state").join("folder-sizes.json"))
 }
 
 fn store() -> MutexGuard<'static, Store> {

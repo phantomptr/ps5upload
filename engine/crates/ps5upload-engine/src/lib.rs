@@ -166,6 +166,7 @@ mod self_host;
 mod server_out;
 mod settings_api;
 mod settings_backup;
+mod settings_store;
 mod share;
 mod shared_state;
 mod source_removal;
@@ -4633,7 +4634,7 @@ async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
 /// best-effort: it never delays or fails the status answer.
 fn spawn_console_upgrade_cleanup(console: String) {
     static RUNNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let Some(dir) = crate::remote::store::data_dir() else {
+    let Some(dir) = ps5upload_core::state_dir::state_dir() else {
         return;
     };
     let host = console_addr(&console);
@@ -8065,7 +8066,7 @@ async fn net_doctor_reply_handler(
 /// Where the speed test's file is written on this computer: the data folder, or the system
 /// temp folder when there is none.
 fn speed_test_dir() -> std::path::PathBuf {
-    remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("speedtest")
 }
@@ -12528,7 +12529,7 @@ fn start_ava1_download(
                     *remove_source,
                     &counters,
                     cancel,
-                    &crate::remote::store::data_dir()
+                    &ps5upload_core::state_dir::state_dir()
                         .unwrap_or_else(std::env::temp_dir)
                         .join("relay"),
                 ),
@@ -13839,7 +13840,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         }
     }
     // One-time 6.0 upgrade clean-up of files no 6.x code reads (moved aside, never deleted).
-    if let Some(dir) = crate::remote::store::data_dir() {
+    if let Some(dir) = ps5upload_core::state_dir::state_dir() {
         let moved = migrate_6::run_host(&dir);
         if !moved.is_empty() {
             crate::log_info!(

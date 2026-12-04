@@ -83,7 +83,7 @@ fn root() -> Option<&'static Path> {
             Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
             _ => {
                 // The engine's data folder (PS5UPLOAD_DATA_DIR, else ~/.ps5upload; #379).
-                match crate::remote::store::data_dir() {
+                match ps5upload_core::state_dir::state_dir() {
                     Some(d) => d.join("cache"),
                     None => {
                         crate::log_warn!("[icon-cache] no data folder — artwork caching disabled");

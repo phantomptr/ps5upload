@@ -727,7 +727,7 @@ impl QueueState {
         let path = if cfg!(test) {
             None
         } else {
-            crate::remote::store::data_dir().map(|dir| dir.join(FILE))
+            ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE))
         };
         let probe: Probe = Arc::new(|addr| Box::pin(helper_answers(addr)));
         Self::build(path, probe, Timing::default())

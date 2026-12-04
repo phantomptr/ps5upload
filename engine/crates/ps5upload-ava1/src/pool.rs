@@ -1454,30 +1454,10 @@ impl Pool {
     }
 }
 
-/// `<data dir>/ava` — the same rules as the engine's `remote::store::data_dir()`.
-/// Without a data directory no identity is created in the current directory.
-/// The app's data directory (`PS5UPLOAD_DATA`, else `~/.ps5upload`): the pool, caches, traces.
-pub fn data_dir() -> Option<PathBuf> {
-    let data = std::env::var("PS5UPLOAD_DATA_DIR").ok();
-    let home = std::env::var("HOME").ok();
-    let profile = std::env::var("USERPROFILE").ok();
-    data_dir_from(data.as_deref(), home.as_deref(), profile.as_deref())
-}
-
-fn data_dir_from(data: Option<&str>, home: Option<&str>, profile: Option<&str>) -> Option<PathBuf> {
-    data.filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|v| !v.trim().is_empty())
-                .or_else(|| profile.filter(|v| !v.trim().is_empty()))
-                .map(|v| PathBuf::from(v).join(".ps5upload"))
-        })
-}
-
 /// The process's pool (identity, peers and pins under `<data dir>/ava`).
 pub fn pool() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
-    P.get_or_init(|| match data_dir() {
+    P.get_or_init(|| match ps5upload_core::state_dir::state_dir() {
         Some(dir) => Pool::new(dir.join("ava")),
         None => {
             // Once per process: this initialiser runs once. Never `eprintln!` (a
@@ -1628,17 +1608,6 @@ mod host_of_tests {
         assert_eq!(host_of("[::1]"), "[::1]");
         assert_eq!(host_of("[::1]:9113"), "[::1]");
         assert_eq!(host_of("fe80::1"), "fe80::1");
-    }
-}
-
-#[cfg(test)]
-mod data_dir_tests {
-    use super::data_dir_from;
-
-    #[test]
-    fn no_data_directory_never_falls_back_to_the_current_directory() {
-        assert_eq!(data_dir_from(None, None, None), None);
-        assert_eq!(data_dir_from(Some(" "), Some(""), None), None);
     }
 }
 

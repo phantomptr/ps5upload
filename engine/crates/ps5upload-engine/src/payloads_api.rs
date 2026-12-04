@@ -22,7 +22,7 @@ use serde_json::json;
 
 /// The library this engine serves, or `None` when it has no data folder at all.
 pub(crate) fn library() -> Option<Library> {
-    Library::from_env(crate::remote::store::data_dir())
+    Library::from_env(ps5upload_core::state_dir::state_dir())
 }
 
 pub(crate) fn no_library() -> Response {

@@ -1495,7 +1495,7 @@ fn history_dir() -> std::path::PathBuf {
             std::env::temp_dir().join(format!("ps5u-install-history-{}", std::process::id())),
         );
     }
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(|| std::path::PathBuf::from(".ps5upload"))
         .join("install-history")
 }

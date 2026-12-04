@@ -2,7 +2,8 @@
 //! web UI (Docker) every browser that opens the page sees the same consoles and settings. Each document has a
 //! revision; a write names the revision it was made from and is refused (409, with the current
 //! document) when another browser saved in between, so the browser merges and tries again instead
-//! of overwriting. Kept in `state/web-shared.json` under the data folder (the Docker volume).
+//! of overwriting. Kept in `state/web-shared.json` under the data folder (the Docker volume), a
+//! settings_store.rs file: versioned ([`SPEC`]), migrated with a `.bak` copy, written atomically.
 //!
 //! The desktop and mobile apps keep their own copies and mirror them here, so `/api/consoles` and
 //! `/api/settings` (consoles_api.rs, settings_api.rs: the typed views over these documents) answer
@@ -17,7 +18,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use crate::settings_store::{self, LoadError, Migration, Spec};
 
 /// The documents the page may keep here. Anything else is refused, so the store can't become a
 /// general dumping ground.
@@ -83,7 +86,7 @@ fn place_from(explicit: Option<String>, data_dir: Option<PathBuf>, testing: bool
 fn place() -> Place {
     place_from(
         std::env::var("PS5UPLOAD_STATE_DIR").ok(),
-        crate::remote::store::data_dir(),
+        ps5upload_core::state_dir::state_dir(),
         cfg!(test),
     )
 }
@@ -95,28 +98,53 @@ fn path() -> Option<PathBuf> {
     }
 }
 
+/// `web-shared.json`'s schema history (settings_store.rs). Version 0 is a file from before the
+/// store (no version key); append new steps at the end, never change or reorder old ones.
+pub(crate) static SPEC: Spec = Spec {
+    what: "shared settings",
+    migrations: &[Migration {
+        what: "add the schema version; the documents are unchanged",
+        run: v0_to_v1,
+    }],
+};
+
+/// 0 -> 1: only the version key is new (the store adds it); the documents stay as they are.
+fn v0_to_v1(_: &mut Map<String, Value>) {}
+
+/// The documents, and the file's schema version (kept when a newer build wrote it).
+type Stored = (Docs, u32);
+
 /// The store, or an empty one when there is no file yet. A file that cannot be read or parsed is
 /// reported and kept beside the store under a new name: the next save would overwrite it, and it
 /// may be the only copy of someone's consoles and Wake keys. (The browsers treat an empty store as
-/// one that lost its list and hand theirs back: client state/rosterShare.ts.)
-fn load_from(path: &Path) -> Docs {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Docs::default(),
-        Err(e) => {
+/// one that lost its list and hand theirs back: client state/rosterShare.ts.) A file from an older
+/// build is migrated first (settings_store.rs).
+/// Also returns the file's schema version.
+fn load_stored(path: &Path) -> Stored {
+    let damaged = |e: String| {
+        crate::log_warn!("shared settings: {} is damaged: {e}", path.display());
+        keep_bad_copy(path);
+        (Docs::default(), SPEC.current())
+    };
+    match settings_store::load(&SPEC, path) {
+        Ok(None) => (Docs::default(), SPEC.current()),
+        Ok(Some(l)) => match serde_json::from_value(Value::Object(l.map)) {
+            Ok(docs) => (docs, l.version),
+            Err(e) => damaged(e.to_string()),
+        },
+        Err(LoadError::Unreadable(e)) => {
             crate::log_warn!("shared settings: {} is unreadable: {e}", path.display());
             keep_bad_copy(path);
-            return Docs::default();
+            (Docs::default(), SPEC.current())
         }
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(docs) => docs,
-        Err(e) => {
-            crate::log_warn!("shared settings: {} is damaged: {e}", path.display());
-            keep_bad_copy(path);
-            Docs::default()
-        }
+        Err(LoadError::Damaged(e)) => damaged(e),
     }
+}
+
+/// [`load_stored`] without the version.
+#[cfg(test)]
+fn load_from(path: &Path) -> Docs {
+    load_stored(path).0
 }
 
 fn keep_bad_copy(path: &Path) {
@@ -131,17 +159,27 @@ fn keep_bad_copy(path: &Path) {
     }
 }
 
-fn save_to(path: &Path, docs: &Docs) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(docs).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, bytes)
-        .and_then(|_| std::fs::rename(&tmp, path))
+/// Writes `docs` at schema `version` (temporary file, then a rename in the same folder).
+fn save_to(path: &Path, docs: &Docs, version: u32) -> std::io::Result<()> {
+    let map = match serde_json::to_value(docs).map_err(std::io::Error::other)? {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    settings_store::save(&SPEC, path, &map, version)
         .map_err(|e| crate::state_io::io_error("shared settings", path, e))
 }
 
-fn store() -> &'static Mutex<Option<Docs>> {
-    static STORE: OnceLock<Mutex<Option<Docs>>> = OnceLock::new();
+fn store() -> &'static Mutex<Option<Stored>> {
+    static STORE: OnceLock<Mutex<Option<Stored>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(None))
+}
+
+/// The loaded store: the file on first use, else empty.
+fn loaded<'a>(slot: &'a mut Option<Stored>, file: Option<&Path>) -> &'a mut Stored {
+    slot.get_or_insert_with(|| {
+        file.map(load_stored)
+            .unwrap_or_else(|| (Docs::default(), SPEC.current()))
+    })
 }
 
 /// Changes the store and saves it. Memory takes the change only once the file has it: a change a
@@ -149,11 +187,11 @@ fn store() -> &'static Mutex<Option<Docs>> {
 fn with<R>(f: impl FnOnce(&mut Docs) -> R) -> (R, std::io::Result<()>) {
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
     let file = path();
-    let docs = guard.get_or_insert_with(|| file.as_deref().map(load_from).unwrap_or_default());
+    let (docs, version) = loaded(&mut guard, file.as_deref());
     let mut next = docs.clone();
     let out = f(&mut next);
     let saved = match file {
-        Some(file) => save_to(&file, &next),
+        Some(file) => save_to(&file, &next, *version),
         None => Ok(()),
     };
     if saved.is_ok() {
@@ -170,8 +208,8 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
 /// A document as it is now.
 pub(crate) fn read(name: &str) -> Doc {
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get_or_insert_with(|| path().as_deref().map(load_from).unwrap_or_default())
+    loaded(&mut guard, path().as_deref())
+        .0
         .get(name)
         .cloned()
         .unwrap_or_default()
@@ -423,9 +461,61 @@ mod tests {
         let file = dir.join("web-shared.json");
         let mut docs = Docs::new();
         put(&mut docs, "consoles", 0, json!({"profiles": []})).unwrap();
-        save_to(&file, &docs).unwrap();
+        save_to(&file, &docs, SPEC.current()).unwrap();
         assert_eq!(load_from(&file), docs);
         assert_eq!(load_from(&dir.join("missing.json")), Docs::new());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file as engines before the settings store wrote it (no schema version).
+    const V0: &str = r#"{
+  "consoles": {"rev": 4, "value": {"profiles": [{"id": "a", "host": "192.168.1.20", "name": "Den"}]}},
+  "prefs": {"rev": 12, "value": {"keys": {"ps5upload.auto_resume": {"v": "true", "at": 1733000000000}, "ps5upload.bandwidth_cap_mbps": {"v": null, "at": 1733000000001}}}}
+}"#;
+
+    #[test]
+    fn v0_to_v1_leaves_the_documents_alone() {
+        let mut m = serde_json::from_str::<Value>(V0)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone();
+        let before = m.clone();
+        v0_to_v1(&mut m);
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn a_file_from_before_the_store_reads_the_same_and_is_stamped_with_a_backup() {
+        let dir = crate::test_tmp::temp_path(format!("ps5upload-shared-v0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("web-shared.json");
+        std::fs::write(&file, V0).unwrap();
+        let old: Docs = serde_json::from_str(V0).unwrap();
+
+        assert_eq!(load_from(&file), old);
+        assert_eq!(
+            std::fs::read_to_string(settings_store::backup_path(&file, 0)).unwrap(),
+            V0
+        );
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(on_disk["schema_version"], json!({"rev": 1}));
+        assert_eq!(load_from(&file), old);
+
+        // An engine from before the store still reads it: the version is one more document,
+        // which it does not serve and writes back as it found it.
+        let older: Docs = serde_json::from_value(on_disk).unwrap();
+        assert_eq!(older["consoles"], old["consoles"]);
+        assert_eq!(
+            older["schema_version"],
+            Doc {
+                rev: 1,
+                value: None
+            }
+        );
+        std::fs::write(&file, serde_json::to_vec(&older).unwrap()).unwrap();
+        assert_eq!(load_from(&file), old);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

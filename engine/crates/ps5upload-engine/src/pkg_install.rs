@@ -334,7 +334,7 @@ mod persist {
             _ if cfg!(test) => return None,
             _ => {
                 // The engine's data folder (PS5UPLOAD_DATA_DIR, else ~/.ps5upload; #379).
-                crate::remote::store::data_dir()?.join("state")
+                ps5upload_core::state_dir::state_dir()?.join("state")
             }
         };
         std::fs::create_dir_all(&dir).ok()?;

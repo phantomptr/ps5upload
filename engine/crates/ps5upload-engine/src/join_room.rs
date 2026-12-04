@@ -591,7 +591,7 @@ pub(crate) fn data_path(name: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None; // never the user's own data folder
     }
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(name))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(name))
 }
 
 /// The room's secrets, made on first use.

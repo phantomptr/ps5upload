@@ -102,7 +102,7 @@ fn store_path() -> Option<PathBuf> {
     }
     #[cfg(not(test))]
     {
-        ps5upload_ava1::pool::data_dir().map(|d| d.join(FILE))
+        ps5upload_core::state_dir::state_dir().map(|d| d.join(FILE))
     }
 }
 

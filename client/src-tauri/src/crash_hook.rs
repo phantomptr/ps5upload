@@ -43,7 +43,7 @@ fn base_dir() -> PathBuf {
         std::env::var_os("HOME")
     };
     match home.filter(|h| !h.is_empty()) {
-        Some(h) => PathBuf::from(h).join(".ps5upload"),
+        Some(h) => ps5upload_core::state_dir::in_home(Path::new(&h)),
         None => std::env::temp_dir().join("ps5upload"),
     }
 }

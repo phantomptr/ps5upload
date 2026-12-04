@@ -39,7 +39,7 @@ fn path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(FILE))
 }
 
 /// Writes the setting in force now. Saves are one at a time and each writes what is current when

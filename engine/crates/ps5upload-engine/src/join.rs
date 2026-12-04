@@ -782,7 +782,7 @@ fn apply_saved(s: &mut Settings, saved: Saved) {
 }
 
 fn invites_path() -> Option<std::path::PathBuf> {
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(INVITES_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(INVITES_FILE))
 }
 
 /// The kept settings as they were last set; called once as the engine starts. Nothing saved

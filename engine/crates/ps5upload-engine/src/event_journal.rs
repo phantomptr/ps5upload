@@ -329,7 +329,7 @@ fn keeper(since: u64, until: u64, cats: Option<&[Cat]>) -> impl Fn(&Event) -> bo
 static JOURNAL: OnceLock<Mutex<Journal>> = OnceLock::new();
 
 pub fn journal_dir() -> PathBuf {
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(|| PathBuf::from(".ps5upload"))
         .join("events")
 }

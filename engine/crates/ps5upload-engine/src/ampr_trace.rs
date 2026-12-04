@@ -104,7 +104,7 @@ fn title_ok(title_id: &str) -> Result<String, String> {
 }
 
 fn data_dir() -> Result<PathBuf, String> {
-    ps5upload_ava1::pool::data_dir().ok_or_else(|| "no data directory (no HOME)".to_string())
+    ps5upload_core::state_dir::state_dir().ok_or_else(|| "no data directory (no HOME)".to_string())
 }
 
 fn traces_dir(title_id: &str) -> Result<PathBuf, String> {

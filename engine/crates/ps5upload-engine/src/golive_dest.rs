@@ -679,7 +679,7 @@ fn store_dir() -> Option<PathBuf> {
             std::env::temp_dir().join(format!("ps5upload-golive-store-{}", std::process::id())),
         ));
     }
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
 }
 
 /// The saved destinations (in the engine's data folder).
