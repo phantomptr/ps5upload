@@ -9,7 +9,7 @@
 // lost the count starts again at 0, which only delays an alert by one check.
 //
 //   node .github/scripts/uptime.mjs <state.json>     (GITHUB_TOKEN, GITHUB_REPOSITORY)
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -124,7 +124,13 @@ async function main() {
     return res.status === 204 ? null : res.json();
   };
 
-  const prev = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+  // Read once; no file yet (the first run) is no failures so far.
+  let prev = {};
+  try {
+    prev = JSON.parse(readFileSync(stateFile, "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
   const results = {};
   for (const t of TARGETS) results[t.id] = await check(t, repo, token);
   const issues = await api("GET", `/issues?state=open&labels=${LABEL}&per_page=100`);

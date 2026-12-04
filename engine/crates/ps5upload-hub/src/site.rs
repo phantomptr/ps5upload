@@ -243,19 +243,26 @@ pub fn source_of(referrer: &str) -> usize {
     idx(name)
 }
 
+/// The beacon body: `{"p": path, "r": referrer host}`, both short strings. Read into this fixed
+/// shape only (no free-form JSON value); anything else is refused.
+#[derive(serde::Deserialize)]
+struct Beacon<'a> {
+    #[serde(borrow, default)]
+    p: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow, default)]
+    r: Option<std::borrow::Cow<'a, str>>,
+}
+
 /// The beacon body: `{"p": path, "r": referrer host}`. Missing fields are `/` and direct.
 fn parse_beacon(body: &[u8]) -> Option<(usize, usize)> {
-    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let o = v.as_object()?;
-    let p = match o.get("p") {
-        None => "/",
-        Some(v) => v.as_str()?,
-    };
-    let r = match o.get("r") {
-        None => "",
-        Some(v) => v.as_str()?,
-    };
-    Some((page_of(p), source_of(r)))
+    if body.first() != Some(&b'{') {
+        return None; // an object only (serde would also take `[path, referrer]`)
+    }
+    let b: Beacon = serde_json::from_slice(body).ok()?;
+    Some((
+        page_of(b.p.as_deref().unwrap_or("/")),
+        source_of(b.r.as_deref().unwrap_or("")),
+    ))
 }
 
 fn site_origin(headers: &HeaderMap) -> Option<HeaderValue> {
@@ -381,6 +388,12 @@ mod tests {
         assert_eq!(parse_beacon(br#"{"p":5}"#), None);
         assert_eq!(parse_beacon(b"not json"), None);
         assert_eq!(parse_beacon(b"[]"), None);
+        // a JSON escape in a field is read like the plain text
+        assert_eq!(
+            parse_beacon(br#"{"p":"\/faq\/"}"#),
+            parse_beacon(br#"{"p":"/faq/"}"#)
+        );
+        assert_eq!(parse_beacon(br#"["/faq/","github.com"]"#), None);
     }
 
     #[test]

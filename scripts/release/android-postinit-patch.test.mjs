@@ -6,8 +6,14 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
+
+// The patch is a bash script run by the Android build on Linux; on Windows, CI's `bash` is not
+// one that runs it, so these tests are skipped there, like the other repo script tests that need
+// Unix tools.
+const test =
+  process.platform === "win32" ? (name, fn) => nodeTest(name, { skip: "needs a POSIX shell" }, fn) : nodeTest;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
