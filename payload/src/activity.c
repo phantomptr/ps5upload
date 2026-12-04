@@ -839,7 +839,7 @@ static int playtime_session_row(void *ctx_, int ncol, const char *const *vals) {
         p += 13;
         while (*p == ' ' || *p == '"') p++;
         size_t tl = 0;
-        while (p[tl] && p[tl] != '"' && tl < sizeof(tid) - 1) {
+        while (tl < sizeof(tid) - 1 && p[tl] && p[tl] != '"') {
             tid[tl] = p[tl];
             tl++;
         }
