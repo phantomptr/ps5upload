@@ -93,6 +93,22 @@ pub fn is_priority(method: u16) -> bool {
 /// changes nothing but takes seconds of link time, so it is not resent either (review 005 section 3).
 /// `log.klog` is a consuming read of `/dev/klog`: a lost first call may have drained it, and
 /// the resend would then return an empty log as the answer, so it is not resent either.
+/// A session as an RPC holds it: as a read ([`crate::pool::ReadHold`]) or a plain use.
+enum Held {
+    Read(crate::pool::ReadHold),
+    Use(std::sync::Arc<ava1::session::Session>),
+}
+
+impl std::ops::Deref for Held {
+    type Target = std::sync::Arc<ava1::session::Session>;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Held::Read(r) => r,
+            Held::Use(s) => s,
+        }
+    }
+}
+
 fn is_read_only(method: u16) -> bool {
     matches!(
         method,
@@ -397,7 +413,14 @@ impl AvaTransport {
         loop {
             let queued = std::sync::atomic::AtomicBool::new(false);
             let attempt = tokio::time::timeout(timeout, async {
-                let session = self.pool().session(console).await?;
+                // A read is sent again on a lost session (below), so it holds the session as a
+                // read: a route change may let the session go under it (#986: the journal's
+                // long-poll kept every upload off the console's USB adapter).
+                let session = if is_read_only(method) {
+                    Held::Read(self.pool().session_for_read(console).await?)
+                } else {
+                    Held::Use(self.pool().session(console).await?)
+                };
                 queued.store(true, std::sync::atomic::Ordering::Relaxed);
                 let _permit = gate.acquire_for(method).await;
                 queued.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -475,7 +498,9 @@ impl AvaTransport {
         let mut busy = 0usize;
         loop {
             let t = std::time::Instant::now();
-            let session = match tokio::time::timeout(timeout, self.pool().session(console)).await {
+            let session = match tokio::time::timeout(timeout, self.pool().session_for_read(console))
+                .await
+            {
                 Err(_) => return Err(anyhow::anyhow!("{}", timeout_message(label, timeout, None))),
                 Ok(Err(e)) => return Err(map_transport_error(label, e)),
                 Ok(Ok(s)) => s,

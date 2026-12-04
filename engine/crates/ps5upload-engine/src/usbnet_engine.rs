@@ -22,9 +22,11 @@
 //!   the one before's hold ending: a handshake that works and a session that then dies at once
 //!   is the same broken path (large packets lost on the way), so the hold keeps growing rather
 //!   than starting again at 10 s each time. Nothing about it is ever an error the user sees: the fallback is silent.
-//! * When the choice changes, the AVA1 pool drops the console's cached session once nothing
-//!   uses it (`Pool::forget_idle_if_moved`), so the next handshake takes the new path; a
-//!   running transfer keeps the session it has. One log line and one `usbnet` event per change.
+//! * When the choice changes, the AVA1 pool drops the console's cached session once nothing but
+//!   reads uses it (`Pool::forget_idle_if_moved`, every prober tick and at each transfer's
+//!   start), so the next handshake takes the new path; a read in flight (the console journal's
+//!   long-poll) is sent again on the new session, and a running transfer keeps the session it
+//!   has (#986). One log line and one `usbnet` event per change.
 //! * All of it is in memory: `GET /api/ps5/usbnet` adds `route` to the helper's answer.
 //! * Large packets (experimental, off unless the user turns them on): nothing here depends on
 //!   them. What the helper says of the adapter's packets (its MTU, whether large packets are in
@@ -85,7 +87,8 @@ pub fn decide(i: Inputs) -> Option<SocketAddr> {
 /// Why [`decide`] keeps the console's own address, in words for the log (None: the adapter is
 /// chosen). The first reason that holds, in the order `decide` checks them (#986: a report has to
 /// say why an upload went over the console's own port).
-pub fn why_not(i: Inputs, hold_left: Option<Duration>) -> Option<String> {
+/// `fails`: the failures in a row behind a hold (each doubles it, [`hold_for`]).
+pub fn why_not(i: Inputs, hold_left: Option<Duration>, fails: u32) -> Option<String> {
     if decide(i).is_some() {
         return None;
     }
@@ -94,12 +97,14 @@ pub fn why_not(i: Inputs, hold_left: Option<Duration>) -> Option<String> {
     } else if i.addr.is_none() {
         "the adapter has no address yet (not serving)".into()
     } else if i.held {
+        let after = if fails > 1 {
+            format!("{fails} connections through it in a row failed or ended")
+        } else {
+            "a connection through it failed".into()
+        };
         match hold_left {
-            Some(d) => format!(
-                "held back {} s more after a connection through it failed",
-                d.as_secs().max(1)
-            ),
-            None => "held back after a connection through it failed".into(),
+            Some(d) => format!("held back {} s more after {after}", d.as_secs().max(1)),
+            None => format!("held back after {after}"),
         }
     } else if i.reachable.is_none() {
         "this computer has not tried the adapter's address yet".into()
@@ -329,7 +334,12 @@ impl Table {
         }
         let i = s.inputs(home, now);
         decide(i).ok_or_else(|| {
-            why_not(i, s.held_until.map(|t| t.saturating_duration_since(now))).unwrap_or_default()
+            why_not(
+                i,
+                s.held_until.map(|t| t.saturating_duration_since(now)),
+                s.fails,
+            )
+            .unwrap_or_default()
         })
     }
 
@@ -370,7 +380,7 @@ impl Table {
             (p != s.preferred).then(|| {
                 s.preferred = p;
                 let left = s.held_until.map(|t| t.saturating_duration_since(now));
-                (p, why_not(i, left))
+                (p, why_not(i, left, s.fails))
             })
         })
     }
@@ -651,8 +661,8 @@ mod tests {
             reachable: Some(true),
             held: false,
         };
-        assert_eq!(why_not(base, None), None);
-        let w = |i: Inputs, left| why_not(i, left).unwrap();
+        assert_eq!(why_not(base, None, 0), None);
+        let w = |i: Inputs, left| why_not(i, left, 1).unwrap();
         assert!(w(Inputs { addr: None, ..base }, None).contains("no address yet"));
         assert!(w(
             Inputs {
@@ -673,6 +683,16 @@ mod tests {
         assert_eq!(
             w(Inputs { held: true, ..base }, Some(Duration::from_secs(40))),
             "held back 40 s more after a connection through it failed"
+        );
+        // #986: a doubled hold names the run behind it.
+        assert_eq!(
+            why_not(
+                Inputs { held: true, ..base },
+                Some(Duration::from_secs(80)),
+                3
+            )
+            .unwrap(),
+            "held back 80 s more after 3 connections through it in a row failed or ended"
         );
         // Away from home wins over everything else.
         assert!(w(
