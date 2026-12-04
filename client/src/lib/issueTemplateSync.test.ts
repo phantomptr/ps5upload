@@ -84,7 +84,8 @@ function everyLink(): string[] {
   return forms.map((over) => githubIssueUrl({ ...base, ...over }, ["12:00 [engine] warn x"]));
 }
 
-describe("the GitHub link matches the issue form (#1053)", () => {
+// Long simulations and file reads: a slow CI runner needs more than the 5 s default.
+describe("the GitHub link matches the issue form (#1053)", { timeout: 60_000 }, () => {
   it("opens a form that exists", () => {
     expect(readdirSync(dir)).toContain(ISSUE_TEMPLATE);
   });

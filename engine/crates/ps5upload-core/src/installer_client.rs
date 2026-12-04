@@ -1299,7 +1299,8 @@ mod tests {
             Duration::from_millis(100),
         );
         assert!(r.is_err());
-        assert!(started.elapsed() < Duration::from_secs(1));
+        // Well under the 5 s retry window, so it was not retried; loose enough for a slow CI runner.
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
 

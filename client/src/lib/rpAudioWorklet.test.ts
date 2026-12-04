@@ -69,7 +69,8 @@ function maxKink(x: Float32Array, from: number): number {
 }
 const CLEAN_KINK = AMP * W * W;
 
-describe("RpRing (the Remote Play sound buffer)", () => {
+// Long simulations and file reads: a slow CI runner needs more than the 5 s default.
+describe("RpRing (the Remote Play sound buffer)", { timeout: 60_000 }, () => {
   it("waits for its target, fades in, then plays the tone untouched when the clocks agree", () => {
     const { out, ring, fill } = run({ seconds: 5 });
     // Nothing until 60 ms are in.
