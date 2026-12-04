@@ -105,7 +105,7 @@ if-addrs = "0.15"
 # certificate made by rcgen on ring (already in the tree through rustls).
 # 0.25 / dimpl 0.9: the RustCrypto 0.14 elliptic curves (0.13's crypto-bigint 0.5 is RUSTSEC-2026-0387).
 # The RustCrypto crates below are the versions dimpl 0.9 uses (AES-GCM and SHA-256: aes-gcm, sha2 above).
-str0m = { version = "0.25", default-features = false }
+str0m = { version = "0.26", default-features = false }
 dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 # The HTTPS certificate's dates (https_serve.rs). Already in the tree through rcgen.
