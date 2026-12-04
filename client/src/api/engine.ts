@@ -6,6 +6,7 @@
 // Tauri IPC surface in `api/ps5.ts` for everything except this probe.
 
 import { getEngineUrl } from "../state/engine";
+import type { EngineVersion } from "./generated/engine";
 
 /** What the engine says it can do (`/api/version` caps). An engine too old to say has none. */
 export interface EngineCaps {
@@ -28,7 +29,8 @@ export function engineCaps(): Promise<EngineCaps> {
   const caps = Promise.resolve()
     .then(() => fetch(`${url}/api/version`, { signal: AbortSignal.timeout(5000) }))
     .then((r) => (r.ok ? r.json() : null))
-    .then((v: { caps?: Record<string, unknown> } | null) => ({
+    // An older engine may send fewer caps, or none.
+    .then((v: { caps?: Partial<EngineVersion["caps"]> } | null) => ({
       payloadConsolePath: v?.caps?.payload_console_path === true,
     }))
     .catch(() => {

@@ -24,6 +24,7 @@ import { fetchConsoleStat, fetchConsoleStatOrMissing } from "./consoleFiles";
 import { readWithRetries } from "../lib/pollRead";
 import { ENGINE_LONG_TIMEOUT_MS, ENGINE_TIMEOUT_MS, engineFetch, engineLongPost } from "../lib/engineFetch";
 import { WORDED_ERROR_CODES } from "../lib/payloadErrors";
+import { errorWithApiCode } from "../lib/apiError";
 // Logging wrapper: every command leaves a trace breadcrumb + logs failures at
 // warn. See lib/invokeLogged.ts. (Channel still comes straight from core.)
 import { isTauriEnv } from "../lib/tauriEnv";
@@ -1498,7 +1499,8 @@ async function fsLongOp(route: string, body: Record<string, unknown>): Promise<R
   const error = ans.body.error;
   if (typeof error !== "string") throw new Error(`engine HTTP ${ans.status}`);
   const code = ans.body.code;
-  throw new Error(typeof code === "string" && WORDED_ERROR_CODES.has(code) ? `${code}: ${error}` : error);
+  // The engine's error code, when it is one (lib/apiError.ts), rides along for humanizeCaught.
+  throw errorWithApiCode(typeof code === "string" && WORDED_ERROR_CODES.has(code) ? `${code}: ${error}` : error, code);
 }
 
 export async function fsDelete(

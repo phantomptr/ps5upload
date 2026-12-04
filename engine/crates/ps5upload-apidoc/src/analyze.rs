@@ -807,7 +807,9 @@ fn json_type_in(ty: &Type) -> Option<Type> {
     }
 }
 
-const SKIP_HELPERS: &[&str] = &["json_err"];
+/// Error answers: their bodies are not the route's answer (`payload_error`: `{ error, code? }`,
+/// api_types.rs in the engine).
+const SKIP_HELPERS: &[&str] = &["json_err", "payload_error"];
 
 /// Reads a handler: the function's, or the closure's and the function it forwards to.
 pub fn analyze<'a>(index: &'a Index, schemas: &mut Schemas<'a>, handler: &Handler) -> Analysis {

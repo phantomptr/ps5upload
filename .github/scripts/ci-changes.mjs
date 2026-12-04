@@ -103,6 +103,8 @@ export const RULES = [
   // PS5Upload Play compiles its TLS roots from tailnet/src (apps/play/Makefile, TLS_INC).
   { pattern: "tailnet/**", lanes: ["payload", "engine", "desktop", "android", "play"] },
 
+  // Written from the engine's typed API bodies (api_types.rs); the engine's tests check it is fresh.
+  { pattern: "client/src/api/generated/**", lanes: ["client", "android", "payload", "engine"] },
   // The desktop shell; Android builds the same crate, and the client's tests read its CSP
   // (tauri.conf.json) and its commands (browserInvokeCoverage, bgWork).
   { pattern: "client/src-tauri/**", lanes: ["desktop", "android", "client"] },

@@ -21,6 +21,7 @@ mod ampr_emu_api;
 mod ampr_index_api;
 mod ampr_trace;
 mod api_errors;
+mod api_types;
 mod app_dump_api;
 mod app_icon;
 #[cfg(test)]
@@ -2825,10 +2826,7 @@ async fn ps5_list_dir(
             .and_then(|inner| inner);
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-        Err(e) => {
-            let msg = format!("{e:#}");
-            json_err(list_dir_error_status(&msg), msg).into_response()
-        }
+        Err(e) => api_types::payload_error(list_dir_error_status(&format!("{e:#}")), &e),
     }
 }
 
@@ -3058,7 +3056,7 @@ async fn ps5_fs_delete(
                 "fs_delete failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4035,7 +4033,7 @@ async fn ps5_fs_chmod(
                 "fs_chmod failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4176,7 +4174,7 @@ async fn ps5_fs_mkdir(Json(req): Json<FsPathReq>) -> impl IntoResponse {
                 "fs_mkdir failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4710,7 +4708,7 @@ async fn cache_artwork_stats() -> impl IntoResponse {
         .unwrap_or((0, 0));
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "files": files, "bytes": bytes })),
+        Json(api_types::ArtworkCacheStats { bytes, files }),
     )
 }
 
@@ -4724,7 +4722,10 @@ async fn cache_artwork_clear() -> impl IntoResponse {
         .unwrap_or(0);
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "ok": true, "freed_bytes": freed })),
+        Json(api_types::ArtworkCacheCleared {
+            freed_bytes: freed,
+            ok: true,
+        }),
     )
 }
 
@@ -7519,7 +7520,7 @@ async fn ps5_volumes(
             }
             (StatusCode::OK, Json(v)).into_response()
         }
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        Err(e) => api_types::payload_error(StatusCode::BAD_GATEWAY, &e),
     }
 }
 
@@ -13241,31 +13242,9 @@ async fn ps5_toast(Json(b): Json<ToastBody>) -> axum::response::Response {
     }
 }
 
+/// GET /api/version: the engine's version and capability flags ([`api_types::EngineVersion`]).
 async fn engine_version() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            // Capability flags the UI feature-detects. `rar` is desktop-only
-            // (UnRAR is a helper program, which neither phone app has), so the
-            // client hides the .rar option when this is false.
-            // `payload_console_path`: POST /api/payload/send takes `console_path`, a payload
-            // stored on the PS5 (#900); the playlists offer "Add from the PS5…" only then.
-            "caps": {
-                "rar": cfg!(not(any(target_os = "android", target_os = "ios"))),
-                "payload_console_path": true,
-            },
-            // `PS5_ADDR`, when the operator set one: the web UI lists it for a first browser, so
-            // the console the setup named is not typed in again.
-            "default_console": std::env::var("PS5_ADDR")
-                .ok()
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty()),
-            // The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for
-            // the "Open the secure version" link and Settings. `null` when it is off.
-            "https": https_serve::info(),
-        })),
-    )
+    (StatusCode::OK, Json(api_types::EngineVersion::current()))
 }
 
 /// GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's

@@ -116,6 +116,7 @@ import { linuxGraphicsPossible } from "../../lib/linuxGraphics";
 import { trayPossible } from "../../state/tray";
 import { GentleToggle } from "../FpkgConvert/GentleToggle";
 import { useKeepSizesFresh } from "../../state/folderSizes";
+import type { ArtworkCacheStats } from "../../api/generated/engine";
 // useAuditLogStore + AuditEntry moved to screens/AuditLog/index.tsx
 // (2.12.0 — promoted out of Settings junk drawer).
 
@@ -1600,17 +1601,13 @@ function BandwidthControl({
  */
 function ArtworkCachePanel() {
   const tr = useTr();
-  const [stats, setStats] = useState<{ files: number; bytes: number } | null>(
-    null,
-  );
+  const [stats, setStats] = useState<ArtworkCacheStats | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await invoke<{ files?: number; bytes?: number }>(
-        "cache_artwork_stats",
-      );
+      const r = await invoke<Partial<ArtworkCacheStats>>("cache_artwork_stats");
       setStats({ files: r?.files ?? 0, bytes: r?.bytes ?? 0 });
     } catch {
       // An engine that cannot report the cache is not an error worth
