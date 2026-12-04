@@ -8169,6 +8169,13 @@
           "content_id": {
             "type": "string"
           },
+          "lease_client": {
+            "description": "The asking window's own lease client (the app's mesh client id, which owns its \"install\"\nturn lock on the console). The install's lease is taken as that client, so the helper sees\nthe window's turn and this install as one holder instead of refusing the install as busy\n(#1080). None (MCP, the API, the engine queue): the install is its own client.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "mode": {
             "description": "For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the\nlink and serves it to the console); `direct` or none, the console is given the link first.\nIt used to be dropped unread, so a request that asked to stream gave the console the link.",
             "type": [

@@ -6817,6 +6817,10 @@ export interface InstallRequestBody {
   title_id?: string | null;
   package_app_ver?: string | null;
   category?: string | null;
+  /** This window's lease client (its mesh client id, which owns its "install" turn lock on the
+   *  console): the engine holds the install's lease as the same client, so the console doesn't
+   *  refuse this install as busy because of the window's own turn (#1080). */
+  lease_client?: string;
   options?: {
     delete_source_copy_after?: boolean;
     allow_destructive_reinstall?: boolean;
