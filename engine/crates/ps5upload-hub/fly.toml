@@ -28,9 +28,9 @@ kill_timeout = "10s"
   # No HUB_STUN_LISTEN: clients use public STUN servers, so no UDP and no dedicated IPv4.
   # The client gate (PROTOCOL.md "Clients", deploy/FLY.md "Client gate"): `report` counts every
   # client by kind (hub_clients_total, and unknown_clients= on the summary line) and refuses
-  # nobody. Switch to `enforce` only once the counts say released apps send the client header; it
-  # can also be switched at run time with the control line `client_gate enforce`.
-  HUB_CLIENT_GATE = "report"
+  # nobody; `enforce` (since 2026-12-04, owner's call) refuses clients that don't name themselves:
+  # other programs and PS5Upload engines older than 13.0.17. Run-time switch: `client_gate <mode>`.
+  HUB_CLIENT_GATE = "enforce"
 
 [http_service]
   internal_port = 8080

@@ -70,6 +70,33 @@ describe("what a finished install says", () => {
     }
   });
 
+  it("a busy refusal names who holds the console's installer", () => {
+    const hit = (over: Record<string, string>) => ({
+      token: "install_busy",
+      key: "slot:install",
+      device_name: "",
+      label: "",
+      message: "raw helper text",
+      ...over,
+    });
+    const said = (h: ReturnType<typeof hit>) =>
+      statusToOutcome(status({ reason: "busy", hint: "raw engine text", held_by: h })).errMessage;
+    expect(said(hit({ surface: "minion", device: "console", device_name: "This PS5", label: "Installing Astro Bot" }))).toBe(
+      "The PS5's own page is using this PS5's installer (Installing Astro Bot). Wait for it to finish, then try again.",
+    );
+    expect(said(hit({ surface: "app", device: "ab".repeat(32), device_name: "Office PC" }))).toBe(
+      "PS5Upload on Office PC is installing on this PS5. Wait for it to finish, then try again.",
+    );
+    expect(said(hit({ surface: "engine", device: "cd".repeat(32), device_name: "Another device" }))).toBe(
+      "PS5Upload on another device is installing on this PS5. Wait for it to finish, then try again.",
+    );
+    expect(said(hit({ token: "title_busy", key: "title:PPSA00001", surface: "app", device: "ef".repeat(32), device_name: "Laptop" }))).toBe(
+      "PS5Upload on Laptop is already installing or changing this game. Wait for it to finish, then try again.",
+    );
+    // An older engine sends no holder: the general words, as before.
+    expect(statusToOutcome(status({ reason: "busy", hint: "raw engine text" })).errMessage).toMatch(/Another install/);
+  });
+
   it("only the busy code with nothing fetched is retried", () => {
     expect(isTransientRefusal(status({ code: 0x80020002 }))).toBe(true);
     expect(

@@ -124,6 +124,8 @@ export interface RpPrefs {
   /** Android app: leaving the app while playing keeps the picture floating over other apps
    *  (Android's picture in picture, lib/androidPip.ts). */
   systemPip: boolean;
+  /** Desktop app: the picture-in-picture window stays on top of other windows (lib/pipOnTop.ts). */
+  pipOnTop: boolean;
   /** What a new session starts with: the picture, sound and controller on this device, or none
    *  of them (Go live and Play Together keep getting the stream; #670, #649). */
   pictureHere: boolean;
@@ -164,6 +166,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   touchpadSpeed: 1.5,
   miniPlayer: true,
   systemPip: true,
+  pipOnTop: true,
   pictureHere: true,
 };
 
@@ -248,6 +251,7 @@ export function loadRpPrefs(): RpPrefs {
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,
       padInBackground: p.padInBackground === true,
+      pipOnTop: p.pipOnTop !== false,
     };
   } catch {
     return DEFAULT_RP_PREFS;

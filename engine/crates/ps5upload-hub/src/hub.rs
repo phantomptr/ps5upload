@@ -328,6 +328,7 @@ async fn ws_handler(
         app,
         browser_may_host: policy.browser_may_host(),
         refuse: policy.refusal(kind),
+        tell: policy.tells_update(kind).then(|| policy.update_text()),
     };
     let client = client_ip(&shared.config, peer.ip(), &headers);
     let slot = match ConnSlot::take(&shared, IpKey::of(client), v6_site(client)) {
@@ -359,6 +360,9 @@ struct Who {
     browser_may_host: bool,
     /// Refused by the client gate: told why, then closed.
     refuse: Option<ErrorKind>,
+    /// With `refuse`: the error's `why` is this text instead of the kind's code, for an engine
+    /// from before 13.0.17 that shows it (`client::Policy::tells_update`).
+    tell: Option<String>,
 }
 
 /// One open connection, counted against the hub's and its client's limits until dropped.
@@ -496,8 +500,20 @@ async fn connection(socket: WebSocket, slot: ConnSlot, who: Who) {
         // The same answer as any protocol error (error, then close 4000 with the kind), so an
         // app shows the reason; nothing it sent is read.
         shared.metrics.error(kind);
-        shared.clients.refused(kind);
-        let _ = send_frame(&mut sink, Message::Text(error_text(kind).into())).await;
+        // An engine from before 13.0.17 puts `why` in its invite panel as it came (12.4 to
+        // 13.0.16 alike): the words that say to update, where an app of ours would get the code.
+        // The close reason keeps the code.
+        let text = match who.tell {
+            Some(t) => {
+                shared.clients.update_shown();
+                json!({"t": "error", "why": t}).to_string()
+            }
+            None => {
+                shared.clients.refused(kind);
+                error_text(kind)
+            }
+        };
+        let _ = send_frame(&mut sink, Message::Text(text.into())).await;
         let _ = send_frame(&mut sink, close_msg(CLOSE_PROTOCOL, kind.as_str())).await;
         let _ = tokio::time::timeout(SEND_TIMEOUT, sink.close()).await;
         drop(stream);

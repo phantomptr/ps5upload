@@ -184,6 +184,9 @@ pub struct RoomsConfig {
     /// `enforce` (counted as `old` in every mode). Unset: any version.
     pub client_min_engine: Option<crate::client::Version>,
     pub client_min_play: Option<crate::client::Version>,
+    /// `HUB_CLIENT_TELL_OLD` (`on`, `off`; on by default): under `enforce`, an app that does not
+    /// name itself is refused in words it shows, telling it to update (`client::Policy::tell_old`).
+    pub client_tell_old: bool,
     /// `HUB_ADMIN_TOKEN`: enables `GET/POST /admin/control` on the private metrics listener.
     pub admin_token: Option<String>,
     /// `HUB_GEO_FILE`: IP → country ranges (CSV `start,end,CC`); unset: no countries.
@@ -253,6 +256,7 @@ impl Default for RoomsConfig {
             client_gate: crate::client::Gate::Off,
             client_min_engine: None,
             client_min_play: None,
+            client_tell_old: true,
             geo_file: None,
             max_ads: 500,
             max_ads_per_ip: 2,
@@ -522,6 +526,7 @@ fn rooms_from_lookup(
         r.client_gate =
             crate::client::Gate::parse(&v).ok_or("HUB_CLIENT_GATE: off, report or enforce")?;
     }
+    on_off(get, "HUB_CLIENT_TELL_OLD", &mut r.client_tell_old)?;
     for (key, slot) in [
         ("HUB_CLIENT_MIN_ENGINE", &mut r.client_min_engine),
         ("HUB_CLIENT_MIN_PLAY", &mut r.client_min_play),
@@ -609,6 +614,9 @@ mod rooms_tests {
             Config::default().rooms.client_gate,
             crate::client::Gate::Off
         );
+        assert!(c.rooms.client_tell_old, "on by default");
+        let off = Config::from_lookup(|k| (k == "HUB_CLIENT_TELL_OLD").then(|| "off".into()));
+        assert!(!off.unwrap().rooms.client_tell_old);
         assert!(!c.rooms.enabled && c.rooms.previews);
         assert_eq!(c.rooms.min_proto, 1);
         assert_eq!(c.rooms.out_budget_month, 5_000_000_000);
@@ -621,6 +629,7 @@ mod rooms_tests {
             ("HUB_AD_POW_BITS", "40"),
             ("HUB_CLIENT_GATE", "strict"),
             ("HUB_CLIENT_MIN_PLAY", "1.2"),
+            ("HUB_CLIENT_TELL_OLD", "sometimes"),
         ] {
             assert!(
                 Config::from_lookup(|x| (x == k).then(|| v.to_string())).is_err(),

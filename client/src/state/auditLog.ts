@@ -23,6 +23,7 @@ export type AuditKind =
   | "app_icon_show"
   | "game_libraries_off"
   | "game_libraries_on"
+  | "game_libraries_forced_on"
   | "library_unmount"
   | "library_register"
   | "library_chmod"

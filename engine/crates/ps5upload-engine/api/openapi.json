@@ -892,6 +892,42 @@
         ],
         "type": "object"
       },
+      "ArtworkCacheCleared": {
+        "description": "`DELETE /api/cache/artwork`: what clearing it freed.",
+        "properties": {
+          "freed_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ok": {
+            "description": "Always `true`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "freed_bytes",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ArtworkCacheStats": {
+        "description": "`GET /api/cache/artwork`: what the artwork cache holds on disk.",
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "files"
+        ],
+        "type": "object"
+      },
       "AttachedImage": {
         "properties": {
           "device": {
@@ -4223,6 +4259,24 @@
         ],
         "type": "object"
       },
+      "EngineCaps": {
+        "description": "Capability flags the UI feature-detects.",
+        "properties": {
+          "payload_console_path": {
+            "description": "`POST /api/payload/send` takes `console_path`, a payload stored on the PS5 (#900); the\nplaylists offer \"Add from the PS5…\" only then.",
+            "type": "boolean"
+          },
+          "rar": {
+            "description": "Desktop only (UnRAR is a helper program, which neither phone app has): the client hides\nthe .rar option when this is false.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "payload_console_path",
+          "rar"
+        ],
+        "type": "object"
+      },
       "EngineOpBody": {
         "properties": {
           "authkey": {
@@ -4260,6 +4314,90 @@
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      "EngineUpdateCheck": {
+        "description": "`GET /api/engine/update`: whether a newer release is out (engine_update.rs).",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "current": {
+            "type": "string"
+          },
+          "docker": {
+            "description": "The engine runs in a container: the page shows the `docker compose pull` way to update.",
+            "type": "boolean"
+          },
+          "error": {
+            "description": "Why the release list could not be read. Only then; `latest` and `notes` are absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "friends_playing": {
+            "description": "Who plays through Play Together now: updating ends their game. Read fresh on each call.",
+            "items": {
+              "$ref": "#/components/schemas/FriendsPlaying"
+            },
+            "type": "array"
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "current",
+          "docker",
+          "friends_playing"
+        ],
+        "type": "object"
+      },
+      "EngineVersion": {
+        "description": "`GET /api/version`: the engine's version and what it can do.",
+        "properties": {
+          "caps": {
+            "$ref": "#/components/schemas/EngineCaps"
+          },
+          "default_console": {
+            "description": "`PS5_ADDR`, when the operator set one: the web UI lists it for a first browser, so the\nconsole the setup named is not typed in again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "https": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HttpsInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for the\n\"Open the secure version\" link and Settings. `null` when it is off."
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "caps",
+          "default_console",
+          "https",
+          "version"
         ],
         "type": "object"
       },
@@ -6781,7 +6919,7 @@
         "type": "object"
       },
       "HttpsInfo": {
-        "description": "What the UI and `/api/version` show while HTTPS is up.",
+        "description": "What the UI and `/api/version` show while HTTPS is up. A typed API body (api_types.rs): the\nfields stay in name order, as the `json!` it replaced wrote them.",
         "properties": {
           "names": {
             "description": "The names and addresses the certificate covers.",
@@ -6800,15 +6938,97 @@
           }
         },
         "required": [
+          "names",
           "port",
-          "sha256",
-          "names"
+          "sha256"
         ],
         "type": "object"
       },
       "Hub": {
         "description": "Written by hand in the engine: the source has no field list for this.",
         "x-rust-type": "Hub"
+      },
+      "HubCause": {
+        "description": "Whose side an `unreachable` is on.",
+        "enum": [
+          "internet",
+          "server"
+        ],
+        "type": "string"
+      },
+      "HubState": {
+        "description": "The rooms server's state. Stable values.",
+        "enum": [
+          "online",
+          "unreachable",
+          "update"
+        ],
+        "type": "string"
+      },
+      "HubStatus": {
+        "description": "`GET /api/join/hub-status`: whether the rooms server (the hub in Settings › Play Together)\nanswers and takes this engine (hub_status.rs).",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubCause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose side an `unreachable` is on, when the engine could tell."
+          },
+          "checked_at": {
+            "description": "When this was learnt (Unix ms).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "A few plain characters for a bug report: `update_app`, `http 503`, the connect error.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ms": {
+            "description": "The round trip of the probe's last ask (only when `online` and probed).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/HubState"
+          },
+          "url": {
+            "description": "The hub's address (`wss://…/ws`).",
+            "type": "string"
+          },
+          "via": {
+            "$ref": "#/components/schemas/HubVia",
+            "description": "Learnt by the probe, or by a live connection to the hub (an invite, the Rooms list)."
+          }
+        },
+        "required": [
+          "cause",
+          "checked_at",
+          "detail",
+          "ms",
+          "state",
+          "url",
+          "via"
+        ],
+        "type": "object"
+      },
+      "HubVia": {
+        "description": "Where a [`HubStatus`] was learnt.",
+        "enum": [
+          "probe",
+          "live"
+        ],
+        "type": "string"
       },
       "HwInfo": {
         "description": "Static hardware info. `physmem` is in bytes.",
@@ -7949,6 +8169,13 @@
           "content_id": {
             "type": "string"
           },
+          "lease_client": {
+            "description": "The asking window's own lease client (the app's mesh client id, which owns its \"install\"\nturn lock on the console). The install's lease is taken as that client, so the helper sees\nthe window's turn and this install as one holder instead of refusing the install as busy\n(#1080). None (MCP, the API, the engine queue): the install is its own client.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "mode": {
             "description": "For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the\nlink and serves it to the console); `direct` or none, the console is given the link first.\nIt used to be dropped unread, so a request that asked to stream gave the console the link.",
             "type": [
@@ -8089,6 +8316,17 @@
           },
           "content_id": {
             "type": "string"
+          },
+          "held_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaseHit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `FailReason::Busy` from the console's lease table: who holds the install (their\ndevice, surface and what they do), so the app can name them in the user's language."
           },
           "hint": {
             "type": [
@@ -9140,6 +9378,58 @@
           "by_user"
         ],
         "type": "string"
+      },
+      "LeaseHit": {
+        "description": "Who is in the way (`C` and `W` in leases.h).",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "implicit": {
+            "description": "Derived by the helper from running work (an upload, a job), not taken by a client.",
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "message": {
+            "description": "The helper's plain English text; apps show their own translation of `token`.",
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "token": {
+            "description": "`install_busy`, `title_busy`, `path_writing`, `path_reading`, `path_changing`,\n`slot_busy`, `drive_busy`, `share_busy`; warnings `also_writing`, `still_arriving`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "key",
+          "mode",
+          "id",
+          "implicit",
+          "surface",
+          "device",
+          "device_name",
+          "label",
+          "message"
+        ],
+        "type": "object"
       },
       "LeaseKey": {
         "description": "One key of a take or check: `slot:install`, `title:PPSA01234`, `path:/data/x`,\n`share:smb://nas/games/x`, `drive:/mnt/usb0`, or a mesh alias (`install`, `write:<p>`).",
@@ -22268,16 +22558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "freed_bytes": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "ok": {
-                      "type": "boolean"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/ArtworkCacheCleared"
                 }
               }
             },
@@ -22298,7 +22579,7 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       },
       "get": {
@@ -22308,11 +22589,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "bytes": {},
-                    "files": {}
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/ArtworkCacheStats"
                 }
               }
             },
@@ -22333,7 +22610,7 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       }
     },
@@ -25763,14 +26040,8 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/EngineUpdateCheck",
                   "properties": {
-                    "available": {
-                      "type": "boolean"
-                    },
-                    "current": {},
-                    "docker": {
-                      "type": "boolean"
-                    },
                     "friends_playing": {
                       "description": "Who plays through Play Together now, read fresh on each call: an update or restart ends their game, so ask first. Empty when nobody is in.",
                       "items": {
@@ -25788,11 +26059,8 @@
                         "type": "object"
                       },
                       "type": "array"
-                    },
-                    "latest": {},
-                    "notes": {}
-                  },
-                  "type": "object"
+                    }
+                  }
                 }
               }
             },
@@ -25813,7 +26081,7 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       }
     },
@@ -28943,6 +29211,53 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/hub-status": {
+      "get": {
+        "description": "`GET /api/join/hub-status[?refresh=1]`: the rooms server's status ([`HubStatus`]), for the\nRooms list and Play Together's invite. The host's own screens only, like the list.",
+        "parameters": [
+          {
+            "description": "`1`: probe again now (unless the last answer is seconds old).",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubStatus"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The rooms server's status ([`HubStatus`]), for the Rooms list and Play Together's invite",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
         }
       }
     },
@@ -62783,35 +63098,13 @@
     },
     "/api/version": {
       "get": {
+        "description": "GET /api/version: the engine's version and capability flags ([`api_types::EngineVersion`]).",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "caps": {
-                      "properties": {
-                        "payload_console_path": {
-                          "type": "boolean"
-                        },
-                        "rar": {}
-                      },
-                      "type": "object"
-                    },
-                    "default_console": {},
-                    "https": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/components/schemas/HttpsInfo"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "version": {}
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/EngineVersion"
                 }
               }
             },
@@ -62832,7 +63125,7 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       }
     },

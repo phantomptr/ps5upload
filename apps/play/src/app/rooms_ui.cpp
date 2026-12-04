@@ -1410,9 +1410,27 @@ void App::draw_rooms(Canvas &c) noexcept
         switch (e.kind)
         {
         case Entry::header:
+        {
+            // The list's own heading (Public or Private: the hub's) carries the rooms server's
+            // status on its right, from the answers the list itself got.
+            int sw = 0;
+            if (e.i < 0 || e.i == static_cast<int>(rooms::Group::pub))
+            {
+                char line[120];
+                if (rooms::server_line(line, sizeof line, rv_.server, rv_.server_ms, tr(S::srv_checking), tr(S::srv_online),
+                                       tr(S::srv_online_ms), tr(S::srv_unreachable), tr(S::srv_update)))
+                {
+                    const bool bad = rv_.server == rooms::Server::unreachable || rv_.server == rooms::Server::update;
+                    sw = Canvas::text_width(Font::small, line);
+                    if (sw > w / 2)
+                        sw = w / 2;
+                    c.text(Font::small, kLeft + w - 6 - sw, y + 4, line, bad ? col::warn : col::muted, sw);
+                }
+            }
             c.text(Font::small, kLeft + 6, y + 4, e.i < 0 ? tr(S::grp_private) : tr(group_label(static_cast<rooms::Group>(e.i))),
-                   col::muted, w - 12);
+                   col::muted, w - 12 - (sw ? sw + 24 : 0));
             break;
+        }
         case Entry::message: c.text_wrap(Font::small, kLeft + 6, y, w - 12, e.text, col::muted); break;
         case Entry::item:
         {
@@ -1423,7 +1441,10 @@ void App::draw_rooms(Canvas &c) noexcept
                 draw_locked(c, kLeft, y, w, ch, sel_ == e.i, it.l);
             else
                 draw_row(c, kLeft, y, w, lh, sel_ == e.i,
-                         tr(it.kind == JoinItem::retry ? S::rooms_unreachable : S::rooms_more), nullptr);
+                         tr(it.kind != JoinItem::retry          ? S::rooms_more
+                            : rv_.server == rooms::Server::update ? S::srv_update
+                                                                   : S::rooms_unreachable),
+                         nullptr);
             break;
         }
         }

@@ -55,6 +55,7 @@ import {
 } from "../api/ps5";
 import { useLinkInstallPrefs } from "./linkInstallPrefs";
 import { useTaskStore } from "./tasks";
+import { meshClientId } from "./mesh";
 
 const HOST = "10.0.0.5:9114";
 const URL_OK = "https://h.example/game.pkg";
@@ -125,6 +126,19 @@ describe("link install modes", () => {
       .installUrl(URL_OK, HOST, { mode: "direct" });
     expect(sourcesPosted()).toContainEqual({ url: URL_OK });
     expect(r.ok).toBe(true);
+  });
+
+  /* #1080: the queue holds this console's "install" turn as this window (takeMeshLock, owner
+   * meshClientId). The engine's lease for the install must be the same window's, or the console
+   * refuses the install as "another install is running" because of the window's own turn. */
+  it("asks for the install as this window's lease client", async () => {
+    await pkgLibraryStore(HOST)
+      .getState()
+      .installUrl(URL_OK, HOST, { mode: "direct" });
+    const bodies = mockedInstall.mock.calls.map((c) => c[0] as InstallRequestBody);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const b of bodies) expect(b.lease_client).toBe(meshClientId());
+    expect(meshClientId()).toMatch(/^[a-z0-9]+$/);
   });
 
   /* A refusal must not dead-end the user: after the direct attempt fails, the

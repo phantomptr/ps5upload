@@ -6,7 +6,9 @@ import {
   installSlotHolder,
   deviceNameText,
   leaseDeviceName,
+  installBusyText,
   leaseHitText,
+  leaseHolderName,
   leaseInside,
   leaseKeysOverlap,
   leaseRefusalText,
@@ -165,5 +167,29 @@ describe("a refusal the helper sent as an error", () => {
     );
     expect(leaseRefusalText("path_reading: Something worded differently.", en)).toBe("Something worded differently.");
     expect(leaseRefusalText("fs_move_exists", en)).toBeNull();
+  });
+});
+
+describe("who holds it, as the apps name them", () => {
+  it("names the page, the console and an app on a device", () => {
+    expect(leaseHolderName({ surface: "minion", device: "console", device_name: "This PS5" }, en)).toBe("The PS5's own page");
+    expect(leaseHolderName({ surface: "helper", device: "console", device_name: "This PS5" }, en)).toBe("This PS5");
+    expect(leaseHolderName({ surface: "app", device: "ab".repeat(32), device_name: "Desk" }, en)).toBe("PS5Upload on Desk");
+    expect(leaseHolderName({ surface: "mcp", device: "ab".repeat(32), device_name: "A device" }, en)).toBe(
+      "PS5Upload on another device",
+    );
+    expect(leaseHolderName({ surface: "engine_queue", device: "ab".repeat(32), device_name: "" }, en)).toBe(
+      "PS5Upload on another device",
+    );
+  });
+
+  it("words an install refusal with what the holder does", () => {
+    const hit = { token: "install_busy", key: "slot:install", surface: "app", device: "ab".repeat(32), device_name: "Desk", message: "" };
+    expect(installBusyText({ ...hit, label: "Installing Astro Bot" }, en)).toBe(
+      "PS5Upload on Desk is using this PS5's installer (Installing Astro Bot). Wait for it to finish, then try again.",
+    );
+    expect(installBusyText({ ...hit, label: " " }, en)).toBe(
+      "PS5Upload on Desk is installing on this PS5. Wait for it to finish, then try again.",
+    );
   });
 });

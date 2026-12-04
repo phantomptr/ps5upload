@@ -3,7 +3,9 @@ import { displayPath, isRemotePath } from "../lib/remotePath";
 import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { askInstall } from "./installAsk";
+import { meshClientId } from "./mesh";
 import { declineDetails } from "../lib/installDecline";
+import { installBusyText } from "../lib/consoleLeases";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -377,6 +379,10 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
       errMessage = reachFailText(st.reach);
     } else if (st.reason === "stalled" && st.stopped && st.stopped.total > 0) {
       errMessage = stoppedText(st.stopped);
+    } else if (st.reason === "busy" && st.held_by) {
+      // Someone else holds the console's installer (the lease table): name who, not just "another
+      // install".
+      errMessage = installBusyText(st.held_by, (k, v) => tx(k, v));
     } else if (st.patch_verdict === "regressed") {
       errMessage = trStatic("pkg.patch_regressed", PKG_PATCH_REGRESSED_HINT);
     } else if (st.patch_verdict === "did_not_apply") {
@@ -2349,6 +2355,10 @@ async function runUnifiedInstallOnce(
     title_id: meta.titleId ?? null,
     package_app_ver: meta.packageAppVer ?? null,
     category: meta.category ?? null,
+    // The queue took this console's "install" turn as this window (takeMeshLock); the engine
+    // holds the install's lease as the same window, or the console refuses it as "another
+    // install is running" because of that very turn (#1080).
+    lease_client: meshClientId(),
     // The trial switch (Settings › This PS5, the target console's own) only lets the engine
     // consider its last resort; the engine's own guards decide whether it runs.
     options: { ...options, ...installPathFallbackOptionsFor(host) },

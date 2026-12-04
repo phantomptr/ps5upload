@@ -60,7 +60,7 @@ fn user_config_path(app: &AppHandle) -> Result<PathBuf, String> {
             .path()
             .home_dir()
             .map_err(|e| format!("cannot resolve home dir: {e}"))?;
-        Ok(home.join(".ps5upload").join("settings.json"))
+        Ok(ps5upload_core::state_dir::in_home(&home).join("settings.json"))
     }
 }
 
@@ -201,7 +201,7 @@ fn config_base_dir(app: &AppHandle) -> Result<PathBuf, String> {
             .path()
             .home_dir()
             .map_err(|e| format!("cannot resolve home dir: {e}"))?;
-        Ok(home.join(".ps5upload"))
+        Ok(ps5upload_core::state_dir::in_home(&home))
     }
 }
 
@@ -281,7 +281,7 @@ fn wipe_app_data(app: &AppHandle) -> Result<usize, String> {
     // Mobile: the in-process engine's folder (saved consoles, pairings, its identity).
     #[cfg(any(target_os = "android", target_os = "ios"))]
     if let Ok(data) = app.path().app_data_dir() {
-        let engine_data = std::env::var_os("PS5UPLOAD_DATA_DIR")
+        let engine_data = std::env::var_os(ps5upload_core::state_dir::DATA_DIR_ENV)
             .filter(|v| !v.is_empty())
             .map_or_else(|| data.join("ps5upload"), PathBuf::from);
         mark_engine_data_for_reset(&data, &engine_data)

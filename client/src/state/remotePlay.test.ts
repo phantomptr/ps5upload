@@ -22,6 +22,19 @@ describe("the picture on this device", () => {
   });
 });
 
+describe("picture in picture Keep on top", () => {
+  it("is on by default and in settings saved before it existed", () => {
+    expect(DEFAULT_RP_PREFS.pipOnTop).toBe(true);
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ rumble: false }));
+    expect(loadRpPrefs().pipOnTop).toBe(true);
+  });
+
+  it("stays off once turned off", () => {
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ pipOnTop: false }));
+    expect(loadRpPrefs().pipOnTop).toBe(false);
+  });
+});
+
 describe("loadRpPrefs", () => {
   const stored = (v: unknown) => vi.spyOn(storage, "safeGetItem").mockReturnValue(v === null ? null : JSON.stringify(v));
 

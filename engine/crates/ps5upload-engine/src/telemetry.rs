@@ -495,7 +495,7 @@ pub fn jobs_dir() -> Option<PathBuf> {
     #[cfg(test)]
     return test_dir().lock().unwrap_or_else(|e| e.into_inner()).clone();
     #[cfg(not(test))]
-    crate::remote::store::data_dir().map(|d| d.join("jobs"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("jobs"))
 }
 
 pub fn write_record(dir: &Path, job_id: Uuid, record: &Value) -> std::io::Result<()> {

@@ -61,7 +61,8 @@
  *   src/smb_shares.c      1  dir    saved shares: <file>.tmp -> file
  *   src/files_prefs.c     1  dir    files-prefs.json: tmp -> final
  *   src/library_manifest.c 1 dir    the shared library manifest.json: tmp -> final, same folder
- *   src/fakelib_overlay.c 1  dir    the overlay record left for the next helper: <record>.tmp -> record
+ *   src/fakelib_overlay.c 2  dir    the overlay record left for the next helper, and the crash-with-libraries list
+ *                                   (fakelib_crash.txt): <file>.tmp -> file, same folder
  *   src/console_convert.c 1  dir    the leftover-output record (pending.rec): <file>.<pid>.<n>.tmp -> file
  *   src/mesh.c            1  dir    device list, settings and shared documents: <file>.tmp -> file
  *   src/play_app.c        1  guard  PS5Upload Play's install (same_dev_rename: st_dev of the source and of

@@ -147,6 +147,9 @@ jobs:
       # The built zip is checked in the play-app job.
       - name: PS5Upload Play carries this version
         run: node scripts/check-play-version.mjs
+      # rust-toolchain.toml pins Rust; every CI toolchain step and the Docker images agree with it.
+      - name: Rust toolchain matches rust-toolchain.toml
+        run: node scripts/check-rust-toolchain.mjs
       - name: Website translations (every language has every string and its screenshots)
         run: node scripts/site-i18n.mjs
 
@@ -166,10 +169,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
 
       # Keyed by what it holds: rustc and the locked registry/git crates (a release's version bump
@@ -301,10 +304,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       # Keyed by what it holds: rustc and the locked registry/git crates (a release's version bump
       # keeps the key). Restored on every run; saved only by a push to main whose exact key
@@ -359,6 +362,18 @@ jobs:
         run: |
           cargo nextest run --profile ci --no-run ${{ matrix.select }}
           TMPDIR="$TEST_TMP" cargo nextest run --profile ci ${{ matrix.select }}
+
+      # Per-test results (engine/.config/nextest.toml [profile.ci.junit]) for the flake ledger:
+      # pulled later with `gh run download -n nextest-junit-<part>`. Uploaded right away, as the
+      # SMB step below runs nextest with the same profile and rewrites the file.
+      - name: Upload nextest JUnit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nextest-junit-${{ matrix.part }}
+          path: engine/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
       # After the main run and with its exact package set (matrix.select), so nothing recompiles:
       # a `cargo test -p ps5upload-engine` here first built the engine a second time. --no-capture
@@ -465,10 +480,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: Cargo cache key
         id: cache-key
@@ -525,10 +540,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
 
       # The libs test leg's cache, read only: it already holds the hub's dependencies.
@@ -608,10 +623,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       # Keyed by what it holds: rustc and the locked registry/git crates (a release's version bump
       # keeps the key). Restored on every run; saved only by a push to main whose exact key
@@ -679,10 +694,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: The app's AVA1 codecs match protocol/ps5upload-ava1/app.toml
         run: make ava1-app-gen ARGS=--check
@@ -717,10 +732,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: Install clang + sanitizer runtimes
         timeout-minutes: 20
@@ -828,10 +843,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: ${{ matrix.targets }}
 
       # Compile cache (the same steps as publish.yml's release builds): this job had no cache
@@ -915,10 +930,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
 
       # Formatting is platform-independent, so gate it on one runner
@@ -1371,10 +1386,10 @@ jobs:
         working-directory: client
         run: npm ci --no-audit --no-fund
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
@@ -1636,11 +1651,11 @@ jobs:
         if: steps.plan.outputs.c == 'true'
         run: PS5_SDK_INSTALL_DIR="$RUNNER_TEMP/ps5-payload-sdk" bash scripts/install-ps5-sdk.sh
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         if: steps.plan.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: Cargo cache key
         if: steps.plan.outputs.rust == 'true'
@@ -1718,7 +1733,7 @@ jobs:
       - name: Install Rust + Android targets
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       # Keyed by what it holds: rustc and the locked registry/git crates (a release's version bump

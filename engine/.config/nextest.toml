@@ -33,3 +33,8 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [profile.ci]
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# Per-test pass/fail/time for every CI run (written to target/nextest/ci/junit.xml and uploaded
+# by engine-ci.yml), so flake rates come from all runs, not only the nightly flake hunter.
+[profile.ci.junit]
+path = "junit.xml"

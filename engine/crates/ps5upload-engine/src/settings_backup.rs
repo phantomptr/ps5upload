@@ -44,11 +44,12 @@ const SECRET_FIELDS: [&str; 4] = [
 const SEALED: &str = "sealed_secrets";
 
 fn dir() -> Option<PathBuf> {
-    Some(crate::remote::store::data_dir()?.join("settings-backups"))
+    Some(ps5upload_core::state_dir::state_dir()?.join("settings-backups"))
 }
 
 fn secrets_key() -> Result<[u8; 32]> {
-    let data = crate::remote::store::data_dir().ok_or_else(|| anyhow!("no data directory"))?;
+    let data =
+        ps5upload_core::state_dir::state_dir().ok_or_else(|| anyhow!("no data directory"))?;
     std::fs::create_dir_all(&data).with_context(|| format!("make {}", data.display()))?;
     crate::remote::store::load_or_create_key(&data.join("connections.key"))
 }

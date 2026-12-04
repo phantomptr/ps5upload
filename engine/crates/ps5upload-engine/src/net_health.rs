@@ -396,7 +396,7 @@ pub(crate) fn network_checks(addr: &str, helper_up: bool) -> Vec<HealthCheck> {
         }
     }));
 
-    let dir = crate::remote::store::data_dir();
+    let dir = ps5upload_core::state_dir::state_dir();
     let write = match &dir {
         Some(d) => crate::state_io::probe_write(d).map_err(|e| e.to_string()),
         None => Err(String::new()),

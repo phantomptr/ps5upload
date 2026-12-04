@@ -6,13 +6,11 @@
  *  same page over https. */
 
 import { getEngineUrl } from "../state/engine";
+import type { HttpsInfo } from "../api/generated/engine";
 
-export interface EngineHttps {
-  port: number;
-  /** `AB:CD:…`, as browsers show a certificate's SHA-256. */
-  sha256: string;
-  names: string[];
-}
+/** The engine's HTTPS: `port`, the certificate's `sha256` (`AB:CD:…`, as browsers show it) and
+ *  the `names` it covers (generated from the engine's `HttpsInfo`). */
+export type EngineHttps = HttpsInfo;
 
 /** The `https` block of `/api/version`, or null when the engine has HTTPS off (or is older). */
 export function parseEngineHttps(body: unknown): EngineHttps | null {

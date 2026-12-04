@@ -4,6 +4,7 @@
 // allowlisting, and host-local calls (folder inspection, ELF loader
 // TCP send) stay in-process.
 
+import type { LeaseHit } from "../lib/consoleLeases";
 import { trStatic } from "../lib/trStatic";
 import type { InstallWaiting, ReachFail } from "../lib/streamReach";
 import { discardBody } from "../lib/discardBody";
@@ -24,6 +25,7 @@ import { fetchConsoleStat, fetchConsoleStatOrMissing } from "./consoleFiles";
 import { readWithRetries } from "../lib/pollRead";
 import { ENGINE_LONG_TIMEOUT_MS, ENGINE_TIMEOUT_MS, engineFetch, engineLongPost } from "../lib/engineFetch";
 import { WORDED_ERROR_CODES } from "../lib/payloadErrors";
+import { errorWithApiCode } from "../lib/apiError";
 // Logging wrapper: every command leaves a trace breadcrumb + logs failures at
 // warn. See lib/invokeLogged.ts. (Channel still comes straight from core.)
 import { isTauriEnv } from "../lib/tauriEnv";
@@ -1498,7 +1500,8 @@ async function fsLongOp(route: string, body: Record<string, unknown>): Promise<R
   const error = ans.body.error;
   if (typeof error !== "string") throw new Error(`engine HTTP ${ans.status}`);
   const code = ans.body.code;
-  throw new Error(typeof code === "string" && WORDED_ERROR_CODES.has(code) ? `${code}: ${error}` : error);
+  // The engine's error code, when it is one (lib/apiError.ts), rides along for humanizeCaught.
+  throw errorWithApiCode(typeof code === "string" && WORDED_ERROR_CODES.has(code) ? `${code}: ${error}` : error, code);
 }
 
 export async function fsDelete(
@@ -6814,6 +6817,10 @@ export interface InstallRequestBody {
   title_id?: string | null;
   package_app_ver?: string | null;
   category?: string | null;
+  /** This window's lease client (its mesh client id, which owns its "install" turn lock on the
+   *  console): the engine holds the install's lease as the same client, so the console doesn't
+   *  refuse this install as busy because of the window's own turn (#1080). */
+  lease_client?: string;
   options?: {
     delete_source_copy_after?: boolean;
     allow_destructive_reinstall?: boolean;
@@ -6891,6 +6898,9 @@ export interface InstallStatus {
   replaces?: string | null;
   /** What the engine took the package to be (`PS4DP`, `PS5GD`…). */
   package_type?: string | null;
+  /** With `reason: "busy"` from the console's lease table: who holds the install (device,
+   *  surface, what they do), for the app to name them. Absent from an older engine or helper. */
+  held_by?: LeaseHit | null;
   /** Windows only: the local adapter facing the console and what Windows says about it, set
    *  when the console could not reach this computer. Absent elsewhere and from an older engine. */
   net_diag?: NetDiag | null;

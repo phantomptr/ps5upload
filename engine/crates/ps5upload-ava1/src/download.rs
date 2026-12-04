@@ -950,6 +950,10 @@ fn run(
                     format!("no durable progress for {STALL_LIMIT:?}; giving up"),
                 ));
             }
+            // As an upload does: a session left on a path the router no longer picks (the
+            // console's own port after its USB adapter came up) goes first when only reads hold
+            // it (#986).
+            pool.forget_idle_if_moved(console).await;
             let session = match pool.session(console).await {
                 Ok(s) => s,
                 Err(e) => {

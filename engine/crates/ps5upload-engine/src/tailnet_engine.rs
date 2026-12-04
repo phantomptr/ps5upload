@@ -277,7 +277,7 @@ static ENGINE: OnceLock<Arc<TailnetEngine>> = OnceLock::new();
 
 pub fn engine() -> &'static Arc<TailnetEngine> {
     ENGINE.get_or_init(|| {
-        let dir = crate::remote::store::data_dir().map(|d| d.join("tailnet-app"));
+        let dir = ps5upload_core::state_dir::state_dir().map(|d| d.join("tailnet-app"));
         Arc::new(TailnetEngine::new(dir))
     })
 }
@@ -1254,6 +1254,10 @@ impl Router for TailnetEngine {
 
     fn usb(&self, host: &str) -> Option<ps5upload_core::route::UsbLink> {
         crate::usbnet_engine::table().usb(host)
+    }
+
+    fn usb_why_not(&self, host: &str) -> Option<String> {
+        crate::usbnet_engine::adapter_now(host).err()
     }
 
     /// The USB adapter is the home network too: `Lan` (`connect_path` and the jobs' `link` say

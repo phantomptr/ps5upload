@@ -1817,8 +1817,8 @@ pub fn use_shared_file(q: &UseSharedQuery, incoming: &Path) -> Result<Vec<String
     // is still checked, and the save there now is kept first.
     if local::noted_backup(incoming) {
         let title_id = title_of_folder(folder.trim_end_matches('/'))?;
-        let beside =
-            crate::remote::store::data_dir().map(|d| d.join("save-backups").join("before-restore"));
+        let beside = ps5upload_core::state_dir::state_dir()
+            .map(|d| d.join("save-backups").join("before-restore"));
         local::restore_zip_any_user(
             &host,
             &title_id,

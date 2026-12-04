@@ -355,19 +355,11 @@ mod ava1_cmds {
     use ava1::peers::PeerStore;
     use ava1::session::{connect, Session, Timing};
 
-    /// The lab's data dir — same order as the engine's data_dir(): HOME, then
-    /// USERPROFILE, overridden by PS5UPLOAD_DATA_DIR.
+    /// The lab's data dir: the engine's (`ps5upload_core::state_dir`), else `./.ps5upload`
+    /// when there is no home folder.
     pub fn data_dir() -> PathBuf {
-        std::env::var("PS5UPLOAD_DATA_DIR")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let home = std::env::var("HOME")
-                    .or_else(|_| std::env::var("USERPROFILE"))
-                    .unwrap_or_else(|_| ".".into());
-                PathBuf::from(home).join(".ps5upload")
-            })
+        ps5upload_core::state_dir::state_dir()
+            .unwrap_or_else(|| ps5upload_core::state_dir::in_home(std::path::Path::new(".")))
     }
 
     /// Same files the engine uses (`<data dir>/ava/`), so a lab-stamped payload trusts the engine.

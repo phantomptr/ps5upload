@@ -304,6 +304,39 @@ struct Cached {
     /// (a tailnet mapping, the console's USB adapter). The link a job or check went through is
     /// read from this, never worked out again.
     dialed: String,
+    /// Read-only calls holding the session now ([`Pool::session_for_read`]). They never keep it
+    /// on a path the router left: a read that loses its session is sent once more on a new one
+    /// (`mgmt`), so [`Pool::forget_idle_if_moved`] lets the session go under them (#986: the
+    /// console journal's 15 s long-poll held the session nearly all the time, and every upload
+    /// went on over the console's own port after its USB adapter came up).
+    reads: Arc<AtomicUsize>,
+}
+
+/// A session handed out for a read-only call ([`Pool::session_for_read`]): counted as a read
+/// while it is held, so a route change can let the session go under it.
+pub struct ReadHold {
+    session: Arc<Session>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl std::ops::Deref for ReadHold {
+    type Target = Arc<Session>;
+    fn deref(&self) -> &Arc<Session> {
+        &self.session
+    }
+}
+
+impl Drop for ReadHold {
+    // The count drops before the session's `Arc` does (fields drop after this): for a moment
+    // the session looks more used than it is, never less.
+    fn drop(&mut self) {
+        self.reads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Nothing but the pool and read-only calls holds the cached session (see [`Cached::reads`]).
+fn only_reads(c: &Cached) -> bool {
+    Arc::strong_count(&c.session) <= 1 + c.reads.load(Ordering::SeqCst)
 }
 
 /// A session that a routed dial made ended under its users (not one the pool let go): the
@@ -1209,6 +1242,29 @@ impl Pool {
     /// caller won the race, theirs is kept and the loser closed: SPEC §6 caps a peer
     /// at 12 connections per IP, so a leaked session is not free.
     pub async fn session(&self, console: &str) -> Result<Arc<Session>, Ava1Error> {
+        self.session_as(console, false).await.map(|(s, _)| s)
+    }
+
+    /// [`Pool::session`] for a read-only call (one that is safe to send again): while it is
+    /// held, the session still counts as idle for [`Pool::forget_idle_if_moved`].
+    pub async fn session_for_read(&self, console: &str) -> Result<ReadHold, Ava1Error> {
+        let (session, reads) = self.session_as(console, true).await?;
+        Ok(ReadHold { session, reads })
+    }
+
+    /// The session and its read count; `read` counts this caller as a read (under the sessions
+    /// lock, so [`Pool::forget_idle_if_moved`] never sees a holder it cannot place).
+    async fn session_as(
+        &self,
+        console: &str,
+        read: bool,
+    ) -> Result<(Arc<Session>, Arc<AtomicUsize>), Ava1Error> {
+        let count = |reads: &Arc<AtomicUsize>| {
+            if read {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            reads.clone()
+        };
         let host = host_of(console);
         let one_at_a_time = self
             .connecting
@@ -1228,7 +1284,7 @@ impl Pool {
                         routed_session_lost(&self.addr_for(console), &c.dialed);
                     }
                 } else {
-                    return Ok(c.session.clone());
+                    return Ok((c.session.clone(), count(&c.reads)));
                 }
             }
         }
@@ -1262,7 +1318,9 @@ impl Pool {
         self.clear_refusal(&host);
         let mut map = self.sessions.lock().await;
         let kept = match map.get(&host) {
-            Some(kept) if !kept.session.is_closed() => Some(kept.session.clone()),
+            Some(kept) if !kept.session.is_closed() => {
+                Some((kept.session.clone(), count(&kept.reads)))
+            }
             _ => None,
         };
         if let Some(kept) = kept {
@@ -1275,6 +1333,7 @@ impl Pool {
             let counted = Arc::new(std::sync::atomic::AtomicBool::new(false));
             // The handshake that just finished is the first proof of life.
             let alive_at = Arc::new(AtomicU64::new(wall_ms()));
+            let reads = count(&Arc::new(AtomicUsize::new(0)));
             map.insert(
                 host.clone(),
                 Cached {
@@ -1282,6 +1341,7 @@ impl Pool {
                     counted: counted.clone(),
                     alive_at: alive_at.clone(),
                     dialed: dialed.clone(),
+                    reads: reads.clone(),
                 },
             );
             drop(map);
@@ -1317,7 +1377,7 @@ impl Pool {
                     }
                 }
             });
-            Ok(s)
+            Ok((s, reads))
         }
     }
 
@@ -1383,6 +1443,31 @@ impl Pool {
         self.sessions.lock().await.remove(&host);
     }
 
+    /// Why an upload's session `s` went through the console's own port, in words for its log
+    /// line (#986): the router's reason for not choosing the USB adapter, or, when the router
+    /// chooses it now, that the session was made before and was still in use.
+    pub async fn why_not_usb(&self, console: &str, s: &Arc<Session>) -> String {
+        let want = self.dial_addr(console);
+        let dialed = {
+            let map = self.sessions.lock().await;
+            map.get(&host_of(console))
+                .filter(|c| Arc::ptr_eq(&c.session, s))
+                .map(|c| c.dialed.clone())
+        };
+        let host = ps5upload_core::events::console_host(console);
+        let usb_now = ps5upload_core::route::usb(&host)
+            .and_then(|u| u.addr)
+            .is_some_and(|a| want.parse() == Ok(a));
+        match dialed {
+            Some(d) if usb_now && d != want => "the connection it reused was made before the \
+                 adapter was chosen and something else was still using it (a transfer or a \
+                 change on the console); the next upload once it is free goes through the adapter"
+                .into(),
+            _ => ps5upload_core::route::usb_why_not(&host)
+                .unwrap_or_else(|| "the router did not choose it".into()),
+        }
+    }
+
     /// What the cached, open session to `console` dialled ("ip:port"), if there is one.
     pub async fn session_dialed(&self, console: &str) -> Option<String> {
         let map = self.sessions.lock().await;
@@ -1409,19 +1494,22 @@ impl Pool {
     }
 
     /// The router now dials `console` somewhere else than its cached session did (its USB
-    /// adapter came up, or went): drops that session when nothing uses it, so the next call's
-    /// handshake takes the new path. A session in use (a transfer, a call) is left alone; the
-    /// console ends the older session when a new handshake arrives (SPEC section 8), so taking
-    /// one away from a running transfer would end the transfer. True when one was dropped.
+    /// adapter came up, or went): drops that session when nothing but reads uses it, so the next
+    /// call's handshake takes the new path. A read in flight ([`Pool::session_for_read`]) is sent
+    /// again on the new session; a session in use otherwise (a transfer, a call that changes
+    /// something) is left alone: the console ends the older session when a new handshake arrives
+    /// (SPEC section 8), so taking one away from a running transfer would end the transfer. True
+    /// when one was dropped.
     pub async fn forget_idle_if_moved(&self, console: &str) -> bool {
         let host = host_of(console);
         let want = self.dial_addr(console);
         let idle = {
             let mut map = self.sessions.lock().await;
-            // Only the pool holds it (sessions are handed out from the map, under this lock).
-            let moved = map.get(&host).is_some_and(|c| {
-                c.dialed != want && !c.session.is_closed() && Arc::strong_count(&c.session) == 1
-            });
+            // Sessions are handed out from the map under this lock, reads counted as they are:
+            // every other holder is someone the move would cut off.
+            let moved = map
+                .get(&host)
+                .is_some_and(|c| c.dialed != want && !c.session.is_closed() && only_reads(c));
             if !moved {
                 return false;
             }
@@ -1454,30 +1542,10 @@ impl Pool {
     }
 }
 
-/// `<data dir>/ava` — the same rules as the engine's `remote::store::data_dir()`.
-/// Without a data directory no identity is created in the current directory.
-/// The app's data directory (`PS5UPLOAD_DATA`, else `~/.ps5upload`): the pool, caches, traces.
-pub fn data_dir() -> Option<PathBuf> {
-    let data = std::env::var("PS5UPLOAD_DATA_DIR").ok();
-    let home = std::env::var("HOME").ok();
-    let profile = std::env::var("USERPROFILE").ok();
-    data_dir_from(data.as_deref(), home.as_deref(), profile.as_deref())
-}
-
-fn data_dir_from(data: Option<&str>, home: Option<&str>, profile: Option<&str>) -> Option<PathBuf> {
-    data.filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|v| !v.trim().is_empty())
-                .or_else(|| profile.filter(|v| !v.trim().is_empty()))
-                .map(|v| PathBuf::from(v).join(".ps5upload"))
-        })
-}
-
 /// The process's pool (identity, peers and pins under `<data dir>/ava`).
 pub fn pool() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
-    P.get_or_init(|| match data_dir() {
+    P.get_or_init(|| match ps5upload_core::state_dir::state_dir() {
         Some(dir) => Pool::new(dir.join("ava")),
         None => {
             // Once per process: this initialiser runs once. Never `eprintln!` (a
@@ -1628,17 +1696,6 @@ mod host_of_tests {
         assert_eq!(host_of("[::1]"), "[::1]");
         assert_eq!(host_of("[::1]:9113"), "[::1]");
         assert_eq!(host_of("fe80::1"), "fe80::1");
-    }
-}
-
-#[cfg(test)]
-mod data_dir_tests {
-    use super::data_dir_from;
-
-    #[test]
-    fn no_data_directory_never_falls_back_to_the_current_directory() {
-        assert_eq!(data_dir_from(None, None, None), None);
-        assert_eq!(data_dir_from(Some(" "), Some(""), None), None);
     }
 }
 

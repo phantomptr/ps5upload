@@ -39,14 +39,16 @@ const MAX_HANDSHAKES: usize = 128;
 /// More names than this (a laptop on many networks over time): start again from today's.
 const MAX_NAMES: usize = 48;
 
-/// What the UI and `/api/version` show while HTTPS is up.
+/// What the UI and `/api/version` show while HTTPS is up. A typed API body (api_types.rs): the
+/// fields stay in name order, as the `json!` it replaced wrote them.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct HttpsInfo {
+    /// The names and addresses the certificate covers.
+    pub names: Vec<String>,
     pub port: u16,
     /// SHA-256 of the certificate, `AB:CD:...`, as browsers show it.
     pub sha256: String,
-    /// The names and addresses the certificate covers.
-    pub names: Vec<String>,
 }
 
 static INFO: OnceLock<HttpsInfo> = OnceLock::new();
@@ -513,7 +515,7 @@ pub(crate) async fn serve(
 
 /// Where the certificate lives: `<data>/https`.
 fn cert_dir() -> Option<PathBuf> {
-    crate::remote::store::data_dir().map(|d| d.join("https"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("https"))
 }
 
 /// Turns HTTPS on at `bind` (`0.0.0.0:<port>`), serving `app` until `stop`. Failing here leaves

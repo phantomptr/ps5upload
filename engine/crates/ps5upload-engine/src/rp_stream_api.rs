@@ -2229,7 +2229,7 @@ const OURS_FOR: Duration = Duration::from_secs(20 * 60);
 const HELD_AFTER: u32 = 5;
 
 fn slot_file() -> Option<std::path::PathBuf> {
-    crate::remote::store::data_dir().map(|d| d.join(SLOT_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(SLOT_FILE))
 }
 
 fn load_session_ended() -> std::collections::HashMap<String, u64> {

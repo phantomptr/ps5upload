@@ -1,5 +1,5 @@
 import { writeClipboard } from "../../lib/clipboard";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BadgeCheck, Check, Copy, Gamepad2, RefreshCw, Share2, Smartphone, TriangleAlert, UserPlus, Users, X } from "lucide-react";
 
 import { Button, Callout, Toggle } from "../../components";
@@ -12,6 +12,7 @@ import { PictureHereToggle, PlayOnTvNote } from "./PictureHere";
 import { FriendsPs5s } from "./FriendsPs5s";
 import { QrCode } from "./PhonePads";
 import {
+  DEFAULT_HUB_HOST,
   friendsIn,
   guestTier,
   inviteOn,
@@ -45,6 +46,9 @@ import { hostNotLocalText } from "../../lib/hostRefusalText";
 import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
+import { HubStatusPill } from "../../components/HubStatusPill";
+import { hubHttpBase, type RoomsSource } from "../../lib/room/hubRooms";
+import { getEngineUrl } from "../../state/engine";
 import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
@@ -480,6 +484,13 @@ export function PlayTogetherPanel({
   // One link (Settings › Play Together › Invites work): the engine makes the internet invite
   // when that says Anywhere, and the home network's link while the invite service can't be reached.
   const anywhere = netOffered && state.settings.invites !== "wifi";
+  // The rooms server's status comes from the engine (its probe, and what the invite's own socket
+  // learnt); an engine from before that route: the hub in the settings, asked from here.
+  const hubUrl = state.settings.hubUrl;
+  const hubSource = useMemo<RoomsSource>(() => {
+    const base = hubHttpBase(hubUrl || `wss://${DEFAULT_HUB_HOST}/ws`);
+    return { base: getEngineUrl(), viaEngine: true, fallback: base ? { base, viaEngine: false } : undefined };
+  }, [hubUrl]);
   const inviting = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -788,6 +799,9 @@ export function PlayTogetherPanel({
               </p>
             )}
             {link && onNet && <InternetHint testId="pt-addresses" />}
+            {/* The rooms server internet invites go through: online, unreachable, or this app
+                too old for it (hub_status.rs). Only while invites work anywhere. */}
+            {netOffered && anywhere && <HubStatusPill source={hubSource} testId="pt-hub" />}
             {link && wifiWhy && (
               <p
                 className={`text-xs ${wifiWhy === "offline" ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`}

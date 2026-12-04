@@ -24,13 +24,16 @@ vi.mock("./ps5", () => ({
 }));
 
 import {
+  FAKELIB_CRASH_PATH,
   FAKELIB_OFF_PATH,
+  FAKELIB_ON_PATH,
   FAKELIB_SEEN_PATH,
   fakelibCandidates,
+  fakelibChoiceOf,
   hasFakelibFolder,
   parseTitleList,
   readFakelibLists,
-  setFakelibOff,
+  setFakelibChoice,
   withTitleListed,
 } from "./fakelibOff";
 
@@ -81,24 +84,67 @@ describe("the switch on the console", () => {
     expect(await hasFakelibFolder("10.0.0.2:9114", "PPSA38500", "/data/games/Game")).toBe(true);
   });
 
-  it("reads both lists; missing files name nobody", async () => {
+  it("reads every list; missing files name nobody", async () => {
     files.set(FAKELIB_SEEN_PATH, "PPSA38500\n");
-    expect(await readFakelibLists("10.0.0.2:9114")).toEqual({ off: [], seen: ["PPSA38500"] });
+    files.set(FAKELIB_CRASH_PATH, "PPSA38500 # 1764000000\n");
+    expect(await readFakelibLists("10.0.0.2:9114")).toEqual({
+      off: [],
+      on: [],
+      seen: ["PPSA38500"],
+      crashed: ["PPSA38500"],
+    });
   });
 
-  it("turns a game off and back on", async () => {
-    await setFakelibOff("10.0.0.2:9114", "PPSA38500", true);
+  it("reads the setting the way the helper does: off wins over on", () => {
+    expect(fakelibChoiceOf({ off: [], on: [] }, "PPSA38500")).toBe("default");
+    expect(fakelibChoiceOf({ off: ["PPSA38500"], on: [] }, "ppsa38500")).toBe("off");
+    expect(fakelibChoiceOf({ off: [], on: ["PPSA38500"] }, "PPSA38500")).toBe("on");
+    expect(fakelibChoiceOf({ off: ["PPSA38500"], on: ["PPSA38500"] }, "PPSA38500")).toBe("off");
+  });
+
+  it("sets each of the three settings, keeping the off list as older helpers read it", async () => {
+    const addr = "10.0.0.2:9114";
+    await setFakelibChoice(addr, "PPSA38500", "off");
     expect(files.get(FAKELIB_OFF_PATH)).toBe("PPSA38500\n");
-    await setFakelibOff("10.0.0.2:9114", "PPSA38500", true);
+    expect(files.has(FAKELIB_ON_PATH)).toBe(false);
+    await setFakelibChoice(addr, "PPSA38500", "off");
     expect(writes).toHaveLength(1);
-    await setFakelibOff("10.0.0.2:9114", "PPSA38500", false);
+    await setFakelibChoice(addr, "PPSA38500", "on");
+    expect(files.get(FAKELIB_ON_PATH)).toBe("PPSA38500\n");
     expect(files.get(FAKELIB_OFF_PATH)).toBe("");
+    await setFakelibChoice(addr, "PPSA38500", "default");
+    expect(files.get(FAKELIB_ON_PATH)).toBe("");
+    expect(files.get(FAKELIB_OFF_PATH)).toBe("");
+  });
+
+  it("never passes through a setting that was not picked", async () => {
+    const addr = "10.0.0.2:9114";
+    files.set(FAKELIB_OFF_PATH, "PPSA38500\n");
+    await setFakelibChoice(addr, "PPSA38500", "on");
+    // The on list was written first: while both named the game, off still won.
+    expect(writes.map((w) => w.path)).toEqual([FAKELIB_ON_PATH, FAKELIB_OFF_PATH]);
+    writes.length = 0;
+    await setFakelibChoice(addr, "PPSA38500", "off");
+    expect(writes.map((w) => w.path)).toEqual([FAKELIB_OFF_PATH, FAKELIB_ON_PATH]);
+  });
+
+  it("takes the game's crash note out once a setting is picked, and only its own", async () => {
+    files.set(FAKELIB_CRASH_PATH, "CUSA00900 # 1700000000\nPPSA38500 # 1764000000\n");
+    await setFakelibChoice("10.0.0.2:9114", "PPSA38500", "off");
+    expect(files.get(FAKELIB_CRASH_PATH)).toBe("CUSA00900 # 1700000000\n");
   });
 
   it("never replaces a list it could not read", async () => {
     files.set(FAKELIB_OFF_PATH, "CUSA00900\n");
     readFails = true;
-    await expect(setFakelibOff("10.0.0.2:9114", "PPSA38500", true)).rejects.toThrow("timeout");
+    await expect(setFakelibChoice("10.0.0.2:9114", "PPSA38500", "off")).rejects.toThrow("timeout");
     expect(writes).toHaveLength(0);
+  });
+
+  it("shows the switch with an older helper's lists when the new ones cannot be read", async () => {
+    files.set(FAKELIB_OFF_PATH, "PPSA38500\n");
+    failing.add(FAKELIB_ON_PATH);
+    failing.add(FAKELIB_CRASH_PATH);
+    expect(await readFakelibLists("10.0.0.2:9114")).toEqual({ off: ["PPSA38500"], on: [], seen: [], crashed: [] });
   });
 });

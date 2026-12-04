@@ -252,7 +252,7 @@ jobs:
         if: steps.play.outputs.present == 'true'
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: Build PS5Upload Play package
         if: steps.play.outputs.present == 'true'
@@ -349,7 +349,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: ${{ matrix.rust_target }}
 
       # Compile cache, read-only. A cache a tag run saves is visible to that tag alone, so
@@ -926,7 +926,7 @@ jobs:
       - name: Setup Rust + Android targets
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Install client deps
@@ -1083,7 +1083,7 @@ jobs:
       - name: Setup Rust + iOS target
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: aarch64-apple-ios
 
       - name: Apple toolchain

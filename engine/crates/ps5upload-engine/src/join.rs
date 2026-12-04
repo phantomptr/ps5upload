@@ -782,7 +782,7 @@ fn apply_saved(s: &mut Settings, saved: Saved) {
 }
 
 fn invites_path() -> Option<std::path::PathBuf> {
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(INVITES_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(INVITES_FILE))
 }
 
 /// The kept settings as they were last set; called once as the engine starts. Nothing saved
@@ -6676,7 +6676,7 @@ pub(crate) fn host_only(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Opt
     guard(peer, headers)
 }
 
-fn guard(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
+pub(crate) fn guard(peer: &std::net::SocketAddr, headers: &HeaderMap) -> Option<Response> {
     (!host_allowed(
         peer.ip(),
         headers,
@@ -7915,6 +7915,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         )
         .route("/api/join/preview", get(preview))
         .route("/api/join/rooms", get(rooms_proxy))
+        .route("/api/join/hub-status", get(crate::hub_status::route))
         .route("/api/join/rooms/status", get(rooms_status_proxy))
         .route("/api/join/rooms/art", get(rooms_art_proxy))
         .route("/api/join/rooms/{id}/preview", get(rooms_preview_proxy))

@@ -353,7 +353,7 @@ fn shares_dir() -> Option<PathBuf> {
             std::env::temp_dir().join(format!("ps5u-shares-{}", std::process::id())),
         ));
     }
-    crate::remote::store::data_dir().map(|d| d.join("shares"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("shares"))
 }
 
 /// The registry the sending sessions use.
@@ -1302,7 +1302,7 @@ fn history_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::remote::store::data_dir().map(|d| d.join("share-history.json"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("share-history.json"))
 }
 
 static HISTORY_MEM: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -1412,7 +1412,7 @@ fn default_dest() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .map(|p| p.join("Received"))
-        .or_else(|| crate::remote::store::data_dir().map(|d| d.join("received")))?;
+        .or_else(|| ps5upload_core::state_dir::state_dir().map(|d| d.join("received")))?;
     Some(base)
 }
 

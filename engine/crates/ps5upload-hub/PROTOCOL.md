@@ -55,9 +55,33 @@ A browser page joins (`join`, `signal`, `leave`); only an app hosts.
   does not say its version counts as below) gets `update_app`. The HTTP endpoints answer 403
   `{"why":"unknown_client"}` or `{"why":"update_app"}`. Refusals:
   `hub_clients_refused_total{why}`.
+- **Old apps are told to update** (`HUB_CLIENT_TELL_OLD`, control line `tell_old on|off`; on by
+  default, `enforce` only). A client with no `Origin` and no client header (engines 12.4 to
+  13.0.16, which can't be changed) is still refused, but in words its app shows, with the version
+  `V` = 13.0.17 or `HUB_CLIENT_MIN_ENGINE` when that is higher:
+  - the socket's error is `{"t":"error","why":"This PS5Upload is too old for internet invites and
+    rooms: update to V or newer from github.com/phantomptr/ps5upload/releases/latest"}` (close
+    4000 `unknown_client` as before). Those engines put `why` in the invite panel as it came:
+    "Couldn't reach the PS5Upload invite service, … (This PS5Upload is too old …)".
+  - `GET /rooms` answers 200 with one card that can't be joined (`no-store`, any query):
+    `{"you":{},"proto":{"min":3,"latest":3},"app":{"latest":V},"rooms":[{"room":
+    "PS5Upload-update-needed","name":"Update PS5Upload to use rooms","host":"PS5Upload","tag":"",
+    "game":{"title":"Update to V or newer: github.com/phantomptr/ps5upload/releases/latest",
+    "id":null},"proto":2,"ver":"","caps":[],"slots":[0,1],"pw":false,"age_s":0}],"next":null}`
+    (`tests/fixtures/old_app_update_list.json`). 13.0.0 to 13.0.16 show the card with a greyed
+    "Update to join" button (its protocol, 2, is below the list's minimum, 3; the button's own
+    version is the card protocol's, "13.0.0 or newer", so the card's text names the real one)
+    and "A newer PS5Upload is available (V)" above the list (`app.latest`: `HUB_APP_LATEST` when
+    it is at least V). The id has 23 characters, so it is never a hub room.
+  - `GET /rooms/status` answers `{"every_s":3600,"rooms":{}}`, `GET /rooms/art` `{"art":{}}`, and
+    `GET /rooms/<any id>/preview` a preview with the card's name and line and no players.
+  - Counted as `hub_clients_refused_total{why="update_shown"}` (not `unknown_client`), and the
+    rooms endpoints' `result="update"`. A client header that names nothing of ours keeps
+    `unknown_client`; an app below the minimum keeps `update_app` (13.0.17 and later show it).
 
 The gate and the minimum versions can change at run time with the control lines `client_gate
-off|report|enforce`, `min_engine 13.0.17|off`, `min_play 1.2.0|off` (below, "Running it").
+off|report|enforce`, `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tell_old on|off` (below,
+"Running it").
 
 What this does not do: the apps are open source, so a program can send the same header, and a
 program outside a browser can claim our site's `Origin`. The gate keeps other websites off the
@@ -191,7 +215,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | `too_many_rooms` | `host` from a client that already has 8 rooms |
 | `no_peer` | signal to a guest that has gone (not fatal) |
 | `timeout` | a guest still in its room 3 minutes after it joined |
-| `unknown_client` | the client gate refused the socket (`enforce`: not one of our apps or pages), or a browser page sent `host` |
+| `unknown_client` | the client gate refused the socket (`enforce`: not one of our apps or pages), or a browser page sent `host`; an engine from before 13.0.17 gets the update text in `why` instead ("Clients") |
 | `update_app` | the client gate refused an app below the hub's minimum version (`enforce`) |
 
 ## Limits (defaults)
@@ -503,7 +527,8 @@ CORS: a browser may call these from an allowed origin (`https://ps5upload.phanto
 app's own pages, and a built-in hub's own origin); the answer then carries
 `access-control-allow-origin` for that origin and `vary: origin`. Any other `Origin`: 403. No
 `Origin` (an app's own client): answered, no CORS headers, and under the client gate's
-`enforce` only with the client header ("Clients"; else 403 `unknown_client` or `update_app`).
+`enforce` only with the client header ("Clients"; else 403 `unknown_client` or `update_app`, or
+for an app with no header at all the update card).
 No cookies.
 
 - `GET /rooms?sort=&game=&free=1&nopw=1&proto=&lang=&region=&near=1&me=&page=`
@@ -606,7 +631,8 @@ hour; a blocked client gets an empty 429 and the connection closed.
 
 - Kill switches (env at start, and at run time): `HUB_ROOMS` (cards, list, status),
   `HUB_PREVIEW`, `HUB_KNOCKS`, `HUB_MIN_PROTO`, `HUB_LATEST_PROTO`, `HUB_APP_LATEST`, the client
-  gate `HUB_CLIENT_GATE`, `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY` ("Clients"); blocklist
+  gate `HUB_CLIENT_GATE`, `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY`, `HUB_CLIENT_TELL_OLD`
+  ("Clients"); blocklist
   `HUB_BLOCKLIST` (`tag 4F2A; ip 203.0.113.0/24; word …`). At run time, without a restart: the
   same lines in `HUB_CONTROL_FILE` (re-read when it changes) or `POST /admin/control` on the
   private metrics listener with `authorization: Bearer <HUB_ADMIN_TOKEN>` (deploy/FLY.md).

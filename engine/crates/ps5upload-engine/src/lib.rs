@@ -21,6 +21,7 @@ mod ampr_emu_api;
 mod ampr_index_api;
 mod ampr_trace;
 mod api_errors;
+mod api_types;
 mod app_dump_api;
 mod app_icon;
 #[cfg(test)]
@@ -85,6 +86,7 @@ mod helper_stop;
 mod home_restart_api;
 mod host_guard;
 mod https_serve;
+mod hub_status;
 mod icon_cache;
 mod image_browse;
 mod image_build;
@@ -165,6 +167,7 @@ mod self_host;
 mod server_out;
 mod settings_api;
 mod settings_backup;
+mod settings_store;
 mod share;
 mod shared_state;
 mod source_removal;
@@ -2825,10 +2828,7 @@ async fn ps5_list_dir(
             .and_then(|inner| inner);
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-        Err(e) => {
-            let msg = format!("{e:#}");
-            json_err(list_dir_error_status(&msg), msg).into_response()
-        }
+        Err(e) => api_types::payload_error(list_dir_error_status(&format!("{e:#}")), &e),
     }
 }
 
@@ -3058,7 +3058,7 @@ async fn ps5_fs_delete(
                 "fs_delete failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4035,7 +4035,7 @@ async fn ps5_fs_chmod(
                 "fs_chmod failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4176,7 +4176,7 @@ async fn ps5_fs_mkdir(Json(req): Json<FsPathReq>) -> impl IntoResponse {
                 "fs_mkdir failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4635,7 +4635,7 @@ async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
 /// best-effort: it never delays or fails the status answer.
 fn spawn_console_upgrade_cleanup(console: String) {
     static RUNNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let Some(dir) = crate::remote::store::data_dir() else {
+    let Some(dir) = ps5upload_core::state_dir::state_dir() else {
         return;
     };
     let host = console_addr(&console);
@@ -4710,7 +4710,7 @@ async fn cache_artwork_stats() -> impl IntoResponse {
         .unwrap_or((0, 0));
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "files": files, "bytes": bytes })),
+        Json(api_types::ArtworkCacheStats { bytes, files }),
     )
 }
 
@@ -4724,7 +4724,10 @@ async fn cache_artwork_clear() -> impl IntoResponse {
         .unwrap_or(0);
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "ok": true, "freed_bytes": freed })),
+        Json(api_types::ArtworkCacheCleared {
+            freed_bytes: freed,
+            ok: true,
+        }),
     )
 }
 
@@ -7519,7 +7522,7 @@ async fn ps5_volumes(
             }
             (StatusCode::OK, Json(v)).into_response()
         }
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        Err(e) => api_types::payload_error(StatusCode::BAD_GATEWAY, &e),
     }
 }
 
@@ -8064,7 +8067,7 @@ async fn net_doctor_reply_handler(
 /// Where the speed test's file is written on this computer: the data folder, or the system
 /// temp folder when there is none.
 fn speed_test_dir() -> std::path::PathBuf {
-    remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("speedtest")
 }
@@ -12527,7 +12530,7 @@ fn start_ava1_download(
                     *remove_source,
                     &counters,
                     cancel,
-                    &crate::remote::store::data_dir()
+                    &ps5upload_core::state_dir::state_dir()
                         .unwrap_or_else(std::env::temp_dir)
                         .join("relay"),
                 ),
@@ -13241,31 +13244,9 @@ async fn ps5_toast(Json(b): Json<ToastBody>) -> axum::response::Response {
     }
 }
 
+/// GET /api/version: the engine's version and capability flags ([`api_types::EngineVersion`]).
 async fn engine_version() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            // Capability flags the UI feature-detects. `rar` is desktop-only
-            // (UnRAR is a helper program, which neither phone app has), so the
-            // client hides the .rar option when this is false.
-            // `payload_console_path`: POST /api/payload/send takes `console_path`, a payload
-            // stored on the PS5 (#900); the playlists offer "Add from the PS5…" only then.
-            "caps": {
-                "rar": cfg!(not(any(target_os = "android", target_os = "ios"))),
-                "payload_console_path": true,
-            },
-            // `PS5_ADDR`, when the operator set one: the web UI lists it for a first browser, so
-            // the console the setup named is not typed in again.
-            "default_console": std::env::var("PS5_ADDR")
-                .ok()
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty()),
-            // The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for
-            // the "Open the secure version" link and Settings. `null` when it is off.
-            "https": https_serve::info(),
-        })),
-    )
+    (StatusCode::OK, Json(api_types::EngineVersion::current()))
 }
 
 /// GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's
@@ -13860,7 +13841,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         }
     }
     // One-time 6.0 upgrade clean-up of files no 6.x code reads (moved aside, never deleted).
-    if let Some(dir) = crate::remote::store::data_dir() {
+    if let Some(dir) = ps5upload_core::state_dir::state_dir() {
         let moved = migrate_6::run_host(&dir);
         if !moved.is_empty() {
             crate::log_info!(
@@ -14905,6 +14886,8 @@ fn build_app_and_mcp(
         .route("/api/join/history/forget", post(join_history::forget_route))
         .route("/api/join/preview", get(join::preview))
         .route("/api/join/rooms", get(join::rooms_proxy))
+        // Is the rooms server working (hub_status.rs): the Rooms list and the invite show it.
+        .route("/api/join/hub-status", get(hub_status::route))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         .route(
@@ -15891,6 +15874,7 @@ mod loopback_guard_tests {
             "/api/join/kick",
             "/api/join/room",
             "/api/join/rooms",
+            "/api/join/hub-status",
             "/api/join/seat",
             "/api/join/viewer",
             "/api/join/unblock",

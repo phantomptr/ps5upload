@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Check, Circle, ExternalLink, FileUp, KeyRound, LogIn, Undo2 } from "lucide-react";
 
@@ -26,6 +26,7 @@ import {
   NP_FAKE_SIGNIN_PAGE,
   npBackupTarget,
   npSignInReadiness,
+  npStateReader,
   npUndo,
 } from "./npSignIn";
 import { humanizeCaught } from "../../lib/humanizeError";
@@ -108,18 +109,13 @@ export function NpSignInSection({
     };
   }, []);
   const [npState, setNpState] = useState<NpState | null>(null);
-  const refreshNpState = useCallback(async () => {
-    if (!target) {
-      setNpState(null);
-      return;
-    }
-    try {
-      setNpState(await profileNpState(target.slot, target.uid, addr));
-    } catch {
-      // An older helper has no such method: nothing to offer, the sign-in section still works.
-      setNpState(null);
-    }
-  }, [addr, target?.slot, target?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the newest read is shown: a slow answer for the console or user shown before must not
+  // overwrite the one now in front (switching quickly, or the read-back after a sign-in).
+  const npReader = useMemo(() => npStateReader(profileNpState, setNpState), []);
+  const refreshNpState = useCallback(
+    () => npReader.refresh(target ? { slot: target.slot, uid: target.uid } : null, addr),
+    [npReader, addr, target?.slot, target?.uid], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   useEffect(() => {
     void refreshNpState();
   }, [refreshNpState]);
@@ -276,11 +272,13 @@ export function NpSignInSection({
       // check failed, or this firmware) must not look like a sign-in done (#990). The kernel log
       // is read on every try: it is a small ring that other lines push the crash out of.
       let klogAfter = "";
+      const readToken = npReader.begin();
       const after = await readBackSignIn(target.slot, target.uid, async () => {
         klogAfter += await readKlog();
       });
       const facts = signInFacts(after, before);
-      setNpState(after);
+      // Not when another console or user was chosen meanwhile: theirs is shown now.
+      npReader.applyIfCurrent(readToken, after);
       if (after && !npSignedIn(after)) {
         const crash = newPayloadCrash(klogBefore, klogAfter);
         if (crash) {

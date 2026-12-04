@@ -14,17 +14,13 @@ import { trStatic } from "../lib/trStatic";
 import { readFriendsNow } from "../lib/friendsGuard";
 import { friendsList } from "./FriendsGuard";
 import { useLangStore } from "../state/lang";
+import type { EngineUpdateCheck } from "../api/generated/engine";
 
-/** What the engine says about a newer release (engine_update.rs). */
-export interface EngineUpdate {
-  current: string;
-  latest?: string;
-  available: boolean;
-  notes?: string;
-  docker: boolean;
-  /** Who plays through a Play Room now (`[{console, friends}]`): updating ends their game. */
-  friends_playing?: unknown;
-}
+/** What the engine says about a newer release (`GET /api/engine/update`, generated from the
+ *  engine's `EngineUpdateCheck`). An older engine leaves out `friends_playing` (who plays through a
+ *  Play Room now: updating ends their game). */
+export type EngineUpdate = Omit<EngineUpdateCheck, "friends_playing"> &
+  Partial<Pick<EngineUpdateCheck, "friends_playing">>;
 
 /** What a Docker user runs to update: in the folder of their compose file. Pulling leaves the
  * replaced image behind (~170 MB a release), so the last step removes this app's images that no

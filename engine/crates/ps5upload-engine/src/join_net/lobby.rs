@@ -242,7 +242,7 @@ async fn run(
     let mut backoff = Duration::from_secs(1);
     loop {
         let end = match super::hub::connect(&url).await {
-            Ok(ws) => session(ws, &id, &secret, &notify, &mut stop, &net.cmd).await,
+            Ok(ws) => session(ws, &url, &id, &secret, &notify, &mut stop, &net.cmd).await,
             Err(e) => {
                 crate::log_at!(Debug, "together", "room: the rooms hub is unreachable: {e}");
                 crate::join::room_api::set_listed(Listed::Not("hub".into()));
@@ -315,6 +315,7 @@ fn frame(v: Value) -> WsMsg {
 
 async fn session(
     mut ws: super::hub::Ws,
+    url: &str,
     id: &str,
     secret: &str,
     notify: &Notify,
@@ -393,6 +394,7 @@ async fn session(
                             .as_array()
                             .is_some_and(|c| c.iter().any(|x| x == "sum"));
                         crate::log_at!(Info, "together", "room: lobby open on the hub");
+                        crate::hub_status::note_live(url, crate::api_types::HubState::Online, None);
                         if publish(&mut ws, &mut card, true).await.is_err() {
                             return End::Again(None);
                         }
@@ -470,6 +472,7 @@ async fn session(
                     }
                     "error" => {
                         let why = s("why");
+                        crate::hub_status::note_frame_error(url, &why);
                         match why.as_str() {
                             "no_peer" | "not_approved" => {}
                             "no_lobby" => {
@@ -1094,7 +1097,15 @@ mod tests {
         let room = ps5upload_hub::hub::room_for_secret(&"s".repeat(43));
         let end = tokio::time::timeout(
             Duration::from_secs(10),
-            session(ws, &room, &"s".repeat(43), &Notify::new(), &mut stop, &cmd),
+            session(
+                ws,
+                "ws://test.invalid/ws",
+                &room,
+                &"s".repeat(43),
+                &Notify::new(),
+                &mut stop,
+                &cmd,
+            ),
         )
         .await
         .expect("the lobby gives up on an old hub at once");

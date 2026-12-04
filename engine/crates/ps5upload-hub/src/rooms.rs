@@ -113,10 +113,10 @@ pub struct RoomMetrics {
     pub ads: Counters<3>,
     pub ads_removed: Counters<7>,
     pub ads_refused: Counters<11>,
-    pub list: Counters<5>,
-    pub status: Counters<4>,
-    pub art: Counters<4>,
-    pub previews: Counters<8>,
+    pub list: Counters<6>,
+    pub status: Counters<5>,
+    pub art: Counters<5>,
+    pub previews: Counters<9>,
     pub knocks: Counters<7>,
     pub out_bytes: Counters<7>,
     pub throttled: Counters<6>,
@@ -135,11 +135,14 @@ impl Default for RoomMetrics {
                 "name", "game", "limit", "busy", "pow", "off", "blocked", "bad", "old", "rate",
                 "no_lobby",
             ]),
-            list: Counters::new(["hit", "miss", "limited", "off", "blocked"]),
-            status: Counters::new(["ok", "limited", "off", "blocked"]),
-            art: Counters::new(["ok", "limited", "off", "blocked"]),
+            // `update`: an old app that does not name itself, answered with the update card
+            // (`update_answer`).
+            list: Counters::new(["hit", "miss", "limited", "off", "blocked", "update"]),
+            status: Counters::new(["ok", "limited", "off", "blocked", "update"]),
+            art: Counters::new(["ok", "limited", "off", "blocked", "update"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
+                "update",
             ]),
             knocks: Counters::new([
                 "forwarded",
@@ -220,6 +223,7 @@ pub struct ControlInput {
     /// `Some(None)`: `min_engine off` (any version).
     pub min_engine: Option<Option<crate::client::Version>>,
     pub min_play: Option<Option<crate::client::Version>>,
+    pub tell_old: Option<bool>,
     pub tags: Vec<String>,
     pub ips: Vec<Cidr>,
     pub words: Vec<String>,
@@ -228,7 +232,7 @@ pub struct ControlInput {
 /// Parses control lines (`key value`, separated by new lines or `;`, `#` comments):
 /// `rooms on|off`, `preview on|off`, `knocks on|off`, `min_proto N`, `latest_proto N`,
 /// `app_latest 13.0.0`, `cutback auto|on|off`, `client_gate off|report|enforce`,
-/// `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
+/// `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tell_old on|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
 /// Returns the input and how many lines were not understood (never their text).
 pub fn parse_control(text: &str) -> (ControlInput, usize) {
     let mut c = ControlInput::default();
@@ -267,6 +271,7 @@ pub fn parse_control(text: &str) -> (ControlInput, usize) {
                 };
                 m.map(|m| c.cutback = Some(m)).is_some()
             }
+            "tell_old" => flag(v).map(|f| c.tell_old = Some(f)).is_some(),
             "client_gate" => crate::client::Gate::parse(v)
                 .map(|g| c.client_gate = Some(g))
                 .is_some(),
@@ -337,6 +342,7 @@ impl Control {
                 gate: cfg.client_gate,
                 min_engine: cfg.client_min_engine,
                 min_play: cfg.client_min_play,
+                tell_old: cfg.client_tell_old,
             },
             tags: HashSet::new(),
             ips: Vec::new(),
@@ -372,6 +378,9 @@ impl Control {
             }
             if let Some(v) = i.min_play {
                 c.client.min_play = v;
+            }
+            if let Some(v) = i.tell_old {
+                c.client.tell_old = v;
             }
             c.tags.extend(i.tags.iter().cloned());
             c.ips.extend(i.ips.iter().copied());
@@ -1737,6 +1746,102 @@ fn too_many(retry: u64, origin: Option<&HeaderValue>) -> Response {
     r
 }
 
+/// Which rooms endpoint asks (its throttle class, and what an old app is answered there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    List,
+    Status,
+    Art,
+    Preview,
+}
+
+impl Ask {
+    fn class(self) -> Class {
+        match self {
+            Ask::List => Class::List,
+            // The cover lookup shares the friends lookup's bucket: both are small asks by id.
+            Ask::Status | Ask::Art => Class::Status,
+            Ask::Preview => Class::Preview,
+        }
+    }
+}
+
+/// The update card's room id: 23 characters, so it is never one of the hub's rooms (22), and
+/// still an id the apps take (16-32 base64url characters).
+pub const UPDATE_ROOM: &str = "PS5Upload-update-needed";
+/// The update card's name (the apps show 40 characters).
+pub const UPDATE_NAME: &str = "Update PS5Upload to use rooms";
+/// The protocol the update card says (the rooms protocol of 13.0.0 to 13.0.16) and the list's
+/// minimum, one above it: an app of those versions draws the card's button as "Update to join"
+/// and greys it out (rooms.ts `cardAction`: its protocol 2 is below the list's minimum). The
+/// button's version comes from the card's protocol (`versionForProto`: 2 is "13.0.0 or newer"),
+/// so the card's own text names the real one.
+pub const UPDATE_CARD_PROTO: u32 = 2;
+pub const UPDATE_LIST_MIN_PROTO: u32 = UPDATE_CARD_PROTO + 1;
+
+/// What an old app that does not name itself (an engine from before 13.0.17: no client header)
+/// is answered on `ask` under `enforce` with `tell_old` on, instead of a 403 its Rooms list shows
+/// as "refused" (`client::Policy::tells_update`). Each is a valid answer for the apps' parsers at
+/// 13.0.0 to 13.0.16 (client/src/lib/room/rooms.ts `readRoomList`, hubRooms.ts `readStatus`,
+/// `readArt`, preview.ts `readPreview`) and none can be used to join: the list has one card,
+/// [`UPDATE_ROOM`], whose name and game line say to update and where, with its button greyed;
+/// its Details are the same words; the friends lookup and the cover lookup find nothing. A join
+/// from such an app is a socket, which the gate refuses as before.
+pub fn update_answer(ask: Ask, policy: &crate::client::Policy, app_latest: Option<&str>) -> String {
+    let to = policy.update_to();
+    let line = format!("Update to {to} or newer: {}", crate::client::RELEASES);
+    match ask {
+        Ask::List => {
+            // "A newer PS5Upload is available (…)" above the list: the release the hub was told
+            // is the latest, when it is at least the one the card names.
+            let latest = app_latest
+                .filter(|v| crate::client::Version::parse(v).is_some_and(|v| v >= to))
+                .map_or_else(|| to.to_string(), str::to_string);
+            json!({
+                "you": {},
+                "proto": {"min": UPDATE_LIST_MIN_PROTO, "latest": UPDATE_LIST_MIN_PROTO},
+                "app": {"latest": latest},
+                "rooms": [{
+                    "room": UPDATE_ROOM,
+                    "name": UPDATE_NAME,
+                    "host": "PS5Upload",
+                    "tag": "",
+                    "game": {"title": line, "id": null},
+                    "proto": UPDATE_CARD_PROTO,
+                    "ver": "",
+                    "caps": [],
+                    "slots": [0, 1],
+                    "pw": false,
+                    "age_s": 0,
+                }],
+                "next": null,
+            })
+        }
+        // Asked again in an hour: nothing is open for this app.
+        Ask::Status => json!({"every_s": 3600, "rooms": {}}),
+        Ask::Art => json!({"art": {}}),
+        // Details of the card (any id: this app only knows the card's): the same words.
+        Ask::Preview => json!({
+            "proto": UPDATE_CARD_PROTO,
+            "caps": [],
+            "host": {"name": "PS5Upload", "tag": "", "ver": ""},
+            "room": {"name": UPDATE_NAME, "visibility": "public", "size": 1, "pw": false},
+            "game": {"title": line, "id": null},
+            "players": [],
+        }),
+    }
+    .to_string()
+}
+
+/// How a handler counts a gate's answer: refused (403), the update card (200) or slowed (429).
+fn gate_label(r: &Response) -> &'static str {
+    match r.status() {
+        StatusCode::FORBIDDEN => "blocked",
+        StatusCode::OK => "update",
+        _ => "limited",
+    }
+}
+
 /// Who asks and whether they may: CORS (only our origins; no Origin = an app), the client gate
 /// (an app must name itself, under `enforce`), the blocklist, then the client's bucket for
 /// `class`. Nothing heavier runs before these.
@@ -1744,8 +1849,9 @@ fn gate(
     sh: &Shared,
     peer: SocketAddr,
     headers: &HeaderMap,
-    class: Class,
+    ask: Ask,
 ) -> Result<(IpKey, Option<HeaderValue>), Box<Response>> {
+    let class = ask.class();
     let origin = match headers.get(header::ORIGIN) {
         None => None,
         Some(o) => {
@@ -1779,8 +1885,20 @@ fn gate(
         )));
     }
     let v = st.lobby.throttle.check(ip, class, Instant::now());
+    let app_latest = st.lobby.control.app_latest.clone();
     drop(st);
     match v {
+        // An old app that does not name itself: refused all the same, in words it shows.
+        Verdict::Ok if policy.tells_update(kind) => {
+            sh.clients.update_shown();
+            let body = update_answer(ask, &policy, app_latest.as_deref());
+            sh.rooms.out("refused", body.len());
+            let mut r = json_response(StatusCode::OK, body, origin.as_ref(), 0);
+            // Never kept by a cache: the same path answers our current apps with the real list.
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            Err(Box::new(r))
+        }
         Verdict::Ok => match policy.refusal(kind) {
             None => Ok((ip, origin)),
             Some(why) => {
@@ -2192,14 +2310,10 @@ pub(crate) async fn list_handler(
     RawQuery(q): RawQuery,
 ) -> Response {
     let m = &sh.rooms;
-    let (ip, origin) = match gate(&sh, peer, &headers, Class::List) {
+    let (ip, origin) = match gate(&sh, peer, &headers, Ask::List) {
         Ok(x) => x,
         Err(r) => {
-            m.list.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.list.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2272,14 +2386,10 @@ pub(crate) async fn status_handler(
     RawQuery(q): RawQuery,
 ) -> Response {
     let m = &sh.rooms;
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Status) {
         Ok(x) => x,
         Err(r) => {
-            m.status.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.status.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2388,14 +2498,10 @@ pub(crate) async fn art_handler(
 ) -> Response {
     let m = &sh.rooms;
     // The friends lookup's bucket: both are small lookups by id that an app makes now and then.
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Art) {
         Ok(x) => x,
         Err(r) => {
-            m.art.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.art.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2452,10 +2558,14 @@ pub(crate) async fn preview_handler(
     Path(id): Path<String>,
 ) -> Response {
     let m = &sh.rooms;
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Preview) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Preview) {
         Ok(x) => x,
         Err(r) => {
-            m.previews.inc("limited");
+            m.previews.inc(if r.status() == StatusCode::OK {
+                "update"
+            } else {
+                "limited"
+            });
             return *r;
         }
     };
@@ -2597,6 +2707,7 @@ fn control_view(st: &State) -> String {
         "client_gate": c.client.gate.as_str(),
         "min_engine": c.client.min_engine.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
         "min_play": c.client.min_play.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
+        "tell_old": c.client.tell_old,
         "blocked_tags": c.tags.len(), "blocked_ips": c.ips.len(), "words": c.words.len(),
         "overlay": st.lobby.overlay.is_some(),
     })
@@ -3183,6 +3294,14 @@ mod tests {
         cfg.client_gate = Gate::Off;
         assert_eq!(Control::merge(&cfg, &base, None).client.gate, Gate::Off);
         assert_eq!(parse_control("min_engine 13.0").1, 1);
+        // Telling old apps to update: on from the config, off and on again by a control line.
+        assert!(Control::merge(&cfg, &base, None).client.tell_old);
+        let (off, bad) = parse_control("tell_old off; tell_old maybe");
+        assert_eq!(bad, 1, "tell_old maybe");
+        assert!(!Control::merge(&cfg, &base, Some(&off)).client.tell_old);
+        cfg.client_tell_old = false;
+        let (on, _) = parse_control("tell_old on");
+        assert!(Control::merge(&cfg, &base, Some(&on)).client.tell_old);
     }
 
     #[test]

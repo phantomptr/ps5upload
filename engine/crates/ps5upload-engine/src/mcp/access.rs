@@ -91,7 +91,7 @@ impl AgentAccess {
         let file = if cfg!(test) {
             None
         } else {
-            ps5upload_ava1::pool::data_dir().map(|d| d.join(FILE))
+            ps5upload_core::state_dir::state_dir().map(|d| d.join(FILE))
         };
         let setting = file.as_deref().map(load).unwrap_or_default();
         let access = Self::new(locked, setting, file);

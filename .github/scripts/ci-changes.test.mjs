@@ -38,6 +38,10 @@ test("client only: client, android, and the payload that embeds the console page
   assert.deepEqual(on(["client/src/screens/Home.tsx", "client/src/i18n/en.ts"]), ["android", "client", "payload"]);
 });
 
+test("the generated API types: the client, and the engine test that checks them", () => {
+  assert.deepEqual(on(["client/src/api/generated/engine.ts"]), ["android", "client", "engine", "payload"]);
+});
+
 test("desktop shell only: desktop, android, and the client tests that read it", () => {
   assert.deepEqual(on(["client/src-tauri/src/commands/agent_mcp.rs"]), ["android", "client", "desktop"]);
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProfileInfo, ProfileSlot } from "../../api/ps5";
-import { NP_TEMPLATE_DOB, npBackupTarget, npSignInReadiness, npUndo } from "./npSignIn";
+import type { NpState, ProfileInfo, ProfileSlot } from "../../api/ps5";
+import { NP_TEMPLATE_DOB, npBackupTarget, npSignInReadiness, npStateReader, npUndo } from "./npSignIn";
 
 function slot(over: Partial<ProfileSlot>): ProfileSlot {
   return {
@@ -98,5 +98,73 @@ describe("the sign-in backup", () => {
     expect(npUndo({ backup: false, dob: NP_TEMPLATE_DOB })).toBe("no_backup");
     expect(npUndo({ backup: false, dob: "1990-01-01" })).toBe("none");
     expect(npUndo(null)).toBe("none");
+  });
+});
+
+describe("npStateReader", () => {
+  function npState(uid: number): NpState {
+    return { uid } as NpState;
+  }
+  /** A read that answers when the test says so, in any order. */
+  function deferredReads() {
+    const pending = new Map<string, { resolve: (s: NpState) => void; reject: (e: unknown) => void }>();
+    const read = (slot: number, uid: number, addr: string) =>
+      new Promise<NpState>((resolve, reject) => pending.set(`${addr}/${slot}/${uid}`, { resolve, reject }));
+    return { read, pending };
+  }
+
+  it("drops a slower earlier answer that lands after a newer one", async () => {
+    const { read, pending } = deferredReads();
+    const shown: (NpState | null)[] = [];
+    const r = npStateReader(read, (s) => shown.push(s));
+    // Console A is read, then the user switches to console B before A answers.
+    const a = r.refresh({ slot: 1, uid: 0x10 }, "10.0.0.1");
+    const b = r.refresh({ slot: 2, uid: 0x20 }, "10.0.0.2");
+    pending.get("10.0.0.2/2/32")!.resolve(npState(0x20));
+    await b;
+    pending.get("10.0.0.1/1/16")!.resolve(npState(0x10));
+    await a;
+    expect(shown.map((s) => s?.uid)).toEqual([0x20]);
+  });
+
+  it("a failed older read does not clear the newer answer", async () => {
+    const { read, pending } = deferredReads();
+    const shown: (NpState | null)[] = [];
+    const r = npStateReader(read, (s) => shown.push(s));
+    const a = r.refresh({ slot: 1, uid: 1 }, "h");
+    const b = r.refresh({ slot: 1, uid: 2 }, "h");
+    pending.get("h/1/2")!.resolve(npState(2));
+    await b;
+    pending.get("h/1/1")!.reject(new Error("old helper"));
+    await a;
+    expect(shown.map((s) => s?.uid)).toEqual([2]);
+  });
+
+  it("no target clears the state and makes reads in flight stale", async () => {
+    const { read, pending } = deferredReads();
+    const shown: (NpState | null)[] = [];
+    const r = npStateReader(read, (s) => shown.push(s));
+    const a = r.refresh({ slot: 1, uid: 1 }, "h");
+    await r.refresh(null, "h");
+    pending.get("h/1/1")!.resolve(npState(1));
+    await a;
+    expect(shown).toEqual([null]);
+  });
+
+  it("a sign-in read-back applies only while it is still the newest read", async () => {
+    const { read, pending } = deferredReads();
+    const shown: (NpState | null)[] = [];
+    const r = npStateReader(read, (s) => shown.push(s));
+    // The read-back starts; the user switches user before it ends.
+    const token = r.begin();
+    const b = r.refresh({ slot: 2, uid: 2 }, "h");
+    pending.get("h/2/2")!.resolve(npState(2));
+    await b;
+    expect(r.applyIfCurrent(token, npState(1))).toBe(false);
+    expect(shown.map((s) => s?.uid)).toEqual([2]);
+    // With nothing newer, its answer is shown.
+    const t2 = r.begin();
+    expect(r.applyIfCurrent(t2, npState(3))).toBe(true);
+    expect(shown.map((s) => s?.uid)).toEqual([2, 3]);
   });
 });
