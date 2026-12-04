@@ -332,7 +332,7 @@
   "fold.less": "閉じる",
   "fold.more": "もっと見る",
   "foot.made": "制作：<a href=\"https://phantomptr.com/\">PhantomPtr</a>。PS5Upload は GPL-3.0 のフリーソフトウェアです。",
-  "foot.privacy": "このサイトは Cookie を使用せず、アクセス解析も行っていません。",
+  "foot.privacy": "このサイトは Cookie を使用しません。ページの閲覧数を自前のサーバーで匿名で数えています（個人データは扱わず、追跡もしません）。",
   "foot.sony": "Sony Interactive Entertainment とは関係ありません。",
   "foot.terms": "無料で、いかなる保証もありません。自己責任で、自分が所有するコンテンツにのみ使用してください。<a href=\"https://github.com/phantomptr/ps5upload/blob/main/DISCLAIMER.md\">規約、プライバシー、連絡先</a>",
   "guide.kicker": "ガイド",

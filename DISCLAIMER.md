@@ -157,8 +157,9 @@ misbehaves, turn it off (for the USB adapter: turn it off in Settings and unplug
 
 ## 9. Privacy
 
-PS5Upload has no user accounts and collects no usage data (no telemetry, analytics or
-tracking). In short:
+PS5Upload has no user accounts, and its apps, engine and PS5 helper collect no usage data (no
+telemetry, analytics or tracking). The website only counts page views, anonymously (below). In
+short:
 
 - **On your devices.** Your games, files, saves, settings, logs, pairing keys and passwords stay
   on your own computers, phones and PS5s. Logs and job records are kept locally; a bug report
@@ -182,9 +183,14 @@ tracking). In short:
   Tailscale (if you sign in), public STUN servers (to find a route over the internet), streaming
   services (Go live) and Ko-fi (if you donate). Those services see your network address and
   follow their own terms and privacy policies.
-- **The website** sets no cookies and has no analytics. It remembers your language and theme in
-  your browser, asks GitHub for the latest release, and its Rooms page asks the hub for the
-  room list. It is hosted on GitHub Pages, which follows GitHub's own privacy statement.
+- **The website** sets no cookies and uses no third-party analytics. It remembers your language
+  and theme in your browser, asks GitHub for the latest release, and asks the hub for the room
+  list. Its home and FAQ pages count visits on our own hub: each page view sends the page's path
+  and the name of the site you came from (for example `google.com`, or nothing), and the hub only
+  adds 1 to a counter for that page and a fixed group of sources. No address, browser details,
+  cookie or id is kept, and nothing is shared. Nothing is sent when your browser has Do Not Track
+  or Global Privacy Control on. The site is hosted on GitHub Pages, which follows GitHub's own
+  privacy statement.
 
 ## 10. Third-party software, services and content
 
