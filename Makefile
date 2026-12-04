@@ -108,7 +108,7 @@ ADB ?= $(ANDROID_HOME)/platform-tools/adb
 .PHONY: quality quality-full quality-hardware ci ci-full release-check fast-release stress-new-tests console-smoke
 .PHONY: clean clean-payload clean-engine clean-client
 .PHONY: verify info install-hooks
-.PHONY: test-ava1 test-ava1-sanitize ava1-app-gen ava1-version-check check-no-ftx2
+.PHONY: test-ava1 test-ava1-sanitize ava1-app-gen ava1-version-check rust-toolchain-check check-no-ftx2
 .PHONY: fuzz-smoke
 .PHONY: run-engine run-client dev start _check-tauri-system-deps
 .PHONY: install-engine uninstall-engine
@@ -2186,15 +2186,14 @@ test-ava1-sanitize:
 
 # The Rust side takes the `ava1` crate from crates.io, the payload builds the C side from the
 # submodule: both must be the same release. Fails when engine/Cargo.toml or
-# client/src-tauri/Cargo.toml pins another version than the submodule's.
+# client/src-tauri/Cargo.toml pins another version than the submodule's, or when the submodule is
+# not exactly at that release's tag (scripts/check-ava1-version.sh).
 ava1-version-check:
-	@want=$$(sed -n 's/^version = "\(.*\)"/\1/p' third_party/ava1/Cargo.toml | head -1); \
-	for f in engine/Cargo.toml client/src-tauri/Cargo.toml; do \
-		got=$$(sed -n 's/^ava1 = "=\{0,1\}\([^"]*\)"/\1/p' $$f); \
-		if [ "$$got" != "$$want" ]; then \
-			echo "$$f pins ava1 $$got, the third_party/ava1 submodule is $$want" >&2; exit 1; \
-		fi; \
-	done; echo "ava1 $$want: crates.io pin matches the submodule"
+	@sh scripts/check-ava1-version.sh
+
+# rust-toolchain.toml pins Rust; CI's toolchain steps and the Docker images must agree with it.
+rust-toolchain-check:
+	@node scripts/check-rust-toolchain.mjs
 
 # Regenerates client/src/api/generated/ from the engine's typed API bodies (api_types.rs).
 # `make api-types ARGS=--check` only checks (the engine's tests check it too, in CI).

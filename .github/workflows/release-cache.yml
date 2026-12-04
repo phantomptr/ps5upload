@@ -11,8 +11,9 @@ name: release-cache
 # When: on main when the Rust code, its lockfiles or this build change (the batch PR that catches
 # main up after a release touches engine/Cargo.lock, so each release refreshes it; the release's
 # own bump commit lives on its tag, not main: its first-party crates, whose version changed,
-# compile fresh, their dependencies still hit), weekly (a new stable rustc
-# changes every key), by hand, and on a PR that changes this workflow or the build script
+# compile fresh, their dependencies still hit), weekly (keeps the entries from expiring; a
+# rust-toolchain.toml bump changes every key), by hand, and on a PR that changes this workflow or
+# the build script
 # (that run reads main's entries and writes none: a PR's would be visible to that PR alone).
 #
 # Size: sccache stores one cache entry per object and GitHub evicts the least recently used
@@ -39,6 +40,7 @@ on:
       - 'engine/**'
       - 'client/src-tauri/**'
       - 'third_party/**'
+      - 'rust-toolchain.toml'
       - 'scripts/release/build-engine-release.sh'
       - '.github/workflows/release-cache.yml'
   pull_request:
@@ -102,7 +104,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
           targets: ${{ matrix.rust_target }}
 
       # Restored by publish.yml under the same key: the locks' registry/git crates only

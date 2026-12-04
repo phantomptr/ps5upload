@@ -4,7 +4,7 @@ version = "13.0.22"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.87"  # is_multiple_of (engine crates it links); CI builds on stable
+rust-version = "1.87"  # is_multiple_of (engine crates it links); CI builds with rust-toolchain.toml
 
 [lib]
 name = "ps5upload_desktop_lib"
