@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.2
 
 - **Games: an update or a package that couldn't be read no longer shows as a second copy of the game (#1093).** A PS5 update kept as a patch package was labelled **Game**, so the game showed **Duplicate** and its page listed two Game packages. It is now labelled **Update**. A package at another version than the game (for example a backport built as a whole package, 1.0.301 next to the game's 1.0.300) is no longer counted as a spare copy, so **Remove extra copies** never offers it. A package that couldn't be read because the connection to the server dropped shows **Not known yet**, doesn't count as a copy, and is read again on the next scan. Your library re-reads its packages once after updating. Not tested on a real network share yet.
 - **Games registered from a folder start again after the PS5 restarts (#1084).** Registering a game folder attaches it to the PS5, and a restart of the PS5 takes that away: the tile stayed on the home screen, but the game would not start until you registered it again. Now the helper attaches every game folder you registered again when it starts, and again within a minute when a drive with games on it (USB or M.2) shows up later. While ShadowMount+ or another mount tool runs, it is left to attach them, as before. In Games, a game's **Something wrong?** check also gets a **Register again** button when its folder is not attached. Needs the updated helper. Not tested after a full PS5 restart yet.
