@@ -260,4 +260,24 @@ describe("freeing a duplicate's space", () => {
     });
     expect(extraCopies(g2).map((l) => l.path)).toEqual(["again.pkg", "g.rar"]);
   });
+
+  it("never offers an update built as a whole package, nor a package not read (#1093)", () => {
+    const cid = "UP8103-PPSA25063_00-0363341581108235";
+    const at = (path: string, size: number, version: string, kind = "base") => ({
+      ...loc("pkg", kind, path),
+      size_bytes: size,
+      pkg: { kind, content_id: cid, version },
+    });
+    const base = at("game.pkg", 4890, "01.000.300");
+    const backport = at("backport/game-4xx.pkg", 238, "01.000.301");
+    const unread = { ...loc("pkg", undefined, "dropped.pkg"), size_bytes: 9, pkg: { error: "could not be read" } };
+    const g = game("PPSA25063", "Game", { locations: [base, backport, unread] });
+    expect(extraCopies(g)).toEqual([]);
+    // The same version again is extra ("1.0.300" is "01.000.300"); one that names no version
+    // joins the version stored most.
+    const again = at("again.pkg", 4000, "1.0.300");
+    const noVer = at("nover.pkg", 10, "");
+    const g2 = game("PPSA25063", "Game", { locations: [base, backport, unread, again, noVer] });
+    expect(extraCopies(g2).map((l) => l.path)).toEqual(["again.pkg", "nover.pkg"]);
+  });
 });

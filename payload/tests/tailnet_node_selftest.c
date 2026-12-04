@@ -451,6 +451,50 @@ int main(void) {
         CHECK(call("{\"op\":\"disable\"}") > 0);
     }
 
+    /* "Extra public address" (#1055): empty by default; IPv4 literals with a port, up to 4, repeats
+     * dropped; refused: host names, IPv6, private and reserved addresses, too many, a missing field;
+     * saved, kept across a restart, pushed into a running node; "" clears it. */
+    {
+        char sp[512];
+        snprintf(sp, sizeof sp, "%s/settings.json", dir);
+        CHECK(call("") > 0 && strstr(out, "\"extra_endpoints\":{\"list\":\"\",\"max\":4,\"hits\":0}"));
+        CHECK(call("{\"op\":\"endpoints\",\"extra_endpoints\":\"203.0.113.5:40000, 198.51.100.7:41641,203.0.113.5:40000\"}") > 0 &&
+              boolean("ok") == 1);
+        CHECK(strstr(out, "\"extra_endpoints\":{\"list\":\"203.0.113.5:40000,198.51.100.7:41641\",\"max\":4"));
+        CHECK(file_has(sp, "\"extra_endpoints\":\"203.0.113.5:40000,198.51.100.7:41641\""));
+        struct {
+            const char *in, *err;
+        } bad[] = {
+            {"vps.example.com:40000", "bad_endpoint"}, {"203.0.113.5", "bad_endpoint"},
+            {"203.0.113.5:70000", "bad_endpoint"},     {"[2001:db8::1]:40000", "ipv6_unsupported"},
+            {"192.168.1.20:41641", "not_public"},      {"100.101.102.103:41641", "not_public"},
+            {"1.1.1.1:1,1.1.1.2:1,1.1.1.3:1,1.1.1.4:1,1.1.1.5:1", "too_many_endpoints"},
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            char body[160];
+            snprintf(body, sizeof body, "{\"op\":\"endpoints\",\"extra_endpoints\":\"%s\"}", bad[i].in);
+            CHECK(call(body) > 0 && strstr(out, "\"ok\":false") && strstr(out, bad[i].err));
+        }
+        CHECK(call("{\"op\":\"endpoints\"}") > 0 && strstr(out, "bad_request"));
+        CHECK(call("{\"op\":\"endpoints\",\"extra_endpoints\":5}") > 0 && strstr(out, "\"ok\":false"));
+        /* nothing changed by the refusals */
+        CHECK(file_has(sp, "\"extra_endpoints\":\"203.0.113.5:40000,198.51.100.7:41641\""));
+        /* kept across a restart, pushed into a running node */
+        tailnet_node_shutdown();
+        tailnet_node_set_dir(dir);
+        CHECK(call("{\"op\":\"enable\"}") > 0 && boolean("enabled") == 1);
+        CHECK(strstr(out, "\"extra_endpoints\":{\"list\":\"203.0.113.5:40000,198.51.100.7:41641\",\"max\":4,\"hits\":0}"));
+        CHECK(call("{\"op\":\"endpoints\",\"extra_endpoints\":\"198.51.100.7:40001\"}") > 0 && boolean("ok") == 1);
+        CHECK(strstr(out, "\"list\":\"198.51.100.7:40001\""));
+        /* the other settings are untouched by it */
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"2121\"}") > 0 && strstr(out, "\"list\":\"198.51.100.7:40001\""));
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"\"}") > 0);
+        CHECK(call("{\"op\":\"endpoints\",\"extra_endpoints\":\"\"}") > 0 && boolean("ok") == 1);
+        CHECK(strstr(out, "\"extra_endpoints\":{\"list\":\"\",\"max\":4"));
+        CHECK(file_has(sp, "\"extra_endpoints\":\"\""));
+        CHECK(call("{\"op\":\"disable\"}") > 0);
+    }
+
     /* a restart while paused stays paused; switched on later it starts cleanly */
     tailnet_node_shutdown();
     tailnet_node_set_dir(dir);

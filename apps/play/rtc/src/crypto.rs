@@ -4,7 +4,7 @@
 //! A copy of the engine's `join_net/crypto.rs`, whose certificate comes from rcgen on ring (C and
 //! assembly); this one has no C at all, so it builds for the console with no C cross compiler.
 //!
-//! Adapted from `str0m-rust-crypto` 0.7.0 (the one for str0m 0.25 and dimpl 0.9; MIT OR Apache-2.0, Copyright (c) the str0m authors),
+//! Adapted from `str0m-rust-crypto` 0.7.0 (the one for str0m 0.25 and 0.26 and dimpl 0.9; MIT OR Apache-2.0, Copyright (c) the str0m authors),
 //! which cannot be used as it is: it turns on dimpl's `rcgen` feature, and with it aws-lc (a C
 //! library) on every target, the phones included. The engine already has ring (through rustls).
 //!

@@ -15,7 +15,7 @@ crc32fast = { version = "1.5", default-features = false }
 getrandom = { version = "0.4", optional = true }
 ps5upload-fpkg = { path = "../ps5upload-fpkg", optional = true }
 rayon = { version = "1.11", optional = true }
-zstd = { version = "0.13.3", default-features = false, optional = true }
+zstd = { version = "0.14.5", default-features = false, optional = true }
 
 [[test]]
 name = "roundtrip"

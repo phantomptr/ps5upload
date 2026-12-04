@@ -4,6 +4,7 @@
  * -DWEBUI_TILE_HOST_TEST (payload/tests/webui_settings_selftest.c); the Sony half (register,
  * unregister, the worker thread) is built for the console only. */
 #include "webui_tile.h"
+#include "atomic_file.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -453,7 +454,7 @@ static void tile_lnk_restore(void) {
 
 static void tile_now_registered(void) {
     char why[160] = {0};
-    int fd = open(WEBUI_TILE_MARKER, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int fd = state_file_open_fd(WEBUI_TILE_MARKER, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd >= 0) close(fd);
     webui_tile_seen_t seen;
     tile_lnk_hide_from_smp();

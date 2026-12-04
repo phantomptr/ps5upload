@@ -66,6 +66,13 @@ const char *smbc_elf_id(void) {
 
 /* ---- the key file ---- */
 
+/* Clears a copy of the key: a plain memset of a buffer that is not read again may be dropped by the
+ * compiler, leaving the key on the stack. */
+static void wipe(void *p, size_t n) {
+    volatile unsigned char *v = (volatile unsigned char *)p;
+    while (n--) *v++ = 0;
+}
+
 static int write_key_file(const char *key, const char *elf_id) {
     char tmp[] = SMBD_KEY_PATH ".tmp", text[SMBD_KEY_HEX + 40];
     int fd, k;
@@ -77,7 +84,7 @@ static int write_key_file(const char *key, const char *elf_id) {
     if (fd < 0) return -1;
     (void)fchmod(fd, 0600);
     w = write(fd, text, (size_t)k);
-    memset(text, 0, sizeof text);
+    wipe(text, sizeof text);
     if (w != k || fsync(fd) != 0) {
         close(fd);
         unlink(tmp);
@@ -109,11 +116,11 @@ static int key_locked(void) {
             if (i == SMBD_KEY_HEX) {
                 memcpy(g_key, buf, SMBD_KEY_HEX);
                 g_key[SMBD_KEY_HEX] = '\0';
-                memset(buf, 0, sizeof buf);
+                wipe(buf, sizeof buf);
                 return 0;
             }
         }
-        memset(buf, 0, sizeof buf);
+        wipe(buf, sizeof buf);
     }
     {
         uint8_t raw[32];
@@ -124,7 +131,7 @@ static int key_locked(void) {
             g_key[2 * i + 1] = d[raw[i] & 15];
         }
         g_key[SMBD_KEY_HEX] = '\0';
-        memset(raw, 0, sizeof raw);
+        wipe(raw, sizeof raw);
     }
     return write_key_file(g_key, smbc_elf_id());
 }
@@ -239,15 +246,15 @@ static int exchange(const char *fields, size_t len, int timeout_ms, char **reply
     memcpy(key, g_key, sizeof key);
     pthread_mutex_unlock(&g_mu);
     k = snprintf(req, cap, "{\"key\":\"%s\"%s%.*s}\n", key, len ? "," : "", (int)len, fields);
-    memset(key, 0, sizeof key);
+    wipe(key, sizeof key);
     fd = dial(SMBD_PORT, 2000);
     if (fd < 0) {
-        memset(req, 0, cap);
+        wipe(req, cap);
         free(req);
         return fd;
     }
     rc = send_all(fd, req, (size_t)k) == 0 ? read_line(fd, timeout_ms, reply) : -1;
-    memset(req, 0, cap);
+    wipe(req, cap);
     free(req);
     close(fd);
     return rc;

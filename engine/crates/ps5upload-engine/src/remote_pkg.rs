@@ -197,28 +197,80 @@ pub(crate) const ORIGIN_CHANGED: &str =
     "the file at this link changed while it was being read, so what was \
      read so far can't be finished with it; start again";
 
+/// Why a link stopped giving the file when nothing says the file changed. Recorded when a piece
+/// gives up on it, so a stalled install can say so instead of only that it stalled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTrouble {
+    /// The server refused the request (401, 403, 404, 410): a signed or temporary link expired,
+    /// or a host's download limit.
+    Refused(u16),
+    /// The server sent a web page (or a JSON/text error) where the file was: a download limit,
+    /// a login or an "expired" page.
+    WebPage,
+    /// The server sent the whole file from its start instead of the part asked for, too far in
+    /// to skip to: it stopped answering byte ranges.
+    NoRanges,
+}
+
+impl LinkTrouble {
+    /// Whether the link itself is no longer good (a new link fixes it).
+    pub fn expired(self) -> bool {
+        matches!(self, LinkTrouble::Refused(_) | LinkTrouble::WebPage)
+    }
+}
+
+impl std::fmt::Display for LinkTrouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LinkTrouble::Refused(status) => write!(
+                f,
+                "the link stopped giving the file (the server answered {status}); links like \
+                 this often expire after a while, so get a new link and start the install again"
+            ),
+            LinkTrouble::WebPage => write!(
+                f,
+                "the link sent a web page instead of the file (often a download limit or an \
+                 expired link); get a new link and start the install again"
+            ),
+            LinkTrouble::NoRanges => write!(
+                f,
+                "the server stopped sending parts of the file and now sends it only whole, \
+                 so the install can't go on from where it was; start it again"
+            ),
+        }
+    }
+}
+
 /// How many of the file's first bytes are kept from its first read, to tell the same file from
 /// another one when an origin stops matching its own validator (see [`judge_whole_answer`]). A
 /// package's header is in there, and it carries digests of the whole package.
 const HEAD_SAMPLE: u64 = 64 * 1024;
 
-/// What a 200 to `If-Range` (the whole current file instead of the range) says about the file.
+/// How far into the file a 200 (the whole file, from its first byte, where a range was asked for)
+/// is read through to reach the part asked for. Further in, the request fails instead: reading
+/// gigabytes to throw them away is no answer.
+const WHOLE_SKIP_MAX: u64 = 16 * 1024 * 1024;
+
+/// What a 200 to a range request (the whole current file instead of the range) says about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WholeAnswer {
     /// Another file: `.0` names the evidence (for the log).
     Changed(&'static str),
+    /// Not a file at all: a web page or an error in its place (an expired link, a quota).
+    WebPage,
     /// The same file (its first bytes match): this node just does not match the validator.
     Same,
     /// Nothing that tells it apart from a node with validators of its own: not a change.
     Unknown,
 }
 
-/// The headers of a 200 to `If-Range` that [`judge_whole_answer`] looks at.
+/// The headers of a 200 to a range request that [`judge_whole_answer`] looks at.
 #[derive(Debug, Default, Clone, Copy)]
 struct WholeHeaders<'a> {
     content_length: Option<u64>,
     content_encoding: Option<&'a str>,
-    last_modified: Option<&'a str>,
+    content_type: Option<&'a str>,
+    etag: Option<&'a str>,
 }
 
 /// A body sent with an encoding (gzip, br) has a Content-Length and bytes that are not the file's.
@@ -246,45 +298,77 @@ fn strong_etag(v: Option<&str>) -> Option<&str> {
         .filter(|e| !e.is_empty() && !e.starts_with("W/"))
 }
 
-/// Whether the file behind a link changed, from a 200 to `If-Range`. Big files are served by many
-/// nodes (CDN edges, mirrors behind one name), and each may have its own ETag and Last-Modified for
-/// the very same bytes, so a validator that stops matching proves nothing by itself. The file
-/// counts as changed only on evidence that holds whichever node answered:
+/// A type a page or an API error is sent as, never a package.
+fn page_type(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|t| {
+        let t = t.trim().to_ascii_lowercase();
+        t.starts_with("text/")
+            || t.starts_with("application/xhtml")
+            || t.starts_with("application/json")
+            || t.starts_with("application/problem")
+            || t.starts_with("application/xml")
+    })
+}
+
+/// Bytes that start like markup or JSON (`<!doctype`, `<html`, `{`), leading spaces aside.
+fn starts_like_page(bytes: &[u8]) -> bool {
+    let b = bytes.trim_ascii_start();
+    b.first().is_some_and(|c| *c == b'<' || *c == b'{')
+}
+
+/// Whether the file behind a link changed, from a 200 to a range request. Big files are served by
+/// many nodes (CDN edges, mirrors behind one name), and each may have its own ETag and
+/// Last-Modified for the very same bytes, so a validator that stops matching proves nothing by
+/// itself. The file counts as changed only on evidence that holds whichever node answered:
 ///
+/// 0. Not the file at all: a web page or an API error (by its type, or by its first bytes when the
+///    file's own do not look like that), of another size than the file. An expired link or a
+///    download limit answers like this; it is said as such ([`LinkTrouble::WebPage`]), never as
+///    a change.
 /// 1. Its size: the 200's Content-Length differs from the size the install started with (only for
 ///    a body sent as it is, with no Content-Encoding). A 206 whose Content-Range total differs is
 ///    the same evidence (see `read_into`).
 /// 2. Same size, and the file's first bytes are known (kept from its first read): the 200's first
 ///    bytes against them. Different is a change; the same is the same file, whatever its
 ///    validators say.
-/// 3. Same size, first bytes not known (a resumed download that never read the start): a
-///    Last-Modified that differs from the one the install started with, and only from an origin
-///    that has been consistent (`consistent`): it honoured `If-Range` before, and none of its
-///    answers so far carried another date or another strong ETag.
+/// 3. Same size, first bytes not known (a read that never reached the start): a strong ETag that
+///    differs from the strong one the install started with, and only from an origin that has
+///    been consistent (`consistent`): it honoured `If-Range` before, and none of its answers so
+///    far carried another date or another strong ETag.
 ///
-/// Weak ETags, missing validators, validators only some answers carry and ETags that differ
-/// between answers are unknown, never a change: an ETag alone never decides. A change found here
-/// is still asked once more, on another connection, before the read is failed (`fetch_piece`).
+/// A date alone, weak ETags, missing validators and validators only some answers carry are
+/// unknown, never a change. A change found here is still asked once more, on another connection,
+/// before the read is failed (`fetch_piece`).
 fn judge_whole_answer(
     known: &OriginValidators,
     total_size: u64,
     whole: WholeHeaders<'_>,
-    head: Option<(&[u8], &[u8])>,
+    known_head: Option<&[u8]>,
+    got_head: Option<&[u8]>,
     consistent: bool,
 ) -> WholeAnswer {
     let plain = !encoded(whole.content_encoding);
+    let file_is_page = known_head.is_some_and(starts_like_page);
+    let looks_like_page = page_type(whole.content_type)
+        || got_head.is_some_and(|g| !file_is_page && starts_like_page(g));
+    if looks_like_page && whole.content_length != Some(total_size) {
+        return WholeAnswer::WebPage;
+    }
     if plain && whole.content_length.is_some_and(|l| l != total_size) {
         return WholeAnswer::Changed("its size");
     }
-    if let (true, Some((known_head, got))) = (plain, head) {
-        return if known_head == got {
-            WholeAnswer::Same
-        } else {
-            WholeAnswer::Changed("its first bytes")
-        };
+    if let (true, Some(k), Some(g)) = (plain, known_head, got_head) {
+        // A body cut short tells nothing about the bytes it did not send.
+        if g.len() == k.len() {
+            return if k == g {
+                WholeAnswer::Same
+            } else {
+                WholeAnswer::Changed("its first bytes")
+            };
+        }
     }
-    match (known.last_modified.as_deref(), whole.last_modified) {
-        (Some(a), Some(b)) if consistent && !same_date(a, b) => WholeAnswer::Changed("its date"),
+    match (strong_etag(known.etag.as_deref()), strong_etag(whole.etag)) {
+        (Some(a), Some(b)) if consistent && a != b => WholeAnswer::Changed("its tag"),
         _ => WholeAnswer::Unknown,
     }
 }
@@ -336,6 +420,9 @@ pub struct RemoteSource {
     validator_off: std::sync::atomic::AtomicBool,
     /// The file changed: every later read fails at once, with the reason.
     origin_changed: std::sync::atomic::AtomicBool,
+    /// Why the last piece that gave up did, when the link stopped giving the file without
+    /// changing (expired, a web page, no more ranges). Cleared by the next read that delivers.
+    link_trouble: Mutex<Option<LinkTrouble>>,
     window_bytes: u64,
     parallelism: usize,
     max_windows: usize,
@@ -454,6 +541,8 @@ enum FetchErr {
     },
     /// The origin no longer serves the revision this source started on.
     OriginChanged,
+    /// The link stopped giving the file, without evidence that the file changed.
+    Trouble(LinkTrouble),
     Other(String),
 }
 
@@ -472,6 +561,7 @@ impl std::fmt::Display for FetchErr {
                 }
             ),
             FetchErr::OriginChanged => write!(f, "{ORIGIN_CHANGED}"),
+            FetchErr::Trouble(t) => write!(f, "{t}"),
             FetchErr::Other(m) => write!(f, "{m}"),
         }
     }
@@ -966,6 +1056,7 @@ impl RemoteSource {
             head_sample: std::sync::OnceLock::new(),
             validator_off: std::sync::atomic::AtomicBool::new(false),
             origin_changed: std::sync::atomic::AtomicBool::new(false),
+            link_trouble: Mutex::new(None),
             window_bytes,
             parallelism,
             active: AtomicUsize::new(parallelism.max(1)),
@@ -1035,6 +1126,17 @@ impl RemoteSource {
     /// then on.
     pub fn origin_changed(&self) -> bool {
         self.origin_changed.load(Ordering::Relaxed)
+    }
+
+    /// Why the link stopped giving the file, when a read gave up on that and none has delivered
+    /// since: an expired link or a web page in its place, or no more byte ranges. Not a change of
+    /// the file (see [`Self::origin_changed`]).
+    pub fn link_trouble(&self) -> Option<LinkTrouble> {
+        *self.link_trouble.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_link_trouble(&self, trouble: Option<LinkTrouble>) {
+        *self.link_trouble.lock().unwrap_or_else(|e| e.into_inner()) = trouble;
     }
 
     /// Read `[start, end]` inclusive. Blocking: call from `spawn_blocking`.
@@ -1522,11 +1624,23 @@ impl RemoteSource {
         let mut last_err = String::from("no attempt was made");
         // The answer just before this one also said the file changed.
         let mut change_seen = false;
+        // What the last answer said was wrong with the link, when that was it.
+        let mut trouble: Option<LinkTrouble> = None;
         while filled < len {
             if self.stopped() {
                 return Err(FETCH_STOPPED.to_string());
             }
             if stalls >= PIECE_STALL_ATTEMPTS {
+                if let Some(t) = trouble {
+                    // Said in the install's own words when it stalls (`link_trouble`).
+                    crate::log_info!(
+                        "url-install origin {}: {t} (at offset {})",
+                        log_host(&self.url),
+                        start + filled
+                    );
+                    self.set_link_trouble(Some(t));
+                    return Err(t.to_string());
+                }
                 return Err(format!(
                     "gave up after {stalls} attempts with no progress \
                      at {filled} of {len} bytes ({last_err})"
@@ -1553,6 +1667,10 @@ impl RemoteSource {
                 &mut change_seen,
                 matches!(answer, Err(FetchErr::OriginChanged)),
             );
+            trouble = match &answer {
+                Err(FetchErr::Trouble(t)) => Some(*t),
+                _ => None,
+            };
             match answer {
                 Ok((0, ttfb)) => {
                     stat.record_ttfb(ttfb);
@@ -1562,6 +1680,9 @@ impl RemoteSource {
                 Ok((n, ttfb)) => {
                     stat.record_ttfb(ttfb);
                     filled += n;
+                    if self.link_trouble().is_some() {
+                        self.set_link_trouble(None);
+                    }
                     // Progress: the connection died early but the cursor
                     // moved, so this does not count as a stall.
                     if n < len - (filled - n) {
@@ -1607,6 +1728,13 @@ impl RemoteSource {
                 }
             }
             stat.stalls = stat.stalls.max(stalls);
+        }
+        // The file's first bytes, kept from the first read of them: what a 200 to a range request
+        // is compared with (`judge_whole_answer`). Here rather than per answer, so a start that
+        // came in over several short answers counts too.
+        let sample = HEAD_SAMPLE.min(self.total_size);
+        if start == 0 && len >= sample && self.head_sample.get().is_none() {
+            let _ = self.head_sample.set(dst[..sample as usize].to_vec());
         }
         stat.attempts = attempts;
         stat.took = piece_started.elapsed();
@@ -1657,63 +1785,17 @@ impl RemoteSource {
                 retry_after: retry_after_of(&resp),
             });
         }
-        // `If-Range` did not match: the whole current file is on its way instead of the range.
-        if status == 200 && if_range.is_some() {
-            let content_length = header("content-length").and_then(|v| v.trim().parse().ok());
-            let content_encoding = header("content-encoding");
-            let last_modified = header("last-modified");
-            // The whole file starts at its first byte: read as many as were kept from the start.
-            let known_head = self.head_sample.get();
-            let got_head = known_head
-                .filter(|_| !encoded(content_encoding.as_deref()))
-                .and_then(|known| {
-                    let mut got = Vec::with_capacity(known.len());
-                    let mut body = resp.into_body().into_reader().take(known.len() as u64);
-                    body.read_to_end(&mut got).ok()?;
-                    // A body cut short tells nothing about the bytes it did not send.
-                    (got.len() == known.len()).then_some(got)
-                });
-            let verdict = judge_whole_answer(
-                &self.validators,
-                self.total_size,
-                WholeHeaders {
-                    content_length,
-                    content_encoding: content_encoding.as_deref(),
-                    last_modified: last_modified.as_deref(),
-                },
-                known_head
-                    .zip(got_head.as_deref())
-                    .map(|(k, g)| (k.as_slice(), g)),
-                self.validator_honoured.load(Ordering::Relaxed)
-                    && self.validators_consistent.load(Ordering::Relaxed),
-            );
-            if let WholeAnswer::Changed(evidence) = verdict {
-                // What decided it, for a bug report; never the link's path or query.
-                crate::log_info!(
-                    "url-install origin {}: the file looks changed ({evidence}) at offset {start}",
-                    log_host(&self.url)
-                );
-                return Err(FetchErr::OriginChanged);
-            }
-            // The same file, or nothing says otherwise: this node's validator just cannot be used.
-            if !self.validator_off.swap(true, Ordering::Relaxed) {
-                crate::log_info!(
-                    "url-install origin: it does not honour its own validator ({}); going on without one",
-                    if verdict == WholeAnswer::Same {
-                        "same first bytes"
-                    } else {
-                        "no evidence of a change"
-                    }
-                );
-            }
-            return Err(FetchErr::Other(
-                "the origin did not honour its validator".into(),
-            ));
+        // A refusal at the end of the redirects: a signed or temporary link that expired, a
+        // file taken down, a host's download limit. Not a change of the file.
+        if matches!(status, 401 | 403 | 404 | 410) {
+            return Err(FetchErr::Trouble(LinkTrouble::Refused(status)));
+        }
+        // The whole file instead of the range: `If-Range` did not match, or the server (this node of
+        // it) does not do ranges, or something else came in the file's place.
+        if status == 200 {
+            return self.whole_answer(resp, if_range.is_some(), start, dst, ttfb);
         }
         if status != 206 {
-            // A 200 here means the origin ignored the Range and is about to
-            // send the whole package down one connection. Treat it as fatal
-            // rather than silently writing the wrong bytes at this offset.
             return Err(FetchErr::Other(format!(
                 "expected 206 for a range request, got {status}"
             )));
@@ -1779,12 +1861,122 @@ impl RemoteSource {
             let mut scratch = [0u8; 1];
             let _ = reader.read(&mut scratch);
         }
-        // The file's first bytes, kept from the first read of them: what a 200 to `If-Range` is
-        // compared with (`judge_whole_answer`).
-        let sample = HEAD_SAMPLE.min(self.total_size) as usize;
-        if start == 0 && filled >= sample && self.head_sample.get().is_none() {
-            let _ = self.head_sample.set(dst[..sample].to_vec());
+        Ok((filled as u64, ttfb))
+    }
+
+    /// A 200 where a range was asked for: the whole file from its first byte, or something in its
+    /// place. Judged first (`judge_whole_answer`): another file fails the read as changed, a page
+    /// as the link's trouble. The same file, or nothing that says otherwise, near enough to the
+    /// start is read through to the part asked for, so a node that ignores `Range` or does not
+    /// match its own validator still delivers. Further in, the read fails and is asked again
+    /// (without `If-Range` from then on, when that was why).
+    fn whole_answer(
+        &self,
+        resp: ureq::http::Response<ureq::Body>,
+        if_range_sent: bool,
+        start: u64,
+        dst: &mut [u8],
+        ttfb: Duration,
+    ) -> Result<(u64, Duration), FetchErr> {
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let content_length: Option<u64> =
+            header("content-length").and_then(|v| v.trim().parse().ok());
+        let content_encoding = header("content-encoding");
+        let content_type = header("content-type");
+        let etag = header("etag");
+        let plain = !encoded(content_encoding.as_deref());
+        let known_head = self.head_sample.get().map(Vec::as_slice);
+        // The first bytes: to compare with the file's own, and to tell a page from a file.
+        let want_head = known_head.map_or(HEAD_SAMPLE.min(self.total_size), |k| k.len() as u64);
+        let mut body = resp.into_body().into_reader();
+        let mut head = Vec::new();
+        if plain && (&mut body).take(want_head).read_to_end(&mut head).is_err() {
+            head.clear();
         }
+        let verdict = judge_whole_answer(
+            &self.validators,
+            self.total_size,
+            WholeHeaders {
+                content_length,
+                content_encoding: content_encoding.as_deref(),
+                content_type: content_type.as_deref(),
+                etag: etag.as_deref(),
+            },
+            known_head,
+            (!head.is_empty()).then_some(head.as_slice()),
+            self.validator_honoured.load(Ordering::Relaxed)
+                && self.validators_consistent.load(Ordering::Relaxed),
+        );
+        match verdict {
+            WholeAnswer::Changed(evidence) => {
+                // What decided it, for a bug report; never the link's path or query.
+                crate::log_info!(
+                    "url-install origin {}: the file looks changed ({evidence}) at offset {start}",
+                    log_host(&self.url)
+                );
+                return Err(FetchErr::OriginChanged);
+            }
+            WholeAnswer::WebPage => {
+                return Err(FetchErr::Trouble(LinkTrouble::WebPage));
+            }
+            WholeAnswer::Same | WholeAnswer::Unknown => {}
+        }
+        // The same file, or nothing says otherwise: this node's validator just cannot be used.
+        if if_range_sent && !self.validator_off.swap(true, Ordering::Relaxed) {
+            crate::log_info!(
+                "url-install origin: it does not honour its own validator ({}); going on without one",
+                if verdict == WholeAnswer::Same {
+                    "same first bytes"
+                } else {
+                    "no evidence of a change"
+                }
+            );
+        }
+        // The file's own bytes from its first one: read through to the part asked for when it is
+        // near. A head cut short means the body ended there.
+        let usable = plain
+            && content_length.is_none_or(|l| l == self.total_size)
+            && head.len() as u64 == want_head
+            && start <= WHOLE_SKIP_MAX;
+        if !usable {
+            return Err(if if_range_sent {
+                FetchErr::Other("the origin did not honour its validator".into())
+            } else {
+                FetchErr::Trouble(LinkTrouble::NoRanges)
+            });
+        }
+        let head_len = head.len() as u64;
+        let mut filled = 0usize;
+        if start < head_len {
+            let n = ((head_len - start) as usize).min(dst.len());
+            dst[..n].copy_from_slice(&head[start as usize..start as usize + n]);
+            filled = n;
+        } else {
+            let skip = start - head_len;
+            let skipped = io::copy(&mut (&mut body).take(skip), &mut io::sink())
+                .map_err(|e| FetchErr::Other(format!("{e}")))?;
+            if skipped < skip {
+                return Err(FetchErr::Other(format!(
+                    "the server's whole-file answer ended at {} of {start} bytes",
+                    head_len + skipped
+                )));
+            }
+        }
+        while filled < dst.len() {
+            match body.read(&mut dst[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if filled == 0 => return Err(FetchErr::Other(format!("{e}"))),
+                Err(_) => break,
+            }
+        }
+        // The rest of the file is not read: dropping the body closes its connection.
         Ok((filled as u64, ttfb))
     }
 }
@@ -2240,66 +2432,135 @@ pub(crate) mod origin_tests {
             last_modified: Some("Tue, 03 Nov 2026 10:00:00 GMT".into()),
         };
         let total = 100;
-        let h = |len: Option<u64>, enc: Option<&'static str>, date: Option<&'static str>| {
+        let h = |len: Option<u64>, enc: Option<&'static str>, etag: Option<&'static str>| {
             WholeHeaders {
                 content_length: len,
                 content_encoding: enc,
-                last_modified: date,
+                content_type: Some("application/octet-stream"),
+                etag,
             }
         };
-        let judge = |w, head, consistent| judge_whole_answer(&known, total, w, head, consistent);
-        let new_date = Some("Wed, 04 Nov 2026 10:00:00 GMT");
+        let judge = |w, known_head: Option<&[u8]>, got: Option<&[u8]>, consistent| {
+            judge_whole_answer(&known, total, w, known_head, got, consistent)
+        };
+
+        // 0. A page or an API error in the file's place is the link's trouble, not a change.
+        for ctype in ["text/html; charset=utf-8", "application/json", "text/plain"] {
+            let page = WholeHeaders {
+                content_type: Some(ctype),
+                ..h(Some(2048), None, None)
+            };
+            assert_eq!(
+                judge(page, None, None, true),
+                WholeAnswer::WebPage,
+                "{ctype}"
+            );
+            // Of unknown length (chunked) too.
+            let chunked = WholeHeaders {
+                content_type: Some(ctype),
+                ..h(None, None, None)
+            };
+            assert_eq!(judge(chunked, None, None, true), WholeAnswer::WebPage);
+        }
+        // By its first bytes when its type says nothing.
+        let untyped = WholeHeaders {
+            content_type: None,
+            ..h(Some(512), None, None)
+        };
+        let pkg: &[u8] = b"\x7fFIH0123456789";
+        assert_eq!(
+            judge(
+                untyped,
+                Some(pkg),
+                Some(b"  <!DOCTYPE html><html>quota"),
+                false
+            ),
+            WholeAnswer::WebPage
+        );
+        // A text type of the file's own size is judged as a file (its bytes decide).
+        let same_size_text = WholeHeaders {
+            content_type: Some("text/plain"),
+            ..h(Some(100), None, None)
+        };
+        assert_eq!(
+            judge(same_size_text, Some(pkg), Some(pkg), false),
+            WholeAnswer::Same
+        );
 
         // 1. Another size is another file, whatever else is said.
         assert_eq!(
-            judge(h(Some(99), None, None), None, false),
+            judge(h(Some(99), None, None), None, None, false),
             WholeAnswer::Changed("its size")
         );
         // ...but not the length of a compressed body.
         assert_eq!(
-            judge(h(Some(40), Some("gzip"), None), None, false),
+            judge(h(Some(40), Some("gzip"), None), None, None, false),
             WholeAnswer::Unknown
         );
         assert_eq!(
-            judge(h(Some(99), Some("identity"), None), None, false),
+            judge(h(Some(99), Some("identity"), None), None, None, false),
             WholeAnswer::Changed("its size")
         );
 
-        // 2. Same size: the first bytes decide, over any date.
+        // 2. Same size: the first bytes decide, over any validator.
         let a: &[u8] = b"head";
         assert_eq!(
-            judge(h(Some(100), None, new_date), Some((a, b"head")), true),
+            judge(
+                h(Some(100), None, Some("\"b\"")),
+                Some(a),
+                Some(b"head"),
+                true
+            ),
             WholeAnswer::Same
         );
         assert_eq!(
-            judge(h(Some(100), None, None), Some((a, b"HEAD")), false),
+            judge(h(Some(100), None, None), Some(a), Some(b"HEAD"), false),
             WholeAnswer::Changed("its first bytes")
         );
-
-        // 3. No first bytes: a new date, only from an origin that has been consistent.
+        // A body cut short says nothing about the bytes it did not send.
         assert_eq!(
-            judge(h(Some(100), None, new_date), None, true),
-            WholeAnswer::Changed("its date")
-        );
-        assert_eq!(
-            judge(h(Some(100), None, new_date), None, false),
+            judge(h(Some(100), None, None), Some(a), Some(b"HE"), false),
             WholeAnswer::Unknown
         );
-        // The same date spelled with other spacing or case is the same date.
+
+        // 3. No first bytes: another strong ETag, only from an origin that has been consistent.
         assert_eq!(
-            judge(
-                h(Some(100), None, Some("tue, 03 Nov 2026  10:00:00 gmt")),
+            judge(h(Some(100), None, Some("\"b\"")), None, None, true),
+            WholeAnswer::Changed("its tag")
+        );
+        assert_eq!(
+            judge(h(Some(100), None, Some("\"b\"")), None, None, false),
+            WholeAnswer::Unknown
+        );
+        // A weak one is never evidence, nor a missing one.
+        assert_eq!(
+            judge(h(Some(100), None, Some("W/\"b\"")), None, None, true),
+            WholeAnswer::Unknown
+        );
+        assert_eq!(
+            judge(h(Some(100), None, None), None, None, true),
+            WholeAnswer::Unknown
+        );
+        assert_eq!(
+            judge(h(None, None, None), None, None, true),
+            WholeAnswer::Unknown
+        );
+        // The probe saw no strong ETag: nothing to compare with.
+        let dated = OriginValidators {
+            etag: None,
+            last_modified: known.last_modified.clone(),
+        };
+        assert_eq!(
+            judge_whole_answer(
+                &dated,
+                total,
+                h(Some(100), None, Some("\"b\"")),
+                None,
                 None,
                 true
             ),
             WholeAnswer::Unknown
         );
-        // No date: nothing to go by, however the ETag went (it never decides on its own).
-        assert_eq!(
-            judge(h(Some(100), None, None), None, true),
-            WholeAnswer::Unknown
-        );
-        assert_eq!(judge(h(None, None, None), None, true), WholeAnswer::Unknown);
     }
 
     #[test]
@@ -2475,6 +2736,250 @@ pub(crate) mod origin_tests {
         let src = source_of(addr, OriginValidators::default());
         let err = src.read_range(0, 1023).expect_err("the size changed");
         assert!(err.to_string().contains("changed"), "{err}");
+    }
+
+    /// Any answer: a status line, headers and a body.
+    fn reply(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// Nodes behind one name that keep their own date for the same bytes, read before the start
+    /// ever was (a resume, or a reader that begins in the middle): one node honours the date the
+    /// probe saw, the other answers it with the whole file and its own date. A date alone is no
+    /// evidence: the bytes come through and nothing is called changed.
+    #[test]
+    fn a_date_that_differs_on_another_node_is_not_a_change() {
+        const SEEN: &str = "Tue, 03 Nov 2026 10:00:00 GMT";
+        const OTHER: &str = "Wed, 04 Nov 2026 11:00:00 GMT";
+        let data = test_bytes(12);
+        let served = data.clone();
+        let n = Arc::new(AtomicUsize::new(0));
+        let count = n.clone();
+        let addr = spawn_scripted_origin(move |asked| {
+            let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+            if asked.if_range.is_some() && !first {
+                return whole(&served, &format!("Last-Modified: {OTHER}\r\n"));
+            }
+            partial(&served, asked, &format!("Last-Modified: {SEEN}\r\n"))
+        });
+        let src = source_of(
+            addr,
+            OriginValidators {
+                etag: None,
+                last_modified: Some(SEEN.into()),
+            },
+        );
+        let far = 2 * TEST_WINDOW;
+        assert_eq!(
+            src.read_range(far, far + 1023).unwrap(),
+            data[far as usize..][..1024].to_vec()
+        );
+        let got = src
+            .read_range(TEST_WINDOW, 2 * TEST_WINDOW - 1)
+            .expect("the same file from another node");
+        assert_eq!(got, data[TEST_WINDOW as usize..2 * TEST_WINDOW as usize]);
+        assert!(!src.origin_changed());
+        assert_eq!(src.link_trouble(), None);
+    }
+
+    /// A server (or one node of it) that answers every range with the whole file, 200: near the
+    /// start the part asked for is read out of it, with no validator or with one it ignores.
+    #[test]
+    fn a_whole_file_answer_to_a_range_is_read_through_near_the_start() {
+        for validators in [OriginValidators::default(), etag("\"a\"")] {
+            let data = test_bytes(13);
+            let served = data.clone();
+            let addr = spawn_scripted_origin(move |_| whole(&served, ""));
+            let src = source_of(addr, validators.clone());
+            let got = src.read_range(0, TEST_TOTAL as u64 - 1).expect("read");
+            assert_eq!(got, data, "{validators:?}");
+            let mid = src.read_range(100_000, 100_099).expect("mid");
+            assert_eq!(mid, data[100_000..100_100].to_vec());
+            assert!(!src.origin_changed());
+            assert_eq!(src.link_trouble(), None);
+        }
+    }
+
+    /// Too far in to read through: the read fails as a server that stopped answering ranges, and
+    /// the install can say that; the file did not change.
+    #[test]
+    fn a_whole_file_answer_far_into_the_file_is_no_ranges_not_a_change() {
+        let total = WHOLE_SKIP_MAX as usize + 4 * TEST_WINDOW as usize;
+        let data: Vec<u8> = (0..total).map(|i| (i as u8).wrapping_mul(3)).collect();
+        let served = Arc::new(data);
+        let addr = spawn_scripted_origin(move |_| whole(&served, ""));
+        let mut src = RemoteSource::new(format!("http://{addr}/g.pkg"), total as u64);
+        src.window_bytes = TEST_WINDOW;
+        let at = total as u64 - TEST_WINDOW;
+        let err = src
+            .read_range(at, at + 1023)
+            .expect_err("too far to skip to");
+        assert!(err.to_string().contains("only whole"), "{err}");
+        assert_eq!(src.link_trouble(), Some(LinkTrouble::NoRanges));
+        assert!(!src.origin_changed());
+    }
+
+    /// A signed link (here behind a redirect, as release and cloud storage links are) that
+    /// expires during the install: the refusal is said as an expired link, never as a change.
+    #[test]
+    fn an_expired_link_is_said_as_such_not_as_a_change() {
+        for status in [
+            "403 Forbidden",
+            "410 Gone",
+            "404 Not Found",
+            "401 Unauthorized",
+        ] {
+            let data = test_bytes(14);
+            let served = data.clone();
+            let n = Arc::new(AtomicUsize::new(0));
+            let count = n.clone();
+            let origin = spawn_scripted_origin(move |asked| {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return partial(&served, asked, "ETag: \"s3tag\"\r\n");
+                }
+                reply(
+                    status,
+                    "Content-Type: application/xml\r\n",
+                    b"<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>",
+                )
+            });
+            let (link, _) =
+                spawn_redirector(move |_| format!("http://{origin}/bucket/g.pkg?X-Sig=abc"));
+            let mut src = RemoteSource::new(format!("http://{link}/dl/g.pkg"), TEST_TOTAL as u64)
+                .with_validators(etag("\"s3tag\""));
+            src.window_bytes = TEST_WINDOW;
+            assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+            let err = src
+                .read_range(2 * TEST_WINDOW, 2 * TEST_WINDOW + 15)
+                .expect_err("the link expired");
+            let code: u16 = status[..3].parse().unwrap();
+            assert!(
+                err.to_string().contains("get a new link"),
+                "{status}: {err}"
+            );
+            assert!(!err.to_string().contains("changed"), "{status}: {err}");
+            assert_eq!(src.link_trouble(), Some(LinkTrouble::Refused(code)));
+            assert!(src.link_trouble().unwrap().expired());
+            assert!(!src.origin_changed(), "{status}");
+        }
+    }
+
+    /// A download limit or login page in the file's place (200, with or without its type): the
+    /// link's trouble, not a change, whether or not the request carried `If-Range`.
+    #[test]
+    fn a_web_page_in_place_of_the_file_is_not_a_change() {
+        for (with_validator, ctype) in [
+            (true, "Content-Type: text/html; charset=utf-8\r\n"),
+            (true, ""),
+            (false, "Content-Type: text/html\r\n"),
+            (false, "Content-Type: application/json\r\n"),
+        ] {
+            let data = test_bytes(15);
+            let served = data.clone();
+            let n = Arc::new(AtomicUsize::new(0));
+            let count = n.clone();
+            let page: &[u8] = if ctype.contains("json") {
+                b"{\"error\":\"download quota exceeded\"}"
+            } else {
+                b"<!DOCTYPE html><html><body>Download quota exceeded</body></html>"
+            };
+            let addr = spawn_scripted_origin(move |asked| {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return partial(&served, asked, "ETag: \"a\"\r\n");
+                }
+                reply("200 OK", ctype, page)
+            });
+            let validators = if with_validator {
+                etag("\"a\"")
+            } else {
+                OriginValidators::default()
+            };
+            let src = source_of(addr, validators);
+            assert_eq!(src.read_range(0, 1023).unwrap(), data[..1024].to_vec());
+            let err = src
+                .read_range(2 * TEST_WINDOW, 2 * TEST_WINDOW + 15)
+                .expect_err("a page is not the file");
+            assert!(err.to_string().contains("web page"), "{ctype}: {err}");
+            assert_eq!(src.link_trouble(), Some(LinkTrouble::WebPage), "{ctype}");
+            assert!(!src.origin_changed(), "{ctype}");
+        }
+    }
+
+    /// The trouble is what the link is doing now: once a read delivers again it is gone, so a
+    /// short refusal does not name an install that went on to stall for another reason.
+    #[test]
+    fn link_trouble_clears_once_the_link_delivers_again() {
+        let data = test_bytes(16);
+        let served = data.clone();
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let refusing = refuse.clone();
+        let addr = spawn_scripted_origin(move |asked| {
+            if refusing.load(Ordering::SeqCst) {
+                return reply("403 Forbidden", "", b"");
+            }
+            partial(&served, asked, "")
+        });
+        let src = source_of(addr, OriginValidators::default());
+        src.read_range(0, 15).expect_err("refused");
+        assert_eq!(src.link_trouble(), Some(LinkTrouble::Refused(403)));
+        refuse.store(false, Ordering::SeqCst);
+        assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+        assert_eq!(src.link_trouble(), None);
+    }
+
+    /// `Content-Range: bytes a-b/*` (a total the server does not know) is not another size.
+    #[test]
+    fn an_unknown_total_in_content_range_is_not_a_change() {
+        let data = test_bytes(17);
+        let served = data.clone();
+        let addr = spawn_scripted_origin(move |asked| {
+            let end = asked.end.min(served.len() - 1);
+            let body = &served[asked.start..=end];
+            reply(
+                "206 Partial Content",
+                &format!("Content-Range: bytes {}-{end}/*\r\n", asked.start),
+                body,
+            )
+        });
+        let src = source_of(addr, etag("\"a\""));
+        let got = src.read_range(0, TEST_TOTAL as u64 - 1).expect("read");
+        assert_eq!(got, data);
+        assert!(!src.origin_changed());
+    }
+
+    /// The true change that only a strong ETag can show: the same size, the start never read, an
+    /// origin that honoured its ETag on every answer, and then answers it with the whole file and
+    /// another strong ETag. Still a change.
+    #[test]
+    fn another_strong_etag_from_a_consistent_origin_is_a_change() {
+        let state = Arc::new(Mutex::new((test_bytes(18), "\"one\"".to_string())));
+        let served = state.clone();
+        let addr = spawn_scripted_origin(move |asked| {
+            let (data, tag) = &*served.lock().unwrap();
+            if asked.if_range.as_deref().is_some_and(|v| v != tag) {
+                return whole(data, &format!("ETag: {tag}\r\n"));
+            }
+            partial(data, asked, &format!("ETag: {tag}\r\n"))
+        });
+        let src = source_of(addr, etag("\"one\""));
+        let far = 3 * TEST_WINDOW;
+        assert_eq!(
+            src.read_range(far, far + 15).unwrap(),
+            test_bytes(18)[far as usize..][..16].to_vec()
+        );
+        *state.lock().unwrap() = (test_bytes(19), "\"two\"".to_string());
+        let err = src
+            .read_range(TEST_WINDOW, TEST_WINDOW + 15)
+            .expect_err("another file of the same size");
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert!(src.origin_changed());
+        assert_eq!(src.link_trouble(), None);
     }
 
     /// The name is what the response says after any redirect, decoded: `Spider-Man%202.pkg` lost

@@ -4,7 +4,7 @@
 //!   name, hostname, signed_in, allow_mode, allow, home_derp, derp_connected, home_latency_ms,
 //!   udp_port, endpoints[], key_expiry, warning, error, serving:{udp_flows, tcp_conns},
 //!   peers:[{name, ip, online, path, direct, derp_region, latency_ms, last_rx_ms}],
-//!   extra_ports:{on, all, list, ftp, active, total, refused},
+//!   extra_ports:{on, all, list, ftp, active, total, refused}, extra_endpoints:{list, max, hits},
 //!   blocked_recent:[{ip, name, port, proto, count, first, last}]}`; `state` is
 //!   `off`, `connecting`, `needs-login` (open `login_url`), `wait-approval`, `running`, `paused`,
 //!   `backoff` or `signed-out`. `allow_mode` is `listed` (only the devices in `allow`, a
@@ -16,8 +16,13 @@
 //!   helper for port 2121, and since the console's node started: `active` connections open now,
 //!   `total` accepted, `refused` answered with a reset (port not on, nothing listening there, or too
 //!   many at once). Absent from an older helper.
+//!   `extra_endpoints`: "Extra public address" (none by default, #1055): `list` the UDP addresses
+//!   ("203.0.113.5:40000,…") on a server the user controls that they forward to this console's
+//!   `udp_port`, announced as more direct-path candidates; `max` how many it takes; `hits` how
+//!   many times a peer first reached the console from an address that peer never announced while
+//!   one was set (a forwarder's sign). Absent from an older helper.
 //! * `POST /api/ps5/tailnet` `{addr, op, control_url?, hostname?, authkey?, allow_mode?, allow?,
-//!   ip?, extra_ports?, all_ports?, ftp_pasv?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
+//!   ip?, extra_ports?, all_ports?, ftp_pasv?, extra_endpoints?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
 //!   to open, unless an `authkey` was given; with no `hostname` and none saved, the console's own
 //!   name + "-ps5u"), `disable` (pause: leave, keep the keys), `logout` (leave and forget them),
 //!   `rename` (`hostname`, any time), `renew` (sign in again keeping the node, its address and
@@ -25,7 +30,9 @@
 //!   `blocked_ignore` (`ip`: stop listing it in `blocked_recent` until the helper restarts), or
 //!   `ports` (any of `extra_ports`: TCP ports and ranges, at most 32 entries and 1024 ports, never
 //!   PS5Upload's own console-only ports 9181-9187; `all_ports`: every TCP port; `ftp_pasv`: the
-//!   FTP passive helper for port 2121; an absent one keeps what the console has saved).
+//!   FTP passive helper for port 2121; an absent one keeps what the console has saved), or
+//!   `endpoints` (`extra_endpoints`: the whole list, IPv4 `address:port` entries, at most 4, public
+//!   addresses only, "" for none).
 //!   Answers the same status. Needs an explicit `addr`.
 //!
 //! The engine's own node (Settings › Tailscale; `tailnet_engine.rs`):
@@ -98,6 +105,8 @@ pub(crate) struct OpBody {
     all_ports: Option<bool>,
     #[serde(default)]
     ftp_pasv: Option<bool>,
+    #[serde(default)]
+    extra_endpoints: Option<String>,
 }
 
 fn reply(r: anyhow::Result<Option<Value>>) -> Response {
@@ -822,6 +831,7 @@ fn parse_op(req: &OpBody) -> anyhow::Result<tn::Op> {
         extra_ports: req.extra_ports.as_deref(),
         all_ports: req.all_ports,
         ftp_pasv: req.ftp_pasv,
+        extra_endpoints: req.extra_endpoints.as_deref(),
     };
     tn::Op::parse_fields(&req.op, &fields)
 }
@@ -876,6 +886,28 @@ mod tests {
 
     /// "Also reach these ports": the request's fields reach the console as the helper reads them
     /// (only the ones given), and a bad list is refused before the console is called.
+    /// "Extra public address": the list reaches the console normalized, and a bad one is refused
+    /// before the console is called.
+    #[test]
+    fn endpoints_request_reaches_the_console_checked() {
+        let req = |v: Value| -> OpBody { serde_json::from_value(v).unwrap() };
+        let op = parse_op(&req(json!({
+            "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "203.0.113.5:40000, 203.0.113.5:40000"
+        })))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "endpoints", "extra_endpoints": "203.0.113.5:40000" })
+        );
+        for bad in [
+            json!({ "addr": "192.0.2.5", "op": "endpoints" }),
+            json!({ "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "192.168.1.9:41641" }),
+            json!({ "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "vps.example:40000" }),
+        ] {
+            assert!(parse_op(&req(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn ports_request_reaches_the_console_checked() {
         let req = |v: Value| -> OpBody { serde_json::from_value(v).unwrap() };

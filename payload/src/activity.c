@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "atomic_file.h"
 
 #include "content_db.h"
 
@@ -189,7 +190,7 @@ static int activity_save_due(int dirty, int play_dirty, int64_t since_save) {
 static void save_state(void) {
     char tmp[256];
     snprintf(tmp, sizeof(tmp), "%s.tmp", ACTIVITY_FILE);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return;
 
     fprintf(f, "{");
@@ -838,7 +839,7 @@ static int playtime_session_row(void *ctx_, int ncol, const char *const *vals) {
         p += 13;
         while (*p == ' ' || *p == '"') p++;
         size_t tl = 0;
-        while (p[tl] && p[tl] != '"' && tl < sizeof(tid) - 1) {
+        while (tl < sizeof(tid) - 1 && p[tl] && p[tl] != '"') {
             tid[tl] = p[tl];
             tl++;
         }

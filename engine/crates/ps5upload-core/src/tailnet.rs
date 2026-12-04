@@ -55,6 +55,10 @@ pub enum Op {
         all: Option<bool>,
         ftp: Option<bool>,
     },
+    /// "Extra public address" (#1055): UDP addresses on a server the user controls, each forwarded
+    /// by them to the console's tailnet UDP port, as "a.b.c.d:port,…" (empty: none). The console
+    /// announces them as more direct-path candidates. The whole list each time.
+    Endpoints { list: String },
 }
 
 /// The helper's own console-only ports: never forwarded over Tailscale (`tailnet_node.c`
@@ -117,6 +121,58 @@ pub fn normalize_ports(list: &str) -> Result<String> {
         .join(","))
 }
 
+/// At most this many extra public addresses (the core's TN_EXTRA_EPS_MAX).
+pub const EXTRA_ENDPOINTS_MAX: usize = 4;
+
+/// An address no peer on the internet can reach, so never an extra public address: "this
+/// network", private ranges, the shared CGNAT and Tailscale range, loopback, link-local, and
+/// multicast and up (the core's `ep_not_public`).
+fn endpoint_not_public(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 0
+        || ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || a >= 224
+        || (a == 100 && (b & 0xc0) == 64)
+}
+
+/// "203.0.113.5:40000, 198.51.100.7:1" -> "203.0.113.5:40000,198.51.100.7:1" (repeats dropped),
+/// or why not. IPv4 literals with a port only: the console has no DNS to look a name up, and its
+/// tailnet socket is IPv4. The helper checks the same again.
+pub fn normalize_endpoints(list: &str) -> Result<String> {
+    let mut out: Vec<std::net::SocketAddrV4> = Vec::new();
+    for item in list
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+    {
+        if item.starts_with('[') || item.matches(':').count() > 1 {
+            bail!("{item:?}: IPv6 addresses are not supported; use the server's IPv4 address");
+        }
+        let Ok(sa) = item.parse::<std::net::SocketAddrV4>() else {
+            bail!("{item:?} is not an address like 203.0.113.5:40000 (an IPv4 address and a UDP port; names are not looked up)");
+        };
+        if sa.port() == 0 {
+            bail!("{item:?}: the port must be 1-65535");
+        }
+        if endpoint_not_public(*sa.ip()) {
+            bail!("{item:?} is not a public internet address");
+        }
+        if out.contains(&sa) {
+            continue;
+        }
+        if out.len() >= EXTRA_ENDPOINTS_MAX {
+            bail!("at most {EXTRA_ENDPOINTS_MAX} extra public addresses");
+        }
+        out.push(sa);
+    }
+    Ok(out
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
 /// The fields of an op request beyond its name.
 #[derive(Clone, Debug, Default)]
 pub struct OpFields<'a> {
@@ -130,6 +186,8 @@ pub struct OpFields<'a> {
     pub extra_ports: Option<&'a str>,
     pub all_ports: Option<bool>,
     pub ftp_pasv: Option<bool>,
+    /// `endpoints`: the extra public addresses (required for that op; "" clears them).
+    pub extra_endpoints: Option<&'a str>,
 }
 
 impl Op {
@@ -201,6 +259,14 @@ impl Op {
                     list,
                     all: f.all_ports,
                     ftp: f.ftp_pasv,
+                }
+            }
+            "endpoints" => {
+                let Some(list) = f.extra_endpoints else {
+                    bail!("endpoints needs extra_endpoints (\"\" for none)");
+                };
+                Op::Endpoints {
+                    list: normalize_endpoints(list)?,
                 }
             }
             other => bail!("unknown op {other:?}"),
@@ -359,6 +425,7 @@ pub fn request_body(op: &Op) -> Value {
         Op::AllowAdd { ip } => json!({ "op": "allow_add", "ip": ip }),
         Op::BlockedIgnore { ip } => json!({ "op": "blocked_ignore", "ip": ip }),
         Op::DerpAddrs { list } => json!({ "op": "derp_addrs", "derp_addrs": list }),
+        Op::Endpoints { list } => json!({ "op": "endpoints", "extra_endpoints": list }),
         Op::Ports { list, all, ftp } => {
             let mut b = Map::new();
             b.insert("op".into(), json!("ports"));
@@ -532,6 +599,61 @@ mod tests {
         };
         assert!(Op::parse_fields("ports", &bad).is_err());
         assert!(Op::parse_fields("ports", &f).unwrap().mutates());
+    }
+
+    #[test]
+    fn endpoints_op_checks_the_list() {
+        assert_eq!(
+            normalize_endpoints("203.0.113.5:40000, 198.51.100.7:1 203.0.113.5:40000,").unwrap(),
+            "203.0.113.5:40000,198.51.100.7:1"
+        );
+        assert_eq!(normalize_endpoints("").unwrap(), "");
+        assert_eq!(
+            normalize_endpoints("172.32.0.1:1,100.128.0.1:1,223.255.255.254:65535,11.0.0.1:2")
+                .unwrap(),
+            "172.32.0.1:1,100.128.0.1:1,223.255.255.254:65535,11.0.0.1:2"
+        );
+        for bad in [
+            "203.0.113.5",
+            "203.0.113.5:0",
+            "203.0.113.5:65536",
+            "vps.example.com:40000",
+            "[2001:db8::1]:40000",
+            "2001:db8::1:40000",
+            "192.168.1.20:41641",
+            "10.0.0.1:1",
+            "172.16.0.1:1",
+            "100.64.0.1:1",
+            "100.127.255.1:1",
+            "127.0.0.1:1",
+            "169.254.1.1:1",
+            "0.0.0.0:1",
+            "224.0.0.1:1",
+            "255.255.255.255:1",
+            "1.1.1.1:1,1.1.1.2:1,1.1.1.3:1,1.1.1.4:1,1.1.1.5:1",
+            "203.0.113.5:40000;198.51.100.7:1",
+        ] {
+            assert!(normalize_endpoints(bad).is_err(), "{bad} should be refused");
+        }
+        let f = OpFields {
+            extra_endpoints: Some(" 203.0.113.5:40000 "),
+            ..Default::default()
+        };
+        let op = Op::parse_fields("endpoints", &f).unwrap();
+        assert!(op.mutates());
+        assert_eq!(
+            request_body(&op),
+            json!({ "op": "endpoints", "extra_endpoints": "203.0.113.5:40000" })
+        );
+        let clear = OpFields {
+            extra_endpoints: Some(""),
+            ..Default::default()
+        };
+        assert_eq!(
+            request_body(&Op::parse_fields("endpoints", &clear).unwrap()),
+            json!({ "op": "endpoints", "extra_endpoints": "" })
+        );
+        assert!(Op::parse_fields("endpoints", &OpFields::default()).is_err());
     }
 
     #[test]

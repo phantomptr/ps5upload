@@ -681,7 +681,8 @@ fn pad_info_intensity(b: &[u8]) -> Option<(u8, u8)> {
 }
 
 /// The player number the console gives this pad, from pad info: byte 8 in the 0x19-byte form,
-/// byte 0 in the 0x11-byte one. Counted from 0 (the first player is 0).
+/// byte 0 in the 0x11-byte one. Counted from 0: the first (or only) pad is player 0, and the
+/// value is the console's player slot as it is, so a DualSense lights one light for it.
 fn pad_info_player(b: &[u8]) -> Option<u8> {
     match b.len() {
         0x19 => Some(b[8]),
@@ -1386,6 +1387,7 @@ pub fn run_stream(
                 }
                 if let Some(p) = pad_info_player(&b) {
                     if player != Some(p) {
+                        crate::core_debug!("rp stream: {host}: pad info player {p} (from 0)");
                         player = Some(p);
                         sink.player_index(p);
                     }
@@ -1697,6 +1699,9 @@ mod tests {
         let mut p = vec![0u8; 0x11];
         p[0] = 1;
         assert_eq!(pad_info_player(&p), Some(1));
+        // The first player's slot is 0, passed on as it is (no shift by one).
+        assert_eq!(pad_info_player(&[0u8; 0x19]), Some(0));
+        assert_eq!(pad_info_player(&[0u8; 0x11]), Some(0));
         assert_eq!(pad_info_player(&[0u8; 5]), None);
     }
 

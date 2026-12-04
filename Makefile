@@ -1104,6 +1104,11 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest \
 		$(PAYLOAD_DIR)/tests/unregister_outcome_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest
+	@echo "Running folder re-bind self-test (host build, #1084)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest \
+		$(PAYLOAD_DIR)/tests/folder_rebind_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest
 	@echo "Running console-install guard self-test (host build, #884)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-DREGISTER_C_PATH='"$(PAYLOAD_DIR)/src/register.c"' \
@@ -1342,7 +1347,7 @@ test-payload: payload
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c \
 		tailnet/build/asan/libtailnet.a tailnet/build/asan/liblwip.a tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest
-	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, more ports (list, all, FTP helper), rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
+	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, more ports (list, all, FTP helper), extra public addresses, rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
 	@echo "Running lease table self-test (host build, ASan + UBSan: overlap, modes, TTL, fencing, aliases, waiting, the RPC gate)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \

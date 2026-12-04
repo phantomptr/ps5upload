@@ -433,6 +433,11 @@ int tn_dp_start(tn_ctx *c);
 void tn_dp_stop(tn_ctx *c);
 void tn_dp_wake(tn_ctx *c);
 void tn_dp_rewake(tn_ctx *c, tn_dp *d);
+/* The endpoints to announce, in order: the STUN results (repeats dropped), the extra public
+ * addresses, our port at the first STUN address when the mapping is destination-dependent (a
+ * type-4 guess), then the local addresses with our port; at most cap, no repeats. Pure. */
+uint32_t tn_eps_build(const tn_ep4 *mapped, uint32_t nm, const tn_ep4 *extra, uint32_t nx, const tn_ep4 *local,
+		      uint32_t nl, uint16_t port, tn_ep4 *out, uint32_t cap);
 
 /* ---------- fwd.c: the forwarder (serve rules), on the data-plane thread ---------- */
 typedef struct tn_fwd tn_fwd;
@@ -687,6 +692,10 @@ struct tn_ctx {
 	tn_extra_ports extra;    /* tn_set_extra_ports; under dp_mu */
 	int extra_on;            /* anything in `extra` is on */
 	uint64_t extra_total, extra_refused; /* tn_extra_stats; under dp_mu */
+	tn_ep4 extra_eps[TN_EXTRA_EPS_MAX]; /* tn_set_extra_endpoints; under dp_mu */
+	uint32_t n_extra_eps;
+	int extra_eps_dirty;     /* changed since the data plane last rebuilt its endpoints */
+	uint64_t extra_ep_hits;  /* tn_extra_endpoint_hits; under dp_mu */
 	tn_fwd *fwd;
 
 	/* network-down self-suspend */

@@ -126,6 +126,9 @@ export interface RpPrefs {
   systemPip: boolean;
   /** Desktop app: the picture-in-picture window stays on top of other windows (lib/pipOnTop.ts). */
   pipOnTop: boolean;
+  /** Desktop app: resizing the picture-in-picture window keeps the picture's shape, no black
+   *  bars (lib/pipShape.ts). */
+  pipKeepShape: boolean;
   /** What a new session starts with: the picture, sound and controller on this device, or none
    *  of them (Go live and Play Together keep getting the stream; #670, #649). */
   pictureHere: boolean;
@@ -167,6 +170,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   miniPlayer: true,
   systemPip: true,
   pipOnTop: true,
+  pipKeepShape: true,
   pictureHere: true,
 };
 
@@ -252,6 +256,7 @@ export function loadRpPrefs(): RpPrefs {
       psCombo: p.psCombo === true,
       padInBackground: p.padInBackground === true,
       pipOnTop: p.pipOnTop !== false,
+      pipKeepShape: p.pipKeepShape !== false,
     };
   } catch {
     return DEFAULT_RP_PREFS;

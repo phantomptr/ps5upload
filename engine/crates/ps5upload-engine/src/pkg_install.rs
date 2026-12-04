@@ -77,6 +77,15 @@ impl RemotePkg {
         matches!(self, RemotePkg::Http(r) if r.origin_changed())
     }
 
+    /// Why the link stopped giving the file, when it did without changing (see
+    /// [`crate::remote_pkg::RemoteSource::link_trouble`]).
+    pub fn link_trouble(&self) -> Option<crate::remote_pkg::LinkTrouble> {
+        match self {
+            RemotePkg::Http(r) => r.link_trouble(),
+            _ => None,
+        }
+    }
+
     /// Fetch ahead of the console. Only the HTTP source needs it: its window
     /// cache is what lets the origin run ahead of the console. An SMB read on
     /// a LAN share answers well inside the console's own pacing.

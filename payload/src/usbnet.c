@@ -450,6 +450,13 @@ static int write_key_file(int large, const char *words) {
     return 0;
 }
 
+/* Clears a copy of the key: a plain memset of a buffer that is not read again may be dropped by the
+ * compiler, leaving the key on the stack. */
+static void wipe(void *p, size_t n) {
+    volatile unsigned char *v = (volatile unsigned char *)p;
+    while (n--) *v++ = 0;
+}
+
 /* The key a daemon started by an earlier helper knows (the file's), if it is there. */
 static void read_key_file(void) {
     char buf[USBNET_KEY_HEX + 64];
@@ -463,7 +470,7 @@ static void read_key_file(void) {
         memcpy(g_key, buf, USBNET_KEY_HEX);
         g_key[USBNET_KEY_HEX] = '\0';
     }
-    memset(buf, 0, sizeof buf);
+    wipe(buf, sizeof buf);
 }
 
 /* The ELF to the loader: connect (retrying a refused port), send it all, half-close, and give the

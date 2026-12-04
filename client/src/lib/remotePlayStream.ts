@@ -1673,6 +1673,10 @@ export class RemotePlayStream {
   }
 
   /** The video's codec string as its decoder was set up with ("" before the first picture). */
+  /** The picture's shape (width / height) as it is shown: 16:9 until a frame says otherwise. */
+  get pictureShape(): number {
+    return this.shape;
+  }
   get videoCodec(): string {
     return this.codec;
   }

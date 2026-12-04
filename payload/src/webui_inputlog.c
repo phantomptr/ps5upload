@@ -1,5 +1,6 @@
 /* The console page's input log: see include/webui_inputlog.h. */
 #include "webui_inputlog.h"
+#include "atomic_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -87,7 +88,7 @@ int webui_inputlog_append(const char *path, const char *add, size_t add_len, siz
     if (add_len == 0) return 0;
     if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) old = (size_t)st.st_size;
     if (old + add_len <= cap) {
-        fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        fd = state_file_open_fd(path, O_WRONLY | O_APPEND, STATE_FILE_MODE);
         if (fd < 0) return -1;
         k = write_all(fd, add, add_len);
         if (close(fd) != 0) k = -1;
@@ -124,7 +125,7 @@ int webui_inputlog_append(const char *path, const char *add, size_t add_len, siz
 
     k = snprintf(tmp, sizeof tmp, "%s.tmp", path); /* same directory as `path`: the rename never crosses a mount */
     if (k < 0 || (size_t)k >= sizeof tmp) return -1;
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     if (write_all(fd, work, len) != 0 || fsync(fd) != 0) {
         close(fd);

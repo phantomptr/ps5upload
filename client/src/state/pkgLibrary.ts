@@ -208,6 +208,16 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "The file at this link changed during the install, so what the PS5 has so far can't be finished with it. Start the install again.",
     true,
   ],
+  link_expired: [
+    "pkg.reason.link_expired",
+    "The link stopped giving the file, most likely because it expired (links from file hosts and cloud storage often work only for a while). The file itself did not change. Get a new link and start the install again.",
+    true,
+  ],
+  link_no_ranges: [
+    "pkg.reason.link_no_ranges",
+    "The server stopped sending parts of the file and now sends it only whole, so the install can't go on from where it was. Start the install again.",
+    true,
+  ],
   destructive_guard: [
     "pkg.reason.replaces_game",
     "This game is installed already. Reinstalling removes the installed copy first, and if the install fails, no copy is left. Nothing was changed.",

@@ -68,6 +68,11 @@ pub enum FailReason {
     /// The file behind the link changed during the install: what the console holds so far cannot
     /// be finished with it.
     OriginChanged,
+    /// The link stopped giving the file (refused with 401/403/404/410, or a web page in its place):
+    /// a temporary link expired or a host's limit. A new link is needed; the file did not change.
+    LinkExpired,
+    /// The server stopped answering byte ranges part-way: it sends the file only whole now.
+    LinkNoRanges,
     SonyRefused,
     DestructiveGuard,
     BadRequest,

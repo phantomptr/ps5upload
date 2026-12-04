@@ -1450,7 +1450,7 @@ static void hw_fan_note_stock(int ours_c) {
     int cur = hw_fan_read_target();
     if (!hw_fan_is_stock_reading(cur, ours_c)) return;
     atomic_store(&g_fan_stock_c, cur);
-    FILE *fp = fopen(FAN_STOCK_PERSIST_PATH, "w");
+    FILE *fp = state_file_fopen(FAN_STOCK_PERSIST_PATH, "w", STATE_FILE_MODE);
     if (!fp) return;
     fprintf(fp, "v1 %d\n", cur);
     fclose(fp);

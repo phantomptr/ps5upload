@@ -23,12 +23,18 @@ static ssize_t read_full(int fd, unsigned char *buf, size_t n) {
 
 int file_contents_differ(const char *a, const char *b) {
     struct stat sa, sb;
-    if (stat(a, &sa) != 0 || stat(b, &sb) != 0) return -1;
-    if (sa.st_size != sb.st_size) return 1;
-    int fa = open(a, O_RDONLY), fb = open(b, O_RDONLY);
-    unsigned char *ba = malloc(CMP_CHUNK), *bb = malloc(CMP_CHUNK);
+    /* Sizes from the open files, so they are the files that are then read. */
+    int fa = open(a, O_RDONLY), fb = fa >= 0 ? open(b, O_RDONLY) : -1;
+    unsigned char *ba = NULL, *bb = NULL;
     int rc = -1;
-    if (fa < 0 || fb < 0 || !ba || !bb) goto done;
+    if (fa < 0 || fb < 0 || fstat(fa, &sa) != 0 || fstat(fb, &sb) != 0) goto done;
+    if (sa.st_size != sb.st_size) {
+        rc = 1;
+        goto done;
+    }
+    ba = malloc(CMP_CHUNK);
+    bb = malloc(CMP_CHUNK);
+    if (!ba || !bb) goto done;
     for (;;) {
         ssize_t ra = read_full(fa, ba, CMP_CHUNK), rb = read_full(fb, bb, CMP_CHUNK);
         if (ra < 0 || rb < 0) goto done;

@@ -4805,6 +4805,8 @@
           "no_image",
           "source_gone",
           "origin_changed",
+          "link_expired",
+          "link_no_ranges",
           "sony_refused",
           "destructive_guard",
           "bad_request",
@@ -11386,6 +11388,12 @@
           },
           "control_url": {
             "type": "string"
+          },
+          "extra_endpoints": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "extra_ports": {
             "type": [

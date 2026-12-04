@@ -86,6 +86,9 @@ mod tray {
 mod open_links;
 mod opened_files;
 mod pip_window;
+// The picture-in-picture window keeps the picture's shape and its place (desktop only).
+#[cfg(desktop)]
+mod pip_place;
 // The main window opens at the size and place it was left (desktop only).
 #[cfg(desktop)]
 mod window_state;
@@ -373,6 +376,8 @@ pub fn run() {
             tray::on_window_event(_window, _event);
             #[cfg(desktop)]
             pip_window::on_window_event(_window, _event);
+            #[cfg(desktop)]
+            pip_place::on_window_event(_window, _event);
             #[cfg(desktop)]
             window_state::on_window_event(_window, _event);
         })
@@ -784,6 +789,7 @@ pub fn run() {
             tray::tray_configure,
             // Play's picture in picture: Keep on top on or off (no-op on phones).
             pip_window::pip_set_on_top,
+            pip_window::pip_set_shape,
             // Linux: Safe graphics mode (WebKitGTK's rescues), read at the next launch.
             linux_gpu::linux_graphics_get,
             linux_gpu::linux_graphics_safe_mode_set,

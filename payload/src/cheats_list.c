@@ -213,7 +213,7 @@ static scan_ent_t *scan_all(const cheats_list_cfg_t *cfg, size_t *count, int *tr
                 if (dup) continue;
             }
             size_t i = 0;
-            while (nm[i] && nm[i] != '.' && nm[i] != '_' && i < CHEATS_LIST_TITLE_MAX - 1) i++;
+            while (i < CHEATS_LIST_TITLE_MAX - 1 && nm[i] && nm[i] != '.' && nm[i] != '_') i++;
             if (i < 4) continue;                     /* too short to be a title id */
             if (nm[i] != '.' && nm[i] != '_') continue; /* longer than a title id */
             if (strlen(nm) >= FILE_NAME_MAX) continue;

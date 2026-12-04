@@ -135,6 +135,7 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
     payload/include/config.h \
     engine/Cargo.toml \
     engine/Cargo.lock \
+    engine/fuzz/Cargo.lock \
     client/src-tauri/Cargo.lock
   # PS5Upload Play's contentVersion, once the app is in the tree.
   if [ -f apps/play/sce_sys/param.json ]; then git add apps/play/sce_sys/param.json; fi

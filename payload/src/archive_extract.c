@@ -1,6 +1,7 @@
 /* Extract an archive on the console: the helper starts the extractor payload and follows it. See
  * include/archive_extract.h for the operation and payload/extractor/README.md for the extractor. */
 #include "archive_extract.h"
+#include "atomic_file.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -240,7 +241,7 @@ static void sweep_parts(const char *dir, uint64_t pid, int depth) {
 /* "<extractor pid> <helper pid> <made the folder> <parts of the archive deleted>\n<folder>\n". A helper
  * older than the last field reads it as part of the folder's line and leaves the folder alone. */
 static void write_record(uint64_t xpid, int created, int freed, const char *dest) {
-    FILE *f = fopen(EXTRACT_RECORD, "w");
+    FILE *f = state_file_fopen(EXTRACT_RECORD, "w", STATE_FILE_MODE);
     if (!f) return;
     fprintf(f, "%llu %ld %d %d\n%s\n", (unsigned long long)xpid, (long)getpid(), created, freed, dest);
     fclose(f);
