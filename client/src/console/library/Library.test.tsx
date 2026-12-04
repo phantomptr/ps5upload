@@ -151,6 +151,12 @@ describe("library grouping (#526)", () => {
     expect(gs[0].parts.map((p) => `${p.role}:${p.format}:${p.entry.version}`).sort()).toEqual(
       ["base:folder:01.00", "base:pkg:01.00", "dlc:pkg:01.00", "update:folder:01.79", "update:pkg:02.04"].sort(),
     );
+    // An extracted folder whose param file named nothing: the helper takes its id from the folder's
+    // name, so it joins the packages of the same game, which name the title.
+    const bare: LibItem = { ...item("folder", "app/CUSA16746", "game", ""), title: "", title_id: "CUSA16746" };
+    const pkg: LibItem = { ...item("pkg", "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000.pkg", "game", "01.00"), title: "It Takes Two", title_id: "CUSA16746" };
+    const two = groupEntries(entriesOf([{ id: "e731c846", name: "PS4 NFS" }], new Map([["e731c846", { ...scan, items: [bare, pkg] }]])));
+    expect(two.map((g) => [g.title, g.titleId, g.parts.length])).toEqual([["It Takes Two", "CUSA16746", 2]]);
   });
 
   it("counts no small archive beside the game as a copy of it (#1093)", () => {

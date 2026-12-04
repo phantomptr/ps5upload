@@ -836,7 +836,8 @@ int main(void) {
         put("PS4/app/CUSA12878-patch/sce_sys/param.sfo", sfo2, l2);
         put("PS4/app/CUSA12878.complete", "", 0);
         put("PS4/app/CUSA12878-patch.complete", "", 0);
-        l2 = build_sfo(sfo2, gk, tv, 4);
+        /* its param file names neither the title nor the title id: the folder's name says the id */
+        l2 = build_sfo(sfo2, gk, tv, 1);
         put("PS4/app/CUSA16746/sce_sys/param.sfo", sfo2, l2);
         put("PS4/app/CUSA16746.complete", "", 0);
         put_pkg_as("PS4/Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "01.00", "gd", "Beat Saber",
@@ -860,6 +861,13 @@ int main(void) {
             CHECK(strstr(j, "_OPOISSO893/update.pkg\"") != NULL);
             CHECK(strstr(j, "[DLPSGAME.COM]/dlc.pkg\"") != NULL);
             CHECK(strstr(j, "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg\"") != NULL);
+            CHECK(strstr(j, "\"path\":\"PS4/app/CUSA16746\",\"name\":\"CUSA16746\",\"title\":\"\",\"title_id\":\"CUSA16746\"") != NULL);
+            {
+                const char *f = strstr(j, "\"path\":\"PS4/app/CUSA16746\"");
+                const char *end = f ? strchr(f, '}') : NULL;
+                const char *pl = f ? strstr(f, "\"platform\":\"ps4\"") : NULL;
+                CHECK(f && end && pl && pl < end);
+            }
             free(j);
         }
         /* A folder the share will not list and a package it will not open are no longer left out

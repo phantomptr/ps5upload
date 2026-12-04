@@ -578,6 +578,13 @@ static int try_dump(scan_t *s, const char *path, int backport) {
     pkg_info_from_meta(meta, n, is_json, p);
     free(meta);
     meta = NULL;
+    /* #1096: a dump whose param file named no title id (an extractor's "app/CUSA16746") still is
+     * that game by its folder's name, as an image is by its file name: without it, it was a card
+     * of its own beside the same game's packages instead of one game with them. */
+    if (!p->title_id[0] && path[0] && lib_title_id_in(smbp_base(path), p->title_id) && !p->platform[0]) {
+        if (strncmp(p->title_id, "PPSA", 4) == 0) memcpy(p->platform, "ps5", 4);
+        else if (strncmp(p->title_id, "CUSA", 4) == 0) memcpy(p->platform, "ps4", 4);
+    }
     {
         char icon[96] = "";
         size_t il = 0;
