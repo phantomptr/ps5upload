@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.3
 
 - **Games: the app and the PS5 page now read a game library the same way.** The app now also finds a game packed as a split `.7z` or `.zip` (`.7z.001`, `.7z.002`, ...), a package kept next to a backport folder's `sce_sys`, games up to 12 folders deep (it stopped at 6), and a title ID in a file name between `-` and `_`; it no longer counts games in a NAS recycle bin or snapshot folder as copies. The PS5 page no longer counts the same game at another version as a second copy, joins an archive to the game named in its folder, and counts a split archive's whole size. Not tested on a real network share yet.
 - **PS5 page: an extracted game folder joins its packages (#1096).** A game folder (for example `app/CUSA16746`) whose game info names no title ID showed as a card of its own, titled with the folder's name, beside the same game's packages. The folder's name now gives the title ID when its game info doesn't, so it is one game with its packages. Needs the updated helper; press **Scan** again. Not tested on a real network share yet.
