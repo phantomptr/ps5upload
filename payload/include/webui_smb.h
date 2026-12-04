@@ -49,6 +49,8 @@ void webui_smb_jobs(const char *b, size_t n, uint8_t *out, int fd);
  * -> {"job"}, read and cancelled like a copy (/api/smb/job, /api/smb/cancel). The result is
  * SMBD_LIB_DIR/<source>.json and its covers (smb/smbd_library.h), read by the page with /api/fs/read. */
 void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd);
+/* The same scan without a page (library_manifest.h rescan): 1 started, 0 refused. */
+int webui_library_rescan(const char *source, const char *by);
 
 /* The PC app's side of the same saved shares (mgmt smb.shares_list / _save / _remove): the reply
  * JSON into out, its length. {"ok":true,"shares":[share...],"max"} | {"ok":true,"share":share,
@@ -66,5 +68,21 @@ int webui_smb_pc_cancel(const char *id, char *err, size_t err_cap);
 
 /* The HTTP status for a daemon / route error token (pure, host-tested). */
 int webui_smb_http_status(const char *token);
+
+/* Stream install (#1073, smb/smbd_serve.h): the SMB daemon serves the package at `smb_path`
+ * ("smb://<share id>/<path>") to Sony's installer on the console's loopback. The daemon's reply
+ * {"session","port","size","name","title_id","content_id","title","version","category","kind"} (heap;
+ * free it), or NULL with `err` set (a daemon or share token, "unknown_share", "bad_path"). */
+char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap);
+/* The session's status (heap), or NULL with `err` ("unknown_job" once the daemon is gone). */
+char *webui_smb_serve_status(const char *session, char *err, size_t err_cap);
+void webui_smb_serve_stop(const char *session);
+/* Minion's library care (webui_care.c). The lease key of a share path "smb://<id>/<rel>"
+ * (leases.h: share:<scheme>://<host>/<root>[/rel], as the daemon names its jobs): 0, or -1 for an
+ * unknown share. And one daemon op (stat, mkdir, rmdir, move with `to` on the same share) on a
+ * saved share: the reply
+ * (malloc'd: the caller frees it; it may hold {"error":..}), or NULL with a token in err. */
+int webui_smb_lease_key(const char *smb_path, char *out, size_t cap);
+char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap);
 
 #endif

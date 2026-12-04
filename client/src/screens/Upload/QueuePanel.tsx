@@ -34,6 +34,8 @@ import {
   Toggle,
 } from "../../components";
 import { queueItemViewPath } from "../../lib/queueView";
+import { installSlotHolder, leaseDeviceName, leasesTouching } from "../../lib/consoleLeases";
+import { useConsoleLeases, useLeaseSelf } from "../../state/consoleSync";
 import { InstallLocationNote } from "./InstallLocationNote";
 import {
   installSpaceLine,
@@ -1214,6 +1216,7 @@ export function QueueRow({
                 {tr("queue_paused", undefined, "Paused")}
               </span>
             )}
+            {isPending && <LeaseNote item={item} />}
           </div>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-[var(--color-muted)]">
             {isInstall ? (
@@ -1819,6 +1822,40 @@ export function QueueRow({
 }
 
 /** "Convert first" on a queue row: opens the Workshop with this game, folder or image. */
+/** A waiting item whose console destination another device holds right now (the helper's lease
+ *  table): who, so the wait has a reason. Nothing from a helper without leases. */
+function LeaseNote({ item }: { item: QueueItem }) {
+  const tr = useTr();
+  const host = hostOf(item.addr);
+  const leases = useConsoleLeases(host);
+  const self = useLeaseSelf(host);
+  if (!leases.length) return null;
+  const words = (k: string, v: Record<string, string | number>) => tr(k, v);
+  let text: string | null = null;
+  if (item.sourceKind === "install") {
+    const holder = installSlotHolder(leases, self);
+    if (holder) {
+      text = tr(
+        "queue_waiting_for_device",
+        { who: leaseDeviceName(holder, words) },
+        "Waiting for {who} to finish installing on this console",
+      );
+    }
+  } else if (item.resolvedDest) {
+    const holder = leasesTouching(leases, item.resolvedDest, self)[0];
+    if (holder) text = tr("cw_lease_in_use_by", { device: leaseDeviceName(holder, words) }, "In use by {device}");
+  }
+  if (!text) return null;
+  return (
+    <span
+      data-testid="queue-lease-note"
+      className="min-w-0 rounded bg-[var(--color-warn)]/15 px-1.5 py-px text-[10px] font-medium text-[var(--color-warn)] [overflow-wrap:anywhere]"
+    >
+      {text}
+    </span>
+  );
+}
+
 function ConvertFirstButton({ state }: { state: WorkshopHandOver }) {
   const tr = useTr();
   const navigate = useNavigate();

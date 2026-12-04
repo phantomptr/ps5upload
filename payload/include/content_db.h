@@ -234,4 +234,15 @@ int content_db_hidden_json(char *buf, size_t cap, size_t *written);
  */
 int content_db_icons_rehide(const char *const *ids, int n, char *err, size_t errcap);
 
+/*
+ * The console's own running play-time total for each title, as the system keeps it in app.db
+ * (playedTimeOnConsole, seconds, in each user's tbl_iconinfo_<userid> table). Every table with
+ * a titleId and a playedTimeOnConsole column is read, so a console with several users calls
+ * `cb` once per user for a title they have played; rows without a positive total are skipped.
+ * `cb` returns non-zero to stop. Read-only. Returns the rows delivered, or -1 when app.db (or
+ * any such table) cannot be read (#1072).
+ */
+int content_db_console_play_time(void *ctx,
+                                 int (*cb)(void *ctx, const char *title_id, long long seconds));
+
 #endif /* PS5UPLOAD_CONTENT_DB_H */

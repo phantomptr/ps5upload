@@ -4,30 +4,54 @@
  * what waits, Clear finished, Pause / Resume. Hidden while the queue is empty.
  */
 import { useState } from "react";
-import { ArrowUpToLine, CircleX, Copy, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
+import { ArrowUpToLine, CircleX, Copy, FileArchive, PackagePlus, Pause, Play, Trash2 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError } from "../api";
 import { filesErrorText } from "../files/Files";
+import { installCauseText } from "../files/pkg";
+import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
 import { cancelQueued, clearFinished, linePosition, moveToTop, setPaused, unfinished, useQueue, type Queue, type QueueItem } from "./queue";
 
-/** Why it waits, in words. */
+/** Why it waits, in words. The same game twice (title_busy) is refused, never waited on: failText says it. */
 export function waitText(wait: string): string {
-  return t(wait === "convert_busy" ? "cw_queue_wait_convert" : "cw_queue_wait_install");
+  // "pkg_install_busy_by: <device>": another device (an app) is installing; its name after ": " (#1073).
+  const by = /^pkg_install_busy_by:\s*(.+)$/.exec(wait);
+  if (by) return t("cw_queue_wait_device", { device: deviceNameText(by[1].trim().slice(0, 64), t) });
+  if (wait === "convert_busy") return t("cw_queue_wait_convert");
+  if (wait === "pkg_install_daemon_busy") return t("cw_queue_wait_app");
+  return t("cw_queue_wait_install");
 }
 
-/** How a failed item failed, in words. */
-export function failText(error: string): string {
+/** How a failed item failed, in words: an install's cause in the install's own words (#1073), a copy's as Files says it. */
+export function failText(error: string, kind: QueueItem["kind"] = "copy"): string {
   if (error === "interrupted") return t("cw_queue_err_interrupted");
+  if (kind === "install") {
+    const by = /^pkg_install_busy_by:\s*(.+)$/.exec(error);
+    if (by) return installCauseText("pkg_install_busy_by", by[1]) ?? error;
+    if (error === "pkg_install_stream_failed") return t("cw_queue_err_stream_failed");
+    if (error === "share_busy_installing") return t("cw_lib_scan_busy_installing");
+    const own = installCauseText(error);
+    if (own) return own;
+  }
   return filesErrorText(new ApiError(500, error)) ?? error;
+}
+
+/** What a running item does: a copy, an extract, a package copied in, an install straight from the share, or an install. */
+export function doingText(i: QueueItem): string {
+  if (i.kind === "copy") return t("cw_queue_copying");
+  if (i.kind === "extract") return t("cw_queue_extracting");
+  if (i.step === 2 || i.via === "stream") return t("cw_queue_streaming");
+  if (i.step === 0 && i.src.startsWith("smb://")) return t("cw_queue_staging");
+  return t("cw_queue_installing");
 }
 
 /** The item's state line: "Copying · 45% · 1.2 GiB of 2.6 GiB", "#2 in line", "Failed: …". */
 export function itemLine(q: Queue, i: QueueItem): string {
   if (i.state === "running") {
     if (i.cancel) return t("cw_files_batch_cancelling");
-    const doing = t(i.kind === "copy" ? "cw_queue_copying" : i.step === 0 && i.src.startsWith("smb://") ? "cw_queue_staging" : "cw_queue_installing");
+    const doing = doingText(i);
     if (!(i.bytes_total > 0)) return doing;
     const pct = Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100));
     return `${doing} · ${t("cw_home_percent", { n: pct })} · ${t("cw_home_progress_bytes", { done: formatBytes(i.bytes_done), total: formatBytes(i.bytes_total) })}`;
@@ -35,11 +59,11 @@ export function itemLine(q: Queue, i: QueueItem): string {
   if (i.state === "pending") return i.wait ? waitText(i.wait) : t("cw_queue_position", { n: linePosition(q, i.id) });
   if (i.state === "done") return t("cw_home_state_done");
   if (i.state === "cancelled") return t("cw_queue_cancelled");
-  return t("cw_queue_failed", { why: failText(i.error) });
+  return t("cw_queue_failed", { why: failText(i.error, i.kind) });
 }
 
 function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unknown) => void }) {
-  const Icon = i.kind === "copy" ? Copy : PackagePlus;
+  const Icon = i.kind === "copy" ? Copy : i.kind === "extract" ? FileArchive : PackagePlus;
   const running = i.state === "running";
   const pos = i.state === "pending" ? linePosition(q, i.id) : 0;
   const pct = running && i.bytes_total > 0 ? Math.min(100, Math.floor((i.bytes_done / i.bytes_total) * 100)) : null;
@@ -51,7 +75,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
         <div className="cw-task-text">
           <div className="cw-task-title">
             <span>
-              {t(i.kind === "copy" ? "cw_home_kind_copy" : "cw_lib_install")}
+              {t(i.kind === "copy" ? "cw_home_kind_copy" : i.kind === "extract" ? "cw_queue_kind_extract" : "cw_lib_install")}
               {i.name ? <span className="cw-dim"> · <span dir="auto">{i.name}</span></span> : null}
             </span>
           </div>

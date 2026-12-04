@@ -5,8 +5,10 @@
 //! * Windows: the notification area. Linux: the AppIndicator tray (needs
 //!   libayatana-appindicator3 or libappindicator3; without it there is no tray, and closing or
 //!   minimizing does what it always did: a window is never hidden where it cannot be found).
-//! * macOS: the menu bar. Closing hides the window and its Dock icon; the menu bar icon, the app
-//!   launched again, or Show brings it back. Minimizing stays the system's (to the Dock).
+//! * macOS: the menu bar. Closing hides the window and its Dock icon; so does hiding the app
+//!   (Cmd+H, PS5Upload › Hide), which otherwise kept the Dock icon although the person asked for
+//!   the menu bar. The menu bar icon, the Dock icon or the app launched again, or Show brings it
+//!   back. Minimizing stays the system's (to the Dock).
 //!
 //! Quit (the tray menu, Cmd+Q, the app's own exit) still quits: the exit path is the bounded one
 //! in exit_guard.rs, so the engine stops with the app.
@@ -78,7 +80,11 @@ pub fn available() -> bool {
 /// Brings the main window back (from the tray, a second launch, the Dock).
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "macos")]
-    let _ = app.set_dock_visibility(true);
+    {
+        let _ = app.set_dock_visibility(true);
+        // Hidden with Cmd+H: the app itself is unhidden too.
+        let _ = app.show();
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -90,6 +96,69 @@ fn hide_main<R: Runtime>(window: &Window<R>) {
     let _ = window.hide();
     #[cfg(target_os = "macos")]
     let _ = window.app_handle().set_dock_visibility(false);
+}
+
+/// Hiding the app (Cmd+H) goes to the menu bar while "Keep running in the menu bar" is on: the
+/// Dock icon goes as it does on close. Off, Cmd+H is the system's own, Dock icon kept.
+#[cfg(target_os = "macos")]
+fn hidden_goes_to_menu_bar() -> bool {
+    SHOWN.load(Ordering::SeqCst) && CLOSE.load(Ordering::SeqCst)
+}
+
+/// The app was hidden (Cmd+H, the app menu's Hide, Hide in the Dock or the app switcher).
+#[cfg(target_os = "macos")]
+fn on_app_hidden<R: Runtime>(app: &AppHandle<R>) {
+    if !hidden_goes_to_menu_bar() {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    let _ = app.set_dock_visibility(false);
+}
+
+/// Watches for the app being hidden, once per run (macOS).
+#[cfg(target_os = "macos")]
+fn watch_app_hidden<R: Runtime>(app: &AppHandle<R>) {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use std::ptr::NonNull;
+    use std::sync::Once;
+
+    static WATCHING: Once = Once::new();
+    WATCHING.call_once(|| {
+        let (Some(center_class), Some(strings)) = (
+            AnyClass::get(c"NSNotificationCenter"),
+            AnyClass::get(c"NSString"),
+        ) else {
+            return;
+        };
+        let app = app.clone();
+        // Runs on the thread that hid the app: the main thread.
+        let block = RcBlock::new(move |_note: NonNull<AnyObject>| on_app_hidden(&app));
+        // SAFETY: documented Foundation selectors; every object checked for nil before use. The
+        // centre copies the block and keeps it (and the registration) for the life of the app.
+        unsafe {
+            let center: *mut AnyObject = msg_send![center_class, defaultCenter];
+            // NSApplicationDidHideNotification's value is its own name.
+            let name: *mut AnyObject = msg_send![
+                strings,
+                stringWithUTF8String: c"NSApplicationDidHideNotification".as_ptr()
+            ];
+            if center.is_null() || name.is_null() {
+                return;
+            }
+            let nil: *mut AnyObject = std::ptr::null_mut();
+            let _observer: *mut AnyObject = msg_send![
+                center,
+                addObserverForName: name,
+                object: nil,
+                queue: nil,
+                usingBlock: &*block
+            ];
+        }
+    });
 }
 
 fn build<R: Runtime>(app: &AppHandle<R>, labels: &Labels) -> tauri::Result<()> {
@@ -145,6 +214,8 @@ pub fn tray_configure<R: Runtime>(
             Some(Ok(())) => {
                 SHOWN.store(true, Ordering::SeqCst);
                 *current = Some(labels);
+                #[cfg(target_os = "macos")]
+                watch_app_hidden(&app);
             }
             Some(Err(e)) => {
                 SHOWN.store(false, Ordering::SeqCst);

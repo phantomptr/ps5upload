@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "atomic_file.h"
+#include "console_events.h"
 #include "console_queue.h"
 #include "proc_identity.h"
 #include "webui_api.h"
@@ -49,6 +50,7 @@ static void save(void) {
     int n;
     static time_t failed_at; /* the last save that could not be written; under g_save_mu */
     if (!cq_dirty()) return;
+    cev_emit("queue.changed", ""); /* every surface re-reads the queue (console_events.h) */
     buf = malloc(FILE_MAX);
     if (!buf) return;
     pthread_mutex_lock(&g_save_mu);
@@ -165,22 +167,27 @@ static int start_copy(const char *src, const char *dest, char *job, char *reply,
     return 0;
 }
 
-/* Starts the console's install of the package at `path`. 0 started, 1 the console is busy (try
- * later), -1 failed (err). */
-static int start_install(const char *path, int remove_after, char *job, char *reply, char err[CQ_ERR_MAX]) {
+/* Starts the console's install of item `it` (cq_install_body: its package on the share when
+ * `stream`, else its staged copy or where it is; replacing the installed game when it says so).
+ * 0 started, 1 the console is busy (try later), -1 failed (err). */
+static int start_install(const cq_item_t *it, int stream, char *job, char *reply, char err[CQ_ERR_MAX]) {
     char body[CQ_PATH_MAX * 6 + 64];
-    size_t pos = 1;
     int st;
-    body[0] = '{';
-    body[1] = '\0';
-    put(body, sizeof body, &pos, "path", path);
-    if (pos >= sizeof body - 24) {
+    if (cq_install_body(it, stream, body, sizeof body) < 0) {
         snprintf(err, CQ_ERR_MAX, "path_too_long");
         return -1;
     }
-    snprintf(body + pos, sizeof body - pos, "%s}", remove_after ? ",\"remove_after\":true" : "");
     st = call("/api/pkg/install", body, reply, err);
-    if (st == 409 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) return 1;
+    /* An install that has to wait its turn, not a failure (cq_install_waits): the page's own install
+     * or a conversion, the installer daemon serving another surface's install (pkg_install_daemon_busy,
+     * G2 in the sync design), the install lock or a lease another device holds on the install slot. */
+    if ((st == 409 || st == 503) && cq_install_waits(err)) {
+        char who[40];
+        /* "pkg_install_busy_by" names the device that holds the console's install lock */
+        if (!strcmp(err, "pkg_install_busy_by") && webui_json_str(reply, strlen(reply), "detail", who, sizeof who) == 1)
+            snprintf(err, CQ_ERR_MAX, "pkg_install_busy_by: %s", who);
+        return 1;
+    }
     if (st != 200) return -1;
     if (webui_json_str(reply, strlen(reply), "job", job, CQ_JOB_MAX) != 1 || !job[0]) {
         snprintf(err, CQ_ERR_MAX, "bad_reply");
@@ -189,17 +196,70 @@ static int start_install(const char *path, int remove_after, char *job, char *re
     return 0;
 }
 
-/* The staging copy of a package from a share is ours to remove when the install never got it. */
+/* Where an archive from a share is copied before it is unpacked: beside the folder it is unpacked into
+ * (same drive, so "free" can delete it as it goes), named by the item. 0, or -1 when it does not fit. */
+static int extract_stage(const cq_item_t *it, char *out, size_t cap) {
+    char dir[CQ_PATH_MAX];
+    const char *base = strrchr(it->src, '/');
+    int k;
+    parent_of(it->dest, dir, sizeof dir);
+    if (!dir[0] || !base || !base[1]) return -1;
+    k = snprintf(out, cap, "%s/.ps5u-extract-%lu-%s", dir, (unsigned long)it->id, base + 1);
+    return k < 0 || (size_t)k >= cap ? -1 : 0;
+}
+
+/* The staging copy of a package (or an archive) from a share is ours to remove when the install (or
+ * the unpacking) never got it, or did not finish with it. */
 static void drop_stage(const cq_item_t *it) {
-    if (it->kind == CQ_INSTALL && !strncmp(it->dest, WEBUI_PKG_STAGE_DIR "/" STAGE_PREFIX, sizeof WEBUI_PKG_STAGE_DIR + sizeof STAGE_PREFIX - 1))
-        (void)unlink(it->dest);
+    if (it->kind == CQ_INSTALL && cq_own_stage(it->dest, WEBUI_PKG_STAGE_DIR "/" STAGE_PREFIX)) (void)unlink(it->dest);
+    if (it->kind == CQ_EXTRACT && !strncmp(it->src, "smb://", 6)) {
+        char stage[CQ_PATH_MAX];
+        if (extract_stage(it, stage, sizeof stage) == 0) (void)unlink(stage);
+    }
+}
+
+/* Unpacks the archive at `path` into `dest` (ARCHIVE_EXTRACT through /api/fs/extract); `free`: the archive
+ * is deleted as it is unpacked (only ever our own staged copy). 0 started, -1 failed (err). */
+static int start_extract(const char *path, const char *dest, int free_it, char *job, char *reply, char err[CQ_ERR_MAX]) {
+    char body[2 * CQ_PATH_MAX * 6 + 64];
+    size_t pos = 1;
+    int st;
+    body[0] = '{';
+    body[1] = '\0';
+    put(body, sizeof body, &pos, "path", path);
+    put(body, sizeof body, &pos, "dest", dest);
+    if (pos >= sizeof body - 24) {
+        snprintf(err, CQ_ERR_MAX, "path_too_long");
+        return -1;
+    }
+    snprintf(body + pos, sizeof body - pos, "%s}", free_it ? ",\"free\":true" : "");
+    st = call("/api/fs/extract", body, reply, err);
+    if (st != 200) return -1;
+    if (webui_json_str(reply, strlen(reply), "job", job, CQ_JOB_MAX) != 1 || !job[0]) {
+        snprintf(err, CQ_ERR_MAX, "bad_reply");
+        return -1;
+    }
+    return 0;
+}
+
+static void extract_step(cq_item_t *it, char *reply) {
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX], stage[CQ_PATH_MAX];
+    int staged = !strncmp(it->src, "smb://", 6);
+    if (staged && extract_stage(it, stage, sizeof stage) != 0) {
+        cq_finish(it->id, CQ_FAILED, "path_too_long", (int64_t)time(NULL));
+        return;
+    }
+    if (start_extract(staged ? stage : it->src, it->dest, staged, job, reply, err) != 0) {
+        drop_stage(it);
+        cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
+    } else
+        cq_set_job(it->id, job, 1);
 }
 
 /* The install step of an item: from its staged copy (removed once installed) or where it is. */
 static void install_step(cq_item_t *it, char *reply) {
     char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
-    int staged = it->dest[0] != '\0', rc;
-    rc = start_install(staged ? it->dest : it->src, staged, job, reply, err);
+    int rc = start_install(it, 0, job, reply, err);
     if (rc == 1) {
         /* stopped while it waited for the console: its staged package is not kept for nothing */
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
@@ -210,18 +270,69 @@ static void install_step(cq_item_t *it, char *reply) {
         cq_set_job(it->id, job, 1);
 }
 
+static void fall_back(cq_item_t *it, char *reply);
+
+/* The stream install of a package on a share (step CQ_STEP_STREAM): the install job serves it from
+ * the share itself (webui_pkg.c). Busy: waits as any install does. */
+static void stream_step(cq_item_t *it, char *reply) {
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
+    int rc;
+    cq_set_job(it->id, "", CQ_STEP_STREAM);
+    it->step = CQ_STEP_STREAM;
+    rc = start_install(it, 1, job, reply, err);
+    if (rc == 1) (void)cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS);
+    else if (rc < 0 && cq_stream_falls_back(err)) fall_back(it, reply);
+    else if (rc < 0) cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
+    else cq_set_job(it->id, job, CQ_STEP_STREAM);
+}
+
+static void copy_step(cq_item_t *it, char *reply);
+
+/* Streaming could not start: the copy way instead, at once. */
+static void fall_back(cq_item_t *it, char *reply) {
+    fprintf(stderr, "queue: item %lu streams no more; copying it first\n", (unsigned long)it->id);
+    cq_set_job(it->id, "", 0);
+    it->step = 0;
+    copy_step(it, reply);
+}
+
 static void begin(cq_item_t *it, char *reply) {
     char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
+    if (it->kind == CQ_EXTRACT) {
+        char stage[CQ_PATH_MAX];
+        /* one on the console unpacks where it is; one on a share is copied beside the folder first */
+        if (strncmp(it->src, "smb://", 6) != 0 || it->step == 1) {
+            extract_step(it, reply);
+            return;
+        }
+        if (extract_stage(it, stage, sizeof stage) != 0 || start_copy(it->src, stage, job, reply, err) != 0) {
+            drop_stage(it);
+            cq_finish(it->id, CQ_FAILED, err[0] ? err : "path_too_long", (int64_t)time(NULL));
+        } else
+            cq_set_job(it->id, job, 0);
+        return;
+    }
     if (it->kind == CQ_COPY) {
         if (start_copy(it->src, it->dest, job, reply, err) != 0) cq_finish(it->id, CQ_FAILED, err, (int64_t)time(NULL));
         else cq_set_job(it->id, job, 0);
         return;
     }
-    /* an install: one on a share is copied into the staging folder first (as the Library does) */
+    /* an install: one on a share streams from it (#1073), or, when that cannot start, is copied into
+     * the staging folder first (as the Library did before) */
     if (strncmp(it->src, "smb://", 6) != 0 || it->step == 1) {
         install_step(it, reply);
         return;
     }
+    if (it->step == CQ_STEP_STREAM || !it->dest[0]) {
+        stream_step(it, reply);
+        return;
+    }
+    copy_step(it, reply);
+}
+
+/* The copy into the staging folder of an install from a share (step 0). */
+static void copy_step(cq_item_t *it, char *reply) {
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
     {
         char stage[CQ_PATH_MAX];
         snprintf(stage, sizeof stage, "%s/%s%lu-%lld.pkg", WEBUI_PKG_STAGE_DIR, STAGE_PREFIX, (unsigned long)it->id,
@@ -267,6 +378,18 @@ static void watch(cq_item_t *it, char *reply) {
         return;
     }
     if (!strcmp(state, "done")) {
+        if (it->kind == CQ_EXTRACT && it->step == 0 && !strncmp(it->src, "smb://", 6)) {
+            /* the archive is on the console: now it is unpacked */
+            cq_set_job(it->id, "", 1);
+            it->step = 1;
+            if (!it->cancel) extract_step(it, reply);
+            else {
+                drop_stage(it);
+                cq_finish(it->id, CQ_CANCELLED, NULL, (int64_t)time(NULL));
+            }
+            return;
+        }
+        if (it->kind == CQ_EXTRACT) drop_stage(it); /* whatever "free" left of our copy */
         if (it->kind == CQ_INSTALL && it->step == 0) {
             /* the package is on the console: now the install */
             cq_set_job(it->id, "", 1);
@@ -282,17 +405,24 @@ static void watch(cq_item_t *it, char *reply) {
         return;
     }
     /* failed or cancelled: the cause is the job's error (a share copy) or message (an operation) */
-    if (webui_json_str(reply, strlen(reply), smb ? "error" : "message", err, sizeof err) != 1 || !err[0])
+    if (webui_json_str(reply, strlen(reply), smb ? "error" : "message", err, sizeof err) != 1 || !err[0]) {
         snprintf(err, sizeof err, "%s", !strcmp(state, "cancelled") ? "cancelled" : "failed");
-    else {
+    } else if (strncmp(err, "pkg_install_busy_by", 19) != 0) {
+        /* (the device that installs is kept: the page names it while the item waits) */
         char *cut = strpbrk(err, ": ");
         if (cut) *cut = '\0';
     }
-    if (it->kind == CQ_INSTALL && it->step == 1 && (!strcmp(err, "pkg_install_busy") || !strcmp(err, "convert_busy"))) {
+    /* Another install runs (the app's, through the installer daemon, the install lock or a lease on
+     * the install slot): wait for it, never fail (#1073). */
+    if (it->kind == CQ_INSTALL && it->step >= 1 && !it->cancel && cq_install_waits(err)) {
         if (cq_wait(it->id, err, mono_ms() + BUSY_RETRY_MS)) drop_stage(it);
         return;
     }
-    if (it->step == 0) drop_stage(it);
+    if (it->kind == CQ_INSTALL && it->step == CQ_STEP_STREAM && !it->cancel && cq_stream_falls_back(err)) {
+        fall_back(it, reply);
+        return;
+    }
+    if (it->step == 0 || it->kind == CQ_EXTRACT) drop_stage(it);
     cq_finish(it->id, !strcmp(state, "cancelled") || it->cancel ? CQ_CANCELLED : CQ_FAILED, err, (int64_t)time(NULL));
 }
 
@@ -365,26 +495,32 @@ void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
 void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     char kind[16], *src = malloc(CQ_PATH_MAX), *dest = malloc(CQ_PATH_MAX), *key = malloc(CQ_KEY_MAX), name[CQ_NAME_MAX];
     long id;
-    int k;
+    int k, replace = 0;
     (void)out;
     webui_queue_start();
     if (!src || !dest || !key) {
         send_err(fd, 500, "out_of_memory");
         goto done;
     }
-    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1 || (strcmp(kind, "copy") && strcmp(kind, "install")) ||
+    if (webui_json_str(b, n, "kind", kind, sizeof kind) != 1 || (strcmp(kind, "copy") && strcmp(kind, "install") && strcmp(kind, "extract")) ||
         webui_json_str(b, n, "src", src, CQ_PATH_MAX) != 1 || (src[0] != '/' && strncmp(src, "smb://", 6))) {
         send_err(fd, 400, "bad_request");
         goto done;
     }
     if (webui_json_str(b, n, "dest", dest, CQ_PATH_MAX) != 1) dest[0] = '\0';
-    if (!strcmp(kind, "copy") && dest[0] != '/') {
+    if (strcmp(kind, "install") && dest[0] != '/') {
         send_err(fd, 400, "bad_dest");
         goto done;
     }
     if (webui_json_str(b, n, "name", name, sizeof name) != 1) name[0] = '\0';
     if (webui_json_str(b, n, "key", key, CQ_KEY_MAX) != 1) key[0] = '\0';
-    id = cq_add(!strcmp(kind, "copy") ? CQ_COPY : CQ_INSTALL, src, dest, name, key, (int64_t)time(NULL));
+    /* "replace":true (an install): the installed game is removed first (#1073) */
+    if (webui_json_bool(b, n, "replace", &replace) < 0) {
+        send_err(fd, 400, "bad_replace");
+        goto done;
+    }
+    id = cq_add(!strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "extract") ? CQ_EXTRACT : CQ_INSTALL, src, dest, name, key,
+                replace, (int64_t)time(NULL));
     if (id == 0) send_err(fd, 409, "queue_full");
     else if (id < 0) send_err(fd, 400, "bad_request");
     else {

@@ -2,6 +2,7 @@
 #include "console_tasks.h"
 
 #include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -206,8 +207,28 @@ int ctasks_json(char *out, size_t cap, uint64_t now_ms) {
     return (int)pos;
 }
 
+/* Starts at the helper's start time, so a restarted helper never repeats a number an app saw. */
+static uint64_t g_titles_rev;
+
+void ctasks_titles_changed(void) {
+    pthread_mutex_lock(&g_mu);
+    if (!g_titles_rev) g_titles_rev = (uint64_t)time(NULL) * 1000u;
+    g_titles_rev++;
+    pthread_mutex_unlock(&g_mu);
+}
+
+uint64_t ctasks_titles_rev(void) {
+    uint64_t v;
+    pthread_mutex_lock(&g_mu);
+    if (!g_titles_rev) g_titles_rev = (uint64_t)time(NULL) * 1000u;
+    v = g_titles_rev;
+    pthread_mutex_unlock(&g_mu);
+    return v;
+}
+
 void ctasks_reset(void) {
     pthread_mutex_lock(&g_mu);
     memset(g_tasks, 0, sizeof g_tasks);
+    g_titles_rev = 0;
     pthread_mutex_unlock(&g_mu);
 }

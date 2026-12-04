@@ -12,7 +12,8 @@ type Tr = ReturnType<typeof useTr>;
 export type PlayerAction =
   | { kind: "move"; to: number }
   | { kind: "give1" }
-  | { kind: "take1" }
+  | { kind: "take1"; passed?: boolean }
+  | { kind: "pass" }
   | { kind: "mute_voice"; on: boolean }
   | { kind: "mute_chat"; on: boolean }
   | { kind: "watch" }
@@ -21,11 +22,13 @@ export type PlayerAction =
 /**
  * What the host may do to one player (design 5): move to a free seat, give or take back Player 1
  * (never offered for someone from the public Rooms list, and only with "Friends may get Player 1"
- * on and no picture here), mute voice or chat, make them a viewer (only when their app knows
- * viewers and a viewer's place is free), remove. Pure, for tests.
+ * on and no picture here), pass them the host's own controller while the host keeps watching
+ * (picture here, nobody on Player 1, never someone from the public Rooms list), mute voice or
+ * chat, make them a viewer (only when their app knows viewers and a viewer's place is free),
+ * remove. Pure, for tests.
  */
 export function playerActions(
-  g: Pick<JoinGuest, "player" | "status" | "streamSeat" | "room"> & { canWatch?: boolean },
+  g: Pick<JoinGuest, "player" | "status" | "streamSeat" | "room" | "passed"> & { canWatch?: boolean },
   o: { size: number; taken: number[]; streamSeatAllowed: boolean; pictureHere: boolean; voice: boolean; chat: boolean; viewerPlace?: boolean },
 ): PlayerAction[] {
   if (g.status === "left") return [];
@@ -33,8 +36,9 @@ export function playerActions(
   for (let to = 2; to <= Math.max(2, o.size); to++) {
     if (to !== g.player && !o.taken.includes(to)) out.push({ kind: "move", to });
   }
-  if (g.player === 1 && g.streamSeat) out.push({ kind: "take1" });
+  if (g.player === 1 && g.streamSeat) out.push({ kind: "take1", passed: g.passed === true });
   else if (o.streamSeatAllowed && !o.pictureHere && !g.room.fromRooms && !o.taken.includes(1)) out.push({ kind: "give1" });
+  else if (o.pictureHere && !g.room.fromRooms && !o.taken.includes(1) && g.status !== "reconnecting") out.push({ kind: "pass" });
   if (o.voice) out.push({ kind: "mute_voice", on: !g.room.muted.voice });
   if (o.chat) out.push({ kind: "mute_chat", on: !g.room.muted.chat });
   if (o.viewerPlace && g.canWatch && g.status !== "reconnecting") out.push({ kind: "watch" });
@@ -58,7 +62,9 @@ function label(tr: Tr, a: PlayerAction): string {
     case "give1":
       return tr("room_give_p1", undefined, "Give Player 1");
     case "take1":
-      return tr("room_take_p1", undefined, "Take Player 1 back");
+      return a.passed ? tr("room_take_back_control", undefined, "Take your controller back") : tr("room_take_p1", undefined, "Take Player 1 back");
+    case "pass":
+      return tr("room_pass_controller", undefined, "Pass your controller (you watch)");
     case "mute_voice":
       return a.on ? tr("room_mute_voice", undefined, "Mute voice") : tr("room_unmute_voice", undefined, "Unmute voice");
     case "mute_chat":
@@ -99,6 +105,8 @@ export function PlayerMenu({
         return actions.seat(guest.player, 1);
       case "take1":
         return actions.seat(guest.player, "back");
+      case "pass":
+        return actions.seat(guest.player, "pass");
       case "mute_voice":
         return actions.mute({ player: guest.player, voice: a.on });
       case "mute_chat":

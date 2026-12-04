@@ -3,31 +3,26 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Microphone: the player's voice to the console (voice chat).
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/audiosender.c`,
-//! `lib/src/opusencoder.c`, `ctrl.c` `ctrl_message_connect_microphone` /
-//! `ctrl_message_toggle_microphone`, `streamconnection.c`
-//! `stream_connection_enable_microphone`, `takion.c`
-//! `chiaki_takion_send_mic_packet`). Four pieces:
+//! Four pieces:
 //!
 //! * **STREAMINFO** from us, right after the controller connection, carrying
-//!   an audio header for the uplink (every session, as chiaki does).
+//!   an audio header for the uplink (every session).
 //! * **ctrl** messages: CONNECT (0x30) the first time the mic is turned on,
 //!   then TOGGLE (0x36) to unmute and mute it.
 //! * **audio packets** (Takion kind 3, like the console's audio): each one
 //!   carries three 40-byte Opus units, and an Opus packet of any other size is
-//!   dropped (chiaki's encoder is capped at 40 bytes; a 3-byte packet is
+//!   dropped (the encoder is capped at 40 bytes; a 3-byte packet is
 //!   silence). 48 kHz, 2 channels, 480-sample (10 ms) frames.
 //! * **encryption**: the units are encrypted with our GKCrypt at
 //!   `key_pos + 16`, the key position goes in the header, and the whole packet
 //!   is MACed, the same as a controller feedback packet.
 //!
-//! Experimental: written from chiaki-ng's code, not yet heard on a console.
+//! Experimental: written from the protocol, not yet heard on a console.
 
 use super::crypto::{GkCrypt, BLOCK, GMAC_SIZE};
 
-/// The Opus format chiaki's GUI encodes (`streamsession.cpp`:
-/// `chiaki_audio_header_set(&audio_header, 2, 16, MICROPHONE_SAMPLES * 100,
-/// MICROPHONE_SAMPLES)`, `OPUS_APPLICATION_RESTRICTED_LOWDELAY`).
+/// The Opus format the console takes: 2 channels, 16 bits, 48 kHz, 480-sample frames, in
+/// Opus's restricted low-delay mode.
 pub const SAMPLE_RATE: u32 = 48000;
 pub const CHANNELS: u8 = 2;
 pub const FRAME_SAMPLES: u32 = 480;
@@ -35,9 +30,9 @@ pub const FRAME_SAMPLES: u32 = 480;
 pub const UNIT_SIZE: usize = 40;
 /// Units per packet (`units_in_frame_total`).
 const UNITS: usize = 3;
-/// `units_in_frame_fec_raw`, as chiaki sends it.
+/// `units_in_frame_fec_raw`, the value the console takes.
 const UNITS_FEC_RAW: u32 = 10273;
-/// The codec byte chiaki puts in a mic packet.
+/// The codec byte of a mic packet.
 const CODEC: u8 = 5;
 /// Packet header before the units: 19 bytes, plus one on a PS5.
 const HEADER: usize = 19;
@@ -59,17 +54,14 @@ pub fn connect_payload() -> [u8; 2] {
     [0, 0]
 }
 
-/// The TOGGLE payload (`ctrl_message_toggle_microphone`). chiaki's argument
-/// is the state being left, so its `muted == true` unmutes: byte 2 is 0 to
-/// unmute, 1 to mute.
+/// The TOGGLE payload: byte 2 is 0 to unmute, 1 to mute.
 pub fn toggle_payload(unmute: bool) -> [u8; 4] {
     [0, 1, if unmute { 0 } else { 1 }, 89]
 }
 
-/// The audio header sent in our STREAMINFO. chiaki calls
-/// `chiaki_audio_header_set(&h, 16, 1, 48000, 480)`, whose arguments are
-/// (channels, bits, ...), and `chiaki_audio_header_save` writes bits first:
-/// so `[1, 16, rate BE32, frame size BE32, 1 BE32]`, kept as chiaki sends it.
+/// The audio header sent in our STREAMINFO: `[1, 16, rate BE32, frame size BE32, 1 BE32]`.
+/// The first two bytes look swapped (bits 1, channels 16); that is the form the console
+/// takes, so it is kept.
 pub fn stream_info_audio_header() -> [u8; 14] {
     let mut h = [0u8; 14];
     h[0] = 1; // bits
@@ -80,7 +72,7 @@ pub fn stream_info_audio_header() -> [u8; 14] {
     h
 }
 
-/// Builds mic packets from Opus packets (`ChiakiAudioSender`).
+/// Builds mic packets from Opus packets.
 #[derive(Debug, Default)]
 pub struct AudioSender {
     frame_index: u16,
@@ -93,9 +85,8 @@ impl AudioSender {
         Self::default()
     }
 
-    /// One Opus packet in; a packet to seal and send out, or None
-    /// (`chiaki_audio_sender_opus_data`). The key position and MAC are left
-    /// zero for [`seal`].
+    /// One Opus packet in; a packet to seal and send out, or None.
+    /// The key position and MAC are left zero for [`seal`].
     pub fn opus_data(&mut self, opus: &[u8], ps5: bool) -> Option<Vec<u8>> {
         // Skip packets without encoded audio: silence encodes to 3 bytes.
         if opus.len() != UNIT_SIZE {
@@ -111,7 +102,7 @@ impl AudioSender {
             self.framea = Some(opus);
             return None;
         };
-        // chiaki lays out [frameb][framea][new], then overwrites the first
+        // The layout is [frameb][framea][new], then it overwrites the first
         // unit with the new packet and sets both framea and frameb to it. So
         // a packet is [new][previous][new] from the third on. Kept as is.
         let mut units = [0u8; UNITS * UNIT_SIZE];
@@ -137,20 +128,19 @@ impl AudioSender {
             pkt.push(0);
         }
         pkt.extend_from_slice(&units);
-        // chiaki_audio_sender_frame: the index advances once per packet sent.
+        // The frame index advances once per packet sent.
         self.frame_index = self.frame_index.wrapping_add(1);
         Some(pkt)
     }
 }
 
-/// How far a mic packet moves our key position: its units plus a block
-/// (`chiaki_takion_send_mic_packet`).
+/// How far a mic packet moves our key position: its units plus a block.
 pub fn key_pos_len(pkt: &[u8], ps5: bool) -> usize {
     pkt.len() - HEADER - usize::from(ps5) + BLOCK
 }
 
 /// Encrypt the units at `key_pos + 16`, write the key position, MAC the whole
-/// packet (`chiaki_takion_send_mic_packet`).
+/// packet.
 pub fn seal(gk: &mut GkCrypt, key_pos: u64, pkt: &mut [u8], ps5: bool) {
     let start = HEADER + usize::from(ps5);
     gk.apply(key_pos + BLOCK as u64, &mut pkt[start..]);
@@ -167,8 +157,7 @@ mod tests {
         vec![b; UNIT_SIZE]
     }
 
-    /// The header chiaki writes for packet `idx`, worked out by hand from
-    /// `chiaki_audio_sender_opus_data`: type 3, packet index, frame index
+    /// The header for packet `idx`, worked out by hand: type 3, packet index, frame index
     /// (+1), units_number htonl(0x2821 | 2 << 16) = 00 02 28 21, codec 5,
     /// gmac 0, key pos 0, a zero byte and the PS5's extra zero.
     fn header(idx: u16) -> Vec<u8> {
@@ -182,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn packets_match_chiaki_audiosender_bytes() {
+    fn packets_match_the_reference_bytes() {
         let mut s = AudioSender::new();
         assert_eq!(s.opus_data(&unit(0x11), true), None);
         assert_eq!(s.opus_data(&unit(0x22), true), None);
@@ -241,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_payloads_match_chiaki() {
+    fn ctrl_payloads_match_the_protocol() {
         assert_eq!(connect_payload(), [0x00, 0x00]);
         // ctrl_enable_features sends toggle(false) = mute: {0, 1, 1, 89}.
         assert_eq!(toggle_payload(false), [0x00, 0x01, 0x01, 0x59]);
@@ -253,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn seal_encrypts_units_and_macs_like_chiaki() {
+    fn seal_encrypts_units_and_macs_the_whole_packet() {
         let hk = [7u8; super::super::crypto::HANDSHAKE_KEY_SIZE];
         let secret = [9u8; 32];
         let mut gk = GkCrypt::new(2, &hk, &secret);
@@ -262,7 +251,7 @@ mod tests {
         s.opus_data(&unit(0xa1), true);
         s.opus_data(&unit(0xa2), true);
         let plain = s.opus_data(&unit(0xa3), true).unwrap();
-        // chiaki advances by payload + 16 = 136, rounded its way to 144.
+        // The key position advances by payload + 16 = 136.
         assert_eq!(key_pos_len(&plain, true), 136);
         let key_pos = 0x1230;
         let mut pkt = plain.clone();

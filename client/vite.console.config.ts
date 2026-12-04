@@ -20,7 +20,12 @@
  *   to 232 KiB with save sync and every transfer's speed, elapsed time and time left (#981). With
  *   Play Rooms (13.0.0: the "Your room" card, Thanks & Support with its names and codes drawn on the
  *   page, the rules page, the confirmations naming players) the page was 826.6 KiB raw and 235.0
- *   KiB gzip: the caps went to 848 KiB raw and 240 KiB gzip.
+ *   KiB gzip: the caps went to 848 KiB raw and 240 KiB gzip. With the one Games grid (#1073: badges,
+ *   filters, Show more, Install game + update and its confirm, Home's "Your library") the page was
+ *   856.2 KiB raw and 243.1 KiB gzip: the caps went to 872 KiB raw and 248 KiB gzip. 13.1.0 put the
+ *   Games grid, the console's news feed and "in use by" words, FTP/FTPS/WebDAV and SFTP servers and
+ *   library care (duplicates, trash, Organize, Check the copy, Mount, archives) on one page: 922.8 KiB
+ *   raw and 262.1 KiB gzip, so the caps went to 968 KiB raw and 276 KiB gzip (about 5% over).
  * - Strings: every other locale is emitted next to the page as strings/<code>.json (minified, cw_*
  *   keys only); payload/Makefile gzips each into the ELF (build/webui_strings.c) and the helper
  *   serves them at GET /strings/<code>.json. The page fetches them with ?v=<hash of these files>
@@ -44,8 +49,8 @@ import react from "@vitejs/plugin-react";
 import { splitLangLists } from "./postcss/langLists.mjs";
 import { appcacheManifest, serviceWorkerSource } from "./src/console/offline/offlineCopy.ts";
 
-const RAW_BUDGET = 848 * 1024; // 784 until 13.0.0 (free-space extract, save sync, console queue), 816 until Play Rooms
-const GZIP_BUDGET = 240 * 1024; // ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms
+const RAW_BUDGET = 968 * 1024; // 784 until 13.0.0 (free-space extract, save sync, console queue), 816 until Play Rooms, 848 until the Games grid, 872 until 13.1.0
+const GZIP_BUDGET = 276 * 1024; // ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms, 240 until the Games grid, 248 until 13.1.0
 const TOKENS_ID = "virtual:pc-tokens.css";
 
 /** The `{…}` body that starts at `open` (the index of a "{"), braces balanced. */

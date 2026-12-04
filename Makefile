@@ -105,7 +105,7 @@ ADB ?= $(ANDROID_HOME)/platform-tools/adb
 .PHONY: build payload installer engine client _engine-release _payload-if-ready _android-build-if-ready
 .PHONY: test test-root test-engine test-engine-coverage test-desktop test-payload test-client test-client-coverage
 .PHONY: lint lint-scripts lint-client audit-scripts coverage coverage-engine coverage-client
-.PHONY: quality quality-full quality-hardware ci ci-full release-check fast-release
+.PHONY: quality quality-full quality-hardware ci ci-full release-check fast-release stress-new-tests console-smoke
 .PHONY: clean clean-payload clean-engine clean-client
 .PHONY: verify info install-hooks
 .PHONY: test-ava1 test-ava1-sanitize ava1-app-gen ava1-version-check check-no-ftx2
@@ -163,6 +163,8 @@ help:
 	@echo "  make quality-hardware - quality + live PS5 validate"
 	@echo "  make release-check    - Before a release: quality, then Playwright e2e, then"
 	@echo "  make fast-release V=X.Y.Z - A small change out now as a pre-release: bare checks, no CI wait"
+	@echo "  make stress-new-tests - Run each new or changed test 20 times (ASan + UBSan, CPU load, slowed); FLAKY fails"
+	@echo "  make console-smoke HOST=<ip> [V=X.Y.Z] - After a release: helper, upload, Minion, Play on a real PS5"
 	@echo "                          test-payload (BUILD_LOCK=<file> serializes the heavy builds)"
 	@echo "  make coverage         - Rust + frontend coverage reports"
 	@echo "  make coverage-engine  - Rust coverage report only"
@@ -922,6 +924,16 @@ fast-release:
 	@test -n "$(V)" || { echo "usage: make fast-release V=X.Y.Z"; exit 2; }
 	@bash scripts/release/fast-release.sh "$(V)" $(if $(GATE),--gate)
 
+# Each test this branch added or changed, about 20 times (quiet, CPUs busy, slowed down), C under
+# ASan + UBSan. See scripts/stress-new-tests.mjs and RELEASING.md "Stress gate".
+stress-new-tests:
+	@node scripts/stress-new-tests.mjs $(STRESS_ARGS)
+
+# After a release, against a real console. See scripts/release/console-smoke.sh.
+console-smoke:
+	@test -n "$(HOST)" || { echo "usage: make console-smoke HOST=<ip> [V=X.Y.Z]"; exit 2; }
+	@bash scripts/release/console-smoke.sh "$(HOST)" $(V)
+
 quality-hardware:
 	@npm run validate:hardware
 
@@ -999,6 +1011,18 @@ RUN_LIMITED = perl $(CURDIR)/scripts/run-limited.pl $(SELFTEST_LIMIT)
 # this at once do not overwrite each other's.
 SELFTEST_DIR := $(CURDIR)/$(PAYLOAD_DIR)/build/selftests
 
+# BearSSL built for the host, for the network sources daemon's self-tests (TLS fingerprints, Digest).
+BEARSSL_HOST_DIR := $(SELFTEST_DIR)/bearssl
+BEARSSL_HOST_LIB := $(BEARSSL_HOST_DIR)/libbearssl.a
+BEARSSL_HOST_SRCS := $(sort $(wildcard third_party/bearssl/src/*/*.c))
+BEARSSL_HOST_OBJS := $(patsubst third_party/bearssl/src/%.c,$(BEARSSL_HOST_DIR)/%.o,$(BEARSSL_HOST_SRCS))
+$(BEARSSL_HOST_DIR)/%.o: third_party/bearssl/src/%.c
+	@mkdir -p $(dir $@)
+	@cc -O2 -w -Ithird_party/bearssl/inc -Ithird_party/bearssl/src -c -o $@ $<
+$(BEARSSL_HOST_LIB): $(BEARSSL_HOST_OBJS)
+	@rm -f $@
+	@ar rcs $@ $^
+
 test-payload: payload
 	@echo "Validating payload binaries..."
 	@for elf in "$(PAYLOAD_ELF)" "$(INSTALLER_ELF)"; do \
@@ -1024,7 +1048,7 @@ test-payload: payload
 	@echo "Running the Download to PS5 HTTP client self-test and fuzz loop (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
-		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c
+		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c $(PAYLOAD_DIR)/src/http1.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
 	@echo "Running Stream & Install's USB relay self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
@@ -1032,6 +1056,18 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/stream_relay_selftest.c $(PAYLOAD_DIR)/src/stream_relay.c \
 		$(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/smb/smbd_json.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-stream-relay-selftest
+	@echo "Running Minion's library care self-test: trash, organize, leases (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
+		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/leases.c \
+		$(PAYLOAD_DIR)/src/path_policy.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
+		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."
@@ -1165,6 +1201,42 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
 	@echo "✓ share copies with and without the read-ahead free what they hold however they end"
+	@echo "Running FTP reply and listing parser self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-o $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest $(PAYLOAD_DIR)/tests/ftp_parse_selftest.c $(PAYLOAD_DIR)/smb/ftp_parse.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest
+	@echo "✓ MLSD, Unix and Windows listings from real servers, passive replies, FEAT and PWD read right; random lines are refused safely"
+	@$(MAKE) --no-print-directory $(BEARSSL_HOST_LIB)
+	@echo "Running TLS fingerprint and certificate-name self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
+	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-ftpfs-selftest $(PAYLOAD_DIR)/tests/ftpfs_selftest.c $(PAYLOAD_DIR)/smb/ftpfs.c \
+		$(PAYLOAD_DIR)/smb/ftp_parse.c $(PAYLOAD_DIR)/smb/nio.c $(PAYLOAD_DIR)/smb/smbd_path.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftpfs-selftest
+	@echo "Running HTTP/1.1 response reader self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-http1-selftest $(PAYLOAD_DIR)/tests/http1_selftest.c $(PAYLOAD_DIR)/src/http1.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http1-selftest
+	@echo "Running WebDAV listing (PROPFIND XML) self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -I$(PAYLOAD_DIR)/third_party/yxml \
+		-c -o $(SELFTEST_DIR)/yxml-asan.o $(PAYLOAD_DIR)/third_party/yxml/yxml.c
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-I$(PAYLOAD_DIR)/third_party/yxml -o $(SELFTEST_DIR)/ps5upload-dav-xml-selftest $(PAYLOAD_DIR)/tests/dav_xml_selftest.c \
+		$(PAYLOAD_DIR)/smb/dav_xml.c $(SELFTEST_DIR)/yxml-asan.o
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dav-xml-selftest
+	@echo "Running WebDAV Basic and Digest sign-in self-test and fuzz loop (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-o $(SELFTEST_DIR)/ps5upload-http-auth-selftest $(PAYLOAD_DIR)/tests/http_auth_selftest.c $(PAYLOAD_DIR)/smb/http_auth.c \
+		$(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-auth-selftest
+	@echo "✓ HTTP answers, WebDAV listings from real servers and Digest sign-in (RFC vectors) read right; random input is refused safely"
 	@echo "Running game library scan self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \
@@ -1172,6 +1244,14 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-library-selftest
 	@echo "✓ the library scan finds packages, folder dumps and images with their covers, stays inside its limits and never walks a dump"
+	@echo "Running stream install serve session self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest $(PAYLOAD_DIR)/tests/smbd_serve_selftest.c \
+		$(PAYLOAD_DIR)/smb/smbd_serve.c $(PAYLOAD_DIR)/smb/smbd_localfs.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/installer/jobs.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest
+	@echo "✓ a share's package is served to Sony's installer by range, tail first and head again, never cut short by a read that recovers, counted by exact coverage, and ends when done, stalled or unreadable"
 	@echo "Running disk image metadata self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-image-selftest $(PAYLOAD_DIR)/tests/smbd_image_selftest.c \
@@ -1183,7 +1263,10 @@ test-payload: payload
 		-I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-webui-smb-selftest $(PAYLOAD_DIR)/tests/webui_smb_selftest.c \
 		$(PAYLOAD_DIR)/src/webui_smb.c $(PAYLOAD_DIR)/src/smb_shares.c $(PAYLOAD_DIR)/smb/smbd_json.c \
-		$(PAYLOAD_DIR)/smb/smbd_path.c $(AVA1_C)/third_party/monocypher/monocypher.c
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(AVA1_C)/third_party/monocypher/monocypher.c \
+		$(PAYLOAD_DIR)/src/leases.c $(PAYLOAD_DIR)/src/lease_guard.c $(PAYLOAD_DIR)/src/library_manifest.c \
+		$(PAYLOAD_DIR)/src/console_events.c $(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c \
+		$(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-smb-selftest
 	@echo "✓ saved shares keep passwords out of the page and the file; copies obey the helper's path policy"
 	@echo "Running path policy self-test (host build)..."
@@ -1259,7 +1342,49 @@ test-payload: payload
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c \
 		tailnet/build/asan/libtailnet.a tailnet/build/asan/liblwip.a tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest
-	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
+	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, more ports (list, all, FTP helper), rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
+	@echo "Running lease table self-test (host build, ASan + UBSan: overlap, modes, TTL, fencing, aliases, waiting, the RPC gate)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-lease-selftest \
+		$(PAYLOAD_DIR)/tests/lease_selftest.c $(PAYLOAD_DIR)/src/leases.c $(PAYLOAD_DIR)/src/lease_guard.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-lease-selftest
+	@echo "✓ leases overlap both ways, modes follow the table, lapse, fence, alias the mesh locks, cap their waiters, and guard deletes and moves"
+	@echo "Running console journal self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-console-events-selftest \
+		$(PAYLOAD_DIR)/tests/console_events_selftest.c $(PAYLOAD_DIR)/src/console_events.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-events-selftest
+	@echo "✓ the journal resumes from since N, says gap on overrun or a new boot, filters, coalesces progress and caps its waiters"
+	@echo "Running shared library cache self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-library-manifest-selftest \
+		$(PAYLOAD_DIR)/tests/library_manifest_selftest.c $(PAYLOAD_DIR)/src/library_manifest.c $(PAYLOAD_DIR)/src/console_events.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-manifest-selftest
+	@echo "✓ one scan is everyone's: rev rises with new results and our own writes, not_modified, a stale share rescans once"
+	@echo "Running the SFTP client's SSH self-tests (host build, ASan + UBSan; BearSSL from the tailnet build above)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
+		-o $(SELFTEST_DIR)/ps5upload-ssh-selftest $(PAYLOAD_DIR)/tests/ssh_selftest.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_buf.c $(PAYLOAD_DIR)/smb/ssh/ssh_crypto.c $(PAYLOAD_DIR)/smb/ssh/ssh_kex.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/sftp_wire.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
+		-o $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest $(PAYLOAD_DIR)/tests/ssh_hostile_selftest.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_buf.c $(PAYLOAD_DIR)/smb/ssh/ssh_crypto.c $(PAYLOAD_DIR)/smb/ssh/ssh_kex.c \
+		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/ssh.c $(PAYLOAD_DIR)/smb/smbd_path.c \
+		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest
+	@echo "✓ SFTP: Ed25519/X25519 vectors, OpenSSH fingerprints, strict key exchange or AES-GCM only, no CBC/SHA-1/group1, both ciphers refuse a flipped bit, RSA and ed25519 keys sign; a hostile server (bad length, padding, tag, signature, downgrade, strict-kex break) is refused before any user data is sent; a cancel ends a wait at once"
 	@echo "Running console page tasks self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-tasks-selftest \

@@ -2,12 +2,12 @@
 // (LICENSES/playactor-ISC.txt).
 //! PS5 Remote Play registration key tables.
 //!
-//! Lifted verbatim from playactor (ISC licensed), which is why this file
+//! Copied verbatim from the ISC-licensed source named above, which is why this file
 //! is data and nothing else. They are fixed tables baked into Sony's
 //! Remote Play clients; the registration handshake indexes into them at
 //! an offset the console derives from the request padding.
 //!
-//! Only the PS5 tables are here. playactor also carries PS4 tables and
+//! Only the PS5 tables are here. The source also carries PS4 tables and
 //! two more pairs used for streaming session auth — we register and wake,
 //! we never open a stream, so those would be dead weight.
 
@@ -83,7 +83,7 @@ pub(crate) const PS5_AERO_KEY: [u8; 512] = [
 
 /// Auth key tables for the ctrl control-session handshake, PS5.
 ///
-/// From playactor (ISC): `AUTH_NONCE_KEYS` derives the "ambassador" from the
+/// `AUTH_NONCE_KEYS` derives the "ambassador" from the
 /// session nonce; `AUTH_SEED_KEYS` derives the "bright" key from the nonce
 /// and the RP-Key. Both are 0x70*0x20 bytes, indexed by a nonce byte. See
 /// `crate::rp_session` for how they are used.
@@ -554,10 +554,10 @@ mod tests {
     }
 
     /// These are data nobody can check by eye, and one wrong byte only shows on a console, as a
-    /// registration or session it refuses. The digests were compared with playactor's PS5 tables
-    /// (src/remoteplay/crypto/keys.ts) when this test was written.
+    /// registration or session it refuses. The digests were compared with the source's PS5 tables
+    /// when this test was written.
     #[test]
-    fn the_tables_are_byte_for_byte_playactors() {
+    fn the_tables_are_byte_for_byte_the_source() {
         assert_eq!(
             digest(&PS5_INIT_KEY),
             "53b11608360076562655967ca89d6bd5e9b8c05220644075bb49876c95cd3965"

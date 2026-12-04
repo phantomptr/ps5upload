@@ -136,6 +136,8 @@ export interface JoinStatus {
   hostUser: string | null;
   /** The host's game ended while they picked a user: most likely they picked the host's. */
   tookHost: boolean;
+  /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
+  padRefused: boolean;
   /** Viewers (13.0.8): what this guest is now, when the engine says (null: an older engine). */
   role: "player" | "viewer" | null;
   viewer: ViewerInfo | null;
@@ -531,6 +533,7 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         moveFirst: s.move_first === true,
         hostUser: typeof s.host_user === "string" && s.host_user ? s.host_user : null,
         tookHost: s.took_host === true,
+        padRefused: s.pad_refused === true,
         role: s.role === "viewer" || s.role === "player" ? s.role : null,
         viewer: s.role === "viewer" ? readViewer(s.viewer) : null,
       },

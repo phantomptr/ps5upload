@@ -134,6 +134,32 @@ pub fn parse_ds4_report(buf: &[u8], adapter: bool) -> Option<TouchReport> {
     })
 }
 
+/// How output reports reach the pad that sent this input report (one the touchpad parser took):
+/// a DualSense's Bluetooth full report (0x31) or anything else as USB, as before; a DualShock 4
+/// over USB (0x01, 64 bytes) or in its Bluetooth full report (0x11). A DualShock 4 in its
+/// Bluetooth short mode gets nothing: writing to it would switch it over, and the system's own
+/// controller support would stop reading its buttons.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub fn output_transport(
+    dualsense: bool,
+    buf: &[u8],
+) -> Option<crate::commands::pad_dualsense::Transport> {
+    use crate::commands::pad_dualsense::Transport;
+    let first = *buf.first()?;
+    if dualsense {
+        return Some(if first == 0x31 {
+            Transport::Bluetooth
+        } else {
+            Transport::Usb
+        });
+    }
+    match first {
+        0x01 if buf.len() == 64 => Some(Transport::Usb),
+        0x11 if buf.len() >= 78 => Some(Transport::Bluetooth),
+        _ => None,
+    }
+}
+
 /// The touchpad in an input report from the controller with this product id.
 pub fn parse_touch_report(product: u16, buf: &[u8]) -> Option<TouchReport> {
     if DS4_PIDS.contains(&product) {
@@ -653,7 +679,12 @@ pub(crate) mod reader {
             // The console's trigger effects, rumble and light bar, between two reads
             // (pad_dualsense.rs).
             if let Some(t) = transport {
-                if let Some(out) = pad_dualsense::take_report(t) {
+                let out = if dualsense {
+                    pad_dualsense::take_report(t)
+                } else {
+                    pad_dualsense::take_ds4_report(t)
+                };
+                if let Some(out) = out {
                     let wrote = dev.write(&out.report);
                     if out.triggers {
                         pad_dualsense::count_trigger_write(wrote.is_ok());
@@ -664,7 +695,10 @@ pub(crate) mod reader {
                     if out.light {
                         pad_dualsense::count_light_write(wrote.is_ok());
                     }
-                    pad_dualsense::set_output_ok(wrote.is_ok());
+                    // A DualShock 4 takes the light bar only: the page keeps playing its rumble.
+                    if dualsense {
+                        pad_dualsense::set_output_ok(wrote.is_ok());
+                    }
                     match wrote {
                         Ok(_) if write_failed => {
                             write_failed = false;
@@ -699,24 +733,24 @@ pub(crate) mod reader {
             let Some(r) = parse_touch_report(product, &buf[..n]) else {
                 continue;
             };
-            if dualsense {
-                let t = if buf[0] == 0x31 {
-                    Transport::Bluetooth
-                } else {
-                    Transport::Usb
-                };
+            if let Some(t) = output_transport(dualsense, &buf[..n]) {
                 if transport != Some(t) {
                     // Once per pad (and per change): how output reports reach it.
                     pad_dualsense::note(&format!(
-                        "[pad-touchpad] {} over {}: triggers, rumble and light bar are written to it",
+                        "[pad-touchpad] {} over {}: {} written to it",
                         pad_model(product),
                         if t == Transport::Bluetooth {
                             "Bluetooth"
                         } else {
                             "USB"
+                        },
+                        if dualsense {
+                            "triggers, rumble, light bar and player lights are"
+                        } else {
+                            "the light bar is"
                         }
                     ));
-                    if !write_failed {
+                    if dualsense && !write_failed {
                         pad_dualsense::set_output_ok(true);
                     }
                 }
@@ -754,7 +788,12 @@ pub(crate) mod reader {
         }
         pad_dualsense::set_output_ok(false);
         if end == ReadEnd::Stopped {
-            if let Some(report) = transport.and_then(pad_dualsense::take_reset) {
+            let reset = if dualsense {
+                transport.and_then(pad_dualsense::take_reset)
+            } else {
+                transport.and_then(pad_dualsense::take_ds4_reset)
+            };
+            if let Some(report) = reset {
                 let _ = dev.write(&report);
             }
         }
@@ -807,6 +846,26 @@ pub fn pad_touchpad_set(app: tauri::AppHandle, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_reports_go_to_a_dualshock4_only_on_usb_or_in_its_full_bluetooth_report() {
+        use crate::commands::pad_dualsense::Transport;
+        assert_eq!(output_transport(false, &[0x01; 64]), Some(Transport::Usb));
+        assert_eq!(
+            output_transport(false, &[0x11; 78]),
+            Some(Transport::Bluetooth)
+        );
+        // Bluetooth's short report, plain or padded by Windows: nothing is written.
+        assert_eq!(output_transport(false, &[0x01; 10]), None);
+        assert_eq!(output_transport(false, &[0x01; 78]), None);
+        assert_eq!(output_transport(false, &[]), None);
+        // A DualSense as before.
+        assert_eq!(
+            output_transport(true, &[0x31; 78]),
+            Some(Transport::Bluetooth)
+        );
+        assert_eq!(output_transport(true, &[0x01; 64]), Some(Transport::Usb));
+    }
 
     /// A finger's four bytes: up flag + id, then 12-bit x and y.
     fn finger(down: bool, id: u8, x: u16, y: u16) -> [u8; 4] {

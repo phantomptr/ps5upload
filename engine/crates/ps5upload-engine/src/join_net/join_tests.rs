@@ -1772,6 +1772,8 @@ async fn a_guest_that_could_not_connect_leaves_a_reason_and_no_address() {
     use crate::join_net::netcheck::{self, Tier};
     use crate::join_net::rtc::{self, Cmd};
     let _turn = PARTY_TESTS.lock().await;
+    // The last network check is the process's own: nothing else sets it while this reads it.
+    let _last = netcheck::LAST_TEST_LOCK.lock().await;
     let stun = fake_stun("203.0.113.5:40000".parse().unwrap()).await;
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
         stun: vec![stun.to_string()],
@@ -1840,23 +1842,26 @@ async fn a_guest_that_could_not_connect_leaves_a_reason_and_no_address() {
     );
 
     // The guest gives up (its page waits 15 s; the tests' line is shorter) and leaves the hub.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(rtc::GAVE_UP_AFTER + Duration::from_millis(300)).await;
     net.cmd
         .send(Cmd::Left {
             room: room.into(),
             gid: "g1".into(),
         })
         .unwrap();
-    let mut peer = serde_json::Value::Null;
-    for _ in 0..200 {
-        peer = crate::join_net::peers_json(room)
+    // Waits on the peer's state (the net task may be slow to get there), not on a fixed time.
+    let peer_now = |gid: &str| {
+        crate::join_net::peers_json(room)
             .into_iter()
-            .next()
-            .unwrap_or_default();
-        if peer["reason"].is_string() {
-            break;
-        }
+            .find(|p| p["gid"] == gid)
+            .unwrap_or_default()
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut peer = peer_now("g1");
+    // (The row reads its path and its reason one after the other: both, once ended.)
+    while !(peer["why"].is_string() && peer["path"] == "failed") && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(25)).await;
+        peer = peer_now("g1");
     }
     assert_eq!(peer["reason"], "both_strict", "{peer}");
     assert_eq!(peer["path"], "failed", "{peer}");
@@ -1886,11 +1891,13 @@ async fn a_guest_that_could_not_connect_leaves_a_reason_and_no_address() {
             gid: "g2".into(),
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let g2 = crate::join_net::peers_json(room)
-        .into_iter()
-        .find(|p| p["gid"] == "g2")
-        .unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut g2 = peer_now("g2");
+    while !(g2["why"] == "left" && g2["path"] == "failed") && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        g2 = peer_now("g2");
+    }
+    assert_eq!(g2["why"], "left", "{g2}");
     assert!(g2["reason"].is_null(), "{g2}");
 
     net.cmd.send(Cmd::RoomClose(room.into())).unwrap();

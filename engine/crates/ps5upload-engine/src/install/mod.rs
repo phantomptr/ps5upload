@@ -1960,6 +1960,59 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         return;
     }
 
+    // Cross-surface sync (payload/include/leases.h): this install holds the console's install
+    // slot, its title and the package it reads for as long as it runs, whoever started it (the
+    // app's queue, the engine queue, the API, MCP, a stream install). Minion, the other engines
+    // and every app see it ("Installing X · Desktop") and wait their turn; one holding it here
+    // is a Busy refusal naming who. An older helper keeps no leases: nothing changes there.
+    let _install_lease = {
+        let (m, keys) = (
+            mgmt.clone(),
+            ps5upload_core::leases::install_keys(
+                title_id.as_deref(),
+                match &req.source {
+                    Source::ConsolePath(p) => Some(p.as_str()),
+                    _ => None,
+                },
+            ),
+        );
+        let label = format!(
+            "Installing {}",
+            title_id
+                .clone()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| req.content_id.clone())
+        );
+        let owner = ps5upload_core::leases::Owner {
+            surface: "engine".into(),
+            client: format!("install:{job}"),
+            job: job.clone(),
+        };
+        match tokio::task::spawn_blocking(move || {
+            ps5upload_core::leases::HeldLease::take(&m, keys, owner, &label)
+        })
+        .await
+        {
+            Ok(Ok(Ok(held))) => Some(held),
+            Ok(Ok(Err(hit))) => {
+                state.jobs.update(&job, |s| {
+                    s.phase = Phase::Failed;
+                    s.verdict = Some(Verdict::Failed);
+                    s.reason = Some(FailReason::Busy);
+                    s.hint = Some(if hit.message.is_empty() {
+                        format!("{} is installing on this PS5", hit.device_name)
+                    } else {
+                        hit.message.clone()
+                    });
+                });
+                finalize(&state, &job, &req, started).await;
+                return;
+            }
+            // the table could not be asked: the installer daemon still serializes installs
+            _ => None,
+        }
+    };
+
     // deliver: for a stream source, create a serve-only pkg-host session and
     // get its URL by reusing the existing start handler internally.
     let app_ver_before = match (&title_id, &patch_ver) {

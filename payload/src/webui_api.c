@@ -32,6 +32,10 @@
 #include "ava1_op.h"
 #include "ava1_server.h"
 #include "ava1_wire.h"
+#include "console_events.h"
+#include "lease_runtime.h"
+#include "leases.h"
+#include "library_manifest.h"
 #include "config.h"
 #include "files_handoff.h"
 #include "files_prefs.h"
@@ -64,6 +68,7 @@
 #include "play_host.h"
 #include "mesh.h"
 #include "register.h"
+#include "webui_care.h"
 
 #define API_OUT_MAX (256u * 1024u)   /* an AVA1 reply's ceiling (the server's RPC_OUT_MAX) */
 #define API_LIST_JSON (64u * 1024u)  /* one fs.list page as JSON: entries past it page on */
@@ -76,6 +81,10 @@
 #define API_CAUSE_MAX 200u
 #define API_UPLOAD_ROOTS 8u           /* running uploads named in /api/jobs "uploading" */
 #define API_UPLOADS_JSON (API_UPLOAD_ROOTS * (6u * API_PATH + 3u) + 32u)
+
+/* The device the request this thread serves came from (host order; 0: the PS5 itself or a call from
+ * inside the helper, webui_api_call), for webui_api_remote_refused. */
+static __thread uint32_t g_peer;
 
 /* The console page's identity: the owner of the jobs it starts (constraints: fixed value). */
 static const uint8_t k_console_id[32] = "ps5upload-console-webui";
@@ -1165,6 +1174,41 @@ static int64_t job_elapsed(const uint8_t id[16], void *ctx) {
     return ctasks_elapsed_ms(id, (uint64_t)mono_ms());
 }
 
+/* Which paired device a job belongs to (#1073): the known devices' keys tried against the job's owner. */
+#define API_DEVICES_MAX 16
+typedef struct {
+    uint8_t keys[API_DEVICES_MAX][32];
+    char names[API_DEVICES_MAX][64];
+    int n;
+} devices_t;
+
+static const char *job_device(const uint8_t id[16], void *ctx) {
+    const devices_t *d = ctx;
+    int i;
+    if (!d) return NULL;
+    for (i = 0; i < d->n; i++)
+        if (ava1_jobs_owner_is(id, d->keys[i])) return d->names[i];
+    return NULL;
+}
+
+/* ,"install_lock":{"by_name","label"} when an app holds the console's install lock: the page shows
+ * "Installing X · Desktop" (an install it did not start). Appended inside the closing brace. */
+static void add_install_lock(char *json, size_t cap) {
+    char who[64], label[128];
+    int console = 0;
+    size_t len = strlen(json), at;
+    if (!len || json[len - 1] != '}' || !mesh_lock_holder("install", who, sizeof who, label, sizeof label, &console) ||
+        console)
+        return;
+    at = len - 1;
+    if (cap - at < 64 + 6 * (sizeof who + sizeof label)) return;
+    at += (size_t)snprintf(json + at, cap - at, ",\"install_lock\":{\"by_name\":\"");
+    at += webui_json_escape(json + at, cap - at, who, strlen(who));
+    at += (size_t)snprintf(json + at, cap - at, "\",\"label\":\"");
+    at += webui_json_escape(json + at, cap - at, label, strlen(label));
+    snprintf(json + at, cap - at, "\"}}");
+}
+
 /* "uploading": the destinations of running uploads (a PC's), for the Files badge. Left out when
  * the list cannot be read (the jobs answer stands on its own). */
 static void add_uploads(char *json, size_t cap) {
@@ -1197,7 +1241,13 @@ static void r_jobs(const char *b, size_t n, uint8_t *out, int fd) {
         send_error(fd, 500, "out_of_memory", 13);
         return;
     }
-    if (webui_jobs_to_json(out, ol, is_mine, job_elapsed, NULL, json, API_JOBS_JSON) < 0) {
+    {
+        devices_t *dev = calloc(1, sizeof *dev);
+        if (dev) dev->n = mesh_device_names(dev->keys, dev->names, API_DEVICES_MAX);
+        st = webui_jobs_to_json_dev(out, ol, is_mine, job_elapsed, job_device, dev, json, API_JOBS_JSON);
+        free(dev);
+    }
+    if (st < 0) {
         send_error(fd, 500, "bad_jobs_reply", 14);
     } else {
         /* The page has now seen how its finished jobs ended: release them (after a short grace, so
@@ -1205,6 +1255,7 @@ static void r_jobs(const char *b, size_t n, uint8_t *out, int fd) {
          * every owner shares for the full park age. A paired PC's jobs are left alone. */
         ava1_jobs_release_seen(k_console_id);
         add_uploads(json, API_JOBS_JSON + API_UPLOADS_JSON);
+        add_install_lock(json, API_JOBS_JSON + API_UPLOADS_JSON);
         send_json(fd, 200, json, strlen(json));
     }
     free(json);
@@ -1243,7 +1294,9 @@ int webui_console_tasks(char *out, size_t cap) {
     if (ava1_jobs_list_all(k_console_id, res, API_OUT_MAX, &ol) == AVA1_STATUS_OK)
         (void)ctasks_observe(res, ol, (uint64_t)mono_ms());
     free(res);
-    pos = (size_t)snprintf(out, cap, "{\"ok\":true,\"now\":%lld,\"tasks\":[", (long long)time(NULL));
+    /* titles_rev (#1073): moves when the page installs, uninstalls or registers a title */
+    pos = (size_t)snprintf(out, cap, "{\"ok\":true,\"now\":%lld,\"titles_rev\":%llu,\"tasks\":[", (long long)time(NULL),
+                           (unsigned long long)ctasks_titles_rev());
     if (pos >= cap) return snprintf(out, cap, "{\"ok\":false,\"err\":\"too_long\"}");
     k = ctasks_json(out + pos, cap - pos, (uint64_t)mono_ms());
     if (k < 0) return snprintf(out, cap, "{\"ok\":false,\"err\":\"too_long\"}");
@@ -1423,7 +1476,7 @@ static void r_pkg_icon(const char *b, size_t n, uint8_t *out, int fd) {
  * job. remove_after (the Library's copy of a package from a share, in WEBUI_PKG_STAGE_DIR) has the
  * job remove the package like its own staging copy. */
 static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
-    char path[API_PATH], tail[48];
+    char path[API_PATH], tail[48], who[64];
     const char *cause = "internal";
     int replace = 0, remove_after = 0, st;
     if (need_path(fd, b, n, "path", path, sizeof path) != 0) return;
@@ -1435,9 +1488,19 @@ static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_remove_after");
         return;
     }
-    st = webui_pkg_install_check(path, replace, &cause);
+    st = webui_pkg_install_check(path, replace, &cause, who, sizeof who);
     if (st != 200) {
-        send_error(fd, st, cause, strlen(cause));
+        if (who[0]) {
+            /* {"error":"pkg_install_busy_by","detail":"<device>"}: the queue names who installs */
+            char body[256];
+            size_t at = (size_t)snprintf(body, sizeof body, "{\"error\":\"%s\",\"detail\":\"", cause);
+            at += webui_json_escape(body + at, sizeof body - at - 3, who, strlen(who));
+            if (at + 3 > sizeof body) at = sizeof body - 3;
+            memcpy(body + at, "\"}", 3);
+            send_json(fd, st, body, at + 2);
+        } else {
+            send_error(fd, st, cause, strlen(cause));
+        }
         return;
     }
     snprintf(tail, sizeof tail, "%s%s", replace ? ",\"replace\":true" : "", remove_after ? ",\"remove_after\":1" : "");
@@ -1787,6 +1850,87 @@ static void r_apps_launch(const char *b, size_t n, uint8_t *out, int fd) {
  * still_present:true when Sony accepted but its folders are still there (a big game takes minutes:
  * the page keeps checking), an error ("uninstall_refused:0x..", "uninstall_unavailable") otherwise.
  * Refused (409 game_running) while that game runs. */
+/* ---- cross-surface sync (leases.h, console_events.h, library_manifest.h) ---- */
+
+/* {} -> {"ok","rev","leases":[L...]}: who uses what on this console (the page's "in use" badges). */
+static void r_leases(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(LEASE_REPLY_MAX);
+    int k;
+    (void)b;
+    (void)n;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = lease_runtime_list_json(json, LEASE_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
+/* {"keys":[{key,mode}],"client"} -> {"ok","free","warn"|"conflict"}: whether a page action may
+ * start now (the page asks before a delete, a move or an install, to say who is in the way). */
+static void r_leases_check(const char *b, size_t n, uint8_t *out, int fd) {
+    char *body, *json;
+    int k;
+    (void)out;
+    if (n < 2 || b[0] != '{') {
+        send_bad(fd, "bad_request");
+        return;
+    }
+    body = malloc(n + 32);
+    json = malloc(8192);
+    if (!body || !json) {
+        free(body);
+        free(json);
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = snprintf(body, n + 32, "{\"op\":\"check\",%.*s", (int)(n - 1), b + 1);
+    k = leases_call(LEASE_DEVICE_CONSOLE, body, (size_t)k, json, 8192);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(body);
+    free(json);
+}
+
+/* {"since","boot","wait_ms" <= 15000,"kinds"} -> the journal (console_events.h). Holds its
+ * worker while it waits: counted as a transfer (api_long_for). */
+static void r_events(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(CEV_REPLY_MAX);
+    uint64_t since = 0, boot = 0, wait = 0;
+    int k;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    (void)webui_json_u64(b, n, "since", &since);
+    (void)webui_json_u64(b, n, "boot", &boot);
+    (void)webui_json_u64(b, n, "wait_ms", &wait);
+    if (wait > 15000) wait = 15000;
+    k = cev_since(since, boot, (uint32_t)wait, NULL, 0, json, CEV_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
+/* {"op":"list"|"get"|"rescan","source","if_rev","refresh"}: the shared library cache. */
+static void r_library_sources(const char *b, size_t n, uint8_t *out, int fd) {
+    char *json = malloc(LIBMAN_REPLY_MAX);
+    int k;
+    (void)out;
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    k = libman_call(LEASE_CONSOLE_NAME, n ? b : "{\"op\":\"list\"}", n ? n : 13, json, LIBMAN_REPLY_MAX);
+    if (k < 0) send_error(fd, 500, "too_long", 8);
+    else send_json(fd, 200, json, (size_t)k);
+    free(json);
+}
+
 static void r_apps_uninstall(const char *b, size_t n, uint8_t *out, int fd) {
     char tid[32], req[96];
     const uint8_t *t;
@@ -1803,6 +1947,7 @@ static void r_apps_uninstall(const char *b, size_t n, uint8_t *out, int fd) {
     k = snprintf(req, sizeof req, reg_only ? "{\"title_id\":\"%s\",\"registration_only\":true}" : "{\"title_id\":\"%s\"}",
                  tid);
     st = call_text(AVA1_METHOD_APP_UNREGISTER, req, (size_t)k, out, &ol, &t, &tl);
+    if (st == AVA1_STATUS_OK) ctasks_titles_changed(); /* the apps read their installed list again */
     send_text_reply(fd, st, out, ol, t, tl);
 }
 
@@ -1829,6 +1974,7 @@ static void r_apps_register(const char *b, size_t n, uint8_t *out, int fd) {
     }
     memcpy(req + k, "\"}", 3);
     st = call_text(AVA1_METHOD_APP_REGISTER, req, k + 2, out, &ol, &t, &tl);
+    if (st == AVA1_STATUS_OK) ctasks_titles_changed();
     free(req);
     send_text_reply(fd, st, out, ol, t, tl);
 }
@@ -2328,6 +2474,36 @@ static void r_volumes_unmount(const char *b, size_t n, uint8_t *out, int fd) {
     else send_json(fd, 200, "{}", 2);
 }
 
+/* FS_MOUNT {"image_path","mount_point","read_only":0|1} (fs_ops.rs fs_mount): Minion's "Mount" on a game
+ * page (R4), with the same volume / folder choice as the app's Mount dialog. {"image","mount_point",
+ * "read_only":bool} -> the helper's MountResult ({"mount_point","dev_node","fstype","source_image",
+ * "read_only","layout_valid",...}). The helper checks both paths itself (is_path_allowed). */
+static void r_fs_mount(const char *b, size_t n, uint8_t *out, int fd) {
+    char img[API_PATH], mp[API_PATH], *req;
+    const uint8_t *t;
+    size_t ol, tl, at = 0, cap = 6 * 2 * API_PATH + 96;
+    int ro = 0, st;
+    if (need_path(fd, b, n, "image", img, sizeof img) != 0) return;
+    if (need_path(fd, b, n, "mount_point", mp, sizeof mp) != 0) return;
+    if (webui_json_bool(b, n, "read_only", &ro) < 0) {
+        send_bad(fd, "bad_read_only");
+        return;
+    }
+    req = malloc(cap);
+    if (!req) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    put_fmt(req, cap, &at, "{");
+    put_str(req, cap, &at, "image_path", img);
+    put_fmt(req, cap, &at, ",");
+    put_str(req, cap, &at, "mount_point", mp);
+    put_fmt(req, cap, &at, ",\"read_only\":%d}", ro ? 1 : 0);
+    st = call_text(AVA1_METHOD_FS_MOUNT, req, at, out, &ol, &t, &tl);
+    free(req);
+    send_text_reply(fd, st, out, ol, t, tl);
+}
+
 /* ---- the fan (Fan page): read and set it the way the desktop does ---- */
 
 #define API_FAN_JSON 512u /* webui_fan_status_json's object is under 300 bytes */
@@ -2520,6 +2696,58 @@ static int g_saved = 0;
  * threads ran in. */
 static pthread_mutex_t g_rebind_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* Library care's unmount of a disk image, already under its lease (webui_care.c): webui_image_unmount_refusal
+ * against FS_VOLUMES and the running game (a failed focus read counts as running), then FS_UNMOUNT. */
+void webui_api_unmount_image(const char *path, uint8_t *out, int fd) {
+    char req[API_PATH * 2 + 32], title[16];
+    const uint8_t *t;
+    size_t ol, tl, at = 0;
+    uint32_t app_id = 0;
+    char *vols;
+    const char *why;
+    int st, running;
+    st = call_text(AVA1_METHOD_FS_VOLUMES, NULL, 0, out, &ol, &t, &tl);
+    if (st != AVA1_STATUS_OK) {
+        send_status_error(fd, st, out, ol);
+        return;
+    }
+    vols = malloc(tl + 1);
+    if (!vols) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    memcpy(vols, t, tl);
+    vols[tl] = '\0';
+    running = call_text(AVA1_METHOD_PROC_FOCUS, NULL, 0, out, &ol, &t, &tl) != AVA1_STATUS_OK ||
+              webui_focus_running((const char *)t, tl, title, sizeof title, &app_id) != 0;
+    why = webui_image_unmount_refusal(path, vols, strlen(vols), running);
+    free(vols);
+    if (why) {
+        send_error(fd, strcmp(why, "game_running") == 0 ? 409 : 403, why, strlen(why));
+        return;
+    }
+    put_fmt(req, sizeof req, &at, "{");
+    put_str(req, sizeof req, &at, "mount_point", path);
+    put_fmt(req, sizeof req, &at, "}");
+    if (at + 1 >= sizeof req) {
+        send_bad(fd, "bad_path");
+        return;
+    }
+    st = call_text(AVA1_METHOD_FS_UNMOUNT, req, at, out, &ol, &t, &tl);
+    if (st != AVA1_STATUS_OK) send_status_error(fd, st, out, ol);
+    else send_json(fd, 200, "{}", 2);
+}
+
+int webui_api_remote_refused(void) {
+    uint32_t peer = g_peer;
+    int lan;
+    if (!peer || (peer >> 24) == 127u) return 0;
+    pthread_mutex_lock(&g_set_mu);
+    lan = g_set.lan;
+    pthread_mutex_unlock(&g_set_mu);
+    return !lan;
+}
+
 static void tz_setting(int *set, int *min) {
     pthread_mutex_lock(&g_set_mu);
     *set = g_set.tz_set;
@@ -2623,7 +2851,10 @@ static void spawn_lan_apply(void) {
 /* The downloads (GET /dl/<ticket>/<name>, serve_download): with the streamed uploads these are the
  * transfers the server runs on at most all but one worker (webui_cfg_t.long_for). */
 static int api_long_for(const webui_req_t *r) {
-    return strcmp(r->method, "GET") == 0 && strncmp(r->path, "/dl/", 4) == 0;
+    /* /api/events waits for news (console_events.h): it counts as a transfer, so a short request
+     * always finds a worker; past the limit the page gets 503 and polls instead. */
+    return (strcmp(r->method, "GET") == 0 && strncmp(r->path, "/dl/", 4) == 0) ||
+           (strcmp(r->method, "POST") == 0 && strcmp(r->path, "/api/events") == 0);
 }
 
 /* Starts the :9180 server with the saved LAN setting (main.c at helper start, and turning Minion
@@ -2632,6 +2863,7 @@ int webui_api_server_start(void) {
     webui_cfg_t wc;
     int lan;
     if (webui_running()) return 0;
+    webui_care_start(); /* what has been in a trash 7 days goes */
     pthread_mutex_lock(&g_set_mu);
     lan = g_set.lan;
     pthread_mutex_unlock(&g_set_mu);
@@ -3885,6 +4117,7 @@ static const struct {
     { "/api/volumes", r_volumes },
     { "/api/volumes/eject", r_volumes_eject },
     { "/api/volumes/unmount", r_volumes_unmount },
+    { "/api/fs/mount", r_fs_mount },
     { "/api/fan", r_fan },
     { "/api/fan/set", r_fan_set },
     { "/api/files/prefs", r_files_prefs },
@@ -3969,11 +4202,30 @@ static const struct {
     { "/api/play-app/install", r_play_app_install },
     { "/api/play-app/open", r_play_app_open },
     { "/api/room", r_room },
+    { "/api/leases", r_leases },
+    { "/api/leases/check", r_leases_check },
+    { "/api/events", r_events },
+    { "/api/library/sources", r_library_sources },
     { "/api/cleanup/scan", r_cleanup_scan },
     { "/api/cleanup/status", r_cleanup_status },
     { "/api/cleanup/apply", r_cleanup_apply },
     { "/api/cleanup/apply_status", r_cleanup_apply_status },
     { "/api/cleanup/cancel", r_cleanup_cancel },
+    { "/api/care/trash", webui_care_trash },
+    { "/api/care/trash/list", webui_care_trash_list },
+    { "/api/care/trash/restore", webui_care_trash_restore },
+    { "/api/care/trash/empty", webui_care_trash_empty },
+    { "/api/care/delete", webui_care_delete },
+    { "/api/care/organize/preview", webui_care_organize_preview },
+    { "/api/care/organize/apply", webui_care_organize_apply },
+    { "/api/care/organize/undo", webui_care_organize_undo },
+    { "/api/care/organize/status", webui_care_organize_status },
+    { "/api/care/organize/last", webui_care_organize_last },
+    { "/api/care/check/start", webui_care_check_start },
+    { "/api/care/check/status", webui_care_check_status },
+    { "/api/care/check/cancel", webui_care_check_cancel },
+    { "/api/care/unmount", webui_care_unmount },
+    { "/api/care/leases", webui_care_leases },
 };
 
 /* The page's own headers: same-origin fetches plus the two GitHub hosts the cheat finder reads
@@ -4181,6 +4433,7 @@ int webui_api_route(const webui_req_t *r, const uint8_t *body, size_t body_len, 
     }
     /* Every call acts as the console page, never as whichever device this thread served last. */
     ava1_server_set_rpc_peer(k_console_id);
+    g_peer = r->peer;
     out = malloc(API_OUT_MAX);
     if (!out) {
         ava1_server_local_rpc_leave();
@@ -4192,6 +4445,7 @@ int webui_api_route(const webui_req_t *r, const uint8_t *body, size_t body_len, 
     else
         k_routes[i].fn((const char *)body, body_len, out, fd);
     free(out);
+    g_peer = 0;
     ava1_server_local_rpc_leave();
     return 0;
 }

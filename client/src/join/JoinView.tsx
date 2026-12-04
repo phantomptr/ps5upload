@@ -30,6 +30,7 @@ import { OpenOnWifi } from "./OpenOnWifi";
 import type { NetPath } from "./netPath";
 import { tierLabel, tierOfMs, toneOfTier } from "./routeTier";
 import { clock } from "../lib/clockText";
+import { ROOM_STRIP_W } from "./roomStrip";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -947,7 +948,9 @@ export function JoinView({
   // Seated in the profile the host chose: nothing to pick on the TV.
   const playsAs = status?.playsAs ?? null;
   // Picking a user on the TV: never the host's own (it ends their game).
-  const warn = !viewer && !onSeat && !playsAs ? pickWarning(tr, status, host) : null;
+  // The PS5 keeps refusing their controller (#1079): never "ready", and nothing to pick.
+  const padRefused = !viewer && !!status?.padRefused;
+  const warn = !viewer && !onSeat && !playsAs && !padRefused ? pickWarning(tr, status, host) : null;
   // The page's own PS button: players only (a viewer sends nothing), and not once the host took PS
   // from them (they keep it while they pick a user on the TV, which needs it).
   const canPs = !viewer && !reconnecting && !(status?.blockSystem && status.state === "playing");
@@ -970,17 +973,19 @@ export function JoinView({
         </span>
       ) : (
         <span
-          className="flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 font-medium"
+          className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 font-medium"
           data-testid="join-player"
         >
-          <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: `rgb(${light[0]},${light[1]},${light[2]})` }} />
-          {inApp && (
-            <span className="text-white/80">
-              {tr("join_playing_at", { host }, `Playing at ${host}'s`)}
-              {" · "}
-            </span>
-          )}
-          {tr("join_you_are", { n: player }, `You are Player ${player}`)}
+          <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: `rgb(${light[0]},${light[1]},${light[2]})` }} />
+          <span className="min-w-0 truncate">
+            {inApp && (
+              <span className="text-white/80">
+                {tr("join_playing_at", { host }, `Playing at ${host}'s`)}
+                {" · "}
+              </span>
+            )}
+            {tr("join_you_are", { n: player }, `You are Player ${player}`)}
+          </span>
         </span>
       )}
       {delay != null && (
@@ -1015,7 +1020,7 @@ export function JoinView({
           {tr("join_seat_tv_asks", { host }, `${host} chose a profile for you, but it couldn't be used. The TV will ask who you are.`)}
         </span>
       )}
-      {picking && !viewer && !onSeat && (
+      {picking && !viewer && !onSeat && !padRefused && (
         <span className="rounded-full bg-white/90 px-2.5 py-1 font-medium text-black" data-testid="join-picking">
           {tr("join_picking", undefined, "Press PS, then pick Quick Play on the TV")}
         </span>
@@ -1023,6 +1028,15 @@ export function JoinView({
       {warn && (
         <span className="rounded-full bg-amber-300 px-2.5 py-1 font-medium text-black" data-testid="join-not-host-user">
           {warn}
+        </span>
+      )}
+      {padRefused && (
+        <span className="rounded-2xl bg-amber-300 px-2.5 py-1 font-medium text-black" role="alert" data-testid="join-pad-refused">
+          {tr(
+            "join_pad_refused",
+            { host },
+            `${host}'s PS5 isn't taking your controller: nothing you press reaches the TV. Older PS5 firmware may not support extra controllers.`,
+          )}
         </span>
       )}
     </>
@@ -1193,6 +1207,7 @@ export function JoinView({
         onPointerCancel={endHold}
         onPointerLeave={endHold}
         data-testid="join-stage-view"
+        data-room-strip-host=""
         data-role={viewer ? "viewer" : "player"}
       >
         <div ref={screen} className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center" aria-hidden />
@@ -1206,7 +1221,7 @@ export function JoinView({
             style={{
               color: TONE_COLOR[tone],
               top: "max(0.5rem, env(safe-area-inset-top))",
-              right: "max(0.5rem, env(safe-area-inset-right))",
+              right: `calc(max(0.5rem, env(safe-area-inset-right)) + var(${ROOM_STRIP_W}, 0px))`,
             }}
             data-testid="join-delay-corner"
           >
@@ -1226,7 +1241,8 @@ export function JoinView({
           </div>
         ) : below ? null : (
           <div
-            className={`absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-3 pb-5 pt-[max(8px,env(safe-area-inset-top))] text-xs transition-opacity duration-300 ${fade}`}
+            className={`absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 bg-gradient-to-b from-black/70 to-transparent ps-3 pb-5 pt-[max(8px,env(safe-area-inset-top))] text-xs transition-opacity duration-300 ${fade}`}
+            style={{ paddingInlineEnd: `calc(0.75rem + var(${ROOM_STRIP_W}, 0px))` }}
             {...barProps}
           >
             {info}
@@ -1308,7 +1324,9 @@ export function JoinView({
             data-testid="join-pad"
           >
             <Gamepad2 size={14} style={{ color: pad.pressed ? `rgb(${light[0]},${light[1]},${light[2]})` : undefined }} />
-            {pad.ready
+            {padRefused && pad.ready
+              ? <span data-testid="join-pad-not-taken">{tr("join_pad_not_taken", undefined, "Connected here, but the PS5 isn't taking it")}</span>
+              : pad.ready
               ? (
                 <span className="flex flex-col items-start gap-1">
                   <span>{tr("join_pad_ready", undefined, "Your controller is ready")}</span>

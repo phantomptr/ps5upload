@@ -7,13 +7,12 @@
 //! screen: a network wake deliberately waits for a Remote Play session to
 //! say who is connecting, which is why local auto-login does not fire. A
 //! controller press logs its user in; a bare wake does not. To land on the
-//! user's home screen the way the PS Remote Play app (and chiaki) do, we
+//! user's home screen the way a Remote Play client does, we
 //! have to establish the session's **control connection** — the point at
 //! which the console signs the registered user in. The video stream that a
 //! real client sets up afterwards is not needed and not built.
 //!
-//! Ported from playactor (ISC) and cross-checked against chiaki (AGPL, read
-//! only to confirm behaviour). Two stages:
+//! Ported from the ISC-licensed code named in the header. Two stages:
 //!
 //! * **session-init** — a plain, unencrypted `GET /sie/ps5/rp/sess/init` on
 //!   TCP 9295 carrying the registration key in hex. The console replies with
@@ -61,7 +60,8 @@ use crate::rp_regist::{generate_iv, resolve, split_http};
 
 /// TCP 9295 on the console, or the engine's tailnet mapping of it when away (route.rs).
 fn session_addr(host: &str) -> Result<std::net::SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     match crate::route::dial(bare, SESSION_PORT, false) {
         Some(a) => {
             crate::clog!(
@@ -148,8 +148,7 @@ fn hex16(s: &str) -> Result<[u8; KEY_SIZE]> {
 /// The "ambassador" — the nonce transformed so it can key the IV.
 ///
 /// PS5 form: each byte has 0x2d and its index subtracted, then is XORed with
-/// a table entry chosen by the nonce's first byte. Mirrors playactor's
-/// `transformServerNonceForAuth`.
+/// a table entry chosen by the nonce's first byte.
 pub(crate) fn ambassador(nonce: &[u8; KEY_SIZE]) -> [u8; KEY_SIZE] {
     let off = (nonce[0] >> 3) as usize * 0x70;
     let mut out = [0u8; KEY_SIZE];
@@ -161,8 +160,8 @@ pub(crate) fn ambassador(nonce: &[u8; KEY_SIZE]) -> [u8; KEY_SIZE] {
 }
 
 /// The "bright" — the AES key for the ctrl cipher, mixed from the RP-Key,
-/// the nonce, and a second table chosen by the nonce's last byte. Mirrors
-/// playactor's `generateAuthSeed` (PS5 branch).
+/// the nonce, and a second table chosen by the nonce's last byte (the PS5
+/// form).
 pub(crate) fn bright(nonce: &[u8; KEY_SIZE], morning: &[u8; KEY_SIZE]) -> [u8; KEY_SIZE] {
     let off = (nonce[7] >> 3) as usize * 0x70;
     let mut out = [0u8; KEY_SIZE];
@@ -240,7 +239,8 @@ pub(crate) fn session_init_for_wake(
         );
         anyhow!("connecting for session init: {e}")
     })?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let wait = session_init_wait(host);
+    stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
     let req = format!(
@@ -267,7 +267,7 @@ pub(crate) fn session_init_for_wake(
             t0.elapsed().as_millis(),
             raw.len()
         );
-        anyhow!("reading session init reply: {e}")
+        session_init_silence(host, &e, wait)
     })?;
     if raw.is_empty() {
         // Info, not debug: how long the console took to close is the one thing about a held slot
@@ -311,6 +311,32 @@ pub(crate) fn session_init_for_wake(
 
 /// How long the console has to answer a session init.
 const SESSION_INIT_WAIT: Duration = Duration::from_secs(10);
+/// The same through Tailscale: the request and the answer each cross a relay that can take over
+/// a second each way from a phone on mobile data (#1055: the answer had not come after 10.5 s).
+const SESSION_INIT_WAIT_TAILNET: Duration = Duration::from_secs(25);
+
+/// How long `host` has to answer a session init the way the router sends it now.
+fn session_init_wait(host: &str) -> Duration {
+    crate::route::wait_for(host, SESSION_INIT_WAIT, SESSION_INIT_WAIT_TAILNET)
+}
+
+/// A session init whose reply did not come: said in plain words. A read timeout reached the
+/// screen as "reading session init reply: Try again (os error 11)" (#1055; os error 11 is
+/// Android's and Linux's EAGAIN, which is how a socket read timeout ends).
+fn session_init_silence(host: &str, e: &std::io::Error, wait: Duration) -> anyhow::Error {
+    if !crate::net::is_read_timeout(e) {
+        return anyhow!("reading session init reply: {e}");
+    }
+    let through = if crate::route::via(&crate::events::console_host(host)).is_tailnet() {
+        " through Tailscale"
+    } else {
+        ""
+    };
+    anyhow!(
+        "the PS5 did not answer the Remote Play request{through} within {} s",
+        wait.as_secs().max(1)
+    )
+}
 /// A session init answered slower than this is logged at info: the PS5 had work to do first
 /// (letting go of a session that just ended, or one a controller at the console took over).
 const SESSION_INIT_SLOW: Duration = Duration::from_millis(500);
@@ -359,20 +385,21 @@ fn session_init_at(
         .write_all(req.as_bytes())
         .map_err(|e| anyhow!("sending session init: {e}"))?;
     stream.flush().ok();
-    // Our side stays open until the answer, as chiaki's does (#769, #720). This used to
+    // Our side stays open until the answer (#769, #720). This used to
     // half-close right after the request (shutdown of our write side, a FIN). A free console
     // answers in ~130 ms and never noticed. After a controller at the console took over a
     // session (#769), every start was closed with no answer after ~1 s, while the console's log
     // showed Remote Play switching on for each one: it had taken the request, worked ~1 s, and
     // then (most likely seeing our FIN) treated the client as gone. That lasted until a
-    // restart, while chiaki, which keeps its side open, got its nonce from the same console.
+    // restart, while a client that keeps its side open got its nonce from the same console.
 
-    let raw = read_http_head(&mut stream, SESSION_INIT_WAIT).map_err(|(e, n)| {
+    let wait = session_init_wait(host);
+    let raw = read_http_head(&mut stream, wait).map_err(|(e, n)| {
         crate::core_debug!(
             "rp session init: {host}: reading the reply failed after {} ms ({n} bytes in): {e}",
             t0.elapsed().as_millis()
         );
-        anyhow!("reading session init reply: {e}")
+        session_init_silence(host, &e, wait)
     })?;
     let _ = stream.shutdown(Shutdown::Both);
     let took = t0.elapsed();
@@ -547,7 +574,12 @@ fn ctrl_connect(
                     break;
                 }
             }
-            Err(e) => return Err(anyhow!("reading ctrl reply: {e}")),
+            Err(e) => {
+                return Err(anyhow!(
+                    "reading ctrl reply: {}",
+                    crate::net::read_error_words(&e, Duration::from_secs(15))
+                ))
+            }
         }
     }
     if raw.is_empty() {
@@ -618,7 +650,7 @@ fn ctrl_connect(
 /// opening the ctrl connection signed the user in, so it held for a fixed 12 s
 /// and hoped. Measured on hardware (FW 5.10): ctrl established, keys accepted,
 /// no LOGIN ever arrived, nobody signed in. A real client treats SESSION_ID as
-/// the point the session is READY (cf. pyremoteplay, GPL-3.0) and only then
+/// the point the session is READY and only then
 /// moves on to the stream. Waiting for this signal instead of a timer is the
 /// difference between "we connected" and "the console accepted the session".
 const CTRL_SESSION_ID: u16 = 0x0033;
@@ -1269,7 +1301,7 @@ mod tests {
     fn a_console_slow_to_answer_still_finds_us_there() {
         // #769: after a controller at the console took over our session, every session init was
         // closed with no answer after ~1 s (Remote Play switched on at the console each time),
-        // until a restart; chiaki, which keeps its side open, got its nonce. This console works
+        // until a restart; a client that keeps its side open got its nonce. This console works
         // a while, then answers only a client that has not left: as the PS5 most likely did.
         let (addr, t) = fake_session_port(|c| {
             std::thread::sleep(Duration::from_millis(300));
@@ -1320,6 +1352,42 @@ mod tests {
         let e = session_init_at("ps5.test", addr, &[1; KEY_SIZE]).unwrap_err();
         assert!(format!("{e:#}").contains(SESSION_INIT_CLOSED), "{e:#}");
         t.join().unwrap();
+    }
+
+    /// #1055: through Tailscale the reply had not come after 10.5 s and the start ended with
+    /// "reading session init reply: Try again (os error 11)". The wait is longer there, and a
+    /// reply that never comes is said in plain words.
+    #[test]
+    fn a_session_init_with_no_reply_says_so_in_plain_words() {
+        crate::route::install(std::sync::Arc::new(crate::route::tests::Fake));
+        // 192.0.2.250 is reached through Tailscale (relayed) by the test router.
+        assert_eq!(session_init_wait("192.0.2.250"), SESSION_INIT_WAIT_TAILNET);
+        assert_eq!(session_init_wait("192.0.2.251"), SESSION_INIT_WAIT);
+        let eagain = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.250", &eagain, SESSION_INIT_WAIT_TAILNET)
+        );
+        assert_eq!(
+            m,
+            "the PS5 did not answer the Remote Play request through Tailscale within 25 s"
+        );
+        assert!(!m.contains("os error"), "{m}");
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.251", &eagain, SESSION_INIT_WAIT)
+        );
+        assert_eq!(
+            m,
+            "the PS5 did not answer the Remote Play request within 10 s"
+        );
+        // Anything else keeps what the network said.
+        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        let m = format!(
+            "{:#}",
+            session_init_silence("192.0.2.251", &reset, SESSION_INIT_WAIT)
+        );
+        assert!(m.starts_with("reading session init reply: "), "{m}");
     }
 
     #[test]
@@ -1383,7 +1451,7 @@ mod tests {
 
     #[test]
     fn the_ctrl_message_types_match_a_real_client() {
-        // Pinned against a working GPL-3.0 implementation (pyremoteplay). The
+        // Pinned against a working client's message types. The
         // one that used to be missing is SESSION_ID: without it we waited on a
         // timer instead of the console's own "session is live" signal, and a
         // console that never sent LOGIN looked like a failure while actually

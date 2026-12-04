@@ -27,7 +27,8 @@ License texts kept next to the code:
 | `third_party/sevenz-rust2/LICENSE` | Apache-2.0 |
 | `third_party/unrar/LICENSE-MIT`, `LICENSE-APACHE` | MIT or Apache-2.0 (the Rust wrapper) |
 | `third_party/ava1/LICENSE-MIT`, `LICENSE-APACHE` | MIT or Apache-2.0 |
-| `third_party/bearssl/LICENSE.txt` | MIT (BearSSL, used by `tailnet/`) |
+| `third_party/bearssl/LICENSE.txt` | MIT (BearSSL, used by `tailnet/` and the network-shares daemon `payload/smb/`) |
+| `payload/third_party/yxml/COPYING` | MIT (yxml, the WebDAV listing parser in `payload/smb/`) |
 | `tailnet/NOTICE` | Credits for `tailnet/`: Tailscale (BSD-3-Clause) protocol code it ports, wireguard-go (MIT), Go x/crypto and x/net (BSD-3-Clause) |
 | `apps/play/NOTICE.md` | PS5Upload Play: PS5Term-derived code (GPL-3.0-or-later), references, Opus (BSD-3-Clause), BearSSL and the QR Code generator (MIT), JetBrains Mono and Noto (OFL 1.1), with the license texts; it ships inside the app |
 | `apps/play/third_party/qrcodegen/` (file headers), `apps/play/third_party/jetbrains-mono/OFL.txt`, `apps/play/third_party/noto/*-OFL.txt` | MIT; SIL OFL 1.1 |

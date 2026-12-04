@@ -22,6 +22,11 @@ export interface SignInMark {
   /** When the console had booted, seconds on its own clock, or null when it could not be read
    *  (an older helper): then the restart can't be told and the step is not held back. */
   bootSec: number | null;
+  /** The np-fake-signin release sent ("v1.4"), when the app got it from the project; null for a
+   *  file the user picked (its version can't be told). Absent on a mark from an older version. */
+  version?: string | null;
+  /** Where the copy sent came from: the project's release (`project`) or a file picked (`file`). */
+  from?: "project" | "file";
 }
 
 type Kept = Record<string, SignInMark>;
@@ -39,6 +44,8 @@ function load(): Kept {
         slot: typeof e.slot === "number" ? e.slot : 0,
         name: typeof e.name === "string" ? e.name : "",
         bootSec: typeof e.bootSec === "number" && e.bootSec > 0 ? e.bootSec : null,
+        ...(typeof e.version === "string" ? { version: e.version } : {}),
+        ...(e.from === "project" || e.from === "file" ? { from: e.from } : {}),
       };
     }
     return out;

@@ -1,6 +1,6 @@
 // Remote Play in the app: one stream from the engine's /api/ps5/rp/ws, decoded with WebCodecs.
 //
-// The engine runs the session with the console (ps5upload_core::rp_stream, a port of chiaki-ng)
+// The engine runs the session with the console (ps5upload_core::rp_stream)
 // and relays it over a WebSocket: binary records out ([kind][payload]: 0 video header, 1 video
 // access unit, 3 audio header, 4 audio frame, 6 haptics, 7 video access unit after the engine's
 // u64 BE µs time it had it whole — sent only because this page asks with "timing": an older
@@ -41,7 +41,7 @@ import {
 // A file of the app's own: the apps' Content-Security-Policy refuses a worklet from a blob: URL.
 import audioWorkletUrl from "./rpAudioWorklet.js?url&no-inline";
 
-/** Button bits, as the console (and chiaki) number them. */
+/** Button bits, as the console numbers them. */
 export const PadButton = {
   CROSS: 1,
   CIRCLE: 2,
@@ -1097,7 +1097,7 @@ export interface StreamOptions {
   padRumble?: Pick<DualSenseSink, "rumble">;
   /** The desktop app's HID light-bar writer (#1013, lib/dualSense.ts `PadLight`): each light-bar
    *  colour the console sends goes to it (it hands only changes to the app). True: handed over. */
-  padLight?: { light(rgb: readonly number[]): boolean };
+  padLight?: { light(rgb: readonly number[]): boolean; player?(index: number): void };
   /** Picture tools to start with (rpPicture.ts). */
   picture?: PictureTools;
   /** "software": never the hardware decoder; "mse": the system's media player from the start,
@@ -2971,6 +2971,7 @@ export class RemotePlayStream {
       host?: string;
       rumble?: [number, number];
       light?: [number, number, number];
+      pad_player?: number;
       pong?: unknown;
       engine_us?: unknown;
       triggers?: { left: number[]; right: number[] };
@@ -3027,6 +3028,10 @@ export class RemotePlayStream {
       // Not while the controller is not played here (as rumble).
       if (this.pictureOn && this.o.padLight?.light(s.light)) this.feedback.light_sent++;
       this.o.onLight?.(s.light);
+      return;
+    }
+    if (typeof s.pad_player === "number") {
+      this.o.padLight?.player?.(s.pad_player);
       return;
     }
     if (s.triggers) {

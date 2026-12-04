@@ -54,6 +54,24 @@ typedef struct {
     uint64_t (*mono_ms)(void);
 } mesh_hooks_t;
 
+/* The console's own page (Minion) as a lock holder (#1073): the AVA1 owner key its jobs carry
+ * (webui_api.c k_console_id). It has no session, so a lock it holds is always live (until its ttl)
+ * and is shown as "This PS5". */
+extern const uint8_t MESH_CONSOLE_KEY[32];
+
+/* Take (take = 1) or release the lock `name` as the console's page, owner "minion". 1 taken or
+ * released; 0 another holder has it (by_name and held_label say who and what, when given); -1 the
+ * call failed. A take by the page while it holds the lock renews it. */
+int mesh_console_lock(int take, const char *name, const char *label, unsigned ttl_s, char *by_name, size_t by_cap,
+                      char *held_label, size_t label_cap);
+
+/* Who holds the live lock `name`: 1 with the holder's shown name, its label and whether it is the
+ * console's page; 0 when nobody does. */
+int mesh_lock_holder(const char *name, char *by_name, size_t by_cap, char *label, size_t label_cap, int *console);
+
+/* Up to `max` known devices' keys and shown names; how many. */
+int mesh_device_names(uint8_t (*keys)[32], char (*names)[64], int max);
+
 /* Wall-clock milliseconds since 1970: the clock the device list's dates use. */
 uint64_t mesh_wall_ms(void);
 
@@ -79,6 +97,12 @@ enum {
     MESH_DOC_PUT = 8,  /* {name,base,doc} -> {ok,saved,rev[,doc]} (never over a doc_unreadable one) */
     MESH_ANNOUNCE = 9, /* {kind,text} -> {ok,rev} */
 };
+
+/* The lease table's mesh lock aliases (lease_runtime.c): `before` answers a MESH_LOCK call itself
+ * (returns the reply length) or -1 to let the mesh go on; `after` sees the mesh's reply. Set once
+ * at start; NULL: none (tests). */
+void mesh_set_lock_hooks(int (*before)(const uint8_t *, const char *, size_t, char *, size_t),
+                         void (*after)(const uint8_t *, const char *, size_t, const char *));
 
 /* Runs one call as `caller`. Writes the JSON reply into out (NUL-terminated) and returns its length,
  * or -1 when even a refusal does not fit. */

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -100,6 +101,29 @@ static int ends_with_ci(const char *s, const char *suffix) {
 static int is_image(const char *name) {
     return ends_with_ci(name, ".exfat") || ends_with_ci(name, ".ffpkg") || ends_with_ci(name, ".ffpfs") ||
            ends_with_ci(name, ".ffpfsc");
+}
+
+/* An archive a game may be packed in (R4: browse, copy and extract from the Library): a .zip, a .7z or a
+ * .rar, and of a set split in volumes its first one only (name.part1.rar / name.part01.rar, name.7z.001,
+ * name.zip.001); the other volumes (.partN.rar, .r00, .z01, .7z.002...) are not listed. */
+int smbd_lib_is_archive(const char *name) {
+    size_t n = strlen(name);
+    const char *dot;
+    if (ends_with_ci(name, ".7z.001") || ends_with_ci(name, ".zip.001")) return 1;
+    if (ends_with_ci(name, ".zip") || ends_with_ci(name, ".7z")) return 1;
+    if (!ends_with_ci(name, ".rar")) return 0;
+    /* name.partN.rar: only the first */
+    if (n < 4) return 0;
+    dot = name + n - 4;
+    {
+        const char *p = dot;
+        while (p > name && p[-1] >= '0' && p[-1] <= '9') p--;
+        if (p < dot && p - name >= 5 && !strncasecmp(p - 5, ".part", 5)) {
+            while (p < dot && *p == '0') p++;
+            return dot - p == 1 && *p == '1';
+        }
+    }
+    return 1;
 }
 
 /* Folders a NAS, Windows or macOS keeps for itself. */
@@ -473,6 +497,14 @@ static int from_cache(scan_t *s, const cent_t *c, pkg_info_t *p, char *icon, siz
 /* A disk image: named by its own sce_sys/param.json (smbd_image.h), from the last scan while its
  * size and mtime have not changed; one that cannot be read keeps the title id in its file name,
  * and says why ("meta") here and in the daemon's log. */
+/* An archive: listed by its name and size (what is inside is read when it is opened). */
+static void add_archive(scan_t *s, const char *path, const char *name, uint64_t size) {
+    pkg_info_t *p = calloc(1, sizeof *p);
+    if (!p) return;
+    put_item(s, "archive", path, name, p, size, "", 0, NULL, 0);
+    free(p);
+}
+
 static void add_image(scan_t *s, const char *path, const char *name, uint64_t size, uint64_t mtime) {
     pkg_info_t *p = calloc(1, sizeof *p);
     char icon[96] = "", meta[32] = "read";
@@ -660,6 +692,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
             if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, e->size);
         }
         free(full);
         free_ents(v, n);
@@ -680,6 +713,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         } else if (e->kind == XK_FILE) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, e->size);
         }
     }
     free(full);

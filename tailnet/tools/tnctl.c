@@ -340,7 +340,8 @@ static int usage(void)
 			"                   [--timeout SEC] [--dump DIR] [-v|-vv] [--port UDP] [--no-direct]\n"
 			"                   [--ping IP | --udp-echo IP:PORT] [--count N] [--interval MS]\n"
 			"                   [--wait-direct SEC] [--serve tcp:PORT[:LOCAL],udp:PORT[:LOCAL]]\n"
-			"                   [--map tcp:LOCAL:IP:PORT,udp:LOCAL:IP:PORT]\n");
+			"                   [--map tcp:LOCAL:IP:PORT,udp:LOCAL:IP:PORT]\n"
+			"                   [--extra all|PORT[-PORT],...] [--ftp PORT] [--reserved PORT,...]\n");
 	return 2;
 }
 
@@ -351,6 +352,7 @@ int main(int argc, char **argv)
 	static tn_serve serve[TN_SERVE_MAX];
 	struct { uint8_t proto; uint16_t lport, rport; uint32_t rip; } maps[8];
 	int n_maps = 0;
+	static tn_extra_ports extra;
 	if (argc < 2 || strcmp(argv[1], "login") != 0)
 		return usage();
 	for (int i = 2; i < argc; i++) {
@@ -420,6 +422,32 @@ int main(int argc, char **argv)
 			}
 			cfg.serve = serve;
 		}
+		else if (!strcmp(a, "--extra") || !strcmp(a, "--reserved")) {
+			/* extra ports (tn_set_extra_ports), as the PS5 helper's "Also reach these ports" */
+			int res = !strcmp(a, "--reserved");
+			if (!res && !strcmp(v, "all")) {
+				extra.all = 1;
+				continue;
+			}
+			char spec[256];
+			snprintf(spec, sizeof spec, "%s", v);
+			for (char *tok = strtok(spec, ","); tok; tok = strtok(NULL, ",")) {
+				unsigned lo = 0, hi = 0;
+				int k = sscanf(tok, "%u-%u", &lo, &hi);
+				if (k < 1 || !lo || lo > 65535 || (k == 2 && (hi < lo || hi > 65535)))
+					return usage();
+				if (res) {
+					if (extra.n_reserved >= TN_EXTRA_RESERVED_MAX)
+						return usage();
+					extra.reserved[extra.n_reserved++] = (uint16_t)lo;
+				} else {
+					if (extra.n_ranges >= TN_EXTRA_RANGES_MAX)
+						return usage();
+					extra.ranges[extra.n_ranges++] = (tn_port_range){(uint16_t)lo, (uint16_t)(k == 2 ? hi : lo)};
+				}
+			}
+		}
+		else if (!strcmp(a, "--ftp")) extra.ftp_port = (uint16_t)atoi(v);
 		else if (!strcmp(a, "--ping") || !strcmp(a, "--udp-echo")) {
 			char host[64];
 			snprintf(host, sizeof host, "%s", v);
@@ -463,6 +491,11 @@ int main(int argc, char **argv)
 		tn_destroy(ctx);
 		return 1;
 	}
+	if (extra.all || extra.n_ranges || extra.ftp_port) {
+		int xr = tn_set_extra_ports(ctx, &extra);
+		printf("extra ports: %s\n", xr == 0 ? "on" : tn_strerror(xr));
+		fflush(stdout);
+	}
 	for (int i = 0; i < n_maps; i++) {
 		uint16_t got = 0;
 		char ip[16];
@@ -481,6 +514,12 @@ int main(int argc, char **argv)
 		struct timespec ts = {0, 100 * 1000 * 1000};
 		nanosleep(&ts, NULL);
 		handle_signals(ctx);
+	}
+	if (extra.all || extra.n_ranges || extra.ftp_port) {
+		tn_extra_stats xs;
+		tn_get_extra_stats(ctx, &xs);
+		printf("extra ports: %u open, %llu accepted, %llu refused\n", xs.active, (unsigned long long)xs.total,
+		       (unsigned long long)xs.refused);
 	}
 	tn_destroy(ctx);
 	return g_got_netmap ? 0 : 1;

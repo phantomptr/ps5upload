@@ -20,6 +20,16 @@
 //! grab off and the cursor shown, and the page told (`capture-guard-release`) so it leaves the
 //! pointer lock and lets go of every key and button it holds on the PS5. Also on app exit and in
 //! the panic hook. The state machine is [`Guard`]; the thread only feeds it.
+//!
+//! On Windows the pointer lock belongs to the web view, and only the page can leave it. A page
+//! that does not say within [`ACK_TIMEOUT`] that it let go (it hung, or the event never reached
+//! it) gets its window minimized: a web view whose window loses the front ends its pointer lock
+//! itself, without the page.
+//!
+//! A key stuck down in the system's key state (a key-up the system never saw) must not take the
+//! way out with it: a key already down when Ctrl+Alt starts does not spoil the chord, only one
+//! pressed during it does; Shift or the Windows key spoil it unless they were already down for
+//! [`STUCK_MOD`] when the chord started.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -38,6 +48,35 @@ pub const BEAT_TIMEOUT: Duration = Duration::from_millis(1000);
 /// this long. Later ones are a new capture with the same number: a reloaded page counts from 1
 /// again, and its first capture has to be watched too.
 pub const LATE_BEAT: Duration = Duration::from_millis(2000);
+/// After a release here, the page has this long to say it let go before the window is minimized
+/// (Windows: the web view's own lock ends when its window leaves the front).
+pub const ACK_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Shift or the Windows key down this long before Ctrl+Alt is taken as stuck, not part of a chord.
+pub const STUCK_MOD: Duration = Duration::from_millis(2000);
+
+/// Keys down at one moment, by virtual-key code (256 of them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeySet([u64; 4]);
+
+impl KeySet {
+    /// Filled from the system's key state on Windows (and in tests).
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub fn insert(&mut self, vk: u8) {
+        self.0[(vk / 64) as usize] |= 1u64 << (vk % 64);
+    }
+    #[cfg(test)]
+    pub fn with(mut self, vk: u8) -> Self {
+        self.insert(vk);
+        self
+    }
+    /// A key down here that was not down in `before`.
+    pub fn has_new(&self, before: &KeySet) -> bool {
+        self.0
+            .iter()
+            .zip(before.0.iter())
+            .any(|(now, was)| now & !was != 0)
+    }
+}
 
 /// Why the mouse was given back from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +110,8 @@ pub struct Keys {
     /// Shift or the Windows key: a different chord.
     pub other_mod: bool,
     pub esc: bool,
-    /// Any other key (not a mouse button).
-    pub other: bool,
+    /// The other keys down (not mouse buttons, modifiers or Esc).
+    pub others: KeySet,
 }
 
 #[derive(Debug)]
@@ -85,6 +124,13 @@ struct Armed {
     peak_alt: bool,
     /// Something other than Ctrl and Alt went down while they were held.
     tainted: bool,
+    /// The other keys and Esc at the last read: only a key newly down spoils a chord.
+    prev_others: KeySet,
+    prev_esc: bool,
+    /// Shift / the Windows key down without a break since then.
+    mod_since: Option<Instant>,
+    /// Shift / the Windows key were already down [`STUCK_MOD`] when this chord started.
+    mod_stuck: bool,
     /// The modifiers held at the last read.
     held: bool,
     esc_since: Option<Instant>,
@@ -98,6 +144,8 @@ pub struct Guard {
     armed: Option<Armed>,
     /// The last capture given back from here, and when: its late beats do not arm it again.
     released: Option<(u64, Instant)>,
+    /// A release here the page has not confirmed yet (it says so by ending that capture).
+    awaiting: Option<(u64, Instant)>,
 }
 
 impl Guard {
@@ -115,6 +163,8 @@ impl Guard {
             a.esc_hold = esc_hold;
             return false;
         }
+        // A new capture: the page is alive and running its own.
+        self.awaiting = None;
         self.armed = Some(Armed {
             id,
             esc_hold,
@@ -122,6 +172,10 @@ impl Guard {
             peak_ctrl: false,
             peak_alt: false,
             tainted: false,
+            prev_others: KeySet::default(),
+            prev_esc: false,
+            mod_since: None,
+            mod_stuck: false,
             held: false,
             esc_since: None,
             settled: false,
@@ -129,8 +183,12 @@ impl Guard {
         true
     }
 
-    /// The page gave capture `id` back itself. True when it was armed.
+    /// The page gave capture `id` back itself (also its answer to a release here). True when it
+    /// was armed.
     pub fn disarm(&mut self, id: u64) -> bool {
+        if self.awaiting.is_some_and(|(aid, _)| aid == id) {
+            self.awaiting = None;
+        }
         if self.armed.as_ref().is_some_and(|a| a.id == id) {
             self.armed = None;
             return true;
@@ -138,8 +196,25 @@ impl Guard {
         false
     }
 
+    #[cfg(test)]
     pub fn is_armed(&self) -> bool {
         self.armed.is_some()
+    }
+
+    /// Still something to watch: a capture, or a release the page has not confirmed.
+    pub fn is_watching(&self) -> bool {
+        self.armed.is_some() || self.awaiting.is_some()
+    }
+
+    /// A release here the page has not confirmed within [`ACK_TIMEOUT`]: its capture number,
+    /// once (the window is then minimized).
+    pub fn overdue(&mut self, now: Instant) -> Option<u64> {
+        let (id, at) = self.awaiting?;
+        if now.saturating_duration_since(at) < ACK_TIMEOUT {
+            return None;
+        }
+        self.awaiting = None;
+        Some(id)
     }
 
     /// One read. `keys`: None where they cannot be read; `in_front`: None where unknown.
@@ -154,6 +229,7 @@ impl Guard {
         let reason = Self::decide(a, now, keys, in_front);
         if reason.is_some() {
             self.released = Some((a.id, now));
+            self.awaiting = Some((a.id, now));
             self.armed = None;
         }
         reason
@@ -172,6 +248,16 @@ impl Guard {
             return Some(Reason::Background);
         }
         let k = keys?;
+        // Only a key pressed now spoils a chord: one already down (or stuck down in the system's
+        // key state) does not.
+        let new_key = k.others.has_new(&a.prev_others) || (k.esc && !a.prev_esc);
+        a.prev_others = k.others;
+        a.prev_esc = k.esc;
+        if k.other_mod {
+            a.mod_since.get_or_insert(now);
+        } else {
+            a.mod_since = None;
+        }
         // Esc held.
         if k.esc {
             let since = *a.esc_since.get_or_insert(now);
@@ -184,8 +270,8 @@ impl Guard {
         // The chord: Ctrl and Alt down together, then both up, nothing else between.
         let mods = k.ctrl || k.alt;
         if !a.settled {
-            // Wait for the keys held when the capture began to be let go first.
-            if !mods && !k.other_mod {
+            // Wait for the Ctrl / Alt held when the capture began to be let go first.
+            if !mods {
                 a.settled = true;
             }
             a.held = false;
@@ -196,11 +282,14 @@ impl Guard {
                 a.peak_ctrl = false;
                 a.peak_alt = false;
                 a.tainted = false;
+                a.mod_stuck = a
+                    .mod_since
+                    .is_some_and(|s| now.saturating_duration_since(s) >= STUCK_MOD);
             }
             a.held = true;
             a.peak_ctrl |= k.ctrl;
             a.peak_alt |= k.alt;
-            if k.other || k.esc || k.other_mod {
+            if new_key || (k.other_mod && !a.mod_stuck) {
                 a.tainted = true;
             }
             return None;
@@ -314,7 +403,7 @@ fn watch(app: &tauri::AppHandle) {
         let hwnd = {
             let slot = lock();
             match slot.as_ref() {
-                Some(w) if w.guard.is_armed() => w.hwnd,
+                Some(w) if w.guard.is_watching() => w.hwnd,
                 _ => {
                     // Under the lock: a capture armed after this starts a new thread.
                     THREAD_RUNNING.store(false, Ordering::SeqCst);
@@ -323,13 +412,24 @@ fn watch(app: &tauri::AppHandle) {
             }
         };
         let (keys, in_front) = os::read(hwnd);
-        let fired = {
+        let (fired, overdue) = {
             let mut slot = lock();
             let Some(w) = slot.as_mut() else { continue };
-            w.guard
-                .step(Instant::now(), keys, in_front)
-                .map(|r| (r, w.label.clone()))
+            let now = Instant::now();
+            let fired = w
+                .guard
+                .step(now, keys, in_front)
+                .map(|r| (r, w.label.clone()));
+            let overdue = w.guard.overdue(now).map(|id| (id, w.label.clone()));
+            (fired, overdue)
         };
+        if let Some((id, label)) = overdue {
+            note(&format!(
+                "capture {id}: the page did not let go within {} ms; minimizing the window",
+                ACK_TIMEOUT.as_millis()
+            ));
+            force_out(app, &label);
+        }
         if let Some((reason, label)) = fired {
             ARMED.store(false, Ordering::SeqCst);
             note(&format!(
@@ -355,6 +455,25 @@ fn give_back(app: &tauri::AppHandle, label: &str, reason: Reason) {
     }
 }
 
+/// The page did not let go after a release here: its window leaves the front, which ends the
+/// web view's pointer lock (Windows) without the page. macOS and Linux free the cursor here
+/// already (the window's grab, not the web view's lock), so the window stays.
+fn force_out(app: &tauri::AppHandle, label: &str) {
+    os::free_cursor();
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.set_cursor_grab(false);
+            let _ = w.set_cursor_visible(true);
+            #[cfg(windows)]
+            let _ = w.minimize();
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, label);
+}
+
 /// App exit or a panic: the cursor freed if a capture was held. No lock (the panic hook calls it).
 pub fn release_now() {
     if ARMED.swap(false, Ordering::SeqCst) {
@@ -364,7 +483,7 @@ pub fn release_now() {
 
 #[cfg(windows)]
 mod os {
-    use super::Keys;
+    use super::{KeySet, Keys};
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -402,13 +521,23 @@ mod os {
         !matches!(vk, 0x01..=0x06 | 0x10..=0x12 | 0x1B | 0x5B | 0x5C | 0xA0..=0xA5 | 0xE7)
     }
 
+    fn plain_keys_down() -> KeySet {
+        let mut set = KeySet::default();
+        for vk in 0x07..=0xFEu8 {
+            if is_plain_key(i32::from(vk)) && down(i32::from(vk)) {
+                set.insert(vk);
+            }
+        }
+        set
+    }
+
     pub(super) fn read(hwnd: isize) -> (Option<Keys>, Option<bool>) {
         let keys = Keys {
             ctrl: down(VK_CONTROL),
             alt: down(VK_MENU),
             other_mod: down(VK_SHIFT) || down(VK_LWIN) || down(VK_RWIN),
             esc: down(VK_ESCAPE),
-            other: (0x07..=0xFE).filter(|&vk| is_plain_key(vk)).any(down),
+            others: plain_keys_down(),
         };
         let in_front = if hwnd == 0 {
             None
@@ -461,7 +590,7 @@ mod tests {
         alt: false,
         other_mod: false,
         esc: false,
-        other: false,
+        others: KeySet([0; 4]),
     };
     fn k(ctrl: bool, alt: bool) -> Keys {
         Keys { ctrl, alt, ..NONE }
@@ -495,7 +624,7 @@ mod tests {
         let mut g = armed(b);
         g.step(ms(b, 20), Some(k(true, true)), Some(true));
         let with_key = Keys {
-            other: true,
+            others: KeySet::default().with(0x41),
             ..k(true, true)
         };
         g.step(ms(b, 40), Some(with_key), Some(true));
@@ -652,6 +781,139 @@ mod tests {
         assert!(g.is_armed());
         assert!(g.disarm(2));
         assert_eq!(g.step(ms(b, 5000), None, None), None);
+    }
+
+    #[test]
+    fn a_key_stuck_down_does_not_spoil_ctrl_alt() {
+        // The system's key state says W is down for good (its key-up was lost): Ctrl+Alt still
+        // gives back. A key pressed during the chord still spoils it.
+        let b = t0();
+        let mut g = Guard::default();
+        g.arm(1, true, b);
+        let w = KeySet::default().with(0x57);
+        let stuck = |ctrl, alt| Keys {
+            others: w,
+            ..k(ctrl, alt)
+        };
+        g.step(b, Some(stuck(false, false)), Some(true));
+        g.step(ms(b, 20), Some(stuck(true, false)), Some(true));
+        g.step(ms(b, 40), Some(stuck(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 60), Some(stuck(false, false)), Some(true)),
+            Some(Reason::Chord)
+        );
+        // A new capture, and this time A goes down during the chord: not the release.
+        assert!(g.arm(2, true, ms(b, 100)));
+        g.step(ms(b, 100), Some(stuck(false, false)), Some(true));
+        g.step(ms(b, 120), Some(stuck(true, true)), Some(true));
+        let more = Keys {
+            others: w.with(0x41),
+            ..k(true, true)
+        };
+        g.step(ms(b, 140), Some(more), Some(true));
+        assert_eq!(
+            g.step(ms(b, 160), Some(stuck(false, false)), Some(true)),
+            None
+        );
+        assert!(g.is_armed());
+    }
+
+    #[test]
+    fn esc_stuck_down_does_not_spoil_ctrl_alt() {
+        let b = t0();
+        let mut g = Guard::default();
+        // Esc hold off, so a stuck Esc only matters to the chord.
+        g.arm(1, false, b);
+        let esc = |ctrl, alt| Keys {
+            esc: true,
+            ..k(ctrl, alt)
+        };
+        g.step(b, Some(esc(false, false)), Some(true));
+        g.step(ms(b, 20), Some(esc(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 40), Some(esc(false, false)), Some(true)),
+            Some(Reason::Chord)
+        );
+    }
+
+    #[test]
+    fn shift_stuck_for_a_while_does_not_spoil_ctrl_alt_but_a_pressed_one_does() {
+        let b = t0();
+        let mut g = Guard::default();
+        g.arm(1, true, b);
+        let shift = |ctrl, alt| Keys {
+            other_mod: true,
+            ..k(ctrl, alt)
+        };
+        // Shift down (stuck) since the start, which no longer blocks the capture settling.
+        g.step(b, Some(shift(false, false)), Some(true));
+        // Ctrl+Alt within STUCK_MOD of Shift going down: taken as Ctrl+Shift+Alt.
+        g.arm(1, true, ms(b, 500));
+        g.step(ms(b, 500), Some(shift(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 520), Some(shift(false, false)), Some(true)),
+            None
+        );
+        // Shift still down 2 s on: Ctrl+Alt is the release.
+        for n in (700..=2100).step_by(200) {
+            g.arm(1, true, ms(b, n));
+            g.step(ms(b, n), Some(shift(false, false)), Some(true));
+        }
+        g.step(ms(b, 2120), Some(shift(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 2140), Some(shift(false, false)), Some(true)),
+            Some(Reason::Chord)
+        );
+    }
+
+    #[test]
+    fn a_release_the_page_confirms_is_not_escalated() {
+        let b = t0();
+        let mut g = armed(b);
+        g.step(ms(b, 20), Some(k(true, true)), Some(true));
+        assert_eq!(
+            g.step(ms(b, 40), Some(NONE), Some(true)),
+            Some(Reason::Chord)
+        );
+        assert!(g.is_watching());
+        assert_eq!(g.overdue(ms(b, 100)), None);
+        // The page let go of capture 1.
+        assert!(!g.disarm(1));
+        assert!(!g.is_watching());
+        assert_eq!(g.overdue(ms(b, 5000)), None);
+    }
+
+    #[test]
+    fn a_release_the_page_never_confirms_minimizes_once() {
+        let b = t0();
+        let mut g = Guard::default();
+        g.arm(3, true, b);
+        // The page hung: silent, then no answer to the release.
+        assert_eq!(g.step(ms(b, 1000), None, None), Some(Reason::PageSilent));
+        assert_eq!(
+            g.overdue(ms(b, 1000) + ACK_TIMEOUT - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(g.overdue(ms(b, 1000) + ACK_TIMEOUT), Some(3));
+        assert_eq!(g.overdue(ms(b, 9000)), None);
+        assert!(!g.is_watching());
+    }
+
+    #[test]
+    fn a_new_capture_counts_as_the_pages_answer() {
+        let b = t0();
+        let mut g = armed(b);
+        g.step(ms(b, 20), Some(k(true, true)), Some(true));
+        g.step(ms(b, 40), Some(NONE), Some(true));
+        assert!(g.arm(2, true, ms(b, 300)));
+        assert_eq!(g.overdue(ms(b, 5000)), None);
+        // Another page's ending (another number) is not an answer.
+        g.step(ms(b, 5000), Some(NONE), Some(true));
+        g.step(ms(b, 5020), Some(k(true, true)), Some(true));
+        g.arm(2, true, ms(b, 5030));
+        g.step(ms(b, 5040), Some(NONE), Some(true));
+        assert!(!g.disarm(1));
+        assert_eq!(g.overdue(ms(b, 5040) + ACK_TIMEOUT), Some(2));
     }
 
     #[test]

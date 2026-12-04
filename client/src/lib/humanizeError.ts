@@ -20,6 +20,7 @@ import { useLangStore } from "../state/lang";
 import { isNpxsContentId } from "./npxs";
 import { partlyFreed } from "./archiveName";
 import { trStatic } from "./trStatic";
+import { leaseRefusalText } from "./consoleLeases";
 import { installRefusal, registerRefusedText, unregisterRefusedText } from "./consoleInstall";
 
 /** Localised lookup for the humanised error copy below. This module is a
@@ -111,6 +112,11 @@ export function humanizePs5Error(
       : "";
   raw = (raw ?? "") + codeForms;
   if (!raw) return "";
+
+  // The helper refused because another device (or the PS5 itself) is using it: who, in the
+  // user's language ("path_writing: X is still being copied ...", leases.h).
+  const inUse = leaseRefusalText(raw, te);
+  if (inUse) return inUse;
 
   // ─── The app's own display, not the transfer ───────────────────────
   // React stopped a re-render loop (error #185) while the queue updated a row. The engine's job

@@ -45,6 +45,27 @@ pub const STALE_SILENCE: Duration = Duration::from_secs(4);
 /// The status route's bound on one `node.status` attempt: a helper answers it in milliseconds,
 /// so waiting longer only holds a client that is trying to show whether the console is there.
 pub const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+/// The same through Tailscale: a relay from a phone on mobile data took 0.5 to 1.2 s per round
+/// trip (#1055: every status timed out at 2 s right after a session through it connected, and
+/// the app showed the PS5 as not answering).
+pub const STATUS_TIMEOUT_TAILNET: Duration = Duration::from_secs(8);
+/// [`STALE_SILENCE`] through Tailscale: the 2 s pings' answers come late and bunched there.
+pub const STALE_SILENCE_TAILNET: Duration = Duration::from_secs(10);
+
+/// The status wait and the silence that ends a session, for `addr` the way the router sends it
+/// now: `timeout` (the caller's home-sized wait) and [`STALE_SILENCE`] at home, the longer
+/// Tailscale ones through it.
+fn status_waits(addr: &str, timeout: Duration) -> (Duration, Duration) {
+    let via = ps5upload_core::route::via(&ps5upload_core::events::console_host(addr));
+    status_waits_by(&via, timeout)
+}
+
+fn status_waits_by(via: &ps5upload_core::route::Via, timeout: Duration) -> (Duration, Duration) {
+    (
+        ps5upload_core::route::wait_by(via, timeout, STATUS_TIMEOUT_TAILNET),
+        ps5upload_core::route::wait_by(via, STALE_SILENCE, STALE_SILENCE_TAILNET),
+    )
+}
 /// The reason token of a status call that timed out on a session whose console is still
 /// talking (its port answers, its Pongs keep coming): the helper is busy, not gone. Not a
 /// verdict about the console.
@@ -88,6 +109,8 @@ fn is_read_only(method: u16) -> bool {
             | gen::METHOD_NET_REACH
             | gen::METHOD_HW_FPS
             | gen::METHOD_REG_READ
+            // the console journal: a read, safe to send again
+            | gen::METHOD_EVENTS
             | gen::METHOD_HW_INFO
             | gen::METHOD_HW_TEMPS
             | gen::METHOD_HW_POWER
@@ -443,6 +466,7 @@ impl AvaTransport {
         console: &str,
         label: &str,
         timeout: Duration,
+        stale: Duration,
         tr: &mut crate::timings::ConnectTiming,
     ) -> Result<Vec<u8>> {
         let id = gen::METHOD_NODE_STATUS;
@@ -503,7 +527,7 @@ impl AvaTransport {
                         ));
                     }
                     let quiet = self.pool().silent_for(console, &session).await;
-                    if quiet.is_some_and(|q| q >= STALE_SILENCE) {
+                    if quiet.is_some_and(|q| q >= stale) {
                         self.pool().forget_if(console, &session).await;
                         tr.stale_session_dropped = true;
                         renewed = true;
@@ -545,8 +569,9 @@ impl AvaTransport {
         };
         let mut st = crate::console::SessionTrace::default();
         let r = run_blocking(|| {
+            let (timeout, stale) = status_waits(addr, timeout);
             self.ensure_traced(addr, label, &mut st)?;
-            let body = crate::block_on(self.status_rpc(addr, label, timeout, &mut tr))?;
+            let body = crate::block_on(self.status_rpc(addr, label, timeout, stale, &mut tr))?;
             let status = gen::NodeStatus::decode(&body)?;
             tr.version = Some(status.version.clone()).filter(|v| !v.is_empty());
             Ok::<_, anyhow::Error>(Some(serde_json::to_vec(&conv::node_status_json(&status))?))
@@ -1047,6 +1072,29 @@ fn map_transport_error(label: &str, e: Ava1Error) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
+    /// #1055: right after a session through Tailscale connected, every status timed out at 2 s
+    /// ("status_slow") and the app showed the PS5 as not answering. Through Tailscale the status
+    /// waits 8 s and a session may be quiet 10 s; at home both are as they were.
+    #[test]
+    fn a_status_through_tailscale_waits_for_the_relay() {
+        use ps5upload_core::route::Via;
+        assert_eq!(
+            status_waits_by(&Via::TailnetRelayed, STATUS_TIMEOUT),
+            (STATUS_TIMEOUT_TAILNET, STALE_SILENCE_TAILNET)
+        );
+        assert_eq!(
+            status_waits_by(&Via::System, STATUS_TIMEOUT),
+            (STATUS_TIMEOUT_TAILNET, STALE_SILENCE_TAILNET)
+        );
+        assert_eq!(
+            status_waits_by(&Via::Lan, STATUS_TIMEOUT),
+            (STATUS_TIMEOUT, STALE_SILENCE)
+        );
+        // A caller's longer wait is kept.
+        let long = Duration::from_secs(30);
+        assert_eq!(status_waits_by(&Via::TailnetRelayed, long).0, long);
+    }
+
     #[test]
     fn a_lost_speedtest_is_not_resent_but_a_read_is() {
         assert!(!is_read_only(gen::METHOD_NET_SPEEDTEST));

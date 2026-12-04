@@ -61,7 +61,7 @@ describe("Tailscale on a console", () => {
       </MemoryRouter>,
     );
     expect(html).toContain("Put this PS5 on Tailscale");
-    expect(html).toContain("Only Remote Play and PS5Upload can reach the PS5 this way");
+    expect(html).toContain("Only Remote Play, PS5Upload and the extra ports you add below can reach the PS5 this way");
     // Both steps are spelled out, so the PS5's sign-in and each device's are not confused.
     expect(html).toContain("Here, at home: put this PS5 on your Tailscale network.");
     expect(html).toContain("Settings › Tailscale › Sign in to Tailscale");

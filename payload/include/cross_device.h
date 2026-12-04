@@ -60,6 +60,7 @@
  *   src/usbnet.c          2  dir    USB adapter daemon key and settings: <file>.tmp -> file (usbnet dir)
  *   src/smb_shares.c      1  dir    saved shares: <file>.tmp -> file
  *   src/files_prefs.c     1  dir    files-prefs.json: tmp -> final
+ *   src/library_manifest.c 1 dir    the shared library manifest.json: tmp -> final, same folder
  *   src/fakelib_overlay.c 1  dir    the overlay record left for the next helper: <record>.tmp -> record
  *   src/console_convert.c 1  dir    the leftover-output record (pending.rec): <file>.<pid>.<n>.tmp -> file
  *   src/mesh.c            1  dir    device list, settings and shared documents: <file>.tmp -> file
@@ -77,6 +78,10 @@
  *   src/title_restore.c   2  1 guard (an installed game's app.pkg / patch.pkg moved aside to
  *                                   <drive>/ps5upload/restore/<id> and back: safe_move, only on
  *                                   XDEV_SAME and never over an entry, #961), 1 dir (restore.txt: tmp -> final)
+ *   src/library_care.c    2  1 guard (Minion's trash, restore and organize: l_rename refuses unless
+ *                                   xdev_rename_crosses_l says XDEV_SAME and the target is absent; the
+ *                                   trash is <drive>/.ps5upload-trash, never another drive), 1 dir
+ *                                   (the trash .info and the organize journal: <file>.tmp -> file)
  *   src/ava1_ends.c       1  dir    the AVA1 connection-end ring: ava1_ends.log.tmp -> ava1_ends.log (#986)
  *   ava1/ava1_events.c    1  dir    ava1_events.log -> ava1_events.log.old
  *   ava1/ava1_apply.c     3  guard  file and folder commit (same_device hook, only a definite 1 renames);

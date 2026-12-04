@@ -44,6 +44,7 @@
 #define PASS_BUF 16384          /* one pass-through copy */
 #define TICK_MS 200
 #define THREAD_STACK (256 * 1024)
+#define HEADS 8 /* places the installer reads at (its connections, and its reads elsewhere) */
 #define FIXED_LAST_MODIFIED ((time_t)1700000000) /* a fixed validator in the past, as the engine's */
 
 _Static_assert(SRELAY_LANE_PORT == USBNET_RELAY_PORT, "the adapter forwards the relay lane's port");
@@ -82,6 +83,14 @@ typedef struct relay {
     unsigned nslots;
     uint64_t clock;
     int64_t hi;
+    /* #986: where the installer is reading. A head moves with the reads that go on from it; one
+     * that no read moved for `readahead` chunk reads is left behind, and the read-ahead past it no
+     * longer counts. */
+    struct {
+        int64_t at;
+        uint64_t seen;
+    } heads[HEADS];
+    uint64_t reads;
     /* lanes */
     int lane_fds[SRELAY_LANES_MAX];
     int lanes_live, lanes_ever, lane_drops;
@@ -375,11 +384,52 @@ static void shut_all_locked(relay_t *r) {
     pthread_cond_broadcast(&r->cv);
 }
 
+/* Chunk c lies in the read-ahead of a place the installer is still reading at (#986). The PS5's
+ * installer reads a little at a few places near the package's end before it reads front to back;
+ * the read-ahead past those reads waits unread until the end of the install. In 13.0.22 it held the
+ * whole read-ahead budget all that time ("prefetch depth 16" all through the tester's install), so
+ * nothing else was read ahead and every chunk was fetched on demand (54 MB/s). */
+static int live_locked(const relay_t *r, int64_t c) {
+    for (unsigned i = 0; i < HEADS; i++)
+        if (r->heads[i].at >= 0 && r->reads - r->heads[i].seen <= r->readahead && c > r->heads[i].at &&
+            c <= r->heads[i].at + (int64_t)r->readahead)
+            return 1;
+    return 0;
+}
+
+/* The installer read chunk c: the head it moves on from (a read at or up to `readahead` chunks
+ * past it), or else the head left behind longest starts over at c. */
+static void head_locked(relay_t *r, int64_t c) {
+    unsigned pick = 0;
+    r->reads++;
+    for (unsigned i = 0; i < HEADS; i++)
+        if (r->heads[i].at >= 0 && c >= r->heads[i].at && c <= r->heads[i].at + (int64_t)r->readahead + 1) {
+            r->heads[i].at = c;
+            r->heads[i].seen = r->reads;
+            return;
+        }
+    for (unsigned i = 1; i < HEADS; i++)
+        if (r->heads[i].seen < r->heads[pick].seen) pick = i;
+    r->heads[pick].at = c;
+    r->heads[pick].seen = r->reads;
+}
+
+/* Read-ahead not read yet that a live head reads toward: what the read-ahead budget counts. */
 static unsigned depth_locked(const relay_t *r) {
     unsigned d = 0;
     for (unsigned i = 0; i < r->nslots; i++)
-        if (r->slots[i].prefetch && !r->slots[i].used && r->slots[i].state != SL_FREE && r->slots[i].state != SL_FAILED) d++;
+        if (r->slots[i].prefetch && !r->slots[i].used && r->slots[i].state != SL_FREE && r->slots[i].state != SL_FAILED &&
+            live_locked(r, r->slots[i].chunk))
+            d++;
     return d;
+}
+
+/* Chunks asked for and not in yet (wanted or on their way): 0 once every fetch has settled. */
+static unsigned pending_locked(const relay_t *r) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < r->nslots; i++)
+        if (r->slots[i].state == SL_WANTED || r->slots[i].state == SL_FETCHING) n++;
+    return n;
 }
 
 static void summary_locked(relay_t *r, const char *why) {
@@ -436,19 +486,30 @@ static slot_t *find_locked(relay_t *r, int64_t c) {
     return NULL;
 }
 
-/* A slot for chunk c. Demand may evict any idle chunk (read ones first, oldest first); read-ahead
- * only takes a free slot or one the installer has read already, so it never pushes out data that
- * was fetched and not yet used. NULL when nothing can be taken now. */
+/* How readily an idle slot is given up: 0 read already, 1 unread read-ahead no live head reads
+ * toward (#986), 2 unread and still wanted. */
+static int keep_rank(const relay_t *r, const slot_t *s) {
+    if (s->used || s->state == SL_FAILED) return 0;
+    return live_locked(r, s->chunk) ? 2 : 1;
+}
+
+/* A slot for chunk c. Demand may evict any idle chunk (read ones first, then read-ahead left
+ * behind, oldest first); read-ahead only takes a free slot, one the installer has read already, or
+ * read-ahead left behind, so it never pushes out data still on a reader's way. NULL when nothing
+ * can be taken now. */
 static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
     slot_t *best = NULL;
+    int best_rank = 0;
     for (unsigned i = 0; i < r->nslots && !best; i++)
         if (r->slots[i].state == SL_FREE) best = &r->slots[i];
     if (!best) {
         for (unsigned i = 0; i < r->nslots; i++) {
             slot_t *s = &r->slots[i];
+            int rank;
             if (s->pins || s->waiters || (s->state != SL_READY && s->state != SL_FAILED)) continue;
-            if (!demand && !s->used && s->state == SL_READY) continue;
-            if (!best || (s->used && !best->used) || (s->used == best->used && s->stamp < best->stamp)) best = s;
+            rank = keep_rank(r, s);
+            if (!demand && rank == 2) continue;
+            if (!best || rank < best_rank || (rank == best_rank && s->stamp < best->stamp)) best = s, best_rank = rank;
         }
     }
     if (!best) return NULL;
@@ -539,6 +600,7 @@ static slot_t *acquire(relay_t *r, int64_t c) {
     pthread_mutex_lock(&g_mu);
     r->last_touch_ms = now_ms();
     if (c > r->hi) r->hi = c;
+    head_locked(r, c);
     for (;;) {
         if (r->stopping) break;
         s = find_locked(r, c);
@@ -773,6 +835,11 @@ static void *lane_listener(void *arg) {
             (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         }
         a = malloc(sizeof *a);
+        if (a) {
+            /* filled in before the thread starts: it reads and frees `a` at once, without the lock */
+            a->r = r;
+            a->fd = fd;
+        }
         pthread_mutex_lock(&g_mu);
         if (!a || r->stopping || spawn(r, lane_thread, a) != 0) {
             pthread_mutex_unlock(&g_mu);
@@ -780,8 +847,6 @@ static void *lane_listener(void *arg) {
             close(fd);
             continue;
         }
-        a->r = r;
-        a->fd = fd;
         pthread_mutex_unlock(&g_mu);
     }
     put_ref(r);
@@ -1304,9 +1369,9 @@ static int status_json_locked(relay_t *r, uint64_t from, char *out, size_t cap, 
     sj_fmt(&b, ",\"fallback\":{\"active\":%s,\"starts\":%d,\"bytes\":%" PRIu64 ",\"mbps\":%.1f}",
            r->fb_active ? "true" : "false", r->fb_starts, r->path[PATH_FB].bytes, path_mbps(r, PATH_FB));
     sj_fmt(&b,
-           ",\"cache\":{\"mb\":%u,\"slots\":%u,\"readahead\":%u,\"depth\":%u,\"hits\":%" PRIu64 ",\"misses\":%" PRIu64
+           ",\"cache\":{\"mb\":%u,\"slots\":%u,\"readahead\":%u,\"depth\":%u,\"pending\":%u,\"hits\":%" PRIu64 ",\"misses\":%" PRIu64
            ",\"waits\":%" PRIu64 ",\"prefetched\":%" PRIu64 ",\"evicted_unread\":%" PRIu64 ",\"retried\":%" PRIu64 "}",
-           r->cache_mb, r->nslots, r->readahead, depth_locked(r), r->hits, r->misses, r->waits, r->prefetched,
+           r->cache_mb, r->nslots, r->readahead, depth_locked(r), pending_locked(r), r->hits, r->misses, r->waits, r->prefetched,
            r->evicted_unused, r->refetches);
     sj_fmt(&b, ",\"errors\":{\"timeouts\":%" PRIu64 ",\"truncated\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"passthrough\":%" PRIu64
                "}}",
@@ -1369,6 +1434,7 @@ static int relay_start(const char *body, size_t len, char *out, size_t cap) {
     if (ra > SRELAY_READAHEAD_DEFAULT * 4) ra = SRELAY_READAHEAD_DEFAULT * 4;
     r->readahead = r->nslots > 8 ? (unsigned)(ra < r->nslots - 8 ? ra : r->nslots - 8) : 0;
     r->hi = -1;
+    for (i = 0; i < HEADS; i++) r->heads[i].at = -1;
     r->http_fd = r->lane_fd = -1;
     for (i = 0; i < SRELAY_LANES_MAX; i++) r->lane_fds[i] = -1;
     for (i = 0; i < SRELAY_FALLBACK_CONNS; i++) r->fb_fds[i] = -1;

@@ -381,6 +381,14 @@ places to start.
   it from the notice. This device's `POST /api/tailnet {op: "test_path", host, secs}` sends that
   console through Tailscale for `secs` seconds (0 ends it); `GET /api/tailnet`'s
   `consoles[].tested_at` (unix ms, 0 never) records the last time it was reached that way.
+- More ports on the console over Tailscale (off by default): `POST /api/ps5/tailnet {addr, op:
+  "ports", extra_ports?, all_ports?, ftp_pasv?}`. `extra_ports` is a list of TCP ports and ranges
+  ("2121,8084,2122-2130"; "" none; at most 32 entries and 1024 ports, never 9181-9187),
+  `all_ports` every TCP port, `ftp_pasv` the FTP passive helper for port 2121 (the listed ports,
+  not `all_ports`, also relay UDP); an absent field
+  keeps what the console has saved. 400 for a bad list. The status's `extra_ports` is `{on, all,
+  list, ftp, active, total, refused}` (connections and UDP flows open now, accepted and refused since the
+  console's Tailscale started).
 - New devices: with `require_approval` on (`POST /api/mesh/settings`), a device that isn't on a
   console's list is listed in `asks` of `GET /api/mesh` instead of being let in. `POST
   /api/mesh/device {addr, op: "allow" | "decline", id}` answers it, from any device the console
@@ -521,6 +529,11 @@ Rooms on the hub). Changing who can see a room never removes anyone, and invite 
 - `POST /api/join/seat {addr, player, to}`: `to` 2-4 moves them to another pad, `1` gives them
   Player 1 (needs "Friends may get Player 1", never for someone from Rooms), `"back"` takes Player
   1 back. 409 `not_free`, `stranger`, `no_stream_seat`, `no_guest`, `not_on_seat`, `failed`.
+  `"pass"` (a player's `player` or anyone's `id`, a viewer too) passes them the host's own
+  controller while the host keeps watching: the host's controller stops driving it, the picture
+  stays on, "Friends may get Player 1" not needed, never for someone from Rooms. `"back"` takes
+  it back (a viewer watches again). 409 also `no_session`, `old_client`, `group`. The guest row in
+  `GET /api/join` says `passed: true` (the bug report's stream summary: `seat_passed`).
 - `POST /api/join/close {addr, confirm_friends?}`: with friends in, 409 `friends_playing` (their
   names) unless confirmed (see Friends playing); the answer lists who left in `left`.
 - `GET /api/join/rooms?<the hub's /rooms query>` (the Rooms list), `?status=<lobby ids>` (friends

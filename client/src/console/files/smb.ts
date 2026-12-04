@@ -1,7 +1,8 @@
 /**
- * Network shares (SMB) in Files: the saved shares, their folders, and copies
- * between a share and the console, run by the helper's SMB daemon
- * (payload/include/webui_smb.h).
+ * Network servers in Files (SMB shares, FTP/FTPS and WebDAV servers): the saved
+ * ones, their folders, and copies between a server and the console, run by the
+ * helper's network daemon (payload/include/webui_smb.h). Every kind uses the
+ * same routes and "smb://<id>/" paths: the id decides the kind.
  *
  * A place on a share is "smb://<id>/<folder in the share>"; the share's top is
  * "smb://<id>". Those paths go through the same Files views as the console's
@@ -19,18 +20,125 @@ import { ReplaceError, replaceItem, type Placed, type ReplaceSide } from "./repl
 
 export const SMB_PREFIX = "smb://";
 
+/** The kinds of server the helper can keep ("smb" when a saved one names none: an older helper). */
+export type ShareProto = "smb" | "ftp" | "ftps" | "webdav" | "webdavs" | "sftp";
+export const SHARE_PROTOS: readonly ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+/** The port each kind uses when none is typed. */
+export const PROTO_PORT: Record<ShareProto, number> = { smb: 445, ftp: 21, ftps: 21, webdav: 80, webdavs: 443, sftp: 22 };
+
 export interface SmbShare {
   id: string;
   name: string;
+  /** Absent from an older helper: SMB. */
+  proto?: ShareProto;
   host: string;
   port: number;
+  /** SMB only ("" for the others). */
   share: string;
   user: string;
   domain: string;
   start_path: string;
+  /** WebDAV: the server's DAV folder ("/remote.php/dav/files/me"; "" = "/"). */
+  base?: string;
+  /** FTP and SFTP: paths start at the server's "/" instead of the folder it signs in to. */
+  from_root?: boolean;
+  /** FTPS / WebDAV over https: the certificate fingerprint accepted; SFTP: the server's key ("SHA256:…"), "" none. */
+  host_key?: string;
   has_password: boolean;
-  /** Where it opens: "smb://<id>/<start_path>". */
+  /** SFTP: a private key is saved for it (the key itself never comes back). */
+  has_key?: boolean;
+  /** Where it opens: "smb://<id>/<start_path>" (every kind: the id decides the protocol). */
   path: string;
+}
+
+export function protoOf(s: { proto?: string | null }): ShareProto {
+  return SHARE_PROTOS.includes(s.proto as ShareProto) ? (s.proto as ShareProto) : "smb";
+}
+
+/** Plain-text kinds: the password crosses the network unencrypted. */
+export function isClearText(proto: ShareProto): boolean {
+  return proto === "ftp" || proto === "webdav";
+}
+
+/** A server address as typed or pasted, read the way the helper and the engine read it. */
+export interface TypedServer {
+  /** What a typed scheme said; null without one. */
+  proto: ShareProto | null;
+  /** Without brackets for an IPv6 address. */
+  host: string;
+  port: number | null;
+  /** "/a/b" after the address, "" for none. */
+  path: string;
+}
+
+const SCHEMES: [string, ShareProto][] = [
+  ["smb://", "smb"],
+  ["cifs://", "smb"],
+  ["ftps://", "ftps"],
+  ["ftp://", "ftp"],
+  ["https://", "webdavs"],
+  ["davs://", "webdavs"],
+  ["http://", "webdav"],
+  ["dav://", "webdav"],
+  ["sftp://", "sftp"],
+  ["ssh://", "sftp"],
+];
+
+/**
+ * The engine's WebDAV address reading (remote/webdav_fs.rs parse_host), with FTP and SMB schemes
+ * too: `ftps://nas:990/games`, `https://nas:5006/remote.php/dav/files/me`, `nas:2121`, `[fe80::1]:21`.
+ * A user:password@ in a pasted address is dropped (the form has its own boxes for those).
+ */
+export function parseServer(raw: string): TypedServer {
+  const typed = raw.trim();
+  let proto: ShareProto | null = null;
+  let rest = typed;
+  for (const [scheme, p] of SCHEMES) {
+    if (typed.slice(0, scheme.length).toLowerCase() === scheme) {
+      proto = p;
+      rest = typed.slice(scheme.length);
+      break;
+    }
+  }
+  const slash = rest.indexOf("/");
+  let authority = slash < 0 ? rest : rest.slice(0, slash);
+  const tail = (slash < 0 ? "" : rest.slice(slash + 1)).replace(/\/+$/, "");
+  const path = tail ? `/${tail}` : "";
+  const at = authority.lastIndexOf("@");
+  if (at >= 0) authority = authority.slice(at + 1);
+  let host = authority;
+  let port: number | null = null;
+  const num = (p: string) => (/^\d{1,5}$/.test(p) && +p > 0 && +p < 65536 ? +p : null);
+  if (authority.startsWith("[") && authority.includes("]")) {
+    const end = authority.indexOf("]");
+    host = authority.slice(1, end);
+    const after = authority.slice(end + 1);
+    port = after.startsWith(":") ? num(after.slice(1)) : null;
+  } else {
+    const parts = authority.split(":");
+    // Exactly one colon: host:port. More than one is a bare IPv6 address.
+    if (parts.length === 2) {
+      const p = num(parts[1]);
+      if (p !== null) {
+        host = parts[0];
+        port = p;
+      }
+    }
+  }
+  return { proto, host, port, path };
+}
+
+/** The scheme a server address of this kind is written with. */
+export function schemeOf(proto: ShareProto): string {
+  return proto === "webdav" ? "http" : proto === "webdavs" ? "https" : proto;
+}
+
+/** `server` with its scheme (when it has one) changed to `proto`'s, so it agrees with the picker. */
+export function withScheme(server: string, proto: ShareProto): string {
+  const typed = parseServer(server);
+  if (!typed.proto || typed.proto === proto) return server;
+  const s = server.trim();
+  return `${schemeOf(proto)}://${s.slice(s.indexOf("://") + 3)}`;
 }
 
 export function isSmbPath(p: string | null | undefined): p is string {
@@ -87,29 +195,64 @@ export function smbSegments(p: string, shares: SmbShare[]): SmbSegment[] {
   return out;
 }
 
-/** "host/share" (with ":port" when it is not 445). */
-export function shareAddress(s: Pick<SmbShare, "host" | "port" | "share">): string {
+/**
+ * Where a saved server points: "host/share" for SMB (with ":port" when it is not 445), else the
+ * kind's address ("ftps://nas/games", "https://nas:5006/remote.php/dav"), with the port when it is
+ * not the kind's usual one.
+ */
+export function shareAddress(
+  s: Pick<SmbShare, "host" | "port" | "share"> & Partial<Pick<SmbShare, "proto" | "base" | "start_path">>,
+): string {
+  const proto = protoOf(s);
   const host = s.host.includes(":") ? `[${s.host}]` : s.host;
-  return `${host}${s.port && s.port !== 445 ? `:${s.port}` : ""}/${s.share}`;
+  const port = s.port && s.port !== PROTO_PORT[proto] ? `:${s.port}` : "";
+  if (proto === "smb") return `${host}${port}/${s.share}`;
+  const rel = proto === "ftp" || proto === "ftps" || proto === "sftp" ? (s.start_path ?? "") : `${s.base ?? ""}/${s.start_path ?? ""}`;
+  return `${schemeOf(proto)}://${host}${port}/${rel.split("/").filter(Boolean).join("/")}`;
 }
 
 /* ---- the helper's routes ---- */
 
+export interface SharesInfo {
+  shares: SmbShare[];
+  /** The kinds the helper can save; null for an older helper (SMB only). */
+  protocols: ShareProto[] | null;
+}
+
+/** The saved servers, and which kinds of server the helper can save. */
+export async function listSharesInfo(): Promise<SharesInfo> {
+  const r = await call<{ shares?: unknown; protocols?: unknown }>("/api/smb/shares");
+  const shares = Array.isArray(r?.shares) ? (r.shares as SmbShare[]) : [];
+  const listed = r?.protocols;
+  const protocols = Array.isArray(listed) ? SHARE_PROTOS.filter((p) => (listed as unknown[]).includes(p)) : null;
+  return { shares, protocols };
+}
+
 export async function listShares(): Promise<SmbShare[]> {
-  const r = await call<{ shares?: unknown }>("/api/smb/shares");
-  return Array.isArray(r?.shares) ? (r.shares as SmbShare[]) : [];
+  return (await listSharesInfo()).shares;
 }
 
 export interface ShareForm {
   id?: string;
   name: string;
+  /** Left out for an older helper (it keeps SMB shares only). */
+  proto?: ShareProto;
   server: string;
+  /** Overrides a port in the server text. */
+  port?: number;
   share: string;
   user: string;
   /** Left out when editing and the box was left empty: the saved password stays. */
   password?: string;
   domain: string;
   start_path: string;
+  from_root?: boolean;
+  /** The certificate (SFTP: server key) fingerprint the user trusted (left out: the saved one stays). */
+  host_key?: string;
+  /** SFTP: a private key's text (left out when editing: the saved one stays). */
+  ssh_key?: string;
+  /** SFTP: forget the saved key. */
+  drop_key?: boolean;
 }
 
 /**
@@ -133,7 +276,34 @@ export function splitShare(share: string, startPath: string): { share: string; s
 
 /** Sign in, open the folder, then save. The share as saved (the helper never sends a password back). */
 export async function saveShare(f: ShareForm): Promise<{ share: SmbShare; dialect: string }> {
-  return call<{ share: SmbShare; dialect: string }>("/api/smb/save", { ...f, ...splitShare(f.share, f.start_path) });
+  const body = protoOf(f) === "smb" ? { ...f, ...splitShare(f.share, f.start_path) } : f;
+  return call<{ share: SmbShare; dialect: string }>("/api/smb/save", body);
+}
+
+/** A TLS server whose certificate is not the trusted one (409 host_key_unknown / host_key_changed). */
+export interface HostKeyAsk {
+  kind: "unknown" | "changed";
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  /** Unix seconds; 0 when not sent. */
+  notAfter: number;
+}
+
+/** The certificate question a failed call asks, or null when it failed for another reason. */
+export function hostKeyAsk(err: unknown): HostKeyAsk | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.code !== "host_key_unknown" && err.code !== "host_key_changed") return null;
+  const b = err.body && typeof err.body === "object" ? (err.body as Record<string, unknown>) : {};
+  const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : "");
+  if (!str("fingerprint")) return null;
+  return {
+    kind: err.code === "host_key_unknown" ? "unknown" : "changed",
+    fingerprint: str("fingerprint"),
+    subject: str("subject"),
+    issuer: str("issuer"),
+    notAfter: typeof b.not_after === "number" ? b.not_after : 0,
+  };
 }
 
 export async function removeShare(id: string): Promise<void> {
@@ -194,6 +364,8 @@ export interface SmbJob {
   reconnects: number;
   /** Entries the copy left out (links…); absent from a daemon before #953, which no move trusts. */
   skipped?: number;
+  /** The server's kind ("smb", "ftp", "sftp"…); absent from a daemon before 13.1.0. */
+  proto?: string;
 }
 
 export interface SmbJobDeps {
@@ -241,6 +413,15 @@ const defaultJobDeps: SmbJobDeps = {
 
 /** How a watched job ended: its last status, or "gone" (the daemon no longer knows it). */
 export type SmbJobEnd = { end: "done" | "failed" | "cancelled"; status: SmbJob } | { end: "gone" };
+
+/**
+ * The error a job that did not finish stands for, carrying its last status: the status names the
+ * server's kind ("proto"), so an SFTP refusal reads as a host key, not a certificate.
+ */
+export function jobEndError(end: SmbJobEnd): ApiError {
+  if (end.end === "gone") return new ApiError(502, "smb_job_lost");
+  return new ApiError(502, end.status.error ?? "io_error", end.status);
+}
 
 /**
  * Read `job` until it ends. `stopped()` turning true cancels it (the daemon
@@ -299,8 +480,9 @@ export interface TransferDeps {
 /** A job that ended failed, as the error the batch reports ("smb_disconnected" …). */
 export class SmbJobError extends ApiError {
   readonly failedAt: string;
-  constructor(code: string, failedAt: string) {
-    super(502, code);
+  /** `status`: the job's last status (its "proto" says which kind of server refused). */
+  constructor(code: string, failedAt: string, status: unknown = null) {
+    super(502, code, status);
     this.name = "SmbJobError";
     this.failedAt = failedAt;
   }
@@ -378,7 +560,7 @@ export async function transferItems(
       if (end.end === "done") return { end: "done" };
       if (end.end === "cancelled") return { end: "stopped" };
       if (end.end === "gone") return { end: "failed", why: new ApiError(502, "smb_job_lost") };
-      return { end: "failed", why: new SmbJobError(end.status.error ?? "io_error", end.status.failed) };
+      return { end: "failed", why: new SmbJobError(end.status.error ?? "io_error", end.status.failed, end.status) };
     };
     const r = await replaceItem(side, dir, dest, place);
     const name = baseName(dest);
@@ -428,7 +610,7 @@ export async function transferItems(
       return;
     }
     if (end.end === "gone") throw new ApiError(502, "smb_job_lost");
-    throw new SmbJobError(end.status.error ?? "io_error", end.status.failed);
+    throw new SmbJobError(end.status.error ?? "io_error", end.status.failed, end.status);
   });
 
   const notDone = new Set<string>(declined.concat(cancelled, halted, r.skipped, r.jobFailed, r.failed.map((f) => f.item)));
@@ -446,6 +628,12 @@ export async function transferItems(
 }
 
 /* ---- words ---- */
+
+/** A refusal that came from an SFTP server ("proto":"sftp" in the reply or the job's status). */
+function isSftpRefusal(err: ApiError): boolean {
+  const body = err.body;
+  return !!body && typeof body === "object" && (body as { proto?: unknown }).proto === "sftp";
+}
 
 /** Why a share call or copy failed, by the helper's / daemon's token; null when it is not an SMB one. */
 export function smbErrorText(err: unknown): string | null {
@@ -473,6 +661,16 @@ export function smbErrorText(err: unknown): string | null {
       return t("cw_files_smb_err_full");
     case "smb_not_supported":
       return t("cw_files_smb_err_not_supported");
+    // An SFTP server has a host key, a TLS one (FTPS, WebDAV over https) a certificate: the
+    // helper's reply (or the job's status) names the protocol.
+    case "host_key_changed":
+      return t(isSftpRefusal(err) ? "cw_files_net_err_hostkey_changed" : "cw_files_net_err_key_changed");
+    case "host_key_unknown":
+      return t(isSftpRefusal(err) ? "cw_files_net_err_hostkey_unknown" : "cw_files_net_err_key_unknown");
+    case "tls_failed":
+      return t("cw_files_net_err_tls");
+    case "bad_proto":
+      return t("cw_files_net_err_bad_proto");
     default:
       return null;
   }
@@ -496,6 +694,9 @@ export function smbCallErrorText(err: unknown): string | null {
       return t("cw_files_smb_err_bad_share");
     case "busy":
       return t("cw_files_smb_err_busy");
+    case "share_busy_installing":
+      // #1073: a game is being installed straight from this share; a scan waits for it.
+      return t("cw_lib_scan_busy_installing");
     default:
       return null;
   }

@@ -1,0 +1,1 @@
+{"ok":true,"boot":77,"seq":1003,"gap":false,"events":[{"seq":1001,"at":1796290553611,"kind":"task.started","data":{"id":"ab","kind":"copy","name":"x","surface":"minion","device":"console"}},{"seq":1002,"at":1796290553611,"kind":"lease.taken","data":{"id":5,"key":"path:/data/x"}},{"seq":1003,"at":1796290553611,"kind":"task.ended","data":{"id":"ab","state":"done"}}]}

@@ -984,6 +984,17 @@ static int new_flow_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
 	return 0;
 }
 
+void tn_test_set_filter(tn_ctx *c, const tn_filter_rule *rules, uint32_t n, uint32_t self_addr4)
+{
+	tn_mutex_lock(&c->dp_mu);
+	tn_dp *d = c->dp;
+	d->n_rules = n < d->cap_rules ? n : d->cap_rules;
+	memcpy(d->rules, rules, d->n_rules * sizeof *d->rules);
+	d->filter_known = 1;
+	d->self_addr4 = self_addr4;
+	tn_mutex_unlock(&c->dp_mu);
+}
+
 static int inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip);
 
 int tn_dp_inbound_ok(tn_ctx *c, const tn_ip_info *ip)
@@ -1000,6 +1011,12 @@ static int inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
 	int listed = 0;
 	for (uint32_t i = 0; i < c->n_serve && !listed; i++)
 		listed = c->serve[i].proto == ip->proto && c->serve[i].port == ip->dport;
+	/* An extra port the app turned on (tn_set_extra_ports): the same gate as a served one. TCP:
+	 * a listed port, "all", the FTP helper's; UDP: a listed port only. */
+	if (!listed && ip->proto == TN_IPPROTO_TCP && c->extra_on)
+		listed = tn_fwd_extra_wants(c, ip->src, ip->dport, d->now);
+	if (!listed && ip->proto == TN_IPPROTO_UDP && c->extra_on)
+		listed = tn_fwd_extra_udp_wants(c, ip->dport);
 	if (!listed)
 		/* The replies on a connection or flow this node dialed itself through tn_map (a serving
 		 * node that also maps: the PS5 helper's one forward for PS5Upload Play; the engine,
@@ -1017,13 +1034,32 @@ static int inbound_ok(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
 	return 0;
 }
 
+/* A packet inbound_ok turned away: answer it with a RST? Only with extra ports on, and only a new
+ * TCP connection to a port that is not on, from a peer that could reach one that is (the tailnet's
+ * filter allows that port, the app's list has the peer): it is refused at once rather than left
+ * to time out. Nothing is noted for the list (the peer is on it). Anything else: dropped, as
+ * without extra ports. */
+static int refuses(tn_ctx *c, const tn_dp *d, const tn_ip_info *ip)
+{
+	return c->n_serve && c->extra_on && ip->proto == TN_IPPROTO_TCP && (ip->tcp_flags & 0x16) == 0x02 &&
+	       tn_peer_allowed(&c->allow, ip->src) && filter_allows(d, ip->src, ip->proto, ip->dport);
+}
+
+int tn_dp_refuses(tn_ctx *c, const tn_ip_info *ip)
+{
+	return !inbound_ok(c, c->dp, ip) && refuses(c, c->dp, ip);
+}
+
 static void deliver(tn_ctx *c, tn_dp *d, dp_peer *p, uint8_t *pkt, size_t n)
 {
 	tn_ip_info ip;
 	if (tn_ip_parse(pkt, n, &ip) < 0 || ip.dst != d->self_addr4 || !peer_allows(p, ip.src))
 		return; /* cryptokey routing + our address only (spec 10) */
-	if (!inbound_ok(c, d, &ip))
+	if (!inbound_ok(c, d, &ip)) {
+		if (refuses(c, d, &ip))
+			tn_fwd_refuse_syn(c, pkt, &ip);
 		return;
+	}
 	if (ip.proto == TN_IPPROTO_ICMP && ip.icmp_type == 8) {
 		/* Echo request: answer in the core (a cheap diagnostic). Built in place in d->buf. */
 		size_t m = tn_dp_echo_reply(d->buf, &ip);

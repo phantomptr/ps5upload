@@ -7,8 +7,13 @@
  *
  * Items:
  * - copy: `src` (a network share's smb:// path, or a console path) to the console path `dest`.
+ * - extract (R4): the archive at `src` (a console path, or a share's: copied first, step 0, to
+ *   "<dest's folder>/.ps5u-extract-<id>-<name>", then unpacked with "free" so that copy goes as it
+ *   is unpacked) into the console folder `dest`, step 1.
  * - install: the package at `src`; one on a share is first copied into the install staging
- *   folder (`step` 0, then 1 while the console installs it). The console installs one package at a
+ *   folder (`step` 0, then 1 while the console installs it). `replace`: a full game that is
+ *   installed already is replaced (Sony removes the installed copy first; a failed install leaves
+ *   neither), the same on every way it installs (stream, copy, from the console). The console installs one package at a
  *   time, whoever asked: an install refused as busy waits and is tried again (cq_wait), it does not
  *   fail.
  *
@@ -22,7 +27,7 @@
  * lets the rest go on.
  *
  * JSON (cq_json): {"paused":bool,"reason":"..","items":[{"id":N,"kind":"copy","state":"pending",
- * "src":"..","dest":"..","name":"..","key":"..","job":"..","error":"..","wait":"..","step":0,
+ * "replace":bool,"src":"..","dest":"..","name":"..","key":"..","job":"..","error":"..","wait":"..","step":0,
  * "added":T,"started":T,"ended":T,"elapsed_s":N,"bytes_done":N,"bytes_total":N}]} in run order:
  * finished first (oldest first), then the running one, then the pending ones. Times are unix
  * seconds on the console's clock. */
@@ -40,12 +45,14 @@
 #define CQ_ERR_MAX 64u
 #define CQ_FILE "/data/ps5upload/console-queue.json"
 
-enum { CQ_COPY = 1, CQ_INSTALL = 2 };
+enum { CQ_COPY = 1, CQ_INSTALL = 2, CQ_EXTRACT = 3 };
 enum { CQ_FREE = 0, CQ_PENDING, CQ_RUNNING, CQ_DONE, CQ_FAILED, CQ_CANCELLED };
 
 typedef struct {
     uint32_t id;
     uint8_t kind, state, step, cancel;
+    /* An install that replaces the installed copy of its game (header comment). */
+    uint8_t replace;
     int64_t order;
     char src[CQ_PATH_MAX];
     char dest[CQ_PATH_MAX];
@@ -64,10 +71,11 @@ typedef struct {
     uint64_t retry_at_ms;
 } cq_item_t;
 
-/* Add an item; its id (> 0). The same kind and src already pending or running: that one's id.
- * 0 when the queue is full of unfinished items (the oldest finished one makes room otherwise),
- * -1 for a bad request (kind, src, a copy without dest). */
-long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int64_t now);
+/* Add an item; its id (> 0). The same kind and src already pending or running: that one's id (a
+ * pending install asked again with `replace` takes it on). 0 when the queue is full of unfinished
+ * items (the oldest finished one makes room otherwise), -1 for a bad request (kind, src, a copy
+ * without dest). `replace` counts for an install only. */
+long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now);
 
 /* Cancel item `id`: 1 a pending one was cancelled; 2 the running one is asked to stop (its job,
  * when it has one, copied to `job`: the caller cancels it); 0 not found; -1 it had ended. */
@@ -89,6 +97,30 @@ int cq_take_next(cq_item_t *out, int64_t now, uint64_t now_ms);
 
 /* The running item, copied to `out` (1), or 0. */
 int cq_running(cq_item_t *out);
+
+/* An install from a share streams first (#1073): the helper serves the package from the share to
+ * Sony's installer (step CQ_STEP_STREAM). When that cannot start (an older SMB daemon, Sony
+ * refusing the loopback URL, no daemon: cause pkg_install_stream_unavailable, before Sony took the
+ * package) the item goes on the old way: copied into the staging folder (step 0, `dest` set), then
+ * installed (step 1). */
+#define CQ_STEP_STREAM 2
+
+/* "stream" while an install streams from its share, "copy" once it went the copy way, "" else. */
+const char *cq_via(const cq_item_t *it);
+
+/* 1 when an install refused with `err` waits and is tried again instead of failing: the console
+ * installs something else now, whoever started it (this page, a conversion, an app through the
+ * installer daemon, the install lock or a lease on the install slot). The same game from another
+ * device (title_busy) is refused, not waited on. */
+int cq_install_waits(const char *err);
+
+/* The body of the install call (POST /api/pkg/install) for install item `it`: its package on the
+ * share (`stream`), its staged copy (removed once installed), or where it is; with "replace":true
+ * when the item replaces. Its length, or -1 when it does not fit. */
+int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap);
+
+/* 1 when an install's failure cause means "streaming could not start: copy it instead". */
+int cq_stream_falls_back(const char *err);
 
 /* Item `id`'s job for its step. */
 void cq_set_job(uint32_t id, const char *job, int step);
@@ -126,6 +158,11 @@ int cq_serialize(char *out, size_t cap);
 /* Read what cq_serialize wrote, replacing the queue; an item that was running is interrupted
  * (header comment). How many items were read, -1 when the text is not a queue file. */
 int cq_deserialize(const char *text, size_t n, int64_t now);
+
+/* `path` is the queue's own staged copy: `prefix` (a folder and a name start, "/dir/queue-")
+ * followed by the rest of ONE name (no '/', so no "..": a dest from the page or a tampered queue
+ * file cannot point the clean-up's unlink anywhere else). 1 yes, 0 no. */
+int cq_own_stage(const char *path, const char *prefix);
 
 /* Tests only. */
 void cq_reset(void);

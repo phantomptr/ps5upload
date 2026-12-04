@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 /// The port the console listens on. `ps5-wake`'s README says 987, but its own
 /// source defaults to 9302, and 9302 is the one that answers.
 pub const DDP_PORT: u16 = 9302;
+/// How long [`probe`] waits for an answer through Tailscale at least.
+pub const TAILNET_WAIT: Duration = Duration::from_secs(6);
 
 /// Protocol version string every request carries.
 pub const DDP_VERSION: &str = "00030010";
@@ -85,8 +87,9 @@ pub fn parse_reply(text: &str) -> Result<DdpStatus> {
 }
 
 fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
-    let bare = host.split(':').next().unwrap_or(host);
-    format!("{bare}:{port}")
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
+    (bare, port)
         .to_socket_addrs()
         .map_err(|e| anyhow!("resolving {bare}: {e}"))?
         .next()
@@ -101,8 +104,13 @@ fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
 pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
     // Home first; a console away on Tailscale answers discovery there too (UDP 9302 is on its
     // tailnet allow-list), which Remote Play's readiness check needs (`route`).
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     let routed = crate::route::dial(bare, DDP_PORT, true);
+    // Through Tailscale the question and its answer cross a relay that can take over a second
+    // each way from a phone on mobile data (#1055: the answer came in 1.8 s once, and the 2 s
+    // Remote Play's start waited ran out the other times).
+    let away_wait = timeout.max(TAILNET_WAIT);
     let addr = match routed {
         Some(a) => {
             crate::clog!(
@@ -116,7 +124,8 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
         None => resolve(host, DDP_PORT)?,
     };
     let t0 = std::time::Instant::now();
-    match probe_at(addr, timeout) {
+    let first_wait = if routed.is_some() { away_wait } else { timeout };
+    match probe_at(addr, first_wait) {
         Err(home) if routed.is_none() => {
             // No answer at home: the router looks again now (#1055: the phone had just left the
             // home Wi-Fi), and a console it now sends through Tailscale is asked there.
@@ -132,7 +141,7 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
                 "ddp: {bare}: no answer at home in {} ms; asking through Tailscale ({away})",
                 t0.elapsed().as_millis()
             );
-            probe_at(away, timeout).map_err(|e| {
+            probe_at(away, away_wait).map_err(|e| {
                 crate::clog!(
                     Info,
                     "rp",
@@ -141,6 +150,10 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
                 anyhow!("{home:#}; through Tailscale: {e:#}")
             })
         }
+        Err(e) if routed.is_some() => Err(anyhow!(
+            "through Tailscale, waited {} s: {e:#}",
+            first_wait.as_secs()
+        )),
         r => r,
     }
 }
@@ -391,7 +404,8 @@ pub fn standby_probe(host: &str, budget: Duration, sends: u32) -> Option<u16> {
 fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> {
     // A console reached through Tailscale is asked there (#1055): its home address says nothing
     // away from home, and "no answer" there read as "off or on another network".
-    let bare = host.split(':').next().unwrap_or(host);
+    let bare = crate::events::console_host(host);
+    let bare = bare.as_str();
     if let Some(away) = crate::route::dial(bare, DDP_PORT, true) {
         return probe_at(away, budget).ok().map(|s| s.code);
     }
@@ -428,9 +442,8 @@ pub fn wake(host: &str, credential: &str) -> Result<()> {
     }
     let addr = resolve(host, DDP_PORT)?;
 
-    // Byte-for-byte what chiaki-ng sends, which is the client verified to
-    // wake these consoles. Two details matter and both were wrong before:
-    // `model:w` (not `m`), and the trailing NUL — chiaki transmits the
+    // Byte-for-byte the WAKEUP verified to wake these consoles. Two details matter and both were wrong before:
+    // `model:w` (not `m`), and the trailing NUL — the datagram carries the
     // formatted string *plus* its terminator (`len + 1` bytes). Without the
     // NUL the console's standby responder reads past the datagram and stops
     // answering discovery entirely, rather than waking.
@@ -597,6 +610,29 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         assert!(!format!("{e:#}").contains("Tailscale"), "{e:#}");
     }
 
+    /// #1055: through a relay from a phone on mobile data the answer took close to 2 s, and
+    /// Remote Play's start asked with a 2 s wait. Through Tailscale discovery waits
+    /// [`TAILNET_WAIT`] at least, whatever the caller's home-sized wait.
+    #[test]
+    fn discovery_through_tailscale_waits_for_a_slow_relay() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let away = console.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut b = [0u8; 512];
+            let (_, from) = console.recv_from(&mut b).unwrap();
+            // Slower than the caller's wait (300 ms), well within the Tailscale one (6 s), with
+            // room for a slow runner that wakes this thread late.
+            std::thread::sleep(Duration::from_millis(700));
+            console
+                .send_to(b"HTTP/1.1 200 Ok\nhost-type:PS5\n", from)
+                .unwrap();
+        });
+        crate::route::tests::away_after_home_fails("192.0.2.244", away);
+        let st = probe("192.0.2.244", Duration::from_millis(300)).expect("a slow relay answers");
+        assert_eq!(st.code, 200);
+        t.join().unwrap();
+    }
+
     /// #1055: after a failed connection the AVA1 pool asks DDP whether the console rests. A
     /// console the router sends through Tailscale is asked there, not at its home address.
     #[test]
@@ -659,7 +695,7 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         let r = ask_again(
             Vec::new(),
             addr,
-            Duration::from_millis(250),
+            Duration::from_millis(1500),
             Duration::from_millis(100),
             2,
             || {
@@ -668,8 +704,11 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
             },
         );
         assert!(r.is_none());
+        // Both resends fit well inside the wait even when timers run late on a slow runner.
         assert_eq!(sends, 2);
-        assert!(t0.elapsed() < Duration::from_secs(1));
+        // Ends with the wait, not long after it. The bound is generous because a throttled
+        // runner (macOS background priority) was measured taking over 6 s for this 1.5 s wait.
+        assert!(t0.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

@@ -254,6 +254,19 @@ describe("installCaptureSafety", () => {
     expect(captureState().kind).toBe("none");
     expect(captureEndReason()).toBe("native_ctrl_alt");
     expect(logs).toContain("capture end (native_ctrl_alt)");
+    // The page answers: that capture is let go, so the native side does not minimize the window.
+    expect(native.calls[native.calls.length - 1]).toEqual([1, false, true]);
+  });
+
+  it("answers a native release that crossed its own, so the window is not minimized", async () => {
+    await captured();
+    key("keydown", {}, ev("Escape"));
+    vi.advanceTimersByTime(ESC_SAFETY_MS + TICK_MS);
+    expect(captureState().kind).toBe("none");
+    native.calls.length = 0;
+    native.release?.("esc_held");
+    expect(native.calls).toEqual([[1, false, true]]);
+    expect(captureEndReason()).toBe("esc_held");
   });
 
   it("a browser-ended lock is logged as such", async () => {

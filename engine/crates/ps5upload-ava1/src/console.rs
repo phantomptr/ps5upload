@@ -27,8 +27,9 @@ pub use ps5upload_core::mgmt::{
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The same through Tailscale: a first contact over a relay takes the tunnel's own handshake,
 /// then TCP, then AVA1's, each a round trip through the relay (#1055: 3 s cut such a session
-/// off on a phone on mobile data, every time). The AVA1 handshake's own limit.
-const TAILNET_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// off on a phone on mobile data, every time; then 10 s cut off as many as finished, in 7 to
+/// 8.5 s). The AVA1 handshake's own limit there.
+const TAILNET_PROBE_TIMEOUT: Duration = crate::pool::TAILNET_HANDSHAKE;
 
 /// How long a session attempt to `console` may take: longer while the router sends it through
 /// Tailscale.

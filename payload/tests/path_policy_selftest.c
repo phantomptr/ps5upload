@@ -85,6 +85,38 @@ int main(void) {
     for (i = 0; i < sizeof elsewhere / sizeof elsewhere[0]; i++) {
         check("path_contains_protected", elsewhere[i], path_contains_protected(elsewhere[i]), 0);
     }
+    /* Library care (trash, organize, undo, restore, mount, check): the protected folders AND their
+     * ancestors are refused; /data/ps5upload itself passed path_in_protected and could be trashed. */
+    for (i = 0; i < sizeof in / sizeof in[0]; i++) check("path_care_ok", in[i], path_care_ok(in[i]), 0);
+    for (i = 0; i < sizeof ancestors / sizeof ancestors[0]; i++)
+        check("path_care_ok", ancestors[i], path_care_ok(ancestors[i]), 0);
+    /* ...and everything else in the helper's own folder (its logs, settings, package library),
+     * except an entry below the install staging folder, which care may clear. */
+    {
+        static const char *const helper_files[] = {
+            "/data/ps5upload/installer.log", "/data/ps5upload/stderr.log", "/data/ps5upload/avatars/a.png",
+            "/user/data/ps5upload/ava1_events.log", "/original_user/data/ps5upload/library/x",
+            "/DATA/PS5UPLOAD/installer.log", "/data/ps5upload/pkg_temp", "/user/data/ps5upload/pkg_temp",
+            "/data/ps5upload/pkg_temp/", "/data/ps5upload/pkg_temp/.", "/data/ps5upload/pkg_tempx/a.pkg",
+            "/data/ps5upload/pkg_temp/../installer.log",
+        };
+        static const char *const staging[] = {
+            "/data/ps5upload/pkg_temp/a.pkg", "/user/data/ps5upload/pkg_temp/a.pkg",
+            "/original_user/data/ps5upload/pkg_temp/queue-3-1700000000.pkg", "/DATA/ps5upload/PKG_TEMP/b.pkg",
+            "/data/ps5upload/pkg_temp/sub/c.bin",
+        };
+        for (i = 0; i < sizeof helper_files / sizeof helper_files[0]; i++)
+            check("path_care_ok", helper_files[i], path_care_ok(helper_files[i]), 0);
+        for (i = 0; i < sizeof staging / sizeof staging[0]; i++)
+            check("path_care_ok", staging[i], path_care_ok(staging[i]), 1);
+    }
+    for (i = 0; i < sizeof out / sizeof out[0]; i++)
+        check("path_care_ok", out[i], path_care_ok(out[i]),
+              strstr(out[i], "/data/ps5upload/") == out[i] || strstr(out[i], "/user/data/ps5upload/") == out[i]
+                  ? strstr(out[i], "/pkg_temp/") != NULL
+                  : 1);
+    check("path_care_ok", "relative/x", path_care_ok("relative/x"), 0);
+    check("path_care_ok", "/data/ps5upload (in_protected)", path_in_protected("/data/ps5upload"), 0);
     /* A walker from above both folders (a folder size) skips each by every name it can meet on
      * the way: the SMB store and the /user, /original_user names, not only the trust store. */
     {

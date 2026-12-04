@@ -1,0 +1,51 @@
+# cargo-deny: the licenses and sources of every Rust dependency we ship.
+# Run by scripts/security-scan.sh (`make security`) for engine/, client/src-tauri/ and
+# apps/play/rtc/, with `--config deny.toml` (this one file serves all three workspaces).
+# Advisories stay with cargo audit (engine/.cargo/audit.toml lists the accepted ones), so only
+# `licenses` and `sources` are checked here.
+#
+# ps5upload is GPL-3.0-or-later. Every license below can be combined with it. A dependency
+# under anything else (no license, a proprietary or field-of-use license, SSPL, BUSL...) fails
+# the scan until someone decides. UnRAR's field-of-use license is handled separately: it is not
+# a crate license (unrar_sys declares MIT OR Apache-2.0 for its Rust code), and the CI tree check
+# keeps it out of the engine (LICENSES/UnRAR-exception.md).
+
+[graph]
+all-features = false
+
+[licenses]
+confidence-threshold = 0.9
+# One list for three workspaces: an entry only one of them uses is not a warning.
+unused-allowed-license = "allow"
+allow = [
+  "GPL-3.0-or-later",          # our own crates
+  "LGPL-2.1-or-later",         # offered by r-efi (alongside MIT/Apache)
+  "MPL-2.0",                   # attohttpc (igd-next), cssparser/selectors (Tauri), option-ext
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "MIT-0",
+  "BSD-1-Clause",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "Zlib",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unlicense",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",       # webpki-roots (the Mozilla CA list as data)
+  "bzip2-1.0.6",               # libbz2-rs-sys
+]
+
+[licenses.private]
+# Our workspace crates are `publish = false` or path-only; their license is checked like any other.
+ignore = false
+
+[sources]
+# Only crates.io. A git dependency would bypass the lockfile's checksums and the advisory
+# database; add it here on purpose if one is ever needed.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

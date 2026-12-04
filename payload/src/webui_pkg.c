@@ -5,6 +5,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -29,8 +30,14 @@
 #include "pkg_info.h"
 #include "pkg_install_logic.h"
 #include "sigpipe_guard.h"
+#include "console_tasks.h"
+#include "mesh.h"
 #include "webui_codec.h"
 #include "webui_installer.h"
+#include "webui_smb.h"
+#include "console_events.h"
+#include "lease_runtime.h"
+#include "leases.h"
 
 #define IO_BLOCK (64u * 1024u)
 #define REPLY_MAX 2048u
@@ -287,12 +294,83 @@ int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **ca
     return 200;
 }
 
-int webui_pkg_install_check(const char *path, int replace, const char **cause) {
+/* ---- the console's install lock, shared with the apps (#1073) ----
+ *
+ * The apps' queues take the mesh lock "install" before an install (client uploadQueue.ts); the page
+ * takes the same lock as "This PS5" for as long as its install runs, so each side waits for the
+ * other by name instead of finding out from the installer daemon's "busy". */
+#define INSTALL_LOCK "install"
+#define INSTALL_LOCK_TTL_S 120
+#define INSTALL_LOCK_RENEW_MS 30000
+
+/* Another device holds the install lock: 409 with *cause pkg_install_busy_by (its name in `who`), or
+ * title_busy when it installs this very title. 200 when nobody else does. */
+static int lock_refusal(const char *title_id, const char **cause, char *who, size_t who_cap) {
+    char label[128];
+    int console = 0;
+    if (!mesh_lock_holder(INSTALL_LOCK, who, who_cap, label, sizeof label, &console) || console) return 200;
+    *cause = title_id && title_id[0] && strstr(label, title_id) ? "title_busy" : "pkg_install_busy_by";
+    return 409;
+}
+
+/* Take or renew the lock for this install; 0, or -1 with the refusal as the job's message. */
+static void lock_label(char *label, size_t cap, const char *title, const char *title_id) {
+    snprintf(label, cap, "Installing %s%s%s%s", title && title[0] ? title : "a package",
+             title_id && title_id[0] ? " (" : "", title_id ? title_id : "", title_id && title_id[0] ? ")" : "");
+}
+
+static int lock_take(ava1_op_ctx_t *c, const char *title, const char *title_id) {
+    char label[160], who[64], held[128];
+    int r;
+    lock_label(label, sizeof label, title, title_id);
+    r = mesh_console_lock(1, INSTALL_LOCK, label, INSTALL_LOCK_TTL_S, who, sizeof who, held, sizeof held);
+    if (r != 0) return 0; /* taken, or the mesh is not running: nothing to wait for */
+    if (title_id && title_id[0] && strstr(held, title_id)) ava1_op_message(c, "title_busy");
+    else ava1_op_message(c, "pkg_install_busy_by: %s", who);
+    return -1;
+}
+
+static void lock_release(void) { (void)mesh_console_lock(0, INSTALL_LOCK, NULL, 0, NULL, 0, NULL, 0); }
+
+/* The lock held for the install that runs (one at a time: g_installing), renewed while it runs. */
+static char g_lock_title[128], g_lock_tid[16];
+static long long g_lock_renewed;
+
+static int lock_hold(ava1_op_ctx_t *c, const char *title, const char *title_id) {
+    snprintf(g_lock_title, sizeof g_lock_title, "%s", title ? title : "");
+    snprintf(g_lock_tid, sizeof g_lock_tid, "%s", title_id ? title_id : "");
+    g_lock_renewed = now_ms();
+    return lock_take(c, g_lock_title, g_lock_tid);
+}
+
+static void lock_renew(void) {
+    if (now_ms() - g_lock_renewed < INSTALL_LOCK_RENEW_MS) return;
+    g_lock_renewed = now_ms();
+    /* our own lock renews; a device that forced it away keeps it (Sony's install goes on anyway) */
+    {
+        char label[160];
+        lock_label(label, sizeof label, g_lock_title, g_lock_tid);
+        (void)mesh_console_lock(1, INSTALL_LOCK, label, INSTALL_LOCK_TTL_S, NULL, 0, NULL, 0);
+    }
+}
+
+int webui_pkg_install_check(const char *path, int replace, const char **cause, char *who, size_t who_cap) {
     char norm[1024];
     pkg_info_t info;
     uint64_t size = 0;
-    int st = read_pkg(path, norm, sizeof norm, &info, &size, NULL, cause);
-    if (st != 200) return st;
+    int st;
+    if (who && who_cap) who[0] = '\0';
+    if (!strncmp(path, "smb://", 6)) {
+        /* a package on a share: streamed (its header is read by the job, through the SMB daemon) */
+        if (!pkg_ends_with_ci(path, ".pkg")) {
+            *cause = "pkg_not_pkg";
+            return 400;
+        }
+        memset(&info, 0, sizeof info);
+    } else {
+        st = read_pkg(path, norm, sizeof norm, &info, &size, NULL, cause);
+        if (st != 200) return st;
+    }
     if (webui_pkg_installing()) {
         *cause = "pkg_install_busy";
         return 409;
@@ -302,7 +380,23 @@ int webui_pkg_install_check(const char *path, int replace, const char **cause) {
         *cause = "convert_busy";
         return 409;
     }
-    return install_guard(&info, replace, cause);
+    st = lock_refusal(info.title_id, cause, who ? who : norm, who ? who_cap : sizeof norm);
+    if (st != 200) return st;
+    /* Another surface's install (an app, an engine queue, a second engine): the lease table holds the
+     * install slot and the title for it (leases.h). A queue waits on pkg_install_busy; the same
+     * title is refused. A package on a share has no local path (its header is read by the job). */
+    {
+        const char *paths[1] = { norm };
+        lease_hit_t hit;
+        int local = strncmp(path, "smb://", 6) != 0;
+        if (lease_guard_check(LEASE_OP_INSTALL, paths, local ? 1 : 0, valid_title_id(info.title_id) ? info.title_id : "",
+                              LEASE_DEVICE_CONSOLE, "page", &hit, NULL, 0, NULL, 0)) {
+            /* another device's install names it ("pkg_install_busy_by" + who), as the mesh lock does */
+            *cause = lease_install_cause(&hit, who, who ? who_cap : 0);
+            return 409;
+        }
+    }
+    return info.title_id[0] ? install_guard(&info, replace, cause) : 200;
 }
 
 /* ---- local sockets: the loader (:9021) and the installer daemon (:9115) ---- */
@@ -425,8 +519,15 @@ static int daemon_hello(char *reply, size_t cap) {
     return pkg_version_older(ver, webui_installer_version) ? 2 : 1;
 }
 
-/* The daemon up and current: 0, or -1 with *cause. Sends the embedded one when needed. */
-static int ensure_daemon(const char **cause) {
+/* installer.ensure (leases.h, G10): the helper is the one owner of the daemon. One ensure at a time
+ * (an install's own ensure too: two at once both sent the daemon to the loader); a daemon that refuses
+ * to stop because it serves an install is kept (an older version included), and the next ensure
+ * upgrades it. */
+static pthread_mutex_t g_ensure_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* The daemon up and current: 0, or -1 with *cause. Sends the embedded one when needed. Caller holds
+ * g_ensure_mu. */
+static int ensure_daemon_locked(const char **cause) {
     char *reply = malloc(REPLY_MAX);
     long long until;
     int h;
@@ -442,7 +543,12 @@ static int ensure_daemon(const char **cause) {
     if (h == 2) {
         /* An older daemon: stop it (it finishes a serving job's reads first only if asked
          * again later; the engine replaces it the same way), wait for its port to close. */
-        (void)daemon_talk("{\"op\":\"stop\"}", reply, REPLY_MAX, 5);
+        /* One serving another surface's install refuses ("busy", 1.5.0+): keep it and install
+         * with it; replacing it now would cut that install. */
+        if (daemon_talk("{\"op\":\"stop\"}", reply, REPLY_MAX, 5) == 0 && !reply_ok(reply) && strstr(reply, "\"busy\"")) {
+            free(reply);
+            return 0;
+        }
         until = now_ms() + 5000;
         while (now_ms() < until) {
             int s = connect_local(WEBUI_INSTALLER_PORT, 2);
@@ -469,6 +575,74 @@ static int ensure_daemon(const char **cause) {
     free(reply);
     *cause = "pkg_install_daemon_not_up";
     return -1;
+}
+
+static int ensure_daemon(const char **cause) {
+    int rc;
+    pthread_mutex_lock(&g_ensure_mu);
+    rc = ensure_daemon_locked(cause);
+    pthread_mutex_unlock(&g_ensure_mu);
+    return rc;
+}
+
+/* Someone installs now (the page, or a surface holding the install slot): an older daemon, which
+ * cannot say it is busy, must not be stopped under them. */
+static int install_running(void) {
+    lease_hit_t hit;
+    if (webui_pkg_installing()) return 1;
+    return lease_guard_check(LEASE_OP_INSTALL, NULL, 0, "", LEASE_DEVICE_CONSOLE, "installer.ensure", &hit, NULL, 0, NULL,
+                             0);
+}
+
+/* A daemon's version or state word, for the JSON reply: plain characters only. */
+static void plain_word(char *s) {
+    for (; *s; s++)
+        if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
+              *s == '-' || *s == '_'))
+            *s = '_';
+}
+
+int webui_pkg_installer_ensure_json(char *out, size_t cap) {
+    char *reply = malloc(REPLY_MAX), ver[32] = "", state[32] = "";
+    const char *cause = NULL;
+    int h, sent = 0, listening = 0, k;
+    const char *reason = "";
+    if (!reply) return snprintf(out, cap, "{\"ok\":false,\"err\":\"out_of_memory\"}");
+    pthread_mutex_lock(&g_ensure_mu);
+    h = daemon_hello(reply, REPLY_MAX);
+    if (h == 2 && install_running()) {
+        listening = 1;
+        reason = "upgrade_skipped_serving";
+        h = 1;
+    } else if (h == 2) {
+        char stop[256];
+        if (daemon_talk("{\"op\":\"stop\"}", stop, sizeof stop, 5) == 0 && !reply_ok(stop) && strstr(stop, "\"busy\"")) {
+            listening = 1;
+            reason = "upgrade_skipped_serving";
+            h = 1;
+        }
+    }
+    if (h == 1) listening = 1;
+    else if (ensure_daemon_locked(&cause) == 0) {
+        listening = 1;
+        sent = 1;
+    } else {
+        reason = cause ? cause : "pkg_install_daemon_not_up";
+    }
+    if (listening && daemon_talk("{\"op\":\"hello\"}", reply, REPLY_MAX, 5) == 0) {
+        (void)webui_json_str(reply, strlen(reply), "version", ver, sizeof ver);
+        (void)webui_json_str(reply, strlen(reply), "state", state, sizeof state);
+        plain_word(ver);
+        plain_word(state);
+    }
+    pthread_mutex_unlock(&g_ensure_mu);
+    free(reply);
+    k = snprintf(out, cap,
+                 "{\"ok\":true,\"listening\":%s,\"sent\":%s,\"version\":\"%s\",\"state\":\"%s\",\"reason\":\"%s\","
+                 "\"error\":\"%s\",\"bundled\":\"%s\"}",
+                 listening ? "true" : "false", sent ? "true" : "false", ver, state, reason, listening ? "" : reason,
+                 webui_installer_version);
+    return k < 0 || (size_t)k >= cap ? -1 : k;
 }
 
 /* ---- the install job ---- */
@@ -515,8 +689,20 @@ static int stage_copy(ava1_op_ctx_t *c, const char *src, uint64_t size, const pk
     return 0;
 }
 
-/* The daemon's answer to install: the job id (1), or a failure message set (0). */
-static int start_install(ava1_op_ctx_t *c, const char *path, const char *hint, char *job, size_t cap) {
+/* start_install's last refusal, as its message says it (one install at a time: g_installing). */
+static char g_why[96];
+
+static void say(ava1_op_ctx_t *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(ava1_op_ctx_t *c, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_why, sizeof g_why, fmt, ap);
+    va_end(ap);
+    ava1_op_message(c, "%s", g_why);
+}
+
+/* The daemon's answer to install: the job id (1), or a failure message set (0, also in g_why). */
+static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, const char *hint, char *job, size_t cap) {
     char *req = malloc(4096), *reply = malloc(REPLY_MAX), err[48];
     size_t at;
     uint64_t code = 0;
@@ -524,26 +710,26 @@ static int start_install(ava1_op_ctx_t *c, const char *path, const char *hint, c
     if (!req || !reply) {
         free(req);
         free(reply);
-        ava1_op_message(c, "pkg_install_internal");
+        say(c, "pkg_install_internal");
         return 0;
     }
-    at = (size_t)snprintf(req, 4096, "{\"op\":\"install\",\"path\":\"");
+    at = (size_t)snprintf(req, 4096, "{\"op\":\"install\",\"%s\":\"", key);
     at += webui_json_escape(req + at, 4096 - at, path, strlen(path));
     if (at + 128 < 4096) {
         snprintf(req + at, 4096 - at, "\",\"name_hint\":\"%s\"}", hint);
         if (daemon_talk(req, reply, REPLY_MAX, 120) != 0) {
-            ava1_op_message(c, "pkg_install_daemon_lost");
+            say(c, "pkg_install_daemon_lost");
         } else if (reply_ok(reply) && webui_json_str(reply, strlen(reply), "job", job, cap) == 1 && job[0]) {
             ok = 1;
         } else if (webui_json_u64(reply, strlen(reply), "code", &code) == 1) {
-            ava1_op_message(c, "pkg_install_refused: 0x%08llX", (unsigned long long)code);
+            say(c, "pkg_install_refused: 0x%08llX", (unsigned long long)code);
         } else if (webui_json_str(reply, strlen(reply), "error", err, sizeof err) == 1) {
-            ava1_op_message(c, "pkg_install_daemon_%s", err);
+            say(c, "pkg_install_daemon_%s", err);
         } else {
-            ava1_op_message(c, "pkg_install_daemon_lost");
+            say(c, "pkg_install_daemon_lost");
         }
     } else {
-        ava1_op_message(c, "pkg_install_internal");
+        say(c, "pkg_install_internal");
     }
     free(req);
     free(reply);
@@ -563,6 +749,7 @@ static int watch_delivery(ava1_op_ctx_t *c, const char *job) {
     snprintf(req, sizeof req, "{\"op\":\"job\",\"job\":\"%s\"}", job);
     while (result < 0) {
         sleep_ms(1000);
+        lock_renew();
         if (daemon_talk(req, reply, REPLY_MAX, 5) == 0 && reply_ok(reply) &&
             webui_json_str(reply, strlen(reply), "phase", phase, sizeof phase) == 1) {
             size_t rl = strlen(reply);
@@ -596,14 +783,210 @@ static int watch_delivery(ava1_op_ctx_t *c, const char *job) {
     return result;
 }
 
+/* After Sony read every byte: a game's app.pkg appearing says it installed. Sets the job's result
+ * and message; the apps' installed lists are told the titles changed. */
+static void finish_verdict(ava1_op_ctx_t *c, const pkg_info_t *info) {
+    char result[512];
+    const char *verdict = "delivered";
+    size_t at;
+    if (is_game(info) && valid_title_id(info->title_id)) {
+        long long until = now_ms() + CONTENT_WAIT_MS;
+        ava1_op_message(c, "pkg_install_finishing");
+        while (now_ms() < until && !app_installed(info->title_id)) {
+            sleep_ms(2000);
+            lock_renew();
+        }
+        if (app_installed(info->title_id)) verdict = "installed";
+    }
+    at = (size_t)snprintf(result, sizeof result, "{\"verdict\":\"%s\",\"title_id\":\"%s\",\"kind\":\"%s\",\"content_id\":\"",
+                          verdict, valid_title_id(info->title_id) ? info->title_id : "", pkg_info_kind(info));
+    if (at < sizeof result) at += webui_json_escape(result + at, sizeof result - at, info->content_id, strlen(info->content_id));
+    if (at + 3 <= sizeof result) {
+        memcpy(result + at, "\"}", 3);
+        (void)ava1_op_set_result(c, result, at + 2);
+    }
+    ctasks_titles_changed();
+    ava1_op_message(c, "pkg_install_%s", verdict);
+}
+
+/* ---- stream install from a share (#1073) ---- */
+
+/* Follows the serve session until Sony has read every byte of the package: exact coverage, never a
+ * sum of bytes sent (re-reads would end it early: memory stream-delivery-coverage-not-sum), never
+ * the daemon's "accepted". 1 complete, 0 failed (message set). */
+static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
+    char err[48], state[16];
+    uint64_t covered = 0, shown = 0;
+    long long last_move = now_ms(), last_answer = now_ms();
+    for (;;) {
+        char *r;
+        sleep_ms(1000);
+        lock_renew();
+        r = webui_smb_serve_status(session, err, sizeof err);
+        if (!r) {
+            /* the SMB daemon gone (or the session with it): Sony cannot read the rest */
+            if (now_ms() - last_answer >= DAEMON_LOST_MS || !strcmp(err, "unknown_job")) {
+                ava1_op_message(c, "pkg_install_stream_failed");
+                return 0;
+            }
+            continue;
+        }
+        last_answer = now_ms();
+        {
+            size_t rl = strlen(r);
+            uint64_t cv = 0;
+            if (webui_json_u64(r, rl, "covered", &cv) == 1 && cv > covered) {
+                covered = cv;
+                last_move = now_ms();
+            }
+            if (webui_json_str(r, rl, "state", state, sizeof state) != 1) state[0] = '\0';
+        }
+        free(r);
+        if (covered > shown) {
+            ava1_op_add(c, 0, covered - shown);
+            shown = covered;
+        }
+        if (total && covered >= total) return 1;
+        if (strcmp(state, "serving") != 0) {
+            ava1_op_message(c, "pkg_install_stream_failed");
+            return 0;
+        }
+        if (now_ms() - last_move >= STALL_MS) {
+            ava1_op_message(c, "pkg_install_stalled");
+            return 0;
+        }
+    }
+}
+
+/* Every surface sees who installs what (console_events.h): the journal says an install started and
+ * how it ended, and a title that went in moves titles_rev. */
+static void announce_started(const pkg_info_t *info) {
+    char d[CEV_DATA_MAX], t[600];
+    (void)webui_json_escape(t, sizeof t, info->title, strlen(info->title));
+    snprintf(d, sizeof d, "\"title_id\":\"%s\",\"name\":\"%.300s\",\"surface\":\"minion\",\"device\":\"console\"",
+             valid_title_id(info->title_id) ? info->title_id : "", t);
+    cev_emit("install.started", d);
+}
+
+static void announce_ended(const pkg_info_t *info, int ok) {
+    char d[96];
+    snprintf(d, sizeof d, "\"title_id\":\"%s\",\"ok\":%s", valid_title_id(info->title_id) ? info->title_id : "",
+             ok ? "true" : "false");
+    cev_emit("install.ended", d);
+    if (ok && valid_title_id(info->title_id)) cev_titles_changed(info->title_id, "installed");
+}
+
+/* A token from a serve start that is the share's own answer (the copy way would meet it too). */
+static int share_refused(const char *err) {
+    return !strcmp(err, "unknown_share") || !strcmp(err, "bad_path") || !strcmp(err, "not_a_pkg") ||
+           !strcmp(err, "not_found") || !strcmp(err, "is_dir");
+}
+
+/* The install of a package on a share, served from it to Sony's installer. Anything that fails
+ * before Sony has the package ends with "pkg_install_stream_unavailable: <why>": the queue then
+ * copies it in and installs that (cq_stream_falls_back). The caller holds g_installing. */
+static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, int *locked) {
+    char err[64], session[24] = "", name[48] = "", url[160], job[64] = "";
+    char *rep;
+    pkg_info_t *info = calloc(1, sizeof *info);
+    uint64_t size = 0, port = 0;
+    const char *cause = NULL;
+    struct statvfs sv;
+    int status = AVA1_ERR_IO, announced = 0;
+    if (!info) {
+        ava1_op_message(c, "pkg_install_internal");
+        return AVA1_ERR_INTERNAL;
+    }
+    ava1_op_message(c, "pkg_install_stream_opening");
+    rep = webui_smb_serve_start(src, err, sizeof err);
+    if (!rep) {
+        if (share_refused(err)) ava1_op_message(c, "%s", !strcmp(err, "not_a_pkg") ? "pkg_bad_header" : err);
+        else ava1_op_message(c, "pkg_install_stream_unavailable: %s", err);
+        free(info);
+        return AVA1_ERR_IO;
+    }
+    {
+        size_t rl = strlen(rep);
+        (void)webui_json_str(rep, rl, "session", session, sizeof session);
+        (void)webui_json_str(rep, rl, "name", name, sizeof name);
+        (void)webui_json_u64(rep, rl, "port", &port);
+        (void)webui_json_u64(rep, rl, "size", &size);
+        (void)webui_json_str(rep, rl, "title_id", info->title_id, sizeof info->title_id);
+        (void)webui_json_str(rep, rl, "content_id", info->content_id, sizeof info->content_id);
+        (void)webui_json_str(rep, rl, "title", info->title, sizeof info->title);
+        (void)webui_json_str(rep, rl, "version", info->app_ver, sizeof info->app_ver);
+        (void)webui_json_str(rep, rl, "category", info->category, sizeof info->category);
+    }
+    free(rep);
+    if (!session[0] || !port || port > 65535 || !size || !name[0]) {
+        ava1_op_message(c, "pkg_install_stream_unavailable: bad_reply");
+        goto stop;
+    }
+    if (install_guard(info, replace, &cause) != 200) {
+        ava1_op_message(c, "%s", cause);
+        status = AVA1_ERR_EXISTS;
+        goto stop;
+    }
+    /* No staging copy: the console needs room for the installed game only, not twice its size. */
+    if (statvfs("/user", &sv) == 0 && statvfs_avail_bytes(&sv) < size + WEBUI_PKG_STAGE_MARGIN) {
+        ava1_op_message(c, "pkg_install_no_space: %llu", (unsigned long long)(size + WEBUI_PKG_STAGE_MARGIN));
+        goto stop;
+    }
+    if (lock_hold(c, info->title, valid_title_id(info->title_id) ? info->title_id : "") != 0) {
+        status = AVA1_ERR_BUSY;
+        goto stop;
+    }
+    *locked = 1;
+    announce_started(info);
+    announced = 1;
+    if (ava1_op_cancelled(c)) {
+        ava1_op_message(c, "pkg_install_cancelled");
+        status = AVA1_ERR_CANCELLED;
+        goto stop;
+    }
+    ava1_op_set_total(c, 0, size);
+    ava1_op_message(c, "pkg_install_starting");
+    if (ensure_daemon(&cause) != 0) {
+        ava1_op_message(c, "pkg_install_stream_unavailable: %s", cause);
+        goto stop;
+    }
+    /* Sony refuses a source of 128 bytes or more (memory install-url-length-limit): ~60 here */
+    if (snprintf(url, sizeof url, "http://127.0.0.1:%u/%s/%s", (unsigned)port, session, name) >= 128) {
+        ava1_op_message(c, "pkg_install_stream_unavailable: url_too_long");
+        goto stop;
+    }
+    if (!start_install(c, "url", url, valid_title_id(info->title_id) ? info->title_id : "", job, sizeof job)) {
+        /* the daemon busy with an app's install waits (the queue tries again); else copy it in */
+        if (strcmp(g_why, "pkg_install_daemon_busy") == 0) status = AVA1_ERR_BUSY;
+        else ava1_op_message(c, "pkg_install_stream_unavailable: %s", g_why);
+        goto stop;
+    }
+    /* From here Sony owns the install: nothing stops it, and the session serves until it is done. */
+    fprintf(stderr, "[pkg] stream install of %s from a share: job %s\n", info->title_id, job);
+    ava1_op_message(c, "pkg_install_installing");
+    if (!watch_stream(c, session, size)) {
+        announce_ended(info, 0);
+        free(info);
+        return AVA1_ERR_IO;
+    }
+    finish_verdict(c, info);
+    announce_ended(info, 1);
+    free(info);
+    return AVA1_STATUS_OK;
+stop:
+    webui_smb_serve_stop(session);
+    if (announced) announce_ended(info, 0);
+    free(info);
+    return status;
+}
+
 static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
-    char *src = malloc(1024), *norm = malloc(1024), *staged = malloc(1024), *job = malloc(64), result[512];
+    char *src = malloc(1024), *norm = malloc(1024), *staged = malloc(1024), *job = malloc(64);
     pkg_info_t info;
     uint64_t size = 0, replace = 0, remove_after = 0;
     const char *cause = NULL;
     const char *install_path;
-    int st, status = AVA1_ERR_IO, delivered = 0, took = 0, rc, keep_copy = 0;
-    size_t at = 0;
+    int st, status = AVA1_ERR_IO, delivered = 0, took = 0, rc, keep_copy = 0, smb = 0, locked = 0, announced = 0;
     (void)arg;
     (void)n;
     /* Before the check: `out` reads both, and with another buffer not allocated they were read
@@ -622,13 +1005,16 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     }
     (void)fsj_json_u64((const char *)args, "replace", &replace);
     (void)fsj_json_u64((const char *)args, "remove_after", &remove_after);
-    st = read_pkg(src, norm, 1024, &info, &size, NULL, &cause);
-    if (st != 200) {
-        ava1_op_message(c, "%s", cause);
-        status = st == 403 ? AVA1_ERR_PATH : AVA1_ERR_IO;
-        goto out;
+    smb = !strncmp(src, "smb://", 6);
+    if (!smb) {
+        st = read_pkg(src, norm, 1024, &info, &size, NULL, &cause);
+        if (st != 200) {
+            ava1_op_message(c, "%s", cause);
+            status = st == 403 ? AVA1_ERR_PATH : AVA1_ERR_IO;
+            goto out;
+        }
     }
-    if (remove_after && !pkg_needs_staging(norm) && !strncmp(norm, WEBUI_PKG_STAGE_DIR "/", sizeof WEBUI_PKG_STAGE_DIR) &&
+    if (!smb && remove_after &&!pkg_needs_staging(norm) && !strncmp(norm, WEBUI_PKG_STAGE_DIR "/", sizeof WEBUI_PKG_STAGE_DIR) &&
         !strchr(norm + sizeof WEBUI_PKG_STAGE_DIR, '/')) {
         /* the Library's copy of a package from a share: removed like a staging copy, also when the
          * install is refused (only a file directly in the staging folder, never any other package) */
@@ -653,12 +1039,29 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         keep_copy = 1;
         goto out;
     }
+    if (smb) {
+        status = stream_install(c, src, replace != 0, &locked);
+        if (status == AVA1_STATUS_OK) delivered = 1;
+        goto out;
+    }
     if (install_guard(&info, replace != 0, &cause) != 200) {
         ava1_op_message(c, "%s", cause);
         status = AVA1_ERR_EXISTS;
         goto out;
     }
+    /* the console's install lock, shared with the apps' queues (#1073) */
+    if (lock_hold(c, info.title, valid_title_id(info.title_id) ? info.title_id : "") != 0) {
+        status = AVA1_ERR_BUSY;
+        keep_copy = 1;
+        goto out;
+    }
+    locked = 1;
     install_path = norm;
+    /* Every surface sees who installs what (leases.h, console_events.h): the job's lease gets the
+     * title, and the journal says it started. */
+    lease_runtime_install_info(src, valid_title_id(info.title_id) ? info.title_id : "", info.title);
+    announce_started(&info);
+    announced = 1;
     ava1_op_set_total(c, 0, pkg_needs_staging(norm) ? 2 * size : size);
     if (pkg_needs_staging(norm)) {
         rc = stage_copy(c, norm, size, &info, staged, 1024);
@@ -686,35 +1089,21 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     }
     /* From here Sony owns the install: a Stop no longer stops it (it cannot be stopped, and
      * cutting the source mid-read would leave a broken title). */
-    if (!start_install(c, install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) goto out;
+    if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) goto out;
     ava1_op_message(c, "pkg_install_installing");
     delivered = watch_delivery(c, job);
     if (!delivered) goto out;
-    {
-        const char *verdict = "delivered";
-        if (is_game(&info) && valid_title_id(info.title_id)) {
-            long long until = now_ms() + CONTENT_WAIT_MS;
-            ava1_op_message(c, "pkg_install_finishing");
-            while (now_ms() < until && !app_installed(info.title_id)) sleep_ms(2000);
-            if (app_installed(info.title_id)) verdict = "installed";
-        }
-        at = (size_t)snprintf(result, sizeof result, "{\"verdict\":\"%s\",\"title_id\":\"%s\",\"kind\":\"%s\",\"content_id\":\"",
-                              verdict, valid_title_id(info.title_id) ? info.title_id : "", pkg_info_kind(&info));
-        if (at < sizeof result) at += webui_json_escape(result + at, sizeof result - at, info.content_id, strlen(info.content_id));
-        if (at + 3 <= sizeof result) {
-            memcpy(result + at, "\"}", 3);
-            (void)ava1_op_set_result(c, result, at + 2);
-        }
-        ava1_op_message(c, "pkg_install_%s", verdict);
-        status = AVA1_STATUS_OK;
-    }
+    finish_verdict(c, &info);
+    status = AVA1_STATUS_OK;
 out:
+    if (locked) lock_release();
     /* The staging copy goes once Sony has read all of it; on a failure after the daemon took it,
      * it stays for a retry (the PC app's stale sweep of pkg_temp removes it later). A failure before
      * that (no daemon, a refusal) leaves nothing Sony is reading: remove it. A "busy" refusal started
      * nothing: the Library's copy is kept so the install can be tried again. */
     if (staged && staged[0] && !keep_copy && (delivered || !job || !job[0])) (void)unlink(staged);
     if (took) __atomic_store_n(&g_installing, 0, __ATOMIC_SEQ_CST);
+    if (announced) announce_ended(&info, status == AVA1_STATUS_OK);
     free(src);
     free(norm);
     free(staged);

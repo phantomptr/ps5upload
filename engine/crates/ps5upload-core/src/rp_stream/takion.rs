@@ -3,7 +3,7 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Takion: Remote Play's SCTP-like transport over UDP 9296.
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/takion.c`). Every datagram's low
+//! Every datagram's low
 //! nibble is its kind: control (an SCTP-style chunk: INIT, COOKIE, DATA,
 //! DATA_ACK), video, audio, congestion report, controller feedback. Until the
 //! stream's key exchange completes nothing is authenticated; afterwards each
@@ -42,7 +42,7 @@ const CHUNK_COOKIE_ACK: u8 = 0xb;
 pub const DATA_TYPE_PROTOBUF: u8 = 0;
 pub const DATA_TYPE_RUMBLE: u8 = 7;
 pub const DATA_TYPE_PAD_INFO: u8 = 9;
-/// DualSense adaptive triggers (chiaki `CHIAKI_TAKION_MESSAGE_DATA_TYPE_TRIGGER_EFFECTS`).
+/// DualSense adaptive triggers.
 pub const DATA_TYPE_TRIGGER_EFFECTS: u8 = 11;
 
 fn mac_offset(kind: u8) -> Option<usize> {
@@ -143,11 +143,11 @@ pub struct Takion {
     rtt: Option<Duration>,
 }
 
-/// Our DATA chunks waiting for the console's DATA_ACK (chiaki-ng `takionsendbuffer.c`).
+/// Our DATA chunks waiting for the console's DATA_ACK.
 ///
 /// Takion delivers DATA in order, so one lost chunk holds back every later one: without a
 /// resend, a single lost heartbeat starves the console of all of them and it ends the stream a
-/// little later. chiaki-ng keeps 16, resends each 200 ms until acknowledged, up to 10 times.
+/// little later. Up to 16 are kept, each resent every 200 ms until acknowledged, up to 10 times.
 #[derive(Default)]
 struct SendBuffer {
     packets: Vec<Unacked>,
@@ -165,8 +165,7 @@ impl SendBuffer {
     const RESEND_AFTER: Duration = Duration::from_millis(200);
     const TRIES_MAX: u32 = 10;
 
-    /// Keep `pkt` (sent once at `now`) until acknowledged. False when full: it is not kept,
-    /// as chiaki-ng does.
+    /// Keep `pkt` (sent once at `now`) until acknowledged. False when full: it is not kept.
     fn push(&mut self, seq: u32, pkt: Vec<u8>, now: Instant) -> bool {
         if self.packets.len() >= Self::SIZE {
             return false;
@@ -280,7 +279,7 @@ fn is_no_buffer_space(code: i32) -> bool {
     }
 }
 
-/// chiaki's packet size when its MTU probe (Senkusha) is skipped: fits a plain 1500-byte LAN.
+/// The packet size when the MTU probe (Senkusha) is skipped: fits a plain 1500-byte LAN.
 pub const MTU_LAN: u32 = 1454;
 /// For a console reached through a router or tunnel (WireGuard, Tailscale, a VPN on cellular):
 /// a tunnel takes 60-80 bytes of each packet and cellular networks drop the fragments a full
@@ -459,7 +458,7 @@ impl Takion {
         }
         let cookie = cookie
             .ok_or_else(|| anyhow!("the console did not answer the stream INIT (UDP 9296)"))?;
-        // chiaki uses the console's tag as its initial DATA sequence number.
+        // The console's tag is the initial DATA sequence number.
         self.seq_remote_next = self.tag_remote;
 
         // COOKIE ->
@@ -513,7 +512,7 @@ impl Takion {
         if self.gk_local.is_none() {
             return 0;
         }
-        // chiaki rounds this way (adds len % 16, not up to a multiple). Kept as is.
+        // Rounded this way (adds len % 16, not up to a multiple), as the console expects.
         len += len % BLOCK;
         let cur = self.key_pos_local;
         self.key_pos_local += len as u64;
@@ -607,7 +606,7 @@ impl Takion {
         }
     }
 
-    /// A protobuf message, split across DATA chunks the way chiaki splits BIG.
+    /// A protobuf message, split across DATA chunks the way BIG is split.
     pub fn send_message(&mut self, channel: u16, msg: &[u8]) -> Result<()> {
         let mtu = self.mtu as usize - 50;
         if msg.len() + 26 <= mtu {
@@ -645,7 +644,7 @@ impl Takion {
         self.rtt
     }
 
-    /// The periodic "received n, lost m" report (chiaki sends it every
+    /// The periodic "received n, lost m" report (sent every
     /// 200 ms; the counts come from the frame and audio assemblers).
     pub fn send_congestion(&mut self, received: u16, lost: u16) -> Result<()> {
         if self.gk_local.is_none() {
@@ -661,8 +660,7 @@ impl Takion {
     }
 
     /// A controller feedback packet: `kind` 1 = history, 6 = state. The payload
-    /// is encrypted, then the whole packet MACed (chiaki
-    /// `takion_send_feedback_packet`).
+    /// is encrypted, then the whole packet MACed.
     pub fn send_feedback(&mut self, kind: u8, seq: u16, count: u8, payload: &[u8]) -> Result<()> {
         let key_pos = self.advance_key_pos(payload.len() + BLOCK);
         let Some(gk) = self.gk_local.as_mut() else {
@@ -683,7 +681,7 @@ impl Takion {
     }
 
     /// A microphone packet built by [`super::mic::AudioSender`]: sealed with
-    /// our crypt and sent (chiaki `chiaki_takion_send_mic_packet`).
+    /// our crypt and sent.
     pub fn send_mic(&mut self, pkt: &mut [u8], ps5: bool) -> Result<()> {
         let key_pos = self.advance_key_pos(super::mic::key_pos_len(pkt, ps5));
         let Some(gk) = self.gk_local.as_mut() else {
@@ -833,7 +831,7 @@ impl Takion {
         }
     }
 
-    /// End the stream the way chiaki does: a DISCONNECT on channel 1. Runs at
+    /// End the stream: a DISCONNECT on channel 1. Runs at
     /// most once; dropping a `Takion` calls it, so every exit path says goodbye.
     pub fn close(&mut self) {
         if self.closed {
@@ -921,7 +919,7 @@ fn parse_av_v12(buf: &[u8], key_state: &mut KeyState) -> Option<AvPacket> {
     if nalu_info {
         p += 3;
     }
-    // v12 audio: a flag byte, 0x02 for the DualSense's haptics (chiaki av_packet_parse).
+    // v12 audio: a flag byte, 0x02 for the DualSense's haptics.
     let mut is_haptics = false;
     if !is_video {
         is_haptics = av.get(p) == Some(&0x02);

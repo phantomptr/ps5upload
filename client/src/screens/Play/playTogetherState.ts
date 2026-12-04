@@ -25,6 +25,8 @@ export interface JoinGuest {
   behind: boolean;
   /** On this stream's own controller (Player 1): plays as the host's PS5 user. */
   streamSeat: boolean;
+  /** The host passed them the controller and keeps watching (an older engine says nothing). */
+  passed?: boolean;
   /** How they reached this computer: the home network, or an internet invite (WebRTC). */
   via: "lan" | "internet";
   /** An internet guest's connection: "direct", "connecting", "failed", "closed" (null on the LAN). */
@@ -41,6 +43,8 @@ export interface JoinGuest {
   /** A profile was chosen for their player but couldn't be used, so the TV asks who they are:
    *  why ("signed_out", "owner", "starting", "unavailable", "failed", "old_helper", "unknown"). */
   seatNote: string | null;
+  /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
+  padRefused: boolean;
   /** How the picture looks on their side, from their page's own report: "smooth", "stutters",
    *  "poor", or null (no report yet, or an older engine or page). */
   quality: "smooth" | "stutters" | "poor" | null;
@@ -466,6 +470,7 @@ export function readJoinState(v: unknown): JoinHostState {
       behind: g.behind === true,
       // An older engine says nothing: Player 1 was the stream's controller there.
       streamSeat: typeof g.stream_seat === "boolean" ? g.stream_seat : num(g.player) === 1,
+      passed: g.passed === true,
       // An older engine says nothing: the home network.
       via: g.via === "internet" ? ("internet" as const) : ("lan" as const),
       path: str(g.path),
@@ -475,6 +480,7 @@ export function readJoinState(v: unknown): JoinHostState {
       // An older engine says nothing: the TV asks every guest.
       playsAs: str((g.plays_as as Record<string, unknown> | null | undefined)?.name),
       seatNote: str(g.seat_note),
+      padRefused: g.pad_refused === true,
       quality: readQuality(g.quality),
       carries: readCarries(g.link),
       link: readLink(g.link),

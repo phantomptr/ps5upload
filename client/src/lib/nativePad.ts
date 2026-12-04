@@ -15,6 +15,17 @@
 // So on the Linux app the kernel's reading is the controller whenever the app has one, and the
 // browser's pad only lends its rumble.
 
+import { isLinuxDesktop, isWindows } from "./platform";
+import { isTauriEnv } from "./tauriEnv";
+
+/** The desktop apps that read controllers themselves (lib/nativePadDesktop.ts), and so can keep a
+ *  controller playing while another app is in front (#1078): Windows (a DualSense or DUALSHOCK 4)
+ *  and Linux (every controller). Not the Mac app, whose system gives controller input only to
+ *  the app in front, nor a browser. */
+export function backgroundPadsAvailable(): boolean {
+  return isTauriEnv() && (isWindows() || isLinuxDesktop());
+}
+
 interface NativeState {
   id: string;
   buttons: number[];
@@ -96,14 +107,28 @@ function twins(own: ReadonlyArray<Gamepad | null>): Map<Gamepad, Required<Omit<N
   return out;
 }
 
+/** How a caller reads the controllers while the app is not in front (#1078). */
+export interface PadReadOpts {
+  /** Settings › Controls › "Controller keeps playing when PS5Upload is not in front", where the
+   *  app reads controllers itself (backgroundPadsAvailable). */
+  background?: boolean;
+  /** A window of the app has the focus. */
+  focused?: boolean;
+}
+
 /** The controllers `nav` sees, or the forwarded ones when it sees none. On the Linux app the
  *  forwarded ones come first: each takes the place of its twin in the browser's list, and a
  *  browser pad the app does not read stays. The result's ids and indexes do not change when the
- *  browser notices a pad (it does on the pad's first input), so nothing jumps in mid-game. */
-export function gamepadsOf(nav: Navigator | undefined): Array<Gamepad | null> {
+ *  browser notices a pad (it does on the pad's first input), so nothing jumps in mid-game.
+ *
+ *  With `background` while the app is not in front, only the forwarded ones: a browser hands a
+ *  window in the background zeroed controller data (WebView2) or a stale snapshot, which must
+ *  neither hide the real reading nor hold a button down. */
+export function gamepadsOf(nav: Navigator | undefined, opts: PadReadOpts = {}): Array<Gamepad | null> {
+  const native = () => [...pads.values()].sort((a, b) => a.slot - b.slot);
+  if (opts.background && opts.focused === false) return native().map((n) => nativeGamepad(n));
   const own = nav?.getGamepads?.() ?? [];
   if (pads.size === 0) return [...own];
-  const native = () => [...pads.values()].sort((a, b) => a.slot - b.slot);
   if (!own.some((g) => !!g?.connected)) return native().map((n) => nativeGamepad(n));
   if (!preferNative) return [...own];
   const twin = twins(own);
@@ -114,6 +139,32 @@ export function gamepadsOf(nav: Navigator | undefined): Array<Gamepad | null> {
   });
   for (const n of native()) if (!taken.has(n.slot)) out.push(nativeGamepad(n));
   return out;
+}
+
+/** Whether a controller drives the console now (state/remotePlay.ts readPad): not while its
+ *  buttons are being mapped; always in a picture-in-picture window, which is the stream on show
+ *  whatever has the focus; else while the stream is on screen and the app is in front, or, with
+ *  `background` (#1078), also while another app is. */
+export function padsLive(s: {
+  mapping: boolean;
+  pip: boolean;
+  onScreen: boolean;
+  focused: boolean;
+  background: boolean;
+}): boolean {
+  return !s.mapping && (s.pip || (s.onScreen && (s.focused || s.background)));
+}
+
+/** The same forwarded controller read through two windows (the app's and its picture-in-picture
+ *  window) once: a pad counted twice is "several pads" to padFromGamepads. */
+export function dedupeAppPads(list: ReadonlyArray<Gamepad | null>): Array<Gamepad | null> {
+  const seen = new Set<number>();
+  return list.filter((g) => {
+    if (!g?.id.endsWith(" (app)")) return true;
+    if (seen.has(g.index)) return false;
+    seen.add(g.index);
+    return true;
+  });
 }
 
 /** For tests: forget the forwarded controllers. */

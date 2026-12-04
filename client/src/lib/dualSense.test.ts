@@ -198,10 +198,40 @@ describe("PadLight", () => {
     expect(raw).toHaveBeenCalledTimes(3);
   });
 
+  it("leaves the pad's own light alone until the console names a colour (#1009)", () => {
+    const light = new PadLight(() => 0);
+    raw.mockResolvedValue(true);
+    expect(light.light([0, 0, 0])).toBe(false);
+    expect(light.light([0, 0, 0])).toBe(false);
+    expect(raw).not.toHaveBeenCalled();
+    expect(light.light([255, 0, 0])).toBe(true);
+    // A game turning the light off after a colour is passed on.
+    expect(light.light([0, 0, 0])).toBe(true);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_light", { r: 0, g: 0, b: 0 });
+  });
+
   it("does not throw when the app has no such command", async () => {
     raw.mockRejectedValue(new Error("no such command"));
     expect(new PadLight().light([1, 2, 3])).toBe(true);
     await flush();
+  });
+
+  it("hands the console's player number over, and again with each colour handed over", () => {
+    let t = 0;
+    const light = new PadLight(() => t);
+    raw.mockResolvedValue(true);
+    light.player(1.5);
+    light.player(-1);
+    expect(raw).not.toHaveBeenCalled();
+    light.player(2);
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_player", { index: 2 });
+    light.light([1, 2, 3]);
+    expect(raw).toHaveBeenCalledWith("pad_dualsense_light", { r: 1, g: 2, b: 3 });
+    expect(raw).toHaveBeenLastCalledWith("pad_dualsense_player", { index: 2 });
+    t = 5;
+    raw.mockClear();
+    light.light([1, 2, 3]);
+    expect(raw).not.toHaveBeenCalled();
   });
 });
 

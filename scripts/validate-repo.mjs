@@ -121,7 +121,7 @@ const engineSteps = [
   step("engine fmt", "cargo", ["fmt", "--all", "--", "--check"], engineDir),
   // The RAR tests start the separate ps5upload-unrar program from the target directory.
   step("RAR helper (ps5upload-unrar)", "cargo", ["build", "-p", "ps5upload-unrar"], engineDir),
-  step("engine clippy", "cargo", ["clippy", "--workspace", "--locked", "--", "-D", "warnings"], engineDir),
+  step("engine clippy", "cargo", ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"], engineDir),
   ...(nextest
     ? [
         step("engine tests (nextest)", "cargo", ["nextest", "run", "--workspace", "--exclude", "ps5upload-ctest", "--no-fail-fast"], engineDir),

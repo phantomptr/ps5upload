@@ -1,13 +1,16 @@
 /**
  * The helper's jobs, every owner's (the PC app's uploads and copies as well as
- * the page's own), read from /api/jobs: about once a second while one runs,
- * every five seconds otherwise, not at all while the page is hidden (the
- * browser in the background). The poller stops when the section unmounts and
+ * the page's own), read from /api/jobs. While the console's feed is live
+ * (sync/feed.ts) a job's start, end and progress come from it, and the list is
+ * read only now and then; without it (an older helper, workers busy with
+ * transfers): about once a second while one runs, every five seconds
+ * otherwise. Never while the page is hidden (the browser in the background). The poller stops when the section unmounts and
  * for good on a 401 (the token is gone; the reload banner takes over).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, call } from "../api";
 import type { VisibilityDoc } from "../ui/visiblePoll";
+import { consoleFeed, type ConsoleFeed, type FeedEvent, type FeedNotice } from "../sync/feed";
 
 /** One /api/jobs entry (payload/src/webui_codec.c webui_jobs_to_json). */
 export interface Job {
@@ -26,6 +29,37 @@ export interface Job {
   /** Seconds since it began (how long it ran, once ended), when the helper knows: the page's own
    *  jobs and network-share copies (#981). */
   elapsed_s?: number;
+  /** The paired device that started it ("Desktop"), when the helper knows (#1073). */
+  device?: string;
+  /** Not a job: another device holds the console's install (its install_lock); no Stop. */
+  lock?: boolean;
+}
+
+/** The id of the row that stands for another device's install (install_lock). */
+export const INSTALL_LOCK_JOB = "install-lock";
+
+/**
+ * /api/jobs's install_lock (#1073: another device, an app, is installing on this console) as a
+ * Tasks row: running, read-only, named by what it installs and who installs it. Null when absent.
+ */
+export function installLockJob(raw: unknown): Job | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { by_name?: unknown; label?: unknown };
+  const device = typeof r.by_name === "string" ? r.by_name.trim().slice(0, 64) : "";
+  const label = typeof r.label === "string" ? r.label.trim().slice(0, 160) : "";
+  return {
+    job: INSTALL_LOCK_JOB,
+    kind: "other",
+    state: "running",
+    files_done: 0,
+    files_total: 0,
+    bytes_done: 0,
+    bytes_total: 0,
+    mine: false,
+    lock: true,
+    ...(label ? { name: label } : {}),
+    ...(device ? { device } : {}),
+  };
 }
 
 /** Network-share jobs carry this in front of the daemon's id, so cancel goes to the right place. */
@@ -98,9 +132,51 @@ async function fetchSmbJobs(): Promise<Job[]> {
 export const JOBS_FAST_MS = 1000;
 export const JOBS_SLOW_MS = 5000;
 
+/** While the console's feed brings the news, the list is read anyway this often (a safety net). */
+export const JOBS_LIVE_MS = 30_000;
+
 /** How long until the next read after `jobs`. */
 export function nextJobsDelay(jobs: Job[]): number {
   return jobs.some((j) => j.state === "running") ? JOBS_FAST_MS : JOBS_SLOW_MS;
+}
+
+/** With the feed live: a running job is still read now and then (its progress comes by itself, but
+ *  not every job reports it), an idle list only as a safety net. */
+export function liveJobsDelay(jobs: Job[]): number {
+  return jobs.some((j) => j.state === "running") ? JOBS_SLOW_MS : JOBS_LIVE_MS;
+}
+
+/**
+ * What the feed's events do to the list: progress of a job it has is applied as it is; anything
+ * else about tasks or the queue (a job started or ended, progress of a job it does not have, the
+ * helper stopping) asks for a read. Pure.
+ */
+export function applyFeedEvents(jobs: Job[], events: FeedEvent[]): { jobs: Job[]; read: boolean } {
+  let out = jobs;
+  let read = false;
+  for (const e of events) {
+    if (e.kind === "task.progress") {
+      const id = typeof e.data.id === "string" ? e.data.id.toLowerCase() : "";
+      const i = id ? out.findIndex((j) => j.job.toLowerCase() === id) : -1;
+      if (i < 0) {
+        read = true;
+        continue;
+      }
+      const n = (v: unknown, was: number) => (typeof v === "number" && Number.isFinite(v) ? v : was);
+      const j = out[i];
+      out = out.slice();
+      out[i] = {
+        ...j,
+        bytes_done: n(e.data.bytes_done, j.bytes_done),
+        bytes_total: n(e.data.bytes_total, j.bytes_total),
+        files_done: n(e.data.files_done, j.files_done),
+        files_total: n(e.data.files_total, j.files_total),
+      };
+    } else if (e.kind.startsWith("task.") || e.kind === "queue.changed" || e.kind === "helper.stopping") {
+      read = true;
+    }
+  }
+  return { jobs: out, read };
 }
 
 /**
@@ -116,12 +192,13 @@ export function visibleJobs(jobs: Job[]): Job[] {
 /** One read of /api/jobs (and of the network-share jobs): the jobs, and where running uploads
  *  (a PC's) are writing. */
 export async function fetchJobsAll(): Promise<{ jobs: Job[]; uploading: string[] }> {
-  const r = await call<{ jobs?: unknown; uploading?: unknown }>("/api/jobs");
+  const r = await call<{ jobs?: unknown; uploading?: unknown; install_lock?: unknown }>("/api/jobs");
   const smb = await fetchSmbJobs();
   const uploading = Array.isArray(r?.uploading)
     ? r.uploading.filter((x): x is string => typeof x === "string" && x.startsWith("/"))
     : [];
-  return { jobs: (Array.isArray(r?.jobs) ? (r.jobs as Job[]) : []).concat(smb), uploading };
+  const lock = installLockJob(r?.install_lock);
+  return { jobs: (Array.isArray(r?.jobs) ? (r.jobs as Job[]) : []).concat(smb, lock ? [lock] : []), uploading };
 }
 
 /** One read of /api/jobs. */
@@ -148,6 +225,8 @@ export function createJobsPoller(opts: {
   onError: (err: unknown) => void;
   /** Where "hidden" is read (tests); the page's document otherwise. */
   doc?: VisibilityDoc;
+  /** The console's news: while it is live, reads follow it instead of a timer. None: timer only. */
+  feed?: ConsoleFeed;
 }): JobsPoller {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,6 +235,9 @@ export function createJobsPoller(opts: {
   let again = false;
   /** The page is hidden: nothing is scheduled until it shows again, then a read at once. */
   let paused = false;
+  let last: { jobs: Job[]; uploading: string[] } | null = null;
+  let unfeed: (() => void) | null = null;
+  const live = () => opts.feed?.mode() === "live";
 
   const schedule = (ms: number) => {
     if (stopped || paused) return;
@@ -187,8 +269,9 @@ export function createJobsPoller(opts: {
     try {
       const { jobs, uploading } = await fetchJobsAll();
       if (stopped) return;
+      last = { jobs, uploading };
       opts.onJobs(jobs, uploading);
-      delay = nextJobsDelay(jobs);
+      delay = live() ? liveJobsDelay(jobs) : nextJobsDelay(jobs);
     } catch (e) {
       if (stopped) return;
       opts.onError(e);
@@ -206,16 +289,42 @@ export function createJobsPoller(opts: {
     schedule(delay);
   }
 
+  const readNow = () => {
+    if (stopped || paused) return;
+    if (inFlight) again = true;
+    else schedule(0);
+  };
+
+  const onFeed = (n: FeedNotice) => {
+    if (stopped) return;
+    if ("events" in n) {
+      if (!last) return;
+      const r = applyFeedEvents(last.jobs, n.events);
+      if (r.jobs !== last.jobs) {
+        last = { jobs: r.jobs, uploading: last.uploading };
+        opts.onJobs(r.jobs, last.uploading);
+      }
+      if (r.read) readNow();
+      return;
+    }
+    // A resync, or the feed came back (one read, then it carries the news) or went quiet (an
+    // older helper, busy workers, a failure: back to reading on a timer, from now).
+    readNow();
+  };
+
   return {
     start() {
       if (doc) {
         doc.addEventListener("visibilitychange", onVisibility);
         paused = doc.hidden;
       }
+      if (opts.feed) unfeed = opts.feed.subscribe(onFeed);
       schedule(0);
     },
     stop() {
       stopped = true;
+      unfeed?.();
+      unfeed = null;
       doc?.removeEventListener("visibilitychange", onVisibility);
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
@@ -258,6 +367,7 @@ export function useJobs(): JobsState {
         setError(null);
       },
       onError: setError,
+      feed: consoleFeed(),
     });
     poller.current = p;
     p.start();

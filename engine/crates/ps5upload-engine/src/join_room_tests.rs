@@ -906,6 +906,91 @@ async fn the_helper_s_owner_reading_marks_a_pick() {
     test_close_party(console);
 }
 
+/// #1079: a PS5 that refuses every state of a guest's pad (4.03 here). Their ✕ after a move is no
+/// pick (nothing reached the TV), so PS keeps working for them, and their page and the host's are
+/// told; once the console takes their input, the next move-then-✕ is the pick again.
+#[tokio::test]
+async fn a_pad_the_ps5_refuses_never_picks_and_is_told() {
+    let _turn = PARTY_TESTS.lock().await;
+    let console = "10.77.0.46";
+    let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+    assert!(p.settings.block_system_buttons);
+    let t = Instant::now();
+    let id = p.admit("Jo", 2, t).unwrap().id;
+    let (tx, _rx) = mpsc::channel(8);
+    p.attach(id, 1, tx);
+    with_parties(|m| m.insert(host_key(console), p));
+    let io = |taken, refused| {
+        on_link_event(
+            console,
+            link::Event::Io {
+                slot: 2,
+                taken,
+                refused,
+                err: Some(-5),
+            },
+        )
+    };
+    let look = |f: &dyn Fn(&mut Party) -> serde_json::Value| with_party(&host_key(console), |p| f(p)).unwrap();
+    let refused_now = || {
+        look(&|p| {
+            let g = p.guest_status(id).unwrap()["status"]["pad_refused"].clone();
+            let h = p.snapshot(Instant::now(), serde_json::Value::Null)["guests"][0]["pad_refused"].clone();
+            serde_json::json!([g, h])
+        })
+    };
+    // One refusal is not yet "keeps refusing".
+    io(0, 1);
+    assert_eq!(refused_now(), serde_json::json!([false, false]));
+    io(0, 40);
+    assert_eq!(refused_now(), serde_json::json!([true, true]));
+    // A move, then ✕: the PS5 took nothing, so no user was picked; PS still goes to the PS5.
+    let (r, cross) = (vpad::button::RIGHT, vpad::button::CROSS);
+    let line = look(&|p| {
+        assert_eq!(p.saw_input(id, r, t), None);
+        assert_eq!(p.saw_input(id, 0, t), None);
+        p.saw_input(id, cross, t).into()
+    });
+    assert!(line.as_str().unwrap().contains("took none of their input"), "{line}");
+    let (playing, strip) = with_party(&host_key(console), |p| {
+        let playing = p.guests.iter().find(|g| g.id == id).unwrap().playing;
+        (playing, p.strip_mask(id).unwrap().1)
+    })
+    .unwrap();
+    assert!(!playing);
+    assert_eq!(strip & vpad::button::PS, 0, "PS keeps working while nothing was picked");
+    // The console takes their input now: told, and the next move-then-✕ is their pick.
+    io(5, 40);
+    assert_eq!(refused_now(), serde_json::json!([false, false]));
+    let picked = look(&|p| {
+        p.saw_input(id, 0, t);
+        p.saw_input(id, r, t);
+        p.saw_input(id, 0, t);
+        p.saw_input(id, cross, t).into()
+    });
+    assert!(picked.as_str().unwrap().contains("picked a user"), "{picked}");
+    // Refused again after taking some: told again after a run of refusals.
+    io(5, 41);
+    assert_eq!(refused_now(), serde_json::json!([false, false]));
+    io(5, 43);
+    assert_eq!(refused_now(), serde_json::json!([true, true]));
+    test_close_party(console);
+}
+
+/// A new pad's counts start over: a pad remade after refusals is judged by its own.
+#[test]
+fn a_new_pads_counts_start_over() {
+    let mut t = PadTrace::default();
+    t.counts(0, 9);
+    assert!(t.input_refused() && !t.reaches_tv());
+    t.counts(0, 1); // a new pad, refused once so far
+    assert!(!t.input_refused());
+    t.counts(2, 1);
+    assert!(t.reaches_tv());
+    t.counts(1, 0); // another new pad that took one
+    assert!(t.reaches_tv());
+}
+
 /// The website's origin, as the guest and Rooms pages send it.
 const SITE: &str = ps5upload_hub::config::GUEST_PAGE_ORIGIN;
 

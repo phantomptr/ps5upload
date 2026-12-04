@@ -196,12 +196,12 @@ describe("Library view memory (#1003)", () => {
   afterEach(() => store.clear());
 
   it("remembers the place and the platform, and reads anything else as the default", () => {
-    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all" });
-    saveLibView({ place: "aaaa1111", platform: "ps4" });
-    expect(loadLibView()).toEqual({ place: "aaaa1111", platform: "ps4" });
+    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all", show: "all" });
+    saveLibView({ place: "aaaa1111", platform: "ps4", show: "updates" });
+    expect(loadLibView()).toEqual({ place: "aaaa1111", platform: "ps4", show: "updates" });
     localStorage.setItem("ps5upload.library.view", '{"place":7,"platform":"ps3"}');
-    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all" });
+    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all", show: "all" });
     localStorage.setItem("ps5upload.library.view", "not json");
-    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all" });
+    expect(loadLibView()).toEqual({ place: ALL_PLACES, platform: "all", show: "all" });
   });
 });

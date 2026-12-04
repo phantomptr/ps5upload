@@ -205,6 +205,34 @@ function seatNoteText(tr: Tr, note: string): string {
     : tr("pt_seat_note", undefined, "Their chosen profile couldn't be used, so the TV asks who they are.");
 }
 
+/** A friend has this stream's controller while the picture is on here: the host's controller
+ *  doesn't play. Passed by the host (they watch): "Take back control", at once. */
+function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBack: () => void }) {
+  const tr = useTr();
+  if (!friend?.passed) {
+    return (
+      <p className="text-xs text-[var(--color-muted)]" data-testid="pt-stream-seat-note">
+        {tr(
+          "pt_stream_seat_note",
+          undefined,
+          "A friend is using this stream's controller, so your controller here doesn't play until they leave.",
+        )}
+      </p>
+    );
+  }
+  const name = friendName(tr, friend.name);
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border)] p-2" data-testid="pt-passed-note">
+      <p className="min-w-0 flex-1 text-sm">
+        {tr("pt_passed_note", { name }, `${name} has your controller. Your controller here doesn't play until you take it back.`)}
+      </p>
+      <Button size="sm" variant="primary" onClick={onTakeBack} data-testid="pt-take-back">
+        {tr("pt_take_back", undefined, "Take back control")}
+      </Button>
+    </div>
+  );
+}
+
 function PlayerCard({
   player,
   guest,
@@ -292,6 +320,15 @@ function PlayerCard({
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
+            </p>
+          )}
+          {guest.padRefused && guest.status !== "left" && (
+            <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="pt-player-pad-refused">
+              {tr(
+                "pt_pad_refused",
+                { name: friendName(tr, guest.name) },
+                `Your PS5 isn't taking ${friendName(tr, guest.name)}'s controller: their presses don't reach the TV. Older PS5 firmware may not support extra controllers.`,
+              )}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -646,13 +683,7 @@ export function PlayTogetherPanel({
       )}
       {helperOk && !failed && !pictureHere && <PlayOnTvNote />}
       {helperOk && !failed && pictureHere && state && streamSeatFriend(state)?.streamSeat && (
-        <p className="text-xs text-[var(--color-muted)]" data-testid="pt-stream-seat-note">
-          {tr(
-            "pt_stream_seat_note",
-            undefined,
-            "A friend is using this stream's controller, so your controller here doesn't play until they leave.",
-          )}
-        </p>
+        <PassedNote friend={streamSeatFriend(state)} onTakeBack={() => void actions.seat(1, "back")} />
       )}
       {helperOk && !failed && (
         <div className="flex flex-col gap-3 lg:flex-row">

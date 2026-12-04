@@ -4,7 +4,8 @@ import { Button, Select, Toggle } from "../../components";
 import { DEFAULT_PICTURE, type Enhance, type PictureTools } from "../../lib/rpPicture";
 import { hdrScreen, hdrSupport, type HdrSupport } from "../../lib/rpHdr";
 import { useTr } from "../../state/lang";
-import { isMobile } from "../../lib/platform";
+import { isMobile, isWindows } from "../../lib/platform";
+import { backgroundPadsAvailable } from "../../lib/nativePad";
 import { androidPipAvailable } from "../../lib/androidPip";
 import { appSavesToPhotos } from "../../lib/rpCapture";
 import { gameModeKind } from "../../lib/gameMode";
@@ -682,6 +683,23 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
           />
         )}
         {dualSenseCapable() && <DualSenseBlockedNote />}
+        {backgroundPadsAvailable() && (
+          <Toggle
+            checked={prefs.padInBackground}
+            onChange={(v) => setPrefs({ padInBackground: v })}
+            label={tr("rp_pad_background", undefined, "Controller keeps playing when PS5Upload is not in front")}
+            hint={[
+              tr(
+                "rp_pad_background_hint",
+                undefined,
+                "For the stream on a second screen while you use other apps. The keyboard and mouse still need PS5Upload in front.",
+              ),
+              isWindows() ? tr("rp_pad_background_win", undefined, "On Windows this works with a DualSense or DUALSHOCK 4.") : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          />
+        )}
         {motionAvailable() && typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches && (
           <Toggle
             checked={prefs.motion}

@@ -54,6 +54,18 @@ int main(void) {
     /* The last setting wins. */
     CHECK(fakelib_overlay_smp_fakelib_off("backport_fakelib=0\nbackport_fakelib=1\n") == 0);
 
+    /* #1064: the per-game "leave its fakelib alone" list. */
+    CHECK(fakelib_overlay_title_listed("PPSA38500\n", "PPSA38500") == 1);
+    CHECK(fakelib_overlay_title_listed("CUSA00900\r\n  ppsa38500 \t\r\n", "PPSA38500") == 1);
+    CHECK(fakelib_overlay_title_listed("PPSA38500 # crashed on load", "PPSA38500") == 1);
+    CHECK(fakelib_overlay_title_listed("# PPSA38500\n", "PPSA38500") == 0);
+    CHECK(fakelib_overlay_title_listed("PPSA385001\nPPSA3850\n", "PPSA38500") == 0);
+    CHECK(fakelib_overlay_title_listed("XPPSA38500\n", "PPSA38500") == 0);
+    CHECK(fakelib_overlay_title_listed("", "PPSA38500") == 0);
+    CHECK(fakelib_overlay_title_listed(NULL, "PPSA38500") == 0);
+    CHECK(fakelib_overlay_title_listed("PPSA38500\n", "") == 0);
+    CHECK(fakelib_overlay_title_listed("\n\n", "") == 0);
+
     /* #1064: how a game ended, as the log says it. */
     char why[64];
     fakelib_overlay_exit_text(11, why, sizeof why); /* the report's SIGSEGV */

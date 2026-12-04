@@ -404,6 +404,53 @@ int main(void) {
     }
     CHECK(call("{\"op\":\"disable\"}") > 0 && !strcmp(tailnet_node_brief(), "off"));
 
+    /* "Also reach these ports": off by default; a list with ranges, "All TCP ports", the FTP
+     * helper; refused: bad entries, the helper's own console-only ports, too many; kept across a
+     * restart and pushed into a running node (counters in the status). */
+    {
+        char sp[512];
+        snprintf(sp, sizeof sp, "%s/settings.json", dir);
+        CHECK(call("") > 0 && strstr(out, "\"extra_ports\":{\"on\":false,\"all\":false,\"list\":\"\",\"ftp\":false,"
+                                          "\"active\":0,\"total\":0,\"refused\":0}"));
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"2121, 8084 744,2122-2130,8084\"}") > 0 && boolean("ok") == 1);
+        CHECK(strstr(out, "\"extra_ports\":{\"on\":true,\"all\":false,\"list\":\"2121,8084,744,2122-2130\",\"ftp\":false"));
+        CHECK(file_has(sp, "\"extra_ports\":\"2121,8084,744,2122-2130\"") && file_has(sp, "\"all_ports\":false"));
+        const char *bad[] = {"0",     "65536", "2130-2122", "21a",  "-5",   "5-",          "1-2-3",
+                             "9181",  "9187",  "1-1025",    "8,9,", "123456", "2121;2122", "9180"};
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            char body[128];
+            snprintf(body, sizeof body, "{\"op\":\"ports\",\"extra_ports\":\"%s\"}", bad[i]);
+            int n = call(body);
+            int refused = n > 0 && strstr(out, "\"ok\":false");
+            /* "8,9," is fine (a trailing comma) */
+            CHECK(!strcmp(bad[i], "8,9,") ? !refused : refused);
+            if (!strcmp(bad[i], "9181") || !strcmp(bad[i], "9180")) CHECK(strstr(out, "reserved_port") != NULL);
+            if (!strcmp(bad[i], "1-1025")) CHECK(strstr(out, "too_many_ports") != NULL);
+        }
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"9100-9200\"}") > 0 && boolean("ok") == 1); /* a range around 9181: fine */
+        {
+            /* more than TN_EXTRA_RANGES_MAX entries */
+            char body[512] = "{\"op\":\"ports\",\"extra_ports\":\"";
+            for (int i = 0; i < 33; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "%d,", 3000 + i);
+            snprintf(body + strlen(body), sizeof body - strlen(body), "\"}");
+            CHECK(call(body) > 0 && strstr(out, "too_many_ports"));
+        }
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"2121\",\"all_ports\":\"yes\"}") > 0 && strstr(out, "bad_request"));
+        CHECK(call("{\"op\":\"ports\",\"all_ports\":true,\"ftp_pasv\":true}") > 0 && boolean("ok") == 1);
+        CHECK(strstr(out, "\"extra_ports\":{\"on\":true,\"all\":true,\"list\":\"9100-9200\",\"ftp\":true"));
+        CHECK(file_has(sp, "\"all_ports\":true") && file_has(sp, "\"ftp_pasv\":true"));
+        /* kept across a restart, pushed into a running node */
+        tailnet_node_shutdown();
+        tailnet_node_set_dir(dir);
+        CHECK(call("{\"op\":\"enable\"}") > 0 && boolean("enabled") == 1);
+        CHECK(strstr(out, "\"extra_ports\":{\"on\":true,\"all\":true,\"list\":\"9100-9200\",\"ftp\":true,\"active\":0,"
+                          "\"total\":0,\"refused\":0}"));
+        /* off: an empty list and both switches off */
+        CHECK(call("{\"op\":\"ports\",\"extra_ports\":\"\",\"all_ports\":false,\"ftp_pasv\":false}") > 0);
+        CHECK(strstr(out, "\"extra_ports\":{\"on\":false,\"all\":false,\"list\":\"\",\"ftp\":false"));
+        CHECK(call("{\"op\":\"disable\"}") > 0);
+    }
+
     /* a restart while paused stays paused; switched on later it starts cleanly */
     tailnet_node_shutdown();
     tailnet_node_set_dir(dir);

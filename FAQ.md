@@ -197,8 +197,8 @@ the same.
 it was last seen) or **Connected** (direct with its delay, or relayed), and **Refresh** reads the
 list again.
 
-**Who can reach the PS5:** only Remote Play and PS5Upload are reachable on it through Tailscale,
-and only from the devices on its list: the ones signed in through PS5Upload (each adds itself the
+**Who can reach the PS5:** only Remote Play and PS5Upload are reachable on it through Tailscale
+(unless you add more ports, see the next question), and only from the devices on its list: the ones signed in through PS5Upload (each adds itself the
 next time it talks to the PS5 at home) and the ones you tick in the PS5's panel. **Every device on
 my Tailscale network** is a choice you can make there; don't, if you share your tailnet with other
 people.
@@ -225,6 +225,37 @@ own server instead of Tailscale's, see
 - **Friends without a Tailscale account** don't need one: a Play Room's invite link works over the
   internet too (see "Can a friend who isn't at my place play together").
 - **The web UI:** see the next question.
+
+**Q: Can I reach FTP, a payload manager or a payload's web page on the PS5 over Tailscale?**
+Yes, if you turn it on. The PS5's Tailscale panel (Connection, or Settings › This PS5) has **Also
+reach these ports on the PS5 over Tailscale**. It is off until you use it.
+
+- **A list of ports:** type them with commas, for example `2121, 8084`, and ranges like
+  `2122-2130` work too (up to 32 entries and 1024 ports). Typical uses: FTP (2121), a payload
+  manager (8084), a payload's own web page.
+- **All TCP ports:** every TCP port on the PS5 becomes reachable, including whatever other payloads
+  open. Use it only if you trust every device on the PS5's list.
+- PS5Upload's own console-only ports (9181 to 9187) are never shared. Remote Play and PS5Upload
+  keep working as before.
+- The ports in your list carry UDP too (for example a payload's game or media server); **All TCP
+  ports** is TCP only. Ping works too (the PS5's Tailscale address answers it).
+
+Each connection goes to the same port on the PS5 itself. The same rules as for Remote Play apply:
+your tailnet's access rules and the PS5's device list. Anything else is refused at once. The panel
+shows how many connections are open, how many there were since Tailscale started on the PS5 and
+how many were refused (a port that isn't on, nothing listening there, or too many at once: up to
+16 at a time). The PS5 answers a new connection only once the service on it has taken it, so an
+app sees "connection refused" at once when nothing is listening. A connection that sends nothing
+for 15 minutes is closed, and one whose device has gone away is closed after about 2 minutes. An
+FTP connection stays open while a long copy runs over it.
+
+**FTP:** use the PS5's Tailscale address (100.x.y.z) and port 2121. The PS5's FTP server only
+offers passive mode with the address it was reached on, which is not one your device can use, and
+a new port for each listing or copy. Turn on **Make FTP passive mode work on port 2121**: the PS5
+then gives your FTP app its Tailscale address and lets that one passive connection in. Without it,
+your FTP app needs both **All TCP ports** on the PS5 and its own setting to use the server's
+address instead of the one in the passive reply (many apps do this by themselves for a 127.0.0.1
+reply). Extended passive mode (EPSV) doesn't help: the PS5's FTP server doesn't support it.
 
 **Q: How do I select several files on a phone?**
 Long-press a row in **Files** (or ⋮ → **Select**). The top bar then shows how many are selected
@@ -2410,6 +2441,13 @@ refuses to start the title. Check these in order.
    game's own, and if that file is ampr_emu, zstd games won't start. Convert
    warns about this for a game on the PS5; turn emulator updates off in
    ShadowMount+'s settings, or remove that file.
+7. **A package you made with Convert waits at the title screen for ever,
+   shows missing or wrong text, or says its data is damaged.** Many games,
+   Unreal Engine games especially, ask the PS5 whether each part of the game
+   is installed before they load it. Packages made before 13.1.0 declared only
+   one part, so the PS5 answered "no such part" for the rest. Convert the
+   game again with 13.1.0 or later and install the new package: it declares
+   every part the game uses, and each part shows as installed.
 
 ## Games and the Collection
 
@@ -3233,8 +3271,15 @@ Two things to know before you trust the numbers:
 
 The **Recently Played** list is separate — it reads the console's own app
 database, so it shows titles regardless of whether the tracker was
-running. It is not Sony's play-time record; the console does not expose
-that to us.
+running.
+
+A game's page in **Games** also uses the **console's own** play time: when the app tracked
+nothing it shows that number, and when the two differ by a minute or more it adds "… by the
+console's own count". That number is the total the PS5 keeps for the game, added up for every
+user on the console. For a game the PS5 keeps no total for,
+it adds up every session the PS5's log still has. Before 13.1.0 only the newest session was
+read, so a game played for days could show a few hours (#1072); send the helper again after
+updating.
 
 **Q: What is the Cheats screen?**
 It applies memory patches to a **running** game. A watcher polls every few seconds for a game
@@ -3290,7 +3335,7 @@ changed.
 From 10.0.0, Remote Play is called **Play** and sits right under Home in the sidebar (and in the phone tab bar). It is the same thing: your PS5's screen streamed into the app, played with a controller, the keyboard or touch, and it wakes the console from rest mode on its own. Home shows a **Play** card (Play, or Continue the last game); a game's page has **Play** (start the game and stream it here) next to **Launch on PS5** (start it on the TV only); search has "Play {game}". Everything else in the app works without it, and the Home card can be hidden (Play › Set up brings it back). "Remote Play" is still the name of the console's own feature underneath, so the PS5's setting keeps that name.
 
 **Q: How do I set Play up? (np-fake-signin, pairing, and the rest)**
-Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads the console every few seconds and ticks each step by itself: connect to the PS5 (the helper running), sign in to a user, give that user an account ID (Accounts), sign the account in offline with np-fake-signin (run from the checklist; restart the PS5 afterwards and the step ticks once it is back), turn Remote Play on (one button, and allow it for the user on newer firmware), let the PS5 be woken from rest mode (only the console shows these settings, so you tick that one yourself), pair this app (one button), and play. The open step is always the next one to do.
+Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads the console every few seconds and ticks each step by itself: connect to the PS5 (the helper running), sign in to a user, give that user an account ID (Accounts), sign the account in offline with np-fake-signin (**Sign in** in the checklist gets it from its project page and sends it; restart the PS5 afterwards, run your jailbreak and send the helper again, and the step checks the sign-in by itself once the console is back), turn Remote Play on (one button, and allow it for the user on newer firmware), let the PS5 be woken from rest mode (only the console shows these settings, so you tick that one yourself), pair this app (one button), and play. The open step is always the next one to do.
 
 Need help setting up Remote Play on a jailbroken PS5? This video by Modded Warfare walks through it step by step: [Play Online with your friends via Remote Play on a Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc). The console side (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload, so the video is the best place to start for it. Play uses the PS5's own Remote Play, so that has to work on the console first; once it does, the checklist above takes care of the rest.
 
@@ -3441,6 +3486,21 @@ If the PS5's user at the start is the same one the stream uses, the room and Go 
 before you pick at the couch. If the stream still ends, Play says whether the stream's own user was
 picked on the PS5. Don't use a controller at this computer or phone at the same time, and mute the
 TV or the stream if you hear the sound twice.
+
+**Q: A friend joins, my controller at the PS5 turns off, and when I turn it on and pick my profile, the whole session ends.**
+That is the PS5's rule above: Play streams as the PS5 user it was paired as, and the PS5 gives
+that user to the stream, so a controller at the PS5 that was using it can go off. When a
+controller at the PS5 picks that same user again, the PS5 ends Remote Play for everyone. The app
+can't turn that rule off. What works:
+
+1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
+   when your controller at the PS5 asks who is using it, pick **your main user**, not the one
+   Play streams as.
+2. In a Play Room, choose who friends play as in **Settings › This PS5 › Play Room › Guests play
+   as** (a profile such as Guest 1, signed in on the PS5), so a friend's controller never asks
+   for the stream's user.
+
+If the stream still ends, Play says whether the stream's own user was picked on the PS5.
 
 **Q: I share the PS5Upload window on Discord, but my friends don't hear the game.**
 On Windows, the app's sound comes from a helper process that draws the app, not from the PS5Upload
@@ -3871,12 +3931,34 @@ User.
 The PS5 offers Settings › System › Remote Play only to an account signed in to PlayStation
 Network. Open **Accounts** › **Sign in to PlayStation Network (offline)**: it checks that the
 signed-in user has an activated account, then sends earthonion's np-fake-signin and runs it on
-the PS5. ps5upload doesn't download it: get the PS5 build from its project page, and **Sign in**
-asks for the file. Nothing is sent to Sony. Restart the PS5 afterwards. Before it runs, the
-helper keeps a copy on the PS5 of every setting and file np-fake-signin changes; **Undo sign-in**
-on the same card puts them back (restart again afterwards). In the web UI, send np-fake-signin
-from **Payloads** instead (Undo works there too, but nothing is kept unless the desktop app ran
-the sign-in).
+the PS5. **Sign in** gets the newest PS5 build from np-fake-signin's project page when you press
+it, shows its version and checksum before sending, and keeps the copy under **Payloads › Your
+payload sources**; **Use a file instead…** (desktop app) sends a PS5 build you downloaded
+yourself. Nothing is sent to Sony. Restart the PS5 afterwards. Before it runs, the helper keeps a
+copy on the PS5 of every setting and file np-fake-signin changes; **Undo sign-in** on the same
+card puts them back (restart again afterwards). The same steps are in **Play › Set up**, and this
+video walks through the whole console setup: [Play Online with your friends via Remote Play on a
+Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc)
+
+**Q: I signed in offline and restarted, but the PS5 still isn't signed in (or Enable Remote Play is still greyed out).**
+The PS5 uses np-fake-signin's sign-in only after a restart, and **Play › Set up** checks it for
+you when the console is back: it shows what it can read and the most likely reason first. In
+order, what to check:
+
+1. **Do a full restart**, not rest mode. The jailbreak and the helper don't survive it: run your
+   jailbreak again, then send the helper again (Connection). Until the helper answers, the app
+   can't check anything.
+2. **Sign in to the same user** on the PS5 that the sign-in was run for. np-fake-signin works on
+   the user in front, and finds that user's account by name: the account and the user must have
+   the same name, and the account needs an account ID (step 3 of Play › Set up). A restart can
+   drop an account ID; step 3 offers to put the same one back.
+3. **Use the newest PS5 build.** **Sign in** gets it from the project page by itself; a file you
+   picked yourself may be an old copy or the PS4 build.
+4. Still not signed in after all that? Run **Sign in** once more with that user signed in on the
+   PS5, restart, and if it is the same again, save a report on the **Bug Report** page.
+
+Then turn on **Settings › System › Remote Play** on the PS5 (or with the button in step 5).
+np-fake-signin itself isn't part of PS5Upload; its project page lists its own requirements.
 
 **Q: Pairing refused (80108b03) on a console whose language was changed.**
 **Change a user's account information only while the PS5 is in the language it was sold with.**
@@ -4320,21 +4402,23 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Home**: the running game (with Close game), the queue (13.0.0), the tasks that are running
   (with Cancel) and your drives; the Play Room your computer hosts, a **PS5Upload Play** card
   (install, update, open), and **Thanks & Support**.
-- **Games**, with two views. **Installed**: start, close, hide or uninstall your games, with
-  each game's version, size and where it is stored. **On Drives & Shares**: press **Scan** and it
-  looks through your network shares and this PS5's drives for
-  games (`.pkg` files, game folders and disk images) and shows them as a cover grid with title,
-  version, type and the system software they need. **Install** a package from the TV (one on a
-  share is copied to the PS5 first and the copy removed afterwards), or **Copy to the PS5** a game
-  folder or image into a drive's `homebrew` folder and add it to the home screen; both go into
-  the queue. Results are kept on the
-  PS5, and a scan stops at a size limit so a huge share cannot hang it.
+- **Games**, with two views. **Library** (it opens here): every game in one cover grid, the
+  installed ones and the games on your network shares and this PS5's drives (`.pkg` files, game
+  folders and disk images), one card per game with its version and a badge: **Installed**,
+  **Update available**, **Not installed** or **Installing**. Filter by installed, not installed or
+  updates, by PS4 or PS5 and by place, and search by name, title ID, content ID or path.
+  **Install** a package from the TV, or **Copy to the PS5** a game folder or image into a drive's
+  `homebrew` folder and add it to the home screen; both go into the queue. The library is scanned
+  again by itself when it is a day old, and **Scan** looks right away; a scan stops at a size limit
+  so a huge share cannot hang it. **Installed**: start, close, hide or uninstall your games, with
+  each game's version, size and where it is stored.
 - **Saves**: back up a game's save and put it back later, to the internal drive or a USB drive;
   it also shows where the games you keep in step with another PS5 stand (see "How does save sync
   between two PS5s work?").
 - **Files**: browse, copy, move, rename, delete, view, verify and search; set permissions, make
-  and edit text files. **Network shares** adds an SMB share (a PC or NAS) you can browse like a
-  drive and copy to and from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
+  and edit text files. **Network servers** (before 13.1.0: Network shares) adds an SMB share, or
+  an FTP, FTPS, WebDAV or SFTP server (a PC or NAS), you can browse like a drive and copy to and
+  from. **Extract** unpacks a `.zip`, `.7z`, `.rar` (multi-part too) or
   `.tar` on the console into a folder there. Password-protected `.zip`, `.7z` and `.rar` work: it
   asks for the password, also when a `.rar` hides its file list behind it. For a multi-part
   `.rar`, pick the first part (`.part1.rar`, or the `.rar` of an old `.r00` set) with the others in
@@ -4396,22 +4480,86 @@ page on port 9180, and it stays off after a restart (the helper keeps the choice
 In the app on your PC, **Settings → PS5Upload Minion → Remove Minion from this PS5**. It turns
 Minion off (no tile, no page on port 9180) and deletes what Minion keeps on the PS5: its Files
 favourites and recent folders, its cache of games on drives and shares, and its controller log.
-It keeps saved network shares, cheats and backups, which the PC app uses too. Minion is part of
+It keeps saved network servers, cheats and backups, which the PC app uses too. Minion is part of
 the helper, so nothing is installed again when the helper starts: the helper reads its `webui.json`, which says
 off. If that file is lost (the `/data/ps5upload` folder was wiped), the next connection from a
 computer that turned Minion off turns it off again. You can turn Minion back on from the same
 place at any time. The same Settings section can also let other devices on your network open
 Minion, and shows the address to open.
 
-**Q: Which network shares does Minion's Games see, and where do I set them up?**
-The SMB shares kept on the PS5: add them in Minion's **Files → Network shares**, or from the
-PC in **Shared Folders → Shares on the PS5**, which adds, edits and removes them and can copy a server
-you already saved (type the password again: the PS5 keeps its own encrypted copy). Minion
-browses them in Files, and **Games → On Drives & Shares** shows the games on them. A game image
+**Q: Which network servers does Minion's Games see, and where do I set them up?**
+The SMB shares and FTP, FTPS, WebDAV and SFTP servers kept on the PS5: add them in Minion's
+**Files → Network servers**, or from the PC in **Shared Folders → Servers on the PS5**, which adds,
+edits and removes them and can copy a server you already saved (type the password again: the PS5
+keeps its own encrypted copy). Minion
+browses them in Files, and **Games → Library** shows the games on them. A game image
 (`.exfat`, `.ffpkg`, `.ffpfs`) shows the title and cover stored inside it, and copies of one game
 on different shares or under different names are one card. A compressed `.ffpfsc` can't be read
 on the console: it shows the title id from its file name, tagged **Title not read**. A rescan reads
 only the images that are new or changed since the last one.
+
+**Q: How do I add an FTP, FTPS or WebDAV server in Minion?**
+In Minion, open **Files → Network servers → Add network server** and pick the kind: SMB, FTP,
+FTPS, WebDAV or WebDAV (HTTPS). You can also paste the server's address into **Server**, such as
+`ftp://nas:2121/games`, `ftps://nas/games` or `https://nas:5006/remote.php/dav/files/me`: the kind
+follows what you paste, and for WebDAV the folder in the address is where the server's files start.
+Then type the user name and password, and optionally a port, a folder to open and a name. For FTP,
+**Paths from the server's top folder** makes folders start at the server's `/` instead of the
+folder it signs you in to. **Connect and save** signs in first and saves only when that works.
+FTP and WebDAV without HTTPS send the password unencrypted, and the form says so: use FTPS or
+WebDAV (HTTPS) when your server offers them. The helper needs to be up to date: an older one offers
+SMB only and says to update it. From the PC, **Shared Folders → Servers on the PS5** does the same and
+can copy a server you saved on the computer.
+
+**Q: Minion asks me to trust a certificate, or says the certificate changed. What does that mean?**
+FTPS and WebDAV (HTTPS) servers prove who they are with a certificate. The first time the PS5
+connects to one, Minion shows the certificate's fingerprint, who it was issued to and by, and the
+date it is valid until. Check that the fingerprint is the one your server shows (in its settings or
+admin page), then press **Trust and save**. From then on the PS5 connects only while the server
+shows that same certificate. A server copied from the PC brings the certificate you already trusted
+there, so it doesn't ask again.
+
+If the server later shows a different certificate, Minion says **The server's certificate changed**
+and stops using it until you decide. That is normal after the server renewed its certificate (many
+do every few months), but it can also mean another device is answering in its place. Open the
+server's **⋯ → Edit** and press **Connect and save**: Minion shows the old and the new fingerprint.
+Press **Trust the new certificate** only if you expected the change.
+
+**Q: What happens when a copy from an FTP or WebDAV server is cut off?**
+An FTP or FTPS copy picks up where it stopped when the connection comes back, as an SMB copy does.
+A WebDAV copy starts the file that was cut off again from the beginning; the files that were already
+copied stay done. A server that can't send part of a file at all says **The server does not support
+that**, which also means a cut-off copy can't continue.
+
+**Q: How do I add an SFTP server in Minion, and can it sign in with a key?**
+Open **Files → Network servers → Add network server** and pick **SFTP**, or paste an address such
+as `sftp://nas:2222/games`. Type the user name, then a password, a private key, or both. Paste the
+key into **Private key**, or choose its file: an ed25519 or RSA key (2048 to 4096 bits) without a
+passphrase. A key with a passphrase is refused with a note: make a copy of the key without the
+passphrase, or sign in with a password. The key is sent to the PS5 once and kept there encrypted,
+like the passwords; it never comes back to the page, which only says that a key is saved. When you
+edit the server, leave the box empty to keep the saved key, or turn on **Forget the saved key**.
+**Paths from the server's top folder** works as for FTP.
+
+The first time the PS5 connects, Minion shows the server's key fingerprint (`SHA256:…`, the same
+form your server's own tools print for its host key). Check it, then press **Trust and save**. From
+then on the PS5 connects only while the server shows that same key; before any user name, password
+or key is sent, it checks the key. If the key changes (the server was set up again, or another
+device answers in its place), Minion says **The server's key changed**, shows the old and the new
+fingerprint, and connects again only after **Trust the new key**. A server copied from the PC
+brings the key fingerprint you already accepted there.
+
+The PS5 speaks only current SSH: curve25519 key exchange, ed25519, ECDSA P-256 or RSA with SHA-2
+host keys, and chacha20-poly1305 or AES-256-GCM encryption. A server that also offers strict key
+exchange (most servers updated since early 2024 do) can use either cipher; one that does not is
+used with AES-256-GCM only, and one with neither is refused with a note to update it. A copy that
+is cut off picks up where it stopped when the server is back, as an SMB copy does.
+
+**Q: Can Minion reach a server I only reach over my tailnet?**
+No. Minion's network servers are reached by the PS5 itself, over your home network. A server that
+is reachable only over a tailnet (for example a NAS at home that you open from elsewhere through
+your tailnet) can't be added there. Add a server the PS5 can reach on its own network, or copy
+through the app on your computer instead.
 
 **Q: Can I convert a game on the PS5 itself, without a computer?**
 Yes: Minion's **Convert** section makes an `.exfat`, `.ffpkg`, `.ffpfs` or a plain folder from a
@@ -4431,7 +4579,7 @@ use Convert on the computer for those. A 30 GB game takes about 6½ minutes with
 checked on a PS5 Pro.
 
 **Q: Can Minion queue several copies and installs?**
-Yes (13.0.0). In Minion, **Install** and **Copy to the PS5** in Games › On Drives & Shares, and
+Yes (13.0.0). In Minion, **Install** and **Copy to the PS5** in Games › Library, and
 **Add to queue** in Files (a package, or anything on a network share), add to one queue that runs
 one item after another, also with Minion closed. **Home** shows it: what runs now with its speed
 and time left, then what waits in order (**#2 in line**…), with **Remove from queue**, **Move to
@@ -4444,6 +4592,86 @@ top**, **Pause** / **Resume** and **Clear finished**.
 - The queue is kept on the PS5. If the helper restarts during an install, the queue pauses and
   says so: check that game on the PS5, then press **Resume**.
 - The app on your computer lists what waits in the PS5's queue too.
+
+**Q: Can I browse and install games on the PS5 itself?**
+Yes. Add the computer or NAS that holds your games in Minion's **Files → Network servers** (or
+plug in a USB drive), then open **Games**: it shows every game in one grid, the installed ones
+and the ones on your shares and drives, each with its version and **Installed**, **Update
+available** or **Not installed**. Home's **Your library** shows a few of them and takes you there.
+Open a game and press **Install** (or **Install game + update** when the share also holds a newer
+update): it asks first, showing the name, version and size, and then installs into the queue. A
+package on a network share is installed straight from the share, so it needs about its own size
+free on the PS5, not twice that; if streaming from the share can't start, it is copied to the PS5
+first and installed from there. The library is scanned again by itself when it is a day old, and
+**Scan** looks right away.
+
+**Q: Can Minion install a newer full copy of a game I already have installed?**
+Yes. When a network server or drive has a full game package with a higher version than the one
+installed, the game shows **Update available** and its page offers **Reinstall with version …**.
+It asks first and says plainly what happens: the installed game is removed before the new one
+installs, your saves are kept, and if the install fails the game is gone until you install it
+again. A copy with the same or a lower version is never installed over it; the page says which
+version is installed. Send the helper again after updating to 13.1.0.
+
+**Q: Minion says "In use by …", or an install waits for another device. Why?**
+The PS5 keeps one list of what each device is doing: installs, uploads, copies to and from
+network servers, deletes and moves. The app on your computer, Minion and your other devices all
+read it, so they don't get in each other's way:
+
+- Only one install runs on the PS5 at a time. An install started in Minion waits while the app
+  installs, and the other way round, and says which device it waits for ("This PS5" is Minion on
+  the console itself). The same game twice is refused.
+- A folder that is still being copied to the PS5, or a package that is being installed, can't be
+  deleted or moved until that is done. The message says who is using it, for example "X is still
+  being copied to the PS5 from Desktop. Stop that copy first, or try again when it finishes."
+- Clean-up skips what is in use and says so.
+
+Minion's Home also shows an install the app started and which computer each upload comes from,
+and the app's list of installed games updates by itself when you install or uninstall in Minion.
+This needs the 13.1.0 helper; older helpers and apps keep working as before.
+
+**Q: Can Minion remove duplicate copies of a game, and can I get them back?**
+Yes. When a game page in Minion's Library lists more than one full copy, it offers **Keep the
+largest copy, free …**. It uses the same rule as the app: the largest copy of each release stays,
+and updates and DLC are never removed.
+
+- The confirmation lists every file it would remove, with its size and where it is. **Keep all**
+  is selected first, and you have to hold ✕ for about a second to remove.
+- A copy on the PS5's own drives goes to the **PS5Upload trash** on the same drive. Open **Trash**
+  in the Library to put it back. After 7 days it is removed by itself, or you can empty the trash
+  sooner.
+- A network share has no trash. A copy there is deleted for good, and the confirmation says so.
+- A copy that a game on the home screen plays from, or a mounted image, is kept and can't be
+  selected.
+- Nothing is removed while another device is still copying into it or reading it. Minion tells
+  you who is using it.
+
+**Q: Can Minion tidy up a folder of games?**
+Yes. **Organize…** in the Library uses the same layout as the app's Collection:
+`PS5/PPSA01234 - Title/Title - PPSA01234 - v01.000.000 - US - BASE.pkg` (`PS4` for PS4 games).
+Choose a folder, and Minion first shows every move it would make. Nothing moves until you press
+**Move**. Just before each move, Minion checks that the file hasn't changed since you saw the
+list; one that changed, or that something now uses, is left where it is. Files are only renamed
+on their own drive or share: nothing is copied, deleted or overwritten. **Undo last organize**
+puts everything back.
+
+**Q: Can Minion check a copy, mount an image or unpack an archive?**
+Yes, from a game's page in the Library:
+
+- **Check this copy** reads a copy on the PS5 from start to end. For a package it also checks
+  that the file is as long as its header says. A game folder is read file by file, and Minion
+  checks that it has `eboot.bin` and `sce_sys/param.json`. The answers are worded as in the app.
+  The app on your computer can also check a package's data against its own digests.
+- **Mount** a disk image with the same drive and folder choices as the app, and **Unmount** it
+  again.
+- The Library also lists `.zip`, `.7z` and `.rar` files. On the PS5's drives, **Extract…** opens
+  the extract dialog from Files. On a network share, **Copy and extract here** copies the archive
+  to the drive you pick and unpacks it there (the copy is removed as it unpacks). An archive split
+  into parts is unpacked on the PS5's drives only.
+- **Make a compressed image** opens Convert with the compressed image format selected.
+
+From another device (not the PS5's own browser), these changes only work when access from other
+devices is turned on in Minion's Settings.
 
 **Q: Where is Thanks & Support on the PS5?**
 In Minion (on **Home** and in **Settings**) and in PS5Upload Play (on its home screen and in its
@@ -4471,8 +4699,9 @@ Renaming *within* one drive works normally.
 It keeps your **NAS and servers** (SMB, FTP, FTPS, SFTP, WebDAV) in one place. Anywhere you
 browse for a game or file, pick from them with the ▾ next to **Browse**: upload a file or folder
 from a share straight to the PS5, or install a package from it, without copying it to this
-computer first. The Collection can also scan a saved server in place. Its **Shares on the PS5**
-card manages the SMB shares PS5Upload Minion uses on the console (see "PS5Upload Minion").
+computer first. The Collection can also scan a saved server in place. Its **Servers on the PS5**
+card manages the SMB shares and FTP, FTPS and WebDAV servers PS5Upload Minion uses on the console
+(see "PS5Upload Minion").
 
 **Q: My SFTP or FTP start folder says "No such file", or I can't leave my home folder.**
 Before 9.11, SFTP and FTP servers were browsed from the folder the server signs you in to: `/`

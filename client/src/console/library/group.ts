@@ -13,7 +13,7 @@ import { CONSOLE_SOURCE, displayName, type Entry } from "./model";
 export type Role = "base" | "update" | "dlc" | "backport" | "app" | "other";
 
 /** How a part is kept. */
-export type Format = "folder" | "pkg" | "fpkg" | "exfat" | "ffpkg" | "ffpfs" | "image";
+export type Format = "folder" | "pkg" | "fpkg" | "exfat" | "ffpkg" | "ffpfs" | "image" | "archive";
 
 export interface Part {
   entry: Entry;
@@ -62,6 +62,7 @@ const BACKPORT = /back[\s._-]?port/i;
 export function formatOf(e: Pick<Entry, "kind" | "name" | "fake">): Format {
   if (e.kind === "folder") return "folder";
   if (e.kind === "pkg") return e.fake ? "fpkg" : "pkg";
+  if (e.kind === "archive") return "archive";
   const ext = /\.([a-z]+)$/i.exec(e.name)?.[1]?.toLowerCase() ?? "";
   if (ext === "exfat") return "exfat";
   if (ext === "ffpkg") return "ffpkg";
@@ -79,7 +80,9 @@ export function isBackport(e: Pick<Entry, "name" | "path" | "backport">): boolea
  * "backport" folder was called a backported copy of the game, so it counted as the game itself
  * (its size, "has the game") and never said it was an update. Only a whole game is a backport.
  */
-export function roleOf(e: Pick<Entry, "type" | "name" | "path" | "backport">): Role {
+export function roleOf(e: Pick<Entry, "type" | "name" | "path" | "backport"> & { kind?: Entry["kind"] }): Role {
+  // an archive is not the game until it is unpacked: it never counts as the game itself (R4)
+  if (e.kind === "archive") return "other";
   if (e.backport) return "backport";
   if (e.type === "patch") return "update";
   if (e.type === "dlc") return "dlc";
@@ -107,7 +110,8 @@ export function nameKey(name: string): string {
 }
 
 export function groupKey(e: Entry): string {
-  const id = baseTitleId(e);
+  // an archive says nothing about itself but its name: "Astro Bot PPSA01234.7z" joins its game (R4)
+  const id = baseTitleId(e) || (e.kind === "archive" ? (/\b(CUSA|PPSA)\d{5}\b/i.exec(e.name)?.[0].toUpperCase() ?? "") : "");
   const plat = e.platform || (id.startsWith("CUSA") ? "ps4" : id.startsWith("PPSA") ? "ps5" : "");
   return id ? `${plat}:${id}` : `name:${nameKey(displayName(e)) || e.key}`;
 }

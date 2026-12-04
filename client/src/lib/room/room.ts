@@ -516,6 +516,9 @@ export type RoomRefusal =
   | "no_viewer"
   | "no_ask"
   | "no_guest"
+  /** Passing the host's controller (#1076). */
+  | "stranger"
+  | "no_session"
   | "old_engine"
   | "engine";
 
@@ -544,6 +547,8 @@ const REFUSALS: readonly RoomRefusal[] = [
   "no_viewer",
   "no_ask",
   "no_guest",
+  "stranger",
+  "no_session",
 ];
 
 async function request(method: "GET" | "POST", path: string, body?: object): Promise<{ status: number; json: unknown }> {
@@ -592,8 +597,9 @@ export const roomApi = {
   /** Host mutes (enforced in the engine). `all`: every player's voice. */
   mute: (addr: string, m: { player?: number; voice?: boolean; chat?: boolean; all?: boolean }) =>
     post("/api/join/mute", { addr, ...m }),
-  /** Move a player to another seat (2–4), give Player 1 (1) or take it back ("back"). */
-  seat: (addr: string, player: number, to: number | "back") => post("/api/join/seat", { addr, player, to }),
+  /** Move a player to another seat (2–4), give Player 1 (1) or take it back ("back"), or pass them
+   *  the host's controller while the host keeps watching ("pass"). */
+  seat: (addr: string, player: number, to: number | "back" | "pass") => post("/api/join/seat", { addr, player, to }),
   /** Chat and voice modes (API.md "Play Rooms chat and voice": POST /api/join/comms). */
   comms: (addr: string, m: { chat?: ChatMode; voice?: VoiceMode; start_muted?: boolean }) => post("/api/join/comms", { addr, ...m }),
   /** The host's own chat line (with the notice this device accepted). */
@@ -613,8 +619,9 @@ export const roomApi = {
   viewer: (addr: string, m: { id?: number; all?: true; pause?: boolean; talk?: boolean }) => post("/api/join/viewer", { addr, ...m }),
   /** A player moves to watching: their seat is free, their controller comes off the console. */
   toViewer: (addr: string, id: number) => post("/api/join/seat", { addr, id, to: "watch" }),
-  /** A viewer gets a seat: Player 2–4, or "seat" for the lowest free one. */
-  toSeat: (addr: string, id: number, to: number | "seat") => post("/api/join/seat", { addr, id, to }),
+  /** A viewer gets a seat: Player 2–4, "seat" for the lowest free one, or "pass": the host's own
+   *  controller (Player 1) while the host keeps watching; "back" takes it back. */
+  toSeat: (addr: string, id: number, to: number | "seat" | "pass") => post("/api/join/seat", { addr, id, to }),
   /** "Not now" to a viewer's ask for a seat: it stops showing and they are told (404 `no_ask`
    *  when it is already gone). Yes is [`toSeat`] with "seat". */
   declineSeat: (addr: string, id: number) => post("/api/join/viewer", { addr, id, seat_ask: false }),

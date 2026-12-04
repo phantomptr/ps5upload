@@ -56,7 +56,9 @@ import { pageCss } from "./vite.pageCss";
 // lines while the rest downloads (src/join/langPreload.ts). Every language cost every guest about
 // 300 KiB (90 KiB on the wire): on a slow phone network the page now draws over a second sooner
 // than 13.0.7's (scripts/perf-join-page.mjs). A new word costs the page its English only.
-const RAW_BUDGET = 690 * 1024;
+// 694 (691.3 measured, 13.1.0): a controller the PS5 keeps refusing is said on the page, and the
+// top bar keeps clear of the room strip (#1079); about 1.9 KiB with its English.
+const RAW_BUDGET = 694 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));

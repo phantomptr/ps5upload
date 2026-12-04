@@ -21,7 +21,7 @@ import {
   type StreamStats,
   type PasscodeAsk,
 } from "../lib/remotePlayStream";
-import { gamepadsOf } from "../lib/nativePad";
+import { backgroundPadsAvailable, dedupeAppPads, gamepadsOf, padsLive } from "../lib/nativePad";
 import { deadzonesFor, padKind, profileFor } from "../lib/padProfiles";
 import { describePads, padActive, padFromMessage, type PadInput } from "../lib/padFrom";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
@@ -104,6 +104,10 @@ export interface RpPrefs {
   /** Create + Options held together send PS (for a controller whose own home button the system
    *  takes). Off: games may use the two together. */
   psCombo: boolean;
+  /** The controller keeps driving the console while another app is in front (#1078), in the
+   *  desktop apps that read controllers themselves (lib/nativePad.ts backgroundPadsAvailable).
+   *  The keyboard and mouse still need the app in front. */
+  padInBackground: boolean;
   /** While the PS5 has the keyboard and mouse, a small "⌃ ⌥ to release" over the picture. */
   kbmChip: boolean;
   /** Holding Esc gives the keyboard and mouse back too (besides the release shortcut). */
@@ -152,6 +156,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   bitrateKbps: 0,
   buttonMap: DEFAULT_BUTTON_MAP,
   psCombo: false,
+  padInBackground: false,
   kbmChip: true,
   escHoldRelease: true,
   touchMode: "controller",
@@ -242,6 +247,7 @@ export function loadRpPrefs(): RpPrefs {
       picture: readPicture(p.picture),
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,
+      padInBackground: p.padInBackground === true,
     };
   } catch {
     return DEFAULT_RP_PREFS;
@@ -334,17 +340,37 @@ import { rpInput } from "./rpInput";
  *  pad seen by two windows counts once (padFromGamepads takes the strongest). */
 export function rpGamepads(): Array<Gamepad | null> {
   const out: Array<Gamepad | null> = [];
+  const pip = useRemotePlayStore.getState().pipWindow;
+  const opts = { background: padsInBackground(), focused: appFocused() };
   const add = (w: Window | null | undefined) => {
     try {
       if (!w || w.closed || w.document.visibilityState !== "visible") return;
-      out.push(...gamepadsOf(w.navigator));
+      out.push(...gamepadsOf(w.navigator, opts));
     } catch {
       // A window being torn down.
     }
   };
   if (typeof window !== "undefined") add(window);
-  add(useRemotePlayStore.getState().pipWindow);
-  return out;
+  add(pip);
+  return dedupeAppPads(out);
+}
+
+/** Settings › Controls › "Controller keeps playing when PS5Upload is not in front" is on, where
+ *  it can work (#1078). */
+function padsInBackground(): boolean {
+  return useRemotePlayStore.getState().prefs.padInBackground && backgroundPadsAvailable();
+}
+
+/** A window of the app (its own or its picture-in-picture one) has the focus. */
+function appFocused(): boolean {
+  const has = (w: Window | null | undefined) => {
+    try {
+      return !!w && !w.closed && w.document.hasFocus();
+    } catch {
+      return false;
+    }
+  };
+  return typeof window !== "undefined" && (has(window) || has(useRemotePlayStore.getState().pipWindow));
 }
 
 /** A controller is connected, and neither it nor anything the browser sees has motors to run. */
@@ -369,9 +395,16 @@ function readPad(): PadState {
   // another screen or another app. A picture-in-picture window is the stream on show whatever
   // has the focus: there the controller plays it while you use another app, where the system
   // gives a background window controller input at all (Chromium does; WebKit gives it only to
-  // the window in front).
+  // the window in front). Settings can keep it playing while another app is in front, where the
+  // app reads the controller itself (#1078): rpGamepads then reads only that.
   const pip = !!s.pipWindow && !s.pipWindow.closed;
-  const live = !rpInput.mapping && (pip || (s.onScreen && typeof document !== "undefined" && document.hasFocus()));
+  const live = padsLive({
+    mapping: rpInput.mapping,
+    pip,
+    onScreen: s.onScreen,
+    focused: typeof document !== "undefined" && document.hasFocus(),
+    background: padsInBackground(),
+  });
   const read = live ? padFromGamepads(rpGamepads(), profileFor, deadzonesFor) : IDLE_PAD;
   // A DualSense's touchpad, which the Gamepad API never gives (lib/padTouchpad.ts): the same
   // rule as its buttons, and the click is the touchpad button whatever the browser reports.

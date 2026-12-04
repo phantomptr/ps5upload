@@ -73,3 +73,18 @@ export function thumbOffset(x: number, y: number, travel: number): { dx: number;
   const k = len > 1 ? 1 / len : 1;
   return { dx: nx * k * travel, dy: ny * k * travel };
 }
+
+/** A stick tap this short (finger down to up), ms, can start a double tap. */
+export const STICK_TAP_MAX_MS = 250;
+/** ...when the next touch on the same stick comes this soon after it, ms. */
+export const STICK_DOUBLE_GAP_MS = 300;
+
+/**
+ * Whether a finger landing on a stick at `now` is a double tap, which presses the stick in (L3
+ * or R3) for as long as that finger stays: the previous touch on the same stick went down at
+ * `prevDown` and up at `prevUp` (ms, the same clock; null when there was none).
+ */
+export function stickDoubleTap(prevDown: number | null, prevUp: number | null, now: number): boolean {
+  if (prevDown == null || prevUp == null || prevUp < prevDown) return false;
+  return prevUp - prevDown <= STICK_TAP_MAX_MS && now >= prevUp && now - prevUp <= STICK_DOUBLE_GAP_MS;
+}

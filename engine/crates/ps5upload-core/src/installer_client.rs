@@ -618,7 +618,38 @@ pub fn job(ip: &str, id: &str) -> Result<Job, String> {
 }
 
 pub fn ensure(ip: &str, elf: Option<&[u8]>, protect_running: bool) -> Ensure {
+    // The helper owns the daemon (`installer.ensure`, cross-surface sync G10): it starts its
+    // bundled one, or keeps one that serves another surface's install. Two owners could race two
+    // version bumps. Only when the helper is too old to own it, or brings up a daemon older than
+    // this engine's, does the engine start one itself, as before.
+    if let Some(e) = ensure_via_helper(ip) {
+        return e;
+    }
     ensure_at(ip, INSTALLER_PORT, elf, protect_running)
+}
+
+/// The helper's answer to `installer.ensure` as an [`Ensure`]; `None` to fall back to the
+/// engine's own (an older helper, a call that failed, or a bundled daemon older than ours).
+fn ensure_via_helper(ip: &str) -> Option<Ensure> {
+    let h = crate::leases::installer_ensure(ip).ok().flatten()?;
+    helper_ensure_verdict(&h)
+}
+
+fn helper_ensure_verdict(h: &crate::leases::InstallerEnsure) -> Option<Ensure> {
+    if !h.listening {
+        return None;
+    }
+    let serving_older = h.reason == "upgrade_skipped_serving";
+    if needs_upgrade(INSTALLER_VERSION, &h.version) && !serving_older {
+        return None;
+    }
+    Some(Ensure {
+        listening: true,
+        sent: h.sent,
+        state: Some(h.state.clone()).filter(|s| !s.is_empty()),
+        reason: serving_older.then_some("upgrade_skipped_serving"),
+        error: None,
+    })
 }
 
 #[cfg(test)]
@@ -873,6 +904,41 @@ mod tests {
         let got = h.join().unwrap();
         assert!(got.contains("\"url\":\"http://h/a.pkg\""));
         assert!(got.contains("\"name_hint\":\"CUSA1 (Base)\""));
+    }
+
+    /// The helper owns the daemon: its answer is taken when it is up and current, or serving
+    /// another surface's install; otherwise the engine starts its own, as before.
+    #[test]
+    fn the_helpers_ensure_is_used_unless_it_is_down_or_older() {
+        use crate::leases::InstallerEnsure;
+        let up = InstallerEnsure {
+            listening: true,
+            sent: true,
+            version: INSTALLER_VERSION.into(),
+            state: "ready".into(),
+            ..Default::default()
+        };
+        let e = helper_ensure_verdict(&up).unwrap();
+        assert!(e.listening && e.sent && e.reason.is_none());
+        assert_eq!(e.state.as_deref(), Some("ready"));
+        let older = InstallerEnsure {
+            version: "0.0.1".into(),
+            ..up.clone()
+        };
+        assert!(helper_ensure_verdict(&older).is_none());
+        let serving = InstallerEnsure {
+            reason: "upgrade_skipped_serving".into(),
+            ..older.clone()
+        };
+        assert_eq!(
+            helper_ensure_verdict(&serving).unwrap().reason,
+            Some("upgrade_skipped_serving")
+        );
+        let down = InstallerEnsure {
+            listening: false,
+            ..up
+        };
+        assert!(helper_ensure_verdict(&down).is_none());
     }
 
     #[test]

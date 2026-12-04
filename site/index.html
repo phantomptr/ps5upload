@@ -449,9 +449,10 @@
             <h3 data-i18n="ts.console.title">Put the PS5 on your tailnet</h3>
             <p data-i18n="ts.console.text2">On the PS5's card in Connection, press <b>Set up</b> next to Tailscale and sign in, on this device or with the QR code on your phone. The PS5 gets its own Tailscale address, named after it with <b>-ps5u</b>.</p>
             <ul class="ticks">
-              <li data-i18n="ts.console.t1b">Only the devices you tick can reach it, and only Remote Play and PS5Upload answer</li>
+              <li data-i18n="ts.console.t1c">Only the devices you tick can reach it, and only Remote Play, PS5Upload and the ports you choose answer</li>
               <li data-i18n="ts.console.t2b">A device that was turned away shows up, with Allow and Ignore</li>
               <li data-i18n="ts.console.t3b">Pause it without signing out: the PS5 sleeps and wakes safely either way</li>
+              <li data-i18n="ts.console.t4">Want FTP or a payload's web page away from home? Add its ports on the PS5's Tailscale panel. It stays off until you do</li>
             </ul>
           </div>
           <figure class="shot tilt-l">
@@ -740,6 +741,35 @@
           </figure>
         </div>
       </div>
+      <!-- Minion (13.1): the PS5's own page. No new screenshots: cards only. -->
+      <div class="wrap minion" id="minion">
+        <div class="together-head">
+          <h3 data-i18n="minion.title">Minion: your library, on the PS5 itself</h3>
+          <p class="section-lead" data-i18n="minion.lead">Minion is PS5Upload's page in the PS5's own browser. It finds, installs and tidies your games with no computer on.</p>
+        </div>
+        <div class="grid together-more">
+          <div class="card">
+            <span class="ico" aria-hidden="true">🎮</span>
+            <h3 data-i18n="minion.games.title">Every game in one grid</h3>
+            <p data-i18n="minion.games.text">Games shows the games installed on the PS5 and the ones on your servers and drives, each marked <b>Installed</b>, <b>Update available</b> or <b>Not installed</b>. Install a game and its update in one go; it asks first and shows the size and free space it needs.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🗄️</span>
+            <h3 data-i18n="minion.servers.title">Network servers</h3>
+            <p data-i18n="minion.servers.text">Add SMB, FTP, FTPS, WebDAV or SFTP servers in <b>Files › Network servers</b>, then browse, copy and install from them. A package on an SMB share installs straight from the share, so the PS5 needs room for it only once.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🧹</span>
+            <h3 data-i18n="minion.care.title">Keep the library tidy</h3>
+            <p data-i18n="minion.care.text">Remove extra copies of a game (on the PS5's drives they go to a trash you can undo for 7 days), sort folders into a clear layout with a preview and undo, check a copy, mount an image or make a compressed one.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🤝</span>
+            <h3 data-i18n="minion.turns.title">No clashes between devices</h3>
+            <p data-i18n="minion.turns.text">The app, Minion and your other devices see what each other is doing. Installs take turns, and something still being copied or installed can't be moved or deleted. Minion shows who is using it.</p>
+          </div>
+        </div>
+      </div>
       <details class="fold">
         <summary class="fold-sum"><span class="fold-more" data-i18n="fold.more">Show more</span><span class="fold-less" data-i18n="fold.less">Show less</span></summary>
       <div class="wrap tour">
@@ -912,7 +942,7 @@
             <li data-i18n="all.files.4">Search every drive, and see what takes up space</li>
             <li data-i18n="all.files.5">Games and files from SMB, NFS, FTP, FTPS, SFTP and WebDAV servers</li>
             <li data-i18n="all.files.6">Games on a NAS are scanned where they are and join your library</li>
-            <li data-i18n="all.files.7">Connect the PS5 itself to your network shares</li>
+            <li data-i18n="all.files.7b">Connect the PS5 itself to SMB, FTP, FTPS, WebDAV and SFTP servers, and browse, copy and install from them in Minion</li>
             <li data-i18n="all.files.8">Mesh Drive: one folder kept the same on all your devices</li>
             <li data-i18n="all.files.9">Send files from one PS5 to another</li>
             <li data-i18n="all.files.10">See every drive and its free space, and eject USB drives safely</li>
@@ -937,7 +967,7 @@
           </ul>
         </details>
         <details class="all-group" id="all-play">
-          <summary><span class="all-ico" aria-hidden="true">▶️</span><span class="all-name" data-i18n="all.g.play13">Remote Play &amp; Play Rooms</span><span class="all-count">36</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">▶️</span><span class="all-name" data-i18n="all.g.play13">Remote Play &amp; Play Rooms</span><span class="all-count">37</span></summary>
           <ul>
             <li data-i18n="all.play.1">Play your PS5 on your computer, phone or tablet, or in a browser</li>
             <li data-i18n="all.play.2">Play wakes the console from rest mode and signs your user in</li>
@@ -975,10 +1005,11 @@
             <li data-i18n="all.play.34">Stick dead zones for each controller, for a stick that drifts</li>
             <li data-i18n="all.play.35">People can watch a room without taking a seat, and ask the host for one</li>
             <li data-i18n="all.play.36">Rooms has a Public and a Private tab; Private and Friends rooms show only as locked cards</li>
+            <li data-i18n="all.play.37">Set up guides you through the offline sign-in: it gets the sign-in payload from its own project page, lists what it needs in order, and after the restart says why it didn't take</li>
           </ul>
         </details>
         <details class="all-group" id="all-connect">
-          <summary><span class="all-ico" aria-hidden="true">🔗</span><span class="all-name" data-i18n="all.g.connect">Your PS5s &amp; Share</span><span class="all-count">9</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">🔗</span><span class="all-name" data-i18n="all.g.connect">Your PS5s &amp; Share</span><span class="all-count">10</span></summary>
           <ul>
             <li data-i18n="all.connect.1">Every PS5 on one page: online or not, home network or Tailscale, helper, firmware and who may use it</li>
             <li data-i18n="all.connect.2">Add a PS5 with one scan of your home network and your Tailscale network</li>
@@ -989,6 +1020,7 @@
             <li data-i18n="all.connect.7">Settings kept for each PS5: keep awake, rest after uploads, wake for uploads and more</li>
             <li data-i18n="all.connect.8">Share saves, screenshots and clips, cheats, controls, a note and homebrew apps with a friend</li>
             <li data-i18n="all.connect.9">Your friend asks and you allow; it goes straight between you, on your Wi-Fi or over the internet</li>
+            <li data-i18n="all.connect.10">Reach more ports on the PS5 over Tailscale if you want, such as FTP or a payload's web page; off until you turn it on</li>
           </ul>
         </details>
         <details class="all-group" id="all-kbm">
@@ -1015,7 +1047,7 @@
           </ul>
         </details>
         <details class="all-group" id="all-console">
-          <summary><span class="all-ico" aria-hidden="true">🧰</span><span class="all-name" data-i18n="all.g.console">Console tools</span><span class="all-count">24</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">🧰</span><span class="all-name" data-i18n="all.g.console">Console tools</span><span class="all-count">29</span></summary>
           <ul>
             <li data-i18n="all.console.1">Send payloads from a catalogue, your own GitHub or Gitea projects, or files, with playlists and loading at boot</li>
             <li data-i18n="all.console.2">Keep payloads on the console in Payload Manager, the helper too, to start them with no computer</li>
@@ -1040,6 +1072,11 @@
             <li data-i18n="all.console.22">Install, update and remove PS5Upload Play from Settings › This PS5, the Play Room screen or Minion</li>
             <li data-i18n="all.console.23">Thanks &amp; Support in Minion and in PS5Upload Play</li>
             <li data-i18n="all.console.24">PS5Upload Play also comes as a .pkg with each release, for consoles set up to install packages</li>
+            <li data-i18n="all.console.25">Minion's Games: every game, installed or on your servers and drives, in one grid marked Installed, Update available or Not installed</li>
+            <li data-i18n="all.console.26">Minion installs a package straight from an SMB share, so the PS5 needs room for the game only once</li>
+            <li data-i18n="all.console.27">Minion installs a newer full copy of an installed game, after saying plainly what happens</li>
+            <li data-i18n="all.console.28">Minion tidies your library: remove extra copies, organize folders with a preview and undo, check a copy, mount images and make compressed ones</li>
+            <li data-i18n="all.console.29">The app, Minion and your other devices take turns installing and show what is in use, so they never clash</li>
             <li data-i18n="all.console.18">Bug Report: the app's, the engine's and the console's logs in one zip, private details removed</li>
           </ul>
         </details>
@@ -1225,7 +1262,7 @@
                 <li data-i18n="howto.away.ts2">On the phone or laptop you'll take with you, open <b>Settings › Tailscale</b> and sign in to the same account. No Tailscale app needed.</li>
                 <li data-i18n="howto.away.ts3">Away from home, connect and play as usual. The status bar shows <i>via Tailscale</i>, direct or relayed, with the delay.</li>
               </ol>
-              <p class="muted" data-i18n="howto.away.ts_note">Only Remote Play and PS5Upload can be reached through Tailscale. How smooth it is depends on your home connection's upload speed, and waking the PS5 from rest mode from far away may not work: leave it on. Never open the app's ports to the internet instead: it has no password. Headscale works too, under <b>Advanced</b>.</p>
+              <p class="muted" data-i18n="howto.away.ts_note2">Only Remote Play, PS5Upload and the ports you add on the PS5's Tailscale panel can be reached through Tailscale. How smooth it is depends on your home connection's upload speed, and waking the PS5 from rest mode from far away may not work: leave it on. Never open the app's ports to the internet instead: it has no password. Headscale works too, under <b>Advanced</b>.</p>
               <p class="muted" data-i18n="howto.away.friends13">Only want a friend far away to play along? Invite them to your <a href="#together">Play Room</a> instead: they don't need a Tailscale account.</p>
             </div>
           </details>

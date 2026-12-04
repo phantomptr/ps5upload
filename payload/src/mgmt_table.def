@@ -172,7 +172,7 @@ MGMT_H1(AVA1_METHOD_CLEANUP_APPLY_STATUS, MGMT_FRAME_CLEANUP_APPLY_STATUS, MGMT_
 MGMT_H1(AVA1_METHOD_CLEANUP_CANCEL, MGMT_FRAME_CLEANUP_CANCEL, MGMT_FRAME_CLEANUP_CANCEL_ACK, 0, handle_cleanup_cancel, mgmt_call_text)
 /* ---- the console's saved network shares (webui_smb.c): list, save (signs in first), remove ---- */
 MGMT_H1(AVA1_METHOD_SMB_SHARES_LIST, MGMT_FRAME_SMB_SHARES_LIST, MGMT_FRAME_SMB_SHARES_LIST_ACK, 0, handle_smb_shares_list, mgmt_call_text)
-MGMT_H1(AVA1_METHOD_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE_ACK, 0, handle_smb_shares_save, mgmt_call_text)
+MGMT_H1(AVA1_METHOD_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE, MGMT_FRAME_SMB_SHARES_SAVE_ACK, 0, handle_smb_shares_save, mgmt_call_text_keep)
 MGMT_H1(AVA1_METHOD_SMB_SHARES_REMOVE, MGMT_FRAME_SMB_SHARES_REMOVE, MGMT_FRAME_SMB_SHARES_REMOVE_ACK, 0, handle_smb_shares_remove, mgmt_call_text)
 /* ---- tasks started on the console page, for the apps' Activity (console_tasks.c, #658) ---- */
 MGMT_H0(AVA1_METHOD_CONSOLE_TASKS, MGMT_FRAME_CONSOLE_TASKS, MGMT_FRAME_CONSOLE_TASKS_ACK, 0, handle_console_tasks, mgmt_call_text)
@@ -218,3 +218,8 @@ MGMT_H0(AVA1_METHOD_HW_FPS, MGMT_FRAME_HW_FPS, MGMT_FRAME_HW_FPS_ACK, 0, handle_
 /* ---- registry keys for automation and diagnosis (reg_scan.c): read only, secrets answered as a hash, sony_api_lock taken
  * in chunks of 64 keys; a refusal body is the cause ---- */
 MGMT_H1(AVA1_METHOD_REG_READ, MGMT_FRAME_REG_READ, MGMT_FRAME_REG_READ_ACK, MGMT_SONY, handle_reg_read, mgmt_call_text_keep)
+/* ---- cross-surface sync: leases, the console journal, the library cache, the installer daemon's one owner (leases.h; memory and the helper's files, no Sony call) ---- */
+MGMT_H1(AVA1_METHOD_LEASE, MGMT_FRAME_LEASE, MGMT_FRAME_LEASE_ACK, 0, handle_lease, mgmt_call_text)
+MGMT_H1(AVA1_METHOD_EVENTS, MGMT_FRAME_EVENTS, MGMT_FRAME_EVENTS_ACK, 0, handle_events, mgmt_call_text)
+MGMT_H1(AVA1_METHOD_LIBRARY, MGMT_FRAME_LIBRARY, MGMT_FRAME_LIBRARY_ACK, 0, handle_library, mgmt_call_text)
+MGMT_H1(AVA1_METHOD_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE_ACK, 0, handle_installer_ensure, mgmt_call_text)

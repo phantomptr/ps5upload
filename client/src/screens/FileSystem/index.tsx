@@ -221,6 +221,8 @@ import { useRateEta } from "../../lib/useRateEta";
 import { RateFigures } from "../../components/RateFigures";
 import { resumedShown } from "../../lib/resumedProgress";
 import { humanizePs5Error, humanizeCaught } from "../../lib/humanizeError";
+import { leaseRefusalText } from "../../lib/consoleLeases";
+import { consoleChangeRefusal } from "../../state/consoleSync";
 
 /**
  * PS5 file explorer with multi-select + cut/copy/paste.
@@ -1197,7 +1199,17 @@ export default function FileSystemScreen() {
     )}`;
   };
 
+  /** Another device (or the PS5 itself) is using one of `paths`: say who, and do nothing. An
+   *  engine or helper without leases answers nothing here, and the action goes on as before. */
+  const refusedByLease = async (paths: string[]): Promise<boolean> => {
+    if (!host) return false;
+    const why = await consoleChangeRefusal(host, paths, (k, v) => tr(k, v));
+    if (why) setError(why);
+    return !!why;
+  };
+
   const runDelete = async (name: string) => {
+    if (await refusedByLease([joinPath(path, name)])) return;
     const kraken = await krakenWarning([name]);
     const ok = await confirmDialog({
       title: tr("fs_delete_confirm_title", { name }, `Delete "${name}"?`),
@@ -1244,6 +1256,7 @@ export default function FileSystemScreen() {
     } catch (e) {
       okOutcome = false;
       errMsg = e instanceof Error ? e.message : String(e);
+      errMsg = leaseRefusalText(errMsg, (k, v) => tr(k, v)) ?? errMsg;
       setError(errMsg);
       pushNotification(
         "error",
@@ -1309,6 +1322,7 @@ export default function FileSystemScreen() {
       );
       return;
     }
+    if (await refusedByLease([joinPath(path, oldName)])) return;
     setBusyEntry({ name: oldName, op: "rename" });
     setError(null);
     try {
@@ -1456,6 +1470,7 @@ export default function FileSystemScreen() {
         return;
       }
     }
+    if (await refusedByLease(renames.map((r) => joinPath(path, r.from)))) return;
     const preview = renames
       .slice(0, 10)
       .map((r) => `  ${r.from} → ${r.to}`)
@@ -1811,6 +1826,7 @@ export default function FileSystemScreen() {
     if (fsBulk.op !== null) return;
     const names = [...selected];
     if (names.length === 0) return;
+    if (await refusedByLease(names.map((n) => joinPath(path, n)))) return;
     const kraken = await krakenWarning(names);
     const ok = await confirmDialog({
       title: tr(
@@ -1967,7 +1983,7 @@ export default function FileSystemScreen() {
   // Cut / Copy: stage selection into the shared clipboard. Clears local
   // selection so the UI reflects that the items are "in flight" via
   // the toolbar instead of by highlighting.
-  // ── FileZilla-style browsing: sort columns, keyboard, row menu, typed path ──
+  // ── File-manager browsing: sort columns, keyboard, row menu, typed path ──
   const [sort, setSort] = useState<SortState>({ key: "name", desc: false });
   // Folder sizes already known (#974): measured on request, by What takes space?, or by a transfer.
   // Fetched once per listing; nothing is measured unless asked.
@@ -2156,7 +2172,7 @@ export default function FileSystemScreen() {
     },
   });
   // Set permissions to 777 (folders recursively): what games and payload folders need to be
-  // readable and runnable, and what users reached for FileZilla to do (#411).
+  // readable and runnable, and what users reached for an FTP client to do (#411).
   const [chmodBusy, setChmodBusy] = useState(false);
 
   // Decompressing a .ffpfsc on the console (#453): one at a time, followed by its op id.
@@ -2542,6 +2558,8 @@ export default function FileSystemScreen() {
       setError(refused.join(" · "));
       return;
     }
+    // A move changes its sources: none may be in use elsewhere.
+    if (op === "cut" && (await refusedByLease(items.map((i) => i.path)))) return;
 
     // Name conflicts: the payload refuses to touch an existing destination
     // unless we explicitly ask it to merge, so find the collisions up front
@@ -3481,6 +3499,15 @@ export default function FileSystemScreen() {
    *  button offers (BrowseButton), in the same order. The app reads this device; the web UI the
    *  server or the device the browser runs on. Files can come from a saved server too. */
   const app = isTauriEnv();
+  /** Pick a file on a saved server and copy it into the open folder on the PS5. */
+  const copyFromServer = (connectionId: string) =>
+    void pickPath({
+      mode: "file",
+      title: tr("fs_add_files_dialog_title", undefined, "Pick files to copy onto the PS5"),
+      source: { connectionId },
+    }).then((p) => {
+      if (typeof p === "string") void addPicked([p], "file");
+    });
   const addSources: Record<"file" | "folder", RowMenuItem[]> = {
     file: [
       ...(app
@@ -3494,14 +3521,7 @@ export default function FileSystemScreen() {
       ...savedServers.map((c) => ({
         icon: Network,
         label: c.name,
-        run: () =>
-          void pickPath({
-            mode: "file",
-            title: tr("fs_add_files_dialog_title", undefined, "Pick files to copy onto the PS5"),
-            source: { connectionId: c.id },
-          }).then((p) => {
-            if (typeof p === "string") void addPicked([p], "file");
-          }),
+        run: () => copyFromServer(c.id),
       })),
     ],
     folder: [
@@ -3586,6 +3606,15 @@ export default function FileSystemScreen() {
           run: () => void ejectUsb(v.path),
           disabled: ejectingPath !== null,
         })),
+      // Saved servers (Shared Folders): pick a file there and it is copied into the folder open
+      // here, the same as Add files › the server (#1068).
+      ...savedServers.map((c, i) => ({
+        icon: Network,
+        label: tr("fs_copy_here_from_server", { name: c.name }, `Copy here from ${c.name}…`),
+        run: () => copyFromServer(c.id),
+        disabled: addBusy,
+        separator: i === 0,
+      })),
     ],
     "add-file": addSources.file,
     "add-folder": addSources.folder,
@@ -4388,7 +4417,7 @@ export default function FileSystemScreen() {
                 searchLabel={tr("search", undefined, "Search")}
                 onSearch={runToolbarSearch}
                 driveIcon={
-                  volumes?.length || meshDrives.length
+                  volumes?.length || meshDrives.length || savedServers.length
                     ? currentVolumePath?.startsWith("/mnt/usb") || currentVolumePath?.startsWith("/mnt/ext")
                       ? Usb
                       : HardDrive

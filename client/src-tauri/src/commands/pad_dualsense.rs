@@ -11,8 +11,8 @@
 //! What was asked for and what reached the pad is counted (`pad_dualsense_stats`), and the
 //! readers' own lines go to the app's log (`note`), so a bug report shows both.
 //!
-//! The report is the one SDL builds (`SDL_hidapi_ps5.c`, `DS5EffectsState_t`) with what
-//! chiaki-ng's `Controller::SetTriggerEffects` puts in it: the trigger bits in the first flag
+//! The report is the one SDL builds (`SDL_hidapi_ps5.c`, `DS5EffectsState_t`), filled
+//! from the Remote Play trigger-effects message: the trigger bits in the first flag
 //! byte, 0x40 in the second (the effect-strength byte is valid), each trigger's mode and 10
 //! parameters, and the strength the console's settings ask for. USB: report 0x02, 48 bytes.
 //! Bluetooth: report 0x31, 78 bytes, `0x02` then the same state, and a CRC-32 over a 0xA2
@@ -45,8 +45,21 @@
 //! `dualsense_output_report_common` (offsets in the 47-byte state, one less than in the USB
 //! report): 1 `valid_flag1` (0x04 light-bar colour valid, 0x08 release the LEDs),
 //! 38 `valid_flag2` (0x02 light-bar setup valid), 41 `lightbar_setup` (0x02 fade the pad's own
-//! light out), 42 `led_brightness` and 43 `player_leds` (not set: the console sends no player
-//! lights over Remote Play), 44-46 red, green, blue.
+//! light out), 42 `led_brightness`, 43 `player_leds`, 44-46 red, green, blue.
+//!
+//! The player lights: the console's pad info carries the pad's player number (from 0), which the
+//! page hands to `pad_dualsense_player`; the reader writes the Linux driver's pattern for it
+//! ([`player_leds`]: one light in the middle for player 1, up to all five for player 5) with
+//! `valid_flag1` 0x10 (player lights valid), and turns them off again at the end.
+//!
+//! A DualShock 4 gets the light-bar colour too ([`take_ds4_report`]), from the same colour the
+//! page hands over; nothing else (its rumble stays with the page). Its output report, from the
+//! Linux driver's `dualshock4_output_report_*`: USB report 0x05, 32 bytes; Bluetooth report 0x11,
+//! 78 bytes, with `hw_control` 0xC0 (HID data and a CRC follow) at 1, and the same CRC-32 as the
+//! DualSense's at the end. The common part starts at 1 (USB) or 3 (Bluetooth): `valid_flag0`
+//! (0x02 light-bar colour valid), `valid_flag1`, a reserved byte, the right and left motors, then
+//! red, green, blue and the blink times. As for the DualSense, it is written over Bluetooth only
+//! while the pad already sends its full report (0x11).
 
 // The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -208,7 +221,7 @@ pub fn pad_dualsense_stats() -> PadStats {
 /// One trigger's effect: its mode and 10 parameter bytes.
 pub type TriggerEffect = (u8, [u8; 10]);
 
-/// chiaki's clear effect: mode 0x05 with no parameters, which leaves a trigger free.
+/// The clear effect: mode 0x05 with no parameters, which leaves a trigger free.
 pub const TRIGGER_OFF: TriggerEffect = (0x05, [0; 10]);
 
 /// How the controller is connected, as its input reports show.
@@ -242,7 +255,7 @@ pub fn crc32(crc: u32, data: &[u8]) -> u32 {
 
 /// The effect-strength byte (`rgucUnknown1[4]` in SDL's struct): the triggers in the high
 /// nibble, rumble and haptics in the low one; 0 is full strength. From the console's settings,
-/// 0 off, 1 strong, 2 medium, 3 weak (chiaki streamsession.cpp, HAPTIC_/TRIGGER_INTENSITY).
+/// 0 off, 1 strong, 2 medium, 3 weak (the console's haptics and trigger intensity settings).
 pub fn strength_byte(haptics: u8, triggers: u8) -> u8 {
     let t = match triggers {
         0 => 0xf0,
@@ -290,6 +303,20 @@ fn put_light(st: &mut [u8; STATE_LEN], rgb: [u8; 3]) {
 fn put_light_release(st: &mut [u8; STATE_LEN]) {
     put_light(st, LIGHT_DEFAULT);
     st[1] |= 0x08;
+}
+
+/// A player number (from 0) as the pad's five player lights, the Linux driver's patterns: the
+/// middle one for player 1, the two beside it for 2, three for 3, four for 4, all five for 5
+/// (a sixth player and on start again from 1).
+pub fn player_leds(index: u8) -> u8 {
+    const PATTERNS: [u8; 5] = [0x04, 0x0a, 0x15, 0x1b, 0x1f];
+    PATTERNS[usize::from(index) % PATTERNS.len()]
+}
+
+/// Put the player lights into an output state: `valid_flag1` 0x10, then the lights (0: off).
+fn put_player(st: &mut [u8; STATE_LEN], leds: u8) {
+    st[1] |= 0x10;
+    st[43] = leds;
 }
 
 /// Put both triggers' effects and the strength byte into an output state.
@@ -401,6 +428,12 @@ struct Effects {
     light_setup: bool,
     /// The pad shows our light, not its own: it is given back at the end.
     light_on: bool,
+    /// The player number the console gave this pad (from 0); None: no player lights of ours.
+    player: Option<u8>,
+    /// The player lights (or turning them off) not written yet.
+    player_dirty: bool,
+    /// The pad shows our player lights: they are turned off at the end.
+    player_on: bool,
 }
 
 const NO_EFFECTS: Effects = Effects {
@@ -419,6 +452,9 @@ const NO_EFFECTS: Effects = Effects {
     light_written: None,
     light_setup: false,
     light_on: false,
+    player: None,
+    player_dirty: false,
+    player_on: false,
 };
 
 static EFFECTS: Mutex<Effects> = Mutex::new(NO_EFFECTS);
@@ -442,7 +478,8 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
     }
     let rumble_due = e.rumble_dirty && e.rumble_written.is_none_or(|at| now - at >= RUMBLE_EVERY);
     let light_due = e.light_dirty && e.light_written.is_none_or(|at| now - at >= LIGHT_EVERY);
-    if !e.dirty && !rumble_due && !light_due {
+    let player_due = e.player_dirty;
+    if !e.dirty && !rumble_due && !light_due && !player_due {
         return None;
     }
     let mut st = [0u8; STATE_LEN];
@@ -481,6 +518,11 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
         }
         e.light_on = e.light.is_some();
     }
+    if player_due {
+        put_player(&mut st, e.player.map_or(0, player_leds));
+        e.player_dirty = false;
+        e.player_on = e.player.is_some();
+    }
     // A trigger or light report sent while the motors run carries their level too: one without
     // the vibration bits hands the actuators back to the audio haptics.
     let rumble = rumble_due || e.rumble_dirty || e.rumble_on;
@@ -494,8 +536,71 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
         report: wrap(transport, &st),
         triggers,
         rumble,
-        light: light_due,
+        light: light_due || player_due,
     })
+}
+
+/// A DualShock 4's light-bar report for a colour: USB 0x05 (32 bytes), or Bluetooth 0x11 (78
+/// bytes) with `hw_control` 0xC0 and its CRC. Only `valid_flag0` 0x02 is set: the motors are left
+/// as they are.
+pub fn ds4_light_report(transport: Transport, rgb: [u8; 3]) -> Vec<u8> {
+    let (mut r, at) = match transport {
+        Transport::Usb => {
+            let mut r = vec![0u8; DS4_USB_REPORT_LEN];
+            r[0] = 0x05;
+            (r, 1)
+        }
+        Transport::Bluetooth => {
+            let mut r = vec![0u8; DS4_BT_REPORT_LEN];
+            r[0] = 0x11;
+            r[1] = 0xc0;
+            (r, 3)
+        }
+    };
+    r[at] = 0x02;
+    r[at + 5..at + 8].copy_from_slice(&rgb);
+    if transport == Transport::Bluetooth {
+        let crc = crc32(crc32(0, &[0xa2]), &r[..DS4_BT_REPORT_LEN - 4]);
+        r[DS4_BT_REPORT_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
+    }
+    r
+}
+
+const DS4_USB_REPORT_LEN: usize = 32;
+const DS4_BT_REPORT_LEN: usize = 78;
+
+/// The report to write to a DualShock 4 now: the light-bar colour when it changed (at most once
+/// per [`LIGHT_EVERY`]), or Sony's blue when the stream gave the light back. The triggers, the
+/// rumble and the player lights are a DualSense's and are left as they are.
+pub fn take_ds4_report(transport: Transport) -> Option<Output> {
+    take_ds4_report_at(transport, Instant::now())
+}
+
+fn take_ds4_report_at(transport: Transport, now: Instant) -> Option<Output> {
+    let mut e = effects();
+    if !e.light_dirty || e.light_written.is_some_and(|at| now - at < LIGHT_EVERY) {
+        return None;
+    }
+    e.light_written = Some(now);
+    e.light_dirty = false;
+    // No setup step: a DualShock 4 takes the colour as it comes.
+    e.light_setup = true;
+    e.light_on = e.light.is_some();
+    Some(Output {
+        report: ds4_light_report(transport, e.light.unwrap_or(LIGHT_DEFAULT)),
+        triggers: false,
+        rumble: false,
+        light: true,
+    })
+}
+
+/// A DualShock 4's reader stops for good: Sony's blue back when the pad showed the console's
+/// colour, and the session forgotten.
+pub fn take_ds4_reset(transport: Transport) -> Option<Vec<u8>> {
+    let mut e = effects();
+    let lit = e.light_on;
+    *e = NO_EFFECTS;
+    lit.then(|| ds4_light_report(transport, LIGHT_DEFAULT))
 }
 
 /// Forget the session's effects: a real stop (the stream ended, the reader was told to stop, the
@@ -503,9 +608,9 @@ fn take_report_at(transport: Transport, now: Instant) -> Option<Output> {
 /// writes it as it stops); None when there is nothing to undo.
 pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     let mut e = effects();
-    let (engaged, rumbling, lit) = (e.engaged, e.rumble_on, e.light_on);
+    let (engaged, rumbling, lit, players) = (e.engaged, e.rumble_on, e.light_on, e.player_on);
     *e = NO_EFFECTS;
-    if !engaged && !rumbling && !lit {
+    if !engaged && !rumbling && !lit && !players {
         return None;
     }
     let mut st = [0u8; STATE_LEN];
@@ -517,6 +622,9 @@ pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     }
     if lit {
         put_light_release(&mut st);
+    }
+    if players {
+        put_player(&mut st, 0);
     }
     Some(wrap(transport, &st))
 }
@@ -543,6 +651,8 @@ pub fn device_lost() -> bool {
     e.light_on = false;
     e.light_dirty = e.light.is_some();
     e.light_written = None;
+    e.player_on = false;
+    e.player_dirty = e.player.is_some();
     if e.engaged {
         e.dirty = true;
         TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
@@ -640,11 +750,30 @@ fn set_light(rgb: [u8; 3]) {
     }
 }
 
-/// Let the triggers go, stop the motors and give the pad its own light back now (the stream
-/// ended); the reader writes it.
+/// The player number the console gives this pad (from 0), shown on a DualSense's player lights.
+/// Kept like the colour, so a pad opened later gets it; written only when it changes.
+#[tauri::command]
+pub fn pad_dualsense_player(index: u8) {
+    set_player(index);
+}
+
+fn set_player(index: u8) {
+    let mut e = effects();
+    if e.player != Some(index) {
+        e.player = Some(index);
+        e.player_dirty = true;
+    }
+}
+
+/// Let the triggers go, stop the motors, give the pad its own light back and turn our player
+/// lights off now (the stream ended); the reader writes it.
 #[tauri::command]
 pub fn pad_dualsense_reset() {
     let mut e = effects();
+    if e.player.is_some() || e.player_on {
+        e.player = None;
+        e.player_dirty = e.player_on;
+    }
     if e.light.is_some() || e.light_on {
         e.light = None;
         e.light_dirty = e.light_on;
@@ -752,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn strengths_map_like_chiaki() {
+    fn strengths_map_from_console_settings() {
         assert_eq!(strength_byte(1, 1), 0x00);
         assert_eq!(strength_byte(2, 2), 0x62);
         assert_eq!(strength_byte(3, 3), 0x93);
@@ -1042,6 +1171,102 @@ mod tests {
         assert_eq!(&bt[2..49], &b[1..48]);
         // zlib's crc32 over 0xA2 and the report, worked out apart.
         assert_eq!(&bt[74..], &0xe35c_8abeu32.to_le_bytes());
+    }
+
+    #[test]
+    fn dualshock4_light_report_bytes_over_usb_and_bluetooth() {
+        let usb = ds4_light_report(Transport::Usb, [0x12, 0x34, 0x56]);
+        assert_eq!(usb.len(), 32);
+        // Report 0x05; valid_flag0 0x02 (light bar) at 1; motors at 4-5 left alone; colour 6-8.
+        assert_eq!(&usb[..9], &[0x05, 0x02, 0, 0, 0, 0, 0x12, 0x34, 0x56]);
+        assert!(usb[9..].iter().all(|&b| b == 0));
+        let bt = ds4_light_report(Transport::Bluetooth, [0x12, 0x34, 0x56]);
+        assert_eq!(bt.len(), 78);
+        // Report 0x11, hw_control 0xC0 (HID data + CRC), audio 0, then the same common part.
+        assert_eq!(&bt[..3], &[0x11, 0xc0, 0x00]);
+        assert_eq!(&bt[3..14], &usb[1..12]);
+        assert!(bt[14..74].iter().all(|&b| b == 0));
+        // zlib's crc32 over 0xA2 and the report, worked out apart.
+        assert_eq!(&bt[74..], &0x57f4_85c6u32.to_le_bytes());
+    }
+
+    #[test]
+    fn a_dualshock4_gets_the_colour_coalesced_and_sonys_blue_back_at_the_end() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let t0 = Instant::now();
+        assert_eq!(
+            take_ds4_report_at(Transport::Usb, t0),
+            None,
+            "nothing asked"
+        );
+        set_light([1, 2, 3]);
+        // No setup step on a DualShock 4: the colour at once.
+        let out = take_ds4_report_at(Transport::Usb, t0).unwrap();
+        assert!(out.light && !out.rumble && !out.triggers);
+        assert_eq!(&out.report[6..9], &[1, 2, 3]);
+        // Rumble and triggers asked meanwhile are not a DualShock 4's to write.
+        set_triggers(TRIGGER_OFF, TRIGGER_OFF);
+        set_light([4, 5, 6]);
+        assert_eq!(
+            take_ds4_report_at(Transport::Usb, t0 + LIGHT_EVERY / 2),
+            None
+        );
+        let out = take_ds4_report_at(Transport::Usb, t0 + LIGHT_EVERY).unwrap();
+        assert_eq!(&out.report[6..9], &[4, 5, 6]);
+        assert_eq!(
+            take_ds4_report_at(Transport::Usb, t0 + LIGHT_EVERY * 3),
+            None
+        );
+        let end = take_ds4_reset(Transport::Bluetooth).unwrap();
+        assert_eq!(&end[8..11], &LIGHT_DEFAULT);
+        assert_eq!(&end[74..], &0x413a_4a43u32.to_le_bytes());
+        assert_eq!(take_ds4_reset(Transport::Usb), None, "forgotten");
+        forget();
+    }
+
+    #[test]
+    fn player_numbers_light_the_linux_patterns() {
+        assert_eq!(player_leds(0), 0x04, "player 1: the middle light");
+        assert_eq!(player_leds(1), 0x0a);
+        assert_eq!(player_leds(2), 0x15);
+        assert_eq!(player_leds(3), 0x1b);
+        assert_eq!(player_leds(4), 0x1f);
+        assert_eq!(player_leds(5), 0x04, "a sixth player starts again");
+    }
+
+    #[test]
+    fn the_player_lights_are_written_on_a_change_and_turned_off_at_the_end() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        let t0 = Instant::now();
+        pad_dualsense_player(1);
+        let out = take_report_at(Transport::Usb, t0).unwrap();
+        // valid_flag1 0x10 (report byte 2), player_leds at state 43 (report 44).
+        assert_eq!(out.report[2], 0x10);
+        assert_eq!(out.report[44], 0x0a);
+        assert!(!out.rumble && !out.triggers);
+        pad_dualsense_player(1);
+        assert_eq!(
+            take_report_at(Transport::Usb, t0),
+            None,
+            "the same number again"
+        );
+        // A pad that comes back gets them again.
+        device_lost();
+        assert_eq!(take_report_at(Transport::Usb, t0).unwrap().report[44], 0x0a);
+        // The stream ends: off.
+        pad_dualsense_reset();
+        let out = take_report_at(Transport::Usb, t0).unwrap();
+        assert_eq!((out.report[2] & 0x10, out.report[44]), (0x10, 0));
+        assert_eq!(take_reset(Transport::Usb), None, "nothing left to undo");
+        // A reader that stops while they show turns them off as it goes.
+        pad_dualsense_player(0);
+        let _ = take_report_at(Transport::Usb, t0);
+        let end = take_reset(Transport::Usb).unwrap();
+        assert_eq!((end[2] & 0x10, end[44]), (0x10, 0));
+        forget();
+        stats_reset();
     }
 
     #[test]

@@ -310,11 +310,13 @@ void tn_set_net_policy(tn_ctx *c, int flags)
 
 void tn_test_net_down(tn_ctx *c, int raw) { tn_net_down_signal(c, TN_NK_TEST, raw); }
 
-void tn_test_resume_ms(tn_ctx *c, int ms)
+void tn_set_resume_ms(tn_ctx *c, int ms)
 {
 	if (c)
-		tn_atomic_store(&c->resume_base_ms, ms);
+		tn_atomic_store(&c->resume_base_ms, ms > 0 ? ms : 0);
 }
+
+void tn_test_resume_ms(tn_ctx *c, int ms) { tn_set_resume_ms(c, ms); }
 
 /* Back up after a down episode: the data plane runs the wake sequence (rebind UDP, reconnect DERP,
  * netcheck) and the control loop starts a fresh session at once. */
@@ -500,6 +502,42 @@ int tn_set_peer_allow(tn_ctx *c, const uint32_t *ips, int n)
 	tn_denied_prune(&c->denied, &c->allow); /* a device let in is no longer "turned away" */
 	tn_mutex_unlock(&c->dp_mu);
 	return TN_OK;
+}
+
+int tn_set_extra_ports(tn_ctx *c, const tn_extra_ports *x)
+{
+	if (!c)
+		return TN_E_ARG;
+	if (x && (x->n_ranges > TN_EXTRA_RANGES_MAX || x->n_reserved > TN_EXTRA_RESERVED_MAX ||
+		  x->max_conns > TN_EXTRA_CONNS_MAX))
+		return TN_E_ARG;
+	for (uint16_t i = 0; x && i < x->n_ranges; i++)
+		if (!x->ranges[i].lo || x->ranges[i].hi < x->ranges[i].lo)
+			return TN_E_ARG;
+	int on = x && (x->all || x->n_ranges || x->ftp_port);
+	if (on && !c->n_serve)
+		return TN_E_STATE; /* only a serving node forwards */
+	tn_mutex_lock(&c->dp_mu);
+	memset(&c->extra, 0, sizeof c->extra);
+	if (on)
+		c->extra = *x;
+	c->extra_on = on;
+	tn_fwd_extra_changed(c);
+	tn_mutex_unlock(&c->dp_mu);
+	tn_dp_wake(c); /* the forwarder's sockets may have changed */
+	return TN_OK;
+}
+
+void tn_get_extra_stats(tn_ctx *c, tn_extra_stats *st)
+{
+	memset(st, 0, sizeof *st);
+	if (!c)
+		return;
+	tn_mutex_lock(&c->dp_mu);
+	st->active = tn_fwd_extra_active(c);
+	st->total = c->extra_total;
+	st->refused = c->extra_refused;
+	tn_mutex_unlock(&c->dp_mu);
 }
 
 int tn_peer_denied(tn_ctx *c, tn_denied *out, int max)

@@ -140,8 +140,8 @@ static void resolve_once(void) {
 
 /* ── Account ID auto-detect via the registry ──────────────────────────
  *
- * Chiaki/pxplay need the console's PSN account ID (base64 of the 8-byte
- * raw id) in addition to the pairing PIN. Sony buries it; we read it
+ * Remote Play pairing needs the console's PSN account ID (base64 of the
+ * 8-byte raw id) in addition to the pairing PIN. Sony buries it; we read it
  * straight from the registry for the foreground user. Ported from
  * elf-arsenal's remoteplay.c, adapted to ps5upload's sys_registry
  * wrappers (dlsym'd sceRegMgr, read-only — no writes to the registry).
@@ -836,7 +836,7 @@ int remoteplay_request(const char *manual_account_id) {
     pthread_once(&g_pair_once, rp_pair_once);
     pthread_mutex_lock(&sony_api_lock);
     /* A caller-supplied account id wins; otherwise the one pairing will use,
-     * so the UI can show what Chiaki/pxplay need. */
+     * so the UI can show the id pairing needs. */
     char account_id[sizeof(g_rp_account_id)] = "";
     if (manual_account_id && manual_account_id[0]) {
         snprintf(account_id, sizeof(account_id), "%s", manual_account_id);

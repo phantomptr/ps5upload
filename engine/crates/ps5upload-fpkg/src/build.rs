@@ -618,6 +618,18 @@ fn build_mode(
         request.language.as_deref(),
         &game_languages,
     ));
+    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`).
+    let playgo_chunks = crate::playgo::chunks_for_game(
+        request.playgo_chunks,
+        &own_chunks,
+        files.iter().map(|f| f.path.as_str()),
+    );
+    if playgo_chunks != request.playgo_chunks {
+        progress(&format!(
+            "PlayGo: {playgo_chunks} chunks, as many as the game's own chunk table or Unreal \
+             pak chunks need"
+        ));
+    }
     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
     let mut carried: std::collections::HashSet<&str> = cnt_write::PRESENTATION
         .iter()
@@ -823,7 +835,7 @@ fn build_mode(
                 icon_png,
                 icon_dds,
                 extras,
-                playgo_chunks: request.playgo_chunks,
+                playgo_chunks,
                 kraken_spool: request.kraken.then(|| spool_for(&partial)),
                 level: request.level,
                 metadata_codec: request.metadata_codec,
@@ -913,12 +925,8 @@ fn build_mode(
 
             progress("writing the container");
             let outer_size = outer.image.len() as u64;
-            let playgo = crate::playgo::build(
-                &content_id,
-                &plan.mount_files(),
-                cnt_offset,
-                request.playgo_chunks,
-            )?;
+            let playgo =
+                crate::playgo::build(&content_id, &plan.mount_files(), cnt_offset, playgo_chunks)?;
             let cnt = cnt_write::write(&CntParams {
                 content_id: &content_id,
                 param_json: &param_json,

@@ -14,7 +14,28 @@ interface Console {
   /** Every pairing request's body, and an error the helper's automatic pairing fails with. */
   pairBodies: Record<string, unknown>[];
   failAuto: string | null;
+  /** The signed-in user's PSN state the helper reads (np-fake-signin's files). */
+  np: Record<string, unknown>;
+  /** Calls to the payload-source routes, as "METHOD path body". */
+  sourceCalls: string[];
 }
+
+const SIGNED_IN = {
+  ok: true, slot: 1, uid: 0x10000000, backup: false, backup_slot: 0, online_id: "alice_ps",
+  dob: "1983-04-12", auth_dat: true, config_dat: true, sub_account: 0, offline_adult: 1, age: 43, login_flag: 1,
+};
+const NOT_SIGNED_IN = { ...SIGNED_IN, online_id: "", auth_dat: false, config_dat: false, dob: "" };
+const NP_SOURCE = {
+  id: "custom-0123456789ab",
+  name: "np-fake-signin",
+  kind: "gitea",
+  project_url: "https://git.etawen.dev/earthonion/np-fake-signin",
+  owner: "earthonion",
+  repo: "np-fake-signin",
+  file_name: "np-fake-signin-ps5.elf",
+  file_pattern: "np-fake-signin-ps5.elf",
+  update_available: false,
+};
 
 /** A console part-way set up: the user signed in on an activated account, the offline sign-in
  *  done, Remote Play off, and this app not paired yet. */
@@ -40,6 +61,8 @@ async function consoleHalfSetUp(page: Page, opts: { paired?: boolean } = {}): Pr
     hush: null,
     pairBodies: [],
     failAuto: null,
+    np: SIGNED_IN,
+    sourceCalls: [],
   };
   await page.addInitScript(
     ([host, paired]) => {
@@ -138,11 +161,22 @@ async function consoleHalfSetUp(page: Page, opts: { paired?: boolean } = {}): Pr
           users: [{ uid: 0x10000000, uid_hex: "0x10000000", username: "Alice" }],
           slots: [{ slot: 1, name: "Alice", type: "np", flags: 4098, id: "0x0000000000000001", activated: true, offline_activated: true }],
         };
-      if (path === "/api/profile/np/state")
-        body = {
-          ok: true, slot: 1, uid: 0x10000000, backup: false, backup_slot: 0, online_id: "alice_ps",
-          dob: "1983-04-12", auth_dat: true, config_dat: true, sub_account: 0, offline_adult: 1, age: 43, login_flag: 1,
-        };
+      if (path === "/api/profile/np/state") body = c.np;
+      // np-fake-signin from its project, as one of the user's own payload sources.
+      if (path.startsWith("/api/payloads/repos")) {
+        c.sourceCalls.push(`${req.method()} ${path}${new URL(req.url()).search} ${req.postData() ?? ""}`.trim());
+        if (path === "/api/payloads/repos" && req.method() === "GET") body = { sources: [] };
+        if (path === "/api/payloads/repos" && req.method() === "POST") body = NP_SOURCE;
+        if (path.endsWith("/download"))
+          body = {
+            ...NP_SOURCE,
+            latest: { tag: "v1.4", release_name: "v1.4", file_name: NP_SOURCE.file_name, size: 1, published_at: "", prerelease: false, html_url: "" },
+            have: {
+              tag: "v1.4", file_name: NP_SOURCE.file_name, size: 1, sha256: "0123456789abcdef".repeat(4), published_at: "",
+              downloaded_at: 1, checksum: "none", path: "/engine/payloads/custom-0123456789ab/np-fake-signin-ps5.elf",
+            },
+          };
+      }
       if (path === "/api/ps5/power/pair") {
         const sent = req.postDataJSON() as Record<string, unknown>;
         c.pairBodies.push(sent);
@@ -312,7 +346,7 @@ test("the PIN shown on the PS5 pairs without the helper", async ({ page }) => {
   await step.getByRole("button", { name: /Pair this app with the console/ }).click();
   await page.getByTestId("play-setup-pin-pair").click();
   await page.getByTestId("pin-pair-pin").fill("87654321");
-  // chiaki-ng's base64 spelling of the account id works as typed.
+  // The base64 spelling of the account id works as typed.
   await page.getByTestId("pin-pair-account").fill("iHdmVUQzIhE=");
   await page.getByTestId("pin-pair-go").click();
   await expect(step).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
@@ -344,4 +378,76 @@ test("with the helper answering, the no-helper note stays away", async ({ page }
   await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-step="connect"]')).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
   await expect(page.getByTestId("play-setup-stock")).toHaveCount(0);
+});
+
+test("Sign in gets np-fake-signin from its project page and shows the version before sending", async ({ page }) => {
+  const c = await consoleHalfSetUp(page);
+  c.np = NOT_SIGNED_IN;
+  await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
+  const step = page.locator('[data-step="signin"]');
+  await expect(step).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  // The order np-fake-signin needs, with what the console already shows ticked.
+  const list = page.getByTestId("profile-np-checklist");
+  await expect(list.locator("li").nth(0)).toHaveAttribute("data-done", "1");
+  await expect(list.locator("li").nth(1)).toHaveAttribute("data-done", "1");
+  await expect(list).toContainText("a full restart, not rest mode");
+  // No file to pick: Sign in fetches the PS5 build.
+  await page.getByTestId("profile-np-sign-in").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Sends np-fake-signin v1.4 (PS5 build, SHA-256 0123456789abcdef", { timeout: 15_000 });
+  expect(
+    c.sourceCalls.some((x) => x.startsWith("POST /api/payloads/repos ") && x.includes('"file_name":"np-fake-signin-ps5.elf"')),
+  ).toBe(true);
+  expect(c.sourceCalls.some((x) => x.startsWith("POST /api/payloads/repos/custom-0123456789ab/download"))).toBe(true);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("profile-np-build")).toContainText("np-fake-signin v1.4");
+});
+
+test("after the restart, the sign-in is checked and the likely cause is said (#990)", async ({ page }) => {
+  const c = await consoleHalfSetUp(page);
+  c.np = NOT_SIGNED_IN;
+  c.readiness = { ...c.readiness, boot_time_sec: 5000 };
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "ps5upload.np_signin_runs.v1",
+      JSON.stringify({ "192.168.1.100": { uid: 0x10000000, slot: 1, name: "Alice", bootSec: 1000, version: "v1.4", from: "project" } }),
+    );
+  });
+  await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
+  const check = page.getByTestId("play-setup-signin-check");
+  await expect(check).toBeVisible({ timeout: 30_000 });
+  await expect(check.locator('[data-row="restarted"]')).toHaveAttribute("data-ok", "1");
+  await expect(check.locator('[data-row="signed_in"]')).toHaveAttribute("data-ok", "0", { timeout: 15_000 });
+  await expect(page.getByTestId("play-setup-signin-cause")).toHaveAttribute("data-cause", "not_kept");
+  // The PS5 takes it on a later read: the check goes away.
+  c.np = SIGNED_IN;
+  await expect(check).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("after the restart with no helper yet, the check says to run the jailbreak and send the helper", async ({ page }) => {
+  await consoleHalfSetUp(page);
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "ps5upload.np_signin_runs.v1",
+      JSON.stringify({ "192.168.1.100": { uid: 0x10000000, slot: 1, name: "Alice", bootSec: 1000 } }),
+    );
+  });
+  await page.route(
+    (url) => url.pathname === "/api/ps5/status" || url.pathname === "/api/ps5/remoteplay/readiness",
+    (route) => route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "no helper" }) }),
+  );
+  await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("play-setup-signin-cause")).toHaveAttribute("data-cause", "helper_away", { timeout: 30_000 });
+  await expect(page.getByTestId("play-setup-signin-check")).toContainText("send the helper again");
+});
+
+test("a link can open the sign-in step (from a stream refused because Remote Play is off)", async ({ page }) => {
+  const c = await consoleHalfSetUp(page);
+  c.np = NOT_SIGNED_IN;
+  await page.goto("/play/setup?step=signin", { waitUntil: "domcontentloaded" });
+  const step = page.locator('[data-step="signin"]');
+  await expect(step).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  // The first reads move the next step around; the linked one stays open.
+  await expect(step.locator("button[aria-expanded]").first()).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator('[data-step="connect"] button[aria-expanded]').first()).toHaveAttribute("aria-expanded", "false");
 });

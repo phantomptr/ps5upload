@@ -18,6 +18,36 @@ static void copy_str(char *dst, size_t cap, const char *src) { snprintf(dst, cap
 
 static int finished(const cq_item_t *it) { return it->state >= CQ_DONE; }
 
+const char *cq_via(const cq_item_t *it) {
+    if (it->kind != CQ_INSTALL || strncmp(it->src, "smb://", 6) != 0) return "";
+    if (it->step == CQ_STEP_STREAM) return "stream";
+    return it->dest[0] ? "copy" : "";
+}
+
+int cq_own_stage(const char *path, const char *prefix) {
+    size_t pl = strlen(prefix);
+    return path && !strncmp(path, prefix, pl) && path[pl] && !strchr(path + pl, '/');
+}
+
+int cq_install_waits(const char *err) {
+    /* The same game twice (title_busy: another surface installs or changes this title, leases.h)
+     * is refused, not waited on. */
+    static const char *const waits[] = { "pkg_install_busy", "convert_busy", "pkg_install_daemon_busy" };
+    size_t i;
+    if (!err) return 0;
+    /* "pkg_install_busy_by: <device>": an app holds the console's install lock; "install_busy: <who>
+     * is installing ..." / "slot_busy...": a lease another device holds on the install slot */
+    if (!strncmp(err, "pkg_install_busy_by", 19) || !strncmp(err, "install_busy", 12) || !strncmp(err, "slot_busy", 9))
+        return 1;
+    for (i = 0; i < sizeof waits / sizeof waits[0]; i++)
+        if (!strcmp(err, waits[i])) return 1;
+    return 0;
+}
+
+int cq_stream_falls_back(const char *err) {
+    return err && !strncmp(err, "pkg_install_stream_unavailable", 30);
+}
+
 static cq_item_t *find_locked(uint32_t id) {
     unsigned i;
     for (i = 0; i < CQ_MAX; i++)
@@ -44,17 +74,23 @@ static cq_item_t *slot_locked(void) {
     return best;
 }
 
-long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int64_t now) {
+long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now) {
     cq_item_t *it;
     unsigned i;
     long id;
-    if ((kind != CQ_COPY && kind != CQ_INSTALL) || !src || !src[0] || strlen(src) >= CQ_PATH_MAX) return -1;
-    if (kind == CQ_COPY && (!dest || !dest[0] || strlen(dest) >= CQ_PATH_MAX)) return -1;
+    if ((kind != CQ_COPY && kind != CQ_INSTALL && kind != CQ_EXTRACT) || !src || !src[0] || strlen(src) >= CQ_PATH_MAX)
+        return -1;
+    if (kind != CQ_INSTALL && (!dest || !dest[0] || strlen(dest) >= CQ_PATH_MAX)) return -1;
     pthread_mutex_lock(&g_mu);
     for (i = 0; i < CQ_MAX; i++) {
         it = &g_items[i];
         if ((it->state == CQ_PENDING || it->state == CQ_RUNNING) && it->kind == kind && !strcmp(it->src, src) &&
             (kind == CQ_INSTALL || !strcmp(it->dest, dest))) {
+            /* asked again to replace: a pending install takes it on (a running one started without) */
+            if (kind == CQ_INSTALL && replace && !it->replace && it->state == CQ_PENDING) {
+                it->replace = 1;
+                g_dirty = 1;
+            }
             id = (long)it->id;
             pthread_mutex_unlock(&g_mu);
             return id;
@@ -70,9 +106,10 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     if (!g_next_id) g_next_id = 1;
     it->kind = (uint8_t)kind;
     it->state = CQ_PENDING;
+    it->replace = (uint8_t)(kind == CQ_INSTALL && replace);
     it->order = ++g_order_hi;
     copy_str(it->src, sizeof it->src, src);
-    copy_str(it->dest, sizeof it->dest, kind == CQ_COPY ? dest : "");
+    copy_str(it->dest, sizeof it->dest, kind != CQ_INSTALL ? dest : "");
     copy_str(it->name, sizeof it->name, name);
     copy_str(it->key, sizeof it->key, key);
     it->added = now;
@@ -331,11 +368,15 @@ static int put_str(char *out, size_t cap, size_t *pos, const char *key, const ch
     return 0;
 }
 
+static const char *kind_name(uint8_t k) { return k == CQ_COPY ? "copy" : k == CQ_EXTRACT ? "extract" : "install"; }
+
 /* One item as a JSON object. `live`: with what only the page needs (bytes, elapsed). */
 static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, int live, int64_t now) {
-    int k = snprintf(out + *pos, cap - *pos, "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"order\":%lld,",
-                     (unsigned long)it->id, it->kind == CQ_COPY ? "copy" : "install", state_name(it->state),
-                     (unsigned)it->step, (long long)it->order);
+    int k = snprintf(out + *pos, cap - *pos,
+                     "{\"id\":%lu,\"kind\":\"%s\",\"state\":\"%s\",\"step\":%u,\"via\":\"%s\",\"replace\":%s,"
+                     "\"order\":%lld,",
+                     (unsigned long)it->id, kind_name(it->kind), state_name(it->state),
+                     (unsigned)it->step, cq_via(it), it->replace ? "true" : "false", (long long)it->order);
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
     if (put_str(out, cap, pos, "src", it->src, 1) || put_str(out, cap, pos, "dest", it->dest, 0) ||
@@ -359,6 +400,18 @@ static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, in
     if (k < 0 || (size_t)k >= cap - *pos) return -1;
     *pos += (size_t)k;
     return 0;
+}
+
+int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap) {
+    int staged = !stream && it->dest[0] != '\0', k;
+    size_t pos = 1;
+    if (cap < 2) return -1;
+    out[0] = '{';
+    out[1] = '\0';
+    if (put_str(out, cap, &pos, "path", staged ? it->dest : it->src, 1) != 0) return -1;
+    k = snprintf(out + pos, cap - pos, "%s%s}", staged ? ",\"remove_after\":true" : "", it->replace ? ",\"replace\":true" : "");
+    if (k < 0 || (size_t)k >= cap - pos) return -1;
+    return (int)(pos + (size_t)k);
 }
 
 /* Indexes of the used slots in run order: finished (by end), running, pending (by order). */
@@ -493,14 +546,20 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
             webui_json_str(p, len, "src", slot->src, sizeof slot->src) == 1 && slot->src[0]) {
             int st = state_of(state);
             slot->id = (uint32_t)num(p, len, "id");
-            slot->kind = !strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "install") ? CQ_INSTALL : 0;
+            slot->kind = !strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "install") ? CQ_INSTALL
+                         : !strcmp(kind, "extract")                       ? CQ_EXTRACT
+                                                                           : 0;
             if (st != CQ_FREE && slot->id && slot->kind) {
                 if (webui_json_str(p, len, "dest", slot->dest, sizeof slot->dest) != 1) slot->dest[0] = '\0';
                 if (webui_json_str(p, len, "name", slot->name, sizeof slot->name) != 1) slot->name[0] = '\0';
                 if (webui_json_str(p, len, "key", slot->key, sizeof slot->key) != 1) slot->key[0] = '\0';
                 if (webui_json_str(p, len, "error", slot->error, sizeof slot->error) != 1) slot->error[0] = '\0';
                 slot->order = snum(p, len, "order");
-                slot->step = (uint8_t)(num(p, len, "step") ? 1 : 0);
+                {
+                    int rep = 0; /* absent (a file from before #1073): no */
+                    slot->replace = (uint8_t)(slot->kind == CQ_INSTALL && webui_json_bool(p, len, "replace", &rep) == 1 && rep);
+                }
+                slot->step = (uint8_t)(num(p, len, "step") >= CQ_STEP_STREAM ? CQ_STEP_STREAM : num(p, len, "step") ? 1 : 0);
                 slot->added = num(p, len, "added");
                 slot->started = num(p, len, "started");
                 slot->ended = num(p, len, "ended");

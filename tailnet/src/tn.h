@@ -423,6 +423,10 @@ int tn_dp_output(tn_ctx *c, const uint8_t *pkt, size_t n);
  * client node (no serve rules) lets everything in; a serving node only its served ports' new flows
  * the tailnet allows, their replies, and the replies on its own maps (tests call it directly). */
 int tn_dp_inbound_ok(tn_ctx *c, const tn_ip_info *ip);
+/* Turned away by tn_dp_inbound_ok AND answered with a RST (extra ports on; see dp.c refuses). */
+int tn_dp_refuses(tn_ctx *c, const tn_ip_info *ip);
+/* Tests: the tailnet filter (as from control) and our address, without a running node. */
+void tn_test_set_filter(tn_ctx *c, const tn_filter_rule *rules, uint32_t n, uint32_t self_addr4);
 int tn_dp_create(tn_ctx *c);
 void tn_dp_destroy(tn_ctx *c);
 int tn_dp_start(tn_ctx *c);
@@ -470,6 +474,22 @@ int tn_fwd_tcp_known(tn_ctx *c, const tn_ip_info *ip);
 /* A UDP datagram replying on one of our UDP maps (its peer address and port, to its tailnet port). */
 int tn_fwd_udp_mapped(tn_ctx *c, const tn_ip_info *ip);
 void tn_fwd_stats(tn_ctx *c, uint32_t *udp_flows, uint32_t *tcp_conns);
+/* Extra ports (tn_set_extra_ports), dp_mu held. Is a new TCP connection from `src` to `port` one
+ * the setting takes (an extra port, or an FTP passive port offered to that peer)? Never a served
+ * port's, never a reserved one. */
+int tn_fwd_extra_wants(tn_ctx *c, uint32_t src, uint16_t port, int64_t now);
+/* Is a UDP datagram to `port` one for an extra port (a listed one; never "all")? dp_mu held. */
+int tn_fwd_extra_udp_wants(tn_ctx *c, uint16_t port);
+/* The setting changed: reset the connections (and close the UDP flows) to ports no longer on. */
+void tn_fwd_extra_changed(tn_ctx *c);
+/* Answer the peer's SYN in `ip` with a RST (connection refused), counted in extra_refused. */
+void tn_fwd_refuse_syn(tn_ctx *c, const uint8_t *pkt, const tn_ip_info *ip);
+uint32_t tn_fwd_extra_active(tn_ctx *c);
+/* An FTP server's reply line (with its line end) for a peer, rewritten: a "227 ...(a,b,c,d,p1,p2)"
+ * gets `addr` (host order) in place of a.b.c.d. *port: the passive port a 227 or "229 ...(|||p|)"
+ * line offers, else 0. Returns the length written to out (the line as it was when it is no
+ * passive reply, or when out is too small). */
+size_t tn_ftp_pasv_line(const char *line, size_t n, uint32_t addr, char *out, size_t cap, uint16_t *port);
 
 /* Which peers may open flows to served ports (tn_set_peer_allow). */
 typedef struct {
@@ -664,6 +684,9 @@ struct tn_ctx {
 	tn_host_addr derp_addrs[TN_DERP_ADDRS_MAX]; /* tn_set_derp_addrs; under dp_mu */
 	uint32_t n_derp_addrs;
 	tn_denied_log denied;    /* what `allow` turned away; under dp_mu */
+	tn_extra_ports extra;    /* tn_set_extra_ports; under dp_mu */
+	int extra_on;            /* anything in `extra` is on */
+	uint64_t extra_total, extra_refused; /* tn_extra_stats; under dp_mu */
 	tn_fwd *fwd;
 
 	/* network-down self-suspend */
@@ -671,7 +694,7 @@ struct tn_ctx {
 	tn_atomic down_kind, down_errno, down_seq; /* the signal that did it (TN_NK_*, platform errno) */
 	tn_atomic pol_self_resume, pol_streak;     /* tn_set_net_policy */
 	tn_atomic route_ip;      /* the control address last dialed: the health probe's route check */
-	tn_atomic resume_base_ms;/* tests: TN_RESUME_BASE_MS */
+	tn_atomic resume_base_ms;/* tn_set_resume_ms; 0 = TN_RESUME_BASE_MS */
 	int64_t probe_ms;        /* last confirming probe (under mu): at most one a second */
 	int probe_res, probe_valid;
 	tn_susp susp;            /* control thread */

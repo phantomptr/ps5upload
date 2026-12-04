@@ -123,6 +123,24 @@ fn c_payload_binds_only_9120() {
         smbd.contains("htonl(INADDR_LOOPBACK)"),
         "the SMB daemon must listen on 127.0.0.1 only"
     );
+    // Stream install from a share (#1073): the SMB daemon serves the package to Sony's installer
+    // on the console's loopback only, on a port the system picks, through its one bind.
+    let serve = std::fs::read_to_string(payload().join("smb/smbd_serve.c")).unwrap();
+    assert!(
+        serve.contains("htonl(INADDR_LOOPBACK)")
+            && !serve.contains("INADDR_ANY")
+            && serve.matches("bind(").count() == 1,
+        "the stream install server must bind 127.0.0.1 only, once"
+    );
+    let lb = serve
+        .split("static int listen_loopback(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("smbd_serve.c defines listen_loopback");
+    assert!(
+        lb.contains("htonl(INADDR_LOOPBACK)") && lb.contains("bind("),
+        "smbd_serve.c's listen_loopback must bind 127.0.0.1"
+    );
     // The port list (net.ports) binds each port and closes it at once to see whether it is
     // taken; it never listens, so it opens no listener.
     let ports = std::fs::read_to_string(payload().join("src/net_ports.c")).unwrap();
@@ -191,6 +209,40 @@ fn c_payload_binds_only_9120() {
         "the USB adapter must forward the lane port to 127.0.0.1"
     );
     binders.retain(|p| p != "src/stream_relay.c");
+    // The tailnet node's "also reach these ports" forwards a tailnet connection to the same port on
+    // 127.0.0.1, so every port above that trusts its callers for being on the console's loopback
+    // must be one it never forwards (EXTRA_RESERVED), not even with "All TCP ports".
+    let node = std::fs::read_to_string(payload().join("src/tailnet_node.c")).unwrap();
+    let reserved = node
+        .split("static const uint16_t EXTRA_RESERVED[] = {")
+        .nth(1)
+        .and_then(|t| t.split("};").next())
+        .expect("tailnet_node.c lists EXTRA_RESERVED");
+    let header_port = |file: &str, name: &str| -> String {
+        let t = std::fs::read_to_string(payload().join(file)).unwrap();
+        t.lines()
+            .find_map(|l| l.strip_prefix(&format!("#define {name} ")))
+            .unwrap_or_else(|| panic!("{file} defines {name}"))
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    for (file, name) in [
+        ("include/config.h", "PLAY_APP_API_PORT"),
+        ("include/config.h", "PLAY_APP_FORWARD_PORT"),
+        ("include/smbd_proto.h", "SMBD_PORT"),
+        ("include/vinput_wire.h", "VWIRE_PORT"),
+        ("include/usbnet_proto.h", "USBNET_PORT"),
+        ("include/stream_relay.h", "SRELAY_LANE_PORT"),
+        ("include/stream_relay.h", "SRELAY_HTTP_PORT"),
+    ] {
+        let port = header_port(file, name);
+        assert!(
+            reserved.contains(name) || reserved.contains(&format!("{port},")),
+            "{name} ({port}) is a console-only port: tailnet_node.c's EXTRA_RESERVED must list it"
+        );
+    }
     binders.sort();
     assert_eq!(
         binders,

@@ -376,6 +376,11 @@ static int64_t elapsed_if_first_byte_1(const uint8_t id[16], void *ctx) {
     return id[0] == 1 ? 61999 : -1;
 }
 
+static const char *device_if_first_byte_0(const uint8_t id[16], void *ctx) {
+    (void)ctx;
+    return id[0] == 0 ? "Mac \"Studio\"" : NULL;
+}
+
 static int mine_if_first_byte_1(const uint8_t id[16], void *ctx) {
     (void)ctx;
     return id[0] == 1;
@@ -419,6 +424,11 @@ static void jobs_to_json(void) {
     CHECK(webui_jobs_to_json(enc, w.len, mine_if_first_byte_1, elapsed_if_first_byte_1, NULL, out, sizeof out) == 2);
     CHECK(strstr(out, "\"bytes_total\":4,\"mine\":true,\"elapsed_s\":61}") != NULL);
     CHECK(strstr(out, "\"bytes_total\":0,\"mine\":false}") != NULL);
+    CHECK(json_valid(out));
+    /* #1073: a paired PC's job says which device it is; the page's own and unknown ones do not */
+    CHECK(webui_jobs_to_json_dev(enc, w.len, mine_if_first_byte_1, NULL, device_if_first_byte_0, NULL, out, sizeof out) == 2);
+    CHECK(strstr(out, "\"mine\":false,\"device\":\"Mac \\\"Studio\\\"\"}") != NULL);
+    CHECK(strstr(out, "\"mine\":true}") != NULL);
     CHECK(json_valid(out));
 }
 
@@ -836,6 +846,23 @@ static void unmount_refusal(void) {
     CHECK(strcmp(webui_unmount_refusal(NULL, 0), "system_volume") == 0);
 }
 
+/* Library care's unmount: an image mount anywhere, never a drive, only what the volumes call an image. */
+static void image_unmount_refusal(void) {
+    static const char vols[] = "{\"volumes\":[{\"path\":\"/data\",\"source_image\":\"\"},"
+                               "{\"path\":\"/data/homebrew/Game\",\"fs_type\":\"exfatfs\",\"source_image\":\"/data/homebrew/Game.exfat\"},"
+                               "{\"path\":\"/mnt/usb0\"},{\"path\":\"/mnt/ext1/x\",\"source_image\":\"\"}]}";
+    size_t n = sizeof vols - 1;
+    CHECK(webui_image_unmount_refusal("/data/homebrew/Game", vols, n, 0) == NULL);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew/Game", vols, n, 1), "game_running") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/usb0", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/usb12/", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/system_ex/app", vols, n, 0), "system_volume") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/mnt/ext1/x", vols, n, 0), "not_image_mount") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew", vols, n, 0), "not_image_mount") == 0);
+    CHECK(strcmp(webui_image_unmount_refusal("/data/homebrew/Game", NULL, 0, 0), "not_image_mount") == 0);
+}
+
 /* The Games and Processes sections' guards. */
 static void app_refusals(void) {
     CHECK(webui_app_refusal("PPSA01650", 0) == NULL);
@@ -1171,6 +1198,7 @@ int main(void) {
     array_span();
     array_strings();
     unmount_refusal();
+    image_unmount_refusal();
     app_refusals();
     proc_guards();
     surrogate_pair_decodes();
