@@ -10858,6 +10858,8 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "hub_status_why_unknown": "Сервер комнат не отвечает. Проверьте подключение к интернету и попробуйте снова.",
 "hub_status_checked": "Проверено в {time}",
 "hub_status_aria": "Состояние сервера комнат",
+"doctor_fix_register": "Зарегистрировать снова",
+"doctor_fix_register_done": "Зарегистрировано снова: папка игры подключена. Нажмите «Играть».",
 };
 
 export default ru;

@@ -11182,6 +11182,8 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "hub_status_why_unknown": "سرور اتاق‌ها پاسخ نمی‌دهد. اینترنت خود را بررسی کنید و دوباره امتحان کنید.",
 "hub_status_checked": "بررسی‌شده در {time}",
 "hub_status_aria": "وضعیت سرور اتاق‌ها",
+"doctor_fix_register": "ثبت دوباره",
+"doctor_fix_register_done": "دوباره ثبت شد: پوشه بازی متصل است. روی اجرا بزنید.",
 };
 
 export default fa;

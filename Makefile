@@ -1104,6 +1104,11 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest \
 		$(PAYLOAD_DIR)/tests/unregister_outcome_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest
+	@echo "Running folder re-bind self-test (host build, #1084)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest \
+		$(PAYLOAD_DIR)/tests/folder_rebind_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest
 	@echo "Running console-install guard self-test (host build, #884)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-DREGISTER_C_PATH='"$(PAYLOAD_DIR)/src/register.c"' \

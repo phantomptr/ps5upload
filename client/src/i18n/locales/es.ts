@@ -10858,6 +10858,8 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "hub_status_why_unknown": "El servidor de salas no responde. Comprueba tu internet y vuelve a intentarlo.",
 "hub_status_checked": "Comprobado a las {time}",
 "hub_status_aria": "Estado del servidor de salas",
+"doctor_fix_register": "Registrar de nuevo",
+"doctor_fix_register_done": "Registrado de nuevo: la carpeta del juego está vinculada. Pulsa Jugar.",
 };
 
 export default es;

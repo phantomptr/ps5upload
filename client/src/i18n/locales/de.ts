@@ -10918,6 +10918,8 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "hub_status_why_unknown": "Der Raumserver antwortet nicht. Prüfe deine Internetverbindung und versuche es erneut.",
 "hub_status_checked": "Geprüft um {time}",
 "hub_status_aria": "Status des Raumservers",
+"doctor_fix_register": "Erneut registrieren",
+"doctor_fix_register_done": "Erneut registriert: Der Ordner des Spiels ist eingebunden. Drücke auf Spielen.",
 };
 
 export default de;

@@ -78,6 +78,10 @@ int proc_start_by_pid(int pid, uint64_t *sec);
  */
 int proc_find_pid_by_name(const char *name);
 
+/* The first process whose thread-name `match` accepts (the name as the process list shows it,
+ * NUL-terminated), or -1 when none or sysctl fails. */
+int proc_find_pid_matching(int (*match)(const char *name));
+
 /* Pid of a running process whose app TITLE ID matches, or -1.
  *
  * `launch_title` uses this to confirm an attempt worked before trying the

@@ -10904,6 +10904,8 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "hub_status_why_unknown": "রুম সার্ভার সাড়া দিচ্ছে না। ইন্টারনেট পরীক্ষা করে আবার চেষ্টা করুন।",
 "hub_status_checked": "{time}-এ যাচাই করা হয়েছে",
 "hub_status_aria": "রুম সার্ভারের অবস্থা",
+"doctor_fix_register": "আবার রেজিস্টার করুন",
+"doctor_fix_register_done": "আবার রেজিস্টার করা হয়েছে: গেমের ফোল্ডার যুক্ত হয়েছে। Play চাপুন।",
 };
 
 export default bn;

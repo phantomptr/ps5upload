@@ -10918,6 +10918,8 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "hub_status_why_unknown": "रूम सर्वर जवाब नहीं दे रहा। अपना इंटरनेट जाँचें, फिर दोबारा कोशिश करें।",
 "hub_status_checked": "{time} पर जाँचा गया",
 "hub_status_aria": "रूम सर्वर की स्थिति",
+"doctor_fix_register": "फिर से रजिस्टर करें",
+"doctor_fix_register_done": "फिर से रजिस्टर हो गया: गेम का फ़ोल्डर जुड़ गया है। Play दबाएँ।",
 };
 
 export default hi;

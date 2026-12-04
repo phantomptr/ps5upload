@@ -11196,6 +11196,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "hub_status_why_unknown": "A szobaszerver nem válaszol. Ellenőrizd az internetkapcsolatot, majd próbáld újra.",
 "hub_status_checked": "Ellenőrizve: {time}",
 "hub_status_aria": "A szobaszerver állapota",
+"doctor_fix_register": "Regisztrálás újra",
+"doctor_fix_register_done": "Újra regisztrálva: a játék mappája csatolva van. Nyomd meg a Játék gombot.",
 };
 
 export default hu;

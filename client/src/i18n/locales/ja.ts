@@ -10923,6 +10923,8 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "hub_status_why_unknown": "ルームサーバーが応答しません。インターネット接続を確認してから、もう一度お試しください。",
 "hub_status_checked": "{time} に確認",
 "hub_status_aria": "ルームサーバーの状態",
+"doctor_fix_register": "もう一度登録",
+"doctor_fix_register_done": "もう一度登録しました。ゲームのフォルダーが接続されています。プレイを押してください。",
 };
 
 export default ja;

@@ -10906,6 +10906,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "hub_status_why_unknown": "Máy chủ phòng không phản hồi. Hãy kiểm tra internet rồi thử lại.",
 "hub_status_checked": "Đã kiểm tra lúc {time}",
 "hub_status_aria": "Trạng thái máy chủ phòng",
+"doctor_fix_register": "Đăng ký lại",
+"doctor_fix_register_done": "Đã đăng ký lại: thư mục của trò chơi đã được gắn. Nhấn Chơi.",
 };
 
 export default vi;

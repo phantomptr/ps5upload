@@ -10921,6 +10921,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "hub_status_why_unknown": "룸 서버가 응답하지 않습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.",
 "hub_status_checked": "{time}에 확인함",
 "hub_status_aria": "룸 서버 상태",
+"doctor_fix_register": "다시 등록",
+"doctor_fix_register_done": "다시 등록했습니다. 게임 폴더가 연결되었습니다. 플레이를 누르세요.",
 };
 
 export default ko;

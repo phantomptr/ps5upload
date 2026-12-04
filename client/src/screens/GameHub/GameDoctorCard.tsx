@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, HelpCircle, RefreshCw, ShieldCheck, Stethoscope } from "lucide-react";
+import { AlertTriangle, CheckCircle2, HelpCircle, Link2, RefreshCw, ShieldCheck, Stethoscope } from "lucide-react";
 
-import { fsChmod } from "../../api/ps5";
+import { appRegister, fsChmod } from "../../api/ps5";
 import { gameDoctor, type DoctorAnswer, type DoctorCheck } from "../../api/gameDoctor";
 import { Button, Card } from "../../components";
 import { transferAddr } from "../../lib/addr";
@@ -34,6 +34,19 @@ export function doctorCheckName(tr: Tr, id: DoctorCheck["id"]): string {
  *  for that reason. */
 export function doctorCheckText(tr: Tr, c: DoctorCheck): string {
   return tr(`doctor_${c.id}_${c.reason}`, c.params, c.message || c.reason);
+}
+
+/** The one-tap fix a check's row offers, given the game's source on the console: permissions, or
+ *  registering a game folder again (its folder is no longer attached after a PS5 restart, #1084).
+ *  A ShadowMount+ disk image mount is that tool's to register, so no button for one. */
+export function doctorFixButton(
+  c: Pick<DoctorCheck, "fix">,
+  source: string | null | undefined,
+): "fix_permissions" | "register" | null {
+  if (!source) return null;
+  if (c.fix === "fix_permissions") return "fix_permissions";
+  if (c.fix === "register" && !/^\/mnt\/shadowmnt(\/|$)/.test(source)) return "register";
+  return null;
 }
 
 function StatusIcon({ status }: { status: DoctorCheck["status"] }) {
@@ -76,6 +89,24 @@ export function GameDoctorCard({ host, titleId, name }: { host: string; titleId:
           undefined,
           "Permissions fixed: every file in this game's folder is now 0777. Press Play.",
         ),
+      });
+    } catch (e) {
+      pushNotification("error", withConsolePrefix(host, name), {
+        body: humanizePs5Error(e instanceof Error ? e.message : String(e)),
+      });
+      setBusy(null);
+      return;
+    }
+    setBusy(null);
+    await run();
+  };
+
+  const registerAgain = async (source: string) => {
+    setBusy("fix");
+    try {
+      await appRegister(transferAddr(host), source);
+      pushNotification("success", withConsolePrefix(host, name), {
+        body: tr("doctor_fix_register_done", undefined, "Registered again: the game's folder is attached. Press Play."),
       });
     } catch (e) {
       pushNotification("error", withConsolePrefix(host, name), {
@@ -146,7 +177,7 @@ export function GameDoctorCard({ host, titleId, name }: { host: string; titleId:
                     </span>
                   </div>
                   <p className="text-xs text-[var(--color-muted)]">{doctorCheckText(tr, c)}</p>
-                  {c.fix === "fix_permissions" && answer.source && (
+                  {doctorFixButton(c, answer.source) === "fix_permissions" && answer.source && (
                     <Button
                       className="mt-2"
                       size="sm"
@@ -157,6 +188,20 @@ export function GameDoctorCard({ host, titleId, name }: { host: string; titleId:
                       onClick={() => void fixPermissions(answer.source as string)}
                     >
                       {tr("installed_fix_permissions_short", undefined, "Fix permissions")}
+                    </Button>
+                  )}
+                  {doctorFixButton(c, answer.source) === "register" && answer.source && (
+                    <Button
+                      className="mt-2"
+                      size="sm"
+                      variant="secondary"
+                      leftIcon={<Link2 size={13} />}
+                      loading={busy === "fix"}
+                      disabled={busy !== null}
+                      onClick={() => void registerAgain(answer.source as string)}
+                      data-testid="doctor-fix-register"
+                    >
+                      {tr("doctor_fix_register", undefined, "Register again")}
                     </Button>
                   )}
                 </div>

@@ -10911,6 +10911,8 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "hub_status_why_unknown": "เซิร์ฟเวอร์ห้องไม่ตอบ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่",
 "hub_status_checked": "ตรวจสอบเมื่อ {time}",
 "hub_status_aria": "สถานะเซิร์ฟเวอร์ห้อง",
+"doctor_fix_register": "ลงทะเบียนอีกครั้ง",
+"doctor_fix_register_done": "ลงทะเบียนอีกครั้งแล้ว: เชื่อมโฟลเดอร์ของเกมแล้ว กดเล่น",
 };
 
 export default th;

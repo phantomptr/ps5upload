@@ -10913,6 +10913,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "hub_status_why_unknown": "Server room tidak menjawab. Periksa internet Anda, lalu coba lagi.",
 "hub_status_checked": "Diperiksa pukul {time}",
 "hub_status_aria": "Status server room",
+"doctor_fix_register": "Daftarkan lagi",
+"doctor_fix_register_done": "Sudah didaftarkan lagi: folder game sudah terpasang. Tekan Main.",
 };
 
 export default id;

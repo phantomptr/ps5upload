@@ -10869,6 +10869,8 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "hub_status_why_unknown": "房間伺服器沒有回應。請檢查網路後再試一次。",
 "hub_status_checked": "檢查於 {time}",
 "hub_status_aria": "房間伺服器狀態",
+"doctor_fix_register": "重新註冊",
+"doctor_fix_register_done": "已重新註冊：遊戲資料夾已掛載。請按「開始遊戲」。",
 };
 
 export default zh_TW;

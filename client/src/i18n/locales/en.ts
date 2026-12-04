@@ -10703,6 +10703,8 @@ doctor_intro: "If this game doesn't show on the PS5's home screen, or stays on i
 doctor_run: "Check",
 doctor_again: "Check again",
 doctor_failed: "Couldn't check: {error}",
+doctor_fix_register: "Register again",
+doctor_fix_register_done: "Registered again: the game's folder is attached. Press Play.",
 doctor_found: "Likely reason: {name}",
 doctor_none_found: "No problem found in these checks.",
 doctor_none_found_unknown: "No problem found. A check marked “Can't tell” could still be the reason.",

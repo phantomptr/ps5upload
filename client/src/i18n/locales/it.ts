@@ -10858,6 +10858,8 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "hub_status_why_unknown": "Il server delle stanze non risponde. Controlla la connessione internet e riprova.",
 "hub_status_checked": "Verificato alle {time}",
 "hub_status_aria": "Stato del server delle stanze",
+"doctor_fix_register": "Registra di nuovo",
+"doctor_fix_register_done": "Registrato di nuovo: la cartella del gioco è collegata. Premi Gioca.",
 };
 
 export default it;

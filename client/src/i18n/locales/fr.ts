@@ -10920,6 +10920,8 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "hub_status_why_unknown": "Le serveur des salons ne répond pas. Vérifiez votre connexion internet, puis réessayez.",
 "hub_status_checked": "Vérifié à {time}",
 "hub_status_aria": "État du serveur des salons",
+"doctor_fix_register": "Réenregistrer",
+"doctor_fix_register_done": "Réenregistré : le dossier du jeu est rattaché. Appuyez sur Jouer.",
 };
 
 export default fr;

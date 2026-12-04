@@ -10904,6 +10904,8 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "hub_status_why_unknown": "خادم الغرف لا يستجيب. تحقّق من اتصالك بالإنترنت ثم حاول مجددًا.",
 "hub_status_checked": "تم التحقق في {time}",
 "hub_status_aria": "حالة خادم الغرف",
+"doctor_fix_register": "سجّل مرة أخرى",
+"doctor_fix_register_done": "تم التسجيل مرة أخرى: مجلد اللعبة مرتبط الآن. اضغط تشغيل.",
 };
 
 export default ar;

@@ -51,6 +51,7 @@
 #include "webui_server.h"
 #include "webui_settings.h"
 #include "webui_tile.h"
+#include "folder_rebind.h"
 /* Sony "debugger" / system-process authid. Setting our process's
  * ucred authid to this value grants the credentials Sony's kernel
  * stubs check before allowing sensor reads / launches / installs
@@ -959,6 +960,11 @@ int main(void) {
             webui_tile_request(1, WEBUI_PORT);
         }
     }
+    /* Registered folder games: their binds at /system_ex/app/<id> are gone after a restart of the
+     * PS5, and nothing else puts them back unless a mount payload runs (#1084, folder_rebind.h).
+     * Its own thread, after AVA1 is up; failure is logged, never fatal. */
+    folder_rebind_start();
+    startup_trace("FOLDER_REBIND_STARTED");
 
     /* "Put this PS5 on Tailscale": join the tailnet if the user turned it on (tailnet_node.h).
      * After AVA1 is up, since the tailnet serves its port. Failure is logged, never fatal. */

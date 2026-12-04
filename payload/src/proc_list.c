@@ -535,6 +535,38 @@ int proc_find_pid_by_name(const char *name) {
     return found;
 }
 
+int proc_find_pid_matching(int (*match)(const char *name)) {
+    if (!match) return -1;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t buf_size = 0;
+    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0 || buf_size == 0) return -1;
+    buf_size += buf_size / 4; /* the table can grow between the two calls */
+    uint8_t *buf = (uint8_t *)malloc(buf_size);
+    if (!buf) return -1;
+    if (sysctl(mib, 4, buf, &buf_size, NULL, 0) != 0) {
+        free(buf);
+        return -1;
+    }
+    int found = -1;
+    for (uint8_t *ptr = buf; ptr < buf + buf_size;) {
+        int ki_structsize = *(int *)ptr;
+        if (ki_structsize <= 0 || (size_t)(ptr - buf) + (size_t)ki_structsize > buf_size) break;
+        if (ki_structsize <= KINFO_TDNAME_OFFSET) break;
+        char name[32];
+        size_t room = (size_t)ki_structsize - KINFO_TDNAME_OFFSET;
+        if (room > sizeof name - 1) room = sizeof name - 1;
+        memcpy(name, &ptr[KINFO_TDNAME_OFFSET], room);
+        name[room] = '\0';
+        if (match(name)) {
+            found = (int)*(pid_t *)&ptr[KINFO_PID_OFFSET];
+            break;
+        }
+        ptr += ki_structsize;
+    }
+    free(buf);
+    return found;
+}
+
 /* See proc_list.h. Behavioural focus detection: sample this over time and a
  * backgrounded title shows up as a collapse in the runtime_us rate. */
 int proc_list_app_states_json(char *buf, size_t cap, size_t *written_out,

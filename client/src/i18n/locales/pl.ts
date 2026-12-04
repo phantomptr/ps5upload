@@ -11141,6 +11141,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "hub_status_why_unknown": "Serwer pokojów nie odpowiada. Sprawdź połączenie z internetem i spróbuj ponownie.",
 "hub_status_checked": "Sprawdzono o {time}",
 "hub_status_aria": "Stan serwera pokojów",
+"doctor_fix_register": "Zarejestruj ponownie",
+"doctor_fix_register_done": "Zarejestrowano ponownie: folder gry jest podłączony. Naciśnij Graj.",
 };
 
 export default pl;

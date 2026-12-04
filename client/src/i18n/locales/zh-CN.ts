@@ -10875,6 +10875,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "hub_status_why_unknown": "房间服务器没有响应。请检查网络后重试。",
 "hub_status_checked": "检查于 {time}",
 "hub_status_aria": "房间服务器状态",
+"doctor_fix_register": "重新注册",
+"doctor_fix_register_done": "已重新注册：游戏文件夹已挂载。请按“开始游戏”。",
 };
 
 export default zh_CN;

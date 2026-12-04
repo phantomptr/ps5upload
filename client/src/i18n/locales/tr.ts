@@ -10911,6 +10911,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "hub_status_why_unknown": "Oda sunucusu yanıt vermiyor. İnternet bağlantınızı denetleyip yeniden deneyin.",
 "hub_status_checked": "Denetlenme saati: {time}",
 "hub_status_aria": "Oda sunucusu durumu",
+"doctor_fix_register": "Yeniden kaydet",
+"doctor_fix_register_done": "Yeniden kaydedildi: oyunun klasörü bağlandı. Oyna'ya basın.",
 };
 
 export default tr;

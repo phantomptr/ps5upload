@@ -33,6 +33,7 @@
 #include "register.h"
 #include "plog.h"
 #include "unregister_outcome.h"
+#include "folder_rebind.h"
 #include "install_guard.h"
 #include "json_key.h"
 #include "utf8_cut.h"
@@ -1300,6 +1301,11 @@ int register_title_installed_by_console(const char *title_id, install_guard_hit_
  * while this is not 0 (home_restart.c). */
 static int g_ops_in_flight;
 
+/* Held by the folder re-bind pass (register_rebind_folder_title) for one title, and by
+ * unregister_title_ex while it takes our bind and trackers off: the pass never binds again a title
+ * an uninstall is taking away (#1084). Never held across a Sony call. */
+static pthread_mutex_t g_folder_bind_mu = PTHREAD_MUTEX_INITIALIZER;
+
 int register_ops_in_flight(void) { return __atomic_load_n(&g_ops_in_flight, __ATOMIC_SEQ_CST); }
 
 static void ops_leave(int *counted) {
@@ -1612,6 +1618,68 @@ static int read_link_text(const char *path, char *out, size_t cap) {
     return 1;
 }
 
+/* One title of the folder re-bind pass (folder_rebind.h, #1084): reads its trackers, decides, and
+ * binds its folder again when that is what folder_rebind_decide says. `failures` is how many binds
+ * of it failed since the helper started. Never calls Sony: the title is still registered, only its
+ * bind is gone. The bind goes through register_remount_nullfs, so the console's own installs and
+ * ids that are no title id are refused as for the tile. */
+folder_rebind_action_t register_rebind_folder_title(const char *title_id, int mounter_running, int failures,
+                                                    char *src_out, size_t src_cap, const char **err_out) {
+    if (src_out && src_cap) src_out[0] = '\0';
+    if (err_out) *err_out = NULL;
+    if (!title_id || !looks_like_title_id(title_id)) return FOLDER_REBIND_NOT_OURS;
+
+    char lnk[REG_MAX_PATH];
+    char lnk_img[REG_MAX_PATH];
+    char lnk_raw[REG_MAX_PATH];
+    char img_text[REG_MAX_PATH];
+    char src[REG_MAX_PATH];
+    char dst[REG_MAX_PATH];
+    snprintf(lnk, sizeof lnk, "%s/%s/mount.lnk", REG_APP_BASE, title_id);
+    snprintf(lnk_img, sizeof lnk_img, "%s/%s/mount_img.lnk", REG_APP_BASE, title_id);
+    snprintf(dst, sizeof dst, "%s/%s", REG_SYSTEM_EX_APP, title_id);
+
+    pthread_mutex_lock(&g_folder_bind_mu);
+    /* A register or an uninstall running now decides this title's bind itself. */
+    if (register_ops_in_flight() != 0) {
+        pthread_mutex_unlock(&g_folder_bind_mu);
+        return FOLDER_REBIND_BUSY;
+    }
+    int has_lnk = read_link_text(lnk, lnk_raw, sizeof lnk_raw);
+    int has_img = read_link_text(lnk_img, img_text, sizeof img_text);
+    int lnk_ok = has_lnk && folder_rebind_lnk_path(lnk_raw, strlen(lnk_raw), src, sizeof src);
+    if (src_out && src_cap) snprintf(src_out, src_cap, "%s", lnk_ok ? src : (has_lnk ? lnk_raw : ""));
+
+    folder_rebind_facts_t f;
+    memset(&f, 0, sizeof f);
+    f.title_id = title_id;
+    f.lnk = lnk_ok ? src : NULL;
+    f.img = has_img ? img_text : NULL;
+    f.tile_id = WEBUI_TILE_TITLE_ID;
+    f.mounter_running = mounter_running;
+    f.failures = failures;
+    if (lnk_ok) {
+        struct statfs on;
+        f.attached = statfs(dst, &on) == 0 && strcmp(on.f_mntonname, dst) == 0;
+        struct stat st;
+        char eboot[REG_MAX_PATH];
+        int en = snprintf(eboot, sizeof eboot, "%s/eboot.bin", src);
+        f.source_ready = stat(src, &st) == 0 && S_ISDIR(st.st_mode) && en > 0 &&
+                         (size_t)en < sizeof eboot && path_exists(eboot);
+    }
+    folder_rebind_action_t a = folder_rebind_decide(&f);
+    if (a == FOLDER_REBIND_DO) {
+        start_tracef("FOLDER_REBIND_BEGIN %s", title_id);
+        const char *err = NULL;
+        a = register_remount_nullfs(title_id, src, &err) == 0 ? FOLDER_REBIND_DONE : FOLDER_REBIND_FAILED;
+        start_tracef("FOLDER_REBIND_END %s %s%s%s", title_id, folder_rebind_action_name(a),
+                     err ? " " : "", err ? err : "");
+        if (err_out) *err_out = err;
+    }
+    pthread_mutex_unlock(&g_folder_bind_mu);
+    return a;
+}
+
 /* Sony's uninstall removed every title on the Phat (FW 13.60) before it returned, but a large
  * game took minutes on FW 9.60 (BGFT DeleteTask), so give it a bounded while. */
 #define UNREGISTER_SETTLE_POLLS 20
@@ -1684,11 +1752,13 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
     }
 
     if (ours) {
+        pthread_mutex_lock(&g_folder_bind_mu);
         /* Nullfs unmount first. This is the teardown that matters most --
          * leaving a stale nullfs bound to /system_ex/app/<id>/ points
          * the XMB launcher at a frozen snapshot whose underlying file
          * may have been deleted. */
         if (unmount_title_nullfs(title_id) != 0) {
+            pthread_mutex_unlock(&g_folder_bind_mu);
             if (err_reason_out) *err_reason_out = "unregister_unmount_failed";
             return -1;
         }
@@ -1698,6 +1768,7 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
          * Settings does. */
         (void)unlink(lnk);
         (void)unlink(lnk_img);
+        pthread_mutex_unlock(&g_folder_bind_mu);
     }
 
     /* If Sony's AppUninstall is available, clear the XMB tile too.
