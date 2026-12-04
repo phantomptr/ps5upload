@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.1
 
 - **Older PS5Upload now says it needs an update for internet play.** PS5Upload before 13.0.17 can no longer use the rooms server, and until now it only said "The rooms list refused the request" or that the invite service couldn't be reached. Now its Rooms list shows one card, **Update PS5Upload to use rooms**, with where to get the new version, and its internet invite shows **This PS5Upload is too old for internet invites and rooms: update to 13.0.17 or newer**. This is a change on the rooms server only, so it reaches versions already installed. Not tested with an older app against the live server yet.
 - **USB adapter: uploads go through it again once the app says they will (#986).** Since 13.1.0, with the app saying transfers go through the PS5's USB adapter, uploads still went over the PS5's own network port. The app keeps one connection to each PS5, and 13.1.0's live sync of what happens on the PS5 kept that connection busy all the time, so the one made before the adapter came up was never replaced. Now a connection that only reads is moved to the adapter, and the log line of an upload over the PS5's own port says why the adapter wasn't used. Not tested with an adapter yet.
