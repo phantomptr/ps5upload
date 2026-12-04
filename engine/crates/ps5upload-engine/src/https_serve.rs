@@ -513,7 +513,7 @@ pub(crate) async fn serve(
 
 /// Where the certificate lives: `<data>/https`.
 fn cert_dir() -> Option<PathBuf> {
-    crate::remote::store::data_dir().map(|d| d.join("https"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("https"))
 }
 
 /// Turns HTTPS on at `bind` (`0.0.0.0:<port>`), serving `app` until `stop`. Failing here leaves

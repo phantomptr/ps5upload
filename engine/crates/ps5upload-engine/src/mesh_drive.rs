@@ -402,7 +402,7 @@ fn state_dir() -> Option<PathBuf> {
             return Some(d);
         }
     }
-    Some(crate::remote::store::data_dir()?.join("mesh-drive"))
+    Some(ps5upload_core::state_dir::state_dir()?.join("mesh-drive"))
 }
 
 fn config_lock() -> &'static Mutex<()> {
@@ -3777,7 +3777,7 @@ fn suggested_folder() -> Option<String> {
     let p = match crate::mesh_api::kind() {
         "android" => PathBuf::from("/storage/emulated/0").join(NAME),
         "docker" => PathBuf::from("/data/mesh-drive"),
-        "ios" => crate::remote::store::data_dir()?.join(NAME),
+        "ios" => ps5upload_core::state_dir::state_dir()?.join(NAME),
         _ => std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)?
@@ -4049,7 +4049,7 @@ pub fn check_local(path: &str, drive: Option<&str>) -> FolderCheck {
     if !p.is_absolute() {
         return fail_check(&shown, "not_absolute", None);
     }
-    if let Some(data) = crate::remote::store::data_dir() {
+    if let Some(data) = ps5upload_core::state_dir::state_dir() {
         let (a, b) = (p.to_string_lossy(), data.to_string_lossy());
         if inside_local(&a, &b) || inside_local(&b, &a) {
             return fail_check(&shown, "app_data", None);

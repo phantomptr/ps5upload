@@ -236,7 +236,7 @@ fn point_engine_at_app_data(app: &AppHandle) {
     if let Ok(dir) = crate::commands::payloads::library_dir(app) {
         std::env::set_var(ps5upload_core::payload_library::PAYLOADS_DIR_ENV, dir);
     }
-    if std::env::var_os("PS5UPLOAD_DATA_DIR").is_some_and(|v| !v.is_empty()) {
+    if std::env::var_os(ps5upload_core::state_dir::DATA_DIR_ENV).is_some_and(|v| !v.is_empty()) {
         return;
     }
     match app.path().app_data_dir() {
@@ -253,7 +253,7 @@ fn point_engine_at_app_data(app: &AppHandle) {
             }
             // Set before the engine task starts; nothing else reads or writes the environment
             // concurrently at this point of startup.
-            std::env::set_var("PS5UPLOAD_DATA_DIR", &dir);
+            std::env::set_var(ps5upload_core::state_dir::DATA_DIR_ENV, &dir);
         }
         Err(e) => eprintln!("[engine] no app data folder for the engine: {e}"),
     }

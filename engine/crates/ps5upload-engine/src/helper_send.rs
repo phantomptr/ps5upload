@@ -376,7 +376,7 @@ fn store_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None; // tests never touch the person's data folder
     }
-    ps5upload_ava1::pool::data_dir().map(|d| d.join("helper_sends.json"))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("helper_sends.json"))
 }
 
 fn books() -> MutexGuard<'static, HashMap<String, Book>> {

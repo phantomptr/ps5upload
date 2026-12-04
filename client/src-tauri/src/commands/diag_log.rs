@@ -35,11 +35,11 @@ pub(crate) fn logs_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|e| format!("cannot resolve app config dir: {e}"))?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let base = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("cannot resolve home dir: {e}"))?
-        .join(".ps5upload");
+    let base = ps5upload_core::state_dir::in_home(
+        &app.path()
+            .home_dir()
+            .map_err(|e| format!("cannot resolve home dir: {e}"))?,
+    );
     let dir = base.join("logs");
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {dir:?}: {e}"))?;
     Ok(dir)

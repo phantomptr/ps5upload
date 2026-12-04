@@ -52,7 +52,7 @@ fn default_download_dir() -> PathBuf {
     {
         return PathBuf::from(home).join("Downloads").join("ps5upload");
     }
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .map(|d| d.join("downloads"))
         .unwrap_or_else(|| std::env::temp_dir().join("ps5upload"))
 }

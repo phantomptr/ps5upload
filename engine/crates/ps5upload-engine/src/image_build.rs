@@ -113,7 +113,7 @@ use ps5upload_fpkg::source::SourceTree;
 /// can't be made as they are sent (see [`stream_lz4`]): in the engine's data folder (the temp
 /// folder without one), one spool per destination, `claimed` (what the job claimed for it).
 pub(crate) fn stream_spool(claimed: &Path) -> PathBuf {
-    let base = crate::remote::store::data_dir().unwrap_or_else(std::env::temp_dir);
+    let base = ps5upload_core::state_dir::state_dir().unwrap_or_else(std::env::temp_dir);
     let h = blake3::hash(claimed.to_string_lossy().as_bytes()).to_hex();
     base.join("lz4spool").join(format!("{}.lz4spool", &h[..32]))
 }

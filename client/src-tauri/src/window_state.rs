@@ -196,7 +196,7 @@ pub fn place_main<R: Runtime>(app: &AppHandle<R>, center: impl FnOnce(&AppHandle
         return;
     };
     if let Ok(home) = app.path().home_dir() {
-        let _ = PATH.set(home.join(".ps5upload").join(FILE_NAME));
+        let _ = PATH.set(ps5upload_core::state_dir::in_home(&home).join(FILE_NAME));
     }
     let restored = crate::crash_hook::optional("restoring the window's place", || restore(app));
     if restored != Some(true) {

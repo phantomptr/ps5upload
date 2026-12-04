@@ -278,7 +278,7 @@ fn pending_path() -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None; // the tests never write the user's data folder
     }
-    crate::remote::store::data_dir().map(|d| d.join("tailnet-app").join(PENDING_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("tailnet-app").join(PENDING_FILE))
 }
 
 fn with_pending<R>(f: impl FnOnce(&mut std::collections::BTreeSet<String>) -> R) -> R {

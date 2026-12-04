@@ -277,7 +277,7 @@ static ENGINE: OnceLock<Arc<TailnetEngine>> = OnceLock::new();
 
 pub fn engine() -> &'static Arc<TailnetEngine> {
     ENGINE.get_or_init(|| {
-        let dir = crate::remote::store::data_dir().map(|d| d.join("tailnet-app"));
+        let dir = ps5upload_core::state_dir::state_dir().map(|d| d.join("tailnet-app"));
         Arc::new(TailnetEngine::new(dir))
     })
 }

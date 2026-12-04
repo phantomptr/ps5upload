@@ -134,7 +134,7 @@ pub fn startup_folder_problems() -> Vec<String> {
     let in_container = crate::pkg_install::in_container();
     let mut out = Vec::new();
     let mut write_dirs: Vec<(&str, std::path::PathBuf)> = Vec::new();
-    if let Some(d) = crate::remote::store::data_dir() {
+    if let Some(d) = ps5upload_core::state_dir::state_dir() {
         write_dirs.push(("The engine's data folder", d));
     }
     if let Some(s) = std::env::var_os("PS5UPLOAD_STAGING_DIR").filter(|v| !v.is_empty()) {

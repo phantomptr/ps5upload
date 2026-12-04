@@ -46,7 +46,7 @@ fn now_ms() -> u64 {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(crate::remote::store::data_dir()?.join("fan-boost.json"))
+    Some(ps5upload_core::state_dir::state_dir()?.join("fan-boost.json"))
 }
 
 fn lock() -> &'static Mutex<BTreeMap<String, Boost>> {
