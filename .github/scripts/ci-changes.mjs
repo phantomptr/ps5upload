@@ -49,6 +49,7 @@ export const RULES = [
   { pattern: ".gitmodules", lanes: ALL },
   { pattern: ".gitattributes", lanes: ALL },
   { pattern: ".cargo/**", lanes: ALL },
+  { pattern: "rust-toolchain.toml", lanes: ALL },
   { pattern: "third_party/**", lanes: ALL },
   // The AVA1 schema generates C, Rust and the client's codecs.
   { pattern: "protocol/**", lanes: ALL },

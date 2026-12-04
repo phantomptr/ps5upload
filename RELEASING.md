@@ -354,6 +354,28 @@ gh cache list --limit 5000 --json id,key \
 Dropping every entry (`gh cache delete --all`) also works; the next push to `main` and the next
 `release-cache` run fill it again.
 
+## Rust toolchain
+
+`rust-toolchain.toml` (repository root) pins the Rust that CI, the release builds and a local
+rustup build use, so a new stable's clippy lints never fail every PR at once. Bump it on purpose,
+in its own PR:
+
+1. Set `channel` in `rust-toolchain.toml` to the new release (an exact version, like `1.101.0`).
+2. Set the same version as `toolchain:` in every `dtolnay/rust-toolchain` step in
+   `.github/workflows` (`node scripts/check-rust-toolchain.mjs`, also `make rust-toolchain-check`,
+   lists any step that differs).
+3. Move the `rust:` Docker images (`engine/Dockerfile`, `engine/Dockerfile.webui`,
+   `engine/crates/ps5upload-hub/Dockerfile`, `payload/convert/Dockerfile` with its
+   `RUSTUP_TOOLCHAIN`) to the same minor release, with their digests. The check allows the image's
+   patch release to differ, so a Dependabot patch bump of the images still passes; a new minor
+   release from Dependabot fails until this file moves with it.
+4. Run `cargo clippy --all-targets -- -D warnings` in `engine/`, `client/src-tauri/` and
+   `apps/play/rtc/` and fix the new lints in the same PR.
+
+The version-sync job in engine-ci runs the check on every PR. Fuzzing (`cargo +nightly`) and the
+PS5Upload Play build (`PLAY_RUST_TOOLCHAIN`) keep their own nightly. `third_party/ava1` builds
+with the pin here; its own repository tests its minimum Rust.
+
 ## Nightly flake report
 
 `flake-hunter.yml` runs nightly and repeats the timing-sensitive tests: the hub, `join_net` and
