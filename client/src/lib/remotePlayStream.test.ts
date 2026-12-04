@@ -1,6 +1,7 @@
 import { NO_PICTURE_TRIES, noPictureStep } from "./rpCodec";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  audioLogText,
   avcCodecString,
   BacklogGate,
   DrawCost,
@@ -346,5 +347,16 @@ describe("the media player's problem log (#720)", () => {
     expect(line("media player: decode")).toBe("media player: decode (5000 more since the last)");
     t += MSE_PROBLEM_LOG_GAP_MS;
     expect(line("media player: decode")).toBe("media player: decode");
+  });
+});
+
+describe("audioLogText", () => {
+  const h = { path: "worker" as const, avgMs: 120, minMs: 3, corrMs: 0, concealed: 0, trimmedMs: 0 };
+  it("says when the buffer was raised for sound that came in bursts (#1095)", () => {
+    expect(audioLogText({ ...h, targetNowMs: 160 }, 7, 40)).toContain("(target 40, raised to 160 as the sound came in bursts)");
+  });
+  it("says only the target when it stayed at the size set", () => {
+    expect(audioLogText({ ...h, targetNowMs: 40 }, 0, 40)).toContain("(target 40)");
+    expect(audioLogText(h, 0, 60)).toContain("(target 60)");
   });
 });
