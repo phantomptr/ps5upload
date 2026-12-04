@@ -123,14 +123,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - uses: github/codeql-action/init@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
           # c-cpp reads only the payload's own C (payload/src, payload/include).
           config-file: ${{ matrix.language == 'c-cpp' && './.github/codeql/codeql-config-c.yml' || './.github/codeql/codeql-config.yml' }}
-      - uses: github/codeql-action/analyze@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:${{ matrix.language }}
 
