@@ -2004,6 +2004,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     } else {
                         hit.message.clone()
                     });
+                    s.held_by = Some(hit);
                 });
                 finalize(&state, &job, &req, started).await;
                 return;

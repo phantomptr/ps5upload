@@ -1,4 +1,5 @@
 import type { NpState, ProfileInfo, ProfileSlot } from "../../api/ps5";
+import { createLatest } from "../../lib/latest";
 
 /** The Payloads catalogue entry for earthonion's np-fake-signin. */
 export const NP_FAKE_SIGNIN_ID = "np-fake-signin";
@@ -72,4 +73,39 @@ export function npUndo(state: Pick<NpState, "backup" | "dob"> | null): NpUndo {
   if (!state) return "none";
   if (state.backup) return "restore";
   return state.dob === NP_TEMPLATE_DOB ? "no_backup" : "none";
+}
+
+/** Reads the account's sign-in state so that only the newest read's answer is used. Switching
+ *  console or user, or a read-back after a sign-in, starts a newer read; a slower older answer
+ *  that lands after it is dropped instead of showing the state of the other console or user. */
+export function npStateReader(
+  read: (slot: number, uid: number, addr: string) => Promise<NpState>,
+  apply: (state: NpState | null) => void,
+) {
+  const latest = createLatest();
+  return {
+    /** Reads the state of `target` on `addr` (none without a target, or when the helper is too
+     *  old to answer) and applies it unless a newer read has started meanwhile. */
+    async refresh(target: { slot: number; uid: number } | null, addr: string): Promise<void> {
+      const token = latest.begin();
+      let state: NpState | null = null;
+      if (target) {
+        try {
+          state = await read(target.slot, target.uid, addr);
+        } catch {
+          // An older helper has no such method: nothing to offer, the sign-in section still works.
+          state = null;
+        }
+      }
+      if (latest.isCurrent(token)) apply(state);
+    },
+    /** A read made elsewhere (the read-back after a sign-in): `begin` before it, and apply its
+     *  answer with `applyIfCurrent`. */
+    begin: latest.begin,
+    applyIfCurrent(token: number, state: NpState | null): boolean {
+      if (!latest.isCurrent(token)) return false;
+      apply(state);
+      return true;
+    },
+  };
 }

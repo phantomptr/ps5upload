@@ -175,6 +175,10 @@ pub struct InstallStatus {
     /// (#1060).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
+    /// With `FailReason::Busy` from the console's lease table: who holds the install (their
+    /// device, surface and what they do), so the app can name them in the user's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<ps5upload_core::leases::LeaseHit>,
     /// Epoch seconds (the engine has no date crate and stamps time this way
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
@@ -209,6 +213,7 @@ impl InstallStatus {
             reach: None,
             waiting: None,
             stopped: None,
+            held_by: None,
             started_at: now,
             updated_at: now,
         }
@@ -271,6 +276,7 @@ mod tests {
             reach: None,
             waiting: None,
             stopped: None,
+            held_by: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
         };
@@ -283,6 +289,30 @@ mod tests {
         assert_eq!(v["shortened"], false);
         assert_eq!(v["metrics"]["total_bytes"], 0);
         assert_eq!(v["metrics"]["retries"], 0);
+    }
+
+    /// A refusal by the console's lease table names who holds the install; no holder, no field.
+    #[test]
+    fn busy_status_carries_the_holder_only_when_known() {
+        let mut s = InstallStatus::new("j", "192.168.0.100:9114", "UP0000-PPSA00001_00");
+        assert!(serde_json::to_value(&s).unwrap().get("held_by").is_none());
+        s.reason = Some(FailReason::Busy);
+        s.held_by = Some(ps5upload_core::leases::LeaseHit {
+            token: "install_busy".into(),
+            key: "slot:install".into(),
+            surface: "minion".into(),
+            device: "console".into(),
+            device_name: "This PS5".into(),
+            label: "Installing Astro Bot".into(),
+            ..Default::default()
+        });
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["reason"], "busy");
+        assert_eq!(v["held_by"]["token"], "install_busy");
+        assert_eq!(v["held_by"]["surface"], "minion");
+        assert_eq!(v["held_by"]["device"], "console");
+        assert_eq!(v["held_by"]["device_name"], "This PS5");
+        assert_eq!(v["held_by"]["label"], "Installing Astro Bot");
     }
 
     #[test]

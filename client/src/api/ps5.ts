@@ -4,6 +4,7 @@
 // allowlisting, and host-local calls (folder inspection, ELF loader
 // TCP send) stay in-process.
 
+import type { LeaseHit } from "../lib/consoleLeases";
 import { trStatic } from "../lib/trStatic";
 import type { InstallWaiting, ReachFail } from "../lib/streamReach";
 import { discardBody } from "../lib/discardBody";
@@ -6891,6 +6892,9 @@ export interface InstallStatus {
   replaces?: string | null;
   /** What the engine took the package to be (`PS4DP`, `PS5GD`…). */
   package_type?: string | null;
+  /** With `reason: "busy"` from the console's lease table: who holds the install (device,
+   *  surface, what they do), for the app to name them. Absent from an older engine or helper. */
+  held_by?: LeaseHit | null;
   /** Windows only: the local adapter facing the console and what Windows says about it, set
    *  when the console could not reach this computer. Absent elsewhere and from an older engine. */
   net_diag?: NetDiag | null;
