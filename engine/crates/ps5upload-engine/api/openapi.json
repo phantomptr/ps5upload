@@ -8228,6 +8228,17 @@
           "content_id": {
             "type": "string"
           },
+          "held_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaseHit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `FailReason::Busy` from the console's lease table: who holds the install (their\ndevice, surface and what they do), so the app can name them in the user's language."
+          },
           "hint": {
             "type": [
               "string",
@@ -9278,6 +9289,58 @@
           "by_user"
         ],
         "type": "string"
+      },
+      "LeaseHit": {
+        "description": "Who is in the way (`C` and `W` in leases.h).",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "implicit": {
+            "description": "Derived by the helper from running work (an upload, a job), not taken by a client.",
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "message": {
+            "description": "The helper's plain English text; apps show their own translation of `token`.",
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "token": {
+            "description": "`install_busy`, `title_busy`, `path_writing`, `path_reading`, `path_changing`,\n`slot_busy`, `drive_busy`, `share_busy`; warnings `also_writing`, `still_arriving`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "key",
+          "mode",
+          "id",
+          "implicit",
+          "surface",
+          "device",
+          "device_name",
+          "label",
+          "message"
+        ],
+        "type": "object"
       },
       "LeaseKey": {
         "description": "One key of a take or check: `slot:install`, `title:PPSA01234`, `path:/data/x`,\n`share:smb://nas/games/x`, `drive:/mnt/usb0`, or a mesh alias (`install`, `write:<p>`).",
