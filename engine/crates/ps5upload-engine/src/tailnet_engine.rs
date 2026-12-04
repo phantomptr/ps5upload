@@ -1256,6 +1256,10 @@ impl Router for TailnetEngine {
         crate::usbnet_engine::table().usb(host)
     }
 
+    fn usb_why_not(&self, host: &str) -> Option<String> {
+        crate::usbnet_engine::adapter_now(host).err()
+    }
+
     /// The USB adapter is the home network too: `Lan` (`connect_path` and the jobs' `link` say
     /// which link).
     fn via(&self, host: &str) -> Via {

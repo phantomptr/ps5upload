@@ -97,6 +97,12 @@ pub trait Router: Send + Sync {
     fn usb(&self, _host: &str) -> Option<UsbLink> {
         None
     }
+    /// Why the console's AVA1 port is not dialled at its USB adapter now, in words for a log
+    /// line ("held back 40 s more after 3 connections through it failed"); None when it is, or
+    /// the router knows of no adapter.
+    fn usb_why_not(&self, _host: &str) -> Option<String> {
+        None
+    }
     /// The console did not answer at its home address just now (`what` names the attempt:
     /// "discovery", "pairing", "helper"). Look again now instead of waiting for the next probe:
     /// true when the console is now reached another way, so the caller dials again (#1055: a
@@ -143,6 +149,11 @@ pub fn home_failed(host: &str, what: &str) -> bool {
 /// The console's USB adapter, once it has reported one.
 pub fn usb(host: &str) -> Option<UsbLink> {
     current()?.usb(host)
+}
+
+/// Why `host`'s AVA1 port is not dialled at its USB adapter now ([`Router::usb_why_not`]).
+pub fn usb_why_not(host: &str) -> Option<String> {
+    current()?.usb_why_not(host)
 }
 
 /// Which link a connection that dialled `dialed` ("ip:port") went through. None for a console
