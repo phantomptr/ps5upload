@@ -71,7 +71,6 @@ export function PkgDialogView({
         </dl>
       ) : null}
       {info?.fake ? <p className="cw-dim">{t("cw_pkg_fake_note")}</p> : null}
-      {info?.staged && !blocker ? <p className="cw-dim">{t("cw_pkg_staged_note")}</p> : null}
       {info?.installed && !blocker ? (
         <p className="cw-field-error" role="alert" data-pkg-installed="">
           {t("cw_pkg_installed_note")}

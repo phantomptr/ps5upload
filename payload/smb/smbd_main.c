@@ -746,13 +746,9 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
         return;
     }
-    if (c.proto != RP_SMB) {
-        /* Stream install was built and measured on SMB shares only: another kind of server answers
-         * "not supported", and the page's queue copies the package in instead (cq_stream_falls_back). */
-        rconn_clear(&c);
-        reply_err(b, XE_NOT_SUPPORTED, NULL);
-        return;
-    }
+    /* Every kind of server streams (SMB, FTP, FTPS, WebDAV, SFTP: each reads at an offset). One that
+     * cannot read from the middle (no FTP REST, no HTTP Range) fails serve_start's read of the end,
+     * and the page's queue copies the package in instead (cq_stream_falls_back). */
     c.timeout_s = 20; /* reads for Sony: a NAS waking its disks is not a failure */
     serve_tag(&c, tag, sizeof tag);
     {

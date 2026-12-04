@@ -74,6 +74,14 @@ describe("the console's queue (#982)", () => {
     const install = item({ kind: "install", state: "running", step: 0, src: "smb://nas/a.pkg" });
     expect(itemLine(queue([install]), install)).toBe(t("cw_queue_staging"));
     expect(itemLine(queue([{ ...install, step: 1 }]), { ...install, step: 1 })).toBe(t("cw_queue_installing"));
+    const streamed = { ...install, step: 2 };
+    expect(itemLine(queue([streamed]), streamed)).toBe(t("cw_queue_streaming"));
+    const usb = item({ kind: "install", state: "running", step: 0, src: "/mnt/usb0/games/a.pkg" });
+    expect(itemLine(queue([usb]), usb)).toBe(t("cw_queue_streaming_drive"));
+    const ext = { ...usb, src: "/mnt/ext1/a.pkg" };
+    expect(itemLine(queue([ext]), ext)).toBe(t("cw_queue_streaming_drive"));
+    const internal = { ...usb, src: "/data/a.pkg" };
+    expect(itemLine(queue([internal]), internal)).toBe(t("cw_queue_installing"));
     expect(itemLine(queue([]), item({ state: "failed", error: "interrupted" }))).toBe(t("cw_queue_failed", { why: t("cw_queue_err_interrupted") }));
     expect(itemLine(queue([]), item({ state: "cancelled" }))).toBe(t("cw_queue_cancelled"));
   });

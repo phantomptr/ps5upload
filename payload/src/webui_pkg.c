@@ -254,7 +254,8 @@ int webui_pkg_info_json(const char *path, char *out, size_t cap, const char **ca
                  (unsigned long long)size, info.fih && info.fake ? "true" : "false", info.icon_len ? "true" : "false",
                  is_game(&info) && app_installed(info.title_id) ? "true" : "false",
                  is_game(&info) && image_mounted(info.title_id) ? "true" : "false",
-                 pkg_needs_staging(norm) ? "true" : "false", webui_pkg_installing() ? "true" : "false");
+                 "false" /* staged: a drive's package installs where it is now (#1073); kept for old pages */,
+                 webui_pkg_installing() ? "true" : "false");
     if (k < 0 || (size_t)k >= cap - at) {
         *cause = "internal";
         return 500;
@@ -1062,21 +1063,11 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     lease_runtime_install_info(src, valid_title_id(info.title_id) ? info.title_id : "", info.title);
     announce_started(&info);
     announced = 1;
-    ava1_op_set_total(c, 0, pkg_needs_staging(norm) ? 2 * size : size);
-    if (pkg_needs_staging(norm)) {
-        rc = stage_copy(c, norm, size, &info, staged, 1024);
-        if (rc == -2) {
-            staged[0] = '\0';
-            ava1_op_message(c, "pkg_install_cancelled");
-            status = AVA1_ERR_CANCELLED;
-            goto out;
-        }
-        if (rc != 0) {
-            staged[0] = '\0';
-            goto out;
-        }
-        install_path = staged;
-    }
+    /* A package on a USB drive or extended storage installs where it is, like one on internal
+     * storage (#1073): the installer daemon reads it and serves it to Sony over loopback, so the
+     * console needs room for the game once. Only when the daemon refuses it there is it copied to
+     * internal storage first (pkg_needs_staging, as before). */
+    ava1_op_set_total(c, 0, size);
     if (ava1_op_cancelled(c)) {
         ava1_op_message(c, "pkg_install_cancelled");
         status = AVA1_ERR_CANCELLED;
@@ -1089,7 +1080,28 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     }
     /* From here Sony owns the install: a Stop no longer stops it (it cannot be stopped, and
      * cutting the source mid-read would leave a broken title). */
-    if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) goto out;
+    if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) {
+        if (!pkg_needs_staging(norm) || !strcmp(g_why, "pkg_install_daemon_busy")) goto out;
+        fprintf(stderr, "[pkg] %s cannot be installed from its drive (%s); copying it to internal storage first\n",
+                norm, g_why);
+        job[0] = '\0';
+        ava1_op_set_total(c, 0, 2 * size);
+        rc = stage_copy(c, norm, size, &info, staged, 1024);
+        if (rc == -2) {
+            staged[0] = '\0';
+            ava1_op_message(c, "pkg_install_cancelled");
+            status = AVA1_ERR_CANCELLED;
+            goto out;
+        }
+        if (rc != 0) {
+            staged[0] = '\0';
+            goto out;
+        }
+        install_path = staged;
+        ava1_op_message(c, "pkg_install_starting");
+        if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64))
+            goto out;
+    }
     ava1_op_message(c, "pkg_install_installing");
     delivered = watch_delivery(c, job);
     if (!delivered) goto out;

@@ -31,7 +31,8 @@ export interface PkgInfo {
   installed: boolean;
   /** The game runs from a disk image (ShadowMount+): installing over it is refused. */
   image_mounted: boolean;
-  /** On a USB drive or extended storage: copied to internal storage first. */
+  /** Always false since a drive's package installs where it is (#1073); older helpers said true
+   *  for one on a USB drive or extended storage. Not shown. */
   staged: boolean;
   /** Another install runs now. */
   installing: boolean;

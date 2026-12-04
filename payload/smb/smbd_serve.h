@@ -8,6 +8,9 @@
  *                                     the share, through the session's own SMB connection
  *
  * Rules:
+ * - The last block is read before serve_start answers: a server that cannot read from the middle
+ *   fails there (the helper copies the package in instead), never after Sony has it. Mid-install, such
+ *   a refusal (XE_NOT_SUPPORTED) fails the session at once; other read errors are tried again.
  * - One session at a time (the console installs one package at a time); a new one ends the old.
  * - Requests and answers use the installer daemon's HTTP code (installer/http_range.c), and what
  *   Sony has read is counted with its exact merged-interval coverage (installer/jobs.h): progress
@@ -23,7 +26,8 @@
  *   more, or SERVE_STALL_S with no request at all; serve_stop ends it at once. While one lives the
  *   daemon does not exit for idleness (serve_active).
  *
- * The share side is an xfs_t (smbd_copy.h): the daemon passes an SMB connection, the host test the
+ * The share side is an xfs_t (smbd_copy.h): the daemon passes the server's connection (SMB, FTP, FTPS,
+ * WebDAV or SFTP), the host test the
  * local filesystem behind a wrapper that fails on cue (payload/tests/smbd_serve_selftest.c). */
 #ifndef PS5UPLOAD_SMBD_SERVE_H
 #define PS5UPLOAD_SMBD_SERVE_H

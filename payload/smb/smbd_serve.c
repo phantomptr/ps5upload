@@ -202,6 +202,10 @@ static slot_t *next_locked(session_t *s) {
     return NULL;
 }
 
+/* A read error no reconnect mends: the server cannot read from the middle (an FTP server with no
+ * REST, a WebDAV server with no Range). Anything else may be a NAS coming back: tried again. */
+static int refused_for_good(int rc) { return rc == XE_NOT_SUPPORTED; }
+
 static void *fetcher(void *arg) {
     session_t *s = arg;
     uint8_t *tmp = malloc(s->block);
@@ -244,6 +248,14 @@ static void *fetcher(void *arg) {
         /* not read: a request waiting for it keeps waiting; read-ahead lets it go */
         x->state = x->waiters ? SL_WANTED : SL_FREE;
         if (!fail_since) fail_since = mono_s();
+        if (refused_for_good(rc)) {
+            /* the server says no, not "not now": waiting the retry time out would only hold Sony */
+            smbd_log("serve %s: block %lld refused (%d); the session fails", s->id, (long long)b, rc);
+            s->failed = 1;
+            snprintf(s->err, sizeof s->err, "share_refused");
+            pthread_cond_broadcast(&s->cv);
+            break;
+        }
         smbd_log("serve %s: block %lld not read (%d); trying again", s->id, (long long)b, rc);
         if (mono_s() - fail_since >= (double)s->opts.retry_s) {
             s->failed = 1;
@@ -623,6 +635,28 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
         s->fh = NULL;
         teardown(s);
         return rc;
+    }
+    /* The last block, read now: Sony reads the end of a package first, and a server that cannot
+     * read from the middle (no FTP REST, no HTTP Range) says so here, before Sony is handed the
+     * package, so the helper can copy it in instead. The block stays in the cache. */
+    if (s->size) {
+        int64_t last = (int64_t)(s->nblocks - 1);
+        slot_t *x = claim_locked(s, last); /* no thread runs yet: nothing to lock against */
+        uint32_t len = block_len(s, last);
+        if (!x) {
+            teardown(s);
+            return XE_NOMEM;
+        }
+        rc = read_block(s, last, x->buf, len);
+        if (rc != 0) {
+            smbd_log("serve: the end of %s could not be read (%d); not served", s->path, rc);
+            x->state = SL_FREE;
+            teardown(s);
+            return rc;
+        }
+        x->len = len;
+        x->state = SL_READY;
+        x->used = mono_s();
     }
     s->listen_fd = listen_loopback(&s->port);
     if (s->listen_fd < 0) {
