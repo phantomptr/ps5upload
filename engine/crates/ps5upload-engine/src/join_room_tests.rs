@@ -1126,25 +1126,24 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
         .await
         .unwrap()
     };
-    // A program that does not name itself is not served (the gate), the website's page is.
-    let unnamed = {
+    // A program that does not name itself is not served the real list (the gate): it gets the
+    // one "update PS5Upload" card old apps show (hub `tell_old`); the website's page is served.
+    let (unnamed, unnamed_body) = {
         let url = format!("{hub_http}/rooms");
         tokio::task::spawn_blocking(move || {
             let cfg = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .proxy(None)
                 .build();
-            ureq::Agent::new_with_config(cfg)
-                .get(&url)
-                .call()
-                .unwrap()
-                .status()
-                .as_u16()
+            let mut r = ureq::Agent::new_with_config(cfg).get(&url).call().unwrap();
+            let status = r.status().as_u16();
+            (status, r.body_mut().read_to_string().unwrap_or_default())
         })
         .await
         .unwrap()
     };
-    assert_eq!(unnamed, 403);
+    assert_eq!(unnamed, 200);
+    assert!(unnamed_body.contains("PS5Upload-update-needed"), "{unnamed_body}");
     let mut listed = false;
     for _ in 0..100 {
         let (_, b) = get(format!("{hub_http}/rooms")).await;
