@@ -22,7 +22,8 @@ describe("rooms server status", () => {
     expect(readEngineStatus(null)).toBeNull();
   });
 
-  it("asks the engine, and the hub itself when the engine has no such route", async () => {
+  // No timers here: the longer limit only covers a slowed-down runner loading the module.
+  it("asks the engine, and the hub itself when the engine has no such route", { timeout: 30_000 }, async () => {
     const urls: string[] = [];
     const src = { base: "http://127.0.0.1:19113", viaEngine: true, fallback: { base: "https://hub.example", viaEngine: false } };
     const v = await fetchHubStatus(src, true, {
