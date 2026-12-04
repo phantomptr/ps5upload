@@ -45,7 +45,9 @@ typedef struct {
     unsigned nitems;
     unsigned entries;
     unsigned deep;     /* folders passed over for being below depth_max */
-    unsigned pkg_bad;  /* .pkg files left out: their header did not read */
+    unsigned pkg_bad;  /* .pkg files left out: they did not open, or their header did not read */
+    unsigned dir_bad;  /* folders passed over: they could not be listed (no access, gone, a bad name) */
+    unsigned odd;      /* entries neither a file nor a folder (a link the server would not resolve) */
     time_t deadline;
     uint64_t icon_bytes;
     const char *stopped; /* why the walk ended early, or NULL */
@@ -305,6 +307,9 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     r.err = 0;
     if ((rc = s->fs->ops->open_read(s->fs, path, &r.fh)) != 0) {
         note_lost(s, rc);
+        /* #1096: a package the share lists but will not open (no access, held by another program)
+         * was left out without a word; the log now says which and why. */
+        if (!s->fail && s->pkg_bad++ < 20) smbd_log("library: %s: not listed (open: %s)", path, smbp_err_token(rc));
         free(p);
         return;
     }
@@ -671,6 +676,9 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         if (rc == XE_DISCONNECTED || rc == XE_TIMEOUT || rc == XE_IO || rc == XE_AUTH || rc == XE_NOMEM ||
             rc == XE_UNREACHABLE || (depth == 0 && (rc == XE_ACCESS || rc == XE_NOT_FOUND)))
             s->fail = rc;
+        /* #1096: said in the log, so a game folder the share will not list is not just missing */
+        else if (s->dir_bad++ < 20)
+            smbd_log("library: %s: not looked into (%s)", path, smbp_err_token(rc));
         return;
     }
     for (i = 0; i < n; i++)
@@ -714,6 +722,9 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
             else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, e->size);
+        } else if (s->odd++ < 20) {
+            /* a link the server reports as one instead of resolving it: not followed */
+            smbd_log("library: %s: not looked into (a link or special file)", full);
         }
     }
     free(full);
@@ -802,6 +813,9 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     if (s->deep && !s->stopped) s->stopped = "depth";
     if (s->deep || s->pkg_bad)
         smbd_log("library: %s: %u folders too deep, %u packages not read", source, s->deep, s->pkg_bad);
+    if (s->dir_bad || s->odd)
+        smbd_log("library: %s: %u folders could not be listed, %u links or special files passed over", source, s->dir_bad,
+                 s->odd);
     if (s->img_read + s->img_cached + s->img_unread)
         smbd_log("library: %s: %u images, %u read, %u from the last scan, %u not read", source,
                  s->img_read + s->img_cached + s->img_unread, s->img_read, s->img_cached, s->img_unread);

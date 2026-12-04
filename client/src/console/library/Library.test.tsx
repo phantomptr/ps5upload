@@ -127,6 +127,32 @@ describe("library grouping (#526)", () => {
     expect(astro.places).toEqual(["This PS5", "NAS"]);
   });
 
+  it("keeps a game's packages with its extracted folder when both are on one share (#1096)", () => {
+    // The items a scan of the reporter's PS4 share lists: app/<id> extracted (game and patch
+    // folders) and the same game as packages in its own folder (game, backport update, add-on).
+    const item = (kind: LibItem["kind"], path: string, type: LibItem["type"], version: string, content_id = ""): LibItem => ({
+      kind, path, name: path.split("/").pop() ?? path, title: "Beat Saber", title_id: "CUSA12878", content_id, version,
+      type, platform: "ps4", fw: "", sdk: "", backport: false, fake: false, size: kind === "pkg" ? 1000 : 0, icon: "", meta: "",
+    });
+    const cid = "EP4207-CUSA12878_00-BEATSABERGAME000";
+    const scan: LibScan = {
+      scanned: 1, complete: true, stopped: null,
+      items: [
+        item("folder", "app/CUSA12878", "game", "01.00"),
+        item("folder", "app/CUSA12878-patch", "patch", "01.79"),
+        item("pkg", "Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "game", "01.00", cid),
+        item("pkg", "Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "patch", "02.04", cid),
+        item("pkg", "Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "dlc", "01.00", "EP4207-CUSA12878_00-BEATSABERDLCPACK"),
+      ],
+    };
+    const gs = groupEntries(entriesOf([{ id: "e731c846", name: "PS4 NFS" }], new Map([["e731c846", scan]])));
+    expect(gs.length).toBe(1);
+    expect(gs[0].titleId).toBe("CUSA12878");
+    expect(gs[0].parts.map((p) => `${p.role}:${p.format}:${p.entry.version}`).sort()).toEqual(
+      ["base:folder:01.00", "base:pkg:01.00", "dlc:pkg:01.00", "update:folder:01.79", "update:pkg:02.04"].sort(),
+    );
+  });
+
   it("counts no small archive beside the game as a copy of it (#1093)", () => {
     const at = (kind: LibItem["kind"], path: string, size: number, type: LibItem["type"] = "game"): Entry => ({
       ...entries[0],

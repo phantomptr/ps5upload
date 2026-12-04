@@ -24,7 +24,7 @@
 /* The daemon's log (smbd_main.c): the last line kept, for the checks. */
 static char g_log[1024];
 /* The last lines that say what a scan left out: a package not read, and the scan's count of them. */
-static char g_not_listed[1024], g_left_out[1024];
+static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024];
 void smbd_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -32,6 +32,8 @@ void smbd_log(const char *fmt, ...) {
     va_end(ap);
     if (strstr(g_log, "not listed")) memcpy(g_not_listed, g_log, sizeof g_not_listed);
     if (strstr(g_log, "folders too deep")) memcpy(g_left_out, g_log, sizeof g_left_out);
+    if (strstr(g_log, "not looked into")) memcpy(g_not_looked, g_log, sizeof g_not_looked);
+    if (strstr(g_log, "could not be listed")) memcpy(g_unlisted, g_log, sizeof g_unlisted);
 }
 
 static int g_fail;
@@ -122,6 +124,12 @@ static void put(const char *rel, const void *b, size_t n) {
     }
     fwrite(b, 1, n, f);
     fclose(f);
+}
+
+static void chmod_rel(const char *rel, mode_t m) {
+    char p[2048];
+    snprintf(p, sizeof p, "%s/%s", g_root, rel);
+    chmod(p, m);
 }
 
 /* A PS4 package with PARAM.SFO and icon0.png: `cat` its CATEGORY ("gd" a game, "gp" its update,
@@ -802,6 +810,78 @@ int main(void) {
             free(j);
         }
         CHECK(!strstr(g_not_listed, "POPPYCHAPTERFIVE"));
+    }
+
+    /* #1096: a PS4 share holding a game twice: extracted in app/<title id> (with its patch folder
+     * and the ".complete" markers an extractor leaves) and as packages in a folder named after it
+     * (the game, a backport update and an add-on pack, each in its own subfolder; another game's
+     * packages loose in its folder). Every one of them is listed. */
+    {
+        static const char *gk[] = { "CATEGORY", "TITLE", "TITLE_ID", "APP_VER" };
+        static const char *gv[] = { "gd", "Beat Saber", "CUSA12878", "01.00" };
+        static const char *pv[] = { "gp", "Beat Saber", "CUSA12878", "01.79" };
+        static const char *tv[] = { "gd", "It Takes Two", "CUSA16746", "01.00" };
+        static const char cid[] = "EP4207-CUSA12878_00-BEATSABERGAME000";
+        static const char tcid[] = "EP0006-CUSA16746_00-ITTAKESTWO000000";
+        uint8_t sfo2[4096];
+        size_t l2;
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
+        xfs_t share = { &k_share_ops, &sh };
+        char share_json[700];
+        snprintf(share_json, sizeof share_json, "%s/share6.json", g_out);
+        l2 = build_sfo(sfo2, gk, gv, 4);
+        put("PS4/app/CUSA12878/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA12878/eboot.bin", "elf", 3);
+        l2 = build_sfo(sfo2, gk, pv, 4);
+        put("PS4/app/CUSA12878-patch/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA12878.complete", "", 0);
+        put("PS4/app/CUSA12878-patch.complete", "", 0);
+        l2 = build_sfo(sfo2, gk, tv, 4);
+        put("PS4/app/CUSA16746/sce_sys/param.sfo", sfo2, l2);
+        put("PS4/app/CUSA16746.complete", "", 0);
+        put_pkg_as("PS4/Beat Saber/Beat Saber CUSA12878 v1 00 [5 50] OPOISSO893/game.pkg", "01.00", "gd", "Beat Saber",
+                   "CUSA12878", cid);
+        put_pkg_as("PS4/Beat Saber/B_12878_v2.04_BACKPORT_[5.05-6.72-7.xx-9.00-11.00-12.00]_OPOISSO893/update.pkg", "02.04", "gp",
+                   "Beat Saber", "CUSA12878", cid);
+        put_pkg_as("PS4/Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]/dlc.pkg", "01.00", "ac",
+                   "Beat Saber DLC Pack", "CUSA12878", "EP4207-CUSA12878_00-BEATSABERDLCPACK");
+        put_pkg_as("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", "01.00", "gd", "It Takes Two",
+                   "CUSA16746", tcid);
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(strstr(j, "\"complete\":true") != NULL);
+            CHECK(count_items(j) == 7);
+            CHECK(strstr(j, "\"kind\":\"folder\",\"path\":\"PS4/app/CUSA12878\"") != NULL);
+            CHECK(strstr(j, "\"kind\":\"folder\",\"path\":\"PS4/app/CUSA12878-patch\"") != NULL);
+            CHECK(strstr(j, "OPOISSO893/game.pkg\"") != NULL);
+            CHECK(strstr(j, "_OPOISSO893/update.pkg\"") != NULL);
+            CHECK(strstr(j, "[DLPSGAME.COM]/dlc.pkg\"") != NULL);
+            CHECK(strstr(j, "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg\"") != NULL);
+            free(j);
+        }
+        /* A folder the share will not list and a package it will not open are no longer left out
+         * without a word: the log names each and why, the rest is listed as before. */
+        sh.drop = "PS4/Beat Saber/B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]";
+        sh.drop_rc = XE_ACCESS;
+        g_not_looked[0] = g_unlisted[0] = '\0';
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j && count_items(j) == 6 && !strstr(j, "dlc.pkg") && strstr(j, "OPOISSO893/game.pkg\""));
+        free(j);
+        CHECK(strstr(g_not_looked, "B_18278_DCLPACK.v14_[246]_OPOISSO893-[DLPSGAME.COM]: not looked into (") != NULL);
+        CHECK(strstr(g_unlisted, "share6: 1 folders could not be listed, 0 links") != NULL);
+        sh.drop = NULL;
+        chmod_rel("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", 0);
+        g_not_listed[0] = '\0';
+        memset(&pr, 0, sizeof pr);
+        CHECK(lib_scan(&share, "share6", "PS4", NULL, g_out, NULL, &pr) == 0);
+        if (geteuid() != 0) /* root opens it anyway */
+            CHECK(strstr(g_not_listed, "EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg: not listed (open: ") != NULL);
+        chmod_rel("PS4/It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", 0644);
     }
 
     /* a bad source id is refused before anything is read */
