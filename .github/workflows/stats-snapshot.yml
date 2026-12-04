@@ -1,0 +1,95 @@
+name: stats-snapshot
+
+# Once a day: public numbers (release downloads per asset, stars, issue and CI activity, GHCR
+# image downloads, the website's anonymous page-view counters from our hub) appended to the
+# orphan `stats` branch, which the dashboard at https://ps5upload.phantomptr.com/stats/ reads.
+# scripts/stats/snapshot.mjs says what is collected; nothing about a person is kept.
+#
+# Repository traffic (views, clones, referrers) needs a token with push access, which the
+# workflow's own token is not. It is recorded from the owner's computer by
+# scripts/stats/traffic-local.sh. Setting the optional STATS_TRAFFIC_TOKEN secret (fine-grained,
+# this repository only, "Administration: Read-only") makes this workflow record it too.
+#
+# The `stats` branch is made on the first run. Only this workflow and traffic-local.sh write it.
+
+on:
+  schedule:
+    - cron: "41 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stats-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/stats
+          ref: main
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          check-latest: true
+      - name: Is there a stats branch yet?
+        id: branch
+        run: |
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" stats >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out the stats branch
+        if: steps.branch.outputs.exists == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: stats
+          path: stats-data
+          fetch-depth: 1
+      - name: Start the stats branch (first run)
+        if: steps.branch.outputs.exists != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: stats-data
+          fetch-depth: 1
+          sparse-checkout: README.md
+      - name: Empty orphan branch
+        if: steps.branch.outputs.exists != 'true'
+        working-directory: stats-data
+        run: |
+          git switch --orphan stats
+          git sparse-checkout disable
+          git clean -fdxq
+          printf '%s\n' "# PS5Upload stats data" "" \
+            "Written daily by .github/workflows/stats-snapshot.yml on main; read by the dashboard (site/stats/)." \
+            "Public numbers only: download counters, stars, issue and CI counts, anonymous website page-view counts." > README.md
+      - name: Snapshot
+        run: node scripts/stats/snapshot.mjs --out stats-data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Optional; empty unless the owner adds the secret. Never written to the data.
+          STATS_TRAFFIC_TOKEN: ${{ secrets.STATS_TRAFFIC_TOKEN }}
+      - name: Commit and push
+        working-directory: stats-data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+            exit 0
+          fi
+          git commit --quiet -m "stats $(date -u +%F)"
+          # traffic-local.sh may have pushed in between; it only touches traffic files.
+          for _ in 1 2 3; do
+            if git push --quiet origin HEAD:stats; then exit 0; fi
+            git pull --quiet --rebase origin stats || { git rebase --abort; exit 1; }
+          done
+          exit 1
