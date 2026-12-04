@@ -158,8 +158,8 @@ jobs:
           SHA: ${{ github.sha }}
           # How many languages the analyze job ran (the languages job).
           WANT: ${{ needs.languages.outputs.count }}
-          # 1 once the payload C's first alerts are triaged (fixed or dismissed with a reason).
-          C_GATES: "0"
+          # 1 since the first alerts were triaged (13.1.2: 44 fixed, 97 dismissed with reasons).
+          C_GATES: "1"
         run: |
           set -euo pipefail
           # The uploads just made turn into analyses, then alerts, after a short delay: wait
