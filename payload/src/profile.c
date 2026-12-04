@@ -430,7 +430,7 @@ static int np_backup_add_slot(const char *path, int slot) {
     if (!in) return -1;
     char tmp[176];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *out = fopen(tmp, "w");
+    FILE *out = state_file_fopen(tmp, "w", SECRET_FILE_MODE);
     if (!out) {
         fclose(in);
         return -1;
@@ -469,7 +469,7 @@ int profile_np_backup(int slot, uint32_t uid, int *out_created) {
     mkdir(PROFILE_NP_BACKUP_ROOT, 0777);
     char tmp[176];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", SECRET_FILE_MODE);
     if (!f) return -1;
     fprintf(f, "ps5upload-np-backup 1\nslot %d\nuid %u\n", slot, uid);
     np_write_rows(f, 0);

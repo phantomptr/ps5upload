@@ -962,21 +962,28 @@ static int open_for_read(ava1_op_ctx_t *c, const char *args, const char *tag, ch
         *status = AVA1_ERR_PATH;
         return -1;
     }
-    if (stat(path, st) != 0) {
+    /* Judged on the open file (never waiting on a FIFO at the name): the one that is read. */
+    fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        int gone = errno == ENOENT || errno == ENOTDIR;
+        ava1_op_message(c, gone ? "%s_stat_failed" : "%s_open_failed", tag);
+        *status = AVA1_ERR_IO;
+        return -1;
+    }
+    if (fstat(fd, st) != 0) {
         ava1_op_message(c, "%s_stat_failed", tag);
         *status = AVA1_ERR_IO;
+        close(fd);
         return -1;
     }
     if (!S_ISREG(st->st_mode)) {
         ava1_op_message(c, "%s_not_regular_file", tag);
         *status = AVA1_ERR_PATH;
+        close(fd);
         return -1;
     }
-    fd = open(path, O_RDONLY);
-    if (fd < 0) {
-        ava1_op_message(c, "%s_open_failed", tag);
-        *status = AVA1_ERR_IO;
-    }
+    /* Reads block as before. */
+    (void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
     return fd;
 }
 

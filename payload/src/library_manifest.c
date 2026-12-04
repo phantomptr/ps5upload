@@ -2,6 +2,7 @@
  * (payload/tests/library_manifest_selftest.c): no console calls, only files under its folder and
  * the journal. */
 #include "library_manifest.h"
+#include "atomic_file.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -126,7 +127,7 @@ static void save_locked(void) {
     snprintf(path, sizeof path, "%s/manifest.json", g_dir);
     snprintf(tmp, sizeof tmp, "%s/.manifest.tmp", g_dir);
     (void)mkdir(g_dir, 0777);
-    if (!(f = fopen(tmp, "wb"))) return;
+    if (!(f = state_file_fopen(tmp, "wb", STATE_FILE_MODE))) return;
     for (i = 0; i < LIBMAN_SOURCES_MAX; i++) {
         char by[140];
         const src_t *s = &g_src[i];

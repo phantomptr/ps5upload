@@ -299,7 +299,9 @@ int shell_resolve_dir(const char *cwd, const char *path,
         snprintf(err, err_cap, "path too long");
         return -1;
     }
-    char resolved[1024];
+    /* realpath writes up to PATH_MAX bytes, whatever the joined text's length: a link inside the
+     * path can resolve to something longer than the text (and PATH_MAX is 4096 on a host build). */
+    char resolved[PATH_MAX];
     if (!realpath(joined, resolved)) {
         snprintf(err, err_cap, "%s", strerror(errno));
         return -1;

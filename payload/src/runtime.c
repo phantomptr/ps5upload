@@ -1083,7 +1083,7 @@ int runtime_write_ownership(const runtime_state_t *state) {
         fprintf(stderr, "[payload2] refusing to write an ownership record without a start time\n");
         return -1;
     }
-    fp = fopen(tmp_path, "w");
+    fp = state_file_fopen(tmp_path, "w", STATE_FILE_MODE);
     if (!fp) {
         fprintf(stderr, "[payload2] failed to open ownership tmp %s\n", tmp_path);
         return -1;
@@ -2779,7 +2779,7 @@ int fs_pfsc_mount_ro(const char *image, const char *tag, const char *note, char 
     *unit_out = req.device_id;
     char rec[300];
     fs_pfsc_record_path(tag, rec, sizeof(rec));
-    FILE *f = fopen(rec, "w");
+    FILE *f = state_file_fopen(rec, "w", STATE_FILE_MODE);
     if (f) {
         fprintf(f, "%d %d\n%s\n%s\n", (int)getpid(), req.device_id, mp, note ? note : "");
         fclose(f);
@@ -8056,18 +8056,23 @@ static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps
         return -1;
     }
     struct stat st;
-    if (stat(image, &st) != 0 || !S_ISREG(st.st_mode)) {
-        snprintf(err, err_sz, "save_image_missing: %s", strerror(errno));
-        return -1;
-    }
     int is_ps4 = 0;
     {
-        int fd = open(image, O_RDONLY);
+        /* Judged on the open file (never waiting on a FIFO at the name): the one whose first byte
+         * is read. */
+        int fd = open(image, O_RDONLY | O_NONBLOCK);
         uint8_t h = 0;
-        if (fd >= 0) {
-            if (pread(fd, &h, 1, 0) == 1 && h == 0x01) is_ps4 = 1;
-            close(fd);
+        if (fd < 0) {
+            snprintf(err, err_sz, "save_image_missing: %s", strerror(errno));
+            return -1;
         }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            snprintf(err, err_sz, "save_image_missing: not a file");
+            close(fd);
+            return -1;
+        }
+        if (pread(fd, &h, 1, 0) == 1 && h == 0x01) is_ps4 = 1;
+        close(fd);
     }
     if (is_ps4 && strncmp(bname, "sdimg_", 6) != 0) {
         snprintf(err, err_sz, "save_image_not_sdimg: a PS4 save image is named sdimg_<name>");

@@ -6,6 +6,7 @@
  * and copies each file back to its original path. */
 
 #include "backup.h"
+#include "atomic_file.h"
 #include "fs_jobs.h"
 #include "mgmt_rpc.h" /* mgmt_op_cancelled / mgmt_op_progress: no-ops outside a job.run operation */
 #include "runtime.h"
@@ -107,7 +108,7 @@ static void manifest_append(const char *snap_dir, const char *snap_basename,
                             const char *original) {
     char mpath[1024];
     snprintf(mpath, sizeof(mpath), "%s/.manifest", snap_dir);
-    FILE *f = fopen(mpath, "a");
+    FILE *f = state_file_fopen(mpath, "a", STATE_FILE_MODE);
     if (!f) return;
     fprintf(f, "%s\t%s\n", snap_basename, original);
     fclose(f);

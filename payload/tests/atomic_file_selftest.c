@@ -137,6 +137,46 @@ int main(void) {
     CHECK(atomic_file_close_stream(f) == -1);
     CHECK(g_fsyncs == 0);
 
+    /* The helper's own files: made 0644 (0600 for a secret) under the helper's umask 0, an older
+     * 0666 one is narrowed, append appends, and a link at the name is refused. */
+    {
+        struct stat st;
+        mode_t old_mask = umask(0);
+        char state[64];
+        snprintf(state, sizeof(state), "%s/state", root);
+        f = state_file_fopen(state, "w", STATE_FILE_MODE);
+        CHECK(f != NULL);
+        if (f) {
+            fputs("one\n", f);
+            fclose(f);
+        }
+        CHECK(stat(state, &st) == 0 && (st.st_mode & 0777) == 0644);
+        f = state_file_fopen(state, "a", STATE_FILE_MODE);
+        CHECK(f != NULL);
+        if (f) {
+            fputs("two\n", f);
+            fclose(f);
+        }
+        CHECK(holds(state, "one\ntwo\n"));
+        CHECK(chmod(state, 0666) == 0);
+        f = state_file_fopen(state, "wb", STATE_FILE_MODE);
+        CHECK(f != NULL);
+        if (f) fclose(f);
+        CHECK(stat(state, &st) == 0 && (st.st_mode & 0777) == 0644 && st.st_size == 0);
+        unlink(state);
+        int fd = state_file_open_fd(state, O_WRONLY | O_TRUNC, SECRET_FILE_MODE);
+        CHECK(fd >= 0);
+        if (fd >= 0) close(fd);
+        CHECK(stat(state, &st) == 0 && (st.st_mode & 0777) == 0600);
+        unlink(state);
+        if (symlink(victim, state) != 0) abort();
+        CHECK(state_file_fopen(state, "w", STATE_FILE_MODE) == NULL);
+        CHECK(state_file_open_fd(state, O_WRONLY | O_APPEND, STATE_FILE_MODE) == -1);
+        CHECK(holds(victim, "safe"));
+        unlink(state);
+        umask(old_mask);
+    }
+
     unlink(tmp);
     unlink(path);
     unlink(victim);

@@ -47,7 +47,7 @@ int serving_record_parse(const char *text, size_t len, serving_rec_t *r) {
                     r->pid = (int)v;
                     have_pid = 1;
                 }
-            } else if (strncmp(line, "version=", 8) == 0 && l - 8 > 0 && l - 8 < sizeof r->version) {
+            } else if (strncmp(line, "version=", 8) == 0 && l > 8 && l - 8 < sizeof r->version) {
                 memcpy(r->version, line + 8, l - 8);
                 r->version[l - 8] = '\0';
                 have_ver = 1;

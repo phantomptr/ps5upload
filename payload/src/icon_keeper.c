@@ -1,4 +1,5 @@
 #include "icon_keeper.h"
+#include "atomic_file.h"
 #include "proc_identity.h"
 
 #include <pthread.h>
@@ -51,7 +52,7 @@ static void keeper_save(char ids[][16], int n) {
         unlink(KEEPER_PATH);
         return;
     }
-    FILE *f = fopen(KEEPER_TMP, "w");
+    FILE *f = state_file_fopen(KEEPER_TMP, "w", STATE_FILE_MODE);
     if (!f) return;
     for (int i = 0; i < n; i++) fprintf(f, "%s\n", ids[i]);
     if (fclose(f) == 0) rename(KEEPER_TMP, KEEPER_PATH);
@@ -140,7 +141,7 @@ static void keeper_seed_once(void) {
     }
     keeper_save(ids, n);
     pthread_mutex_unlock(&g_keeper_mu);
-    FILE *f = fopen(KEEPER_SEEDED, "w");
+    FILE *f = state_file_fopen(KEEPER_SEEDED, "w", STATE_FILE_MODE);
     if (f) fclose(f);
     if (n > 0) fprintf(stderr, "[icons] keeping %d hidden icon(s) hidden\n", n);
 }
