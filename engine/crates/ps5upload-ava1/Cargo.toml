@@ -28,4 +28,4 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "te
 # The tar tests write their archives (tar) and zstd frames (zstd's encoder); same versions as
 # ps5upload-core's readers.
 tar = { version = "0.4.46", default-features = false }
-zstd = { version = "0.13.3", default-features = false }
+zstd = { version = "0.14.5", default-features = false }

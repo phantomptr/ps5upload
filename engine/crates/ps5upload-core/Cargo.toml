@@ -65,7 +65,7 @@ ps5upload-archive = { path = "../ps5upload-archive" }
 # `tar_archive::zstd_max_window`. The rest is pure Rust: flate2 for gzip, lzma-rust2 (already
 # here through sevenz-rust2) for xz, and bzip2 on its default libbz2-rs-sys backend.
 tar = { version = "0.4.46", default-features = false }
-zstd = { version = "0.13.3", default-features = false }
+zstd = { version = "0.14.5", default-features = false }
 flate2 = "1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 bzip2 = "0.6"
