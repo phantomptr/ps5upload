@@ -71,6 +71,9 @@ typedef struct {
     int async;             /* read_window answers: several reads at once */
     int credits;           /* reads queued at once; 0 = WQ_MAX */
     int start_fail_at;     /* that read_start is refused with fail_code */
+    int no_seek;           /* a read anywhere but 0 or where the handle's last read ended is refused
+                            * (XE_NOT_SUPPORTED): a server with no Range / no REST */
+    int seek_refused;      /* how often it was */
     size_t win_bs;         /* the window's block; 0 = chunk */
     int starts, busy, misuse, max_np, ooo, closes_nowait;
     unsigned rng;
@@ -88,7 +91,8 @@ static uint64_t g_read_bytes, g_written_bytes, g_max_ahead;
 
 typedef struct {
     int idx;
-    int gen; /* the connection it was opened on */
+    int gen;       /* the connection it was opened on */
+    uint64_t next; /* where its last read ended (no_seek) */
 } mfh_t;
 
 static node_t *find(mem_t *m, const char *p) {
@@ -252,6 +256,10 @@ static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     if (!m->connected || h->gen != m->gen) return XE_DISCONNECTED;
     if (m->fail_at_read && m->reads == m->fail_at_read) return m->fail_code;
     x = &m->n[h->idx];
+    if (m->no_seek && off != 0 && off != h->next) {
+        m->seek_refused++;
+        return XE_NOT_SUPPORTED;
+    }
     if (off >= x->size) return 0;
     if (n > x->size - off) n = (size_t)(x->size - off);
     if (m->short_reads && n > 3 && (m->reads % 3) == 0) n = n / 2;
@@ -262,6 +270,7 @@ static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         /* w may have moved on since: the difference is then only smaller than it was */
         if (r > w && r - w > g_max_ahead) g_max_ahead = r - w;
     }
+    h->next = off + n;
     return (long long)n;
 }
 
@@ -1489,8 +1498,23 @@ static void t_window_off(void) {
     big_done(&t);
 }
 
+/* A server that cannot read from the middle (no Range, no REST) behind a source that offers a
+ * window: the window's first read past 0 is refused, and the file is copied again from its start
+ * one read after another, as are the copy's later files (#1073). */
+static void t_window_no_seek(void) {
+    big_t t;
+    big_init(&t, 1000);
+    t.ms.no_seek = 1;
+    CHECK(big_run(&t) == 0);
+    CHECK(big_same(&t, "big.bin") && t.md.gaps == 0 && t.pr.bytes_done == BIG_LEN);
+    CHECK(t.ms.seek_refused > 0);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0 && t.ms.np == 0);
+    big_done(&t);
+}
+
 static void t_window(void) {
     if (!g_window) return; /* the other passes' shares have no window */
+    t_window_no_seek();
     t_window_order();
     t_window_credits();
     t_window_errors();
