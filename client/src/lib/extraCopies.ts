@@ -40,6 +40,18 @@ function isCopy(l: CollectionLocation): boolean {
   return k !== "patch" && k !== "dlc" && k !== "";
 }
 
+/** A `zip`, `7z` or `rar`: never read, so it names nothing. */
+function isArchive(l: CollectionLocation): boolean {
+  return !l.pkg && (l.type === "zip" || l.type === "7z" || l.type === "rar");
+}
+
+/** The engine's `archive_too_small` (#1093): an archive under a quarter of the game's largest
+ *  other copy is not the game (game data barely compresses) but an add-on pack or an unlock kept
+ *  beside it, so it is never an extra copy to remove. */
+function archiveTooSmall(l: CollectionLocation, biggest: number): boolean {
+  return isArchive(l) && l.size_bytes < Math.floor(biggest / 4);
+}
+
 /** A game's full copies beyond the largest of each release: what "Reclaimable" counts (never
  *  an add-on). Copies are one release only when they carry the same content ID and version,
  *  as the engine decides: a package under the game's ID with another content ID (a DLC read
@@ -52,8 +64,11 @@ export function extraCopies(
 ): CollectionLocation[] {
   const sets = new Map<string, CollectionLocation[]>();
   const unknown: CollectionLocation[] = [];
+  let biggest = 0;
+  for (const l of g.locations)
+    if (isCopy(l) && !isArchive(l)) biggest = Math.max(biggest, l.size_bytes);
   for (const l of g.locations) {
-    if (!isCopy(l)) continue;
+    if (!isCopy(l) || archiveTooSmall(l, biggest)) continue;
     const cid = (l.pkg?.content_id ?? "").trim().toUpperCase();
     if (!cid) unknown.push(l);
     else sets.set(cid, [...(sets.get(cid) ?? []), l]);

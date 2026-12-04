@@ -119,7 +119,8 @@ impl Location {
     /// kind (a package not read yet because the connection dropped, one still being copied,
     /// one that is no package) is not known to be the game, so it is no copy: called one, an
     /// update read as nothing made the game look stored twice, and "keep the largest copy"
-    /// offered to remove it (#1093). An archive, which is never read, still counts.
+    /// offered to remove it (#1093). An archive, which is never read, still counts, unless it
+    /// is far smaller than the game (`group::copy_sets`).
     pub fn is_copy(&self) -> bool {
         match self.pkg.as_ref() {
             Some(p) => !matches!(p.kind.as_str(), "patch" | "dlc" | ""),

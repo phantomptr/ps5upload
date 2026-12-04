@@ -1398,7 +1398,8 @@ mod tests {
             "01.020.000",
         );
         std::fs::create_dir_all(root.join("zip")).unwrap();
-        std::fs::write(root.join("zip/Test Game PPSA01234.zip"), vec![0u8; 50]).unwrap();
+        // A packed copy of the game: as large as one (a far smaller archive is no copy, #1093).
+        std::fs::write(root.join("zip/Test Game PPSA01234.zip"), vec![0u8; 1 << 20]).unwrap();
         let cancel = AtomicBool::new(false);
         let p = Progress::default();
         let lib = scan(&[s(&root)], None, false, None, false, &cancel, &p, None).unwrap();
@@ -1415,8 +1416,9 @@ mod tests {
         assert_eq!(g.title, "Test Game");
         assert_eq!(g.platform, "PS5");
         assert_eq!((g.copies, g.is_duplicate), (2, true));
-        assert_eq!(lib.summary.reclaimable_bytes, 50);
         let folder = g.locations.iter().find(|l| l.kind == "folder").unwrap();
+        // the smaller copy (the folder) is what keeping the largest frees
+        assert_eq!(lib.summary.reclaimable_bytes, folder.size_bytes);
         let pkg = folder.pkg.as_ref().unwrap();
         assert_eq!(pkg.version, "1.20.0");
         assert_eq!((pkg.kind.as_str(), pkg.kind_confident), ("base", true));

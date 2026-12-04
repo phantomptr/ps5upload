@@ -155,6 +155,38 @@ static void put_pkg_as(const char *rel, const char *ver, const char *cat, const 
     free(b);
 }
 
+/* A PS5 patch package (\x7FLIH, #1096): the patched package's \x7FFIH block at 0x1000 and its \x7FCNT
+ * container (param.json only, the game's own: category 0) at 0x2000. */
+static void put_lih_patch(const char *rel, const char *ver, const char *title, const char *tid, const char *cid) {
+    uint8_t *b = calloc(1, 16384), *h;
+    char js[512];
+    int jl = snprintf(js, sizeof js,
+                      "{\"applicationCategoryType\":0,\"contentId\":\"%s\",\"contentVersion\":\"%s\","
+                      "\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"%s\"}},"
+                      "\"titleId\":\"%s\"}",
+                      cid, ver, title, tid);
+    size_t end = 0x2000 + 0x100 + 0x20 + (size_t)jl;
+    memcpy(b, "\x7FLIH", 4);
+    put_le32(b + 0x18, (uint32_t)end);
+    put_le32(b + 0x20, 0x1000);
+    put_le32(b + 0x28, 0x1000);
+    put_le32(b + 0x30, 0x2000);
+    put_le32(b + 0x38, (uint32_t)(end - 0x2000));
+    put_be32(b + 0x1000, 0x7F464948);
+    put_le16(b + 0x1006, 3);
+    h = b + 0x2000;
+    put_be32(h, 0x7F434E54);
+    put_be32(h + 0x10, 1);
+    put_be32(h + 0x18, 0x100);
+    memcpy(h + 0x40, cid, strlen(cid));
+    put_be32(h + 0x100, 0x2000);
+    put_be32(h + 0x110, 0x120);
+    put_be32(h + 0x114, (uint32_t)jl);
+    memcpy(h + 0x120, js, (size_t)jl);
+    put(rel, b, end);
+    free(b);
+}
+
 static void put_pkg(const char *rel) {
     put_pkg_as(rel, "01.02", "gp", "Jak X: Combat Racing", "CUSA07842", "UP9000-CUSA07842_00-SCUSJAKXPS4PORT0");
 }
@@ -728,6 +760,48 @@ int main(void) {
             CHECK(!strstr(j, "never.pkg") && !strstr(j, "._Backported"));
             free(j);
         }
+    }
+
+    /* #1096: a PS5 game's folder as release groups lay it out: the game's package, a patch package
+     * (\x7FLIH) for older firmware next to it, two "backport (...)" folders with one patch each, and
+     * a checksum folder. The patches were "not a package" on the console and never listed; each is
+     * now an update of the game, with its version and title. */
+    {
+        static const char game[] = "PKGs/Poppy Playtime - Chapter 5 PPSA36543-Compressed";
+        static const char cid[] = "UP8103-PPSA36543_00-POPPYCHAPTERFIVE";
+        share_t sh = { &fs, NULL, 0, 0, 0, 0, 0, 0 };
+        xfs_t share = { &k_share_ops, &sh };
+        char share_json[700], rel[512];
+        snprintf(share_json, sizeof share_json, "%s/share5.json", g_out);
+        snprintf(rel, sizeof rel, "%s/UP8103-PPSA36543_00-POPPYCHAPTERFIVE.pkg", game);
+        put_pkg_as(rel, "01.000.000", "gd", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", game);
+        put_lih_patch(rel, "01.003.000", "Poppy Playtime", "PPSA36543", cid);
+        snprintf(rel, sizeof rel, "%s/_SHA256/sums.sha256", game);
+        put(rel, "x", 1);
+        memset(&pr, 0, sizeof pr);
+        g_not_listed[0] = '\0';
+        CHECK(lib_scan(&share, "share5", "PKGs", NULL, g_out, NULL, &pr) == 0);
+        j = slurp(share_json);
+        CHECK(j != NULL);
+        if (j) {
+            CHECK(strstr(j, "\"complete\":true") != NULL);
+            CHECK(count_items(j) == 4);
+            CHECK(strstr(j, "POPPYCHAPTERFIVE.pkg\"") != NULL);
+            CHECK(strstr(j, "Compressed/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg\"") != NULL);
+            CHECK(strstr(j, "backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg\"") != NULL);
+            CHECK(strstr(j, "backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg\"") != NULL);
+            CHECK(strstr(j, "\"title\":\"Poppy Playtime\",\"title_id\":\"PPSA36543\",\"content_id\":\"UP8103-PPSA36543_00-"
+                            "POPPYCHAPTERFIVE\",\"version\":\"01.003.000\",\"category\":\"gp\",\"type\":\"patch\","
+                            "\"platform\":\"ps5\"") != NULL);
+            CHECK(strstr(j, "\"version\":\"01.000.000\",\"category\":\"gd\",\"type\":\"game\"") != NULL);
+            free(j);
+        }
+        CHECK(!strstr(g_not_listed, "POPPYCHAPTERFIVE"));
     }
 
     /* a bad source id is refused before anything is read */
