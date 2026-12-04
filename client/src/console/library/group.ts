@@ -266,6 +266,18 @@ export function gameSize(parts: Part[], counted: ReadonlyMap<string, { bytes: nu
   return { bytes, partial };
 }
 
+/**
+ * How many copies of the game the card says it has (its "N copies" tag): every part that is no
+ * update and no DLC, but not an archive under a quarter of the game's largest other part. That is
+ * the app's rule (lib/extraCopies, the engine's collection::group): a small zip beside the game is
+ * an add-on pack or an unlock, not a copy of it (#1093).
+ */
+export function copiesOf(parts: Part[]): number {
+  const kept = parts.filter((p) => p.role !== "update" && p.role !== "dlc");
+  const biggest = kept.reduce((m, p) => (p.entry.kind === "archive" ? m : Math.max(m, p.entry.size)), 0);
+  return kept.filter((p) => !(p.entry.kind === "archive" && p.entry.size < Math.floor(biggest / 4))).length;
+}
+
 export function filterGroups(list: GameGroup[], query: string): GameGroup[] {
   const q = query.trim().toLowerCase();
   if (!q) return list;

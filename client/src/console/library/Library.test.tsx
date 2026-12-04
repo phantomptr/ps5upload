@@ -4,7 +4,7 @@ import { gamesViewOf } from "../games/GamesSection";
 import { SECTIONS } from "../sections";
 import { t } from "../strings";
 import { DrivePicker, LibraryView, groupSize, type LibraryViewProps } from "./Library";
-import { baseTitleId, compareVersions, filterGroups, formatOf, groupEntries, nameKey, roleOf, titleFromFileName } from "./group";
+import { baseTitleId, compareVersions, copiesOf, filterGroups, formatOf, groupEntries, nameKey, roleOf, titleFromFileName } from "./group";
 import { copyDest, displayName, entriesOf, parseScan, stagePath, STAGE_DIR, type Entry, type LibItem, type LibScan } from "./model";
 
 const SCAN_JSON = JSON.stringify({
@@ -125,6 +125,31 @@ describe("library grouping (#526)", () => {
     expect(astro.backports).toBe(1);
     expect(astro.cover?.icon).toBe("nas-1-0.png");
     expect(astro.places).toEqual(["This PS5", "NAS"]);
+  });
+
+  it("counts no small archive beside the game as a copy of it (#1093)", () => {
+    const at = (kind: LibItem["kind"], path: string, size: number, type: LibItem["type"] = "game"): Entry => ({
+      ...entries[0],
+      kind,
+      path,
+      name: path.split("/").pop() ?? path,
+      key: `nas:${path}`,
+      type,
+      title_id: "PPSA38500",
+      content_id: kind === "archive" ? "" : "EP1004-PPSA38500_00-GRANDTHEFTAUTO00",
+      platform: "ps5",
+      backport: false,
+      size,
+    });
+    const pkg = at("pkg", "GTA/GTA [PPSA38500].pkg", 205_000);
+    const dlcZip = at("archive", "GTA/GTA[PPSA38500]_ALL DLC_(v.01.002).zip", 5);
+    const [g] = groupEntries([pkg, dlcZip]);
+    expect(g.parts.length).toBe(2);
+    expect(copiesOf(g.parts)).toBe(1);
+    // a packed copy of the whole game is one; an update is never one
+    const packed = at("archive", "GTA/GTA [PPSA38500].7z", 180_000);
+    const update = at("pkg", "GTA/GTA-5xx.pkg", 900, "patch");
+    expect(copiesOf(groupEntries([pkg, dlcZip, packed, update])[0].parts)).toBe(2);
   });
 
   it("orders the parts: base copies (this console's first), updates newest first, backports, DLC", () => {
