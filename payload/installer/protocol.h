@@ -41,6 +41,11 @@ typedef struct {
      * asks for it (a base game that is not installed, on a console that
      * refused its own loopback copy and cannot reach the engine). */
     int        bare_path;
+    /* How long the engine waits for this install's answer, in seconds (`"wait_s"`, 1.6.5). Sony's
+     * call for a large PS5 package can run past 15 minutes before it answers (#1098: 13 minutes
+     * for 65 GB on FW 13.60), so the daemon's watchdog gives the call this long (plus a minute)
+     * before it counts as never returning. 0: absent, the fixed ceiling. */
+    uint32_t   wait_s;
     /* A stop with `"force":true`: also ends a job Sony is still being served. */
     int        force;
     /* NULL on success; otherwise our string error code ("bad_request"). */

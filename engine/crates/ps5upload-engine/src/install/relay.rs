@@ -44,6 +44,18 @@ pub const LANES: usize = 6;
 pub const LANE_WAIT: Duration = Duration::from_secs(3);
 pub const LOG_EVERY: Duration = Duration::from_secs(10);
 const ENV_KILL: &str = "PS5UPLOAD_USB_STREAM_INSTALL";
+/// Opt-in tuning of the helper's chunk cache and read-ahead (#986), in MB / chunks. Unset: the
+/// helper's defaults (32 MB, 16). The helper clamps both (cache 16-64 MB, read-ahead at most the
+/// cache less 8). For measuring a fast adapter: its installer waited for chunks most of the time
+/// while the lanes sat a third idle, with the read-ahead budget full all through.
+const ENV_CACHE_MB: &str = "PS5UPLOAD_USB_RELAY_CACHE_MB";
+const ENV_READAHEAD: &str = "PS5UPLOAD_USB_RELAY_READAHEAD";
+
+/// A tuning variable's value: a positive whole number, else not set.
+fn tuning(v: Option<String>) -> Option<u32> {
+    v.and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+}
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const BACKOFF_FIRST: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
@@ -433,8 +445,8 @@ pub async fn begin(
         name,
         fallback: url.to_string(),
         policy: Policy::Fallback,
-        cache_mb: None,
-        readahead: None,
+        cache_mb: tuning(std::env::var(ENV_CACHE_MB).ok()),
+        readahead: tuning(std::env::var(ENV_READAHEAD).ok()),
     };
     let m = mgmt.clone();
     let started = match tokio::task::spawn_blocking(move || sr::start(&m, &req)).await {
@@ -631,6 +643,16 @@ mod tests {
 
     fn addr() -> SocketAddr {
         "192.168.1.77:9120".parse().unwrap()
+    }
+
+    #[test]
+    fn relay_tuning_is_a_positive_number_or_the_helpers_default() {
+        assert_eq!(tuning(None), None);
+        assert_eq!(tuning(Some("48".into())), Some(48));
+        assert_eq!(tuning(Some(" 32 ".into())), Some(32));
+        assert_eq!(tuning(Some("0".into())), None);
+        assert_eq!(tuning(Some("-4".into())), None);
+        assert_eq!(tuning(Some("lots".into())), None);
     }
 
     fn inputs(setting: bool, env: Option<&str>, request: Option<bool>, up: bool) -> RouteInputs {

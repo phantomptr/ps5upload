@@ -45,12 +45,22 @@ static void test_listen_broken_window(void) {
 
 /* The watchdog over a Sony call that never returns: only a call past the ceiling ends the daemon. */
 static void test_sony_wedged(void) {
-    CHECK(!inst_sony_wedged(0, 999999999));                 /* nothing in flight */
-    CHECK(!inst_sony_wedged(1000, 1000));
-    CHECK(!inst_sony_wedged(1000, 1000 + INST_SONY_CEILING_MS - 1));
-    CHECK(inst_sony_wedged(1000, 1000 + INST_SONY_CEILING_MS));
-    CHECK(inst_sony_wedged(1000, 1000 + 2 * INST_SONY_CEILING_MS));
-    CHECK(!inst_sony_wedged(5000, 4000));                   /* clock never goes back */
+    const uint64_t c = INST_SONY_CEILING_MS;
+    CHECK(!inst_sony_wedged(0, 999999999, c));                 /* nothing in flight */
+    CHECK(!inst_sony_wedged(1000, 1000, c));
+    CHECK(!inst_sony_wedged(1000, 1000 + c - 1, c));
+    CHECK(inst_sony_wedged(1000, 1000 + c, c));
+    CHECK(inst_sony_wedged(1000, 1000 + 2 * c, c));
+    CHECK(!inst_sony_wedged(5000, 4000, c));                   /* clock never goes back */
+
+    /* The ceiling follows the engine's wait (#1098): no wait or a short one keeps 16 minutes; a
+     * large package's longer wait gets a minute past it; a huge one stops at 4 hours. */
+    CHECK(inst_sony_ceiling_ms(0) == INST_SONY_CEILING_MS);
+    CHECK(inst_sony_ceiling_ms(900) == INST_SONY_CEILING_MS);
+    CHECK(inst_sony_ceiling_ms(3600) == 3660u * 1000u);
+    CHECK(inst_sony_ceiling_ms(4000000000u) == INST_SONY_CEILING_MAX_MS);
+    /* #1098's 141 GB package: still being prepared 16 minutes in, not ended by the watchdog. */
+    CHECK(!inst_sony_wedged(1000, 1000 + 16u * 60u * 1000u, inst_sony_ceiling_ms(3727)));
 
     /* The request line's deadline: each recv waits only for what is left, capped at the 5 s timeout. */
     CHECK(inst_deadline_left_ms(1000, INST_REQ_HEAD_DEADLINE_MS, 1000, 5000) == 5000);
