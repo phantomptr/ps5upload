@@ -52,16 +52,14 @@ function archiveTooSmall(l: CollectionLocation, biggest: number): boolean {
   return isArchive(l) && l.size_bytes < Math.floor(biggest / 4);
 }
 
-/** A game's full copies beyond the largest of each release: what "Reclaimable" counts (never
- *  an add-on). Copies are one release only when they carry the same content ID and version,
- *  as the engine decides: a package under the game's ID with another content ID (a DLC read
- *  as a game) is never offered for the Trash (#638), nor one at another version (an update
- *  built as a whole package, #1093). A copy with no version joins the version stored most;
- *  one with no content ID (an archive) is counted with the largest release, as the engine
- *  does. */
-export function extraCopies(
-  g: Pick<CollectionGame, "locations">,
-): CollectionLocation[] {
+/** A game's full copies, one list per release, as the engine's `group::copy_sets` makes them
+ *  (docs/library-rules.md): copies are one release only when they carry the same content ID and
+ *  version. A package under the game's ID with another content ID (a DLC read as a game) is
+ *  another release (#638), as is one at another version (an update built as a whole package,
+ *  #1093). A copy with no version joins the version stored most; one with no content ID (an
+ *  archive) is counted with the largest release. Add-ons and archives too small to be the game
+ *  are in none. The game's copy count is the longest list. */
+export function copySets(g: Pick<CollectionGame, "locations">): CollectionLocation[][] {
   const sets = new Map<string, CollectionLocation[]>();
   const unknown: CollectionLocation[] = [];
   let biggest = 0;
@@ -92,7 +90,15 @@ export function extraCopies(
     groups.push(...own);
   }
   joinLargest(groups, unknown);
-  return groups.flatMap((ls) =>
+  return groups;
+}
+
+/** A game's full copies beyond the largest of each release ([`copySets`]): what "Reclaimable"
+ *  counts (never an add-on). */
+export function extraCopies(
+  g: Pick<CollectionGame, "locations">,
+): CollectionLocation[] {
+  return copySets(g).flatMap((ls) =>
     [...ls].sort((a, b) => b.size_bytes - a.size_bytes).slice(1),
   );
 }
