@@ -5115,6 +5115,7 @@ br_build_failed: "রিপোর্ট তৈরি করা যায়ন�
 br_saved: "রিপোর্ট সংরক্ষিত হয়েছে",
 br_missing: "{n}টি জিনিস পড়া যায়নি (zip-এর ভেতরে MISSING.txt দেখুন)।",
 br_post_github: "GitHub-এ পোস্ট করুন",
+br_post_github_hint_v3: "অ্যাপ আপনার হয়ে ফাইল সংযুক্ত করতে পারে না। issue-তে {name} (এবং যে স্ক্রিনশটগুলো দেখাতে চান) \"Bug report zip or screenshots\" বক্সে টেনে আনুন, লিংকগুলো দেখা যাওয়া পর্যন্ত অপেক্ষা করুন, তারপর Submit চাপুন।",
 br_post_discord: "Discord-এ পোস্ট করুন",
 br_download: "zip ডাউনলোড করুন",
 br_copy_fallback: "এখানে কপি করার অনুমতি নেই। লেখা বেছে নিয়ে কপি করুন:",

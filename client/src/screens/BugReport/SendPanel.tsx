@@ -114,9 +114,9 @@ export default function SendPanel({
               </>
             ),
             hint: tr(
-              "br_post_github_hint_v2",
+              "br_post_github_hint_v3",
               { name: zipName },
-              `The app can't attach the zip for you. In the issue, drag ${zipName} into the "Bug report zip" box, wait for its link to appear, then Submit.`,
+              `The app can't attach files for you. In the issue, drag ${zipName} (and any screenshots you want shown) into the "Bug report zip or screenshots" box, wait for the links to appear, then Submit.`,
             ),
           },
           {
