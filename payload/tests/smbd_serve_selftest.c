@@ -309,6 +309,26 @@ int main(void) {
     CHECK(!serve_active());
     g_no_seek = 0;
 
+    /* ---- the header read meets that refusal first: kept as the server's answer, not "no package" ---- */
+    {
+        xfs_t fs;
+        serve_hdr_t h;
+        uint8_t buf[64];
+        share_init(&fs);
+        h.fs = &fs;
+        h.err = 0;
+        CHECK(fs.ops->open_read(&fs, g_path, &h.fh) == 0);
+        g_no_seek = 1;
+        CHECK(serve_hdr_read(&h, 0, buf, sizeof buf) == 0 && h.err == 0 && !memcmp(buf, g_data, sizeof buf));
+        CHECK(serve_hdr_read(&h, 4096, buf, sizeof buf) == -1 && h.err == XE_NOT_SUPPORTED);
+        g_no_seek = 0;
+        h.err = 0;
+        CHECK(serve_hdr_read(&h, 4096, buf, sizeof buf) == 0 && h.err == 0 && !memcmp(buf, g_data + 4096, sizeof buf));
+        /* past the end: the file is short, not unreadable (no error kept) */
+        CHECK(serve_hdr_read(&h, FILE_SIZE - 10, buf, sizeof buf) == -1 && h.err == 0);
+        fs.ops->close(&fs, h.fh);
+    }
+
     /* ---- one that starts refusing mid-install: the session fails at once, not after retry_s ---- */
     {
         serve_opts_t slow = o;

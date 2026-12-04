@@ -170,6 +170,18 @@ static int read_block(session_t *s, int64_t b, uint8_t *buf, uint32_t len) {
     return 0;
 }
 
+int serve_hdr_read(void *ctx, uint64_t off, void *buf, size_t len) {
+    serve_hdr_t *h = ctx;
+    size_t got = 0;
+    while (got < len) {
+        long long k = h->fs->ops->pread(h->fs, h->fh, (char *)buf + got, len - got, off + got);
+        if (k < 0 && !h->err) h->err = (int)k;
+        if (k <= 0) return -1;
+        got += (size_t)k;
+    }
+    return 0;
+}
+
 static uint32_t block_len(const session_t *s, int64_t b) {
     uint64_t off = (uint64_t)b * s->block;
     uint64_t left = s->size - off;

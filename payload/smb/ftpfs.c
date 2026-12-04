@@ -61,6 +61,11 @@ typedef struct {
 typedef struct {
     int write;
     char path[SMBP_PATH_MAX]; /* on the server */
+    /* read: a RETR of this handle reached the file's end at `end_at`. A read there (a copy's last
+     * read, which finds the end) answers 0 without asking the server to restart at the end: a
+     * server with no REST refused that, and a whole file read in one go failed at its end. */
+    int ended;
+    uint64_t end_at;
     /* write */
     ftp_sess_t *ws;
     uint64_t wpos;
@@ -846,6 +851,7 @@ static long long f_pread(xfs_t *fs, void *fhp, void *buf, size_t n, uint64_t off
     size_t got = 0;
     int rc, code = 0, eof = 0;
     if (!h || h->write) return XE_BAD_REQUEST;
+    if (h->ended && off >= h->end_at) return 0;
     if ((rc = sess_take(f, h, off, 1, &s)) != 0) return rc;
     if (!(s->xfer == X_RETR && s->owner == h && s->at == off)) {
         if (s->xfer != X_NONE && end_xfer(f, s) != 0) {
@@ -886,6 +892,9 @@ static long long f_pread(xfs_t *fs, void *fhp, void *buf, size_t n, uint64_t off
         rc = ctl_reply(f, s, &code, NULL, NULL);
         if (rc == 0 && code != 226 && code != 250) rc = code_err(code) == XE_NOT_FOUND ? XE_IO : code_err(code);
         if (rc != 0) goto fail;
+        /* the server said the whole file was sent: this is its end */
+        h->ended = 1;
+        h->end_at = s->at;
     }
     sess_give(f, s, 0);
     return (long long)got;

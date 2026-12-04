@@ -65,6 +65,20 @@ typedef struct {
     uint64_t size;
 } serve_info_t;
 
+/* The package header's reader for pkg_info_read over an open file on a share (op_serve). It keeps
+ * the first read error in `err`, so a server that cannot read from the middle (no FTP REST, no HTTP
+ * Range: XE_NOT_SUPPORTED) is told from a file that is not a package: the header's own reads past
+ * offset 0 meet that refusal before serve_start's read of the end does (#1073). */
+typedef struct {
+    xfs_t *fs;
+    void *fh;
+    int err; /* 0, or the first negative xerr_t a read gave */
+} serve_hdr_t;
+
+/* 0 when `len` bytes at `off` were read into buf, else -1 (a read error is kept in h->err; a file
+ * that ends early leaves it 0). */
+int serve_hdr_read(void *ctx, uint64_t off, void *buf, size_t len);
+
 /* Start serving `path` on `fs` (which the session takes over: `fs_close` is called on it when the
  * session ends, also when this fails). `name` is the URL's file name ("PPSA01234.pkg", [A-Za-z0-9._-]
  * only); `tag` says what it reads from (the scan refusal compares it: "host|port|share"). The old
