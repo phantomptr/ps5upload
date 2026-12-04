@@ -770,15 +770,28 @@ static int patch_drm_type_to_standard(const char *src_path,
     return 0;
 }
 
+/* fopen(path, "rb") that never waits on a FIFO or a device at the name: the caller checks the open
+ * file with fstat (and refuses anything but a regular file) before reading it. */
+static FILE *open_regular_rb(const char *path) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    FILE *f;
+    if (fd < 0) return NULL;
+    f = fdopen(fd, "rb");
+    if (!f) close(fd);
+    return f;
+}
+
 static int parse_title_from_param_json(const char *path,
                                         char *out_id, size_t id_cap,
                                         char *out_name, size_t name_cap) {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-    if (st.st_size <= 0 || st.st_size > 1024 * 1024) return -1;
-
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_regular_rb(path);
     if (!f) return -1;
+    /* Judged on the open file: the one read below. */
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 1024 * 1024) {
+        fclose(f);
+        return -1;
+    }
     size_t len = (size_t)st.st_size;
     char *buf = (char *)malloc(len + 1);
     if (!buf) { fclose(f); return -1; }
@@ -825,11 +838,13 @@ static int parse_title_from_param_sfo(const char *path,
                                        char *out_id, size_t id_cap,
                                        char *out_name, size_t name_cap) {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-    if (st.st_size < 20 || st.st_size > 1024 * 1024) return -1;
-
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_regular_rb(path);
     if (!f) return -1;
+    /* Judged on the open file: the one read below. */
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 20 || st.st_size > 1024 * 1024) {
+        fclose(f);
+        return -1;
+    }
     unsigned char *buf = (unsigned char *)malloc((size_t)st.st_size);
     if (!buf) { fclose(f); return -1; }
     size_t got = fread(buf, 1, (size_t)st.st_size, f);

@@ -8056,18 +8056,23 @@ static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps
         return -1;
     }
     struct stat st;
-    if (stat(image, &st) != 0 || !S_ISREG(st.st_mode)) {
-        snprintf(err, err_sz, "save_image_missing: %s", strerror(errno));
-        return -1;
-    }
     int is_ps4 = 0;
     {
-        int fd = open(image, O_RDONLY);
+        /* Judged on the open file (never waiting on a FIFO at the name): the one whose first byte
+         * is read. */
+        int fd = open(image, O_RDONLY | O_NONBLOCK);
         uint8_t h = 0;
-        if (fd >= 0) {
-            if (pread(fd, &h, 1, 0) == 1 && h == 0x01) is_ps4 = 1;
-            close(fd);
+        if (fd < 0) {
+            snprintf(err, err_sz, "save_image_missing: %s", strerror(errno));
+            return -1;
         }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            snprintf(err, err_sz, "save_image_missing: not a file");
+            close(fd);
+            return -1;
+        }
+        if (pread(fd, &h, 1, 0) == 1 && h == 0x01) is_ps4 = 1;
+        close(fd);
     }
     if (is_ps4 && strncmp(bname, "sdimg_", 6) != 0) {
         snprintf(err, err_sz, "save_image_not_sdimg: a PS4 save image is named sdimg_<name>");
