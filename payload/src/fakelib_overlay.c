@@ -7,6 +7,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,11 +129,22 @@ static int mount_overlay(const char *source, const char *target) {
     return rc;
 }
 
+/* A file for the helper's own state, opened for writing: owner read/write, others read only
+ * (fopen's 0666 less the umask could leave it writable by any process). */
+static FILE *open_state_file(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    FILE *f;
+    if (fd < 0) return NULL;
+    f = fdopen(fd, "w");
+    if (!f) close(fd);
+    return f;
+}
+
 static void record_write(pid_t pid, const char *title_id, const char *target) {
     char tmp[sizeof(OVERLAY_RECORD) + 8];
     FILE *f;
     snprintf(tmp, sizeof tmp, "%s.tmp", OVERLAY_RECORD);
-    f = fopen(tmp, "w");
+    f = open_state_file(tmp);
     if (!f) return;
     fprintf(f, "%d\n%s\n%s\n", (int)pid, title_id ? title_id : "", target);
     if (fclose(f) == 0) (void)rename(tmp, OVERLAY_RECORD);
@@ -333,7 +345,7 @@ static void crash_list_set(const char *title_id, long long when) {
     if (n >= 0) {
         char tmp[sizeof(FAKELIB_CRASH_LIST) + 8];
         snprintf(tmp, sizeof tmp, "%s.tmp", FAKELIB_CRASH_LIST);
-        FILE *f = fopen(tmp, "w");
+        FILE *f = open_state_file(tmp);
         if (f) {
             size_t w = fwrite(out, 1, (size_t)n, f);
             if (fclose(f) == 0 && w == (size_t)n) (void)rename(tmp, FAKELIB_CRASH_LIST);
@@ -348,7 +360,9 @@ static void note_seen(const char *title_id) {
     struct stat st;
     if (list_has(FAKELIB_SEEN_LIST, title_id)) return;
     if (stat(FAKELIB_SEEN_LIST, &st) == 0 && st.st_size >= FAKELIB_LIST_MAX - 16) return;
-    FILE *f = fopen(FAKELIB_SEEN_LIST, "a");
+    int sfd = open(FAKELIB_SEEN_LIST, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    FILE *f = sfd < 0 ? NULL : fdopen(sfd, "a");
+    if (!f && sfd >= 0) close(sfd);
     if (!f) return;
     fprintf(f, "%s\n", title_id);
     fclose(f);
