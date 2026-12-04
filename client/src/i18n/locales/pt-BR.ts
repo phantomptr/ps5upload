@@ -3264,6 +3264,8 @@ library_mount_tooltip_smp: "Entregar esta imagem ao ShadowMount+, que a monta e 
 "pkg.reason.no_image": "Esta versão não traz a imagem do serviço de instalação.",
 "pkg.reason.source_gone": "A origem do pacote não estava mais disponível quando a instalação rodou.",
 "pkg.reason.origin_changed": "O arquivo deste link mudou durante a instalação, então o que o PS5 tem até agora não pode ser concluído com ele. Inicie a instalação de novo.",
+"pkg.reason.link_expired": "O link parou de entregar o arquivo, provavelmente porque expirou (links de serviços de arquivos e de armazenamento em nuvem costumam funcionar só por um tempo). O arquivo em si não mudou. Pegue um link novo e inicie a instalação de novo.",
+"pkg.reason.link_no_ranges": "O servidor parou de enviar partes do arquivo e agora só o envia inteiro, então a instalação não pode continuar de onde estava. Inicie a instalação de novo.",
 "pkg.verified_on_console": "Pacote instalado verificado no console.",
 "pkg.reason.replaces_update": "O jogo já tem esta atualização ou uma mais nova. Aplicar de novo pode desfazê-la. Nada foi alterado.",
 "pkg.stopped": "A instalação foi interrompida.",

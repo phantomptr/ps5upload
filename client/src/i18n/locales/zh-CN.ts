@@ -3209,6 +3209,8 @@ library_mount_tooltip_smp: "把此镜像交给 ShadowMount+，由它挂载并注
 "pkg.reason.no_image": "此版本未附带安装服务镜像。",
 "pkg.reason.source_gone": "安装运行时软件包来源已不可用。",
 "pkg.reason.origin_changed": "此链接的文件在安装过程中发生了变化，PS5 目前已有的内容无法用它完成。请重新开始安装。",
+"pkg.reason.link_expired": "此链接已无法提供文件，很可能是链接已过期（网盘和云存储的链接通常只在一段时间内有效）。文件本身没有变化。请获取新链接后重新开始安装。",
+"pkg.reason.link_no_ranges": "服务器不再分段发送文件，现在只能整个发送，因此安装无法从中断处继续。请重新开始安装。",
 "pkg.verified_on_console": "已在主机上验证已安装的软件包。",
 "pkg.reason.replaces_update": "游戏已有此更新或更新的版本。再次应用可能会撤销它。没有任何更改。",
 "pkg.stopped": "安装已停止。",

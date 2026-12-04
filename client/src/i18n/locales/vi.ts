@@ -3251,6 +3251,8 @@ library_mount_tooltip_smp: "Giao ảnh đĩa này cho ShadowMount+, nó sẽ g�
 "pkg.reason.no_image": "Bản dựng này không kèm ảnh dịch vụ cài đặt.",
 "pkg.reason.source_gone": "Nguồn gói không còn khi quá trình cài đặt chạy.",
 "pkg.reason.origin_changed": "Tệp ở liên kết này đã thay đổi trong lúc cài, nên phần PS5 đang có không thể hoàn tất bằng tệp đó. Hãy bắt đầu cài lại.",
+"pkg.reason.link_expired": "Liên kết không còn cung cấp tệp, nhiều khả năng vì đã hết hạn (liên kết từ dịch vụ lưu trữ tệp và đám mây thường chỉ dùng được một thời gian). Bản thân tệp không thay đổi. Hãy lấy liên kết mới và bắt đầu cài lại.",
+"pkg.reason.link_no_ranges": "Máy chủ đã ngừng gửi từng phần của tệp và giờ chỉ gửi nguyên tệp, nên không thể cài tiếp từ chỗ đang dừng. Hãy bắt đầu cài lại.",
 "pkg.verified_on_console": "Đã kiểm tra gói đã cài trên máy.",
 "pkg.reason.replaces_update": "Trò chơi đã có bản cập nhật này hoặc mới hơn. Áp dụng lại có thể hoàn tác nó. Chưa có gì thay đổi.",
 "pkg.stopped": "Đã dừng cài đặt.",

@@ -3258,6 +3258,8 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "pkg.reason.no_image": "Build ini tidak menyertakan image layanan pemasang.",
 "pkg.reason.source_gone": "Sumber paket sudah tidak tersedia saat pemasangan berjalan.",
 "pkg.reason.origin_changed": "Berkas di tautan ini berubah saat pemasangan, jadi yang sudah ada di PS5 tidak bisa diselesaikan dengannya. Mulai pemasangan lagi.",
+"pkg.reason.link_expired": "Tautan berhenti memberikan berkas, kemungkinan besar karena sudah kedaluwarsa (tautan dari layanan berbagi berkas dan penyimpanan awan sering hanya berlaku sebentar). Berkasnya sendiri tidak berubah. Ambil tautan baru dan mulai pemasangan lagi.",
+"pkg.reason.link_no_ranges": "Server berhenti mengirim bagian-bagian berkas dan kini hanya mengirimnya utuh, jadi pemasangan tidak bisa dilanjutkan dari posisinya. Mulai pemasangan lagi.",
 "pkg.verified_on_console": "Paket terinstal terverifikasi di konsol.",
 "pkg.reason.replaces_update": "Game sudah memiliki pembaruan ini atau yang lebih baru. Menerapkannya lagi dapat membatalkannya. Tidak ada yang diubah.",
 "pkg.stopped": "Instalasi dihentikan.",

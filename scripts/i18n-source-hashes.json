@@ -6848,6 +6848,8 @@
   "pkg.reason.busy_by": "3bf13b07 dVGbjaGfHUh9vHeJefrOe--GGM2ZbDNJU6BKtBElfB-jKe4ky4Ri55y_nFc6",
   "pkg.reason.busy_by_doing": "cfad342c NaX61SiTFeI6CPY8ayS43lBbmwjn76GQ7CYTXVjix_Ygxfa3TCtrFRcx-_oZ",
   "pkg.reason.image_mounted": "f7e7d68c 4_fCycMDMALeUm96xyAF9xwU026y6RHDoR699uixOz9Cvwf7DQUwWgelpEy6",
+  "pkg.reason.link_expired": "d5aa93f5 jfNXQQBFcBjBi6ZT1vSWJ3theHeB5XJtiyAcGUxC1_RN7cRPrzKtn8bq_Sxc",
+  "pkg.reason.link_no_ranges": "80fa878a Ckb6lFwJ7GkcJhVJmDJnqGBX3ESpzu_0mRo4v4Z3f14AqjixfF3edPrQ74VP",
   "pkg.reason.loader_down": "a8d3e7fd mgPRxcEiFdJrjOhCHmWn1YXljoioFFs2p-tCA75btZDElH8us__-DzlX_IRT",
   "pkg.reason.no_bringup": "51295ab1 _20JSdTu4hlFyqVj_r_4eeHvyHyUuAZ3bDUz8XCicq2KLw2gu_xRZKSYCeMi",
   "pkg.reason.no_image": "48b93d8f JGc3MZUImtRgsZB-SMhvRgdAhV3EGsSZG-1RbvvcopF1FuDPWmHoEDE5s461",

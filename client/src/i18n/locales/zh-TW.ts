@@ -3203,6 +3203,8 @@ library_mount_tooltip_smp: "把此映像檔交給 ShadowMount+，由它掛載並
 "pkg.reason.no_image": "此版本未附帶安裝服務映像。",
 "pkg.reason.source_gone": "執行安裝時套件來源已無法使用。",
 "pkg.reason.origin_changed": "此連結的檔案在安裝過程中發生了變化，PS5 目前已有的內容無法用它完成。請重新開始安裝。",
+"pkg.reason.link_expired": "此連結已無法提供檔案，很可能是連結已過期（檔案分享與雲端儲存的連結通常只在一段時間內有效）。檔案本身沒有變化。請取得新連結後重新開始安裝。",
+"pkg.reason.link_no_ranges": "伺服器不再分段傳送檔案，現在只能整個傳送，因此安裝無法從中斷處繼續。請重新開始安裝。",
 "pkg.verified_on_console": "已在主機上驗證已安裝的套件。",
 "pkg.reason.replaces_update": "遊戲已有此更新或更新的版本。再次套用可能會撤銷它。沒有任何變更。",
 "pkg.stopped": "安裝已停止。",

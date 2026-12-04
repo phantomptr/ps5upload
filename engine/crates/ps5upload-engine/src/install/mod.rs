@@ -2677,6 +2677,14 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 .is_some_and(|r| r.origin_changed())
         })
     };
+    let link_trouble = || {
+        session_id.as_ref().and_then(|sid| {
+            let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            s.get(sid)
+                .and_then(|x| x.remote.as_ref())
+                .and_then(|r| r.link_trouble())
+        })
+    };
     let delivery = if !observable {
         DeliveryProgress::Complete
     } else {
@@ -2922,10 +2930,26 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     None
                 }
             };
+            // The link stopped giving the file (expired, a page in its place, no more ranges):
+            // said as that, not as a console that stopped asking.
+            let trouble = if plain_path_refusal.is_some() || never_reached {
+                None
+            } else {
+                link_trouble()
+            };
+            if let Some(t) = trouble {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the link stopped giving the file: {t}"
+                );
+            }
             let stall_hint = if let Some(code) = plain_path_refusal {
                 path_fallback_refused_hint(code)
             } else if never_reached {
                 stream_unreachable_hint(served_from.as_deref(), 0, stall_diag.as_ref())
+            } else if let Some(t) = trouble {
+                t.to_string()
             } else if let Some(at) = &stopped {
                 stopped_hint(at)
             } else {
@@ -2935,10 +2959,11 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             state.jobs.update(&job, |s| {
                 s.phase = Phase::Failed;
                 s.verdict = Some(Verdict::Failed);
-                s.reason = Some(if never_reached {
-                    FailReason::StreamUnreachable
-                } else {
-                    FailReason::Stalled
+                s.reason = Some(match trouble {
+                    _ if never_reached => FailReason::StreamUnreachable,
+                    Some(t) if t.expired() => FailReason::LinkExpired,
+                    Some(_) => FailReason::LinkNoRanges,
+                    None => FailReason::Stalled,
                 });
                 s.hint = Some(stall_hint.clone());
                 s.net_diag = stall_diag.clone();

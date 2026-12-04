@@ -3256,6 +3256,8 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "pkg.reason.no_image": "Bu sürümde kurulum hizmetinin görüntüsü yok.",
 "pkg.reason.source_gone": "Kurulum çalıştığında paket kaynağı artık yoktu.",
 "pkg.reason.origin_changed": "Bu bağlantıdaki dosya kurulum sırasında değişti, bu yüzden PS5'in şu ana kadar aldığı kısım onunla tamamlanamaz. Kurulumu yeniden başlatın.",
+"pkg.reason.link_expired": "Bağlantı artık dosyayı vermiyor, büyük olasılıkla süresi doldu (dosya barındırma ve bulut depolama bağlantıları çoğu zaman yalnızca bir süre çalışır). Dosyanın kendisi değişmedi. Yeni bir bağlantı alın ve kurulumu yeniden başlatın.",
+"pkg.reason.link_no_ranges": "Sunucu dosyanın parçalarını göndermeyi bıraktı ve artık yalnızca dosyanın tamamını gönderiyor, bu yüzden kurulum kaldığı yerden devam edemez. Kurulumu yeniden başlatın.",
 "pkg.verified_on_console": "Yüklü paket konsolda doğrulandı.",
 "pkg.reason.replaces_update": "Oyunda bu veya daha yeni bir güncelleme zaten var. Yeniden uygulamak onu geri alabilir. Hiçbir şey değiştirilmedi.",
 "pkg.stopped": "Yükleme durduruldu.",

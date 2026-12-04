@@ -322,6 +322,19 @@ describe("statusToOutcome — maps the unified verdict to the UI outcome", () =>
     expect(o.errMessage).toMatch(/^The file at this link changed during the install/);
   });
 
+  it("an expired link or one that stopped sending parts is not called a changed file", () => {
+    const expired = statusToOutcome(
+      status({ phase: "failed", verdict: "failed", reason: "link_expired", hint: "the server answered 403" }),
+    );
+    expect(expired.installed).toBe(false);
+    expect(expired.errMessage).toMatch(/^The link stopped giving the file, most likely because it expired/);
+    expect(expired.errMessage).not.toMatch(/changed during the install/);
+    const whole = statusToOutcome(
+      status({ phase: "failed", verdict: "failed", reason: "link_no_ranges", hint: "only whole" }),
+    );
+    expect(whole.errMessage).toMatch(/^The server stopped sending parts of the file/);
+  });
+
   it("a regressed patch gets the update-specific copy, not a raw error", () => {
     const o = statusToOutcome(
       status({ phase: "failed", verdict: "failed", patch_verdict: "regressed" }),
