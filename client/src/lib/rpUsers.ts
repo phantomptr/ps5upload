@@ -103,3 +103,72 @@ export function withoutRpUser(p: Keys, registKey: string): RpUsersPatch {
   const keys = chosen && chosen !== gone ? chooseKeys(users.find((u) => u.wake_regist_key === chosen)) : chooseKeys(users[0]);
   return { rp_users: users.length ? users : null, ...keys };
 }
+
+/** The helper's tag of an account id (payload remoteplay.c rp_account_tag, engine
+ *  rp_user_watch.rs account_tag): FNV-1a (32-bit) over the id's 8 bytes, 8 lower-case hex digits.
+ *  Null for an id that is not 8 bytes of base64, or all zero. */
+export function accountTag(accountB64: string | null | undefined): string | null {
+  const s = (accountB64 ?? "").trim();
+  if (!s) return null;
+  let bin: string;
+  try {
+    bin = atob(s);
+  } catch {
+    return null;
+  }
+  if (bin.length !== 8) return null;
+  let h = 0x811c9dc5;
+  let any = false;
+  for (let i = 0; i < 8; i++) {
+    const b = bin.charCodeAt(i) & 0xff;
+    if (b) any = true;
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return any ? h.toString(16).padStart(8, "0") : null;
+}
+
+/** Where a paired user stands on the console (#1009):
+ *  - here: a user on the PS5 has the pairing's account (`name` is the console's name for that
+ *    user now, when it could be read);
+ *  - gone: no user on the PS5 has that account any more (removed, or the console was reset);
+ *  - unknown: the pairing kept no account, or the helper does not tag its users (an older one,
+ *    or no reading yet). */
+export type RpUserPlace = { state: "here"; uid: number; name: string | null } | { state: "gone" } | { state: "unknown" };
+
+interface PlaceReadiness {
+  slots?: readonly { uid: number; ah?: string | null }[] | null;
+}
+interface PlaceInfo {
+  users?: readonly { uid: number; username?: string | null }[] | null;
+}
+
+/** Each paired user's place on the console, by regist key (lower case). Only users with an account
+ *  tag count: with none at all (an older helper, or no user with an account id) every place is
+ *  unknown, so nothing reads as gone that might not be. */
+export function rpUserPlaces(
+  users: readonly RpUser[],
+  readiness: PlaceReadiness | null | undefined,
+  info?: PlaceInfo | null,
+): Map<string, RpUserPlace> {
+  const out = new Map<string, RpUserPlace>();
+  const tagged = (readiness?.slots ?? [])
+    .filter((s) => s && s.uid > 0 && typeof s.ah === "string" && s.ah.trim() !== "")
+    .map((s) => ({ uid: s.uid, tag: (s.ah as string).trim().toLowerCase() }));
+  for (const u of users) {
+    const key = norm(u.wake_regist_key);
+    const tag = accountTag(u.account_id);
+    if (!tag || tagged.length === 0) {
+      out.set(key, { state: "unknown" });
+      continue;
+    }
+    const hit = tagged.find((s) => s.tag === tag);
+    if (!hit) {
+      out.set(key, { state: "gone" });
+      continue;
+    }
+    const name = (info?.users ?? []).find((x) => x.uid >>> 0 === hit.uid >>> 0)?.username?.trim() || null;
+    out.set(key, { state: "here", uid: hit.uid, name });
+  }
+  return out;
+}

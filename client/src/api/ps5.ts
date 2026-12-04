@@ -6181,6 +6181,10 @@ export interface ReadinessSlot {
   sf: number;
   /** An online ID is set (0 or 1). */
   oid: number;
+  /** A short tag of the user's account ID (lib/rpUsers.ts accountTag), when one is set: which
+   *  Remote Play pairing belongs to a user still on the console (#1009). Absent from an older
+   *  helper. */
+  ah?: string;
 }
 
 /** ── Console health check ──────────────────────────────────────────
