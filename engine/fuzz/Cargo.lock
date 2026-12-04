@@ -872,24 +872,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ps5-dump-forge-patch"
+version = "13.1.0"
+dependencies = [
+ "crc32fast",
+]
+
+[[package]]
 name = "ps5-dump-forge-pfs"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
  "flate2",
+ "ps5-dump-forge-patch",
  "ps5upload-fpkg",
 ]
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
+ "ps5-dump-forge-patch",
  "ps5upload-fpkg",
  "unicode-normalization",
 ]
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
@@ -899,8 +908,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ps5upload-archive"
+version = "13.1.0"
+dependencies = [
+ "anyhow",
+ "crc32fast",
+ "sevenz-rust2",
+ "zip",
+]
+
+[[package]]
 name = "ps5upload-core"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -918,6 +937,7 @@ dependencies = [
  "k256",
  "libc",
  "lzma-rust2 0.25.0",
+ "ps5upload-archive",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -932,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
  "aes",
  "crc32fast",
@@ -978,7 +998,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "12.4.23"
+version = "13.1.0"
 dependencies = [
  "aes",
  "blake3",

@@ -18,7 +18,9 @@
  *   - client/src-tauri/Cargo.toml        (line: `version = "..."` under [package])
  *   - payload/include/config.h           (macro: PS5UPLOAD2_VERSION)
  *   - engine/Cargo.lock,
- *     client/src-tauri/Cargo.lock      (version of each local workspace crate)
+ *     client/src-tauri/Cargo.lock,
+ *     engine/fuzz/Cargo.lock           (version of each local workspace crate; the fuzz
+ *                                         workspace's own 0.0.0 crates keep theirs)
  *   - engine/Cargo.toml                  (line: `version = "..."` under
  *                                         [workspace.package]; all engine
  *                                         crates inherit it via
@@ -148,7 +150,7 @@ function patchRegex(relPath, regex, replacer, extractor) {
 // `source =` line), `ava1-chaos` is still a path dependency into the third_party/ava1 submodule.
 const VENDORED_THIRD_PARTY = new Set(["unrar", "sevenz-rust2", "ava1", "ava1-chaos", "ava1-gen"]);
 
-function patchCargoLock(relPath) {
+function patchCargoLock(relPath, keep = new Set()) {
   const full = path.join(repoRoot, relPath);
   if (!fs.existsSync(full)) return null;
   const raw = fs.readFileSync(full, "utf8");
@@ -158,7 +160,7 @@ function patchCargoLock(relPath) {
     if (!block.startsWith("[[package]]")) return block;
     if (/^source = /m.test(block)) return block; // registry or git crate
     const nameMatch = block.match(/^name = "([^"]+)"/m);
-    if (nameMatch && VENDORED_THIRD_PARTY.has(nameMatch[1])) return block;
+    if (nameMatch && (VENDORED_THIRD_PARTY.has(nameMatch[1]) || keep.has(nameMatch[1]))) return block;
     const m = block.match(/^version = "([^"]+)"/m);
     if (!m || m[1] === targetVersion) return block;
     stale++;
@@ -241,6 +243,9 @@ const results = [
   ),
   patchCargoLock("engine/Cargo.lock"),
   patchCargoLock("client/src-tauri/Cargo.lock"),
+  // The fuzz targets' own workspace pins the engine crates it fuzzes by path; it fell eight months
+  // behind once (cargo +nightly check --locked failed). Its own crates stay at 0.0.0.
+  patchCargoLock("engine/fuzz/Cargo.lock", new Set(["ps5upload-fuzz", "ps5upload-fuzz-seedgen"])),
   patchPlayContentVersion("apps/play/sce_sys/param.json"),
 ].filter(Boolean);
 
