@@ -17,6 +17,7 @@
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
   <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.10_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
   <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2" /></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
 </p>
 
 <p align="center">
