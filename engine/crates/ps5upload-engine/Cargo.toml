@@ -115,7 +115,7 @@ ctr = "0.10"
 hmac = "0.13"
 sha1 = "0.11"
 # The router's port for those guests (join_net/nat.rs): UPnP-IGD, then NAT-PMP/PCP.
-igd-next = { version = "0.17.1", default-features = false, features = ["aio_tokio"] }
+igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 crab_nat = { version = "0.8.1", default-features = false }
 
 # The Collection's "Move to Trash": the OS trash on macOS, Windows and Linux desktops.
