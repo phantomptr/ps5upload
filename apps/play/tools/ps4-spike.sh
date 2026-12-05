@@ -35,7 +35,7 @@ if [[ $stage == pkg ]]; then
     cp "$tc/samples/graphics/sce_sys/about/right.sprx" "$pk/sce_sys/about/"
     cp "$tc/samples/graphics/sce_module/"*.prx "$pk/sce_module/"
     cp "$assets/icon0.png" "$pk/sce_sys/"
-    cp "$assets/font.bin" "$assets/ui-bg.rgba" "$assets/logo.rgba" "$pk/assets/"
+    cp "$assets/font.bin" "$assets/ui-bg.rgba" "$assets/logo.rgba" "$assets/music.pcm" "$pk/assets/"
     cp "$assets/i18n/"*.bin "$pk/assets/i18n/"
     cp "$root/../../client/src/data/supporters.json" "$pk/assets/"
     cd "$pk"
@@ -162,7 +162,7 @@ fi
 "$ld" -m elf_x86_64 -pie --script "$tc/link.x" --eh-frame-hdr --gc-sections -o "$out/play.elf" \
     "$tc/lib/crt1.o" "${objs[@]}" "$out/libopus.a" "$out/libbearssl.a" -L"$tc/lib" \
     -lc++ -lc++abi -lc -lkernel -lSceNet -lSceSysmodule -lSceUserService -lSceSystemService \
-    -lSceVideoOut -lScePad \
+    -lSceVideoOut -lScePad -lSceVideodec2 -lSceAudioOut \
     >"$out/logs/link.log" 2>&1
 rc=$?
 cat "$out/logs/link.log"

@@ -68,8 +68,9 @@ pkg:
 
 test: unit e2e
 
-unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc
+unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc $(T)/test_ps4
 	$(T)/test_core
+	$(T)/test_ps4
 	$(T)/test_route
 	$(T)/test_rooms
 	$(T)/rtc-loop && $(T)/rtc-loop 2
@@ -116,6 +117,11 @@ $(T)/test_rtc: tests/test_rtc.cpp src/net/rtc.cpp src/net/rtc.hpp src/net/net.cp
 $(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
 	@mkdir -p $(T)
 	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
+
+# The PS4 port's picture conversion (docs/PS4_SPIKE.md): plain C++, tested here.
+$(T)/test_ps4: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp
+	@mkdir -p $(T)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp
 
 # The way to the engine (src/net/route.cpp): tiers, meters, switch rules, the backups' budget.
 $(T)/test_route: tests/test_route.cpp src/net/route.cpp src/net/route.hpp
