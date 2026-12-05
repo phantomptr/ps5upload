@@ -51,6 +51,13 @@ pub struct BuildRequest {
     pub firmware: Option<String>,
     /// PlayGo chunks (1 through 255). `PS5UPLOAD_FPKG_CHUNKS` overrides the default.
     pub playgo_chunks: u16,
+    /// Build for the console's own AMPR and PlayGo instead of APR Emu's: leave out
+    /// `fakelib/libSceAmpr.sprx` (APR Emu's library), `fakelib/libScePlayGo.sprx` (a backport's
+    /// PlayGo stub) and `ampr_emu.index`, as Publishing Tools' packages leave them out. Whatever
+    /// loads `fakelib` (ShadowMount+, or the PS5Upload helper for installed packages) would put
+    /// those in place of the console's own AMPR and PlayGo. Off by default, which keeps them for
+    /// backports that need the emulator; `PS5UPLOAD_FPKG_NATIVE_AMPR=1` turns it on.
+    pub native_ampr: bool,
     /// Lay the inner image out as Sony's packages are, block by block, Kraken-compressed (see
     /// [`crate::kraken_image`]). On by default: retail games have played from it on a FW 5.10
     /// console (Spider-Man 2 stored, Minecraft compressed). `PS5UPLOAD_FPKG_KRAKEN_STORE=1`
@@ -105,6 +112,10 @@ impl BuildRequest {
             image_mode: image_mode_from_env(),
             firmware: firmware_from_env(),
             playgo_chunks: chunks_from_env(),
+            native_ampr: matches!(
+                std::env::var("PS5UPLOAD_FPKG_NATIVE_AMPR").as_deref(),
+                Ok("1") | Ok("true")
+            ),
             kraken: !matches!(
                 std::env::var("PS5UPLOAD_FPKG_KRAKEN").as_deref(),
                 Ok("0") | Ok("false")
@@ -366,6 +377,18 @@ fn build_mode(
         }
         None => true,
     });
+    if request.native_ampr {
+        files.retain(|f| match sdk_rules::apr_emu_only(&f.path) {
+            Some(why) => {
+                progress(&format!(
+                    "leaving out {} ({why}; native AMPR build)",
+                    f.path
+                ));
+                false
+            }
+            None => true,
+        });
+    }
     if files.len() != before {
         progress(&format!(
             "left out {} generated or stale file(s)",
@@ -658,6 +681,13 @@ fn build_mode(
         .iter()
         .any(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX));
     if let Some(packs) = source::packed_kind(tree.as_mut())? {
+        if request.native_ampr {
+            return format_err(format!(
+                "{} holds {packs} packs, which only APR Emu reads, so it can't be built for the \
+                 console's own AMPR: unpack the packs first",
+                tree.describe()
+            ));
+        }
         let at = files
             .iter()
             .find(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX))
@@ -681,6 +711,14 @@ fn build_mode(
         progress(&format!(
             "keeping the {packs}-packed game's {AMPR_INDEX}: it has to match the packs"
         ));
+    } else if request.native_ampr {
+        // The console's own AMPR reads the files themselves; APR Emu's index has no reader.
+        if dump_index {
+            files.retain(|f| !f.path.eq_ignore_ascii_case(AMPR_INDEX));
+            progress(&format!(
+                "leaving out {AMPR_INDEX} (APR Emu's index; native AMPR build)"
+            ));
+        }
     } else if dump_index || source::imports_ampr(tree.as_mut(), "eboot.bin") {
         files.retain(|f| !f.path.eq_ignore_ascii_case(AMPR_INDEX));
         let mut listed: Vec<(String, u64)> =

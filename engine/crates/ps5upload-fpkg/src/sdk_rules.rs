@@ -13,7 +13,8 @@
 //!   `ext_info.dat`, a stale sidecar of the original package that working builds leave out. The same goes for
 //!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
 //!   strips: in a backported game they are APR Emu's file index and emulation library, and
-//!   the title needs them to run on older firmware.
+//!   the title needs them to run on older firmware. A native AMPR build
+//!   (`BuildRequest::native_ampr`) leaves them out as the kit does ([`apr_emu_only`]).
 //! - **Size class.** `attributePub` declares which large-package level a title needs, and
 //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
 //!   unpacked size with a safety allowance, exactly as the kit chooses it.
@@ -88,6 +89,17 @@ pub fn excluded(path: &str) -> Option<&'static str> {
         return Some("decryption sidecar from an extraction");
     }
     None
+}
+
+/// Why `path` stays out of a native AMPR build (see `BuildRequest::native_ampr`): APR Emu's
+/// AMPR library and a backport's PlayGo stub, which the sdk-fpkg279 kit strips. Loaded from
+/// `fakelib`, either would stand in for the console's own AMPR or PlayGo.
+pub fn apr_emu_only(path: &str) -> Option<&'static str> {
+    match path.to_ascii_lowercase().as_str() {
+        "fakelib/libsceampr.sprx" => Some("APR Emu's AMPR library"),
+        "fakelib/libsceplaygo.sprx" => Some("a backport's PlayGo stub"),
+        _ => None,
+    }
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -223,6 +235,15 @@ pub fn size_class_rewrite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_ampr_build_leaves_the_emulator_out() {
+        assert!(apr_emu_only("fakelib/libSceAmpr.sprx").is_some());
+        assert!(apr_emu_only("FakeLib/LibScePlayGo.sprx").is_some());
+        assert!(apr_emu_only("fakelib/libSceAgc.sprx").is_none());
+        assert!(apr_emu_only("ampr_emu.index").is_none());
+        assert!(apr_emu_only("data/fakelib/libSceAmpr.sprx").is_none());
+    }
 
     #[test]
     fn leftovers_are_excluded_and_game_files_are_kept() {
