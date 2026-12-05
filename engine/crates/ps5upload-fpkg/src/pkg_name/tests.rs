@@ -132,18 +132,18 @@ fn ps5_files(path: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The package's manifest (`pfsimage.xml` in the ZIP that ends it), whose CRC in that ZIP
-/// must be right.
-fn manifest(path: &Path) -> String {
+/// must be right. `None` when the package carries none: ours don't, as Publishing
+/// Tools' don't; other builders' still do, and the rename keeps theirs in step.
+fn manifest(path: &Path) -> Option<String> {
     let mut file = PkgFile::open(path).unwrap();
     let zip = si::read(&mut file).unwrap().unwrap();
     let m = zip
         .members
         .iter()
-        .find(|m| m.name.ends_with("pfsimage.xml"))
-        .expect("our packages carry a manifest");
+        .find(|m| m.name.ends_with("pfsimage.xml"))?;
     let xml = file.read_at(m.offset, m.size as usize).unwrap();
     assert_eq!(crc32fast::hash(&xml), m.crc, "the ZIP's own CRC of it");
-    String::from_utf8(xml).unwrap()
+    Some(String::from_utf8(xml).unwrap())
 }
 
 fn full_verify(path: &Path) -> crate::verify::Report {
@@ -212,13 +212,14 @@ fn a_ps5_package_gets_a_shorter_name_in_place() {
     // The game's files, the image's own param.json among them, are the ones packaged.
     assert_eq!(ps5_files(&pkg), files);
 
-    // The manifest in the ZIP that ends the package says the same.
-    let xml = manifest(&pkg);
-    assert!(
-        xml.contains("<titleName>Rise of the Example</titleName>"),
-        "{xml}"
-    );
-    assert!(!xml.contains(MARKED));
+    // The manifest in the ZIP that ends the package, when it carries one, says the same.
+    if let Some(xml) = manifest(&pkg) {
+        assert!(
+            xml.contains("<titleName>Rise of the Example</titleName>"),
+            "{xml}"
+        );
+        assert!(!xml.contains(MARKED));
+    }
 }
 
 #[test]
@@ -240,12 +241,14 @@ fn a_ps5_package_gets_a_longer_name_in_every_language() {
     let report = full_verify(&pkg);
     assert!(report.ok(), "{report}");
     assert_eq!(ps5_files(&pkg), files);
-    assert!(
-        manifest(&pkg).contains(
-            "<titleName>Rise of the Example: &quot;Final&quot; &amp; &lt;Best&gt; ゲーム</titleName>"
-        ),
-        "the manifest's name grew with it"
-    );
+    if let Some(xml) = manifest(&pkg) {
+        assert!(
+            xml.contains(
+                "<titleName>Rise of the Example: &quot;Final&quot; &amp; &lt;Best&gt; ゲーム</titleName>"
+            ),
+            "the manifest's name grew with it"
+        );
+    }
 
     // A second rename of the renamed package, back to a short name.
     let again = super::plan(&pkg, "Example", true).unwrap();

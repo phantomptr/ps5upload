@@ -14,7 +14,6 @@ use crate::inner;
 use crate::naps;
 use crate::outer_write;
 use crate::package_limit;
-use crate::pfsimage;
 use crate::plan::{self, Plan};
 use crate::sdk_rules;
 use crate::self_repair;
@@ -1017,39 +1016,20 @@ fn build_mode(
                 },
             )?;
             let meta_300 = si_write::naps_meta_300(&pg);
-            let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;
-            let sb_at = outer.superblock_block as usize * BLOCK as usize;
-            let manifest = pfsimage::build(&pfsimage::ManifestParams {
-                facts: &cnt.facts,
-                content_id: &content_id,
-                content_type: cnt_write::content_class(&param_json, plan.has_eboot()).0,
-                param_json: &param_json,
-                content_version,
-                cnt_offset,
-                si_offset: cnt_offset + cnt.facts.container_size,
-                outer_size,
-                inner_size,
-                seed,
-                game_digest,
-                icv: outer_write::superblock_icv(&outer.image[sb_at..sb_at + BLOCK as usize]),
-                playgo: &playgo,
-                outer: &outer_layout,
-                naps_len: naps.len() as u64,
-                plan: &plan,
-            });
             let members = vec![
                 ("common/etc/naps_meta_18.dat".to_string(), meta_18),
                 ("common/etc/naps_meta_300.dat".to_string(), meta_300.clone()),
                 ("common/etc/naps_meta_301.dat".to_string(), meta_300.clone()),
                 ("common/etc/naps_meta_302.dat".to_string(), meta_300.clone()),
                 ("common/etc/naps_meta_308.dat".to_string(), meta_300),
-                ("common/etc/pfsimage.xml".to_string(), manifest),
                 (
                     "common/etc/playgo-chunk.dat".to_string(),
                     playgo.chunk_dat.clone(),
                 ),
                 (format!("config/{content_id}/playgo-chunk.crc"), crc),
             ];
+            let mut members = members;
+            members.extend(si_write::scenario_member(&content_id, &extras));
             let si = si_write::zip(&members, time);
 
             progress("writing the package");

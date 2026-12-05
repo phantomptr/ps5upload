@@ -550,6 +550,22 @@ pub fn encrypt_meta_18(blob: &mut [u8]) {
     xts.encrypt(keys::NAPS_META_18_TWEAK_SECTOR, blob);
 }
 
+/// The SI member Publishing Tools 2.79 adds after the CRC table:
+/// `config/<content id>/playgo-scenario.json`, the container's scenario entry byte for byte (It
+/// Takes Two's is). `None` when the container carries none.
+pub fn scenario_member(
+    content_id: &str,
+    extras: &[crate::cnt_write::ExtraEntry],
+) -> Option<(String, Vec<u8>)> {
+    let scenario = extras
+        .iter()
+        .find(|e| e.id == crate::cnt::ids::PLAYGO_SCENARIO_JSON)?;
+    Some((
+        format!("config/{content_id}/playgo-scenario.json"),
+        scenario.data.clone(),
+    ))
+}
+
 /// A STORED ZIP over the given members, in order, with a fixed DOS timestamp.
 pub fn zip(members: &[(String, Vec<u8>)], time: (i64, u32)) -> Vec<u8> {
     let (date, clock) = dos_time(time.0);

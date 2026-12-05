@@ -19,7 +19,6 @@ use crate::fih_write::{self, FihParams};
 use crate::inner::{BlockSource, RangeRead};
 use crate::naps;
 use crate::outer_write::{self, layout};
-use crate::pfsimage;
 use crate::plan::Plan;
 use crate::si_write;
 use crate::xts::{Xts, SIGNED_SECTOR_FLAG};
@@ -321,7 +320,6 @@ pub fn write_package(
     // ── the outer metadata ───────────────────────────────────────────────────────────
     (progress.phase)("writing the layout");
     let mut game_digest = [0u8; 32];
-    let mut superblock = Vec::new();
     for (index, digest, mut plaintext) in outer_write::metadata_blocks(
         &lay,
         inner_blocks,
@@ -344,7 +342,6 @@ pub fn write_package(
         digests[index as usize] = digest;
         if index == lay.superblock_block {
             game_digest = digest;
-            superblock = plaintext.clone();
         }
         crcs[1 + index as usize] = crc32c(&plaintext);
         out.seek(SeekFrom::Start(BLOCK + index * BLOCK))?;
@@ -478,31 +475,12 @@ pub fn write_package(
         None => si_write::naps_meta_18(inner_size, plan.data_end, &inputs)?,
     };
     let meta_300 = si_write::naps_meta_300(&pg);
-    let manifest = pfsimage::build(&pfsimage::ManifestParams {
-        facts: &cnt.facts,
-        content_id: request.content_id,
-        content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
-        param_json: &request.param_json,
-        content_version: request.content_version,
-        cnt_offset,
-        si_offset: cnt_offset + cnt.facts.container_size,
-        outer_size,
-        inner_size,
-        seed: request.seed,
-        game_digest,
-        icv: outer_write::superblock_icv(&superblock),
-        playgo: &playgo,
-        outer: &lay,
-        naps_len: naps.len() as u64,
-        plan,
-    });
     let members = vec![
         ("common/etc/naps_meta_18.dat".to_string(), meta_18),
         ("common/etc/naps_meta_300.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_301.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_302.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_308.dat".to_string(), meta_300),
-        ("common/etc/pfsimage.xml".to_string(), manifest),
         (
             "common/etc/playgo-chunk.dat".to_string(),
             playgo.chunk_dat.clone(),
@@ -512,6 +490,11 @@ pub fn write_package(
             crc_table,
         ),
     ];
+    let mut members = members;
+    members.extend(si_write::scenario_member(
+        request.content_id,
+        &request.extras,
+    ));
     let si = si_write::zip(&members, request.time);
     out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
     out.write_all(&si)?;
