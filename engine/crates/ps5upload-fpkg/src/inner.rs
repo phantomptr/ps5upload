@@ -418,7 +418,7 @@ fn metadata_region(plan: &Plan, build_time: (i64, u32)) -> Result<Vec<u8>> {
                 flags: f.inode_flags(),
                 size: f.size,
                 logical_offset: f.logical_offset,
-                db1: f.afid as i32,
+                db1: f.disk_afid as i32,
                 db2: f.parent_inode as i32,
                 db3: f.dirent_offset,
             },

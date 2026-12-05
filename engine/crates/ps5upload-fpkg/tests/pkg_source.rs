@@ -90,6 +90,9 @@ fn request(src: &Path, out: &Path) -> BuildRequest {
     r.metadata_codec = MetaCodec::Stored;
     r.image_mode = ImageMode::PlaintextNoAuth;
     r.firmware = None;
+    // One chunk, the single-chunk shape: these read the folder back file for file, and
+    // the patch test walks every block (the PlayGo placeholders have their own test).
+    r.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     r
 }
 
