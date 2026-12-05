@@ -1015,7 +1015,7 @@ pub fn describe(blob: &[u8]) -> Result<Vec<DescribedBlock>> {
 /// does not need to walk them but the console's APR metadata build (`validate_bind`) enforces:
 /// every 16th record (index 16k) is an anchor, the terminator and the sentinel after it
 /// included. Two anchors never follow each other, so no anchor may sit at 16k+15. The
-/// terminator is an anchor, so it may open a window: Publishing Tools 2.79 put it on record
+/// terminator is an anchor, so it may open a window: retail packages put it on record
 /// 0x340 of a small build (a synthetic game, 834 records); [`layout`] still keeps it off a
 /// window's first record, which no console test has covered yet.
 ///
@@ -1071,7 +1071,7 @@ pub fn check_windows(blob: &[u8]) -> Result<()> {
 }
 
 /// Check everything the console's APR metadata build reads of a descriptor against
-/// the rules Publishing Tools 2.79's packages keep (It Takes Two, Uncharted and 47 synthetic
+/// the rules retail packages keep (It Takes Two, Uncharted and 47 synthetic
 /// builds of edge geometries, all passing), beyond what [`describe`] needs to walk it. The
 /// console refused ours twice with `validate_bind` errors in the records (section 0x9), the
 /// ublock index (0xa) and the boundary table (0xb); this is the read-back that fails a build
@@ -1646,7 +1646,7 @@ mod tests {
         // Uncharted: the terminator at 15, the sentinel at 16.
         let e = check_windows(&records_only(&ending(14))).unwrap_err();
         assert!(e.to_string().contains("the sentinel"), "{e}");
-        // The terminator opening a window, as Publishing Tools 2.79 leaves it in some builds.
+        // The terminator opening a window, as some retail packages have it.
         check_windows(&records_only(&ending(15))).unwrap();
         // It Takes Two: a jump's anchor at 15, a block at 16.
         let mut itt = ending(20);

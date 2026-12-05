@@ -357,29 +357,40 @@ fn build_mode(
     if files.is_empty() {
         return format_err(format!("{} has no files", tree.describe()));
     }
-    // Leftovers of an earlier build stay out of this one (see `sdk_rules`).
-    // Empty folders too, so an Unreal `Saved` tree leaves no directories behind.
+    // Leftovers of an earlier build stay out of this one (see `sdk_rules`). In an Unreal game,
+    // what a run left in its `Saved` folders stays out too, empty folders included.
+    let unreal = sdk_rules::is_unreal_game(files.iter().map(|f| f.path.as_str()));
     let empty_dirs: Vec<String> = tree
         .empty_dirs()
         .iter()
         .filter(|d| {
-            let out = sdk_rules::unreal_saved(d);
-            if out {
-                progress(&format!(
-                    "leaving out {d}/ (Unreal Saved folder left by a run)"
-                ));
+            let why = if unreal {
+                sdk_rules::unreal_saved(d)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                progress(&format!("leaving out {d}/ ({why})"));
             }
-            !out
+            why.is_none()
         })
         .cloned()
         .collect();
     let before = files.len();
-    files.retain(|f| match sdk_rules::excluded(&f.path) {
-        Some(why) => {
-            progress(&format!("leaving out {} ({why})", f.path));
-            false
+    files.retain(|f| {
+        match sdk_rules::excluded(&f.path).or_else(|| {
+            if unreal {
+                sdk_rules::unreal_saved(&f.path)
+            } else {
+                None
+            }
+        }) {
+            Some(why) => {
+                progress(&format!("leaving out {} ({why})", f.path));
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     if files.len() != before {
         progress(&format!(

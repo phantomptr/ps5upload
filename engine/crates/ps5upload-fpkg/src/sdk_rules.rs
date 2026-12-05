@@ -91,17 +91,45 @@ pub fn excluded(path: &str) -> Option<&'static str> {
     if parts[0] == "sce_sys" && lower.ends_with(".auth_info") {
         return Some("decryption sidecar from an extraction");
     }
-    // An Unreal `Saved` folder (`Engine/Saved/`, `<Project>/Saved/`) is what a run left
-    // behind. The sdk-fpkg279 kit leaves the whole tree out ("hard splash lock" in Stellar
-    // Blade); It Takes Two hung at its title with only these empty folders in the package and
-    // started once a Publishing Tools build left them out.
-    if unreal_saved(path) {
+    None
+}
+
+/// Whether the source is an Unreal Engine game: it has `<Project>/Content/Paks/*.pak`
+/// (or `.utoc` / `.ucas`). Only then are its `Saved` folders a run's leftovers.
+pub fn is_unreal_game<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    paths.into_iter().any(|path| {
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        parts.len() == 4
+            && parts[1].eq_ignore_ascii_case("content")
+            && parts[2].eq_ignore_ascii_case("paks")
+            && parts[3].rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(ext.to_ascii_lowercase().as_str(), "pak" | "utoc" | "ucas")
+            })
+    })
+}
+
+/// Why `path` (source-relative, `/`-separated, a file or a directory) of an Unreal Engine game
+/// (see [`is_unreal_game`]) stays out: it is in a `Saved` folder one level below the root
+/// (`Engine/Saved/...`, `<Project>/Saved/...`), which is what running the game from a writable
+/// folder leaves behind (config, logs, crash reports). Packaged, the game reads that stale state
+/// from a read-only mount; It Takes Two hung at its title screen with only these empty folders
+/// in its package. Unreal never puts game content in `Saved`. A game that isn't Unreal keeps
+/// every folder of that name.
+pub fn unreal_saved(path: &str) -> Option<&'static str> {
+    let mut parts = path.trim_matches('/').split('/');
+    let (Some(top), Some(second)) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    if !top.is_empty()
+        && !top.eq_ignore_ascii_case("sce_sys")
+        && second.eq_ignore_ascii_case("saved")
+    {
         return Some("Unreal Saved folder left by a run");
     }
-    // Unreal Engine writes `<dir>/Saved/Config/<platform>/*.ini` while the game runs
-    // from a writable folder; a dump carries them. sdk-fpkg279 leaves `*/saved/config/*/*.ini`
-    // out ("runtime artifacts"): packaged, the game reads that stale state from a read-only
-    // mount.
+    // Deeper down (a plugin's own `Saved`), only the runtime config a run writes:
+    // `<dir>/Saved/Config/<platform>/*.ini`.
+    let lower = path.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.trim_matches('/').split('/').collect();
     if lower.ends_with(".ini") {
         if let Some(at) = parts.iter().position(|p| *p == "saved") {
             if at >= 1 && parts.get(at + 1) == Some(&"config") && parts.len() >= at + 4 {
@@ -110,16 +138,6 @@ pub fn excluded(path: &str) -> Option<&'static str> {
         }
     }
     None
-}
-
-/// Whether `path` (source-relative, `/`-separated, a file or a directory) is inside an
-/// Unreal `Saved` folder one level below the root: `Engine/Saved/...`, `<Project>/Saved/...`.
-pub fn unreal_saved(path: &str) -> bool {
-    let mut parts = path.trim_matches('/').split('/');
-    let (Some(top), Some(second)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    !top.is_empty() && !top.eq_ignore_ascii_case("sce_sys") && second.eq_ignore_ascii_case("saved")
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -263,36 +281,36 @@ mod tests {
             "Nuts/Saved/Logs/x.log",
             "game/saved",
             "nuts/saved/",
+            "engine/saved/config/ps5/manifest.ini",
+            "Engine/Saved/Config/PS5/Engine.ini",
+            "nuts/plugins/x/saved/config/ps5/a.ini",
         ] {
-            assert!(unreal_saved(p), "{p}");
+            assert!(unreal_saved(p).is_some(), "{p}");
         }
         for p in [
             "saved/x.bin",
             "nuts/content/saved/x.uasset",
             "sce_sys/saved/x",
             "nuts/savedgames/x",
+            "engine/config/basegame.ini",
+            "nuts/plugins/x/saved/data.bin",
         ] {
-            assert!(!unreal_saved(p), "{p}");
+            assert!(unreal_saved(p).is_none(), "{p}");
         }
-        assert!(excluded("nuts/saved/config/crashreportclient/a/b.ini").is_some());
+        // Not a general rule: a game that isn't Unreal keeps its `Saved` folders.
+        assert!(excluded("data/Saved/defaults.bin").is_none());
+        assert!(excluded("nuts/saved/config/ps5/engine.ini").is_none());
     }
 
     #[test]
-    fn unreal_runtime_config_is_excluded() {
-        for p in [
-            "engine/saved/config/ps5/manifest.ini",
-            "Engine/Saved/Config/PS5/Engine.ini",
-            "nuts/saved/config/crashreportclient/ue4cc-ps5-0004/crashreportclient.ini",
-        ] {
-            assert!(excluded(p).is_some(), "{p}");
-        }
-        for p in [
-            "engine/config/basegame.ini",
-            "game/content/config/readme.txt",
-            "saved/config/ps5/x.ini",
-        ] {
-            assert!(excluded(p).is_none(), "{p}");
-        }
+    fn only_an_unreal_game_is_unreal() {
+        assert!(is_unreal_game([
+            "eboot.bin",
+            "Nuts/Content/Paks/pakchunk0-ps5.pak"
+        ]));
+        assert!(is_unreal_game(["Game/content/paks/global.utoc"]));
+        assert!(!is_unreal_game(["eboot.bin", "data/Saved/defaults.bin"]));
+        assert!(!is_unreal_game(["Nuts/Content/Paks/sub/x.pak", "x.pak"]));
     }
 
     #[test]
