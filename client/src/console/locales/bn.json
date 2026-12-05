@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "SDK সংস্করণ",
   "cw_lib_info_source": "কোথায় পাওয়া গেছে",
   "cw_lib_install": "ইনস্টল করুন",
+  "cw_lib_install_all_dlc": "সব DLC ইনস্টল করুন ({n})",
   "cw_lib_install_game_update": "গেম + আপডেট ইনস্টল",
   "cw_lib_install_update": "আপডেট ইনস্টল",
   "cw_lib_installed": "ইনস্টল করা",

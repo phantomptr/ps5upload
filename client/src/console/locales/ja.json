@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "ビルド SDK",
   "cw_lib_info_source": "見つかった場所",
   "cw_lib_install": "インストール",
+  "cw_lib_install_all_dlc": "DLC をすべてインストール ({n})",
   "cw_lib_install_game_update": "ゲーム + アップデートをインストール",
   "cw_lib_install_update": "アップデートをインストール",
   "cw_lib_installed": "インストール済み",

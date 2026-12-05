@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "建置 SDK",
   "cw_lib_info_source": "所在位置",
   "cw_lib_install": "安裝",
+  "cw_lib_install_all_dlc": "安裝全部 DLC（{n}）",
   "cw_lib_install_game_update": "安裝遊戲 + 更新",
   "cw_lib_install_update": "安裝更新",
   "cw_lib_installed": "已安裝",

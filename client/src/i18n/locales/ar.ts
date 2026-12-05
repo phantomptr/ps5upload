@@ -6003,6 +6003,7 @@ c2c_test_deep_bad: "لم يصل الإرسال التجريبي بحجم 4 KiB: 
 "cw_lib_fake": "حزمة fake",
 "cw_lib_info_fw": "يتطلب برنامج النظام",
 "cw_lib_info_source": "وُجد في",
+"cw_lib_install_all_dlc": "تثبيت كل المحتوى الإضافي ({n})",
 "cw_lib_install": "تثبيت",
 "cw_lib_install_game_update": "تثبيت اللعبة + التحديث",
 "cw_lib_install_update": "تثبيت التحديث",

@@ -266,6 +266,31 @@ describe("Games grid view (#1073)", () => {
     expect(both).toContain(t("cw_lib_install_game_update"));
     expect(both).not.toContain('data-action="lib-open-installed"');
   });
+
+  it("offers Install all DLC when a game has two add-ons or more, one copy each (#1096)", () => {
+    const dlcScans = new Map<string, LibScan | null>([
+      [
+        "nas00001",
+        scan([
+          item({ path: "BS/base.pkg", name: "base.pkg", title: "Beat", title_id: "PPSA07777", version: "01.000.000" }),
+          item({ path: "BS/d1.pkg", name: "d1.pkg", title: "Beat", title_id: "PPSA07777", content_id: "UP0001-PPSA07777_00-PACK000000000001", type: "dlc" }),
+          item({ path: "BS/d1b.pkg", name: "d1b.pkg", title: "Beat", title_id: "PPSA07777", content_id: "UP0001-PPSA07777_00-PACK000000000001", type: "dlc" }),
+          item({ path: "BS/d2.pkg", name: "d2.pkg", title: "Beat", title_id: "PPSA07777", content_id: "UP0001-PPSA07777_00-PACK000000000002", type: "dlc" }),
+          item({ path: "OS/base.pkg", name: "base.pkg", title: "One", title_id: "PPSA06666", version: "01.000.000" }),
+          item({ path: "OS/d.pkg", name: "d.pkg", title: "One", title_id: "PPSA06666", content_id: "UP0001-PPSA06666_00-PACK000000000001", type: "dlc" }),
+        ]),
+      ],
+    ]);
+    const groups = groupEntries(entriesOf(SOURCES, dlcScans));
+    const open = (id: string) =>
+      renderToStaticMarkup(
+        <LibraryView {...base({ scans: dlcScans, open: groups.find((g) => g.titleId === id)!.key })} />,
+      );
+    const two = open("PPSA07777");
+    expect(two).toContain('data-action="lib-install-all-dlc"');
+    expect(two).toContain(t("cw_lib_install_all_dlc", { n: 2 }));
+    expect(open("PPSA06666")).not.toContain('data-action="lib-install-all-dlc"');
+  });
 });
 
 describe("a newer full copy over the installed game (#1073)", () => {

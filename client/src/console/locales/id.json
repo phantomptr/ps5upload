@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "Dibuat dengan SDK",
   "cw_lib_info_source": "Ditemukan di",
   "cw_lib_install": "Pasang",
+  "cw_lib_install_all_dlc": "Pasang semua DLC ({n})",
   "cw_lib_install_game_update": "Pasang game + pembaruan",
   "cw_lib_install_update": "Pasang pembaruan",
   "cw_lib_installed": "Terpasang",

@@ -22,6 +22,7 @@ import {
   compareVersions,
   copiesOf,
   entriesIn,
+  dlcToInstall,
   gameSize,
   groupEntries,
   newestUpdate,
@@ -460,6 +461,13 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [refused, setRefused] = useState<string | null>(null);
   const [care, setCare] = useState<CareAsk | null>(null);
   const sizeOf = useMemo(() => sizeOfIn(p.sizes), [p.sizes]);
+  // Every add-on package not queued yet, one copy each (#1096): one press for a game with many.
+  const allDlc = useMemo(() => {
+    return dlcToInstall(g.parts, (e) => {
+      const item = itemFor(p.queue, e.key);
+      return item != null && unfinished(item);
+    });
+  }, [g.parts, p.queue]);
   // Unmount stays on screen until the volumes are read again: a second press must not send it twice.
   const unmounting = useRef(new Set<string>());
   const onCare = (a: ReturnType<typeof careActions>[number], e: Entry, mounted: string | null) => {
@@ -603,6 +611,20 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
         <span>{t("cw_lib_parts", { n: g.parts.length })}</span>
       </h3>
       {p.onRemoved ? <DuplicatesBox g={g} sizeOf={sizeOf} bound={p.bound ?? null} onRemoved={p.onRemoved} /> : null}
+      {allDlc.length > 1 ? (
+        <div className="cw-libview-actions">
+          <button
+            type="button"
+            className="cw-focusable cw-button"
+            data-action="lib-install-all-dlc"
+            disabled={p.task !== null}
+            onClick={() => ask({ entries: allDlc })}
+          >
+            <Download aria-hidden />
+            <span>{t("cw_lib_install_all_dlc", { n: allDlc.length })}</span>
+          </button>
+        </div>
+      ) : null}
       <ul className="cw-libparts">
         {g.parts.map((part, i) => (
           <PartRow key={part.entry.key} g={g} part={part} first={i === 0 && !plan.length} p={p} onCopyPick={setPick} onAskInstall={ask} onCare={onCare} />

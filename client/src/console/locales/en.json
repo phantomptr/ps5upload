@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "Built with SDK",
   "cw_lib_info_source": "Found on",
   "cw_lib_install": "Install",
+  "cw_lib_install_all_dlc": "Install all DLC ({n})",
   "cw_lib_install_game_update": "Install game + update",
   "cw_lib_install_update": "Install update",
   "cw_lib_installed": "Installed",

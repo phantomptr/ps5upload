@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "빌드 SDK",
   "cw_lib_info_source": "찾은 곳",
   "cw_lib_install": "설치",
+  "cw_lib_install_all_dlc": "DLC 모두 설치 ({n})",
   "cw_lib_install_game_update": "게임 + 업데이트 설치",
   "cw_lib_install_update": "업데이트 설치",
   "cw_lib_installed": "설치됨",

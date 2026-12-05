@@ -424,3 +424,20 @@ export function platformOf(g: Pick<GameGroup, "platform" | "titleId">): "ps4" | 
 export function filterPlatform(list: GameGroup[], platform: PlatformFilter): GameGroup[] {
   return platform === "all" ? list : list.filter((g) => platformOf(g) === platform);
 }
+
+/** The game's DLC packages for "Install all DLC" (#1096): every .pkg add-on, one copy per add-on
+ *  (by content id; the highest version when there are several), leaving out the ones `skip` says
+ *  are queued or installing already. In the order the parts list shows them. */
+export function dlcToInstall(parts: readonly Part[], skip: (e: Entry) => boolean): Entry[] {
+  const best = new Map<string, Entry>();
+  for (const part of parts) {
+    const e = part.entry;
+    if (part.role !== "dlc" || e.kind !== "pkg" || skip(e)) continue;
+    const id = e.content_id || e.key;
+    const had = best.get(id);
+    if (!had || compareVersions(e.version, had.version) > 0) best.set(id, e);
+  }
+  const keep = new Set(best.values());
+  return parts.map((p) => p.entry).filter((e) => keep.has(e));
+}
+

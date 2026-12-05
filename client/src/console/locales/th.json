@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "สร้างด้วย SDK",
   "cw_lib_info_source": "พบที่",
   "cw_lib_install": "ติดตั้ง",
+  "cw_lib_install_all_dlc": "ติดตั้ง DLC ทั้งหมด ({n})",
   "cw_lib_install_game_update": "ติดตั้งเกม + อัปเดต",
   "cw_lib_install_update": "ติดตั้งอัปเดต",
   "cw_lib_installed": "ติดตั้งแล้ว",

@@ -1089,6 +1089,7 @@
   "cw_lib_info_sdk": "Xây dựng với SDK",
   "cw_lib_info_source": "Tìm thấy ở",
   "cw_lib_install": "Cài đặt",
+  "cw_lib_install_all_dlc": "Cài tất cả DLC ({n})",
   "cw_lib_install_game_update": "Cài game + bản cập nhật",
   "cw_lib_install_update": "Cài bản cập nhật",
   "cw_lib_installed": "Đã cài",
