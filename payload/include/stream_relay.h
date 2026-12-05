@@ -61,7 +61,7 @@
 #define SRELAY_LANE_PORT 9186
 #define SRELAY_HTTP_PORT 9187
 #define SRELAY_CHUNK (1024u * 1024u)
-#define SRELAY_CACHE_MB_DEFAULT 32u /* the helper's other big buffers (the search index) stop at 32 MiB too */
+#define SRELAY_CACHE_MB_DEFAULT 64u /* 32 until 13.1.6: 64 measured faster on a 2.5G USB adapter (#986); only during a USB install */
 #define SRELAY_CACHE_MB_MIN 16u
 #define SRELAY_CACHE_MB_MAX 64u
 #define SRELAY_READAHEAD_DEFAULT 16u

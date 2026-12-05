@@ -45,7 +45,7 @@ pub const LANE_WAIT: Duration = Duration::from_secs(3);
 pub const LOG_EVERY: Duration = Duration::from_secs(10);
 const ENV_KILL: &str = "PS5UPLOAD_USB_STREAM_INSTALL";
 /// Opt-in tuning of the helper's chunk cache and read-ahead (#986), in MB / chunks. Unset: the
-/// helper's defaults (32 MB, 16). The helper clamps both (cache 16-64 MB, read-ahead at most the
+/// helper's defaults (64 MB since 13.1.6, 16). The helper clamps both (cache 16-64 MB, read-ahead at most the
 /// cache less 8). For measuring a fast adapter: its installer waited for chunks most of the time
 /// while the lanes sat a third idle, with the read-ahead budget full all through.
 const ENV_CACHE_MB: &str = "PS5UPLOAD_USB_RELAY_CACHE_MB";
