@@ -18,7 +18,7 @@ export interface StreamFailFacts {
 export function looksLikeConnectionError(raw: string | null | undefined): boolean {
   if (!raw || !raw.trim()) return true;
   // A translated message cannot be read here: keep the hint as it always was.
-  if (/[^\x00-\x7F]/.test(raw)) return true;
+  if (/[\u0080-\uFFFF]/.test(raw)) return true;
   // The PS5 itself has no network: nothing on this computer to change.
   if (/0x80B21121|not connected to a network/i.test(raw)) return false;
   return /time[ds]? ?out|timeout|connection|connect|reach|network|socket|stalled|refused|reset by peer|unreachable|0x80B2116F/i.test(

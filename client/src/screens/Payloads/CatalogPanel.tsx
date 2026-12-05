@@ -22,6 +22,7 @@ import {
   payloadsLocalInventory,
   payloadsSources,
   payloadsRemoveSource,
+  cheatsStatus,
   processList,
   sendPayloadChecked,
   type PayloadSourceInfo,
@@ -31,7 +32,7 @@ import {
 import { payloadSendRefusalText } from "../../lib/payloadSendRefusal";
 import { Button, ErrorCard, Badge, Input } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { CLASHES, runningClashes } from "./hub/clash";
+import { CHEATS_CLASH, CLASHES, runningClashes } from "./hub/clash";
 import { pmOverview, pmStore } from "../../api/payloadManager";
 import { recordPmStore } from "../../lib/pmUpdates";
 import { consoleAddr, hostOf } from "../../lib/addr";
@@ -288,6 +289,25 @@ export default function CatalogPanel() {
             "payloads_clash_body",
             { name, other: clash.join(", ") },
             `${name} and ${clash.join(", ")} should not run at the same time: ${name} may not start, or the PS5 may stop responding. Restart the PS5 and send only one of them. Send it anyway?`,
+          ),
+          confirmLabel: tr("payloads_clash_send", undefined, "Send anyway"),
+        });
+        if (!ok) return;
+      }
+    }
+    // A payload that patches the running game while PS5Upload's Cheats engine is on: ask first.
+    if (CHEATS_CLASH.has(id)) {
+      const cheatsOn = await cheatsStatus(consoleAddr(host.trim()))
+        .then((s) => s.enabled)
+        .catch(() => false); // no answer: send as before
+      if (cheatsOn) {
+        const name = catalog?.find((p) => p.id === id)?.display_name ?? id;
+        const ok = await confirmStore({
+          title: tr("payloads_cheats_clash_title", undefined, "Cheats is on on this PS5"),
+          message: tr(
+            "payloads_cheats_clash_body",
+            { name },
+            `${name} and PS5Upload's Cheats both change the running game, and together the game may crash. Turn Cheats off before you start a game with ${name}. Send it anyway?`,
           ),
           confirmLabel: tr("payloads_clash_send", undefined, "Send anyway"),
         });

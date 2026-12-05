@@ -32,3 +32,8 @@ export function runningClashes(
   }
   return out;
 }
+
+/** Catalogue payloads that change the running game's code the way PS5Upload's Cheats does: with
+ *  the Cheats engine on, the two can patch the same game and crash it. */
+export const CHEATS_CLASH: ReadonlySet<string> = new Set(["ps5-mvfg"]);
+

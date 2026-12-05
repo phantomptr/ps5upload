@@ -36,3 +36,11 @@ describe("runningClashes", () => {
       for (const b of others) expect(CLASHES[b] ?? []).toContain(a);
   });
 });
+
+describe("payloads that clash with PS5Upload's Cheats", () => {
+  it("ps5-mvfg asks first while Cheats is on", async () => {
+    const { CHEATS_CLASH } = await import("./clash");
+    expect(CHEATS_CLASH.has("ps5-mvfg")).toBe(true);
+    expect(CHEATS_CLASH.has("ftpsrv")).toBe(false);
+  });
+});
