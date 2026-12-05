@@ -677,6 +677,11 @@ fn in_image(
     files.retain(|f| {
         !(f.size > 0 && ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
     });
+    // The build adds the content version as Publishing Tools does.
+    files.push(ps5upload_fpkg::source::SourceFile {
+        path: "sce_sys/pfs-version.dat".to_string(),
+        size: 10,
+    });
     files
 }
 

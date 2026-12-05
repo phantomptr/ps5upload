@@ -31,6 +31,13 @@ const COMPRESSED_META_GAP: u64 = 0x40_0000;
 /// count as two).
 const PFS_VERSION_DAT: &str = "pfs-version.dat";
 
+/// The system files Publishing Tools 2.79 numbers first, in this order.
+const SYSTEM_HEAD: [&str; 3] = [
+    "sce_sys/about/right.sprx",
+    "sce_sys/pfs-version.dat",
+    KEYSTONE,
+];
+
 /// Inner inode numbers 0..=3 are the super-root and its three tables.
 pub const SUPER_ROOT_INODE: u32 = 0;
 pub const INODE_FLT_INODE: u32 = 1;
@@ -522,30 +529,20 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     }
     let first_file_inode = FIRST_DIR_INODE + dirs.len() as u32;
 
-    // afid order: the sce_sys subtree (pre-order) first, then every other directory's
-    // files in pre-order.
-    let sce_sys = dirs_pre
-        .iter()
-        .copied()
-        .find(|&d| dirs[d].path == "sce_sys");
-    let mut afid_order: Vec<usize> = Vec::new();
-    if let Some(sd) = sce_sys {
-        let mut subtree: Vec<usize> = Vec::new();
-        collect_files_pre(&dirs, sd, &mut subtree);
-        afid_order.extend(subtree);
-    }
-    for &d in &dirs_pre {
-        if Some(d) == sce_sys || is_under(&dirs, d, sce_sys) {
-            continue;
-        }
-        afid_order.extend(dirs[d].files.iter().copied());
-    }
-    // The keystone opens the layout whatever the tree order says. Sony's own packages carry it
-    // at logical offset 0, and the reference engine's do too.
-    if let Some(pos) = afid_order.iter().position(|&fi| files[fi].path == KEYSTONE) {
-        let keystone = afid_order.remove(pos);
-        afid_order.insert(0, keystone);
-    }
+    // Afid order as Publishing Tools 2.79 numbers its files (It Takes Two, Uncharted):
+    // the system files it adds itself first — `about/right.sprx`, `pfs-version.dat`, the
+    // keystone — then every other file by path, compared folder by folder and ignoring case
+    // (`bin/shaders/a.json` before `bin.psarc`, `libc.prx` before `libSceFace.prx`).
+    let mut afid_order: Vec<usize> = (0..files.len()).collect();
+    let head = |path: &str| SYSTEM_HEAD.iter().position(|h| *h == path);
+    let key = |fi: usize| -> (usize, Vec<String>) {
+        let path = &files[fi].path;
+        (
+            head(path).unwrap_or(SYSTEM_HEAD.len()),
+            path.split('/').map(|c| c.to_ascii_lowercase()).collect(),
+        )
+    };
+    afid_order.sort_by_cached_key(|&fi| key(fi));
     // PlayGo's chunk placeholders go after the game's own files, in chunk order, so
     // chunk 0 is one stretch of the image and each other chunk its placeholder alone (see
     // `playgo::placeholders`), as in Publishing Tools 2.79's packages.
@@ -851,28 +848,6 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     })
 }
 
-fn is_under(dirs: &[DirNode], mut d: usize, ancestor: Option<usize>) -> bool {
-    let Some(ancestor) = ancestor else {
-        return false;
-    };
-    loop {
-        if d == ancestor {
-            return true;
-        }
-        match dirs[d].parent {
-            Some(p) => d = p,
-            None => return false,
-        }
-    }
-}
-
-fn collect_files_pre(dirs: &[DirNode], from: usize, out: &mut Vec<usize>) {
-    out.extend(dirs[from].files.iter().copied());
-    for &d in &dirs[from].subdirs {
-        collect_files_pre(dirs, d, out);
-    }
-}
-
 fn parent_of(dirs: &[DirNode], path: &str) -> Result<usize> {
     let parent = match path.rsplit_once('/') {
         Some((d, _)) => d,
@@ -952,13 +927,15 @@ mod tests {
         assert_eq!(plan.metadata_blocks, 10);
         assert_eq!(plan.content_inodes, 7);
         assert_eq!(plan.app_file_count, 3);
-        // afid order: sce_sys subtree first, then the uroot files, name-ordinal.
+        // afid order: as Publishing Tools 2.79 numbers them, `about/right.sprx` and the
+        // keystone first, then the uroot files by name (the sample, built by an older tool,
+        // has the keystone first).
         let offsets: Vec<u64> = plan
             .afid_order
             .iter()
             .map(|&fi| plan.files[fi].logical_offset)
             .collect();
-        assert_eq!(offsets, vec![0, 96, 12848, 12858, 27800]);
+        assert_eq!(offsets, vec![0, 12752, 12848, 12858, 27800]);
         // The same files on disk, each at its own boundary.
         let on_disk: Vec<u64> = plan
             .afid_order
@@ -1176,10 +1153,57 @@ mod tests {
             ]
         );
         assert_eq!(plan.first_file_inode, 8);
-        // afids: the sce_sys subtree pre-order first (its own files, then its sub-directory),
-        // then the other directories in pre-order. The leading value is the entry count, which
-        // this fixture's first file inode happens to equal.
-        assert_eq!(plan.afid_to_ino, vec![8, 11, 12, 10, 13, 8, 9, -1, -1]);
+        // afids: Publishing Tools 2.79's order, `about/right.sprx` and the keystone
+        // first, then every other file by path, folder by folder and ignoring case. The leading
+        // value is the entry count, which this fixture's first file inode happens to equal.
+        assert_eq!(plan.afid_to_ino, vec![8, 10, 11, 8, 9, 13, 12, -1, -1]);
+    }
+
+    /// Publishing Tools 2.79's afid order, read off It Takes Two and Uncharted: its own
+    /// system files first, then by path folder by folder ignoring case; the chunk placeholders
+    /// after the game's files, in chunk order; the empty files last, by path too.
+    #[test]
+    fn afids_follow_publishing_tools_order() {
+        let plan = build_with(
+            &src(&[
+                ("eboot.bin", 100),
+                ("big4r/bin.psarc", 100),
+                ("big4r/bin/shaders/src/files.json", 100),
+                ("sce_module/libc.prx", 100),
+                ("sce_module/libSceFace.prx", 100),
+                ("sce_sys/keystone", 96),
+                ("sce_sys/pfs-version.dat", 10),
+                ("sce_sys/about/right.sprx", 100),
+                ("playgo-chunks/003.bin", 1 << 20),
+                ("playgo-languages/02-en-US.bin", 1 << 20),
+                ("zz/empty", 0),
+                ("Aa/empty", 0),
+            ]),
+            true,
+        )
+        .unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "sce_sys/about/right.sprx",
+                "sce_sys/pfs-version.dat",
+                "sce_sys/keystone",
+                "big4r/bin/shaders/src/files.json",
+                "big4r/bin.psarc",
+                "eboot.bin",
+                "sce_module/libc.prx",
+                "sce_module/libSceFace.prx",
+                "playgo-languages/02-en-US.bin",
+                "playgo-chunks/003.bin",
+                "Aa/empty",
+                "zz/empty",
+            ]
+        );
     }
 
     /// Minecraft's `textures/ui` put an entry across 0x10000 (at 0xfff8, 40 bytes); the

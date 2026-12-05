@@ -139,6 +139,11 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
     let only_in_container = |path: &str| ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&path);
     let (mut files, empty_dirs) = source::scan_tree(source_dir.path()).unwrap();
     files.retain(|f| !only_in_container(&f.path));
+    // Plus the content version the build adds as Publishing Tools does.
+    files.push(source::SourceFile {
+        path: "sce_sys/pfs-version.dat".to_string(),
+        size: 10,
+    });
     let built = plan::build_tree(&files, &empty_dirs, false).unwrap();
     let mut pkg = PkgFile::open(&report.path).unwrap();
     let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
@@ -204,10 +209,16 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
         .iter()
         .filter(|(p, _)| !only_in_container(p))
         .map(|(p, d)| (p.clone(), d.clone()))
-        .chain([(
-            "sce_sys/keystone".to_string(),
-            inner::keystone(DEFAULT_PASSCODE).to_vec(),
-        )])
+        .chain([
+            (
+                "sce_sys/keystone".to_string(),
+                inner::keystone(DEFAULT_PASSCODE).to_vec(),
+            ),
+            (
+                "sce_sys/pfs-version.dat".to_string(),
+                b"01.001.000".to_vec(),
+            ),
+        ])
         .collect();
     wanted.sort();
     assert_eq!(recovered, wanted);

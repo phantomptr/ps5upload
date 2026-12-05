@@ -529,15 +529,13 @@ pub fn write_package(
     })
 }
 
-/// The timestamps a build writes into both images. Publishing Tools' plaintext packages (the
-/// sdk-fpkg279 kit's output, Spider-Man 2) leave every one zero — outer and inner superblocks,
-/// dinodes and inodes — while its encrypted ones carry the build time. A plaintext build does
-/// the same.
-pub(crate) fn image_time(mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
-    match mode {
-        crate::ImageMode::PlaintextNoAuth => (0, 0),
-        crate::ImageMode::Native => time,
-    }
+/// The timestamps a build writes into both images. Publishing Tools 2.79's plaintext
+/// packages (It Takes Two, Uncharted, built through a direct-plaintext build profile) carry
+/// the build time, seconds and nanoseconds, in the outer and inner superblocks, dinodes and
+/// inodes, as its encrypted ones do; the older sdk-fpkg279 kit's output (Spider-Man 2) left them
+/// zero. Every mode writes the build time.
+pub(crate) fn image_time(_mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
+    time
 }
 
 #[cfg(test)]

@@ -670,6 +670,21 @@ fn build_mode(
     // files inside the packs, which are not on disk to list, so it goes in byte for byte.
     let mut generated: std::collections::HashMap<String, Vec<u8>> =
         std::collections::HashMap::new();
+    // Publishing Tools 2.79 adds `sce_sys/pfs-version.dat` to every package whose source
+    // lacks one: the content version as param.json writes it (`01.200.000` in It Takes Two).
+    if !files.iter().any(|f| f.path == PFS_VERSION_DAT) {
+        if let Some(bytes) = pfs_version_dat(&param_json) {
+            progress(&format!(
+                "adding {PFS_VERSION_DAT} ({}), as Publishing Tools does",
+                String::from_utf8_lossy(&bytes)
+            ));
+            files.push(SourceFile {
+                path: PFS_VERSION_DAT.to_string(),
+                size: bytes.len() as u64,
+            });
+            generated.insert(PFS_VERSION_DAT.to_string(), bytes);
+        }
+    }
     let dump_index = files
         .iter()
         .any(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX));
@@ -1280,6 +1295,23 @@ fn sizes_of(files: &[SourceFile], path: &str) -> Option<u64> {
     files.iter().find(|f| f.path == path).map(|f| f.size)
 }
 
+/// Where Publishing Tools 2.79 puts the content version it adds.
+const PFS_VERSION_DAT: &str = "sce_sys/pfs-version.dat";
+
+/// `pfs-version.dat` for `param_json`: its `contentVersion` (`NN.NNN.NNN`), the ten
+/// bytes Publishing Tools 2.79 writes there. `None` for any other form.
+fn pfs_version_dat(param_json: &[u8]) -> Option<Vec<u8>> {
+    let json = source::parse_param_json(param_json)?;
+    let version = json.get("contentVersion")?.as_str()?;
+    let b = version.as_bytes();
+    let shaped = b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| match i {
+            2 | 6 => *c == b'.',
+            _ => c.is_ascii_digit(),
+        });
+    shaped.then(|| b.to_vec())
+}
+
 fn now() -> (i64, u32) {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1491,6 +1523,20 @@ mod tests {
         let b = random_seed();
         assert_eq!(a.len(), 16);
         assert_ne!(a, b, "two seeds from the system must differ");
+    }
+
+    /// The `pfs-version.dat` Publishing Tools 2.79 adds: the content version's ten
+    /// bytes, only when param.json names one in its usual form.
+    #[test]
+    fn pfs_version_dat_is_the_content_version() {
+        let json = |v: &str| format!("{{\"contentVersion\": \"{v}\"}}").into_bytes();
+        assert_eq!(
+            pfs_version_dat(&json("01.200.000")).as_deref(),
+            Some(&b"01.200.000"[..])
+        );
+        assert_eq!(pfs_version_dat(&json("1.20")), None);
+        assert_eq!(pfs_version_dat(&json("01.200.00x")), None);
+        assert_eq!(pfs_version_dat(b"{}"), None);
     }
 
     #[test]
