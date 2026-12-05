@@ -25,8 +25,9 @@ enum {
     DL_NET_NOMEM = -8,
     DL_NET_CANCELLED = -9,
     DL_NET_CERT = -10,       /* the certificate is not from a known authority (or is broken) */
-    DL_NET_CERT_NAME = -11,  /* the certificate is for another name, or the link has an address */
+    DL_NET_CERT_NAME = -11,  /* the certificate is for another name */
     DL_NET_CERT_DATE = -12,  /* expired or not valid yet: or the PS5's clock is wrong */
+    DL_NET_CERT_ADDR = -13,  /* a checked HTTPS link with an IP address: nothing to match the name to */
 };
 
 enum {

@@ -389,7 +389,7 @@ static const char *status_message(conn_state *cs, int code, const char *host, in
 
 static const char *open_error(conn_state *cs, int rc, const char *host, int *kind) {
     /* A connection that worked before and fails now is worth another try. */
-    *kind = cs->j->total || cs->j->eff[0] ? K_RETRY : K_FATAL;
+    *kind = cs->j->total || cs->j->eff[0] || cs->j->opts->resume ? K_RETRY : K_FATAL;
     switch (rc) {
     case DL_NET_DNS:
         snprintf(cs->msg, sizeof cs->msg, "The PS5 could not look up %.60s (DNS)", host);
@@ -414,6 +414,9 @@ static const char *open_error(conn_state *cs, int rc, const char *host, int *kin
         *kind = K_FATAL;
         snprintf(cs->msg, sizeof cs->msg, "%.50s's HTTPS certificate is for another name", host);
         return cs->msg;
+    case DL_NET_CERT_ADDR:
+        *kind = K_FATAL;
+        return "An HTTPS link with an IP address can't be checked. Use the server's name, or turn off the check";
     case DL_NET_CERT_DATE:
         *kind = K_FATAL;
         snprintf(cs->msg, sizeof cs->msg, "%.40s's HTTPS certificate is out of date (check the PS5's clock)", host);
@@ -600,8 +603,9 @@ static const char *fetch_range(conn_state *cs, const char *url, uint64_t a, uint
                 *kind = K_RETRY;
             }
         }
-    } else if (h.code == 200) {
-        /* The whole file instead of the range: it changed (If-Range), or ranges stopped. */
+    } else if (h.code == 200 || h.code == 416) {
+        /* The whole file instead of the range (it changed, If-Range, or ranges stopped), or no
+         * such range any more (it shrank). */
         *kind = K_CHANGED;
         err = "The file on the server changed during the download";
     } else {
@@ -626,8 +630,16 @@ static void run_piece(conn_state *cs, uint32_t idx, uint64_t got) {
         uint64_t before = got;
         int kind;
         const char *err = fetch_range(cs, url, start + got, start + len - 1, &got, &kind);
+        /* Real progress: 64 KiB, or the rest of the piece. A server that answers each range with
+         * a few bytes, or breaks after a few, is not kept going forever. */
+        int real = got - before >= (len - before < (1u << 16) ? len - before : (1u << 16));
         if (!err) {
-            fails = 0;
+            if (real) {
+                fails = 0;
+            } else if (++fails > (j->opts->tries > 0 ? j->opts->tries : HTTP_DL_TRIES)) {
+                fail_job(j, "The server sends the file in pieces too small to finish", 0);
+                return;
+            }
             continue;
         }
         if (stop_now(cs)) return;
@@ -653,9 +665,7 @@ static void run_piece(conn_state *cs, uint32_t idx, uint64_t got) {
             }
             /* fall through */
         case K_RETRY:
-            /* Progress resets the count only when it is real: 1 MiB, or the rest of the piece.
-             * A server that sends a few bytes per connection is not kept going forever. */
-            fails = got - before >= (len - before < (1u << 20) ? len - before : (1u << 20)) ? 1 : fails + 1;
+            fails = real ? 1 : fails + 1;
             if (fails > (j->opts->tries > 0 ? j->opts->tries : HTTP_DL_TRIES)) {
                 fail_job(j, err, 1);
                 return;

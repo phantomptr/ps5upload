@@ -60,6 +60,7 @@ typedef struct {
     uint64_t resumed;    /* bytes kept from an earlier attempt */
     int status;          /* the AVA1 error a failure reports */
     int persist;         /* the pieces may be recorded for later */
+    int began;           /* start() ran: the file may have been changed */
     time_t last_save;
     dl_resume_rec *rec;
 } download;
@@ -72,13 +73,14 @@ static pthread_mutex_t busy_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t busy[BUSY_MAX];
 static size_t n_busy;
 
+/* 1 entered; 0 this file is already downloading; -1 too many downloads at once. */
 static int busy_enter(uint64_t key) {
     int ok = 1;
     pthread_mutex_lock(&busy_lock);
     for (size_t i = 0; i < n_busy; i++)
         if (busy[i] == key) ok = 0;
-    if (ok && n_busy == BUSY_MAX) ok = 0;
-    if (ok) busy[n_busy++] = key;
+    if (ok && n_busy == BUSY_MAX) ok = -1;
+    if (ok == 1) busy[n_busy++] = key;
     pthread_mutex_unlock(&busy_lock);
     return ok;
 }
@@ -127,9 +129,12 @@ static const char *check_space(download *d, uint64_t need) {
 
 /* Caller holds d->mu. Shows progress up to what is in the file, never backwards. */
 static void credit(download *d) {
-    if (d->in_file > d->credited) {
-        ava1_op_add(d->op, 0, d->in_file - d->credited);
-        d->credited = d->in_file;
+    uint64_t shown = d->in_file;
+    /* A piece fetched again after a busy server shed its connection counts twice in in_file. */
+    if (d->rec->total && shown > d->rec->total) shown = d->rec->total;
+    if (shown > d->credited) {
+        ava1_op_add(d->op, 0, shown - d->credited);
+        d->credited = shown;
     }
 }
 
@@ -145,6 +150,7 @@ static const char *started(void *arg, const http_dl_info *info) {
     download *d = arg;
     const char *err = NULL;
     pthread_mutex_lock(&d->mu);
+    d->began = 1;
     if (!info->resumed) {
         /* From the beginning: whatever an earlier attempt left goes. */
         if (ftruncate(d->fd, 0) != 0) err = "Could not write the download on the PS5";
@@ -326,9 +332,11 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         ava1_op_message(op, "The destination path is too long");
         return AVA1_ERR_PATH;
     }
-    if (!busy_enter(key)) {
-        ava1_op_message(op, "This file is already downloading on the PS5");
-        return AVA1_ERR_EXISTS;
+    int entered = busy_enter(key);
+    if (entered != 1) {
+        ava1_op_message(op, entered == 0 ? "This file is already downloading on the PS5"
+                                         : "The PS5 is already running 16 downloads; wait for one to finish");
+        return entered == 0 ? AVA1_ERR_EXISTS : AVA1_ERR_IO;
     }
     download d = {.op = op, .dir = dir, .state_file = state_file, .fd = -1, .status = AVA1_ERR_IO};
     pthread_mutex_init(&d.mu, NULL);
@@ -402,7 +410,11 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
     if (err) {
         int cancelled = err == HTTP_DL_CANCELLED || stopped(&d);
         int saved = 0;
-        if (!cancelled && opts.gave_up) {
+        if (!cancelled && resume && !d.began) {
+            /* The server never answered this time (offline, busy, a wrong link): the kept pieces
+             * and their record were not touched, and stay for the next try. */
+            saved = 1;
+        } else if (!cancelled && opts.gave_up) {
             pthread_mutex_lock(&d.mu);
             saved = save_locked(&d) == 0;
             pthread_mutex_unlock(&d.mu);
@@ -434,11 +446,13 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         rc = d.status;
         goto out;
     }
+    struct stat fin;
+    uint64_t bytes = fstat(d.fd, &fin) == 0 ? (uint64_t)fin.st_size : d.in_file;
     close(d.fd);
     (void)unlink(state_file);
     dl_inflight_remove(tmp);
     char result[96];
-    len = snprintf(result, sizeof result, "{\"bytes\":%llu,\"resumed\":%llu}", (unsigned long long)d.in_file,
+    len = snprintf(result, sizeof result, "{\"bytes\":%llu,\"resumed\":%llu}", (unsigned long long)bytes,
                    (unsigned long long)d.resumed);
     if (len > 0 && (size_t)len < sizeof result) (void)ava1_op_set_result(op, result, (size_t)len);
     ava1_op_add(op, 1, 0);

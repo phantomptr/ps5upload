@@ -47,6 +47,7 @@ typedef struct {
     uint64_t cut_at;
     int always_cut;
     int max_conc;         /* more connections at once than this get 429 (0 no limit) */
+    uint64_t tiny;        /* answer each range with at most this many bytes (0 off) */
     int conc, peak, requests, limited;
     uint64_t served;      /* body bytes sent */
 } sim_cfg;
@@ -167,6 +168,7 @@ static void sim_answer(dl_conn *c) {
         unsigned long long a = 0, b = 0;
         int n = sscanf(range, "%llu-%llu", &a, &b);
         if (n < 2 || b >= g->size) b = g->size - 1;
+        if (g->tiny && b - a + 1 > g->tiny) b = a + g->tiny - 1;
         if (g->size == 0 || a >= g->size) {
             c->head_len = (size_t)snprintf(c->head, sizeof c->head,
                                            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%llu\r\nContent-Length: 0\r\n\r\n",
@@ -546,6 +548,7 @@ static void test_errors(void) {
         {DL_NET_TLS, "HTTPS connection"},          {DL_NET_UNREACH, "could not connect to dl.test"},
         {DL_NET_CANCELLED, "cancelled"},     {DL_NET_CERT, "not from a known authority"},
         {DL_NET_CERT_NAME, "for another name"}, {DL_NET_CERT_DATE, "PS5's clock"},
+        {DL_NET_CERT_ADDR, "IP address can't be checked"},
     };
     g_repeat_last = 1; /* a timeout is tried again */
     for (size_t i = 0; i < sizeof opens / sizeof opens[0]; i++) {
@@ -841,6 +844,18 @@ static void test_sim(void) {
     opts.tries = 1;
     err = sim_run(&c8b, &opts, &o);
     CHECK(err != NULL && opts.gave_up == 1);
+
+    /* A server that answers every range with a few bytes: given up, not kept going forever. */
+    sim_cfg c8c = {.size = SIM_SIZE, .ranges = 1, .version = 9, .tiny = 100};
+    memset(&opts, 0, sizeof opts);
+    opts.tries = 3;
+    err = sim_run(&c8c, &opts, &o);
+    CHECK(err != NULL && strstr(err, "too small") && c8c.requests < 64);
+    /* ...but a server whose answers are short yet real (16 KiB each) still finishes. */
+    sim_cfg c8d = {.size = SIM_SIZE, .ranges = 1, .version = 15, .tiny = 1u << 14};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c8d, &opts, &o);
+    CHECK(err == NULL && file_is(15, SIM_SIZE));
 
     /* Resume: half the pieces kept, the same ETag: only the rest is fetched. */
     static unsigned char done[HTTP_DL_CHUNKS_MAX / 8];

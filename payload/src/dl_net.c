@@ -240,7 +240,7 @@ int dl_net_open(dl_conn **out, const char *host, int port, int flags, int (*canc
         }
     }
     /* A checked certificate is matched to a name: a link with an address cannot be checked. */
-    if (verify && literal_host) return DL_NET_CERT_NAME;
+    if (verify && literal_host) return DL_NET_CERT_ADDR;
     if (!n_addrs) return seen ? DL_NET_BLOCKED : DL_NET_DNS;
 
     dl_conn *c = calloc(1, sizeof *c);
