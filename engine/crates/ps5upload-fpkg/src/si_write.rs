@@ -22,16 +22,94 @@ pub fn chunk_crc(mount_image: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One 48-byte `naps_meta_300/301/302/308` record: `R` at `0x10` and `0x20`, kind id `0x3E9`
-/// at `0x18`, the PFS block size at `0x28`, where `R = inner image size - 0x10000`.
-pub fn naps_meta_300(inner_size: u64) -> Vec<u8> {
-    let r = inner_size.saturating_sub(BLOCK);
-    let mut d = vec![0u8; 48];
-    d[0x10..0x18].copy_from_slice(&r.to_le_bytes());
-    d[0x18..0x20].copy_from_slice(&0x3E9u64.to_le_bytes());
-    d[0x20..0x28].copy_from_slice(&r.to_le_bytes());
-    d[0x28..0x30].copy_from_slice(&BLOCK.to_le_bytes());
+/// One record of the PlayGo install descriptor `naps_meta_300/301/302/308` (and the
+/// `pgpl`/`pgil`/`pgpi`/`pgpu` records of `naps_meta_18`): a chunk id and the stored range of the
+/// inner image its data occupies, `(id, offset, length)`.
+pub type PgRecord = (u64, u64, u64);
+
+/// The id of the descriptor's last record, the range from the zeros after the data to the
+/// end of the stored image (the metadata among it).
+pub const META_CHUNK: u64 = 0x3E9;
+
+/// `naps_meta_300/301/302/308`: three `u64` (zero, zero, the first record's offset) and a
+/// `(id, offset, length)` record per range, little-endian.
+///
+/// Publishing Tools 2.79's packages (It Takes Two, Uncharted) carry a record per PlayGo
+/// chunk past 0 (its placeholder's 64 KiB unit) and the [`META_CHUNK`] record from the unit of
+/// the zeros after the data to the image's end, all in stored offsets. Ours carried the
+/// [`META_CHUNK`] record alone, at the mount's size less 64 KiB, which for a compressed image is
+/// past the stored image's end.
+pub fn naps_meta_300(records: &[PgRecord]) -> Vec<u8> {
+    let mut d = Vec::with_capacity(24 + records.len() * 24);
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&records.first().map_or(0, |r| r.1).to_le_bytes());
+    for (id, at, len) in records {
+        d.extend_from_slice(&id.to_le_bytes());
+        d.extend_from_slice(&at.to_le_bytes());
+        d.extend_from_slice(&len.to_le_bytes());
+    }
     d
+}
+
+/// The descriptor's records from where the placeholders' data and the tail sit: one per
+/// placeholder `(chunk, first stored byte, end)`, in chunk order and widened to whole 64 KiB
+/// units, then [`META_CHUNK`] from `tail_at` (rounded down to its unit) to `image_len`.
+pub fn pg_records(placeholders: &[(u16, u64, u64)], tail_at: u64, image_len: u64) -> Vec<PgRecord> {
+    let mut out: Vec<PgRecord> = placeholders
+        .iter()
+        .map(|&(k, at, end)| {
+            let at = at / BLOCK * BLOCK;
+            let end = end.max(at + 1).next_multiple_of(BLOCK);
+            (u64::from(k), at, end - at)
+        })
+        .collect();
+    out.sort_by_key(|r| r.0);
+    let tail = (tail_at / BLOCK * BLOCK).min(image_len.saturating_sub(BLOCK));
+    out.push((META_CHUNK, tail, image_len - tail));
+    out
+}
+
+/// [`pg_records`] for a compressed image: the placeholders' stored bytes and the first
+/// block past the data (the zeros', else the metadata's).
+pub fn kraken_pg_records(
+    image: &crate::kraken_image::KrakenImage,
+    plan: &crate::plan::Plan,
+) -> Vec<PgRecord> {
+    use crate::kraken_image::Owner;
+    let mut spans: std::collections::BTreeMap<u16, (u64, u64)> = Default::default();
+    let mut tail_at = image.image_len;
+    for b in &image.blocks {
+        match b.owner {
+            Owner::File(afid) => {
+                let path = &plan.files[plan.afid_order[afid]].path;
+                if let Some(k) = crate::playgo::placeholder_index(path) {
+                    let e = spans.entry(k).or_insert((u64::MAX, 0));
+                    e.0 = e.0.min(b.stored_at);
+                    e.1 = e.1.max(b.stored_at + b.stored_len());
+                }
+            }
+            _ => tail_at = tail_at.min(b.stored_at),
+        }
+    }
+    let placeholders: Vec<(u16, u64, u64)> =
+        spans.into_iter().map(|(k, (a, e))| (k, a, e)).collect();
+    pg_records(&placeholders, tail_at, image.image_len)
+}
+
+/// [`pg_records`] for an uncompressed image of `inner_size` bytes, where each file sits
+/// at its on-disk offset.
+pub fn plan_pg_records(plan: &crate::plan::Plan, inner_size: u64) -> Vec<PgRecord> {
+    let placeholders: Vec<(u16, u64, u64)> = plan
+        .files
+        .iter()
+        .filter_map(|f| {
+            let k = crate::playgo::placeholder_index(&f.path)?;
+            Some((k, f.on_disk_offset, f.on_disk_offset + f.size))
+        })
+        .collect();
+    let tail = plan.data_end.next_multiple_of(BLOCK);
+    pg_records(&placeholders, tail, inner_size.max(BLOCK))
 }
 
 /// One record of the `naps_meta_18` TLV stream: the tag bytes reversed, a version byte,
@@ -117,6 +195,7 @@ impl InnerDigests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn naps_meta_18(
     inner_size: u64,
     digests: &InnerDigests,
@@ -125,6 +204,7 @@ pub fn naps_meta_18(
     data_end: u64,
     meta_base: u64,
     game_digest: &[u8; 32],
+    pg: &[PgRecord],
 ) -> Result<Vec<u8>> {
     // The block map: one entry per file, then the data-region holes, then the metadata.
     // co, cs, ps, c0, c1, flag, owner (afid index for file blocks, `None` otherwise).
@@ -155,6 +235,7 @@ pub fn naps_meta_18(
         &blocks,
         meta_base,
         game_digest,
+        pg,
     )
 }
 
@@ -170,6 +251,7 @@ pub fn naps_meta_18_blocks(
     blocks: &[Block],
     meta_base: u64,
     game_digest: &[u8; 32],
+    pg: &[PgRecord],
 ) -> Result<Vec<u8>> {
     let inner_size = mount_size;
     let inner_blocks = stored_size.div_ceil(BLOCK) as u32;
@@ -304,7 +386,7 @@ pub fn naps_meta_18_blocks(
     tlv(&mut out, b"obdg", &obdg);
 
     // The four descriptor records, then the 16-byte pad.
-    let descriptor = naps_meta_300(inner_size);
+    let descriptor = naps_meta_300(pg);
     for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
         tlv(&mut out, tag, &descriptor);
     }
@@ -411,14 +493,34 @@ mod tests {
 
     #[test]
     fn meta_300_carries_the_inner_geometry() {
-        let m = naps_meta_300(5 * BLOCK);
-        assert_eq!(m.len(), 48);
+        // It Takes Two as Publishing Tools 2.79 built it: chunk 1's unit first, chunk 99's
+        // last, then the zeros' unit to the image's end.
+        let placeholders: Vec<(u16, u64, u64)> = (1..100u16)
+            .map(|k| {
+                let at = 0xa_2c34_0000 + u64::from(k - 1) * BLOCK;
+                (k, at, at + 0x123)
+            })
+            .rev()
+            .collect();
+        let recs = pg_records(&placeholders, 0xa_2c97_0000, 0xa_2c9d_0000);
+        let m = naps_meta_300(&recs);
+        assert_eq!(m.len(), 2424);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!((q(0), q(1), q(2)), (0, 0, 0xa_2c34_0000));
+        assert_eq!((q(3), q(4), q(5)), (1, 0xa_2c34_0000, BLOCK));
+        assert_eq!((q(297), q(298), q(299)), (99, 0xa_2c96_0000, BLOCK));
         assert_eq!(
-            u64::from_le_bytes(m[0x10..0x18].try_into().unwrap()),
-            4 * BLOCK
+            (q(300), q(301), q(302)),
+            (META_CHUNK, 0xa_2c97_0000, 0x6_0000)
         );
-        assert_eq!(u64::from_le_bytes(m[0x18..0x20].try_into().unwrap()), 0x3E9);
-        assert_eq!(u64::from_le_bytes(m[0x28..0x30].try_into().unwrap()), BLOCK);
+        // A package with one chunk: the tail record alone, in stored offsets.
+        let m = naps_meta_300(&pg_records(&[], 0x5_0123, 0x9_0000));
+        assert_eq!(m.len(), 48);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!(
+            (q(2), q(3), q(4), q(5)),
+            (0x5_0000, META_CHUNK, 0x5_0000, 0x4_0000)
+        );
     }
 
     #[test]

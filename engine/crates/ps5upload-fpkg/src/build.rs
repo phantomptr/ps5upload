@@ -981,6 +981,7 @@ fn build_mode(
             mount_image.extend_from_slice(&cnt.bytes);
             let crc = si_write::chunk_crc(&mount_image);
             let inner_files = plan.inner_files();
+            let pg = si_write::plan_pg_records(&plan, inner_size);
             let meta_18 = si_write::naps_meta_18(
                 inner_size,
                 &si_write::InnerDigests::of_image(&inner.image, &inner.afid_files),
@@ -991,8 +992,9 @@ fn build_mode(
                 plan.data_end,
                 plan.meta_base,
                 &game_digest,
+                &pg,
             )?;
-            let meta_300 = si_write::naps_meta_300(inner_size);
+            let meta_300 = si_write::naps_meta_300(&pg);
             let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;
             let sb_at = outer.superblock_block as usize * BLOCK as usize;
             let manifest = pfsimage::build(&pfsimage::ManifestParams {

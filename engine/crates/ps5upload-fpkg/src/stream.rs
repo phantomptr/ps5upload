@@ -447,6 +447,11 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
+    // The PlayGo install descriptor, in stored offsets (see `si_write::naps_meta_300`).
+    let pg = match &kraken {
+        Some(image) => si_write::kraken_pg_records(image, plan),
+        None => si_write::plan_pg_records(plan, inner_size),
+    };
     let meta_18 = match &kraken {
         Some(image) => si_write::naps_meta_18_blocks(
             image.image_len,
@@ -457,6 +462,7 @@ pub fn write_package(
             &si_write::kraken_blocks(image),
             plan.meta_base,
             &game_digest,
+            &pg,
         )?,
         None => si_write::naps_meta_18(
             inner_size,
@@ -466,9 +472,10 @@ pub fn write_package(
             plan.data_end,
             plan.meta_base,
             &game_digest,
+            &pg,
         )?,
     };
-    let meta_300 = si_write::naps_meta_300(inner_size);
+    let meta_300 = si_write::naps_meta_300(&pg);
     let manifest = pfsimage::build(&pfsimage::ManifestParams {
         facts: &cnt.facts,
         content_id: request.content_id,
@@ -611,6 +618,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &[],
         )
         .unwrap();
         let from_stream = crate::si_write::naps_meta_18(
@@ -624,6 +632,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &[],
         )
         .unwrap();
         assert_eq!(from_stream.len(), from_image.len());

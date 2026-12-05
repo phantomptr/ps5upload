@@ -357,7 +357,20 @@ pub fn compress(
             let placeholder =
                 matches!(&t.source, Some((path, _)) if crate::playgo::is_placeholder(path));
             let opens = matches!(&t.source, Some((_, 0)));
-            if (placeholder && opens) || (in_placeholder && !placeholder) {
+            // The zeros after the data and the metadata each start on a 64 KiB unit of
+            // their own too, as in Publishing Tools 2.79's packages (It Takes Two, Uncharted):
+            // the install descriptor's last record (`naps_meta_300`, chunk 1001) names the
+            // stored range from the zeros' unit to the image's end, and the metadata's first
+            // block opens the unit after the zeros'.
+            let region_opens = blocks.last().is_some_and(|b: &StoredBlock| {
+                !matches!(
+                    (b.owner, t.owner),
+                    (Owner::File(_), Owner::File(_))
+                        | (Owner::Gap, Owner::Gap)
+                        | (Owner::Meta, Owner::Meta)
+                )
+            });
+            if (placeholder && opens) || (in_placeholder && !placeholder) || region_opens {
                 let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
                 out.write_all(&vec![0u8; pad as usize])?;
                 cursor += pad;
@@ -1686,6 +1699,22 @@ mod tests {
             self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1)
         }
 
+        /// A file size, often on a boundary: empty, under 16 bytes, a 64 KiB block or a 256 KiB
+        /// ublock exactly or one byte either side, or anything up to a few ublocks.
+        fn size(&mut self) -> u64 {
+            let edge = [0x1_0000, UBLOCK, 2 * UBLOCK, crate::playgo::PLACEHOLDER_LEN];
+            match self.below(8) {
+                0 => 0,
+                1 => 1 + self.below(16),
+                2 | 3 => {
+                    let e = edge[self.below(edge.len() as u64) as usize];
+                    e + self.below(3) - 1
+                }
+                4 => 16 + self.below(4000),
+                _ => 1 + self.below(4 * UBLOCK),
+            }
+        }
+
         /// How a block of `len` bytes is stored: both halves raw, or LZ halves of random sizes.
         fn halves(&mut self, len: u32) -> Vec<(u32, bool)> {
             let half = kraken::HALF as u32;
@@ -1703,6 +1732,168 @@ mod tests {
             }
             out
         }
+    }
+
+    /// Store `plan`'s blocks as `compress` does (back to back, a placeholder's first block, the
+    /// block after the last placeholder and each region's first on a 64 KiB unit of its own),
+    /// each with random halves.
+    fn store(plan: &Plan, rng: &mut Rng) -> KrakenImage {
+        let (todo, data_end) = plan_blocks(plan);
+        let mut blocks: Vec<StoredBlock> = Vec::new();
+        let mut cursor = 0u64;
+        let mut in_placeholder = false;
+        for t in todo {
+            let placeholder =
+                matches!(&t.source, Some((path, _)) if crate::playgo::is_placeholder(path));
+            let opens = matches!(&t.source, Some((_, 0)));
+            let region_opens = blocks.last().is_some_and(|b| {
+                !matches!(
+                    (b.owner, t.owner),
+                    (Owner::File(_), Owner::File(_))
+                        | (Owner::Gap, Owner::Gap)
+                        | (Owner::Meta, Owner::Meta)
+                )
+            });
+            if (placeholder && opens) || (in_placeholder && !placeholder) || region_opens {
+                cursor = cursor.next_multiple_of(crate::BLOCK);
+            }
+            in_placeholder = placeholder;
+            let halves = rng.halves(t.len as u32);
+            let block = b(t.logical, t.len as u32, cursor, &halves, t.owner);
+            cursor += block.stored_len();
+            blocks.push(block);
+        }
+        KrakenImage {
+            blocks,
+            image_len: cursor.next_multiple_of(crate::BLOCK).max(crate::BLOCK),
+            file_digests: Vec::new(),
+            file_stored_at: Vec::new(),
+            mount_size: plan.ndblock * crate::BLOCK,
+            data_end,
+            meta_base: plan.meta_base,
+        }
+    }
+
+    /// Random games through the planner and the descriptor writer: file counts around
+    /// the 30 starts a ublock takes, sizes on 16-byte, 64 KiB, 256 KiB and 1 MiB boundaries,
+    /// empty files, tiny files in runs, and 0 to 254 PlayGo placeholders. Every descriptor
+    /// must pass every check the console's APR metadata build makes ([`check_descriptor`]),
+    /// walk back to exactly the blocks stored, and have as many blocks as [`block_count`]
+    /// predicts; every `fidx` span is its file's size (16 bytes for a file under 16) or a hole's
+    /// 256 KiB, and no ublock opens more than 30 files.
+    #[test]
+    fn random_games_lay_out_as_the_console_reads_them() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut terminators = [0u32; 16];
+        for case in 0..1500 {
+            let mut files: Vec<crate::source::SourceFile> = vec![
+                crate::source::SourceFile {
+                    path: "eboot.bin".into(),
+                    size: 1 + rng.below(UBLOCK * 3),
+                },
+                crate::source::SourceFile {
+                    path: "sce_sys/keystone".into(),
+                    size: 96,
+                },
+            ];
+            let runs = 1 + rng.below(4);
+            for r in 0..runs {
+                let count = match rng.below(4) {
+                    0 => 28 + rng.below(5),
+                    1 => 58 + rng.below(5),
+                    2 => rng.below(200),
+                    _ => rng.below(12),
+                };
+                let tiny = rng.below(2) == 0;
+                for i in 0..count {
+                    let size = if tiny { rng.below(5000) } else { rng.size() };
+                    files.push(crate::source::SourceFile {
+                        path: format!("d{r}/f{i:04}"),
+                        size,
+                    });
+                }
+            }
+            let chunks = match rng.below(4) {
+                0 => 1,
+                1 => 100,
+                2 => 255,
+                _ => 1 + rng.below(255) as u16,
+            };
+            for p in crate::playgo::placeholders(chunks, &["ja-JP", "en-US"]) {
+                files.push(crate::source::SourceFile {
+                    path: p,
+                    size: crate::playgo::PLACEHOLDER_LEN,
+                });
+            }
+            let plan = crate::plan::build_with(&files, true).unwrap();
+            let img = store(&plan, &mut rng);
+            assert_eq!(img.blocks.len() as u64, block_count(&plan), "case {case}");
+            let blob = layout_for(&img, &plan).unwrap_or_else(|e| panic!("case {case}: {e}"));
+            check_descriptor(&blob).unwrap_or_else(|e| panic!("case {case}: {e}"));
+            let walked = describe(&blob).unwrap();
+            assert_eq!(walked.len(), img.blocks.len(), "case {case}");
+            for (w, want) in walked.iter().zip(&img.blocks) {
+                assert_eq!(
+                    (w.logical, w.len, w.stored_at, w.stored_len),
+                    (
+                        want.logical,
+                        u64::from(want.len),
+                        want.stored_at,
+                        want.stored_len()
+                    ),
+                    "case {case}"
+                );
+            }
+            let records = ((u64::from_le_bytes(blob[8..16].try_into().unwrap()) >> 24) & 0xFF_FFFF)
+                as usize
+                + 2;
+            let terminator = records - 2;
+            assert!(
+                (2..=14).contains(&(terminator % 16)),
+                "case {case}: terminator {terminator}"
+            );
+            terminators[terminator % 16] += 1;
+            // The boundary table: a file's span is its size (a file under 16 bytes owns its
+            // 16-byte unit), a hole's 256 KiB; at most 30 files start in a ublock.
+            let fidx = plan.fidx_entries();
+            let mut starts = std::collections::HashMap::<u64, u32>::new();
+            for (i, &(at, kind)) in fidx.iter().enumerate() {
+                let next = fidx.get(i + 1).map_or(img.data_end, |e| e.0);
+                if kind == GAP_TYPE {
+                    assert_eq!(next - at, UBLOCK, "case {case}: hole at {at:#x}");
+                    continue;
+                }
+                let f = plan
+                    .files
+                    .iter()
+                    .find(|f| f.logical_offset == at && f.size > 0)
+                    .unwrap();
+                if f.size >= 16 {
+                    assert_eq!(
+                        next - at,
+                        f.size,
+                        "case {case}: {} at {at:#x}, next {:?}",
+                        f.path,
+                        fidx.get(i + 1)
+                    );
+                } else {
+                    assert!(
+                        next - at >= f.size && next - at <= 16,
+                        "case {case}: {} ({} bytes) at {at:#x}, next {:?}",
+                        f.path,
+                        f.size,
+                        fidx.get(i + 1)
+                    );
+                }
+                *starts.entry(at / UBLOCK).or_default() += 1;
+            }
+            assert!(
+                starts.values().all(|&n| n <= plan::MAX_STARTS_PER_UBLOCK),
+                "case {case}: a ublock opens more than 30 files"
+            );
+        }
+        // The generator reached every position the terminator may take.
+        assert!(terminators[2..15].iter().all(|&n| n > 0), "{terminators:?}");
     }
 
     /// Stored jumps anywhere (two or more blocks apart, as PlayGo's placeholders and the
