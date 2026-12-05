@@ -50,6 +50,11 @@ typedef struct {
     unsigned odd;      /* entries neither a file nor a folder (a link the server would not resolve) */
     time_t deadline;
     uint64_t icon_bytes;
+    uint64_t addon_icon_bytes; /* the part of icon_bytes add-on packages took (LIB_ICON_ADDON_SHARE) */
+    unsigned icon_skipped;     /* covers not kept: over the budget or too big */
+    unsigned root_base;        /* `entries` when the current root's walk began */
+    int root_full;             /* the current root used its own entries_max; the next root still runs */
+    const char *partial;       /* a root or one folder was not read whole; the walk went on */
     const char *stopped; /* why the walk ended early, or NULL */
     int fail;            /* a negative xerr_t: the walk was abandoned (the source went away), no result */
     cent_t *cache;       /* the last result's images (load_cache), ncache of them */
@@ -191,10 +196,12 @@ static uint64_t archive_size(const lent_t *v, size_t n, size_t at) {
 #define LIB_ITEM_ROOM (16u * 1024u)
 
 static int over(scan_t *s) {
-    if (s->stopped || s->fail) return 1;
+    if (s->stopped || s->fail || s->root_full) return 1;
     if (s->pr->cancel) return 1;
     if (time(NULL) > s->deadline) s->stopped = "time";
-    else if (s->entries >= s->lim.entries_max) s->stopped = "entries";
+    /* #1096: entries are counted per root, so a busy /data never leaves the PS5's other drives
+     * unscanned; a root that runs out is left part read and the next root still runs */
+    else if (s->entries - s->root_base >= s->lim.entries_max) return s->root_full = 1;
     else if (s->nitems >= s->lim.items_max) s->stopped = "items";
     /* #1096: a full result failed the whole scan (nothing written); it ends the walk instead, with
      * room left for one more item of the longest kind */
@@ -306,8 +313,11 @@ static void keep_icon(scan_t *s, const uint8_t *png, size_t n, char *name, size_
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
     char path[SMBP_PATH_MAX];
     name[0] = '\0';
-    if (n < 8 || n > LIB_ICON_MAX || memcmp(png, sig, 8) != 0) return;
-    if (s->icon_bytes + n > s->lim.icon_budget) return;
+    if (n < 8 || memcmp(png, sig, 8) != 0) return;
+    if (n > LIB_ICON_MAX || s->icon_bytes + n > s->lim.icon_budget) {
+        s->icon_skipped++;
+        return;
+    }
     snprintf(name, cap, "%s-%s-%u.png", s->source, s->stamp, s->nitems);
     if (snprintf(path, sizeof path, "%s/icons/%s", s->out_dir, name) >= (int)sizeof path || write_file(path, png, n) != 0) {
         name[0] = '\0';
@@ -372,10 +382,19 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     if (s->fail) {
         s->fs->ops->close(s->fs, r.fh); /* the source is gone: nothing is said about this file */
     } else if (why == NULL) {
-        if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
+        /* #1096: one game's 246 add-on packs, each with its own cover, used the whole budget and
+         * the games after them had none; add-ons get a share of it, the rest stays for games */
+        int addon = strcmp(pkg_info_kind(p), "dlc") == 0;
+        uint64_t addon_cap = s->lim.icon_budget / LIB_ICON_ADDON_SHARE;
+        if (p->icon_len && addon && s->addon_icon_bytes + p->icon_len > addon_cap) {
+            s->icon_skipped++;
+        } else if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
             uint8_t *png = malloc(p->icon_len);
             if (png && rd_exact(&r, p->icon_off, png, p->icon_len) == 0) keep_icon(s, png, p->icon_len, icon, sizeof icon);
+            if (addon && icon[0]) s->addon_icon_bytes += p->icon_len;
             free(png);
+        } else if (p->icon_len) {
+            s->icon_skipped++;
         }
         note_lost(s, r.err); /* gone while the cover was read: the scan ends at the next look */
         s->fs->ops->close(s->fs, r.fh);
@@ -693,11 +712,14 @@ static int read_dir(scan_t *s, const char *path, lent_t **out, size_t *count) {
     while ((rc = s->fs->ops->readdir(s->fs, d, name, SMBP_NAME_MAX, &st)) > 0 || rc == XE_BAD_NAME) {
         if (rc == XE_BAD_NAME) continue; /* a name too long to hold is no game folder the scan can use */
         if (n >= LIB_DIR_ENTRIES_MAX) {
-            /* One folder holds more than a scan reads: the result is partial, and says so. */
-            if (!s->stopped) s->stopped = "entries";
+            /* One folder holds more than a scan reads: the result is partial, and says so. The
+             * walk goes on (#1096: a folder of tens of thousands of files ended the whole scan). */
+            if (!s->partial) s->partial = "entries";
+            smbd_log("library: %s: over %u entries; the rest of this folder is not looked into", path,
+                     (unsigned)LIB_DIR_ENTRIES_MAX);
             break;
         }
-        if (s->entries >= s->lim.entries_max || s->pr->cancel) break;
+        if (s->entries - s->root_base >= s->lim.entries_max || s->pr->cancel) break;
         s->entries++;
         s->pr->files_done = s->entries;
         if (n == cap) {
@@ -872,7 +894,17 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
             memcpy(root, at, l);
             root[l] = '\0';
             /* "" is a share's top; a console root must be there and be a folder */
-            if (!root[0] || (fs->ops->stat(fs, root, &st) == 0 && st.kind == XK_DIR)) walk(s, root, 0);
+            if (!root[0] || (fs->ops->stat(fs, root, &st) == 0 && st.kind == XK_DIR)) {
+                s->root_base = s->entries;
+                walk(s, root, 0);
+                if (s->root_full) {
+                    s->root_full = 0;
+                    if (!s->partial) s->partial = "entries";
+                    smbd_log("library: %s: %s: stopped at its limit (entries): %u entries; its later folders not looked into",
+                             source, root[0] ? root : "/", s->entries - s->root_base);
+                }
+                s->root_base = s->entries; /* the next root starts with its own budget */
+            }
         }
         at += l;
         if (*at != '\n' || at[1] == '\0' || over(s)) break;
@@ -891,6 +923,9 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     if (s->dir_bad || s->odd)
         smbd_log("library: %s: %u folders could not be listed, %u links or special files passed over", source, s->dir_bad,
                  s->odd);
+    if (s->icon_skipped) smbd_log("library: %s: %u covers not kept (over the scan's budget or too big)", source, s->icon_skipped);
+    /* part of a root or a folder was not read: the result says it is not whole */
+    if (!s->stopped && s->partial) s->stopped = s->partial;
     if (s->img_read + s->img_cached + s->img_unread)
         smbd_log("library: %s: %u images, %u read, %u from the last scan, %u not read", source,
                  s->img_read + s->img_cached + s->img_unread, s->img_read, s->img_cached, s->img_unread);

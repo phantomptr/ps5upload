@@ -25,6 +25,7 @@
 static char g_log[1024];
 /* The last lines that say what a scan left out: a package not read, and the scan's count of them. */
 static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024], g_stopped[1024];
+static char g_covers[1024], g_bigdir[1024];
 /* Every "not listed" line of the run, one after another (they come in the order the share lists). */
 static char g_all_not_listed[8192];
 void smbd_log(const char *fmt, ...) {
@@ -43,6 +44,8 @@ void smbd_log(const char *fmt, ...) {
     if (strstr(g_log, "not looked into")) memcpy(g_not_looked, g_log, sizeof g_not_looked);
     if (strstr(g_log, "could not be listed")) memcpy(g_unlisted, g_log, sizeof g_unlisted);
     if (strstr(g_log, "stopped at its limit")) memcpy(g_stopped, g_log, sizeof g_stopped);
+    if (strstr(g_log, "covers not kept")) memcpy(g_covers, g_log, sizeof g_covers);
+    if (strstr(g_log, "the rest of this folder")) memcpy(g_bigdir, g_log, sizeof g_bigdir);
 }
 
 static int g_fail;
@@ -429,6 +432,84 @@ int main(void) {
     j = slurp(json_path);
     CHECK(j && strstr(j, "\"stopped\":\"entries\""));
     free(j);
+
+    /* #1096: the entries limit is per root. The console scans /data first; a busy /data used the
+     * whole budget and the USB and M.2 drives after it were never looked into. */
+    {
+        char saved[512], r2[1200], p2[700];
+        int k;
+        memcpy(saved, g_root, sizeof saved);
+        snprintf(g_root, sizeof g_root, "%s/two", base);
+        mkdir(g_root, 0777);
+        for (k = 0; k < 10; k++) {
+            char f[64];
+            snprintf(f, sizeof f, "a/junk/f%d.txt", k);
+            put(f, "x", 1);
+        }
+        put_pkg_as("b/Game.pkg", "01.00", "gd", "Second Drive Game", "CUSA11111", "UP0000-CUSA11111_00-SECONDDRIVEGAME0");
+        snprintf(r2, sizeof r2, "%s/a\n%s/b", g_root, g_root);
+        memset(&pr, 0, sizeof pr);
+        memset(&lim, 0, sizeof lim);
+        lim.entries_max = 5;
+        g_stopped[0] = '\0';
+        CHECK(lib_scan(&fs, "two", r2, NULL, g_out, &lim, &pr) == 0);
+        snprintf(p2, sizeof p2, "%s/two.json", g_out);
+        j = slurp(p2);
+        CHECK(j && strstr(j, "\"title\":\"Second Drive Game\"") && strstr(j, "\"complete\":false") &&
+              strstr(j, "\"stopped\":\"entries\""));
+        free(j);
+        CHECK(strstr(g_stopped, "/two/a: stopped at its limit (entries)") != NULL);
+
+        /* one folder over LIB_DIR_ENTRIES_MAX is left part read; the walk goes on to the others */
+        snprintf(g_root, sizeof g_root, "%s/three", base);
+        mkdir(g_root, 0777);
+        mkdirs("big");
+        for (k = 0; k <= (int)LIB_DIR_ENTRIES_MAX; k++) {
+            char f[64];
+            snprintf(f, sizeof f, "big/f%05d", k);
+            put(f, "", 0);
+        }
+        put_pkg_as("zz/Game.pkg", "01.00", "gd", "After The Big Folder", "CUSA22222", "UP0000-CUSA22222_00-AFTERTHEBIGFOLDR");
+        memset(&pr, 0, sizeof pr);
+        g_bigdir[0] = '\0';
+        CHECK(lib_scan(&fs, "three", g_root, NULL, g_out, NULL, &pr) == 0);
+        snprintf(p2, sizeof p2, "%s/three.json", g_out);
+        j = slurp(p2);
+        CHECK(j && strstr(j, "\"title\":\"After The Big Folder\"") && strstr(j, "\"complete\":false") &&
+              strstr(j, "\"stopped\":\"entries\""));
+        free(j);
+        CHECK(strstr(g_bigdir, "/three/big: over 5000 entries") != NULL);
+
+        /* one game's many add-ons, each with a cover, used the whole cover budget and the games
+         * after them had none: add-ons get a share of it (#1096) */
+        snprintf(g_root, sizeof g_root, "%s/four", base);
+        mkdir(g_root, 0777);
+        for (k = 0; k < 6; k++) {
+            char f[64], cid[48];
+            snprintf(f, sizeof f, "A/dlc%d.pkg", k);
+            snprintf(cid, sizeof cid, "UP0000-CUSA33333_00-ADDONPACK%07d", k);
+            put_pkg_as(f, "01.00", "ac", "Add-on", "CUSA33333", cid);
+        }
+        put_pkg_as("Z/game.pkg", "01.00", "gd", "Game After Add-ons", "CUSA44444", "UP0000-CUSA44444_00-GAMEAFTERADDONS0");
+        memset(&pr, 0, sizeof pr);
+        memset(&lim, 0, sizeof lim);
+        lim.icon_budget = 8 * sizeof k_png; /* add-ons: 2 covers */
+        g_covers[0] = '\0';
+        CHECK(lib_scan(&fs, "four", g_root, NULL, g_out, &lim, &pr) == 0);
+        snprintf(p2, sizeof p2, "%s/four.json", g_out);
+        j = slurp(p2);
+        CHECK(j && count_items(j) == 7);
+        if (j) {
+            const char *g = strstr(j, "\"title\":\"Game After Add-ons\"");
+            const char *e = g ? strchr(g, '}') : NULL;
+            const char *ic = g ? strstr(g, "\"icon\":\"four-") : NULL;
+            CHECK(g && ic && e && ic < e); /* the game kept its cover */
+        }
+        free(j);
+        CHECK(count_icons("four-") == 3);
+        CHECK(strstr(g_covers, "four: 4 covers not kept") != NULL);
+        memcpy(g_root, saved, sizeof saved);
+    }
 
     /* a share: its root is "" (saved without a start folder) and is walked all the same; the old
      * loop never ran for an empty root, so such a share scanned to 0 items, "complete" */

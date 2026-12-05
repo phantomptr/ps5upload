@@ -4,6 +4,10 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+- **The PS5 page scans every drive of the PS5, and big add-on packs no longer take the other games' covers (#1096).** The scan of **This PS5** shared one limit across all drives, so a busy internal drive could use it up before the USB and M.2 drives were looked at, and one folder with thousands of files ended the whole scan. Each drive now has its own limit, and a huge folder is skipped past instead. On a share, a game with hundreds of add-on packs used up the room for covers, so games after it showed none; add-ons now get only part of that room. Needs the updated helper; press **Scan** again. Not tested on a PS5 yet.
+
 ## 13.1.6
 
 - **Download to PS5 keeps going when the connection drops, and can continue later.** The PS5 now downloads a link in pieces, over up to 4 connections at once when the server allows it, which is faster on servers that limit each connection. When a connection breaks, the PS5 tries again by itself and carries on from where it stopped. If the download still stops (the network is gone for a while, the PS5 restarted), start it again with the same link and file name to continue it: pieces already on the PS5 are kept for 7 days. The PS5 checks the server still has the same file before using them. A server that can't send pieces works as before, starting again from the beginning if the connection breaks. Tested with self-tests (dropped connections, a file changed on the server, busy servers). Not tested on a PS5 yet.
