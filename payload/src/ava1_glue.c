@@ -9,6 +9,7 @@
 #include "console_download.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +61,18 @@ static int g_data_on;
 static int may_write(const char *p) {
     /* ...and no new write where a delete, move or install holds it (leases.h): the upload or copy
      * would land in a folder that is going away. Checked when a job opens, never per chunk. */
-    return is_path_allowed(p) && !path_tree_op_refused(p) && lease_runtime_may_write(p);
+    const char *why = !is_path_allowed(p)       ? "not a folder the helper writes to"
+                      : path_tree_op_refused(p) ? "the helper's own protected folder"
+                      : !lease_runtime_may_write(p) ? "a delete, move or install is using it"
+                                                    : NULL;
+    if (why) {
+        /* #1101: the refusal used to leave no trace on the PS5; the log names the rule and the
+         * folder's real path (a link or a mount can resolve somewhere the path does not say) */
+        char real[PATH_MAX];
+        fprintf(stderr, "[ava1] write refused: %s (%s, real path %s)\n", p, why,
+                realpath(p, real) ? real : strerror(errno));
+    }
+    return why == NULL;
 }
 
 /* The same rule fs.read uses (runtime.c mgmt_fs_read_allowed): the writable allowlist, the avatar
