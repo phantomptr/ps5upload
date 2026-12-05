@@ -10,6 +10,15 @@ import { ExtractDialog, extractDest, type ExtractAfter, type ExtractChoice } fro
 import { extractCause, isExtractableArchive, needsPassword, partlyFreed } from "../../lib/archiveName";
 import { extractedNext } from "../../lib/extractNext";
 import { SendToConsoleDialog } from "./SendToConsoleDialog";
+import { BulkInstallDialog } from "./BulkInstallDialog";
+import {
+  hasInstallable,
+  installAllInOrder,
+  planBulkInstall,
+  summarizeOutcomes,
+  type BulkPkg,
+  type BulkPlan,
+} from "../../lib/bulkPkgInstall";
 import { RenameFromTitleDialog } from "./RenameFromTitleDialog";
 import { hiddenName, nameOverLimit, shownName } from "../../lib/nameFormats";
 import {
@@ -82,6 +91,7 @@ import {
   Columns2,
   Ruler,
   Square,
+  PackagePlus,
 } from "lucide-react";
 import { useFolderSizes, useFolderSizesStore } from "../../state/folderSizes";
 import { queueActive } from "../../api/folderSizes";
@@ -1143,6 +1153,51 @@ export default function FileSystemScreen() {
     } finally {
       setInstallingPkgName(null);
     }
+  };
+
+  // Install selected (#1121): the packages among the ticks, asked about in one dialog, then each
+  // queued as its own install through the same path as a row's Install.
+  const [bulkInstall, setBulkInstall] = useState<{ dir: string; plan: BulkPlan } | null>(null);
+  const canInstallSelected =
+    !!host?.trim() && hasInstallable(selectedEntries.map((e) => e.name), entries ?? []);
+  const startInstallSelected = () => {
+    setBulkInstall({ dir: path, plan: planBulkInstall(selectedEntries.map((e) => e.name), entries ?? []) });
+  };
+  const runInstallSelected = async (dir: string, ordered: BulkPkg[]) => {
+    setBulkInstall(null);
+    if (!host || ordered.length === 0) return;
+    setSelected(new Set());
+    setSelectMode(false);
+    const n = ordered.length;
+    pushNotification(
+      "info",
+      tr("fs_install_sel_queued", { n }, `Queued to install: ${n}`),
+      { link: queueLinkFor(host, host) },
+    );
+    const outcomes = await installAllInOrder(ordered, (p) =>
+      installFromConsolePath(joinPath(dir, p.name), host, { sizeBytes: p.size }),
+    );
+    const sum = summarizeOutcomes(outcomes);
+    const result = tr(
+      "fs_install_sel_result",
+      { ok: sum.installed, n },
+      `Installed: ${sum.installed} of ${n}`,
+    );
+    if (sum.failed.length === 0 && sum.unverified.length === 0) {
+      pushNotification("success", result, { jobOutcome: true });
+      return;
+    }
+    const lines = [
+      ...sum.failed.map(
+        (f) => `${f.name}: ${f.message || tr("fs_install_failed", { name: f.name }, "Install failed")}`,
+      ),
+      ...sum.unverified.map((u) => tr("pkg.check_the_ps5", { label: u.name }, "{label}: check the PS5")),
+    ];
+    pushNotification(
+      sum.failed.length > 0 ? "error" : "warning",
+      result,
+      { body: lines.join("; "), jobOutcome: true },
+    );
   };
 
   const runLoadPayload = async (entry: DirEntry) => {
@@ -3655,6 +3710,15 @@ export default function FileSystemScreen() {
         : []),
     ],
     several: [
+      ...(canInstallSelected
+        ? [
+            {
+              icon: PackagePlus,
+              label: tr("fs_install_selected", undefined, "Install selected"),
+              run: startInstallSelected,
+            },
+          ]
+        : []),
       {
         icon: Archive,
         label: tr("fs_snapshot_action", undefined, "Snapshot…"),
@@ -3704,6 +3768,15 @@ export default function FileSystemScreen() {
             {tr("fs_drop_here", { path }, `Drop to copy into ${path}`)}
           </div>
         </div>
+      )}
+      {bulkInstall && host && (
+        <BulkInstallDialog
+          host={host}
+          dir={bulkInstall.dir}
+          plan={bulkInstall.plan}
+          onCancel={() => setBulkInstall(null)}
+          onConfirm={(ordered) => void runInstallSelected(bulkInstall.dir, ordered)}
+        />
       )}
       {sendItems && (
         <SendToConsoleDialog
@@ -4599,6 +4672,17 @@ export default function FileSystemScreen() {
               // A phone has the count in the header and the actions at the bottom (#936).
               className="phone:hidden"
             >
+              {canInstallSelected && (
+                <button
+                  type="button"
+                  onClick={startInstallSelected}
+                  data-testid="fs-install-selected"
+                  className={`${SELECTION_ACTION} border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] font-medium`}
+                >
+                  <PackagePlus size={12} />
+                  {tr("fs_install_selected", undefined, "Install selected")}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => startMove()}
