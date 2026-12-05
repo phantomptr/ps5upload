@@ -1311,6 +1311,11 @@ button {
 .cw-gcard-tags .cw-tag {
   margin: 0.25rem 0 0;
   margin-inline-end: 0.3rem;
+  /* A long badge ("Update available (01.000.002 → 01.000.010)") wraps inside the card on a
+   * narrow phone instead of running over the next card (#1096). */
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .cw-game-sheet {
   width: 50rem;
