@@ -333,7 +333,8 @@ static int add_impl(lease_implicit_t *out, int *n, int max, const char *key, int
 }
 
 /* Running jobs of every owner: ids into run[] (state running). */
-static int running_jobs(uint8_t (*run)[16], int max) {
+/* The jobs the table shows running into `run`, and those it shows finished into `done` (#1101). */
+static int running_jobs(uint8_t (*run)[16], int max, uint8_t (*done)[16], int *ndone) {
     uint8_t *res = malloc(JOBS_OUT_MAX);
     size_t ol = 0;
     ava1_job_list_result_t r;
@@ -346,6 +347,7 @@ static int running_jobs(uint8_t (*run)[16], int max) {
         ava1_r_init(&it, r.jobs, r.jobs_len);
         while (n < max && ava1_job_entry_next(&it, &e) == 1)
             if (e.state == 0) memcpy(run[n++], e.job_id, 16);
+            else if (*ndone < max) memcpy(done[(*ndone)++], e.job_id, 16);
     }
     free(res);
     return n;
@@ -354,13 +356,16 @@ static int running_jobs(uint8_t (*run)[16], int max) {
 static int hook_implicit(lease_implicit_t *out, int max) {
     char (*roots)[AVA1_MAX_PATH + 1] = calloc(8, sizeof *roots);
     uint8_t (*run)[16] = calloc(RUN_MAX, 16);
+    uint8_t (*done)[16] = calloc(RUN_MAX, 16);
+    int ndone = 0;
     char key[LEASE_KEY_MAX], label[LEASE_LABEL_MAX], dev[65], *smb;
     int n = 0, nr, nrun, i, j;
     ava1_online_t on[4];
     int non;
-    if (!roots || !run) {
+    if (!roots || !run || !done) {
         free(roots);
         free(run);
+        free(done);
         return -1;
     }
     /* uploads: who sends them is not in the job table; with one device online it is that one */
@@ -374,14 +379,16 @@ static int hook_implicit(lease_implicit_t *out, int max) {
         add_impl(out, &n, max, key, LEASE_WRITE, dev[0] ? dev : "unknown", "app", "", label);
     }
     /* jobs the guard let start, while they run (or just started) */
-    nrun = running_jobs(run, RUN_MAX);
+    nrun = running_jobs(run, RUN_MAX, done, &ndone);
     pthread_mutex_lock(&g_note_mu);
     for (i = 0; i < NOTED_MAX; i++) {
         noted_t *t = &g_noted[i];
         char job[33];
-        int live = mono_ms() - t->at < NOTE_GRACE_MS;
+        int running = 0, finished = 0, live;
         if (!t->used) continue;
-        for (j = 0; j < nrun && !live; j++) live = !memcmp(run[j], t->id, 16);
+        for (j = 0; j < nrun && !running; j++) running = !memcmp(run[j], t->id, 16);
+        for (j = 0; j < ndone && !finished; j++) finished = !memcmp(done[j], t->id, 16);
+        live = leases_note_live(mono_ms() - t->at, NOTE_GRACE_MS, running, finished);
         if (!live) {
             t->used = 0;
             continue;
@@ -461,6 +468,7 @@ static int hook_implicit(lease_implicit_t *out, int max) {
         add_impl(out, &n, max, "slot:extract", LEASE_EXCLUSIVE, LEASE_DEVICE_CONSOLE, "minion", "extract", "Extracting");
     free(roots);
     free(run);
+    free(done);
     return n;
 }
 
