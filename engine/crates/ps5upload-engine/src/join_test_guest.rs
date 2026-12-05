@@ -911,7 +911,10 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
     let mut pending_seat_ask = plan.seat_ask;
     let mut voice_left: u32 = 0;
     let mut voice_seq: u16 = 0;
+    // Paced from when the voice starts, never a burst of the ticks missed while idle: the
+    // engine refuses a speaker past 25 frames at once (join_voice::FRAMES_BURST).
     let mut voice_tick = tokio::time::interval(Duration::from_millis(20));
+    voice_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending_pad: VecDeque<Press> = plan.pad.into();
     // A press being held: its buttons and when it lets go.
     let mut held: Option<(u32, tokio::time::Instant)> = None;
@@ -990,7 +993,12 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
                         g.set(|s| s.chat_sent += 1);
                     }
                 }
-                Some(Cmd::Voice(n)) => voice_left = voice_left.saturating_add(n),
+                Some(Cmd::Voice(n)) => {
+                    if voice_left == 0 {
+                        voice_tick.reset();
+                    }
+                    voice_left = voice_left.saturating_add(n);
+                }
                 Some(Cmd::Leave) | None => {
                     let _ = ws.send(WsMsg::Text(r#"{"leave":1}"#.into())).await;
                     let _ = ws.close(None).await;

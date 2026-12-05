@@ -20,6 +20,7 @@ What's new in ps5upload, written for humans.
 - **Minion: Install all DLC (#1096).** A game with two add-ons or more gets an **Install all DLC** button in its page, which queues every add-on package at once (one copy of each, the newest when there are several). Not tested on a PS5 yet.
 - **Minion: backports no longer show as updates (#1096).** An update package kept as a backport (named or filed as one) no longer makes an installed game say "Update available". Turn on **Backports count as updates** in the Library to get the old behaviour; a backport's own row still installs it either way.
 - **ps5-mvfg in the payload list.** Frame generation for PS5 games (30 to 60 fps, or 40 to 120 on a 120 Hz screen) can be sent from **Payloads**. It needs your own Lossless.dll from the Lossless Scaling app, and because it changes the running game like PS5Upload's Cheats, the app asks first when Cheats is on. Not tested on a PS5 yet.
+- **Play Rooms chat works from a phone again.** Joining a room from the PS5Upload app on a phone opens the game full screen, and the short rules notice that comes before the first chat message opened hidden behind the game. So a quick message did nothing and a typed message never went out, for the host or anyone else. The notice now shows over the game. Tested with the room's chat and voice on a PS5 (FW 13.60): the notice, quick and typed messages, open mic and push-to-talk, and the host's mutes all work. Not tested on a phone with this version yet.
 
 ## 13.1.5
 
