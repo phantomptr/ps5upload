@@ -9,6 +9,7 @@ only.
 ```
 make -C apps/play app                      # the PS5 build: makes build/assets (font, art, translations)
 make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain PS4_OUT=/scratch/ps4
+make -C apps/play unit                     # host tests; build/host-tests/test_ps4 checks the PS4 picture conversion
 ```
 
 - Toolchain: the OpenOrbis PS4 Toolchain release v0.5.4, `toolchain-llvm-18.tar.gz`, from the
@@ -19,7 +20,7 @@ make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain PS4
   OpenOrbis's musl headers, libc++ and the libkernel/libSce* import stubs, and its `link.x`.
 - Stage `pkg` runs in `ubuntu:20.04` (amd64; PkgTool.Core needs libssl1.1). It uses
   `create-fself` (paid 0x3800000000000011), `PkgTool.Core sfo_*`, `create-gp4` and `pkg_build`.
-- Output: `IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 27 MB). Title id `FAKE99262`, name
+- Output: `IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music). Title id `FAKE99262`, name
   "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`. The in-app version string
   is `ps4-test-0.1`. The PS5 app's icon0.png is reused. The samples' `sce_module` (libc.prx,
   libSceFios2.prx) and `about/right.sprx` are included, as every OpenOrbis sample does.
@@ -38,7 +39,7 @@ warnings** (with `-Wall -Wextra`), and links into one ELF:
 | libopus 1.5.2 (fixed point) | 129 | ok |
 | BearSSL | 293 | ok |
 | qrcodegen | 1 | ok |
-| src/ps4 (new) | 3 .cpp + rtc_off.c | ok |
+| src/ps4 (new) | 7 .cpp + rtc_off.c | ok |
 
 The WebRTC library (`apps/play/rtc`, Rust) is left out: `src/ps4/rtc_off.c` answers its C calls
 with "not available", and `route_pick.cpp` never offers the WebRTC route. The engine's bridge is
@@ -61,17 +62,56 @@ Only small ones, all `PLAY_PS4` next to the existing `PLAY_PS5`:
 
 ## The PS4 platform layer (`src/ps4`)
 
-- `display.cpp`: `sceVideoOutOpen`, two linear 1920x1080 A8R8G8B8 sRGB framebuffers in
-  write-combined direct memory, flip with vsync and wait on the flip event. The app's canvas is
-  R,G,B,A in memory, so red and blue are swapped while copying (one pass over 2 M pixels per
-  redraw; the app redraws only when something changed).
+- `display.cpp`: `sceVideoOutOpen`, three linear 1920x1080 A8R8G8B8 sRGB framebuffers in
+  write-combined direct memory, flip with vsync; before drawing, it waits (on the flip event) until
+  at most one flip is pending. The app's canvas is R,G,B,A in memory, so red and blue are swapped
+  while copying. The copy, and the game picture's conversion, are split over the caller and three
+  worker threads, as on the PS5. The overlay bands (chat, toasts) are blended over game pictures.
+- `nv12.cpp`: decoded NV12 to A8R8G8B8, BT.709 limited range with the PS5's integer formula,
+  respecting the decoder's pitch. Pictures smaller than the screen are scaled to fill it by nearest
+  sample, as on the PS5; each source row is converted once even when the scale repeats it (a 720p
+  picture costs 0.9 M conversions, not 2 M). Plain C++ (no SIMD intrinsics; Jaguar has SSE4.1/AVX
+  but no AVX2/FMA, and the build uses `-march=btver2`). Tested on the host: `tests/test_ps4.cpp`.
+- `video.cpp`: the game picture, modelled on `src/ps5/video.cpp`: a queue of access units from
+  the network thread, one libSceVideodec2 decoder (module 0xCF, as the PS5's 207), depth 1, the
+  parameter sets in front of each keyframe, keyframe waits, skip to the newest when behind, a
+  rebuild after five errors in a row, the same stats. **H.264 only**: the hello tells the engine
+  `hevc:false, main10:false` (`app/guest.cpp`, `PLAY_PS4`), so an HEVC session gets the engine's
+  codec warning and shows no picture. The libSceVideodec2 structures are shared with the PS5 build
+  (`src/ps5/vdec2.hpp`, moved out of `src/ps5/sys.hpp` unchanged).
+- `sound.cpp`: `src/ps5/sound.cpp` without the room's voices and the headset check:
+  `sceAudioOutOpen` (256 frames, 48 kHz, S16 stereo), the game's Opus through the jitter buffer,
+  menu music (`music.pcm`, now in the package) and button sounds.
+- `mem.cpp`: direct memory, as `src/ps5/mem.cpp`.
 - `pad.cpp`: `scePadInit`/`scePadOpen` for the initial user, a thread reading `scePadRead` every
   8 ms; held and pressed bits with the left stick as the d-pad, and "system has the pad" from
   the intercepted bit. The libScePad bits are the same as the PS5's.
 - `platform.cpp`: `sceUserServiceInitialize` / `GetInitialUser` / `GetUserName`, the system
   language, files under `/data/ps5upload-play`, assets from `/app0/assets`, and `main`.
-- Stubs (log once, do nothing): the game picture (no decoder), sound and music, microphone and
-  room voice, streaming the pad to a host, rumble/light, more controllers, power tick.
+- Stubs (log once, do nothing): microphone and room voice, streaming the pad to a host,
+  rumble/light, more controllers, power tick.
+
+### Video and sound: written, built, not run (2026-12-05)
+
+**Not run on a PS4 yet** (nor on a PS5: launching any PS4 fPKG powers our PS5 off, see below).
+Everything here compiles with 0 errors and 0 warnings and links; the package builds. What is only
+assumed, to check first on a real PS4 (each is logged):
+
+- The libSceVideodec2 structures: the same as the PS5's (the sizes the shadPS4 emulator uses for
+  PS4 games agree). If the output structure is the older, shorter one, `frame_pitch_in_bytes` is 0
+  and the pixel pitch is used.
+- The memory types: Onion (cached, type 0) for the decoder's CPU memory, CPU+GPU memory, its
+  pictures (the CPU reads them for the conversion) and the access units; Garlic (write-combined,
+  type 3) for its GPU memory. The PS5 uses type 12 for all of them, which the PS4 does not have.
+- The H.264 level: it asks for 5.2 (as the PS5), then 5.1, then 4.2 if creating fails.
+- That the pictures are linear NV12 with the chroma plane right after the reported height (as
+  measured on the PS5). The first picture's size, format and pitch are logged.
+- That `libSceVideodec2` resolves after `sceSysmoduleLoadModule(0xCF)` (the ELF imports it).
+- Speed: the conversion is 4 threads of scalar code on a 1.6 GHz Jaguar, plus the hardware
+  decode. The log's `stats:` line every 10 s gives decode and convert times; 1080p60 may not
+  keep up, 720p (the likely PS4 stream) has the better chance.
+- Rumble and light stay stubbed; the microphone and room voice are for later
+  (`sceAudioIn` + libopus encode, as `src/ps5/mic.cpp` / `voice.cpp`).
 
 ## On the PS5 (Pro, FW 13.60, kstuff-ng 1.02) — 2026-12-02
 
@@ -136,8 +176,7 @@ route: it does not cause this.
 - The launch-time power-off above: any PS4 fPKG launch on this 13.60 console with kstuff-ng 1.02.
   The PS4 guest cannot be tested on a PS5 until kstuff supports PS4 fake packages on 13.60;
   testing on a real PS4 is the other way forward.
-- Video: no H.264 decoder yet (`sceVideodec2` on the PS4; not started).
-- Sound: `sceAudioOut` not done (straightforward: the PS5 sound code uses the same calls).
+- Video and sound: written (above), not run anywhere yet.
 - Room voice: `sceAudioIn` + libopus encode not ported (libopus builds already).
 - Speed: a real PS4 (1.6 GHz Jaguar) will be slower than the PS5 in PS4 mode; any decode-time
   number measured on a PS5 says little about a PS4.
@@ -147,9 +186,10 @@ route: it does not cause this.
 1. Find the power-off cause (sample fPKG test, launch by hand, read the console's crash log
    after it is back): 0.5 day with the owner at the console.
 2. Home screen on screen and the pad working (this layer, once it runs): 0.5-1 day.
-3. sceVideodec2 H.264 decode + NV12 to RGB on the CPU (or with the GPU later): 2-4 days;
-   decode speed on a real PS4 is the main risk for 1080p60 (720p is the likely target).
-4. sceAudioOut sound and game audio (Opus decode is portable): 1 day.
+3. sceVideodec2 H.264 decode + NV12 to RGB on the CPU: written (2026-12-05); on a real PS4,
+   check the assumptions listed above from the log, then speed (SSE4.1/AVX for the conversion, or
+   the GPU, if 4 scalar threads are too slow): 1-3 days with the console.
+4. sceAudioOut sound and game audio: written (2026-12-05); check on a PS4: 0.5 day.
 5. Mic / room voice: 1-2 days.
 6. A real PS4 for testing (BC on the PS5 is not the same hardware, firmware or loader).
 
