@@ -12,11 +12,16 @@
 </p>
 
 <p align="center">
+  <a href="#undefinedlab"><img src="branding/undefinedlab/undefinedlab-256.png" alt="UndefinedLab" width="28" align="absmiddle" /></a>
+  An <a href="#undefinedlab"><b>UndefinedLab</b></a> project · help and news on the <a href="https://discord.gg/fzK3xddtrM">UndefinedLab Discord</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5upload?display_name=tag&sort=semver&color=blue" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
   <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.10_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
-  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2" /></a>
+  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2?logo=discord&logoColor=white" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
 </p>
 
@@ -593,7 +598,7 @@ acknowledge and accept that:
   distribute software you do not have the legal right to use is
   your responsibility, not the project's.
 - **No support is guaranteed.** This is a free, volunteer-built
-  tool. The author may answer questions on Discord but is under no
+  tool. The author may answer questions on the UndefinedLab Discord but is under no
   obligation to provide fixes, updates, or compensation if anything
   goes wrong.
 - **No piracy.** This tool must not be used to copy, distribute, or
@@ -725,7 +730,7 @@ License texts and the notices these projects require are in [`LICENSES/`](LICENS
 
 ## Thanks
 
-* Everyone who contributed code, translations and docs, and the Discord testers
+* Everyone who contributed code, translations and docs, and the testers on the UndefinedLab Discord
 
 ps5upload stands on the shoulders of the **PS5 homebrew scene**. Huge
 thanks to everyone who makes this ecosystem possible — the exploit and
@@ -772,9 +777,26 @@ SHA-256 in the build scripts.
 Other names belong to their owners. They are used only to say what PS5Upload works with;
 PS5Upload is not affiliated with or endorsed by any of them.
 
+## UndefinedLab
+
+<img src="branding/undefinedlab/undefinedlab-256.png" alt="UndefinedLab" width="64" align="right" />
+
+PS5Upload is made at **UndefinedLab**, PhantomPtr's home for console homebrew tools. The
+[UndefinedLab Discord](https://discord.gg/fzK3xddtrM) is where to go for:
+
+* **Help**: ask in `#ps5upload-chat`; other users and the author answer there.
+* **Bug reports**: `#ps5upload-bugs` for a quick question, [GitHub issues](https://github.com/phantomptr/ps5upload/issues) with a Bug Report zip for anything that needs a fix.
+* **News**: release announcements and what's being worked on.
+
+Also from UndefinedLab:
+
+* [**AVA1**](https://github.com/phantomptr/ava1): the fast, encrypted, resumable transfer protocol PS5Upload runs on, with its written spec and Rust and C versions.
+* [**PS5Term**](https://github.com/phantomptr/ps5term): a terminal for a jailbroken PS5, with a native shell, a real Linux shell, SSH and SFTP.
+* [**NS2Bench**](https://github.com/phantomptr/ns2bench): see, hear and drive a Nintendo Switch 2 from your computer, by hand or by AI agents.
+
 ## Author
 
-Created and maintained by **PhantomPtr**.
+Created and maintained by **PhantomPtr** at UndefinedLab.
 
 * [Follow me on X (@phantomptr)](https://x.com/phantomptr)
 
@@ -782,7 +804,7 @@ Created and maintained by **PhantomPtr**.
 
 If you find this tool useful, consider buying me a coffee!
 
-* Discord server, UndefinedLab: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
+* Join UndefinedLab on Discord: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
 * Support me on Ko-fi: [https://ko-fi.com/B0B81S0WUA](https://ko-fi.com/B0B81S0WUA)
 
 [![Support me on Ko-fi](https://storage.ko-fi.com/cdn/kofi3.png?v=3)](https://ko-fi.com/B0B81S0WUA)
