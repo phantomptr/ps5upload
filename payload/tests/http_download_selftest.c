@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <time.h>
 
 static int failures;
@@ -48,6 +49,7 @@ typedef struct {
     int always_cut;
     int max_conc;         /* more connections at once than this get 429 (0 no limit) */
     uint64_t tiny;        /* answer each range with at most this many bytes (0 off) */
+    unsigned read_us;     /* a pause per body read, so connections really overlap (0 none) */
     int conc, peak, requests, limited;
     uint64_t served;      /* body bytes sent */
 } sim_cfg;
@@ -214,6 +216,7 @@ int dl_net_read(dl_conn *c, void *buf, size_t len) {
         if (n) return (int)n;
         if (c->sent >= c->cut) return c->sent < c->body_len ? DL_NET_IO : DL_NET_CLOSED;
         size_t take = len;
+        if (g_sim->read_us) usleep(g_sim->read_us);
         if (take > 4096) take = 4096;
         if (take > c->cut - c->sent) take = (size_t)(c->cut - c->sent);
         for (size_t i = 0; i < take; i++) out[i] = sim_byte(c->version, c->body_a + c->sent + i);
@@ -780,7 +783,8 @@ static void test_sim(void) {
     http_dl_opts opts;
 
     /* Pieces over four connections. */
-    sim_cfg c1 = {.size = SIM_SIZE, .ranges = 1, .version = 1};
+    /* a server that takes a moment per read: the connections overlap however busy the machine */
+    sim_cfg c1 = {.size = SIM_SIZE, .ranges = 1, .version = 1, .read_us = 50};
     memset(&opts, 0, sizeof opts);
     memset(g_file, 0, sizeof g_file);
     err = sim_run(&c1, &opts, &o);
