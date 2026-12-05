@@ -365,8 +365,18 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
     /* What an earlier attempt kept: only for this destination, and for this link or, when the
      * server named a strong ETag, any link to the same file (a link that expired and was made
      * again). http_download checks the server still has that file before using any of it. */
+    /* The .part is opened first and what was opened is checked (never a name checked, then
+     * used): a plain file, not a link, is continued; anything else goes. */
+    d.fd = -1;
     if (dl_resume_load(state_file, kept) == 0 && strcmp(kept->path, path) == 0 &&
-        (strcmp(kept->url, url) == 0 || kept->etag[0]) && lstat(tmp, &st) == 0 && S_ISREG(st.st_mode)) {
+        (strcmp(kept->url, url) == 0 || kept->etag[0])) {
+        d.fd = open(tmp, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+            close(d.fd);
+            d.fd = -1;
+        }
+    }
+    if (d.fd >= 0) {
         /* Pieces past the end of the .part on disk are not there. */
         for (uint32_t i = 0; i < kept->n_chunks; i++) {
             uint64_t end = (uint64_t)i * kept->chunk + kept->chunk;
@@ -376,22 +386,20 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         resume = 1;
     } else {
         /* Another download's leftover for this name (or none): it goes. unlink never follows a
-         * link and refuses a folder, so no check is needed first (one would only race). */
+         * link and refuses a folder. */
         (void)unlink(tmp);
         (void)unlink(state_file);
     }
     /* An earlier run's leftovers first, then this .part, recorded before it exists. */
     (void)dl_inflight_sweep(time(NULL));
     (void)dl_inflight_add(tmp);
-    struct stat seen = st; /* what the resume check looked at (resume only) */
-    d.fd = resume ? open(tmp, O_RDWR | O_NOFOLLOW | O_CLOEXEC) : open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-    /* The file opened is a plain file and, when continuing, the very one checked above: a
-     * .part swapped in between is not continued. */
-    if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode) ||
-                      (resume && (st.st_dev != seen.st_dev || st.st_ino != seen.st_ino)))) {
-        close(d.fd);
-        d.fd = -1;
-        errno = EINVAL;
+    if (!resume) {
+        d.fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+            close(d.fd);
+            d.fd = -1;
+            errno = EINVAL;
+        }
     }
     if (d.fd < 0) {
         int e = errno;
@@ -451,11 +459,9 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
             rc = d.status;
             goto out;
         }
-        /* Delete only the .part this run made: compared by inode, the folder may have moved. */
-        struct stat mine;
-        if (fstat(d.fd, &mine) == 0 && lstat(tmp, &st) == 0 && st.st_dev == mine.st_dev &&
-            st.st_ino == mine.st_ino)
-            (void)unlink(tmp);
+        /* The .part goes. Its name is this destination's own and the busy table lets one
+         * download use it at a time; unlink never follows a link. */
+        (void)unlink(tmp);
         (void)unlink(state_file);
         close(d.fd);
         dl_inflight_remove(tmp);
