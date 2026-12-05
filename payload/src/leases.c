@@ -69,6 +69,11 @@ static uint64_t wall_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+int leases_note_live(uint64_t age_ms, uint64_t grace_ms, int running, int finished) {
+    if (running) return 1;
+    return !finished && age_ms < grace_ms;
+}
+
 void leases_set_runtime(const lease_runtime_t *rt) {
     pthread_mutex_lock(&g_mu);
     if (rt) g_rt = *rt;

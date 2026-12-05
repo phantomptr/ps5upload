@@ -158,8 +158,9 @@
     network servers and drives), each marked **Installed**, **Update available** or **Not
     installed**, with filters and search. A game's page installs the game and its update in one
     go, or a newer full copy over the installed one, and asks first with the size and free space
-    it needs. A package on an SMB share installs straight from the share, so the PS5 needs room
-    for it only once.
+    it needs. A package on an SMB, FTP, FTPS, WebDAV or SFTP server, or on a USB or extended
+    drive, installs straight from where it is, so the PS5 needs room for it only once (a server
+    that can't read from the middle of a file is copied first).
   - **Files › Network servers** connects the PS5 itself to SMB, FTP, FTPS, WebDAV and SFTP
     servers to browse, copy and install from. On the PC, **Servers on the PS5** adds them too.
   - **Library care:** remove extra copies of a game (on the PS5's drives they go to a trash you

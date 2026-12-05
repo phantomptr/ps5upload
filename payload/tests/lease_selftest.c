@@ -749,7 +749,16 @@ static void test_window_turn_then_engine_install(void) {
           !strcmp(hit.token, "install_busy"));
 }
 
+/* #1101: a finished job holds nothing even inside the grace a just-noted job gets */
+static void test_note_live(void) {
+    CHECK(leases_note_live(100, 3000, 0, 0) == 1);  /* noted, not in the table yet: held */
+    CHECK(leases_note_live(100, 3000, 0, 1) == 0);  /* the table shows it finished: not held */
+    CHECK(leases_note_live(5000, 3000, 1, 0) == 1); /* running past the grace: held */
+    CHECK(leases_note_live(5000, 3000, 0, 0) == 0); /* past the grace, not running: not held */
+}
+
 int main(void) {
+    test_note_live();
     test_canon();
     test_overlap();
     test_modes();

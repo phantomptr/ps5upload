@@ -256,6 +256,13 @@ int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *cal
  * table: a self-deadlock). LEASE_OK, LEASE_WARN or LEASE_CONFLICT. */
 int leases_check_quick(const lease_req_t *keys, int n);
 
+/* Whether a job the guard let start still holds its implicit lease (#1101): while the job table
+ * shows it running; or, for `grace_ms` after it was noted, while the table has not shown it at all
+ * yet. A job the table already shows finished holds nothing, grace or not: a save copy deletes a
+ * file, uploads, deletes the next and uploads again, and the first, finished delete's lease
+ * (synced into the table by the second delete's check) refused the second upload. */
+int leases_note_live(uint64_t age_ms, uint64_t grace_ms, int running, int finished);
+
 /* 1 when lease `id` is still held (fencing), else 0. */
 int leases_fence_ok(uint64_t id);
 

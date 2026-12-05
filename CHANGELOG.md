@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Installs: "Another install is running on this PS5" no longer sticks after the PS5 restarts.** While the PS5 prepares a big package the app waits for its answer, up to about 30 minutes for a 50 GB game. If the PS5 restarted during that wait, the app kept waiting anyway and refused every other install to that PS5 until the time ran out, even after the restart. The app now notices within a couple of minutes that the PS5 went away. Not tested on a PS5 yet.
+- **Saves: copying a save to another PS5 works again (#1101).** The copy failed with "writing there is not allowed", and putting the old save back failed too. Right after the copy deleted one part of the old save, the PS5 still counted that finished delete as running, so it refused the next part. A finished delete no longer blocks anything. Needs the updated helper on the PS5 you copy to. Tested on a PS5 on firmware 13.60 with the same steps the copy takes.
+- **Security housekeeping.** Build workflows get write access only in the job that needs it, and the PS5Upload Play build image is pinned to an exact version.
+
+## 13.1.4
+
 - **Bug report: a refused write on the PS5 says why (#1101).** When the PS5 refused a copy with "writing there is not allowed" (for example copying a save to another PS5), its log had no trace of it. The helper's log now names the folder, the rule that refused it, and the folder's real location, so a bug report shows the cause. Needs the updated helper.
 - **PS5 page: big shares with many add-ons are scanned whole (#1096).** The scan of a share stopped after 500 packages, so on a share with large add-on packs (one game alone can have 246), games in later folders were missing. It now lists up to 5000, and when a scan still stops at its limit, the helper's log says so. A package too short to read is logged with its size. Needs the updated helper; press **Scan** again. Not tested on a real network share yet.
 
