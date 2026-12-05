@@ -846,6 +846,46 @@ fn an_in_memory_build_of_the_block_layout_is_written_by_the_streaming_writer() {
         .exists());
 }
 
+/// A native AMPR build (`BuildRequest::native_ampr`) leaves out APR Emu's library, a backport's
+/// PlayGo stub and the dump's `ampr_emu.index`, and generates no index for a libSceAmpr title;
+/// the backport's other libraries stay.
+#[test]
+fn a_native_ampr_build_carries_no_emulator() {
+    let src = TempDir::new("native-ampr-src");
+    write_tree(src.path());
+    let mut eboot: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    eboot[1000..1014].copy_from_slice(b"libSceAmpr.prx");
+    std::fs::write(src.path().join("eboot.bin"), &eboot).unwrap();
+    std::fs::write(src.path().join("ampr_emu.index"), b"stale").unwrap();
+    std::fs::create_dir_all(src.path().join("fakelib")).unwrap();
+    for lib in ["libSceAmpr.sprx", "libScePlayGo.sprx", "libSceAgc.sprx"] {
+        std::fs::write(src.path().join("fakelib").join(lib), b"backport library").unwrap();
+    }
+    let out = TempDir::new("native-ampr-out");
+    let mut request = BuildRequest::new(src.path(), out.path());
+    request.time = Some((1_700_000_000, 0));
+    request.native_ampr = true;
+    let mut phases = Vec::new();
+    let report = build::build(&request, &mut |p| phases.push(p.to_string())).unwrap();
+    assert!(report.verify.ok(), "{}", report.verify);
+    assert!(
+        phases
+            .iter()
+            .any(|p| p.starts_with("leaving out ampr_emu.index")),
+        "{phases:?}"
+    );
+    let pkg = source::open(&report.path).unwrap();
+    let names: Vec<&str> = pkg.files().iter().map(|f| f.path.as_str()).collect();
+    for gone in [
+        "ampr_emu.index",
+        "fakelib/libSceAmpr.sprx",
+        "fakelib/libScePlayGo.sprx",
+    ] {
+        assert!(!names.contains(&gone), "{gone} in {names:?}");
+    }
+    assert!(names.contains(&"fakelib/libSceAgc.sprx"), "{names:?}");
+}
+
 /// A title whose module imports libSceAmpr gets an `ampr_emu.index` generated into its image
 /// root when the dump has none, listing every packaged file at its packaged size; a title that
 /// does not import it gets none.
