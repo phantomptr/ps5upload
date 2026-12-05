@@ -51,7 +51,9 @@
 #define LIB_DEPTH_MAX 12
 #define LIB_ENTRIES_MAX 20000u
 #define LIB_DIR_ENTRIES_MAX 5000u
-#define LIB_ITEMS_MAX 500u
+/* 500 until #1096: one game's add-on pack can hold 246 packages, so a share with a few of them
+ * stopped before its later folders. The result's own size (LIB_RESULT_MAX) also ends a walk. */
+#define LIB_ITEMS_MAX 5000u
 #define LIB_TIME_MAX_S 600
 #define LIB_ICON_MAX (1024u * 1024u)
 #define LIB_ICON_BUDGET (128ull * 1024ull * 1024ull)

@@ -187,12 +187,18 @@ static uint64_t archive_size(const lent_t *v, size_t n, size_t at) {
     return sum;
 }
 
+/* The most one item adds to the result: its path and name, escaped, and its other fields. */
+#define LIB_ITEM_ROOM (16u * 1024u)
+
 static int over(scan_t *s) {
     if (s->stopped || s->fail) return 1;
     if (s->pr->cancel) return 1;
     if (time(NULL) > s->deadline) s->stopped = "time";
     else if (s->entries >= s->lim.entries_max) s->stopped = "entries";
     else if (s->nitems >= s->lim.items_max) s->stopped = "items";
+    /* #1096: a full result failed the whole scan (nothing written); it ends the walk instead, with
+     * room left for one more item of the longest kind */
+    else if (s->items.len + LIB_ITEM_ROOM > LIB_RESULT_MAX) s->stopped = "items";
     return s->stopped != NULL;
 }
 
@@ -384,7 +390,10 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
         }
         s->fs->ops->close(s->fs, r.fh); /* not a package (a split part, something else named .pkg) */
         /* said in the log (the first few: a folder of split parts is not worth a line each) */
-        if (s->pkg_bad++ < 20) smbd_log("library: %s: not listed (%s%s%s)", path, why, hex[0] ? ", starts " : "", hex);
+        if (s->pkg_bad++ < 20) {
+            if (hex[0]) smbd_log("library: %s: not listed (%s, starts %s)", path, why, hex);
+            else smbd_log("library: %s: not listed (%s, %llu bytes)", path, why, (unsigned long long)size);
+        }
     }
     free(p);
 }
@@ -875,6 +884,10 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     if (s->deep && !s->stopped) s->stopped = "depth";
     if (s->deep || s->pkg_bad)
         smbd_log("library: %s: %u folders too deep, %u packages not read", source, s->deep, s->pkg_bad);
+    /* #1096: a walk ended by a limit said nothing, so the games after it were just missing */
+    if (s->stopped && strcmp(s->stopped, "depth") != 0)
+        smbd_log("library: %s: stopped at its limit (%s): %u items, %u entries; later folders not looked into", source,
+                 s->stopped, s->nitems, s->entries);
     if (s->dir_bad || s->odd)
         smbd_log("library: %s: %u folders could not be listed, %u links or special files passed over", source, s->dir_bad,
                  s->odd);

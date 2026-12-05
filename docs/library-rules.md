@@ -71,8 +71,8 @@ of a release but the largest is what "Remove extra copies" offers.
 
 ## Limits and what cannot be read
 
-- PS5 page: at most 20000 entries looked at, 5000 in one folder, 500 items, 10 minutes. Hitting a
-  limit keeps what was found and marks the result incomplete.
+- PS5 page: at most 20000 entries looked at, 5000 in one folder, 5000 items (or a 4 MiB result), 10 minutes. Hitting a
+  limit keeps what was found, marks the result incomplete and says so in the helper's log.
 - A folder that cannot be listed is passed over (PS5 page: logged; app: what the last scan found
   there is kept). If the share itself goes away (dropped, timed out, signed out), the PS5 page
   abandons the scan and keeps the last result.

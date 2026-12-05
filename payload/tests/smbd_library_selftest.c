@@ -24,16 +24,25 @@
 /* The daemon's log (smbd_main.c): the last line kept, for the checks. */
 static char g_log[1024];
 /* The last lines that say what a scan left out: a package not read, and the scan's count of them. */
-static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024];
+static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024], g_stopped[1024];
+/* Every "not listed" line of the run, one after another (they come in the order the share lists). */
+static char g_all_not_listed[8192];
 void smbd_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(g_log, sizeof g_log, fmt, ap);
     va_end(ap);
-    if (strstr(g_log, "not listed")) memcpy(g_not_listed, g_log, sizeof g_not_listed);
+    if (strstr(g_log, "not listed")) {
+        memcpy(g_not_listed, g_log, sizeof g_not_listed);
+        if (strlen(g_all_not_listed) + strlen(g_log) + 2 < sizeof g_all_not_listed) {
+            strcat(g_all_not_listed, g_log);
+            strcat(g_all_not_listed, "\n");
+        }
+    }
     if (strstr(g_log, "folders too deep")) memcpy(g_left_out, g_log, sizeof g_left_out);
     if (strstr(g_log, "not looked into")) memcpy(g_not_looked, g_log, sizeof g_not_looked);
     if (strstr(g_log, "could not be listed")) memcpy(g_unlisted, g_log, sizeof g_unlisted);
+    if (strstr(g_log, "stopped at its limit")) memcpy(g_stopped, g_log, sizeof g_stopped);
 }
 
 static int g_fail;
@@ -248,6 +257,7 @@ static void build_tree(void) {
     size_t sl = build_sfo(sfo, keys, vals, 5);
     put_pkg("Games/Jak X.pkg");
     put("Games/._Jak X.pkg", "junk", 4);
+    put("Games/tiny.pkg", "short", 5); /* #1096: too short to be a package, and too short for its first bytes */
     put("Games/broken.pkg", "not a package, just text that is long enough to be read as one: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 160);
     put("Dumps/PPSA01234-app/sce_sys/param.json", pj, sizeof pj - 1);
     put("Dumps/PPSA01234-app/sce_sys/icon0.png", k_png, sizeof k_png);
@@ -375,9 +385,10 @@ int main(void) {
               strstr(j, "\"name\":\"other.FFPKG\"") && strstr(j, "\"name\":\"ok.exfat\""));
         /* the .pkg that is no package is left out, and the log says which and why */
         /* with its first bytes ("not a pa"), so a report shows what the file really is */
-        CHECK(strstr(g_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg, starts 6e6f742061207061)") != NULL);
-        CHECK(strstr(g_left_out, "console: 0 folders too deep, 1 packages not read") != NULL);
-        CHECK(!strstr(j, "never.pkg") && !strstr(j, "broken") && !strstr(j, "._Jak") && !strstr(j, "hid.exfat") &&
+        CHECK(strstr(g_all_not_listed, "Games/broken.pkg: not listed (pkg_not_pkg, starts 6e6f742061207061)") != NULL);
+        CHECK(strstr(g_all_not_listed, "Games/tiny.pkg: not listed (pkg_not_pkg, 5 bytes)") != NULL);
+        CHECK(strstr(g_left_out, "console: 0 folders too deep, 2 packages not read") != NULL);
+        CHECK(!strstr(j, "never.pkg") && !strstr(j, "broken") && !strstr(j, "tiny") && !strstr(j, "._Jak") && !strstr(j, "hid.exfat") &&
               !strstr(j, "bin.exfat") && !strstr(j, "thumb.exfat") && !strstr(j, "inner.exfat") &&
               !strstr(j, "readme"));
         free(j);
@@ -397,6 +408,8 @@ int main(void) {
         CHECK(strstr(j, "\"complete\":false") && strstr(j, "\"stopped\":\"items\"") && count_items(j) == 2);
         free(j);
     }
+    /* #1096: and the log says so, so a report shows why later games are missing */
+    CHECK(strstr(g_stopped, "console: stopped at its limit (items): 2 items") != NULL);
     CHECK(count_icons("console-") <= 2);
 
     memset(&pr, 0, sizeof pr);
@@ -717,7 +730,7 @@ int main(void) {
             CHECK(strstr(j, "\"complete\":false") && strstr(j, "\"stopped\":\"depth\""));
             free(j);
         }
-        CHECK(strstr(g_left_out, "share3: 2 folders too deep, 1 packages not read") != NULL);
+        CHECK(strstr(g_left_out, "share3: 2 folders too deep, 2 packages not read") != NULL);
         /* the limit as shipped: twelve folders down is read, thirteen is not, and the result says so */
         put("n1/n2/n3/n4/n5/n6/n7/n8/n9/n10/n11/n12/twelve.exfat", "t", 1);
         put("n1/n2/n3/n4/n5/n6/n7/n8/n9/n10/n11/n12/n13/thirteen.exfat", "t", 1);
