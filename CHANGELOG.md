@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.5
 
 - **Installs: "Another install is running on this PS5" no longer sticks after the PS5 restarts.** While the PS5 prepares a big package the app waits for its answer, up to about 30 minutes for a 50 GB game. If the PS5 restarted during that wait, the app kept waiting anyway and refused every other install to that PS5 until the time ran out, even after the restart. The app now notices within a couple of minutes that the PS5 went away. Not tested on a PS5 yet.
 - **Saves: copying a save to another PS5 works again (#1101).** The copy failed with "writing there is not allowed", and putting the old save back failed too. Right after the copy deleted one part of the old save, the PS5 still counted that finished delete as running, so it refused the next part. A finished delete no longer blocks anything. Needs the updated helper on the PS5 you copy to. Tested on a PS5 on firmware 13.60 with the same steps the copy takes.
