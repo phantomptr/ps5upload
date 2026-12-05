@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InstalledTitle } from "../../api/ps5";
-import { consoleNames, saveGameName, saveGameNameNow } from "./gameNames";
+import { consoleNames, saveGameName, saveGameNameNow, saveGames } from "./gameNames";
 
 const title = (titleId: string, titleName: string): InstalledTitle => ({
   titleId,
@@ -45,5 +45,21 @@ describe("Save Data game names", () => {
       throw new Error("offline");
     };
     expect(await saveGameNameNow("PPSA00003", names, down)).toBe("PPSA00003");
+  });
+
+  it("names a save folder another edition shares after the installed game (#1119)", () => {
+    const asia = { ...title("PPSA27500", "Pirate Warriors"), saveTitleId: "PPSA27499" };
+    const titles = [asia, title("PPSA01650", "Quiet Ocean")];
+    const n = consoleNames(titles);
+    expect(saveGameName("PPSA27499", n)).toBe("Pirate Warriors");
+    expect(saveGameName("PPSA27499.bak", n)).toBe("Pirate Warriors");
+    expect(saveGames(titles).get("PPSA27499")).toBe("PPSA27500");
+    // the edition whose own ID the folder is, when installed, keeps it
+    const both = [...titles, title("PPSA27499", "Pirate Warriors (EU)")];
+    expect(saveGameName("PPSA27499", consoleNames(both))).toBe("Pirate Warriors (EU)");
+    expect(saveGames(both).has("PPSA27499")).toBe(false);
+    // two editions sharing one folder: one entry, the first one listed
+    const two = [asia, { ...title("PPSA27501", "Pirate Warriors JP"), saveTitleId: "PPSA27499" }];
+    expect(saveGames(two).get("PPSA27499")).toBe("PPSA27500");
   });
 });
