@@ -33,6 +33,9 @@ const INSTALL_WAIT_PER_GB: Duration = Duration::from_secs(20);
 /// The longest wait for an install's answer, however large the package. Must stay within the
 /// daemon's INST_SONY_CEILING_MAX_MS (4 h) less a minute.
 const INSTALL_WAIT_MAX: Duration = Duration::from_secs(4 * 60 * 60 - 60);
+/// TCP keepalive on install connections: see [`install_keepalive`].
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const ENSURE_WAIT_TOTAL: Duration = Duration::from_secs(45);
 const ENSURE_POLL: Duration = Duration::from_millis(500);
@@ -118,6 +121,13 @@ fn talk(addr: &str, read_timeout: Duration, request: &str) -> Result<String, Str
         .map_err(|e: String| e)?;
     let mut s = TcpStream::connect_timeout(&sa, CONNECT_TIMEOUT)
         .map_err(|e| format!("connect {addr}: {e}"))?;
+    // An install's answer can be waited for up to hours (#1098). If the PS5 restarts meanwhile,
+    // nothing arrives to end the wait, and this PS5 stayed "busy" (one install at a time) until it
+    // ran out: "Another install is running" after a restart. Keepalive probes get a reset from a
+    // restarted PS5 (or no answer from one that is gone), so the wait ends within a minute or two.
+    socket2::SockRef::from(&s)
+        .set_tcp_keepalive(&install_keepalive())
+        .ok();
     s.set_read_timeout(Some(read_timeout)).ok();
     s.set_write_timeout(Some(SHORT_TIMEOUT)).ok();
     s.write_all(request.as_bytes())
@@ -224,6 +234,15 @@ fn hello_at(addr: &str) -> Result<Hello, String> {
 /// How long the answer to an install of a `package_bytes` package is waited for (0: unknown size):
 /// [`INSTALL_TIMEOUT`], plus [`INSTALL_WAIT_PER_GB`] for each gigabyte, at most [`INSTALL_WAIT_MAX`].
 /// The daemon is told it (`wait_s`) so its own watchdog never ends a call this engine still waits on.
+/// Keepalive for a connection to the install daemon: the first probe after 30 s of silence,
+/// then every 10 s, as many times as the system allows (a PS5 that restarted answers the first with
+/// a reset; one that is gone is given up on after about two minutes).
+fn install_keepalive() -> socket2::TcpKeepalive {
+    socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+}
+
 pub fn install_wait(package_bytes: u64) -> Duration {
     let gb = package_bytes.div_ceil(1_000_000_000);
     let extra = INSTALL_WAIT_PER_GB
@@ -814,6 +833,19 @@ mod tests {
         assert_eq!(v["icon_url"], "http://10.0.0.2:19113/pkg-host/icon/abc.png");
         // Non-ASCII goes as raw UTF-8: the daemon's JSON reader refuses \u escapes.
         assert!(!r.contains("\\u"), "{r}");
+    }
+
+    #[test]
+    fn an_install_connection_notices_a_ps5_that_went_away() {
+        // A PS5 restarted during the long wait for Sony's answer kept the console "busy" until
+        // the wait ran out: the connection now has keepalive.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        socket2::SockRef::from(&s)
+            .set_tcp_keepalive(&install_keepalive())
+            .unwrap();
+        assert!(socket2::SockRef::from(&s).keepalive().unwrap());
+        assert!(KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * 9 <= Duration::from_secs(120));
     }
 
     #[test]
