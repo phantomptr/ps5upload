@@ -300,12 +300,15 @@ pub struct SizeTarget {
 /// The layout index's length for `plan` stored in an image of `image_len` bytes: exact for a
 /// block (Kraken) build once its image length is known, and an estimate before.
 pub fn layout_index_bytes(plan: &Plan, image_len: u64) -> u64 {
-    kraken_image::layout_len(
-        plan.afid_order.len() as u64,
+    // Plus the two anchors of the stored jumps that open the tail's and the metadata's
+    // 64 KiB units (see `kraken_image::compress`), rounded as the descriptor is.
+    (kraken_image::layout_len(
+        plan.fidx_entries().len() as u64,
         plan.ndblock * crate::BLOCK,
         image_len,
         kraken_image::block_count(plan),
-    )
+    ) + 2 * 9)
+        .next_multiple_of(8)
 }
 
 /// A warning for a layout index past [`LARGEST_MEASURED_INDEX`], `None` below it.

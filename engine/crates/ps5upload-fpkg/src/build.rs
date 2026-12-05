@@ -49,7 +49,9 @@ pub struct BuildRequest {
     /// console compares against its own firmware at install time. `PS5UPLOAD_FPKG_FW` (a BCD hex
     /// word) overrides the source's value; absent, the source's own value is carried through.
     pub firmware: Option<String>,
-    /// PlayGo chunks (1 through 255). `PS5UPLOAD_FPKG_CHUNKS` overrides the default.
+    /// PlayGo chunks (1 through 255), or [`crate::playgo::AUTO_CHUNKS`] (the default) to let the
+    /// build decide (see [`crate::playgo::chunks_for_request`]); `PS5UPLOAD_FPKG_CHUNKS` then
+    /// forces a count. A count named here is a floor the game's own chunks can raise.
     pub playgo_chunks: u16,
     /// Lay the inner image out as Sony's packages are, block by block, Kraken-compressed (see
     /// [`crate::kraken_image`]). On by default: retail games have played from it on a FW 5.10
@@ -104,7 +106,7 @@ impl BuildRequest {
             metadata_codec: codec_from_env(),
             image_mode: image_mode_from_env(),
             firmware: firmware_from_env(),
-            playgo_chunks: chunks_from_env(),
+            playgo_chunks: crate::playgo::AUTO_CHUNKS,
             kraken: !matches!(
                 std::env::var("PS5UPLOAD_FPKG_KRAKEN").as_deref(),
                 Ok("0") | Ok("false")
@@ -174,11 +176,12 @@ fn is_fakelib(path: &str) -> bool {
     })
 }
 
-fn chunks_from_env() -> u16 {
+/// `PS5UPLOAD_FPKG_CHUNKS`, read when a game build leaves the count to the build
+/// ([`crate::playgo::AUTO_CHUNKS`]); a count a caller names (an app's) is not overridden.
+fn forced_chunks() -> Option<u16> {
     std::env::var("PS5UPLOAD_FPKG_CHUNKS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(crate::playgo::DEFAULT_CHUNKS)
 }
 
 fn firmware_from_env() -> Option<String> {
@@ -619,16 +622,29 @@ fn build_mode(
         &game_languages,
     ));
     // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`).
-    let playgo_chunks = crate::playgo::chunks_for_game(
+    // A game build gets at least `playgo::GAME_MIN_CHUNKS`, as Publishing Tools
+    // packages declare, unless `PS5UPLOAD_FPKG_CHUNKS` forces a count; a count the request
+    // names (an app's 1) is the floor (see `playgo::chunks_for_request`).
+    let playgo_chunks = crate::playgo::chunks_for_request(
         request.playgo_chunks,
+        forced_chunks(),
         &own_chunks,
         files.iter().map(|f| f.path.as_str()),
     );
-    if playgo_chunks != request.playgo_chunks {
-        progress(&format!(
-            "PlayGo: {playgo_chunks} chunks, as many as the game's own chunk table or Unreal \
-             pak chunks need"
-        ));
+    progress(&format!("PlayGo: {playgo_chunks} chunks"));
+    // A placeholder file per chunk past 0, as Publishing Tools 2.79 packages them (see
+    // `playgo::placeholders`): the console treats a chunk with no data as not installed. A
+    // source's own copies (an earlier build's) give way to these.
+    if playgo_chunks > 1 {
+        let (declared, _) =
+            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+        files.retain(|f| !crate::playgo::is_placeholder(&f.path));
+        for path in crate::playgo::placeholders(playgo_chunks, &declared) {
+            files.push(SourceFile {
+                path,
+                size: crate::playgo::PLACEHOLDER_LEN,
+            });
+        }
     }
     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
     let mut carried: std::collections::HashSet<&str> = cnt_write::PRESENTATION
@@ -784,6 +800,9 @@ fn build_mode(
                     let at = (offset as usize).min(param_json.len());
                     return Ok(param_json[at..(at + len).min(param_json.len())].to_vec());
                 }
+                if crate::playgo::is_placeholder(path) {
+                    return Ok(vec![0u8; len]);
+                }
                 if let Some(bytes) = generated.get(path) {
                     let at = (offset as usize).min(bytes.len());
                     return Ok(bytes[at..(at + len).min(bytes.len())].to_vec());
@@ -860,6 +879,9 @@ fn build_mode(
                     Some(0) => Ok(Vec::new()),
                     Some(_) if path == "sce_sys/param.json" => Ok(param_json.clone()),
                     Some(_) if generated.contains_key(path) => Ok(generated[path].clone()),
+                    Some(&size) if crate::playgo::is_placeholder(path) => {
+                        Ok(vec![0u8; size as usize])
+                    }
                     Some(&size) => match repairs.get(path) {
                         Some((repair, original)) => {
                             let mut read = |o: u64, l: usize| tree.read_range(path, o, l);
@@ -920,6 +942,7 @@ fn build_mode(
                 content_inodes: plan.content_inodes,
                 content_version,
                 app_file_count: plan.app_file_count,
+                afids: plan.fih_afids(),
                 flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
             });
 
@@ -958,6 +981,7 @@ fn build_mode(
             mount_image.extend_from_slice(&cnt.bytes);
             let crc = si_write::chunk_crc(&mount_image);
             let inner_files = plan.inner_files();
+            let pg = si_write::plan_pg_records(&plan, inner_size);
             let meta_18 = si_write::naps_meta_18(
                 inner_size,
                 &si_write::InnerDigests::of_image(&inner.image, &inner.afid_files),
@@ -968,8 +992,9 @@ fn build_mode(
                 plan.data_end,
                 plan.meta_base,
                 &game_digest,
+                &pg,
             )?;
-            let meta_300 = si_write::naps_meta_300(inner_size);
+            let meta_300 = si_write::naps_meta_300(&pg);
             let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;
             let sb_at = outer.superblock_block as usize * BLOCK as usize;
             let manifest = pfsimage::build(&pfsimage::ManifestParams {

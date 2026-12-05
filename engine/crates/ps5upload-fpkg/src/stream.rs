@@ -222,17 +222,10 @@ pub fn write_package(
         None => None,
     };
     let (inner_blocks, naps) = match &kraken {
-        Some(image) => {
-            let starts: Vec<u64> = plan
-                .afid_order
-                .iter()
-                .map(|&fi| plan.files[fi].logical_offset)
-                .collect();
-            (
-                image.image_len / BLOCK,
-                crate::kraken_image::layout(image, &starts)?,
-            )
-        }
+        Some(image) => (
+            image.image_len / BLOCK,
+            crate::kraken_image::layout_for(image, plan)?,
+        ),
         None => (
             source.disk_blocks(),
             naps::build_with_meta(
@@ -372,6 +365,7 @@ pub fn write_package(
         content_inodes: plan.content_inodes,
         content_version: request.content_version,
         app_file_count: plan.app_file_count,
+        afids: plan.fih_afids(),
         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
     });
     crcs[0] = crc32c(&fih);
@@ -453,6 +447,11 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
+    // The PlayGo install descriptor, in stored offsets (see `si_write::naps_meta_300`).
+    let pg = match &kraken {
+        Some(image) => si_write::kraken_pg_records(image, plan),
+        None => si_write::plan_pg_records(plan, inner_size),
+    };
     let meta_18 = match &kraken {
         Some(image) => si_write::naps_meta_18_blocks(
             image.image_len,
@@ -463,6 +462,7 @@ pub fn write_package(
             &si_write::kraken_blocks(image),
             plan.meta_base,
             &game_digest,
+            &pg,
         )?,
         None => si_write::naps_meta_18(
             inner_size,
@@ -472,9 +472,10 @@ pub fn write_package(
             plan.data_end,
             plan.meta_base,
             &game_digest,
+            &pg,
         )?,
     };
-    let meta_300 = si_write::naps_meta_300(inner_size);
+    let meta_300 = si_write::naps_meta_300(&pg);
     let manifest = pfsimage::build(&pfsimage::ManifestParams {
         facts: &cnt.facts,
         content_id: request.content_id,
@@ -617,6 +618,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &[],
         )
         .unwrap();
         let from_stream = crate::si_write::naps_meta_18(
@@ -630,6 +632,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &[],
         )
         .unwrap();
         assert_eq!(from_stream.len(), from_image.len());
