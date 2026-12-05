@@ -45,6 +45,7 @@
 #define TICK_MS 200
 #define THREAD_STACK (256 * 1024)
 #define HEADS 8 /* places the installer reads at (its connections, and its reads elsewhere) */
+#define DIAG_LOG 48 /* #986: installer requests and unread evictions kept for the summary */
 #define FIXED_LAST_MODIFIED ((time_t)1700000000) /* a fixed validator in the past, as the engine's */
 
 _Static_assert(SRELAY_LANE_PORT == USBNET_RELAY_PORT, "the adapter forwards the relay lane's port");
@@ -116,6 +117,13 @@ typedef struct relay {
      * installer connections at once, the time the installer waited for a chunk, the time lanes
      * waited for work, and requests sent while an earlier one on the same lane was unanswered. */
     uint64_t inst_seq, inst_jumps, inst_wait_ms, lane_idle_ms, lane_pipelined;
+    /* #986: the first installer requests (ms since start, first and last chunk) and the first
+     * fetched-ahead chunks thrown away unread (the chunk, the chunk that took its slot, demand or
+     * read-ahead, and whether a request still wanted it), for the summary. */
+    struct { uint32_t ms; int32_t first, last; } rq_log[DIAG_LOG];
+    unsigned rq_n;
+    struct { uint32_t ms; int32_t victim, taker; uint8_t demand, wanted; } ev_log[DIAG_LOG];
+    unsigned ev_n;
     uint64_t recent_end[8];
     unsigned recent_next;
     int conns_max;
@@ -460,7 +468,28 @@ static unsigned pending_locked(const relay_t *r) {
     return n;
 }
 
+/* The diagnostics above, as two lines (empty ones are left out). */
+static void diag_locked(relay_t *r) {
+    char line[DIAG_LOG * 28 + 64];
+    size_t n = 0;
+    if (r->rq_n) {
+        n = (size_t)snprintf(line, sizeof line, "%s: first installer requests (ms first-last):", r->id);
+        for (unsigned i = 0; i < r->rq_n && n < sizeof line; i++)
+            n += (size_t)snprintf(line + n, sizeof line - n, " %u:%d-%d", r->rq_log[i].ms, r->rq_log[i].first,
+                                  r->rq_log[i].last);
+        say("%s", line);
+    }
+    if (r->ev_n) {
+        n = (size_t)snprintf(line, sizeof line, "%s: first unread chunks thrown away (ms chunk<-taker):", r->id);
+        for (unsigned i = 0; i < r->ev_n && n < sizeof line; i++)
+            n += (size_t)snprintf(line + n, sizeof line - n, " %u:%d<-%d%s%s", r->ev_log[i].ms, r->ev_log[i].victim,
+                                  r->ev_log[i].taker, r->ev_log[i].demand ? "d" : "a", r->ev_log[i].wanted ? "w" : "");
+        say("%s", line);
+    }
+}
+
 static void summary_locked(relay_t *r, const char *why) {
+    diag_locked(r);
     say("%s %s: installer %" PRIu64 " requests, %" PRIu64 " MB read (%" PRIu64 " MB distinct of %" PRIu64
         " MB); lanes %" PRIu64 " MB at %.1f MB/s (%d connected, %d drops); console network %" PRIu64
         " MB at %.1f MB/s (%d fallbacks); cache %u MB: %" PRIu64 " hits, %" PRIu64 " misses, %" PRIu64
@@ -542,7 +571,17 @@ static slot_t *claim_locked(relay_t *r, int64_t c, int demand) {
         }
     }
     if (!best) return NULL;
-    if (best->state == SL_READY && best->prefetch && !best->used) r->evicted_unused++;
+    if (best->state == SL_READY && best->prefetch && !best->used) {
+        r->evicted_unused++;
+        if (r->ev_n < DIAG_LOG) {
+            r->ev_log[r->ev_n].ms = (uint32_t)(now_ms() - r->started_ms);
+            r->ev_log[r->ev_n].victim = (int32_t)best->chunk;
+            r->ev_log[r->ev_n].taker = (int32_t)c;
+            r->ev_log[r->ev_n].demand = (uint8_t)(demand != 0);
+            r->ev_log[r->ev_n].wanted = (uint8_t)(best->want != 0 || live_locked(r, best->chunk));
+            r->ev_n++;
+        }
+    }
     best->chunk = c;
     best->state = SL_WANTED;
     best->used = 0;
@@ -1201,6 +1240,12 @@ static void note_request(relay_t *r, uint64_t start, uint64_t end) {
         if (r->recent_end[i] && r->recent_end[i] == start) seq = 1;
     if (seq || start == 0) r->inst_seq++;
     else r->inst_jumps++;
+    if (r->rq_n < DIAG_LOG) {
+        r->rq_log[r->rq_n].ms = (uint32_t)(now_ms() - r->started_ms);
+        r->rq_log[r->rq_n].first = (int32_t)(start / SRELAY_CHUNK);
+        r->rq_log[r->rq_n].last = (int32_t)(end / SRELAY_CHUNK);
+        r->rq_n++;
+    }
     r->recent_end[r->recent_next++ % (sizeof r->recent_end / sizeof r->recent_end[0])] = end + 1;
     pthread_mutex_unlock(&g_mu);
 }

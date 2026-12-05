@@ -847,6 +847,69 @@ static void *getter_main(void *arg) {
     return NULL;
 }
 
+/* Two installer connections, each reading its own part of the package front to back in 16 MiB
+ * requests, the way the PS5's installer reads a big package (#986). Each part's read-ahead and
+ * range-ahead must not push out the other's unread chunks: a chunk fetched twice is adapter time
+ * lost (the tester's 64.6 GB package cost 73.6 GB of lane traffic). */
+typedef struct {
+    uint16_t port;
+    const char *path;
+    uint64_t first, last; /* chunks */
+    uint64_t step;        /* chunks per request */
+    int bad;
+} part_reader_t;
+
+static void *part_reader_main(void *arg) {
+    part_reader_t *r = arg;
+    for (uint64_t c = r->first; c <= r->last; c += r->step) {
+        uint64_t e = c + r->step - 1 > r->last ? r->last : c + r->step - 1, bad = 0, got = 0;
+        int code = get_range(r->port, r->path, c * SRELAY_CHUNK, (e + 1) * SRELAY_CHUNK - 1, &bad, &got);
+        if (code != 206 || bad || got != (e - c + 1) * SRELAY_CHUNK) r->bad++;
+    }
+    return NULL;
+}
+
+static void test_two_readers_waste(void) {
+    const uint64_t chunks = 320, size = chunks * SRELAY_CHUNK;
+    started_t st;
+    lane_t l[6];
+    pthread_t lt[6], rt[2];
+    part_reader_t rd[2];
+    char out[8192];
+    uint64_t fetched = 0;
+    g_origin_size = size;
+    CHECK(start_relay(size, NULL, &st) == 0, "start");
+    for (int i = 0; i < 6; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].delay_ms = 27; /* the tester's adapter: 223 MB/s over 6 lanes, about 27 ms a chunk each */
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 6);
+    for (int i = 0; i < 2; i++) {
+        rd[i].port = st.http_port;
+        rd[i].path = st.url_path;
+        rd[i].first = i * (chunks / 2);
+        rd[i].last = (i + 1) * (chunks / 2) - 1;
+        rd[i].bad = 0;
+        rd[i].step = 19; /* the tester's installer asked about 18.8 MiB per request */
+        pthread_create(&rt[i], NULL, part_reader_main, &rd[i]);
+    }
+    for (int i = 0; i < 2; i++) pthread_join(rt[i], NULL);
+    CHECK(rd[0].bad == 0 && rd[1].bad == 0, "both readers got every byte right");
+    status_of(&st, out, sizeof out);
+    uint64_t evicted = jnum(out, "cache", "evicted_unread"), misses = jnum(out, "cache", "misses");
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 6; i++) {
+        pthread_join(lt[i], NULL);
+        fetched += l[i].bytes;
+    }
+    fprintf(stderr, "  two readers: %" PRIu64 " MiB fetched for %" PRIu64 " MiB, %" PRIu64 " evicted unread, %" PRIu64 " misses\n",
+            fetched / SRELAY_CHUNK, chunks, evicted, misses);
+    /* at most the read-ahead past each part's end on top of the package itself */
+    CHECK(fetched <= size + 2ull * 16 * SRELAY_CHUNK, "nothing fetched twice: %" PRIu64 " MiB for %" PRIu64,
+          fetched / SRELAY_CHUNK, chunks);
+}
+
 static void test_truncated(void) {
     const uint64_t size = 8 * 1024 * 1024;
     started_t st;
@@ -1267,6 +1330,7 @@ int main(void) {
             {"lane drop -> fallback -> lane back", test_lane_drop_fallback},
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},
+            {"two readers: nothing fetched twice", test_two_readers_waste},
             {"lane-only policy", test_lane_only},
             {"many lanes dialing in at once", test_lane_dial_storm},
             {"refusals", test_refusals},
