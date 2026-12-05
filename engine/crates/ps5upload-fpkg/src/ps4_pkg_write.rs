@@ -206,13 +206,11 @@ impl Mt {
     }
 }
 
-/// `Crypto.RSA2048EncryptKey`: EME-PKCS#1 v1.5 encryption whose non-zero padding comes from
-/// MT19937 seeded with `SHA256(SHA256(modulus ‖ data))`, so the same input always wraps the same.
-pub(crate) fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
-    let size = modulus.len();
-    let mut block = vec![0u8; size];
-    block[1] = 2;
-    let end = size - data.len() - 1;
+/// The `len` non-zero padding bytes LibOrbisPkg and Publishing Tools put in an EME-PKCS#1 v1.5
+/// block: MT19937 (`init_by_array`) seeded with the eight big-endian words of
+/// `SHA256(SHA256(modulus ‖ data))`; each round draws twelve words, hashes their 48 big-endian
+/// bytes and keeps the digest's non-zero bytes. The same input always pads the same.
+pub(crate) fn mt_padding(modulus: &[u8], data: &[u8], len: usize) -> Vec<u8> {
     let mut seed_in = modulus.to_vec();
     seed_in.extend_from_slice(data);
     let h = sha256(&sha256(&seed_in));
@@ -223,19 +221,26 @@ pub(crate) fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
         .map(|c| u32::from_be_bytes(*c))
         .collect();
     let mut rng = Mt::new(&words);
-    let mut pos = 2;
-    while pos < end {
+    let mut out = Vec::with_capacity(len + 32);
+    while out.len() < len {
         let mut w = [0u8; 48];
         for j in 0..12 {
             w[j * 4..j * 4 + 4].copy_from_slice(&rng.next().to_be_bytes());
         }
-        for b in sha256(&w) {
-            if b != 0 && pos < end {
-                block[pos] = b;
-                pos += 1;
-            }
-        }
+        out.extend(sha256(&w).into_iter().filter(|&b| b != 0));
     }
+    out.truncate(len);
+    out
+}
+
+/// `Crypto.RSA2048EncryptKey`: EME-PKCS#1 v1.5 encryption whose non-zero padding comes from
+/// [`mt_padding`], so the same input always wraps the same.
+pub(crate) fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
+    let size = modulus.len();
+    let mut block = vec![0u8; size];
+    block[1] = 2;
+    let end = size - data.len() - 1;
+    block[2..end].copy_from_slice(&mt_padding(modulus, data, end - 2));
     block[end + 1..].copy_from_slice(data);
     let n = BigUint::from_bytes_be(modulus);
     let c = BigUint::from_bytes_be(&block)
