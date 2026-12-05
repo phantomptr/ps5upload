@@ -148,12 +148,21 @@ pub(crate) fn failure_message(msg: &str) -> Option<String> {
                 .to_string(),
         );
     }
-    msg.contains("job_lost").then(|| {
-        "The PS5 helper restarted during the download. Start the same download again to \
-         continue it"
-            .to_string()
-    })
+    if msg.contains("job_lost") {
+        return Some(
+            "The PS5 helper restarted during the download. Start the same download again to \
+             continue it"
+                .to_string(),
+        );
+    }
+    // The helper's own message is already in plain words: shown without the call's name.
+    msg.split_once(HELPER_PREFIX)
+        .map(|(_, rest)| rest.trim().to_string())
+        .filter(|m| !m.is_empty())
 }
+
+/// What the engine puts before a message the helper sent back for this operation.
+const HELPER_PREFIX: &str = "payload rejected CONSOLE_DOWNLOAD:";
 
 /// POST /api/ps5/fs/download-url — the console downloads a link into a folder. 202 with
 /// `{job_id}`; follow it with `/api/job/{id}`, stop it with the job cancel.
@@ -344,6 +353,13 @@ mod tests {
         .unwrap();
         assert!(m.contains("too old"), "{m}");
         assert!(failure_message("example.test answered HTTP 404 (not found)").is_none());
+        assert_eq!(
+            failure_message(
+                "payload rejected CONSOLE_DOWNLOAD: a.test's HTTPS certificate is for another name"
+            )
+            .as_deref(),
+            Some("a.test's HTTPS certificate is for another name")
+        );
         let lost = failure_message("payload rejected CONSOLE_DOWNLOAD: job_lost").unwrap();
         assert!(lost.contains("Start the same download again"), "{lost}");
     }
