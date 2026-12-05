@@ -35,11 +35,11 @@ pub(crate) fn logs_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|e| format!("cannot resolve app config dir: {e}"))?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let base = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("cannot resolve home dir: {e}"))?
-        .join(".ps5upload");
+    let base = ps5upload_core::state_dir::in_home(
+        &app.path()
+            .home_dir()
+            .map_err(|e| format!("cannot resolve home dir: {e}"))?,
+    );
     let dir = base.join("logs");
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {dir:?}: {e}"))?;
     Ok(dir)
@@ -176,6 +176,30 @@ pub async fn diag_log_append(app: AppHandle, lines: Vec<String>) -> Result<(), S
     })
     .await
     .map_err(|e| format!("diag_log_append: {e}"))?
+}
+
+/// One line from the shell itself (not the page), written at once: for what happens when the
+/// page cannot log, such as its web process dying. Best effort.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn append_now(app: &AppHandle, level: &str, source: &str, message: &str) {
+    let line = serde_json::json!({
+        "ts": now_ms(),
+        "level": level,
+        "source": source,
+        "message": message,
+    })
+    .to_string();
+    let Ok(dir) = logs_dir(app) else {
+        return;
+    };
+    let path = dir.join(file_name_for(now_ms()));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
 }
 
 /// Every retained line whose `ts` ≥ `since_ms` (unparseable lines kept).

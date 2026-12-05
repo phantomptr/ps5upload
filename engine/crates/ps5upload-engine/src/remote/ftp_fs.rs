@@ -711,7 +711,7 @@ impl FtpFs {
         let host = self.host.as_str();
         let mlsd = self.mlsd;
         timed(host, "a folder listing", async move {
-            // Into the folder, then list it with no argument (as FileZilla does): many servers
+            // Into the folder, then list it with no argument (as common FTP clients do): many servers
             // (Pure-FTPd, a Keenetic router's) read a LIST/MLSD argument as a pattern, so a
             // folder named "[PS5] Hellblade [RUS text, …]" listed by its path matched nothing
             // and showed empty (Discord: its .ffpfsc showed over SMB, not FTP). Every

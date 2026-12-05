@@ -1,0 +1,26 @@
+{
+  "about": "#1001: a backport folder holds the files laid over the game (sce_sys/ with the update's param.sfo, fakelib/) and the backported update package next to them. The folder is game data and is not walked, but the package beside sce_sys/ is listed. One game: the base package, the backport folder (an update by its param) and the update package.",
+  "files": [
+    { "path": "Games/Bloodborne CUSA00900/EP9000-CUSA00900_00-BLOODBORNE0000EU.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "Bloodborne", "title_id": "CUSA00900", "content_id": "EP9000-CUSA00900_00-BLOODBORNE0000EU", "version": "01.00" } },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00/sce_sys/param.sfo",
+      "param": { "category": "gp", "title": "Bloodborne", "title_id": "CUSA00900", "content_id": "EP9000-CUSA00900_00-BLOODBORNE0000EU", "version": "01.09" } },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00/fakelib/libSceFios2.prx", "size": 2000 },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00/EP9000-CUSA00900_00-BLOODBORNE0000EU-A0109-backport.pkg", "size": 2000000,
+      "pkg": { "platform": "ps4", "type": "update", "title": "Bloodborne", "title_id": "CUSA00900", "content_id": "EP9000-CUSA00900_00-BLOODBORNE0000EU", "version": "01.09" } },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00/fakelib/nested/not-walked.pkg", "size": 2000000,
+      "pkg": { "platform": "ps4", "type": "update", "title": "Bloodborne", "title_id": "CUSA00900", "content_id": "EP9000-CUSA00900_00-BLOODBORNE0000EU", "version": "01.09" } }
+  ],
+  "items": [
+    { "path": "Games/Bloodborne CUSA00900/EP9000-CUSA00900_00-BLOODBORNE0000EU.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA00900", "version": "01.00" },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00", "kind": "folder", "type": "update", "title_id": "CUSA00900", "version": "01.09", "backport": true },
+    { "path": "Games/Bloodborne CUSA00900/backport 9.00/EP9000-CUSA00900_00-BLOODBORNE0000EU-A0109-backport.pkg", "kind": "pkg", "type": "update", "title_id": "CUSA00900", "version": "01.09" }
+  ],
+  "games": [
+    { "id": "CUSA00900", "copies": 1, "duplicate": false, "parts": [
+      "Games/Bloodborne CUSA00900/EP9000-CUSA00900_00-BLOODBORNE0000EU.pkg",
+      "Games/Bloodborne CUSA00900/backport 9.00",
+      "Games/Bloodborne CUSA00900/backport 9.00/EP9000-CUSA00900_00-BLOODBORNE0000EU-A0109-backport.pkg"
+    ] }
+  ]
+}

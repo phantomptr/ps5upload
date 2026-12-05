@@ -44,11 +44,17 @@ int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **ca
 
 /* Whether an install of `path` may start now (the checks the job repeats): 200, or 400/403/404/409
  * with *cause ("pkg_install_busy", "pkg_install_already_installed", "pkg_install_image_mounted",
- * "pkg_not_pkg", ...). */
-int webui_pkg_install_check(const char *path, int replace, const char **cause);
+ * "pkg_not_pkg", ...). `path` may be a package on a saved share ("smb://<id>/<path>.pkg"): the job
+ * streams it from there (#1073). Another device holding the console's install lock (an app's queue)
+ * is 409 "pkg_install_busy_by" with its name in `who`, or "title_busy" when it installs this title. */
+int webui_pkg_install_check(const char *path, int replace, const char **cause, char *who, size_t who_cap);
 
 /* Registers AVA1_JOB_OP_PKG_INSTALL with ava1_op.c. */
 void webui_pkg_register_ops(void);
+
+/* installer.ensure (leases.h): brings the bundled installer daemon up, or keeps the one that serves.
+ * {"ok":true,"listening","sent","version","state","reason","error","bundled"} into out. */
+int webui_pkg_installer_ensure_json(char *out, size_t cap);
 
 /* 1 while a package install runs. */
 int webui_pkg_installing(void);

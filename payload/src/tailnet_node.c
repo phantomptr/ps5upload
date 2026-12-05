@@ -33,6 +33,26 @@ static const tn_serve SERVE[] = {
 
 #define ALLOW_MAX 32
 
+/* "Also reach these ports on the PS5 over Tailscale" (off by default): more TCP ports, forwarded
+ * by the core (tn_set_extra_ports) through the same gate as SERVE (the tailnet ACL and the device
+ * list). Never these: the helper's own console-only ports, whose callers are trusted because they
+ * can only come from the console itself (the forwarder's connections arrive from 127.0.0.1). */
+static const uint16_t EXTRA_RESERVED[] = {
+    WEBUI_PORT,            /* 9180 Minion's page: 127.0.0.1 only unless "access from other devices" is on,
+                            * and a caller through the forwarder would look like the console itself */
+    PLAY_APP_API_PORT,     /* 9181 PS5Upload Play's app API (app_api.h) */
+    PLAY_APP_FORWARD_PORT, /* 9182 PS5Upload Play's forward (tailnet_node_forward_open) */
+    9183,                  /* SMBD_PORT: the SMB daemon, the helper its one client */
+    9184,                  /* VWIRE_PORT: the keyboard & mouse companion */
+    9185,                  /* USBNET_PORT: the USB adapter daemon's control port */
+    9186,                  /* SRELAY_LANE_PORT: Stream & Install's lane */
+    9187,                  /* SRELAY_HTTP_PORT: Stream & Install's installer side */
+};
+#define EXTRA_FTP_PORT 2121    /* the console's usual FTP server (ftpsrv) */
+#define EXTRA_LIST_PORTS 1024  /* ports a list may name in all; more: "All TCP ports" */
+#define EXTRA_LIST_MAX (TN_EXTRA_RANGES_MAX * 12 + 8)
+_Static_assert(sizeof EXTRA_RESERVED / sizeof EXTRA_RESERVED[0] <= TN_EXTRA_RESERVED_MAX, "reserved ports fit");
+
 typedef struct {
     int enabled;
     char control_url[256];
@@ -50,7 +70,21 @@ typedef struct {
      * console has no DNS). Saved, so a relay still works after a restart with the app away. */
     tn_host_addr derp[TN_DERP_ADDRS_MAX];
     int n_derp;
+    /* More ports (EXTRA_RESERVED above): the user's list, "All TCP ports", and the FTP passive
+     * helper for EXTRA_FTP_PORT (which also turns that port on). All off by default. */
+    tn_port_range extra[TN_EXTRA_RANGES_MAX];
+    int n_extra;
+    int extra_all;
+    int ftp_pasv;
+    /* "Extra public address" (off by default, #1055): addresses on a server the user controls whose
+     * UDP port they forward to this PS5's tailnet UDP port (41641 unless taken), announced as more
+     * direct-path candidates for a home router that allows none. IPv4 literals only: the console has
+     * no DNS, and the node's UDP socket is IPv4. */
+    tn_ep4 xeps[TN_EXTRA_EPS_MAX];
+    int n_xeps;
 } tn_settings;
+
+#define XEPS_LIST_MAX (TN_EXTRA_EPS_MAX * 22 + 8)
 
 /* "host=a.b.c.d,…": up to TN_DERP_ADDRS_MAX entries. */
 #define DERP_LIST_MAX (TN_DERP_ADDRS_MAX * (TN_HOST_MAX + 17) + 8)
@@ -214,8 +248,114 @@ static void derp_str(char *out, size_t cap) {
     }
 }
 
+static int extra_reserved(unsigned port) {
+    for (size_t i = 0; i < sizeof EXTRA_RESERVED / sizeof EXTRA_RESERVED[0]; i++)
+        if (EXTRA_RESERVED[i] == port) return 1;
+    return 0;
+}
+
+/* "2121, 8084 744,2122-2130": ports and ranges, by commas or spaces, into the settings (in the
+ * order given, repeats dropped). -1 with *err set on a bad entry ("bad_ports"), a port of the
+ * helper's own that is never forwarded ("reserved_port"; a range around one is fine, the port
+ * itself is skipped), or too many ("too_many_ports": more than TN_EXTRA_RANGES_MAX entries or
+ * EXTRA_LIST_PORTS ports); nothing changed then. Empty: no list. */
+static int parse_extra(const char *list, tn_settings *s, const char **err) {
+    tn_port_range tmp[TN_EXTRA_RANGES_MAX];
+    int n = 0;
+    unsigned total = 0;
+    const char *p = list;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        if (!*p) break;
+        unsigned v[2] = {0, 0};
+        int k = 0, digits = 0;
+        for (; *p && *p != ' ' && *p != ','; p++) {
+            if (*p >= '0' && *p <= '9' && digits < 5) {
+                v[k] = v[k] * 10 + (unsigned)(*p - '0');
+                digits++;
+            } else if (*p == '-' && k == 0 && digits) {
+                k = 1;
+                digits = 0;
+            } else {
+                *err = "bad_ports";
+                return -1;
+            }
+        }
+        if (!digits) {
+            *err = "bad_ports";
+            return -1;
+        }
+        unsigned lo = v[0], hi = k ? v[1] : v[0];
+        if (!lo || hi > 65535 || hi < lo) {
+            *err = "bad_ports";
+            return -1;
+        }
+        if (lo == hi && extra_reserved(lo)) {
+            *err = "reserved_port";
+            return -1;
+        }
+        int dup = 0;
+        for (int i = 0; i < n; i++) dup |= tmp[i].lo == lo && tmp[i].hi == hi;
+        if (dup) continue;
+        total += hi - lo + 1;
+        if (n >= TN_EXTRA_RANGES_MAX || total > EXTRA_LIST_PORTS) {
+            *err = "too_many_ports";
+            return -1;
+        }
+        tmp[n].lo = (uint16_t)lo;
+        tmp[n].hi = (uint16_t)hi;
+        n++;
+    }
+    memcpy(s->extra, tmp, (size_t)n * sizeof tmp[0]);
+    s->n_extra = n;
+    return 0;
+}
+
+/* "2121,8084,2122-2130" of the saved list. */
+static void extra_str(const tn_settings *s, char *out, size_t cap) {
+    size_t len = 0;
+    out[0] = 0;
+    for (int i = 0; i < s->n_extra; i++) {
+        int k = s->extra[i].lo == s->extra[i].hi
+                    ? snprintf(out + len, cap - len, "%s%u", i ? "," : "", (unsigned)s->extra[i].lo)
+                    : snprintf(out + len, cap - len, "%s%u-%u", i ? "," : "", (unsigned)s->extra[i].lo,
+                               (unsigned)s->extra[i].hi);
+        if (k < 0 || (size_t)k >= cap - len) break;
+        len += (size_t)k;
+    }
+}
+
+static int extra_on(const tn_settings *s) { return s->extra_all || s->n_extra > 0 || s->ftp_pasv; }
+
+/* "a.b.c.d:p,…" of the saved extra public addresses. */
+static void xeps_str(const tn_settings *s, char *out, size_t cap) {
+    size_t len = 0;
+    char ip[16];
+    out[0] = 0;
+    for (int i = 0; i < s->n_xeps; i++) {
+        int k = snprintf(out + len, cap - len, "%s%s:%u", i ? "," : "", tn_ip4_str(s->xeps[i].ip, ip),
+                         (unsigned)s->xeps[i].port);
+        if (k < 0 || (size_t)k >= cap - len) break;
+        len += (size_t)k;
+    }
+}
+
+/* The user's list into the settings; -1 with *err (tn_parse_extra_endpoints' codes) and nothing
+ * changed on a bad one. */
+static int parse_xeps(const char *list, tn_settings *s, const char **err) {
+    tn_ep4 v[TN_EXTRA_EPS_MAX];
+    int n = tn_parse_extra_endpoints(list, v, TN_EXTRA_EPS_MAX, err);
+    if (n < 0) return -1;
+    memset(s->xeps, 0, sizeof s->xeps);
+    memcpy(s->xeps, v, (size_t)n * sizeof v[0]);
+    s->n_xeps = n;
+    return 0;
+}
+
 static void push_allow_locked(void);
 static void push_derp_locked(void);
+static void push_extra_locked(void);
+static void push_xeps_locked(void);
 
 static void load_settings(void) {
     /* As large as save_settings writes (a full allow list and a long address pass 1 KiB, and a
@@ -246,6 +386,13 @@ static void load_settings(void) {
     }
     char derp[DERP_LIST_MAX];
     if (webui_json_str(buf, n, "derp_addrs", derp, sizeof derp) == 1) (void)parse_derp(derp, &g_set);
+    char extra[EXTRA_LIST_MAX];
+    const char *perr = NULL;
+    if (webui_json_str(buf, n, "extra_ports", extra, sizeof extra) == 1) (void)parse_extra(extra, &g_set, &perr);
+    if (webui_json_bool(buf, n, "all_ports", &b) == 1) g_set.extra_all = b;
+    if (webui_json_bool(buf, n, "ftp_pasv", &b) == 1) g_set.ftp_pasv = b;
+    char xeps[XEPS_LIST_MAX];
+    if (webui_json_str(buf, n, "extra_endpoints", xeps, sizeof xeps) == 1) (void)parse_xeps(xeps, &g_set, &perr);
 }
 
 /* "a.b.c.d,…" of the saved list. */
@@ -262,7 +409,7 @@ static void allow_str(char *out, size_t cap) {
 
 static int save_settings(void) {
     char path[320], tmp[330], url[300], host[100], addr[80], list[ALLOW_MAX * 16 + 8], derp[DERP_LIST_MAX],
-        buf[4096];
+        extra[EXTRA_LIST_MAX], xeps[XEPS_LIST_MAX], buf[4096];
     mkdir(g_dir, 0700);
     path_of(path, sizeof path, "settings.json");
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -271,10 +418,14 @@ static int save_settings(void) {
     json_escape_into(g_set.control_addr, addr, sizeof addr);
     allow_str(list, sizeof list);
     derp_str(derp, sizeof derp); /* names and IPv4s only (parse_derp): nothing to escape */
+    extra_str(&g_set, extra, sizeof extra); /* digits, '-' and ',' only */
+    xeps_str(&g_set, xeps, sizeof xeps);    /* digits, '.', ':' and ',' only */
     int n = snprintf(buf, sizeof buf,
                      "{\"enabled\":%s,\"control_url\":\"%s\",\"hostname\":\"%s\",\"control_addr\":\"%s\","
-                     "\"allow_mode\":\"%s\",\"allow\":\"%s\",\"derp_addrs\":\"%s\"}\n",
-                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list, derp);
+                     "\"allow_mode\":\"%s\",\"allow\":\"%s\",\"derp_addrs\":\"%s\",\"extra_ports\":\"%s\","
+                     "\"all_ports\":%s,\"ftp_pasv\":%s,\"extra_endpoints\":\"%s\"}\n",
+                     g_set.enabled ? "true" : "false", url, host, addr, g_set.allow_all ? "all" : "listed", list, derp,
+                     extra, g_set.extra_all ? "true" : "false", g_set.ftp_pasv ? "true" : "false", xeps);
     if (n <= 0 || (size_t)n >= sizeof buf) return -1;
     return atomic_file_write(path, tmp, buf, (size_t)n, 0600);
 }
@@ -427,6 +578,8 @@ static int start_locked(const char *authkey) {
     if (g_paused) tn_pause(c);
     push_allow_locked();
     push_derp_locked();
+    push_extra_locked();
+    push_xeps_locked();
     pthread_mutex_lock(&g_msg_mu);
     g_last_error[0] = 0;
     pthread_mutex_unlock(&g_msg_mu);
@@ -437,6 +590,29 @@ static int start_locked(const char *authkey) {
 static void push_allow_locked(void) {
     if (!g_ctx) return;
     (void)tn_set_peer_allow(g_ctx, g_set.allow, g_set.allow_all ? -1 : g_set.n_allow);
+}
+
+/* The saved extra ports into the running node; caller holds g_mu. */
+static void push_extra_locked(void) {
+    if (!g_ctx) return;
+    tn_extra_ports x;
+    memset(&x, 0, sizeof x);
+    x.all = (uint8_t)g_set.extra_all;
+    x.n_ranges = (uint16_t)g_set.n_extra;
+    memcpy(x.ranges, g_set.extra, (size_t)g_set.n_extra * sizeof x.ranges[0]);
+    x.n_reserved = (uint16_t)(sizeof EXTRA_RESERVED / sizeof EXTRA_RESERVED[0]);
+    memcpy(x.reserved, EXTRA_RESERVED, sizeof EXTRA_RESERVED);
+    x.ftp_port = g_set.ftp_pasv ? EXTRA_FTP_PORT : 0;
+    int r = tn_set_extra_ports(g_ctx, extra_on(&g_set) ? &x : NULL);
+    if (r != 0) fprintf(stderr, "[tailnet] extra ports not set: %s\n", tn_strerror(r));
+}
+
+/* The saved extra public addresses into the running node (it logs what it announces); caller holds
+ * g_mu. */
+static void push_xeps_locked(void) {
+    if (!g_ctx) return;
+    int r = tn_set_extra_endpoints(g_ctx, g_set.xeps, g_set.n_xeps);
+    if (r != 0) fprintf(stderr, "[tailnet] extra public address not set: %s\n", tn_strerror(r));
 }
 
 /* The saved relay addresses into the running node; caller holds g_mu. */
@@ -689,7 +865,8 @@ static int put(char *out, size_t cap, size_t *len, const char *fmt, const char *
  *  "ip":"100.x.y.z","name":…,"home_derp":900,"derp_connected":true,"home_latency_ms":1.2,
  *  "udp_port":41641,"endpoints":["a.b.c.d:p",…],"key_expiry":unix|0,"warning":…,"error":…,
  *  "serving":{"udp_flows":n,"tcp_conns":n},"peers":[{"name","ip","online","path","direct",
- *  "derp_region","latency_ms","last_rx_ms"}…],"blocked_recent":[{"ip","name","port","proto",
+ *  "derp_region","latency_ms","last_rx_ms"}…],"extra_ports":{"on","all","list","ftp","active",
+ *  "total","refused"},"extra_endpoints":{"list","max","hits"},"blocked_recent":[{"ip","name","port","proto",
  *  "count","first","last"}…]} — caller holds g_mu. */
 static int status_json(char *out, size_t cap) {
     tn_status st;
@@ -770,7 +947,33 @@ static int status_json(char *out, size_t cap) {
     /* "blocked_recent": devices the list turned away (newest first), named from the peer list,
      * without the ones the user chose to ignore. Only while listing devices: with every device
      * let in there is nothing to turn away. */
-    if (put(out, cap, &len, "],\"blocked_recent\":[%s", "") < 0) return -1;
+    {
+        /* "extra_ports": "Also reach these ports" and its counters (0 while the node is off). */
+        char list[EXTRA_LIST_MAX];
+        tn_extra_stats xs;
+        memset(&xs, 0, sizeof xs);
+        if (g_ctx) tn_get_extra_stats(g_ctx, &xs);
+        extra_str(&g_set, list, sizeof list);
+        n = snprintf(out + len, cap - len,
+                     "],\"extra_ports\":{\"on\":%s,\"all\":%s,\"list\":\"%s\",\"ftp\":%s,\"active\":%u,\"total\":%llu,"
+                     "\"refused\":%llu",
+                     extra_on(&g_set) ? "true" : "false", g_set.extra_all ? "true" : "false", list,
+                     g_set.ftp_pasv ? "true" : "false", (unsigned)xs.active, (unsigned long long)xs.total,
+                     (unsigned long long)xs.refused);
+        if (n < 0 || (size_t)n >= cap - len) return -1;
+        len += (size_t)n;
+    }
+    {
+        /* "extra_endpoints": the extra public addresses announced (op endpoints), and how many
+         * peers first reached this PS5 from an address they never announced while one was set. */
+        char xeps[XEPS_LIST_MAX];
+        xeps_str(&g_set, xeps, sizeof xeps);
+        n = snprintf(out + len, cap - len, "},\"extra_endpoints\":{\"list\":\"%s\",\"max\":%d,\"hits\":%llu", xeps,
+                     TN_EXTRA_EPS_MAX, (unsigned long long)(g_ctx ? tn_extra_endpoint_hits(g_ctx) : 0));
+        if (n < 0 || (size_t)n >= cap - len) return -1;
+        len += (size_t)n;
+    }
+    if (put(out, cap, &len, "},\"blocked_recent\":[%s", "") < 0) return -1;
     if (g_ctx && !g_set.allow_all) {
         tn_denied den[TN_DENIED_MAX];
         int nd = tn_peer_denied(g_ctx, den, TN_DENIED_MAX), shown = 0;
@@ -909,6 +1112,43 @@ int tailnet_node_call(const char *body, size_t len, char *out, size_t cap) {
             if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
             push_derp_locked();
         }
+    } else if (!strcmp(op, "ports")) {
+        /* "Also reach these ports": any of the three fields; an absent one keeps what is saved. */
+        char list[EXTRA_LIST_MAX] = "";
+        int all = 0, ftp = 0;
+        const char *perr = "bad_request";
+        tn_settings next = g_set;
+        int hl = webui_json_str(body, len, "extra_ports", list, sizeof list);
+        int ha = webui_json_bool(body, len, "all_ports", &all);
+        int hf = webui_json_bool(body, len, "ftp_pasv", &ftp);
+        if (hl < 0 || ha < 0 || hf < 0 || (hl == 1 && parse_extra(list, &next, &perr) != 0)) {
+            pthread_mutex_unlock(&g_mu);
+            return err_json(out, cap, hl < 0 ? "bad_ports" : perr);
+        }
+        if (ha == 1) next.extra_all = all;
+        if (hf == 1) next.ftp_pasv = ftp;
+        g_set = next;
+        if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
+        push_extra_locked();
+        extra_str(&g_set, list, sizeof list);
+        fprintf(stderr, "[tailnet] more ports: %s%s%s\n", g_set.extra_all ? "all TCP ports" : list[0] ? list : "none",
+                g_set.ftp_pasv ? ", FTP passive helper on 2121" : "", g_ctx ? "" : " (applied when Tailscale is on)");
+    } else if (!strcmp(op, "endpoints")) {
+        /* "Extra public address": the whole list each time ("" clears it). */
+        char list[XEPS_LIST_MAX] = "";
+        const char *perr = "bad_endpoint";
+        tn_settings next = g_set;
+        int hl = webui_json_str(body, len, "extra_endpoints", list, sizeof list);
+        if (hl != 1 || parse_xeps(list, &next, &perr) != 0) {
+            pthread_mutex_unlock(&g_mu);
+            return err_json(out, cap, hl == 1 ? perr : hl < 0 ? "bad_endpoint" : "bad_request");
+        }
+        g_set = next;
+        if (save_settings() != 0) fprintf(stderr, "[tailnet] settings not saved (errno %d)\n", errno);
+        push_xeps_locked();
+        xeps_str(&g_set, list, sizeof list);
+        fprintf(stderr, "[tailnet] extra public address: %s%s\n", list[0] ? list : "none",
+                g_ctx ? "" : " (applied when Tailscale is on)");
     } else if (!strcmp(op, "blocked_ignore")) {
         /* "Ignore" on "<device> tried to reach this PS5": stop showing it (until a restart). */
         char ipbuf[24] = "";

@@ -64,10 +64,13 @@ fn task_failed(e: &tokio::task::JoinError) -> Response {
 pub(crate) async fn list(State(state): State<AppState>, Query(q): Query<AddrQuery>) -> Response {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     match tokio::task::spawn_blocking(move || ct::list(&addr)).await {
-        Ok(Ok(t)) => {
-            Json(serde_json::json!({ "ok": true, "supported": t.supported, "tasks": t.tasks }))
-                .into_response()
-        }
+        Ok(Ok(t)) => Json(serde_json::json!({
+            "ok": true,
+            "supported": t.supported,
+            "tasks": t.tasks,
+            "titles_rev": t.titles_rev,
+        }))
+        .into_response(),
         Ok(Err(e)) => failure(&e),
         Err(e) => task_failed(&e),
     }

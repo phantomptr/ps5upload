@@ -10,8 +10,10 @@
   <meta property="og:image" content="https://ps5upload.phantomptr.com/assets/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="750" />
+  <meta property="og:image:alt" content="PS5Upload: a PS5 game streamed into the app, with a friend asking to play." />
   <meta property="og:url" content="https://ps5upload.phantomptr.com/" />
   <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="PS5Upload" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="color-scheme" content="light dark" />
   <link rel="canonical" id="canonical" href="https://ps5upload.phantomptr.com/" />
@@ -95,8 +97,8 @@
       </a>
       <nav class="nav" data-i18n-attr="aria-label:nav.sections" aria-label="Sections">
         <a class="nav-cta" href="rooms/" data-i18n="nav.find_room">Find a room</a>
-        <a href="#consoles" data-i18n="nav.consoles">Your PS5s</a>
         <a href="#together" data-i18n="nav.rooms">Play Rooms</a>
+        <a href="#consoles" data-i18n="nav.consoles">Your PS5s</a>
         <a href="#tailscale" data-i18n="nav.tailscale">Tailscale</a>
         <a href="#share" data-i18n="nav.share">Share</a>
         <a href="#play" data-i18n="nav.play">Play</a>
@@ -154,6 +156,9 @@
             </a>
             <a class="btn" href="#guide" data-i18n="hero.start">Get started</a>
           </div>
+          <!-- Filled by app.js from the Play Rooms hub's public list; stays hidden at 0 or when the
+               hub can't be reached. -->
+          <p class="rooms-live" data-rooms-live hidden><span class="live-dot" aria-hidden="true"></span><a href="rooms/" data-rooms-live-text></a></p>
           <p class="fine" id="hero-fine">macOS · Windows · Linux · Android · iPhone · Docker</p>
         </div>
         <div class="hero-stage">
@@ -183,10 +188,185 @@
       </ul>
     </section>
 
-    <!-- Your PS5s (12.2): the Consoles page, Add a PS5, invites and approval. -->
+    <!-- Play Rooms (13.0; Play Together since 11.0, over the internet since 11.6). The id stays
+         "together" so old links keep working. -->
+    <section class="section together" id="together" aria-labelledby="together-title">
+      <div class="together-glow" aria-hidden="true"></div>
+      <div class="wrap together-head">
+        <p class="kicker" data-i18n="rooms.kicker">New in 13: one room, from anywhere</p>
+        <h2 id="together-title" data-i18n="rooms.title">Play Rooms: your friends, on your PS5</h2>
+        <p class="section-lead" data-i18n="rooms.lead">Open a room for the game you're playing and friends join as Player 2, 3 and 4, each with their own controller, from your Wi-Fi or from anywhere. They join from a browser, the PS5Upload app or their own PS5, and talk in the room's chat and voice.</p>
+        <div class="together-cta">
+          <a class="btn rooms-cta" href="rooms/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span data-i18n="rooms.browse">See the open rooms</span>
+          </a>
+          <p class="rooms-live" data-rooms-live hidden><span class="live-dot" aria-hidden="true"></span><a href="rooms/" data-rooms-live-text></a></p>
+        </div>
+      </div>
+      <div class="wrap together-stage">
+        <figure class="device laptop">
+          <div class="screen">
+            <picture>
+              <source srcset="assets/shots/together-net-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="together-net" />
+              <img src="assets/shots/together-net-light.webp" data-i18n-attr="alt:alt.room_invite" alt="Inviting friends: a QR code, an invite link and a short code, and a friend asking to join." width="1600" height="1000" loading="lazy" data-theme-img="together-net" />
+            </picture>
+          </div>
+        </figure>
+        <figure class="device phone together-phone">
+          <div class="screen">
+            <img src="assets/shots/m-net-join.webp" data-i18n-attr="alt:alt.m_net_join" alt="An internet invite opened in a phone's browser, with no app: your name, then Join." width="390" height="844" loading="lazy" data-lang-img="m-net-join" />
+          </div>
+        </figure>
+      </div>
+      <div class="wrap">
+        <ol class="together-steps">
+          <li class="card">
+            <span class="num">1</span>
+            <h3 data-i18n="rooms.s1.title">Create a room</h3>
+            <p data-i18n="rooms.s1.text">In <b>Play</b>, open <b>Play Room</b> and press <b>Create a Play Room</b>. It starts the stream and opens your room, with a link, a QR code and a short code to share.</p>
+          </li>
+          <li class="card">
+            <span class="num">2</span>
+            <h3 data-i18n="rooms.s2.title">Friends join their way</h3>
+            <p data-i18n="rooms.s2.text">From the link, the QR code or the short code, the <b>Rooms</b> list, <b>Play again</b>, or nearby on your Wi-Fi. You see their name and press <b>Let in</b>.</p>
+          </li>
+          <li class="card">
+            <span class="num">3</span>
+            <h3 data-i18n="together.s3.title">They play as Player 2 to 4</h3>
+            <p data-i18n="together.s3.text">On the TV they press PS and pick Quick Play. Each friend is a separate player with your picture and sound, up to three friends at once.</p>
+          </li>
+        </ol>
+      </div>
+      <!-- PS5Upload Play (13.0): the native app on the PS5. No screenshots of it yet: cards only. -->
+      <div class="wrap ps5play" id="ps5upload-play">
+        <div class="together-head">
+          <h3 data-i18n="psplay.title">PS5Upload Play: join from a PS5</h3>
+          <p class="section-lead" data-i18n="psplay.lead">A native app on the PS5. A friend with a PS5 joins your room on their own TV, and you can run your own room from the couch.</p>
+        </div>
+        <div class="grid together-more">
+          <div class="card">
+            <span class="ico" aria-hidden="true">🎮</span>
+            <h3 data-i18n="psplay.join.title">On a friend's PS5</h3>
+            <p data-i18n="psplay.join.text">Join a room full screen with your own controller: picture, sound and rumble, the room's chat, and voice with the DualSense mic. Several controllers on one PS5 play as several players.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🛋️</span>
+            <h3 data-i18n="psplay.host.title">On your own PS5</h3>
+            <p data-i18n="psplay.host.text">Run your room from the couch: see who's asking and let them in, show the invite's QR code, and see who's playing.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">📦</span>
+            <h3 data-i18n="psplay.install.title">Install it your way</h3>
+            <p data-i18n="psplay.install.text2">From ProsperoStore, or from PS5Upload: <b>Settings › This PS5</b>, the Play Room screen or Minion, which also update and remove it. Each release also has it as a <a href="#download">.pkg</a> for consoles set up to install packages. With the helper running, it pairs with PS5Upload by itself.</p>
+          </div>
+        </div>
+      </div>
+      <details class="fold">
+        <summary class="fold-sum"><span class="fold-more" data-i18n="fold.more">Show more</span><span class="fold-less" data-i18n="fold.less">Show less</span></summary>
+      <div class="wrap">
+        <div class="tour-row together-tab">
+          <div class="tour-text">
+            <h3 data-i18n="rooms.tab.title">Private, Friends or Public</h3>
+            <p data-i18n="rooms.tab.text2">Play has two tabs: <b>Play my PS5</b> and <b>Play Room</b>. In Play Room, <b>Your room</b> is the one you host, <b>Rooms</b> lists open rooms in a <b>Public</b> and a <b>Private</b> tab, and <b>Join with a code/link</b> takes an invite. You choose who can find your room:</p>
+            <ul class="ticks">
+              <li data-i18n="rooms.tab.t1">Private: only people you invite</li>
+              <li data-i18n="rooms.tab.t2">Friends: people you've played with see it's open</li>
+              <li data-i18n="rooms.tab.t3">Public: anyone can find it in Rooms, in the app and on this website</li>
+              <li data-i18n="rooms.tab.t4">An optional password for people who find it; after five wrong tries they wait 10 minutes</li>
+              <li data-i18n="rooms.tab.t5">Changing who can see it never removes anyone, and your invite links keep working</li>
+              <li data-i18n="rooms.tab.t6">A Private or Friends room shows in Rooms only as a locked card: the game, the players and how long it's been open, never who or where</li>
+            </ul>
+          </div>
+          <figure class="shot tilt-r">
+            <picture>
+              <source srcset="assets/shots/together-tab-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="together-tab" />
+              <img src="assets/shots/together-tab-light.webp" data-i18n-attr="alt:alt.room_tab" alt="Play, before a stream: the console, a note that friends can join from anywhere, and the button that starts the stream and invites them." width="1920" height="1200" loading="lazy" data-theme-img="together-tab" />
+            </picture>
+          </figure>
+        </div>
+      </div>
+      <div class="wrap">
+        <div class="everywhere kbm-touch together-guest">
+          <div class="everywhere-text">
+            <h3 data-i18n="together.phone.title">On a phone, the screen is the controller</h3>
+            <p data-i18n="together.phone.text">A friend on a phone plays full screen with on-screen controls, the buttons out of the way until they press and hold the picture. A controller over USB or Bluetooth works too, and so does the keyboard.</p>
+            <ul class="ticks">
+              <li data-i18n="together.phone.t1">The picture stays within about 150 ms of the console, with rumble on their controller</li>
+              <li data-i18n="together.phone.t2">The game's sound, with a Mute button that's remembered</li>
+              <li data-i18n="together.phone.t3">A Wi-Fi blip doesn't cost them their spot: they're back as the same player within a minute</li>
+            </ul>
+          </div>
+          <figure class="device phone">
+            <div class="screen">
+              <picture>
+                <source srcset="assets/shots/m-guest-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="m-guest" />
+                <img src="assets/shots/m-guest-light.webp" data-i18n-attr="alt:alt.m_guest" alt="A friend playing on a phone held sideways: the game full screen with the on-screen controller, the buttons hidden." width="844" height="390" loading="lazy" data-theme-img="m-guest" />
+              </picture>
+            </div>
+          </figure>
+        </div>
+      </div>
+      <div class="wrap">
+        <div class="tour-row together-tab">
+          <div class="tour-text">
+            <h3 data-i18n="together.tv.title">On a TV, with the remote</h3>
+            <p data-i18n="rooms.tv.text">A friend can join from a TV too. The join page works with a TV remote: the arrows move between buttons and OK presses one, and in the game they play. On Android TV, the app's first screen has a big <b>Join a Play Room</b> button.</p>
+          </div>
+          <figure class="shot tilt-r">
+            <picture>
+              <source srcset="assets/shots/tv-join-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="tv-join" />
+              <img src="assets/shots/tv-join-light.webp" data-i18n-attr="alt:alt.tv_join2" alt="PS5Upload on a TV: the first screen, with the big button to join a friend's game in focus." width="1920" height="1080" loading="lazy" data-theme-img="tv-join" />
+            </picture>
+          </figure>
+        </div>
+      </div>
+      <div class="wrap">
+        <div class="grid together-more">
+          <div class="card">
+            <span class="ico" aria-hidden="true">🌍</span>
+            <h3 data-i18n="together.net.title">Friends anywhere, no relay</h3>
+            <p data-i18n="rooms.net.text">The link works from anywhere, a phone on mobile data too. A small server, the hub, only introduces you: picture, sound, chat and voice never pass through it, they go straight between you. On a network that blocks direct connections, Tailscale gets through.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">📶</span>
+            <h3 data-i18n="rooms.route.title">The best way for each friend</h3>
+            <p data-i18n="rooms.route.text">For each friend the app picks your home network, Tailscale or the internet, and says how good it is: Excellent, Good, Playable or Poor, with each player's ping. Over the internet the picture holds 60 fps when a few packets go missing.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🛡️</span>
+            <h3 data-i18n="rooms.safe.title">You decide who plays</h3>
+            <p data-i18n="rooms.safe.text">Nobody plays until you let them in, unless you let people you've played with, or the password, in without asking. Remove someone and keep them out or block them, move players between seats, give Player 1 and take it back, lock the room, and turn off friends' PS and Create buttons.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">👀</span>
+            <h3 data-i18n="rooms.watch.title">Watch without a seat</h3>
+            <p data-i18n="rooms.watch.text">A room can take people who only watch: they see and hear the game, and can ask you for a seat when one is free.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">💬</span>
+            <h3 data-i18n="rooms.chat.title">Chat and voice</h3>
+            <p data-i18n="rooms.chat.text">Every room has chat and voice. Your mic stays off until you turn it on, public rooms use quick messages and push-to-talk, and you can mute anyone or turn chat and voice off for the whole room.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🔗</span>
+            <h3 data-i18n="together.app.title">Links open in the app</h3>
+            <p data-i18n="rooms.app.text">A friend with PS5Upload is asked whether to open the invite in the app, or joins from <b>Play › Play Room</b> with the link, the code, a QR scan, the <b>Rooms</b> list or <b>Playing nearby</b>.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">⏳</span>
+            <h3 data-i18n="rooms.keep.title">Friends keep playing</h3>
+            <p data-i18n="rooms.keep.text">The app asks before anything would end friends' game, such as rest mode or closing the game. If your phone sleeps or you close the app, their game goes on for up to 4 hours.</p>
+          </div>
+        </div>
+      </div>
+      </details>
+    </section>
+
+    <!-- Your PS5s: the Consoles page, Add a PS5, invites and approval. -->
     <section class="section tailscale" id="consoles" aria-labelledby="consoles-title">
       <div class="wrap together-head">
-        <p class="kicker" data-i18n="cs.kicker">New in 12.2</p>
+        <p class="kicker" data-i18n="cs.kicker2">All your consoles</p>
         <h2 id="consoles-title" data-i18n="cs.title">Every PS5, on one page</h2>
         <p class="section-lead" data-i18n="cs.lead">Connection shows each PS5 as a card: whether it's online, how this device reaches it, its helper and firmware, and who may use it. Setup steps show only until it's ready.</p>
       </div>
@@ -256,168 +436,6 @@
       </details>
     </section>
 
-    <!-- Play Rooms (13.0; Play Together since 11.0, over the internet since 11.6). The id stays
-         "together" so old links keep working. -->
-    <section class="section together" id="together" aria-labelledby="together-title">
-      <div class="together-glow" aria-hidden="true"></div>
-      <div class="wrap together-head">
-        <p class="kicker" data-i18n="rooms.kicker">New in 13: one room, from anywhere</p>
-        <h2 id="together-title" data-i18n="rooms.title">Play Rooms: your friends, on your PS5</h2>
-        <p class="section-lead" data-i18n="rooms.lead">Open a room for the game you're playing and friends join as Player 2, 3 and 4, each with their own controller, from your Wi-Fi or from anywhere. They join from a browser, the PS5Upload app or their own PS5, and talk in the room's chat and voice.</p>
-      </div>
-      <div class="wrap together-stage">
-        <figure class="device laptop">
-          <div class="screen">
-            <picture>
-              <source srcset="assets/shots/together-net-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="together-net" />
-              <img src="assets/shots/together-net-light.webp" data-i18n-attr="alt:alt.room_invite" alt="Inviting friends: a QR code, an invite link and a short code, and a friend asking to join." width="1600" height="1000" loading="lazy" data-theme-img="together-net" />
-            </picture>
-          </div>
-        </figure>
-        <figure class="device phone together-phone">
-          <div class="screen">
-            <img src="assets/shots/m-net-join.webp" data-i18n-attr="alt:alt.m_net_join" alt="An internet invite opened in a phone's browser, with no app: your name, then Join." width="390" height="844" loading="lazy" data-lang-img="m-net-join" />
-          </div>
-        </figure>
-      </div>
-      <div class="wrap">
-        <ol class="together-steps">
-          <li class="card">
-            <span class="num">1</span>
-            <h3 data-i18n="rooms.s1.title">Create a room</h3>
-            <p data-i18n="rooms.s1.text">In <b>Play</b>, open <b>Play Room</b> and press <b>Create a Play Room</b>. It starts the stream and opens your room, with a link, a QR code and a short code to share.</p>
-          </li>
-          <li class="card">
-            <span class="num">2</span>
-            <h3 data-i18n="rooms.s2.title">Friends join their way</h3>
-            <p data-i18n="rooms.s2.text">From the link, the QR code or the short code, the <b>Rooms</b> list, <b>Play again</b>, or nearby on your Wi-Fi. You see their name and press <b>Let in</b>.</p>
-          </li>
-          <li class="card">
-            <span class="num">3</span>
-            <h3 data-i18n="together.s3.title">They play as Player 2 to 4</h3>
-            <p data-i18n="together.s3.text">On the TV they press PS and pick Quick Play. Each friend is a separate player with your picture and sound, up to three friends at once.</p>
-          </li>
-        </ol>
-      </div>
-      <!-- PS5Upload Play (13.0): the native app on the PS5. No screenshots of it yet: cards only. -->
-      <div class="wrap ps5play" id="ps5upload-play">
-        <div class="together-head">
-          <h3 data-i18n="psplay.title">PS5Upload Play: join from a PS5</h3>
-          <p class="section-lead" data-i18n="psplay.lead">A native app on the PS5. A friend with a PS5 joins your room on their own TV, and you can run your own room from the couch.</p>
-        </div>
-        <div class="grid together-more">
-          <div class="card">
-            <span class="ico" aria-hidden="true">🎮</span>
-            <h3 data-i18n="psplay.join.title">On a friend's PS5</h3>
-            <p data-i18n="psplay.join.text">Join a room full screen with your own controller: picture, sound and rumble, the room's chat, and voice with the DualSense mic. Several controllers on one PS5 play as several players.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">🛋️</span>
-            <h3 data-i18n="psplay.host.title">On your own PS5</h3>
-            <p data-i18n="psplay.host.text">Run your room from the couch: see who's asking and let them in, show the invite's QR code, and see who's playing.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">📦</span>
-            <h3 data-i18n="psplay.install.title">Install it your way</h3>
-            <p data-i18n="psplay.install.text">From ProsperoStore, or from PS5Upload: <b>Settings › This PS5</b>, the Play Room screen or Minion, which also update and remove it. With the helper running, it pairs with PS5Upload by itself.</p>
-          </div>
-        </div>
-      </div>
-      <details class="fold">
-        <summary class="fold-sum"><span class="fold-more" data-i18n="fold.more">Show more</span><span class="fold-less" data-i18n="fold.less">Show less</span></summary>
-      <div class="wrap">
-        <div class="tour-row together-tab">
-          <div class="tour-text">
-            <h3 data-i18n="rooms.tab.title">Private, Friends or Public</h3>
-            <p data-i18n="rooms.tab.text">Play has two tabs: <b>Play my PS5</b> and <b>Play Room</b>. In Play Room, <b>Your room</b> is the one you host, <b>Rooms</b> lists the rooms you can join, and <b>Join with a code/link</b> takes an invite. You choose who can find your room:</p>
-            <ul class="ticks">
-              <li data-i18n="rooms.tab.t1">Private: only people you invite</li>
-              <li data-i18n="rooms.tab.t2">Friends: people you've played with see it's open</li>
-              <li data-i18n="rooms.tab.t3">Public: anyone can find it in Rooms, in the app and on this website</li>
-              <li data-i18n="rooms.tab.t4">An optional password for people who find it; after five wrong tries they wait 10 minutes</li>
-              <li data-i18n="rooms.tab.t5">Changing who can see it never removes anyone, and your invite links keep working</li>
-            </ul>
-          </div>
-          <figure class="shot tilt-r">
-            <picture>
-              <source srcset="assets/shots/together-tab-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="together-tab" />
-              <img src="assets/shots/together-tab-light.webp" data-i18n-attr="alt:alt.room_tab" alt="Play, before a stream: the console, a note that friends can join from anywhere, and the button that starts the stream and invites them." width="1920" height="1200" loading="lazy" data-theme-img="together-tab" />
-            </picture>
-          </figure>
-        </div>
-      </div>
-      <div class="wrap">
-        <div class="everywhere kbm-touch together-guest">
-          <div class="everywhere-text">
-            <h3 data-i18n="together.phone.title">On a phone, the screen is the controller</h3>
-            <p data-i18n="together.phone.text">A friend on a phone plays full screen with on-screen controls, the buttons out of the way until they press and hold the picture. A controller over USB or Bluetooth works too, and so does the keyboard.</p>
-            <ul class="ticks">
-              <li data-i18n="together.phone.t1">The picture stays within about 150 ms of the console, with rumble on their controller</li>
-              <li data-i18n="together.phone.t2">The game's sound, with a Mute button that's remembered</li>
-              <li data-i18n="together.phone.t3">A Wi-Fi blip doesn't cost them their spot: they're back as the same player within a minute</li>
-            </ul>
-          </div>
-          <figure class="device phone">
-            <div class="screen">
-              <picture>
-                <source srcset="assets/shots/m-guest-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="m-guest" />
-                <img src="assets/shots/m-guest-light.webp" data-i18n-attr="alt:alt.m_guest" alt="A friend playing on a phone held sideways: the game full screen with the on-screen controller, the buttons hidden." width="844" height="390" loading="lazy" data-theme-img="m-guest" />
-              </picture>
-            </div>
-          </figure>
-        </div>
-      </div>
-      <div class="wrap">
-        <div class="tour-row together-tab">
-          <div class="tour-text">
-            <h3 data-i18n="together.tv.title">On a TV, with the remote</h3>
-            <p data-i18n="rooms.tv.text">A friend can join from a TV too. The join page works with a TV remote: the arrows move between buttons and OK presses one, and in the game they play. On Android TV, the app's first screen has a big <b>Join a Play Room</b> button.</p>
-          </div>
-          <figure class="shot tilt-r">
-            <picture>
-              <source srcset="assets/shots/tv-join-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="tv-join" />
-              <img src="assets/shots/tv-join-light.webp" data-i18n-attr="alt:alt.tv_join2" alt="PS5Upload on a TV: the first screen, with the big button to join a friend's game in focus." width="1920" height="1080" loading="lazy" data-theme-img="tv-join" />
-            </picture>
-          </figure>
-        </div>
-      </div>
-      <div class="wrap">
-        <div class="grid together-more">
-          <div class="card">
-            <span class="ico" aria-hidden="true">🌍</span>
-            <h3 data-i18n="together.net.title">Friends anywhere, no relay</h3>
-            <p data-i18n="rooms.net.text">The link works from anywhere, a phone on mobile data too. A small server, the hub, only introduces you: picture, sound, chat and voice never pass through it, they go straight between you. On a network that blocks direct connections, Tailscale gets through.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">📶</span>
-            <h3 data-i18n="rooms.route.title">The best way for each friend</h3>
-            <p data-i18n="rooms.route.text">For each friend the app picks your home network, Tailscale or the internet, and says how good it is: Excellent, Good, Playable or Poor, with each player's ping. Over the internet the picture holds 60 fps when a few packets go missing.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">🛡️</span>
-            <h3 data-i18n="rooms.safe.title">You decide who plays</h3>
-            <p data-i18n="rooms.safe.text">Nobody plays until you let them in, unless you let people you've played with, or the password, in without asking. Remove someone and keep them out or block them, move players between seats, give Player 1 and take it back, lock the room, and turn off friends' PS and Create buttons.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">💬</span>
-            <h3 data-i18n="rooms.chat.title">Chat and voice</h3>
-            <p data-i18n="rooms.chat.text">Every room has chat and voice. Your mic stays off until you turn it on, public rooms use quick messages and push-to-talk, and you can mute anyone or turn chat and voice off for the whole room.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">🔗</span>
-            <h3 data-i18n="together.app.title">Links open in the app</h3>
-            <p data-i18n="rooms.app.text">A friend with PS5Upload is asked whether to open the invite in the app, or joins from <b>Play › Play Room</b> with the link, the code, a QR scan, the <b>Rooms</b> list or <b>Playing nearby</b>.</p>
-          </div>
-          <div class="card">
-            <span class="ico" aria-hidden="true">⏳</span>
-            <h3 data-i18n="rooms.keep.title">Friends keep playing</h3>
-            <p data-i18n="rooms.keep.text">The app asks before anything would end friends' game, such as rest mode or closing the game. If your phone sleeps or you close the app, their game goes on for up to 4 hours.</p>
-          </div>
-        </div>
-      </div>
-      </details>
-    </section>
-
     <!-- Tailscale (12.0): the app's own tailnet node and the console's, no Tailscale app. -->
     <section class="section tailscale" id="tailscale" aria-labelledby="tailscale-title">
       <div class="wrap together-head">
@@ -431,9 +449,10 @@
             <h3 data-i18n="ts.console.title">Put the PS5 on your tailnet</h3>
             <p data-i18n="ts.console.text2">On the PS5's card in Connection, press <b>Set up</b> next to Tailscale and sign in, on this device or with the QR code on your phone. The PS5 gets its own Tailscale address, named after it with <b>-ps5u</b>.</p>
             <ul class="ticks">
-              <li data-i18n="ts.console.t1b">Only the devices you tick can reach it, and only Remote Play and PS5Upload answer</li>
+              <li data-i18n="ts.console.t1c">Only the devices you tick can reach it, and only Remote Play, PS5Upload and the ports you choose answer</li>
               <li data-i18n="ts.console.t2b">A device that was turned away shows up, with Allow and Ignore</li>
               <li data-i18n="ts.console.t3b">Pause it without signing out: the PS5 sleeps and wakes safely either way</li>
+              <li data-i18n="ts.console.t4">Want FTP or a payload's web page away from home? Add its ports on the PS5's Tailscale panel. It stays off until you do</li>
             </ul>
           </div>
           <figure class="shot tilt-l">
@@ -486,10 +505,10 @@
       </details>
     </section>
 
-    <!-- Share (12.1): homebrew apps and your own player data, straight to a friend. -->
+    <!-- Share: homebrew apps and your own player data, straight to a friend. -->
     <section class="section tailscale" id="share" aria-labelledby="share-title">
       <div class="wrap together-head">
-        <p class="kicker" data-i18n="sh.kicker">New in 12.1</p>
+        <p class="kicker" data-i18n="sh.kicker2">Straight to a friend</p>
         <h2 id="share-title" data-i18n="sh.title">Share: your stuff, straight to a friend</h2>
         <p class="section-lead" data-i18n="sh.lead">Every game and Collection item has Share. Send a friend your saves, screenshots and clips, which cheats are on, your controls, a note, and homebrew apps.</p>
       </div>
@@ -722,6 +741,35 @@
           </figure>
         </div>
       </div>
+      <!-- Minion (13.1): the PS5's own page. No new screenshots: cards only. -->
+      <div class="wrap minion" id="minion">
+        <div class="together-head">
+          <h3 data-i18n="minion.title">Minion: your library, on the PS5 itself</h3>
+          <p class="section-lead" data-i18n="minion.lead">Minion is PS5Upload's page in the PS5's own browser. It finds, installs and tidies your games with no computer on.</p>
+        </div>
+        <div class="grid together-more">
+          <div class="card">
+            <span class="ico" aria-hidden="true">🎮</span>
+            <h3 data-i18n="minion.games.title">Every game in one grid</h3>
+            <p data-i18n="minion.games.text">Games shows the games installed on the PS5 and the ones on your servers and drives, each marked <b>Installed</b>, <b>Update available</b> or <b>Not installed</b>. Install a game and its update in one go; it asks first and shows the size and free space it needs.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🗄️</span>
+            <h3 data-i18n="minion.servers.title">Network servers</h3>
+            <p data-i18n="minion.servers.text">Add SMB, FTP, FTPS, WebDAV or SFTP servers in <b>Files › Network servers</b>, then browse, copy and install from them. A package on an SMB share installs straight from the share, so the PS5 needs room for it only once.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🧹</span>
+            <h3 data-i18n="minion.care.title">Keep the library tidy</h3>
+            <p data-i18n="minion.care.text">Remove extra copies of a game (on the PS5's drives they go to a trash you can undo for 7 days), sort folders into a clear layout with a preview and undo, check a copy, mount an image or make a compressed one.</p>
+          </div>
+          <div class="card">
+            <span class="ico" aria-hidden="true">🤝</span>
+            <h3 data-i18n="minion.turns.title">No clashes between devices</h3>
+            <p data-i18n="minion.turns.text">The app, Minion and your other devices see what each other is doing. Installs take turns, and something still being copied or installed can't be moved or deleted. Minion shows who is using it.</p>
+          </div>
+        </div>
+      </div>
       <details class="fold">
         <summary class="fold-sum"><span class="fold-more" data-i18n="fold.more">Show more</span><span class="fold-less" data-i18n="fold.less">Show less</span></summary>
       <div class="wrap tour">
@@ -819,7 +867,7 @@
         </div>
         <div class="all-grid">
         <details class="all-group" id="all-send">
-          <summary><span class="all-ico" aria-hidden="true">📤</span><span class="all-name" data-i18n="all.g.send">Send &amp; install</span><span class="all-count">20</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">📤</span><span class="all-name" data-i18n="all.g.send">Send &amp; install</span><span class="all-count">21</span></summary>
           <ul>
             <li data-i18n="all.send.1">Send games, apps, folders, disk images and archives at the full speed of your network, every file checked</li>
             <li data-i18n="all.send.2">Uploads pick up where they stopped after a dropped connection, a restart or rest mode</li>
@@ -840,7 +888,8 @@
             <li data-i18n="all.send.16">Keeps your computer awake during transfers and installs</li>
             <li data-i18n="all.send.17">Two ways to play a fake PS5 game: install it (on firmware 11.61 to 13.60 with the latest kstuff, which supports fake packages up to 13.60) or mount the package with Kraken Mount</li>
             <li data-i18n="all.send.18">Change the name a fake package gets on the PS5 before you install it</li>
-            <li data-i18n="all.send.20">Experimental: a USB 2.5G, 5G or 10G network adapter on the PS5 (Realtek RTL8156B, RTL8157 or RTL8159) carries transfers from your computer when it can</li>
+            <li data-i18n="all.send.20b">Experimental: a USB 2.5G, 5G or 10G network adapter on the PS5 (Realtek RTL8156B, RTL8157 or RTL8159) carries uploads and Stream &amp; Install from your computer when it can</li>
+            <li data-i18n="all.send.21">The install queue shows the free space on every drive a game can install to</li>
           </ul>
         </details>
         <details class="all-group" id="all-games">
@@ -893,7 +942,7 @@
             <li data-i18n="all.files.4">Search every drive, and see what takes up space</li>
             <li data-i18n="all.files.5">Games and files from SMB, NFS, FTP, FTPS, SFTP and WebDAV servers</li>
             <li data-i18n="all.files.6">Games on a NAS are scanned where they are and join your library</li>
-            <li data-i18n="all.files.7">Connect the PS5 itself to your network shares</li>
+            <li data-i18n="all.files.7b">Connect the PS5 itself to SMB, FTP, FTPS, WebDAV and SFTP servers, and browse, copy and install from them in Minion</li>
             <li data-i18n="all.files.8">Mesh Drive: one folder kept the same on all your devices</li>
             <li data-i18n="all.files.9">Send files from one PS5 to another</li>
             <li data-i18n="all.files.10">See every drive and its free space, and eject USB drives safely</li>
@@ -918,7 +967,7 @@
           </ul>
         </details>
         <details class="all-group" id="all-play">
-          <summary><span class="all-ico" aria-hidden="true">▶️</span><span class="all-name" data-i18n="all.g.play13">Remote Play &amp; Play Rooms</span><span class="all-count">34</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">▶️</span><span class="all-name" data-i18n="all.g.play13">Remote Play &amp; Play Rooms</span><span class="all-count">37</span></summary>
           <ul>
             <li data-i18n="all.play.1">Play your PS5 on your computer, phone or tablet, or in a browser</li>
             <li data-i18n="all.play.2">Play wakes the console from rest mode and signs your user in</li>
@@ -954,10 +1003,13 @@
             <li data-i18n="all.play.32">The app asks before anything ends friends' game, and their game goes on for up to 4 hours if your phone sleeps or you close the app</li>
             <li data-i18n="all.play.33">PS5Upload Play, an app on the PS5: a friend joins your room full screen with their own controller, or you run your room from the couch</li>
             <li data-i18n="all.play.34">Stick dead zones for each controller, for a stick that drifts</li>
+            <li data-i18n="all.play.35">People can watch a room without taking a seat, and ask the host for one</li>
+            <li data-i18n="all.play.36">Rooms has a Public and a Private tab; Private and Friends rooms show only as locked cards</li>
+            <li data-i18n="all.play.37">Set up guides you through the offline sign-in: it gets the sign-in payload from its own project page, lists what it needs in order, and after the restart says why it didn't take</li>
           </ul>
         </details>
         <details class="all-group" id="all-connect">
-          <summary><span class="all-ico" aria-hidden="true">🔗</span><span class="all-name" data-i18n="all.g.connect">Your PS5s &amp; Share</span><span class="all-count">9</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">🔗</span><span class="all-name" data-i18n="all.g.connect">Your PS5s &amp; Share</span><span class="all-count">10</span></summary>
           <ul>
             <li data-i18n="all.connect.1">Every PS5 on one page: online or not, home network or Tailscale, helper, firmware and who may use it</li>
             <li data-i18n="all.connect.2">Add a PS5 with one scan of your home network and your Tailscale network</li>
@@ -968,6 +1020,7 @@
             <li data-i18n="all.connect.7">Settings kept for each PS5: keep awake, rest after uploads, wake for uploads and more</li>
             <li data-i18n="all.connect.8">Share saves, screenshots and clips, cheats, controls, a note and homebrew apps with a friend</li>
             <li data-i18n="all.connect.9">Your friend asks and you allow; it goes straight between you, on your Wi-Fi or over the internet</li>
+            <li data-i18n="all.connect.10">Reach more ports on the PS5 over Tailscale if you want, such as FTP or a payload's web page; off until you turn it on</li>
           </ul>
         </details>
         <details class="all-group" id="all-kbm">
@@ -994,7 +1047,7 @@
           </ul>
         </details>
         <details class="all-group" id="all-console">
-          <summary><span class="all-ico" aria-hidden="true">🧰</span><span class="all-name" data-i18n="all.g.console">Console tools</span><span class="all-count">23</span></summary>
+          <summary><span class="all-ico" aria-hidden="true">🧰</span><span class="all-name" data-i18n="all.g.console">Console tools</span><span class="all-count">29</span></summary>
           <ul>
             <li data-i18n="all.console.1">Send payloads from a catalogue, your own GitHub or Gitea projects, or files, with playlists and loading at boot</li>
             <li data-i18n="all.console.2">Keep payloads on the console in Payload Manager, the helper too, to start them with no computer</li>
@@ -1018,6 +1071,12 @@
             <li data-i18n="all.console.21">Minion's queue copies and installs games one after another on the PS5, with Minion closed too</li>
             <li data-i18n="all.console.22">Install, update and remove PS5Upload Play from Settings › This PS5, the Play Room screen or Minion</li>
             <li data-i18n="all.console.23">Thanks &amp; Support in Minion and in PS5Upload Play</li>
+            <li data-i18n="all.console.24">PS5Upload Play also comes as a .pkg with each release, for consoles set up to install packages</li>
+            <li data-i18n="all.console.25">Minion's Games: every game, installed or on your servers and drives, in one grid marked Installed, Update available or Not installed</li>
+            <li data-i18n="all.console.26">Minion installs a package straight from an SMB share, so the PS5 needs room for the game only once</li>
+            <li data-i18n="all.console.27">Minion installs a newer full copy of an installed game, after saying plainly what happens</li>
+            <li data-i18n="all.console.28">Minion tidies your library: remove extra copies, organize folders with a preview and undo, check a copy, mount images and make compressed ones</li>
+            <li data-i18n="all.console.29">The app, Minion and your other devices take turns installing and show what is in use, so they never clash</li>
             <li data-i18n="all.console.18">Bug Report: the app's, the engine's and the console's logs in one zip, private details removed</li>
           </ul>
         </details>
@@ -1027,7 +1086,7 @@
             <li data-i18n="all.platforms.1">Apps for Windows, macOS and Linux, on x64 and ARM</li>
             <li data-i18n="all.platforms.2">An Android app, and an iPhone app to sideload or add from an AltStore, SideStore or Feather source</li>
             <li data-i18n="all.platforms.13">Android TV and Google TV: the Android app works with the remote</li>
-            <li data-i18n="all.platforms.3">A Docker image serves the whole app as a web page from a NAS or server</li>
+            <li data-i18n="all.platforms.3b">A Docker image serves the whole app as a web page from a NAS or server, also as a secure https:// page so phones can play</li>
             <li data-i18n="all.platforms.4">21 languages, matching your system</li>
             <li data-i18n="all.platforms.5">Several consoles in one app; switch with a tap</li>
             <li data-i18n="all.platforms.6">Computers, phones and Docker can use one PS5 at once and see what the others are doing</li>
@@ -1180,7 +1239,7 @@
               <ol>
                 <li data-i18n="howto.docker.s1">Run the Docker image on your NAS or server (the command is below).</li>
                 <li data-i18n="howto.docker.s2">Open port 19113 on that machine in a browser.</li>
-                <li data-i18n="howto.docker.s3">The whole app is there. Play needs an https:// page, so to play from another computer or a phone, put the engine behind an https proxy or use the desktop or phone app.</li>
+                <li data-i18n="howto.docker.s3b">To play from a phone or another computer, open the secure page on port 19114 instead (https://). The browser warns once about its certificate: check that the fingerprint matches the one in <b>Settings › Secure connection</b>, then continue.</li>
               </ol>
             </div>
           </details>
@@ -1188,11 +1247,11 @@
             <summary data-i18n="howto.phone.title">Use it from a phone</summary>
             <div>
               <ol>
-                <li data-i18n="howto.phone.s1">Install the app: the Android or iPhone download below. The iPhone app is sideloaded with AltStore or Sideloadly and an Apple ID; a free one works.</li>
+                <li data-i18n="howto.phone.s1b">Install the app: the Android or iPhone download below. The iPhone app is sideloaded with AltStore or Sideloadly and an Apple ID; a free one works. Play needs iOS 16 or later.</li>
                 <li data-i18n="howto.phone.s2">Open <b>Connection</b>, enter the PS5's address and send the helper. The app talks to the PS5 directly, Play included.</li>
                 <li data-i18n="howto.phone.s3">Rather use a browser? Open port 19113 of a computer at home that runs the Docker image, or port 9180 of the PS5 for its own page (first turn on <b>Allow other devices on the network</b> in that page's Settings).</li>
               </ol>
-              <p class="muted" data-i18n="howto.phone.note">Play in a browser needs an https:// page. Over a plain http:// address, play with the app.</p>
+              <p class="muted" data-i18n="howto.phone.note2">Play in a browser needs an https:// page, such as the Docker image's port 19114. Over a plain http:// address, play with the app.</p>
             </div>
           </details>
           <details class="guide">
@@ -1203,7 +1262,7 @@
                 <li data-i18n="howto.away.ts2">On the phone or laptop you'll take with you, open <b>Settings › Tailscale</b> and sign in to the same account. No Tailscale app needed.</li>
                 <li data-i18n="howto.away.ts3">Away from home, connect and play as usual. The status bar shows <i>via Tailscale</i>, direct or relayed, with the delay.</li>
               </ol>
-              <p class="muted" data-i18n="howto.away.ts_note">Only Remote Play and PS5Upload can be reached through Tailscale. How smooth it is depends on your home connection's upload speed, and waking the PS5 from rest mode from far away may not work: leave it on. Never open the app's ports to the internet instead: it has no password. Headscale works too, under <b>Advanced</b>.</p>
+              <p class="muted" data-i18n="howto.away.ts_note2">Only Remote Play, PS5Upload and the ports you add on the PS5's Tailscale panel can be reached through Tailscale. How smooth it is depends on your home connection's upload speed, and waking the PS5 from rest mode from far away may not work: leave it on. Never open the app's ports to the internet instead: it has no password. Headscale works too, under <b>Advanced</b>.</p>
               <p class="muted" data-i18n="howto.away.friends13">Only want a friend far away to play along? Invite them to your <a href="#together">Play Room</a> instead: they don't need a Tailscale account.</p>
             </div>
           </details>
@@ -1215,6 +1274,18 @@
                 <li data-i18n="howto.tv.s2">On the PS5, turn off <b>Settings › System › HDMI › Enable HDMI Device Link</b>, or turn off CEC on the TV (Anynet+, SIMPLINK, BRAVIA Sync…).</li>
                 <li data-i18n="howto.tv.s3">Wake and Play now leave the TV off. The controller won't turn the TV on any more either.</li>
               </ol>
+            </div>
+          </details>
+          <details class="guide">
+            <summary data-i18n="howto.fast.title">Make uploads faster</summary>
+            <div>
+              <ol>
+                <li data-i18n="howto.fast.s1">The app counts in MB/s. A gigabit network gives up to about 110 MB/s; about 11 MB/s means a 100 Mbit port or cable somewhere in between.</li>
+                <li data-i18n="howto.fast.s2">Use a network cable for the PS5, and for the computer if you can. Wi-Fi gets about 30 MB/s at best.</li>
+                <li data-i18n="howto.fast.s3">Run <b>Health Check › Diagnose slow transfers</b>: it checks the cable speed, Wi-Fi and the network in between, and runs a speed test.</li>
+                <li data-i18n="howto.fast.s4">A slow source (a USB hard drive or a network share) or the PS5's internal storage can hold it back too. For more than gigabit, try a USB 2.5G, 5G or 10G network adapter on the PS5 (experimental).</li>
+              </ol>
+              <p class="muted" data-i18n="howto.fast.note">The <a href="faq/#troubleshooting--why-is-my-upload-slow">FAQ</a> has the whole checklist (in English).</p>
             </div>
           </details>
           <details class="guide">
@@ -1258,7 +1329,7 @@
         <div class="card docker">
           <div>
             <h3 data-i18n="download.docker.title">Docker (the app as a web page on your NAS or server)</h3>
-            <p class="muted" data-i18n="download.docker.text">Serves the app on your network: open port 19113 in a browser. Start from <a href="https://github.com/phantomptr/ps5upload/blob/main/engine/compose.yaml">engine/compose.yaml</a>, or change the command's two addresses and its folder to your own. Docker Desktop on a Mac or Windows PC has no host networking; follow the <a href="faq/#getting-started">FAQ</a> there.</p>
+            <p class="muted" data-i18n="download.docker.text2">Serves the app on your network: open port 19113 in a browser, or the secure page on port 19114 (https://) to play from a phone or another computer. Start from <a href="https://github.com/phantomptr/ps5upload/blob/main/engine/compose.yaml">engine/compose.yaml</a>, or change the command's two addresses and its folder to your own. Docker Desktop on a Mac or Windows PC has no host networking; follow the <a href="faq/#getting-started">FAQ</a> there.</p>
           </div>
           <div class="copy">
             <code id="docker-cmd">docker run -d --name ps5upload --network host -v ps5upload-data:/data -v /srv/ps5/pkgs:/pkgs:ro -e PS5_ADDR=192.168.1.50 -e PS5UPLOAD_ALLOW_IP=192.168.1.0/24 -e PS5UPLOAD_BROWSE_ROOTS=/pkgs ghcr.io/phantomptr/ps5upload-engine-webui:latest</code>
@@ -1268,6 +1339,7 @@
         <div class="card docker" id="ios-source">
           <div>
             <h3 data-i18n="download.ios.title">iPhone: updates through AltStore, SideStore or Feather</h3>
+            <p class="muted" data-i18n="download.ios.play">The app needs iOS 15 or later, and Play needs iOS 16 or later: on iOS 15 Play has no sound and controllers may not work.</p>
             <p class="muted" data-i18n="download.ios.text">Add this source once and the app shows up there with its updates. In Feather, paste it into <b>Source URL</b> and press <b>Save</b>; <b>Import</b> is for lists from other apps. Feather also needs your own signing certificate.</p>
             <p class="extras">
               <a class="btn small" href="feather://source/https://ps5upload.phantomptr.com/altstore.json" data-i18n="download.ios.add_feather">Add to Feather</a>
@@ -1280,7 +1352,7 @@
           </div>
         </div>
         <details class="more">
-          <summary data-i18n="download.extras">The PS5 helper and the engine on its own</summary>
+          <summary data-i18n="download.extras2">The engine on its own</summary>
           <div id="extras" class="extras"></div>
         </details>
       </div>
@@ -1404,11 +1476,12 @@
       <span data-i18n="foot.made">Made by <a href="https://phantomptr.com/">PhantomPtr</a>. PS5Upload is free software under the GPL-3.0.</span>
       <span class="muted" data-i18n="foot.sony">Not affiliated with Sony Interactive Entertainment.</span>
       <span class="muted" data-i18n="foot.terms">Free, with no warranty: use it at your own risk, and only with content you own. <a href="https://github.com/phantomptr/ps5upload/blob/main/DISCLAIMER.md">Terms, privacy and contact</a></span>
-      <span class="muted" data-i18n="foot.privacy">This site sets no cookies and has no analytics.</span>
+      <span class="muted" data-i18n="foot.privacy">This site sets no cookies. It counts page visits anonymously on our own server (no personal data, no tracking).</span>
     </div>
   </footer>
 
   <script src="platform.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="visit.js" defer></script>
 </body>
 </html>

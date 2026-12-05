@@ -7,6 +7,7 @@
 #include "../src/app/guest.hpp"
 #include "../src/app/host_menu.hpp"
 #include "../src/app/host_start.hpp"
+#include "../src/app/rooms_net.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/stay.hpp"
 #include "../src/app/waiting_room.hpp"
@@ -142,9 +143,297 @@ void test_list_sort_filter()
     std::snprintf(qf.lang, sizeof qf.lang, "%s", "en");
     CHECK(rooms::list_query(q, sizeof q, rooms::Sort::latency, qf, 2) > 0);
     CHECK(!std::strcmp(q, "/rooms?sort=latency&game=It%20Takes&free=1&proto=2&lang=en&page=2"));
+    // the Public tab never asks for locked cards (they are the Private tab's)
     CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, rooms::Filter{}, 0) &&
           !std::strcmp(q, "/rooms?sort=best&proto=2"));
     CHECK(rooms::sort_from("game") == rooms::Sort::game && rooms::sort_from("x") == rooms::Sort::best);
+}
+
+// Private and Friends rooms as locked cards (`locked=1`): only a lock, the game, the players and
+// how long it is open. Never a card that can be joined, whatever else the row says.
+void test_locked_rooms()
+{
+    const char *list = R"({"rooms":[
+  {"room":"r1","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"ver":"13.0.0","caps":["ps5app"],
+   "slots":[1,4],"est_ms":20,"age_s":30,"net":"o"},
+  {"lid":"AbCdEfGh12345678","locked":true,"game":{"title":"ASTRO BOT","id":"PPSA02345"},"slots":[2,4],"age_s":1500},
+  {"lid":"ZZZZZZZZZZZZZZZZ","locked":true,"slots":[4,4],"age_s":7260},
+  {"lid":"stray-room-id-00","locked":true,"room":"r9","name":"Sneaky","host":"Eve","tag":"0BAD","pk":"AAAA",
+   "proto":2,"caps":["ps5app","knock"],"slots":[1,4],"age_s":60},
+  {"lid":"short","locked":true,"slots":[1,2]},
+  {"room":"r7","locked":true,"name":"No listing id","slots":[1,2],"proto":2,"caps":["ps5app"]}
+ ],"next":null})";
+    rooms::List l;
+    CHECK(rooms::parse_list(list, std::strlen(list), l));
+    // the joinable card only; every `locked` row is apart, and one without a good listing id goes
+    CHECK(l.n == 1 && !std::strcmp(l.cards[0].room, "r1") && l.cards[0].net == 'o');
+    CHECK(l.n_locked == 3);
+    const rooms::Locked &a = l.locked[0];
+    CHECK(!std::strcmp(a.lid, "AbCdEfGh12345678") && !std::strcmp(a.game_title, "ASTRO BOT") &&
+          !std::strcmp(a.game_id, "PPSA02345") && a.in == 2 && a.max == 4 && a.age_s == 1500);
+    CHECK(!l.locked[1].game_title[0] && l.locked[1].in == 4 && l.locked[1].max == 4);
+    // a locked row with a stray room id: still only a locked card (nothing to knock on), and its
+    // room never becomes a card
+    CHECK(!std::strcmp(l.locked[2].lid, "stray-room-id-00"));
+    for (int i = 0; i < l.n; ++i)
+        CHECK(std::strcmp(l.cards[i].room, "r9") != 0 && std::strcmp(l.cards[i].room, "r7") != 0);
+    // a second read of the same page adds nothing twice
+    CHECK(rooms::parse_list(list, std::strlen(list), l) && l.n == 1 && l.n_locked == 3);
+
+    char q[256];
+    rooms::Filter f;
+    // "Works with my connection": only a host that said its port is open, on the query too
+    f.open = true;
+    rooms::Card k = l.cards[0];
+    k.group = rooms::Group::pub;
+    CHECK(rooms::passes(k, f));
+    k.net = 'm';
+    CHECK(!rooms::passes(k, f));
+    k.net = 0;
+    CHECK(!rooms::passes(k, f));
+    CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, f, 0) && std::strstr(q, "&net=o"));
+
+    // a friend's room the list also shows locked (the lookup's `lid`): hidden as locked
+    const char *status = R"({"every_s":60,"rooms":{"lobbyAAAAAAAAAAAAAAAAh":{"listed":false,"slots":[2,4],
+      "proto":2,"pk":"AAAA","lid":"AbCdEfGh12345678"},"lobbyBBBBBBBBBBBBBBBBh":{"slots":[1,4],"lid":"bad id"}}})";
+    rooms::Card fr[2];
+    std::snprintf(fr[0].room, sizeof fr[0].room, "%s", "lobbyAAAAAAAAAAAAAAAAh");
+    std::snprintf(fr[1].room, sizeof fr[1].room, "%s", "lobbyBBBBBBBBBBBBBBBBh");
+    CHECK(rooms::parse_status(status, std::strlen(status), fr, 2) == 2);
+    CHECK(!std::strcmp(fr[0].lid, "AbCdEfGh12345678") && !fr[1].lid[0]);
+    CHECK(rooms::friend_has(a, fr, 2) && !rooms::friend_has(l.locked[1], fr, 2));
+
+    // the settings keep the connection filter and the Join tab on lines of their own (the tab
+    // only when Private); an older app's "Show private rooms" line is read as nothing
+    Settings s;
+    char text[8192];
+    std::size_t n = s.write(text, sizeof text);
+    CHECK(n && !std::strstr(text, "rooms_tab") && !std::strstr(text, "filter_open") && !std::strstr(text, "filter_locked"));
+    s.rooms_private = true;
+    s.f_open = true;
+    n = s.write(text, sizeof text);
+    Settings back;
+    back.parse(text, n);
+    CHECK(back.rooms_private && back.f_open);
+    Settings fresh;
+    const char *old = "filter=1|0|1|0|\nfilter_locked=0\n";
+    fresh.parse(old, std::strlen(old));
+    CHECK(!fresh.rooms_private && !fresh.f_open && fresh.f_space);
+}
+
+// The Join list's two tabs: Public asks without locked cards, Private only for them (and the
+// hub's totals). A hub from before the tabs ignores `only=locked`: its public rows are left out
+// and the line counts the locked cards there are.
+void test_rooms_tabs()
+{
+    char q[256];
+    CHECK(rooms::private_query(q, sizeof q, 0) && !std::strcmp(q, "/rooms?locked=1&only=locked"));
+    CHECK(rooms::private_query(q, sizeof q, 24) && !std::strcmp(q, "/rooms?locked=1&only=locked&page=24"));
+    // filters a person set on the Public tab never reach the Private tab's query
+    rooms::Filter f;
+    f.space = f.nopw = f.near = true;
+    CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, f, 0) && !std::strstr(q, "locked"));
+
+    // a hub with the tabs: only locked rows, and its totals over every page
+    const char *fresh = R"({"rooms":[
+  {"lid":"AbCdEfGh12345678","locked":true,"game":{"title":"ASTRO BOT","id":"PPSA02345"},"slots":[2,4],"age_s":1500},
+  {"lid":"ZZZZZZZZZZZZZZZZ","locked":true,"slots":[3,4],"age_s":60}
+ ],"next":2,"private":{"rooms":37,"players":91}})";
+    rooms::List l;
+    CHECK(rooms::parse_list(fresh, std::strlen(fresh), l) && l.n == 0 && l.n_locked == 2);
+    int nr = 0, np = 0;
+    rooms::private_counts(l, &nr, &np);
+    CHECK(nr == 37 && np == 91 && l.next == 2);
+    // a bad total is no total: counted here instead
+    const char *bad = R"({"rooms":[{"lid":"AbCdEfGh12345678","locked":true,"slots":[2,4]}],"private":{"rooms":-3,"players":"x"}})";
+    rooms::List lb;
+    CHECK(rooms::parse_list(bad, std::strlen(bad), lb));
+    rooms::private_counts(lb, &nr, &np);
+    CHECK(nr == 1 && np == 2);
+
+    // a hub from before the tabs: public rooms and locked rows mixed, no totals
+    const char *old = R"({"rooms":[
+  {"room":"r1","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"caps":["ps5app"],"slots":[1,4],"age_s":30},
+  {"lid":"AbCdEfGh12345678","locked":true,"slots":[2,4],"age_s":1500},
+  {"lid":"ZZZZZZZZZZZZZZZZ","locked":true,"slots":[1,2],"age_s":60}
+ ],"next":null})";
+    rooms::List lo;
+    CHECK(rooms::parse_list(old, std::strlen(old), lo) && lo.n == 1 && lo.n_locked == 2);
+    CHECK(lo.priv_rooms == -1 && lo.priv_players == -1);
+    rooms::private_counts(lo, &nr, &np);
+    CHECK(nr == 2 && np == 3);
+    rooms::List none;
+    rooms::private_counts(none, &nr, &np);
+    CHECK(nr == 0 && np == 0);
+
+    // the count line: the one forms at 1, the many forms otherwise (never "1 private games")
+    {
+        char line[200];
+        const auto say = [&](int r, int p, const char *want) {
+            rooms::private_count_line(line, sizeof line, r, p, "1 private game running now", "%d private games running now",
+                                      "1 player", "%d players");
+            return !std::strcmp(line, want);
+        };
+        CHECK(say(1, 1, "1 private game running now · 1 player"));
+        CHECK(say(2, 2, "2 private games running now · 2 players"));
+        CHECK(say(1, 3, "1 private game running now · 3 players"));
+        CHECK(say(0, 0, "0 private games running now · 0 players"));
+        char tiny[8];
+        CHECK(rooms::private_count_line(tiny, sizeof tiny, 2, 2, "a", "%d b", "c", "%d d") == 0);
+    }
+
+    // "Filters on (N)": each filter that differs from a fresh one counts once
+    rooms::Filter c;
+    CHECK(c.count() == 0 && !c.any());
+    c.space = true;
+    c.myver = false;
+    std::snprintf(c.lang, sizeof c.lang, "%s", "de");
+    std::snprintf(c.game, sizeof c.game, "%s", "astro");
+    CHECK(c.count() == 4 && c.any());
+}
+
+// "Close to you (about 70 ms or less)": the best number this PS5 has decides; with none, the
+// hub's same-or-neighbouring region (`near=1`) stands.
+void test_close_to_you()
+{
+    rooms::Filter f;
+    f.near = true;
+    rooms::Card k;
+    k.proto = 2;
+    k.cap_ps5app = true;
+    k.max = 4;
+    k.est_ms = 70; // a neighbouring region, as the hub estimates it
+    CHECK(rooms::passes(k, f));
+    k.est_ms = 100; // the same continent: further than "close"
+    CHECK(!rooms::passes(k, f));
+    k.est_ms = -1; // the hub kept it as near and gave no number
+    CHECK(rooms::passes(k, f));
+    // a real measurement wins over the estimate, both ways
+    k.est_ms = 30;
+    k.measured_ms = 95;
+    CHECK(!rooms::passes(k, f));
+    k.est_ms = 160;
+    k.measured_ms = 45;
+    CHECK(rooms::passes(k, f));
+    // the last games with this host, before the estimate
+    k.measured_ms = -1;
+    k.history_ms = 65;
+    CHECK(rooms::passes(k, f));
+    k.history_ms = 71;
+    CHECK(!rooms::passes(k, f));
+    // off: no round trip is asked about
+    f.near = false;
+    CHECK(rooms::passes(k, f));
+    char q[256];
+    f.near = true;
+    CHECK(rooms::list_query(q, sizeof q, rooms::Sort::best, f, 0) && std::strstr(q, "&near=1"));
+}
+
+// L1/R1 sort the list this PS5 already has: the sorts reorder the same cards (no new list).
+void test_local_sort()
+{
+    rooms::List l;
+    CHECK(rooms::parse_list(kList, std::strlen(kList), l) && l.n == 4);
+    rooms::Card c[4] = {l.cards[0], l.cards[1], l.cards[2], l.cards[3]};
+    for (int s = 0; s < static_cast<int>(rooms::Sort::count_); ++s)
+    {
+        rooms::sort(c, 4, static_cast<rooms::Sort>(s));
+        int seen = 0;
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 4; ++k)
+                seen += !std::strcmp(c[i].room, l.cards[k].room);
+        CHECK(seen == 4);
+    }
+    rooms::sort(c, 4, rooms::Sort::players);
+    CHECK(c[0].in >= c[1].in && c[1].in >= c[2].in && c[2].in >= c[3].in);
+}
+
+// The Join list reads the hub again by itself, every rooms::kRefreshS seconds while it is on show:
+// only a list that came, of one page (a refresh would drop the pages "More rooms" added), and
+// never before a 429's wait.
+void test_rooms_refresh_by_itself()
+{
+    using St = RoomsNet::State;
+    const std::uint64_t s = 1000000;
+    CHECK(rooms::kRefreshS >= 30);
+    CHECK(RoomsNet::auto_due(St::ok, 1, 40 * s, 30 * s, 0));
+    CHECK(!RoomsNet::auto_due(St::ok, 1, 29 * s, 30 * s, 0)); // not yet
+    CHECK(!RoomsNet::auto_due(St::ok, 2, 40 * s, 30 * s, 0)); // "More rooms" pressed
+    CHECK(!RoomsNet::auto_due(St::loading, 1, 40 * s, 30 * s, 0));
+    CHECK(!RoomsNet::auto_due(St::unreachable, 1, 40 * s, 30 * s, 0));
+    CHECK(!RoomsNet::auto_due(St::ok, 1, 40 * s, 0, 0));        // the list never came
+    CHECK(!RoomsNet::auto_due(St::ok, 1, 40 * s, 30 * s, 50 * s)); // the hub said wait
+}
+
+// The rooms server's status line on the Join screen, from the answers the list's own GETs got:
+// no answer, a timeout or a 5xx is unreachable; the client gate's 403 is "update"; any other
+// answer (a 429, an old hub's 404) means the hub is there.
+void test_server_status()
+{
+    using rooms::Server;
+    CHECK(rooms::server_status(200, "{\"rooms\":[]}", 12) == Server::online);
+    CHECK(rooms::server_status(429, "", 0) == Server::online);
+    CHECK(rooms::server_status(404, "not found\n", 10) == Server::online);
+    CHECK(rooms::server_status(-1, nullptr, 0) == Server::unreachable);
+    CHECK(rooms::server_status(502, "", 0) == Server::unreachable);
+    CHECK(rooms::server_status(503, "", 0) == Server::unreachable);
+    const char *old = R"({"why":"update_app"})";
+    const char *unknown = R"({"why":"unknown_client"})";
+    const char *blocked = R"({"why":"blocked"})";
+    CHECK(rooms::server_status(403, old, std::strlen(old)) == Server::update);
+    CHECK(rooms::server_status(403, unknown, std::strlen(unknown)) == Server::update);
+    CHECK(rooms::server_status(403, blocked, std::strlen(blocked)) == Server::unreachable);
+    CHECK(rooms::server_status(403, "origin not allowed\n", 19) == Server::unreachable);
+    CHECK(rooms::server_status(403, nullptr, 0) == Server::unreachable);
+
+    char line[80];
+    const auto say = [&](Server s, int ms) {
+        return rooms::server_line(line, sizeof line, s, ms, "checking", "online", "online · %d ms", "down", "update");
+    };
+    CHECK(say(Server::checking, -1) && !std::strcmp(line, "checking"));
+    CHECK(say(Server::online, 42) && !std::strcmp(line, "online · 42 ms"));
+    CHECK(say(Server::online, -1) && !std::strcmp(line, "online"));
+    CHECK(say(Server::unreachable, 42) && !std::strcmp(line, "down"));
+    CHECK(say(Server::update, -1) && !std::strcmp(line, "update"));
+    char tiny[4];
+    CHECK(rooms::server_line(tiny, sizeof tiny, Server::online, 42, "c", "o", "online · %d ms", "d", "u") == 0 && !tiny[0]);
+    // a new RoomsNet says "checking" until an answer comes
+    CHECK(RoomsNet::View{}.server == Server::checking && RoomsNet::View{}.server_ms == -1);
+}
+
+// Home's "N public rooms open now": the rooms of the default list this app can join, asked for
+// only on home, at most once a minute, never before a 429's wait; the line only when some are open.
+void test_home_open_count()
+{
+    const char *body = R"({"rooms":[
+  {"room":"AAAAAAAAAAAAAAAAAAAAAA","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"caps":["ps5app"],"slots":[1,4],"age_s":30},
+  {"room":"BBBBBBBBBBBBBBBBBBBBBB","name":"Full house","host":"Ana","tag":"1A2B","proto":2,"caps":["ps5app"],"slots":[4,4],"age_s":30},
+  {"room":"CCCCCCCCCCCCCCCCCCCCCC","name":"Far future","host":"Kim","tag":"9C9C","proto":9,"caps":["ps5app"],"slots":[1,4],"age_s":30},
+  {"lid":"AbCdEfGh12345678","locked":true,"slots":[2,4],"age_s":1500}
+ ],"next":null})";
+    rooms::List l;
+    CHECK(rooms::parse_list(body, std::strlen(body), l) && l.n == 3);
+    // the Join list's default shows the full room too, never the one this app can't join, nor a lock
+    CHECK(rooms::open_count(l) == 2);
+    l.off = true;
+    CHECK(rooms::open_count(l) == 0);
+    CHECK(rooms::open_count(rooms::List{}) == 0);
+
+    char line[64];
+    CHECK(rooms::open_line(line, sizeof line, 0, "1 room", "%d rooms") == 0 && line[0] == 0);
+    CHECK(rooms::open_line(line, sizeof line, -1, "1 room", "%d rooms") == 0 && line[0] == 0);
+    CHECK(rooms::open_line(line, sizeof line, 1, "1 room", "%d rooms") && !std::strcmp(line, "1 room"));
+    CHECK(rooms::open_line(line, sizeof line, 7, "1 room", "%d rooms") && !std::strcmp(line, "7 rooms"));
+    char tiny[4];
+    CHECK(rooms::open_line(tiny, sizeof tiny, 12, "1 room", "%d rooms") == 0 && tiny[0] == 0);
+
+    const std::uint64_t s = 1000000;
+    CHECK(rooms::kOpenCountS >= 60);
+    CHECK(RoomsNet::count_due(true, 0, 0, 0));                 // home shown, never asked
+    CHECK(RoomsNet::count_due(true, 61 * s, 60 * s, 0));       // a minute on
+    CHECK(!RoomsNet::count_due(true, 59 * s, 60 * s, 0));      // not yet
+    CHECK(!RoomsNet::count_due(false, 61 * s, 60 * s, 0));     // not on home
+    CHECK(!RoomsNet::count_due(true, 61 * s, 60 * s, 90 * s)); // the hub said wait
 }
 
 void test_status_preview_push()
@@ -2441,6 +2730,13 @@ int main()
     test_files();
     test_worker();
     test_list_sort_filter();
+    test_locked_rooms();
+    test_rooms_tabs();
+    test_close_to_you();
+    test_local_sort();
+    test_rooms_refresh_by_itself();
+    test_server_status();
+    test_home_open_count();
     test_status_preview_push();
     test_names();
     test_chat();

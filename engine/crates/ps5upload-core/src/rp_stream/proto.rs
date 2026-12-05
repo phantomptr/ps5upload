@@ -3,8 +3,7 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! The few `tkproto.TakionMessage` messages the stream needs, encoded and
 //! decoded by hand (proto2 wire format) rather than through a protobuf code
-//! generator. Field numbers from chiaki-ng's `lib/protobuf/takion.proto`
-//! (AGPL-3.0).
+//! generator. Field numbers from the Remote Play `takion.proto` schema.
 
 use anyhow::{bail, Result};
 
@@ -78,8 +77,7 @@ pub fn big(b: &Big) -> Vec<u8> {
 }
 
 /// "A DualShock 4 is connected", which the console expects after STREAMINFO; or a DualSense,
-/// so the console sends adaptive triggers and haptics (chiaki
-/// `stream_connection_send_controller_connection`, `ControllerType` 2 / 6 in takion.proto).
+/// so the console sends adaptive triggers and haptics (`ControllerType` 2 / 6 in takion.proto).
 pub fn controller_connection(dualsense: bool) -> Vec<u8> {
     let mut p = Vec::new();
     put_u(&mut p, 2, 1); // connected
@@ -90,8 +88,7 @@ pub fn controller_connection(dualsense: bool) -> Vec<u8> {
     out
 }
 
-/// Our own STREAMINFO, carrying only the microphone's audio header (chiaki
-/// `stream_connection_enable_microphone`; see mic.rs).
+/// Our own STREAMINFO, carrying only the microphone's audio header (see mic.rs).
 pub fn stream_info_mic(audio_header: &[u8]) -> Vec<u8> {
     let mut p = Vec::new();
     put_bytes(&mut p, 2, audio_header);
@@ -101,7 +98,7 @@ pub fn stream_info_mic(audio_header: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Frames `start..=end` were lost (chiaki `stream_connection_send_corrupt_frame`).
+/// Frames `start..=end` were lost.
 pub fn corrupt_frame(start: u16, end: u16) -> Vec<u8> {
     let mut p = Vec::new();
     put_u(&mut p, 1, start as u64);
@@ -225,8 +222,8 @@ pub struct StreamInfo {
     pub audio_header: Vec<u8>,
 }
 
-/// The console's own view of the link, sent now and then while streaming (chiaki-ng's
-/// `ConnectionQualityPayload`, which it only logs). `target_bitrate` is what its encoder aims
+/// The console's own view of the link, sent now and then while streaming
+/// (`ConnectionQualityPayload`). `target_bitrate` is what its encoder aims
 /// for: it falls when our congestion reports show loss. The units are not documented: the
 /// values are passed on raw, for the logs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]

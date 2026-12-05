@@ -1,6 +1,10 @@
 /* PS5Upload Play (FAKE99261) on this console: where it is installed, its versions, and the install /
  * update the Minion page runs (webui_api.c /api/play-app).
  *
+ * Installed from its package (the release's PS5Upload-Play-FAKE99261-<version>.pkg, installed like any
+ * game: /user/app/FAKE99261/app.pkg on a drive), the title is the package's: no folder copy is ever
+ * laid over it (pkg_installed), and its update is the newer package.
+ *
  * It installs EXACTLY the way the homebrew store app installs it, so the two never fight over the
  * folder (the store's src/install/transaction.cpp, files.cpp, archive.cpp). The engine's twin is
  * engine/crates/ps5upload-engine/src/play_app_install.rs, which holds the same description:
@@ -79,6 +83,11 @@ typedef struct {
  * -1 unreadable / not JSON / too long. */
 int play_app_version(const char *root, const char *dir, char *out, size_t cap);
 
+/* Installed from its package: 1 when app.pkg is in PLAY_APP_USER_APP_DIR on the internal drive,
+ * /mnt/ext0 or /mnt/ext1 (path, when given, set to it), 0 when not. cv, when given, gets the
+ * contentVersion of PLAY_APP_APPMETA_DIR/param.json, "" when that is not readable. */
+int play_app_pkg_installed(const char *root, char *path, size_t path_cap, char *cv, size_t cap);
+
 /* "13.000.000" -> "13.0.0" (each part as a number); anything else as it is. */
 void play_app_human_version(const char *cv, char *out, size_t cap);
 
@@ -119,7 +128,7 @@ typedef struct {
 
 /* Install or update from the kept copy, write the receipt, and (update) refresh the console's
  * sce_sys copies. 0, or -1 with *err one of:
- *   store_busy, not_staged (no complete kept copy), store_backup_present, unexpected_target,
+ *   store_busy, pkg_installed (installed from its package), not_staged (no complete kept copy), store_backup_present, unexpected_target,
  *   staging_failed, cross_device, place_failed, receipt_failed, too_many_files */
 int play_app_install(const play_app_env_t *env, play_app_result_t *res, const char **err);
 

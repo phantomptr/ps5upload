@@ -1,0 +1,32 @@
+{
+  "you": {},
+  "proto": {
+    "min": 3,
+    "latest": 3
+  },
+  "app": {
+    "latest": "13.0.17"
+  },
+  "rooms": [
+    {
+      "room": "PS5Upload-update-needed",
+      "name": "Update PS5Upload to use rooms",
+      "host": "PS5Upload",
+      "tag": "",
+      "game": {
+        "title": "Update to 13.0.17 or newer: github.com/phantomptr/ps5upload/releases/latest",
+        "id": null
+      },
+      "proto": 2,
+      "ver": "",
+      "caps": [],
+      "slots": [
+        0,
+        1
+      ],
+      "pw": false,
+      "age_s": 0
+    }
+  ],
+  "next": null
+}

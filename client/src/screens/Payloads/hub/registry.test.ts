@@ -42,6 +42,7 @@ const info = (id: string, display: string, hint: string | null, marker: string |
 const CATALOG: PayloadInfo[] = [
   info("kstuff-echostretch", "kstuff", null, "/data/kstuff.elf"),
   info("kstuff-lite-drakmor", "kstuff-lite", null, "/data/kstuff.elf"),
+  info("kstuff-ng", "kstuff-ng", null, "/data/kstuff.elf"),
   info("shadowmountplus", "ShadowMount+", "shadowmountplus", "/data/shadowmount/debug.log"),
   info("ftpsrv", "ftpsrv", "ftpsrv", null, [2121]),
   info("payload-manager", "Payload Manager", null, "/data/pldmgr/pldmgr_config.txt", [8084]),
@@ -74,10 +75,10 @@ describe("On your PS5 detection", () => {
       ["kstuff-echostretch", "running"],
     ]);
     const kstuff = cards.find((c) => c.id === "kstuff-echostretch")!;
-    // Two catalogue builds, one process name: one card named by the process, both pids.
-    expect(kstuff.entryIds).toEqual(["kstuff-echostretch", "kstuff-lite-drakmor"]);
+    // Three catalogue builds, one process name: one card named by the process, both pids.
+    expect(kstuff.entryIds).toEqual(["kstuff-echostretch", "kstuff-lite-drakmor", "kstuff-ng"]);
     expect(kstuff.name).toBe("kstuff");
-    expect(kstuff.variants).toEqual(["kstuff", "kstuff-lite"]);
+    expect(kstuff.variants).toEqual(["kstuff", "kstuff-lite", "kstuff-ng"]);
     expect(kstuff.processes.map((p) => p.pid)).toEqual([128, 107]);
     expect(cards.find((c) => c.id === "payload-manager")!.webPort).toBe(8084);
     expect(cards.find((c) => c.id === "proc:elfldr")!.name).toBe("elfldr.elf");
@@ -179,8 +180,8 @@ describe("On your PS5 detection", () => {
   it("compares process names without case or extension", () => {
     expect(normProcName("ShadowMountPlus.ELF")).toBe("shadowmountplus");
     expect(normProcName("etaHEN")).toBe("etahen");
-    expect(entryFromCatalog(CATALOG[4]).processNames).toEqual(["pldmgr"]);
-    expect(entryFromCatalog(CATALOG[5]).webPort).toBeNull();
+    expect(entryFromCatalog(CATALOG.find((p) => p.id === "payload-manager")!).processNames).toEqual(["pldmgr"]);
+    expect(entryFromCatalog(CATALOG.find((p) => p.id === "nanodns")!).webPort).toBeNull();
   });
 
   it("lists each marker folder once", () => {
@@ -190,9 +191,13 @@ describe("On your PS5 detection", () => {
   });
 
   it("names a merged card by what its entries' names share", () => {
-    expect(mergedName(["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor — fpkg-optimized)"], "kstuff.elf")).toEqual({
+    expect(mergedName(["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor)"], "kstuff.elf")).toEqual({
       name: "kstuff-lite",
       variants: ["EchoStretch", "drakmor"],
+    });
+    expect(mergedName(["tool (alice — a note)", "tool (bob)"], "tool.elf")).toEqual({
+      name: "tool",
+      variants: ["alice", "bob"],
     });
     expect(mergedName(["kstuff", "kstuff-lite"], "kstuff.elf")).toEqual({
       name: "kstuff",
@@ -200,11 +205,22 @@ describe("On your PS5 detection", () => {
     });
     const catalog = [
       info("kstuff-echostretch", "kstuff-lite (EchoStretch)", null, "/data/kstuff.elf"),
-      info("kstuff-lite-drakmor", "kstuff-lite (drakmor — fpkg-optimized)", null, "/data/kstuff.elf"),
+      info("kstuff-lite-drakmor", "kstuff-lite (drakmor)", null, "/data/kstuff.elf"),
     ];
     const cards = detectHubCards({ entries: hubEntries(catalog), processes: [proc(128, "kstuff.elf")], markers: new Set() });
     expect(cards.map((c) => [c.id, c.name, c.variants])).toEqual([
       ["kstuff-echostretch", "kstuff-lite", ["EchoStretch", "drakmor"]],
+    ]);
+    // With kstuff-ng the names share no part: the card takes the process name and lists all three.
+    const withNg = [...catalog, info("kstuff-ng", "kstuff-ng (EchoStretch)", null, "/data/kstuff.elf")];
+    const ng = detectHubCards({ entries: hubEntries(withNg), processes: [proc(128, "kstuff.elf")], markers: new Set() });
+    expect(ng.map((c) => [c.id, c.name, c.entryIds, c.variants])).toEqual([
+      [
+        "kstuff-echostretch",
+        "kstuff",
+        ["kstuff-echostretch", "kstuff-lite-drakmor", "kstuff-ng"],
+        ["kstuff-lite (EchoStretch)", "kstuff-lite (drakmor)", "kstuff-ng (EchoStretch)"],
+      ],
     ]);
   });
 

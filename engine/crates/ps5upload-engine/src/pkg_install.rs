@@ -77,6 +77,15 @@ impl RemotePkg {
         matches!(self, RemotePkg::Http(r) if r.origin_changed())
     }
 
+    /// Why the link stopped giving the file, when it did without changing (see
+    /// [`crate::remote_pkg::RemoteSource::link_trouble`]).
+    pub fn link_trouble(&self) -> Option<crate::remote_pkg::LinkTrouble> {
+        match self {
+            RemotePkg::Http(r) => r.link_trouble(),
+            _ => None,
+        }
+    }
+
     /// Fetch ahead of the console. Only the HTTP source needs it: its window
     /// cache is what lets the origin run ahead of the console. An SMB read on
     /// a LAN share answers well inside the console's own pacing.
@@ -263,6 +272,8 @@ pub struct PkgInstallState {
     /// Install calls a job stopped waiting for while the console's daemon was still in them
     /// (see `install::reach`): the console's next install waits for them to end.
     pub abandoned: crate::install::reach::AbandonedCalls,
+    /// Each session's last range responses and how they ended (#1060), for the install log.
+    pub serve_log: crate::install::serve_log::ServeLogs,
 }
 
 pub type PkgInstallStateHandle = Arc<PkgInstallState>;
@@ -285,6 +296,7 @@ impl PkgInstallState {
             sessions_saved_unix: std::sync::atomic::AtomicU64::new(0),
             jobs: crate::install::JobStore::new(),
             abandoned: Default::default(),
+            serve_log: Default::default(),
         }
     }
 }
@@ -331,7 +343,7 @@ mod persist {
             _ if cfg!(test) => return None,
             _ => {
                 // The engine's data folder (PS5UPLOAD_DATA_DIR, else ~/.ps5upload; #379).
-                crate::remote::store::data_dir()?.join("state")
+                ps5upload_core::state_dir::state_dir()?.join("state")
             }
         };
         std::fs::create_dir_all(&dir).ok()?;
@@ -3097,8 +3109,29 @@ async fn serve_handler(
     );
     let session = match session_lookup {
         Some(s) if !s.cancelled => s,
-        Some(_) => return plain_response(StatusCode::GONE, "install session was cancelled"),
-        None => return plain_response(StatusCode::NOT_FOUND, "no such install session"),
+        Some(_) => {
+            state
+                .serve_log
+                .refused(&session, 410, None, std::time::Instant::now());
+            return plain_response(StatusCode::GONE, "install session was cancelled");
+        }
+        None => {
+            // A session this server answered before and no longer has (#1060): the PS5 asking
+            // for it again is worth a line, at its first refusal and every 50th after.
+            if !is_head && state.serve_log.knows(&session) {
+                let n = state
+                    .serve_log
+                    .refused(&session, 404, None, std::time::Instant::now());
+                if n == 1 || n % 50 == 0 {
+                    crate::log_at!(
+                        Warn,
+                        "install",
+                        "pkg-host: the PS5 asked for session={session} range={range:?}, which this engine no longer serves (404, {n} so far)"
+                    );
+                }
+            }
+            return plain_response(StatusCode::NOT_FOUND, "no such install session");
+        }
     };
 
     // Source-address gate (2.9.0). The session UUID is high-entropy and
@@ -3145,6 +3178,9 @@ async fn serve_handler(
             console_addresses_known(&console_host),
             session.id,
         );
+        state
+            .serve_log
+            .refused(&session.id, 403, None, std::time::Instant::now());
         return plain_response(
             StatusCode::FORBIDDEN,
             "pkg-host URL is bound to the PS5 it was issued for",
@@ -3157,7 +3193,12 @@ async fn serve_handler(
     //
     // A `.crc` fetch is a different file whose offsets mean nothing against the
     // package, so it must not be counted as transfer progress.
-    let counts_as_progress = !crate::pkg_sidecar::is_crc_request(&filename);
+    //
+    // The console's USB relay (install::relay) fetches ahead of what the PS5's installer reads, over
+    // this link when the adapter's lanes are down: its fetches are a sign of life, never progress.
+    // What the installer itself read comes from the relay's own report.
+    let counts_as_progress = !crate::pkg_sidecar::is_crc_request(&filename)
+        && !headers.contains_key(crate::install::relay::RELAY_HEADER);
     let source = if crate::pkg_sidecar::is_crc_request(&filename) {
         let lookup_session = session.clone();
         let lookup_name = filename.clone();
@@ -3200,13 +3241,18 @@ async fn serve_handler(
         // so the client can re-derive the real size and retry; a bare 416 just
         // dead-ends Sony's fetch loop.
         Err(_) => {
+            if !is_head {
+                state
+                    .serve_log
+                    .refused(&served_session_id, 416, None, std::time::Instant::now());
+            }
             return Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{total}"))
                 .header(header::ACCEPT_RANGES, "bytes")
                 .header(header::CONTENT_LENGTH, "0")
                 .body(Body::empty())
-                .unwrap_or_else(builder_failed_response)
+                .unwrap_or_else(builder_failed_response);
         }
     };
 
@@ -3285,11 +3331,26 @@ async fn serve_handler(
         Body::empty()
     } else {
         let sent = counts_as_progress;
-        range_body(session, source, start, end, {
-            let state = state.clone();
-            let sid = served_session_id.clone();
-            move |from, to| note_bytes_sent(&state, &sid, from, to, sent)
-        })
+        let seq = state
+            .serve_log
+            .begin(&served_session_id, start, end, std::time::Instant::now());
+        range_body(
+            session,
+            source,
+            start,
+            end,
+            format!("session={served_session_id} seq={seq} peer={peer}"),
+            {
+                let state = state.clone();
+                let sid = served_session_id.clone();
+                move |from, to| note_bytes_sent(&state, &sid, from, to, sent)
+            },
+            {
+                let state = state.clone();
+                let sid = served_session_id.clone();
+                move |bytes, outcome| note_range_end(&state, &sid, seq, start, end, bytes, outcome)
+            },
+        )
     };
     builder.body(body).unwrap_or_else(builder_failed_response)
 }
@@ -3347,21 +3408,155 @@ fn note_bytes_sent(
     }
 }
 
+/// A range response ended (#1060): kept in the session's serve log, and a read error on this
+/// computer written to the install log (at most every `READ_ERROR_LOG_EVERY` per session), since
+/// the PS5 only sees a response cut short.
+fn note_range_end(
+    state: &PkgInstallStateHandle,
+    sid: &str,
+    seq: u64,
+    start: u64,
+    end: u64,
+    sent: u64,
+    outcome: crate::install::serve_log::Outcome,
+) {
+    let message = match &outcome {
+        crate::install::serve_log::Outcome::ReadError(m) => Some(m.clone()),
+        _ => None,
+    };
+    let log_it = state
+        .serve_log
+        .finish(sid, seq, sent, outcome, std::time::Instant::now());
+    if let (true, Some(m)) = (log_it, message) {
+        crate::log_at!(
+            Warn,
+            "install",
+            "pkg-host: reading the package failed: session={sid} bytes={start}-{end} after {sent} bytes sent: {m}"
+        );
+    }
+}
+
+/// Calls the range's end callback once, however the producer leaves (a panic reads as the PS5
+/// having hung up: the response was cut short either way).
+struct RangeEnd<F: FnOnce(u64, crate::install::serve_log::Outcome)> {
+    on_end: Option<F>,
+    sent: u64,
+    outcome: crate::install::serve_log::Outcome,
+}
+
+impl<F: FnOnce(u64, crate::install::serve_log::Outcome)> Drop for RangeEnd<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.on_end.take() {
+            f(
+                self.sent,
+                std::mem::replace(
+                    &mut self.outcome,
+                    crate::install::serve_log::Outcome::HungUp,
+                ),
+            );
+        }
+    }
+}
+
+/// A copy of session `sid` for reading its package outside the lock (the relay's lanes): its files,
+/// sizes and link source do not change for the session's life.
+pub(crate) fn session_for_reading(
+    state: &PkgInstallStateHandle,
+    sid: &str,
+) -> Option<InstallSession> {
+    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.get(sid).filter(|s| !s.cancelled).cloned()
+}
+
+/// Whether session `sid` is still served (not released, not cancelled).
+pub(crate) fn session_live(state: &PkgInstallStateHandle, sid: &str) -> bool {
+    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.get(sid).is_some_and(|s| !s.cancelled)
+}
+
+/// `[start, end]` (inclusive) of a session's package, keeping the last part file open in `open`.
+pub(crate) fn read_session_range(
+    s: &InstallSession,
+    start: u64,
+    end: u64,
+    open: &mut Option<(usize, std::fs::File)>,
+) -> std::io::Result<Vec<u8>> {
+    read_split_range_keeping(s, start, end, open)
+}
+
+/// The relay fetched `bytes` of session `sid` through a lane: a sign of life and movement (the
+/// stall clock), not progress, which is the installer's own reads ([`note_relay_reads`]).
+pub(crate) fn note_relay_fetch(state: &PkgInstallStateHandle, sid: &str, bytes: u64) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        active.last_activity_unix = now_unix();
+        active.requests_served = active.requests_served.saturating_add(1);
+        active.bytes_served = active.bytes_served.saturating_add(bytes);
+    }
+}
+
+/// The ranges the PS5's installer has read from the relay (exact, inclusive), as it reported them:
+/// the session's delivery coverage. Marking a range twice changes nothing.
+pub(crate) fn note_relay_reads(state: &PkgInstallStateHandle, sid: &str, ranges: &[(u64, u64)]) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        let before = active.transfer.bytes();
+        for &(a, b) in ranges {
+            if a <= b && b < active.total_size {
+                active.transfer.mark(a, b);
+            }
+        }
+        active.transfer_bytes = active.transfer.bytes();
+        if active.transfer_bytes != before {
+            active.last_activity_unix = now_unix();
+        }
+    }
+}
+
+/// Forget what session `sid` has delivered: the PS5 refused the link it was fetched through (the
+/// USB relay's), and the same session is handed to it again by its own link, which must start as a
+/// fresh one does (nothing asked for, nothing covered).
+pub(crate) fn reset_delivery_counters(state: &PkgInstallStateHandle, sid: &str) {
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(active) = sessions.get_mut(sid) {
+        active.requests_served = 0;
+        active.bytes_served = 0;
+        active.transfer = TransferCoverage::new(active.total_size);
+        active.transfer_bytes = 0;
+    }
+}
+
 fn range_body(
     session: InstallSession,
     source: ServeSource,
     start: u64,
     end: u64,
+    label: String,
     on_sent: impl Fn(u64, u64) + Send + 'static,
+    on_end: impl FnOnce(u64, crate::install::serve_log::Outcome) + Send + 'static,
 ) -> Body {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
     tokio::task::spawn_blocking(move || {
+        use crate::install::serve_log::Outcome;
+        // Where this response's time went (#1098), written at debug level when it ends.
+        let mut timing = TimingLine {
+            label,
+            start,
+            end,
+            t: RangeTiming::new(std::time::Instant::now()),
+        };
+        let mut done = RangeEnd {
+            on_end: Some(on_end),
+            sent: 0,
+            outcome: Outcome::HungUp,
+        };
         let mut cursor = start;
         // The part file being read, kept open from one chunk to the next.
         let mut open = None;
         let chunk = read_chunk_for(&session, &source);
         while cursor <= end {
             let stop = end.min(cursor + chunk - 1);
+            let read_at = std::time::Instant::now();
             let read = match &source {
                 ServeSource::Package => read_split_range_keeping(&session, cursor, stop, &mut open),
                 ServeSource::EmbeddedCrc { offset, .. } => {
@@ -3379,6 +3574,7 @@ fn range_body(
                         )
                     }),
             };
+            timing.t.read(read_at.elapsed());
             match read {
                 Ok(b) => {
                     // Sent a megabyte at a time whatever was read at once, so what is counted
@@ -3387,24 +3583,121 @@ fn range_body(
                     let mut at = 0usize;
                     while at < b.len() {
                         let n = (b.len() - at).min(PKG_HOST_STREAM_CHUNK as usize);
-                        // A send error means the console hung up; stop reading.
+                        // A send error means the console hung up; stop reading. The wait here is
+                        // the console not taking what was sent (the channel and the socket full).
+                        let send_at = std::time::Instant::now();
                         if tx.blocking_send(Ok(b.slice(at..at + n))).is_err() {
                             return;
                         }
+                        timing
+                            .t
+                            .handed(n as u64, send_at, std::time::Instant::now());
                         let from = cursor + at as u64;
                         on_sent(from, from + n as u64 - 1);
+                        done.sent += n as u64;
                         at += n;
                     }
                 }
                 Err(e) => {
+                    done.outcome = Outcome::ReadError(e.to_string());
                     let _ = tx.blocking_send(Err(e));
                     return;
                 }
             }
             cursor = stop + 1;
         }
+        done.outcome = Outcome::Done;
     });
     Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))
+}
+
+/// Where one range response's time went (#1098): reading the package here, waiting for the
+/// console to take what was sent (the body channel full means the socket is full: the console is
+/// not reading), and the longest single wait. Tells "the PS5 reads slowly" from "we send slowly".
+#[derive(Debug, Clone)]
+pub(crate) struct RangeTiming {
+    begun: std::time::Instant,
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+    bytes: u64,
+    chunks: u64,
+    read: std::time::Duration,
+    wait: std::time::Duration,
+    longest_wait: std::time::Duration,
+}
+
+impl RangeTiming {
+    pub(crate) fn new(begun: std::time::Instant) -> Self {
+        Self {
+            begun,
+            first: None,
+            last: None,
+            bytes: 0,
+            chunks: 0,
+            read: std::time::Duration::ZERO,
+            wait: std::time::Duration::ZERO,
+            longest_wait: std::time::Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn read(&mut self, took: std::time::Duration) {
+        self.read += took;
+    }
+
+    /// `n` bytes handed to the response, the hand-over waited from `asked` to `done`.
+    pub(crate) fn handed(&mut self, n: u64, asked: std::time::Instant, done: std::time::Instant) {
+        let waited = done.saturating_duration_since(asked);
+        self.wait += waited;
+        self.longest_wait = self.longest_wait.max(waited);
+        self.first.get_or_insert(done);
+        self.last = Some(done);
+        self.bytes += n;
+        self.chunks += 1;
+    }
+
+    /// One log line's worth, measured to `now`.
+    pub(crate) fn summary(&self, now: std::time::Instant) -> String {
+        let ms = |d: std::time::Duration| d.as_millis();
+        let total = now.saturating_duration_since(self.begun);
+        let first = self.first.map_or("-".to_string(), |f| {
+            ms(f.saturating_duration_since(self.begun)).to_string()
+        });
+        let secs = total.as_secs_f64().max(0.001);
+        format!(
+            "{} bytes in {} chunks, {} ms (first chunk at {first} ms), {:.1} MB/s; reading {} ms, waiting for the console {} ms (longest {} ms)",
+            self.bytes,
+            self.chunks,
+            ms(total),
+            self.bytes as f64 / secs / 1_000_000.0,
+            ms(self.read),
+            ms(self.wait),
+            ms(self.longest_wait),
+        )
+    }
+}
+
+/// Writes a range response's timing at debug level when the response ends, however it ends.
+struct TimingLine {
+    label: String,
+    start: u64,
+    end: u64,
+    t: RangeTiming,
+}
+
+impl Drop for TimingLine {
+    fn drop(&mut self) {
+        if self.label.is_empty() {
+            return;
+        }
+        crate::log_debug!(
+            "pkg-host range: {} bytes={}-{} ({} asked): {}",
+            self.label,
+            self.start,
+            self.end,
+            self.end - self.start + 1,
+            self.t.summary(std::time::Instant::now())
+        );
+    }
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────
@@ -5480,6 +5773,86 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         assert!(!out.starts_with('.'));
     }
 
+    /// Stream & Install through the USB relay (#986): the helper's fallback fetches over the
+    /// console's own network are served like any range but never count as the installer's
+    /// progress (the relay reads ahead), and its lane fetches are movement only. Progress is what
+    /// the relay reports the installer read; a refused relay link starts the session afresh.
+    #[tokio::test]
+    async fn a_relay_fetch_is_served_but_only_the_installers_reads_are_progress() {
+        use std::io::{Read, Write};
+        let dir = crate::test_tmp::temp_path(format!("ps5u-relay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pkg = dir.join("p.pkg");
+        std::fs::write(&pkg, (0..4096u32).map(|i| i as u8).collect::<Vec<_>>()).unwrap();
+        let state = std::sync::Arc::new(super::PkgInstallState::default());
+        let mut s = dummy_session(vec![(pkg.clone(), 4096)]);
+        s.id = "relay-sess".into();
+        state.sessions.lock().unwrap().insert(s.id.clone(), s);
+        let app = super::router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let fetch = move |relay: bool| {
+            std::thread::spawn(move || {
+                let mut c = std::net::TcpStream::connect(addr).unwrap();
+                write!(
+                    c,
+                    "GET /pkg-host/relay-sess/p.pkg HTTP/1.1\r\nHost: x\r\nRange: bytes=0-1023\r\n{}Connection: close\r\n\r\n",
+                    if relay { "X-PS5Upload-Relay: 1\r\n" } else { "" }
+                )
+                .unwrap();
+                let mut out = Vec::new();
+                c.read_to_end(&mut out).unwrap();
+                out
+            })
+            .join()
+            .unwrap()
+        };
+        let covered = || {
+            let s = state.sessions.lock().unwrap();
+            let x = s.get("relay-sess").unwrap();
+            (x.transfer.bytes(), x.bytes_served, x.requests_served)
+        };
+        let out = tokio::task::spawn_blocking(move || fetch(true))
+            .await
+            .unwrap();
+        assert!(out.starts_with(b"HTTP/1.1 206"));
+        assert!(out.ends_with(&(0..1024u32).map(|i| i as u8).collect::<Vec<_>>()));
+        let (c, served, reqs) = covered();
+        assert_eq!(
+            c, 0,
+            "the relay's own fetch is not the installer's progress"
+        );
+        assert_eq!((served, reqs), (1024, 1), "it is movement all the same");
+        // a plain fetch (the console itself) still counts
+        tokio::task::spawn_blocking(move || fetch(false))
+            .await
+            .unwrap();
+        assert_eq!(covered().0, 1024);
+        // what the relay reports the installer read is the progress
+        super::reset_delivery_counters(&state, "relay-sess");
+        assert_eq!(covered(), (0, 0, 0), "a refused relay link starts afresh");
+        super::note_relay_fetch(&state, "relay-sess", 4096);
+        assert_eq!(covered(), (0, 4096, 1));
+        super::note_relay_reads(&state, "relay-sess", &[(0, 99), (50, 2047), (4000, 9999)]);
+        assert_eq!(
+            covered().0,
+            2048,
+            "merged, and a range past the end is ignored"
+        );
+        super::note_relay_reads(&state, "relay-sess", &[(2048, 4095)]);
+        assert_eq!(covered().0, 4096);
+        assert!(super::session_live(&state, "relay-sess"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     pub(crate) fn dummy_session(parts: Vec<(PathBuf, u64)>) -> InstallSession {
         let total: u64 = parts.iter().map(|(_, s)| s).sum();
         InstallSession {
@@ -5796,6 +6169,37 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A range's timing says where its time went (#1098): reading here, or waiting for the
+    /// console to take what was sent.
+    #[test]
+    fn range_timing_tells_reading_from_waiting_for_the_console() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut t = RangeTiming::new(t0);
+        assert!(t.summary(t0).contains("first chunk at - ms"));
+        t.read(Duration::from_millis(3));
+        t.handed(
+            1 << 20,
+            t0 + Duration::from_millis(5),
+            t0 + Duration::from_millis(10),
+        );
+        t.read(Duration::from_millis(2));
+        t.handed(
+            1 << 20,
+            t0 + Duration::from_millis(12),
+            t0 + Duration::from_millis(1012),
+        );
+        let line = t.summary(t0 + Duration::from_millis(2000));
+        assert!(
+            line.starts_with("2097152 bytes in 2 chunks, 2000 ms (first chunk at 10 ms)"),
+            "{line}"
+        );
+        assert!(
+            line.contains("reading 5 ms, waiting for the console 1005 ms (longest 1000 ms)"),
+            "{line}"
+        );
+    }
+
     /// The body task used to index the bytes directly: `bytes[0..=0]` of an empty file panicked.
     #[tokio::test]
     async fn an_empty_sibling_crc_ends_the_body_with_an_error_not_a_panic() {
@@ -5808,6 +6212,8 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             ServeSource::SiblingCrc(Arc::new(Vec::new())),
             0,
             0,
+            String::new(),
+            |_, _| {},
             |_, _| {},
         );
         assert!(axum::body::to_bytes(body, 1024).await.is_err());
@@ -5816,6 +6222,8 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             ServeSource::SiblingCrc(Arc::new(b"sidecar".to_vec())),
             2,
             4,
+            String::new(),
+            |_, _| {},
             |_, _| {},
         );
         assert_eq!(&axum::body::to_bytes(full, 1024).await.unwrap()[..], b"dec");
@@ -5857,9 +6265,15 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         let sent = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&sent);
         let (start, end) = (3u64, data.len() as u64 - 2);
-        let body = range_body(s, ServeSource::Package, start, end, move |a, b| {
-            log.lock().unwrap().push((a, b))
-        });
+        let body = range_body(
+            s,
+            ServeSource::Package,
+            start,
+            end,
+            String::new(),
+            move |a, b| log.lock().unwrap().push((a, b)),
+            |_, _| {},
+        );
         let got = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         assert!(got[..] == data[start as usize..=end as usize]);
         let sent = sent.lock().unwrap();
@@ -6748,5 +7162,194 @@ mod addon_verify_tests {
         );
         assert_eq!(r.outcome, ArtifactWait::NotSeen);
         assert_eq!(r.checks, 1);
+    }
+}
+
+/// #1060: a large stream install the PS5 stopped asking for at 60%. Serves a large sparse
+/// package through the real router the way the console fetches one (ranges deep into the file on
+/// kept-alive connections with pauses between them, several connections at once, a range cut off
+/// mid-body, a session that is gone), and checks that every range still comes back whole and that
+/// the serve log says how each ended.
+#[cfg(test)]
+mod stream_serve_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+    use std::net::TcpStream;
+
+    /// Sparse on the Unix file systems the tests run on; a small file elsewhere, where extending
+    /// a file may write it out.
+    const SIZE: u64 = if cfg!(unix) { 48 << 30 } else { 64 << 20 };
+    const MARK: &[u8] = b"PS5UPLOAD-1060";
+
+    /// One request on `c`: (status, body). Reads the whole body unless `cut_after` says to stop
+    /// (and then leaves the connection to be dropped).
+    fn get(
+        c: &mut BufReader<TcpStream>,
+        path: &str,
+        range: (u64, u64),
+        cut_after: Option<usize>,
+    ) -> (u16, Vec<u8>) {
+        write!(
+            c.get_mut(),
+            "GET {path} HTTP/1.1\r\nHost: x\r\nRange: bytes={}-{}\r\nUser-Agent: test\r\n\r\n",
+            range.0,
+            range.1
+        )
+        .unwrap();
+        let mut line = String::new();
+        c.read_line(&mut line).unwrap();
+        let status: u16 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let mut len = 0usize;
+        loop {
+            let mut h = String::new();
+            c.read_line(&mut h).unwrap();
+            if h == "\r\n" {
+                break;
+            }
+            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap();
+            }
+        }
+        let want = cut_after.map_or(len, |n| n.min(len));
+        let mut body = vec![0u8; want];
+        c.read_exact(&mut body).unwrap();
+        (status, body)
+    }
+
+    fn connect(addr: std::net::SocketAddr) -> BufReader<TcpStream> {
+        let s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .unwrap();
+        BufReader::new(s)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_large_package_is_served_whole_through_pauses_and_cut_connections() {
+        let dir = crate::test_tmp::temp_path(format!("ps5u-1060-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pkg = dir.join("big.pkg");
+        let deep = SIZE / 5 * 3; // 60% in, where the report stopped
+        {
+            let mut f = std::fs::File::create(&pkg).unwrap();
+            f.set_len(SIZE).unwrap();
+            f.seek(SeekFrom::Start(deep)).unwrap();
+            f.write_all(MARK).unwrap();
+            f.seek(SeekFrom::Start(SIZE - MARK.len() as u64)).unwrap();
+            f.write_all(MARK).unwrap();
+        }
+        let state: PkgInstallStateHandle = Arc::new(PkgInstallState::default());
+        let mut s = super::tests::dummy_session(vec![(pkg.clone(), SIZE)]);
+        s.id = "sess1060".into();
+        state.sessions.lock().unwrap().insert(s.id.clone(), s);
+        let app = host_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let path = "/pkg-host/sess1060/EP0000-PPSA00000_00-TEST000000000000.pkg";
+
+        tokio::task::spawn_blocking(move || {
+            // One kept-alive connection, ranges deep in the package with pauses between them.
+            let mut c = connect(addr);
+            let (code, body) = get(&mut c, path, (deep, deep + (4 << 20) - 1), None);
+            assert_eq!(code, 206);
+            assert_eq!(body.len(), 4 << 20);
+            assert_eq!(&body[..MARK.len()], MARK);
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let (code, body) = get(&mut c, path, (SIZE - (1 << 20), SIZE - 1), None);
+            assert_eq!(code, 206, "the same connection after a pause");
+            assert_eq!(&body[body.len() - MARK.len()..], MARK);
+
+            // Several connections at once, as the console fetches.
+            let workers: Vec<_> = (0..4u64)
+                .map(|i| {
+                    std::thread::spawn(move || {
+                        let mut c = connect(addr);
+                        for k in 0..3u64 {
+                            let a = deep + (i * 3 + k) * (2 << 20);
+                            let (code, body) = get(&mut c, path, (a, a + (2 << 20) - 1), None);
+                            assert_eq!(code, 206);
+                            assert_eq!(body.len(), 2 << 20);
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                        }
+                    })
+                })
+                .collect();
+            for w in workers {
+                w.join().unwrap();
+            }
+
+            // A range the console gives up on after a megabyte.
+            {
+                let mut c = connect(addr);
+                let (code, body) = get(&mut c, path, (deep, deep + (64 << 20) - 1), Some(1 << 20));
+                assert_eq!(code, 206);
+                assert_eq!(body.len(), 1 << 20);
+            }
+            // The next one is answered whole all the same.
+            let (code, body) = get(&mut connect(addr), path, (deep, deep + 99), None);
+            assert_eq!((code, body.len()), (206, 100));
+            assert_eq!(&body[..MARK.len()], MARK);
+        })
+        .await
+        .unwrap();
+
+        // The cut-off range ends as the PS5 hanging up once the server notices.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let summary = loop {
+            let s = state
+                .serve_log
+                .summary("sess1060", std::time::Instant::now());
+            if s.contains("PS5 hung up") || std::time::Instant::now() > deadline {
+                break s;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
+        assert!(
+            summary.starts_with(
+                "16 requests, 0 in flight, 1 cut off by the PS5, 0 read errors here, 0 refused"
+            ),
+            "{summary}"
+        );
+        assert!(
+            summary.contains(&format!("bytes={deep}-{} sent=100 done", deep + 99)),
+            "{summary}"
+        );
+        assert!(
+            summary.contains(&format!("bytes={deep}-{} sent=", deep + (64 << 20) - 1)),
+            "{summary}"
+        );
+
+        // The session released (stopped) under a console still asking: refused, and counted.
+        release_serve_session(&state.sessions, "sess1060");
+        let code =
+            tokio::task::spawn_blocking(move || get(&mut connect(addr), path, (0, 9), None).0)
+                .await
+                .unwrap();
+        assert_eq!(code, 410);
+        let summary = state
+            .serve_log
+            .summary("sess1060", std::time::Instant::now());
+        assert!(summary.contains("1 refused"), "{summary}");
+        assert!(summary.contains("answered 410"), "{summary}");
+        // Gone altogether (aged out): a 404 this server says it gave.
+        state.sessions.lock().unwrap().remove("sess1060");
+        let code =
+            tokio::task::spawn_blocking(move || get(&mut connect(addr), path, (0, 9), None).0)
+                .await
+                .unwrap();
+        assert_eq!(code, 404);
+        let summary = state
+            .serve_log
+            .summary("sess1060", std::time::Instant::now());
+        assert!(summary.contains("2 refused"), "{summary}");
+        assert!(summary.contains("answered 404"), "{summary}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

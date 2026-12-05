@@ -574,7 +574,28 @@ check("rooms state=ok n=2" in out and "card lobbyA Couch chaos in=1 max=4 pw=1 e
 lists = [x for x in r["http"] if x.startswith("/rooms?")]
 check(len(lists) >= 3 and "page=1" in lists[-1] and "sort=best" in lists[0], "a 429 is tried again, then the next page")
 check("friends=1" in out and "friend lobbyF in=2 game=ASTRO BOT" in out, "Your friends' rooms: only the open one")
+check(all("locked" not in x for x in lists) and "\nlocked " not in out,
+      "the Public tab never asks for locked cards")
 check("details ok host=Sam players=2 measured=-1" in out, "Details from the hub: the preview, an estimate only")
+# R6b. The Private tab: only the locked cards (only=locked) and the hub's totals.
+p, port, rep = engine("hub-rooms-private", "--lifetime", "10")
+out = run("rooms", f"ws://127.0.0.1:{port}/ws", "--friends", "lobbyF", "--private", "--seconds", "3")
+r = finish(p, rep)
+lists = [x for x in r["http"] if x.startswith("/rooms?")]
+check(lists and lists[0].startswith("/rooms?locked=1&only=locked") and "free=" not in lists[0],
+      "the Private tab asks for the locked cards only, with no filter")
+check("rooms state=ok n=0" in out and "private tab=1 rooms=12 players=31" in out
+      and "locked AbCdEfGh12345678 in=3 max=4 age=1500 game=ASTRO BOT friend=0" in out
+      and "lobbyX" not in out and "Sneaky" not in out,
+      "private rooms: locked cards only (a stray room id is never a card), the hub's totals")
+check("locked FriendLid0000000 in=2 max=4 age=60 game= friend=1" in out,
+      "a friend's room the list shows locked is known as theirs (hidden there)")
+# ... from a hub before the tabs: public rooms come too (not shown there), the line counts the cards
+p, port, rep = engine("hub-rooms-private-old", "--old-hub", "--lifetime", "10")
+out = run("rooms", f"ws://127.0.0.1:{port}/ws", "--private", "--seconds", "3")
+finish(p, rep)
+check("private tab=1 rooms=2 players=5" in out and "locked AbCdEfGh12345678" in out,
+      "an old hub: the Private tab counts the locked cards it got")
 p, port, rep = engine("near-preview", "--lifetime", "10")
 out = run("rooms", f"ws://127.0.0.1:{port}/ws", "--details", f"127.0.0.1:{port}", "--seconds", "4")
 finish(p, rep)

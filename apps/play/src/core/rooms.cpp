@@ -124,6 +124,48 @@ void read_card(const json::Doc &d, int r, Card &c) noexcept
     copy(c.pk, sizeof c.pk, d, d.get(r, "pk"));
     c.est_ms = num_or(d, d.get(r, "est_ms"), -1);
     c.age_s = num_or(d, d.get(r, "age_s"), 0);
+    char net[4] = {};
+    copy(net, sizeof net, d, d.get(r, "net"));
+    c.net = (!std::strcmp(net, "o") || !std::strcmp(net, "m") || !std::strcmp(net, "s")) ? net[0] : 0;
+}
+
+// The hub's listing id of a locked card: 16 base64url characters (never a room id, which is 22).
+bool lid_ok(const char *s) noexcept
+{
+    std::size_t n = 0;
+    for (; s[n]; ++n)
+    {
+        const char ch = s[n];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' ||
+              ch == '_'))
+            return false;
+    }
+    return n == 16;
+}
+
+// A locked card: only what it may show is read (a stray room id or name in it is ignored).
+bool read_locked(const json::Doc &d, int r, Locked &l) noexcept
+{
+    copy(l.lid, sizeof l.lid, d, d.get(r, "lid"));
+    if (!lid_ok(l.lid))
+        return false;
+    const int g = d.get(r, "game");
+    if (d.type(g) == json::Type::object)
+    {
+        copy_shown(l.game_title, sizeof l.game_title, d, d.get(g, "title"));
+        copy(l.game_id, sizeof l.game_id, d, d.get(g, "id"));
+    }
+    const int slots = d.get(r, "slots");
+    if (d.count(slots) >= 2)
+    {
+        l.in = num_or(d, d.item(slots, 0), 0);
+        l.max = num_or(d, d.item(slots, 1), 0);
+    }
+    l.max = l.max < 0 ? 0 : l.max > 8 ? 8 : l.max;
+    l.in = l.in < 0 ? 0 : l.in > l.max ? l.max : l.in;
+    l.age_s = num_or(d, d.get(r, "age_s"), 0);
+    l.age_s = l.age_s < 0 ? 0 : l.age_s;
+    return true;
 }
 } // namespace
 
@@ -184,10 +226,35 @@ bool parse_list(const char *text, std::size_t len, List &list) noexcept
     }
     list.off = d.boolean(d.get(0, "off"));
     list.next = num_or(d, d.get(0, "next"), -1);
-    for (std::uint32_t i = 0; i < d.count(rooms) && list.n < List::kMax; ++i)
+    // the Private tab's totals (`only=locked`): only counts, never anything of a room
+    const int pv = d.get(0, "private");
+    if (d.type(pv) == json::Type::object)
     {
+        const int r = num_or(d, d.get(pv, "rooms"), -1), p = num_or(d, d.get(pv, "players"), -1);
+        list.priv_rooms = r >= 0 ? r : -1;
+        list.priv_players = p >= 0 ? p : -1;
+    }
+    for (std::uint32_t i = 0; i < d.count(rooms); ++i)
+    {
+        const int r = d.item(rooms, i);
+        // A locked card (a private or Friends room) is never a room this app can join, whatever
+        // else the row says: it goes to its own list, or nowhere.
+        if (d.boolean(d.get(r, "locked")))
+        {
+            Locked l;
+            if (list.n_locked >= List::kMaxLocked || !read_locked(d, r, l))
+                continue;
+            bool dup = false;
+            for (int k = 0; k < list.n_locked && !dup; ++k)
+                dup = !std::strcmp(list.locked[k].lid, l.lid);
+            if (!dup)
+                list.locked[list.n_locked++] = l;
+            continue;
+        }
+        if (list.n >= List::kMax)
+            continue;
         Card c;
-        read_card(d, d.item(rooms, i), c);
+        read_card(d, r, c);
         if (!c.room[0])
             continue;
         // the same room twice (a page boundary moved): keep the first
@@ -240,6 +307,10 @@ int parse_status(const char *text, std::size_t len, Card *cards, int n, int *eve
             std::snprintf(c.vis, sizeof c.vis, "%s", d.boolean(d.get(r, "listed")) ? "public" : "friends");
         if (d.type(d.get(r, "pk")) == json::Type::string)
             copy(c.pk, sizeof c.pk, d, d.get(r, "pk"));
+        // the locked card the list shows for this room (a hub that lists them), hidden here
+        copy(c.lid, sizeof c.lid, d, d.get(r, "lid"));
+        if (!lid_ok(c.lid))
+            c.lid[0] = 0;
         cards[kept++] = c;
     }
     return kept;
@@ -353,15 +424,127 @@ bool passes(const Card &c, const Filter &f) noexcept
         return false;
     if (f.lang[0] && c.lang[0] && std::strcmp(f.lang, c.lang) != 0)
         return false;
+    // Close to you: about 70 ms or less, by the best number this PS5 has (a real measurement,
+    // the last games with the host, else the hub's region estimate). The hub already kept only
+    // the same or a neighbouring region (`near=1`): with no number at all, that stands.
     if (f.near)
     {
         const int ms = expected_ms(c);
-        if (ms < 0 || ms > 80)
+        if (ms > kCloseMs)
             return false;
     }
+    // "Works with my connection": only a host that said its port is open (a hub from before the
+    // filter sends every room)
+    if (f.open && c.net != 'o')
+        return false;
     if (f.game[0] && !contains(c.game_title, f.game) && !contains(c.game_id, f.game))
         return false;
     return true;
+}
+
+void private_counts(const List &l, int *rooms, int *players) noexcept
+{
+    if (l.priv_rooms >= 0 && l.priv_players >= 0)
+    {
+        *rooms = l.priv_rooms;
+        *players = l.priv_players;
+        return;
+    }
+    int p = 0;
+    for (int i = 0; i < l.n_locked; ++i)
+        p += l.locked[i].in;
+    *rooms = l.n_locked;
+    *players = p;
+}
+
+std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
+                               const char *games, const char *players_one, const char *players_many) noexcept
+{
+    char g[160] = {}, p[96] = {};
+    if (rooms == 1)
+        std::snprintf(g, sizeof g, "%s", games_one);
+    else
+        std::snprintf(g, sizeof g, games, rooms);
+    if (players == 1)
+        std::snprintf(p, sizeof p, "%s", players_one);
+    else
+        std::snprintf(p, sizeof p, players_many, players);
+    const int n = std::snprintf(out, cap, "%s · %s", g, p);
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+
+Server server_status(int status, const char *body, std::size_t len) noexcept
+{
+    if (status < 0 || status >= 500)
+        return Server::unreachable;
+    if (status != 403)
+        return Server::online;
+    if (!body || !len)
+        return Server::unreachable;
+    json::Token toks[16]; // {"why": "…"} and a little more
+    json::Doc d(toks, 16);
+    if (!d.parse(body, len) || d.type(0) != json::Type::object)
+        return Server::unreachable;
+    const int why = d.get(0, "why");
+    return d.str_is(why, "update_app") || d.str_is(why, "unknown_client") ? Server::update : Server::unreachable;
+}
+
+std::size_t server_line(char *out, std::size_t cap, Server s, int ms, const char *checking, const char *online,
+                        const char *online_ms, const char *unreachable, const char *update) noexcept
+{
+    if (!cap)
+        return 0;
+    int w = 0;
+    switch (s)
+    {
+    case Server::checking: w = std::snprintf(out, cap, "%s", checking); break;
+    case Server::online:
+        w = ms >= 0 ? std::snprintf(out, cap, online_ms, ms) : std::snprintf(out, cap, "%s", online);
+        break;
+    case Server::unreachable: w = std::snprintf(out, cap, "%s", unreachable); break;
+    case Server::update: w = std::snprintf(out, cap, "%s", update); break;
+    }
+    if (w <= 0 || static_cast<std::size_t>(w) >= cap)
+    {
+        out[0] = 0;
+        return 0;
+    }
+    return static_cast<std::size_t>(w);
+}
+
+int open_count(const List &l) noexcept
+{
+    if (l.off)
+        return 0;
+    const Filter f;
+    int n = 0;
+    for (int i = 0; i < l.n; ++i)
+        n += passes(l.cards[i], f);
+    return n;
+}
+
+std::size_t open_line(char *out, std::size_t cap, int n, const char *one, const char *many) noexcept
+{
+    if (!cap)
+        return 0;
+    out[0] = 0;
+    if (n <= 0)
+        return 0;
+    const int w = n == 1 ? std::snprintf(out, cap, "%s", one) : std::snprintf(out, cap, many, n);
+    if (w <= 0 || static_cast<std::size_t>(w) >= cap)
+    {
+        out[0] = 0;
+        return 0;
+    }
+    return static_cast<std::size_t>(w);
+}
+
+bool friend_has(const Locked &l, const Card *friends, int n) noexcept
+{
+    for (int i = 0; i < n; ++i)
+        if (friends[i].lid[0] && !std::strcmp(friends[i].lid, l.lid))
+            return true;
+    return false;
 }
 
 namespace
@@ -452,9 +635,19 @@ std::size_t list_query(char *out, std::size_t cap, Sort s, const Filter &f, int 
     char pg[24] = {};
     if (page > 0)
         std::snprintf(pg, sizeof pg, "&page=%d", page);
-    const int n = std::snprintf(out, cap, "/rooms?sort=%s%s%s%s%s&proto=%d%s%s%s%s", sort_param(s),
+    // (no locked=1: the locked cards are the Private tab's, private_query)
+    const int n = std::snprintf(out, cap, "/rooms?sort=%s%s%s%s%s&proto=%d%s%s%s%s%s", sort_param(s),
                                 f.game[0] ? "&game=" : "", game, f.space && !f.watch ? "&free=1" : "", f.nopw ? "&nopw=1" : "",
-                                kProto, f.lang[0] ? "&lang=" : "", f.lang, f.near ? "&near=1" : "", pg);
+                                kProto, f.lang[0] ? "&lang=" : "", f.lang, f.near ? "&near=1" : "", f.open ? "&net=o" : "", pg);
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+
+std::size_t private_query(char *out, std::size_t cap, int page) noexcept
+{
+    // `only=locked`: a hub with the tabs answers the locked cards alone and their totals; one from
+    // before them ignores it and sends the public rooms too, which this tab leaves out.
+    const int n = page > 0 ? std::snprintf(out, cap, "/rooms?locked=1&only=locked&page=%d", page)
+                           : std::snprintf(out, cap, "/rooms?locked=1&only=locked");
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 

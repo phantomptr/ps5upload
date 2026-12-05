@@ -2,17 +2,25 @@
  * PS5Upload Play on a PS5 from PS5Upload (engine play_app_install.rs): what is installed, what
  * this PS5Upload carries, and install / update / remove / open. The app is put on the PS5 the
  * same way the other homebrew app installer does it, so updates work whichever one installed it.
+ * Installed from its package (the release's .pkg) it is updated with the newer package through the
+ * package install queue, never with a folder copy over it.
  */
 import { getEngineUrl } from "../../state/engine";
 
 export type PlayAppAction = "install" | "update" | "none" | "newer_installed" | "unavailable";
 
+/** How it is on the PS5: its own folder (`/data/homebrew/FAKE99261`) or installed from its package. */
+export type PlayAppKind = "folder" | "pkg";
+
 export interface PlayAppStatus {
-  /** The copy this PS5Upload carries; null when this build has none. */
-  bundled: { version: string } | null;
+  /** The copy this PS5Upload carries; null when this build has none. `pkgUrl`: the release's
+   *  package of that version, what updates an install made from a package. */
+  bundled: { version: string; pkgUrl: string | null } | null;
   /** Why there is no copy: "not_included" (this build), or what is wrong with it. */
   bundledMissing: string | null;
   installed: {
+    kind: PlayAppKind;
+    /** "" when a package install's version could not be read. */
     version: string;
     path: string;
     /** On the console's title list; null when it could not be read. */
@@ -39,17 +47,19 @@ export function readPlayAppStatus(json: unknown): PlayAppStatus | null {
   const b = o.bundled as Record<string, unknown> | null | undefined;
   const i = o.installed as Record<string, unknown> | null | undefined;
   const store = (o.store ?? {}) as Record<string, unknown>;
+  const kind: PlayAppKind = i && typeof i === "object" && i.kind === "pkg" ? "pkg" : "folder";
   const installed =
-    i && typeof i === "object" && str(i.version)
+    i && typeof i === "object" && (str(i.version) || kind === "pkg")
       ? {
-          version: str(i.version)!,
+          kind,
+          version: str(i.version) ?? "",
           path: str(i.path) ?? "",
           registered: typeof i.registered === "boolean" ? i.registered : null,
           registeredBy: str(i.registered_by),
         }
       : null;
   return {
-    bundled: b && typeof b === "object" && str(b.version) ? { version: str(b.version)! } : null,
+    bundled: b && typeof b === "object" && str(b.version) ? { version: str(b.version)!, pkgUrl: str(b.pkg_url) } : null,
     bundledMissing: str(o.bundled_missing),
     installed,
     running: o.running === true,
@@ -69,6 +79,17 @@ export function playAppStatusText(tr: Tr, s: PlayAppStatus): string {
     return tr("pai_not_installed", { version: have }, `Not on this PS5 yet. PS5Upload can put version ${have} on it.`);
   }
   const on = s.installed.version;
+  if (s.installed.kind === "pkg") {
+    if (!on) return tr("pai_pkg_installed_unknown", undefined, "PS5Upload Play is on this PS5, installed from its package.");
+    if (s.action === "update")
+      return tr(
+        "pai_pkg_update",
+        { on, version: have ?? "" },
+        `Version ${on} is on this PS5, installed from its package. The version ${have ?? ""} package is ready to install.`,
+      );
+    if (s.action === "newer_installed") return tr("pai_newer_on_ps5", { on }, `Version ${on} is on this PS5, newer than the one in this PS5Upload.`);
+    return tr("pai_pkg_installed", { on }, `Version ${on} is on this PS5, installed from its package.`);
+  }
   switch (s.action) {
     case "update":
       return tr("pai_update", { on, version: have ?? "" }, `Version ${on} is on this PS5. Version ${have ?? ""} is ready to install.`);
@@ -88,6 +109,12 @@ export function playAppErrorText(tr: Tr, reason: string | null, error: string | 
       return tr("pai_err_busy", undefined, "PS5Upload Play is already being installed or removed on this PS5.");
     case "app_running":
       return tr("pai_err_running", undefined, "PS5Upload Play is open on the PS5 and wouldn't close. Close it on the PS5, then try again.");
+    case "pkg_installed":
+      return tr(
+        "pai_err_pkg_installed",
+        undefined,
+        "PS5Upload Play on this PS5 was installed from its package, so PS5Upload doesn't put a folder copy over it. Update it with the newer package.",
+      );
     case "not_newer":
       return tr("pai_err_not_newer", undefined, "The PS5 has a newer version than the one in this PS5Upload.");
     case "unexpected":
@@ -146,3 +173,31 @@ export const playAppInstallApi = {
     }),
   open: (addr: string) => call("/api/play/app/open", { addr }),
 };
+
+/** What one link install answered: the parts of the install queue's result the update reads. */
+export interface PkgUpdateResult {
+  ok: boolean;
+  message?: string;
+  /** The PS5 could not reach this computer: a downloaded copy would not reach it either. */
+  streamUnreachable?: boolean;
+}
+
+/**
+ * Update an install made from the app's package with the release's package. Streamed through this
+ * computer first; when that fails, the computer downloads the package and installs the downloaded
+ * file, which needs nothing from the link once the download is done.
+ */
+export async function updatePlayAppFromPkg(
+  installUrl: (
+    url: string,
+    opts: { mode: "stream" | "download"; displayName: string; existing?: "replace" },
+  ) => Promise<PkgUpdateResult>,
+  url: string,
+  displayName: string,
+): Promise<PkgUpdateResult & { downloaded: boolean }> {
+  const streamed = await installUrl(url, { mode: "stream", displayName });
+  if (streamed.ok || streamed.streamUnreachable) return { ...streamed, downloaded: false };
+  // A file left by an earlier try of this download is replaced, not asked about.
+  const downloaded = await installUrl(url, { mode: "download", displayName, existing: "replace" });
+  return { ...downloaded, downloaded: true };
+}

@@ -1,0 +1,1 @@
+{"ok":true,"free":false,"conflict":{"token":"path_reading","key":"path:/data/pkg/a.pkg","mode":"read","id":5000,"implicit":false,"surface":"engine_queue","device":"aaaa000000000000000000000000000000000000000000000000000000000000","device_name":"Desktop","label":"Installing A","message":"Desktop is using a.pkg right now: Installing A. You can move or delete it after that."}}

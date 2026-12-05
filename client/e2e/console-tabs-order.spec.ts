@@ -60,10 +60,12 @@ test("a tab is moved from its menu with the keyboard, and the order is kept", as
   await options.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("console-tab-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Move left", "Move right", "Remove"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Move left", "Move right", "Remove"]);
   // The first tab has nothing to its left.
   await expect(menu.getByRole("menuitem", { name: "Move left" })).toBeDisabled();
-  // Focus is on the first item that can be used.
+  // Focus is on the first item that can be used (Rename, #1061); the arrow skips Move left.
+  await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Move right" })).toBeFocused();
   await page.keyboard.press("Enter");
 

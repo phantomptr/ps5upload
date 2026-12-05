@@ -88,8 +88,10 @@ describe("the failed row's help, in any language", () => {
     expect(streamInstallFailHelp({ ...row, streamUnreachable: true })).toEqual({
       retryViaUpload: true,
       hint: false,
+      firewall: false,
     });
-    // Not marked: the general hint still shows.
-    expect(streamInstallFailHelp(row)).toEqual({ retryViaUpload: true, hint: true });
+    // Not marked: the general hint still shows, naming the firewall (a translated message
+    // cannot be read as a connection error or not).
+    expect(streamInstallFailHelp(row)).toEqual({ retryViaUpload: true, hint: true, firewall: true });
   });
 });

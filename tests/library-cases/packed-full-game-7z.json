@@ -1,0 +1,18 @@
+{
+  "about": "A whole game packed in a .7z beside the same game's package, in a folder named with the title id. The archive names no title id itself, so the folder it is in says which game it is. It is not much smaller than the package, so it is a second copy.",
+  "files": [
+    { "path": "PS5/Astro Bot [PPSA01234]/UP9000-PPSA01234_00-ASTROBOT00000000.pkg", "size": 8000000,
+      "pkg": { "platform": "ps5", "type": "game", "title": "Astro Bot", "title_id": "PPSA01234", "content_id": "UP9000-PPSA01234_00-ASTROBOT00000000", "version": "01.000.000" } },
+    { "path": "PS5/Astro Bot [PPSA01234]/Astro Bot.7z", "size": 7000000 }
+  ],
+  "items": [
+    { "path": "PS5/Astro Bot [PPSA01234]/UP9000-PPSA01234_00-ASTROBOT00000000.pkg", "kind": "pkg", "type": "game", "title_id": "PPSA01234", "version": "01.000.000" },
+    { "path": "PS5/Astro Bot [PPSA01234]/Astro Bot.7z", "kind": "archive", "type": null, "title_id": "", "version": "" }
+  ],
+  "games": [
+    { "id": "PPSA01234", "copies": 2, "duplicate": true, "parts": [
+      "PS5/Astro Bot [PPSA01234]/UP9000-PPSA01234_00-ASTROBOT00000000.pkg",
+      "PS5/Astro Bot [PPSA01234]/Astro Bot.7z"
+    ] }
+  ]
+}

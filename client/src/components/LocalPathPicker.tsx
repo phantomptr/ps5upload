@@ -254,7 +254,7 @@ export function PickerView(p: PickerViewProps) {
                     return (
                       <li
                         key={e.path}
-                        className={"flex items-center" + (e.is_dir && p.revealed === e.name ? " fs-reveal" : "")}
+                        className={"flex flex-wrap items-center" + (e.is_dir && p.revealed === e.name ? " fs-reveal" : "")}
                       >
                         {tickable && (
                           <input
@@ -268,7 +268,12 @@ export function PickerView(p: PickerViewProps) {
                         <button
                           type="button"
                           disabled={!selectable && !p.actions}
-                          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start hover:bg-[var(--color-surface)] disabled:opacity-40"
+                          // With actions beside it, the row (icon, name, size) asks for 20rem, so
+                          // the name keeps about 12rem; with less room the buttons go under it.
+                          className={
+                            "flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start hover:bg-[var(--color-surface)] disabled:opacity-40" +
+                            (p.actions ? " basis-[20rem]" : " basis-[12rem]")
+                          }
                           data-picker-name={e.name}
                           onClick={() => {
                             if (e.is_dir) p.onOpenDir(e.path);
@@ -290,8 +295,10 @@ export function PickerView(p: PickerViewProps) {
                             </span>
                           )}
                         </button>
+                        {/* On a phone the actions go under the name: beside it they left the
+                            name no room at all (#1068). */}
                         {p.actions && !e.is_dir && (
-                          <span className="flex shrink-0 gap-1 pe-3">
+                          <span className="ms-auto flex shrink-0 flex-wrap justify-end gap-1 pe-3" data-picker-actions>
                             {p.onView && /\.(f?pkg|exfat|ffpkg|ffpfsc)$/i.test(e.name) && (
                               <Button variant="ghost" size="sm" onClick={() => p.onView!(e.path)}>
                                 <ScanSearch size={14} />

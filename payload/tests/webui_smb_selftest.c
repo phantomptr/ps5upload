@@ -14,6 +14,7 @@
 #include "smb_shares.h"
 #include "smbd_json.h"
 #include "webui_smb.h"
+#include "leases.h"
 
 static int g_fail;
 #define CHECK(c)                                                         \
@@ -25,6 +26,19 @@ static int g_fail;
     } while (0)
 
 /* ---- stubs ---- */
+
+/* The lease runtime is the console's; the table itself (leases.c) is linked as it is. */
+static int g_smb_notes;
+static char g_note_write[1100], g_note_read[1100];
+void lease_runtime_smb_note(const char *job_id, const char *read_key, const char *write_key, const char *change_key,
+                            const char *label) {
+    (void)job_id;
+    (void)change_key;
+    (void)label;
+    g_smb_notes++;
+    snprintf(g_note_read, sizeof g_note_read, "%s", read_key);
+    snprintf(g_note_write, sizeof g_note_write, "%s", write_key);
+}
 
 static int g_status;
 static char g_body[65536];
@@ -176,7 +190,156 @@ static void t_save_list_remove(void) {
     call(webui_smb_remove, body);
     CHECK(g_status == 404);
     call(webui_smb_shares, "{}");
-    CHECK(strcmp(g_body, "{\"shares\":[]}") == 0);
+    CHECK(strcmp(g_body, "{\"shares\":[],\"protocols\":[\"smb\",\"ftp\",\"ftps\",\"webdav\",\"webdavs\",\"sftp\"]}") == 0);
+}
+
+static int src_file_has(const char *needle) {
+    char path[400], buf[65536];
+    FILE *f;
+    size_t n;
+    snprintf(path, sizeof path, "%s/sources.jsonl", g_dir);
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return strstr(buf, needle) != NULL;
+}
+
+/* FTP, FTPS and WebDAV servers: their own file, their fields to the daemon, the certificate prompt. */
+static void t_sources(void) {
+    char id[16], id2[16], body[1024], host[64], path[256];
+    uint16_t port;
+    char *out = malloc(65536);
+    int n;
+    /* the address as typed */
+    CHECK(smb_parse_source_server("ftps://nas:2121/Games/PS5", "ftps", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(host, "nas") && port == 2121 && !strcmp(path, "Games/PS5"));
+    CHECK(smb_parse_source_server("https://[fe80::1]:5006/remote.php/dav/files/me/", "webdavs", host, sizeof host, &port, path,
+                                  sizeof path) == 0 &&
+          !strcmp(host, "fe80::1") && port == 5006 && !strcmp(path, "remote.php/dav/files/me"));
+    CHECK(smb_parse_source_server("davs://nas/My%20Games", "webdavs", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(path, "My Games") && port == 0);
+    CHECK(smb_parse_source_server("192.168.1.5", "ftp", host, sizeof host, &port, path, sizeof path) == 0 && port == 0 && !path[0]);
+    CHECK(smb_parse_source_server("https://nas/dav", "webdav", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://u:p@nas", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://nas/../etc", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+    CHECK(smb_parse_source_server("ftp://nas:0", "ftp", host, sizeof host, &port, path, sizeof path) == -1);
+
+    /* a TLS server seen for the first time: 409 with what to trust, nothing saved */
+    g_next_reply = "{\"error\":\"host_key_unknown\",\"fingerprint\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\","
+                   "\"subject\":\"nas.local\",\"issuer\":\"nas.local\",\"not_after\":1798881141}";
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"ftps://nas/Games\",\"user\":\"t\",\"password\":\"pw-ftp\"}");
+    CHECK(g_status == 409 && strstr(g_body, "host_key_unknown") && strstr(g_body, "SHA256:IPGP") && strstr(g_body, "nas.local"));
+    CHECK(strstr(g_req, "\"proto\":\"ftps\"") && strstr(g_req, "\"port\":21") && strstr(g_req, "\"host_key\":\"\"") &&
+          strstr(g_req, "\"path\":\"Games\""));
+    /* the PC's refusal carries the same fields */
+    n = webui_smb_pc_save("{\"proto\":\"ftps\",\"server\":\"nas\"}", 31, out, 65536);
+    CHECK(n > 0 && strstr(out, "\"err\":\"host_key_unknown\"") && strstr(out, "\"fingerprint\":\"SHA256:IPGP") &&
+          strstr(out, "\"not_after\":1798881141"));
+    g_next_reply = NULL;
+    /* trusted: saved in sources.jsonl, never in shares.jsonl */
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"ftps://nas/Games\",\"user\":\"t\",\"password\":\"pw-ftp\","
+                         "\"host_key\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\",\"from_root\":true}");
+    CHECK(g_status == 200 && strstr(g_body, "\"proto\":\"ftps\"") && strstr(g_body, "\"start_path\":\"Games\"") &&
+          strstr(g_body, "\"from_root\":true") && strstr(g_body, "\"host_key\":\"SHA256:IPGP") && !strstr(g_body, "pw-ftp"));
+    CHECK(strstr(g_req, "\"from_root\":true"));
+    id_of(g_body, id);
+    CHECK(src_file_has(id) && src_file_has("\"proto\":\"ftps\"") && !src_file_has("pw-ftp") && !file_has(id));
+    /* an edit without password or fingerprint keeps both */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"ftps\",\"server\":\"nas\",\"user\":\"t\",\"name\":\"Box\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "\"password\":\"pw-ftp\"") && strstr(g_req, "\"host_key\":\"SHA256:IPGP"));
+    /* another port: the certificate is asked about again */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"ftps\",\"server\":\"nas:990\",\"user\":\"t\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "\"port\":990") && strstr(g_req, "\"host_key\":\"\""));
+    /* ... and the saved password is not sent to whatever listens on the new port */
+    CHECK(!strstr(g_req, "pw-ftp"));
+    /* WebDAV: a URL's path is the DAV root; an http server never keeps a fingerprint */
+    call(webui_smb_save, "{\"proto\":\"webdav\",\"server\":\"http://nas:8080/remote.php/dav/files/me\",\"user\":\"t\","
+                         "\"password\":\"pw-dav\",\"host_key\":\"SHA256:IPGPfgaBCQV+56DiXrGL9CaCb3a4DnYKfjVhyFHnA8o\"}");
+    CHECK(g_status == 200 && strstr(g_body, "\"base\":\"remote.php/dav/files/me\"") && strstr(g_body, "\"port\":8080") &&
+          strstr(g_body, "\"host_key\":\"\"") && strstr(g_req, "\"base\":\"remote.php/dav/files/me\""));
+    id_of(g_body, id2);
+    /* refusals */
+    call(webui_smb_save, "{\"proto\":\"nfs\",\"server\":\"nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_proto"));
+    call(webui_smb_save, "{\"proto\":\"webdav\",\"server\":\"https://nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_host"));
+    call(webui_smb_save, "{\"proto\":\"ftps\",\"server\":\"nas\",\"host_key\":\"MD5:xx\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_host_key"));
+    call(webui_smb_discover, "{\"proto\":\"ftp\",\"server\":\"nas\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_proto"));
+    /* the list: both kinds, with the protocols this helper can save */
+    call(webui_smb_shares, "{}");
+    CHECK(g_status == 200 && strstr(g_body, id) && strstr(g_body, id2) && strstr(g_body, "\"protocols\":[") && !strstr(g_body, "pw-"));
+    /* a route on the server: its fields go to the daemon; a changed certificate is 409 with it */
+    g_next_reply = "{\"error\":\"host_key_changed\",\"fingerprint\":\"SHA256:vQGpiePG4JV497u9RooyuqDlCo2OOZvCdi2JbvlL6mQ\"}";
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/Games\"}", id);
+    call(webui_smb_list, body);
+    g_next_reply = NULL;
+    CHECK(g_status == 409 && strstr(g_body, "host_key_changed") && strstr(g_body, "SHA256:vQGp"));
+    CHECK(strstr(g_req, "\"op\":\"list\"") && strstr(g_req, "\"proto\":\"ftps\"") && strstr(g_req, "\"from_root\":true"));
+    /* an SMB request stays as it was: no proto */
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200 && !src_file_has(id));
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id2);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200);
+    free(out);
+}
+
+/* SFTP: a user, a password or a private key; the key is sealed in sources.jsonl like the password,
+ * goes to the daemon as "ssh_key" and never back to the page; an edit keeps or drops it. */
+static void t_sftp(void) {
+    static const char key[] = "-----BEGIN OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXktdjEAAAAA-secret-key-body\\n" /* gitleaks:allow (a made-up key) */
+                              "-----END OPENSSH PRIVATE KEY-----\\n";
+    char id[16], body[2048], host[64], path[256];
+    uint16_t port;
+    CHECK(smb_parse_source_server("sftp://nas:2222/games", "sftp", host, sizeof host, &port, path, sizeof path) == 0 &&
+          !strcmp(host, "nas") && port == 2222 && !strcmp(path, "games"));
+    CHECK(smb_parse_source_server("ftp://nas", "sftp", host, sizeof host, &port, path, sizeof path) == -1);
+    /* first contact: 409 with the server key's fingerprint, nothing saved */
+    g_next_reply = "{\"error\":\"host_key_unknown\",\"fingerprint\":\"SHA256:AmnfRP8Bn/M0+9xuk13/6FyOjiBEKt7tVZNpd7a71CE\"}";
+    snprintf(body, sizeof body, "{\"proto\":\"sftp\",\"server\":\"sftp://nas/games\",\"user\":\"amy\",\"ssh_key\":\"%s\"}", key);
+    call(webui_smb_save, body);
+    g_next_reply = NULL;
+    CHECK(g_status == 409 && strstr(g_body, "SHA256:Amnf") && !strstr(g_body, "secret-key-body"));
+    CHECK(strstr(g_req, "\"proto\":\"sftp\"") && strstr(g_req, "\"port\":22") && strstr(g_req, "secret-key-body") &&
+          strstr(g_req, "\"ssh_key\":"));
+    /* trusted: saved with the key sealed, has_key, never the key itself */
+    snprintf(body, sizeof body,
+             "{\"proto\":\"sftp\",\"server\":\"sftp://nas/games\",\"user\":\"amy\",\"from_root\":true,\"ssh_key\":\"%s\","
+             "\"host_key\":\"SHA256:AmnfRP8Bn/M0+9xuk13/6FyOjiBEKt7tVZNpd7a71CE\"}",
+             key);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_body, "\"proto\":\"sftp\"") && strstr(g_body, "\"has_key\":true") &&
+          strstr(g_body, "\"from_root\":true") && !strstr(g_body, "secret-key-body"));
+    id_of(g_body, id);
+    CHECK(src_file_has(id) && src_file_has("\"key_secret\"") && !src_file_has("secret-key-body") && !file_has(id));
+    /* browsing sends the key to the daemon */
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/games\"}", id);
+    call(webui_smb_list, body);
+    CHECK(strstr(g_req, "secret-key-body") && strstr(g_req, "\"host_key\":\"SHA256:Amnf"));
+    /* an edit without a key keeps it; drop_key forgets it (and then a password is needed) */
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"name\":\"Box\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_req, "secret-key-body") && strstr(g_body, "\"has_key\":true"));
+    snprintf(body, sizeof body, "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"drop_key\":true}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 400 && strstr(g_body, "bad_password"));
+    snprintf(body, sizeof body,
+             "{\"id\":\"%s\",\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"drop_key\":true,\"password\":\"pw-s\"}", id);
+    call(webui_smb_save, body);
+    CHECK(g_status == 200 && strstr(g_body, "\"has_key\":false") && !strstr(g_req, "secret-key-body") && !src_file_has("key_secret"));
+    /* not a key: refused before any call */
+    call(webui_smb_save, "{\"proto\":\"sftp\",\"server\":\"nas\",\"user\":\"amy\",\"ssh_key\":\"hello\"}");
+    CHECK(g_status == 400 && strstr(g_body, "bad_key"));
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200 && !src_file_has(id));
 }
 
 /* The PC app's smb.shares_* and the Library's scan route (#498). */
@@ -192,7 +355,7 @@ static void t_pc_and_library(void) {
     CHECK(strlen(id) == 8);
     n = webui_smb_pc_list(out, 65536);
     CHECK(n > 0 && strstr(out, "{\"ok\":true,\"shares\":[") == out && strstr(out, id) && !strstr(out, "pw-") &&
-          strstr(out, "\"max\":16"));
+          strstr(out, "\"max\":16") && strstr(out, "\"protocols\":[\"smb\""));
     /* a refused sign-in: the daemon's token (and detail) as the method's refusal */
     g_next_reply = "{\"error\":\"smb_auth\",\"detail\":\"STATUS_LOGON_FAILURE\"}";
     n = webui_smb_pc_save("{\"server\":\"nas\",\"share\":\"x\"}", 29, out, 65536);
@@ -327,6 +490,57 @@ static void t_paths_and_copy(void) {
 
     snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
     call(webui_smb_remove, body);
+}
+
+/* Leases (leases.h): a NAS copy into a console folder another surface is deleting is refused with the
+ * holder; a copy that starts is noted with its share and console keys; a share delete under a NAS
+ * copy's read lease is refused. */
+static void t_leases(void) {
+    char id[16], body[512];
+    lease_owner_t o;
+    lease_req_t r;
+    lease_hit_t hit;
+    uint64_t lid = 0;
+    leases_reset(100);
+    call(webui_smb_save, "{\"server\":\"NAS\",\"share\":\"Games\",\"user\":\"\",\"password\":\"\"}");
+    CHECK(g_status == 200);
+    id_of(g_body, id);
+    memset(&o, 0, sizeof o);
+    snprintf(o.device, sizeof o.device, "console");
+    snprintf(o.client, sizeof o.client, "q1");
+    CHECK(lease_req_fill(&r, "path:/data/lease-test", LEASE_CHANGE, 0) == 0);
+    CHECK(leases_take(&r, 1, &o, "Deleting lease-test", 90, 0, &lid, &hit, NULL, 0, NULL) == 1);
+    snprintf(body, sizeof body, "{\"src\":\"smb://%s/PS5/x.pkg\",\"dest\":\"/data/lease-test/x.pkg\"}", id);
+    call(webui_smb_copy, body);
+    CHECK(g_status != 200 && strstr(g_body, "path_changing") && strstr(g_body, "This PS5"));
+    CHECK(leases_release(lid, NULL) == 1);
+    g_smb_notes = 0;
+    call(webui_smb_copy, body);
+    CHECK(g_status == 200 && g_smb_notes == 1);
+    CHECK(!strcmp(g_note_read, "share:smb://NAS/Games/PS5/x.pkg") && !strcmp(g_note_write, "path:/data/lease-test/x.pkg"));
+    /* the share path being read: a delete of its folder on the NAS is refused */
+    CHECK(lease_req_fill(&r, g_note_read, LEASE_READ, 0) == 0);
+    o.client[0] = 'z';
+    CHECK(leases_take(&r, 1, &o, "Copying x.pkg", 90, 0, &lid, &hit, NULL, 0, NULL) == 1);
+    snprintf(body, sizeof body, "{\"path\":\"smb://%s/ps5\"}", id); /* shares fold case */
+    call(webui_smb_delete, body);
+    CHECK(g_status != 200 && strstr(g_body, "path_reading"));
+    CHECK(leases_release(lid, NULL) == 1);
+    call(webui_smb_delete, body);
+    CHECK(g_status == 200);
+    /* an FTP server's key names its scheme and the folder it signs in to ("~"), as the daemon's
+     * jobs do (smbd_jobs.c jobs_lease_key), so both sides lease the same thing */
+    call(webui_smb_save, "{\"proto\":\"ftp\",\"server\":\"ftp://nas2\",\"user\":\"\",\"password\":\"\"}");
+    CHECK(g_status == 200);
+    id_of(g_body, id);
+    g_smb_notes = 0;
+    snprintf(body, sizeof body, "{\"src\":\"smb://%s/PS5/x.pkg\",\"dest\":\"/data/lease-test/x.pkg\"}", id);
+    call(webui_smb_copy, body);
+    CHECK(g_status == 200 && g_smb_notes == 1);
+    CHECK(!strcmp(g_note_read, "share:ftp://nas2/~/PS5/x.pkg"));
+    snprintf(body, sizeof body, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, body);
+    CHECK(g_status == 200);
 }
 
 static void t_status(void) {
@@ -475,14 +689,22 @@ int main(void) {
     g_cfg.may_read = allow_read;
     t_lines();
     t_save_list_remove();
+    t_sources();
+    t_sftp();
     t_pc_and_library();
     t_paths_and_copy();
+    t_leases();
     t_status();
     t_job_status();
     t_key_file();
     t_read_error();
     unlink(g_file);
     unlink(g_key);
+    {
+        char sp[400];
+        snprintf(sp, sizeof sp, "%s/sources.jsonl", g_dir);
+        unlink(sp);
+    }
     rmdir(g_dir);
     if (g_fail) {
         fprintf(stderr, "%d check(s) failed\n", g_fail);

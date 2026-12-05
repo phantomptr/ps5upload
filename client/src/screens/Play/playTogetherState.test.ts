@@ -95,9 +95,11 @@ describe("Play Together host state", () => {
     const s = readJoinState({ guests: [null, { id: 1 }], asks: "x", invite: { code: 1 } });
     expect(s.invite).toBeNull();
     expect(s.guests).toEqual([
-      { id: 1, name: "", player: 0, status: "playing", reconnectingLeftS: null, rttMs: null, connected: true, behind: false, streamSeat: false, via: "lan", path: null, netPath: null, ipv6: false, playsAs: null, seatNote: null, quality: null, carries: null, link: null, onPs5: false, codecWarning: null, tier: null, room: { source: null, tag: null, muted: { voice: false, chat: false }, fromRooms: false, friend: null, speaking: false, ready: false, joinedAt: null, client: null }, canWatch: false },
+      { id: 1, name: "", player: 0, status: "playing", reconnectingLeftS: null, rttMs: null, connected: true, behind: false, streamSeat: false, passed: false, via: "lan", path: null, netPath: null, ipv6: false, playsAs: null, seatNote: null, padRefused: false, quality: null, carries: null, link: null, onPs5: false, codecWarning: null, tier: null, room: { source: null, tag: null, muted: { voice: false, chat: false }, fromRooms: false, friend: null, speaking: false, ready: false, joinedAt: null, client: null }, canWatch: false },
     ]);
     expect(s.settings.blockSystemButtons).toBe(false);
+    // The PS5 keeps refusing a guest's controller (#1079).
+    expect(readJoinState({ guests: [{ id: 2, player: 2, pad_refused: true }] }).guests[0].padRefused).toBe(true);
     expect(readJoinState(null).helperOk).toBe(true);
     // An older engine's names still read.
     const old = readJoinState({ asks: [{ id: 2, name: "Eve" }], guests: [{ id: 3, player: 2, status: "reconnecting", reconnecting_left_s: 9 }] });

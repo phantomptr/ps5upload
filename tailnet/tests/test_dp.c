@@ -336,8 +336,74 @@ static void test_derp_node_ip(void)
 	CHECK(tn_derp_unresolved(r, 2, out, 0) == 0);
 }
 
+/* Extra public addresses (#1055): the list's rules, and where they go among the endpoints. */
+static void test_extra_endpoints(void)
+{
+	tn_ep4 v[TN_EXTRA_EPS_MAX];
+	const char *err = NULL;
+	CHECK(tn_parse_extra_endpoints("", v, TN_EXTRA_EPS_MAX, &err) == 0);
+	CHECK(tn_parse_extra_endpoints(NULL, v, TN_EXTRA_EPS_MAX, &err) == 0);
+	CHECK(tn_parse_extra_endpoints(" , ", v, TN_EXTRA_EPS_MAX, &err) == 0);
+	CHECK(tn_parse_extra_endpoints("203.0.113.5:40000", v, TN_EXTRA_EPS_MAX, &err) == 1);
+	CHECK(v[0].ip == 0xcb007105u && v[0].port == 40000);
+	CHECK(tn_parse_extra_endpoints("203.0.113.5:40000, 198.51.100.7:1 203.0.113.5:40000,", v, TN_EXTRA_EPS_MAX,
+				       &err) == 2); /* a repeat dropped */
+	CHECK(v[1].ip == 0xc6336407u && v[1].port == 1);
+	struct {
+		const char *in, *err;
+	} bad[] = {
+		{"203.0.113.5", "bad_endpoint"},         {"203.0.113.5:0", "bad_endpoint"},
+		{"203.0.113.5:65536", "bad_endpoint"},   {"203.0.113.5:4x", "bad_endpoint"},
+		{"vps.example.com:40000", "bad_endpoint"}, {"203.0.113:40000", "bad_endpoint"},
+		{"203.0.113.256:40000", "bad_endpoint"}, {":40000", "bad_endpoint"},
+		{"[2001:db8::1]:40000", "ipv6_unsupported"}, {"2001:db8::1:40000", "ipv6_unsupported"},
+		{"192.168.1.20:41641", "not_public"},    {"10.0.0.1:1", "not_public"},
+		{"172.16.0.1:1", "not_public"},          {"172.31.255.1:1", "not_public"},
+		{"100.64.0.1:1", "not_public"},          {"100.127.0.1:1", "not_public"},
+		{"127.0.0.1:1", "not_public"},           {"169.254.1.1:1", "not_public"},
+		{"0.0.0.0:1", "not_public"},             {"224.0.0.1:1", "not_public"},
+		{"255.255.255.255:1", "not_public"},
+		{"1.1.1.1:1,1.1.1.2:1,1.1.1.3:1,1.1.1.4:1,1.1.1.5:1", "too_many_endpoints"},
+		{"203.0.113.5:40000;198.51.100.7:1", "bad_endpoint"},
+	};
+	for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+		err = NULL;
+		int r = tn_parse_extra_endpoints(bad[i].in, v, TN_EXTRA_EPS_MAX, &err);
+		CHECK(r == -1 && err && !strcmp(err, bad[i].err));
+		if (r != -1 || !err || strcmp(err, bad[i].err))
+			fprintf(stderr, "  input %s -> %d %s\n", bad[i].in, r, err ? err : "-");
+	}
+	/* edges that are public */
+	CHECK(tn_parse_extra_endpoints("172.32.0.1:1,100.128.0.1:1,223.255.255.254:65535,11.0.0.1:2", v, 4, &err) == 4);
+	CHECK(tn_parse_extra_endpoints("1.1.1.1:1", v, 4, NULL) == 1);
+	CHECK(tn_parse_extra_endpoints("1.1.1.1", v, 4, NULL) == -1); /* err may be NULL */
+	CHECK(tn_set_extra_endpoints(NULL, v, 1) == TN_E_ARG);
+
+	/* the order: STUN results, extras, the type-4 guess, locals; no repeats, capped */
+	tn_ep4 mapped[2] = {{0xcb007101u, 50000}, {0xcb007101u, 50001}}; /* destination-dependent */
+	tn_ep4 extra[2] = {{0xc6336407u, 40000}, {0xcb007101u, 50000}};  /* the second repeats a STUN one */
+	tn_ep4 local[2] = {{0xc0a80114u, 41641}, {0x0a000005u, 41641}};
+	tn_ep4 out[8];
+	uint32_t n = tn_eps_build(mapped, 2, extra, 2, local, 2, 41641, out, 8);
+	CHECK(n == 6);
+	CHECK(out[0].port == 50000 && out[1].port == 50001);
+	CHECK(out[2].ip == 0xc6336407u && out[2].port == 40000);
+	CHECK(out[3].ip == 0xcb007101u && out[3].port == 41641); /* the guess */
+	CHECK(out[4].ip == 0xc0a80114u && out[5].ip == 0x0a000005u);
+	/* no STUN answer (UDP blocked, or before the first netcheck): extras and locals still go */
+	n = tn_eps_build(NULL, 0, extra, 1, local, 2, 41641, out, 8);
+	CHECK(n == 3 && out[0].port == 40000 && out[1].ip == 0xc0a80114u);
+	/* a small cap keeps the extras ahead of the locals */
+	n = tn_eps_build(mapped, 1, extra, 1, local, 2, 41641, out, 2);
+	CHECK(n == 2 && out[0].port == 50000 && out[1].port == 40000);
+	/* nothing extra: as before (STUN, then locals) */
+	n = tn_eps_build(mapped, 1, NULL, 0, local, 2, 41641, out, 8);
+	CHECK(n == 3 && out[0].port == 50000 && out[1].ip == 0xc0a80114u);
+}
+
 int main(void)
 {
+	test_extra_endpoints();
 	test_derp_node_ip();
 	test_poll_fail_wait();
 	test_no_spin_on_dead_sockets();

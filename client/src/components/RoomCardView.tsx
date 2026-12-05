@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Lock } from "lucide-react";
 
 import { regionLabel } from "../lib/room/regionText";
-import { versionForProto, type CardAction, type Expected, type RoomCard, type WatchAction } from "../lib/room/rooms";
+import { versionForProto, type CardAction, type Expected, type LockedRoom, type RoomCard, type WatchAction } from "../lib/room/rooms";
 import { languageName } from "../lib/languageNames";
 import { useTr } from "../state/lang";
 import { PingBars } from "./PingBars";
@@ -88,9 +88,9 @@ export function RoomCardView({
   const watchMain = canWatch && action === "full";
   const watchLabel = tr("rooms_watch_ask", undefined, "Ask to watch");
   const btn = dark
-    ? "rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
-    : "rounded-full bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
-  const ghost = dark ? "rounded-full bg-white/15 px-3 py-1.5 text-xs" : "rounded-full border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-surface-3)]";
+    ? "rounded-full bg-white max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
+    : "rounded-full bg-[var(--color-accent)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
+  const ghost = dark ? "rounded-full bg-white/15 max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs" : "rounded-full border border-[var(--color-border)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs hover:bg-[var(--color-surface-3)]";
   return (
     <li
       className={`flex gap-3 rounded-lg p-2.5 ${dark ? "bg-white/5" : "border border-[var(--color-border)] bg-[var(--color-surface)]"} ${
@@ -147,7 +147,7 @@ export function RoomCardView({
           ) : (
             <span className={`text-xs ${muted}`}>—</span>
           )}
-          <span className="ms-auto flex gap-1.5">
+          <span className="ms-auto flex min-w-0 max-w-full flex-wrap justify-end gap-1.5">
             {onDetails && (
               <button type="button" className={ghost} onClick={onDetails} data-testid="room-card-details">
                 {tr("rooms_details", undefined, "Details")}
@@ -165,6 +165,49 @@ export function RoomCardView({
             )}
           </span>
         </div>
+      </div>
+    </li>
+  );
+}
+
+/** How long a locked room has been open: "Open for 25 min", "Open for 2 h 5 min". */
+export function runningText(tr: Tr, ageS: number): string {
+  const min = Math.max(1, Math.floor(ageS / 60));
+  if (min < 60) return tr("rooms_running_min", { n: min }, `Open for ${min} min`);
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return tr("rooms_running_h", { h, m }, `Open for ${h} h ${m} min`);
+}
+
+/**
+ * A locked card: a Private room (or a Friends room, to anyone who is not a friend). Greyed out,
+ * a lock where the cover goes, the game if its host shows one, the players and how long it has
+ * been open. Nothing to press: there is no way in from the list.
+ */
+export function LockedRoomView({ room, dark = false }: { room: LockedRoom; dark?: boolean }) {
+  const tr = useTr();
+  const muted = dark ? "text-white/60" : "text-[var(--color-muted)]";
+  const facts = [tr("rooms_players_n", { n: room.inRoom, max: room.size }, `${room.inRoom}/${room.size} players`), runningText(tr, room.ageS)];
+  return (
+    <li
+      className={`flex gap-3 rounded-lg p-2.5 opacity-60 ${dark ? "bg-white/5" : "border border-dashed border-[var(--color-border)] bg-[var(--color-surface)]"}`}
+      data-testid="room-locked"
+      aria-disabled="true"
+    >
+      <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-md ${dark ? "bg-white/10" : "bg-[var(--color-surface-3)]"}`}>
+        <Lock size={20} aria-hidden />
+      </div>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="truncate text-sm font-semibold" data-testid="room-locked-title">
+          {room.game?.title ?? tr("rooms_private_room", undefined, "Private room")}
+        </p>
+        <p className={`text-xs ${muted}`} data-testid="room-locked-facts">
+          {facts.join(" · ")}
+        </p>
+        <p className={`flex items-center gap-1 text-xs ${muted}`}>
+          <Lock size={11} aria-hidden />
+          {tr("rooms_locked_note", undefined, "Private. Only the host can let people in.")}
+        </p>
       </div>
     </li>
   );

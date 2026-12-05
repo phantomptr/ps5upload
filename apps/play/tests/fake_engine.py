@@ -162,6 +162,7 @@ PREVIEW = {"proto": 2, "caps": ["chat", "voice", "preview", "group"],
                        {"name": "Mia", "seat": 2, "kind": "ps5", "tier": "good", "rtt_ms": 31}],
            "asking": 0}
 rooms_429 = {"left": 0}
+old_hub = {"on": False}  # --old-hub: GET /rooms as a hub from before the tabs
 
 
 def http_rooms(conn, path):
@@ -179,12 +180,26 @@ def http_rooms(conn, path):
             return answer(429, {"why": "slow_down", "retry_s": 1}, b"Retry-After: 1\r\n")
         page = int(params.get("page", "0") or 0)
         rooms = ROOMS[page:page + 1]
-        return answer(200, {"you": {"country": "DE", "region": "eu-west"}, "proto": {"min": 2, "latest": 2},
-                            "app": {"latest": "13.0.0"}, "rooms": rooms, "next": page + 1 if page + 1 < len(ROOMS) else None})
+        # locked=1: private and Friends rooms as locked cards (one carries a stray room id: the
+        # app must never take it for a room it can join)
+        locked = [{"lid": "AbCdEfGh12345678", "locked": True, "room": "lobbyX", "name": "Sneaky",
+                   "game": {"title": "ASTRO BOT", "id": "PPSA02345"}, "slots": [3, 4], "age_s": 1500},
+                  {"lid": "FriendLid0000000", "locked": True, "slots": [2, 4], "age_s": 60}]
+        base = {"you": {"country": "DE", "region": "eu-west"}, "proto": {"min": 2, "latest": 2},
+                "app": {"latest": "13.0.0"}}
+        # the Private tab (only=locked): the locked cards alone and the hub's totals over all of
+        # them; a hub from before the tabs (--old-hub) ignores `only` and sends the public rooms too
+        if params.get("locked") == "1" and params.get("only") == "locked" and not old_hub["on"]:
+            return answer(200, {**base, "rooms": locked if page == 0 else [], "next": None,
+                                "private": {"rooms": 12, "players": 31}})
+        if params.get("locked") == "1" and page == 0:
+            rooms = rooms + locked
+        return answer(200, {**base, "rooms": rooms, "next": page + 1 if page + 1 < len(ROOMS) else None})
     if p == "/rooms/status":
         ids = params.get("r", "").split(",")
         out = {i: {"listed": False, "locked": False, "slots": [2, 4], "pw": False, "proto": 2,
-                   "game": {"title": "ASTRO BOT", "id": "PPSA02345"}} for i in ids if i == "lobbyF"}
+                   "game": {"title": "ASTRO BOT", "id": "PPSA02345"}, "lid": "FriendLid0000000"}
+               for i in ids if i == "lobbyF"}
         return answer(200, {"every_s": 60, "rooms": out})
     if p.startswith("/rooms/") and p.endswith("/preview"):
         rid = p[len("/rooms/"):-len("/preview")]
@@ -816,6 +831,7 @@ def main():
                     help="the app channel takes the host intent: idle, room closed, two paired PS5 users")
     ap.add_argument("--host-refuse", help="the host intent is refused with this word")
     ap.add_argument("--rooms-429", type=int, default=0, help="the first N GET /rooms answer 429 Retry-After 1")
+    ap.add_argument("--old-hub", action="store_true", help="GET /rooms as a hub from before the tabs (no only=locked)")
     ap.add_argument("--resume-mute", type=int, default=0,
                     help="the first N changes of way take the seat and never say joined")
     ap.add_argument("--proxy", action="append", default=[],
@@ -844,6 +860,7 @@ def main():
     if args.discovery:
         threading.Thread(target=discovery, args=(port,), daemon=True).start()
     rooms_429["left"] = args.rooms_429
+    old_hub["on"] = args.old_hub
     state = {}
     srv.settimeout(0.2)
     end = time.monotonic() + args.lifetime

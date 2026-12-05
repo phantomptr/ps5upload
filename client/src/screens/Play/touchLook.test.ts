@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { controllerScale, deckIsShort, thumbOffset, touchOpacity } from "./touchLook";
+import {
+  controllerScale,
+  deckIsShort,
+  STICK_DOUBLE_GAP_MS,
+  STICK_TAP_MAX_MS,
+  stickDoubleTap,
+  thumbOffset,
+  touchOpacity,
+} from "./touchLook";
 
 describe("touchOpacity", () => {
   it("keeps a setting in range", () => {
@@ -72,5 +80,19 @@ describe("deckIsShort", () => {
     expect(deckIsShort(1, 534)).toBe(false);
     // Not measured yet: nothing to say.
     expect(deckIsShort(1, 0)).toBe(false);
+  });
+});
+
+describe("stickDoubleTap", () => {
+  it("a short tap followed soon by another touch presses the stick in", () => {
+    expect(stickDoubleTap(1000, 1100, 1300)).toBe(true);
+    expect(stickDoubleTap(1000, 1000 + STICK_TAP_MAX_MS, 1000 + STICK_TAP_MAX_MS + STICK_DOUBLE_GAP_MS)).toBe(true);
+  });
+  it("a first touch, a long hold before, or a late second touch is plain stick movement", () => {
+    expect(stickDoubleTap(null, null, 1000)).toBe(false);
+    expect(stickDoubleTap(1000, null, 1100)).toBe(false);
+    expect(stickDoubleTap(1000, 1000 + STICK_TAP_MAX_MS + 1, 1300)).toBe(false);
+    expect(stickDoubleTap(1000, 1100, 1100 + STICK_DOUBLE_GAP_MS + 1)).toBe(false);
+    expect(stickDoubleTap(1000, 1100, 1050)).toBe(false);
   });
 });

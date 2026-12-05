@@ -1146,6 +1146,19 @@ impl Library {
             None,
             FetchKind::Download,
         )?;
+        if resp.status == 403 {
+            // Some hosts put a browser check (JavaScript and cookies) in front of release
+            // files: a program is refused while a person in a browser gets the file (#1112).
+            return Err(SourceError::new(
+                "browser_only",
+                format!(
+                    "{} refused the download of {} (HTTP 403): its page may only let a web \
+                     browser download it. Download it there in a browser and use that file instead.",
+                    host_label(&p),
+                    asset.name
+                ),
+            ));
+        }
         if !(200..300).contains(&resp.status) {
             return Err(SourceError::new(
                 "fetch_failed",
@@ -1953,6 +1966,23 @@ mod tests {
         let have = lib.download_user_source(&s.id).unwrap().have.unwrap();
         assert_eq!(have.file_name, "k.bin");
         assert_eq!(lib.local_path(&s.id).unwrap().to_string_lossy(), have.path);
+    }
+
+    #[test]
+    fn a_host_that_refuses_programs_says_to_use_a_browser() {
+        // #1112: a browser check in front of the release file answers a program with 403.
+        let (_d, http, lib) = library("src-403");
+        let list = serde_json::json!([release_json(
+            "v1",
+            vec![asset_json("k.elf", &dl("v1", "k.elf"), 20)]
+        )]);
+        http.ok(GH_API, list.to_string().as_bytes());
+        http.status(&dl("v1", "k.elf"), 403);
+        let s = lib.add_user_source(GH_URL, "k.elf").unwrap();
+        let e = lib.download_user_source(&s.id).unwrap_err();
+        assert_eq!(e.code, "browser_only");
+        assert!(e.message.contains("in a browser"), "{}", e.message);
+        assert!(lib.user_source(&s.id).unwrap().have.is_none());
     }
 
     #[test]

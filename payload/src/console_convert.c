@@ -1,6 +1,7 @@
 /* Convert a game on the console: the helper starts the converter payload and follows it. See
  * include/console_convert.h for the operation; the shape is archive_extract.c's. */
 #include "console_convert.h"
+#include "atomic_file.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -385,7 +386,7 @@ static void write_record(uint64_t xpid, const char *id, const char *dest) {
     char file[160], *rec = malloc(1200);
     int len = rec ? cc_record_format_boot(rec, 1200, (unsigned long long)xpid, (long)getpid(), id, dest, boot_time()) : -1;
     FILE *f;
-    if (len > 0 && record_is(id) && (f = fopen(cpath(CF_RECORD, file, sizeof file), "w")) != NULL) {
+    if (len > 0 && record_is(id) && (f = state_file_fopen(cpath(CF_RECORD, file, sizeof file), "w", STATE_FILE_MODE)) != NULL) {
         fwrite(rec, 1, (size_t)len, f);
         fclose(f);
     }

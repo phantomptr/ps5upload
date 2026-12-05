@@ -336,7 +336,7 @@ fn state_dir() -> Option<PathBuf> {
     let dir = match std::env::var("PS5UPLOAD_STATE_DIR") {
         Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
         _ if cfg!(test) => return None,
-        _ => crate::remote::store::data_dir()?.join("state"),
+        _ => ps5upload_core::state_dir::state_dir()?.join("state"),
     };
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)

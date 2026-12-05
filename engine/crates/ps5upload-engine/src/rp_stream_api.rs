@@ -1,7 +1,7 @@
 //! Remote Play over a WebSocket.
 //!
 //! `GET /api/ps5/rp/ws` upgrades to a WebSocket that views the stream with a
-//! paired console (see `ps5upload_core::rp_stream`, ported from chiaki-ng,
+//! paired console (see `ps5upload_core::rp_stream`,
 //! AGPL-3.0):
 //!
 //! * client → engine, text JSON: first `{"host", "regist_key", "rp_key",
@@ -38,7 +38,8 @@
 //!   sent instead of 1 only to a page that started with `"timing": true` (older pages, the
 //!   watch page and rp-player never ask, and keep getting 1).
 //!   Text JSON = status (`{"stage": …}`), rumble (`{"rumble": [strong, weak]}`), light bar
-//!   (`{"light": [r, g, b]}`) and, for a session started with `"dualsense": true`, adaptive
+//!   (`{"light": [r, g, b]}`), the pad's player number when it changes (`{"pad_player": n}`,
+//!   from 0) and, for a session started with `"dualsense": true`, adaptive
 //!   triggers (`{"triggers": {"left": [mode, 10 bytes…], "right": […]}}`) and the console's
 //!   effect strengths (`{"ds_intensity": [haptics, triggers]}`, 0 off 1 strong 2 medium 3 weak).
 //!   For a session started with `"keyboard": true`, the console's keyboard
@@ -191,6 +192,11 @@ struct StartReq {
     /// (a page that does not know, a reload): what the session has now.
     #[serde(default)]
     picture: Option<bool>,
+    /// The PSN account id (base64) of the PS5 user this pairing is for, when the page knows it:
+    /// compared with the user in front on the PS5 (rp_user_watch.rs, #1041). Absent (an older page,
+    /// a restart): the engine's own list of paired users is asked.
+    #[serde(default)]
+    account_id: Option<String>,
 }
 
 impl StartReq {
@@ -312,6 +318,10 @@ struct Live {
     /// The Play Together guest (their id, 0: none) who has the stream's controller: see
     /// [`guest_seat`]. Only their input lands on it, so a kicked guest's late input is dropped.
     guest_seat: AtomicU64,
+    /// The guest (their id, 0: none) the host passed the stream's controller to while still
+    /// watching here ([`pass_seat`], #1076). While that guest has it, the picture on here does
+    /// not take it back: only the host's "Take back", a phone that plays, or a new session does.
+    passed_to: AtomicU64,
     stop: AtomicBool,
     viewer: Mutex<Option<Viewer>>,
     /// Since when no page has been attached.
@@ -745,6 +755,7 @@ pub(crate) fn diag_summary() -> serde_json::Value {
             "playing": l.playing.load(Ordering::Relaxed),
             "page_attached": l.viewer.lock().map(|g| g.is_some()).unwrap_or(false),
             "picture": !l.picture_off(),
+            "seat_passed": l.seat_passed(),
             "alone_s": l.alone_since.lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs())),
             "keep_alive_s": l.keep_alive.as_secs(),
             "watchers": spectators - players,
@@ -917,6 +928,8 @@ pub(crate) fn restart_for_friends(console: &str) -> Result<u64, &'static str> {
         "fps": last.fps,
         "bitrate_kbps": last.bitrate_kbps,
         "codec": last.codec,
+        // The paired user's account, for the PS5 user watch (#1041).
+        "account_id": crate::consoles_api::account_by_regist(&host, &last.regist_hex),
     }))
     .map_err(|_| "bad_start")?;
     let mut g = LIVE.lock().map_err(|_| "lock")?;
@@ -944,6 +957,19 @@ pub(crate) fn guest_seat(host: &str, guest: Option<u64>) {
     if let Some(l) = live_on(host) {
         l.set_guest_seat(guest);
     }
+}
+
+/// The host passes the stream's controller to guest `guest` and keeps watching (#1076): the page's
+/// controller stops driving it (what it held is let go) and the picture staying on here does not
+/// take it back. False with no session running for `host` or another guest on it already.
+pub(crate) fn pass_seat(host: &str, guest: u64) -> bool {
+    live_on(host).is_some_and(|l| l.pass_seat(guest))
+}
+
+/// The host's side may pass the stream's controller now: a session runs for `host` and no guest
+/// has it.
+pub(crate) fn seat_passable(host: &str) -> bool {
+    live_on(host).is_some_and(|l| !l.seat_held())
 }
 
 /// Guest `guest`'s state on the stream's controller (None: let go). Dropped unless they are the
@@ -1415,6 +1441,7 @@ impl Live {
             pad: Default::default(),
             sources: Default::default(),
             guest_seat: AtomicU64::new(0),
+            passed_to: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             viewer: Mutex::new(None),
             alone_since: Mutex::new(None),
@@ -1595,7 +1622,7 @@ impl Live {
             }
             // The host's controller plays again at once: a friend on it moves to a pad of
             // their own (join.rs), never sharing Player 1 with the host (#720).
-            if self.seat_held() {
+            if self.seat_held() && !self.seat_passed() {
                 self.set_guest_seat(None);
                 crate::join::seat_needed(&self.host, "the picture is back on");
             }
@@ -1638,7 +1665,36 @@ impl Live {
     /// The guest on the stream's controller may keep it: the picture is still off here and no
     /// linked phone plays.
     fn seat_kept_given(&self, phones_playing: bool) -> bool {
-        self.picture_off() && !phones_playing
+        (self.picture_off() || self.seat_passed()) && !phones_playing
+    }
+
+    /// The guest on the stream's controller has it because the host passed it to them while
+    /// watching ([`pass_seat`]).
+    fn seat_passed(&self) -> bool {
+        let to = self.passed_to.load(Ordering::Relaxed);
+        to != 0 && self.guest_seat.load(Ordering::Relaxed) == to
+    }
+
+    /// The host passes the stream's controller to `guest` (see [`pass_seat`]). False: no guest
+    /// id, or another guest has it.
+    fn pass_seat(&self, guest: u64) -> bool {
+        if guest == 0 {
+            return false;
+        }
+        let had = self.guest_seat.load(Ordering::Relaxed);
+        if had != 0 && had != guest {
+            return false;
+        }
+        // Passed first: the seat is never held a moment without it (the picture is on here).
+        self.passed_to.store(guest, Ordering::Relaxed);
+        self.set_guest_seat(Some(guest));
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: the host passed the stream's controller to a guest and watches",
+            self.host
+        );
+        true
     }
 
     /// A guest has the stream's controller.
@@ -1657,6 +1713,10 @@ impl Live {
     /// Guest `guest` has the stream's controller (None: no guest has it).
     fn set_guest_seat(&self, guest: Option<u64>) {
         let id = guest.unwrap_or(0);
+        if id == 0 {
+            // Taken back (or left): a pass ends with it.
+            self.passed_to.store(0, Ordering::Relaxed);
+        }
         let had = self.guest_seat.swap(id, Ordering::Relaxed);
         let on = id != 0;
         if had != 0 && had != id && on {
@@ -1963,7 +2023,13 @@ impl StreamSink for Sink {
                 if let Ok(mut g) = self.live.stats.lock() {
                     *g = Some(st.clone());
                 }
-                serde_json::json!({"stage": "stats", "stats": st})
+                let mut v = serde_json::json!({"stage": "stats", "stats": st});
+                // The user in front on the PS5 when the stream started is the one it plays as:
+                // Play warns before that user is picked on the couch (#1041).
+                if crate::rp_user_watch::same_at_start(&self.live.host) == Some(true) {
+                    v["same_user_in_front"] = true.into();
+                }
+                v
             }
             Progress::Nonce => serde_json::json!({"stage": "nonce", "ms": ms}),
             Progress::SessionId => serde_json::json!({"stage": "session", "ms": ms}),
@@ -2046,6 +2112,10 @@ impl StreamSink for Sink {
         let v = serde_json::json!({"light": rgb});
         crate::pad_link::broadcast(&v.to_string());
         self.live.send_ctl(text(v));
+    }
+    fn player_index(&mut self, index: u8) {
+        self.live
+            .send_ctl(text(serde_json::json!({ "pad_player": index })));
     }
     fn trigger_effects(&mut self, left: (u8, [u8; 10]), right: (u8, [u8; 10])) {
         let fx = &self.live.pad_fx;
@@ -2159,7 +2229,7 @@ const OURS_FOR: Duration = Duration::from_secs(20 * 60);
 const HELD_AFTER: u32 = 5;
 
 fn slot_file() -> Option<std::path::PathBuf> {
-    crate::remote::store::data_dir().map(|d| d.join(SLOT_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(SLOT_FILE))
 }
 
 fn load_session_ended() -> std::collections::HashMap<String, u64> {
@@ -2260,6 +2330,17 @@ fn slot_held_value(
     })
 }
 
+/// Session-init refusal reasons that mean the console does not recognise this app's
+/// registration: 80108b26 (seen after a PS5 reset, #1009) and 80108b02 (the registered
+/// account is not known to the console).
+const PAIRING_UNKNOWN_REASONS: [&str; 2] = ["80108b26", "80108b02"];
+
+/// The console refused session init because it no longer recognises the saved pairing.
+fn pairing_unknown(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("session init refused") && PAIRING_UNKNOWN_REASONS.iter().any(|r| t.contains(r))
+}
+
 /// An error as the player shows it: a stable `code` to pick the plain-English
 /// message from, plus the raw text for the details line.
 fn error_status(e: &anyhow::Error) -> serde_json::Value {
@@ -2273,7 +2354,10 @@ fn error_status(e: &anyhow::Error) -> serde_json::Value {
         None if text.contains("refused the control session") => ("keys", None),
         // Session init answers 80108b12 while the console's own Remote Play switch is off.
         None if text.contains("80108b12") => ("rp_off", None),
-        // Any other refusal at session init: a code nobody has explained yet (80108b26, …).
+        // The console no longer knows this app's pairing: after a reset, or after its devices
+        // were removed on the PS5 (#1009). The saved keys are kept; the user pairs again.
+        None if pairing_unknown(&text) => ("pairing_unknown", None),
+        // Any other refusal at session init: a code nobody has explained yet.
         None if text.contains("session init refused") => ("refused", None),
         None if text.contains("did not wake") => ("wake_failed", None),
         None if text.contains(PASSCODE_CANCELLED) => ("passcode_cancelled", None),
@@ -2423,7 +2507,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
     let mut cfg = StreamConfig::default();
     // PS5 Remote Play streams at most 1080p: asked for 2160p, the Pro (FW
     // 13.60) ends the stream with "Nagare did not init! AvCap failed to
-    // initialize video: [InitResult:-6]", and chiaki-ng has no preset above
+    // initialize video: [InitResult:-6]", and no client preset goes above
     // 1080p. So anything taller is asked for as 1080p.
     if let (Some(w), Some(h)) = (start.width, start.height) {
         let (w, h) = if h > 1080 { (1920, 1080) } else { (w, h) };
@@ -2475,7 +2559,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
     );
     // Who is signed in on the PS5 now and while it runs (#1041): one line at the start, one per
     // change, one at the end.
-    crate::rp_user_watch::begin(&start.host, &creds.regist_key);
+    crate::rp_user_watch::begin(&start.host, &creds.regist_key, start.account_id.clone());
     if let Ok(mut g) = SESSIONS.lock() {
         if g.len() >= KEPT_SESSIONS {
             g.pop_front();
@@ -2576,6 +2660,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
         // host gone.
         let mut end = end;
         note_guest_pick(&l.host, &mut end);
+        note_same_user(&l.host, &mut end, crate::rp_user_watch::end_verdict);
         // A session that reached the console holds its slot for a while after: remembered, so a
         // start refused meanwhile is told apart from another device's session. Only a session
         // that got as far as the console's slot: an end, or one lost mid-stream (an unreachable
@@ -2626,6 +2711,22 @@ fn note_guest_pick(host: &str, end: &mut serde_json::Value) {
     if end["stage"] == "ended" && end["reason"] == TAKEN_OVER {
         if let Some(n) = crate::join::guest_took_host(host) {
             end["guest_picked"] = n.into();
+        }
+    }
+}
+
+/// A session `host` ended as taken over ([`TAKEN_OVER`]) with no Play Together guest to name: when
+/// the PS5's user in front is the stream's own, the end says so (`same_user`: `picked` or
+/// `in_front`), and the page explains that a second PS5 user is the way to play on the couch
+/// (#1041). `verdict` reads the console (rp_user_watch::end_verdict); only called for that end.
+fn note_same_user(
+    host: &str,
+    end: &mut serde_json::Value,
+    verdict: impl FnOnce(&str) -> Option<crate::rp_user_watch::SameUser>,
+) {
+    if end["stage"] == "ended" && end["reason"] == TAKEN_OVER && end["guest_picked"].is_null() {
+        if let Some(v) = verdict(host) {
+            end["same_user"] = v.word().into();
         }
     }
 }
@@ -2734,6 +2835,18 @@ async fn session(mut socket: WebSocket) {
                     return;
                 }
             };
+            // The account this pairing is for, from the engine's list when the page did not say
+            // (#1041). Before LIVE is taken: the list has locks of its own.
+            if start
+                .account_id
+                .as_deref()
+                .is_none_or(|a| a.trim().is_empty())
+            {
+                start.account_id = crate::consoles_api::account_by_regist(
+                    &crate::vinput_api::host_key(&start.host),
+                    &start.regist_key,
+                );
+            }
             // Two pages starting at once: the second joins the first.
             let joined = {
                 let Ok(mut g) = LIVE.lock() else {
@@ -3432,6 +3545,53 @@ mod tests {
     }
 
     #[test]
+    fn a_passed_controller_keeps_the_page_off_it_with_the_picture_on() {
+        let l = Live::new("10.0.0.8".into(), false, Duration::from_secs(60));
+        l.playing.store(true, Ordering::Relaxed);
+        let pressed = |b: u32| ControllerState {
+            buttons: b,
+            ..Default::default()
+        };
+        let last = |l: &Live| l.pad.lock().unwrap().back().map(|p| p.buttons);
+        // The host plays and holds a button, then passes the controller and keeps watching.
+        l.push_pad(PAGE_SOURCE, Some(pressed(2)));
+        assert!(!l.pass_seat(0), "nobody to pass it to");
+        assert!(l.pass_seat(7));
+        assert!(l.seat_passed());
+        assert_eq!(last(&l), Some(0), "what the host held is let go");
+        assert!(
+            !l.page_pad_open(),
+            "the host's controller no longer drives it"
+        );
+        assert!(
+            l.seat_kept_given(false),
+            "the picture is on, and it stays theirs"
+        );
+        assert!(!l.seat_kept_given(true), "a phone playing takes it back");
+        l.push_guest_pad(7, Some(pressed(1)));
+        assert_eq!(last(&l), Some(1), "the friend plays");
+        // The picture on again (the page asks it at any time) does not take it back.
+        l.set_picture(true);
+        assert!(l.seat_held() && l.seat_passed());
+        assert!(!l.pass_seat(8), "one at a time");
+
+        // Take back: the host's controller plays at once.
+        l.set_guest_seat(None);
+        assert!(!l.seat_passed() && !l.seat_held());
+        assert!(l.page_pad_open());
+        assert_eq!(last(&l), Some(0), "what the friend held is let go");
+        // A plain hand-over later (picture off) is not a pass.
+        l.set_picture(false);
+        l.set_guest_seat(Some(9));
+        assert!(!l.seat_passed());
+        l.set_picture(true);
+        assert!(
+            !l.seat_held(),
+            "the picture on takes a plain hand-over back"
+        );
+    }
+
+    #[test]
     fn a_kicked_guests_late_input_never_lands_on_the_stream_controller() {
         let l = Live::new("ps5-test".into(), false, Duration::from_secs(60));
         l.playing.store(true, Ordering::Relaxed);
@@ -3672,6 +3832,47 @@ mod tests {
         note_guest_pick(host, &mut e);
         assert_eq!(e["guest_picked"], 2);
         crate::join::test_close_party(host);
+    }
+
+    /// A takeover with no guest picking asks who is in front; any other end, or one a guest
+    /// explains, does not ask at all.
+    #[test]
+    fn a_takeover_names_the_streams_own_user_when_it_is_in_front() {
+        use crate::rp_user_watch::SameUser;
+        let host = "10.0.77.10";
+        let ended = |reason: &str| serde_json::json!({"stage": "ended", "reason": reason});
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| Some(SameUser::Picked));
+        assert_eq!(e["same_user"], "picked");
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| Some(SameUser::InFront));
+        assert_eq!(e["same_user"], "in_front");
+        let mut e = ended(TAKEN_OVER);
+        note_same_user(host, &mut e, |_| None);
+        assert!(e["same_user"].is_null(), "another user in front: nothing");
+        let mut other = ended("Remote Play ended");
+        note_same_user(host, &mut other, |_| panic!("asked for another end"));
+        assert!(other["same_user"].is_null());
+        let mut guest = ended(TAKEN_OVER);
+        guest["guest_picked"] = 2.into();
+        note_same_user(host, &mut guest, |_| {
+            panic!("asked although a guest explains it")
+        });
+        assert!(guest["same_user"].is_null());
+        let mut err = serde_json::json!({"stage": "error", "reason": TAKEN_OVER});
+        note_same_user(host, &mut err, |_| panic!("asked for an error"));
+    }
+
+    #[test]
+    fn the_start_carries_the_paired_account_when_the_page_sends_it() {
+        let s: StartReq = serde_json::from_str(
+            r#"{"host":"h","regist_key":"","rp_key":"","account_id":"AAAAAAAAAAE="}"#,
+        )
+        .unwrap();
+        assert_eq!(s.account_id.as_deref(), Some("AAAAAAAAAAE="));
+        let s: StartReq =
+            serde_json::from_str(r#"{"host":"h","regist_key":"","rp_key":""}"#).unwrap();
+        assert_eq!(s.account_id, None);
     }
 
     #[test]
@@ -4551,8 +4752,23 @@ mod tests {
     fn remote_play_switched_off_has_its_own_code() {
         let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
         assert_eq!(error_status(&e)["code"], "rp_off");
-        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b26");
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b99");
         assert_eq!(error_status(&e)["code"], "refused");
+    }
+
+    #[test]
+    fn a_pairing_the_console_forgot_has_its_own_code() {
+        // #1009: after a PS5 reset, session init answers 403 with 80108b26.
+        for reason in ["80108b26", "80108B26", "80108b02"] {
+            let e = anyhow::anyhow!("session init refused (HTTP 403): {reason}");
+            assert_eq!(error_status(&e)["code"], "pairing_unknown", "{reason}");
+        }
+        // The same numbers outside session init (a pairing attempt) are not this.
+        let e = anyhow::anyhow!("registration failed (HTTP 403): x (reason 80108b02)");
+        assert_ne!(error_status(&e)["code"], "pairing_unknown");
+        // Other refusals stay as they were.
+        let e = anyhow::anyhow!("session init refused (HTTP 403): 80108b12");
+        assert_eq!(error_status(&e)["code"], "rp_off");
     }
 
     #[test]

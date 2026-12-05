@@ -3,7 +3,8 @@
 # Security scan: known-vulnerable dependencies and committed secrets.
 # Run locally with `make security`; CI runs it in the security-scan job of .github/workflows/engine-ci.yml.
 #
-#   cargo audit   engine/ and client/src-tauri/ lockfiles against the RustSec database
+#   cargo audit   engine/, client/src-tauri/ and apps/play/rtc/ lockfiles against the RustSec database
+#   cargo deny    the same three: every crate's license is one deny.toml allows, every source is crates.io
 #   npm audit     client/ and the root package (high and critical only)
 #   gitleaks      the whole git history for keys, tokens and passwords
 #
@@ -38,7 +39,8 @@ section() { printf '\n== %s\n' "$1"; }
 
 section "cargo audit"
 if cargo audit --version >/dev/null 2>&1; then
-  for dir in engine client/src-tauri; do
+  # apps/play/rtc is the PS5 app's WebRTC library (its own lockfile, linked into the app).
+  for dir in engine client/src-tauri apps/play/rtc; do
     echo "-- $dir"
     # Warnings (unmaintained, unsound, yanked) are printed but do not fail: they are
     # mostly Linux GTK crates under Tauri that we cannot change. Vulnerabilities fail.
@@ -48,6 +50,18 @@ if cargo audit --version >/dev/null 2>&1; then
   done
 else
   missing cargo-audit "cargo install cargo-audit --locked"
+fi
+
+section "cargo deny (licenses, sources)"
+if cargo deny --version >/dev/null 2>&1; then
+  for dir in engine client/src-tauri apps/play/rtc; do
+    echo "-- $dir"
+    if ! cargo deny --manifest-path "$dir/Cargo.toml" --config deny.toml check licenses sources; then
+      failed+=("cargo deny ($dir)")
+    fi
+  done
+else
+  missing cargo-deny "cargo install cargo-deny --locked"
 fi
 
 section "npm audit"

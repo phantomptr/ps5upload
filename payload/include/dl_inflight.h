@@ -9,7 +9,8 @@
  * Nothing else is ever deleted: only a recorded path whose name is exactly the .part pattern,
  * that is a plain file (never a link or a folder), that the caller's write rule allows, and that
  * no download of this run owns. A recorded path that is gone is forgotten; one whose folder is
- * missing (a drive not mounted yet) is kept for a later sweep. Best effort and thread-safe: a
+ * missing (a drive not mounted yet) is kept for a later sweep, and so is one a download can still
+ * continue (dl_inflight_set_keep, dl_resume.h). Best effort and thread-safe: a
  * record that cannot be written never stops a download. */
 #ifndef PS5UPLOAD_DL_INFLIGHT_H
 #define PS5UPLOAD_DL_INFLIGHT_H
@@ -39,6 +40,14 @@ int dl_inflight_add(const char *part);
 
 /* The download that made `part` ended (finished, failed or cancelled). */
 void dl_inflight_remove(const char *part);
+
+/* The download that made `part` stopped but keeps it to continue later: it stays recorded as a
+ * leftover, which the sweep removes unless `keep` says otherwise. */
+void dl_inflight_release(const char *part);
+
+/* `keep(part)` 1: a leftover the sweep must not remove yet (a download can continue it). Called
+ * with the record's lock held: it must not call back into this module. NULL: none is kept. */
+void dl_inflight_set_keep(int (*keep)(const char *part));
 
 /* Tests: how many paths the record holds (this run's and the previous run's). */
 size_t dl_inflight_count(void);

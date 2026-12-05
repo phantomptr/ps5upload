@@ -35,8 +35,12 @@ import { useTr } from "../../state/lang";
 import { phaseText } from "../../lib/rpPhaseText";
 import { useAndroidPipStore } from "../../lib/androidPip";
 import { useRosterStore } from "../../state/roster";
+import { usePlaySetupMarks } from "../../state/playSetup";
 import { chosenRpUser, rpUsersOf } from "../../lib/rpUsers";
-import { rpUserLabel } from "./setup/PairedUsers";
+import { rpUserLabel, rpUserOption } from "./setup/PairedUsers";
+import { useRpUserPlaces } from "./useRpUserPlaces";
+import { SameUserEndAction, SameUserHeadsUp, StreamsAs } from "./StreamUserNotes";
+import { showSameUserHeadsUp, streamsAsName, streamUserTarget } from "./streamUser";
 import { deviceName, meshFor, othersRemotePlaying, remotePlayPads, useMeshStore } from "../../state/mesh";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { isIOS, isLinuxDesktop, isMobile } from "../../lib/platform";
@@ -83,6 +87,7 @@ import { fitName, PlayMenu, VolumeSlider } from "./PlayMenu";
 import { rpBrowserAdvice } from "./browserAdvice";
 import { InsecurePageHint } from "./InsecurePageHint";
 import { SoftwareDecodeNote } from "./SoftwareDecodeNote";
+import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/videoDecoderGuard";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
@@ -99,6 +104,8 @@ import { useStreamLaunch, useStreamLaunchRunner } from "./game/streamLaunch";
 import { rpControls, useGameControlsStore } from "../../state/gameControls";
 import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
+import { padTouchpadBusy } from "../../lib/padTouchpad";
+import { installCaptureSafety } from "../../lib/captureSafety";
 import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
@@ -161,8 +168,9 @@ import { closePip, openPip, pipPadsInBackground, pipSupport } from "./pip";
 import { PictureOffPlaceholder } from "./PictureHere";
 import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
-import { streamErrorFor, streamErrorMessage } from "./streamErrors";
+import { sameUserEndMessage, streamErrorFor, streamErrorMessage } from "./streamErrors";
 import { RefusalHints } from "./RefusalHints";
+import { OpenSignInStep, rpOffNotSignedInText, useConsoleSignedIn } from "./RpOffSignIn";
 import { RpBlockerNotice, RpBlockerPhase } from "./RpBlockers";
 import { RpKeyboardBox } from "./RpKeyboardBox";
 import { RpPasscodeBox } from "./RpPasscodeBox";
@@ -586,6 +594,10 @@ export function StreamPanel({
   // stream offered (show it, or stop it and play this one).
   const streaming = !!stream && phase !== null && phase !== "ended";
   const running = streaming && !!profile && target?.host === profile.host;
+  // Which paired users are still on this PS5 (#1009): read once while the page waits to start.
+  const rpPlaces = useRpUserPlaces(profile?.host, rpUsers, paired && !running);
+  const rpChosenIndex = rpUsers.findIndex((u) => u.wake_regist_key === rpUser);
+  const rpChosenGone = rpChosenIndex >= 0 && rpPlaces.get(rpUser ?? "")?.state === "gone";
   // "Create a Play Room" was left before its stream came up (the form is gone, nothing is
   // starting): its choices are not for a room opened later.
   useEffect(() => {
@@ -594,6 +606,9 @@ export function StreamPanel({
   // The last stream's error belongs to the console it streamed (`target` stays after it ends):
   // another console's page showed it too, with no name, beside that page's own blocker list.
   const errorHere = streamErrorFor(error, target?.host ?? null, profile?.host ?? null);
+  // Remote Play off (80108b12): the PS5's switch is greyed out while the account is not signed in,
+  // so whether it is decides what the message says first.
+  const rpOffSignedIn = useConsoleSignedIn(profile?.host ?? null, errorHere?.code === "rp_off" ? errorHere : null);
   // Phones playing along as controllers, and phones asking to (pad_link.rs).
   const [padLink, setPadLink] = usePadLink(running, target?.host ?? null);
   // Play Together on the console streaming (whichever it is): its friends, asks and invite.
@@ -716,13 +731,23 @@ export function StreamPanel({
   // focus or is hidden, a text box of the app (the on-screen keyboard's) takes the keys, the
   // stream stops, or this screen is left (a hidden Activity runs this cleanup too). The browser
   // ends its own lock on most of these; the desktop app's grab only ends here.
+  // A way out that does not depend on the picture having the keys (lib/captureSafety.ts), and
+  // every capture's start and end in the log.
   useEffect(() => {
     if (!running) return;
-    const onBlur = () => releaseCapture();
-    const onVis = () => document.visibilityState === "hidden" && releaseCapture();
+    installCaptureSafety({
+      shortcut: () => useKbmStore.getState().shortcuts.release,
+      escHold: () => useRemotePlayStore.getState().prefs.escHoldRelease,
+      log: (m) => log.info("remote-play", m),
+    });
+  }, [running]);
+  useEffect(() => {
+    if (!running) return;
+    const onBlur = () => releaseCapture("window_lost_focus");
+    const onVis = () => document.visibilityState === "hidden" && releaseCapture("window_hidden");
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) releaseCapture();
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) releaseCapture("text_box");
     };
     window.addEventListener("blur", onBlur);
     document.addEventListener("visibilitychange", onVis);
@@ -731,7 +756,7 @@ export function StreamPanel({
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVis);
       document.removeEventListener("focusin", onFocusIn);
-      releaseCapture();
+      releaseCapture("stream_ended");
     };
   }, [running]);
 
@@ -999,7 +1024,14 @@ export function StreamPanel({
         const forTogether = togetherRef.current;
         inviteFocus.current = forTogether;
         await startStream(
-          { host: p.host, name: p.name, registKey: p.wake_regist_key!, rpKey: p.wake_rp_key! },
+          {
+            host: p.host,
+            name: p.name,
+            registKey: p.wake_regist_key!,
+            rpKey: p.wake_rp_key!,
+            // The PS5 user it plays as (#1041): the engine compares it with the one in front.
+            ...streamUserTarget(p),
+          },
           { attach },
         );
         if (forTogether) return;
@@ -1072,7 +1104,7 @@ export function StreamPanel({
         else if (!e.repeat && escRelease.current === null && kbm.captured && prefs.escHoldRelease)
           escRelease.current = window.setTimeout(() => {
             escRelease.current = null;
-            kbm.release();
+            kbm.release("esc_held");
           }, ESC_HOLD_MS);
       }
       if (e.code === "Escape" && full && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1084,7 +1116,7 @@ export function StreamPanel({
             left: false,
             timer: window.setTimeout(() => {
               hold.left = true;
-              kbm.release();
+              kbm.release("esc_held_full_screen");
               exitFull();
             }, ESC_HOLD_MS),
           };
@@ -1166,6 +1198,9 @@ export function StreamPanel({
       return;
     }
     if (!(prefs.capturePointer || kbm.mouseNative) || !document.hasFocus() || isCaptured(el)) return;
+    // A press from a PlayStation controller's touchpad that Android let through as a mouse click
+    // is the controller's, not a mouse: capturing on it turned the touchpad into mouse moves (#1095).
+    if (padTouchpadBusy()) return;
     requestCapture(el);
   }, [prefs.capturePointer, kbm.mouseNative]);
 
@@ -1449,7 +1484,12 @@ export function StreamPanel({
           )}
           {/* The Linux app decodes the picture on the processor where it can stutter (#996). */}
           {playing && stats?.softwareDecode && !settingsOpen && !pip && (
-            <SoftwareDecodeNote reason={stats.softwareDecode} low={showBar && !compact} />
+            <SoftwareDecodeNote
+              reason={stats.softwareDecode}
+              low={showBar && !compact}
+              hardwareOff={linuxSoftwareVideo()}
+              afterCrash={linuxSoftwareVideoAfterCrash()}
+            />
           )}
           {playing && kbm.pointerHeld && prefs.kbmChip && !settingsOpen && !pip && !kbm.hint && (
             <KbmReleaseChip low={showBar && !compact} />
@@ -1850,17 +1890,23 @@ export function StreamPanel({
                 : start())
           }
           playAs={
-            profile && rpUsers.length > 1 ? (
-              <Select
-                label={tr("rp_play_as", undefined, "Play as")}
-                block={false}
-                className="w-40"
-                value={rpUser ?? ""}
-                onChange={(e) => chooseRpUser(profile.id, e.target.value)}
-                options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
-                data-testid="pt-play-as"
-              />
-            ) : null
+            <>
+              {profile && rpUsers.length > 1 && (
+                <Select
+                  label={tr("rp_play_as", undefined, "Play as")}
+                  block={false}
+                  className="w-40"
+                  value={rpUser ?? ""}
+                  onChange={(e) => chooseRpUser(profile.id, e.target.value)}
+                  options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserOption(u, i, tr, rpPlaces.get(u.wake_regist_key)) }))}
+                  data-testid="pt-play-as"
+                />
+              )}
+              {/* Hosting from the couch needs the stream on a second PS5 user (#1041). */}
+              {paired && (
+                <StreamsAs name={rpUsers.length > 1 ? null : streamsAsName(profile)} testId="pt-streams-as" />
+              )}
+            </>
           }
         />
       )}
@@ -1886,7 +1932,7 @@ export function StreamPanel({
               className="w-40"
               value={rpUser ?? ""}
               onChange={(e) => chooseRpUser(profile.id, e.target.value)}
-              options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserLabel(u, i, tr) }))}
+              options={rpUsers.map((u, i) => ({ value: u.wake_regist_key, label: rpUserOption(u, i, tr, rpPlaces.get(u.wake_regist_key)) }))}
               data-testid="rp-play-as"
             />
           )}
@@ -1924,6 +1970,28 @@ export function StreamPanel({
             {tr("rp_settings", undefined, "Settings")}
           </Button>
         </div>
+      )}
+      {/* Which PS5 user Start streams as, and the way to a second one for playing on the couch
+          (#1041). With several users the Play as picker names it. */}
+      {!running && !togetherOpen && paired && (
+        <StreamsAs name={rpUsers.length > 1 ? null : streamsAsName(profile)} />
+      )}
+      {/* The chosen pairing is for a user no longer on this PS5 (#1009): say so, never switch on
+          the user's behalf. */}
+      {!running && paired && rpChosenGone && (
+        <Callout
+          tone="warn"
+          title={tr(
+            "rp_user_gone_chosen",
+            { name: rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr) },
+            `Play as is set to ${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)}, who is no longer on this PS5. Pick another user under Play as, or forget this pairing in Set up.`,
+          )}
+          action={
+            <Button size="sm" onClick={() => navigate("/play/setup")} data-testid="rp-user-gone-setup">
+              {tr("play_setup_title", undefined, "Set up Play")}
+            </Button>
+          }
+        />
       )}
 
       {otherStream && (
@@ -2082,12 +2150,39 @@ export function StreamPanel({
       {errorHere && (
         <Callout
           tone="error"
-          title={streamErrorMessage(tr, errorHere)}
+          title={
+            errorHere.code === "rp_off" && rpOffSignedIn === false
+              ? rpOffNotSignedInText(tr)
+              : streamErrorMessage(tr, errorHere, target?.userName)
+          }
           action={
-            errorHere.code === "keys" ? (
+            errorHere.code === "rp_off" && rpOffSignedIn !== true ? (
+              <OpenSignInStep />
+            ) : errorHere.code === "keys" ? (
               <Button size="sm" variant="primary" onClick={() => navigate("/play/setup")} data-testid="rp-err-pair-again">
                 {tr("play_setup_title", undefined, "Set up Play")}
               </Button>
+            ) : errorHere.code === "pairing_unknown" && profile ? (
+              // The PS5 forgot the pairing (#1009): Set up for this console, with the old pairing
+              // marked stale so the pair step opens. The keys stay until a new pairing replaces them.
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  if (profile.wake_regist_key) {
+                    usePlaySetupMarks.getState().markPairingStale(profile.host, profile.wake_regist_key);
+                  }
+                  if (useRosterStore.getState().active_id !== profile.id) {
+                    useRosterStore.getState().setActive(profile.id);
+                  }
+                  navigate("/play/setup");
+                }}
+                data-testid="rp-err-pairing-unknown"
+              >
+                {tr("rp_err_pairing_unknown_action", undefined, "Pair again")}
+              </Button>
+            ) : sameUserEndMessage(tr, errorHere) ? (
+              <SameUserEndAction />
             ) : undefined
           }
         >
@@ -2109,6 +2204,15 @@ export function StreamPanel({
           )}
         </Callout>
       )}
+
+      {/* Hosting or going live with the picture off here, and the user in use on the PS5 at the
+          start is the stream's own: picking it on the couch ends everything (#1041). */}
+      {running &&
+        showSameUserHeadsUp({
+          sameUserInFront: stats?.sameUserInFront === true,
+          pictureHere,
+          couch: togetherOpen || (goLiveOpen && goLive),
+        }) && <SameUserHeadsUp name={target?.userName ?? null} />}
 
       {togetherOpen && running && target && (
         <PlayTogetherPanel

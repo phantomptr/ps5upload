@@ -3,8 +3,7 @@
 // ps5upload. Licensed under the GNU AGPL v3.0 (LICENSES/AGPL-3.0.txt).
 //! Video forward error correction: Cauchy Reed-Solomon over GF(2^8).
 //!
-//! Ported from chiaki-ng (AGPL-3.0, `lib/src/fec.c`, which calls jerasure's
-//! `cauchy_original_coding_matrix` + `jerasure_matrix_decode` with w = 8).
+//! The original Cauchy coding matrix with w = 8.
 //! A frame of `k` source units is followed by `m` coding units; unit j of
 //! coding row i is Σ C[i][j]·src[j] with C[i][j] = 1 / (i ⊕ (m + j)). Any `k`
 //! surviving units rebuild the lost source units: pick `k` surviving rows of
@@ -159,9 +158,9 @@ mod tests {
     use super::*;
     use base64::Engine as _;
 
-    /// Cases from chiaki-ng's test/fec_test_cases.inl.
+    /// Known-good encode/decode cases.
     #[test]
-    fn chiaki_fec_vectors() {
+    fn fec_reference_vectors() {
         let text = include_str!("testdata/fec_vectors.txt");
         let mut n = 0;
         for line in text.lines().filter(|l| !l.is_empty()) {

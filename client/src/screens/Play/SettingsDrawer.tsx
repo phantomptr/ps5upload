@@ -109,7 +109,7 @@ export function SettingsDrawer({
     rpInput.touch = null;
     useRemotePlayStore.getState().stream?.sendPad();
     // A hidden pointer could not reach the settings.
-    releaseCapture();
+    releaseCapture("settings_open");
     queueMicrotask(() => {
       const el = panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       (el ?? panel.current)?.focus({ preventScroll: true });

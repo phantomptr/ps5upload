@@ -1,0 +1,26 @@
+{
+  "about": "#1093: a PS5 game, the same game built as a whole package at a newer version, its update as a patch package, and a small \"ALL DLC\" zip beside it. Sizes are scaled down; only their ratios matter. One game, one copy: the newer build is another version, the patch is an update, the zip is under a quarter of the game.",
+  "files": [
+    { "path": "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000.pkg", "size": 8000000,
+      "pkg": { "platform": "ps5", "type": "game", "title": "Gran Turismo 7", "title_id": "PPSA01316", "content_id": "UP9000-PPSA01316_00-GRANTURISMO70000", "version": "01.000.300" } },
+    { "path": "Gran Turismo 7 PPSA01316/backport/UP9000-PPSA01316_00-GRANTURISMO70000-1.0.301.pkg", "size": 8000000,
+      "pkg": { "platform": "ps5", "type": "game", "title": "Gran Turismo 7", "title_id": "PPSA01316", "content_id": "UP9000-PPSA01316_00-GRANTURISMO70000", "version": "01.000.301" } },
+    { "path": "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000-patch.pkg", "size": 2000000,
+      "pkg": { "platform": "ps5", "type": "update", "title": "Gran Turismo 7", "title_id": "PPSA01316", "content_id": "UP9000-PPSA01316_00-GRANTURISMO70000", "version": "01.049.000" } },
+    { "path": "Gran Turismo 7 PPSA01316/GT7 ALL DLC.zip", "size": 40000 }
+  ],
+  "items": [
+    { "path": "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000.pkg", "kind": "pkg", "type": "game", "title_id": "PPSA01316", "version": "01.000.300" },
+    { "path": "Gran Turismo 7 PPSA01316/backport/UP9000-PPSA01316_00-GRANTURISMO70000-1.0.301.pkg", "kind": "pkg", "type": "game", "title_id": "PPSA01316", "version": "01.000.301" },
+    { "path": "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000-patch.pkg", "kind": "pkg", "type": "update", "title_id": "PPSA01316", "version": "01.049.000" },
+    { "path": "Gran Turismo 7 PPSA01316/GT7 ALL DLC.zip", "kind": "archive", "type": null, "title_id": "", "version": "" }
+  ],
+  "games": [
+    { "id": "PPSA01316", "copies": 1, "duplicate": false, "parts": [
+      "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000.pkg",
+      "Gran Turismo 7 PPSA01316/backport/UP9000-PPSA01316_00-GRANTURISMO70000-1.0.301.pkg",
+      "Gran Turismo 7 PPSA01316/UP9000-PPSA01316_00-GRANTURISMO70000-patch.pkg",
+      "Gran Turismo 7 PPSA01316/GT7 ALL DLC.zip"
+    ] }
+  ]
+}

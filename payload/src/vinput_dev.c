@@ -196,6 +196,9 @@ static void dev_mouse_close(void) {
     save_handles();
 }
 
+/* A 32-bit field of a report, in the console's (little-endian) byte order. */
+static void put_u32(uint8_t *at, uint32_t v) { memcpy(at, &v, sizeof v); }
+
 static int dev_mouse_send(uint8_t buttons, int dx, int dy, int wheel, int hwheel) {
     uint8_t d[40];
     uint64_t ts;
@@ -206,11 +209,11 @@ static int dev_mouse_send(uint8_t buttons, int dx, int dy, int wheel, int hwheel
     memset(d, 0, sizeof d);
     memcpy(d, &ts, sizeof ts);
     d[8] = 1; /* connected */
-    memcpy(d + 0x0c, &(uint32_t){buttons}, 4);
-    memcpy(d + 0x10, &(int32_t){dx}, 4);
-    memcpy(d + 0x14, &(int32_t){dy}, 4);
-    memcpy(d + 0x18, &(int32_t){wheel}, 4);
-    memcpy(d + 0x1c, &(int32_t){hwheel}, 4);
+    put_u32(d + 0x0c, buttons);
+    put_u32(d + 0x10, (uint32_t)dx);
+    put_u32(d + 0x14, (uint32_t)dy);
+    put_u32(d + 0x18, (uint32_t)wheel);
+    put_u32(d + 0x1c, (uint32_t)hwheel);
     return m_insert(g_mh, d) == 0 ? VINPUT_OK : VINPUT_E_FAILED;
 }
 
@@ -245,8 +248,8 @@ static int dev_keyboard_send(uint8_t mods, const uint8_t keys[VINPUT_KEYS]) {
         memcpy(d + 0x22 + 2 * count, &k, sizeof k);
         count++;
     }
-    memcpy(d + 0x14, &count, 4);
-    memcpy(d + 0x1c, &(uint32_t){mods}, 4);
+    put_u32(d + 0x14, count);
+    put_u32(d + 0x1c, mods);
     return k_insert(g_kh, d) == 0 ? VINPUT_OK : VINPUT_E_FAILED;
 }
 

@@ -45,6 +45,13 @@ int path_contains_protected(const char *p);
  * (source and destination), after their own allowlist. Trade-off, deliberate: a whole-/data or / root
  * is refused; per-entry filtering inside the walkers would be needed to allow it. */
 int path_tree_op_refused(const char *p);
+/* The library-care rule (Minion's trash, restore, organize, undo, mount, check-the-copy): an absolute
+ * path that path_tree_op_refused lets through and that is not in the helper's own folder
+ * (/data/ps5upload, by every name), except an entry below its install staging folder (pkg_temp: the
+ * copies a failed install leaves behind). path_in_protected alone is NOT enough there: it lets
+ * /data/ps5upload itself through, and trashing or moving that takes both protected folders along to a
+ * place no rule protects. 1 = allowed. */
+int path_care_ok(const char *p);
 /* For a walker that tests many entries of one canonical root (no symlink below it is followed): the
  * trust store's lexical and canonical forms, resolved once (PATH_MAX buffers), then
  * path_under_forms(entry, lex, canon) per entry: no realpath per entry. 1 = the entry is the store or

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { isKstuffName, kstuffProbablyInKernel, KstuffKernelNote } from "./kstuffKernel";
+import { hasKstuffProcess, isKstuffName, kstuffProbablyInKernel, KstuffKernelNote } from "./kstuffKernel";
 
 const p = (comm: string) => ({ comm, name: comm, is_self: false });
 
@@ -26,5 +26,14 @@ describe("kstuff in the kernel", () => {
       expect(html).toContain("isn&#x27;t certain");
       expect(html).toContain("restart the console");
     }
+  });
+
+  it("says active, not probably, when the console's log shows kstuff", () => {
+    const html = renderToStaticMarkup(<KstuffKernelNote variant="hub" confirmed />);
+    expect(html).toContain("active in the kernel");
+    expect(html).toContain("The console&#x27;s log shows it is active");
+    expect(html).not.toContain("isn&#x27;t certain");
+    expect(hasKstuffProcess([p("kstuff.elf")])).toBe(true);
+    expect(hasKstuffProcess([{ comm: "kstuff", name: "kstuff", is_self: true }])).toBe(false);
   });
 });

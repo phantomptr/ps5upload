@@ -55,7 +55,7 @@ describe("FpkgNote", () => {
     expect(html).toContain("Install it with kstuff loaded, or mount it with Kraken Mount.");
     const install = html.slice(html.indexOf('data-testid="fpkg-way-install"'), html.indexOf('data-testid="fpkg-way-mount"'));
     expect(install).toContain("the latest kstuff (with fake-package support up to 13.60)");
-    expect(install).toContain("send the latest one with Send payload.");
+    expect(install).toContain("kstuff-ng lists fake-package support for 12.00 to 13.60. You can also send the latest kstuff with Send payload.");
     expect(install).toContain("Up to firmware 11.40, if the console refuses the install, also load a53_ppr_install_fast.elf");
     expect(install).toContain("If a game you installed with an older kstuff doesn&#x27;t start, install it again.");
     expect(install).toContain("drakmor/ppr-patch");

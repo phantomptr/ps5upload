@@ -17,7 +17,7 @@ import { blockerCtx, detectBlockers } from "../../../lib/rpBlockers";
 import { useDocumentVisible } from "../../../lib/visibility";
 import { useConnectionStore } from "../../../state/connection";
 import { log } from "../../../state/logs";
-import { usePlaySetupMarks } from "../../../state/playSetup";
+import { pairingStale, usePlaySetupMarks } from "../../../state/playSetup";
 import { useRosterStore } from "../../../state/roster";
 import { npBackupTarget } from "../../Accounts/npSignIn";
 import { clearSignInMark, signInFacts, signInMark, signInPhase } from "../../Accounts/signInMark";
@@ -31,7 +31,9 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
   const host = useConnectionStore((s) => s.host)?.trim() ?? "";
   const connected = useConnectionStore((s) => s.engineStatus === "up" && s.payloadStatus === "up");
   const profile = useRosterStore((s) => s.profiles.find((p) => p.host === host) ?? null);
-  const paired = !!(profile?.wake_regist_key && profile?.wake_rp_key);
+  // A pairing the PS5 said it no longer knows (#1009) counts as not paired: the pair step opens.
+  const stale = usePlaySetupMarks((s) => pairingStale(s.stale, host, profile?.wake_regist_key));
+  const paired = !!(profile?.wake_regist_key && profile?.wake_rp_key) && !stale;
   const restOk = usePlaySetupMarks((s) => !!s.rest[host]);
   const played = usePlaySetupMarks((s) => !!s.played[host]);
   const setRest = usePlaySetupMarks((s) => s.setRest);
@@ -98,7 +100,8 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
 
   // The offline sign-in this app last ran here, and what became of it (signInMark.ts). Read from
   // this device's storage on each render: the sign-in section writes it, then asks for a refresh.
-  const signIn = connected ? signInPhase(signInMark(host), readiness, info) : ({ kind: "none" } as const);
+  const mark = host ? signInMark(host) : null;
+  const signIn = connected ? signInPhase(mark, readiness, info) : ({ kind: "none" } as const);
   const target = npBackupTarget(info);
   const signInWaitsRestart =
     signIn.kind === "restart" && (!target || target.uid >>> 0 === signIn.mark.uid >>> 0);
@@ -134,11 +137,16 @@ export function usePlaySetup(opts: { poll?: boolean } = {}) {
     info,
     np,
     signIn,
+    /** The offline sign-in this app last ran here, read whether the helper answers or not: after
+     *  the restart it does not until the jailbreak and the helper go again. */
+    signInMark: mark,
     states,
     next: nextStep(states),
     progress: setupProgress(states),
     ready: playReady(states),
     profileId: profile?.id ?? null,
+    /** The PS5 no longer recognises the saved pairing (#1009). */
+    stalePairing: stale,
     blockers,
     refresh,
     setRestDone: (on: boolean) => setRest(host, on),

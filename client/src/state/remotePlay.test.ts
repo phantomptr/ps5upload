@@ -22,6 +22,32 @@ describe("the picture on this device", () => {
   });
 });
 
+describe("picture in picture Keep on top", () => {
+  it("is on by default and in settings saved before it existed", () => {
+    expect(DEFAULT_RP_PREFS.pipOnTop).toBe(true);
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ rumble: false }));
+    expect(loadRpPrefs().pipOnTop).toBe(true);
+  });
+
+  it("stays off once turned off", () => {
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ pipOnTop: false }));
+    expect(loadRpPrefs().pipOnTop).toBe(false);
+  });
+});
+
+describe("picture in picture Keep the picture's shape", () => {
+  it("is on by default and in settings saved before it existed", () => {
+    expect(DEFAULT_RP_PREFS.pipKeepShape).toBe(true);
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ rumble: false }));
+    expect(loadRpPrefs().pipKeepShape).toBe(true);
+  });
+
+  it("stays off once turned off", () => {
+    vi.spyOn(storage, "safeGetItem").mockReturnValueOnce(JSON.stringify({ pipKeepShape: false }));
+    expect(loadRpPrefs().pipKeepShape).toBe(false);
+  });
+});
+
 describe("loadRpPrefs", () => {
   const stored = (v: unknown) => vi.spyOn(storage, "safeGetItem").mockReturnValue(v === null ? null : JSON.stringify(v));
 
@@ -55,6 +81,17 @@ describe("loadRpPrefs", () => {
     expect(loadRpPrefs().touchModeSwitchFull).toBe(true);
     stored({ touchModeSwitchFull: false });
     expect(loadRpPrefs().touchModeSwitchFull).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the controller playing in the background only when turned on (#1078)", () => {
+    expect(DEFAULT_RP_PREFS.padInBackground).toBe(false);
+    stored({});
+    expect(loadRpPrefs().padInBackground).toBe(false);
+    stored({ padInBackground: "yes" });
+    expect(loadRpPrefs().padInBackground).toBe(false);
+    stored({ padInBackground: true });
+    expect(loadRpPrefs().padInBackground).toBe(true);
     vi.restoreAllMocks();
   });
 

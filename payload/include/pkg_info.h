@@ -35,7 +35,7 @@ typedef struct {
     uint32_t icon_len;
 } pkg_info_t;
 
-/* Parses the package. NULL, or a cause token: "pkg_not_pkg" (no CNT/FIH magic), "pkg_truncated",
+/* Parses the package. NULL, or a cause token: "pkg_not_pkg" (no CNT/FIH/LIH magic), "pkg_truncated",
  * "pkg_bad_header", "pkg_no_memory". A package whose metadata entries cannot be read still
  * answers NULL with what the header gave (the content id), like the engine's parser. */
 const char *pkg_info_read(pkg_read_fn rd, void *ctx, uint64_t file_size, pkg_info_t *out);

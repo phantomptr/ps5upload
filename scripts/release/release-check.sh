@@ -6,6 +6,9 @@
 #   1. make quality            (fmt, clippy, tests, client build; CPU-heavy)
 #   2. Playwright e2e suite    (own ports; serves the build from step 1 for its CSP tests)
 #   3. make test-payload       (builds the payload with the PS5 SDK and checks the ELFs)
+#   4. stress-new-tests        (each test the branch added or changed, ~20 runs, quiet, under CPU
+#                              load and slowed down, C under ASan + UBSan: a timing test that would flake on CI's
+#                              slower runners fails here; scripts/stress-new-tests.mjs)
 #
 # The e2e suite follows the build rather than running beside it: vite build empties client/dist,
 # which the suite's CSP server serves, and its tests have real timing that a loaded machine fails.
@@ -77,6 +80,8 @@ run_and_record() { # name, command...
 run_and_record quality locked make quality
 run_and_record e2e e2e
 run_and_record test-payload locked make test-payload
+# Last and alone: its CPU load would slow the parts above.
+run_and_record stress-new-tests locked node scripts/stress-new-tests.mjs
 
 failed=0
 echo

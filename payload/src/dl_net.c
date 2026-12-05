@@ -1,9 +1,9 @@
 /* "Download to PS5": the connection under http_download.c. See dl_net.h.
  *
- * TLS here uses BearSSL (already linked for tailnet) with an X.509 engine that takes the
- * server's public key from its first certificate and checks NOTHING else: no trust anchors, no
- * name, no dates. That is the point of the "not verified" label the app shows for HTTPS on this
- * path. This engine exists only in this file and only this feature uses it. */
+ * TLS here uses BearSSL (already linked for tailnet). By default its minimal X.509 engine checks
+ * the server's chain against Mozilla's roots (dl_roots.h), the host name and the dates. When the
+ * user turned the check off, an X.509 engine that takes the server's public key from its first
+ * certificate and checks NOTHING else is used instead; it exists only in this file. */
 
 #include "dl_net.h"
 
@@ -14,14 +14,18 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bearssl.h"
+#include "dl_dns.h"
+#include "dl_roots.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -87,7 +91,7 @@ struct dl_conn {
     int (*cancelled)(void *);
     void *arg;
     br_ssl_client_context sc;
-    br_x509_minimal_context xm; /* br_ssl_client_init_full wants one; replaced by nv below */
+    br_x509_minimal_context xm; /* the checking engine (or, unchecked, only what init_full wants) */
     noverify_x509 nv;
     br_sslio_context ioc;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
@@ -196,30 +200,47 @@ static void close_fd(dl_conn *c) {
     c->fd = -1;
 }
 
-int dl_net_open(dl_conn **out, const char *host, int port, int tls, int (*cancelled)(void *),
+int dl_net_open(dl_conn **out, const char *host, int port, int flags, int (*cancelled)(void *),
                 void *arg) {
     uint32_t addrs[MAX_ADDRS];
     size_t n_addrs = 0;
-    int seen = 0;
+    int seen = 0, literal_host = 0;
+    int tls = (flags & DL_NET_TLS_ON) != 0, verify = tls && !(flags & DL_NET_NO_VERIFY);
     struct in_addr literal;
     *out = NULL;
     if (inet_pton(AF_INET, host, &literal) == 1) {
-        seen = 1;
+        seen = literal_host = 1;
         if (address_allowed(ntohl(literal.s_addr))) addrs[n_addrs++] = ntohl(literal.s_addr);
     } else {
         struct addrinfo hints, *res = NULL;
         memset(&hints, 0, sizeof hints);
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
-        if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) return DL_NET_DNS;
-        for (const struct addrinfo *a = res; a && n_addrs < MAX_ADDRS; a = a->ai_next) {
-            if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < sizeof(struct sockaddr_in)) continue;
-            uint32_t ip = ntohl(((const struct sockaddr_in *)(const void *)a->ai_addr)->sin_addr.s_addr);
-            seen = 1;
-            if (address_allowed(ip)) addrs[n_addrs++] = ip;
+        if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
+            for (const struct addrinfo *a = res; a && n_addrs < MAX_ADDRS; a = a->ai_next) {
+                if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < sizeof(struct sockaddr_in)) continue;
+                uint32_t ip = ntohl(((const struct sockaddr_in *)(const void *)a->ai_addr)->sin_addr.s_addr);
+                seen = 1;
+                if (address_allowed(ip)) addrs[n_addrs++] = ip;
+            }
+            freeaddrinfo(res);
         }
-        freeaddrinfo(res);
+        /* Nothing usable from the PS5's DNS (it failed, or a blocking DNS answered 0.0.0.0):
+         * ask a public one, when allowed. Its addresses pass the same rule. */
+        if (!n_addrs && (flags & DL_NET_DNS_FALLBACK)) {
+            uint32_t pub[MAX_ADDRS];
+            int got = dl_dns_lookup(host, pub, MAX_ADDRS, cancelled, arg);
+            if (cancelled && cancelled(arg)) return DL_NET_CANCELLED;
+            fprintf(stderr, "[download] the PS5's DNS found no usable address for %s; a public DNS found %d\n",
+                    host, got);
+            for (int i = 0; i < got; i++) {
+                seen = 1;
+                if (address_allowed(pub[i])) addrs[n_addrs++] = pub[i];
+            }
+        }
     }
+    /* A checked certificate is matched to a name: a link with an address cannot be checked. */
+    if (verify && literal_host) return DL_NET_CERT_ADDR;
     if (!n_addrs) return seen ? DL_NET_BLOCKED : DL_NET_DNS;
 
     dl_conn *c = calloc(1, sizeof *c);
@@ -241,22 +262,32 @@ int dl_net_open(dl_conn **out, const char *host, int port, int tls, int (*cancel
 
     if (tls) {
         unsigned char seed[32];
-        br_ssl_client_init_full(&c->sc, &c->xm, NULL, 0);
-        c->nv.vtable = &NOVERIFY_VTABLE;
-        br_ssl_engine_set_x509(&c->sc.eng, &c->nv.vtable);
+        br_ssl_client_init_full(&c->sc, &c->xm, verify ? DL_ROOTS : NULL, verify ? DL_ROOTS_NUM : 0);
+        if (verify) {
+            /* The PS5's clock, as BearSSL counts it: days since 1 January of year 0. */
+            time_t t = time(NULL);
+            br_x509_minimal_set_time(&c->xm, (uint32_t)(t / 86400) + 719528u, (uint32_t)(t % 86400));
+        } else {
+            c->nv.vtable = &NOVERIFY_VTABLE;
+            br_ssl_engine_set_x509(&c->sc.eng, &c->nv.vtable);
+        }
         br_ssl_engine_set_buffer(&c->sc.eng, c->iobuf, sizeof c->iobuf, 1);
         arc4random_buf(seed, sizeof seed);
         br_ssl_engine_inject_entropy(&c->sc.eng, seed, sizeof seed);
         memset(seed, 0, sizeof seed);
-        /* SNI with a name; none for an address. */
-        if (!br_ssl_client_reset(&c->sc, inet_pton(AF_INET, host, &literal) == 1 ? NULL : host, 0)) {
+        /* SNI (and the name checked) with a name; none for an address (never checked, above). */
+        if (!br_ssl_client_reset(&c->sc, literal_host ? NULL : host, 0)) {
             dl_net_close(c);
             return DL_NET_TLS;
         }
         br_sslio_init(&c->ioc, &c->sc.eng, low_read, c, low_write, c);
         if (br_sslio_flush(&c->ioc) != 0) { /* runs the handshake */
+            int e = br_ssl_engine_last_error(&c->sc.eng);
             rc = c->err ? c->err : DL_NET_TLS;
             if (rc == DL_NET_CLOSED) rc = DL_NET_TLS;
+            if (e == BR_ERR_X509_EXPIRED) rc = DL_NET_CERT_DATE;
+            else if (e == BR_ERR_X509_BAD_SERVER_NAME) rc = DL_NET_CERT_NAME;
+            else if (e > BR_ERR_X509_OK && e < BR_ERR_X509_OK + 32) rc = DL_NET_CERT;
             dl_net_close(c);
             return rc;
         }

@@ -1,0 +1,1322 @@
+/* See davfs.h.
+ *
+ * Connections: up to DAV_CONNS keep-alive connections per opened server, each with its own response
+ * reader (http1.h). A request takes one, sends, reads the answer's head; the caller reads the body
+ * and gives the connection back (or drops it when the body was not read to its end or the server
+ * said Connection: close). A connection the server closed while it sat idle is found out by the next
+ * request on it, which is sent again once on a new connection.
+ *
+ * Reads are GETs of exactly the asked range. A server that ignores Range answers 200 with the whole
+ * file: taken at offset 0 only, and that response is then parked on its connection for the handle,
+ * so the next read from where it stopped goes on with it (a copy reads front to back). Windowed
+ * reads (read_window) are the same ranged GETs run by up to DAV_CONNS worker threads at once.
+ *
+ * Writes: one PUT per file, its body sent with chunked transfer coding as the copy writes it, on a
+ * connection the handle keeps until close. Under Digest the PUT asks for 100-continue first, so a
+ * nonce that went stale is renewed before any of the file is sent.
+ *
+ * Locking: d->mu guards the pool, the parked state, the window queue and the auth state; it is never
+ * held across network I/O. */
+#include "davfs.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "dav_xml.h"
+#include "http1.h"
+#include "http_auth.h"
+#include "nio.h"
+
+#define DAV_CONNS 4
+#define DAV_CHUNK (4u * 1024u * 1024u)
+#define DAV_WIN_BLOCK (4u * 1024u * 1024u)
+#define DAV_WIN_QUEUE 16
+#define DAV_LIST_MAX 100000u
+#define DAV_PROPFIND_MAX (64ull * 1024ull * 1024ull)
+#define DAV_PUT_COMMIT_MS (5 * 60 * 1000)
+#define DAV_EXPECT_MS 1500
+#define DAV_DRAIN_MAX (256u * 1024u) /* an error body read off to keep the connection */
+#define DAV_REQ_MAX 8192u
+#define WORKER_STACK (256u * 1024u)
+
+typedef struct {
+    nio_t *io;
+    http1_rd *rd;
+    int busy;
+    int dead;   /* drop when released (a reconnect happened, or it broke) */
+    int reused; /* carried a request before */
+    /* a 200 GET parked for a handle: its body, and where in the file it is */
+    int parked;
+    void *owner;
+    uint64_t at;
+    http1_body body;
+} dconn_t;
+
+typedef struct {
+    xread_t *r;
+    void *fh;
+} wjob_t;
+
+typedef struct {
+    rconn_t c;
+    int https;
+    int step_ms;
+    char host_hdr[SMBP_HOST_MAX + 16]; /* the Host header and the Destination origin's authority */
+    char root[SMBP_PATH_MAX];          /* "/" + base, no trailing slash; "" = the server's "/" */
+    pthread_mutex_t mu;
+    pthread_cond_t cv; /* a connection came back */
+    dconn_t conns[DAV_CONNS];
+    http_auth_t auth;
+    /* windowed reads */
+    pthread_cond_t wcv;    /* a job queued (workers) */
+    pthread_cond_t donecv; /* a job done (the waiter) */
+    wjob_t q[DAV_WIN_QUEUE];
+    unsigned qhead, qlen;
+    unsigned active; /* queued or running, not done */
+    unsigned unseen; /* done since the last read_wait */
+    pthread_t workers[DAV_CONNS];
+    unsigned nworkers;
+    int stop;
+    int no_expect; /* the server did not answer Expect: 100-continue: PUTs no longer ask */
+} dav_t;
+
+typedef struct {
+    char *target; /* the encoded request target */
+    uint64_t size;
+    int write;
+    /* a write: its connection once the PUT started */
+    dconn_t *wc;
+    uint64_t wpos;
+    int failed;
+} dfile_t;
+
+typedef struct {
+    struct dent {
+        char *name;
+        xkind_t kind;
+        uint64_t size;
+        uint64_t mtime;
+        int bad;
+    } *v;
+    size_t n, cap, i;
+} ddir_t;
+
+static const xfs_ops_t k_dav_ops;
+
+int davfs_owns(const xfs_t *fs) { return fs->ops == &k_dav_ops; }
+
+/* A request head held an Authorization header (Basic is the password in base64): wiped before free. */
+static void req_free(char *req) {
+    if (req) {
+        volatile char *v = req;
+        size_t i;
+        for (i = 0; i < DAV_REQ_MAX; i++) v[i] = 0;
+        free(req);
+    }
+}
+
+/* ---- connections ---- */
+
+static int cancelled(const dav_t *d) { return d->c.cancel && *d->c.cancel; }
+
+static long conn_read(void *arg, void *buf, size_t len) {
+    dconn_t *k = arg;
+    return nio_read(k->io, buf, len);
+}
+
+static int rd_cancelled(void *arg) {
+    (void)arg;
+    return 0; /* nio polls the cancel flag itself */
+}
+
+static void conn_drop_locked(dconn_t *k) {
+    if (k->io) nio_close(k->io);
+    k->io = NULL;
+    k->parked = 0;
+    k->owner = NULL;
+    k->reused = 0;
+    k->dead = 0;
+}
+
+/* A connection of the pool, busy and connected. `fresh` asks for a new one (the old one closed). */
+static int take(dav_t *d, dconn_t **out, int fresh, rfs_cert_t *cert) {
+    dconn_t *k = NULL;
+    int i, rc;
+    pthread_mutex_lock(&d->mu);
+    for (;;) {
+        if (cancelled(d)) {
+            pthread_mutex_unlock(&d->mu);
+            return XE_CANCELLED;
+        }
+        /* an idle, connected, unparked one */
+        if (!fresh)
+            for (i = 0; i < DAV_CONNS && !k; i++)
+                if (!d->conns[i].busy && d->conns[i].io && !d->conns[i].parked) k = &d->conns[i];
+        /* an empty slot */
+        for (i = 0; i < DAV_CONNS && !k; i++)
+            if (!d->conns[i].busy && !d->conns[i].io) k = &d->conns[i];
+        /* an idle one whose parked answer (or connection) is given up */
+        for (i = 0; i < DAV_CONNS && !k; i++)
+            if (!d->conns[i].busy) k = &d->conns[i];
+        if (k) break;
+        {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += 1;
+            pthread_cond_timedwait(&d->cv, &d->mu, &ts);
+        }
+    }
+    k->busy = 1;
+    if (fresh || k->parked || k->dead) conn_drop_locked(k);
+    pthread_mutex_unlock(&d->mu);
+    if (!k->rd) {
+        k->rd = malloc(sizeof *k->rd);
+        if (!k->rd) {
+            pthread_mutex_lock(&d->mu);
+            k->busy = 0;
+            pthread_cond_broadcast(&d->cv);
+            pthread_mutex_unlock(&d->mu);
+            return XE_NOMEM;
+        }
+    }
+    if (!k->io) {
+        rc = nio_connect(&k->io, d->c.host, d->c.port, d->step_ms, d->c.cancel);
+        if (rc == 0 && d->https) rc = nio_tls(k->io, d->c.host, d->c.host_key, NULL, cert);
+        if (rc != 0) {
+            pthread_mutex_lock(&d->mu);
+            conn_drop_locked(k);
+            k->busy = 0;
+            pthread_cond_broadcast(&d->cv);
+            pthread_mutex_unlock(&d->mu);
+            return rc;
+        }
+        http1_init(k->rd, conn_read, k, rd_cancelled);
+    }
+    nio_set_timeout(k->io, d->step_ms);
+    *out = k;
+    return 0;
+}
+
+/* Gives a connection back: kept (keep = 1, its answer read to the end) or closed. */
+static void give(dav_t *d, dconn_t *k, int keep) {
+    pthread_mutex_lock(&d->mu);
+    if (!keep || k->dead) conn_drop_locked(k);
+    else k->reused = 1;
+    k->busy = 0;
+    pthread_cond_broadcast(&d->cv);
+    pthread_mutex_unlock(&d->mu);
+}
+
+/* ---- requests ---- */
+
+typedef struct {
+    http_digest_ch_t ch;
+    int has_cr;
+    uint64_t cr_start;
+    int cr_bad;
+    char location[512];
+    int has_loc;
+    int close;
+} rh_t;
+
+static int on_header(void *arg, const char *name, char *value, size_t vlen) {
+    rh_t *r = arg;
+    if (!name) {
+        memset(r, 0, sizeof *r);
+        return 0;
+    }
+    if (!strcasecmp(name, "WWW-Authenticate")) {
+        http_digest_offer(&r->ch, value);
+    } else if (!strcasecmp(name, "Content-Range")) {
+        /* "bytes a-b/total" */
+        uint64_t a = 0;
+        size_t i = 0, k;
+        r->has_cr = 1;
+        if (strncasecmp(value, "bytes ", 6) != 0) {
+            r->cr_bad = 1;
+            return 0;
+        }
+        i = 6;
+        while (value[i] == ' ') i++;
+        k = i;
+        while (value[i] >= '0' && value[i] <= '9') i++;
+        if (i == k || value[i] != '-' || !http1_number(value + k, i - k, 10, &a)) r->cr_bad = 1;
+        else r->cr_start = a;
+    } else if (!strcasecmp(name, "Location")) {
+        if (vlen < sizeof r->location) {
+            memcpy(r->location, value, vlen + 1);
+            r->has_loc = 1;
+        }
+    } else if (!strcasecmp(name, "Connection")) {
+        if (strcasestr(value, "close")) r->close = 1;
+    }
+    return 0;
+}
+
+static int rd_err(const dconn_t *k, int rc) {
+    if (rc == HTTP1_E_NET) return k->rd->net == 0 ? XE_DISCONNECTED : (int)k->rd->net;
+    if (rc == HTTP1_E_CANCELLED) return XE_CANCELLED;
+    return XE_IO;
+}
+
+/* The request head into buf. -1 when it does not fit. */
+static int head_text(dav_t *d, char *buf, size_t cap, const char *method, const char *target, const char *extra,
+                     int has_body, size_t blen, int chunked) {
+    char auth[1024];
+    int k, al;
+    pthread_mutex_lock(&d->mu);
+    al = http_auth_header(&d->auth, method, target, auth, sizeof auth);
+    pthread_mutex_unlock(&d->mu);
+    if (al < 0) return -1;
+    k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ps5upload\r\nAccept-Encoding: identity\r\n%s%s%s%s",
+                 method, target, d->host_hdr, al ? "Authorization: " : "", al ? auth : "", al ? "\r\n" : "",
+                 extra ? extra : "");
+    memset(auth, 0, sizeof auth);
+    if (k < 0 || (size_t)k >= cap) return -1;
+    if (chunked) k += snprintf(buf + k, cap - (size_t)k, "Transfer-Encoding: chunked\r\n");
+    else if (has_body) k += snprintf(buf + k, cap - (size_t)k, "Content-Length: %zu\r\n", blen);
+    if ((size_t)k + 3 > cap) return -1;
+    memcpy(buf + k, "\r\n", 3);
+    return k + 2;
+}
+
+/* After a 401: 1 when the request is worth sending again with the renewed sign-in. */
+static int renew(dav_t *d, const rh_t *rh) {
+    int again = 0;
+    if (!rh->ch.ok) return 0;
+    pthread_mutex_lock(&d->mu);
+    if (d->auth.scheme == HTTP_AUTH_BASIC) {
+        http_auth_use_digest(&d->auth, &rh->ch);
+        again = 1;
+    } else if (d->auth.scheme == HTTP_AUTH_DIGEST) {
+        again = http_auth_renew(&d->auth, &rh->ch);
+    }
+    pthread_mutex_unlock(&d->mu);
+    return again;
+}
+
+/* Reads off the rest of an answer to keep its connection; gives it back either way. */
+static void finish(dav_t *d, dconn_t *k, const http1_head *h, const rh_t *rh, int no_body) {
+    http1_body b;
+    int keep = !rh->close && http1_body_init(&b, h, no_body, 0) == 0 && (h->has_length || h->chunked || no_body);
+    if (keep && http1_body_drain(k->rd, &b, DAV_DRAIN_MAX) != 0) keep = 0;
+    give(d, k, keep);
+}
+
+/* One request with a fixed body (or none), its answer's head read. 0 with *out a busy connection
+ * whose body is unread (finish() it), or < 0. Sent again once on a new connection when a reused one
+ * turned out closed, and once more after a 401 that renews the sign-in. `head_only`: the answer has
+ * no body (HEAD). */
+static int request(dav_t *d, const char *method, const char *target, const char *extra, const void *body, size_t blen,
+                   dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
+    char *req = malloc(DAV_REQ_MAX);
+    int attempt, fresh = 0, renewed = 0, rc = XE_IO;
+    if (!req) return XE_NOMEM;
+    for (attempt = 0; attempt < 4; attempt++) {
+        dconn_t *k;
+        int n, was_reused;
+        rc = take(d, &k, fresh, cert);
+        if (rc != 0) break;
+        was_reused = k->reused;
+        n = head_text(d, req, DAV_REQ_MAX, method, target, extra, body != NULL, blen, 0);
+        if (n < 0) {
+            give(d, k, 1);
+            rc = XE_BAD_NAME;
+            break;
+        }
+        rc = nio_write(k->io, req, (size_t)n);
+        if (rc == 0 && body && blen) rc = nio_write(k->io, body, blen);
+        if (rc == 0) rc = nio_flush(k->io);
+        if (rc == 0) {
+            nio_set_timeout(k->io, timeout_ms);
+            rc = http1_read_head(k->rd, h, on_header, rh);
+            if (rc != 0) rc = rd_err(k, rc);
+            else nio_set_timeout(k->io, d->step_ms);
+        }
+        if (rc != 0) {
+            give(d, k, 0);
+            /* a kept connection the server had closed: once more on a new one */
+            if (was_reused && !fresh && (rc == XE_DISCONNECTED || rc == XE_IO)) {
+                fresh = 1;
+                continue;
+            }
+            break;
+        }
+        if (h->code == 401 && !renewed && renew(d, rh)) {
+            renewed = 1;
+            finish(d, k, h, rh, !strcmp(method, "HEAD"));
+            continue;
+        }
+        *out = k;
+        req_free(req);
+        return 0;
+    }
+    req_free(req);
+    return rc;
+}
+
+/* An HTTP status as an xerr_t (0 for 2xx). */
+static int status_err(int code) {
+    if (code >= 200 && code < 300) return 0;
+    switch (code) {
+    case 401:
+    case 403: return XE_AUTH;
+    case 404:
+    case 410:
+    case 409: return XE_NOT_FOUND;
+    case 412: return XE_EXISTS;
+    case 423: return XE_ACCESS;
+    case 507: return XE_NO_SPACE;
+    default: return XE_IO;
+    }
+}
+
+/* ---- paths ---- */
+
+/* The decoded server path of `rel` ("" or "a/b"): root + "/" + rel; "" for the server's "/". */
+static int full_path(const dav_t *d, const char *rel, char *out, size_t cap) {
+    int k;
+    while (*rel == '/') rel++;
+    k = snprintf(out, cap, "%s%s%s", d->root, rel[0] ? "/" : "", rel);
+    return k < 0 || (size_t)k >= cap ? -1 : 0;
+}
+
+/* The encoded request target of a decoded server path (+ "/" for a collection). */
+static char *target_of(const char *full, int slash) {
+    size_t cap = strlen(full) * 3 + 4;
+    char *t = malloc(cap);
+    int n;
+    if (!t) return NULL;
+    n = dav_encode_path(full[0] ? full : "/", t, cap);
+    if (n < 0) {
+        free(t);
+        return NULL;
+    }
+    if (slash && n > 0 && t[n - 1] != '/') {
+        t[n] = '/';
+        t[n + 1] = '\0';
+    }
+    return t;
+}
+
+/* ---- PROPFIND ---- */
+
+typedef struct {
+    const char *self;   /* the decoded path asked about */
+    int depth;
+    ddir_t *dir;        /* depth 1: the children */
+    dav_item_t *one;    /* depth 0: the item itself */
+    int found;
+    int err;
+} pf_t;
+
+static int pf_item(void *arg, const dav_item_t *it) {
+    pf_t *p = arg;
+    size_t sl = strlen(p->self);
+    const char *name;
+    if (!strcmp(it->path, p->self)) {
+        if (p->one) *p->one = *it;
+        p->found = 1;
+        return 0;
+    }
+    if (p->depth == 0) {
+        /* a server that answers a file's PROPFIND with another href for it: take the first */
+        if (p->one && !p->found) {
+            *p->one = *it;
+            p->found = 1;
+        }
+        return 0;
+    }
+    /* a child: "<self>/<name>" with no further slash */
+    if (strncmp(it->path, p->self, sl) != 0 || it->path[sl] != '/') return 0;
+    name = it->path + sl + 1;
+    if (!name[0] || strchr(name, '/')) return 0;
+    {
+        ddir_t *d = p->dir;
+        struct dent *e;
+        if (d->n >= DAV_LIST_MAX) return 0;
+        if (d->n == d->cap) {
+            size_t nc = d->cap ? d->cap * 2 : 64;
+            struct dent *nv = realloc(d->v, nc * sizeof *nv);
+            if (!nv) {
+                p->err = XE_NOMEM;
+                return 1;
+            }
+            d->v = nv;
+            d->cap = nc;
+        }
+        e = &d->v[d->n];
+        memset(e, 0, sizeof *e);
+        e->name = strdup(name);
+        if (!e->name) {
+            p->err = XE_NOMEM;
+            return 1;
+        }
+        e->kind = it->is_dir ? XK_DIR : XK_FILE;
+        e->size = it->is_dir ? 0 : it->size;
+        e->mtime = it->mtime > 0 ? (uint64_t)it->mtime : 0;
+        e->bad = !smbp_name_readable(name);
+        d->n++;
+    }
+    return 0;
+}
+
+/* The path of a Location value (an absolute URL or a path). */
+static const char *loc_path(const char *loc) {
+    const char *s = strstr(loc, "://");
+    if (!s) return loc;
+    s = strchr(s + 3, '/');
+    return s ? s : "/";
+}
+
+/* PROPFIND of `full`. depth 0 or 1; depth PF_QUOTA = depth 0 asking for quota-available-bytes. */
+#define PF_QUOTA 2
+static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item_t *one, char *detail, size_t dcap,
+                    rfs_cert_t *cert) {
+    const char *body = depth == PF_QUOTA ? DAV_PROPFIND_QUOTA_BODY : DAV_PROPFIND_BODY;
+    char *target;
+    int slash_tried, rc;
+    if (depth == PF_QUOTA) depth = 0;
+    target = target_of(full, depth == 1);
+    slash_tried = depth == 1;
+    if (!target) return XE_BAD_NAME;
+    for (;;) {
+        dconn_t *k;
+        http1_head h;
+        rh_t rh;
+        http1_body b;
+        dav_xml_t *x;
+        pf_t pf;
+        uint64_t seen = 0;
+        rc = request(d, "PROPFIND", target, depth ? "Depth: 1\r\nContent-Type: application/xml; charset=utf-8\r\n"
+                                                  : "Depth: 0\r\nContent-Type: application/xml; charset=utf-8\r\n",
+                     body, strlen(body), &k, &h, &rh, d->step_ms, cert);
+        if (rc != 0) break;
+        if (h.code >= 300 && h.code < 400) {
+            /* the same path with a slash (a collection asked for without one): once, on this
+             * server; any other redirect is not followed */
+            const char *lp = rh.has_loc ? loc_path(rh.location) : "";
+            size_t tl = strlen(target);
+            finish(d, k, &h, &rh, 0);
+            if (!slash_tried && strlen(lp) == tl + 1 && !strncmp(lp, target, tl) && lp[tl] == '/') {
+                char *t2 = target_of(full, 1);
+                slash_tried = 1;
+                if (!t2) {
+                    rc = XE_NOMEM;
+                    break;
+                }
+                free(target);
+                target = t2;
+                continue;
+            }
+            if (detail && dcap) {
+                const char *h0 = strstr(rh.location, "://");
+                snprintf(detail, dcap, "the server redirects to %.*s; use that address", h0 ? (int)strcspn(h0 + 3, "/") : 0,
+                         h0 ? h0 + 3 : "");
+                if (!h0) snprintf(detail, dcap, "the server redirects elsewhere; use the address it names");
+            }
+            rc = XE_IO;
+            break;
+        }
+        if (h.code == 405 || h.code == 501) {
+            finish(d, k, &h, &rh, 0);
+            if (detail && dcap)
+                snprintf(detail, dcap, "the server does not answer PROPFIND (HTTP %d): not a WebDAV server, or the "
+                                       "folder is not under its WebDAV root", h.code);
+            rc = XE_IO;
+            break;
+        }
+        if (h.code != 207 && h.code != 200) {
+            finish(d, k, &h, &rh, 0);
+            rc = status_err(h.code);
+            if (rc == XE_AUTH && detail && dcap) snprintf(detail, dcap, "the server refused the sign-in (HTTP %d)", h.code);
+            else if (detail && dcap && rc == XE_IO) snprintf(detail, dcap, "PROPFIND answered HTTP %d", h.code);
+            break;
+        }
+        x = malloc(sizeof *x);
+        if (!x) {
+            give(d, k, 0);
+            rc = XE_NOMEM;
+            break;
+        }
+        memset(&pf, 0, sizeof pf);
+        pf.self = full;
+        pf.depth = depth;
+        pf.dir = dir;
+        pf.one = one;
+        dav_xml_init(x, pf_item, &pf);
+        rc = http1_body_init(&b, &h, 0, !h.has_length && !h.chunked) == 0 ? 0 : XE_IO;
+        while (rc == 0) {
+            const unsigned char *p;
+            size_t n;
+            int r = http1_body_peek(k->rd, &b, &p, &n);
+            if (r == 1) break;
+            if (r < 0) {
+                rc = rd_err(k, r);
+                break;
+            }
+            seen += n;
+            if (seen > DAV_PROPFIND_MAX) {
+                rc = XE_IO;
+                break;
+            }
+            r = dav_xml_feed(x, p, n);
+            http1_body_consume(k->rd, &b, n);
+            if (r < 0) rc = XE_IO;
+            else if (r > 0) rc = pf.err ? pf.err : XE_NOMEM;
+        }
+        if (rc == 0 && dav_xml_end(x) != 0) rc = XE_IO;
+        if (rc == XE_IO && detail && dcap && !detail[0]) snprintf(detail, dcap, "the server's PROPFIND answer is not readable");
+        free(x);
+        give(d, k, rc == 0 && b.mode == 3 && !rh.close && (h.has_length || h.chunked));
+        if (rc == 0 && depth == 0 && !pf.found) rc = XE_NOT_FOUND;
+        break;
+    }
+    free(target);
+    return rc;
+}
+
+/* ---- ops ---- */
+
+static int d_stat(xfs_t *fs, const char *path, xstat_t *st) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512];
+    dav_item_t *it;
+    int rc;
+    if (full_path(d, path, full, sizeof full) != 0) return XE_BAD_NAME;
+    it = malloc(sizeof *it);
+    if (!it) return XE_NOMEM;
+    memset(it, 0, sizeof *it);
+    rc = propfind(d, full, 0, NULL, it, NULL, 0, NULL);
+    if (rc == 0) {
+        st->kind = it->is_dir ? XK_DIR : XK_FILE;
+        st->size = it->is_dir ? 0 : it->size;
+        st->mtime = it->mtime > 0 ? (uint64_t)it->mtime : 0;
+    }
+    free(it);
+    return rc;
+}
+
+static void free_dir(ddir_t *dd) {
+    size_t i;
+    for (i = 0; i < dd->n; i++) free(dd->v[i].name);
+    free(dd->v);
+    free(dd);
+}
+
+static int d_opendir(xfs_t *fs, const char *path, void **dir) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512];
+    ddir_t *dd;
+    dav_item_t *self;
+    int rc;
+    if (full_path(d, path, full, sizeof full) != 0) return XE_BAD_NAME;
+    dd = calloc(1, sizeof *dd);
+    self = calloc(1, sizeof *self);
+    if (!dd || !self) {
+        free(dd);
+        free(self);
+        return XE_NOMEM;
+    }
+    rc = propfind(d, full, 1, dd, self, NULL, 0, NULL);
+    /* the folder itself is listed in its answer; a file asked for as a folder is not one */
+    if (rc == 0 && dd->n == 0 && self->path[0] && !self->is_dir && !strcmp(self->path, full)) rc = XE_NOT_DIR;
+    free(self);
+    if (rc != 0) {
+        free_dir(dd);
+        return rc;
+    }
+    *dir = dd;
+    return 0;
+}
+
+static int d_readdir(xfs_t *fs, void *dir, char *name, size_t cap, xstat_t *st) {
+    ddir_t *dd = dir;
+    struct dent *e;
+    (void)fs;
+    if (dd->i >= dd->n) return 0;
+    e = &dd->v[dd->i++];
+    if (e->bad || strlen(e->name) >= cap) return XE_BAD_NAME;
+    memcpy(name, e->name, strlen(e->name) + 1);
+    st->kind = e->kind;
+    st->size = e->size;
+    st->mtime = e->mtime;
+    return 1;
+}
+
+static void d_closedir(xfs_t *fs, void *dir) {
+    (void)fs;
+    if (dir) free_dir(dir);
+}
+
+/* A bodiless request (or one with a small body) whose status is all that matters. */
+static const char *loc_path(const char *loc);
+
+/* A redirect to the same path with a slash added: a collection named without one (Apache answers
+ * MKCOL and MOVE of /dir that way). Asked again once, on this server; nothing else is followed. */
+static int simple(dav_t *d, const char *method, const char *target, const char *extra, int *code) {
+    char *slashed = NULL;
+    int rc, tries;
+    for (tries = 0; tries < 2; tries++) {
+        dconn_t *k;
+        http1_head h;
+        rh_t rh;
+        size_t tl = strlen(target);
+        rc = request(d, method, target, extra, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
+        if (rc != 0) break;
+        *code = h.code;
+        finish(d, k, &h, &rh, 0);
+        if (!slashed && h.code >= 300 && h.code < 400 && rh.has_loc) {
+            const char *lp = loc_path(rh.location);
+            if (strlen(lp) == tl + 1 && !strncmp(lp, target, tl) && lp[tl] == '/' && (slashed = malloc(tl + 2))) {
+                memcpy(slashed, target, tl);
+                memcpy(slashed + tl, "/", 2);
+                target = slashed;
+                continue;
+            }
+        }
+        break;
+    }
+    free(slashed);
+    return rc;
+}
+
+static int d_mkdir(xfs_t *fs, const char *path) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512], *t;
+    int rc, code = 0;
+    if (full_path(d, path, full, sizeof full) != 0 || !(t = target_of(full, 0))) return XE_BAD_NAME;
+    rc = simple(d, "MKCOL", t, NULL, &code);
+    free(t);
+    if (rc != 0) return rc;
+    if (code == 405) return XE_EXISTS;
+    return status_err(code);
+}
+
+static int d_unlink(xfs_t *fs, const char *path) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512], *t;
+    xstat_t st;
+    int rc, code = 0;
+    if (!path[0]) return XE_BAD_REQUEST;
+    /* DELETE of a collection removes its whole tree: a file only */
+    if ((rc = d_stat(fs, path, &st)) != 0) return rc;
+    if (st.kind == XK_DIR) return XE_IS_DIR;
+    if (full_path(d, path, full, sizeof full) != 0 || !(t = target_of(full, 0))) return XE_BAD_NAME;
+    rc = simple(d, "DELETE", t, NULL, &code);
+    free(t);
+    return rc != 0 ? rc : status_err(code);
+}
+
+static int d_rmdir(xfs_t *fs, const char *path) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512], *t;
+    void *dir = NULL;
+    int rc, code = 0;
+    if (!path[0]) return XE_BAD_REQUEST;
+    /* only an empty folder (DELETE would take a whole tree) */
+    if ((rc = d_opendir(fs, path, &dir)) != 0) return rc;
+    rc = ((ddir_t *)dir)->n ? XE_IO : 0;
+    d_closedir(fs, dir);
+    if (rc != 0) return rc;
+    if (full_path(d, path, full, sizeof full) != 0 || !(t = target_of(full, 1))) return XE_BAD_NAME;
+    rc = simple(d, "DELETE", t, NULL, &code);
+    free(t);
+    return rc != 0 ? rc : status_err(code);
+}
+
+static int d_rename(xfs_t *fs, const char *from, const char *to, int replace) {
+    dav_t *d = fs->impl;
+    char ff[SMBP_PATH_MAX + 512], ft[SMBP_PATH_MAX + 512], *tf, *tt, *extra;
+    int rc, code = 0;
+    size_t cap;
+    if (full_path(d, from, ff, sizeof ff) != 0 || full_path(d, to, ft, sizeof ft) != 0) return XE_BAD_NAME;
+    tf = target_of(ff, 0);
+    tt = target_of(ft, 0);
+    cap = (tt ? strlen(tt) : 0) + sizeof d->host_hdr + 64;
+    extra = malloc(cap);
+    if (!tf || !tt || !extra) {
+        free(tf);
+        free(tt);
+        free(extra);
+        return XE_NOMEM;
+    }
+    snprintf(extra, cap, "Destination: %s://%s%s\r\nOverwrite: %s\r\n", d->https ? "https" : "http", d->host_hdr, tt,
+             replace ? "T" : "F");
+    rc = simple(d, "MOVE", tf, extra, &code);
+    free(tf);
+    free(tt);
+    free(extra);
+    return rc != 0 ? rc : status_err(code);
+}
+
+static int d_free_space(xfs_t *fs, const char *path, uint64_t *out) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512];
+    dav_item_t *it = calloc(1, sizeof *it);
+    int rc;
+    if (!it) return XE_NOMEM;
+    rc = full_path(d, path, full, sizeof full) != 0 ? XE_BAD_NAME : propfind(d, full, PF_QUOTA, NULL, it, NULL, 0, NULL);
+    if (rc == 0 && !it->has_quota) rc = XE_NOT_SUPPORTED;
+    if (rc == 0) *out = it->quota_avail;
+    free(it);
+    return rc;
+}
+
+/* ---- reads ---- */
+
+static int d_open_read(xfs_t *fs, const char *path, void **fh) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512];
+    xstat_t st;
+    dfile_t *f;
+    int rc = d_stat(fs, path, &st);
+    if (rc != 0) return rc;
+    if (st.kind == XK_DIR) return XE_IS_DIR;
+    if (full_path(d, path, full, sizeof full) != 0) return XE_BAD_NAME;
+    f = calloc(1, sizeof *f);
+    if (!f) return XE_NOMEM;
+    f->target = target_of(full, 0);
+    if (!f->target) {
+        free(f);
+        return XE_NOMEM;
+    }
+    f->size = st.size;
+    *fh = f;
+    return 0;
+}
+
+/* Reads from a 200 body parked (or just started) on k for `f`, at k->at == off. */
+static long long read_body(dav_t *d, dconn_t *k, uint8_t *buf, size_t n) {
+    size_t got = 0;
+    (void)d;
+    while (got < n) {
+        long r = http1_body_read(k->rd, &k->body, buf + got, n - got);
+        if (r < 0) return rd_err(k, (int)r);
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    k->at += got;
+    return (long long)got;
+}
+
+static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
+    dav_t *d = fs->impl;
+    dfile_t *f = fh;
+    dconn_t *k = NULL;
+    http1_head h;
+    rh_t rh;
+    char range[96];
+    int i, rc;
+    long long got;
+    if (!f || f->write) return XE_BAD_REQUEST;
+    if (n == 0) return 0;
+    /* a parked whole-file answer for this handle, sitting at off */
+    pthread_mutex_lock(&d->mu);
+    for (i = 0; i < DAV_CONNS; i++) {
+        dconn_t *c = &d->conns[i];
+        if (!c->busy && c->parked && c->owner == f && c->at == off && c->io && !c->dead) {
+            k = c;
+            k->busy = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&d->mu);
+    if (k) {
+        got = read_body(d, k, buf, n);
+        pthread_mutex_lock(&d->mu);
+        if (got < 0 || k->body.mode == 3) {
+            int keep = got >= 0 && k->body.mode == 3;
+            k->parked = 0;
+            k->owner = NULL;
+            if (!keep) conn_drop_locked(k);
+        }
+        k->busy = 0;
+        pthread_cond_broadcast(&d->cv);
+        pthread_mutex_unlock(&d->mu);
+        return got;
+    }
+    if (f->size && off >= f->size) return 0;
+    snprintf(range, sizeof range, "Range: bytes=%llu-%llu\r\n", (unsigned long long)off,
+             (unsigned long long)(off + n - 1));
+    rc = request(d, "GET", f->target, range, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
+    if (rc != 0) return rc;
+    if (h.code == 416) {
+        finish(d, k, &h, &rh, 0);
+        return 0;
+    }
+    if (h.code == 206) {
+        http1_body b;
+        size_t want = n;
+        if (rh.has_cr && (rh.cr_bad || rh.cr_start != off)) {
+            give(d, k, 0); /* bytes from elsewhere must not be copied as if they were these */
+            return XE_IO;
+        }
+        if (http1_body_init(&b, &h, 0, !h.has_length && !h.chunked) != 0) {
+            give(d, k, 0);
+            return XE_IO;
+        }
+        k->body = b;
+        k->at = off;
+        got = read_body(d, k, buf, want);
+        if (got < 0) {
+            give(d, k, 0);
+            return got;
+        }
+        /* more than asked: not reused (the rest is not read) */
+        give(d, k, k->body.mode == 3 && !rh.close && (h.has_length || h.chunked));
+        return got;
+    }
+    if (h.code == 200) {
+        if (off != 0) {
+            give(d, k, 0);
+            return XE_NOT_SUPPORTED; /* the server does not support partial reads */
+        }
+        if (http1_body_init(&k->body, &h, 0, !h.has_length && !h.chunked) != 0) {
+            give(d, k, 0);
+            return XE_IO;
+        }
+        k->at = 0;
+        got = read_body(d, k, buf, n);
+        pthread_mutex_lock(&d->mu);
+        if (got < 0) {
+            conn_drop_locked(k);
+        } else if (k->body.mode == 3) {
+            if (rh.close || (!h.has_length && !h.chunked)) conn_drop_locked(k);
+            else k->reused = 1;
+        } else {
+            k->parked = 1; /* the rest stays on this connection for the next read from here */
+            k->owner = f;
+        }
+        k->busy = 0;
+        pthread_cond_broadcast(&d->cv);
+        pthread_mutex_unlock(&d->mu);
+        return got;
+    }
+    rc = status_err(h.code);
+    finish(d, k, &h, &rh, 0);
+    return rc ? rc : XE_IO;
+}
+
+/* Parked answers of a handle that goes: their connections cannot carry another request. */
+static void unpark(dav_t *d, dfile_t *f) {
+    int i;
+    pthread_mutex_lock(&d->mu);
+    for (i = 0; i < DAV_CONNS; i++)
+        if (d->conns[i].parked && d->conns[i].owner == f) {
+            if (d->conns[i].busy) d->conns[i].dead = 1;
+            else conn_drop_locked(&d->conns[i]);
+            d->conns[i].owner = NULL;
+        }
+    pthread_mutex_unlock(&d->mu);
+}
+
+/* ---- windowed reads ---- */
+
+static void *worker(void *arg) {
+    xfs_t fs;
+    dav_t *d = arg;
+    fs.ops = &k_dav_ops;
+    fs.impl = d;
+    pthread_mutex_lock(&d->mu);
+    for (;;) {
+        wjob_t j;
+        long long got;
+        while (!d->stop && d->qlen == 0) pthread_cond_wait(&d->wcv, &d->mu);
+        if (d->stop) break;
+        j = d->q[d->qhead];
+        d->qhead = (d->qhead + 1) % DAV_WIN_QUEUE;
+        d->qlen--;
+        pthread_mutex_unlock(&d->mu);
+        got = d_pread(&fs, j.fh, j.r->buf, j.r->len, j.r->off);
+        pthread_mutex_lock(&d->mu);
+        j.r->got = got;
+        j.r->done = 1;
+        d->active--;
+        d->unseen++;
+        pthread_cond_broadcast(&d->donecv);
+    }
+    pthread_mutex_unlock(&d->mu);
+    return NULL;
+}
+
+static size_t d_read_window(xfs_t *fs) {
+    (void)fs;
+    return DAV_WIN_BLOCK;
+}
+
+static int d_read_start(xfs_t *fs, void *fh, xread_t *r) {
+    dav_t *d = fs->impl;
+    int rc = 0;
+    pthread_mutex_lock(&d->mu);
+    if (d->active >= DAV_CONNS) {
+        rc = d->active ? 1 : XE_BUSY;
+    } else {
+        /* a worker per read in flight, made as they are first needed */
+        if (d->nworkers <= d->active) {
+            pthread_attr_t at;
+            pthread_attr_init(&at);
+            pthread_attr_setstacksize(&at, WORKER_STACK);
+            if (pthread_create(&d->workers[d->nworkers], &at, worker, d) == 0) d->nworkers++;
+            pthread_attr_destroy(&at);
+        }
+        if (d->nworkers == 0) {
+            rc = XE_NOMEM;
+        } else if (d->nworkers <= d->active) {
+            rc = d->active ? 1 : XE_NOMEM;
+        } else {
+            r->done = 0;
+            r->got = 0;
+            d->q[(d->qhead + d->qlen) % DAV_WIN_QUEUE].r = r;
+            d->q[(d->qhead + d->qlen) % DAV_WIN_QUEUE].fh = fh;
+            d->qlen++;
+            d->active++;
+            pthread_cond_signal(&d->wcv);
+        }
+    }
+    pthread_mutex_unlock(&d->mu);
+    return rc;
+}
+
+static int d_read_wait(xfs_t *fs) {
+    dav_t *d = fs->impl;
+    /* reads end on the workers whenever they do: one that ended since the last wait counts */
+    pthread_mutex_lock(&d->mu);
+    while (!d->unseen && d->active) pthread_cond_wait(&d->donecv, &d->mu);
+    d->unseen = 0;
+    pthread_mutex_unlock(&d->mu);
+    return 0;
+}
+
+/* ---- writes ---- */
+
+static int d_open_write(xfs_t *fs, const char *path, int resume, void **fh) {
+    dav_t *d = fs->impl;
+    char full[SMBP_PATH_MAX + 512];
+    dfile_t *f;
+    if (resume) return XE_NOT_SUPPORTED; /* no partial PUT: the copy writes the file again from 0 */
+    if (full_path(d, path, full, sizeof full) != 0) return XE_BAD_NAME;
+    f = calloc(1, sizeof *f);
+    if (!f) return XE_NOMEM;
+    f->write = 1;
+    f->target = target_of(full, 0);
+    if (!f->target) {
+        free(f);
+        return XE_NOMEM;
+    }
+    *fh = f;
+    return 0;
+}
+
+/* The PUT's head, on a connection of the handle's own. Under Digest it waits briefly for the
+ * server's 100 Continue (or its refusal) first, so a stale nonce is renewed before the body. */
+static int put_start(dav_t *d, dfile_t *f) {
+    char *req = malloc(DAV_REQ_MAX);
+    int attempt, rc = XE_IO;
+    if (!req) return XE_NOMEM;
+    for (attempt = 0; attempt < 3; attempt++) {
+        dconn_t *k;
+        int n, digest, was_reused;
+        http1_head h;
+        rh_t rh;
+        rc = take(d, &k, attempt > 0, NULL);
+        if (rc != 0) break;
+        was_reused = k->reused;
+        pthread_mutex_lock(&d->mu);
+        digest = d->auth.scheme == HTTP_AUTH_DIGEST && !d->no_expect;
+        pthread_mutex_unlock(&d->mu);
+        n = head_text(d, req, DAV_REQ_MAX, "PUT", f->target,
+                      digest ? "Content-Type: application/octet-stream\r\nExpect: 100-continue\r\n"
+                             : "Content-Type: application/octet-stream\r\n",
+                      0, 0, 1);
+        if (n < 0) {
+            give(d, k, 1);
+            rc = XE_BAD_NAME;
+            break;
+        }
+        rc = nio_write(k->io, req, (size_t)n);
+        if (rc == 0) rc = nio_flush(k->io);
+        if (rc != 0) {
+            give(d, k, 0);
+            if (was_reused) continue;
+            break;
+        }
+        if (digest) {
+            int r;
+            nio_set_timeout(k->io, DAV_EXPECT_MS);
+            k->rd->stop_at_100 = 1;
+            r = http1_read_head(k->rd, &h, on_header, &rh);
+            k->rd->stop_at_100 = 0;
+            nio_set_timeout(k->io, d->step_ms);
+            if (r == 0 && h.code == 100) {
+                /* go on: send the body */
+            } else if (r == HTTP1_E_NET && k->rd->net == XE_TIMEOUT && k->rd->status_line && k->rd->pos == k->rd->end) {
+                /* no 100 from this server: send the body, and do not wait for one again */
+                pthread_mutex_lock(&d->mu);
+                d->no_expect = 1;
+                pthread_mutex_unlock(&d->mu);
+            } else if (r == 0 && h.code == 417) {
+                give(d, k, 0);
+                pthread_mutex_lock(&d->mu);
+                d->no_expect = 1;
+                pthread_mutex_unlock(&d->mu);
+                continue;
+            } else if (r != 0) {
+                rc = rd_err(k, r);
+                give(d, k, 0);
+                if (was_reused && (rc == XE_DISCONNECTED || rc == XE_IO)) continue;
+                break;
+            } else {
+                /* a final answer before the body: the PUT is refused (or the sign-in is stale) */
+                give(d, k, 0);
+                if (h.code == 401 && renew(d, &rh)) continue;
+                rc = h.code == 413 ? XE_NO_SPACE : status_err(h.code);
+                if (!rc) rc = XE_IO;
+                break;
+            }
+        }
+        f->wc = k;
+        req_free(req);
+        return 0;
+    }
+    req_free(req);
+    return rc;
+}
+
+static long long d_pwrite(xfs_t *fs, void *fh, const void *buf, size_t n, uint64_t off) {
+    dav_t *d = fs->impl;
+    dfile_t *f = fh;
+    char hdr[24];
+    int rc, hl;
+    if (!f || !f->write || f->failed) return XE_IO;
+    if (off != f->wpos) return XE_IO; /* a PUT goes front to back */
+    if (n == 0) return 0;
+    if (!f->wc && (rc = put_start(d, f)) != 0) {
+        f->failed = 1;
+        return rc;
+    }
+    hl = snprintf(hdr, sizeof hdr, "%zx\r\n", n);
+    rc = nio_write(f->wc->io, hdr, (size_t)hl);
+    if (rc == 0) rc = nio_write(f->wc->io, buf, n);
+    if (rc == 0) rc = nio_write(f->wc->io, "\r\n", 2);
+    if (rc != 0) {
+        f->failed = 1;
+        return rc;
+    }
+    f->wpos += n;
+    return (long long)n;
+}
+
+/* Ends the PUT and reads the server's answer (it may take a while to store a big file). */
+static int put_finish(dav_t *d, dfile_t *f) {
+    http1_head h;
+    rh_t rh;
+    dconn_t *k;
+    int rc;
+    if (!f->wc && (rc = put_start(d, f)) != 0) return rc; /* an empty file */
+    k = f->wc;
+    f->wc = NULL;
+    rc = nio_write(k->io, "0\r\n\r\n", 5);
+    if (rc == 0) rc = nio_flush(k->io);
+    if (rc == 0) {
+        nio_set_timeout(k->io, DAV_PUT_COMMIT_MS);
+        rc = http1_read_head(k->rd, &h, on_header, &rh);
+        rc = rc ? rd_err(k, rc) : 0;
+        nio_set_timeout(k->io, d->step_ms);
+    }
+    if (rc != 0) {
+        give(d, k, 0);
+        return rc;
+    }
+    rc = h.code == 413 ? XE_NO_SPACE : status_err(h.code);
+    finish(d, k, &h, &rh, 0);
+    return rc;
+}
+
+static int d_close(xfs_t *fs, void *fh) {
+    dav_t *d = fs->impl;
+    dfile_t *f = fh;
+    int rc = 0;
+    if (!f) return 0;
+    if (f->write) {
+        if (f->failed) {
+            if (f->wc) give(d, f->wc, 0);
+            rc = XE_IO;
+        } else {
+            rc = put_finish(d, f);
+        }
+    } else {
+        unpark(d, f);
+    }
+    free(f->target);
+    free(f);
+    return rc;
+}
+
+/* ---- the connection ---- */
+
+static void drop_all(dav_t *d) {
+    int i;
+    pthread_mutex_lock(&d->mu);
+    for (i = 0; i < DAV_CONNS; i++) {
+        if (d->conns[i].busy) d->conns[i].dead = 1;
+        else conn_drop_locked(&d->conns[i]);
+    }
+    pthread_mutex_unlock(&d->mu);
+}
+
+static int d_reconnect(xfs_t *fs) {
+    dav_t *d = fs->impl;
+    xstat_t st;
+    drop_all(d);
+    return d_stat(fs, "", &st);
+}
+
+static size_t d_chunk(xfs_t *fs) {
+    (void)fs;
+    return DAV_CHUNK;
+}
+
+static const xfs_ops_t k_dav_ops = {
+    d_stat,  d_opendir, d_readdir, d_closedir,   d_mkdir,     d_open_read,   d_open_write,   d_pread,
+    d_pwrite, d_close,  d_rename,  d_unlink,     d_rmdir,     d_free_space, d_reconnect,    d_chunk,
+    d_read_window, d_read_start, d_read_wait, NULL,
+};
+
+static void dav_free(dav_t *d) {
+    unsigned i;
+    pthread_mutex_lock(&d->mu);
+    d->stop = 1;
+    pthread_cond_broadcast(&d->wcv);
+    pthread_mutex_unlock(&d->mu);
+    for (i = 0; i < d->nworkers; i++) pthread_join(d->workers[i], NULL);
+    for (i = 0; i < DAV_CONNS; i++) {
+        if (d->conns[i].io) nio_close(d->conns[i].io);
+        free(d->conns[i].rd);
+    }
+    http_auth_wipe(&d->auth);
+    rconn_clear(&d->c);
+    pthread_mutex_destroy(&d->mu);
+    pthread_cond_destroy(&d->cv);
+    pthread_cond_destroy(&d->wcv);
+    pthread_cond_destroy(&d->donecv);
+    free(d);
+}
+
+int davfs_open(xfs_t *fs, const rconn_t *c, char *detail, size_t detail_cap, rfs_cert_t *cert) {
+    dav_t *d;
+    const char *b;
+    size_t bl;
+    int rc;
+    uint16_t defport;
+    dav_item_t *it;
+    if (detail_cap) detail[0] = '\0';
+    if (cert) memset(cert, 0, sizeof *cert);
+    memset(fs, 0, sizeof *fs);
+    if (c->proto != RP_WEBDAV && c->proto != RP_WEBDAVS) return XE_BAD_REQUEST;
+    d = calloc(1, sizeof *d);
+    if (!d) return XE_NOMEM;
+    d->c = *c;
+    d->https = c->proto == RP_WEBDAVS;
+    defport = d->https ? 443 : 80;
+    if (!d->c.port) d->c.port = defport;
+    d->step_ms = (c->timeout_s > 0 ? c->timeout_s : 10) * 1000;
+    pthread_mutex_init(&d->mu, NULL);
+    pthread_cond_init(&d->cv, NULL);
+    pthread_cond_init(&d->wcv, NULL);
+    pthread_cond_init(&d->donecv, NULL);
+    {
+        int v6 = strchr(c->host, ':') != NULL;
+        if (d->c.port == defport)
+            snprintf(d->host_hdr, sizeof d->host_hdr, "%s%s%s", v6 ? "[" : "", c->host, v6 ? "]" : "");
+        else
+            snprintf(d->host_hdr, sizeof d->host_hdr, "%s%s%s:%u", v6 ? "[" : "", c->host, v6 ? "]" : "",
+                     (unsigned)d->c.port);
+    }
+    /* "/" + base without its slashes at either end */
+    b = c->base;
+    while (*b == '/') b++;
+    bl = strlen(b);
+    while (bl && b[bl - 1] == '/') bl--;
+    if (bl) snprintf(d->root, sizeof d->root, "/%.*s", (int)bl, b);
+    http_auth_init(&d->auth, c->user, c->password);
+    fs->ops = &k_dav_ops;
+    fs->impl = d;
+
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        dav_free(d);
+        memset(fs, 0, sizeof *fs);
+        return XE_NOMEM;
+    }
+    /* A user: ask once unsigned, so a server that offers Digest is signed in to that way (Basic
+     * would send the password as it is over plain http). Then the real check: the root's PROPFIND. */
+    if (c->user[0]) {
+        dconn_t *k;
+        http1_head h;
+        rh_t rh;
+        char *t = target_of(d->root, 0);
+        http_auth_t keep = d->auth;
+        if (!t) {
+            rc = XE_NOMEM;
+            goto out;
+        }
+        memset(&d->auth, 0, sizeof d->auth); /* unsigned */
+        rc = request(d, "PROPFIND", t, "Depth: 0\r\nContent-Type: application/xml; charset=utf-8\r\n", DAV_PROPFIND_BODY,
+                     strlen(DAV_PROPFIND_BODY), &k, &h, &rh, d->step_ms, cert);
+        d->auth = keep;
+        memset(&keep, 0, sizeof keep);
+        free(t);
+        if (rc != 0) goto out;
+        if (h.code == 401 && rh.ch.ok) http_auth_use_digest(&d->auth, &rh.ch);
+        finish(d, k, &h, &rh, 0);
+    }
+    rc = propfind(d, d->root, 0, NULL, it, detail, detail_cap, cert);
+    if (rc == 0 && !it->is_dir) {
+        rc = XE_NOT_DIR;
+        if (detail_cap) snprintf(detail, detail_cap, "the WebDAV root is not a folder");
+    }
+out:
+    free(it);
+    if (rc != 0) {
+        if (detail_cap && !detail[0]) {
+            if (rc == XE_HOST_KEY_UNKNOWN) snprintf(detail, detail_cap, "the server's certificate is not trusted yet");
+            else if (rc == XE_HOST_KEY_CHANGED) snprintf(detail, detail_cap, "the server's certificate changed");
+            else if (rc == XE_TLS) snprintf(detail, detail_cap, "the TLS handshake failed (the PS5 speaks TLS 1.2)");
+            else if (rc == XE_AUTH) snprintf(detail, detail_cap, "the server refused the sign-in");
+            else if (rc == XE_DISCONNECTED)
+                snprintf(detail, detail_cap, "the server closed the connection (check http or https and the port)");
+            else if (rc == XE_NOT_FOUND) snprintf(detail, detail_cap, "the WebDAV folder was not found on the server");
+        }
+        dav_free(d);
+        memset(fs, 0, sizeof *fs);
+        return rc;
+    }
+    return 0;
+}
+
+void davfs_close(xfs_t *fs) {
+    if (!davfs_owns(fs) || !fs->impl) return;
+    dav_free(fs->impl);
+    fs->impl = NULL;
+}
+
+const char *davfs_info(xfs_t *fs, char *buf, size_t cap) {
+    dav_t *d = fs->impl;
+    int scheme;
+    if (!d) {
+        if (cap) buf[0] = '\0';
+        return buf;
+    }
+    pthread_mutex_lock(&d->mu);
+    scheme = d->auth.scheme;
+    pthread_mutex_unlock(&d->mu);
+    snprintf(buf, cap, "WebDAV %s%s", d->https ? "https TLS1.2" : "http",
+             scheme == HTTP_AUTH_DIGEST ? " Digest" : scheme == HTTP_AUTH_BASIC ? " Basic" : "");
+    return buf;
+}

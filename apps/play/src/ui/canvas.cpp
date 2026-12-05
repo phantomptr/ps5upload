@@ -675,6 +675,8 @@ int Canvas::button(Glyph g, int x, int y, int size) noexcept
                         : g == Glyph::l1     ? "L1"
                         : g == Glyph::r1     ? "R1"
                         : g == Glyph::l1r1   ? "L1/R1"
+                        : g == Glyph::l2     ? "L2"
+                        : g == Glyph::r2     ? "R2"
                                              : "D-PAD";
     const int tw = text_width(Font::small, label);
     const int w = tw + size / 2;

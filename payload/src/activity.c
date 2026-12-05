@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "atomic_file.h"
 
 #include "content_db.h"
 
@@ -189,7 +190,7 @@ static int activity_save_due(int dirty, int play_dirty, int64_t since_save) {
 static void save_state(void) {
     char tmp[256];
     snprintf(tmp, sizeof(tmp), "%s.tmp", ACTIVITY_FILE);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return;
 
     fprintf(f, "{");
@@ -774,17 +775,25 @@ static int recently_played_json(char *buf, size_t cap, size_t *written) {
 /* ── play time ───────────────────────────────────────────────────────── */
 
 /*
- * Play time comes out of the system logger's database, where each session
- * is one JSON document in a TEXT column rather than a set of columns. A
- * byte-level scan of the file cannot reassemble those rows, which is why
- * this query used to answer "play time needs sqlite, which this console
- * does not provide". The payload links its own SQLite now, so it can.
+ * The console's own play time per title (#1072). Two sources, both read-only:
  *
- * The console's own numbers, not ours: activity_get_json() reports what
- * this payload has watched since it was started, which is a different and
- * much shorter history.
+ *  1. app.db's playedTimeOnConsole: the system's own running total, one row per title in
+ *     each user's tbl_iconinfo_<userid>. Summed over the users, so a title two people played
+ *     shows the console's total for it.
+ *  2. The system logger's sessions (ApplicationSessionEndBi), one JSON document per finished
+ *     session in a TEXT column. Its totalFgTime is that SESSION's foreground time, not a
+ *     running total: on a 13.60 console one title's rows read 21, 1190, 170 in date order,
+ *     and their sum equals app.db's total for every title the log still covers. This used to
+ *     keep only the newest row, so a game showed the length of its last session (#1072).
+ *     The log is pruned (weeks, not years), so it only fills in titles app.db has no total
+ *     for.
+ *
+ * The console's numbers, not ours: activity_get_json() reports what this payload has watched
+ * since it was started, which is a different and much shorter history. Neither source carries
+ * a name; the app.db title list is joined in for that.
  */
-#define PLAYTIME_MAX_TITLES 128
+#define PLAYTIME_MAX_TITLES 256
+#define PLAYTIME_MAX_SESSIONS 20000
 
 /* Overridable for the host selftest, like the content-database paths. */
 #ifndef ACTIVITY_SL2_DB
@@ -793,24 +802,33 @@ static int recently_played_json(char *buf, size_t cap, size_t *written) {
 #endif
 
 typedef struct {
-    char  *buf;
-    size_t cap;
-    int    n;
-    int    emitted;
-    int    overflow;
-    /* Titles already emitted. The query walks newest-first, so the first
-     * row seen for a title is its most recent session — and the field is
-     * the console's *cumulative* foreground time (totalFgTime), not a
-     * per-session delta, so later rows for the same title are older totals
-     * that must not be added or they would double-count. */
-    char   seen[PLAYTIME_MAX_TITLES][16];
-    int    nseen;
-    /* Installed-title names, so a play-time row can say "Bloodborne"
-     * rather than "CUSA00900". The log document has no name field. */
-    const name_map_t *names;
+    char tid[16];
+    long long console_s;  /* app.db's total over all users; 0 when it keeps none */
+    long long sessions_s; /* the logger's sessions, summed */
+} playtime_title_t;
+
+typedef struct {
+    playtime_title_t *t;
+    int n;
 } playtime_ctx_t;
 
-static int playtime_row(void *ctx_, int ncol, const char *const *vals) {
+static playtime_title_t *playtime_slot(playtime_ctx_t *ctx, const char *tid) {
+    for (int i = 0; i < ctx->n; i++)
+        if (strcmp(ctx->t[i].tid, tid) == 0) return &ctx->t[i];
+    if (ctx->n >= PLAYTIME_MAX_TITLES || strlen(tid) >= sizeof(ctx->t[0].tid)) return NULL;
+    playtime_title_t *e = &ctx->t[ctx->n++];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->tid, sizeof(e->tid), "%s", tid);
+    return e;
+}
+
+/* A value that cannot be real (negative, or over a century) counts as none. */
+#define PLAYTIME_MAX_SECONDS (100LL * 365 * 24 * 3600)
+static long long playtime_sane(long long s) {
+    return (s > 0 && s < PLAYTIME_MAX_SECONDS) ? s : 0;
+}
+
+static int playtime_session_row(void *ctx_, int ncol, const char *const *vals) {
     playtime_ctx_t *ctx = (playtime_ctx_t *)ctx_;
     if (ncol < 1 || !vals[0]) return 0;
     const char *log = vals[0];
@@ -821,7 +839,7 @@ static int playtime_row(void *ctx_, int ncol, const char *const *vals) {
         p += 13;
         while (*p == ' ' || *p == '"') p++;
         size_t tl = 0;
-        while (p[tl] && p[tl] != '"' && tl < sizeof(tid) - 1) {
+        while (tl < sizeof(tid) - 1 && p[tl] && p[tl] != '"') {
             tid[tl] = p[tl];
             tl++;
         }
@@ -829,81 +847,92 @@ static int playtime_row(void *ctx_, int ncol, const char *const *vals) {
     }
     if (!tid[0]) return 0;
 
-    for (int i = 0; i < ctx->nseen; i++)
-        if (strcmp(ctx->seen[i], tid) == 0) return 0; /* older total */
-    if (ctx->nseen < PLAYTIME_MAX_TITLES)
-        snprintf(ctx->seen[ctx->nseen++], sizeof(ctx->seen[0]), "%s", tid);
-
     long long fg_time = 0;
     p = strstr(log, "\"totalFgTime\":");
-    if (p) fg_time = strtoll(p + 14, NULL, 10);
+    if (p) fg_time = playtime_sane(strtoll(p + 14, NULL, 10));
 
-    char esc[32];
-    json_escape(tid, esc, sizeof(esc));
-    int more = snprintf(ctx->buf + ctx->n, ctx->cap - (size_t)ctx->n,
-                        "%s{\"title_id\":\"%s\",\"total_seconds\":%lld",
-                        ctx->emitted ? "," : "", esc, fg_time);
-    /* A row goes in whole or not at all (as in activity_get_json): `mark` takes back its first
-     * half when the rest does not fit. */
-    const int mark = ctx->n;
-    if (more < 0 || (size_t)(ctx->n + more) + 32 >= ctx->cap) {
-        ctx->overflow = 1;
-        return 1; /* stop */
-    }
-    ctx->n += more;
-
-    int nm = append_name_field(ctx->buf + ctx->n, ctx->cap - (size_t)ctx->n,
-                               name_map_find(ctx->names, tid));
-    if (nm < 0 || (size_t)(ctx->n + nm) + 32 >= ctx->cap) {
-        ctx->n = mark;
-        ctx->overflow = 1;
-        return 1;
-    }
-    ctx->n += nm;
-
-    int close = snprintf(ctx->buf + ctx->n, ctx->cap - (size_t)ctx->n, "}");
-    if (close < 0 || (size_t)(ctx->n + close) + 32 >= ctx->cap) {
-        ctx->n = mark;
-        ctx->overflow = 1;
-        return 1;
-    }
-    ctx->n += close;
-    ctx->emitted++;
+    /* Listed even with no time, as before: a title the log names is one the console ran. */
+    playtime_title_t *e = playtime_slot(ctx, tid);
+    if (e) e->sessions_s = playtime_sane(e->sessions_s + fg_time);
     return 0;
 }
 
+static int playtime_console_row(void *ctx_, const char *tid, long long seconds) {
+    playtime_ctx_t *ctx = (playtime_ctx_t *)ctx_;
+    playtime_title_t *e = playtime_slot(ctx, tid);
+    if (e) e->console_s = playtime_sane(e->console_s + playtime_sane(seconds));
+    return 0;
+}
+
+/* The total to show: the console's own when it keeps one, the logged sessions otherwise. */
+static long long playtime_total(const playtime_title_t *e) {
+    return e->console_s > 0 ? e->console_s : e->sessions_s;
+}
+
 static int play_time_json(char *buf, size_t cap, size_t *written) {
+    playtime_ctx_t ctx;
+    ctx.n = 0;
+    ctx.t = calloc(PLAYTIME_MAX_TITLES, sizeof(*ctx.t));
+    if (!ctx.t) return -1;
+
+    /* Newest session first, so the list reads most recently played first. */
+    int sessions = content_db_select_text(
+        ACTIVITY_SL2_DB,
+        "SELECT log FROM tbl_log WHERE event_id = "
+        "'ApplicationSessionEndBi' ORDER BY rowid DESC",
+        PLAYTIME_MAX_SESSIONS, &ctx, playtime_session_row);
+    int console_rows = content_db_console_play_time(&ctx, playtime_console_row);
+
+    if (sessions < 0 && console_rows < 0) {
+        free(ctx.t);
+        return db_query_err(buf, cap, written,
+                            "cannot read the system logger database");
+    }
+
     name_map_t names;
     name_map_load(&names);
 
-    playtime_ctx_t ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.buf = buf;
-    ctx.cap = cap;
-    ctx.names = &names;
-    ctx.n = snprintf(buf, cap, "{\"rows\":[");
-    if (ctx.n < 0 || (size_t)ctx.n >= cap) {
+    int n = snprintf(buf, cap, "{\"rows\":[");
+    if (n < 0 || (size_t)n >= cap) {
         name_map_free(&names);
+        free(ctx.t);
         return -1;
     }
-
-    int rows = content_db_select_text(
-        ACTIVITY_SL2_DB,
-        "SELECT log FROM tbl_log WHERE event_id = "
-        "'ApplicationSessionEndBi' ORDER BY rowid DESC LIMIT 200",
-        200, &ctx, playtime_row);
-
+    int emitted = 0;
+    for (int i = 0; i < ctx.n; i++) {
+        const playtime_title_t *e = &ctx.t[i];
+        char esc[32];
+        json_escape(e->tid, esc, sizeof(esc));
+        /* A row goes in whole or not at all (as in activity_get_json): `mark` takes back its
+         * first half when the rest does not fit. */
+        const int mark = n;
+        int more = snprintf(buf + n, cap - (size_t)n,
+                            "%s{\"title_id\":\"%s\",\"total_seconds\":%lld",
+                            emitted ? "," : "", esc, playtime_total(e));
+        if (more < 0 || (size_t)(n + more) + 32 >= cap) break;
+        n += more;
+        int nm = append_name_field(buf + n, cap - (size_t)n, name_map_find(&names, e->tid));
+        if (nm < 0 || (size_t)(n + nm) + 32 >= cap) {
+            n = mark;
+            break;
+        }
+        n += nm;
+        int close = snprintf(buf + n, cap - (size_t)n, "}");
+        if (close < 0 || (size_t)(n + close) + 32 >= cap) {
+            n = mark;
+            break;
+        }
+        n += close;
+        emitted++;
+    }
     name_map_free(&names);
+    free(ctx.t);
 
-    if (rows < 0)
-        return db_query_err(buf, cap, written,
-                            "cannot read the system logger database");
-
-    int end = snprintf(buf + ctx.n, cap - (size_t)ctx.n,
-                       "],\"source\":\"sl2_log\"}");
-    if (end < 0 || (size_t)(ctx.n + end) >= cap) return -1;
-    ctx.n += end;
-    if (written) *written = (size_t)ctx.n;
+    int end = snprintf(buf + n, cap - (size_t)n, "],\"source\":\"%s\"}",
+                       console_rows >= 0 ? "app_db" : "sl2_log");
+    if (end < 0 || (size_t)(n + end) >= cap) return -1;
+    n += end;
+    if (written) *written = (size_t)n;
     return 0;
 }
 

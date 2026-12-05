@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { ExternalLink, KeyRound, LogIn, Undo2 } from "lucide-react";
+import { Check, Circle, ExternalLink, FileUp, KeyRound, LogIn, Undo2 } from "lucide-react";
 
 import {
   klogChunk,
@@ -26,10 +26,19 @@ import {
   NP_FAKE_SIGNIN_PAGE,
   npBackupTarget,
   npSignInReadiness,
+  npStateReader,
   npUndo,
 } from "./npSignIn";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { clearSignInMark, keepSignInMark, npSignedIn, signInFacts } from "./signInMark";
+import {
+  fetchNpFakeSignin,
+  npBuildHere,
+  npFetchErrorText,
+  signInCopy,
+  type NpBuild,
+  type SignInCopy,
+} from "./npFetch";
 import { crashWords, newPayloadCrash } from "./payloadCrash";
 import { npSignInConfirmMessage } from "./accountInfoWarning";
 
@@ -42,11 +51,11 @@ const KLOG_READ_BYTES = 64 * 1024;
 
 /** "Sign in to PlayStation Network (offline)": earthonion's np-fake-signin, run from here.
  *
- *  The app does not carry its own copy (the project ships no license that would allow it), and
- *  it doesn't download payloads: the user gets the PS5 build from the project page and picks the
- *  file (a copy an older version of the app saved in its library is used when there is one). It
- *  is sent after checking the one thing the payload checks itself, an activated account for the
- *  signed-in user. */
+ *  The app does not carry its own copy (the project ships no license that would allow it). Sign in
+ *  gets the newest PS5 build from the project's releases on the press, as one of the user's own
+ *  payload sources (npFetch.ts), and shows its version; "Use a file instead…" sends a file the user
+ *  picks. It is sent after checking the one thing the payload checks itself, an activated account
+ *  for the signed-in user. */
 export function NpSignInSection({
   addr,
   info,
@@ -82,27 +91,31 @@ export function NpSignInSection({
         "{user} is account {slot}, not this PS5's first account. The sign-in tool also writes its settings onto account 1 ({first}), and on a PS5 where this was tried, {user} was gone after the restart. Safer: play as the PS5's first user and set that one up instead. A copy of both accounts' settings is kept first, so Undo sign-in puts them back.",
       )
     : null;
-  // The library's copy, else one the user picks.
-  const { copy, choose } = usePayloadCopy(NP_FAKE_SIGNIN_ID, {
+  // "Use a file instead…": a file the user picks (the PS5 build they downloaded themselves).
+  const { choose } = usePayloadCopy(NP_FAKE_SIGNIN_ID, {
     title: tr("profile.np.pick_title", undefined, "Choose the np-fake-signin file"),
     filters: [
       { name: "Payload", extensions: ["elf", "bin"] },
       { name: "All files", extensions: ["*"] },
     ],
   });
+  // The copy of np-fake-signin already on this computer, for its version (read with no network).
+  const [build, setBuild] = useState<NpBuild | null>(null);
+  useEffect(() => {
+    let live = true;
+    void npBuildHere().then((b) => live && setBuild(b));
+    return () => {
+      live = false;
+    };
+  }, []);
   const [npState, setNpState] = useState<NpState | null>(null);
-  const refreshNpState = useCallback(async () => {
-    if (!target) {
-      setNpState(null);
-      return;
-    }
-    try {
-      setNpState(await profileNpState(target.slot, target.uid, addr));
-    } catch {
-      // An older helper has no such method: nothing to offer, the sign-in section still works.
-      setNpState(null);
-    }
-  }, [addr, target?.slot, target?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the newest read is shown: a slow answer for the console or user shown before must not
+  // overwrite the one now in front (switching quickly, or the read-back after a sign-in).
+  const npReader = useMemo(() => npStateReader(profileNpState, setNpState), []);
+  const refreshNpState = useCallback(
+    () => npReader.refresh(target ? { slot: target.slot, uid: target.uid } : null, addr),
+    [npReader, addr, target?.slot, target?.uid], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   useEffect(() => {
     void refreshNpState();
   }, [refreshNpState]);
@@ -168,27 +181,54 @@ export function NpSignInSection({
   /** The console's kernel log since it was last read ("" when it can't be read). */
   const readKlog = () => klogChunk(addr, KLOG_READ_BYTES).catch(() => "");
 
-  /** The np-fake-signin file to send: the copy shown, else one the user picks (null: cancelled). */
-  async function signInFile(): Promise<string | null> {
-    return (copy ?? (await choose()))?.path ?? null;
-  }
-
-  async function signIn() {
+  /** `project`: the newest PS5 build from np-fake-signin's project (the default). `file`: a file
+   *  the user picks. */
+  async function signIn(from: "project" | "file") {
     if (readiness.kind !== "ready") return;
     setError(null);
-    let file: string | null;
-    try {
-      file = await signInFile();
-    } catch (e) {
-      setError(humanizeCaught(e));
-      return;
+    setDone(null);
+    let picked: SignInCopy | null;
+    if (from === "project") {
+      setBusy(tr("profile.np.getting", undefined, "Getting np-fake-signin from its project page…"));
     }
-    if (!file) return;
+    try {
+      picked = await signInCopy(from, {
+        fetch: fetchNpFakeSignin,
+        pick: async () => (await choose())?.path ?? null,
+      });
+    } catch (e) {
+      setError(from === "project" ? npFetchErrorText(tr, e) : humanizeCaught(e));
+      return;
+    } finally {
+      setBusy(null);
+    }
+    if (!picked) return;
+    const file = picked.path;
+    const sent = picked.build;
+    if (sent) setBuild(sent);
+    const buildLine = sent
+      ? [
+          tr(
+            "profile.np.confirm_build",
+            { version: sent.tag || "?", sha: sent.sha256.slice(0, 16) },
+            "Sends np-fake-signin {version} (PS5 build, SHA-256 {sha}…), from its project page.",
+          ),
+          sent.stale
+            ? tr(
+                "profile.np.stale",
+                undefined,
+                "Its project page could not be reached just now, so the copy already on this computer is sent.",
+              )
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : null;
     const ok = await confirm({
       title: tr("profile.np.confirm_title", undefined, "Sign this account in?"),
       // #971: the sign-in writes the account's PSN settings, which is changing account
       // information, so the region-lock language warning goes here too.
-      message: npSignInConfirmMessage(tr, { user: readiness.username, slotWarn }),
+      message: npSignInConfirmMessage(tr, { user: readiness.username, slotWarn, build: buildLine }),
       confirmLabel: tr("profile.np.sign_in", undefined, "Sign in"),
     });
     if (!ok) return;
@@ -232,11 +272,13 @@ export function NpSignInSection({
       // check failed, or this firmware) must not look like a sign-in done (#990). The kernel log
       // is read on every try: it is a small ring that other lines push the crash out of.
       let klogAfter = "";
+      const readToken = npReader.begin();
       const after = await readBackSignIn(target.slot, target.uid, async () => {
         klogAfter += await readKlog();
       });
       const facts = signInFacts(after, before);
-      setNpState(after);
+      // Not when another console or user was chosen meanwhile: theirs is shown now.
+      npReader.applyIfCurrent(readToken, after);
       if (after && !npSignedIn(after)) {
         const crash = newPayloadCrash(klogBefore, klogAfter);
         if (crash) {
@@ -263,12 +305,14 @@ export function NpSignInSection({
         onChanged?.();
         return;
       }
-      log.info("np-signin", `ran for slot ${target.slot}: ${facts}`);
+      log.info("np-signin", `ran for slot ${target.slot} (${sent ? `np-fake-signin ${sent.tag}` : "a picked file"}): ${facts}`);
       keepSignInMark(hostOf(addr), {
         uid: target.uid,
         slot: target.slot,
         name: target.username,
         bootSec: before?.boot_time_sec && before.boot_time_sec > 0 ? before.boot_time_sec : null,
+        version: sent ? sent.tag : null,
+        from,
       });
       setDone(
         after
@@ -309,33 +353,41 @@ export function NpSignInSection({
       </div>
       <p className="mb-3 text-xs text-[var(--color-muted)]">
         {tr(
-          "profile.np.body_file",
+          "profile.np.body_get",
           undefined,
-          "Makes the PS5 treat the signed-in account as signed in to PlayStation Network, without contacting Sony. Some console features only open for a signed-in account, Remote Play among them. It uses np-fake-signin by earthonion. ps5upload doesn't download it: get the PS5 build from its project page, then press Sign in and choose the file.",
+          "Makes the PS5 treat the signed-in account as signed in to PlayStation Network, without contacting Sony. The PS5 only offers Remote Play to a signed-in account. It uses np-fake-signin by earthonion: Sign in gets its newest PS5 build from the project page, shows the version and sends it. The copy is kept under Payloads › Your payload sources.",
         )}
       </p>
-      <ol className="mb-3 list-decimal space-y-1 ps-5 text-xs text-[var(--color-muted)]">
-        <li>
+      {/* The order np-fake-signin needs (its README): an activated account for the user in front,
+          the run, then a restart. The first ones tick from what the console says. */}
+      <ol className="mb-3 space-y-1 text-xs text-[var(--color-muted)]" data-testid="profile-np-checklist">
+        <CheckItem n={1} ok={readiness.kind !== "loading" && readiness.kind !== "no_user"}>
+          {tr("profile.np.list_user", undefined, "A user is signed in on the PS5: the one you will play as.")}
+        </CheckItem>
+        <CheckItem n={2} ok={readiness.kind === "ready"}>
           {tr(
-            "profile.np.step_activate",
+            "profile.np.list_account",
             undefined,
-            "The account needs an account id. A PSN-linked account has one; otherwise activate it under Accounts above (offline activation).",
+            "Its account has an account ID and the same name as the user (offline activation under Accounts).",
           )}
-        </li>
-        <li>
+        </CheckItem>
+        <CheckItem n={3} ok={npSignedIn(npState)}>
+          {tr("profile.np.list_run", undefined, "Press Sign in. np-fake-signin runs once on the PS5 and exits.")}
+        </CheckItem>
+        <CheckItem n={4} ok={false}>
           {tr(
-            "profile.np.step_run",
+            "profile.np.list_restart",
             undefined,
-            "Press Sign in with that user signed in on the PS5. It runs once and exits.",
+            "Restart the PS5 (a full restart, not rest mode), run your jailbreak, then send the helper again.",
           )}
-        </li>
-        <li>
+        </CheckItem>
+        <CheckItem n={5} ok={false}>
           {tr(
-            "profile.np.step_restart_v2",
+            "profile.np.list_check",
             undefined,
-            "Restart the PS5. To undo it later, press Undo sign-in here and restart again.",
+            "Play › Set up then checks by itself that the PS5 shows the account as signed in, and says what to fix if not.",
           )}
-        </li>
+        </CheckItem>
       </ol>
 
       <div
@@ -410,39 +462,43 @@ export function NpSignInSection({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {desktop ? (
+        {/* The project's build comes through the engine, so the web UI signs in too. */}
+        <Button
+          size="sm"
+          variant="primary"
+          leftIcon={<LogIn size={14} />}
+          loading={!!busy}
+          disabled={readiness.kind !== "ready" || !!busy}
+          onClick={() => void signIn("project")}
+          data-testid="profile-np-sign-in"
+        >
+          {busy ?? tr("profile.np.sign_in", undefined, "Sign in")}
+        </Button>
+        {desktop && (
           <Button
             size="sm"
-            variant="primary"
-            leftIcon={<LogIn size={14} />}
-            loading={!!busy}
+            variant="ghost"
+            leftIcon={<FileUp size={14} />}
             disabled={readiness.kind !== "ready" || !!busy}
-            onClick={() => void signIn()}
+            onClick={() => void signIn("file")}
+            data-testid="profile-np-use-file"
           >
-            {busy ?? tr("profile.np.sign_in", undefined, "Sign in")}
-          </Button>
-        ) : null}
-        {desktop && (
-          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void choose().catch(() => null)}>
-            {tr("first_run_choose_file", undefined, "Choose file…")}
+            {tr("profile.np.use_file", undefined, "Use a file instead…")}
           </Button>
         )}
-        {desktop && copy && (
-          <span className="text-xs text-[var(--color-muted)]" data-testid="profile-np-copy">
-            {copy.picked
-              ? tr("payload_copy_picked", { name: copy.label }, "Sends {name}")
-              : tr("payload_copy_saved", { name: copy.label }, "Sends the saved copy: {name}")}
-          </span>
-        )}
-        {desktop ? null : (
-          <p className="text-xs text-[var(--color-muted)]">
-            {tr(
-              "profile.np.browser_file",
-              undefined,
-              "Signing in needs the desktop app, which sends np-fake-signin to the PS5.",
-            )}
-          </p>
-        )}
+        <span className="text-xs text-[var(--color-muted)]" data-testid="profile-np-build">
+          {build?.tag
+            ? tr(
+                "profile.np.build_here",
+                { version: build.tag },
+                "Sends np-fake-signin {version} (PS5 build), or a newer one if the project has it.",
+              )
+            : tr(
+                "profile.np.build_none",
+                undefined,
+                "Sign in gets the newest PS5 build of np-fake-signin from its project page.",
+              )}
+        </span>
         {/* Engine-only, so the web UI offers it too. */}
         {undo === "restore" && (
           <Button
@@ -483,5 +539,20 @@ export function NpSignInSection({
         )}
       </div>
     </Card>
+  );
+}
+
+/** One line of the sign-in checklist: ticked when the console shows it done. */
+function CheckItem({ n, ok, children }: { n: number; ok: boolean; children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-2" data-done={ok ? "1" : "0"}>
+      <span className="mt-0.5 shrink-0" aria-hidden>
+        {ok ? <Check size={12} className="text-[var(--color-good)]" /> : <Circle size={12} />}
+      </span>
+      <span>
+        <span className="sr-only">{n}. </span>
+        {children}
+      </span>
+    </li>
   );
 }

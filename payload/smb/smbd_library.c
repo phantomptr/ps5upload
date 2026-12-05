@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,9 +45,16 @@ typedef struct {
     unsigned nitems;
     unsigned entries;
     unsigned deep;     /* folders passed over for being below depth_max */
-    unsigned pkg_bad;  /* .pkg files left out: their header did not read */
+    unsigned pkg_bad;  /* .pkg files left out: they did not open, or their header did not read */
+    unsigned dir_bad;  /* folders passed over: they could not be listed (no access, gone, a bad name) */
+    unsigned odd;      /* entries neither a file nor a folder (a link the server would not resolve) */
     time_t deadline;
     uint64_t icon_bytes;
+    uint64_t addon_icon_bytes; /* the part of icon_bytes add-on packages took (LIB_ICON_ADDON_SHARE) */
+    unsigned icon_skipped;     /* covers not kept: over the budget or too big */
+    unsigned root_base;        /* `entries` when the current root's walk began */
+    int root_full;             /* the current root used its own entries_max; the next root still runs */
+    const char *partial;       /* a root or one folder was not read whole; the walk went on */
     const char *stopped; /* why the walk ended early, or NULL */
     int fail;            /* a negative xerr_t: the walk was abandoned (the source went away), no result */
     cent_t *cache;       /* the last result's images (load_cache), ncache of them */
@@ -68,17 +76,20 @@ static int is_upper(char c) { return c >= 'A' && c <= 'Z'; }
 static int is_digit(char c) { return c >= '0' && c <= '9'; }
 static int is_alnum(char c) { return is_upper(c) || is_digit(c) || (c >= 'a' && c <= 'z'); }
 
+/* docs/library-rules.md: four letters (any case) and five digits with no letter or digit right
+ * before or after ("_" and "-" part words, as in a content id), upper-cased; the PC app's
+ * collection::game_id_in. */
 int lib_title_id_in(const char *name, char out[10]) {
     size_t n = strlen(name), i, k;
     for (i = 0; i + 9 <= n; i++) {
         if (i > 0 && is_alnum(name[i - 1])) continue;
-        for (k = 0; k < 4 && is_upper(name[i + k]); k++) {
+        for (k = 0; k < 4 && (is_upper(name[i + k]) || (name[i + k] >= 'a' && name[i + k] <= 'z')); k++) {
         }
         if (k < 4) continue;
         for (; k < 9 && is_digit(name[i + k]); k++) {
         }
-        if (k < 9 || (i + 9 < n && is_digit(name[i + 9]))) continue;
-        memcpy(out, name + i, 9);
+        if (k < 9 || (i + 9 < n && is_alnum(name[i + 9]))) continue;
+        for (k = 0; k < 9; k++) out[k] = (char)(name[i + k] >= 'a' && name[i + k] <= 'z' ? name[i + k] - 32 : name[i + k]);
         out[9] = '\0';
         return 1;
     }
@@ -102,6 +113,64 @@ static int is_image(const char *name) {
            ends_with_ci(name, ".ffpfsc");
 }
 
+/* An archive a game may be packed in (R4: browse, copy and extract from the Library): a .zip, a .7z or a
+ * .rar, and of a set split in volumes its first one only (name.part1.rar / name.part01.rar, name.7z.001,
+ * name.zip.001); the other volumes (.partN.rar, .r00, .z01, .7z.002...) are not listed. */
+int smbd_lib_is_archive(const char *name) {
+    size_t n = strlen(name);
+    const char *dot;
+    if (ends_with_ci(name, ".7z.001") || ends_with_ci(name, ".zip.001")) return 1;
+    if (ends_with_ci(name, ".zip") || ends_with_ci(name, ".7z")) return 1;
+    if (!ends_with_ci(name, ".rar")) return 0;
+    /* name.partN.rar: only the first */
+    if (n < 4) return 0;
+    dot = name + n - 4;
+    {
+        const char *p = dot;
+        while (p > name && p[-1] >= '0' && p[-1] <= '9') p--;
+        if (p < dot && p - name >= 5 && !strncasecmp(p - 5, ".part", 5)) {
+            while (p < dot && *p == '0') p++;
+            return dot - p == 1 && *p == '1';
+        }
+    }
+    return 1;
+}
+
+/* 1 when `name` is a later volume of the split archive whose first volume is `lead` in the same
+ * folder: lead "x.7z.001" / "x.zip.001" takes "x.7z.NNN"; "x.part1.rar" takes "x.partN.rar"; "x.rar"
+ * takes "x.r00".."x.z99". Case is not looked at. */
+static int volume_of(const char *lead, const char *name) {
+    size_t ll = strlen(lead), nl = strlen(name), stem, i;
+    if (!strcasecmp(lead, name)) return 0;
+    if (ends_with_ci(lead, ".001")) {
+        stem = ll - 3;
+        if (nl != ll || strncasecmp(lead, name, stem) != 0) return 0;
+        for (i = stem; i < nl; i++)
+            if (!is_digit(name[i])) return 0;
+        return 1;
+    }
+    if (!ends_with_ci(lead, ".rar")) return 0;
+    stem = ll - 4;
+    {
+        /* "x.part01.rar": the stem is "x.part" */
+        size_t p = stem;
+        while (p > 0 && is_digit(lead[p - 1])) p--;
+        if (p < stem && p >= 5 && !strncasecmp(lead + p - 5, ".part", 5)) {
+            if (nl <= p + 4 || strncasecmp(lead, name, p) != 0 || !ends_with_ci(name, ".rar")) return 0;
+            for (i = p; i < nl - 4; i++)
+                if (!is_digit(name[i])) return 0;
+            return 1;
+        }
+    }
+    /* "x.rar" and "x.r00", "x.s01", ... */
+    if (nl != stem + 4 || strncasecmp(lead, name, stem + 1) != 0) return 0;
+    {
+        char c = name[stem + 1];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        return c >= 'r' && c <= 'z' && is_digit(name[stem + 2]) && is_digit(name[stem + 3]);
+    }
+}
+
 /* Folders a NAS, Windows or macOS keeps for itself. */
 static int skip_folder(const char *name) {
     static const char *const k[] = { "$RECYCLE.BIN", "System Volume Information", "@eaDir", "#recycle", "#snapshot",
@@ -113,12 +182,30 @@ static int skip_folder(const char *name) {
     return 0;
 }
 
+/* An archive's size: its own, and for the first volume of a split set every volume's beside it
+ * (docs/library-rules.md: a set is one archive, as large as all its volumes). */
+static uint64_t archive_size(const lent_t *v, size_t n, size_t at) {
+    uint64_t sum = v[at].size;
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (i != at && v[i].kind == XK_FILE && volume_of(v[at].name, v[i].name)) sum += v[i].size;
+    return sum;
+}
+
+/* The most one item adds to the result: its path and name, escaped, and its other fields. */
+#define LIB_ITEM_ROOM (16u * 1024u)
+
 static int over(scan_t *s) {
-    if (s->stopped || s->fail) return 1;
+    if (s->stopped || s->fail || s->root_full) return 1;
     if (s->pr->cancel) return 1;
     if (time(NULL) > s->deadline) s->stopped = "time";
-    else if (s->entries >= s->lim.entries_max) s->stopped = "entries";
+    /* #1096: entries are counted per root, so a busy /data never leaves the PS5's other drives
+     * unscanned; a root that runs out is left part read and the next root still runs */
+    else if (s->entries - s->root_base >= s->lim.entries_max) return s->root_full = 1;
     else if (s->nitems >= s->lim.items_max) s->stopped = "items";
+    /* #1096: a full result failed the whole scan (nothing written); it ends the walk instead, with
+     * room left for one more item of the longest kind */
+    else if (s->items.len + LIB_ITEM_ROOM > LIB_RESULT_MAX) s->stopped = "items";
     return s->stopped != NULL;
 }
 
@@ -226,8 +313,11 @@ static void keep_icon(scan_t *s, const uint8_t *png, size_t n, char *name, size_
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
     char path[SMBP_PATH_MAX];
     name[0] = '\0';
-    if (n < 8 || n > LIB_ICON_MAX || memcmp(png, sig, 8) != 0) return;
-    if (s->icon_bytes + n > s->lim.icon_budget) return;
+    if (n < 8 || memcmp(png, sig, 8) != 0) return;
+    if (n > LIB_ICON_MAX || s->icon_bytes + n > s->lim.icon_budget) {
+        s->icon_skipped++;
+        return;
+    }
     snprintf(name, cap, "%s-%s-%u.png", s->source, s->stamp, s->nitems);
     if (snprintf(path, sizeof path, "%s/icons/%s", s->out_dir, name) >= (int)sizeof path || write_file(path, png, n) != 0) {
         name[0] = '\0';
@@ -281,6 +371,9 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     r.err = 0;
     if ((rc = s->fs->ops->open_read(s->fs, path, &r.fh)) != 0) {
         note_lost(s, rc);
+        /* #1096: a package the share lists but will not open (no access, held by another program)
+         * was left out without a word; the log now says which and why. */
+        if (!s->fail && s->pkg_bad++ < 20) smbd_log("library: %s: not listed (open: %s)", path, smbp_err_token(rc));
         free(p);
         return;
     }
@@ -289,18 +382,37 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
     if (s->fail) {
         s->fs->ops->close(s->fs, r.fh); /* the source is gone: nothing is said about this file */
     } else if (why == NULL) {
-        if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
+        /* #1096: one game's 246 add-on packs, each with its own cover, used the whole budget and
+         * the games after them had none; add-ons get a share of it, the rest stays for games */
+        int addon = strcmp(pkg_info_kind(p), "dlc") == 0;
+        uint64_t addon_cap = s->lim.icon_budget / LIB_ICON_ADDON_SHARE;
+        if (p->icon_len && addon && s->addon_icon_bytes + p->icon_len > addon_cap) {
+            s->icon_skipped++;
+        } else if (p->icon_len && p->icon_len <= LIB_ICON_MAX && s->icon_bytes + p->icon_len <= s->lim.icon_budget) {
             uint8_t *png = malloc(p->icon_len);
             if (png && rd_exact(&r, p->icon_off, png, p->icon_len) == 0) keep_icon(s, png, p->icon_len, icon, sizeof icon);
+            if (addon && icon[0]) s->addon_icon_bytes += p->icon_len;
             free(png);
+        } else if (p->icon_len) {
+            s->icon_skipped++;
         }
         note_lost(s, r.err); /* gone while the cover was read: the scan ends at the next look */
         s->fs->ops->close(s->fs, r.fh);
         put_item(s, "pkg", path, name, p, size, icon, 0, NULL, 0);
     } else {
+        /* #1096: an unknown start is logged by its first bytes, so a report shows what the file is */
+        uint8_t head[8];
+        char hex[sizeof head * 2 + 1] = "";
+        if (s->pkg_bad < 20 && strcmp(why, "pkg_not_pkg") == 0 && size >= sizeof head && rd_exact(&r, 0, head, sizeof head) == 0) {
+            size_t k;
+            for (k = 0; k < sizeof head; k++) snprintf(hex + k * 2, 3, "%02x", head[k]);
+        }
         s->fs->ops->close(s->fs, r.fh); /* not a package (a split part, something else named .pkg) */
         /* said in the log (the first few: a folder of split parts is not worth a line each) */
-        if (s->pkg_bad++ < 20) smbd_log("library: %s: not listed (%s)", path, why);
+        if (s->pkg_bad++ < 20) {
+            if (hex[0]) smbd_log("library: %s: not listed (%s, starts %s)", path, why, hex);
+            else smbd_log("library: %s: not listed (%s, %llu bytes)", path, why, (unsigned long long)size);
+        }
     }
     free(p);
 }
@@ -473,6 +585,14 @@ static int from_cache(scan_t *s, const cent_t *c, pkg_info_t *p, char *icon, siz
 /* A disk image: named by its own sce_sys/param.json (smbd_image.h), from the last scan while its
  * size and mtime have not changed; one that cannot be read keeps the title id in its file name,
  * and says why ("meta") here and in the daemon's log. */
+/* An archive: listed by its name and size (what is inside is read when it is opened). */
+static void add_archive(scan_t *s, const char *path, const char *name, uint64_t size) {
+    pkg_info_t *p = calloc(1, sizeof *p);
+    if (!p) return;
+    put_item(s, "archive", path, name, p, size, "", 0, NULL, 0);
+    free(p);
+}
+
 static void add_image(scan_t *s, const char *path, const char *name, uint64_t size, uint64_t mtime) {
     pkg_info_t *p = calloc(1, sizeof *p);
     char icon[96] = "", meta[32] = "read";
@@ -541,6 +661,13 @@ static int try_dump(scan_t *s, const char *path, int backport) {
     pkg_info_from_meta(meta, n, is_json, p);
     free(meta);
     meta = NULL;
+    /* #1096: a dump whose param file named no title id (an extractor's "app/CUSA16746") still is
+     * that game by its folder's name, as an image is by its file name: without it, it was a card
+     * of its own beside the same game's packages instead of one game with them. */
+    if (!p->title_id[0] && path[0] && lib_title_id_in(smbp_base(path), p->title_id) && !p->platform[0]) {
+        if (strncmp(p->title_id, "PPSA", 4) == 0) memcpy(p->platform, "ps5", 4);
+        else if (strncmp(p->title_id, "CUSA", 4) == 0) memcpy(p->platform, "ps4", 4);
+    }
     {
         char icon[96] = "";
         size_t il = 0;
@@ -585,11 +712,14 @@ static int read_dir(scan_t *s, const char *path, lent_t **out, size_t *count) {
     while ((rc = s->fs->ops->readdir(s->fs, d, name, SMBP_NAME_MAX, &st)) > 0 || rc == XE_BAD_NAME) {
         if (rc == XE_BAD_NAME) continue; /* a name too long to hold is no game folder the scan can use */
         if (n >= LIB_DIR_ENTRIES_MAX) {
-            /* One folder holds more than a scan reads: the result is partial, and says so. */
-            if (!s->stopped) s->stopped = "entries";
+            /* One folder holds more than a scan reads: the result is partial, and says so. The
+             * walk goes on (#1096: a folder of tens of thousands of files ended the whole scan). */
+            if (!s->partial) s->partial = "entries";
+            smbd_log("library: %s: over %u entries; the rest of this folder is not looked into", path,
+                     (unsigned)LIB_DIR_ENTRIES_MAX);
             break;
         }
-        if (s->entries >= s->lim.entries_max || s->pr->cancel) break;
+        if (s->entries - s->root_base >= s->lim.entries_max || s->pr->cancel) break;
         s->entries++;
         s->pr->files_done = s->entries;
         if (n == cap) {
@@ -639,6 +769,9 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         if (rc == XE_DISCONNECTED || rc == XE_TIMEOUT || rc == XE_IO || rc == XE_AUTH || rc == XE_NOMEM ||
             rc == XE_UNREACHABLE || (depth == 0 && (rc == XE_ACCESS || rc == XE_NOT_FOUND)))
             s->fail = rc;
+        /* #1096: said in the log, so a game folder the share will not list is not just missing */
+        else if (s->dir_bad++ < 20)
+            smbd_log("library: %s: not looked into (%s)", path, smbp_err_token(rc));
         return;
     }
     for (i = 0; i < n; i++)
@@ -660,6 +793,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
             if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
         }
         free(full);
         free_ents(v, n);
@@ -680,6 +814,10 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         } else if (e->kind == XK_FILE) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
+            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
+        } else if (s->odd++ < 20) {
+            /* a link the server reports as one instead of resolving it: not followed */
+            smbd_log("library: %s: not looked into (a link or special file)", full);
         }
     }
     free(full);
@@ -756,7 +894,17 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
             memcpy(root, at, l);
             root[l] = '\0';
             /* "" is a share's top; a console root must be there and be a folder */
-            if (!root[0] || (fs->ops->stat(fs, root, &st) == 0 && st.kind == XK_DIR)) walk(s, root, 0);
+            if (!root[0] || (fs->ops->stat(fs, root, &st) == 0 && st.kind == XK_DIR)) {
+                s->root_base = s->entries;
+                walk(s, root, 0);
+                if (s->root_full) {
+                    s->root_full = 0;
+                    if (!s->partial) s->partial = "entries";
+                    smbd_log("library: %s: %s: stopped at its limit (entries): %u entries; its later folders not looked into",
+                             source, root[0] ? root : "/", s->entries - s->root_base);
+                }
+                s->root_base = s->entries; /* the next root starts with its own budget */
+            }
         }
         at += l;
         if (*at != '\n' || at[1] == '\0' || over(s)) break;
@@ -768,6 +916,16 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     if (s->deep && !s->stopped) s->stopped = "depth";
     if (s->deep || s->pkg_bad)
         smbd_log("library: %s: %u folders too deep, %u packages not read", source, s->deep, s->pkg_bad);
+    /* #1096: a walk ended by a limit said nothing, so the games after it were just missing */
+    if (s->stopped && strcmp(s->stopped, "depth") != 0)
+        smbd_log("library: %s: stopped at its limit (%s): %u items, %u entries; later folders not looked into", source,
+                 s->stopped, s->nitems, s->entries);
+    if (s->dir_bad || s->odd)
+        smbd_log("library: %s: %u folders could not be listed, %u links or special files passed over", source, s->dir_bad,
+                 s->odd);
+    if (s->icon_skipped) smbd_log("library: %s: %u covers not kept (over the scan's budget or too big)", source, s->icon_skipped);
+    /* part of a root or a folder was not read: the result says it is not whole */
+    if (!s->stopped && s->partial) s->stopped = s->partial;
     if (s->img_read + s->img_cached + s->img_unread)
         smbd_log("library: %s: %u images, %u read, %u from the last scan, %u not read", source,
                  s->img_read + s->img_cached + s->img_unread, s->img_read, s->img_cached, s->img_unread);

@@ -37,7 +37,8 @@ async function serveRooms(page: Page, answer: { status: number; body?: unknown }
   );
   let asks = 0;
   await page.route(`${HUB}/**`, (route) => {
-    asks++;
+    // The list asks only: the page's rooms-server status pill asks /rooms/status on its own.
+    if (new URL(route.request().url()).pathname !== "/rooms/status") asks++;
     return route.fulfill({
       status: answer.status,
       headers: { "content-type": "application/json", "access-control-allow-origin": SITE, "cache-control": "no-store" },

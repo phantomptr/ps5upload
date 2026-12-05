@@ -16,8 +16,8 @@ import { DriveList } from "./DriveList";
 import { busyText, filesErrorText, FilesView, type FilesViewProps } from "./Files";
 import { PathBar } from "./PathBar";
 import { PathPicker } from "./PathPicker";
-import { fieldsOf, fieldsProblem, ShareDialog, shareErrorText } from "./ShareDialog";
-import type { SmbShare } from "./smb";
+import { fieldsOf, fieldsProblem, HostKeyPanel, keyFileProblem, saveBody, ShareDialog, shareErrorText, submitShare } from "./ShareDialog";
+import type { ShareProto, SmbShare } from "./smb";
 import type { DirState, Entry } from "./useDir";
 
 const mockCall = vi.mocked(call);
@@ -202,15 +202,33 @@ describe("network shares in Files", () => {
 
 describe("the share dialog", () => {
   it("starts empty for a new share and from the saved one (never its password) when editing", () => {
-    expect(fieldsOf(null)).toEqual({ server: "", share: "", user: "", password: "", domain: "", folder: "", name: "" });
+    expect(fieldsOf(null)).toEqual({
+      proto: "smb",
+      server: "",
+      port: "",
+      share: "",
+      user: "",
+      password: "",
+      domain: "",
+      folder: "",
+      fromRoot: false,
+      name: "",
+      sshKey: "",
+      dropKey: false,
+    });
     expect(fieldsOf(share({ port: 4450, start_path: "游戏" }))).toEqual({
+      proto: "smb",
       server: "192.168.1.10:4450",
+      port: "",
       share: "Media",
       user: "bob",
       password: "",
       domain: "",
       folder: "游戏",
+      fromRoot: false,
       name: "NAS",
+      sshKey: "",
+      dropKey: false,
     });
     expect(fieldsOf(share({ host: "fe80::1", port: 4450 })).server).toBe("[fe80::1]:4450");
   });
@@ -236,5 +254,188 @@ describe("the share dialog", () => {
     expect(html).toContain('type="password"');
     expect(html).toContain(t("cw_files_smb_password_kept"));
     expect(html).toContain('value="192.168.1.10"');
+  });
+
+  it("an FTP or WebDAV server fills its own fields when edited", () => {
+    const ftp = fieldsOf(share({ proto: "ftps", share: "", port: 990, start_path: "games", from_root: true }));
+    expect(ftp).toMatchObject({ proto: "ftps", server: "192.168.1.10", port: "990", share: "", folder: "games", fromRoot: true });
+    const dav = fieldsOf(share({ proto: "webdavs", share: "", host: "nas", port: 443, base: "/remote.php/dav/files/me" }));
+    expect(dav).toMatchObject({ proto: "webdavs", server: "https://nas/remote.php/dav/files/me", port: "" });
+    expect(fieldsOf(share({ proto: "webdav", share: "", host: "fe80::1", port: 8080, base: "" }))).toMatchObject({
+      server: "http://[fe80::1]",
+      port: "8080",
+    });
+  });
+
+  it("a kind the helper can't save, a missing share, or a bad port stops Save", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+    const f = fieldsOf(null);
+    expect(fieldsProblem({ ...f, proto: "ftp", server: "nas" }, all)).toBeNull();
+    expect(fieldsProblem({ ...f, proto: "ftp", server: "nas", port: "99999" }, all)).toBe(t("cw_files_net_bad_port"));
+    expect(fieldsProblem({ ...f, proto: "webdavs", server: "https://nas/dav", port: "5006" }, all)).toBeNull();
+    // An older helper (no protocols): SMB only, also for an ftp:// address pasted into SMB's form.
+    expect(fieldsProblem({ ...f, proto: "ftp", server: "nas" }, null)).toBe(t("cw_files_net_old_helper"));
+    expect(fieldsProblem({ ...f, server: "ftp://nas/games" }, null)).toBe(t("cw_files_net_old_helper"));
+    expect(fieldsProblem({ ...f, server: "nas", share: "Media" }, null)).toBeNull();
+  });
+
+  it("Save sends the kind's fields, and never a kind to an older helper", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+    const f = { ...fieldsOf(null), proto: "ftps" as const, server: "ftp://nas/games", port: "990", user: "amy", password: "pw", fromRoot: true, domain: "X" };
+    expect(saveBody(f, null, all)).toEqual({
+      name: "",
+      proto: "ftps",
+      server: "ftps://nas/games",
+      port: 990,
+      share: "",
+      user: "amy",
+      password: "pw",
+      domain: "",
+      start_path: "",
+      from_root: true,
+    });
+    const dav = saveBody({ ...fieldsOf(null), proto: "webdav", server: "http://nas:5005/dav" }, null, all);
+    expect(dav).toMatchObject({ proto: "webdav", server: "http://nas:5005/dav", share: "" });
+    expect("from_root" in dav || "port" in dav).toBe(false);
+    // editing keeps the saved password (left out) and the saved certificate (no host_key)
+    const edit = saveBody(fieldsOf(share({ proto: "ftps", share: "", host_key: "SHA256:old" })), share({ proto: "ftps" }), all);
+    expect("password" in edit || "host_key" in edit).toBe(false);
+    expect(edit.id).toBe(ID);
+    const old = saveBody({ ...fieldsOf(null), server: "nas", share: "Media" }, null, null);
+    expect("proto" in old).toBe(false);
+  });
+
+  it("a new certificate is asked about, then trusted: the same body again with its fingerprint", async () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+    const body = saveBody({ ...fieldsOf(null), proto: "ftps", server: "nas", user: "amy", password: "pw" }, null, all);
+    mockCall.mockRejectedValueOnce(
+      new ApiError(409, "host_key_unknown", {
+        error: "host_key_unknown",
+        fingerprint: "SHA256:q1w2",
+        subject: "nas.local",
+        issuer: "nas.local",
+        not_after: 1798000000,
+      }),
+    );
+    const first = await submitShare(body);
+    expect(first).toEqual({ ask: { kind: "unknown", fingerprint: "SHA256:q1w2", subject: "nas.local", issuer: "nas.local", notAfter: 1798000000 } });
+    const saved = share({ proto: "ftps", host_key: "SHA256:q1w2" });
+    mockCall.mockResolvedValueOnce({ share: saved, dialect: "" });
+    const second = await submitShare({ ...body, host_key: "SHA256:q1w2" });
+    expect(second).toEqual({ saved });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/smb/save", { ...body, host_key: "SHA256:q1w2" });
+    // another failure is a line of text
+    mockCall.mockRejectedValueOnce(new ApiError(403, "smb_auth"));
+    expect(await submitShare(body)).toEqual({ error: t("cw_files_smb_err_auth") });
+  });
+
+  it("SFTP: a user and a key or password, the key sent once, kept or forgotten when editing", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const f = { ...fieldsOf(null), proto: "sftp" as const, server: "sftp://nas:2222", fromRoot: true };
+    expect(fieldsProblem(f, all)).toBe(t("cw_files_net_sftp_need_user"));
+    expect(fieldsProblem({ ...f, user: "amy", sshKey: "not a key" }, all)).toBe(t("cw_files_net_err_key_format"));
+    expect(fieldsProblem({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" }, all)).toBeNull(); // gitleaks:allow (a made-up key)
+    // an older helper that lists no sftp is told to update
+    expect(fieldsProblem({ ...f, user: "amy" }, ["smb", "ftp"])).toBe(t("cw_files_net_old_helper"));
+    const body = saveBody({ ...f, user: "amy", sshKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----" }, null, all);
+    expect(body).toMatchObject({ proto: "sftp", server: "sftp://nas:2222", user: "amy", from_root: true });
+    expect(body.ssh_key).toBe("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n");
+    // editing a server with a saved key: nothing sent keeps it, the switch forgets it
+    const saved = share({ proto: "sftp", share: "", host: "nas", port: 2222, has_key: true, has_password: false });
+    const edit = fieldsOf(saved);
+    expect(edit).toMatchObject({ proto: "sftp", server: "nas", port: "2222", sshKey: "" });
+    const kept = saveBody(edit, saved, all);
+    expect("ssh_key" in kept || "drop_key" in kept).toBe(false);
+    expect(saveBody({ ...edit, dropKey: true }, saved, all).drop_key).toBe(true);
+  });
+
+  it("SFTP: the server's key is asked about in its own words, and key problems read plainly", () => {
+    const ask = { kind: "unknown" as const, fingerprint: "SHA256:q1w2", subject: "", issuer: "", notAfter: 0 };
+    const html = renderToStaticMarkup(<HostKeyPanel ask={ask} old="" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} ssh />);
+    expect(html).toContain(t("cw_files_net_ssh_key_unknown_title").replace("'", "&#x27;"));
+    expect(html).not.toContain('data-key-row="subject"');
+    const changed = renderToStaticMarkup(
+      <HostKeyPanel ask={{ ...ask, kind: "changed" }} old="SHA256:old" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} ssh />,
+    );
+    expect(changed).toContain(t("cw_files_net_ssh_key_changed_title").replace("'", "&#x27;"));
+    expect(changed).toContain(t("cw_files_net_ssh_trust_new"));
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth", detail: "key_passphrase" }))).toBe(
+      t("cw_files_net_err_key_passphrase"),
+    );
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth", detail: "key_type" }))).toBe(t("cw_files_net_err_key_format"));
+    expect(shareErrorText(new ApiError(400, "bad_key"))).toBe(t("cw_files_net_err_key_format"));
+    // a refused password stays a refused password
+    expect(shareErrorText(new ApiError(403, "smb_auth", { error: "smb_auth" }))).toBe(t("cw_files_smb_err_auth"));
+  });
+
+  it("SFTP's dialog has the key box and the top-folder switch", () => {
+    const html = renderToStaticMarkup(
+      <ShareDialog share={share({ proto: "sftp", share: "", host: "nas", port: 22, has_key: true })} protocols={["smb", "sftp"]} onSaved={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(html).toContain('data-field="ssh_key"');
+    expect(html).toContain('data-field="drop_key"');
+    expect(html).toContain('data-field="from_root"');
+    expect(html).toContain(t("cw_files_net_ssh_key_saved"));
+  });
+
+  it("shows the certificate: fingerprint, who it is for, who issued it, until when; a changed one shows both", () => {
+    const ask = { kind: "unknown" as const, fingerprint: "SHA256:q1w2", subject: "nas.local", issuer: "Home CA", notAfter: 1798000000 };
+    const html = renderToStaticMarkup(<HostKeyPanel ask={ask} old="" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} />);
+    expect(html).toContain("SHA256:q1w2");
+    expect(html).toContain("nas.local");
+    expect(html).toContain("Home CA");
+    expect(html).toContain('data-key-row="expires"');
+    expect(html).toContain(t("cw_files_net_trust"));
+    expect(html).not.toContain('data-key-row="old"');
+    const changed = renderToStaticMarkup(
+      <HostKeyPanel ask={{ ...ask, kind: "changed", fingerprint: "SHA256:new" }} old="SHA256:old" busy={false} onTrust={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(changed).toContain('data-hostkey="changed"');
+    expect(changed).toContain("SHA256:old");
+    expect(changed).toContain("SHA256:new");
+    expect(changed).toContain(t("cw_files_net_trust_new"));
+  });
+
+  it("offers each kind the helper can save, and warns about plain-text passwords", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs"];
+    const html = renderToStaticMarkup(<ShareDialog share={null} protocols={all} onSaved={vi.fn()} onCancel={vi.fn()} />);
+    for (const p of all) expect(html).toMatch(new RegExp(`<button[^>]*data-proto="${p}"(?![^>]*disabled)`));
+    expect(html).not.toContain(t("cw_files_net_old_helper"));
+    // SMB: the share and Find; no plain-text warning
+    expect(html).toContain('data-field="share"');
+    expect(html).not.toContain("data-clear-text");
+    const ftp = renderToStaticMarkup(
+      <ShareDialog share={share({ proto: "ftp", share: "", port: 21 })} protocols={all} onSaved={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(ftp).toContain('data-field="port"');
+    expect(ftp).toContain('data-field="from_root"');
+    expect(ftp).not.toContain('data-field="share"');
+    expect(ftp).toContain(t("cw_files_net_clear_text"));
+    const ftps = renderToStaticMarkup(
+      <ShareDialog share={share({ proto: "ftps", share: "", port: 21 })} protocols={all} onSaved={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(ftps).not.toContain("data-clear-text");
+    const dav = renderToStaticMarkup(
+      <ShareDialog share={share({ proto: "webdav", share: "", port: 80 })} protocols={all} onSaved={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(dav).toContain(t("cw_files_net_clear_text"));
+    expect(dav).not.toContain('data-field="from_root"');
+  });
+
+  it("an older helper offers SMB only and says why", () => {
+    const html = renderToStaticMarkup(<ShareDialog share={null} protocols={null} onSaved={vi.fn()} onCancel={vi.fn()} />);
+    expect(html).toContain(t("cw_files_net_old_helper"));
+    expect(html).toMatch(/<button[^>]*data-proto="smb"(?![^>]*disabled)/);
+    for (const p of ["ftp", "ftps", "webdav", "webdavs"]) expect(html).toMatch(new RegExp(`<button[^>]*disabled[^>]*data-proto="${p}"|<button[^>]*data-proto="${p}"[^>]*disabled`));
+  });
+
+  it("names a changed certificate when browsing, pointing to Edit", () => {
+    expect(filesErrorText(new ApiError(409, "host_key_changed"))).toBe(t("cw_files_net_err_key_changed"));
+  });
+
+  it("says when a picked key file is too large to be a key, instead of picking nothing", () => {
+    expect(keyFileProblem(400)).toBeNull();
+    expect(keyFileProblem(8000)).toBeNull();
+    expect(keyFileProblem(8001)).toBe(t("cw_files_net_err_key_format"));
   });
 });

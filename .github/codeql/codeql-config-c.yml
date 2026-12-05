@@ -1,0 +1,12 @@
+# CodeQL for the helper payload's own C (c-cpp, build-mode none: the PS5 Payload SDK is not
+# needed, CodeQL reads the sources as they are). Only payload/src and payload/include: the
+# vendored libraries (payload/third_party, payload/smb, third_party/), generated code
+# (payload/gen) and copied upstream shims (payload/convert) are not ours to fix here, and the
+# host test harness (payload/tests, engine/crates/ps5upload-ctest) never ships. Headers those
+# sources include from elsewhere are read for context; alerts in them are not reported.
+name: ps5upload-payload-c
+paths:
+  - payload/src
+  - payload/include
+paths-ignore:
+  - "**/tests/**"

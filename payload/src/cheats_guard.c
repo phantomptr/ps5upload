@@ -1,5 +1,6 @@
 /* cheats_guard — see cheats_guard.h. */
 #include "cheats_guard.h"
+#include "atomic_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -14,7 +15,7 @@ static int write_whole(const char *path, const char *text) {
     size_t len = strlen(text);
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     ssize_t wr = write(fd, text, len);
     if (close(fd) != 0 || wr != (ssize_t)len) {

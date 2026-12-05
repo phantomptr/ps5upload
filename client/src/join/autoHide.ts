@@ -4,8 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const HIDE_AFTER_MS = 3000;
 
 /**
- * The buttons over the picture, hidden after a quiet moment like a streaming app's (Moonlight,
- * Steam Link): while `enabled` (full screen, a phone) and not `pinned` (a pointer or keyboard
+ * The buttons over the picture, hidden after a quiet moment: while `enabled` (full screen, a phone) and not `pinned` (a pointer or keyboard
  * focus on them, a status the guest must see), they show for HIDE_AFTER_MS after each poke and
  * then go. Not enabled or pinned, they always show.
  */

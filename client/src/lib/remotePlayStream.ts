@@ -1,6 +1,6 @@
 // Remote Play in the app: one stream from the engine's /api/ps5/rp/ws, decoded with WebCodecs.
 //
-// The engine runs the session with the console (ps5upload_core::rp_stream, a port of chiaki-ng)
+// The engine runs the session with the console (ps5upload_core::rp_stream)
 // and relays it over a WebSocket: binary records out ([kind][payload]: 0 video header, 1 video
 // access unit, 3 audio header, 4 audio frame, 6 haptics, 7 video access unit after the engine's
 // u64 BE µs time it had it whole — sent only because this page asks with "timing": an older
@@ -12,7 +12,7 @@ import { friendsRecentlyConfirmed } from "./friendsGuard";
 import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
 import { gstDecoderFor, gstHardwareFor, linuxCompositingOff, linuxVideoProbe } from "./linuxGraphics";
-import { decoderStarting, linuxSoftwareVideo, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
+import { decoderStarting, linuxSoftwareVideo, noteHardwarePicture, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
 import { isTauriEnv } from "./tauriEnv";
 import { HdrPresenter, hdrSupport, isHdrFrame, pickCodec, supportedHevcMain10, type CodecPref, type StreamCodec } from "./rpHdr";
 import type { MotionReading } from "./motion";
@@ -21,7 +21,7 @@ import { getEngineUrl } from "../state/engine";
 import { log } from "../state/logs";
 import { hevcCodecString, spsVisibleRect, visibleFix, type VisibleRect } from "./rpSps";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
-import { ClockSync, inputEstimate, LatencyStages, stagesLogText, type StageSummary } from "./rpLatency";
+import { ClockSync, inputEstimate, LatencyStages, percentile, stagesLogText, type StageSummary } from "./rpLatency";
 import { decoderVerdict, FED_RECENT_MS, MAX_REBUILDS } from "./rpDecoderWatch";
 import type { RpKeyboardMsg, RpKeyboardSend } from "./rpKeyboard";
 import { parseSnapshotRequest, takeSnapshot } from "./rpSnapshot";
@@ -41,7 +41,7 @@ import {
 // A file of the app's own: the apps' Content-Security-Policy refuses a worklet from a blob: URL.
 import audioWorkletUrl from "./rpAudioWorklet.js?url&no-inline";
 
-/** Button bits, as the console (and chiaki) number them. */
+/** Button bits, as the console numbers them. */
 export const PadButton = {
   CROSS: 1,
   CIRCLE: 2,
@@ -957,6 +957,9 @@ export interface StreamStats {
   /** Pictures the engine skipped since the start because this page fell behind (each one waits
    *  for the next keyframe). null: an older engine that does not say. */
   pageSkips?: number | null;
+  /** The user in front on the PS5 when the stream started is the one it plays as (the engine
+   *  compared their accounts, #1041): picking that user on a controller at the PS5 ends it. */
+  sameUserInFront?: boolean;
   /** How the sound has played since the start. */
   audio?: AudioHealth;
   /** The Linux app decodes the picture on the processor where it can stutter (#996): the reason,
@@ -979,6 +982,9 @@ export interface AudioHealth {
   concealed: number;
   /** Sound dropped to catch up after the page stalled, ms. */
   trimmedMs: number;
+  /** The buffer the player keeps now, ms: above the size set while the sound comes in bursts and
+   *  ran dry between them (rpAudioWorklet.js); 0 when not said (no worklet). */
+  targetNowMs?: number;
 }
 
 /** A video record's picture bytes, for the Mbit/s: what follows its kind byte (1: an access unit),
@@ -998,9 +1004,10 @@ export function audioLogText(h: AudioHealth, underruns: number, targetMs: number
         ? "decoded on the page, played by the worklet"
         : "decoded on the page, each frame scheduled (no worklet)";
   const s = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+  const raised = Math.round(h.targetNowMs ?? 0) > Math.round(targetMs);
   return (
     `sound ${where}: ${underruns} underruns, buffer avg ${Math.round(h.avgMs)} / min ${Math.round(h.minMs)} ms ` +
-    `(target ${Math.round(targetMs)}), speed corrected for ${s(h.corrMs)}, ${h.concealed} frames covered` +
+    `(target ${Math.round(targetMs)}${raised ? `, raised to ${Math.round(h.targetNowMs ?? 0)} as the sound came in bursts` : ""}), speed corrected for ${s(h.corrMs)}, ${h.concealed} frames covered` +
     (h.trimmedMs > 0 ? `, ${s(h.trimmedMs)} dropped after stalls` : "")
   );
 }
@@ -1040,6 +1047,18 @@ export interface StreamError {
   /** console_ended: the Play Together player (2-4) who most likely ended it by putting this
    *  stream's PS5 user on their controller ("Who's using this controller?"). */
   guestPicked?: number;
+  /** console_ended as taken over: the stream's own PS5 user is in front on the console now.
+   *  `picked`: it came to the front right at the end (someone picked it at the PS5); `in_front`:
+   *  it already was, so that is only the likely cause (#1041). */
+  sameUser?: SameUserEnd;
+}
+
+/** How the engine explained a takeover by the stream's own PS5 user (#1041). */
+export type SameUserEnd = "picked" | "in_front";
+
+/** The engine's `same_user`, or undefined for anything else (an older engine sends none). */
+export function sameUserOf(v: unknown): SameUserEnd | undefined {
+  return v === "picked" || v === "in_front" ? v : undefined;
 }
 
 /** The console waits for the user's sign-in passcode. */
@@ -1054,6 +1073,9 @@ export interface StreamOptions {
   host: string;
   registKey: string;
   rpKey: string;
+  /** The PSN account id (base64) of the PS5 user this pairing is for, when known: the engine
+   *  compares it with the user in front on the PS5 (#1041). */
+  accountId?: string;
   width: number;
   height: number;
   fps?: number;
@@ -1073,6 +1095,13 @@ export interface StreamOptions {
   /** A DualSense is attached (desktop app): start the session in DualSense mode and hand its
    *  trigger effects and haptics here (lib/dualSense.ts). Absent, the session is as before. */
   dualSense?: DualSenseSink;
+  /** The desktop app's HID rumble writer for a session without DualSense mode (#1009,
+   *  lib/dualSense.ts `PadRumble`): tried first for each rumble level, so a DualSense the app
+   *  opens after the start vibrates; when it takes none the browser's vibration plays it. */
+  padRumble?: Pick<DualSenseSink, "rumble">;
+  /** The desktop app's HID light-bar writer (#1013, lib/dualSense.ts `PadLight`): each light-bar
+   *  colour the console sends goes to it (it hands only changes to the app). True: handed over. */
+  padLight?: { light(rgb: readonly number[]): boolean; player?(index: number): void };
   /** Picture tools to start with (rpPicture.ts). */
   picture?: PictureTools;
   /** "software": never the hardware decoder; "mse": the system's media player from the start,
@@ -1106,8 +1135,8 @@ export interface StreamOptions {
   onPhase: (p: StreamPhase) => void;
   onStats: (s: StreamStats) => void;
   onError: (e: StreamError) => void;
-  /** The console's light-bar colour for this pad. Browsers cannot set a controller's light
-   *  bar (the Gamepad API has no such control), so the screen shows it. */
+  /** The console's light-bar colour for this pad, for the screen (the desktop app also writes it
+   *  to a DualSense, `padLight`; browsers cannot set a controller's light bar). */
   onLight?: (rgb: [number, number, number]) => void;
   /** The page went to the background: let go of what only it can let go of. */
   onHidden?: () => void;
@@ -1206,6 +1235,80 @@ export class BacklogGate {
   }
 }
 
+/** The newest decoded frame, waiting for the window's next animation frame to draw it (#996).
+ *
+ *  The Linux app's frames each cost the page a colour conversion on the processor when drawn
+ *  (WebKitGTK's 2D canvas or texImage2D): at 1080p the plane copy that avoids it stops short
+ *  (rpPicture.ts PlaneReader). WebKitGTK also finishes each decode() on the page's main thread,
+ *  so a page held up gets several frames in one go, and drawing every one of them held it up
+ *  longer: the decoder's queue grew until the page skipped to a keyframe (a freeze). Only the
+ *  last frame drawn before the browser paints is ever seen, so the older ones are closed
+ *  undrawn. */
+export class NewestFrame<F extends { close(): void }> {
+  /** Frames a newer one replaced before they were drawn. */
+  superseded = 0;
+  private f: F | null = null;
+
+  /** Hold `f` for the next draw (closing one still waiting). True when nothing was waiting, so
+   *  the caller arranges a draw. */
+  put(f: F): boolean {
+    const first = this.f === null;
+    if (this.f) {
+      this.f.close();
+      this.superseded++;
+    }
+    this.f = f;
+    return first;
+  }
+
+  /** The frame to draw now, or null; it is the caller's to close. */
+  take(): F | null {
+    const f = this.f;
+    this.f = null;
+    return f;
+  }
+
+  /** The waiting frame goes undrawn (the stream reset or ended). */
+  drop(): void {
+    this.f?.close();
+    this.f = null;
+  }
+}
+
+/** The log's words for the page's draw time and the frames replaced before drawing (#996). */
+export function drawLogText(cost: { p50: number; p95: number } | null, superseded: number | null): string {
+  const t = cost ? `${cost.p50.toFixed(1)}/${cost.p95.toFixed(1)} ms (median/95th)` : "?";
+  return `drawing a frame ${t}` + (superseded === null ? "" : `, ${superseded} frames replaced by a newer one before drawing`);
+}
+
+/** A waiting frame is drawn after this long even with no animation frame (a window whose
+ *  animation frames are paused while it is still visible). */
+const NEWEST_FRAME_FALLBACK_MS = 50;
+
+/** The time each draw call took over the last frames, for the bug report (#996). */
+export class DrawCost {
+  static readonly KEEP = 256;
+  private v = new Float64Array(DrawCost.KEEP);
+  private n = 0;
+
+  add(ms: number): void {
+    if (!Number.isFinite(ms)) return;
+    this.v[this.n++ % DrawCost.KEEP] = Math.max(0, ms);
+  }
+
+  /** Median and 95th percentile, ms, or null before any draw. */
+  summary(): { p50: number; p95: number } | null {
+    const k = Math.min(this.n, DrawCost.KEEP);
+    if (k === 0) return null;
+    const s = this.v.slice(0, k).sort();
+    return { p50: percentile(s, 0.5), p95: percentile(s, 0.95) };
+  }
+
+  clear(): void {
+    this.n = 0;
+  }
+}
+
 /** The host's Play Room chat and voice on this socket (lib/room/hostRoom registers it; the phone
  *  link's page, which shares this module, never does, so it carries none of it). */
 export interface RoomTap {
@@ -1295,7 +1398,23 @@ export class RemotePlayStream {
     rumble_none: number;
     rumble_pads?: number;
     rumble_actuators?: number;
-  } = { rumble_received: 0, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0, rumble_hid: 0, rumble_browser: 0, rumble_none: 0 };
+    /** Light-bar colours from the console, those handed to the app's writer (changes only), and
+     *  the last colour (#rrggbb). */
+    light_received: number;
+    light_sent: number;
+    light_last?: string;
+  } = {
+    rumble_received: 0,
+    rumble_played: 0,
+    triggers_received: 0,
+    intensity_received: 0,
+    haptics_received: 0,
+    rumble_hid: 0,
+    rumble_browser: 0,
+    rumble_none: 0,
+    light_received: 0,
+    light_sent: 0,
+  };
   /** The motors were last asked to run (a stop is due when the stream pauses or the window goes). */
   private rumbling = false;
   /** Where rumble went last, and how many times the log was told it changed (bounded). */
@@ -1327,6 +1446,13 @@ export class RemotePlayStream {
   private clock = new ClockSync();
   /** A picture given by the decoder and not yet shown (the time it came out), for "draw". */
   private outputPending = 0;
+  /** The Linux app draws only the newest decoded frame, at the next animation frame
+   *  (NewestFrame, #996); elsewhere each frame is drawn as it comes. */
+  private readonly drawOnTick = isTauriEnv() && isLinuxDesktop();
+  private newest = new NewestFrame<VideoFrame>();
+  private newestTimer = 0;
+  /** How long each frame's draw call took (DrawCost), for the bug report. */
+  private drawCost = new DrawCost();
   /** The decoder watchdog (rpDecoderWatch.ts). */
   private lastFedAt = 0;
   private waitingSince = 0;
@@ -1414,6 +1540,8 @@ export class RemotePlayStream {
   private lastLoss = { lossPct: 0, rebuilt: 0, lost: 0 };
   private consoleRttMs: number | null = null;
   private ps5Mbps: number | null = null;
+  /** The engine saw the stream's own PS5 user in front on the console when it started (#1041). */
+  private sameUserInFront = false;
   /** The engine's own count of frames from the PS5 last second, and of pictures it skipped
    *  because this page fell behind (StreamStats). */
   private consoleFps: number | null = null;
@@ -1549,6 +1677,10 @@ export class RemotePlayStream {
   }
 
   /** The video's codec string as its decoder was set up with ("" before the first picture). */
+  /** The picture's shape (width / height) as it is shown: 16:9 until a frame says otherwise. */
+  get pictureShape(): number {
+    return this.shape;
+  }
   get videoCodec(): string {
     return this.codec;
   }
@@ -2017,6 +2149,7 @@ export class RemotePlayStream {
         rttMs: this.rttMs,
         consoleRttMs: this.consoleRttMs,
         ps5Mbps: this.ps5Mbps,
+        sameUserInFront: this.sameUserInFront,
         consoleFps: this.consoleFps,
         pageSkips: this.pageSkips,
         stages,
@@ -2219,6 +2352,7 @@ export class RemotePlayStream {
     h.minMs = n(s.minMs);
     h.corrMs = n(s.corrMs);
     h.trimmedMs = n(s.trimmedMs);
+    h.targetNowMs = n(s.targetMs);
   }
 
   private currentAudioHealth(): AudioHealth {
@@ -2350,6 +2484,8 @@ export class RemotePlayStream {
           host: this.o.host,
           regist_key: this.o.registKey,
           rp_key: this.o.rpKey,
+          // An older engine ignores this.
+          ...(this.o.accountId ? { account_id: this.o.accountId } : {}),
           width,
           height,
           fps: this.o.fps,
@@ -2457,6 +2593,9 @@ export class RemotePlayStream {
   }
 
   private readonly tick = (): void => {
+    // The pad first: a frame's draw (the Linux app's, NewestFrame) can take a while.
+    this.sendPad();
+    this.drawNewest();
     if (this.outputPending) {
       // The browser shows what was drawn at this frame. A page that was hidden has no frames: a
       // wait that long is not drawing time.
@@ -2464,7 +2603,6 @@ export class RemotePlayStream {
       if (ms < 500) this.stages.add("draw", ms, performance.now());
       this.outputPending = 0;
     }
-    this.sendPad();
     this.schedule();
   };
 
@@ -2519,6 +2657,8 @@ export class RemotePlayStream {
     this.gaveUp = false;
     this.planesNext?.close();
     this.planesNext = null;
+    window.clearTimeout(this.newestTimer);
+    this.newest.drop();
     this.audioPipe?.reset();
     this.audioWorker?.postMessage({ reset: true });
     this.worklet?.port.postMessage({ reset: true });
@@ -2535,7 +2675,8 @@ export class RemotePlayStream {
       `${stagesLogText(stages)}; round trip to the engine ${ms(this.rttMs)}, engine to PS5 ${ms(this.consoleRttMs)}; ` +
       `input ≈ ${ms(input)} + the game; ${flowLogText(this.consoleFps, this.pageSkips)}; ` +
       `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, behindAvoided: this.backlog.avoided, frameFormat: this.frameFormat, stalls: this.stalls })}; ` +
-      `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}` +
+      `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}; ` +
+      drawLogText(this.drawCost.summary(), this.drawOnTick ? this.newest.superseded : null) +
       this.mseLogText()
     );
   }
@@ -2703,7 +2844,7 @@ export class RemotePlayStream {
       this.feedback.rumble_pads = seen.pads;
       this.feedback.rumble_actuators = seen.actuators;
     }
-    void sendRumble(this.o.dualSense, pads, strong, weak).then((path) => {
+    void sendRumble(this.o.dualSense ?? this.o.padRumble, pads, strong, weak).then((path) => {
       if (counted) {
         this.feedback[`rumble_${path}`]++;
         if (path !== "none") this.feedback.rumble_played++;
@@ -2777,7 +2918,9 @@ export class RemotePlayStream {
         behind_frames: this.behindFrames,
         behind_avoided: this.backlog.avoided,
         frame_format: this.frameFormat,
-        ...(this.decodeFacts ? { decode_facts: { ...this.decodeFacts } } : {}),
+        ...(this.decodeFacts
+          ? { decode_facts: { ...this.decodeFacts, ...(this.drawOnTick ? { frames_superseded: this.newest.superseded } : {}) } }
+          : {}),
         picture_input: this.input || null,
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
@@ -2837,6 +2980,7 @@ export class RemotePlayStream {
       host?: string;
       rumble?: [number, number];
       light?: [number, number, number];
+      pad_player?: number;
       pong?: unknown;
       engine_us?: unknown;
       triggers?: { left: number[]; right: number[] };
@@ -2849,6 +2993,8 @@ export class RemotePlayStream {
       snapshot?: unknown;
       reason?: unknown;
       guest_picked?: unknown;
+      same_user?: unknown;
+      same_user_in_front?: unknown;
       picture?: unknown;
     };
     try {
@@ -2886,7 +3032,15 @@ export class RemotePlayStream {
       return;
     }
     if (s.light) {
+      this.feedback.light_received++;
+      if (Array.isArray(s.light)) this.feedback.light_last = `#${s.light.map((v) => (Number(v) & 255).toString(16).padStart(2, "0")).join("")}`;
+      // Not while the controller is not played here (as rumble).
+      if (this.pictureOn && this.o.padLight?.light(s.light)) this.feedback.light_sent++;
       this.o.onLight?.(s.light);
+      return;
+    }
+    if (typeof s.pad_player === "number") {
+      this.o.padLight?.player?.(s.pad_player);
       return;
     }
     if (s.triggers) {
@@ -2941,6 +3095,7 @@ export class RemotePlayStream {
         this.consoleRttMs = typeof st.console_rtt_ms === "number" && Number.isFinite(st.console_rtt_ms) ? st.console_rtt_ms : null;
         if (st.quality && typeof st.quality === "object") this.quality = st.quality;
         this.ps5Mbps = ps5SendMbps(st);
+        this.sameUserInFront = s.same_user_in_front === true;
         const numOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
         this.consoleFps = numOrNull(st.frames);
         this.pageSkips = numOrNull(st.page_skips);
@@ -2969,7 +3124,14 @@ export class RemotePlayStream {
           // says which player when one was picking a user on the TV).
           const p = s.guest_picked;
           const guestPicked = typeof p === "number" && p >= 2 && p <= 4 ? p : undefined;
-          this.o.onError({ code: "console_ended", detail: why, ...(guestPicked ? { guestPicked } : {}) });
+          // Or the stream's own PS5 user is the one in front on the console now (#1041).
+          const sameUser = sameUserOf(s.same_user);
+          this.o.onError({
+            code: "console_ended",
+            detail: why,
+            ...(guestPicked ? { guestPicked } : {}),
+            ...(sameUser && !guestPicked ? { sameUser } : {}),
+          });
         }
         break;
       }
@@ -3146,6 +3308,21 @@ export class RemotePlayStream {
       if (held) this.pictureHolds--;
       held = false;
     };
+  }
+
+  /** The newest decoded frame, drawn now (the animation frame, or the fallback timer). */
+  private readonly drawNewest = (): void => {
+    window.clearTimeout(this.newestTimer);
+    const f = this.newest.take();
+    if (f) this.timedDraw(f);
+  };
+
+  /** drawFrame, its time kept for the report (the planes path's copy is asynchronous: only the
+   *  part on this call is in it). */
+  private timedDraw(frame: VideoFrame): void {
+    const t0 = performance.now();
+    this.drawFrame(frame);
+    this.drawCost.add(performance.now() - t0);
   }
 
   private drawFrame(frame: VideoFrame): void {
@@ -3379,6 +3556,9 @@ export class RemotePlayStream {
     const f = format || "opaque";
     if (f === this.frameFormat) return;
     this.frameFormat = f;
+    // The Linux app: NV12 is the graphics card at work, which the crash recovery takes into
+    // account (#996).
+    noteHardwarePicture(f);
     if (this.frameFormatChanges++ >= 8) return;
     this.diag?.set({ frame_format: f });
     // The Linux app: which GStreamer decoder WebKit really took, since it accepts prefer-hardware
@@ -3427,6 +3607,12 @@ export class RemotePlayStream {
       this.decodeFacts.decode_p50 = Math.round(decode.p50 * 10) / 10;
       this.decodeFacts.decode_p95 = Math.round(decode.p95 * 10) / 10;
     }
+    const draw = this.drawCost.summary();
+    if (draw && this.decodeFacts) {
+      this.decodeFacts.draw_p50 = Math.round(draw.p50 * 10) / 10;
+      this.decodeFacts.draw_p95 = Math.round(draw.p95 * 10) / 10;
+    }
+    if (this.decodeFacts && this.drawOnTick) this.decodeFacts.frames_superseded = this.newest.superseded;
     this.slowTicks = decodeOverBudget(decode?.p95, this.o.fps) ? this.slowTicks + 1 : 0;
     // Only where the probe answers (the Linux app): elsewhere the system picks its own decoder,
     // and the note's advice is for Linux.
@@ -3491,7 +3677,12 @@ export class RemotePlayStream {
         const frame = this.withRealVisibleRect(decoded);
         // Decoding has to go on (the next frames build on this one); showing it does not.
         if (this.pictureUnseen()) frame.close();
-        else this.drawFrame(frame);
+        else if (this.drawOnTick) {
+          if (this.newest.put(frame)) {
+            window.clearTimeout(this.newestTimer);
+            this.newestTimer = window.setTimeout(this.drawNewest, NEWEST_FRAME_FALLBACK_MS);
+          }
+        } else this.timedDraw(frame);
         this.outputPending = now;
         this.decoded++;
       },

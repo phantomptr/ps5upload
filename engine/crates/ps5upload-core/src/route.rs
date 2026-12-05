@@ -15,6 +15,7 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 /// How a console is reached right now.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +35,25 @@ impl Via {
     /// Not the home network.
     pub fn is_tailnet(&self) -> bool {
         *self != Via::Lan
+    }
+}
+
+/// How long to wait for `host` (any address form) to answer something that takes `home` at
+/// most on the home network: through Tailscale, `tailnet` when that is longer. A relay reached
+/// over mobile data took 0.5 to 1.2 s per round trip (#1055), so waits sized for the home
+/// network (a 2 s status, a 2 s discovery, a 10 s handshake) ran out on a path that worked.
+/// Asks the router, which can probe the home address once (up to about a second): call it from
+/// blocking code.
+pub fn wait_for(host: &str, home: Duration, tailnet: Duration) -> Duration {
+    wait_by(&via(&crate::events::console_host(host)), home, tailnet)
+}
+
+/// [`wait_for`] for a known way.
+pub fn wait_by(via: &Via, home: Duration, tailnet: Duration) -> Duration {
+    if via.is_tailnet() {
+        home.max(tailnet)
+    } else {
+        home
     }
 }
 
@@ -75,6 +95,12 @@ pub trait Router: Send + Sync {
     fn dialed(&self, _host: &str, _port: u16, _to: SocketAddr, _ok: bool) {}
     /// The console's USB adapter, once it has reported one; None for a console without.
     fn usb(&self, _host: &str) -> Option<UsbLink> {
+        None
+    }
+    /// Why the console's AVA1 port is not dialled at its USB adapter now, in words for a log
+    /// line ("held back 40 s more after 3 connections through it failed"); None when it is, or
+    /// the router knows of no adapter.
+    fn usb_why_not(&self, _host: &str) -> Option<String> {
         None
     }
     /// The console did not answer at its home address just now (`what` names the attempt:
@@ -125,6 +151,11 @@ pub fn usb(host: &str) -> Option<UsbLink> {
     current()?.usb(host)
 }
 
+/// Why `host`'s AVA1 port is not dialled at its USB adapter now ([`Router::usb_why_not`]).
+pub fn usb_why_not(host: &str) -> Option<String> {
+    current()?.usb_why_not(host)
+}
+
 /// Which link a connection that dialled `dialed` ("ip:port") went through. None for a console
 /// that never reported a USB adapter: then it has one link and there is nothing to say.
 pub fn link_of(host: &str, dialed: &str) -> Option<Link> {
@@ -133,6 +164,49 @@ pub fn link_of(host: &str, dialed: &str) -> Option<Link> {
         (Some(a), Ok(d)) if a == d => Link::Usb { mbps: u.mbps },
         _ => Link::Console,
     })
+}
+
+type ChangeHook = Arc<dyn Fn(&str) + Send + Sync>;
+static ON_CHANGE: RwLock<Vec<ChangeHook>> = RwLock::new(Vec::new());
+
+/// Told (with the console's host, no port) each time the router starts sending a console
+/// another way: home to Tailscale or back. What a connection remembered about the old way (the
+/// AVA1 pool's "it does not answer", a session dialled there) is let go then (#1055).
+pub fn on_change(f: impl Fn(&str) + Send + Sync + 'static) {
+    ON_CHANGE
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::new(f));
+}
+
+/// The router sends `host` another way now: tells every [`on_change`] listener.
+pub fn changed(host: &str) {
+    let hooks = ON_CHANGE.read().unwrap_or_else(|e| e.into_inner()).clone();
+    for f in hooks {
+        f(host);
+    }
+}
+
+/// Which way a connection to `host` that dialled `dialed` ("ip:port") went, for a log line: the
+/// home network, the console's USB adapter, or Tailscale (this app's own node, or the Tailscale
+/// app). Addresses only, never names or keys.
+pub fn way(host: &str, dialed: &str) -> &'static str {
+    let to = dialed.parse::<SocketAddr>().ok();
+    let own = host.parse::<std::net::IpAddr>().ok();
+    if to.is_some_and(|t| Some(t.ip()) == own) || to.is_none() {
+        return "the home network";
+    }
+    if link_of(host, dialed).is_some_and(|l| matches!(l, Link::Usb { .. })) {
+        return "its USB adapter";
+    }
+    match via(host) {
+        Via::TailnetDirect { .. } => "Tailscale (this app's own, direct)",
+        Via::TailnetRelayed => "Tailscale (this app's own, relayed)",
+        Via::System => "Tailscale (the Tailscale app)",
+        // Routed, yet the router says home now: it changed its mind since the dial.
+        Via::Lan if to.is_some_and(|t| t.ip().is_loopback()) => "Tailscale (this app's own)",
+        Via::Lan => "another address",
+    }
 }
 
 /// `host:port` for a dial, through the router when it says so: the AVA1 pool's form.
@@ -232,6 +306,47 @@ pub(crate) mod tests {
             Some(Link::Console)
         );
         assert!(!via("192.0.2.252").is_tailnet());
+    }
+
+    /// #1055: waits sized for the home network ran out through a relay that worked. Through
+    /// Tailscale a wait is the longer one; at home it stays as it was.
+    #[test]
+    fn waits_are_longer_only_through_tailscale() {
+        install(Arc::new(Fake));
+        let (home, tail) = (Duration::from_secs(2), Duration::from_secs(8));
+        assert_eq!(wait_for("192.0.2.250", home, tail), tail);
+        assert_eq!(wait_for("192.0.2.250:9120", home, tail), tail);
+        assert_eq!(wait_for("192.0.2.251", home, tail), home);
+        // Never shorter than the home wait.
+        assert_eq!(wait_for("192.0.2.250", tail, home), tail);
+        assert_eq!(wait_by(&Via::System, home, tail), tail);
+        assert_eq!(wait_by(&Via::Lan, home, tail), home);
+    }
+
+    #[test]
+    fn the_log_names_the_way_each_connection_went() {
+        install(Arc::new(Fake));
+        assert_eq!(
+            way("192.0.2.250", "127.0.0.1:41000"),
+            "Tailscale (this app's own, relayed)"
+        );
+        assert_eq!(way("192.0.2.250", "192.0.2.250:9120"), "the home network");
+        assert_eq!(way("192.0.2.252", "198.51.100.9:9120"), "its USB adapter");
+        assert_eq!(way("192.0.2.251", "192.0.2.251:9120"), "the home network");
+    }
+
+    #[test]
+    fn a_way_change_reaches_every_listener() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEEN: AtomicUsize = AtomicUsize::new(0);
+        on_change(|h| {
+            if h == "192.0.2.240" {
+                SEEN.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        changed("192.0.2.240");
+        changed("192.0.2.241");
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1);
     }
 
     #[test]

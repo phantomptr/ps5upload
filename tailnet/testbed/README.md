@@ -53,6 +53,13 @@ tailnet/testbed/tb.sh register hskey-authreq-…
   udp:9302`): TCP through lwIP to local echo services (round trips, 50 MiB bulk), UDP
   relay, RST for a closed local port, allow-list drops, 4 parallel connections, the
   Headscale ACL enforced (policy in database mode), the same over DERP, pause/resume.
+- `m5-check.sh`: extra ports (the helper's "Also reach these ports"): `tnctl --extra
+  8084,5000,6000,7000 --ftp 2121`, then `--extra all --reserved 9181`. A listed TCP port (20 MiB
+  bulk), FTP through the passive helper with curl in the peer's network (listing, 20 MiB down
+  and up, also over DERP; `ftpd.py` answers 227 with 127.0.0.1 like the PS5's server and has no
+  EPSV), RST for a listed port with nothing listening and for a port not listed, UDP to a listed
+  port, a service bound to the LAN address only, ping, the ACL still dropping, "all" with a
+  reserved port refused.
 - `tb.sh test-linux`: the unit tests on glibc (its UBSan catches what macOS libc does not).
 
 - `m2-check.sh`: the M2 acceptance run, tnctl (Linux, ASan+UBSan) against the stock

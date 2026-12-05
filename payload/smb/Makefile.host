@@ -1,0 +1,50 @@
+# A host build of the network-sources daemon, for contract tests against real FTP, WebDAV and SFTP servers
+# (Docker) on a development machine: make -f Makefile.host. SMB is left out (SMBD_NO_SMB: libsmb2 is
+# configured for the console), everything else is the console's code. The daemon then listens on
+# 127.0.0.1:$(HOST_PORT) and keeps its key, library cache and log under $(HOST_DIR).
+#
+#   make -f Makefile.host HOST_DIR=/tmp/smbd-test HOST_PORT=19183
+#   printf '%s\n' "$$(openssl rand -hex 32)" host > /tmp/smbd-test/daemon.key
+#   build/host/ps5upload-smb-host &
+#
+# payload/tests/smbd_contract.py drives it against a server (see its header).
+HOST_DIR ?= $(CURDIR)/build/host/data
+HOST_PORT ?= 19183
+SAN ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined
+OUT := build/host
+
+BR_DIR := ../../third_party/bearssl
+BR_SRCS := $(sort $(wildcard $(BR_DIR)/src/*/*.c))
+BR_OBJS := $(patsubst $(BR_DIR)/src/%.c,$(OUT)/bearssl/%.o,$(BR_SRCS))
+YXML_DIR := ../third_party/yxml
+MONO_DIR := ../../third_party/ava1/c/third_party/monocypher
+
+SRCS := smbd_main.c smbd_jobs.c smbd_copy.c smbd_path.c smbd_json.c smbd_localfs.c smbd_library.c smbd_image.c \
+        ../src/pkg_info.c rfs.c nio.c ftp_parse.c ftpfs.c davfs.c dav_xml.c http_auth.c ../src/http1.c \
+        ssh/ssh_buf.c ssh/ssh_crypto.c ssh/ssh_kex.c ssh/ssh_key.c ssh/ssh.c ssh/sftp_wire.c ssh/sftpfs.c
+CFLAGS := -O1 -g -Wall -Wextra -Werror -pthread $(SAN) -DSMBD_NO_SMB -DSMBD_DIR='"$(HOST_DIR)"' \
+          -DSMBD_LIB_DIR='"$(HOST_DIR)/library"' -DSMBD_LOG_PATH='"$(HOST_DIR)/smbd.log"' -DSMBD_PORT=$(HOST_PORT) \
+          -I. -Issh -I../include -I$(BR_DIR)/inc -I$(BR_DIR)/src -I$(YXML_DIR) -I$(MONO_DIR)
+
+all: $(OUT)/ps5upload-smb-host
+
+$(OUT)/bearssl/%.o: $(BR_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) -O2 -w -I$(BR_DIR)/inc -I$(BR_DIR)/src -c -o $@ $<
+
+$(OUT)/yxml.o: $(YXML_DIR)/yxml.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -w -I$(YXML_DIR) -c -o $@ $<
+
+$(OUT)/monocypher.o: $(MONO_DIR)/monocypher.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -w -c -o $@ $<
+
+$(OUT)/ps5upload-smb-host: $(SRCS) $(wildcard *.h) $(BR_OBJS) $(OUT)/yxml.o $(OUT)/monocypher.o $(wildcard ssh/*.h) Makefile.host
+	@mkdir -p $(HOST_DIR)
+	$(CC) $(CFLAGS) -o $@ $(SRCS) $(BR_OBJS) $(OUT)/yxml.o $(OUT)/monocypher.o
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all clean

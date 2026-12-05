@@ -83,18 +83,39 @@ export async function withDecoderStart<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+interface LaunchFlag {
+  softwareVideo?: unknown;
+  videoRecovered?: unknown;
+  videoRecoveredOnce?: unknown;
+  softwareVideoAfterCrash?: unknown;
+  gpuRendererReverted?: unknown;
+}
+
 /** What the Linux app decided at launch (linux_gpu.rs, the page flag). */
-function launchFlag():
-  { softwareVideo?: unknown; videoRecovered?: unknown } | undefined {
+function launchFlag(): LaunchFlag | undefined {
   if (typeof window === "undefined") return undefined;
   return (
-    window as unknown as {
-      __PS5UPLOAD_LINUX_GRAPHICS__?: {
-        softwareVideo?: unknown;
-        videoRecovered?: unknown;
-      };
-    }
+    window as unknown as { __PS5UPLOAD_LINUX_GRAPHICS__?: LaunchFlag }
   ).__PS5UPLOAD_LINUX_GRAPHICS__;
+}
+
+let hardwareSeen = false;
+
+/** A decoded frame's pixel format: NV12 with hardware decoding on is the graphics card's VA
+ *  decoder at work (GStreamer's software decoders give I420). Said to the app once per page, so
+ *  a later crash while a picture starts costs one launch in software, not hardware decoding for
+ *  good (#996). True when it was said now. */
+export function noteHardwarePicture(format: string | null | undefined): boolean {
+  if (hardwareSeen || format !== "NV12" || !linuxGraphicsPossible() || linuxSoftwareVideo())
+    return false;
+  hardwareSeen = true;
+  void invoke<void>("linux_video_hardware_seen").catch(() => undefined);
+  return true;
+}
+
+/** Hardware video decoding was saved off by the app after a crash, not by the user. */
+export function linuxSoftwareVideoAfterCrash(): boolean {
+  return launchFlag()?.softwareVideoAfterCrash === true;
 }
 
 /** The Linux app decodes video without the graphics card this launch. */
@@ -109,10 +130,17 @@ let announced = false;
 export function announceVideoRecovery(): boolean {
   if (announced || launchFlag()?.videoRecovered !== true) return false;
   announced = true;
-  const msg = trStatic(
-    "video_recovered_notice",
-    "Play crashed while starting the picture last time, so the picture is now decoded without the graphics card (Settings › Window › Graphics › Hardware video decoding to change it).",
-  );
+  // The graphics card had given pictures here before: this launch only.
+  const msg =
+    launchFlag()?.videoRecoveredOnce === true
+      ? trStatic(
+          "video_recovered_once_notice",
+          "Play crashed while starting the picture last time, so this time the picture is decoded without the graphics card. The next start of the app uses the graphics card again.",
+        )
+      : trStatic(
+          "video_recovered_notice",
+          "Play crashed while starting the picture last time, so the picture is now decoded without the graphics card (Settings › Window › Graphics › Hardware video decoding to change it).",
+        );
   pushNotification(
     "warning",
     trStatic("video_recovered_title", "Picture now decoded in software"),
@@ -127,10 +155,34 @@ export function announceVideoRecovery(): boolean {
   return true;
 }
 
+let gpuAnnounced = false;
+
+/** Once, at launch: the app crashed twice in a row with Faster video on, so the app turned it off
+ *  (linux_gpu.rs, #996). The app removes its note as it reads it, so the next launch says nothing. */
+export function announceGpuRendererRevert(): boolean {
+  if (gpuAnnounced || launchFlag()?.gpuRendererReverted !== true) return false;
+  gpuAnnounced = true;
+  const msg = trStatic(
+    "gpu_renderer_reverted_notice",
+    "The app crashed twice in a row with Faster video on, so it is now off (Settings › Window › Graphics to try it again).",
+  );
+  pushNotification(
+    "warning",
+    trStatic("gpu_renderer_reverted_title", "Faster video turned off"),
+    { body: msg, link: "/settings" },
+  );
+  useToastStore
+    .getState()
+    .push({ message: msg, tone: "warn", duration: 15000 });
+  return true;
+}
+
 /** Tests only. */
 export function resetVideoDecoderGuardForTests(): void {
+  gpuAnnounced = false;
   primed = false;
   open = 0;
   writes = Promise.resolve();
   announced = false;
+  hardwareSeen = false;
 }

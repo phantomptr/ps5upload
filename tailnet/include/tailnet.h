@@ -195,6 +195,45 @@ typedef struct {
 	uint8_t flags;          /* TN_SERVE_*; 0 = a plain splice */
 } tn_serve;
 
+/* More TCP ports, beyond `serve` (the PS5 helper's opt-in "also reach these ports"; off until
+ * set). For a serving node only (n_serve > 0). A new connection from a peer to such a port passes
+ * the same gate as a served port: the tailnet's filter AND the peer list (tn_set_peer_allow; a
+ * refusal by the list is noted for tn_peer_denied). The forwarder dials the same port on
+ * 127.0.0.1, then, if that is refused, on the machine's own LAN address (a service bound there
+ * only), and splices it like a served TCP port. While any extra port is on, a SYN to a port that is
+ * NOT served, from a peer the filter and the list would let in, is answered with a RST at once
+ * (connection refused) instead of being dropped; anything from anyone else is still dropped.
+ * Served ports (`serve`) keep their own rules; `reserved` ports are never forwarded, not even
+ * with `all`. A connection idle (no byte either way) for `idle_ms` is reset (an FTP control
+ * connection counts as busy while its peer's passive data connection moves bytes). At most 4
+ * new connections wait for their local dial at once, 3 of them from one peer; more SYNs are
+ * dropped (the peer sends them again).
+ * UDP: the listed ports and ranges (not `all`, not the FTP port) also relay UDP datagrams to the
+ * same port on 127.0.0.1, through the same gate, like a served UDP port: at most 8 flows at once
+ * (the oldest goes; never a served port's flow), each closed after 2 minutes without a datagram.
+ * A datagram to a UDP port that is not on is dropped. */
+#define TN_EXTRA_RANGES_MAX 32
+#define TN_EXTRA_RESERVED_MAX 16
+#define TN_EXTRA_CONNS_MAX 32 /* at once, on top of the served ports' own */
+typedef struct { uint16_t lo, hi; } tn_port_range; /* inclusive, lo >= 1 */
+typedef struct {
+	uint8_t all;            /* every TCP port (but the reserved ones); not UDP */
+	uint16_t n_ranges;
+	tn_port_range ranges[TN_EXTRA_RANGES_MAX];
+	uint16_t n_reserved;
+	uint16_t reserved[TN_EXTRA_RESERVED_MAX];
+	/* FTP passive mode helper: on connections to this port (0 = off; the port is then reachable
+	 * too), a "227 Entering Passive Mode (a,b,c,d,p1,p2)" reply gets this node's tailnet address
+	 * in place of a,b,c,d (the server only knows the 127.0.0.1 or LAN address it was reached
+	 * on), and the passive port it names (also from a "229 ... (|||p|)" reply; 1024 and up only,
+	 * never a reserved one) is let in for that same peer, once, within TN_FTP_PASV_MS, through the
+	 * same gate. */
+	uint16_t ftp_port;
+	uint16_t max_conns;     /* 0 = 16; at most TN_EXTRA_CONNS_MAX */
+	uint32_t idle_ms;       /* 0 = 15 minutes */
+} tn_extra_ports;
+#define TN_FTP_PASV_MS 30000
+
 /* Optional hook run first on each internal thread ("control", "data"), e.g. to name it. */
 typedef void (*tn_thread_cb)(void *user, const char *role);
 
@@ -273,7 +312,13 @@ enum {
 void tn_set_net_policy(tn_ctx *ctx, int flags);
 /* Tests: go down as if a socket call of the data plane had failed with errno `raw`. */
 void tn_test_net_down(tn_ctx *ctx, int raw);
-/* Tests: the healthy time a first self-resume needs, in ms (0 = the default 30 s). */
+/* The healthy time a first self-resume needs, in ms (0 = the default 30 s); it still doubles
+ * with each suspend in a row, up to 5 min. The default suits a machine whose network went away
+ * (a PS5 going to rest, a laptop closing). A phone that only moved from Wi-Fi to mobile data has
+ * its new network at once: 30 s there was 30 s of nothing reaching the PS5 (#1055). Takes effect
+ * from the next suspend. Any thread. */
+void tn_set_resume_ms(tn_ctx *ctx, int ms);
+/* Tests: the same as tn_set_resume_ms. */
 void tn_test_resume_ms(tn_ctx *ctx, int ms);
 /* Free everything (calls tn_stop first). */
 void tn_destroy(tn_ctx *ctx);
@@ -305,6 +350,18 @@ typedef struct {
 } tn_denied;
 /* Copy up to max entries, most recent first. Returns how many. Any thread. */
 int tn_peer_denied(tn_ctx *ctx, tn_denied *out, int max);
+/* Extra TCP ports (tn_extra_ports above): replace the setting (NULL, or nothing on: off).
+ * Connections to a port no longer on are reset. TN_OK, or TN_E_ARG (a bad range), TN_E_STATE
+ * (not a serving node). Any thread. */
+int tn_set_extra_ports(tn_ctx *ctx, const tn_extra_ports *x);
+typedef struct {
+	uint32_t active;   /* spliced connections and UDP flows to extra ports now */
+	uint64_t total;    /* accepted (and UDP flows opened) since tn_create */
+	uint64_t refused;  /* new connections answered with a RST: port not on, nothing listening
+			    * there, or too many at once */
+} tn_extra_stats;
+void tn_get_extra_stats(tn_ctx *ctx, tn_extra_stats *st);
+
 /* Tests: note a refused attempt as the data plane would. Any thread. */
 void tn_test_peer_denied(tn_ctx *ctx, uint32_t ip, uint8_t proto, uint16_t port);
 
@@ -323,6 +380,29 @@ int tn_set_derp_addrs(tn_ctx *ctx, const tn_host_addr *a, int n);
  * literal): what the app should resolve and hand to tn_set_derp_addrs. Each name once, up to
  * max. Returns how many. Any thread. */
 int tn_derp_hosts_unresolved(tn_ctx *ctx, char (*out)[TN_HOST_MAX], int max);
+
+/* Extra public addresses (the PS5 helper's opt-in "Extra public address"; none until set): UDP
+ * addresses on another machine that the user forwards to this node's UDP port (tn_status.udp_port)
+ * with a port forwarder or tunnel of their own, for a home router that allows no direct path. Each
+ * one is added to the endpoints this node announces (to control, so peers get it in their netmap,
+ * and in disco CallMeMaybe), after the STUN results and before the local addresses. A peer pings it
+ * like any other candidate: disco is authenticated end to end, so a wrong or hostile forward can
+ * only fail to answer (the peer stays relayed), never stand in for this node. IPv4 only (the data
+ * plane has one IPv4 UDP socket). Replaces the list (n = 0 clears it). Any thread. TN_OK, or
+ * TN_E_ARG (more than TN_EXTRA_EPS_MAX, or an address tn_parse_extra_endpoints would refuse). */
+#define TN_EXTRA_EPS_MAX 4
+int tn_set_extra_endpoints(tn_ctx *ctx, const tn_ep4 *eps, int n);
+/* "a.b.c.d:port, …" (commas or spaces; repeats dropped) into out (up to max). Returns how many
+ * (0 for an empty list), or -1 with *err (if not NULL) set to "bad_endpoint" (not an IPv4 literal
+ * with a port 1-65535: host names are not looked up), "ipv6_unsupported" ("[…]:port"),
+ * "not_public" (an address no peer on the internet can reach: 0/8, 10/8, 100.64/10, 127/8,
+ * 169.254/16, 172.16/12, 192.168/16, 224/3 and up) or "too_many_endpoints". Pure; any thread. */
+int tn_parse_extra_endpoints(const char *list, tn_ep4 *out, int max, const char **err);
+/* New paths through a forwarder, as far as this node can tell: since tn_create, the times a peer's
+ * disco ping first arrived from an address that peer never announced while an extra public address
+ * was set (the forwarder's own address; which announced address the peer pinged is not visible
+ * here). Each is also logged once. Any thread. */
+uint64_t tn_extra_endpoint_hits(tn_ctx *ctx);
 
 /* Tests: run the wake sequence a wall-clock jump (rest mode) runs on the data plane,
  * now, as if the machine had just woken. Any thread. */

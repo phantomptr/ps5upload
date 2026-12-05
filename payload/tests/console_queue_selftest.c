@@ -27,16 +27,16 @@ static uint32_t next_id(void) {
 static void test_order_and_failures_go_on(void) {
     long a, b, c;
     cq_reset();
-    a = cq_add(CQ_COPY, "smb://nas/Games/A", "/data/games/A", "A", "k:A", 10);
-    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 11);
-    c = cq_add(CQ_COPY, "smb://nas/Games/C", "/data/games/C", "C", "k:C", 12);
+    a = cq_add(CQ_COPY, "smb://nas/Games/A", "/data/games/A", "A", "k:A", 0, 10);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 0, 11);
+    c = cq_add(CQ_COPY, "smb://nas/Games/C", "/data/games/C", "C", "k:C", 0, 12);
     CHECK(a > 0 && b > a && c > b);
     /* the same item twice is one item */
-    CHECK(cq_add(CQ_COPY, "smb://nas/Games/A", "/data/games/A", "A", "k:A", 13) == a);
+    CHECK(cq_add(CQ_COPY, "smb://nas/Games/A", "/data/games/A", "A", "k:A", 0, 13) == a);
     /* the same source to another folder is another */
-    CHECK(cq_add(CQ_COPY, "smb://nas/Games/A", "/mnt/ext0/A", "A", "k:A", 13) > c);
-    CHECK(cq_add(CQ_COPY, "smb://nas/x", NULL, "x", "", 1) == -1);
-    CHECK(cq_add(9, "smb://nas/x", "/d", "x", "", 1) == -1);
+    CHECK(cq_add(CQ_COPY, "smb://nas/Games/A", "/mnt/ext0/A", "A", "k:A", 0, 13) > c);
+    CHECK(cq_add(CQ_COPY, "smb://nas/x", NULL, "x", "", 0, 1) == -1);
+    CHECK(cq_add(9, "smb://nas/x", "/d", "x", "", 0, 1) == -1);
     CHECK((long)next_id() == a);
     /* one at a time */
     CHECK(next_id() == 0);
@@ -62,9 +62,9 @@ static void test_cancel_and_top(void) {
     long a, b, c;
     char job[CQ_JOB_MAX];
     cq_reset();
-    a = cq_add(CQ_COPY, "smb://s/a", "/data/a", "a", "", 1);
-    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 2);
-    c = cq_add(CQ_COPY, "smb://s/c", "/data/c", "c", "", 3);
+    a = cq_add(CQ_COPY, "smb://s/a", "/data/a", "a", "", 0, 1);
+    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 0, 2);
+    c = cq_add(CQ_COPY, "smb://s/c", "/data/c", "c", "", 0, 3);
     CHECK(cq_top((uint32_t)c) == 1);
     CHECK((long)next_id() == c);
     CHECK(cq_top((uint32_t)c) == 0); /* running: not pending */
@@ -87,8 +87,8 @@ static void test_cancel_and_top(void) {
 static void test_waits_for_the_console(void) {
     long a, b;
     cq_reset();
-    a = cq_add(CQ_INSTALL, "/data/pkg/A.pkg", NULL, "A", "", 1);
-    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "", 2);
+    a = cq_add(CQ_INSTALL, "/data/pkg/A.pkg", NULL, "A", "", 0, 1);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "", 0, 2);
     CHECK((long)next_id() == a);
     /* the PC app is installing something: A waits, first in line, and holds B */
     CHECK(cq_wait((uint32_t)a, "pkg_install_busy", 5000) == 0);
@@ -119,7 +119,7 @@ static void test_waits_for_the_console(void) {
 
 static void test_pause(void) {
     cq_reset();
-    (void)cq_add(CQ_COPY, "smb://s/a", "/data/a", "a", "", 1);
+    (void)cq_add(CQ_COPY, "smb://s/a", "/data/a", "a", "", 0, 1);
     cq_set_paused(1, "");
     CHECK(next_id() == 0);
     cq_set_paused(0, NULL);
@@ -130,9 +130,9 @@ static void test_restart(void) {
     long a, b, c;
     int n;
     cq_reset();
-    a = cq_add(CQ_COPY, "smb://s/\"quoted\" game", "/data/a", "Ünïcode \"A\"", "lib|smb://s/a", 1);
-    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 2);
-    c = cq_add(CQ_COPY, "smb://s/c", "/data/c", "c", "", 3);
+    a = cq_add(CQ_COPY, "smb://s/\"quoted\" game", "/data/a", "Ünïcode \"A\"", "lib|smb://s/a", 0, 1);
+    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 0, 2);
+    c = cq_add(CQ_COPY, "smb://s/c", "/data/c", "c", "", 0, 3);
     CHECK(cq_top((uint32_t)c) == 1);
     CHECK((long)next_id() == c);
     CHECK(cq_dirty());
@@ -153,12 +153,12 @@ static void test_restart(void) {
     cq_finish((uint32_t)a, CQ_DONE, NULL, 600);
     CHECK((long)next_id() == b);
     /* new ids never reuse an old one */
-    CHECK(cq_add(CQ_COPY, "smb://s/d", "/data/d", "d", "", 700) > c);
+    CHECK(cq_add(CQ_COPY, "smb://s/d", "/data/d", "d", "", 0, 700) > c);
 
     /* an install interrupted: the queue pauses and says why */
     cq_reset();
-    a = cq_add(CQ_INSTALL, "smb://s/a.pkg", NULL, "a", "", 1);
-    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 2);
+    a = cq_add(CQ_INSTALL, "smb://s/a.pkg", NULL, "a", "", 0, 1);
+    b = cq_add(CQ_COPY, "smb://s/b", "/data/b", "b", "", 0, 2);
     CHECK((long)next_id() == a);
     cq_set_job((uint32_t)a, "0123456789abcdef0123456789abcdef", 1);
     n = cq_serialize(file, sizeof file);
@@ -182,21 +182,158 @@ static void test_full(void) {
     cq_reset();
     for (i = 0; i < CQ_MAX; i++) {
         snprintf(src, sizeof src, "smb://s/%u", i);
-        CHECK(cq_add(CQ_COPY, src, "/data/x", "x", "", i) > 0);
+        CHECK(cq_add(CQ_COPY, src, "/data/x", "x", "", 0, i) > 0);
     }
-    CHECK(cq_add(CQ_COPY, "smb://s/more", "/data/x", "x", "", 99) == 0);
+    CHECK(cq_add(CQ_COPY, "smb://s/more", "/data/x", "x", "", 0, 99) == 0);
     /* one finished makes room */
     {
         uint32_t id = next_id();
         cq_finish(id, CQ_DONE, NULL, 100);
     }
-    CHECK(cq_add(CQ_COPY, "smb://s/more", "/data/x", "x", "", 101) > 0);
+    CHECK(cq_add(CQ_COPY, "smb://s/more", "/data/x", "x", "", 0, 101) > 0);
     CHECK(cq_json(json, sizeof json, 1) > 0);
     CHECK(cq_json(json, 64, 1) == -1);
     CHECK(cq_serialize(file, sizeof file) > 0);
 }
 
+/* #1073: an install the console cannot start now waits, whoever holds the console (before, the
+ * daemon's "busy" while an app installed failed a queued page install: pkg_install_daemon_busy was
+ * not one of the waits); a stream that cannot start goes the copy way; the page is told which. */
+static void test_stream_and_waits(void) {
+    cq_item_t it;
+    long a;
+    int n;
+    CHECK(cq_install_waits("pkg_install_busy") && cq_install_waits("convert_busy"));
+    CHECK(cq_install_waits("pkg_install_daemon_busy"));
+    CHECK(!cq_install_waits("title_busy")); /* the same game twice is refused (leases.h) */
+    CHECK(cq_install_waits("pkg_install_busy_by: Mac"));
+    CHECK(cq_install_waits("install_busy") && cq_install_waits("install_busy: Mac is installing") &&
+          cq_install_waits("slot_busy"));
+    CHECK(!cq_install_waits("pkg_install_refused") && !cq_install_waits("pkg_install_already_installed") &&
+          !cq_install_waits("") && !cq_install_waits(NULL));
+    CHECK(cq_stream_falls_back("pkg_install_stream_unavailable"));
+    CHECK(!cq_stream_falls_back("pkg_install_stream_failed") && !cq_stream_falls_back("pkg_install_stalled") &&
+          !cq_stream_falls_back(NULL));
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "smb://abcdefgh/Games/A.pkg", NULL, "A", "k:A", 0, 10);
+    CHECK((long)next_id() == a);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), ""));
+    cq_set_job((uint32_t)a, "0123456789abcdef0123456789abcdef", CQ_STEP_STREAM);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), "stream"));
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"step\":2,\"via\":\"stream\""));
+    /* a pending stream (waiting for the console) keeps its step over a restart */
+    CHECK(cq_wait((uint32_t)a, "pkg_install_busy_by: Mac", 0) == 0);
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"wait\":\"pkg_install_busy_by: Mac\""));
+    n = cq_serialize(file, sizeof file);
+    CHECK(n > 0 && cq_deserialize(file, (size_t)n, 30) == 1);
+    CHECK(cq_get((uint32_t)a, &it) && it.step == CQ_STEP_STREAM);
+    /* the copy way: a staging copy */
+    CHECK((long)next_id() == a);
+    cq_set_job((uint32_t)a, "", 0);
+    cq_set_dest((uint32_t)a, "/user/data/ps5upload/pkg_temp/queue-1.pkg");
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), "copy"));
+    a = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 0, 11);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(cq_via(&it), ""));
+}
+
+/* A newer full copy over the installed game (#1073): the item's "replace" is kept on disk, through
+ * a wait, and reaches the install call on every way it goes (stream, staged copy, console path). */
+static void test_replace(void) {
+    cq_item_t it;
+    long a, b, c;
+    int n;
+    char body[4096];
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "smb://nas/Games/A-v2.pkg", NULL, "A", "k:A", 1, 10);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 0, 11);
+    c = cq_add(CQ_COPY, "smb://nas/Games/C", "/data/games/C", "C", "k:C", 1, 12);
+    CHECK(a > 0 && b > 0 && c > 0);
+    CHECK(cq_get((uint32_t)a, &it) && it.replace == 1);
+    CHECK(cq_get((uint32_t)b, &it) && it.replace == 0);
+    /* a copy never replaces */
+    CHECK(cq_get((uint32_t)c, &it) && it.replace == 0);
+    /* asked again with replace: the pending one takes it on */
+    CHECK(cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 1, 13) == b);
+    CHECK(cq_get((uint32_t)b, &it) && it.replace == 1);
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"replace\":true") && strstr(json, "\"replace\":false"));
+    /* kept over a restart */
+    n = cq_serialize(file, sizeof file);
+    CHECK(n > 0 && strstr(file, "\"replace\":true"));
+    CHECK(n > 0 && cq_deserialize(file, (size_t)n, 30) == 3);
+    CHECK(cq_get((uint32_t)a, &it) && it.replace == 1);
+    CHECK(cq_get((uint32_t)c, &it) && it.replace == 0);
+    /* a file from before replace existed reads as no replace */
+    {
+        const char *old = "{\"v\":1,\"next_id\":5,\"paused\":0}\n"
+                          "{\"id\":4,\"kind\":\"install\",\"state\":\"pending\",\"src\":\"/data/pkg/D.pkg\",\"order\":1}\n";
+        CHECK(cq_deserialize(old, strlen(old), 40) == 1);
+        CHECK(cq_get(4, &it) && it.replace == 0);
+        CHECK(cq_install_body(&it, 0, body, sizeof body) > 0 && !strstr(body, "replace"));
+    }
+    CHECK(cq_deserialize(file, (size_t)n, 30) == 3);
+    /* running, then waiting for the console: still replaces */
+    CHECK((long)next_id() == a);
+    CHECK(cq_wait((uint32_t)a, "pkg_install_busy", 0) == 0);
+    CHECK(cq_get((uint32_t)a, &it) && it.state == CQ_PENDING && it.replace == 1);
+    CHECK(cq_take_next(&it, 50, 1) && (long)it.id == a && it.replace == 1);
+    /* the stream: the share's path, replace */
+    n = cq_install_body(&it, 1, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"smb://nas/Games/A-v2.pkg\",\"replace\":true}"));
+    /* the copy way: the staged copy, removed after, replace */
+    cq_set_dest((uint32_t)a, "/user/data/ps5upload/pkg_temp/queue-1.pkg");
+    CHECK(cq_get((uint32_t)a, &it));
+    n = cq_install_body(&it, 0, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"/user/data/ps5upload/pkg_temp/queue-1.pkg\",\"remove_after\":true,\"replace\":true}"));
+    /* a package on the console: where it is */
+    CHECK(cq_get((uint32_t)b, &it));
+    n = cq_install_body(&it, 0, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"/data/pkg/B.pkg\",\"replace\":true}"));
+    /* without replace: no flag */
+    it.replace = 0;
+    n = cq_install_body(&it, 0, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"/data/pkg/B.pkg\"}"));
+    CHECK(cq_install_body(&it, 0, body, 8) == -1);
+}
+
+/* R4: unpacking an archive is an item of its own; it needs a folder to unpack into and survives a restart */
+static void test_extract(void) {
+    long a, b;
+    int n;
+    cq_reset();
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", NULL, "Game", "", 0, 1) == -1);
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", "", "Game", "", 0, 1) == -1);
+    a = cq_add(CQ_EXTRACT, "smb://s/Game.7z", "/data/homebrew/Game", "Game", "lib|x", 0, 1);
+    CHECK(a > 0);
+    CHECK(cq_add(CQ_EXTRACT, "smb://s/Game.7z", "/data/homebrew/Game", "Game", "lib|x", 0, 2) == a); /* the same: joined */
+    b = cq_add(CQ_EXTRACT, "/data/dl/Other.zip", "/data/homebrew/Other", "Other", "", 0, 3);
+    CHECK(b > a);
+    CHECK(cq_json(json, sizeof json, 4) > 0);
+    CHECK(strstr(json, "\"kind\":\"extract\"") != NULL && strstr(json, "\"dest\":\"/data/homebrew/Game\"") != NULL);
+    CHECK((long)next_id() == a);
+    n = cq_serialize(file, sizeof file);
+    cq_reset();
+    CHECK(cq_deserialize(file, (size_t)n, 5) == 2);
+    CHECK(!cq_paused()); /* an interrupted unpacking is not an install: the rest goes on */
+    CHECK(cq_json(json, sizeof json, 6) > 0 && strstr(json, "\"kind\":\"extract\"") != NULL);
+    CHECK((long)next_id() == b);
+}
+
+/* The clean-up unlinks only the queue's own staged copy: one name right in the staging folder. */
+static void test_own_stage(void) {
+    const char *pre = "/user/data/ps5upload/pkg_temp/queue-";
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-3-1700000000.pkg", pre) == 1);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-a/../../ava/identity", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-/x", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/queue-", pre) == 0);
+    CHECK(cq_own_stage("/user/data/ps5upload/pkg_temp/other.pkg", pre) == 0);
+    CHECK(cq_own_stage("", pre) == 0);
+}
+
 int main(void) {
+    test_own_stage();
+    test_replace();
+    test_stream_and_waits();
+    test_extract();
     test_order_and_failures_go_on();
     test_cancel_and_top();
     test_waits_for_the_console();

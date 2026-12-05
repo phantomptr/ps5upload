@@ -3,6 +3,7 @@
 #ifndef PS5UPLOAD_SMBD_JOBS_H
 #define PS5UPLOAD_SMBD_JOBS_H
 
+#include "rfs.h"
 #include "smbd_fs.h"
 #include "smbd_json.h"
 
@@ -20,8 +21,12 @@ typedef enum { JOB_DOWN = 1, JOB_UP = 2, JOB_REMOVE = 3, JOB_SCAN_SMB = 4, JOB_S
  * several reads at once from a share that allows it, while this one writes (smbd_copy.h); 0 copies
  * each file on the job's own thread, one read at a time.
  * 0 with `id` (33 bytes) set, or a negative xerr_t (XE_BUSY: too many). */
-int jobs_start(job_kind_t kind, const smbconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
+int jobs_start(job_kind_t kind, const rconn_t *c, const char *src, const char *dst, int overwrite, int read_ahead,
                char id[33]);
+/* The share lease key of a path on the connection (leases.h): "share:<scheme>://<host>/<share>/<path>",
+ * host and share lower case. The share part is the SMB share, the WebDAV base, and for FTP "~" (the
+ * folder signed in to) or "" (from the server's top). Pure. */
+void jobs_lease_key(const rconn_t *c, const char *path, char *out, size_t cap);
 /* Appends the job's status object to `b`; XE_NOT_FOUND when there is no such job. */
 int jobs_status(const char *id, sj_buf_t *b);
 /* {"jobs":[...]} of every listed job. */

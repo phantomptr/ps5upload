@@ -355,19 +355,11 @@ mod ava1_cmds {
     use ava1::peers::PeerStore;
     use ava1::session::{connect, Session, Timing};
 
-    /// The lab's data dir — same order as the engine's data_dir(): HOME, then
-    /// USERPROFILE, overridden by PS5UPLOAD_DATA_DIR.
+    /// The lab's data dir: the engine's (`ps5upload_core::state_dir`), else `./.ps5upload`
+    /// when there is no home folder.
     pub fn data_dir() -> PathBuf {
-        std::env::var("PS5UPLOAD_DATA_DIR")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let home = std::env::var("HOME")
-                    .or_else(|_| std::env::var("USERPROFILE"))
-                    .unwrap_or_else(|_| ".".into());
-                PathBuf::from(home).join(".ps5upload")
-            })
+        ps5upload_core::state_dir::state_dir()
+            .unwrap_or_else(|| ps5upload_core::state_dir::in_home(std::path::Path::new(".")))
     }
 
     /// Same files the engine uses (`<data dir>/ava/`), so a lab-stamped payload trusts the engine.
@@ -447,6 +439,59 @@ mod ava1_cmds {
             info.version,
             info.firmware.unwrap_or_default()
         );
+        s.close().await;
+        Ok(())
+    }
+
+    /// #986: a console-local copy of one file with the read-back (`JF_READBACK`), so the drive alone sets
+    /// the pace: its writes, the copy's reads and the read-back all land on the console's drives. Prints
+    /// the wall time and the speed; the console's stderr.log has the job's read-back line (how much was
+    /// read back while the file arrived and after its last byte, and how long the data waited for it).
+    pub async fn copy_readback(addr: &str, src: &str, dest: &str, readback: bool) -> Result<()> {
+        use ava1::wire::Message;
+        use ps5upload_ava1::gen::{self, JobCopy, JobRef, Status};
+        let s = session(addr).await?;
+        let job: [u8; 16] = *uuid::Uuid::new_v4().as_bytes();
+        let body = JobCopy {
+            job_id: job,
+            src: src.into(),
+            dest: dest.into(),
+            flags: gen::JF_SINGLE_FILE | if readback { gen::JF_READBACK } else { 0 },
+        }
+        .to_bytes()?;
+        let t0 = std::time::Instant::now();
+        let r = s.rpc(gen::METHOD_JOB_COPY, &body).await?;
+        if r.status != gen::STATUS_OK {
+            bail!("job.copy refused: status {}", r.status);
+        }
+        let jobref = JobRef { job_id: job }.to_bytes()?;
+        let mut last_print = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let r = s.rpc(gen::METHOD_JOB_STATUS, &jobref).await?;
+            if r.status != gen::STATUS_OK {
+                bail!("job.status: status {}", r.status);
+            }
+            let st = Status::decode(&r.body)?;
+            let secs = t0.elapsed().as_secs_f64();
+            if last_print.elapsed() >= Duration::from_secs(5) {
+                last_print = std::time::Instant::now();
+                println!(
+                    "{secs:>7.1} s  durable {} MiB  read back left {} MiB",
+                    st.bytes_durable >> 20,
+                    st.readback_left.unwrap_or(0) >> 20
+                );
+            }
+            if st.state.unwrap_or(0) != 0 {
+                let mib = st.bytes_durable as f64 / 1048576.0;
+                println!(
+                    "state {} after {secs:.1} s: {mib:.0} MiB, {:.0} MiB/s end to end",
+                    st.state.unwrap_or(0),
+                    mib / secs
+                );
+                break;
+            }
+        }
         s.close().await;
         Ok(())
     }
@@ -877,6 +922,9 @@ fn usage() -> ! {
     eprintln!("  ava1-calibrate CONSOLE DIR [FILES=2000] [SIZE=4096] [--out FILE]");
     eprintln!("  bench CONSOLE SCENARIO --proto ava1 --src P [--dest P] [--runs N] [--elf F]");
     eprintln!("        [--to CONSOLE2] [--out FILE] [--kill-every-s N]   (see `bench --help`)");
+    eprintln!(
+        "  ava1-copy-readback SRC DEST [--no-readback]   copy one file on the console, read back (#986)"
+    );
     eprintln!(
         "  ava1-relay FROM SRC TO DEST [TX_ID_HEX]   relay a console tree through this computer"
     );
@@ -1479,6 +1527,14 @@ fn main() -> Result<()> {
                 bail!("{failed} of {} bench run(s) failed", rows.len());
             }
             Ok(())
+        }
+        "ava1-copy-readback" => {
+            let off = rest.get(3).map(|s| s.as_str()) == Some("--no-readback");
+            if rest.len() != 3 && !(rest.len() == 4 && off) {
+                bail!("ava1-copy-readback needs SRC DEST [--no-readback] (console paths)");
+            }
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(ava1_cmds::copy_readback(addr, &rest[1], &rest[2], !off))
         }
         "ava1-relay" => {
             if rest.len() < 5 || rest.len() > 6 {

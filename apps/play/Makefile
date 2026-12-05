@@ -1,6 +1,8 @@
 # PS5Upload Play - native PS5 app.
 #   make -C apps/play           build dist/FAKE99261/ (Docker on macOS/Linux)
 #   make -C apps/play release   also dist/PS5Upload-Play-FAKE99261-<version>.zip
+#   make -C apps/play pkg       dist/PS5Upload-Play-FAKE99261-<version>.pkg from dist/FAKE99261/ (after a
+#                               build): a PS5 package for consoles that install fake packages; needs cargo
 #   make -C apps/play test      host unit tests + the app's network code against a stand-in
 #                               engine (host compiler, cargo and python3, no Docker)
 #   make -C apps/play shots     every screen as a picture in build/host-tests/shots (after a build)
@@ -43,7 +45,7 @@ RTC_SYS := -ldl -lm
 endif
 HOST_LIBS := $(BR_LIB) $(RTC_LIB) $(RTC_SYS)
 
-.PHONY: all app release test unit e2e e2e-engine shots ps4-spike clean
+.PHONY: all app release pkg test unit e2e e2e-engine shots ps4-spike clean
 
 all: app
 
@@ -52,6 +54,17 @@ app:
 
 release:
 	./build.sh release
+
+# The app folder as a PS5 package, built by the engine's package builder (engine/crates/ps5upload-fpkg,
+# bin app-pkg): blocks stored, not compressed, the folder's own content id and title id, and its
+# param.json must say VERSION. The builder reads the package back and checks it before it is kept.
+PLAY_VERSION = $(shell tr -d '[:space:]' < ../../VERSION)
+PLAY_PKG = dist/PS5Upload-Play-FAKE99261-$(PLAY_VERSION).pkg
+pkg:
+	@test -f dist/FAKE99261/eboot.bin || { echo "pkg: no dist/FAKE99261/eboot.bin; build the app first (make -C apps/play)" >&2; exit 1; }
+	rm -f $(PLAY_PKG) $(PLAY_PKG).partial
+	cd ../../engine && cargo run -q --locked -p ps5upload-fpkg --bin app-pkg -- \
+	    build --in $(abspath dist/FAKE99261) --out $(abspath $(PLAY_PKG)) --version $(PLAY_VERSION)
 
 test: unit e2e
 

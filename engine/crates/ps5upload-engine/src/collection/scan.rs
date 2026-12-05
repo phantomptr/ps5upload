@@ -13,9 +13,26 @@ use super::{
 };
 
 /// Deep enough for any sane arrangement, shallow enough that an extracted game tree cannot
-/// take the scan on a long walk. The organizer walks as far, so it never moves what the
-/// Collection cannot see.
-pub const MAX_DEPTH: usize = 6;
+/// take the scan on a long walk: a folder twelve down is looked into, one thirteen down is not
+/// (docs/library-rules.md; the PS5 page's scan stops at the same depth). The organizer walks as
+/// far, so it never moves what the Collection cannot see.
+pub const MAX_DEPTH: usize = 12;
+
+/// Folders a NAS, Windows or macOS keeps for itself (recycle bins, snapshots, thumbnails) and
+/// any `$` folder: never walked (dot folders are not listed at all). A game deleted into
+/// `#recycle` was another copy of the one still kept. The PS5 page's scan skips the same.
+pub fn system_folder(name: &str) -> bool {
+    name.starts_with('$')
+        || matches!(
+            name,
+            "System Volume Information"
+                | "@eaDir"
+                | "#recycle"
+                | "#snapshot"
+                | "lost+found"
+                | "Thumbs"
+        )
+}
 
 /// A later file of an item that is more than one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,6 +231,46 @@ fn is_app_folder(fs: &Fsys, entries: &[Ent]) -> std::io::Result<bool> {
     }
 }
 
+/// A numbered volume of a split `.7z` or `.zip` (`game.7z.001`): its type, stem and number.
+fn numbered_volume(name: &str) -> Option<(&'static str, String, u32)> {
+    let low = name.to_ascii_lowercase();
+    let (stem, num) = low.rsplit_once('.')?;
+    if num.len() != 3 || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let kind = if stem.ends_with(".7z") {
+        "7z"
+    } else if stem.ends_with(".zip") {
+        "zip"
+    } else {
+        return None;
+    };
+    Some((kind, stem.to_string(), num.parse().ok()?))
+}
+
+/// The split `.7z` / `.zip` sets among a folder's files (`game.7z.001`, `game.7z.002`…), each
+/// in volume order from its `.001`: one archive, its size all of its volumes. Volumes with no
+/// `.001` beside them are not an archive.
+fn numbered_sets(entries: &[Ent]) -> Vec<(&'static str, Vec<&Ent>)> {
+    type Volumes<'a> = (&'static str, Vec<(u32, &'a Ent)>);
+    let mut sets: BTreeMap<String, Volumes> = BTreeMap::new();
+    for e in entries.iter().filter(|e| !e.is_dir && !e.is_symlink) {
+        if let Some((kind, stem, n)) = numbered_volume(&e.name) {
+            sets.entry(stem)
+                .or_insert((kind, Vec::new()))
+                .1
+                .push((n, e));
+        }
+    }
+    sets.into_values()
+        .filter(|(_, v)| v.iter().any(|(n, _)| *n == 1))
+        .map(|(kind, mut v)| {
+            v.sort_by_key(|(n, _)| *n);
+            (kind, v.into_iter().map(|(_, e)| e).collect())
+        })
+        .collect()
+}
+
 /// The `.rar` sets among a folder's files, each from its first volume in volume order:
 /// `game.part1.rar`, `game.part2.rar`…; `game.rar`, `game.r00`, `game.r01`…
 fn rar_sets(entries: &[Ent]) -> Vec<Vec<&Ent>> {
@@ -277,9 +334,13 @@ fn is_own_package(fs: &Fsys, prev: &Library, key: &str, e: &Ent) -> Result<bool,
     }
 }
 
-/// Every game item under `root`. A directory is an item when it is an extracted game; otherwise
-/// it is only a place to look further, whatever else lies in it. Files are items by what they
-/// are, and the files of a split package or a `.rar` set are one item. Symlinks are not followed.
+/// Every game item under `root`. A directory is an item when it is an extracted game, and its
+/// own folders are game data, never walked; a package, image or archive kept beside its
+/// `sce_sys` is listed too (#1001: a backport folder holds the files laid over the game and the
+/// backported update package next to them). Any other directory is only a place to look
+/// further, down to [`MAX_DEPTH`], unless it is a [`system_folder`]. Files are items by what
+/// they are, and the files of a split package, a `.rar` set or a split `.7z`/`.zip` are one
+/// item. Symlinks are not followed.
 /// `prev` is the last scan, for what it already knows about split parts.
 pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> Discovery {
     struct Walk<'a> {
@@ -288,6 +349,8 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
         prev: &'a Library,
         cancel: &'a AtomicBool,
         out: Discovery,
+        /// A folder was passed over for its depth.
+        deep: bool,
     }
     impl Walk<'_> {
         fn rel_of(&self, full: &str) -> String {
@@ -361,7 +424,9 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
             }
         }
 
-        fn folder(&mut self, entries: &[Ent], depth: usize) {
+        /// `entries` of a folder `depth` below the root. `files_only`: an extracted game's own
+        /// folder, whose files beside `sce_sys` are listed and whose folders are not walked.
+        fn folder(&mut self, entries: &[Ent], depth: usize, files_only: bool) {
             let files: Vec<&Ent> = entries
                 .iter()
                 .filter(|e| !e.is_dir && !e.is_symlink)
@@ -385,6 +450,7 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
                 .flat_map(|s| s.parts.iter().map(|(n, _)| n.as_str()))
                 .collect();
             let rars = rar_sets(entries);
+            let numbered = numbered_sets(entries);
             for e in entries {
                 if self.cancel.load(Ordering::Relaxed) {
                     return;
@@ -393,22 +459,38 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
                     continue;
                 }
                 if e.is_dir {
+                    if files_only || system_folder(&e.name) {
+                        continue;
+                    }
+                    // A folder below the depth limit is not even listed, and the log says so once.
+                    if depth >= MAX_DEPTH {
+                        if !self.deep {
+                            self.deep = true;
+                            crate::log_warn!(
+                                "collection: {}: too deep, not looked into (and any other this deep)",
+                                e.path
+                            );
+                        }
+                        continue;
+                    }
                     let Some(inner) = self.entries(&e.path) else {
                         continue;
                     };
                     match is_app_folder(self.fs, &inner) {
                         Err(why) => self.unreadable(&e.path, &why),
-                        Ok(true) => self.out.items.push(Found {
-                            rel: self.rel_of(&e.path),
-                            abs: e.path.clone(),
-                            kind: "folder".into(),
-                            stat: (e.size, e.mtime, e.created),
-                            parts: Vec::new(),
-                            gap: false,
-                            sig: Some(folder_signature(&inner)),
-                        }),
-                        Ok(false) if depth < MAX_DEPTH => self.folder(&inner, depth + 1),
-                        Ok(false) => {}
+                        Ok(true) => {
+                            self.out.items.push(Found {
+                                rel: self.rel_of(&e.path),
+                                abs: e.path.clone(),
+                                kind: "folder".into(),
+                                stat: (e.size, e.mtime, e.created),
+                                parts: Vec::new(),
+                                gap: false,
+                                sig: Some(folder_signature(&inner)),
+                            });
+                            self.folder(&inner, depth + 1, true);
+                        }
+                        Ok(false) => self.folder(&inner, depth + 1, false),
                     }
                 } else if in_a_set.contains(e.name.as_str()) {
                     // Counted with its set's first file.
@@ -424,6 +506,12 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
                 } else if let Some(set) = rars.iter().find(|s| s[0].name == e.name) {
                     let found = self.set("rar", set, &unread, false);
                     self.out.items.push(found);
+                } else if let Some((kind, set)) = numbered.iter().find(|(_, s)| s[0].name == e.name)
+                {
+                    let found = self.set(kind, set, &unread, false);
+                    self.out.items.push(found);
+                } else if numbered_volume(&e.name).is_some() {
+                    // A later volume, counted with its `.001`.
                 } else if let Some(kind) = file_type(&e.name) {
                     self.out.items.push(Found {
                         rel: self.rel_of(&e.path),
@@ -444,9 +532,10 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
         prev,
         cancel,
         out: Discovery::default(),
+        deep: false,
     };
     if let Some(entries) = walk.entries(root) {
-        walk.folder(&entries, 0);
+        walk.folder(&entries, 0, false);
     }
     walk.out
 }
@@ -1398,7 +1487,8 @@ mod tests {
             "01.020.000",
         );
         std::fs::create_dir_all(root.join("zip")).unwrap();
-        std::fs::write(root.join("zip/Test Game PPSA01234.zip"), vec![0u8; 50]).unwrap();
+        // A packed copy of the game: as large as one (a far smaller archive is no copy, #1093).
+        std::fs::write(root.join("zip/Test Game PPSA01234.zip"), vec![0u8; 1 << 20]).unwrap();
         let cancel = AtomicBool::new(false);
         let p = Progress::default();
         let lib = scan(&[s(&root)], None, false, None, false, &cancel, &p, None).unwrap();
@@ -1415,8 +1505,9 @@ mod tests {
         assert_eq!(g.title, "Test Game");
         assert_eq!(g.platform, "PS5");
         assert_eq!((g.copies, g.is_duplicate), (2, true));
-        assert_eq!(lib.summary.reclaimable_bytes, 50);
         let folder = g.locations.iter().find(|l| l.kind == "folder").unwrap();
+        // the smaller copy (the folder) is what keeping the largest frees
+        assert_eq!(lib.summary.reclaimable_bytes, folder.size_bytes);
         let pkg = folder.pkg.as_ref().unwrap();
         assert_eq!(pkg.version, "1.20.0");
         assert_eq!((pkg.kind.as_str(), pkg.kind_confident), ("base", true));

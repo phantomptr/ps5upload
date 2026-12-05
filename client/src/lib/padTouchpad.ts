@@ -199,16 +199,67 @@ function setNative(on: boolean): void {
 
 declare global {
   interface Window {
-    __ps5uPadTouch?: (s: { click?: boolean }) => void;
+    __ps5uPadTouch?: (s: NativePadTouch) => void;
   }
 }
 
+/** What the Android app sends: the press, or the fingers on the pad (x and y 0-1 across and
+ *  down it, at most two; none when every finger is up). */
+export interface NativePadTouch {
+  click?: boolean;
+  fingers?: Array<{ id: number; x: number; y: number }>;
+}
+
+let nativeFollower = new Follower();
+/** When the app last sent anything from the touchpad, and what is held on it. */
+let nativeAt = -Infinity;
+let nativeFingerDown = false;
+let nativeClick = false;
+
+/** The fingers the app sends, in the DualSense's raw space (x 0-1919, y 0-1079), with their ids. */
+export function fingersFromNative(fingers: NativePadTouch["fingers"]): [Finger | null, Finger | null] {
+  const raw = (v: number, max: number) => Math.round(Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)) * max);
+  const list = (Array.isArray(fingers) ? fingers : [])
+    .filter((f) => f && Number.isFinite(f.id))
+    .slice(0, 2)
+    .map((f) => ({ id: f.id, x: raw(f.x, 1919), y: raw(f.y, 1079) }));
+  return [list[0] ?? null, list[1] ?? null];
+}
+
+/** Applies one message from the Android app. `now` is for tests. */
+export function applyNativePadTouch(s: NativePadTouch | null | undefined, now: number = Date.now()): void {
+  nativeAt = now;
+  if (!s) return;
+  const click = typeof s.click === "boolean" ? s.click : state.click;
+  nativeClick = click;
+  if (!s.fingers) {
+    update({ touch: state.touch, click });
+    return;
+  }
+  const fingers = fingersFromNative(s.fingers);
+  nativeFingerDown = !!(fingers[0] || fingers[1]);
+  const n = nativeFollower.next({ fingers, click });
+  update({ touch: touchFromRaw(n.touch), click });
+}
+
+/** How long after the controller's touchpad last said anything a press on the page is still
+ *  taken to be from it. */
+export const PAD_TOUCH_QUIET_MS = 500;
+
+/** The Android app's controller touchpad is in use (a finger or the press on it, or a message
+ *  from it a moment ago): a mouse press on the page now is the touchpad's, not a mouse's, and
+ *  must not capture the mouse (#1095). */
+export function padTouchpadBusy(now: number = Date.now()): boolean {
+  return nativeFingerDown || nativeClick || now - nativeAt < PAD_TOUCH_QUIET_MS;
+}
+
 /** Android gives a PlayStation controller's touchpad as a device of its own (a touchpad or a
- *  mouse), so its press never comes as a pad key: the app sends it here instead, while pads are
- *  forwarded (MainActivity, step 9 of scripts/release/android-postinit-patch.sh). */
+ *  mouse), so neither its press nor its fingers come as pad input: the app sends them here
+ *  instead, while pads are forwarded (MainActivity, step 9 of
+ *  scripts/release/android-postinit-patch.sh). */
 export function installPadTouchReceiver(): void {
   if (typeof window === "undefined" || window.__ps5uPadTouch) return;
-  window.__ps5uPadTouch = (s) => update({ touch: state.touch, click: !!s?.click });
+  window.__ps5uPadTouch = (s) => applyNativePadTouch(s);
 }
 
 // ── A browser with WebHID ──────────────────────────────────────────────────────────────────
@@ -326,6 +377,10 @@ export function resetPadTouchpadForTest(): void {
   motion = null;
   browserOn = false;
   hidDevices = 0;
+  nativeFollower = new Follower();
+  nativeAt = -Infinity;
+  nativeFingerDown = false;
+  nativeClick = false;
   chain = Promise.resolve();
 }
 

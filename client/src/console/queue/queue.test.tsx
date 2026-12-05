@@ -20,6 +20,8 @@ const item = (over: Partial<QueueItem> = {}): QueueItem => ({
   kind: "copy",
   state: "pending",
   step: 0,
+  via: "",
+  replace: false,
   src: "smb://nas/Games/A",
   dest: "/data/games/A",
   name: "A",
@@ -49,6 +51,8 @@ describe("the console's queue (#982)", () => {
     expect(q.reason).toBe("interrupted_install");
     expect(q.items).toHaveLength(1);
     expect(q.items[0]).toMatchObject({ id: 3, kind: "install", state: "running", step: 1, bytes_done: 5, name: "", wait: "" });
+    expect(q.items[0].replace).toBe(false);
+    expect(parseQueue({ items: [{ id: 5, kind: "install", state: "pending", src: "/data/b.pkg", replace: true }] }).items[0].replace).toBe(true);
     expect(parseQueue(null)).toEqual({ paused: false, reason: "", items: [] });
   });
 
@@ -70,6 +74,14 @@ describe("the console's queue (#982)", () => {
     const install = item({ kind: "install", state: "running", step: 0, src: "smb://nas/a.pkg" });
     expect(itemLine(queue([install]), install)).toBe(t("cw_queue_staging"));
     expect(itemLine(queue([{ ...install, step: 1 }]), { ...install, step: 1 })).toBe(t("cw_queue_installing"));
+    const streamed = { ...install, step: 2 };
+    expect(itemLine(queue([streamed]), streamed)).toBe(t("cw_queue_streaming"));
+    const usb = item({ kind: "install", state: "running", step: 0, src: "/mnt/usb0/games/a.pkg" });
+    expect(itemLine(queue([usb]), usb)).toBe(t("cw_queue_streaming_drive"));
+    const ext = { ...usb, src: "/mnt/ext1/a.pkg" };
+    expect(itemLine(queue([ext]), ext)).toBe(t("cw_queue_streaming_drive"));
+    const internal = { ...usb, src: "/data/a.pkg" };
+    expect(itemLine(queue([internal]), internal)).toBe(t("cw_queue_installing"));
     expect(itemLine(queue([]), item({ state: "failed", error: "interrupted" }))).toBe(t("cw_queue_failed", { why: t("cw_queue_err_interrupted") }));
     expect(itemLine(queue([]), item({ state: "cancelled" }))).toBe(t("cw_queue_cancelled"));
   });
@@ -124,11 +136,13 @@ describe("the console's queue (#982)", () => {
     mockCall.mockResolvedValue({ id: 9 });
     await expect(addToQueue({ kind: "install", src: "/data/a.pkg", name: "a" })).resolves.toBe(9);
     expect(mockCall).toHaveBeenCalledWith("/api/queue/add", { kind: "install", src: "/data/a.pkg", name: "a" });
+    await addToQueue({ kind: "install", src: "/data/a.pkg", name: "a", replace: true });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/queue/add", { kind: "install", src: "/data/a.pkg", name: "a", replace: true });
     mockCall.mockResolvedValue({});
     await cancelQueued(9);
     await moveToTop(9);
     await setPaused(true);
-    expect(mockCall.mock.calls.map((c) => c[0])).toEqual(["/api/queue/add", "/api/queue/cancel", "/api/queue/top", "/api/queue/pause"]);
+    expect(mockCall.mock.calls.map((c) => c[0])).toEqual(["/api/queue/add", "/api/queue/add", "/api/queue/cancel", "/api/queue/top", "/api/queue/pause"]);
   });
 
   it("a read that answers late never puts the old queue back after Cancel", async () => {

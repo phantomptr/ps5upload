@@ -7,17 +7,19 @@ import { describe, expect, it } from "vitest";
 import { PLATFORMS } from "../screens/BugReport/draft";
 import { githubIssueUrl, ISSUE_TEMPLATE, type Doing, type ReportForm } from "./reportOutputs";
 
-// #1053: the Bug Report's "Post to GitHub" link pre-fills the issue form by field id, and GitHub
-// fills a dropdown only with one of its options word for word. The link sent the app's own
-// platform names and had no field for "When did it start?", so dropdowns stayed empty and answers
-// landed in the steps box. Every key the app sends must be a field of the form it opens, and every
-// dropdown value one of that field's options.
+// #1053: the Bug Report's "Post to GitHub" link pre-fills the issue form by field id. GitHub fills
+// text fields from a link but never a dropdown, even with an option's exact words (checked by hand
+// in a signed-in browser, 2026-12), so the bug form's choice fields are text fields that list their
+// answers as "One of: a · b · c". Every key the app sends must be a text field of the form it
+// opens, and every answer for a choice field one of the answers that field lists.
 
 const dir: string = fileURLToPath(new URL("../../../.github/ISSUE_TEMPLATE/", import.meta.url));
 
 interface Field {
   type: string;
   options: string[];
+  /** The answers a text field lists in its description ("One of: a · b"); empty when it lists none. */
+  choices: string[];
 }
 
 /** The fields of an issue form, by id. Reads only the shape our templates use. */
@@ -28,13 +30,16 @@ function formFields(file: string): Map<string, Field> {
   for (const line of readFileSync(dir + file, "utf8").split("\n")) {
     const type = line.match(/^ {2}- type: (\S+)/);
     if (type) {
-      cur = { type: type[1], options: [] };
+      cur = { type: type[1], options: [], choices: [] };
       inOptions = false;
       continue;
     }
     if (!cur) continue;
     const id = line.match(/^ {4}id: (\S+)/);
     if (id) fields.set(id[1], cur);
+    const desc = line.match(/^ {6}description: (.*)$/);
+    const listed = desc && unquote(desc[1].trim()).match(/^One of: (.*)$/);
+    if (listed) cur.choices = listed[1].split(" · ");
     if (/^ {6}options:/.test(line)) inOptions = true;
     else if (inOptions && /^ {8}- /.test(line)) cur.options.push(unquote(line.replace(/^ {8}- /, "").trim()));
     else if (!/^ {8}/.test(line)) inOptions = false;
@@ -79,12 +84,13 @@ function everyLink(): string[] {
   return forms.map((over) => githubIssueUrl({ ...base, ...over }, ["12:00 [engine] warn x"]));
 }
 
-describe("the GitHub link matches the issue form (#1053)", () => {
+// Long simulations and file reads: a slow CI runner needs more than the 5 s default.
+describe("the GitHub link matches the issue form (#1053)", { timeout: 60_000 }, () => {
   it("opens a form that exists", () => {
     expect(readdirSync(dir)).toContain(ISSUE_TEMPLATE);
   });
 
-  it("sends only field ids of that form, and only real options for its dropdowns", () => {
+  it("sends only text fields of that form, and only answers its choice fields list", () => {
     for (const link of everyLink()) {
       const p = new URL(link).searchParams;
       const template = p.get("template") ?? "";
@@ -93,14 +99,29 @@ describe("the GitHub link matches the issue form (#1053)", () => {
         if (key === "template" || key === "title") continue;
         const field = fields.get(key);
         expect(field, `${template} has no field "${key}"`).toBeDefined();
-        if (field?.type === "dropdown") expect(field.options, `${template} ${key}`).toContain(value);
-        expect(field?.type, `${key} isn't a field a link can fill`).not.toBe("checkboxes");
+        expect(["input", "textarea"], `${key} is a ${field?.type}: a link can't fill it`).toContain(field?.type);
+        if (field?.choices.length) expect(field.choices, `${template} ${key}`).toContain(value);
       }
     }
   });
 
+  it("fills every choice field of the form, whatever was picked in the app", () => {
+    for (const key of ["area", "frequency", "started", "platform", "model"]) {
+      expect(formFields(ISSUE_TEMPLATE).get(key)?.choices.length, key).toBeGreaterThan(0);
+    }
+    for (const doing of DOINGS) {
+      expect(new URL(githubIssueUrl({ ...base, doing }, [])).searchParams.get("area"), doing).toBeTruthy();
+    }
+  });
+
   it("offers in the app only platforms the form has", () => {
-    expect(formFields(ISSUE_TEMPLATE).get("platform")?.options).toEqual([...PLATFORMS]);
+    expect(formFields(ISSUE_TEMPLATE).get("platform")?.choices).toEqual([...PLATFORMS]);
+  });
+
+  it("sends a short title", () => {
+    const title = new URL(githubIssueUrl({ ...base, whatHappened: "x".repeat(300) }, [])).searchParams.get("title");
+    expect(title?.startsWith("[Connecting] x")).toBe(true);
+    expect([...(title ?? "")].length).toBeLessThanOrEqual(100);
   });
 
   it("puts each answer in its own field, as in the report", () => {
@@ -114,10 +135,10 @@ describe("the GitHub link matches the issue form (#1053)", () => {
     expect(p.get("area")).toBe("Connecting to the PS5 / the helper payload");
   });
 
-  it("finds the templates' dropdowns (the reader isn't silently empty)", () => {
+  it("reads the form's choices (the reader isn't silently empty)", () => {
     const f = formFields(ISSUE_TEMPLATE);
-    expect(f.get("frequency")?.options).toEqual(["Every time", "Sometimes", "Once"]);
-    expect(f.get("model")?.options).toContain('PS5 (original / "phat")');
+    expect(f.get("frequency")?.choices).toEqual(["Every time", "Sometimes", "Once"]);
+    expect(f.get("model")?.choices).toContain('PS5 (original / "phat")');
     // The other forms read the same way, for when the app opens them too.
     for (const file of ["install_upload.yml", "remote_play.yml"]) {
       expect(formFields(file).get("platform")?.type ?? formFields(file).get("mode")?.type).toBe("dropdown");

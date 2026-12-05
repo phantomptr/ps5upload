@@ -60,6 +60,7 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
   await consoleSetUp(page);
   const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
   let phase: "open" | "asked" | "playing" | "kicked" = "open";
+  let padRefused = false;
   await routeEngine(page, (path, req) => {
     let body: unknown = {};
     if (path === "/api/version") body = { version: "10.8.0", caps: {} };
@@ -84,6 +85,7 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
       const guest = (state: string) => ({
         id: 4, name: "Ben", player: 2, state, connected: state !== "left", reconnect_left_s: null,
         rtt_ms: state === "left" ? null : 180, queue: 0, skipped: 0, since_s: 5, why: state === "left" ? "kicked" : null,
+        pad_refused: padRefused,
       });
       const whole = {
         open: true,
@@ -162,6 +164,16 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
     addr: "192.168.1.100",
     block_system_buttons: false,
   });
+
+  await expect(card.getByTestId("pt-player-pad-refused")).toHaveCount(0);
+  // The PS5 keeps refusing Ben's controller (#1079): said on his card, until it takes it again.
+  padRefused = true;
+  await expect(card.getByTestId("pt-player-pad-refused")).toHaveText(
+    "Your PS5 isn't taking Ben's controller: their presses don't reach the TV. Older PS5 firmware may not support extra controllers.",
+    { timeout: 10_000 },
+  );
+  padRefused = false;
+  await expect(card.getByTestId("pt-player-pad-refused")).toHaveCount(0, { timeout: 10_000 });
 
   // Remove is in the player's menu (Play Rooms), with a choice whether to let them back.
   await card.getByRole("button", { name: "Ben: more" }).click();
@@ -667,6 +679,75 @@ test("an invite opened in the app asks only for the name, filled in from last ti
   await expect(page.getByTestId("join-player")).toHaveText("Playing at Ann's · You are Player 2", { timeout: 30_000 });
   expect(hellos[0]).toMatchObject({ name: "Benny", invite: INVITE });
   expect(await page.evaluate(() => window.localStorage.getItem("ps5upload.join.name"))).toBe("Benny");
+});
+
+// #1079: at a desktop width the top bar ("Playing at …'s · You are Player 2", the delay) was drawn
+// under the room strip (your ping, the host's PS5). And a PS5 that refuses the guest's controller
+// says so instead of leaving them to press PS on a TV that never answers.
+test("the top bar keeps clear of the room strip, and a refused controller is said", async ({ page }) => {
+  await page.setViewportSize({ width: 970, height: 600 });
+  await consoleSetUp(page);
+  await page.addInitScript(() => window.localStorage.setItem("ps5upload.join.name", "Ben"));
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {};
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    },
+  );
+  let guest: WebSocketRoute | null = null;
+  await page.routeWebSocket(/\/api\/join\/relay/, (ws) => {
+    guest = ws;
+    ws.onMessage((m) => {
+      if (typeof m === "string" && m.includes("hello")) {
+        ws.send(JSON.stringify({ stage: "joined", player: 2, token: "APP", hevc: false }));
+      }
+    });
+  });
+  await page.goto(`/play?join=${encodeURIComponent(LINK)}`, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("join-invite-go").click({ timeout: 30_000 });
+  const player = page.getByTestId("join-player");
+  await expect(player).toHaveText("Playing at Ann's · You are Player 2", { timeout: 30_000 });
+  const say = (v: unknown) => guest!.send(JSON.stringify(v));
+  say({
+    room: {
+      name: "Ann's room",
+      size: 4,
+      players: [{ name: "Ann", seat: 1 }, { name: "Ben", seat: 2, you: true }],
+      you: { rtt_ms: 28, tier: "excellent" },
+      host_link: { rtt_ms: 34, tier: "excellent" },
+      chat: "on",
+      caps: ["chat"],
+    },
+  });
+  say({ status: { player: 2, state: "picking_user", rtt_ms: 28, host: "Ann", pad_refused: false } });
+  const strip = page.getByTestId("room-strip");
+  await expect(page.getByTestId("room-strip-host")).toBeVisible();
+  await expect(page.getByTestId("join-delay")).toBeVisible();
+  const apart = async () => {
+    const s = (await strip.boundingBox())!;
+    for (const id of ["join-player", "join-delay", "join-picking"]) {
+      const el = page.getByTestId(id);
+      if (!(await el.isVisible())) continue;
+      const b = (await el.boundingBox())!;
+      const overlaps = b.x < s.x + s.width && s.x < b.x + b.width && b.y < s.y + s.height && s.y < b.y + b.height;
+      expect(overlaps, `${id} under the room strip`).toBe(false);
+    }
+  };
+  await expect.poll(async () => (await page.getByTestId("join-bar").first().evaluate((e) => getComputedStyle(e).paddingRight)) !== "12px").toBe(true);
+  await apart();
+
+  // The PS5 refuses every state: said in the bar, and nothing about picking a user.
+  say({ status: { player: 2, state: "picking_user", rtt_ms: 28, host: "Ann", pad_refused: true } });
+  await expect(page.getByTestId("join-pad-refused")).toHaveText(
+    "Ann's PS5 isn't taking your controller: nothing you press reaches the TV. Older PS5 firmware may not support extra controllers.",
+  );
+  await expect(page.getByTestId("join-picking")).toHaveCount(0);
+  await apart();
+  // Narrower: things wrap or shorten, never slide under the strip.
+  await page.setViewportSize({ width: 640, height: 600 });
+  await apart();
 });
 
 test("the app joins a friend from Play, and asks before starting its own Play", async ({ page }) => {

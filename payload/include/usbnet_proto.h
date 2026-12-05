@@ -30,7 +30,8 @@
  *          "rx_frames","tx_frames","rx_bytes","tx_bytes","rx_drops",
  *          "mtu","large_wanted","large_packets","large_why",
  *          "rx_too_large","rx_csum_chip","rx_csum_soft",
- *          "usb_errors":{"out","in","start","complete","scan"},
+ *          "tuning","rx_mode","rx_kib","rx_buffers","big_buffers","rx_whole","rx_chained","rx_why","mtu_why",
+ *          "usb_errors":{"out","in","start","complete","scan"},"perf":{…}|absent,
  *          "forwards":[{"port","listening","links","bytes"}]}
  * mtu is the adapter interface's (0 until bring-up decided it, then 1500, or 9000 with large
  * packets); large_wanted is what this run was started with, large_packets whether they are in use,
@@ -57,6 +58,96 @@
  * helper from before the setting reads its settings file as it always did. */
 #define USBNET_LARGE_PATH USBNET_DIR "/large-packets"
 #define USBNET_LAUNCH_LARGE "large"
+/* Receive tuning (#986, experimental): this file holds the words below, one line, while any of
+ * them is chosen; no file is the default (pipelined receive, the automatic transfer size, 9000
+ * with large packets). The helper passes them on in the key file's third line after "large" (or
+ * alone), so a change is a new run, like large packets.
+ *   USBNET_LAUNCH_HUGE     large packets at 16K (frame.h HUGE_MTU) instead of 9000; RTL8157/8159
+ *   USBNET_LAUNCH_CLASSIC  the receive path exactly as up to 13.0.19 (the kill switch): one
+ *                          thread, lwIP's own buffers, the chip's own transfer size
+ *   USBNET_LAUNCH_RX_KIB   "rx_kib=N": receive transfers of N KiB (48, 64, 96 or 128). Without it
+ *                          the size is automatic: 128 KiB on the RTL8157 and RTL8159 since 13.0.22
+ *                          (#986: about 350 MB/s against 260 at 48 KiB on a tester's RTL8159), the
+ *                          chip's own 48 KiB on the RTL8156B. 48 is the old size, chosen by hand.
+ *   USBNET_LAUNCH_DEEP     "Maximum speed" (#986, experimental): more receive buffers (4 MiB) and
+ *                          16 transfers waiting for the chip instead of 8, with 128 KiB transfers
+ *                          unless a size is chosen; back to the usual ones by itself if the
+ *                          console refuses them or the memory is not there */
+#define USBNET_TUNING_PATH USBNET_DIR "/tuning"
+#define USBNET_LAUNCH_HUGE "mtu16k"
+#define USBNET_LAUNCH_CLASSIC "classic"
+#define USBNET_LAUNCH_RX_KIB "rx_kib="
+#define USBNET_LAUNCH_DEEP "rxdeep"
+struct usbnet_tuning {
+    int huge, classic, rx_kib, deep;
+};
+static inline int usbnet_rx_kib_ok(int v)
+{
+    return v == 48 || v == 64 || v == 96 || v == 128;
+}
+/* Reads the words of one line (anything after the first '\n' is not read); unknown words are left
+ * out, so an older or newer helper never stops a daemon from starting. Returns whether "large" was
+ * among them. rx_kib is kept only at 48, 64, 96 or 128. */
+static inline int usbnet_tuning_parse(const char *text, struct usbnet_tuning *t)
+{
+    int large = 0;
+
+    t->huge = t->classic = t->rx_kib = t->deep = 0;
+    while (text && *text && *text != '\n' && *text != '\r') {
+        const char *end = text;
+        unsigned n;
+
+        while (*end && *end != ' ' && *end != '\n' && *end != '\r') end++;
+        n = (unsigned)(end - text);
+        if (n == sizeof USBNET_LAUNCH_LARGE - 1 && !__builtin_memcmp(text, USBNET_LAUNCH_LARGE, n)) large = 1;
+        else if (n == sizeof USBNET_LAUNCH_HUGE - 1 && !__builtin_memcmp(text, USBNET_LAUNCH_HUGE, n)) t->huge = 1;
+        else if (n == sizeof USBNET_LAUNCH_CLASSIC - 1 && !__builtin_memcmp(text, USBNET_LAUNCH_CLASSIC, n)) t->classic = 1;
+        else if (n == sizeof USBNET_LAUNCH_DEEP - 1 && !__builtin_memcmp(text, USBNET_LAUNCH_DEEP, n)) t->deep = 1;
+        else if (n > sizeof USBNET_LAUNCH_RX_KIB - 1 && n <= sizeof USBNET_LAUNCH_RX_KIB + 3 &&
+                 !__builtin_memcmp(text, USBNET_LAUNCH_RX_KIB, sizeof USBNET_LAUNCH_RX_KIB - 1)) {
+            const char *p = text + sizeof USBNET_LAUNCH_RX_KIB - 1;
+            int v = 0;
+
+            while (p < end && *p >= '0' && *p <= '9') v = v * 10 + (*p++ - '0');
+            if (p == end && usbnet_rx_kib_ok(v)) t->rx_kib = v;
+        }
+        text = *end == ' ' ? end + 1 : end;
+    }
+    return large;
+}
+/* The words for `t` (no "large", no newline): "" when everything is the default. */
+static inline int usbnet_tuning_words(const struct usbnet_tuning *t, char *out, unsigned cap)
+{
+    unsigned n = 0;
+    const char *w[4] = {t->huge ? USBNET_LAUNCH_HUGE : 0, t->classic ? USBNET_LAUNCH_CLASSIC : 0, 0,
+                        t->deep ? USBNET_LAUNCH_DEEP : 0};
+    char kib[16];
+    int i;
+
+    if (usbnet_rx_kib_ok(t->rx_kib)) {
+        kib[0] = 'r', kib[1] = 'x', kib[2] = '_', kib[3] = 'k', kib[4] = 'i', kib[5] = 'b', kib[6] = '=';
+        i = 7;
+        if (t->rx_kib >= 100) kib[i++] = (char)('0' + t->rx_kib / 100);
+        kib[i++] = (char)('0' + t->rx_kib / 10 % 10);
+        kib[i++] = (char)('0' + t->rx_kib % 10);
+        kib[i] = '\0';
+        w[2] = kib;
+    }
+    if (!cap) return -1;
+    out[0] = '\0';
+    for (i = 0; i < 4; i++) {
+        unsigned len;
+
+        if (!w[i]) continue;
+        len = (unsigned)__builtin_strlen(w[i]);
+        if (n + (n ? 1 : 0) + len + 1 > cap) return -1;
+        if (n) out[n++] = ' ';
+        __builtin_memcpy(out + n, w[i], len);
+        n += len;
+        out[n] = '\0';
+    }
+    return (int)n;
+}
 #define USBNET_KEY_HEX 64
 #define USBNET_REQ_MAX 1024u
 #define USBNET_REPLY_MAX (16u * 1024u)
@@ -65,6 +156,9 @@
 /* The ports the daemon serves on the adapter's address (each joined to 127.0.0.1, same port). */
 #define USBNET_AVA1_PORT 9120
 #define USBNET_MINION_PORT 9180
+/* Stream & Install's relay lane (the helper's stream_relay.h, SRELAY_LANE_PORT): the engine dials it
+ * on the adapter's address and the helper feeds the PS5's installer from it. */
+#define USBNET_RELAY_PORT 9186
 
 /* Daemon states, as named in the status JSON. */
 #define USBNET_ST_STARTING "starting"       /* finding the chip, bringing it up */

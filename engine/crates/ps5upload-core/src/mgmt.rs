@@ -214,6 +214,10 @@ methods! {
     (USBNET, 206, "USBNET"),
     (HOME_RESTART, 207, "HOME_RESTART"),
     (REG_READ, 208, "REG_READ"),
+    (LEASE, 209, "LEASE"),
+    (EVENTS, 210, "EVENTS"),
+    (LIBRARY, 211, "LIBRARY"),
+    (INSTALLER_ENSURE, 212, "INSTALLER_ENSURE"),
 }
 
 /// A management call the payload refused.

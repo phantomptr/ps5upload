@@ -4,13 +4,13 @@
 //! than rumble levels: the engine passes on 10 ms frames of 3 kHz stereo s16le PCM (rp_stream
 //! `StreamSink::haptics`), the page hands each to `pad_haptics_push`, and they are played on
 //! the controller's own USB audio device, whose channels 3 and 4 are the left and right
-//! actuators (1 and 2 are its speaker and headphones, left silent). As chiaki-ng does
-//! (`StreamSession::PushHapticsFrame`): stereo → 4 channels, 3 kHz → 48 kHz.
+//! actuators (1 and 2 are its speaker and headphones, left silent): stereo → 4 channels,
+//! 3 kHz → 48 kHz.
 //!
 //! Over Bluetooth the pad has no audio device (its haptics travel in vendor reports nobody has
 //! documented), and a Mac shows the USB device as stereo until it is set to 4 channels in
 //! Audio MIDI Setup; then no stream opens here, `pad_haptics_push` answers false, and the page
-//! turns the haptics into rumble instead (lib/dualSense.ts), as chiaki-ng does.
+//! turns the haptics into rumble instead (lib/dualSense.ts).
 
 // The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -29,7 +29,7 @@ const PREFILL: usize = OUT_RATE as usize / 50;
 const MAX_QUEUED: usize = OUT_RATE as usize / 12;
 
 /// Names the controller's audio device goes by: "DualSense Wireless Controller" on macOS and
-/// Windows, "Wireless Controller" (ALSA's card) on Linux (chiaki DUALSENSE_AUDIO_DEVICE_NEEDLE).
+/// Windows, "Wireless Controller" (ALSA's card) on Linux.
 const NEEDLES: [&str; 2] = ["DualSense", "Wireless Controller"];
 
 pub fn is_dualsense_audio(name: &str) -> bool {

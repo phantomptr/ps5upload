@@ -204,7 +204,7 @@ fn os_label() -> String {
 }
 
 fn me_path() -> Option<PathBuf> {
-    Some(crate::remote::store::data_dir()?.join("mesh-me.json"))
+    Some(ps5upload_core::state_dir::state_dir()?.join("mesh-me.json"))
 }
 
 fn saved_name() -> Option<String> {
@@ -310,7 +310,7 @@ fn docker_volume_kept() -> Option<bool> {
         return None;
     }
     let info = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
-    let dir = crate::remote::store::data_dir()?;
+    let dir = ps5upload_core::state_dir::state_dir()?;
     Some(kept_mount(&info, &dir.to_string_lossy()))
 }
 

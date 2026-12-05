@@ -1,0 +1,12 @@
+# The Rust every build of this repository uses: CI, the release builds and a local build with
+# rustup (rustup reads this file in any folder below here and installs the toolchain on first use).
+# Pinned so a new stable's lints cannot fail every PR at once under `-D warnings`; it moves on
+# purpose. To bump it: change `channel`, the `toolchain:` of every dtolnay/rust-toolchain step in
+# .github/workflows (`node scripts/check-rust-toolchain.mjs` lists any that differ), and the
+# `rust:` Docker images to the same minor version; then run cargo clippy for each workspace
+# (RELEASING.md, "Rust toolchain"). `cargo +nightly ...` (fuzzing) still picks nightly, and the
+# Docker builds use their image's own Rust.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

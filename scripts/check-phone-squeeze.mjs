@@ -135,6 +135,20 @@ function cutToOneLine(el) {
   return kids.length > 0 && kids.every((k) => /\b(truncate|line-clamp-1)\b/.test(classText(k)));
 }
 
+const ROW_BUTTONS = /^(button|a|Link|NavLink)$/;
+
+/** A button that shows a name cut to one line (`<button><Icon/><span className="truncate">…`). */
+function holdsCutName(el) {
+  let found = false;
+  const visit = (c) => {
+    if (found) return;
+    if (isJsx(c) && /\b(truncate|line-clamp-\d)\b/.test(classText(c))) found = true;
+    else ts.forEachChild(c, visit);
+  };
+  for (const c of el.children ?? []) visit(c);
+  return found;
+}
+
 // With `min-w-0` or without: index.css gives everything `min-width: 0`.
 const floorless = (cls) => has(cls, "flex-1") && !/(^|\s)(basis-\[|min-w-\[|basis-\d|sm:flex-1|w-full)/.test(cls);
 const nonWrappingRow = (cls) => (has(cls, "flex") || has(cls, "inline-flex")) && !/(^|\s)(flex-col|flex-wrap|flex-wrap-reverse)(\s|$)/.test(cls);
@@ -166,7 +180,12 @@ for (const file of walk(ROOT)) {
     if (ts.isJsxElement(n) && nonWrappingRow(classText(n))) {
       const kids = layoutChildren(n);
       for (const text of kids) {
-        if (!floorless(classText(text)) || cutToOneLine(text) || FIELDS.test(tagOf(text))) continue;
+        if (!floorless(classText(text))) continue;
+        // A row's name inside its own button (a file list: click the name to open it) is still the
+        // text, and cutting it to one line does not help when the buttons beside it take the whole
+        // width: the name is cut to nothing (#1068).
+        const nameButton = ROW_BUTTONS.test(tagOf(text)) && holdsCutName(text);
+        if (!nameButton && (cutToOneLine(text) || FIELDS.test(tagOf(text)))) continue;
         if (ts.isJsxSelfClosingElement(text) || !text.getText(sf).replace(/<[^>]*>/g, "").trim()) continue; // a spacer
         const px = kids.filter((k) => k !== text && !eitherOr(text, k)).reduce((sum, k) => sum + controlsWidth(k), 0);
         if (px <= ROOM_PX) continue;

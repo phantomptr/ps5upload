@@ -32,10 +32,10 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
+      - name: Install Rust (rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # rust-toolchain.toml
 
       - name: Install clang + sanitizer runtimes
         timeout-minutes: 20

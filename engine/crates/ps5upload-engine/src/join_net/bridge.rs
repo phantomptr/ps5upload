@@ -2163,6 +2163,7 @@ mod tests {
 
     #[test]
     fn the_offer_says_this_sides_word_only_once_it_is_known() {
+        let _last = netcheck::LAST_TEST_LOCK.blocking_lock();
         netcheck::set_last(None);
         assert_eq!(
             offer_json("v=0"),

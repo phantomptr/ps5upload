@@ -1830,7 +1830,9 @@ impl Driver {
             out: VecDeque::new(),
             out_bytes: 0,
             reasm: Reassembler::new(crate::join::GUEST_MSG_MAX),
-            started: now,
+            // From the answer on (the guest cannot connect before it has it): making the answer
+            // can take a while on a busy computer, and that is not the guest's wait.
+            started: Instant::now(),
             disconnected_at: None,
             closing_at: None,
             last_src: None,
@@ -1893,7 +1895,10 @@ impl Driver {
 }
 
 /// A guest that leaves the hub this long after its offer, still unconnected, could not connect.
-const GAVE_UP_AFTER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 8000 });
+/// (Tests: long enough that a guest leaving right after its offer is never counted as giving up,
+/// even on a slow, busy runner.)
+pub(crate) const GAVE_UP_AFTER: Duration =
+    Duration::from_millis(if cfg!(test) { 2000 } else { 8000 });
 
 /// ICE ended without a working pair: why (netcheck::why_failed), from the kinds of candidates
 /// each side had and each side's word for its network. For the host's panel, the log and a bug

@@ -120,10 +120,16 @@ describe("engine messages", () => {
         moveFirst: false,
         hostUser: null,
         tookHost: false,
+        padRefused: false,
         role: null,
         viewer: null,
       },
     });
+    // The PS5 keeps refusing their controller (#1079): only a real true counts.
+    expect(readServerMessage('{"status":{"player":2,"state":"picking_user","pad_refused":true}}')).toMatchObject({
+      status: { padRefused: true },
+    });
+    expect(readServerMessage('{"status":{"player":2,"pad_refused":"yes"}}')).toMatchObject({ status: { padRefused: false } });
     // Picking a user: ✕ waits for a move, the host's own PS5 user is named, and whether the host's
     // game already ended once while they picked (an engine from before says none of it).
     expect(

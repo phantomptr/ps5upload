@@ -26,6 +26,14 @@ const SONY_CODES: Record<number, [string, string]> = {
   0x80b21104: ["pkg.code.not_accepted", "the PS5 does not accept this package"],
   0x80b21106: ["pkg.code.name_mismatch", "the file name does not match the package inside it"],
   0x80b2116f: ["pkg.code.staged", "the PS5 refused its own copy of the package"],
+  // Sony's PlayGo names: NET_NOT_CONNECTED, CONTENT_ID_MISMATCH, REQUIRE_FULLY_INSTALLED_
+  // APPLICATION, PATCH_INVALID_RANGE, NOT_READY, TIMEOUT.
+  0x80b21121: ["pkg.code.no_network", "the PS5 is not connected to a network"],
+  0x80b21167: ["pkg.code.content_mismatch", "the package does not match the game installed on the PS5"],
+  0x80b2116a: ["pkg.code.not_fully_installed", "the game must finish installing first"],
+  0x80b21170: ["pkg.code.bad_patch", "the update package is invalid or damaged"],
+  0x80b2100d: ["pkg.code.installer_not_ready", "the PS5's installer was not ready; try again in a moment"],
+  0x80b2100e: ["pkg.code.installer_timeout", "the PS5's installer took too long; try again"],
   0x80b2150f: ["pkg.code.staged", "the PS5 refused its own copy of the package"],
   0x80b211cd: ["pkg.code.bad_read", "the PS5 got data it did not expect while reading the package"],
   0x80b22404: ["pkg.code.fetch_failed", "the PS5 could not keep fetching the package"],

@@ -16,7 +16,7 @@
 //! 4. **One session per console at a time, even across stops.** After a
 //!    session ends the console keeps the slot for a while; a new session is
 //!    not opened before [`RELEASE_AFTER_CLEAN_STOP`] (clean stop: DISCONNECT
-//!    then closing ctrl, as chiaki does) or [`RELEASE_AFTER_DROP`] (the client
+//!    then closing ctrl) or [`RELEASE_AFTER_DROP`] (the client
 //!    vanished). Measured on the Fat, FW 13.60, one attempt per trial with a
 //!    quiet minute between trials: after a clean stop "in use" at 1 s and
 //!    5 s, free at 10 s and 15 s; after a frozen client (sockets open, nothing
@@ -55,8 +55,8 @@ pub enum NotReady {
     Standby,
     /// The slot may still be held; try again after this long.
     Busy(Duration),
-    /// The console says Remote Play is in use: mostly another device (the PS Remote Play app,
-    /// chiaki), which is not going away by itself; try again after this long.
+    /// The console says Remote Play is in use: mostly another device or Remote Play
+    /// app, which is not going away by itself; try again after this long.
     InUse(Duration),
     /// No answer to discovery at all.
     Unreachable,

@@ -28,6 +28,8 @@ import { childToReveal, REVEAL_MS } from "../../lib/revealChild";
 import { ApiError, call } from "../api";
 import { errorText, type Message, type Volume } from "../home/Home";
 import { useJobs, type Job } from "../home/useJobs";
+import { inUseNames, leaseWords, useLeases } from "../sync/leases";
+import { leaseRefusalText } from "../../lib/consoleLeases";
 import { jobPercent } from "../home/TaskRow";
 import { useBackLevel } from "../backHistory";
 import { onNavAction, topModal } from "../nav";
@@ -103,8 +105,9 @@ import { PhoneUploadDialog, UploadDialog } from "./UploadDialog";
 import { ShareDialog } from "./ShareDialog";
 import {
   isSmbPath,
-  listShares,
+  listSharesInfo,
   removeShare,
+  shareAddress,
   SmbJobError,
   smbCallErrorText,
   smbErrorText,
@@ -112,6 +115,8 @@ import {
   smbParts,
   smbUp,
   transferItems,
+  type SharesInfo,
+  type ShareProto,
   type SmbShare,
 } from "./smb";
 
@@ -250,8 +255,15 @@ function replaceErrorText(e: ReplaceError): string {
 }
 
 /** A failed call as a short line; null for a 401 (the reload banner says it). */
+const NO_IN_USE: ReadonlyMap<string, string> = new Map();
+
 export function filesErrorText(err: unknown): string | null {
   if (err instanceof ReplaceError) return replaceErrorText(err);
+  // Another device (or this PS5) is using it: who, before anything else reads the code.
+  if (err instanceof ApiError) {
+    const inUse = leaseRefusalText(err.code, leaseWords);
+    if (inUse) return inUse;
+  }
   // A share copy's job failure is worded for a share whatever its token (no_space, bad_name…).
   const smb = err instanceof SmbJobError ? smbCallErrorText(err) : smbErrorText(err);
   if (smb) return smb;
@@ -331,6 +343,8 @@ export interface FilesViewProps {
   onShowPc?: (path: string) => void;
   /** Entries of the folder shown that a PC upload is writing into. */
   uploading?: ReadonlySet<string>;
+  /** Entries another device is using now: entry name -> "In use by ...". */
+  inUse?: ReadonlyMap<string, string>;
   /** The folder just come back out of, lit for a moment. */
   revealed?: string | null;
   onEject?: (path: string, force: boolean) => void;
@@ -393,6 +407,8 @@ export interface FilesViewProps {
   onOpenSettings?: () => void;
   /** Saved network shares (null: not read, or a helper without them). */
   shares?: SmbShare[] | null;
+  /** The kinds of server the helper can save; null: an older helper (SMB only). */
+  shareProtocols?: ShareProto[] | null;
   /** A share was added or edited (the dialog closed). */
   onShareSaved?: (s: SmbShare, added: boolean) => void;
   onShareRemove?: (id: string) => void;
@@ -658,7 +674,7 @@ function placeAskView(p: FilesViewProps) {
           title={s.name}
           actions={["open", "shareedit", "shareremove"]}
           busy={false}
-          note={`${s.host}/${s.share}`}
+          note={shareAddress(s)}
           onClose={p.onDismiss}
           onChoose={(act) => {
             if (act === "open") p.onOpen(s.path);
@@ -671,7 +687,7 @@ function placeAskView(p: FilesViewProps) {
     case "shareedit": {
       const s = a.id ? (p.shares?.find((x) => x.id === a.id) ?? null) : null;
       if (a.id && !s) return null;
-      return <ShareDialog share={s} onSaved={(saved) => p.onShareSaved?.(saved, !s)} onCancel={p.onDismiss} />;
+      return <ShareDialog share={s} protocols={p.shareProtocols ?? null} onSaved={(saved) => p.onShareSaved?.(saved, !s)} onCancel={p.onDismiss} />;
     }
     case "shareremove": {
       const s = p.shares?.find((x) => x.id === a.id);
@@ -1330,6 +1346,7 @@ export function FilesView(p: FilesViewProps) {
             onActions={(name) => p.onAsk({ kind: "sheet", names: [name] })}
             label={p.path}
             uploading={p.uploading}
+            inUse={p.inUse}
             revealed={p.revealed}
           />
           {p.dir.more ? (
@@ -1389,13 +1406,13 @@ function useVolumes(path: string | null, tick: number): { volumes: Volume[] | nu
   return { volumes, error };
 }
 
-/** The saved network shares, read on open and each time the drive list shows again (null until read). */
-function useShares(path: string | null, tick: number): SmbShare[] | null {
-  const [shares, setShares] = useState<SmbShare[] | null>(null);
+/** The saved network servers and the kinds the helper can save, read on open and each time the drive list shows again (null until read). */
+function useShares(path: string | null, tick: number): SharesInfo | null {
+  const [shares, setShares] = useState<SharesInfo | null>(null);
   const atDrives = path == null;
   useEffect(() => {
     let live = true;
-    listShares().then(
+    listSharesInfo().then(
       (v) => {
         if (live) setShares(v);
       },
@@ -1422,7 +1439,8 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   const [volumesTick, setVolumesTick] = useState(0);
   const { volumes, error: volumesError } = useVolumes(path, volumesTick);
   const [sharesTick, setSharesTick] = useState(0);
-  const shares = useShares(path, sharesTick);
+  const sharesInfo = useShares(path, sharesTick);
+  const shares = sharesInfo?.shares ?? null;
   const dir = useDir(path);
   const { jobs, uploading } = useJobs();
   const [selecting, setSelecting] = useState(false);
@@ -1536,6 +1554,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   const params = ctx.params;
   /** Focus the Network shares section once the drive list has it (opened at view "shares"). */
   const sharesFocus = useRef(false);
+  const pendingExtract = useRef<{ dir: string; name: string } | null>(null);
   useEffect(() => {
     if (params?.view === "shares") {
       // The Library's "Network shares" (#994): the drive list, at its shares (add, edit, remove).
@@ -1552,7 +1571,19 @@ export function Files({ ctx }: { ctx: SectionContext }) {
       return;
     }
     go(params.path, params.focus ?? "");
+    // A game page's "Extract…" (R4): the extract dialog of that archive, once its folder is shown.
+    pendingExtract.current = params.ask === "extract" && params.focus ? { dir: params.path, name: params.focus } : null;
+    if (pendingExtract.current && pathRef.current === params.path) {
+      pendingExtract.current = null;
+      setAsk({ kind: "extract", name: params.focus ?? "" });
+    }
   }, [params, go]);
+  useEffect(() => {
+    const want = pendingExtract.current;
+    if (!want || path !== want.dir) return;
+    pendingExtract.current = null;
+    setAsk({ kind: "extract", name: want.name });
+  }, [path]);
   useEffect(() => {
     const el = root.current;
     if (!sharesFocus.current || path != null || shares == null || !el || topModal()) return;
@@ -1563,6 +1594,12 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   // Opened by the PC ("Show on TV"): say so, or that the folder is gone.
   useHandoffNotice(ctx.params, setMessage);
   const uploadingHere = useMemo(() => uploadingNames(path, uploading), [path, uploading]);
+  // Entries another device is using right now (the helper's leases): "In use by ...".
+  const leases = useLeases();
+  const inUseHere = useMemo(
+    () => (leases.length ? inUseNames(path, dir.entries.map((e) => e.name), leases) : NO_IN_USE),
+    [path, dir.entries, leases],
+  );
 
   // Opened without a place: back where Files was last (a folder that is gone falls back to the drives).
   useEffect(() => {
@@ -2448,6 +2485,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
           void showOnPc(x).then((m) => mounted.current && setMessage(m));
         }}
         uploading={uploadingHere}
+        inUse={inUseHere}
         revealed={revealed}
         onEject={onEject}
         onUnmount={onUnmount}
@@ -2504,6 +2542,7 @@ export function Files({ ctx }: { ctx: SectionContext }) {
         }}
         onReveal={onReveal}
         shares={shares}
+        shareProtocols={sharesInfo?.protocols ?? null}
         onShareSaved={onShareSaved}
         onShareRemove={onShareRemove}
       />

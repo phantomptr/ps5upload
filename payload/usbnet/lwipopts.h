@@ -77,7 +77,11 @@ extern unsigned char *usbn_net_heap;
  * it needs (one for a 1514-byte frame, six for a 9014-byte one), so the pool is the same 4096
  * buffers (6.5 MB, static) either way and holds about 680 large frames. Sent data is in the 16 MiB
  * heap as before, bounded by TCP_SND_BUF per connection. */
-#define TCP_MSS 8960
+/* #986: 16322 is what the 16K choice (frame.h HUGE_MTU) carries; with 1500 or 9000 lwIP still
+ * offers and uses 1460 or 8960, the interface's MTU less 40, exactly as before. */
+#define TCP_MSS (16362 - 40)
+/* The large-frame pool's buffers are custom pbufs (net.c; #986). */
+#define LWIP_SUPPORT_CUSTOM_PBUF 1
 /* One place in lwIP takes the other end's segment size with only TCP_MSS as its limit, not the
  * MTU: tcp_parseopt, which also runs for a SYN that arrives a second time on a connection being
  * opened (the first SYN goes through tcp_eff_send_mss, a repeated one does not). With the ceiling
@@ -86,9 +90,15 @@ extern unsigned char *usbn_net_heap;
  * hands a segment on, writes the MTU's limit into a larger (or zero) segment size option, so
  * lwIP never reads more than the interface can send: 1460 unless large packets are on, exactly
  * the old ceiling. */
-#define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) \
-    usbn_tcp_inpacket((unsigned char *)(hdr) + 20, (optlen), (opt1len), (opt2))
-int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2);
+/* `ahead` (#986, 16K packets' safety net, huge_watch.h): a segment of an open connection that
+ * starts past the next byte expected, so something before it went missing. A listening pcb is
+ * never ESTABLISHED, so its smaller struct is never read as a full one; tcp_input has put the
+ * header's sequence number in host order by then. */
+#define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p)                                       \
+    usbn_tcp_inpacket((pcb)->state == ESTABLISHED &&                                                    \
+                          (s32_t)((hdr)->seqno - ((struct tcp_pcb *)(pcb))->rcv_nxt) > 0,                \
+                      (unsigned char *)(hdr) + 20, (optlen), (opt1len), (opt2))
+int usbn_tcp_inpacket(int ahead, unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2);
 /* lwIP's default is four of TCP_MSS; kept at what that was with 1460. */
 #define TCP_WND_UPDATE_THRESHOLD (4 * 1460)
 #define LWIP_WND_SCALE 1

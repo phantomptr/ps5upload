@@ -288,12 +288,51 @@ describe("statusToOutcome — maps the unified verdict to the UI outcome", () =>
     expect(o.errMessage).toMatch(/^The PS5 has not asked for the package/);
   });
 
+  // #1060: 38,825,982,793 of 41,295,379,273 bytes, three tries, the same place each time.
+  it("a stream that stopped part way says where, and that a repeat points at the file", () => {
+    const stopped = {
+      covered: 38_825_982_793,
+      total: 41_295_379_273,
+      rereading: true,
+      same_as_before: true,
+    };
+    const o = statusToOutcome(
+      status({ phase: "failed", verdict: "failed", reason: "stalled", hint: "engine words", stopped }),
+    );
+    expect(o.installed).toBe(false);
+    expect(o.errMessage).toMatch(/^The PS5 stopped taking new data at 94% /);
+    expect(o.errMessage).toMatch(/stopped at the same place, so the package file is the likely cause/);
+    const first = statusToOutcome(
+      status({
+        phase: "failed",
+        verdict: "failed",
+        reason: "stalled",
+        stopped: { ...stopped, rereading: false, same_as_before: false },
+      }),
+    );
+    expect(first.errMessage).toMatch(/^The PS5 stopped asking for the package at 94% /);
+    expect(first.errMessage).toMatch(/If it stops at the same place again/);
+  });
+
   it("a link whose file changed says that, in the app's words", () => {
     const o = statusToOutcome(
       status({ phase: "failed", verdict: "failed", reason: "origin_changed", hint: "the file at this link changed" }),
     );
     expect(o.installed).toBe(false);
     expect(o.errMessage).toMatch(/^The file at this link changed during the install/);
+  });
+
+  it("an expired link or one that stopped sending parts is not called a changed file", () => {
+    const expired = statusToOutcome(
+      status({ phase: "failed", verdict: "failed", reason: "link_expired", hint: "the server answered 403" }),
+    );
+    expect(expired.installed).toBe(false);
+    expect(expired.errMessage).toMatch(/^The link stopped giving the file, most likely because it expired/);
+    expect(expired.errMessage).not.toMatch(/changed during the install/);
+    const whole = statusToOutcome(
+      status({ phase: "failed", verdict: "failed", reason: "link_no_ranges", hint: "only whole" }),
+    );
+    expect(whole.errMessage).toMatch(/^The server stopped sending parts of the file/);
   });
 
   it("a regressed patch gets the update-specific copy, not a raw error", () => {

@@ -44,8 +44,15 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # turns compositing off for the one stack that needs it (NVIDIA on Wayland);
 # see client/src-tauri/src/linux_gpu.rs. It stays forceable by hand:
 #   WEBKIT_DISABLE_COMPOSITING_MODE=1 ./PS5Upload.sh
-: "${WEBKIT_DISABLE_DMABUF_RENDERER:=1}"
-export WEBKIT_DISABLE_DMABUF_RENDERER
+#
+# Settings › Window › Graphics › Faster video (issue #996) saved on: left
+# unset, so the app decides (WebKitGTK's own renderer, or the rescues again
+# in Safe graphics mode or after the app turned Faster video off).
+gpu_renderer_file="${XDG_CONFIG_HOME:-$HOME/.config}/com.phantomptr.ps5upload/gpu-renderer"
+if [ -z "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" ] && [ ! -e "$gpu_renderer_file" ]; then
+    WEBKIT_DISABLE_DMABUF_RENDERER=1
+    export WEBKIT_DISABLE_DMABUF_RENDERER
+fi
 
 # 3. AppImage + Wayland + NVIDIA: bundled libwayland-client mismatch.
 #

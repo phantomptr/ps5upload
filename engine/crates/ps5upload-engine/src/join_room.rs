@@ -591,7 +591,7 @@ pub(crate) fn data_path(name: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None; // never the user's own data folder
     }
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(name))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(name))
 }
 
 /// The room's secrets, made on first use.
@@ -1557,7 +1557,46 @@ pub(crate) fn ad(
     if viewers_max > 0 {
         ad["viewers"] = json!([viewers_in.min(viewers_max), viewers_max]);
     }
+    // A Friends room also shows in Rooms as a locked summary for everyone else (a lock, the game,
+    // the players, how long it has been open; never this card's other fields: the hub's job).
+    // A hub from before summaries ignores the key.
+    if cfg.visibility == Visibility::Friends {
+        ad["sum"] = json!(true);
+    }
     Some(ad)
+}
+
+/// The longest time open a card says (the hub's limit is a week).
+const UP_MAX_S: u64 = 7 * 86_400;
+
+/// A Private room's locked summary for the hub (`"sum": "only"`, 13.0.19): it shows in Rooms as
+/// a lock, the game, the players and how long it has been open. Nothing else goes: no name, host,
+/// tag, key, password flag, language, region or network word, and the hub lists it under an id
+/// of its own, so nobody can find, knock on or join the room from it. None for any other room.
+pub(crate) fn summary_ad(
+    cfg: &RoomCfg,
+    game: Option<&Game>,
+    guests_in: u8,
+    size: u8,
+) -> Option<Value> {
+    if cfg.visibility != Visibility::Private {
+        return None;
+    }
+    Some(json!({
+        "sum": "only",
+        "game": game.map(|g| json!({"title": g.title, "id": g.id})),
+        "slots": [guests_in.saturating_add(1).min(size), size],
+        "proto": PROTO,
+        "ver": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// How long the room has been open, on a card that shows as a locked summary (`sum`). Sent with
+/// a create only: the hub keeps the start time through updates.
+pub(crate) fn with_open_time(ad: &mut Value, open_s: u64) {
+    if ad.get("sum").is_some_and(|s| !s.is_null()) {
+        ad["up_s"] = json!(open_s.min(UP_MAX_S));
+    }
 }
 
 /// The most a card may be for the hub (its `ad_max_bytes`).
@@ -2196,14 +2235,97 @@ mod tests {
         assert_eq!(a["slots"], json!([2, 4]));
         assert_eq!(a["proto"], PROTO);
         assert_eq!(a["region"], "auto");
+        // A Friends room asks for a locked summary for everyone else.
+        assert_eq!(a["sum"], true);
         let p = RoomCfg {
             visibility: Visibility::Public,
             ..c
         };
+        let a = ad(&p, "Sam", "4F2A", None, 1, 4, true, false, &pk, 0).unwrap();
+        assert_eq!(a["listed"], true);
+        // A Public room shows in full: no summary, no time open.
+        assert!(a.get("sum").is_none());
+        let mut a = a;
+        with_open_time(&mut a, 60);
+        assert!(a.get("up_s").is_none());
+    }
+
+    /// The apps ask for locked summaries through the engine's proxy (`locked=1`).
+    #[test]
+    fn the_rooms_proxy_passes_the_locked_filter_on() {
         assert_eq!(
-            ad(&p, "Sam", "4F2A", None, 1, 4, true, false, &pk, 0).unwrap()["listed"],
-            true
+            crate::join::room_api::rooms_path(Some("locked=1&only=locked&free=1&evil=1"))
+                .as_deref(),
+            Some("/rooms?locked=1&only=locked&free=1")
         );
+    }
+
+    /// A Private room's summary carries its game, players, protocol, version and time open, and
+    /// nothing a stranger could find the room or its host by.
+    #[test]
+    fn a_private_rooms_summary_carries_nothing_that_finds_the_room() {
+        let game = Game {
+            title: "Astro Bot".into(),
+            id: "PPSA05678".into(),
+            picked: false,
+        };
+        let c = RoomCfg {
+            name: Some("Secret den".into()),
+            lang: Some("de".into()),
+            region: Some("eu-east".into()),
+            ..RoomCfg::default()
+        };
+        assert_eq!(c.visibility, Visibility::Private);
+        let mut s = summary_ad(&c, Some(&game), 1, 4).unwrap();
+        with_open_time(&mut s, 3_700);
+        let mut keys: Vec<&str> = s.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["game", "proto", "slots", "sum", "up_s", "ver"]);
+        assert_eq!(s["sum"], "only");
+        assert_eq!(s["slots"], json!([2, 4]));
+        assert_eq!(s["up_s"], 3_700);
+        assert_eq!(s["game"]["title"], "Astro Bot");
+        let text = s.to_string();
+        for bad in ["Secret den", "eu-east", "\"de\"", "pk", "host", "tag"] {
+            assert!(!text.contains(bad), "{bad} in {text}");
+        }
+        // The hub takes it as a summary and keeps none of the rest.
+        let k = ps5upload_hub::rooms::parse_card(&s, &[]).unwrap();
+        assert_eq!(k.sum, ps5upload_hub::rooms::Summary::Only);
+        // A week at most; none for a Friends or Public room.
+        let mut s = summary_ad(&c, None, 0, 2).unwrap();
+        with_open_time(&mut s, 30 * 86_400);
+        assert_eq!(s["up_s"], UP_MAX_S);
+        assert!(s["game"].is_null());
+        for v in [Visibility::Friends, Visibility::Public] {
+            let c = RoomCfg {
+                visibility: v,
+                ..RoomCfg::default()
+            };
+            assert!(summary_ad(&c, None, 0, 2).is_none());
+        }
+        // A Friends card gets its time open; the hub takes the card with it.
+        let f = RoomCfg {
+            visibility: Visibility::Friends,
+            ..RoomCfg::default()
+        };
+        let mut a = ad(
+            &f,
+            "Sam",
+            "4F2A",
+            None,
+            1,
+            4,
+            false,
+            false,
+            &"A".repeat(87),
+            0,
+        )
+        .unwrap();
+        with_open_time(&mut a, 125);
+        assert_eq!(a["up_s"], 125);
+        let k = ps5upload_hub::rooms::parse_card(&a, &[]).unwrap();
+        assert_eq!(k.sum, ps5upload_hub::rooms::Summary::Also);
     }
 
     #[test]

@@ -92,7 +92,7 @@ describe("fsKeyAction", () => {
     expect(fsKeyAction(key("Backspace", { meta: true }))).toBe("delete");
   });
 
-  it("maps the plain keys FileZilla users expect", () => {
+  it("maps the plain keys file-manager users expect", () => {
     expect(fsKeyAction(key("Delete"))).toBe("delete");
     expect(fsKeyAction(key("F2"))).toBe("rename");
     expect(fsKeyAction(key("F5"))).toBe("refresh");

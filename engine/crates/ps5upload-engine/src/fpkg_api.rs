@@ -1865,7 +1865,7 @@ fn to_server_job(
     cancel: &Arc<std::sync::atomic::AtomicBool>,
     stage: &mut dyn FnMut(&str, u64, u64),
 ) -> Result<crate::image_build::ToServer, String> {
-    let data = crate::remote::store::data_dir();
+    let data = ps5upload_core::state_dir::state_dir();
     let path = dest.path_of(name);
     let stamp = crate::image_build::server_stamp(data.as_deref(), &dest.id, &path);
     let target = crate::image_build::ServerImage {
@@ -2012,7 +2012,7 @@ fn to_console_job(
     crate::folder_sizes::changed(addr, &[path]);
     ps5upload_ava1::console::require_ava1(addr)
         .map_err(|f| anyhow::Error::from(ps5upload_ava1::upload::ConsoleFailure::on(addr, f)))?;
-    let data = crate::remote::store::data_dir();
+    let data = ps5upload_core::state_dir::state_dir();
     match fs_ops::fs_stat(addr, path) {
         // An image this engine sent there and never read back (the connection dropped during
         // the check): the conversion checks it where it is, or refuses it if it is another one.
@@ -6041,8 +6041,10 @@ mod source_option_tests {
     }
 
     /// The job's end: `Ok(dest)` or `Err(error)`, waited for (two minutes at most).
+    /// The first job's end, waited for as long as a starved machine needs: a package build that
+    /// takes half a second here took minutes on a slowed, loaded one.
     async fn ended(jobs: &Jobs) -> Result<String, String> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let deadline = std::time::Instant::now() + Duration::from_secs(600);
         loop {
             let end = jobs.lock().unwrap().values().find_map(|j| match j {
                 JobState::Done { dest, .. } => Some(Ok(dest.clone())),
@@ -6311,9 +6313,13 @@ mod source_option_tests {
         );
         let out = root.join("out");
         let (st, jobs) = state();
+        // The quickest package there is (fast compression, one language): what is checked is
+        // the files in it, not how it was packed.
         let req: BuildReq = serde_json::from_value(serde_json::json!({
             "source": img.display().to_string(),
             "output_dir": out.display().to_string(),
+            "compression": "fast",
+            "language": "en-US",
         }))
         .unwrap();
         let resp = fpkg_build_handler(State(st), Json(req))

@@ -491,11 +491,29 @@ async fn the_real_router_answers_over_https_and_http_alike_with_its_guards() {
 /// This computer's first LAN IPv4 address, when it has one: a connection to it comes from it,
 /// so the engine sees a peer that is not loopback.
 fn lan_ip() -> Option<IpAddr> {
+    // A listener on a LAN address makes the macOS firewall ask about every new build of this
+    // test program, so on a Mac it runs in CI only. Linux has no such prompt: it always runs.
+    if lan_listen_skipped(cfg!(target_os = "macos"), std::env::var_os("CI").is_some()) {
+        eprintln!("a LAN listener on a Mac outside CI (the firewall would ask): skipped");
+        return None;
+    }
     if_addrs::get_if_addrs()
         .ok()?
         .into_iter()
         .map(|i| i.ip())
         .find(|ip| ip.is_ipv4() && reachable_ip(*ip))
+}
+
+fn lan_listen_skipped(macos: bool, ci: bool) -> bool {
+    macos && !ci
+}
+
+#[test]
+fn the_lan_listener_test_skips_only_on_a_mac_outside_ci() {
+    assert!(lan_listen_skipped(true, false));
+    assert!(!lan_listen_skipped(true, true));
+    assert!(!lan_listen_skipped(false, false));
+    assert!(!lan_listen_skipped(false, true));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

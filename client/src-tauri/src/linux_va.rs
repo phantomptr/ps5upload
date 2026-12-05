@@ -166,6 +166,36 @@ pub struct GstProbe {
     pub libva_preloaded: Option<String>,
     pub appimage: bool,
     pub error: Option<String>,
+    /// The graphics cards' render nodes and their kernel drivers (WebKitGTK hides the card's name
+    /// from the page's WebGL), with the VA driver libva picks for each.
+    pub render_nodes: Vec<RenderNode>,
+    /// LIBVA_DRIVER_NAME as this app runs with it (unset: libva picks by the kernel driver).
+    pub libva_driver_name: Option<String>,
+    /// The app ranked the graphics card's decoders out itself (software decoding on: the
+    /// setting, Safe graphics mode, the variable or a crash), so a rank of 0 above is its own.
+    pub ranked_out_by_app: bool,
+}
+
+/// One render node (`/dev/dri/renderD128`) and its card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RenderNode {
+    pub node: String,
+    /// The kernel driver ("amdgpu", "i915", "nvidia"), when readable.
+    pub driver: Option<String>,
+    /// The VA driver libva loads for it ("radeonsi", "iHD"), when known.
+    pub va_driver: Option<&'static str>,
+}
+
+/// The VA driver libva loads by default for a card with this kernel driver (libva's own table),
+/// or None when there is none or it depends on the card.
+pub fn va_driver_for(kernel_driver: &str) -> Option<&'static str> {
+    match kernel_driver {
+        "amdgpu" => Some("radeonsi"),
+        "i915" | "xe" => Some("iHD"),
+        "nouveau" => Some("nouveau"),
+        "nvidia-drm" | "nvidia" => Some("nvidia"),
+        _ => None,
+    }
 }
 
 /// The software decoders worth naming per codec.
@@ -437,7 +467,34 @@ pub fn parse_probe(line: &str) -> Result<GstProbe, String> {
         libva_preloaded: p.libva_preloaded,
         appimage: p.appimage,
         error: p.error,
+        ..Default::default()
     })
+}
+
+/// The render nodes in /dev/dri and each card's kernel driver, read from sysfs.
+#[cfg(target_os = "linux")]
+fn render_nodes_here() -> Vec<RenderNode> {
+    let mut nodes: Vec<RenderNode> = std::fs::read_dir("/dev/dri")
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("renderD"))
+                .map(|node| {
+                    let driver = std::fs::read_link(format!("/sys/class/drm/{node}/device/driver"))
+                        .ok()
+                        .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()));
+                    let va_driver = driver.as_deref().and_then(va_driver_for);
+                    RenderNode {
+                        node,
+                        driver,
+                        va_driver,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    nodes.sort_by(|a, b| a.node.cmp(&b.node));
+    nodes
 }
 
 /// Which video decoders GStreamer has here and whether the graphics card's wins (Linux app;
@@ -449,16 +506,22 @@ pub async fn linux_video_probe() -> Result<GstProbe, String> {
         if let Some(p) = PROBED.lock().ok().and_then(|g| g.clone()) {
             return Ok(p);
         }
-        let p = tauri::async_runtime::spawn_blocking(run_probe)
+        let mut p = tauri::async_runtime::spawn_blocking(run_probe)
             .await
             .map_err(|e| e.to_string())??;
+        p.render_nodes = render_nodes_here();
+        p.libva_driver_name = std::env::var("LIBVA_DRIVER_NAME")
+            .ok()
+            .filter(|v| !v.is_empty());
+        p.ranked_out_by_app = crate::linux_gpu::launch().software_video;
         if p.error.is_none() {
             if let Ok(mut g) = PROBED.lock() {
                 *g = Some(p.clone());
             }
         }
         eprintln!(
-            "[linux] video decoders: H.264 {}, HEVC {}; VA plugin {}, libva {:?}",
+            "[linux] video decoders: H.264 {}, HEVC {}; VA plugin {}, VA decoders {}, libva {:?}; \
+             cards {}; LIBVA_DRIVER_NAME {}{}",
             if p.hardware_h264 {
                 "graphics card"
             } else {
@@ -470,7 +533,28 @@ pub async fn linux_video_probe() -> Result<GstProbe, String> {
                 "software"
             },
             p.va_plugin,
+            if va_registered(&p) {
+                "registered"
+            } else {
+                "none"
+            },
             p.libva,
+            p.render_nodes
+                .iter()
+                .map(|n| format!(
+                    "{} {} (VA {})",
+                    n.node,
+                    n.driver.as_deref().unwrap_or("?"),
+                    n.va_driver.unwrap_or("?")
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            p.libva_driver_name.as_deref().unwrap_or("unset"),
+            if p.ranked_out_by_app {
+                "; ranked out by the app (software decoding on)"
+            } else {
+                ""
+            },
         );
         Ok(p)
     }
@@ -478,6 +562,17 @@ pub async fn linux_video_probe() -> Result<GstProbe, String> {
     {
         Err("The video decoder probe is for the Linux app".into())
     }
+}
+
+/// The VA plugin registered a graphics card decoder for H.264 or HEVC: it registers them only
+/// when its libva opened a card whose driver decodes that codec, so this says VA-API works,
+/// whatever the ranks (the app's own software switch sets them to NONE).
+pub fn va_registered(p: &GstProbe) -> bool {
+    p.va_plugin
+        && p.h264
+            .iter()
+            .chain(p.h265.iter())
+            .any(|d| d.hw && d.name.starts_with("va") && !d.name.starts_with("vaapi"))
 }
 
 #[cfg(test)]
@@ -725,5 +820,59 @@ mod tests {
         assert!(back.hardware_h265 && !back.hardware_h264);
         assert_eq!(back.h265, p.h265);
         assert!(parse_probe("not json").is_err());
+    }
+
+    #[test]
+    fn the_va_driver_follows_the_kernel_driver() {
+        // #996's RX 560.
+        assert_eq!(va_driver_for("amdgpu"), Some("radeonsi"));
+        assert_eq!(va_driver_for("i915"), Some("iHD"));
+        assert_eq!(va_driver_for("xe"), Some("iHD"));
+        assert_eq!(va_driver_for("nvidia"), Some("nvidia"));
+        // The old radeon driver serves cards of two VA drivers: not guessed.
+        assert_eq!(va_driver_for("radeon"), None);
+        assert_eq!(va_driver_for(""), None);
+    }
+
+    #[test]
+    fn va_works_when_its_decoders_are_registered_whatever_their_rank() {
+        // #996's 13.0.19 report: software decoding saved on, so the app ranked the VA decoders
+        // to NONE itself; they are registered, so VA-API with the card's driver works.
+        let p = GstProbe {
+            h264: vec![
+                d("vah264dec", 0, true),
+                d("vaapih264dec", 0, true),
+                d("avdec_h264", 256, false),
+            ],
+            h265: vec![d("vah265dec", 0, true), d("avdec_h265", 256, false)],
+            va_plugin: true,
+            ..Default::default()
+        };
+        assert!(va_registered(&p));
+        assert!(!hardware_wins(&p.h264));
+        // Only the old VA-API plugin's elements: not the VA plugin.
+        let old = GstProbe {
+            h264: vec![d("vaapih264dec", 0, true), d("avdec_h264", 256, false)],
+            va_plugin: true,
+            ..Default::default()
+        };
+        assert!(!va_registered(&old));
+        // No VA plugin, or only software decoders.
+        assert!(!va_registered(&GstProbe {
+            va_plugin: false,
+            ..p.clone()
+        }));
+        assert!(!va_registered(&GstProbe {
+            h264: vec![d("avdec_h264", 256, false)],
+            h265: vec![],
+            va_plugin: true,
+            ..Default::default()
+        }));
+        // A second card's elements count too.
+        assert!(va_registered(&GstProbe {
+            h265: vec![d("varenderD129h265dec", 0, true)],
+            va_plugin: true,
+            ..Default::default()
+        }));
     }
 }

@@ -2,14 +2,14 @@
  * PSN account id conversions for Remote Play clients.
  *
  * One id, three spellings, all of the same 8 registry bytes:
- *   hex     0x7e1d2c3b4a596877     what the console, offact and Profile show
- *   base64  d2hZSjssHX4=           what Chiaki wants and the payload reports
- *   decimal 9087468256265594999    what pxplay wants
+ *   hex     0x7e1d2c3b4a596877     what the console and Profile show
+ *   base64  d2hZSjssHX4=           what the payload reports and pairing sends
+ *   decimal 9087468256265594999    the same uint64 written in decimal
  *
  * The console reads the bytes straight into a uint64_t on a little-endian
  * CPU, so the base64 is over the bytes LOW byte first; the hex and decimal
- * are that uint64. Reading the base64 high byte first gave pxplay a
- * different account's number, and it answered 403.
+ * are that uint64. Reading the base64 high byte first gave a different
+ * account's number, which the console refused (403).
  *
  * No BigInt (it breaks the bundle on old WebViews — see Accounts/index.tsx)
  * and no Number (it rounds above 2^53): every conversion is on digit strings.
@@ -61,7 +61,7 @@ export function decimalToHex(dec: string): string | null {
  *
  *  Which spelling it is, never by length alone: 12 characters ending in "=" is
  *  base64 (8 bytes); "0x" or any of the letters a-f is hex (the app always shows
- *  the hex with 0x); only digits is decimal (pxplay's number), however short —
+ *  the hex with 0x); only digits is decimal, however short —
  *  reading a short decimal as hex gave a different account. */
 function accountIdHex(raw: string): string | null {
   const t = raw.trim();
@@ -86,8 +86,8 @@ function accountIdHex(raw: string): string | null {
   return h.padStart(16, "0");
 }
 
-/** pxplay's number for an account id in any spelling; "" if unreadable. */
-export function accountIdToChiakiNumeric(accountId: string): string {
+/** The decimal number for an account id in any spelling; "" if unreadable. */
+export function accountIdToNumeric(accountId: string): string {
   if (!accountId) return "";
   const hex = accountIdHex(accountId);
   return hex === null ? "" : hexToDecimal(hex.replace(/^0+(?=.)/, ""));

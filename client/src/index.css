@@ -1605,51 +1605,18 @@ select option {
   color: var(--color-bad);
 }
 
-/* ── Long-list scroll containment ────────────────────────────────────────
+/* ── No content-visibility on long lists ───────────────────────────────
  *
- * Lets the engine SKIP layout and paint for rows that are off-screen. A
- * directory of thousands of files otherwise pays full layout + paint for
- * every row on every scroll frame, which is what makes the Linux
- * (WebKitGTK) build feel sluggish where Android — which composites
- * scrolling on the GPU far more aggressively — feels smooth.
+ * Files rows had `content-visibility: auto` to skip layout and paint off-screen. Files now
+ * renders only the rows near the screen (lib/useWindowedRows), which sizes the rows it does not
+ * render from the measured height of the ones it does, so every row must be its real height.
+ * A skipped row is its placeholder height instead: a jump to the end mounted rows that had never
+ * been shown, measured them at the placeholder, and the list grew under the scroll bar, leaving
+ * the view three quarters down instead of at the last entry.
  *
- * `contain-intrinsic-size` is the placeholder height used while a row is
- * skipped. It only needs to be the right ORDER of magnitude: too far off and
- * the scrollbar rescales as real heights resolve. The value below is
- * measured against the actual row markup, not guessed.
- *
- * Safe to ship without a Linux device to test on: an engine that doesn't
- * support `content-visibility` ignores both properties entirely and renders
- * exactly as before. There is no fallback path to get wrong.
- *
- * NOT applied to short lists — for a handful of rows the bookkeeping costs
- * more than it saves.
- *
- * ── Do not apply this to a list whose rows contain cover art ────────────
- *
- * It shipped on the Library rows and the Installed game cards in 5.9.2 and
- * blanked every cover, so both were reverted to plain rows. The reason is
- * worth keeping, because the obvious fix is wrong:
- *
- *   - Those rows carry `loading="lazy"` images. A skipped subtree has no
- *     layout box, so the lazy-load observer has nothing to intersect and
- *     the image can stay unloaded even once the row is scrolled into view.
- *   - Dropping `loading="lazy"` does NOT fix it. `content-visibility` skips
- *     *rendering*, not resource loading — a non-lazy <img> still fetches
- *     immediately. That trades blank covers for 200 simultaneous icon0.png
- *     reads against a console that serves one client at a time, which is
- *     exactly what the lazy attribute was there to prevent.
- *
- * So the two are mutually exclusive, and for image lists the lazy fetch
- * matters more than the paint saving. The file browser keeps containment
- * because its rows are a line of text and an icon font — nothing to fetch.
+ * Cover-art lists must not use it either: their `loading="lazy"` images never load in a skipped
+ * row (5.9.2 blanked every cover), and dropping the lazy flag fetches them all at once.
  */
-
-/* File-browser rows: a single line of text with an icon. */
-.list-row-contain-sm {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 2.25rem;
-}
 
 /* Remote Play picture (the stream's canvas), sized by the browser as a video player is: against
  * its place (rp-place, a size container; every place the canvas is put in must be one) by its fit (data-fit) and the picture's shape

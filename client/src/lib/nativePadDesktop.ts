@@ -7,6 +7,10 @@
 //
 // The Windows app does the same for a DualSense (#643): WebView2 saw none for some players
 // while Windows listed the pad as working, so the app reads it over HID itself.
+//
+// Both readers keep reading while another app is in front, so with Settings › Controls ›
+// "Controller keeps playing when PS5Upload is not in front" (#1078) the stream reads only them
+// then (state/remotePlay.ts rpGamepads).
 
 import { listen } from "@tauri-apps/api/event";
 

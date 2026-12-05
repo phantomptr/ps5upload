@@ -12,7 +12,7 @@ pub fn identity() -> Option<Arc<ava1::keys::Identity>> {
     static ID: Mutex<Option<Arc<ava1::keys::Identity>>> = Mutex::new(None);
     let mut slot = ID.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
-        let path = crate::remote::store::data_dir()?
+        let path = ps5upload_core::state_dir::state_dir()?
             .join("ava")
             .join("identity");
         match ava1::keys::Identity::load_or_create(&path) {
@@ -29,7 +29,7 @@ pub fn identity() -> Option<Arc<ava1::keys::Identity>> {
 /// The launch tokens this engine issued (SPEC.md §5.2), in `<data dir>/ava/launch_tokens`.
 /// Every stamp takes a fresh one, so a helper this engine launched pairs with no code.
 pub fn launch_tokens() -> Option<ava1::launch::LaunchTokens> {
-    let path = crate::remote::store::data_dir()?
+    let path = ps5upload_core::state_dir::state_dir()?
         .join("ava")
         .join("launch_tokens");
     Some(ava1::launch::LaunchTokens::at(&path))

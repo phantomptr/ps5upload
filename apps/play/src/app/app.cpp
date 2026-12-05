@@ -1331,7 +1331,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         password_asked_ = false;
     beat(Beat::main, 7);
     // The Join list's network side: while the list (or its sheets) are up, and on the home
-    // screen for "<friend>'s room is open" at the hub's pace.
+    // screen for "<friend>'s room is open" at the hub's pace and "N public rooms open now" (at
+    // most once a minute: RoomsNet::count_due).
     if (!fake_.on)
     {
         const bool rooms_screen = screen_ == Screen::rooms || screen_ == Screen::details || screen_ == Screen::filter ||
@@ -1341,7 +1342,9 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         for (const auto &f : friends_.list)
             if (f.addr[0] && f.lobby[0] && nl < 8)
                 lob[nl] = f.lobby, names[nl++] = f.name;
-        const bool want = rooms_screen || (screen_ == Screen::home && nl > 0 && !streaming_);
+        const bool home = screen_ == Screen::home && !streaming_;
+        const bool want = rooms_screen || home;
+        rooms_net_->set_home(home);
         if (want && !rooms_net_->running())
             rooms_net_->start();
         else if (!want && rooms_net_->running())
@@ -1523,8 +1526,12 @@ void App::draw_home(Canvas &c) noexcept
         draw_easy_row(c, kLeft, top + i * step, 1060, h, sel_ == i, easy[i]);
     const S titles[] = {S::home_join, S::home_host, S::home_settings, S::home_thanks, S::home_exit};
     const S subs[] = {S::home_join_sub, S::home_host_sub, S::home_settings_sub, S::home_thanks_sub, S::app_name};
+    // Under "Join a friend's game": how many public rooms are open now, when there are some.
+    char open[120];
+    rooms::open_line(open, sizeof open, rv_.open_now, tr(S::home_open_one), tr(S::home_open_many));
     for (int i = 0; i < 5; ++i)
-        draw_row(c, kLeft, top + (ne + i) * step, 1060, h, sel_ == ne + i, tr(titles[i]), i < 4 ? tr(subs[i]) : nullptr);
+        draw_row(c, kLeft, top + (ne + i) * step, 1060, h, sel_ == ne + i, tr(titles[i]),
+                 i == 0 && open[0] ? open : i < 4 ? tr(subs[i]) : nullptr);
     // the footer: which PS5Upload this PS5 knows, the helper, the version
     {
         char foot[200];

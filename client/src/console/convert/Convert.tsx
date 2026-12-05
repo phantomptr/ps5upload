@@ -411,7 +411,8 @@ export function Convert({ ctx }: { ctx: SectionContext }) {
   const run = useConvertRun();
   const [source, setSource] = useState<string | null>(ctx.params?.path ?? null);
   const [inspected, setInspected] = useState<InspectState | null>(null);
-  const [format, setFormat] = useState<OutFormat>("exfat");
+  // A game page's "Make a compressed image" opens here with format=ffpfsc (R4).
+  const [format, setFormat] = useState<OutFormat>(() => (OUT_FORMATS as string[]).find((f) => f === ctx.params?.format) as OutFormat | undefined ?? "exfat");
   // Where the output goes: beside the source until Change folder… picks another.
   const [parent, setParent] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);

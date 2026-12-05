@@ -352,6 +352,44 @@ static void test_locks(void) {
     CHECK(has(call(MESH_LOCK, 1, "{\"op\":\"take\"}"), "bad_request"));
 }
 
+/* The console's own page (Minion) takes the same install lock (#1073): always live (it has no
+ * session), named "This PS5", released or run out like any other. */
+static void test_console_lock(void) {
+    char who[64], label[128];
+    uint8_t keys[4][32];
+    char names[4][64];
+    const char *r;
+    int console = -1;
+    start();
+    online(1, 1);
+    call(MESH_HELLO, 1, "{\"name\":\"Mac\"}");
+    CHECK(mesh_console_lock(1, "install", "Installing Astro Bot (PPSA01234)", 90, who, sizeof who, label, sizeof label) == 1);
+    r = call(MESH_LOCK, 1, "{\"op\":\"take\",\"name\":\"install\"}");
+    CHECK(has(r, "\"got\":false") && has(r, "\"by_name\":\"This PS5\"") && has(r, "Astro Bot"));
+    g_non = 0; /* nobody has a session: the console's lock stays */
+    online(1, 1);
+    CHECK(has(call(MESH_LOCK, 1, "{\"op\":\"take\",\"name\":\"install\"}"), "\"got\":false"));
+    CHECK(mesh_lock_holder("install", who, sizeof who, label, sizeof label, &console) == 1);
+    CHECK(console == 1 && !strcmp(who, "This PS5") && strstr(label, "PPSA01234"));
+    CHECK(has(call(MESH_STATE, 1, "{}"), "\"by_name\":\"This PS5\""));
+    CHECK(mesh_console_lock(1, "install", "Installing Astro Bot (PPSA01234)", 90, NULL, 0, NULL, 0) == 1); /* renew */
+    CHECK(mesh_console_lock(0, "install", NULL, 0, NULL, 0, NULL, 0) == 1);
+    CHECK(mesh_lock_holder("install", NULL, 0, NULL, 0, NULL) == 0);
+    /* the app holds it: the page is told who and what */
+    CHECK(has(call(MESH_LOCK, 1, "{\"op\":\"take\",\"name\":\"install\",\"label\":\"Installing Game.pkg\"}"), "\"got\":true"));
+    CHECK(mesh_console_lock(1, "install", "x", 90, who, sizeof who, label, sizeof label) == 0);
+    CHECK(!strcmp(who, "Mac") && !strcmp(label, "Installing Game.pkg"));
+    CHECK(mesh_lock_holder("install", who, sizeof who, NULL, 0, &console) == 1 && console == 0);
+    call(MESH_LOCK, 1, "{\"op\":\"release\",\"name\":\"install\"}");
+    /* the page's lock runs out like any other */
+    CHECK(mesh_console_lock(1, "install", "y", 30, NULL, 0, NULL, 0) == 1);
+    g_mono += 31000;
+    g_now += 31000;
+    CHECK(has(call(MESH_LOCK, 1, "{\"op\":\"take\",\"name\":\"install\"}"), "\"got\":true"));
+    call(MESH_LOCK, 1, "{\"op\":\"release\",\"name\":\"install\"}");
+    CHECK(mesh_device_names(keys, names, 4) == 1 && !strcmp(names[0], "Mac"));
+}
+
 static void test_docs(void) {
     const char *r;
     start();
@@ -660,6 +698,7 @@ int main(void) {
     test_hello_and_state();
     test_long_names();
     test_locks();
+    test_console_lock();
     test_docs();
     test_doc_unreadable();
     test_doc_json();

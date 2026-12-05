@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
-import { Badge, Button, Input, Toggle } from "../../components";
+import { Badge, Button, Input, Select, Toggle } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr, type Translator } from "../../state/lang";
+import { useUsbStreamInstallStore } from "../../state/usbStreamInstall";
 import {
   isIpv4,
   linkLong,
@@ -65,11 +66,27 @@ export interface UsbNetCardProps {
   onAddress: (opts: UsbNetAddress) => void;
   /** Large packets (experimental) on or off. */
   onLarge: (on: boolean) => void;
+  /** Receive tuning (experimental, #986): one choice. Absent: the choices are not shown. */
+  onTune?: (op: UsbNetOp) => void;
+  /** Stream & Install through the adapter (app-wide, on by default). */
+  streamInstall: boolean;
+  onStreamInstall: (on: boolean) => void;
 }
 
 /** Settings › This PS5 › USB Ethernet adapter: what the helper reports, the switch, and a static
  *  address for a network without a DHCP server. */
-export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge }: UsbNetCardProps) {
+export function UsbNetCard({
+  st,
+  tooOld,
+  busy,
+  err,
+  onToggle,
+  onAddress,
+  onLarge,
+  onTune,
+  streamInstall,
+  onStreamInstall,
+}: UsbNetCardProps) {
   const tr = useTr();
   const [staticOpen, setStaticOpen] = useState(false);
   const [ip, setIp] = useState("");
@@ -302,6 +319,141 @@ export function UsbNetCard({ st, tooOld, busy, err, onToggle, onAddress, onLarge
             </p>
           </div>
         )}
+        {st.enabled && st.tuning && onTune && (
+          <div className="grid gap-2" data-testid="usbnet-tuning">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {st.large_packets && (
+                <Select
+                  label={tr("usbnet_mtu_label", undefined, "Large packet size")}
+                  value={st.tuning.mtu16k ? "16k" : "9000"}
+                  disabled={busy}
+                  onChange={(e) => onTune(e.target.value === "16k" ? "mtu_16k" : "mtu_9000")}
+                  block
+                  className="text-xs"
+                  data-testid="usbnet-mtu"
+                >
+                  <option value="9000">9000</option>
+                  <option value="16k">{tr("usbnet_mtu_16k", undefined, "16K (direct cable only)")}</option>
+                </Select>
+              )}
+              <Select
+                label={tr("usbnet_rx_kib_label", undefined, "USB transfer size")}
+                value={String(st.tuning.rx_kib)}
+                disabled={busy || st.tuning.classic}
+                onChange={(e) => onTune(`rx_kib_${e.target.value}` as UsbNetOp)}
+                block
+                className="text-xs"
+                data-testid="usbnet-rx-kib"
+              >
+                <option value="0">{tr("usbnet_rx_kib_default", undefined, "Automatic")}</option>
+                <option value="48">{tr("usbnet_rx_kib_48", undefined, "48 KiB (previous default)")}</option>
+                {[64, 96, 128].map((n) => (
+                  <option key={n} value={String(n)}>
+                    {tr("usbnet_rx_kib_n", { n }, `${n} KiB`)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            {st.large_packets && (
+              <p className="text-xs text-[var(--color-muted)]" data-testid="usbnet-mtu-help">
+                {tr(
+                  "usbnet_mtu_16k_help",
+                  undefined,
+                  "16K packets only work over a direct cable from the adapter to your computer, or through a switch that passes 16K frames (most don't, even 10G ones). The computer also needs Jumbo Packet set to 16K. If 16K packets don't get through, the adapter goes back to 9000 by itself for that session and says why below.",
+                )}
+              </p>
+            )}
+            <Toggle
+              checked={st.tuning.classic}
+              disabled={busy}
+              onChange={(on) => onTune(on ? "rx_classic" : "rx_pipelined")}
+              label={tr("usbnet_classic_switch", undefined, "Previous receive method")}
+            />
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "usbnet_tuning_help",
+                undefined,
+                "Speed settings for uploads through the adapter. Automatic uses 128 KiB USB transfers on 5G and 10G adapters, which tested faster. If the adapter becomes unstable, pick 48 KiB or turn on “Previous receive method”. Each change restarts the adapter's connection.",
+              )}
+            </p>
+            {st.tuning.deep !== undefined && (
+              <div className="grid gap-1" data-testid="usbnet-max">
+                <Toggle
+                  checked={!!st.tuning.deep}
+                  disabled={busy || st.tuning.classic}
+                  onChange={(on) => onTune(on ? "rx_deep" : "rx_normal")}
+                  label={tr("usbnet_max_switch", undefined, "Maximum speed (experimental)")}
+                />
+                <p className="text-xs text-[var(--color-muted)]">
+                  {tr(
+                    "usbnet_max_help",
+                    undefined,
+                    "For 10G adapters: more memory on the console for receiving (4 MB instead of 1.5 MB) and twice as many USB transfers kept ready, so fewer packets are lost at full speed. If the console can't give it, the adapter uses the usual settings and says why below.",
+                  )}
+                </p>
+              </div>
+            )}
+            {live && !!st.rx_mode && (
+              <div className="text-xs text-[var(--color-muted)]" data-testid="usbnet-receive">
+                {st.rx_mode === "classic"
+                  ? tr(
+                      "usbnet_receive_classic",
+                      { kib: st.rx_kib ?? 0 },
+                      `Receiving with the previous method, ${st.rx_kib ?? 0} KiB USB transfers`,
+                    )
+                  : tr(
+                      "usbnet_receive_pipelined",
+                      { kib: st.rx_kib ?? 0 },
+                      `Receiving on two threads, ${st.rx_kib ?? 0} KiB USB transfers`,
+                    )}
+                {st.rx_deep && (
+                  <span data-testid="usbnet-receive-deep">
+                    {" · "}
+                    {tr(
+                      "usbnet_receive_deep",
+                      { n: st.rx_depth ?? 0 },
+                      `Maximum speed in use: ${st.rx_depth ?? 0} USB transfers ready`,
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+            {live && (st.rx_why || st.mtu_why) && (
+              <div className="break-words text-xs text-[var(--color-warn)]" data-testid="usbnet-tuning-fallback">
+                {tr(
+                  "usbnet_tuning_fallback",
+                  { err: [st.rx_why, st.mtu_why].filter(Boolean).join("; ") },
+                  `A choice above isn't in use: ${[st.rx_why, st.mtu_why].filter(Boolean).join("; ")}`,
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {live && st.large_active && st.perf?.small_frames === 1 && (
+          <div className="break-words text-xs text-[var(--color-warn)]" data-testid="usbnet-small-frames">
+            {tr(
+              "usbnet_small_frames",
+              { n: Math.round(st.perf.frame_avg ?? 0) },
+              `Your computer is sending small packets (about ${Math.round(st.perf.frame_avg ?? 0)} bytes) through the adapter, so large packets don't help. On the computer, open the network adapter's settings and set Jumbo Packet to 9014 bytes (or 16K). If it already is, turn off Large Send Offload v2 (IPv4) and try again. The FAQ has the steps.`,
+            )}
+          </div>
+        )}
+        {st.enabled && (
+          <div className="grid gap-1" data-testid="usbnet-stream-install">
+            <Toggle
+              checked={streamInstall}
+              onChange={onStreamInstall}
+              label={tr("usbnet_stream_install_switch", undefined, "Use the USB adapter for Stream & Install")}
+            />
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "usbnet_stream_install_help",
+                undefined,
+                "While the adapter is in use, Stream & Install sends the package through it, and PS5Upload on the console hands it to the PS5's installer. If the adapter drops during an install, the rest comes over the console's own network. Turn this off to always stream over the console's own network.",
+              )}
+            </p>
+          </div>
+        )}
       </>
     );
   }
@@ -338,6 +490,9 @@ export function UsbNetSettings({ host }: { host: string }) {
   const [tooOld, setTooOld] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // App-wide, not per console: the engine reads the same shared key for every Stream & Install.
+  const streamInstall = useUsbStreamInstallStore((s) => s.enabled);
+  const setStreamInstall = useUsbStreamInstallStore((s) => s.setEnabled);
 
   // A console the status poll already found unreachable is not asked (lib/consoleKnownDown):
   // the read starts again when it answers.
@@ -386,6 +541,9 @@ export function UsbNetSettings({ host }: { host: string }) {
       onToggle={(on) => void run(on ? "enable" : "disable")}
       onAddress={(opts) => void run("address", opts)}
       onLarge={(on) => void run(on ? "large_on" : "large_off")}
+      onTune={(op) => void run(op)}
+      streamInstall={streamInstall}
+      onStreamInstall={setStreamInstall}
     />
   );
 }

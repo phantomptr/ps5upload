@@ -27,8 +27,15 @@ int inst_listen_broken(uint64_t err_since_ms, uint64_t now_ms) {
            now_ms - err_since_ms >= INST_LISTEN_BROKEN_MS;
 }
 
-int inst_sony_wedged(uint64_t since_ms, uint64_t now_ms) {
-    return since_ms != 0 && now_ms >= since_ms && now_ms - since_ms >= INST_SONY_CEILING_MS;
+uint64_t inst_sony_ceiling_ms(uint32_t wait_s) {
+    uint64_t want = (uint64_t)wait_s * 1000u + 60u * 1000u;
+    if (want < INST_SONY_CEILING_MS) return INST_SONY_CEILING_MS;
+    if (want > INST_SONY_CEILING_MAX_MS) return INST_SONY_CEILING_MAX_MS;
+    return want;
+}
+
+int inst_sony_wedged(uint64_t since_ms, uint64_t now_ms, uint64_t ceiling_ms) {
+    return since_ms != 0 && now_ms >= since_ms && now_ms - since_ms >= ceiling_ms;
 }
 
 unsigned inst_deadline_left_ms(uint64_t start_ms, uint64_t limit_ms, uint64_t now_ms, unsigned cap_ms) {

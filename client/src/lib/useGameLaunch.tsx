@@ -7,6 +7,7 @@ import { humanizePs5Error } from "./humanizeError";
 import { askToSignIn, isSignInNeeded } from "./signInNeeded";
 import { DOC_ANCHORS, faqLink, installErrorLink } from "./installErrorDoc";
 import { killGame } from "./killGame";
+import { readKstuffLogEvidence } from "./kstuffLog";
 import { beginLaunch } from "./launchInFlight";
 import {
   handleHomebrewRefusal,
@@ -114,6 +115,7 @@ export function useGameLaunch(
           const outcome = await handleHomebrewRefusal(t.source ?? undefined, {
             processes: async () =>
               (await processList(mgmtAddr(probe.host))).processes,
+            kstuffLog: () => readKstuffLogEvidence(mgmtAddr(probe.host)),
             chmod777: (path) =>
               fsChmod(transferAddr(probe.host), path, "0777", true),
             relaunch: () => appLaunch(transferAddr(probe.host), t.titleId),

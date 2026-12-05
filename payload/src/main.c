@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <dlfcn.h>
 #include <ps5/kernel.h>
+#include "console_download.h"
 #include "helper_uninstall.h"
 #include "app_dump.h"
 #include "activity.h"
@@ -27,6 +28,7 @@
 #include "sigpipe_guard.h"
 #include "wake_watchdog.h"
 #include "tailnet_node.h"
+#include "stream_relay.h"
 #include "usbnet.h"
 #include "app_api.h"
 #include "icon_keeper.h"
@@ -50,6 +52,7 @@
 #include "webui_server.h"
 #include "webui_settings.h"
 #include "webui_tile.h"
+#include "folder_rebind.h"
 /* Sony "debugger" / system-process authid. Setting our process's
  * ucred authid to this value grants the credentials Sony's kernel
  * stubs check before allowing sensor reads / launches / installs
@@ -958,6 +961,11 @@ int main(void) {
             webui_tile_request(1, WEBUI_PORT);
         }
     }
+    /* Registered folder games: their binds at /system_ex/app/<id> are gone after a restart of the
+     * PS5, and nothing else puts them back unless a mount payload runs (#1084, folder_rebind.h).
+     * Its own thread, after AVA1 is up; failure is logged, never fatal. */
+    folder_rebind_start();
+    startup_trace("FOLDER_REBIND_STARTED");
 
     /* "Put this PS5 on Tailscale": join the tailnet if the user turned it on (tailnet_node.h).
      * After AVA1 is up, since the tailnet serves its port. Failure is logged, never fatal. */
@@ -980,6 +988,9 @@ int main(void) {
      * node.shutdown or the takeover flag (runtime_request_shutdown), then tears down. */
     runtime_wait_for_shutdown(&state);
     startup_trace("SHUTDOWN_REQUESTED");
+    /* Before the AVA1 server stops (which cancels running operations): a download stopped by
+     * this keeps its pieces to be continued by the next helper. */
+    console_download_stopping();
     /* Say who is leaving before anything else: the record of this instance goes away at the end of
      * the stop, and a helper started meanwhile (the app stops this one first, then sends the new
      * one) must still find this process and wait for it to be gone (runtime_reap_prior_instance). */
@@ -995,6 +1006,7 @@ int main(void) {
     tailnet_node_shutdown();
     startup_trace("STOP_TAILNET_DONE");
     /* The adapter daemon stops cleanly (its MAC stopped, the adapter put back) and is waited for. */
+    stream_relay_shutdown();
     usbnet_shutdown();
     startup_trace("STOP_USBNET_DONE");
 
@@ -1035,12 +1047,21 @@ int main(void) {
      * note makes the next helper wait instead of killing this one). Then the kernel R/W lock, for a
      * moment at most, so no multi-step kernel write is half done when the process goes. */
     runtime_exit_barrier();
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("EXIT_BARRIER_DONE");
+#endif
 
     (void)runtime_clear_ownership(&state);
     /* Only ours: a newer helper's record stays. */
     serving_record_clear(PS5UPLOAD2_RUNTIME_DIR, (int)getpid());
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("OWNERSHIP_CLEARED");
+#endif
     /* A dump stopped mid-decrypt may have left the kernel's vnode pager swapped: put it back. */
     app_dump_pager_emergency_restore();
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("PAGER_RESTORE_DONE");
+#endif
     /* The last line: the record of the exit this helper made itself. (After the wipe below nothing
      * may be written: it would make the folders again.) */
     startup_trace(hu_requested() ? "EXIT_UNINSTALL" : "EXIT");

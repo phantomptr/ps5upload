@@ -28,6 +28,8 @@ import { humanizeCaught } from "../../lib/humanizeError";
 import { TailnetProblems } from "./TailnetProblems";
 import { KeyExpiryHint, NameField, OnPausedSwitch, RenewButton } from "./TailnetBits";
 import { DeviceRow, orderDevices, peerRows } from "./TailnetDevices";
+import { ExtraPortsSection } from "./TailnetPorts";
+import { ExtraEndpointsSection } from "./TailnetEndpoints";
 import { useRosterStore } from "../../state/roster";
 
 /** "Test it now" sends the PS5 through Tailscale from home for this long. */
@@ -207,7 +209,7 @@ export default function TailnetPanel({
         />
       </ol>
       <p className="text-xs text-[var(--color-muted)]">
-        {tr("tn_only_rp", undefined, "Only Remote Play and PS5Upload can reach the PS5 this way.")}{" "}
+        {tr("tn_only_rp", undefined, "Only Remote Play, PS5Upload and the extra ports you add below can reach the PS5 this way.")}{" "}
         {tr("tn_no_wake", undefined, "A PS5 in rest mode is off Tailscale, so it can only be woken at home.")}
       </p>
       {unsupported ? (
@@ -334,6 +336,14 @@ export default function TailnetPanel({
                 onIgnore={(ip) => void run("blocked_ignore", { ip })}
               />
               <AllowSection st={st} busy={busy} listed={listed} onSave={(mode, list) => void run("allow", { allow_mode: mode, allow: list.join(",") })} />
+              <ExtraPortsSection ports={st.extra_ports} busy={busy} onSave={(opts) => void run("ports", opts)} />
+              <ExtraEndpointsSection
+                endpoints={st.extra_endpoints}
+                udpPort={st.udp_port}
+                lanAddr={consoleAddr(host)}
+                busy={busy}
+                onSave={(opts) => void run("endpoints", opts)}
+              />
             </div>
           ) : state === "wait-approval" ? (
             <p className="text-xs">

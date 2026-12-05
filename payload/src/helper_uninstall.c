@@ -3,6 +3,7 @@
  * The folder half (hu_remove_tree, hu_mount_under) is host-tested with -DHU_HOST_TEST
  * (payload/tests/helper_uninstall_selftest.c); the mount table and the icons are console only. */
 #include "helper_uninstall.h"
+#include "atomic_file.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -170,7 +171,7 @@ static void wipe_now(void) {
     nsrc = hu_source_keeps(froms, live_mount_sources(&m, froms, 512), sources, HU_MAX_KEEP);
     free(m);
 #endif
-    g_wipe_log = fopen(HU_WIPE_LOG, "w");
+    g_wipe_log = state_file_fopen(HU_WIPE_LOG, "w", STATE_FILE_MODE);
     for (size_t i = 0; i < nsrc; i++) wipe_note("keep (mounted from)", sources[i]);
     wipe_note("walk", HU_ROOT);
     keep[nkeep++] = HU_NP_BACKUP;

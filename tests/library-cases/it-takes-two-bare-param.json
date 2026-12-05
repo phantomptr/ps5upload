@@ -1,0 +1,20 @@
+{
+  "about": "#1096: an extracted folder app/CUSA16746 whose param.sfo names neither the title nor the title id, and the same game's package in a folder named after it. The folder's name gives its title id, so it is one game. The folder names no version, so it counts with the package's release: two copies.",
+  "files": [
+    { "path": "app/CUSA16746/sce_sys/param.sfo", "param": { "category": "gd" } },
+    { "path": "app/CUSA16746/eboot.bin", "size": 3000 },
+    { "path": "app/CUSA16746.complete", "size": 0 },
+    { "path": "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "It Takes Two", "title_id": "CUSA16746", "content_id": "EP0006-CUSA16746_00-ITTAKESTWO000000", "version": "01.00" } }
+  ],
+  "items": [
+    { "path": "app/CUSA16746", "kind": "folder", "type": "game", "title_id": "CUSA16746", "version": "", "backport": false },
+    { "path": "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA16746", "version": "01.00" }
+  ],
+  "games": [
+    { "id": "CUSA16746", "copies": 2, "duplicate": true, "parts": [
+      "app/CUSA16746",
+      "It Takes Two/EP0006-CUSA16746_00-ITTAKESTWO000000-A0100-V0100.pkg"
+    ] }
+  ]
+}

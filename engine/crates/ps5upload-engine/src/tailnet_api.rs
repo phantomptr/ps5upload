@@ -4,19 +4,35 @@
 //!   name, hostname, signed_in, allow_mode, allow, home_derp, derp_connected, home_latency_ms,
 //!   udp_port, endpoints[], key_expiry, warning, error, serving:{udp_flows, tcp_conns},
 //!   peers:[{name, ip, online, path, direct, derp_region, latency_ms, last_rx_ms}],
+//!   extra_ports:{on, all, list, ftp, active, total, refused}, extra_endpoints:{list, max, hits},
 //!   blocked_recent:[{ip, name, port, proto, count, first, last}]}`; `state` is
 //!   `off`, `connecting`, `needs-login` (open `login_url`), `wait-approval`, `running`, `paused`,
 //!   `backoff` or `signed-out`. `allow_mode` is `listed` (only the devices in `allow`, a
 //!   comma-separated list of tailnet IPs, may reach the PS5) or `all`. `blocked_recent`: the devices
 //!   the list turned away lately (at most 8, newest first, unix-second times; empty with `all`):
 //!   the app offers Allow (`allow_add`) or Ignore (`blocked_ignore`). Absent from an older helper.
+//!   `extra_ports`: "Also reach these ports on the PS5 over Tailscale" (off by default): `list` the
+//!   TCP ports and ranges ("2121,8084,2122-2130"), `all` every TCP port, `ftp` the FTP passive
+//!   helper for port 2121, and since the console's node started: `active` connections open now,
+//!   `total` accepted, `refused` answered with a reset (port not on, nothing listening there, or too
+//!   many at once). Absent from an older helper.
+//!   `extra_endpoints`: "Extra public address" (none by default, #1055): `list` the UDP addresses
+//!   ("203.0.113.5:40000,…") on a server the user controls that they forward to this console's
+//!   `udp_port`, announced as more direct-path candidates; `max` how many it takes; `hits` how
+//!   many times a peer first reached the console from an address that peer never announced while
+//!   one was set (a forwarder's sign). Absent from an older helper.
 //! * `POST /api/ps5/tailnet` `{addr, op, control_url?, hostname?, authkey?, allow_mode?, allow?,
-//!   ip?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
+//!   ip?, extra_ports?, all_ports?, ftp_pasv?, extra_endpoints?}`: `op` is `enable` (join; the first time this answers `needs-login` with a `login_url`
 //!   to open, unless an `authkey` was given; with no `hostname` and none saved, the console's own
 //!   name + "-ps5u"), `disable` (pause: leave, keep the keys), `logout` (leave and forget them),
 //!   `rename` (`hostname`, any time), `renew` (sign in again keeping the node, its address and
 //!   name: a `login_url` follows), `allow` (`allow_mode`, `allow`), `allow_add` (`ip`) or
-//!   `blocked_ignore` (`ip`: stop listing it in `blocked_recent` until the helper restarts).
+//!   `blocked_ignore` (`ip`: stop listing it in `blocked_recent` until the helper restarts), or
+//!   `ports` (any of `extra_ports`: TCP ports and ranges, at most 32 entries and 1024 ports, never
+//!   PS5Upload's own console-only ports 9181-9187; `all_ports`: every TCP port; `ftp_pasv`: the
+//!   FTP passive helper for port 2121; an absent one keeps what the console has saved), or
+//!   `endpoints` (`extra_endpoints`: the whole list, IPv4 `address:port` entries, at most 4, public
+//!   addresses only, "" for none).
 //!   Answers the same status. Needs an explicit `addr`.
 //!
 //! The engine's own node (Settings › Tailscale; `tailnet_engine.rs`):
@@ -42,7 +58,7 @@
 //!   Tailscale network, met at home or not (`tailnet_discover.rs`)
 //!
 //! The console then serves only Remote Play (TCP 9295, UDP 9295, 9296, 9302) and the helper (TCP 9120)
-//! to the tailnet. Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
+//! to the tailnet, plus the ports turned on with `ports` (TCP; the listed ones UDP too). Errors are `{error, reason}`; `unsupported` (501) when the helper is older.
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -83,6 +99,14 @@ pub(crate) struct OpBody {
     allow: String,
     #[serde(default)]
     ip: String,
+    #[serde(default)]
+    extra_ports: Option<String>,
+    #[serde(default)]
+    all_ports: Option<bool>,
+    #[serde(default)]
+    ftp_pasv: Option<bool>,
+    #[serde(default)]
+    extra_endpoints: Option<String>,
 }
 
 fn reply(r: anyhow::Result<Option<Value>>) -> Response {
@@ -263,7 +287,7 @@ fn pending_path() -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None; // the tests never write the user's data folder
     }
-    crate::remote::store::data_dir().map(|d| d.join("tailnet-app").join(PENDING_FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("tailnet-app").join(PENDING_FILE))
 }
 
 fn with_pending<R>(f: impl FnOnce(&mut std::collections::BTreeSet<String>) -> R) -> R {
@@ -563,14 +587,17 @@ fn check_blocking(addr: &str) -> Value {
             let checks: Vec<Value> = match backend {
                 // The system app: the console's tailnet address itself.
                 Backend::System => probe_all(&ip.to_string(), TAILNET_PORTS),
-                // The built-in node: a local mapping always accepts, so its peer list says
-                // whether the console is there.
+                // The built-in node: a local mapping accepts at once whatever is behind it, so
+                // each port is asked something only the console answers, the same way every
+                // connection to it goes (#1055: "online" alone was shown as both ports answering
+                // while nothing did).
                 _ => {
                     let online = explain["tailnet_online"] == true;
-                    TAILNET_PORTS
-                        .iter()
-                        .map(|p| json!({ "port": p, "open": online, "error": if online { Value::Null } else { json!("not online on Tailscale") } }))
-                        .collect()
+                    builtin_checks(
+                        online,
+                        || helper_answers_through_node(&host),
+                        || remote_play_answers_through_node(&host),
+                    )
                 }
             };
             Some(json!({
@@ -594,6 +621,20 @@ fn check_blocking(addr: &str) -> Value {
         "none"
     };
     let not_tried = tailnet_not_tried(home_ok, ip.is_some(), backend);
+    if used == "none" && tailnet.as_ref().is_some_and(|t| t["online"] == true) {
+        // Tailscale has the PS5 online, yet nothing behind it answered: its own list of devices
+        // turns this one away, its helper is not running, or the relay is too slow.
+        crate::log_at!(
+            Info,
+            "tailnet",
+            "connection check {host}: Tailscale shows the PS5 online but nothing answered through \
+             it ({}). Is this device on the PS5's Tailscale list (connect once at home, or allow \
+             it in the PS5's Tailscale settings)? Is the helper running?",
+            tailnet
+                .as_ref()
+                .map_or(String::new(), |t| port_errors(&t["checks"]))
+        );
+    }
     crate::log_at!(
         Info,
         "tailnet",
@@ -629,6 +670,123 @@ fn check_blocking(addr: &str) -> Value {
     })
 }
 
+/// How long the check waits for each answer through the engine's own node: a first contact over
+/// a relay takes a few round trips through it.
+const CHECK_TAILNET_WAIT: Duration = Duration::from_secs(10);
+
+/// The built-in node's checks: nothing is asked of a console Tailscale does not have online; one
+/// that is online is asked on the helper's port and on Remote Play's discovery (`helper`, `rp`:
+/// Err with what happened). Both run at once.
+pub(crate) fn builtin_checks(
+    online: bool,
+    helper: impl FnOnce() -> Result<(), String> + Send,
+    rp: impl FnOnce() -> Result<(), String> + Send,
+) -> Vec<Value> {
+    let row = |port: u16, r: Result<(), String>| match r {
+        Ok(()) => json!({ "port": port, "open": true, "error": Value::Null }),
+        Err(e) => json!({ "port": port, "open": false, "error": e }),
+    };
+    if !online {
+        return TAILNET_PORTS
+            .iter()
+            .map(|&p| row(p, Err("not online on Tailscale".into())))
+            .collect();
+    }
+    let (h, r) = std::thread::scope(|s| {
+        let h = s.spawn(helper);
+        let r = s.spawn(rp);
+        (
+            h.join().unwrap_or_else(|_| Err("check failed".into())),
+            r.join().unwrap_or_else(|_| Err("check failed".into())),
+        )
+    });
+    // 9295 is Remote Play: its discovery (UDP 9302) answering says the console's Remote Play is
+    // reachable through Tailscale.
+    vec![row(9120, h), row(9295, r)]
+}
+
+/// "port: error; ..." for the ports that did not answer.
+fn port_errors(checks: &Value) -> String {
+    checks
+        .as_array()
+        .map(|c| {
+            c.iter()
+                .filter(|x| x["open"] != true)
+                .map(|x| {
+                    format!(
+                        "{}: {}",
+                        x["port"],
+                        x["error"].as_str().unwrap_or("no answer")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .unwrap_or_default()
+}
+
+/// Does the helper answer AVA1 at `host` the router's way now (the start of a handshake, nothing
+/// pinned or paired)?
+fn helper_answers_through_node(host: &str) -> Result<(), String> {
+    let Some(dial) = crate::tailnet_engine::engine().route(host, 9120, false) else {
+        return Err("no way through Tailscale to map".into());
+    };
+    ps5upload_ava1::block_on(
+        ps5upload_ava1::pool::pool().peek_console(&dial.to_string(), CHECK_TAILNET_WAIT),
+    )
+    .map(|_| ())
+    .map_err(|e| {
+        format!(
+            "no answer through {dial} in {} s: {e}",
+            CHECK_TAILNET_WAIT.as_secs()
+        )
+    })
+}
+
+/// Does Remote Play's discovery (UDP 9302) answer at `host` the router's way now?
+fn remote_play_answers_through_node(host: &str) -> Result<(), String> {
+    let Some(dial) = crate::tailnet_engine::engine().route(host, 9302, true) else {
+        return Err("no way through Tailscale to map".into());
+    };
+    ps5upload_core::ddp::probe_at(dial, CHECK_TAILNET_WAIT)
+        .map(|_| ())
+        .map_err(|e| format!("no discovery answer through {dial}: {e:#}"))
+}
+
+/// A session to a console opened at home: when this device is on Tailscale and the PS5 lets
+/// only listed devices in, this device goes on its list, so it still gets in once away (#1055:
+/// this was done only while the PS5's Tailscale settings were open at home, so a device that
+/// never opened them there could be turned away by the PS5 later, while Tailscale itself showed
+/// the PS5 online). Once per console and tailnet address while the engine runs; blocking (the
+/// session hook runs on its own thread).
+pub(crate) fn list_me_at_home(console: &str) {
+    let Some(me) = crate::tailnet_engine::engine().self_ip() else {
+        return;
+    };
+    let host = ps5upload_core::events::console_host(console);
+    if ps5upload_core::route::via(&host).is_tailnet() {
+        return;
+    }
+    static DONE: Mutex<Vec<(String, Ipv4Addr)>> = Mutex::new(Vec::new());
+    let key = (host.clone(), me);
+    {
+        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        if done.contains(&key) {
+            return;
+        }
+        done.push(key.clone());
+    }
+    let mut r = tn::console(&host, &tn::Op::Status);
+    if r.is_err() {
+        // Asked again with the next session.
+        DONE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| *k != key);
+        return;
+    }
+    remember(&host, &mut r);
+}
+
 /// Why the check did not try Tailscale: home answered or it did (None); "no_address": this device
 /// knows no Tailscale address for this PS5; "device_off": it does, but this device is not on
 /// Tailscale.
@@ -661,10 +819,8 @@ fn default_console_hostname(addr: &str) -> String {
     crate::tailnet_system::default_console_name(&ddp)
 }
 
-pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
-    let Some(addr) = required_console_addr(req.addr) else {
-        return crate::missing_console_addr();
-    };
+/// The op a request asks for, checked (a bad one is a 400 before the console is called).
+fn parse_op(req: &OpBody) -> anyhow::Result<tn::Op> {
     let fields = tn::OpFields {
         control_url: &req.control_url,
         hostname: &req.hostname,
@@ -672,8 +828,19 @@ pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
         allow_mode: &req.allow_mode,
         allow: &req.allow,
         ip: &req.ip,
+        extra_ports: req.extra_ports.as_deref(),
+        all_ports: req.all_ports,
+        ftp_pasv: req.ftp_pasv,
+        extra_endpoints: req.extra_endpoints.as_deref(),
     };
-    let op = match tn::Op::parse_fields(&req.op, &fields) {
+    tn::Op::parse_fields(&req.op, &fields)
+}
+
+pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
+        return crate::missing_console_addr();
+    };
+    let op = match parse_op(&req) {
         Ok(op) => op,
         Err(e) => {
             return (
@@ -716,6 +883,93 @@ pub(crate) async fn op(Json(req): Json<OpBody>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Also reach these ports": the request's fields reach the console as the helper reads them
+    /// (only the ones given), and a bad list is refused before the console is called.
+    /// "Extra public address": the list reaches the console normalized, and a bad one is refused
+    /// before the console is called.
+    #[test]
+    fn endpoints_request_reaches_the_console_checked() {
+        let req = |v: Value| -> OpBody { serde_json::from_value(v).unwrap() };
+        let op = parse_op(&req(json!({
+            "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "203.0.113.5:40000, 203.0.113.5:40000"
+        })))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "endpoints", "extra_endpoints": "203.0.113.5:40000" })
+        );
+        for bad in [
+            json!({ "addr": "192.0.2.5", "op": "endpoints" }),
+            json!({ "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "192.168.1.9:41641" }),
+            json!({ "addr": "192.0.2.5", "op": "endpoints", "extra_endpoints": "vps.example:40000" }),
+        ] {
+            assert!(parse_op(&req(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ports_request_reaches_the_console_checked() {
+        let req = |v: Value| -> OpBody { serde_json::from_value(v).unwrap() };
+        let op = parse_op(&req(json!({
+            "addr": "192.0.2.5", "op": "ports", "extra_ports": "2121, 8084,2122-2130", "ftp_pasv": true
+        })))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "extra_ports": "2121,8084,2122-2130", "ftp_pasv": true })
+        );
+        let op = parse_op(&req(
+            json!({ "addr": "192.0.2.5", "op": "ports", "all_ports": true }),
+        ))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "all_ports": true })
+        );
+        let op = parse_op(&req(
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "" }),
+        ))
+        .unwrap();
+        assert_eq!(
+            tn::request_body(&op),
+            json!({ "op": "ports", "extra_ports": "" })
+        );
+        for bad in [
+            json!({ "addr": "192.0.2.5", "op": "ports" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "9181" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "1-5000" }),
+            json!({ "addr": "192.0.2.5", "op": "ports", "extra_ports": "ftp" }),
+        ] {
+            assert!(parse_op(&req(bad.clone())).is_err(), "{bad}");
+        }
+        // the other ops are unchanged by the new fields
+        let op = parse_op(&req(json!({ "addr": "192.0.2.5", "op": "status" }))).unwrap();
+        assert_eq!(op, tn::Op::Status);
+    }
+
+    /// #1055: through this app's own Tailscale the check showed both ports answering whenever
+    /// Tailscale had the PS5 online, while nothing behind it did. Each port is now asked.
+    #[test]
+    fn the_builtin_check_says_a_port_answers_only_when_it_does() {
+        let silent = || Err::<(), _>("no answer".to_string());
+        let rows = builtin_checks(true, silent, silent);
+        assert!(rows.iter().all(|r| r["open"] == false), "{rows:?}");
+        assert_eq!(rows[0]["port"], 9120);
+        assert_eq!(rows[1]["port"], 9295);
+        assert_eq!(
+            port_errors(&json!(rows)),
+            "9120: no answer; 9295: no answer"
+        );
+        let rows = builtin_checks(true, || Ok(()), silent);
+        assert_eq!(rows[0]["open"], true);
+        assert_eq!(rows[1]["open"], false);
+        // Not online: nothing is asked.
+        let rows = builtin_checks(false, || panic!("asked"), || panic!("asked"));
+        assert!(rows
+            .iter()
+            .all(|r| r["open"] == false && r["error"] == "not online on Tailscale"));
+    }
 
     /// #1055: home did not answer and the check said nothing about Tailscale, so "this device is
     /// on Tailscale" read as all being well. It now says why Tailscale was not tried.

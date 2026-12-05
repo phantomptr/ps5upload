@@ -557,6 +557,11 @@ fn inspect_tree(path: &Path, format: &str) -> Result<GameInspection> {
     if has("eboot.bin") {
         g.identity.exe_platform = eboot_platform(tree.as_mut()).map(str::to_string);
     }
+    // A patch package is an update by its format, whatever its param.json says: the one it
+    // carries is the patched game's, `applicationCategoryType` 0 like any game (#1093).
+    if format == PATCH_PKG {
+        g.identity.category = "gp".to_string();
+    }
     finish(&mut g);
     Ok(g)
 }
@@ -920,6 +925,55 @@ pub(crate) mod test_fixtures {
         pkg.resize(pkg.len().max(0x100), 0);
         std::fs::write(path.as_ref(), &pkg).unwrap();
         path.as_ref().to_path_buf()
+    }
+
+    /// A PS5 patch package (`\x7FLIH`, the layout `ps5upload_fpkg::lih` reads) that carries
+    /// every block of a game built from `param_json`: a 64 KiB header, the FIH block, the outer
+    /// image, the container. The game folder is `dir/patch-game`, the whole package it was
+    /// made from is in `dir/patch-out`, and the patch is `dir/update.pkg`.
+    pub fn write_lih_patch(dir: &Path, param_json: &[u8]) -> PathBuf {
+        let game = dir.join("patch-game");
+        std::fs::create_dir_all(game.join("sce_sys")).unwrap();
+        std::fs::write(game.join("eboot.bin"), [7u8; 3000]).unwrap();
+        std::fs::write(game.join("sce_sys/param.json"), param_json).unwrap();
+        std::fs::write(game.join("sce_sys/icon0.png"), [9u8; 500]).unwrap();
+        let out = dir.join("patch-out");
+        std::fs::create_dir_all(&out).unwrap();
+        let built = ps5upload_fpkg::build::build(
+            &ps5upload_fpkg::build::BuildRequest::new(&game, &out),
+            &mut |_| {},
+        )
+        .unwrap();
+        let pkg = std::fs::read(&built.path).unwrap();
+
+        // The package as a patch that carries every block: a 64 KiB header, the FIH block, the
+        // outer image, the container (the layout `ps5upload_fpkg::lih` reads).
+        const B: usize = 0x10000;
+        let le64 = |at: usize| u64::from_le_bytes(pkg[at..at + 8].try_into().unwrap()) as usize;
+        let (pfs_offset, pfs_size, cnt_offset) = (le64(0x10), le64(0x18), le64(0x58));
+        let cnt_end = if cnt_offset < pfs_offset {
+            pfs_offset
+        } else {
+            pkg.len()
+        };
+        let mut patch = vec![0u8; B];
+        patch.extend_from_slice(&pkg[..B]);
+        patch.extend_from_slice(&pkg[pfs_offset..pfs_offset + pfs_size]);
+        let cnt_at = patch.len();
+        patch.extend_from_slice(&pkg[cnt_offset..cnt_end]);
+        patch[..4].copy_from_slice(b"\x7FLIH");
+        for (at, v) in [
+            (0x18, patch.len()),
+            (0x20, B),
+            (0x28, B),
+            (0x30, cnt_at),
+            (0x38, cnt_end - cnt_offset),
+        ] {
+            patch[at..at + 8].copy_from_slice(&(v as u64).to_le_bytes());
+        }
+        let path = dir.join("update.pkg");
+        std::fs::write(&path, &patch).unwrap();
+        path
     }
 
     /// A PS5 `\x7FFIH` package whose embedded CNT has no PARAM entry.
@@ -1312,54 +1366,22 @@ mod tests {
     #[test]
     fn a_patch_package_is_inspected_as_the_files_it_carries() {
         let dir = test_fixtures::scratch();
-        let game = dir.join("patch-game");
-        std::fs::create_dir_all(game.join("sce_sys")).unwrap();
-        std::fs::write(game.join("eboot.bin"), [7u8; 3000]).unwrap();
-        std::fs::write(
-            game.join("sce_sys/param.json"),
+        let path = test_fixtures::write_lih_patch(
+            &dir,
             br#"{"contentId":"UP0000-PPSA04321_00-PATCHTEST0000000","contentVersion":"01.002.000","titleId":"PPSA04321","applicationCategoryType":0}"#,
-        )
-        .unwrap();
-        std::fs::write(game.join("sce_sys/icon0.png"), [9u8; 500]).unwrap();
-        let out = dir.join("patch-out");
-        std::fs::create_dir_all(&out).unwrap();
-        let built = ps5upload_fpkg::build::build(
-            &ps5upload_fpkg::build::BuildRequest::new(&game, &out),
-            &mut |_| {},
-        )
-        .unwrap();
-        let pkg = std::fs::read(&built.path).unwrap();
-
-        // The package as a patch that carries every block: a 64 KiB header, the FIH block, the
-        // outer image, the container (the layout `ps5upload_fpkg::lih` reads).
-        const B: usize = 0x10000;
-        let le64 = |at: usize| u64::from_le_bytes(pkg[at..at + 8].try_into().unwrap()) as usize;
-        let (pfs_offset, pfs_size, cnt_offset) = (le64(0x10), le64(0x18), le64(0x58));
-        let cnt_end = if cnt_offset < pfs_offset {
-            pfs_offset
-        } else {
-            pkg.len()
-        };
-        let mut patch = vec![0u8; B];
-        patch.extend_from_slice(&pkg[..B]);
-        patch.extend_from_slice(&pkg[pfs_offset..pfs_offset + pfs_size]);
-        let cnt_at = patch.len();
-        patch.extend_from_slice(&pkg[cnt_offset..cnt_end]);
-        patch[..4].copy_from_slice(b"\x7FLIH");
-        for (at, v) in [
-            (0x18, patch.len()),
-            (0x20, B),
-            (0x28, B),
-            (0x30, cnt_at),
-            (0x38, cnt_end - cnt_offset),
-        ] {
-            patch[at..at + 8].copy_from_slice(&(v as u64).to_le_bytes());
-        }
-        let path = dir.join("update.pkg");
-        std::fs::write(&path, &patch).unwrap();
+        );
+        let built_path = dir.join("patch-out");
 
         let g = inspect_local(&path).unwrap();
         assert_eq!(g.source.format, "patch-pkg");
+        // An update by its format, though its param.json reads like any game's (#1093).
+        assert_eq!(
+            (
+                g.identity.category.as_str(),
+                g.identity.content_type.as_str()
+            ),
+            ("gp", "update")
+        );
         assert_eq!(g.identity.title_id, "PPSA04321");
         assert!(
             g.warnings.iter().any(|w| w.contains("patch package")),
@@ -1378,8 +1400,13 @@ mod tests {
             why.contains("patch package") && why.contains("folder"),
             "{why}"
         );
-        assert!(crate::fpkg_api::patch_refusal(&built.path).is_none());
-        assert!(crate::fpkg_api::patch_refusal(&game).is_none());
+        let built = std::fs::read_dir(&built_path)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "pkg"))
+            .unwrap();
+        assert!(crate::fpkg_api::patch_refusal(&built).is_none());
+        assert!(crate::fpkg_api::patch_refusal(&dir.join("patch-game")).is_none());
     }
 
     #[test]

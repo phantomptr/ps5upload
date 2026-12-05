@@ -219,6 +219,32 @@ describe("viewers: what the host is offered", () => {
     expect(freeSeats(3, [1])).toEqual([2, 3]);
   });
 
+  it("pass your controller (#1076): to a viewer or a player while you watch, and take it back", () => {
+    const kinds = (v: (typeof s.viewers)[number], o: Parameters<typeof viewerActions>[1]) => viewerActions(v, o).map((a) => a.kind);
+    const v = s.viewers[0];
+    expect(v.canPlay).toBe(true);
+    const on = { seats: [], voice: false, chat: false };
+    expect(kinds(v, { ...on, pass: true })).toEqual(["pause", "pass", "remove"]);
+    expect(kinds(v, { ...on, pass: false })).toEqual(["pause", "remove"]);
+    // Never someone from the public Rooms list, nor one whose app can't take a seat.
+    expect(kinds({ ...v, room: { ...v.room, fromRooms: true } }, { ...on, pass: true })).not.toContain("pass");
+    expect(kinds({ ...v, canPlay: false }, { ...on, pass: true })).not.toContain("pass");
+
+    const o = { size: 3, taken: [2], streamSeatAllowed: false, pictureHere: true, voice: false, chat: false };
+    const g = { ...s.guests[0], room: { ...s.guests[0].room, fromRooms: false } };
+    const acts = (guest: typeof g, opts = o) => playerActions(guest, opts).map((a) => a.kind);
+    expect(acts(g)).toContain("pass");
+    expect(acts(g, { ...o, pictureHere: false })).not.toContain("pass");
+    expect(acts(g, { ...o, taken: [1, 2] })).not.toContain("pass");
+    expect(acts({ ...g, room: { ...g.room, fromRooms: true } })).not.toContain("pass");
+    // Passed: "Take your controller back".
+    const read = (row: Record<string, unknown>) => readJoinState({ guests: [{ id: 4, name: "Sam", player: 1, stream_seat: true, ...row }] }).guests[0];
+    expect(read({ passed: true }).passed).toBe(true);
+    expect(read({}).passed).toBe(false);
+    expect(playerActions(read({ passed: true }), o)).toContainEqual({ kind: "take1", passed: true });
+    expect(playerActions(read({}), o)).toContainEqual({ kind: "take1", passed: false });
+  });
+
   it("a player: Make a viewer only with an app that knows viewers and a place free", () => {
     const o = { size: 3, taken: [2], streamSeatAllowed: false, pictureHere: true, voice: false, chat: false };
     const g = s.guests[0];

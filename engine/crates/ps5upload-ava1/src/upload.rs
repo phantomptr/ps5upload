@@ -633,14 +633,20 @@ const REMOTE_SOURCE_READERS: usize = 16;
 pub(crate) const STALL_LIMIT: Duration = Duration::from_secs(600);
 
 /// The link an upload took, in words, for its log line.
-pub(crate) fn link_words(l: ps5upload_core::route::Link) -> String {
+/// `why`: why the USB adapter was not chosen (`Pool::why_not_usb`), for the console's own port.
+pub(crate) fn link_words(l: ps5upload_core::route::Link, why: Option<&str>) -> String {
     match l {
         ps5upload_core::route::Link::Usb { mbps } => {
             format!("through the console's USB adapter ({mbps} Mb/s)")
         }
-        ps5upload_core::route::Link::Console => {
-            "through the console's own network port (the USB adapter was not chosen)".into()
-        }
+        ps5upload_core::route::Link::Console => match why {
+            Some(why) => format!(
+                "through the console's own network port (the USB adapter was not chosen: {why})"
+            ),
+            None => {
+                "through the console's own network port (the USB adapter was not chosen)".into()
+            }
+        },
     }
 }
 
@@ -652,10 +658,19 @@ mod link_words_tests {
     #[test]
     fn the_log_line_names_the_link() {
         assert_eq!(
-            link_words(Link::Usb { mbps: 10000 }),
+            link_words(Link::Usb { mbps: 10000 }, None),
             "through the console's USB adapter (10000 Mb/s)"
         );
-        assert!(link_words(Link::Console).contains("own network port"));
+        assert!(link_words(Link::Console, None).contains("own network port"));
+        // #986: the line says why the adapter was not used.
+        assert_eq!(
+            link_words(
+                Link::Console,
+                Some("the adapter has no address yet (not serving)")
+            ),
+            "through the console's own network port (the USB adapter was not chosen: the \
+             adapter has no address yet (not serving))"
+        );
     }
 }
 
@@ -985,6 +1000,10 @@ pub fn upload_with_seq_in(
                     ),
                 ));
             }
+            // A session the pool made on a path the router has left since (the console's own
+            // port, before its USB adapter came up) is let go first when only reads hold it, so
+            // this attempt dials the path chosen now (#986).
+            pool.forget_idle_if_moved(console).await;
             let session = match pool.session(console).await {
                 Ok(s) => s,
                 Err(e) => {
@@ -1044,16 +1063,21 @@ pub fn upload_with_seq_in(
             // Which of the console's links this attempt's session went through (its USB
             // adapter or its own address), from what the handshake dialled.
             let via = pool.link_of(console, &session).await;
-            // One line per attempt (#986): which link this upload took, so a report shows an
-            // upload that went over the console's own port from the start, and why (the
-            // adapter's route lines in the `usbnet` log say why it was not chosen).
+            // One line per attempt (#986): which link this upload took, and, over the console's
+            // own port, why the adapter was not used.
             if let Some(l) = via {
+                let why = match l {
+                    ps5upload_core::route::Link::Console => {
+                        Some(pool.why_not_usb(console, &session).await)
+                    }
+                    ps5upload_core::route::Link::Usb { .. } => None,
+                };
                 ps5upload_core::clog!(
                     Info,
                     "transfer",
                     "ava1 send {} to {console}: {}",
                     hex(&job_id),
-                    link_words(l)
+                    link_words(l, why.as_deref())
                 );
             }
             if let Some(live) = cfg.progress_live.as_deref() {

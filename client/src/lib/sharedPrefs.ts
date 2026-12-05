@@ -56,6 +56,7 @@ export const SHARED_KEYS: readonly string[] = [
   "ps5upload.install_path_fallback",
   "ps5upload.link_install_mode",
   "ps5upload.link_install_insecure",
+  "ps5upload.usb_stream_install",
   // Convert (the output folder is a path in the container, the same for every browser).
   "ps5upload.convert.compression",
   "ps5upload.convert.full_verify",

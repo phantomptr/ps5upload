@@ -3,6 +3,12 @@
 export const MAX_SPEED_CHANGE: number;
 export const ENTER_MS: number;
 export const EXIT_MS: number;
+export const RAISE_MS: number;
+export const RAISE_WITHIN_S: number;
+export const MAX_TARGET_MS: number;
+export const CALM_S: number;
+export const LOWER_MS: number;
+export const MAX_CALM_S: number;
 
 export interface RpRingStats {
   ms: number;
@@ -11,6 +17,7 @@ export interface RpRingStats {
   minMs: number;
   corrMs: number;
   trimmedMs: number;
+  targetMs: number;
 }
 
 export class RpRing {

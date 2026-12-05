@@ -68,6 +68,7 @@ const EXTRA_PROCESS_NAMES: Record<string, string[]> = {
   "payload-manager": ["pldmgr"],
   "kstuff-echostretch": ["kstuff"],
   "kstuff-lite-drakmor": ["kstuff"],
+  "kstuff-ng": ["kstuff"],
 };
 
 /** The integrations as the browser build knows them: it has no catalogue (that lives in the
@@ -129,7 +130,7 @@ export function isGenericProcName(s: string): boolean {
 
 /** The name one card shows for catalogue entries that the console can't tell apart: the part
  *  their names share before " (" ("kstuff-lite" for "kstuff-lite (EchoStretch)" and
- *  "kstuff-lite (drakmor — fpkg-optimized)"), else the process name without its extension.
+ *  "kstuff-lite (drakmor)"), else the process name without its extension.
  *  `variants` tells them apart: the bracketed part up to " — ", or the whole name. */
 export function mergedName(
   names: readonly string[],

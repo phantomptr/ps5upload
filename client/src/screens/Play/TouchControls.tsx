@@ -6,7 +6,7 @@ import { gamepadsOf } from "../../lib/nativePad";
 import { useTr } from "../../state/lang";
 import type { RpPrefs } from "../../state/remotePlay";
 import { rpInput } from "../../state/rpInput";
-import { controllerScale, deckIsShort, thumbOffset, touchOpacity } from "./touchLook";
+import { controllerScale, deckIsShort, stickDoubleTap, thumbOffset, touchOpacity } from "./touchLook";
 
 /** True when the on-screen controller should show: set on, or (auto) a touch screen with no
  *  controller connected. A controller connecting hides it, as PS Remote Play does. */
@@ -37,7 +37,8 @@ export const SAFE_MIDDLE =
 type Part =
   | { kind: "button"; bit: number }
   | { kind: "trigger"; which: "l2" | "r2" }
-  | { kind: "stick"; which: "l" | "r"; cx: number; cy: number; radius: number }
+  /** `click`: a double tap, holding the stick pressed in (L3/R3) while the finger stays. */
+  | { kind: "stick"; which: "l" | "r"; cx: number; cy: number; radius: number; click?: boolean; at: number }
   /** `pressed`: the finger is a press of the touchpad (its button), until it slides away. */
   | { kind: "touchpad"; rect: DOMRect; x0: number; y0: number; pressed: boolean };
 
@@ -84,6 +85,8 @@ export function TouchControls({
   const [view, setView] = useState<PadState>({ ...IDLE_PAD });
   // Which sticks and the touchpad have a finger on them (drawn brighter).
   const [held, setHeld] = useState({ l: false, r: false, touchpad: false });
+  // Each stick's last touch (down and up, event time) for a double tap: L3/R3.
+  const lastStick = useRef({ l: { down: null as number | null, up: null as number | null }, r: { down: null as number | null, up: null as number | null } });
   // The space the controller has, to fit it (a tablet gets bigger keys than a phone).
   const root = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState({ width: 0, height: 0 });
@@ -116,6 +119,7 @@ export function TouchControls({
     const on = { l: false, r: false, touchpad: false };
     for (const part of fingers.current.values()) {
       if (part.kind === "stick") on[part.which] = true;
+      if (part.kind === "stick" && part.click) p.buttons |= part.which === "l" ? PadButton.L3 : PadButton.R3;
       if (part.kind === "touchpad") on.touchpad = true;
       if (part.kind === "button") p.buttons |= part.bit;
       if (part.kind === "trigger") p[part.which] = 255;
@@ -153,6 +157,12 @@ export function TouchControls({
       // Without capture the button still sees its own pointerup and pointercancel.
     }
     const part = make(el);
+    if (part.kind === "stick") {
+      const last = lastStick.current[part.which];
+      part.click = stickDoubleTap(last.down, last.up, e.timeStamp);
+      last.down = e.timeStamp;
+      last.up = null;
+    }
     fingers.current.set(e.pointerId, part);
     if (part.kind === "stick") moveStick(part, e.clientX, e.clientY);
     if (part.kind === "touchpad") pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
@@ -176,6 +186,8 @@ export function TouchControls({
     e.stopPropagation();
     fingers.current.delete(e.pointerId);
     if (part.kind === "stick") {
+      // A double tap's own release does not start another one.
+      lastStick.current[part.which] = part.click ? { down: null, up: null } : { down: part.at, up: e.timeStamp };
       pad.current[part.which === "l" ? "lx" : "rx"] = 0;
       pad.current[part.which === "l" ? "ly" : "ry"] = 0;
     }
@@ -303,10 +315,11 @@ export function TouchControls({
             ? tr("rp_touch_left_stick", undefined, "Left stick")
             : tr("rp_touch_right_stick", undefined, "Right stick")
         }
+        title={tr("rp_touch_stick_click", { button: which === "l" ? "L3" : "R3" }, "Double-tap and hold to press {button}")}
         onPointerDown={(e) =>
           down(e, (el) => {
             const r = el.getBoundingClientRect();
-            return { kind: "stick", which, cx: r.left + r.width / 2, cy: r.top + r.height / 2, radius: r.width / 2 };
+            return { kind: "stick", which, cx: r.left + r.width / 2, cy: r.top + r.height / 2, radius: r.width / 2, at: e.timeStamp };
           })
         }
         {...handlers}
@@ -318,6 +331,14 @@ export function TouchControls({
           className={`absolute left-1/2 top-1/2 h-[54px] w-[54px] rounded-full ${line(on)}`}
           style={{ transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
         />
+        {/* Where L3/R3 are: a double tap on the stick, held (said faintly, brighter while pressed). */}
+        <span
+          className={`pointer-events-none absolute bottom-[6px] left-1/2 -translate-x-1/2 text-[9px] font-semibold ${
+            pressed(which === "l" ? PadButton.L3 : PadButton.R3) ? "text-white" : "text-white/45"
+          }`}
+        >
+          {which === "l" ? "L3" : "R3"}
+        </span>
       </div>
     );
   };

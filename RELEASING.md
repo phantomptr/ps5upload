@@ -24,6 +24,52 @@ takes the normal path above.
 same run with the PR gate in it: the merge goes through `merge-when-green.sh` (§1), so nothing is
 merged or tagged unless the gate passed, and `release-tag` runs without `force`.
 
+## Stress gate (new and changed tests)
+
+A timing test can pass on a fast Mac and then fail CI's slower, sanitized runners. 13.0.22's PR
+gate failed four times that way in one day: the SMB copy thread count, two Stream & Install relay
+self-tests (truncation, read-ahead misses) and the AVA1 read-back pacing test. Before a release,
+run every test the branch added or changed many times instead of once:
+
+```sh
+make stress-new-tests                     # node scripts/stress-new-tests.mjs
+node scripts/stress-new-tests.mjs --list  # only what it would run
+node scripts/stress-new-tests.mjs --files payload/tests/stream_relay_selftest.c --runs 40
+```
+
+It compares with `origin/main` (`--base` to change that) and picks:
+
+- payload self-tests (`payload/tests/*.c`): the exact build and run commands `make test-payload`
+  has for that file, read from a dry run of the Makefile, built with ASan + UBSan;
+- Rust: a changed `tests/<name>.rs` runs that test binary; a changed `src/**.rs` runs its
+  module's tests when the change reaches the test code. `cargo nextest` with `--retries 0`;
+  on Linux `ps5upload-ctest` is built sanitized like the CI job (`AVA1_CTEST_SANITIZE=1`);
+- vitest files (`client/**/*.test.ts(x)`).
+
+Each test runs 20 times (`--runs`), split over three conditions (`--load quiet,busy,slow`):
+quiet; **busy**, with one busy loop per CPU beside it; and **slow**, alone but run like a small,
+slow CI runner: on macOS at background QoS (`taskpolicy -b`: efficiency cores only, throttled
+I/O, coalesced timers), on Linux on two CPUs at nice 10. Busy loops alone barely slow a test on a
+many-core Mac: the relay read-ahead test that failed CI with 23 misses had 2-4 under 30 of them,
+and 26-44 at background QoS. Never both at once: that starves a test until its requests time
+out, which says nothing about CI. The script starts the busy loops itself and stops them by PID. Each test set stops at
+10 minutes (`--budget`, seconds); rounds cut off by the budget are noted, never failed. The
+report lists every test with its failures per condition. A test that failed some runs is
+**FLAKY**, one that failed all of them **FAILS**, and either ends the gate with exit 1. The first
+failing output of each test is kept in a temp folder named in the report.
+
+Where it runs:
+
+- `make release-check` runs it last (after `test-payload`, so its load slows nothing else).
+- `fast-release.sh` runs it in its bare checks when the branch touches a test (`STRESS=0` skips
+  it; `STRESS_BUDGET` sets the budget).
+- CI: the `stress new and changed tests` job runs on a PR whose diff can hold a test (lane
+  `new_tests`), on macOS when a payload self-test changed (where `make test-payload` runs them),
+  else on Linux, with an 8-minute budget a set. It is part of `PR gate`.
+
+It caught all four of 13.0.22's tests in their versions from before their fixes, and passes them
+as they are on `main` (proof in the PR that added it).
+
 ## 1. The batch PR
 
 - Put the release's changes in one PR.
@@ -153,6 +199,35 @@ gh release download v12.1.0 -p latest.json -O - \
 # -> {"version": "12.1.0", "assets": 15, "sha256": 15}
 ```
 
+Then a short smoke check on a real console, through an engine that runs the new version
+(the owner's Docker engine on `127.0.0.1:19200` by default; update it first):
+
+```sh
+scripts/release/console-smoke.sh 192.168.1.50 12.1.0    # make console-smoke HOST=... V=12.1.0
+```
+
+It sends the bundled helper and waits until the console runs it, reads engine and helper
+status, uploads a 10 MiB file and a folder of small files to `/data/ps5upload-smoke/` with the
+read-back on and checks each file's size and CRC32 on the console, then deletes the folder. It
+checks that Minion answers (its page and two read-only API routes when its LAN access is on; with
+LAN access off, that its port listens on the console, through the engine; the setting is never
+changed), that the PS5Upload Play status route answers, and that the console's log has no crash
+signature for the run (a helper fatal signal, a process killed by a crash signal, a kernel
+panic). With `PS5UPLOAD_SMOKE_PKG=<a small known-good PS5 .pkg>` it also streams and installs that
+package (never launched; a PS4 package is refused, never sent). It never uses rest mode, launches
+nothing, writes no registry and changes no setting. It prints PASS or FAIL per check and overall.
+
+It runs under the console lock when `PS5UPLOAD_SMOKE_LOCK` names a lock command (`<cmd> acquire
+<name> <minutes> <note>`, `<cmd> release <name>`; it waits up to `PS5UPLOAD_SMOKE_LOCK_WAIT`
+minutes for a held lock). `PS5UPLOAD_SMOKE_ENGINE` and `PS5UPLOAD_SMOKE_CONTAINER` point it at
+another engine (an engine on this machine: `PS5UPLOAD_SMOKE_CONTAINER=`). With a Docker engine
+the upload sources are written into a folder this machine shares with the container (a bind
+mount) and removed afterwards.
+
+`fast-release.sh` runs it as its last step when `PS5UPLOAD_SMOKE_HOST=<console ip>` is set
+(`PS5UPLOAD_SMOKE_BEFORE=<command>`: run first, once the version's Docker image is published, e.g.
+to update the engine), and exits 1 when it fails.
+
 After testing it on a console, promote it. This also moves the images' `:latest`:
 
 ```sh
@@ -203,6 +278,7 @@ On a PR or queue entry, the `changes` job maps the changed paths to lanes
 | docs | docs: the vitest files that read the FAQ and changelog, and `e2e/bundled-docs.spec.ts`; only when the client lane is off | `CHANGELOG.md`, `FAQ.md` |
 | desktop, android | rust desktop, android | `client/src-tauri/**`, engine, `tailnet/**` (android also `client/**`) |
 | scripts | repo scripts on macOS and Windows | `scripts/**`, any `.js/.mjs/.sh/.py/.ps1` |
+| new_tests | stress new and changed tests (only on a PR; off on `main` and for an unreadable diff) | `payload/tests/*.c`, `engine/crates/*/{src,tests}/**.rs`, `client/**/*.test.ts(x)` |
 
 These always run: `changes`, `version sync`, `security scan`, `repo scripts` (Ubuntu) and
 `PR gate`.
@@ -277,6 +353,28 @@ gh cache list --limit 5000 --json id,key \
 
 Dropping every entry (`gh cache delete --all`) also works; the next push to `main` and the next
 `release-cache` run fill it again.
+
+## Rust toolchain
+
+`rust-toolchain.toml` (repository root) pins the Rust that CI, the release builds and a local
+rustup build use, so a new stable's clippy lints never fail every PR at once. Bump it on purpose,
+in its own PR:
+
+1. Set `channel` in `rust-toolchain.toml` to the new release (an exact version, like `1.101.0`).
+2. Set the same version as `toolchain:` in every `dtolnay/rust-toolchain` step in
+   `.github/workflows` (`node scripts/check-rust-toolchain.mjs`, also `make rust-toolchain-check`,
+   lists any step that differs).
+3. Move the `rust:` Docker images (`engine/Dockerfile`, `engine/Dockerfile.webui`,
+   `engine/crates/ps5upload-hub/Dockerfile`, `payload/convert/Dockerfile` with its
+   `RUSTUP_TOOLCHAIN`) to the same minor release, with their digests. The check allows the image's
+   patch release to differ, so a Dependabot patch bump of the images still passes; a new minor
+   release from Dependabot fails until this file moves with it.
+4. Run `cargo clippy --all-targets -- -D warnings` in `engine/`, `client/src-tauri/` and
+   `apps/play/rtc/` and fix the new lints in the same PR.
+
+The version-sync job in engine-ci runs the check on every PR. Fuzzing (`cargo +nightly`) and the
+PS5Upload Play build (`PLAY_RUST_TOOLCHAIN`) keep their own nightly. `third_party/ava1` builds
+with the pin here; its own repository tests its minimum Rust.
 
 ## Nightly flake report
 

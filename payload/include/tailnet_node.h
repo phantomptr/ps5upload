@@ -8,7 +8,11 @@
  *   UDP 9296  Remote Play stream         -> 127.0.0.1:9296 (relayed)
  *   UDP 9302  Remote Play discovery/wake -> 127.0.0.1:9302 (relayed)
  *   TCP 9120  this helper (AVA1)         -> 127.0.0.1:9120 (lwIP, spliced)
- * Nothing else reaches the console from the tailnet, and the console never dials out
+ * Nothing else reaches the console from the tailnet unless the user turns on more ports (op
+ * "ports", off by default): a list of TCP ports and ranges, or every TCP port, each forwarded to the
+ * same port on 127.0.0.1 (then the console's LAN address) through the same gate (the tailnet ACL
+ * and the device list), never the helper's own console-only ports (9181-9187); optionally the FTP
+ * passive helper for 2121. The console never dials out
  * over it, with ONE narrow exception: PS5Upload Play's forward (tailnet_node_forward_open
  * below). On request of the app (its loopback API, app_api.h), one TCP listener on
  * 127.0.0.1:PLAY_APP_FORWARD_PORT is mapped to one TCP port of one tailnet peer the node
@@ -48,11 +52,21 @@ void tailnet_node_shutdown(void);
  *       which tailnet devices may reach the PS5: every one the tailnet allows, or only these
  *   {"op":"allow_add","ip":"100.a.b.c"}               add one device to the list (the app adds
  *       itself when it talks to the PS5 at home)
+ *   {"op":"ports","extra_ports":"2121,8084,2122-2130","all_ports":false,"ftp_pasv":true}
+ *       more TCP ports reachable over Tailscale (any field; absent keeps it). Errors: bad_ports,
+ *       reserved_port (one of the helper's own console-only ports), too_many_ports (more than 32
+ *       entries or 1024 ports: use all_ports)
+ *   {"op":"endpoints","extra_endpoints":"203.0.113.5:40000,…"}
+ *       extra public addresses (the whole list, "" none): UDP addresses the user forwards to the
+ *       node's UDP port, announced as more direct-path candidates (tn_set_extra_endpoints).
+ *       Errors: bad_endpoint, ipv6_unsupported, not_public, too_many_endpoints (more than 4)
  *   {"op":"blocked_ignore","ip":"100.a.b.c"}          stop showing a device the list turned
  *       away (in memory, until the helper restarts)
  * Answers the status JSON (see tailnet_node.c status_json) into out. Its "blocked_recent" lists
  * the devices the list turned away lately (the core's tn_peer_denied: at most 8, one per
- * address, nothing logged). Returns its length or -1. */
+ * address, nothing logged). Its "extra_ports" is {on, all, list, ftp, active, total, refused}: the
+ * setting and the core's counters (connections open now, accepted and refused since the node
+ * started). Its "extra_endpoints" is {list, max, hits}. Returns its length or -1. */
 int tailnet_node_call(const char *body, size_t len, char *out, size_t cap);
 
 /* Rest mode (power_phase.c): 1 drops every connection and keeps the node idle with no sockets

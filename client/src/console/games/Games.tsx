@@ -501,7 +501,7 @@ export async function closeGame(
 }
 
 /** The Games section: the console's installed games, launched, closed, hidden or uninstalled from the controller. */
-export function Games({ ctx, switcher }: { ctx: SectionContext; switcher?: ReactNode }) {
+export function Games({ ctx, switcher, initialOpen = null }: { ctx: SectionContext; switcher?: ReactNode; initialOpen?: string | null }) {
   const [data, setData] = useState<Installed | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -511,7 +511,8 @@ export function Games({ ctx, switcher }: { ctx: SectionContext; switcher?: React
   const [launching, setLaunching] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState<Message | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // A game the Library grid sent here (its "Start, hide or uninstall") opens on its page (#1073).
+  const [openId, setOpenId] = useState<string | null>(initialOpen);
   const [ask, setAsk] = useState<GameAsk | null>(null);
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);

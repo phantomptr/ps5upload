@@ -329,7 +329,7 @@ fn keeper(since: u64, until: u64, cats: Option<&[Cat]>) -> impl Fn(&Event) -> bo
 static JOURNAL: OnceLock<Mutex<Journal>> = OnceLock::new();
 
 pub fn journal_dir() -> PathBuf {
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(|| PathBuf::from(".ps5upload"))
         .join("events")
 }
@@ -782,30 +782,42 @@ mod tests {
 
     #[test]
     fn the_writer_ticks_on_a_clock_even_when_events_never_stop() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(64);
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        // The feeder sends flat out into a small channel, so the writer always finds an event
+        // waiting and its receive never times out: every tick has to come from the clock. It
+        // stops once the writer has ticked a few times (or, if it never does, after a generous
+        // bound, and the asserts below fail).
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(4);
+        let enough = Arc::new(AtomicBool::new(false));
+        let stop = enough.clone();
         let feeder = std::thread::spawn(move || {
-            let until = std::time::Instant::now() + Duration::from_millis(400);
-            while std::time::Instant::now() < until {
-                let _ = tx.try_send(Event::new(
-                    Cat::App,
-                    Level::Info,
-                    "x",
-                    None,
-                    "m".into(),
-                    None,
-                ));
-                std::thread::sleep(Duration::from_millis(5));
+            let bound = std::time::Instant::now() + Duration::from_secs(120);
+            let mut sent = 0u32;
+            while !(stop.load(Ordering::SeqCst) && sent >= 20) && std::time::Instant::now() < bound
+            {
+                let e = Event::new(Cat::App, Level::Info, "x", None, "m".into(), None);
+                if tx.send(e).is_err() {
+                    break;
+                }
+                sent += 1;
             }
+            sent
         });
-        let (mut events, mut ticks) = (0, 0);
+        let (mut events, mut ticks) = (0u32, 0u32);
         writer_loop(
             rx,
             Duration::from_millis(50),
             |_| events += 1,
-            || ticks += 1,
+            || {
+                ticks += 1;
+                if ticks >= 3 {
+                    enough.store(true, Ordering::SeqCst);
+                }
+            },
         );
-        feeder.join().unwrap();
-        assert!(events > 10);
+        let sent = feeder.join().unwrap();
+        assert_eq!(events, sent, "every event sent was taken");
         assert!(ticks >= 3, "ticked {ticks} times under a steady stream");
     }
 

@@ -25,6 +25,34 @@ fn routed(addr: &str) -> String {
     ps5upload_core::route::dial_str(addr, crate::gen::DEFAULT_PORT)
 }
 
+/// The whole AVA1 handshake through Tailscale may take this long: the tunnel's own handshake,
+/// then TCP, then AVA1's, each a round trip through a relay that took 0.5 to 1.2 s from a phone
+/// on mobile data (#1055: handshakes finished in 7 to 8.5 s, and as many ran out at 10 s).
+pub const TAILNET_HANDSHAKE: Duration = Duration::from_secs(20);
+/// A session through Tailscale is dead after this long without a byte (12 s at home): a relay
+/// round trip of over a second makes the 2 s pings' answers late and bunched.
+pub const TAILNET_DEAD_AFTER: Duration = Duration::from_secs(20);
+
+/// The session timing for a handshake to `own` (the console's own "host:port") dialled at
+/// `dial`: longer through Tailscale, as it is at home otherwise (the console's USB adapter is
+/// the home network).
+fn timing_for(own: &str, dial: &str) -> Timing {
+    let host = ps5upload_core::events::console_host(own);
+    tailnet_timing(dial != own && ps5upload_core::route::via(&host).is_tailnet())
+}
+
+fn tailnet_timing(tailnet: bool) -> Timing {
+    let home = Timing::default();
+    if !tailnet {
+        return home;
+    }
+    Timing {
+        handshake: home.handshake.max(TAILNET_HANDSHAKE),
+        dead_after: home.dead_after.max(TAILNET_DEAD_AFTER),
+        ..home
+    }
+}
+
 pub fn ava1_addr(console: &str) -> String {
     format!("{}:{}", host_of(console), crate::gen::DEFAULT_PORT)
 }
@@ -276,6 +304,39 @@ struct Cached {
     /// (a tailnet mapping, the console's USB adapter). The link a job or check went through is
     /// read from this, never worked out again.
     dialed: String,
+    /// Read-only calls holding the session now ([`Pool::session_for_read`]). They never keep it
+    /// on a path the router left: a read that loses its session is sent once more on a new one
+    /// (`mgmt`), so [`Pool::forget_idle_if_moved`] lets the session go under them (#986: the
+    /// console journal's 15 s long-poll held the session nearly all the time, and every upload
+    /// went on over the console's own port after its USB adapter came up).
+    reads: Arc<AtomicUsize>,
+}
+
+/// A session handed out for a read-only call ([`Pool::session_for_read`]): counted as a read
+/// while it is held, so a route change can let the session go under it.
+pub struct ReadHold {
+    session: Arc<Session>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl std::ops::Deref for ReadHold {
+    type Target = Arc<Session>;
+    fn deref(&self) -> &Arc<Session> {
+        &self.session
+    }
+}
+
+impl Drop for ReadHold {
+    // The count drops before the session's `Arc` does (fields drop after this): for a moment
+    // the session looks more used than it is, never less.
+    fn drop(&mut self) {
+        self.reads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Nothing but the pool and read-only calls holds the cached session (see [`Cached::reads`]).
+fn only_reads(c: &Cached) -> bool {
+    Arc::strong_count(&c.session) <= 1 + c.reads.load(Ordering::SeqCst)
 }
 
 /// A session that a routed dial made ended under its users (not one the pool let go): the
@@ -288,6 +349,45 @@ fn routed_session_lost(own: &str, dialed: &str) {
             dialed,
             false,
         );
+    }
+}
+
+/// A handshake that failed through a way is said at Info this often per console at most (Debug
+/// in between): a status poll every few seconds must not fill the log.
+const DIAL_FAIL_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// One line per AVA1 handshake: which way it went (home, USB adapter, Tailscale through this
+/// app's own node or the Tailscale app), the address dialled and how it ended (#1055: the log
+/// never said where the helper's connection went).
+fn note_dial(host: &str, dial: &str, r: &Result<Session, Ava1Error>, took: Duration) {
+    static LAST: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+    let way = ps5upload_core::route::way(host, dial);
+    let ms = took.as_millis();
+    match r {
+        Ok(_) => ps5upload_core::clog!(
+            Debug,
+            "tailnet",
+            "ava1 {host}: connected through {way} at {dial} in {ms} ms"
+        ),
+        Err(e) => {
+            let due = {
+                let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                let m = g.get_or_insert_with(HashMap::new);
+                let due = m
+                    .get(host)
+                    .is_none_or(|t| t.elapsed() >= DIAL_FAIL_LOG_EVERY);
+                if due {
+                    m.insert(host.to_string(), std::time::Instant::now());
+                }
+                due
+            };
+            let line = format!("ava1 {host}: no session through {way} at {dial} in {ms} ms: {e}");
+            if due {
+                ps5upload_core::clog!(Info, "tailnet", "{line}");
+            } else {
+                ps5upload_core::clog!(Debug, "tailnet", "{line}");
+            }
+        }
     }
 }
 
@@ -870,13 +970,14 @@ impl Pool {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         let own = self.addr_for(console);
         let mut dial = routed(&own);
+        let t0 = std::time::Instant::now();
         let mut r = connect_expecting(
             &dial,
             pin,
             me.clone(),
             self.peers.clone(),
             "ps5upload",
-            Timing::default(),
+            timing_for(&own, &dial),
         )
         .await;
         if dial == own && matches!(r, Err(Ava1Error::Io(_) | Ava1Error::Timeout)) {
@@ -898,21 +999,39 @@ impl Pool {
                         me,
                         self.peers.clone(),
                         "ps5upload",
-                        Timing::default(),
+                        timing_for(&own, &dial),
                     )
                     .await;
                 }
             }
         }
+        let host = ps5upload_core::events::console_host(&own);
         if dial != own {
-            ps5upload_core::route::dialed(
-                &ps5upload_core::events::console_host(&own),
-                crate::gen::DEFAULT_PORT,
-                &dial,
-                r.is_ok(),
-            );
+            ps5upload_core::route::dialed(&host, crate::gen::DEFAULT_PORT, &dial, r.is_ok());
         }
+        note_dial(&host, &dial, &r, t0.elapsed());
         Ok((r?, pin, dial))
+    }
+
+    /// The router sends `console` another way now (home to Tailscale or back,
+    /// `ps5upload_core::route::changed`): what was learnt on the old way is let go. A remembered
+    /// "it does not answer" would repeat for up to 12 s (#1055: "refused in 0 ms" right after the
+    /// switch), and an idle session dialled the old way is closed so the next call dials the new
+    /// one. A session in use is left alone, as in [`Pool::forget_idle_if_moved`]. Callable from
+    /// any thread: inside a runtime the session is let go on a task, never blocking it.
+    pub fn route_changed(&'static self, console: &str) {
+        self.clear_refusal(console);
+        let host = host_of(console);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => {
+                rt.spawn(async move {
+                    self.forget_idle_if_moved(&host).await;
+                });
+            }
+            Err(_) => {
+                crate::block_on(self.forget_idle_if_moved(&host));
+            }
+        }
     }
 
     /// For the pairing dialog: is this console paired, and if a person must compare codes,
@@ -1123,6 +1242,29 @@ impl Pool {
     /// caller won the race, theirs is kept and the loser closed: SPEC §6 caps a peer
     /// at 12 connections per IP, so a leaked session is not free.
     pub async fn session(&self, console: &str) -> Result<Arc<Session>, Ava1Error> {
+        self.session_as(console, false).await.map(|(s, _)| s)
+    }
+
+    /// [`Pool::session`] for a read-only call (one that is safe to send again): while it is
+    /// held, the session still counts as idle for [`Pool::forget_idle_if_moved`].
+    pub async fn session_for_read(&self, console: &str) -> Result<ReadHold, Ava1Error> {
+        let (session, reads) = self.session_as(console, true).await?;
+        Ok(ReadHold { session, reads })
+    }
+
+    /// The session and its read count; `read` counts this caller as a read (under the sessions
+    /// lock, so [`Pool::forget_idle_if_moved`] never sees a holder it cannot place).
+    async fn session_as(
+        &self,
+        console: &str,
+        read: bool,
+    ) -> Result<(Arc<Session>, Arc<AtomicUsize>), Ava1Error> {
+        let count = |reads: &Arc<AtomicUsize>| {
+            if read {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            reads.clone()
+        };
         let host = host_of(console);
         let one_at_a_time = self
             .connecting
@@ -1142,7 +1284,7 @@ impl Pool {
                         routed_session_lost(&self.addr_for(console), &c.dialed);
                     }
                 } else {
-                    return Ok(c.session.clone());
+                    return Ok((c.session.clone(), count(&c.reads)));
                 }
             }
         }
@@ -1176,7 +1318,9 @@ impl Pool {
         self.clear_refusal(&host);
         let mut map = self.sessions.lock().await;
         let kept = match map.get(&host) {
-            Some(kept) if !kept.session.is_closed() => Some(kept.session.clone()),
+            Some(kept) if !kept.session.is_closed() => {
+                Some((kept.session.clone(), count(&kept.reads)))
+            }
             _ => None,
         };
         if let Some(kept) = kept {
@@ -1189,6 +1333,7 @@ impl Pool {
             let counted = Arc::new(std::sync::atomic::AtomicBool::new(false));
             // The handshake that just finished is the first proof of life.
             let alive_at = Arc::new(AtomicU64::new(wall_ms()));
+            let reads = count(&Arc::new(AtomicUsize::new(0)));
             map.insert(
                 host.clone(),
                 Cached {
@@ -1196,6 +1341,7 @@ impl Pool {
                     counted: counted.clone(),
                     alive_at: alive_at.clone(),
                     dialed: dialed.clone(),
+                    reads: reads.clone(),
                 },
             );
             drop(map);
@@ -1231,7 +1377,7 @@ impl Pool {
                     }
                 }
             });
-            Ok(s)
+            Ok((s, reads))
         }
     }
 
@@ -1297,6 +1443,31 @@ impl Pool {
         self.sessions.lock().await.remove(&host);
     }
 
+    /// Why an upload's session `s` went through the console's own port, in words for its log
+    /// line (#986): the router's reason for not choosing the USB adapter, or, when the router
+    /// chooses it now, that the session was made before and was still in use.
+    pub async fn why_not_usb(&self, console: &str, s: &Arc<Session>) -> String {
+        let want = self.dial_addr(console);
+        let dialed = {
+            let map = self.sessions.lock().await;
+            map.get(&host_of(console))
+                .filter(|c| Arc::ptr_eq(&c.session, s))
+                .map(|c| c.dialed.clone())
+        };
+        let host = ps5upload_core::events::console_host(console);
+        let usb_now = ps5upload_core::route::usb(&host)
+            .and_then(|u| u.addr)
+            .is_some_and(|a| want.parse() == Ok(a));
+        match dialed {
+            Some(d) if usb_now && d != want => "the connection it reused was made before the \
+                 adapter was chosen and something else was still using it (a transfer or a \
+                 change on the console); the next upload once it is free goes through the adapter"
+                .into(),
+            _ => ps5upload_core::route::usb_why_not(&host)
+                .unwrap_or_else(|| "the router did not choose it".into()),
+        }
+    }
+
     /// What the cached, open session to `console` dialled ("ip:port"), if there is one.
     pub async fn session_dialed(&self, console: &str) -> Option<String> {
         let map = self.sessions.lock().await;
@@ -1323,19 +1494,22 @@ impl Pool {
     }
 
     /// The router now dials `console` somewhere else than its cached session did (its USB
-    /// adapter came up, or went): drops that session when nothing uses it, so the next call's
-    /// handshake takes the new path. A session in use (a transfer, a call) is left alone; the
-    /// console ends the older session when a new handshake arrives (SPEC section 8), so taking
-    /// one away from a running transfer would end the transfer. True when one was dropped.
+    /// adapter came up, or went): drops that session when nothing but reads uses it, so the next
+    /// call's handshake takes the new path. A read in flight ([`Pool::session_for_read`]) is sent
+    /// again on the new session; a session in use otherwise (a transfer, a call that changes
+    /// something) is left alone: the console ends the older session when a new handshake arrives
+    /// (SPEC section 8), so taking one away from a running transfer would end the transfer. True
+    /// when one was dropped.
     pub async fn forget_idle_if_moved(&self, console: &str) -> bool {
         let host = host_of(console);
         let want = self.dial_addr(console);
         let idle = {
             let mut map = self.sessions.lock().await;
-            // Only the pool holds it (sessions are handed out from the map, under this lock).
-            let moved = map.get(&host).is_some_and(|c| {
-                c.dialed != want && !c.session.is_closed() && Arc::strong_count(&c.session) == 1
-            });
+            // Sessions are handed out from the map under this lock, reads counted as they are:
+            // every other holder is someone the move would cut off.
+            let moved = map
+                .get(&host)
+                .is_some_and(|c| c.dialed != want && !c.session.is_closed() && only_reads(c));
             if !moved {
                 return false;
             }
@@ -1368,30 +1542,10 @@ impl Pool {
     }
 }
 
-/// `<data dir>/ava` — the same rules as the engine's `remote::store::data_dir()`.
-/// Without a data directory no identity is created in the current directory.
-/// The app's data directory (`PS5UPLOAD_DATA`, else `~/.ps5upload`): the pool, caches, traces.
-pub fn data_dir() -> Option<PathBuf> {
-    let data = std::env::var("PS5UPLOAD_DATA_DIR").ok();
-    let home = std::env::var("HOME").ok();
-    let profile = std::env::var("USERPROFILE").ok();
-    data_dir_from(data.as_deref(), home.as_deref(), profile.as_deref())
-}
-
-fn data_dir_from(data: Option<&str>, home: Option<&str>, profile: Option<&str>) -> Option<PathBuf> {
-    data.filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|v| !v.trim().is_empty())
-                .or_else(|| profile.filter(|v| !v.trim().is_empty()))
-                .map(|v| PathBuf::from(v).join(".ps5upload"))
-        })
-}
-
 /// The process's pool (identity, peers and pins under `<data dir>/ava`).
 pub fn pool() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
-    P.get_or_init(|| match data_dir() {
+    P.get_or_init(|| match ps5upload_core::state_dir::state_dir() {
         Some(dir) => Pool::new(dir.join("ava")),
         None => {
             // Once per process: this initialiser runs once. Never `eprintln!` (a
@@ -1404,6 +1558,30 @@ pub fn pool() -> &'static Pool {
             Pool::unavailable()
         }
     })
+}
+
+#[cfg(test)]
+mod tailnet_timing_tests {
+    use super::*;
+
+    /// #1055: through a relay from a phone on mobile data AVA1 handshakes took 7 to 8.5 s and as
+    /// many were cut off at 10 s. Through Tailscale the handshake and the silence a session
+    /// survives are longer; at home (and to the console's own address) they are as they were.
+    #[test]
+    fn a_handshake_through_tailscale_gets_more_time() {
+        let home = Timing::default();
+        let t = tailnet_timing(true);
+        assert_eq!(t.handshake, TAILNET_HANDSHAKE);
+        assert!(t.handshake >= Duration::from_secs(20));
+        assert_eq!(t.dead_after, TAILNET_DEAD_AFTER);
+        assert_eq!(t.ping_every, home.ping_every);
+        let h = tailnet_timing(false);
+        assert_eq!(h.handshake, home.handshake);
+        assert_eq!(h.dead_after, home.dead_after);
+        // The console's own address is never the Tailscale way, whatever the router says.
+        let own = timing_for("192.0.2.31:9120", "192.0.2.31:9120");
+        assert_eq!(own.handshake, home.handshake);
+    }
 }
 
 #[cfg(test)]
@@ -1522,17 +1700,6 @@ mod host_of_tests {
 }
 
 #[cfg(test)]
-mod data_dir_tests {
-    use super::data_dir_from;
-
-    #[test]
-    fn no_data_directory_never_falls_back_to_the_current_directory() {
-        assert_eq!(data_dir_from(None, None, None), None);
-        assert_eq!(data_dir_from(Some(" "), Some(""), None), None);
-    }
-}
-
-#[cfg(test)]
 mod gc_tests {
     use super::*;
 
@@ -1601,6 +1768,27 @@ mod gc_tests {
 #[cfg(test)]
 mod not_paired_ttl_tests {
     use super::*;
+
+    /// #1055: a console that did not answer at home is remembered as not answering for up to
+    /// 12 s. The router then sends it through Tailscale: that memory is of the old way and goes,
+    /// so the next call dials the new way instead of repeating "not answering" in 0 ms.
+    #[test]
+    fn a_remembered_no_answer_goes_when_the_way_changes() {
+        let dir = crate::test_tmp::temp_path(format!("p5a-route-{}", std::process::id()));
+        let pool: &'static Pool = Box::leak(Box::new(Pool::new(dir.join("ava"))));
+        pool.note_verdict(
+            "192.0.2.30",
+            "ava1_unreachable",
+            "not answering",
+            Some(Power::Unreachable),
+        );
+        pool.note_refusal("192.0.2.31", "ava1_unreachable", "not answering");
+        assert!(pool.recent_refusal("192.0.2.30").is_some());
+        pool.route_changed("192.0.2.30:9120");
+        assert!(pool.recent_refusal("192.0.2.30").is_none());
+        // Another console's memory stays.
+        assert!(pool.recent_refusal("192.0.2.31").is_some());
+    }
 
     /// The reason a refused pairing is stored under is `not_paired` (console.rs NOT_PAIRED): it
     /// is remembered for the longer not-paired time, not the plain refusal time.

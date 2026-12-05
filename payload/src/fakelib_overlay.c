@@ -1,4 +1,5 @@
 #include "fakelib_overlay.h"
+#include "atomic_file.h"
 
 #include "app_info.h"
 #include "fakelib_overlay_paths.h"
@@ -7,6 +8,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -132,7 +134,7 @@ static void record_write(pid_t pid, const char *title_id, const char *target) {
     char tmp[sizeof(OVERLAY_RECORD) + 8];
     FILE *f;
     snprintf(tmp, sizeof tmp, "%s.tmp", OVERLAY_RECORD);
-    f = fopen(tmp, "w");
+    f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) return;
     fprintf(f, "%d\n%s\n%s\n", (int)pid, title_id ? title_id : "", target);
     if (fclose(f) == 0) (void)rename(tmp, OVERLAY_RECORD);
@@ -263,6 +265,149 @@ static int smp_turned_fakelib_off(void) {
     return off;
 }
 
+/* The player's per-game switch (#1064): title ids whose fakelib the helper leaves alone, one per
+ * line, written by the app ("Game libraries" on the game's page). A backport made for an older
+ * firmware can carry libraries that break the game on a newer one: the #1064 backport on 13.60
+ * started fine with nothing mounted and crashed loading its save (SIGSEGV) with its fakelib in
+ * place, whether the helper or ShadowMount+ mounted it. An installed package's fakelib cannot be
+ * renamed, so this switch is the way to keep it off. */
+#define FAKELIB_OFF_LIST "/data/ps5upload/fakelib_off.txt"
+/* Title ids whose libraries the player turned on for that game: used even where a default would
+ * leave them alone (ShadowMount+ with game libraries off). Older helpers do not read it. */
+#define FAKELIB_ON_LIST "/data/ps5upload/fakelib_on.txt"
+/* The games the helper has seen start with a fakelib folder: the app offers the switch for these. */
+#define FAKELIB_SEEN_LIST "/data/ps5upload/fakelib_seen.txt"
+/* The games whose last run ended in a crash with their fakelib mounted by the helper, one
+ * "<title id> # <unix seconds>" line each: the app suggests turning their libraries off. A later
+ * run that does not end that way takes the line out, and so does the app when the player picks a
+ * setting. Nothing is changed for the game because of it. */
+#define FAKELIB_CRASH_LIST "/data/ps5upload/fakelib_crash.txt"
+#define FAKELIB_LIST_MAX (16 * 1024)
+
+/* The list at `path`, malloc'd and terminated (free it); NULL when it is missing or unreadable,
+ * which names nobody. */
+static char *list_read(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    char *text = malloc(FAKELIB_LIST_MAX + 1);
+    if (text) {
+        size_t n = fread(text, 1, FAKELIB_LIST_MAX, f);
+        text[n] = '\0';
+    }
+    fclose(f);
+    return text;
+}
+
+/* 1 when `title_id` is on the list at `path`. */
+static int list_has(const char *path, const char *title_id) {
+    char *text = list_read(path);
+    int on = fakelib_overlay_title_listed(text, title_id);
+    free(text);
+    return on;
+}
+
+/* The player's choice for this game (fakelib_overlay_paths.h). */
+static int libs_choice(const char *title_id) {
+    char *off = list_read(FAKELIB_OFF_LIST), *on = list_read(FAKELIB_ON_LIST);
+    int choice = fakelib_overlay_choice(off, on, title_id);
+    free(off);
+    free(on);
+    return choice;
+}
+
+/* Put the game's line in the crash list (`when` >= 0, the unix time of the crash) or take it out
+ * (`when` < 0). Written whole through a temporary file, so a reader never sees half a list; a
+ * list that would outgrow the cap is left as it is. */
+static void crash_list_set(const char *title_id, long long when) {
+    char *text = list_read(FAKELIB_CRASH_LIST);
+    if (when < 0 && !fakelib_overlay_title_listed(text, title_id)) {
+        free(text);
+        return;
+    }
+    char *out = malloc(FAKELIB_LIST_MAX + 1);
+    long n = out ? fakelib_overlay_list_without(text, title_id, out, FAKELIB_LIST_MAX + 1) : -1;
+    free(text);
+    if (n >= 0 && when >= 0) {
+        if (n > 0 && out[n - 1] != '\n') out[n++] = '\n';
+        int m = snprintf(out + n, (size_t)(FAKELIB_LIST_MAX + 1 - n), "%s # %lld\n", title_id, when);
+        n = (m < 0 || m >= FAKELIB_LIST_MAX + 1 - n) ? -1 : n + m;
+    }
+    if (n >= 0) {
+        char tmp[sizeof(FAKELIB_CRASH_LIST) + 8];
+        snprintf(tmp, sizeof tmp, "%s.tmp", FAKELIB_CRASH_LIST);
+        FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
+        if (f) {
+            size_t w = fwrite(out, 1, (size_t)n, f);
+            if (fclose(f) == 0 && w == (size_t)n) (void)rename(tmp, FAKELIB_CRASH_LIST);
+            else (void)unlink(tmp);
+        }
+    }
+    free(out);
+}
+
+/* Add the game to the seen list once. Bounded: a list that has grown past the cap stays as is. */
+static void note_seen(const char *title_id) {
+    struct stat st;
+    if (list_has(FAKELIB_SEEN_LIST, title_id)) return;
+    if (stat(FAKELIB_SEEN_LIST, &st) == 0 && st.st_size >= FAKELIB_LIST_MAX - 16) return;
+    int sfd = open(FAKELIB_SEEN_LIST, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    FILE *f = sfd < 0 ? NULL : fdopen(sfd, "a");
+    if (!f && sfd >= 0) close(sfd);
+    if (!f) return;
+    fprintf(f, "%s\n", title_id);
+    fclose(f);
+}
+
+/* The game started last, for the log lines when it starts and ends (#1064). A game that crashes
+ * only while the helper runs is first asked "did the helper put the game's fakelib in place, and
+ * how did the game end": stderr.log (the bug report's copy) now answers both. Only the overlay
+ * thread touches it. */
+static struct {
+    pid_t pid;
+    char title_id[10];
+    uint64_t start_ms;
+    int told; /* the line saying what the helper did about its libraries was written */
+} g_game;
+
+static uint64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+/* Say once per game process what the helper did about its libraries. */
+static void note_libraries(pid_t pid, const char *title_id, const char *what) {
+    if (g_game.pid != pid || g_game.told) return;
+    g_game.told = 1;
+    fprintf(stderr, "[game] %s (pid %d): %s\n", title_id, (int)pid, what);
+}
+
+/* Hear this game's end with its exit status, like watch_for_exit, while still hearing its later
+ * execs (a launch execs more than once) and following its children the way the SceSysCore watch
+ * does: for a game whose libraries the helper leaves alone, so nothing else changes for it. */
+static void watch_game_end(int kq, pid_t pid) {
+    struct kevent exit_event;
+    EV_SET(&exit_event, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_CLEAR,
+           NOTE_EXIT | NOTE_EXEC | NOTE_FORK | NOTE_TRACK, 0, NULL);
+    (void)kevent(kq, &exit_event, 1, NULL, 0, NULL);
+}
+
+/* The watched game ended: how, after how long, and whether its fakelib was in place. */
+static void note_game_end(pid_t pid, long long status, int overlay_was_its) {
+    char how[64];
+    if (g_game.pid <= 0 || pid != g_game.pid) return;
+    fakelib_overlay_exit_text(status, how, sizeof how);
+    /* Remembered for the app's suggestion to turn them off; any other end clears it. */
+    int crash_with_libs = overlay_was_its && fakelib_overlay_exit_is_crash(status);
+    crash_list_set(g_game.title_id, crash_with_libs ? (long long)time(NULL) : -1);
+    unsigned long long ran = (unsigned long long)(mono_ms() - g_game.start_ms);
+    fprintf(stderr, "[game] %s (pid %d) ended after %llu.%llu s: %s; %s\n", g_game.title_id, (int)pid,
+            ran / 1000u, (ran % 1000u) / 100u, how,
+            overlay_was_its ? "its fakelib folder was mounted by the helper"
+                            : "the helper had not mounted libraries for it");
+    g_game.pid = 0;
+}
+
 static void handle_exec(int kq, pid_t pid) {
     app_info_t info;
     char title_id[10];
@@ -271,13 +416,28 @@ static void handle_exec(int kq, pid_t pid) {
         !app_info_title_id(&info, title_id, sizeof(title_id)) ||
         (strncmp(title_id, "PPSA", 4) != 0 && strncmp(title_id, "CUSA", 4) != 0)) return;
 
+    if (g_game.pid != pid || strcmp(g_game.title_id, title_id) != 0) {
+        g_game.pid = pid;
+        snprintf(g_game.title_id, sizeof g_game.title_id, "%s", title_id);
+        g_game.start_ms = mono_ms();
+        g_game.told = 0;
+        fprintf(stderr, "[game] %s started (pid %d, helper clock %llu ms)\n", title_id, (int)pid,
+                (unsigned long long)g_game.start_ms);
+    }
+
     char source[OVERLAY_PATH_MAX] = {0};
     char target[OVERLAY_PATH_MAX] = {0};
     for (int attempt = 0; attempt < 30 && !g_overlay.stop; attempt++) {
         if (resolve_paths(title_id, source, sizeof(source), target, sizeof(target))) break;
         usleep(100000);
     }
-    if (!source[0] || !target[0]) return;
+    if (!source[0] || !target[0]) {
+        note_libraries(pid, title_id, "no fakelib folder; the helper leaves its libraries alone");
+        watch_game_end(kq, pid);
+        return;
+    }
+    int first_look = g_game.pid == pid && !g_game.told;
+    if (first_look) note_seen(title_id);
     /* Our own overlay, seen again on a later exec of the same launch. The
      * libraries ARE mounted, so say so rather than crying foul. */
     if (overlay_is_ours(target)) {
@@ -285,28 +445,46 @@ static void handle_exec(int kq, pid_t pid) {
         watch_for_exit(kq, pid);
         return;
     }
+    /* The player's choice for this game in the app (#1064), said once per game process. */
+    int choice = libs_choice(title_id);
+    if (first_look)
+        fprintf(stderr, "[fakelib] %s: game libraries: %s\n", title_id, fakelib_overlay_choice_text(choice));
+    if (choice == FAKELIB_CHOICE_OFF) {
+        if (first_look)
+            fprintf(stderr, "[fakelib] %s: game libraries turned off for this game in PS5Upload (%s); "
+                            "not mounting %s\n", title_id, FAKELIB_OFF_LIST, source);
+        note_libraries(pid, title_id, "has a fakelib folder; not mounted by the helper (turned off for this game)");
+        set_state("off", title_id, "turned off for this game");
+        watch_for_exit(kq, pid);
+        return;
+    }
     /* Only these two are genuinely somebody else's. Naming which one is the
      * difference between "stop the other payload" and "reboot to clear a
      * stale mount", and the user cannot tell them apart from one message. */
     if (proc_find_pid_by_name("backpork.elf") > 0) {
+        note_libraries(pid, title_id, "has a fakelib folder; not mounted by the helper (BackPork runs)");
         set_state("blocked", title_id, "external_backpork_running");
         watch_for_exit(kq, pid);
         return;
     }
     if (target_is_unionfs(target)) {
+        note_libraries(pid, title_id,
+                       "has a fakelib folder; not mounted by the helper (something else has its libraries mounted)");
         set_state("blocked", title_id, "foreign_unionfs_on_target");
         watch_for_exit(kq, pid);
         return;
     }
-    /* The player turned game libraries off in ShadowMount+: leave them off (#1018). Logged once
-     * per game process (a launch execs more than once). */
-    if (smp_turned_fakelib_off()) {
+    /* The player turned game libraries off in ShadowMount+: leave them off (#1018), unless they
+     * turned them on for this game in PS5Upload. Logged once per game process (a launch execs
+     * more than once). */
+    if (choice != FAKELIB_CHOICE_ON && smp_turned_fakelib_off()) {
         static pid_t told;
         if (told != pid) {
             fprintf(stderr, "[fakelib] %s: ShadowMount+ has game libraries (fakelib) turned off in %s; "
                             "not mounting %s\n", title_id, SMP_CONFIG, source);
             told = pid;
         }
+        note_libraries(pid, title_id, "has a fakelib folder; not mounted by the helper (ShadowMount+ has them off)");
         set_state("blocked", title_id, "ShadowMount+ has game libraries (fakelib) turned off");
         watch_for_exit(kq, pid);
         return;
@@ -314,6 +492,7 @@ static void handle_exec(int kq, pid_t pid) {
     if (mount_overlay(source, target) != 0) {
         int err = errno;
         fprintf(stderr, "[fakelib] %s: mounting %s on %s failed (errno %d)\n", title_id, source, target, err);
+        note_libraries(pid, title_id, "has a fakelib folder; the helper could not mount it");
         set_state("error", title_id, strerror(err));
         watch_for_exit(kq, pid);
         return;
@@ -321,6 +500,7 @@ static void handle_exec(int kq, pid_t pid) {
     /* Said in the log: a game that misbehaves only while the helper runs starts with these. */
     fprintf(stderr, "[fakelib] %s: mounted the game's %s over its system libraries (pid %d)\n", title_id,
             source, (int)pid);
+    note_libraries(pid, title_id, "has a fakelib folder; mounted by the helper");
     pthread_mutex_lock(&g_overlay.mutex);
     snprintf(g_overlay.mounted_on, sizeof(g_overlay.mounted_on), "%s", target);
     g_overlay.mounted_pid = pid;
@@ -378,6 +558,7 @@ static void *overlay_main(void *unused) {
             pthread_mutex_lock(&g_overlay.mutex);
             mp = g_overlay.mounted_pid;
             pthread_mutex_unlock(&g_overlay.mutex);
+            note_game_end((pid_t)event.ident, (long long)event.data, mp > 0 && event.ident == (uintptr_t)mp);
             if (mp <= 0 || event.ident == (uintptr_t)mp) cleanup_mount();
             set_state("watching", NULL, NULL);
             child = -1;

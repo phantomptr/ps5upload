@@ -495,8 +495,12 @@ void App::input_host(std::uint32_t p) noexcept
             char js[24];
             std::snprintf(js, sizeof js, "\"%s\"", order[to]);
             ok(host_->room_set("visibility", js));
-            std::snprintf(note_, sizeof note_, "%s", tr(S::vis_note));
-            note_until_ = net::now_us() + 4000000;
+            // Private and Friends rooms show in the rooms list as a locked card: say what it shows
+            if (to < 2)
+                std::snprintf(note_, sizeof note_, "%s %s", tr(S::vis_note), tr(S::vis_locked_sub));
+            else
+                std::snprintf(note_, sizeof note_, "%s", tr(S::vis_note));
+            note_until_ = net::now_us() + (to < 2 ? 7000000 : 4000000);
         }
         break;
     case Row::room_pw:
@@ -1877,7 +1881,8 @@ void App::draw_host_start(Canvas &c) noexcept
         case hs_who:
             std::snprintf(title, sizeof title, "%s", tr(S::hs_who));
             value = hs_.vis == 2 ? tr(S::vis_public) : hs_.vis == 1 ? tr(S::vis_friends) : tr(S::hs_who_code);
-            sub = tr(hs_.vis == 2 ? S::vis_public_sub : hs_.vis == 1 ? S::vis_friends_sub : S::vis_private_sub);
+            // (a code-only room still shows in the rooms list, as a locked card: what it shows)
+            sub = tr(hs_.vis == 2 ? S::vis_public_sub : hs_.vis == 1 ? S::vis_friends_sub : S::vis_locked_sub);
             break;
         case hs_players:
             std::snprintf(title, sizeof title, "%s", tr(S::hs_players));

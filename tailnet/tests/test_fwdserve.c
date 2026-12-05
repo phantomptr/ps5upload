@@ -3,6 +3,8 @@
  * nothing else. Single-threaded: the node is created, never started; the test drives the
  * forwarder by hand and plays the peer by building its packets. lwIP is global, so the nodes are
  * made one after another. */
+#include <signal.h>
+
 #include "tn.h"
 #include "tt.h"
 
@@ -297,6 +299,9 @@ static void test_client_node_unchanged(void)
 
 int main(void)
 {
+	/* as the helper does (payload/src/main.c): a write to a socket the peer already closed is an
+	 * error to handle, not a signal that ends the run (CI died once on SIGPIPE, exit 141) */
+	signal(SIGPIPE, SIG_IGN);
 	CHECK(tn_abi_size(4) == sizeof(tn_serve));
 	test_proxy_line_first();
 	test_no_line_without_the_flag();

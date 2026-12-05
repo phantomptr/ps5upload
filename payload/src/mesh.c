@@ -647,8 +647,14 @@ static void add_event(const char *kind, const uint8_t by[32], const char *fmt, .
 
 static const char *shown_name(const dev_t_ *d) { return d->nick[0] ? d->nick : d->name[0] ? d->name : "A device"; }
 
+const uint8_t MESH_CONSOLE_KEY[32] = "ps5upload-console-webui";
+
+static int is_console(const uint8_t key[32]) { return memcmp(key, MESH_CONSOLE_KEY, 32) == 0; }
+
 static int is_online(const uint8_t key[32], const mesh_online_t *on, int non) {
     int i;
+    /* the console's own page (Minion) has no session, and is always here */
+    if (is_console(key)) return 1;
     for (i = 0; i < non; i++)
         if (memcmp(on[i].key, key, 32) == 0) return 1;
     return 0;
@@ -1052,6 +1058,12 @@ static int do_state(const uint8_t caller[32], const char *body, size_t n, char *
         putstr(&b, l->name);
         puts_(&b, ",\"label\":");
         putstr(&b, l->label);
+        {
+            /* who holds it, by name (additive): the console's own page is "This PS5" */
+            dev_t_ *hd = find_dev(l->by);
+            puts_(&b, ",\"by_name\":");
+            putstr(&b, hd ? shown_name(hd) : is_console(l->by) ? "This PS5" : "");
+        }
         putf(&b, ",\"by\":\"%s\",\"until\":%llu}", hex, (unsigned long long)lock_until_wall(l, t));
         first = 0;
     }
@@ -1147,7 +1159,7 @@ static int do_lock(const uint8_t caller[32], const char *body, size_t n, char *o
             to_hex(h->by, hex);
             putf(&b, "{\"ok\":true,\"got\":false,\"same_device\":%s,\"by\":\"%s\",\"by_name\":",
                  same_device ? "true" : "false", hex);
-            putstr(&b, hd ? shown_name(hd) : "Another device");
+            putstr(&b, hd ? shown_name(hd) : is_console(h->by) ? "This PS5" : "Another device");
             puts_(&b, ",\"label\":");
             putstr(&b, h->label);
             putf(&b, ",\"until\":%llu}", (unsigned long long)lock_until_wall(h, t));
@@ -1629,6 +1641,15 @@ int mesh_engine_info(const uint8_t key[32], mesh_engine_t *out) {
     return found;
 }
 
+static int (*g_lock_before)(const uint8_t *, const char *, size_t, char *, size_t);
+static void (*g_lock_after)(const uint8_t *, const char *, size_t, const char *);
+
+void mesh_set_lock_hooks(int (*before)(const uint8_t *, const char *, size_t, char *, size_t),
+                         void (*after)(const uint8_t *, const char *, size_t, const char *)) {
+    g_lock_before = before;
+    g_lock_after = after;
+}
+
 int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, char *out, size_t cap) {
     mesh_online_t *on = NULL;
     int non = 0, r;
@@ -1651,7 +1672,19 @@ int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, c
     case MESH_HELLO: r = do_hello(caller, body, n, out, cap, on, non); break;
     case MESH_STATE: r = do_state(caller, body, n, out, cap, on, non); break;
     case MESH_ACTIVITY: r = do_activity(caller, body, n, out, cap); break;
-    case MESH_LOCK: r = do_lock(caller, body, n, out, cap, on, non); break;
+    case MESH_LOCK: {
+        /* The lock names that are also lease keys (leases.h aliases: install, write:<p>): the lease
+         * table answers first, so a lock held by the console's own work (Minion) or by a newer app's
+         * lease is seen here too. Called with g_mu released. */
+        int (*before)(const uint8_t *, const char *, size_t, char *, size_t) = g_lock_before;
+        void (*after)(const uint8_t *, const char *, size_t, const char *) = g_lock_after;
+        r = before ? before(caller, body, n, out, cap) : -1;
+        if (r < 0) {
+            r = do_lock(caller, body, n, out, cap, on, non);
+            if (after && r >= 0) after(caller, body, n, out);
+        }
+        break;
+    }
     case MESH_DEVICE: r = do_device(caller, body, n, out, cap); break;
     case MESH_SETTINGS: r = do_settings(caller, body, n, out, cap); break;
     case MESH_DOC_GET: r = do_doc_get(body, n, out, cap); break;
@@ -1661,4 +1694,77 @@ int mesh_call(int which, const uint8_t caller[32], const char *body, size_t n, c
     }
     free(on);
     return r;
+}
+
+/* ---- the console's own page in the locks (#1073) ---- */
+
+int mesh_console_lock(int take, const char *name, const char *label, unsigned ttl_s, char *by_name, size_t by_cap,
+                      char *held_label, size_t label_cap) {
+    char *body = malloc(1024), *out = malloc(1024);
+    size_t at;
+    int r, got = 0;
+    if (by_name && by_cap) by_name[0] = 0;
+    if (held_label && label_cap) held_label[0] = 0;
+    if (!body || !out) {
+        free(body);
+        free(out);
+        return -1;
+    }
+    at = (size_t)snprintf(body, 1024, "{\"op\":\"%s\",\"owner\":\"minion\",\"ttl\":%u,\"name\":\"",
+                          take ? "take" : "release", ttl_s);
+    at += webui_json_escape(body + at, 1024 - at, name, strlen(name));
+    if (at + 16 < 1024) at += (size_t)snprintf(body + at, 1024 - at, "\",\"label\":\"");
+    if (at < 1024) at += webui_json_escape(body + at, 1024 - at, label ? label : "", label ? strlen(label) : 0);
+    if (at + 3 > 1024) {
+        free(body);
+        free(out);
+        return -1;
+    }
+    memcpy(body + at, "\"}", 3);
+    r = mesh_call(MESH_LOCK, MESH_CONSOLE_KEY, body, at + 2, out, 1024);
+    if (r > 0 && !take) {
+        got = 1;
+    } else if (r > 0 && webui_json_bool(out, (size_t)r, "got", &got) == 1 && !got) {
+        if (by_name && by_cap) (void)webui_json_str(out, (size_t)r, "by_name", by_name, by_cap);
+        if (held_label && label_cap) (void)webui_json_str(out, (size_t)r, "label", held_label, label_cap);
+    }
+    free(body);
+    free(out);
+    return r <= 0 ? -1 : got;
+}
+
+int mesh_lock_holder(const char *name, char *by_name, size_t by_cap, char *label, size_t label_cap, int *console) {
+    mesh_online_t *on = calloc(MESH_MAX_DEVICES, sizeof *on);
+    int non, i, found = 0;
+    if (!on) return 0;
+    non = M.h.online ? M.h.online(on, MESH_MAX_DEVICES) : 0;
+    pthread_mutex_lock(&g_mu);
+    for (i = 0; i < MESH_LOCKS_MAX && !found; i++) {
+        lock_t_ *l = &M.locks[i];
+        dev_t_ *d;
+        if (!l->used || strcmp(l->name, name) != 0 || !lock_live(l, 0, on, non)) continue;
+        found = 1;
+        d = find_dev(l->by);
+        if (by_name && by_cap)
+            snprintf(by_name, by_cap, "%s", d ? shown_name(d) : is_console(l->by) ? "This PS5" : "Another device");
+        if (label && label_cap) snprintf(label, label_cap, "%s", l->label);
+        if (console) *console = is_console(l->by);
+    }
+    pthread_mutex_unlock(&g_mu);
+    free(on);
+    return found;
+}
+
+int mesh_device_names(uint8_t (*keys)[32], char (*names)[64], int max) {
+    int i, n = 0;
+    pthread_mutex_lock(&g_mu);
+    for (i = 0; i < MESH_MAX_DEVICES && n < max; i++) {
+        dev_t_ *d = &M.dev[i];
+        if (!d->used) continue;
+        memcpy(keys[n], d->key, 32);
+        snprintf(names[n], 64, "%s", shown_name(d));
+        n++;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return n;
 }

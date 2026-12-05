@@ -7,8 +7,11 @@ vi.mock("../api", async (importOriginal) => {
 
 import { ApiError, call } from "../api";
 import {
+  applyFeedEvents,
   cancelJob,
   createJobsPoller,
+  JOBS_LIVE_MS,
+  liveJobsDelay,
   fetchJobsAll,
   JOBS_FAST_MS,
   JOBS_SLOW_MS,
@@ -236,5 +239,31 @@ describe("network-share jobs in Tasks (#658)", () => {
     mockCall.mockResolvedValue({ ok: true });
     await cancelJob("smb:7");
     expect(mockCall).toHaveBeenCalledWith("/api/smb/cancel", { job: "7" });
+  });
+});
+
+describe("the console's feed in the job list", () => {
+  const ev = (kind: string, data: Record<string, unknown> = {}) => ({ seq: 1, at: 0, kind, data });
+
+  it("applies a known job's progress without a read", () => {
+    const jobs = [job("running", { job: "AB".repeat(16) })];
+    const r = applyFeedEvents(jobs, [ev("task.progress", { id: "ab".repeat(16), bytes_done: 300, files_done: 3 })]);
+    expect(r.read).toBe(false);
+    expect(r.jobs[0]).toMatchObject({ bytes_done: 300, files_done: 3, bytes_total: 400 });
+    expect(jobs[0].bytes_done).toBe(100);
+  });
+
+  it("reads again for a start, an end, the queue, or progress of a job it does not have", () => {
+    const jobs = [job("running")];
+    expect(applyFeedEvents(jobs, [ev("task.started", { id: "x" })]).read).toBe(true);
+    expect(applyFeedEvents(jobs, [ev("task.ended", { id: "x" })]).read).toBe(true);
+    expect(applyFeedEvents(jobs, [ev("queue.changed")]).read).toBe(true);
+    expect(applyFeedEvents(jobs, [ev("task.progress", { id: "f".repeat(32) })]).read).toBe(true);
+    expect(applyFeedEvents(jobs, [ev("lease.taken")])).toEqual({ jobs, read: false });
+  });
+
+  it("reads less while the feed is live", () => {
+    expect(liveJobsDelay([job("running")])).toBe(JOBS_SLOW_MS);
+    expect(liveJobsDelay([job("done")])).toBe(JOBS_LIVE_MS);
   });
 });

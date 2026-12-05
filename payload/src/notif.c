@@ -1,4 +1,5 @@
 #include "notif.h"
+#include "atomic_file.h"
 #include "sony_api_lock.h"
 
 #include <fcntl.h>
@@ -107,7 +108,7 @@ static int valid_level(int level) {
  * snapshot intact (we only rename over it once the temp write fully
  * succeeds). */
 static void notif_persist_locked(void) {
-    FILE *f = fopen(NOTIF_STORE_TMP, "w");
+    FILE *f = state_file_fopen(NOTIF_STORE_TMP, "w", STATE_FILE_MODE);
     if (!f) return;
 
     if (fprintf(f, "NOTIF1 %llu\n", (unsigned long long)s_seq_counter) < 0) {

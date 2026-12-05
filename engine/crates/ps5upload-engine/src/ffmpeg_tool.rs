@@ -138,7 +138,7 @@ fn exe_name() -> &'static str {
 /// `<data>/tools/ffmpeg-<version>`.
 pub(crate) fn install_dir() -> Option<PathBuf> {
     Some(
-        crate::remote::store::data_dir()?
+        ps5upload_core::state_dir::state_dir()?
             .join("tools")
             .join(format!("ffmpeg-{FFMPEG_VERSION}")),
     )

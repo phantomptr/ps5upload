@@ -12,11 +12,22 @@
 </p>
 
 <p align="center">
+  <a href="#undefinedlab"><img src="branding/undefinedlab/undefinedlab-256.png" alt="UndefinedLab" width="28" align="absmiddle" /></a>
+  An <a href="#undefinedlab"><b>UndefinedLab</b></a> project · help and news on the <a href="https://discord.gg/fzK3xddtrM">UndefinedLab Discord</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5upload?display_name=tag&sort=semver&color=blue" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
   <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.10_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
-  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2" /></a>
+  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2?logo=discord&logoColor=white" /></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
+</p>
+
+<p align="center">
+  <b>Looking for a game to join?</b> See the open Play Rooms at
+  <a href="https://ps5upload.phantomptr.com/rooms/">ps5upload.phantomptr.com/rooms</a>, from any browser.
 </p>
 
 ---
@@ -80,7 +91,8 @@
   - **Away from home:** Tailscale is built in. Put the PS5 on your tailnet from its card in
     **Connection** and sign in on each device under **Settings › Tailscale**, with no Tailscale
     app needed. A phone that was never at home finds the PS5 on Tailscale by itself; only
-    Remote Play and PS5Upload are reachable through it.
+    Remote Play and PS5Upload are reachable through it, unless you add more ports (FTP, a
+    payload's web page) on the PS5's Tailscale panel, which is off until you do.
   - Or give the PS5 your computer's keyboard and mouse as its own (any firmware), and use a
     phone as its touchpad and keyboard.
   - If the user has a PS5 passcode, the app asks for it (never saved).
@@ -90,13 +102,19 @@
     sound.
   - A step-by-step setup (Play › Set up) that checks each requirement on the console and fixes
     what it can (sign-in, account ID, Remote Play switches, pairing, or pairing with the PIN the
-    PS5 shows). If you prefer another Remote Play app, **Accounts** has a PIN for it.
+    PS5 shows). The offline sign-in step gets the sign-in payload from its own project page, shows
+    its version and checksum before sending, lists what it needs in order, and after the restart
+    says why the sign-in didn't take. If you prefer another Remote Play app, **Accounts** has a PIN
+    for it.
   - **Stick dead zones** per controller (Play › Settings › Controls › Controllers) for a stick
     that drifts.
   - **Play Rooms:** open a room for the game you're playing and friends join as Player 2, 3 and
     4, each with their own controller on the PS5. Keep it **Private** (only people you invite),
     **Friends** (people you've played with see it's open) or **Public** (anyone finds it in
-    **Rooms**, in the app and on the website), with an optional password; you still decide who
+    **Rooms**, in the app and [on the website](https://ps5upload.phantomptr.com/rooms/)), with an
+    optional password. Rooms has a Public and a Private tab; a Private or Friends room shows there
+    only as a locked card (the game and the player count). People can also watch a room without
+    taking a seat. You still decide who
     plays, and can remove, block, move or lock. Friends join from a link, a QR code, a short code,
     the Rooms list, **Play again**, or nearby on your Wi-Fi; from any browser (a phone, a TV
     with its remote, Android TV), the PS5Upload app, or their own PS5 with **PS5Upload Play**.
@@ -108,12 +126,14 @@
     them off) and pings per player, and the app asks before anything ends friends' game. Phone
     controllers and watch links work over the internet too. The hub only introduces you: picture,
     sound, chat and voice go straight between you.
-- **PS5Upload Play** (new in 13.0.0): a native app on the PS5. On a friend's PS5 it joins your Play
+- **PS5Upload Play:** a native app on the PS5. On a friend's PS5 it joins your Play
   Room full screen with their own controller (picture, sound, rumble, chat and voice with the
   DualSense mic), several controllers on one PS5 if they like; on your own PS5 it runs your room
   from the couch (who's asking, who's playing, the invite QR code). Install it from ProsperoStore,
   or from PS5Upload (Settings › This PS5, the Play Room screen, or Minion on the PS5), which also
-  updates and removes it. It pairs with PS5Upload by itself when the helper runs.
+  updates and removes it. It pairs with PS5Upload by itself when the helper runs. Each release
+  also has it as a PS5 package (`PS5Upload-Play-FAKE99261-<version>.pkg`) for consoles that install
+  fake packages; ProsperoStore and PS5Upload's own install stay the main way.
   - **Go live** to YouTube, Twitch, Kick, Facebook or any RTMP/SRT server, several at once,
     straight from Play (desktop apps and the web UI), or add the stream to **OBS** for your own
     scenes and overlays.
@@ -132,18 +152,36 @@
 - **Power.** Rest mode, reboot, shut down, and wake over the network (optionally straight
   into your signed-in user).
 - **PS5Upload Minion.** A page the helper serves to the PS5's own browser (a tile on the home
-  screen, port 9180), made for the controller: installed games and the games on your network
-  shares and drives, save backups, files (SMB shares, archive extraction, package install,
-  payload loading), cheats, fan, processes, clean-up and settings, with no PC nearby. A **queue**
-  runs game copies and installs one after another, Minion closed too, with speed and time left;
-  extracting can **delete the archive as it unpacks** so a game needs about its own size of free
-  space; and it installs PS5Upload Play, shows your Play Room and has Thanks & Support.
+  screen, port 9180), made for the controller: games, save backups, files, payloads, cheats, fan,
+  processes, clean-up and settings, with no PC nearby.
+  - **Games** is one grid of the games installed on the PS5 and the ones in your **Library** (your
+    network servers and drives), each marked **Installed**, **Update available** or **Not
+    installed**, with filters and search. A game's page installs the game and its update in one
+    go, or a newer full copy over the installed one, and asks first with the size and free space
+    it needs. A package on an SMB, FTP, FTPS, WebDAV or SFTP server, or on a USB or extended
+    drive, installs straight from where it is, so the PS5 needs room for it only once (a server
+    that can't read from the middle of a file is copied first).
+  - **Files › Network servers** connects the PS5 itself to SMB, FTP, FTPS, WebDAV and SFTP
+    servers to browse, copy and install from. On the PC, **Servers on the PS5** adds them too.
+  - **Library care:** remove extra copies of a game (on the PS5's drives they go to a trash you
+    can undo for 7 days; a network server has no trash), **Organize…** folders with a preview and
+    **Undo**, **Check this copy**, mount an image, make a compressed image, and unpack `.zip`,
+    `.7z` and `.rar` files.
+  - A **queue** runs game copies and installs one after another, Minion closed too, with speed
+    and time left; extracting can **delete the archive as it unpacks** so a game needs about its
+    own size of free space; and it installs PS5Upload Play, shows your Play Room and has Thanks &
+    Support.
+  - The app, Minion and your other devices see what each other is doing: installs take turns,
+    something still being copied or installed can't be moved or deleted, and Minion shows
+    **In use by** with the device's name.
 - **USB Ethernet adapter (experimental).** Plug a USB 2.5G, 5G or 10G adapter (Realtek RTL8156B,
-  RTL8157, RTL8159) into the PS5 and transfers from your computer go through it when they can,
-  through the PS5's own network otherwise. Not yet tried with an adapter on a PS5: use it at your
-  own risk. A separate **Large packets** switch (off unless you turn it on, not yet tested on a
-  console) uses 9000-byte packets for more speed where your computer's network adapter and the
-  switch between them have jumbo frames turned on.
+  RTL8157, RTL8159) into the PS5 and uploads and Stream & install from your computer go through it
+  when they can, through the PS5's own network otherwise. It hasn't been tried with every adapter
+  or PS5: use it at your own risk. A separate **Large packets** switch (off unless you turn it on)
+  uses 9000-byte packets for more speed where your computer's network adapter and the switch
+  between them have jumbo frames turned on; Settings › This PS5 › USB Ethernet adapter has more
+  speed settings to try. Slow uploads in general: see "Why is my upload slow?" in the
+  [FAQ](FAQ.md).
 - **Your PS5s on one page.** **Connection** shows each PS5 as a card: online or not, how this
   device reaches it, its helper and firmware. **Add a PS5** scans your home network and your
   Tailscale network, opens an invite, or takes an address. **Invite a device** gives a new phone
@@ -189,7 +227,8 @@ Pre-built downloads land on the
 | Linux — AppImage (x64 / ARM64) | `PS5Upload-<ver>-linux-{x64,arm64}.AppImage` | The bare AppImage, for AppImage managers (Gear Lever, AppImageLauncher). `chmod +x` and run it. On Wayland with an NVIDIA card it restarts itself once with the system `libwayland-client`, which is what the `.zip`'s `PS5Upload.sh` does. |
 | Linux — NixOS (x64 / ARM64) | no release artifact | Packaged in [NUR](https://github.com/GriefNorth/nur-packages) as `ps5upload` — see **NixOS** below. |
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
-| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
+| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
+| PS5Upload Play (on the PS5) | `PS5Upload-Play-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
 
 ### NixOS
@@ -435,7 +474,7 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Desktop:** macOS, Linux and Windows, x64 and arm64.
 - **Android:** the `.apk` from Releases.
 - **iPhone:** the unsigned `.ipa` from Releases, sideloaded with AltStore or Sideloadly (see the
-  FAQ). New and not yet widely tested.
+  FAQ). iOS 15 or later; Play needs iOS 16 or later. New and not yet widely tested.
 - **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
@@ -560,7 +599,7 @@ acknowledge and accept that:
   distribute software you do not have the legal right to use is
   your responsibility, not the project's.
 - **No support is guaranteed.** This is a free, volunteer-built
-  tool. The author may answer questions on Discord but is under no
+  tool. The author may answer questions on the UndefinedLab Discord but is under no
   obligation to provide fixes, updates, or compensation if anything
   goes wrong.
 - **No piracy.** This tool must not be used to copy, distribute, or
@@ -692,7 +731,7 @@ License texts and the notices these projects require are in [`LICENSES/`](LICENS
 
 ## Thanks
 
-* Everyone who contributed code, translations and docs, and the Discord testers
+* Everyone who contributed code, translations and docs, and the testers on the UndefinedLab Discord
 
 ps5upload stands on the shoulders of the **PS5 homebrew scene**. Huge
 thanks to everyone who makes this ecosystem possible — the exploit and
@@ -739,9 +778,26 @@ SHA-256 in the build scripts.
 Other names belong to their owners. They are used only to say what PS5Upload works with;
 PS5Upload is not affiliated with or endorsed by any of them.
 
+## UndefinedLab
+
+<img src="branding/undefinedlab/undefinedlab-256.png" alt="UndefinedLab" width="64" align="right" />
+
+PS5Upload is made at **UndefinedLab**, PhantomPtr's home for console homebrew tools. The
+[UndefinedLab Discord](https://discord.gg/fzK3xddtrM) is where to go for:
+
+* **Help**: ask in `#ps5upload-chat`; other users and the author answer there.
+* **Bug reports**: `#ps5upload-bugs` for a quick question, [GitHub issues](https://github.com/phantomptr/ps5upload/issues) with a Bug Report zip for anything that needs a fix.
+* **News**: release announcements and what's being worked on.
+
+Also from UndefinedLab:
+
+* [**AVA1**](https://github.com/phantomptr/ava1): the fast, encrypted, resumable transfer protocol PS5Upload runs on, with its written spec and Rust and C versions.
+* [**PS5Term**](https://github.com/phantomptr/ps5term): a terminal for a jailbroken PS5, with a native shell, a real Linux shell, SSH and SFTP.
+* [**NS2Bench**](https://github.com/phantomptr/ns2bench): see, hear and drive a Nintendo Switch 2 from your computer, by hand or by AI agents.
+
 ## Author
 
-Created and maintained by **PhantomPtr**.
+Created and maintained by **PhantomPtr** at UndefinedLab.
 
 * [Follow me on X (@phantomptr)](https://x.com/phantomptr)
 
@@ -749,7 +805,7 @@ Created and maintained by **PhantomPtr**.
 
 If you find this tool useful, consider buying me a coffee!
 
-* Discord server, UndefinedLab: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
+* Join UndefinedLab on Discord: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
 * Support me on Ko-fi: [https://ko-fi.com/B0B81S0WUA](https://ko-fi.com/B0B81S0WUA)
 
 [![Support me on Ko-fi](https://storage.ko-fi.com/cdn/kofi3.png?v=3)](https://ko-fi.com/B0B81S0WUA)

@@ -93,6 +93,7 @@ pub fn card_without_cover(f: &CardFacts) -> Card {
         name: card_name(f),
         icon_url: String::new(),
         kind_name: kind_name(f),
+        package_bytes: 0,
     }
 }
 
@@ -145,7 +146,7 @@ fn safe_content_id(cid: &str) -> Option<&str> {
 }
 
 pub fn icon_dir() -> PathBuf {
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(|| PathBuf::from(".ps5upload"))
         .join("install-icons")
 }

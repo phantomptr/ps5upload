@@ -25,6 +25,7 @@
  */
 
 #include "appinfo_version.h"
+#include "atomic_file.h"
 #include "cheats.h"
 #include "cheats_list.h"
 #include "cheats_json.h"
@@ -1461,7 +1462,7 @@ static int state_set(const char *title_id, int flat, int value) {
     state_path(title_id, path, sizeof(path));
     char tmp[MAX_CHEAT_FILEPATH + 8];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
+    FILE *f = state_file_fopen(tmp, "w", STATE_FILE_MODE);
     if (!f) { free(out); return -1; }
     size_t wr = fwrite(out, 1, (size_t)len, f);
     free(out);

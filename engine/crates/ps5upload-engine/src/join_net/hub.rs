@@ -206,6 +206,15 @@ impl Room {
 }
 
 pub(crate) async fn connect(url: &str) -> Result<Ws, String> {
+    let r = connect_to(url).await;
+    // A hub that can't be reached shows in the rooms server's status at once (hub_status.rs).
+    if let Err(e) = &r {
+        crate::hub_status::note_connect_failed(url, e);
+    }
+    r
+}
+
+async fn connect_to(url: &str) -> Result<Ws, String> {
     // This engine's own built-in hub: over loopback, not out through its reverse proxy.
     let own = crate::builtin_hub::dial(url);
     let url = own.as_deref().unwrap_or(url);
@@ -399,6 +408,7 @@ async fn session(
                     "hosted" => {
                         crate::log_at!(Info, "together", "join: internet invite open on the hub");
                         shared.set("hosted", None);
+                        crate::hub_status::note_live(&shared.url, crate::api_types::HubState::Online, None);
                         *backoff = BACKOFF_FIRST;
                     }
                     // A signal to a guest that has just left (an answer, a late candidate): the one
@@ -411,6 +421,7 @@ async fn session(
                     "error" => {
                         let why = s("why");
                         crate::log_at!(Debug, "together", "join: the hub says {why}");
+                        crate::hub_status::note_frame_error(&shared.url, &why);
                         let hosted_once = shared.st.lock().unwrap_or_else(|e| e.into_inner()).hosted_once;
                         if why == "room_taken" && !hosted_once {
                             // Someone else's room by that name (on a hub that takes any id

@@ -50,6 +50,14 @@ class RoomsNet
         char detail_key[72] = {}; // the room id, or addr:port for a nearby game
         rooms::Preview preview;
         int measured_ms = -1; // a real round trip (a direct way), -1 none
+        // Home's "N public rooms open now" (rooms::open_count): -1 not known (not asked yet, the
+        // hub not reached, or rooms off), so nothing is shown.
+        int open_now = -1;
+        // The rooms server's status line (rooms::server_status of the last list, count or friends
+        // GET; a preview's answer is the host's, not the hub's), and the round trip of its last
+        // answer that came (ms, -1 none).
+        rooms::Server server = rooms::Server::checking;
+        int server_ms = -1;
     };
 
     void init(const char *hub_ws_url) noexcept;
@@ -68,9 +76,30 @@ class RoomsNet
     {
         work_.stop_and_wait();
     }
-    // The first page again with this sort and filter (the hub sorts and filters too).
-    void refresh(rooms::Sort s, const rooms::Filter &f) noexcept;
+    // The first page again of this tab, with this sort and filter (the hub sorts and filters the
+    // Public tab too; the Private tab has neither). A sort alone is applied on this PS5 to the
+    // list it has (rooms::sort): that needs no new list.
+    void refresh(rooms::Tab t, rooms::Sort s, const rooms::Filter &f) noexcept;
+    // Is it time to read the list again by itself? Only a list on show that came (a failed one
+    // has its own backoff), of one page (a refresh would drop the pages "More rooms" added and
+    // the room under the cursor with them), every rooms::kRefreshS seconds, never before the
+    // hub's own wait (a 429's Retry-After: `next_ok`).
+    static bool auto_due(State st, int pages, std::uint64_t now, std::uint64_t next_auto,
+                         std::uint64_t next_ok) noexcept
+    {
+        return st == State::ok && pages <= 1 && next_auto != 0 && now >= next_auto && now >= next_ok;
+    }
     void more() noexcept;
+    // Home is up: its count of public rooms open now is asked for when it is due (at most every
+    // rooms::kOpenCountS seconds). Off: not asked, and the Join list's refresh by itself runs only
+    // while the list is up.
+    void set_home(bool on) noexcept;
+    // Is home's count due? Only on home, at most every rooms::kOpenCountS seconds (`next_count`),
+    // never before the hub's own wait for the list (a 429's Retry-After: `next_ok`).
+    static bool count_due(bool home, std::uint64_t now, std::uint64_t next_count, std::uint64_t next_ok) noexcept
+    {
+        return home && now >= next_count && now >= next_ok;
+    }
     // The friends' lobbies to look up (Play again passes that carry one); asked at the hub's pace.
     void set_friends(const char *const *lobbies, const char *const *names, int n) noexcept;
     // Details for a card (the preview, and a round trip on a direct way: a nearby game).
@@ -90,10 +119,14 @@ class RoomsNet
     static void *entry(void *self) noexcept;
     void main() noexcept;
     bool wait_turn(std::uint64_t &next_ok) noexcept;
-    void fetch_list(bool more) noexcept;
+    void fetch_list(bool more, bool quiet = false) noexcept;
+    void fetch_count() noexcept;
+    // the count from a list of the default query (the Join list's or home's own ask)
+    void note_count(const rooms::List &l, bool ok, int status) noexcept;
     void fetch_friends() noexcept;
     void fetch_details() noexcept;
-    int hub_get(const char *path, std::uint64_t &next_ok, int *status) noexcept;
+    // `server`: this answer says how the hub is (the list, the count, a friends lookup; not a preview).
+    int hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server = true) noexcept;
 
     net::HubLink http_;
     char base_[128] = {};
@@ -104,6 +137,7 @@ class RoomsNet
     View v_;
     // asks (under lock_)
     bool want_list_ = false, want_more_ = false, want_detail_ = false;
+    rooms::Tab tab_ = rooms::Tab::pub;
     rooms::Sort sort_ = rooms::Sort::best;
     rooms::Filter filter_;
     rooms::Card detail_card_;
@@ -115,5 +149,11 @@ class RoomsNet
     // backoff per kind of request (a 429's Retry-After, jittered)
     std::uint64_t next_list_ = 0, next_status_ = 0, next_preview_ = 0;
     int fails_ = 0;
+    // the list asked again by itself (rooms::kRefreshS), and how many pages it holds
+    std::uint64_t next_auto_ = 0;
+    int pages_ = 0;
+    // home's count (set_home), and when it may be asked again
+    bool home_ = false;
+    std::uint64_t next_count_ = 0;
 };
 } // namespace play

@@ -1,5 +1,5 @@
 import { writeClipboard } from "../../lib/clipboard";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BadgeCheck, Check, Copy, Gamepad2, RefreshCw, Share2, Smartphone, TriangleAlert, UserPlus, Users, X } from "lucide-react";
 
 import { Button, Callout, Toggle } from "../../components";
@@ -12,6 +12,7 @@ import { PictureHereToggle, PlayOnTvNote } from "./PictureHere";
 import { FriendsPs5s } from "./FriendsPs5s";
 import { QrCode } from "./PhonePads";
 import {
+  DEFAULT_HUB_HOST,
   friendsIn,
   guestTier,
   inviteOn,
@@ -45,6 +46,9 @@ import { hostNotLocalText } from "../../lib/hostRefusalText";
 import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
+import { HubStatusPill } from "../../components/HubStatusPill";
+import { hubHttpBase, type RoomsSource } from "../../lib/room/hubRooms";
+import { getEngineUrl } from "../../state/engine";
 import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
@@ -205,6 +209,34 @@ function seatNoteText(tr: Tr, note: string): string {
     : tr("pt_seat_note", undefined, "Their chosen profile couldn't be used, so the TV asks who they are.");
 }
 
+/** A friend has this stream's controller while the picture is on here: the host's controller
+ *  doesn't play. Passed by the host (they watch): "Take back control", at once. */
+function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBack: () => void }) {
+  const tr = useTr();
+  if (!friend?.passed) {
+    return (
+      <p className="text-xs text-[var(--color-muted)]" data-testid="pt-stream-seat-note">
+        {tr(
+          "pt_stream_seat_note",
+          undefined,
+          "A friend is using this stream's controller, so your controller here doesn't play until they leave.",
+        )}
+      </p>
+    );
+  }
+  const name = friendName(tr, friend.name);
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border)] p-2" data-testid="pt-passed-note">
+      <p className="min-w-0 flex-1 text-sm">
+        {tr("pt_passed_note", { name }, `${name} has your controller. Your controller here doesn't play until you take it back.`)}
+      </p>
+      <Button size="sm" variant="primary" onClick={onTakeBack} data-testid="pt-take-back">
+        {tr("pt_take_back", undefined, "Take back control")}
+      </Button>
+    </div>
+  );
+}
+
 function PlayerCard({
   player,
   guest,
@@ -292,6 +324,15 @@ function PlayerCard({
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
+            </p>
+          )}
+          {guest.padRefused && guest.status !== "left" && (
+            <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="pt-player-pad-refused">
+              {tr(
+                "pt_pad_refused",
+                { name: friendName(tr, guest.name) },
+                `Your PS5 isn't taking ${friendName(tr, guest.name)}'s controller: their presses don't reach the TV. Older PS5 firmware may not support extra controllers.`,
+              )}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -443,6 +484,13 @@ export function PlayTogetherPanel({
   // One link (Settings › Play Together › Invites work): the engine makes the internet invite
   // when that says Anywhere, and the home network's link while the invite service can't be reached.
   const anywhere = netOffered && state.settings.invites !== "wifi";
+  // The rooms server's status comes from the engine (its probe, and what the invite's own socket
+  // learnt); an engine from before that route: the hub in the settings, asked from here.
+  const hubUrl = state.settings.hubUrl;
+  const hubSource = useMemo<RoomsSource>(() => {
+    const base = hubHttpBase(hubUrl || `wss://${DEFAULT_HUB_HOST}/ws`);
+    return { base: getEngineUrl(), viaEngine: true, fallback: base ? { base, viaEngine: false } : undefined };
+  }, [hubUrl]);
   const inviting = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -646,13 +694,7 @@ export function PlayTogetherPanel({
       )}
       {helperOk && !failed && !pictureHere && <PlayOnTvNote />}
       {helperOk && !failed && pictureHere && state && streamSeatFriend(state)?.streamSeat && (
-        <p className="text-xs text-[var(--color-muted)]" data-testid="pt-stream-seat-note">
-          {tr(
-            "pt_stream_seat_note",
-            undefined,
-            "A friend is using this stream's controller, so your controller here doesn't play until they leave.",
-          )}
-        </p>
+        <PassedNote friend={streamSeatFriend(state)} onTakeBack={() => void actions.seat(1, "back")} />
       )}
       {helperOk && !failed && (
         <div className="flex flex-col gap-3 lg:flex-row">
@@ -757,6 +799,9 @@ export function PlayTogetherPanel({
               </p>
             )}
             {link && onNet && <InternetHint testId="pt-addresses" />}
+            {/* The rooms server internet invites go through: online, unreachable, or this app
+                too old for it (hub_status.rs). Only while invites work anywhere. */}
+            {netOffered && anywhere && <HubStatusPill source={hubSource} testId="pt-hub" />}
             {link && wifiWhy && (
               <p
                 className={`text-xs ${wifiWhy === "offline" ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`}

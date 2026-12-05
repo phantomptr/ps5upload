@@ -217,6 +217,14 @@ int main(int argc, char **argv)
     f.on = true;
     shot("home", App::Screen::home, f);
     {
+        // "N public rooms open now" under "Join a friend's game" (the hub's list, once a minute)
+        App::Fake o = f;
+        o.rooms.open_now = 5;
+        shot("home-rooms-open", App::Screen::home, o);
+        o.rooms.open_now = 1;
+        shot("home-rooms-open-one", App::Screen::home, o);
+    }
+    {
         // Back from hosting: on "Host from this PS5" again, not on "Join a friend's game". (No
         // helper and no computer found here: Host opens the computer's list first.)
         std::uint64_t t = 1000000;
@@ -346,6 +354,7 @@ int main(int argc, char **argv)
     App::Fake r;
     r.on = true;
     r.notice_accepted = 1;
+    r.rooms_tab = 0; // the Public tab unless a shot says otherwise
     {
         // the Join list: a friend's room, a game nearby, public rooms
         RoomsNet::View &v = r.rooms;
@@ -378,6 +387,20 @@ int main(int argc, char **argv)
             // viewers (13.0.8): the full room takes them, so ✕ watches there
             if (i == 1)
                 k.cap_viewers = true, k.v_in = 1, k.v_max = 2;
+            // the host's network and region, as the list says them
+            k.net = i == 0 ? 'o' : i == 1 ? 'm' : 's';
+            std::snprintf(k.region, sizeof k.region, "%s", i == 2 ? "na-east" : "eu-west");
+        }
+        // private and Friends rooms as locked cards: a lock, the game, players, time open
+        {
+            rooms::Locked &a = v.list.locked[v.list.n_locked++];
+            std::snprintf(a.lid, sizeof a.lid, "AbCdEfGh12345678");
+            std::snprintf(a.game_title, sizeof a.game_title, "Overcooked! All You Can Eat");
+            std::snprintf(a.game_id, sizeof a.game_id, "PPSA01234");
+            a.in = 3, a.max = 4, a.age_s = 25 * 60;
+            rooms::Locked &b = v.list.locked[v.list.n_locked++];
+            std::snprintf(b.lid, sizeof b.lid, "ZyXwVuTs98765432");
+            b.in = 1, b.max = 2, b.age_s = 2 * 3600 + 5 * 60;
         }
         r.found = 1;
         r.answers[0].ip_be = 0x1456a8c0;
@@ -405,13 +428,152 @@ int main(int argc, char **argv)
         v.measured_ms = 28;
     }
     shot("rooms", App::Screen::rooms, r);
+    {
+        // ↓ from the bar: the first room (a friend's, with its details beside it)
+        std::uint64_t t = 1000000;
+        app.fake(App::Screen::rooms, r);
+        app.fake_press(proto::pad::kDown, t += 200000);
+        char key[96];
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "card|lobbyF") != 0)
+            return fail("↓ from the bar: not on the first room");
+        snap("rooms-card");
+        // ↑ from the first room: back on the bar's button it left (Type an address)
+        app.fake(App::Screen::rooms, r);
+        app.fake_press(proto::pad::kRight, t += 200000);
+        app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_press(proto::pad::kUp, t += 200000);
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "row4") != 0)
+            return fail("↑ from the list: not back on Type an address");
+        // The Public tab has no locked cards: the bar, a friend's room, a game nearby, 3 rooms.
+        app.fake(App::Screen::rooms, r);
+        for (int i = 0; i < 8; ++i)
+            app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_join_key(key, sizeof key);
+        if (!std::strncmp(key, "locked|", 7))
+            return fail("a locked card on the Public tab");
+        // L1/R1 sort the list on show (no new list is asked for): the same rooms, another order
+        app.fake(App::Screen::rooms, r);
+        app.fake_press(proto::pad::kR1, t += 200000);
+        snap("ps5-public-sorted");
+        app.fake_press(proto::pad::kL1, t += 200000);
+        // R2: the Private tab, the cursor on the bar; its locked cards in the hub's order
+        app.fake(App::Screen::rooms, r);
+        app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_press(proto::pad::kR2, t += 200000);
+        if (app.fake_sel() != 0)
+            return fail("R2: the cursor is not on the bar of the Private tab");
+        snap("ps5-tab-switch");
+        app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "locked|AbCdEfGh12345678") != 0)
+            return fail("the Private tab's first row under the bar is not the first locked card");
+        // ✕ on a locked card: nothing, and no note over the list (the card says why)
+        app.fake_press(proto::pad::kCross, t += 200000);
+        if (app.fake_screen() != App::Screen::rooms)
+            return fail("✕ on a locked card left the Join list");
+        if (app.fake_note()[0])
+            return fail("✕ on a locked card put a note over the list (the card says why)");
+        // △, L1, R1 do nothing on the Private tab (no filters, no sorts)
+        app.fake_press(proto::pad::kTriangle, t += 200000);
+        if (app.fake_screen() != App::Screen::rooms)
+            return fail("△ opened the filters on the Private tab");
+        snap("ps5-private");
+        snap("rooms-locked");
+        // The list read again by itself with a locked card more on top: the cursor stays on its card.
+        RoomsNet::View again = r.rooms;
+        for (int i = again.list.n_locked; i > 0; --i)
+            again.list.locked[i] = again.list.locked[i - 1];
+        ++again.list.n_locked;
+        std::snprintf(again.list.locked[0].lid, sizeof again.list.locked[0].lid, "NewNewNewNew1234");
+        app.fake_rooms(again);
+        app.fake_press(proto::pad::kDown, t += 200000); // to the next locked card
+        app.fake_press(proto::pad::kUp, t += 200000);   // and back
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "locked|AbCdEfGh12345678") != 0)
+            return fail("a refresh moved the cursor off its card");
+        // Leaving the list and opening it again: the tab it was on, back on that card.
+        app.fake_press(proto::pad::kCircle, t += 200000);
+        if (app.fake_screen() != App::Screen::home)
+            return fail("○ on the Join list did not go Home");
+        app.fake_open_rooms();
+        snap("rooms-reopened");
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "locked|AbCdEfGh12345678") != 0)
+            return fail("opening Join again: not back on the card it was on, on the Private tab");
+        // L2: back to Public
+        app.fake_press(proto::pad::kL2, t += 200000);
+        app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, "card|lobbyF") != 0)
+            return fail("L2: not back on the Public tab");
+    }
+    {
+        // A refresh on the Public tab keeps the cursor on its card while a room is added on top.
+        std::uint64_t t = 1000000;
+        char key[96];
+        app.fake(App::Screen::rooms, r);
+        for (int i = 0; i < 4; ++i)
+            app.fake_press(proto::pad::kDown, t += 200000);
+        char was[96];
+        app.fake_join_key(was, sizeof was);
+        RoomsNet::View again = r.rooms;
+        for (int i = again.list.n; i > 0; --i)
+            again.list.cards[i] = again.list.cards[i - 1];
+        ++again.list.n;
+        std::snprintf(again.list.cards[0].room, sizeof again.list.cards[0].room, "lobbyNEW");
+        std::snprintf(again.list.cards[0].name, sizeof again.list.cards[0].name, "Fresh room");
+        again.list.cards[0].est_ms = 5; // best for you: on top
+        app.fake_rooms(again);
+        app.fake_press(proto::pad::kDown, t += 200000);
+        app.fake_press(proto::pad::kUp, t += 200000);
+        app.fake_join_key(key, sizeof key);
+        if (std::strcmp(key, was) != 0)
+            return fail("a refresh moved the cursor off its public card");
+    }
+    {
+        // No public rooms: the empty state says so, and that the list updates by itself
+        App::Fake e = r;
+        e.rooms.list = rooms::List{};
+        e.rooms.n_friends = 0;
+        e.found = 0;
+        shot("rooms-empty", App::Screen::rooms, e);
+        snap("ps5-public-empty");
+        // ... with a filter on: the filters hide rooms, △ changes them, "Filters on (2)" up top
+        e.filter_watch = true;
+        App::Fake ef = e;
+        app.fake(App::Screen::rooms, ef);
+        snap("ps5-public-empty-filtered");
+        // the Private tab with nothing on it
+        App::Fake pe = e;
+        pe.filter_watch = false;
+        pe.rooms_tab = 1;
+        shot("ps5-private-empty", App::Screen::rooms, pe);
+        // the Private tab while a hub from before the tabs sends public rooms too: left out, and
+        // the line counts the locked cards there are
+        App::Fake po = r;
+        po.rooms_tab = 1;
+        po.rooms.list.priv_rooms = 37;
+        po.rooms.list.priv_players = 91;
+        shot("ps5-private-totals", App::Screen::rooms, po);
+    }
     shot("rooms-details", App::Screen::details, r);
     shot("rooms-filter", App::Screen::filter, r);
+    {
+        // the filter sheet on Close to you: what it means beside it
+        std::uint64_t t = 1000000;
+        app.fake(App::Screen::filter, r);
+        for (int i = 0; i < 3; ++i)
+            app.fake_press(proto::pad::kDown, t += 200000);
+        snap("rooms-filter-close");
+    }
     {
         App::Fake fw = r;
         fw.filter_watch = true;
         shot("rooms-filter-watch", App::Screen::filter, fw);
         shot("rooms-can-watch", App::Screen::rooms, fw);
+        snap("ps5-public-filters-on");
         // no PS5Upload on this network: rooms over the internet need one at home
         App::Fake nh = r;
         nh.found = 0;
@@ -423,17 +585,24 @@ int main(int argc, char **argv)
         app.fake(App::Screen::rooms, r);
         snap("rooms-before-filter");
         std::uint64_t t = 1000000;
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 5; ++i)
             app.fake_press(proto::pad::kDown, t += 200000);
+        char was[96], now[96];
+        app.fake_join_key(was, sizeof was);
         app.fake_press(proto::pad::kTriangle, t += 200000);
         app.fake_press(proto::pad::kCircle, t += 200000);
+        app.fake_join_key(now, sizeof now);
+        if (app.fake_screen() != App::Screen::rooms || std::strcmp(was, now) != 0 || std::strncmp(was, "card|lobby", 10) != 0)
+            return fail("back from Filter: not on the room it was on");
         snap("rooms-back-from-filter");
         // Back from "Enter a code" (the computer's list, then the code): on "Enter a code" again,
         // never on the first public room, where ✕ asks a stranger to join.
         app.fake(App::Screen::rooms, r);
-        app.fake_press(proto::pad::kUp, t += 200000); // "Type an address" (the last row)
-        app.fake_press(proto::pad::kUp, t += 200000); // "Enter a code"
+        app.fake_press(proto::pad::kDown, t += 200000); // the first room
+        app.fake_press(proto::pad::kUp, t += 200000);   // the bar: "Enter a code"
         const int code_row = app.fake_sel();
+        if (code_row != 0)
+            return fail("↑ from the first room: not on Enter a code");
         app.fake_press(proto::pad::kCross, t += 200000);
         if (app.fake_screen() != App::Screen::pick)
             return fail("Enter a code did not open the computer's list");

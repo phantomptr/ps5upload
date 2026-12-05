@@ -7,7 +7,7 @@
 //! to open goes to the system browser, http(s) only, and never into a webview.
 
 #[cfg(desktop)]
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use tauri::{AppHandle, Runtime};
 
@@ -21,6 +21,48 @@ pub const PIP_CLOSED_EVENT: &str = "rp-pip-closed";
 
 #[cfg(desktop)]
 static NEXT: AtomicU32 = AtomicU32::new(1);
+
+/// Whether picture-in-picture windows stay on top of other windows (Play's Keep on top, on by
+/// default). The page sends its saved choice before it opens a window and when it changes.
+#[cfg(desktop)]
+static ON_TOP: AtomicBool = AtomicBool::new(true);
+
+/// Whether a window label is one of the picture-in-picture windows.
+#[cfg(desktop)]
+pub(crate) fn is_pip(label: &str) -> bool {
+    label.starts_with(PIP_PREFIX)
+}
+
+/// Keep on top on or off: for the windows open now and the ones opened next.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn pip_set_on_top<R: Runtime>(app: AppHandle<R>, on: bool) {
+    use tauri::Manager;
+    ON_TOP.store(on, Ordering::SeqCst);
+    for (label, w) in app.webview_windows() {
+        if is_pip(&label) {
+            if let Err(e) = w.set_always_on_top(on) {
+                eprintln!("[tauri] picture in picture keep on top {on} failed: {e}");
+            }
+        }
+    }
+}
+
+/// Phones have no such window (their picture in picture is the system's).
+#[cfg(mobile)]
+#[tauri::command]
+pub fn pip_set_on_top(_on: bool) {}
+
+/// Keep the picture's shape on or off, and the stream's shape (width / height): see pip_place.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn pip_set_shape<R: Runtime>(app: AppHandle<R>, keep: bool, shape: f64) {
+    crate::pip_place::set_shape(&app, keep, shape);
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn pip_set_shape(_keep: bool, _shape: f64) {}
 
 /// Create the main window from its tauri.conf.json entry (the one Tauri would have created).
 pub fn build_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -80,6 +122,14 @@ fn open_popup<R: Runtime>(
         return NewWindowResponse::Deny;
     }
     let label = format!("{PIP_PREFIX}{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    // Where the last one was left on these monitors (pip_place): built hidden, moved there,
+    // then shown, so it never jumps. Otherwise the page's size at the system's place.
+    let saved =
+        crate::crash_hook::optional("reading the picture-in-picture window's place", || {
+            crate::pip_place::saved_place(app)
+        })
+        .flatten();
+    crate::pip_place::opened();
     let built = tauri::WebviewWindowBuilder::new(
         app,
         label,
@@ -89,15 +139,21 @@ fn open_popup<R: Runtime>(
     // page gets this window back from window.open and can draw in it.
     .window_features(features)
     .title("Remote Play")
-    .always_on_top(true)
+    .always_on_top(ON_TOP.load(Ordering::SeqCst))
     .resizable(true)
-    .min_inner_size(240.0, 135.0)
+    .min_inner_size(crate::pip_place::MIN_SIZE.0, crate::pip_place::MIN_SIZE.1)
+    .visible(saved.is_none())
     .on_document_title_changed(|w, title| {
         let _ = w.set_title(&title);
     })
     .build();
     match built {
-        Ok(window) => NewWindowResponse::Create { window },
+        Ok(window) => {
+            if let Some(p) = saved {
+                crate::pip_place::show_at(&window, &p);
+            }
+            NewWindowResponse::Create { window }
+        }
         Err(e) => {
             eprintln!("[tauri] picture in picture window failed: {e}");
             NewWindowResponse::Deny
@@ -115,13 +171,26 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
     }
     let label = window.label();
     let app = window.app_handle();
-    if label.starts_with(PIP_PREFIX) {
+    if is_pip(label) {
         let _ = app.emit_to("main", PIP_CLOSED_EVENT, label);
     } else if label == "main" {
         for (l, w) in app.webview_windows() {
-            if l.starts_with(PIP_PREFIX) {
+            if is_pip(&l) {
                 let _ = w.close();
             }
         }
+    }
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pip_labels() {
+        assert!(is_pip("rp-pip-1"));
+        assert!(is_pip("rp-pip-42"));
+        assert!(!is_pip("main"));
+        assert!(!is_pip("rp-pipe"));
     }
 }

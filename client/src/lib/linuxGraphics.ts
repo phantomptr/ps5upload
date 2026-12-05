@@ -21,6 +21,15 @@ export interface LaunchGraphics {
   softwareVideo?: boolean;
   /** ...switched on because Play crashed while starting the picture last time. */
   videoRecovered?: boolean;
+  /** ...for this launch only: the graphics card had given pictures on this computer before. */
+  videoRecoveredOnce?: boolean;
+  /** Software decoding is saved on because of an earlier crash, not by the user. */
+  softwareVideoAfterCrash?: boolean;
+  /** Faster video was used this launch (WebKitGTK's own renderer defaults; whether DMA-BUF is
+   *  really on is `dmabufOff`, since the user's environment can still turn it off). */
+  gpuRenderer?: boolean;
+  /** Faster video was turned off by the app after two crashes in a row (said once). */
+  gpuRendererReverted?: boolean;
 }
 
 export interface GraphicsStatus {
@@ -29,6 +38,8 @@ export interface GraphicsStatus {
   saved: boolean;
   /** Software video decoding is saved on: applies from the next launch. */
   softwareVideoSaved?: boolean;
+  /** Faster video (the graphics card's renderer) is saved on: applies from the next launch. */
+  gpuRendererSaved?: boolean;
   launch: LaunchGraphics;
 }
 
@@ -62,6 +73,11 @@ export function linuxVideoSoftwareSet(on: boolean): Promise<GraphicsStatus> {
   return invoke<GraphicsStatus>("linux_video_software_set", { on });
 }
 
+/** Save Faster video on or off (Linux; applies from the next launch, #996). */
+export function linuxGpuRendererSet(on: boolean): Promise<GraphicsStatus> {
+  return invoke<GraphicsStatus>("linux_gpu_renderer_set", { on });
+}
+
 /** One GStreamer video decoder and its rank (linux_va.rs ProbeDecoder). */
 export interface GstDecoder {
   name: string;
@@ -85,6 +101,14 @@ export interface GstProbe {
   libva_preloaded: string | null;
   appimage: boolean;
   error: string | null;
+  /** The graphics cards' render nodes, kernel drivers and the VA driver libva loads for each
+   *  (WebKitGTK hides the card's name from WebGL). */
+  render_nodes?: { node: string; driver: string | null; va_driver: string | null }[];
+  /** LIBVA_DRIVER_NAME as the app runs with it, null when unset. */
+  libva_driver_name?: string | null;
+  /** The app ranked the graphics card's decoders out itself (hardware video decoding off), so a
+   *  rank of 0 is its own doing, not the system's. */
+  ranked_out_by_app?: boolean;
 }
 
 let probe: Promise<GstProbe | null> | null = null;

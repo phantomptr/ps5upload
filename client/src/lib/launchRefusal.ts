@@ -4,11 +4,14 @@
 // console's fake-package support is not loaded: on FW 13.60 that is kstuff. It is not a
 // problem with the one game, so "re-register" or "fake packages on newer firmware" send people
 // the wrong way. Two causes are fixable from here:
-//   - kstuff is not running: say so, since nothing else will start until it is loaded;
+//   - kstuff is not running: say so, since nothing else will start until it is loaded. A
+//     kstuff loaded earlier can stay in the kernel with no process; its own lines in the
+//     console's log (kstuffLog.ts) count as running then;
 //   - kstuff is running but the game's folder came from ps5upload 6.0-6.1.2, which kept
 //     the computer's file modes (0644 from Windows). The loader wants world-execute, so
 //     the folder is made 0777 and the launch is tried once more.
 
+import type { KstuffLogEvidence } from "./kstuffLog";
 import { runningChainPayloads } from "./runningChain";
 
 /** The launcher's "this console will not start non-Sony titles" refusal. */
@@ -19,6 +22,8 @@ export function isHomebrewRefusal(raw: string): boolean {
 export interface RefusalDeps {
   /** The console's process list (names and comms). */
   processes: () => Promise<ReadonlyArray<{ name: string; comm?: string }>>;
+  /** kstuff's lines in the console's kernel log, read only when no kstuff process runs. */
+  kstuffLog?: () => Promise<KstuffLogEvidence>;
   /** chmod -R 0777 on the title's folder. */
   chmod777: (path: string) => Promise<void>;
   /** Launch the title again. */
@@ -50,6 +55,13 @@ export async function handleHomebrewRefusal(
     shadowmount = chain.has("shadowmount");
   } catch {
     kstuff = null; // unknown: still try the folder repair
+  }
+  if (kstuff === false && deps.kstuffLog) {
+    try {
+      if ((await deps.kstuffLog()) !== null) kstuff = true;
+    } catch {
+      // the log could not be read: no evidence either way
+    }
   }
   if (kstuff === false) return { kind: "no_kstuff" };
   if (!source) return { kind: "refused", shadowmount };

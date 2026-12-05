@@ -671,7 +671,48 @@ mod tests {
                 payload_files.push(entry.id);
             }
         }
-        assert_eq!(payload_files, ["kstuff-echostretch", "kstuff-lite-drakmor"]);
+        assert_eq!(
+            payload_files,
+            ["kstuff-echostretch", "kstuff-lite-drakmor", "kstuff-ng"]
+        );
+    }
+
+    #[test]
+    fn kstuff_builds_are_described_neutrally() {
+        // The kstuff builds sit side by side: named "<name> (<author>)", the same role, each one
+        // saying "send only one", and none described as faster or better than another.
+        let kstuffs: Vec<_> = CATALOGUE
+            .iter()
+            .filter(|e| e.id.starts_with("kstuff-"))
+            .collect();
+        assert_eq!(kstuffs.len(), 3);
+        for e in &kstuffs {
+            assert_eq!(
+                e.display_name,
+                format!("{} ({})", e.repo_name, e.repo_owner),
+                "{}",
+                e.id
+            );
+            assert_eq!(e.role, kstuffs[0].role, "{}", e.id);
+            assert!(
+                e.description.contains("Its release notes list firmware"),
+                "{}",
+                e.id
+            );
+            assert!(e.description.ends_with("send only one."), "{}", e.id);
+            let text = format!("{} {} {}", e.display_name, e.role, e.description).to_lowercase();
+            for word in [
+                "faster",
+                "fast path",
+                "hot path",
+                "best",
+                "better",
+                "recommended",
+                "optimized",
+            ] {
+                assert!(!text.contains(word), "{}: {word}", e.id);
+            }
+        }
     }
 
     #[test]

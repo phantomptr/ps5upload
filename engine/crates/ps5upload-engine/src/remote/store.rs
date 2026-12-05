@@ -111,19 +111,6 @@ pub struct Store {
     state: Mutex<Vec<(Connection, Secret)>>,
 }
 
-/// `PS5UPLOAD_DATA_DIR`, else `~/.ps5upload`.
-pub fn data_dir() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("PS5UPLOAD_DATA_DIR") {
-        if !v.trim().is_empty() {
-            return Some(PathBuf::from(v));
-        }
-    }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()?;
-    (!home.trim().is_empty()).then(|| PathBuf::from(home).join(".ps5upload"))
-}
-
 /// Where the engine keeps large temporary copies: a package uploaded from a browser, a folder copied
 /// from a saved server for Convert. `PS5UPLOAD_STAGING_DIR`, else the data folder. Not the OS temp
 /// folder: in the Docker image that is the container's own layer (no volume, it survives restarts
@@ -138,7 +125,7 @@ pub fn staging_root() -> PathBuf {
             std::env::temp_dir().join(format!("ps5upload-staging-{}", std::process::id())),
         );
     }
-    staging_root_from(pinned, data_dir())
+    staging_root_from(pinned, ps5upload_core::state_dir::state_dir())
 }
 
 fn staging_root_from(pinned: Option<std::ffi::OsString>, data: Option<PathBuf>) -> PathBuf {

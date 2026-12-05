@@ -37,7 +37,7 @@ use crate::throttle::{Bucket, Class, Throttle, Verdict};
 use crate::{Field, Shared};
 
 /// What a lobby host is told the hub can do (`hosted.caps`).
-pub const HUB_CAPS: [&str; 5] = ["ads", "cid", "knock", "preview", "status"];
+pub const HUB_CAPS: [&str; 6] = ["ads", "cid", "knock", "preview", "status", "sum"];
 
 /// What the proof of work hashes before the nonce and the answer.
 const POW_DOMAIN: &[u8] = b"ps5upload-hub ad\0";
@@ -113,10 +113,10 @@ pub struct RoomMetrics {
     pub ads: Counters<3>,
     pub ads_removed: Counters<7>,
     pub ads_refused: Counters<11>,
-    pub list: Counters<5>,
-    pub status: Counters<4>,
-    pub art: Counters<4>,
-    pub previews: Counters<8>,
+    pub list: Counters<6>,
+    pub status: Counters<5>,
+    pub art: Counters<5>,
+    pub previews: Counters<9>,
     pub knocks: Counters<7>,
     pub out_bytes: Counters<7>,
     pub throttled: Counters<6>,
@@ -135,11 +135,14 @@ impl Default for RoomMetrics {
                 "name", "game", "limit", "busy", "pow", "off", "blocked", "bad", "old", "rate",
                 "no_lobby",
             ]),
-            list: Counters::new(["hit", "miss", "limited", "off", "blocked"]),
-            status: Counters::new(["ok", "limited", "off", "blocked"]),
-            art: Counters::new(["ok", "limited", "off", "blocked"]),
+            // `update`: an old app that does not name itself, answered with the update card
+            // (`update_answer`).
+            list: Counters::new(["hit", "miss", "limited", "off", "blocked", "update"]),
+            status: Counters::new(["ok", "limited", "off", "blocked", "update"]),
+            art: Counters::new(["ok", "limited", "off", "blocked", "update"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
+                "update",
             ]),
             knocks: Counters::new([
                 "forwarded",
@@ -220,6 +223,7 @@ pub struct ControlInput {
     /// `Some(None)`: `min_engine off` (any version).
     pub min_engine: Option<Option<crate::client::Version>>,
     pub min_play: Option<Option<crate::client::Version>>,
+    pub tell_old: Option<bool>,
     pub tags: Vec<String>,
     pub ips: Vec<Cidr>,
     pub words: Vec<String>,
@@ -228,7 +232,7 @@ pub struct ControlInput {
 /// Parses control lines (`key value`, separated by new lines or `;`, `#` comments):
 /// `rooms on|off`, `preview on|off`, `knocks on|off`, `min_proto N`, `latest_proto N`,
 /// `app_latest 13.0.0`, `cutback auto|on|off`, `client_gate off|report|enforce`,
-/// `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
+/// `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tell_old on|off`, `tag 4F2A`, `ip 203.0.113.0/24`, `word xyz`.
 /// Returns the input and how many lines were not understood (never their text).
 pub fn parse_control(text: &str) -> (ControlInput, usize) {
     let mut c = ControlInput::default();
@@ -267,6 +271,7 @@ pub fn parse_control(text: &str) -> (ControlInput, usize) {
                 };
                 m.map(|m| c.cutback = Some(m)).is_some()
             }
+            "tell_old" => flag(v).map(|f| c.tell_old = Some(f)).is_some(),
             "client_gate" => crate::client::Gate::parse(v)
                 .map(|g| c.client_gate = Some(g))
                 .is_some(),
@@ -337,6 +342,7 @@ impl Control {
                 gate: cfg.client_gate,
                 min_engine: cfg.client_min_engine,
                 min_play: cfg.client_min_play,
+                tell_old: cfg.client_tell_old,
             },
             tags: HashSet::new(),
             ips: Vec::new(),
@@ -372,6 +378,9 @@ impl Control {
             }
             if let Some(v) = i.min_play {
                 c.client.min_play = v;
+            }
+            if let Some(v) = i.tell_old {
+                c.client.tell_old = v;
             }
             c.tags.extend(i.tags.iter().cloned());
             c.ips.extend(i.ips.iter().copied());
@@ -434,7 +443,33 @@ pub struct Card {
     /// (a port is open), `m` (hole punching works with most guests) or `s` (strict). None: not
     /// said (an engine before 13.0.8, or one that has not checked yet).
     pub net: Option<&'static str>,
+    /// Whether this room also shows in the list as a locked summary (13.0.19, `sum`).
+    pub sum: Summary,
+    /// How long the room has been open, as its host said (`up_s`), at the moment the card came.
+    pub up_s: Option<u32>,
 }
+
+/// A card's locked summary (`sum`, 13.0.19): a Private or Friends room that shows in the list as
+/// a locked card (a lock, its game, its player count and how long it has been open) under an
+/// opaque listing id of the hub's own, never its room id, host or anything to knock with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Summary {
+    /// No summary (every card before 13.0.19, and Public rooms, which show in full).
+    #[default]
+    No,
+    /// `"sum": true` on a Friends card: the card as before (status lookups for friends) and a
+    /// locked summary in the list for everyone else.
+    Also,
+    /// `"sum": "only"`: a Private room's summary and nothing else. The hub keeps only its game,
+    /// player count, protocol, version and time open; it answers no status lookup or preview.
+    Only,
+}
+
+/// The length of a locked summary's listing id (12 random bytes): never a room id's length, so
+/// it can't be joined, knocked on, looked up or previewed.
+pub const LID_LEN: usize = 16;
+/// The longest time open a card may say (`up_s`): a week.
+pub const UP_MAX_S: u64 = 7 * 86_400;
 
 /// The host network words a card may carry ([`Card::net`]).
 pub const NETS: [&str; 3] = ["o", "m", "s"];
@@ -494,6 +529,41 @@ pub(crate) struct Ad {
     created_unix: u64,
     renewed: Instant,
     updates: Bucket,
+    /// The locked summary's listing id ([`LID_LEN`] random characters, the hub's own: unrelated
+    /// to the room id), while the card asks for one and is not Public. A new one whenever that
+    /// changes, so a room that turns Public and back is not followed by it.
+    lid: Option<String>,
+    /// When the room opened, as its host said (`up_s`), else the card's create.
+    started: Instant,
+}
+
+impl Ad {
+    /// The card shows in the list as a locked summary (Private or Friends, with `sum`).
+    fn shows_locked(&self) -> bool {
+        self.card.sum != Summary::No && !self.card.listed && self.lid.is_some()
+    }
+}
+
+/// The listing id a card should have now: kept while it still shows a summary, a new one when it
+/// starts to, none when it stops.
+fn next_lid(old: Option<&String>, old_card: Option<&Card>, card: &Card) -> Option<String> {
+    let wants = card.sum != Summary::No && !card.listed;
+    let same = old_card.is_some_and(|o| o.sum == card.sum && o.listed == card.listed);
+    match (wants, old) {
+        (false, _) => None,
+        (true, Some(l)) if same => Some(l.clone()),
+        (true, _) => Some(random_b64(LID_LEN * 3 / 4)),
+    }
+}
+
+/// When the room opened: `up_s` before now (at most the card's own life when it says none).
+fn started_at(card: &Card, now: Instant, fallback: Instant) -> Instant {
+    match card.up_s {
+        Some(s) => now
+            .checked_sub(std::time::Duration::from_secs(u64::from(s)))
+            .unwrap_or(fallback),
+        None => fallback,
+    }
 }
 
 fn valid_ver(v: &str) -> bool {
@@ -542,6 +612,19 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         }
     };
     let text = |k: &str| o.get(k).and_then(Value::as_str);
+    let sum = match o.get("sum") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Summary::No,
+        Some(Value::Bool(true)) => Summary::Also,
+        Some(Value::String(s)) if s == "only" => Summary::Only,
+        _ => return Err("bad"),
+    };
+    let up_s = match o.get("up_s") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().filter(|s| *s <= UP_MAX_S).ok_or("bad")? as u32),
+    };
+    if sum == Summary::Only {
+        return parse_summary(o, up_s);
+    }
     let listed = boolean("listed", true)?;
     let locked = boolean("locked", false)?;
     let pw = boolean("pw", false)?;
@@ -551,18 +634,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
     if tag.len() != 4 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("bad");
     }
-    let game = match o.get("game") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(g)) => {
-            let id = g.get("id").and_then(Value::as_str).ok_or("game")?;
-            let title = g.get("title").and_then(Value::as_str).ok_or("game")?;
-            if !valid_title_id(id) {
-                return Err("game");
-            }
-            Some((clean_title(title).ok_or("game")?, id.to_string()))
-        }
-        _ => return Err("game"),
-    };
+    let game = parse_game(o)?;
     let proto = o
         .get("proto")
         .and_then(Value::as_u64)
@@ -590,16 +662,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
             .collect::<Result<_, _>>()?,
         _ => return Err("bad"),
     };
-    let slots = match o.get("slots").and_then(Value::as_array).map(Vec::as_slice) {
-        Some([a, b]) => {
-            let (a, b) = (a.as_u64().ok_or("bad")?, b.as_u64().ok_or("bad")?);
-            if !(1..=8).contains(&b) || a > b {
-                return Err("bad");
-            }
-            (a as u8, b as u8)
-        }
-        _ => return Err("bad"),
-    };
+    let slots = parse_slots(o)?;
     // Viewers `[in, max]` (13.0.8): none sent is no viewers; one sent must be two whole numbers,
     // max at most [`VIEWERS_MAX`], in no more than max. Anything else refuses the card, as a
     // wrong `slots` does (a count that is shown must be one the hub checked).
@@ -669,6 +732,77 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         pk,
         art,
         net,
+        sum,
+        up_s,
+    })
+}
+
+/// The game of a card (`game`, optional).
+fn parse_game(o: &Map<String, Value>) -> Result<Option<(String, String)>, &'static str> {
+    match o.get("game") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(g)) => {
+            let id = g.get("id").and_then(Value::as_str).ok_or("game")?;
+            let title = g.get("title").and_then(Value::as_str).ok_or("game")?;
+            if !valid_title_id(id) {
+                return Err("game");
+            }
+            Ok(Some((clean_title(title).ok_or("game")?, id.to_string())))
+        }
+        _ => Err("game"),
+    }
+}
+
+/// `slots`: `[in, max]`, max 1-8, in no more than max.
+fn parse_slots(o: &Map<String, Value>) -> Result<(u8, u8), &'static str> {
+    match o.get("slots").and_then(Value::as_array).map(Vec::as_slice) {
+        Some([a, b]) => {
+            let (a, b) = (a.as_u64().ok_or("bad")?, b.as_u64().ok_or("bad")?);
+            if !(1..=8).contains(&b) || a > b {
+                return Err("bad");
+            }
+            Ok((a as u8, b as u8))
+        }
+        _ => Err("bad"),
+    }
+}
+
+/// A Private room's summary (`"sum": "only"`): its game, players, protocol, version and time
+/// open, and nothing else, whatever else it carries (a name, a host, a key: dropped unread).
+fn parse_summary(o: &Map<String, Value>, up_s: Option<u32>) -> Result<Card, &'static str> {
+    let game = parse_game(o)?;
+    let slots = parse_slots(o)?;
+    let proto = o
+        .get("proto")
+        .and_then(Value::as_u64)
+        .filter(|p| (1..=999).contains(p))
+        .ok_or("bad")? as u32;
+    let ver = o
+        .get("ver")
+        .and_then(Value::as_str)
+        .filter(|v| valid_ver(v))
+        .ok_or("bad")?
+        .to_string();
+    Ok(Card {
+        listed: false,
+        locked: matches!(o.get("locked"), Some(Value::Bool(true))),
+        name: String::new(),
+        host: String::new(),
+        tag: String::new(),
+        game,
+        proto,
+        ver,
+        caps: Vec::new(),
+        slots,
+        viewers: (0, 0),
+        pw: false,
+        lang: None,
+        region: RegionPref::Hidden,
+        pk: None,
+        art: None,
+        net: None,
+        sum: Summary::Only,
+        up_s,
     })
 }
 
@@ -1200,6 +1334,10 @@ pub(crate) fn on_ad(
                 };
                 if let Some(existing) = lobby.ads.get_mut(room_id) {
                     existing.region = shown_region(existing.from_country, card.region);
+                    existing.lid = next_lid(existing.lid.as_ref(), Some(&existing.card), &card);
+                    if card.up_s.is_some() {
+                        existing.started = started_at(&card, now, existing.started);
+                    }
                     let new_art = card.art.clone();
                     let old = std::mem::replace(&mut existing.card, card);
                     lobby.link_art(room_id, old.art.as_ref(), new_art.as_ref());
@@ -1235,6 +1373,11 @@ pub(crate) fn on_ad(
         Ok(c) => c,
         Err(why) => return refused(sh, why),
     };
+    // A Private room's summary never takes the last fifth of the hub's cards: those stay for
+    // rooms people can join.
+    if card.sum == Summary::Only && lobby.ads.len() >= cfg.max_ads - cfg.max_ads / 5 {
+        return refused(sh, "busy");
+    }
     if !lobby.creates.contains_key(&ip) && lobby.creates.len() >= lobby.max_tracked {
         let mt = creates;
         lobby.creates.retain(|_, b| !b.is_full(mt, now));
@@ -1248,9 +1391,13 @@ pub(crate) fn on_ad(
     let created_unix = now_unix();
     lobby.link_art(room_id, None, card.art.as_ref());
     let until = created_unix + cfg.ad_max_age.as_secs();
+    let lid = next_lid(None, None, &card);
+    let started = started_at(&card, now, now);
     lobby.ads.insert(
         room_id.to_string(),
         Ad {
+            lid,
+            started,
             conn,
             owner: ip,
             region: shown_region(from_country, card.region),
@@ -1599,6 +1746,102 @@ fn too_many(retry: u64, origin: Option<&HeaderValue>) -> Response {
     r
 }
 
+/// Which rooms endpoint asks (its throttle class, and what an old app is answered there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    List,
+    Status,
+    Art,
+    Preview,
+}
+
+impl Ask {
+    fn class(self) -> Class {
+        match self {
+            Ask::List => Class::List,
+            // The cover lookup shares the friends lookup's bucket: both are small asks by id.
+            Ask::Status | Ask::Art => Class::Status,
+            Ask::Preview => Class::Preview,
+        }
+    }
+}
+
+/// The update card's room id: 23 characters, so it is never one of the hub's rooms (22), and
+/// still an id the apps take (16-32 base64url characters).
+pub const UPDATE_ROOM: &str = "PS5Upload-update-needed";
+/// The update card's name (the apps show 40 characters).
+pub const UPDATE_NAME: &str = "Update PS5Upload to use rooms";
+/// The protocol the update card says (the rooms protocol of 13.0.0 to 13.0.16) and the list's
+/// minimum, one above it: an app of those versions draws the card's button as "Update to join"
+/// and greys it out (rooms.ts `cardAction`: its protocol 2 is below the list's minimum). The
+/// button's version comes from the card's protocol (`versionForProto`: 2 is "13.0.0 or newer"),
+/// so the card's own text names the real one.
+pub const UPDATE_CARD_PROTO: u32 = 2;
+pub const UPDATE_LIST_MIN_PROTO: u32 = UPDATE_CARD_PROTO + 1;
+
+/// What an old app that does not name itself (an engine from before 13.0.17: no client header)
+/// is answered on `ask` under `enforce` with `tell_old` on, instead of a 403 its Rooms list shows
+/// as "refused" (`client::Policy::tells_update`). Each is a valid answer for the apps' parsers at
+/// 13.0.0 to 13.0.16 (client/src/lib/room/rooms.ts `readRoomList`, hubRooms.ts `readStatus`,
+/// `readArt`, preview.ts `readPreview`) and none can be used to join: the list has one card,
+/// [`UPDATE_ROOM`], whose name and game line say to update and where, with its button greyed;
+/// its Details are the same words; the friends lookup and the cover lookup find nothing. A join
+/// from such an app is a socket, which the gate refuses as before.
+pub fn update_answer(ask: Ask, policy: &crate::client::Policy, app_latest: Option<&str>) -> String {
+    let to = policy.update_to();
+    let line = format!("Update to {to} or newer: {}", crate::client::RELEASES);
+    match ask {
+        Ask::List => {
+            // "A newer PS5Upload is available (…)" above the list: the release the hub was told
+            // is the latest, when it is at least the one the card names.
+            let latest = app_latest
+                .filter(|v| crate::client::Version::parse(v).is_some_and(|v| v >= to))
+                .map_or_else(|| to.to_string(), str::to_string);
+            json!({
+                "you": {},
+                "proto": {"min": UPDATE_LIST_MIN_PROTO, "latest": UPDATE_LIST_MIN_PROTO},
+                "app": {"latest": latest},
+                "rooms": [{
+                    "room": UPDATE_ROOM,
+                    "name": UPDATE_NAME,
+                    "host": "PS5Upload",
+                    "tag": "",
+                    "game": {"title": line, "id": null},
+                    "proto": UPDATE_CARD_PROTO,
+                    "ver": "",
+                    "caps": [],
+                    "slots": [0, 1],
+                    "pw": false,
+                    "age_s": 0,
+                }],
+                "next": null,
+            })
+        }
+        // Asked again in an hour: nothing is open for this app.
+        Ask::Status => json!({"every_s": 3600, "rooms": {}}),
+        Ask::Art => json!({"art": {}}),
+        // Details of the card (any id: this app only knows the card's): the same words.
+        Ask::Preview => json!({
+            "proto": UPDATE_CARD_PROTO,
+            "caps": [],
+            "host": {"name": "PS5Upload", "tag": "", "ver": ""},
+            "room": {"name": UPDATE_NAME, "visibility": "public", "size": 1, "pw": false},
+            "game": {"title": line, "id": null},
+            "players": [],
+        }),
+    }
+    .to_string()
+}
+
+/// How a handler counts a gate's answer: refused (403), the update card (200) or slowed (429).
+fn gate_label(r: &Response) -> &'static str {
+    match r.status() {
+        StatusCode::FORBIDDEN => "blocked",
+        StatusCode::OK => "update",
+        _ => "limited",
+    }
+}
+
 /// Who asks and whether they may: CORS (only our origins; no Origin = an app), the client gate
 /// (an app must name itself, under `enforce`), the blocklist, then the client's bucket for
 /// `class`. Nothing heavier runs before these.
@@ -1606,8 +1849,9 @@ fn gate(
     sh: &Shared,
     peer: SocketAddr,
     headers: &HeaderMap,
-    class: Class,
+    ask: Ask,
 ) -> Result<(IpKey, Option<HeaderValue>), Box<Response>> {
+    let class = ask.class();
     let origin = match headers.get(header::ORIGIN) {
         None => None,
         Some(o) => {
@@ -1641,8 +1885,20 @@ fn gate(
         )));
     }
     let v = st.lobby.throttle.check(ip, class, Instant::now());
+    let app_latest = st.lobby.control.app_latest.clone();
     drop(st);
     match v {
+        // An old app that does not name itself: refused all the same, in words it shows.
+        Verdict::Ok if policy.tells_update(kind) => {
+            sh.clients.update_shown();
+            let body = update_answer(ask, &policy, app_latest.as_deref());
+            sh.rooms.out("refused", body.len());
+            let mut r = json_response(StatusCode::OK, body, origin.as_ref(), 0);
+            // Never kept by a cache: the same path answers our current apps with the real list.
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            Err(Box::new(r))
+        }
         Verdict::Ok => match policy.refusal(kind) {
             None => Ok((ip, origin)),
             Some(why) => {
@@ -1696,6 +1952,13 @@ pub struct ListQuery {
     /// Only rooms whose host said this network word (`net=o`: an open port, for a viewer behind
     /// a strict router). Rooms that said none are left out.
     pub net: Option<&'static str>,
+    /// Also the locked summaries of Private and Friends rooms (`locked=1`, 13.0.19). Off by
+    /// default, so an app from before them never gets a row it can't read.
+    pub locked: bool,
+    /// Only the locked summaries (`only=locked`, the apps' Private tab, 13.0.20): no public rows,
+    /// and the answer says how many there are in all and their players (`"private"`). Implies
+    /// `locked`.
+    pub locked_only: bool,
 }
 
 fn pct_decode(s: &str) -> String {
@@ -1765,6 +2028,8 @@ pub fn parse_list_query(q: &str) -> ListQuery {
             "me" => l.me = Region::parse(&v),
             "page" => l.page = v.parse().unwrap_or(0),
             "net" => l.net = valid_net(&v),
+            "locked" => l.locked = on,
+            "only" => l.locked_only = v == "locked",
             _ => {}
         }
     }
@@ -1773,7 +2038,7 @@ pub fn parse_list_query(q: &str) -> ListQuery {
 
 fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
     format!(
-        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}",
         q.sort,
         q.game.as_deref().unwrap_or(""),
         q.free as u8,
@@ -1784,7 +2049,9 @@ fn list_key(q: &ListQuery, viewer: Option<Region>) -> String {
         q.near as u8,
         viewer.map(Region::as_str).unwrap_or(""),
         q.page,
-        q.net.unwrap_or("")
+        q.net.unwrap_or(""),
+        q.locked as u8,
+        q.locked_only as u8
     )
 }
 
@@ -1810,6 +2077,7 @@ fn build_list(
     struct Row<'a> {
         id: &'a String,
         a: &'a Ad,
+        locked: bool,
         lat: u32,
         space: u8,
         compat: bool,
@@ -1819,37 +2087,58 @@ fn build_list(
     let mut rows: Vec<Row> = lobby
         .ads
         .iter()
-        .filter(|(_, a)| {
+        .filter_map(|(id, a)| {
             let k = &a.card;
-            k.listed
-                && !k.locked
-                && k.proto >= c.min_proto
-                && !c.tags.contains(&k.tag)
-                && (!q.free || k.slots.0 < k.slots.1)
-                && (!q.nopw || !k.pw)
-                && (q.net.is_none() || k.net == q.net)
+            if k.locked || k.proto < c.min_proto || c.tags.contains(&k.tag) {
+                return None;
+            }
+            // A locked summary (`locked=1`) is filtered only by what it shows (its game and
+            // players) and the protocol: a filter on anything else it keeps to itself (password,
+            // language, region, network) leaves it out or lets it through without looking, so the
+            // answers to two queries never tell one of those apart.
+            let locked = if k.listed {
+                if q.locked_only {
+                    return None;
+                }
+                false
+            } else if (q.locked || q.locked_only) && a.shows_locked() {
+                true
+            } else {
+                return None;
+            };
+            let id = if locked { a.lid.as_ref()? } else { id };
+            let keep = (!q.free || k.slots.0 < k.slots.1)
+                && (locked || !q.nopw || !k.pw)
+                && (q.net.is_none() || (!locked && k.net == q.net))
                 && compatible(a)
-                && (q.lang.is_none() || k.lang == q.lang)
-                && (q.region.is_none() || a.region == q.region)
-                && (!q.near || matches!((viewer, a.region), (Some(v), Some(h)) if v.near(h)))
+                && (q.lang.is_none() || (!locked && k.lang == q.lang))
+                && (q.region.is_none() || (!locked && a.region == q.region))
+                && (!q.near
+                    || (!locked && matches!((viewer, a.region), (Some(v), Some(h)) if v.near(h))))
                 && match &q.game {
                     None => true,
                     Some(g) => k.game.as_ref().is_some_and(|(title, id)| {
                         id == g || title.to_lowercase().contains(g.as_str())
                     }),
-                }
-        })
-        .map(|(id, a)| Row {
-            id,
-            a,
-            lat: est(a).unwrap_or(u32::MAX),
-            space: a.card.slots.1.saturating_sub(a.card.slots.0),
-            compat: compatible(a),
-            title: if by_title {
-                a.card.game.as_ref().map(|g| g.0.to_lowercase())
-            } else {
-                None
-            },
+                };
+            keep.then(|| Row {
+                id,
+                a,
+                locked,
+                // No estimate for a locked summary: it would tell its region.
+                lat: if locked {
+                    u32::MAX
+                } else {
+                    est(a).unwrap_or(u32::MAX)
+                },
+                space: k.slots.1.saturating_sub(k.slots.0),
+                compat: compatible(a),
+                title: if by_title {
+                    k.game.as_ref().map(|g| g.0.to_lowercase())
+                } else {
+                    None
+                },
+            })
         })
         .collect();
     match q.sort {
@@ -1872,9 +2161,11 @@ fn build_list(
         }),
         "space" => rows.sort_by(|x, y| y.space.cmp(&x.space).then(y.a.created.cmp(&x.a.created))),
         "newest" => rows.sort_by_key(|x| std::cmp::Reverse(x.a.created)),
+        // Rooms people can join first, the locked summaries after them.
         _ => rows.sort_by(|x, y| {
-            (y.space > 0)
-                .cmp(&(x.space > 0))
+            x.locked
+                .cmp(&y.locked)
+                .then((y.space > 0).cmp(&(x.space > 0)))
                 .then(x.lat.cmp(&y.lat))
                 .then(y.compat.cmp(&x.compat))
                 .then(y.a.created.cmp(&x.a.created))
@@ -1890,12 +2181,32 @@ fn build_list(
     let mut out = Vec::new();
     let mut bytes = 0;
     let mut taken = 0;
-    for Row { id, a, .. } in rows.iter().skip(start) {
+    for Row { id, a, locked, .. } in rows.iter().skip(start) {
         if taken >= items {
             break;
         }
         let k = &a.card;
         let mut e = Map::new();
+        if *locked {
+            // A locked summary: the listing id, the lock, the game, the players and how long it
+            // has been open (to the minute). Nothing else of the card, ever.
+            e.insert("lid".into(), json!(id));
+            e.insert("locked".into(), json!(true));
+            if let Some((title, gid)) = &k.game {
+                e.insert("game".into(), json!({"title": title, "id": gid}));
+            }
+            e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+            let up = now.saturating_duration_since(a.started).as_secs();
+            e.insert("age_s".into(), json!(up - up % 60));
+            let s = Value::Object(e).to_string();
+            if taken > 0 && bytes + s.len() + 1 > cfg.page_bytes {
+                break;
+            }
+            bytes += s.len() + 1;
+            out.push(s);
+            taken += 1;
+            continue;
+        }
         e.insert("room".into(), json!(id));
         e.insert("name".into(), json!(k.name));
         e.insert("host".into(), json!(k.host));
@@ -1942,6 +2253,18 @@ fn build_list(
         out.push(s);
         taken += 1;
     }
+    // The Private tab's summary line: how many locked summaries there are in all and their
+    // players, over the same rows (the same filters) as the pages. Two totals only: nothing of
+    // any one room.
+    let private = if q.locked_only {
+        let players: u64 = rows.iter().map(|r| u64::from(r.a.card.slots.0)).sum();
+        format!(
+            ",\"private\":{}",
+            json!({"rooms": rows.len(), "players": players})
+        )
+    } else {
+        String::new()
+    };
     let next_at = start + taken;
     let next = if next_at < rows.len() && next_at < cfg.max_offset {
         Value::from(next_at)
@@ -1949,7 +2272,7 @@ fn build_list(
         Value::Null
     };
     format!(
-        "{}\"proto\":{},\"app\":{},\"rooms\":[{}],\"next\":{}}}",
+        "{}\"proto\":{},\"app\":{},\"rooms\":[{}],\"next\":{}{}}}",
         if cut { "\"cutback\":true," } else { "" },
         json!({"min": c.min_proto, "latest": c.latest_proto}),
         match &c.app_latest {
@@ -1957,7 +2280,8 @@ fn build_list(
             None => json!({}),
         },
         out.join(","),
-        next
+        next,
+        private
     )
 }
 
@@ -1986,14 +2310,10 @@ pub(crate) async fn list_handler(
     RawQuery(q): RawQuery,
 ) -> Response {
     let m = &sh.rooms;
-    let (ip, origin) = match gate(&sh, peer, &headers, Class::List) {
+    let (ip, origin) = match gate(&sh, peer, &headers, Ask::List) {
         Ok(x) => x,
         Err(r) => {
-            m.list.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.list.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2066,14 +2386,10 @@ pub(crate) async fn status_handler(
     RawQuery(q): RawQuery,
 ) -> Response {
     let m = &sh.rooms;
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Status) {
         Ok(x) => x,
         Err(r) => {
-            m.status.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.status.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2110,11 +2426,16 @@ pub(crate) async fn status_handler(
     };
     let mut rooms = Map::new();
     for id in ids {
-        let Some(a) = lobby.ads.get(&id) else {
+        // A Private room's summary answers nobody here: its lobby id is for Play again only.
+        let Some(a) = lobby.ads.get(&id).filter(|a| a.card.sum != Summary::Only) else {
             continue;
         };
         let k = &a.card;
         let mut e = Map::new();
+        // The friend who has this room's id may also hide its locked summary in the list.
+        if let Some(lid) = a.lid.as_ref().filter(|_| a.shows_locked()) {
+            e.insert("lid".into(), json!(lid));
+        }
         e.insert("listed".into(), json!(k.listed));
         e.insert("locked".into(), json!(k.locked));
         e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
@@ -2177,14 +2498,10 @@ pub(crate) async fn art_handler(
 ) -> Response {
     let m = &sh.rooms;
     // The friends lookup's bucket: both are small lookups by id that an app makes now and then.
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Status) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Art) {
         Ok(x) => x,
         Err(r) => {
-            m.art.inc(if r.status() == StatusCode::FORBIDDEN {
-                "blocked"
-            } else {
-                "limited"
-            });
+            m.art.inc(gate_label(&r));
             return *r;
         }
     };
@@ -2241,10 +2558,14 @@ pub(crate) async fn preview_handler(
     Path(id): Path<String>,
 ) -> Response {
     let m = &sh.rooms;
-    let (_, origin) = match gate(&sh, peer, &headers, Class::Preview) {
+    let (_, origin) = match gate(&sh, peer, &headers, Ask::Preview) {
         Ok(x) => x,
         Err(r) => {
-            m.previews.inc("limited");
+            m.previews.inc(if r.status() == StatusCode::OK {
+                "update"
+            } else {
+                "limited"
+            });
             return *r;
         }
     };
@@ -2269,7 +2590,12 @@ pub(crate) async fn preview_handler(
                 0,
             );
         }
-        if !st.lobby.ads.contains_key(&id) {
+        if !st
+            .lobby
+            .ads
+            .get(&id)
+            .is_some_and(|a| a.card.sum != Summary::Only)
+        {
             m.previews.inc("none");
             return answer(StatusCode::NOT_FOUND, "{\"why\":\"no_room\"}".into(), 0);
         }
@@ -2381,6 +2707,7 @@ fn control_view(st: &State) -> String {
         "client_gate": c.client.gate.as_str(),
         "min_engine": c.client.min_engine.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
         "min_play": c.client.min_play.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)),
+        "tell_old": c.client.tell_old,
         "blocked_tags": c.tags.len(), "blocked_ips": c.ips.len(), "words": c.words.len(),
         "overlay": st.lobby.overlay.is_some(),
     })
@@ -2431,6 +2758,7 @@ pub(crate) fn render(sh: &Shared) -> String {
     let (
         listed,
         friends,
+        summaries,
         lobbies,
         blocked,
         cut,
@@ -2446,7 +2774,11 @@ pub(crate) fn render(sh: &Shared) -> String {
         let l = &st.lobby;
         (
             l.ads.values().filter(|a| a.card.listed).count(),
-            l.ads.values().filter(|a| !a.card.listed).count(),
+            l.ads
+                .values()
+                .filter(|a| !a.card.listed && a.card.sum != Summary::Only)
+                .count(),
+            l.ads.values().filter(|a| a.shows_locked()).count(),
             st.rooms.values().filter(|r| r.lobby).count(),
             l.throttle.blocked_count(Instant::now()),
             l.cutback.is_some(),
@@ -2472,6 +2804,11 @@ pub(crate) fn render(sh: &Shared) -> String {
         "hub_ads_friends",
         "Friends-only room cards (status lookups only).",
         friends as u64,
+    );
+    gauge(
+        "hub_ads_locked",
+        "Private and Friends rooms shown in the list as a locked summary.",
+        summaries as u64,
     );
     gauge(
         "hub_clients_blocked",
@@ -2762,6 +3099,67 @@ mod tests {
     }
 
     #[test]
+    fn a_private_summary_keeps_only_its_game_players_and_time_open() {
+        let v = json!({"sum": "only", "game": {"title": "Astro Bot", "id": "PPSA05678"},
+                       "slots": [2, 4], "proto": 2, "ver": "13.0.19", "up_s": 90,
+                       "name": "Secret den", "host": "Riley", "tag": "C0DE",
+                       "pk": "P".repeat(44), "pw": true, "lang": "de", "region": "eu-east",
+                       "net": "o", "art": "A".repeat(32), "caps": ["web"], "viewers": [1, 2]});
+        let k = parse_card(&v, &[]).unwrap();
+        assert_eq!(k.sum, Summary::Only);
+        assert!(!k.listed);
+        assert_eq!(
+            (k.name.as_str(), k.host.as_str(), k.tag.as_str()),
+            ("", "", "")
+        );
+        assert_eq!((k.pk, k.art, k.net, k.lang), (None, None, None, None));
+        assert_eq!((k.pw, k.viewers, k.caps.len()), (false, (0, 0), 0));
+        assert_eq!(k.region, RegionPref::Hidden);
+        assert_eq!(k.game, Some(("Astro Bot".into(), "PPSA05678".into())));
+        assert_eq!((k.slots, k.up_s), ((2, 4), Some(90)));
+        // Without a game it is still a summary ("Private room").
+        let k = parse_card(
+            &json!({"sum": "only", "slots": [1, 2], "proto": 2, "ver": "13.0.19"}),
+            &[],
+        )
+        .unwrap();
+        assert_eq!((k.game, k.up_s), (None, None));
+        // A Friends card asks for one with `true`; a card without `sum` is as before.
+        let mut f = card();
+        f["listed"] = json!(false);
+        f["sum"] = json!(true);
+        assert_eq!(parse_card(&f, &[]).unwrap().sum, Summary::Also);
+        assert_eq!(parse_card(&card(), &[]).unwrap().sum, Summary::No);
+        for bad in [json!("yes"), json!(1), json!({})] {
+            let mut f = card();
+            f["sum"] = bad;
+            assert_eq!(parse_card(&f, &[]), Err("bad"));
+        }
+        let mut f = card();
+        f["up_s"] = json!(UP_MAX_S + 1);
+        assert_eq!(parse_card(&f, &[]), Err("bad"));
+    }
+
+    #[test]
+    fn a_listing_id_is_kept_while_the_summary_is_and_never_a_room_id() {
+        let mut f = parse_card(&card(), &[]).unwrap();
+        f.listed = false;
+        f.sum = Summary::Also;
+        let lid = next_lid(None, None, &f).unwrap();
+        assert_eq!(lid.len(), LID_LEN);
+        assert_ne!(lid.len(), ROOM_LEN);
+        let mut g = f.clone();
+        g.slots = (2, 4);
+        assert_eq!(next_lid(Some(&lid), Some(&f), &g), Some(lid.clone()));
+        let mut p = f.clone();
+        p.listed = true;
+        assert_eq!(next_lid(Some(&lid), Some(&f), &p), None);
+        let mut o = f.clone();
+        o.sum = Summary::Only;
+        assert_ne!(next_lid(Some(&lid), Some(&f), &o), Some(lid));
+    }
+
+    #[test]
     fn a_good_card_parses_and_is_normalised() {
         let c = parse_card(&card(), &[]).unwrap();
         assert_eq!(c.tag, "4F2A");
@@ -2896,6 +3294,14 @@ mod tests {
         cfg.client_gate = Gate::Off;
         assert_eq!(Control::merge(&cfg, &base, None).client.gate, Gate::Off);
         assert_eq!(parse_control("min_engine 13.0").1, 1);
+        // Telling old apps to update: on from the config, off and on again by a control line.
+        assert!(Control::merge(&cfg, &base, None).client.tell_old);
+        let (off, bad) = parse_control("tell_old off; tell_old maybe");
+        assert_eq!(bad, 1, "tell_old maybe");
+        assert!(!Control::merge(&cfg, &base, Some(&off)).client.tell_old);
+        cfg.client_tell_old = false;
+        let (on, _) = parse_control("tell_old on");
+        assert!(Control::merge(&cfg, &base, Some(&on)).client.tell_old);
     }
 
     #[test]

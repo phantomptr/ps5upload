@@ -57,6 +57,8 @@ typedef struct {
     int fail_at_read;      /* that read fails with fail_code (not a dropped connection) */
     int fail_at_write;
     int fail_code;
+    int no_resume;         /* open_write(resume=1) is refused (a WebDAV server: no partial upload) */
+    int resume_refused;    /* how often it was */
     int cancel_at_write;
     int short_reads;       /* every third read gives half of what was asked */
     unsigned read_delay_us;
@@ -69,6 +71,9 @@ typedef struct {
     int async;             /* read_window answers: several reads at once */
     int credits;           /* reads queued at once; 0 = WQ_MAX */
     int start_fail_at;     /* that read_start is refused with fail_code */
+    int no_seek;           /* a read anywhere but 0 or where the handle's last read ended is refused
+                            * (XE_NOT_SUPPORTED): a server with no Range / no REST */
+    int seek_refused;      /* how often it was */
     size_t win_bs;         /* the window's block; 0 = chunk */
     int starts, busy, misuse, max_np, ooo, closes_nowait;
     unsigned rng;
@@ -86,7 +91,8 @@ static uint64_t g_read_bytes, g_written_bytes, g_max_ahead;
 
 typedef struct {
     int idx;
-    int gen; /* the connection it was opened on */
+    int gen;       /* the connection it was opened on */
+    uint64_t next; /* where its last read ended (no_seek) */
 } mfh_t;
 
 static node_t *find(mem_t *m, const char *p) {
@@ -231,7 +237,13 @@ static int m_open(xfs_t *fs, const char *p, int write, int trunc, void **fh) {
 }
 
 static int m_open_read(xfs_t *fs, const char *p, void **fh) { return m_open(fs, p, 0, 0, fh); }
-static int m_open_write(xfs_t *fs, const char *p, int resume, void **fh) { return m_open(fs, p, 1, !resume, fh); }
+static int m_open_write(xfs_t *fs, const char *p, int resume, void **fh) {
+    if (resume && M(fs)->no_resume) {
+        M(fs)->resume_refused++;
+        return XE_NOT_SUPPORTED;
+    }
+    return m_open(fs, p, 1, !resume, fh);
+}
 
 static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
     mem_t *m = M(fs);
@@ -244,6 +256,10 @@ static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     if (!m->connected || h->gen != m->gen) return XE_DISCONNECTED;
     if (m->fail_at_read && m->reads == m->fail_at_read) return m->fail_code;
     x = &m->n[h->idx];
+    if (m->no_seek && off != 0 && off != h->next) {
+        m->seek_refused++;
+        return XE_NOT_SUPPORTED;
+    }
     if (off >= x->size) return 0;
     if (n > x->size - off) n = (size_t)(x->size - off);
     if (m->short_reads && n > 3 && (m->reads % 3) == 0) n = n / 2;
@@ -254,6 +270,7 @@ static long long m_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         /* w may have moved on since: the difference is then only smaller than it was */
         if (r > w && r - w > g_max_ahead) g_max_ahead = r - w;
     }
+    h->next = off + n;
     return (long long)n;
 }
 
@@ -769,6 +786,41 @@ static void t_upload(void) {
     mem_free(&m);
 }
 
+/* A destination that cannot go on with a file where it broke (WebDAV): that file is written again
+ * from its start, and the copy ends complete, counting each byte once. */
+static void t_upload_restart(void) {
+    xfs_t src, dst;
+    mem_t m;
+    copy_progress_t pr;
+    copy_opts_t o = {0};
+    char s[1024], f[1024], failed[256];
+    node_t *x;
+    int rc;
+    mem_init(&dst, &m);
+    localfs_init(&src);
+    o.sleep_s = no_sleep;
+    o.no_pipe = g_no_pipe;
+    lp(s, "uprs");
+    mkdir(s, 0777);
+    lp(f, "uprs/big.bin");
+    write_file(f, k_big);
+    lp(f, "uprs/a.txt");
+    write_file(f, "alpha");
+    add(&m, "Backup", XK_DIR, NULL, 0);
+    m.no_resume = 1;
+    m.drop_at_write = 3;
+    memset(&pr, 0, sizeof pr);
+    rc = copy_run(&src, s, &dst, "Backup/uprs", &o, &pr, failed, sizeof failed);
+    CHECK(rc == 0);
+    CHECK(m.resume_refused >= 1 && pr.reconnects >= 1);
+    x = find(&m, "Backup/uprs/big.bin");
+    CHECK(x && x->size == sizeof k_big - 1 && memcmp(x->data, k_big, x->size) == 0);
+    CHECK(pr.bytes_done == pr.bytes_total && pr.files_done == 2);
+    CHECK(mem_parts(&m) == 0);
+    rm_rf(s);
+    mem_free(&m);
+}
+
 static void t_depth(void) {
     xfs_t src, dst;
     mem_t m;
@@ -906,15 +958,17 @@ static int big_same(big_t *t, const char *name) {
 
 /* The copy, and on its way out: the reader it started (read-ahead on) has ended, and none ran with it off.
  * A joined thread can still be counted for a moment while the system tears it down (macOS), so the
- * count is given up to two seconds to come back; a reader left running never would. */
+ * count is given up to two seconds to come back; a reader left running never would. The count is the
+ * whole process's, so a thread from an earlier test that ends meanwhile makes it lower, never higher:
+ * only more threads than before means a reader was left running. */
 static int big_run(big_t *t) {
     int before = thread_count(), rc, after, waited = 0;
     rc = copy_run(&t->src, "big.bin", &t->dst, "big.bin", &t->o, &t->pr, t->failed, sizeof t->failed);
-    while ((after = thread_count()) != before && waited < 2000) {
+    while ((after = thread_count()) > before && waited < 2000) {
         usleep(1000);
         waited++;
     }
-    CHECK(before < 0 || after == before);
+    CHECK(before < 0 || after <= before);
     CHECK(g_no_pipe ? g_readers == 0 : g_readers >= 1);
     return rc;
 }
@@ -1444,8 +1498,23 @@ static void t_window_off(void) {
     big_done(&t);
 }
 
+/* A server that cannot read from the middle (no Range, no REST) behind a source that offers a
+ * window: the window's first read past 0 is refused, and the file is copied again from its start
+ * one read after another, as are the copy's later files (#1073). */
+static void t_window_no_seek(void) {
+    big_t t;
+    big_init(&t, 1000);
+    t.ms.no_seek = 1;
+    CHECK(big_run(&t) == 0);
+    CHECK(big_same(&t, "big.bin") && t.md.gaps == 0 && t.pr.bytes_done == BIG_LEN);
+    CHECK(t.ms.seek_refused > 0);
+    CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0 && t.ms.np == 0);
+    big_done(&t);
+}
+
 static void t_window(void) {
     if (!g_window) return; /* the other passes' shares have no window */
+    t_window_no_seek();
     t_window_order();
     t_window_credits();
     t_window_errors();
@@ -1461,6 +1530,7 @@ static void run_all(void) {
     t_cancel();
     t_no_space();
     t_upload();
+    t_upload_restart();
     t_depth();
     t_long_name();
     t_big_order_and_bound();

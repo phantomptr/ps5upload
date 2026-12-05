@@ -1,7 +1,9 @@
 //! The client gate (`HUB_CLIENT_GATE`, src/client.rs) over real sockets: in `report` mode every
 //! client is served and counted by kind; in `enforce` mode a program that does not name itself as
 //! one of our apps, an app below the minimum version, a browser page asking to host and a page
-//! from another site are refused, and our apps and pages are served as before.
+//! from another site are refused, and our apps and pages are served as before. An engine from
+//! before 13.0.17 (it names nothing) is refused in words its app shows: the rooms list is one card
+//! that says to update, and the socket's error carries the update text.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -121,6 +123,19 @@ async fn refused(ws: &mut Ws, why: &str) {
     assert_eq!(recv_close(ws).await, Some((4000, why.to_string())));
 }
 
+/// The words an engine from before 13.0.17 is refused with (the default minimum, 13.0.17).
+const TOLD: &str = "This PS5Upload is too old for internet invites and rooms: update to 13.0.17 \
+                    or newer from github.com/phantomptr/ps5upload/releases/latest";
+
+/// The socket is told to update and closed with 4000 `unknown_client`.
+async fn told(ws: &mut Ws) {
+    assert_eq!(recv(ws).await, json!({"t": "error", "why": TOLD}));
+    assert_eq!(
+        recv_close(ws).await,
+        Some((4000, "unknown_client".to_string()))
+    );
+}
+
 async fn host(t: &T, headers: &[(&str, &str)], n: u32) -> Ws {
     let mut w = ws(t, headers).await;
     send(
@@ -237,10 +252,13 @@ async fn enforce_mode_refuses_other_clients_and_serves_ours() {
     let _play = join(&t, &[(CLIENT_HEADER, "play/1.2.0")], &mut h, 1).await;
     let _legacy = join(&t, &[("user-agent", "PS5UploadPlay")], &mut h, 1).await;
 
-    // A program that names nothing, or something that is not ours: told why, closed.
+    // A program that names nothing (an engine from before 13.0.17): told to update, closed.
+    for headers in [&[][..], &[("user-agent", "python-requests/2.32")][..]] {
+        let mut w = ws(&t, headers).await;
+        told(&mut w).await;
+    }
+    // Something that is not ours: told why, closed.
     for headers in [
-        &[][..],
-        &[("user-agent", "python-requests/2.32")][..],
         &[(CLIENT_HEADER, "someone-else/1.0.0")][..],
         &[(CLIENT_HEADER, "engine")][..],
     ] {
@@ -266,7 +284,11 @@ async fn enforce_mode_refuses_other_clients_and_serves_ours() {
 
     assert_eq!(
         metric(&t, "hub_clients_refused_total{why=\"unknown_client\"}"),
-        4
+        2
+    );
+    assert_eq!(
+        metric(&t, "hub_clients_refused_total{why=\"update_shown\"}"),
+        2
     );
     assert_eq!(
         metric(&t, "hub_clients_refused_total{why=\"update_app\"}"),
@@ -289,7 +311,12 @@ async fn enforce_mode_refuses_other_clients_and_serves_ours() {
             .0,
         200
     );
+    // An app that names nothing gets the update card (see the test below), one with a client
+    // header that is not ours the plain refusal.
     let (st, _, body) = get(&t, "/rooms", &[]).await;
+    assert_eq!(st, 200);
+    assert!(body.contains("PS5Upload-update-needed"), "{body}");
+    let (st, _, body) = get(&t, "/rooms", &[(CLIENT_HEADER, "someone-else/1.0.0")]).await;
     assert_eq!(st, 403);
     assert_eq!(body, json!({"why": "unknown_client"}).to_string());
     let (st, _, body) = get(
@@ -331,11 +358,147 @@ async fn the_gate_changes_at_run_time_from_control_lines() {
     let out = post("client_gate enforce\nmin_engine off").await;
     assert!(out.contains("\"client_gate\":\"enforce\""), "{out}");
     assert!(out.contains("\"min_engine\":null"), "{out}");
+    assert!(out.contains("\"tell_old\":true"), "{out}");
+    let mut w = ws(&t, &[]).await;
+    told(&mut w).await;
+    // tell_old off (the lines replace the overlay): the plain refusal, on the socket and the list.
+    let out = post("client_gate enforce\nmin_engine off\ntell_old off").await;
+    assert!(out.contains("\"tell_old\":false"), "{out}");
     let mut w = ws(&t, &[]).await;
     refused(&mut w, "unknown_client").await;
+    let (st, _, body) = get(&t, "/rooms", &[]).await;
+    assert_eq!((st, body.as_str()), (403, "{\"why\":\"unknown_client\"}"));
+    post("client_gate enforce\nmin_engine off").await;
+    let mut w = ws(&t, &[]).await;
+    told(&mut w).await;
     // min_engine off: an older engine that names itself is served.
     let _o = host(&t, &[(CLIENT_HEADER, "engine/13.0.16")], 2).await;
     // Back to report: served again.
     post("client_gate report").await;
     let _again = host(&t, &[], 3).await;
+}
+
+/// What 13.0.0 to 13.0.16 read from the update card (pinned: their parsers are released and
+/// can't change; `tests/fixtures/old_app_update_list.json` is the same answer, and the report of
+/// this change decoded it with those releases' own `readRoomList`).
+const UPDATE_LIST: &str = include_str!("fixtures/old_app_update_list.json");
+
+#[tokio::test]
+async fn an_old_app_gets_an_update_card_it_can_not_join() {
+    let t = start(cfg(Gate::Enforce)).await;
+    // A host of ours is served as before.
+    let mut h = host(&t, &[(CLIENT_HEADER, ENGINE)], 1).await;
+
+    // The list (whatever its query): one card that says to update, never cached.
+    for path in ["/rooms", "/rooms?sort=game&free=1&proto=2&page=1&net=o"] {
+        let (st, head, body) = get(&t, path, &[]).await;
+        assert_eq!(st, 200, "{path}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+        assert!(!head.contains("access-control-allow-origin"), "{head}");
+        let got: Value = serde_json::from_str(&body).unwrap();
+        let want: Value = serde_json::from_str(UPDATE_LIST).unwrap();
+        assert_eq!(got, want, "{path}");
+    }
+    let list: Value = serde_json::from_str(UPDATE_LIST).unwrap();
+    let card = &list["rooms"][0];
+    // What the apps check before they show a card (rooms.ts readCard) and what they cut to.
+    let id = card["room"].as_str().unwrap();
+    assert!(
+        (16..=32).contains(&id.len()) && id.len() != 22,
+        "never a hub room id"
+    );
+    assert!(id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    assert!(card["name"].as_str().unwrap().len() <= 40);
+    assert!(card["host"].as_str().unwrap().len() <= 32);
+    let line = card["game"]["title"].as_str().unwrap();
+    assert!(line.len() <= 80, "{line}");
+    assert!(
+        line.contains("13.0.17")
+            && line.contains("github.com/phantomptr/ps5upload/releases/latest")
+    );
+    // The button is "Update to join" and greyed: the card's protocol is below the list's minimum.
+    assert!(card["proto"].as_u64().unwrap() < list["proto"]["min"].as_u64().unwrap());
+    assert_eq!(
+        list["app"]["latest"], "13.0.17",
+        "A newer PS5Upload is available (13.0.17)"
+    );
+
+    // The friends lookup and the covers find nothing; Details say the same words.
+    let (st, _, body) = get(&t, &format!("/rooms/status?r={}", room(1)), &[]).await;
+    assert_eq!((st, body.as_str()), (200, r#"{"every_s":3600,"rooms":{}}"#));
+    let (st, _, body) = get(&t, "/rooms/art?i=abcdefghij", &[]).await;
+    assert_eq!((st, body.as_str()), (200, r#"{"art":{}}"#));
+    let (st, _, body) = get(&t, &format!("/rooms/{id}/preview"), &[]).await;
+    assert_eq!(st, 200);
+    let p: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(p["room"]["name"], card["name"]);
+    assert_eq!(p["game"]["title"], card["game"]["title"]);
+    assert_eq!(p["players"], json!([]));
+
+    // Joining the card is a socket: refused for this app as before, and no room for anyone.
+    // (An old engine sends its first line at once and reads after: the words still come.)
+    let mut w = ws(&t, &[]).await;
+    send(&mut w, json!({"v":1,"t":"join","room":id})).await;
+    told(&mut w).await;
+    let mut page = ws(&t, &[("origin", SITE)]).await;
+    send(&mut page, json!({"v":1,"t":"join","room":id})).await;
+    assert_eq!(recv(&mut page).await["t"], "error");
+
+    // Our page, our apps and Play get the real list, without the card.
+    for headers in [
+        &[("origin", SITE)][..],
+        &[(CLIENT_HEADER, ENGINE)][..],
+        &[("user-agent", "PS5UploadPlay")][..],
+    ] {
+        let (st, _, body) = get(&t, "/rooms", headers).await;
+        assert_eq!(st, 200);
+        assert!(
+            !body.contains("PS5Upload-update-needed"),
+            "{headers:?}: {body}"
+        );
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["proto"]["min"], 2, "{body}");
+    }
+    let (st, _, _) = get(&t, &format!("/rooms/{id}/preview"), &[("origin", SITE)]).await;
+    assert_eq!(st, 404);
+
+    // Counted: 2 lists, a lookup, covers, Details and one socket told to update.
+    assert_eq!(
+        metric(&t, "hub_clients_refused_total{why=\"update_shown\"}"),
+        6
+    );
+    assert_eq!(
+        metric(&t, "hub_clients_refused_total{why=\"unknown_client\"}"),
+        0
+    );
+    assert_eq!(metric(&t, "hub_rooms_list_total{result=\"update\"}"), 2);
+    assert_eq!(metric(&t, "hub_rooms_status_total{result=\"update\"}"), 1);
+    assert_eq!(metric(&t, "hub_rooms_art_total{result=\"update\"}"), 1);
+    assert_eq!(metric(&t, "hub_previews_total{result=\"update\"}"), 1);
+    drop(h.close(None).await);
+}
+
+#[tokio::test]
+async fn the_update_card_names_the_minimum_engine_when_it_is_higher() {
+    let mut c = cfg(Gate::Enforce);
+    c.rooms.client_min_engine = Some(Version(13, 1, 0));
+    c.rooms.app_latest = Some("13.1.1".into());
+    let t = start(c).await;
+    let (_, _, body) = get(&t, "/rooms", &[]).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["rooms"][0]["game"]["title"],
+        "Update to 13.1.0 or newer: github.com/phantomptr/ps5upload/releases/latest"
+    );
+    assert_eq!(
+        v["app"]["latest"], "13.1.1",
+        "the hub's latest, newer than the minimum"
+    );
+    let mut w = ws(&t, &[]).await;
+    assert!(recv(&mut w).await["why"]
+        .as_str()
+        .unwrap()
+        .contains("update to 13.1.0 or newer"));
 }

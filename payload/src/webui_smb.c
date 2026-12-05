@@ -18,6 +18,9 @@
 #include "smbd_path.h"
 #include "smbd_proto.h"
 #include "webui_server.h"
+#include "lease_runtime.h"
+#include "leases.h"
+#include "library_manifest.h"
 
 /* A request that talks to a server waits this long for the daemon (its own SMB timeout is 8 s). */
 #define SMB_WAIT_MS 12000
@@ -51,18 +54,21 @@ static void drop_library_cache(const char *id) {
 int webui_smb_http_status(const char *t) {
     if (!t) return 500;
     if (!strcmp(t, "bad_request") || !strcmp(t, "bad_name") || !strncmp(t, "bad_", 4) || !strcmp(t, "too_deep") ||
-        !strcmp(t, "into_itself"))
+        !strcmp(t, "into_itself") || !strcmp(t, "not_a_pkg"))
         return 400;
     if (!strcmp(t, "smb_auth") || !strcmp(t, "access_denied") || !strcmp(t, "path_not_allowed")) return 403;
     if (!strcmp(t, "smb_no_share") || !strcmp(t, "not_found") || !strcmp(t, "unknown_share") ||
         !strcmp(t, "unknown_job"))
         return 404;
     if (!strcmp(t, "exists") || !strcmp(t, "not_dir") || !strcmp(t, "is_dir") || !strcmp(t, "cancelled") ||
-        !strcmp(t, "smb_not_supported"))
+        !strcmp(t, "smb_not_supported") || !strcmp(t, "share_busy_installing") || !strcmp(t, "host_key_unknown") ||
+        !strcmp(t, "host_key_changed"))
         return 409;
     if (!strcmp(t, "no_space") || !strcmp(t, "shares_full")) return 507;
     if (!strcmp(t, "busy") || !strncmp(t, "smb_daemon_", 11) || !strcmp(t, "smb_loader_unavailable")) return 503;
-    if (!strcmp(t, "smb_unreachable") || !strcmp(t, "smb_timeout") || !strcmp(t, "smb_disconnected")) return 502;
+    if (!strcmp(t, "smb_unreachable") || !strcmp(t, "smb_timeout") || !strcmp(t, "smb_disconnected") ||
+        !strcmp(t, "tls_failed"))
+        return 502;
     return 500;
 }
 
@@ -135,14 +141,22 @@ static char *ask(int fd, sj_buf_t *req, int timeout_ms, int keep) {
     return NULL;
 }
 
-/* The connection fields of a saved share (password included) for a daemon request. */
+/* The connection fields of a saved server (password included) for a daemon request. An SMB share's
+ * request is exactly as before (no "proto": the daemon reads its absence as SMB). */
 static void conn_fields(sj_buf_t *b, const smb_share_t *s) {
+    if (!smb_share_is_smb(s)) sj_kv_str(b, 1, "proto", s->proto);
     sj_kv_str(b, 1, "host", s->host);
     sj_fmt(b, ",\"port\":%u", (unsigned)s->port);
     sj_kv_str(b, 1, "share", s->share);
     sj_kv_str(b, 1, "user", s->user);
     sj_kv_str(b, 1, "password", s->password);
     sj_kv_str(b, 1, "domain", s->domain);
+    if (!smb_share_is_smb(s)) {
+        sj_kv_str(b, 1, "base", s->base);
+        sj_fmt(b, ",\"from_root\":%s", s->from_root ? "true" : "false");
+        sj_kv_str(b, 1, "host_key", s->host_key);
+    }
+    if (!strcmp(s->proto, "sftp") && s->ssh_key[0]) sj_kv_str(b, 1, "ssh_key", s->ssh_key);
 }
 
 static void share_json(sj_buf_t *b, const smb_share_t *s) {
@@ -151,13 +165,18 @@ static void share_json(sj_buf_t *b, const smb_share_t *s) {
     sj_raw(b, "{");
     sj_kv_str(b, 0, "id", s->id);
     sj_kv_str(b, 1, "name", s->name);
+    sj_kv_str(b, 1, "proto", smb_share_is_smb(s) ? "smb" : s->proto);
     sj_kv_str(b, 1, "host", s->host);
     sj_fmt(b, ",\"port\":%u", (unsigned)s->port);
     sj_kv_str(b, 1, "share", s->share);
     sj_kv_str(b, 1, "user", s->user);
     sj_kv_str(b, 1, "domain", s->domain);
     sj_kv_str(b, 1, "start_path", s->start_path);
+    sj_kv_str(b, 1, "base", s->base);
+    sj_fmt(b, ",\"from_root\":%s", s->from_root ? "true" : "false");
+    sj_kv_str(b, 1, "host_key", s->host_key); /* not a secret: what the user accepted */
     sj_fmt(b, ",\"has_password\":%s", s->password[0] ? "true" : "false");
+    sj_fmt(b, ",\"has_key\":%s", s->ssh_key[0] ? "true" : "false"); /* the key itself never leaves */
     sj_kv_str(b, 1, "path", path);
     sj_raw(b, "}");
 }
@@ -181,7 +200,10 @@ static int share_path(int fd, const char *b, size_t n, const char *key, smb_shar
     return 0;
 }
 
-static void wipe_share(smb_share_t *s) { crypto_wipe(s->password, sizeof s->password); }
+static void wipe_share(smb_share_t *s) {
+    crypto_wipe(s->password, sizeof s->password);
+    crypto_wipe(s->ssh_key, sizeof s->ssh_key);
+}
 
 /* ---- routes ---- */
 
@@ -208,7 +230,8 @@ void webui_smb_shares(const char *b, size_t n, uint8_t *out, int fd) {
         if (i) sj_raw(&r, ",");
         share_json(&r, &v[i]);
     }
-    sj_raw(&r, "]}");
+    /* what this helper can save: the page and the app offer only these (an older helper has none) */
+    sj_raw(&r, "],\"protocols\":" SMB_PROTOS_JSON "}");
     crypto_wipe(v, SMB_SHARES_MAX * sizeof *v);
     free(v);
     reply(fd, 200, &r);
@@ -219,6 +242,21 @@ void webui_smb_shares(const char *b, size_t n, uint8_t *out, int fd) {
  * NULL, or the refusal's token. */
 static const char *server_of(const char *b, size_t n, smb_share_t *s) {
     char text[SMBP_PATH_MAX + SMBP_HOST_MAX], share[SMBP_SHARE_MAX], path[SMBP_PATH_MAX];
+    if (!smb_share_is_smb(s)) {
+        /* an FTP or WebDAV address; a path in it is the WebDAV root, or FTP's start folder */
+        uint64_t port = 0;
+        if (sj_str(b, n, "server", text, sizeof text) != 1 ||
+            smb_parse_source_server(text, s->proto, s->host, sizeof s->host, &s->port, path, sizeof path) != 0)
+            return "bad_host";
+        if (sj_u64(b, n, "port", &port) < 0 || port > 65535) return "bad_port";
+        if (port) s->port = (uint16_t)port;
+        if (!strncmp(s->proto, "webdav", 6)) {
+            if (!s->base[0] && path[0]) snprintf(s->base, sizeof s->base, "%s", path);
+        } else if (!s->start_path[0] && path[0]) {
+            snprintf(s->start_path, sizeof s->start_path, "%s", path);
+        }
+        return NULL;
+    }
     if (sj_str(b, n, "server", text, sizeof text) != 1 ||
         smbp_parse_server(text, s->host, sizeof s->host, &s->port, share, sizeof share, path, sizeof path) != 0)
         return "bad_host";
@@ -248,6 +286,10 @@ void webui_smb_discover(const char *b, size_t n, uint8_t *out, int fd) {
     if (!s) {
         fail(fd, "out_of_memory", NULL);
         return;
+    }
+    if (sj_str(b, n, "proto", s->proto, sizeof s->proto) < 0 || !smb_share_is_smb(s)) {
+        fail(fd, "bad_proto", NULL); /* finding shares is SMB's */
+        goto done;
     }
     if ((why = server_of(b, n, s)) != NULL || (why = creds_of(b, n, s, &given)) != NULL) {
         fail(fd, why, NULL);
@@ -316,7 +358,7 @@ done:
 static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t tok_cap) {
     smb_share_t *s = calloc(1, sizeof *s), *old = calloc(1, sizeof *old);
     sj_buf_t req;
-    char *rep = NULL, dialect[16] = "", err[48] = "";
+    char *rep = NULL, dialect[16] = "", info[64] = "", err[48] = "";
     const char *why = NULL;
     int given = 0, rc, st = 500;
     sj_init(res, 0);
@@ -334,14 +376,52 @@ static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t t
         goto done;
     }
     if (sj_str(b, n, "name", s->name, sizeof s->name) < 0 || sj_str(b, n, "share", s->share, sizeof s->share) < 0 ||
-        sj_str(b, n, "start_path", s->start_path, sizeof s->start_path) < 0) {
+        sj_str(b, n, "start_path", s->start_path, sizeof s->start_path) < 0 ||
+        sj_str(b, n, "proto", s->proto, sizeof s->proto) < 0 || sj_str(b, n, "base", s->base, sizeof s->base) < 0 ||
+        (rc = sj_bool(b, n, "from_root", &s->from_root)) < 0) {
         why = "bad_request";
         goto done;
     }
-    if ((why = server_of(b, n, s)) != NULL || (why = creds_of(b, n, s, &given)) != NULL) goto done;
-    /* editing without retyping the password keeps the saved one (for the same server and user) */
-    if (s->id[0] && !given && !strcmp(old->host, s->host) && !strcmp(old->user, s->user))
+    if (rc == 0 && s->id[0]) s->from_root = old->from_root; /* not sent: as saved */
+    if (!smb_proto_port(s->proto)) {
+        why = "bad_proto";
+        goto done;
+    }
+    if (smb_share_is_smb(s)) snprintf(s->proto, sizeof s->proto, "smb");
+    {
+        int hk = sj_str(b, n, "host_key", s->host_key, sizeof s->host_key);
+        if (hk < 0) {
+            why = "bad_host_key";
+            goto done;
+        }
+        if ((why = server_of(b, n, s)) != NULL || (why = creds_of(b, n, s, &given)) != NULL) goto done;
+        /* editing without a fingerprint keeps the accepted one, for the same server */
+        if (hk == 0 && s->id[0] && !strcmp(old->proto, s->proto) && !strcmp(old->host, s->host) &&
+            old->port == (s->port ? s->port : smb_proto_port(s->proto)))
+            memcpy(s->host_key, old->host_key, sizeof s->host_key);
+    }
+    /* editing without retyping the password keeps the saved one (for the same server and user; the
+     * same port too: another port of that host could be anything listening there) */
+    if (s->id[0] && !given && !strcmp(old->host, s->host) && !strcmp(old->user, s->user) &&
+        smb_share_is_smb(old) == smb_share_is_smb(s) && !strcmp(old->proto, s->proto) &&
+        (old->port ? old->port : smb_proto_port(old->proto)) == (s->port ? s->port : smb_proto_port(s->proto)))
         memcpy(s->password, old->password, sizeof s->password);
+    if (!strcmp(s->proto, "sftp")) {
+        /* a private key (its text; it is sealed like the password and never sent back), or none */
+        int kr = sj_str(b, n, "ssh_key", s->ssh_key, sizeof s->ssh_key), drop = 0;
+        if (kr < 0 || sj_bool(b, n, "drop_key", &drop) < 0) {
+            why = "bad_key";
+            goto done;
+        }
+        /* editing without a new key keeps the saved one (for the same server and user) */
+        if (kr == 0 && !drop && s->id[0] && !strcmp(old->proto, "sftp") && !strcmp(old->host, s->host) &&
+            !strcmp(old->user, s->user))
+            memcpy(s->ssh_key, old->ssh_key, sizeof s->ssh_key);
+        if (!s->ssh_key[0] && !s->password[0]) {
+            why = "bad_password"; /* SFTP has no guest sign-in */
+            goto done;
+        }
+    }
     if (smb_share_check(s, &why) != 0) goto done;
     pthread_mutex_lock(&g_mu);
     rc = g_inflight < SMB_INFLIGHT_MAX;
@@ -371,6 +451,7 @@ static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t t
         goto done;
     }
     (void)sj_str(rep, strlen(rep), "dialect", dialect, sizeof dialect);
+    (void)sj_str(rep, strlen(rep), "info", info, sizeof info);
     rc = smb_shares_put(s);
     if (rc != 0) {
         why = rc == SMB_SHARES_E_FULL ? "shares_full" : "io_error";
@@ -379,6 +460,7 @@ static int save_core(const char *b, size_t n, sj_buf_t *res, char *tok, size_t t
     sj_raw(res, "{\"share\":");
     share_json(res, s);
     sj_kv_str(res, 1, "dialect", dialect);
+    sj_kv_str(res, 1, "info", info);
     sj_raw(res, "}");
     st = 200;
 done:
@@ -493,11 +575,61 @@ static int local_allowed(const char *p, int write) {
     return write ? cfg->may_write && cfg->may_write(p) : cfg->may_read && cfg->may_read(p, 0);
 }
 
+/* ---- leases (leases.h): a share path's key, the check before a job, the job's note ---- */
+
+/* share:<scheme>://<host>/<root>[/<rel>], the same key the daemon gives its jobs (smbd_jobs.c
+ * jobs_lease_key): the root is the share (SMB), the DAV root (WebDAV), "~" (FTP, SFTP: the folder
+ * it signs in to) or nothing (from the server's "/"). lease_canon_key folds the case of host and
+ * root, so the daemon's lower-case ones are the same key. */
+static void share_key(const smb_share_t *s, const char *rel, char *out, size_t cap) {
+    const char *scheme = smb_share_is_smb(s) ? "smb" : s->proto;
+    const char *root = smb_share_is_smb(s)                                       ? s->share
+                       : !strcmp(s->proto, "webdav") || !strcmp(s->proto, "webdavs") ? s->base
+                       : s->from_root                                            ? ""
+                                                                                 : "~";
+    size_t at;
+    int k;
+    while (*root == '/') root++;
+    k = snprintf(out, cap, "share:%s://%s/%s", scheme, s->host, root);
+    if (k < 0 || (size_t)k >= cap) {
+        if (cap) out[0] = '\0';
+        return;
+    }
+    at = (size_t)k;
+    while (at > 6 && out[at - 1] == '/') out[--at] = '\0';
+    while (*rel == '/') rel++;
+    if (*rel) snprintf(out + at, cap - at, "/%s", rel);
+}
+
+/* 0 go on; 1 refused (answered to the page with the holder's token and plain text). */
+static int lease_refused(int fd, lease_op_t op, const char *a, const char *b2) {
+    const char *paths[2] = { a, b2 };
+    char cause[512];
+    lease_hit_t hit;
+    if (!lease_guard_check(op, paths, b2 ? 2 : 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, cause, sizeof cause, NULL, 0))
+        return 0;
+    {
+        const char *msg = strstr(cause, ": ");
+        fail(fd, hit.token ? hit.token : "in_use", msg ? msg + 2 : cause);
+    }
+    return 1;
+}
+
+/* Relays a job's start reply and notes the job, so it holds its leases while it runs. */
+static void relay_noted(int fd, char *rep, const char *rk, const char *wk, const char *ck, const char *label) {
+    char job[48];
+    if (!rep) return;
+    if (sj_str(rep, strlen(rep), "job", job, sizeof job) == 1 && job[0]) lease_runtime_smb_note(job, rk, wk, ck, label);
+    relay(fd, rep);
+    free(rep);
+}
+
 void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *src = malloc(SMBP_PATH_MAX + 32), *dst = malloc(SMBP_PATH_MAX + 32), *rel = malloc(SMBP_PATH_MAX);
     sj_buf_t req;
     int overwrite = 0, down, read_ahead;
+    char skey[LEASE_KEY_MAX], lkey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX];
     (void)out;
     if (!s || !src || !dst || !rel) {
         fail(fd, "out_of_memory", NULL);
@@ -525,6 +657,11 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
         fail(fd, "path_not_allowed", NULL);
         goto done;
     }
+    share_key(s, rel, skey, sizeof skey);
+    if (lease_refused(fd, LEASE_OP_COPY, down ? skey : src, down ? dst : skey)) goto done;
+    if (overwrite && lease_refused(fd, LEASE_OP_OVERWRITE, down ? dst : skey, NULL)) goto done;
+    snprintf(lkey, sizeof lkey, "path:%s", down ? dst : src);
+    snprintf(label, sizeof label, "Copying %s", rel);
     /* Counted like every other daemon call (enter/leave): the first request after a start waits
      * for the daemon to come up, and uncounted ones parked every web worker behind it, the page's
      * own files with them. Over the limit the page is told "busy" at once. */
@@ -540,9 +677,9 @@ void webui_smb_copy(const char *b, size_t n, uint8_t *out, int fd) {
      * exactly as before 13.0.9 (no key: the daemon copies one read at a time). */
     read_ahead = down && webui_smb_read_ahead();
     if (read_ahead) sj_raw(&req, ",\"read_ahead\":true");
-    fprintf(stderr, "[smb] copy %s %s share %s%s\n", down ? "from" : "to", s->host, s->share,
+    fprintf(stderr, "[smb] copy %s %s %s %s%s\n", down ? "from" : "to", smb_share_is_smb(s) ? "smb" : s->proto, s->host, s->share,
             read_ahead ? " (read-ahead on)" : "");
-    (void)ask(fd, &req, SMB_QUICK_MS, 0);
+    relay_noted(fd, ask(fd, &req, SMB_QUICK_MS, 1), down ? skey : lkey, down ? lkey : skey, "", label);
     leave();
 done:
     if (s) wipe_share(s);
@@ -555,6 +692,7 @@ done:
 void webui_smb_delete(const char *b, size_t n, uint8_t *out, int fd) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *rel = malloc(SMBP_PATH_MAX);
+    char skey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX];
     sj_buf_t req;
     (void)out;
     if (!s || !rel) {
@@ -566,12 +704,15 @@ void webui_smb_delete(const char *b, size_t n, uint8_t *out, int fd) {
         fail(fd, "bad_path", NULL);
         goto done;
     }
+    share_key(s, rel, skey, sizeof skey);
+    if (lease_refused(fd, LEASE_OP_DELETE, skey, NULL)) goto done;
     if (enter(fd) != 0) goto done; /* counted, as in webui_smb_copy */
     sj_init(&req, 0);
     sj_raw(&req, "\"op\":\"remove\"");
     conn_fields(&req, s);
     sj_kv_str(&req, 1, "path", rel);
-    (void)ask(fd, &req, SMB_QUICK_MS, 0);
+    snprintf(label, sizeof label, "Deleting %s", rel);
+    relay_noted(fd, ask(fd, &req, SMB_QUICK_MS, 1), "", "", skey, label);
     leave();
 done:
     if (s) wipe_share(s);
@@ -602,6 +743,12 @@ void webui_smb_rename(const char *b, size_t n, uint8_t *out, int fd) {
     if (!from[0] || !to[0] || strcmp(pf, pt) != 0) {
         fail(fd, "bad_path", NULL);
         goto done;
+    }
+    {
+        char ka[LEASE_KEY_MAX], kb[LEASE_KEY_MAX];
+        share_key(s, from, ka, sizeof ka);
+        share_key(s, to, kb, sizeof kb);
+        if (lease_refused(fd, LEASE_OP_RENAME, ka, kb)) goto done;
     }
     if (enter(fd) != 0) goto done;
     sj_init(&req, 0);
@@ -763,7 +910,7 @@ void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd) {
         }
         conn_fields(&req, s);
         sj_kv_str(&req, 1, "path", s->start_path);
-        fprintf(stderr, "[smb] library scan of %s share %s\n", s->host, s->share);
+        fprintf(stderr, "[smb] library scan of %s %s %s\n", smb_share_is_smb(s) ? "smb" : s->proto, s->host, s->share);
     }
     /* Counted, as in webui_smb_copy. Refused: the request (it carries the password) is wiped here,
      * as ask() would have. */
@@ -771,11 +918,137 @@ void webui_library_scan(const char *b, size_t n, uint8_t *out, int fd) {
         if (req.buf) crypto_wipe(req.buf, req.cap);
         sj_free(&req);
     } else {
+        libman_scan_started(source, LEASE_CONSOLE_NAME); /* the shared cache: who asked (library_manifest.h) */
         (void)ask(fd, &req, SMB_QUICK_MS, 0);
         leave();
     }
     if (s) wipe_share(s);
     free(s);
+}
+
+/* ---- stream install (#1073) ---- */
+
+static int session_ok(const char *s) {
+    size_t i;
+    if (strlen(s) != 16) return 0;
+    for (i = 0; i < 16; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
+    return 1;
+}
+
+char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char *rel = malloc(SMBP_PATH_MAX), *r = NULL, id[SMB_ID_LEN + 1], tok[48] = "";
+    sj_buf_t req;
+    int rc;
+    err[0] = '\0';
+    if (!s || !rel) {
+        snprintf(err, err_cap, "out_of_memory");
+        goto done;
+    }
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 || !rel[0]) {
+        snprintf(err, err_cap, "bad_path");
+        goto done;
+    }
+    rc = smb_shares_get(id, s);
+    if (rc != 0) {
+        snprintf(err, err_cap, "%s", rc == SMB_SHARES_E_NOT_FOUND ? "unknown_share" : "io_error");
+        goto done;
+    }
+    sj_init(&req, 0);
+    sj_raw(&req, "\"op\":\"serve\"");
+    conn_fields(&req, s);
+    sj_kv_str(&req, 1, "path", rel);
+    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, 45000, 1, &r, tok, sizeof tok);
+    if (req.buf) crypto_wipe(req.buf, req.cap);
+    sj_free(&req);
+    if (rc != 0) {
+        snprintf(err, err_cap, "%s", tok[0] && rc ? tok : "smb_daemon_unavailable");
+        r = NULL;
+        goto done;
+    }
+    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "key") ? "smb_daemon_unavailable" : tok);
+        free(r);
+        r = NULL;
+    }
+    if (r) {
+        /* The session reads the package on the share while Sony installs: a share: read lease for as
+         * long as the daemon lists it (leases.h), so a delete or move of it there waits. */
+        char sid[24], skey[LEASE_KEY_MAX], label[LEASE_LABEL_MAX], name[48] = "";
+        if (sj_str(r, strlen(r), "session", sid, sizeof sid) == 1 && sid[0]) {
+            (void)sj_str(r, strlen(r), "name", name, sizeof name);
+            share_key(s, rel, skey, sizeof skey);
+            snprintf(label, sizeof label, "Installing %s", name[0] ? name : "a package");
+            lease_runtime_smb_note(sid, skey, "", "", label);
+        }
+    }
+    fprintf(stderr, "[smb] serve from %s share %s: %s\n", s->host, s->share, r ? "serving" : err);
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    return r;
+}
+
+char *webui_smb_serve_status(const char *session, char *err, size_t err_cap) {
+    char fields[96], *r = NULL, tok[48];
+    err[0] = '\0';
+    if (!session_ok(session)) {
+        snprintf(err, err_cap, "bad_job");
+        return NULL;
+    }
+    snprintf(fields, sizeof fields, "\"op\":\"serve_status\",\"session\":\"%s\"", session);
+    if (smbc_request(fields, strlen(fields), SMB_QUICK_MS, 0, &r, tok, sizeof tok) != 0) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "smb_daemon_not_running") ? "unknown_job" : tok);
+        return NULL;
+    }
+    /* a session's status carries "error":"" while it is fine: only a word is a refusal */
+    if (sj_str(r, strlen(r), "error", tok, sizeof tok) == 1 && tok[0]) {
+        snprintf(err, err_cap, "%s", !strcmp(tok, "not_found") ? "unknown_job" : tok);
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
+void webui_smb_serve_stop(const char *session) {
+    char fields[96], *r = NULL, tok[48];
+    if (!session_ok(session)) return;
+    snprintf(fields, sizeof fields, "\"op\":\"serve_stop\",\"session\":\"%s\"", session);
+    if (smbc_request(fields, strlen(fields), SMB_QUICK_MS, 0, &r, tok, sizeof tok) == 0) free(r);
+}
+
+/* library.rescan / a stale get (library_manifest.h): the same scan, asked without a page. 1 started,
+ * 0 refused (an unknown share, the daemon not answering). */
+int webui_library_rescan(const char *source, const char *by) {
+    smb_share_t *s = NULL;
+    sj_buf_t req;
+    char *r = NULL, err[48];
+    int rc;
+    (void)by;
+    sj_init(&req, 0);
+    sj_raw(&req, "\"op\":\"scan\"");
+    sj_kv_str(&req, 1, "source", source);
+    if (!strcmp(source, "console")) {
+        sj_raw(&req, ",\"local\":true");
+    } else {
+        s = calloc(1, sizeof *s);
+        if (!s || strlen(source) != SMB_ID_LEN || smb_shares_get(source, s) != 0) {
+            sj_free(&req);
+            free(s);
+            return 0;
+        }
+        conn_fields(&req, s);
+        sj_kv_str(&req, 1, "path", s->start_path);
+    }
+    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, SMB_QUICK_MS, 1, &r, err, sizeof err);
+    if (req.buf) crypto_wipe(req.buf, req.cap);
+    sj_free(&req);
+    if (s) wipe_share(s);
+    free(s);
+    free(r);
+    return rc == 0 ? 1 : 0;
 }
 
 /* ---- the PC app (mgmt smb.shares_*) ---- */
@@ -818,7 +1091,7 @@ int webui_smb_pc_list(char *out, size_t cap) {
         if (i) sj_raw(&r, ",");
         share_json(&r, &v[i]);
     }
-    sj_fmt(&r, "],\"max\":%d}", SMB_SHARES_MAX);
+    sj_fmt(&r, "],\"max\":%d,\"protocols\":%s}", SMB_SHARES_PER_FILE, SMB_PROTOS_JSON);
     crypto_wipe(v, SMB_SHARES_MAX * sizeof *v);
     free(v);
     k = r.buf && !r.err ? pc_out(out, cap, r.buf, r.len) : pc_err(out, cap, "out_of_memory", NULL);
@@ -839,8 +1112,29 @@ int webui_smb_pc_save(const char *b, size_t n, char *out, size_t cap) {
         k = o.buf && !o.err ? pc_out(out, cap, o.buf, o.len) : pc_err(out, cap, "out_of_memory", NULL);
         sj_free(&o);
     } else {
+        char fp[SMB_HOST_KEY_MAX] = "";
         if (r.buf && r.len) (void)sj_str(r.buf, r.len, "detail", detail, sizeof detail);
-        k = pc_err(out, cap, tok[0] ? tok : "internal", detail);
+        if (r.buf && r.len && sj_str(r.buf, r.len, "fingerprint", fp, sizeof fp) == 1) {
+            /* a TLS server's certificate to trust: what the page's 409 carries, for the app's prompt */
+            char subj[160] = "", iss[160] = "";
+            uint64_t na = 0;
+            sj_buf_t o;
+            (void)sj_str(r.buf, r.len, "subject", subj, sizeof subj);
+            (void)sj_str(r.buf, r.len, "issuer", iss, sizeof iss);
+            (void)sj_u64(r.buf, r.len, "not_after", &na);
+            sj_init(&o, 4096);
+            sj_raw(&o, "{\"ok\":false");
+            sj_kv_str(&o, 1, "err", tok);
+            if (detail[0]) sj_kv_str(&o, 1, "detail", detail);
+            sj_kv_str(&o, 1, "fingerprint", fp);
+            sj_kv_str(&o, 1, "subject", subj);
+            sj_kv_str(&o, 1, "issuer", iss);
+            sj_fmt(&o, ",\"not_after\":%llu}", (unsigned long long)na);
+            k = o.buf && !o.err ? pc_out(out, cap, o.buf, o.len) : pc_err(out, cap, tok, detail);
+            sj_free(&o);
+        } else {
+            k = pc_err(out, cap, tok[0] ? tok : "internal", detail);
+        }
     }
     sj_free(&r);
     return k;
@@ -855,4 +1149,75 @@ int webui_smb_pc_remove(const char *b, size_t n, char *out, size_t cap) {
     if (rc != 0) return pc_err(out, cap, "io_error", NULL);
     drop_library_cache(id);
     return snprintf(out, cap, "{\"ok\":true}");
+}
+
+/* ---- Minion's library care (webui_care.c) ---- */
+
+int webui_smb_lease_key(const char *smb_path, char *out, size_t cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char id[SMB_ID_LEN + 1], *rel = malloc(SMBP_PATH_MAX);
+    int rc = -1;
+    if (!s || !rel || !cap) goto done;
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 || smb_shares_get(id, s) != 0) goto done;
+    /* leases.h: share:<scheme>://<host>/<root>[/path], every kind of server (share_key) */
+    share_key(s, rel, out, cap);
+    rc = out[0] ? 0 : -1;
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    return rc;
+}
+
+char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap) {
+    smb_share_t *s = calloc(1, sizeof *s);
+    char id[SMB_ID_LEN + 1], id2[SMB_ID_LEN + 1], *rel = malloc(SMBP_PATH_MAX), *rel2 = malloc(SMBP_PATH_MAX), *r = NULL;
+    sj_buf_t req;
+    int rc;
+    if (err_cap) err[0] = '\0';
+    if (!s || !rel || !rel2) {
+        snprintf(err, err_cap, "out_of_memory");
+        goto done;
+    }
+    if (smb_path_parse(smb_path, id, rel, SMBP_PATH_MAX) != 0 ||
+        (to_smb_path && (smb_path_parse(to_smb_path, id2, rel2, SMBP_PATH_MAX) != 0 || strcmp(id, id2) != 0))) {
+        snprintf(err, err_cap, "bad_path");
+        goto done;
+    }
+    if (smb_shares_get(id, s) != 0) {
+        snprintf(err, err_cap, "unknown_share");
+        goto done;
+    }
+    pthread_mutex_lock(&g_mu);
+    rc = g_inflight < SMB_INFLIGHT_MAX;
+    if (rc) g_inflight++;
+    pthread_mutex_unlock(&g_mu);
+    if (!rc) {
+        snprintf(err, err_cap, "busy");
+        goto done;
+    }
+    sj_init(&req, 0);
+    sj_fmt(&req, "\"op\":\"%s\"", op);
+    conn_fields(&req, s);
+    sj_kv_str(&req, 1, "path", rel);
+    if (to_smb_path) sj_kv_str(&req, 1, "to", rel2);
+    if (req.err || !req.buf) {
+        sj_free(&req);
+        snprintf(err, err_cap, "out_of_memory");
+    } else {
+        rc = smbc_request(req.buf, req.len, SMB_WAIT_MS, 1, &r, err, err_cap);
+        crypto_wipe(req.buf, req.cap);
+        sj_free(&req);
+        if (rc != 0) {
+            if (!err[0]) snprintf(err, err_cap, "smb_daemon_unavailable");
+            r = NULL;
+        }
+    }
+    leave();
+done:
+    if (s) wipe_share(s);
+    free(s);
+    free(rel);
+    free(rel2);
+    return r;
 }

@@ -34,7 +34,7 @@ Read from its source, README, commits and issues (v0.1.0 to 0.3.7, Nov 2026), no
  PC ──LAN──▶ USB adapter ──USB bulk──▶ ps5u-usbnet (lwIP, its own address)
                                             │ joins each TCP connection to
                                             ▼
-                                  127.0.0.1:9120 AVA1 / :9180 Minion  (the helper)
+                                  127.0.0.1:9120 AVA1 / :9180 Minion / :9186 relay  (the helper)
 ```
 
 - **A separate process**, like the SMB daemon and the keyboard & mouse companion: a USB driver and a
@@ -48,7 +48,8 @@ Read from its source, README, commits and issues (v0.1.0 to 0.3.7, Nov 2026), no
 - **The daemon** (`main.c`) follows the reference's `run()`: identify the chip, find the vendor
   configuration, read the MAC from the ECM string descriptor, the ECM pass-through, bring-up,
   USB transfers, lwIP, link wait, filter, DHCP. Then it serves only PS5Upload's ports (`fwd.c`):
-  AVA1 9120 always, Minion 9180 only while Minion's LAN access is on, with a PROXY line so Minion
+  AVA1 9120 always, Stream & Install's relay lane 9186 always (the helper listens only while a relay
+  runs: `src/stream_relay.c`), Minion 9180 only while Minion's LAN access is on, with a PROXY line so Minion
   sees the real client (and never takes it for the console's own browser).
 - **Address**: DHCP, link-local (169.254.x.y) when no server answers, or a static one set in the
   app (Settings › This PS5) for a switch with no DHCP server.
@@ -198,6 +199,59 @@ logs (its AVA1 server does not say why a session ends). So the ring was not the 
 frames come from somewhere other than a ring with nothing waiting. Still open: what the chip's
 missed counter stands for here, lwIP's buffer pool against three 2 MiB windows, and the single
 bulk OUT for the ACKs.
+
+## Receive tuning (#986, fourth round)
+
+What the 13.0.15 to 13.0.18 reports (RTL8159, large packets on, 200 to 267 MB/s) said: the receive
+thread was 41 to 58% in poll, 24 to 36% in lwIP and 18 to 24% on the USB calls; transfers came back
+5,000 to 6,400 times a second at 40.6 KiB (4.6 large frames: the 48 KiB transfer's early size,
+40,098 bytes, ends each aggregate after its fifth frame at most); the forward waited for data 83 to
+93% of its time; the chip missed about 0.24% of frames (22,345 of 9.1 million in one run) with
+eight or with 32 transfers pending; AVA1's job thread spent 0.5 to 6.4% in data fsyncs. So nothing
+on the PS5 was saturated at 230 MB/s, but the receive thread would be near 100% at twice that
+(about 89 µs of lwIP and USB work per 40 KiB transfer), and the chip's missed frames each cost the
+PC's TCP sender a slow-down. What changed, each on its own word in the key file's third line
+(`usbnet_proto.h`) and all of it off with `classic`:
+
+- **Pipelined receive (the default).** The USB thread reaps, puts the filled buffer on a queue and
+  starts the transfer again at once with a free buffer; an lwIP thread takes the queue in order.
+  Before, a transfer waited for lwIP's work on it before it was started again, so while lwIP worked
+  fewer than eight were pending (the "none N times/s" of the reports). Buffers come from the same
+  1.5 MiB pool, eight pending, the rest for the queue; when lwIP falls behind the queue fills and
+  an endpoint waits for a buffer (`starved_s`), bounded. The console's USB layer copies a transfer
+  into the buffer named when it is reaped, so a buffer stays an endpoint's until then.
+  `classic`: one thread, endpoint i always into buffer i, as before (host-tested to behave so).
+- **Receive transfer size** (`rx_kib=64|96|128`; default the chip's own: 48 KiB, Linux's and
+  Realtek's rx_buf_sz for the RTL8156B and RTL8159; the RTL8157's early size stays at its 32).
+  The early size follows (`vnd_regs_early_size`, Linux's formula). Fewer transfers per byte: the
+  per-transfer USB cost (reap, copy-out, restart) and the gaps between transfers, when the chip's
+  FIFO fills at 10G, shrink with it. Not proven: that these chips aggregate beyond 48 KiB (if they
+  do not, transfers just come back shorter). A console that gives less than asked: 48 KiB, said.
+- **16K packets** (`mtu16k`, with large packets; RTL8157 and RTL8159, whose maximum MTU in Linux and
+  Realtek's driver is size_to_mtu(16 KiB) = 16362). RMS 16384, MTPS 0xff (Realtek's
+  `rtl8157_change_mtu`), the pause thresholds and early size for that size; 9000 if the chip does
+  not take them. TCP takes the smaller segment size, so a PC at 9014 is unchanged. Frames out stay
+  within one bulk OUT transfer (16314-byte segments on the RTL8157, whose transfers out stay at
+  Linux's 16 KiB). Pairs with a larger transfer size: a 48 KiB transfer holds only two 16K frames.
+- **One buffer per large frame**: a 4 MiB pool of custom pbufs one frame long (`net.c`), so a 9014
+  byte frame is one allocation and one copy instead of six chained 1600-byte buffers; chained as
+  before when the pool is empty. Memory: +4 MiB with large packets on.
+- **Lanes**: the engine already sends every lane of a session to the adapter (2 at the start, up to
+  8); `lanes` in the figures says how many carried data (engine test `usbnet_lanes.rs`).
+- **Not changed**: eight pending (32 did not help, #986's third report), the 15 µs aggregation
+  timer, one bulk OUT in flight, the threads' priorities and cores (nothing in the payload pins
+  threads; the figures now say which core each receive thread ran on), lwIP's 2 MiB window with
+  SACK, and AVA1's write path (fsync every 64 MiB, under 7% of the job thread in the reports).
+
+Figures per busy stretch (status `perf` and a third `busy stretch: set-up:` log line): `rx_mode`,
+`rx_kib`, `mtu`, `frame_avg` (bytes per frame lwIP took in), `chained_pct`, `lanes`,
+`lw_wait_pct` (the lwIP thread waiting for USB), `q_avg`/`q_max`, `starved_s`, `rx_core`/`lw_core`
+(+1), and `small_frames` (large packets on, frames under 3,000 bytes on average: the PC's Jumbo
+Packet is off; the app shows the steps). Host-tested: `usbnet_vendor_selftest.c` (pipelined and
+classic against a fake USB layer, order, a slow lwIP, larger transfers and their refusal),
+`usbnet_regs_selftest.c` (16K and larger early sizes against a fake chip; 9000 and 1500 byte for
+byte as before), `usbnet_tcp_selftest.c` (`pool`, `huge`, `huge16`), `usbnet_perf_selftest.c`,
+`usbnet_selftest.c` (16K frames through the codec, the tuning words).
 
 Left out of the reference on purpose: its web file manager, NAS client, PKG install, port forwarding
 for other payloads' ports, FTP rewriting, and its own fallback page (PS5Upload has all of these

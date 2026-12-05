@@ -19,7 +19,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Square, Undo2, Volume2, VolumeX } from "lucide-react";
+import { Pin, PinOff, Ratio, Square, Undo2, Volume2, VolumeX } from "lucide-react";
 
 import { Spinner } from "../../components";
 import { useTr } from "../../state/lang";
@@ -32,6 +32,8 @@ import { phaseText } from "../../lib/rpPhaseText";
 import { friendsPlaying } from "../../lib/rpStopConfirm";
 import { friendsConfirmed } from "../../lib/friendsGuard";
 import { closeTauriPopups, TAURI_PIP_PREFIX } from "../../lib/pipPopups";
+import { applyPipOnTop, togglePipOnTop } from "../../lib/pipOnTop";
+import { applyPipShape, shapeWatcher, togglePipKeepShape } from "../../lib/pipShape";
 import { PadAsks, usePadLink } from "./PhonePads";
 import { JoinAsks } from "./PlayTogether";
 import { seatAsks, useJoinHost } from "./playTogetherState";
@@ -175,6 +177,9 @@ export async function openPip(opts: { title: string; onBack: () => void }): Prom
 
   if (kind === "video") return openVideoPip(stream.canvas);
 
+  // The saved Keep on top, for the window about to open (not awaited: window.open must stay in
+  // the click). Sent again once it is open, in case this arrives after it.
+  if (kind === "popup") void applyPipOnTop();
   let win: Window | null = null;
   try {
     win =
@@ -228,11 +233,20 @@ export async function openPip(opts: { title: string; onBack: () => void }): Prom
       if (unlisten) safeUnlisten(unlisten);
     });
     void keepToVisibleArea(win, host, cur.cleanups);
+    void applyPipOnTop();
+    // Keep the picture's shape: the window follows the stream's shape (it can change with the
+    // stream, or with Crop to 21:9), sent now and whenever it changes.
+    const sendShape = shapeWatcher((shape) => void applyPipShape(undefined, shape));
+    const watchShape = () => sendShape(useRemotePlayStore.getState().stream?.pictureShape ?? Number.NaN);
+    watchShape();
+    const shapePoll = window.setInterval(watchShape, 1000);
+    cur.cleanups.push(() => window.clearInterval(shapePoll));
   }
   store.setPip(kind, win);
   cur.root.render(
     <MiniPlayer
       win={win}
+      kind={kind}
       onBack={() => {
         closePip();
         void focusMainWindow();
@@ -356,8 +370,9 @@ function watchStreamEnd(cur: NonNullable<typeof open>): void {
   cur.cleanups.push(unsub);
 }
 
-/** The picture, filling its window, with a bar on hover: sound, back to the app, Stop. */
-function MiniPlayer({ win, onBack }: { win: Window; onBack: () => void }) {
+/** The picture, filling its window, with a bar on hover: sound, keep the picture's shape and keep
+ *  on top (desktop app), back to the app, Stop. */
+function MiniPlayer({ win, kind, onBack }: { win: Window; kind: PipKind; onBack: () => void }) {
   const tr = useTr();
   const stream = useRemotePlayStore((s) => s.stream);
   const phase = useRemotePlayStore((s) => s.phase);
@@ -489,6 +504,40 @@ function MiniPlayer({ win, onBack }: { win: Window; onBack: () => void }) {
           className="w-20 min-w-0 accent-white"
         />
         <span className="min-w-0 flex-1" />
+        {kind === "popup" && (
+          <button
+            type="button"
+            aria-label={tr("rp_pip_keep_shape", undefined, "Keep the picture's shape")}
+            aria-pressed={prefs.pipKeepShape}
+            title={
+              prefs.pipKeepShape
+                ? tr("rp_pip_keep_shape_on", undefined, "Keep the picture's shape when resizing: on")
+                : tr("rp_pip_keep_shape_off", undefined, "Keep the picture's shape when resizing: off")
+            }
+            onClick={() => void togglePipKeepShape()}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/20 ${prefs.pipKeepShape ? "bg-white/25" : "bg-black/40"}`}
+            data-testid="rp-pip-keep-shape"
+          >
+            <Ratio size={15} />
+          </button>
+        )}
+        {kind === "popup" && (
+          <button
+            type="button"
+            aria-label={tr("rp_pip_on_top", undefined, "Keep on top")}
+            aria-pressed={prefs.pipOnTop}
+            title={
+              prefs.pipOnTop
+                ? tr("rp_pip_on_top_on", undefined, "Keep on top: on")
+                : tr("rp_pip_on_top_off", undefined, "Keep on top: off")
+            }
+            onClick={() => void togglePipOnTop()}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/20 ${prefs.pipOnTop ? "bg-white/25" : "bg-black/40"}`}
+            data-testid="rp-pip-on-top"
+          >
+            {prefs.pipOnTop ? <Pin size={15} /> : <PinOff size={15} />}
+          </button>
+        )}
         <button
           type="button"
           aria-label={tr("rp_pip_back", undefined, "Back to the app")}

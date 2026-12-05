@@ -1,8 +1,8 @@
 // Remote Play microphone (experimental): the player's voice to the console.
 //
-// The engine sends it the way chiaki-ng does (engine `rp_stream/mic.rs`): Opus at 48 kHz,
-// 2 channels, 10 ms frames of exactly 40 bytes (32 kbit/s, constant bitrate; chiaki drops any
-// other size). Here: the mic (with the browser's echo cancellation, noise suppression and gain
+// The engine sends it in the form the console takes (engine `rp_stream/mic.rs`): Opus at 48 kHz,
+// 2 channels, 10 ms frames of exactly 40 bytes (32 kbit/s, constant bitrate; any other size is
+// dropped). Here: the mic (with the browser's echo cancellation, noise suppression and gain
 // control) → an AudioWorklet that hands over the samples → 480-sample frames → WebCodecs
 // AudioEncoder → `[5][Opus packet]` binary messages on the stream's socket. `{"mic": true}` /
 // `{"mic": false}` turns the console's mic on and off. Nothing is stored.
@@ -15,7 +15,7 @@ export const MIC_KIND = 5;
 export const MIC_SAMPLE_RATE = 48000;
 export const MIC_CHANNELS = 2;
 export const MIC_FRAME_SAMPLES = 480;
-/** The only packet size the console path takes (chiaki `buf_size_per_unit`). */
+/** The only packet size the console path takes (the mic packet's unit size). */
 export const MIC_PACKET_BYTES = 40;
 
 export const MIC_ENCODER_CONFIG: AudioEncoderConfig = {
@@ -27,7 +27,7 @@ export const MIC_ENCODER_CONFIG: AudioEncoderConfig = {
   bitrateMode: "constant",
   opus: {
     frameDuration: (MIC_FRAME_SAMPLES * 1e6) / MIC_SAMPLE_RATE,
-    // chiaki: OPUS_APPLICATION_RESTRICTED_LOWDELAY. Not in every browser's dictionary; an
+    // Opus's restricted low-delay mode. Not in every browser's dictionary; an
     // unknown member is ignored.
     application: "lowdelay",
   } as OpusEncoderConfig,

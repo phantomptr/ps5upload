@@ -641,6 +641,29 @@ mod tests {
     }
 
     #[test]
+    fn kstuff_ng_entry_picks_the_elf_not_its_checksum() {
+        // EchoStretch/kstuff-ng v1.02 ships these two; the checksum is listed first here so the
+        // pick can't be an accident of order.
+        let e = row("kstuff-ng");
+        assert_eq!(
+            (e.repo_owner, e.repo_name, e.autoload_priority),
+            ("EchoStretch", "kstuff-ng", 0)
+        );
+        let r = release_with(
+            "v1.02",
+            vec![
+                asset("kstuff.elf.sha256", "https://example/sha", 77),
+                asset("kstuff.elf", "https://example/elf", 2_000_000),
+            ],
+        );
+        let (n, u, _) = pick_asset(&r, e.asset_name_hint);
+        assert_eq!(
+            (n.as_str(), u.as_str()),
+            ("kstuff.elf", "https://example/elf")
+        );
+    }
+
+    #[test]
     fn ps5debug_ng_entry_picks_the_versioned_release_elf() {
         let e = row("ps5debug-ng");
         assert_eq!(e.ports, &[744]);

@@ -5,6 +5,7 @@
 name = "ps5rtc"
 version = "0.0.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 publish = false
 
 [lib]
@@ -18,7 +19,7 @@ members = ["bench"]
 
 [dependencies]
 # The same versions the engine uses (engine/Cargo.lock), so a guest here and the engine agree.
-str0m = { version = "=0.25.0", default-features = false }
+str0m = { version = "=0.26.0", default-features = false }
 dimpl = { version = "=0.9.0", default-features = false, features = ["rust-crypto"] }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 aes = "0.9"

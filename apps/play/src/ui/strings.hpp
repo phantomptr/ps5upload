@@ -11,6 +11,8 @@ namespace play::ui
     X(tagline, "Play together with friends, from the couch.")                                                   \
     X(home_join, "Join a friend's game")                                                                        \
     X(home_join_sub, "Rooms, games on this network, invites and codes")                                         \
+    X(home_open_one, "1 public room open now")                                                                  \
+    X(home_open_many, "%d public rooms open now")                                                               \
     X(home_host, "Host from this PS5")                                                                          \
     X(home_host_sub, "Your room: who's asking, who's playing, your invite")                           \
     X(home_settings, "Settings")                                                                                \
@@ -245,6 +247,15 @@ namespace play::ui
     X(grp_shared, "Shared with you") \
     X(grp_nearby, "Nearby") \
     X(grp_public, "Public rooms") \
+    X(grp_private, "Private rooms") \
+    X(tab_public, "Public") \
+    X(tab_private, "Private") \
+    X(priv_games_one, "1 private game running now") \
+    X(priv_games, "%d private games running now") \
+    X(priv_players_one, "1 player") \
+    X(priv_players, "%d players") \
+    X(priv_note, "Private rooms need the host's code to join.") \
+    X(priv_none, "No private games right now.") \
     X(card_ask, "Ask to join") \
     X(card_join, "Join") \
     X(card_full, "Full") \
@@ -258,12 +269,39 @@ namespace play::ui
     X(card_locked, "Locked") \
     X(rooms_code, "Enter a code") \
     X(rooms_address, "Type an address") \
-    X(rooms_none, "No public rooms right now.") \
-    X(rooms_none_sub, "Got an invite? Enter its code at the bottom of this list.") \
-    X(rooms_nomatch, "No rooms match. Press △, then □ to clear the filters.") \
+    X(pub_none, "No public rooms right now. This list updates by itself.") \
+    X(card_private, "Private room") \
+    X(card_private_why, "Private room. Ask the host for the code.") \
+    X(card_open_min, "Open for %d min") \
+    X(card_open_h, "Open for %d h %d min") \
+    X(card_players, "%d/%d players") \
+    X(net_host, "Host's connection: %s") \
+    X(net_open, "Open") \
+    X(net_moderate, "Moderate") \
+    X(net_strict, "Strict") \
+    X(region_na_west, "North America West") \
+    X(region_na_east, "North America East") \
+    X(region_central_am, "Central America & Caribbean") \
+    X(region_south_am, "South America") \
+    X(region_eu_west, "Europe West") \
+    X(region_eu_east, "Europe East") \
+    X(region_middle_east, "Middle East") \
+    X(region_africa, "Africa") \
+    X(region_asia_south, "South Asia") \
+    X(region_asia_east, "East Asia") \
+    X(region_asia_se, "Southeast Asia") \
+    X(region_oceania, "Oceania") \
+    X(flt_open, "Works with my connection") \
+    X(vis_locked_sub, "In the rooms list: a locked card with the game and players, no name, no way in.") \
+    X(pub_nomatch, "No rooms match your filters. Press △ to change them.") \
     X(rooms_unreachable, "Can't reach the rooms list. Check your internet. ✕ on this line tries again.") \
     X(rooms_off, "Your rooms service has no public rooms.") \
     X(rooms_loading, "Getting the rooms…") \
+    X(srv_checking, "Rooms server: checking…") \
+    X(srv_online, "Rooms server: online") \
+    X(srv_online_ms, "Rooms server: online · %d ms") \
+    X(srv_unreachable, "Rooms server unreachable") \
+    X(srv_update, "Update PS5Upload Play to use rooms") \
     X(rooms_more, "More rooms") \
     X(friends_none, "None of the people you've played with has a room open.") \
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \
@@ -306,7 +344,9 @@ namespace play::ui
     X(flt_space, "Has space") \
     X(flt_nopw, "No password") \
     X(flt_myver, "Works with my version") \
-    X(flt_near, "Near me") \
+    X(flt_close, "Close to you (about 70 ms or less)") \
+    X(flt_close_sub, "Estimated from your region, not measured. A ping this PS5 measured counts first.") \
+    X(flt_on, "Filters on (%d)") \
     X(flt_lang, "Language") \
     X(flt_any, "Any") \
     X(flt_game, "Game") \

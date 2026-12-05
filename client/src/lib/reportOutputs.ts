@@ -78,17 +78,21 @@ export function reportTitle(f: ReportForm): string {
 
 /**
  * The issue form the link opens. GitHub fills a field only when the query key is the field's
- * exact id, and a dropdown only when the value is one of its options word for word:
- * reportOutputs.test.ts checks both against the template, so the two can't drift apart (#1053).
+ * exact id, and never fills a dropdown from a link, so the form's choice fields are text fields
+ * listing their answers. issueTemplateSync.test.ts checks every key and answer against the
+ * template, so the two can't drift apart (#1053).
  */
 export const ISSUE_TEMPLATE = "bug_report.yml";
 
-/** The form's "Where in the app?" option for each answer that has one. */
-const AREA_OPTION: Partial<Record<Doing, string>> = {
+/** The form's "Where in the app?" answer for each choice in the app (the title says which). */
+const AREA_OPTION: Record<Doing, string> = {
   connecting: "Connecting to the PS5 / the helper payload",
+  uploading: "Something else",
+  installing: "Something else",
   browsing: "Files (browse, copy, move, delete, mount)",
   launching: "Games library / launching / stopping games",
   payloads: "Payloads (send, autoload, updates, Payload Manager)",
+  other: "Something else",
 };
 
 /** Platform names older versions saved in a draft, and the form's option for each. */
@@ -166,7 +170,7 @@ interface IssueFields {
 function issueFormFields(f: ReportForm, x: IssueFields): Record<string, string> {
   const model = issueModel(f.model);
   const fields: Record<string, string> = {
-    area: AREA_OPTION[f.doing] ?? "",
+    area: AREA_OPTION[f.doing],
     "what-happened": x.what,
     repro: x.repro,
     frequency: f.frequency ? FREQUENCY_LABEL[f.frequency] : "",

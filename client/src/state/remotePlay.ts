@@ -21,7 +21,7 @@ import {
   type StreamStats,
   type PasscodeAsk,
 } from "../lib/remotePlayStream";
-import { gamepadsOf } from "../lib/nativePad";
+import { backgroundPadsAvailable, dedupeAppPads, gamepadsOf, padsLive } from "../lib/nativePad";
 import { deadzonesFor, padKind, profileFor } from "../lib/padProfiles";
 import { describePads, padActive, padFromMessage, type PadInput } from "../lib/padFrom";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
@@ -30,7 +30,7 @@ import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
 import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
-import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen } from "../lib/dualSense";
+import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
@@ -104,6 +104,10 @@ export interface RpPrefs {
   /** Create + Options held together send PS (for a controller whose own home button the system
    *  takes). Off: games may use the two together. */
   psCombo: boolean;
+  /** The controller keeps driving the console while another app is in front (#1078), in the
+   *  desktop apps that read controllers themselves (lib/nativePad.ts backgroundPadsAvailable).
+   *  The keyboard and mouse still need the app in front. */
+  padInBackground: boolean;
   /** While the PS5 has the keyboard and mouse, a small "⌃ ⌥ to release" over the picture. */
   kbmChip: boolean;
   /** Holding Esc gives the keyboard and mouse back too (besides the release shortcut). */
@@ -120,6 +124,11 @@ export interface RpPrefs {
   /** Android app: leaving the app while playing keeps the picture floating over other apps
    *  (Android's picture in picture, lib/androidPip.ts). */
   systemPip: boolean;
+  /** Desktop app: the picture-in-picture window stays on top of other windows (lib/pipOnTop.ts). */
+  pipOnTop: boolean;
+  /** Desktop app: resizing the picture-in-picture window keeps the picture's shape, no black
+   *  bars (lib/pipShape.ts). */
+  pipKeepShape: boolean;
   /** What a new session starts with: the picture, sound and controller on this device, or none
    *  of them (Go live and Play Together keep getting the stream; #670, #649). */
   pictureHere: boolean;
@@ -152,6 +161,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   bitrateKbps: 0,
   buttonMap: DEFAULT_BUTTON_MAP,
   psCombo: false,
+  padInBackground: false,
   kbmChip: true,
   escHoldRelease: true,
   touchMode: "controller",
@@ -159,6 +169,8 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   touchpadSpeed: 1.5,
   miniPlayer: true,
   systemPip: true,
+  pipOnTop: true,
+  pipKeepShape: true,
   pictureHere: true,
 };
 
@@ -242,6 +254,9 @@ export function loadRpPrefs(): RpPrefs {
       picture: readPicture(p.picture),
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,
+      padInBackground: p.padInBackground === true,
+      pipOnTop: p.pipOnTop !== false,
+      pipKeepShape: p.pipKeepShape !== false,
     };
   } catch {
     return DEFAULT_RP_PREFS;
@@ -254,6 +269,10 @@ export interface RpTarget {
   name: string;
   registKey: string;
   rpKey: string;
+  /** The PS5 user this pairing is for, when known (#1041): its PSN account id (base64), for the
+   *  engine to compare with the user in front on the PS5, and its name, for the end message. */
+  accountId?: string;
+  userName?: string;
 }
 
 /** The capture device's sound plays in place of Remote Play's (state/capturePicture.ts). */
@@ -330,17 +349,37 @@ import { rpInput } from "./rpInput";
  *  pad seen by two windows counts once (padFromGamepads takes the strongest). */
 export function rpGamepads(): Array<Gamepad | null> {
   const out: Array<Gamepad | null> = [];
+  const pip = useRemotePlayStore.getState().pipWindow;
+  const opts = { background: padsInBackground(), focused: appFocused() };
   const add = (w: Window | null | undefined) => {
     try {
       if (!w || w.closed || w.document.visibilityState !== "visible") return;
-      out.push(...gamepadsOf(w.navigator));
+      out.push(...gamepadsOf(w.navigator, opts));
     } catch {
       // A window being torn down.
     }
   };
   if (typeof window !== "undefined") add(window);
-  add(useRemotePlayStore.getState().pipWindow);
-  return out;
+  add(pip);
+  return dedupeAppPads(out);
+}
+
+/** Settings › Controls › "Controller keeps playing when PS5Upload is not in front" is on, where
+ *  it can work (#1078). */
+function padsInBackground(): boolean {
+  return useRemotePlayStore.getState().prefs.padInBackground && backgroundPadsAvailable();
+}
+
+/** A window of the app (its own or its picture-in-picture one) has the focus. */
+function appFocused(): boolean {
+  const has = (w: Window | null | undefined) => {
+    try {
+      return !!w && !w.closed && w.document.hasFocus();
+    } catch {
+      return false;
+    }
+  };
+  return typeof window !== "undefined" && (has(window) || has(useRemotePlayStore.getState().pipWindow));
 }
 
 /** A controller is connected, and neither it nor anything the browser sees has motors to run. */
@@ -365,9 +404,16 @@ function readPad(): PadState {
   // another screen or another app. A picture-in-picture window is the stream on show whatever
   // has the focus: there the controller plays it while you use another app, where the system
   // gives a background window controller input at all (Chromium does; WebKit gives it only to
-  // the window in front).
+  // the window in front). Settings can keep it playing while another app is in front, where the
+  // app reads the controller itself (#1078): rpGamepads then reads only that.
   const pip = !!s.pipWindow && !s.pipWindow.closed;
-  const live = !rpInput.mapping && (pip || (s.onScreen && typeof document !== "undefined" && document.hasFocus()));
+  const live = padsLive({
+    mapping: rpInput.mapping,
+    pip,
+    onScreen: s.onScreen,
+    focused: typeof document !== "undefined" && document.hasFocus(),
+    background: padsInBackground(),
+  });
   const read = live ? padFromGamepads(rpGamepads(), profileFor, deadzonesFor) : IDLE_PAD;
   // A DualSense's touchpad, which the Gamepad API never gives (lib/padTouchpad.ts): the same
   // rule as its buttons, and the click is the touchpad button whatever the browser reports.
@@ -473,14 +519,23 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     const dualSense = ds
       ? new DualSenseEffects(ds, (strong, weak) => get().stream?.vibrate(strong, weak))
       : undefined;
+    // Without DualSense mode the desktop app still writes the console's rumble to a DualSense it
+    // has open (#1009): one found only after the start (the session began with none, so the PS5
+    // was told the controller is a plain one) vibrates without a stop and a new start.
+    const padRumble = !dualSense && dualSenseCapable() ? new PadRumble() : undefined;
+    // The console's light-bar colour goes to a DualSense the app has open in every desktop
+    // stream (#1013); the pad gets its own light back with the reset `dualSense.stop()` or
+    // `padRumble.stop()` sends at the end.
+    const padLight = dualSenseCapable() ? new PadLight() : undefined;
     // A page joining a running session takes what the session has (the engine says).
     const pictureHere = opts?.attach ? undefined : (quality?.pictureHere ?? prefs.pictureHere);
     // A page joining a running session asks for nothing: the session has its bitrate.
     const askedKbps = opts?.attach ? 0 : (quality?.bitrateKbps ?? prefs.bitrateKbps) || 0;
     let played = false;
     // A DualSense that shows up after a start without DualSense mode: the console was told the
-    // controller is a plain one when the session began and cannot be told otherwise now, so the
-    // player is told, once, that its effects need a new start.
+    // controller is a plain one when the session began and cannot be told otherwise now. Its
+    // rumble goes to it from now on (`padRumble`); the player is told, once, that its trigger
+    // effects and haptics need a new start.
     let stopSeen: (() => void) | null = null;
     let seenEnded = false;
     if (wantsDs && !ds) {
@@ -488,7 +543,10 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       void onDualSenseSeen(() => {
         if (told || get().stream !== stream || stream.currentPhase === "ended") return;
         told = true;
-        log.info("remote-play", "controller effects: a DualSense appeared after the start; they need a stop and a new start");
+        log.info(
+          "remote-play",
+          "controller effects: a DualSense appeared after the start; rumble is written to it now, triggers and haptics need a stop and a new start",
+        );
         pushNotification(
           "info",
           trStatic(
@@ -509,6 +567,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       host: t.host,
       registKey: t.registKey,
       rpKey: t.rpKey,
+      accountId: t.accountId,
       width,
       height,
       fps: light ? CAPTURE_LIGHT.fps : prefs.fps,
@@ -519,6 +578,8 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       fit: prefs.fit,
       mic: prefs.mic,
       dualSense,
+      padRumble,
+      padLight,
       replayS: prefs.replayS,
       picture: prefs.picture,
       decoding: prefs.decoding,
@@ -580,6 +641,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
           stopSeen?.();
           stopSeen = null;
           dualSense?.stop();
+          padRumble?.stop();
           rpInput.held.clear();
           set({ stream: null, light: null, keyboard: null, passcode: null, sessionQuality: null });
         }

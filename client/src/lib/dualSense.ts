@@ -7,11 +7,14 @@
 // passes them on to the app, which writes the triggers to the pad over HID
 // (commands/pad_dualsense.rs) and plays the haptics on its USB audio device
 // (commands/pad_haptics.rs). Where the haptics cannot be played there (Bluetooth, or a Mac
-// whose DualSense audio is still set to stereo), they are turned into rumble as chiaki-ng
-// does, so the pad still vibrates. Games may still send plain rumble in this mode (#1009): the
+// whose DualSense audio is still set to stereo), they are turned into rumble
+// instead, so the pad still vibrates. Games may still send plain rumble in this mode (#1009): the
 // app writes it to the pad over HID too (`rumble`), since the page's own vibration cannot reach a
-// pad the app holds open. Browsers and the phone apps never start DualSense mode: nothing
-// changes for them.
+// pad the app holds open. A stream started without DualSense mode does the same (`PadRumble`),
+// so a DualSense found only after the start still vibrates; its triggers and haptics need a new
+// start. The console's light-bar colour goes to the pad over HID in every desktop stream
+// (`PadLight`, #1013). Browsers and the phone apps never start DualSense mode: nothing changes
+// for them.
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -116,6 +119,11 @@ export interface NativePadStats {
   rumble_refused: number;
   rumble_written: number;
   rumble_write_errors: number;
+  /** Light-bar colours handed to the app, output reports written with light-bar bytes, and such
+   *  writes that failed (#1013). */
+  light_set: number;
+  light_written: number;
+  light_write_errors: number;
 }
 
 /** The readers' counts for the stream now playing or just ended; null outside the desktop app. */
@@ -152,13 +160,12 @@ export interface DualSenseSink {
   rumble?(strong: number, weak: number): Promise<boolean>;
 }
 
-/** Haptics this quiet are not rumble (chiaki HAPTIC_RUMBLE_MIN_STRENGTH). */
+/** Haptics this quiet are not rumble. */
 const RUMBLE_MIN = 100;
-/** Haptics frames averaged into one rumble level (chiaki RUMBLE_HAPTICS_PACKETS_PER_RUMBLE). */
+/** Haptics frames averaged into one rumble level. */
 const FRAMES_PER_RUMBLE = 3;
 
-/** Haptics as rumble, for a pad that cannot play them (chiaki-ng `PushHapticsFrame` without a
- *  haptics device, at its Normal setting): each frame's mean loudness, the louder side, then
+/** Haptics as rumble, for a pad that cannot play them (normal strength): each frame's mean loudness, the louder side, then
  *  averaged over three frames. `push` returns a rumble level (0-255) every third frame,
  *  otherwise null; a zero is returned once after rumbling, to stop it. */
 export class HapticsRumble {
@@ -179,7 +186,7 @@ export class HapticsRumble {
       l = Math.floor(l / count);
       r = Math.floor(r / count);
       let strength = Math.max(l > RUMBLE_MIN ? l : 0, r > RUMBLE_MIN ? r : 0);
-      // chiaki's floor for pads that drop the low bits.
+      // A floor for pads that drop the low bits.
       if (strength > 0 && strength < 512) strength = 512;
       this.sum += Math.min(strength, 0xffff);
     }
@@ -194,14 +201,114 @@ export class HapticsRumble {
   }
 }
 
-/** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
- *  stream's own rumble path, which honours Settings › Controller vibration). */
 /** How often a held rumble level is renewed: well inside the app's 5 s hold. */
 const RUMBLE_RENEW_MS = 1000;
 
+/**
+ * The console's rumble, written to a DualSense by the app over HID (#1009). A DualSense-mode
+ * stream has one inside its [`DualSenseEffects`]; every other stream in the desktop app has one
+ * of its own, so a DualSense the app's reader opens after the start (plugged in, switched on or
+ * woken late) still vibrates without a new start: the browser's own vibration cannot reach a pad
+ * the app holds open, and the Windows web view never vibrates one. With no DualSense open the
+ * app answers false and the page plays the level another way; the next level goes to a pad that
+ * has shown up since. Nothing is latched for the session.
+ */
+export class PadRumble {
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  /** True: a DualSense open in the app took the level; false: play it another way. */
+  async rumble(strong: number, weak: number): Promise<boolean> {
+    // Not logged: many a second.
+    const level = (v: number) => Math.max(0, Math.min(255, Math.round(v) || 0));
+    const [s, w] = [level(strong), level(weak)];
+    this.keep(s, w);
+    return this.send(s, w);
+  }
+
+  private async send(strong: number, weak: number): Promise<boolean> {
+    try {
+      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong, weak })) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A game can hold one rumble level for many seconds without sending it again, while the app
+   *  stops a level nothing renewed for RUMBLE_HOLD (5 s) so a page that died mid-rumble cannot
+   *  leave the motors running. While a level is on, the live page renews it every second. */
+  private keep(strong: number, weak: number): void {
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.timer = undefined;
+    if (strong === 0 && weak === 0) return;
+    this.timer = setInterval(() => void this.send(strong, weak), RUMBLE_RENEW_MS);
+  }
+
+  /** The stream ended: no more renewals, and the app lets the pad go (motors stopped, triggers
+   *  free, its own light back). */
+  stop(): void {
+    this.keep(0, 0);
+    void invoke("pad_dualsense_reset").catch(() => {});
+  }
+}
+
+/** A colour the app already has is handed over again this often, so one it lost (its reader
+ *  stopped and started again mid-stream) comes back; the app writes only a change to the pad. */
+const LIGHT_REPEAT_MS = 1000;
+
+/**
+ * The console's light-bar colour, written to a DualSense by the app over HID (#1013), in every
+ * desktop stream: DualSense mode or not, so a pad opened after the start lights up too. The
+ * console sends the colour many times a second, mostly the same one; only a change (and the same
+ * colour once a second) is handed to the app, which coalesces the writes and gives the pad its
+ * own light back when the stream ends (`pad_dualsense_reset`, sent by [`PadRumble.stop`]).
+ * Browsers have no way to set a controller's light (the Gamepad API has none), so elsewhere
+ * nothing is written.
+ *
+ * #1009: black before any colour is "no colour set", not "light off": a console that never sets
+ * one sends 0,0,0 the whole stream, and writing that put the light bar out. The pad keeps its own
+ * light until the console names a colour; black after one is written (a game turning it off).
+ */
+export class PadLight {
+  private last = "";
+  private at = 0;
+  private playerIndex: number | null = null;
+
+  constructor(private now: () => number = () => Date.now()) {}
+
+  /** True: the colour was handed to the app (it changed, or a repeat was due). */
+  light(rgb: readonly number[]): boolean {
+    const [r, g, b] = [0, 1, 2].map((i) => Math.max(0, Math.min(255, Math.round(Number(rgb[i])) || 0)));
+    const key = `${r},${g},${b}`;
+    if (key === "0,0,0" && this.last === "") return false;
+    const t = this.now();
+    if (key === this.last && t - this.at < LIGHT_REPEAT_MS) return false;
+    this.last = key;
+    this.at = t;
+    // Not logged: many a second.
+    void rawInvoke("pad_dualsense_light", { r, g, b }).catch(() => {});
+    // The player number rides along, so an app reader that started again has it back too.
+    if (this.playerIndex !== null) this.sendPlayer(this.playerIndex);
+    return true;
+  }
+
+  /** The console's player number for this pad (from 0; the engine sends it when it changes): a
+   *  DualSense shows it on its player lights. */
+  player(index: number): void {
+    if (!Number.isInteger(index) || index < 0 || index > 255) return;
+    this.playerIndex = index;
+    this.sendPlayer(index);
+  }
+
+  private sendPlayer(index: number): void {
+    void rawInvoke("pad_dualsense_player", { index }).catch(() => {});
+  }
+}
+
+/** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
+ *  stream's own rumble path, which honours Settings › Controller vibration). */
 export class DualSenseEffects implements DualSenseSink {
   private native: boolean;
-  private rumbleTimer: ReturnType<typeof setInterval> | undefined;
+  private pad = new PadRumble();
   private fallback = new HapticsRumble();
   private hapticsOff = false;
 
@@ -237,36 +344,13 @@ export class DualSenseEffects implements DualSenseSink {
     if (level !== null) this.vibrate(level, level);
   }
 
-  async rumble(strong: number, weak: number): Promise<boolean> {
-    // Not logged: many a second. The page's own vibration cannot reach a pad the app has open.
-    const level = (v: number) => Math.max(0, Math.min(255, Math.round(v) || 0));
-    const [s, w] = [level(strong), level(weak)];
-    this.keepRumble(s, w);
-    return this.sendRumble(s, w);
+  rumble(strong: number, weak: number): Promise<boolean> {
+    return this.pad.rumble(strong, weak);
   }
 
-  private async sendRumble(strong: number, weak: number): Promise<boolean> {
-    try {
-      return (await rawInvoke<boolean>("pad_dualsense_rumble", { strong, weak })) === true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** A game can hold one rumble level for many seconds without sending it again, while the app
-   *  stops a level nothing renewed for RUMBLE_HOLD (5 s) so a page that died mid-rumble cannot
-   *  leave the motors running. While a level is on, the live page renews it every second. */
-  private keepRumble(strong: number, weak: number): void {
-    if (this.rumbleTimer !== undefined) clearInterval(this.rumbleTimer);
-    this.rumbleTimer = undefined;
-    if (strong === 0 && weak === 0) return;
-    this.rumbleTimer = setInterval(() => void this.sendRumble(strong, weak), RUMBLE_RENEW_MS);
-  }
-
-  /** The stream ended: triggers off, the pad's audio closed. */
+  /** The stream ended: rumble and triggers off, the pad's audio closed. */
   stop(): void {
-    this.keepRumble(0, 0);
-    void invoke("pad_dualsense_reset").catch(() => {});
+    this.pad.stop();
     void invoke("pad_haptics_set", { on: false }).catch(() => {});
   }
 }

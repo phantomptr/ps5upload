@@ -404,6 +404,9 @@ enum WaitingFor {
     OtherWork,
     /// A task running on the console itself (Minion's copies, a PC's on a share).
     ConsoleTask,
+    /// Another surface installs on the console (Minion, another app or engine): the install
+    /// slot's lease (payload/include/leases.h). Only an install item waits on it.
+    Install,
     /// The console's helper does not answer.
     Console,
     /// A short pause between items.
@@ -724,7 +727,7 @@ impl QueueState {
         let path = if cfg!(test) {
             None
         } else {
-            crate::remote::store::data_dir().map(|dir| dir.join(FILE))
+            ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE))
         };
         let probe: Probe = Arc::new(|addr| Box::pin(helper_answers(addr)));
         Self::build(path, probe, Timing::default())
@@ -921,6 +924,22 @@ impl QueueState {
         }
         if self.a_task_runs_on(console).await {
             return Step::Wait(Some(WaitingFor::ConsoleTask));
+        }
+        let head_installs = {
+            let book = self.book();
+            book.find(&head)
+                .is_some_and(|at| book.items[at].kind == ItemKind::Install)
+        };
+        if head_installs {
+            let c = console.to_string();
+            let held =
+                tokio::task::spawn_blocking(move || crate::console_sync_api::install_holder(&c))
+                    .await
+                    .ok()
+                    .flatten();
+            if held.is_some() {
+                return Step::Wait(Some(WaitingFor::Install));
+            }
         }
         let mut book = self.book();
         // The probe took a moment: the line or the holds may have changed.

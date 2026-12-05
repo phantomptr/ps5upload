@@ -542,20 +542,22 @@ pub fn shared_parts(unpacked: &Path, title_id: &str) -> Result<Vec<Part>, String
                 }
                 let src = dir.join(&name);
                 let _ = std::fs::remove_dir_all(src.join(SYS_DIR));
-                let any = std::fs::read_dir(&src)
-                    .map(|mut d| d.next().is_some())
-                    .unwrap_or(false);
-                if !any {
-                    return Err(format!(
-                        "the shared save's {} has no files",
-                        part_label(&name)
-                    ));
-                }
+                // A part the manifest names may hold nothing but its sce_sys (some games keep an
+                // image that is empty until later): it is shared as an empty folder, or none at
+                // all (a zip keeps no empty folder), and goes across as that, an empty image.
+                std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", part_label(&name)))?;
                 parts.push(Part {
                     name: Some(name),
                     src,
                     old: false,
                 });
+            }
+            // Every part empty is a save that was not read, not one to empty a save with.
+            let any = parts
+                .iter()
+                .any(|p| std::fs::read_dir(&p.src).is_ok_and(|mut d| d.next().is_some()));
+            if !any {
+                return Err("the shared save has no files".into());
             }
             Ok(parts)
         }
@@ -1482,6 +1484,10 @@ impl Console for Live<'_> {
                 json!({ "addr": host, "path": format!("{mount}/{name}") }),
             )?;
         }
+        // An empty part (nothing but its sce_sys on the other side): emptied is all it takes.
+        if std::fs::read_dir(src).is_ok_and(|mut d| d.next().is_none()) {
+            return Ok(());
+        }
         local::upload_kept(host, src, mount)
     }
     fn close_once(&self) -> Result<Closed, String> {
@@ -1817,8 +1823,8 @@ pub fn use_shared_file(q: &UseSharedQuery, incoming: &Path) -> Result<Vec<String
     // is still checked, and the save there now is kept first.
     if local::noted_backup(incoming) {
         let title_id = title_of_folder(folder.trim_end_matches('/'))?;
-        let beside =
-            crate::remote::store::data_dir().map(|d| d.join("save-backups").join("before-restore"));
+        let beside = ps5upload_core::state_dir::state_dir()
+            .map(|d| d.join("save-backups").join("before-restore"));
         local::restore_zip_any_user(
             &host,
             &title_id,
@@ -3019,6 +3025,32 @@ mod tests {
             ..Fake::both(&[MAIN])
         };
         assert!(copy_to_user(&c, &body(A, B)).is_ok());
+    }
+
+    /// A part with nothing but its sce_sys next to one with files (Minecraft keeps one): the
+    /// copy goes through, that part going across as an empty image. It used to refuse the whole
+    /// copy ("the shared save's ... has no files").
+    #[test]
+    fn an_empty_part_next_to_one_with_files_goes_across_empty() {
+        let manifest = json!({"kind": SHARE_KIND, "title_id": T, "images": [MAIN, STAR]});
+        let m = manifest.to_string();
+        // With sce_sys only, and with no folder at all (a zip keeps no empty folder).
+        let star_sys = format!("{STAR}/{SYS_DIR}/param.sfo");
+        let main_dat = format!("{MAIN}/GAME.DAT");
+        for zip in [
+            zip_of(&[
+                (&main_dat, b"x"),
+                (&star_sys, b"x"),
+                (SHARE_MANIFEST, m.as_bytes()),
+            ]),
+            zip_of(&[(&main_dat, b"x"), (SHARE_MANIFEST, m.as_bytes())]),
+        ] {
+            let c = Fake::both(&[MAIN, STAR]);
+            let parts = import(&c, &folder(B), B, &zip, None, None).unwrap();
+            assert_eq!(parts, vec![MAIN.to_string(), STAR.to_string()]);
+            assert_eq!(c.replaced.borrow()[MAIN], b"x".to_vec());
+            assert_eq!(c.replaced.borrow()[STAR], Vec::<u8>::new());
+        }
     }
 
     /// A file shared before 10.6.0 (one image, files at the top) still loads.

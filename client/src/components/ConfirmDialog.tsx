@@ -50,6 +50,8 @@ export interface ConfirmOptions {
   /** A choice to make before confirming (radio buttons), the first one picked to start with.
    *  Asked with `choose`, which resolves to the picked `value`, or null on Cancel. */
   choices?: ConfirmChoice[];
+  /** The choice picked to start with, when not the first (a setting's current value). */
+  initialChoice?: string;
 }
 
 export interface ConfirmChoice {
@@ -66,6 +68,11 @@ interface PendingState extends ConfirmOptions {
 /** Which button a confirm opens on. The affirmative one, so Enter confirms without a Tab, except
  *  for a destructive action: there an Enter still held from the press that opened the dialog
  *  (or pressed by habit) must cancel, not delete. */
+/** The choice a `choose` dialog opens on: `initial` when it is one of them, else the first. */
+export function startingChoice(choices: ConfirmChoice[], initial?: string): string {
+  return (choices.find((c) => c.value === initial) ?? choices[0])?.value ?? "";
+}
+
 export function confirmInitialFocus(destructive: boolean | undefined): "confirm" | "cancel" {
   return destructive ? "cancel" : "confirm";
 }
@@ -113,7 +120,7 @@ export function useConfirm(): {
 
   const choose = (opts: ConfirmOptions & { choices: ConfirmChoice[] }) =>
     new Promise<string | null>((resolve) => {
-      pick(opts.choices[0]?.value ?? "");
+      pick(startingChoice(opts.choices, opts.initialChoice));
       void confirm(opts).then((ok) => resolve(ok ? pickedRef.current : null));
     });
 

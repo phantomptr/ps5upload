@@ -78,6 +78,7 @@ describe("matching a hand-stored copy to the catalogue by name", () => {
     { id: "shadowmountplus", file_name: "shadowmountplus.elf" },
     { id: "kstuff-echostretch", file_name: "kstuff.elf" },
     { id: "kstuff-lite-drakmor", file_name: "kstuff.elf" },
+    { id: "kstuff-ng", file_name: "kstuff.elf" },
     { id: "ftpsrv", file_name: "ftpsrv.elf" },
     { id: "payload-manager", file_name: "pldmgr.elf" },
     { id: "custom-1", file_name: "", is_custom: true },
@@ -93,7 +94,7 @@ describe("matching a hand-stored copy to the catalogue by name", () => {
   it("finds the catalogue payload when it was never downloaded here, only when certain", () => {
     expect(catalogueMatch(at("shadowmountplus_v1.2.elf"), [], catalog)).toBe("shadowmountplus");
     expect(catalogueMatch(at("ftpsrv-ps5.elf"), [], catalog)).toBe("ftpsrv");
-    // Two catalogue payloads share kstuff.elf: neither is guessed.
+    // Three catalogue payloads share kstuff.elf: none is guessed.
     expect(catalogueMatch(at("kstuff.elf"), [], catalog)).toBeNull();
     expect(catalogueMatch(at("pldmgr_v0.6.3.elf"), [], catalog)).toBeNull();
     expect(catalogueMatch(at("mything.elf"), [], catalog)).toBeNull();
@@ -101,5 +102,8 @@ describe("matching a hand-stored copy to the catalogue by name", () => {
     expect(
       catalogueMatch(at("kstuff.elf"), [{ payload_id: "kstuff-echostretch", path: "/c/kstuff.elf" }], catalog),
     ).toBe("kstuff-echostretch");
+    expect(catalogueMatch(at("kstuff.elf"), [{ payload_id: "kstuff-ng", path: "/c/kstuff.elf" }], catalog)).toBe(
+      "kstuff-ng",
+    );
   });
 });

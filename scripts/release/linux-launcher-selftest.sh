@@ -68,6 +68,18 @@ check "AppImage self-extracts (no libfuse2 needed)" "1" "$(field "$out" EXTRACT)
 out="$(WEBKIT_DISABLE_DMABUF_RENDERER=0 run_launcher)"
 check "explicit DMABUF=0 is respected" "0" "$(field "$out" DMABUF)"
 
+# --- Faster video saved on (#996): the app decides, so nothing is set -----
+cfg="$(mktemp -d)"
+mkdir -p "$cfg/com.phantomptr.ps5upload"
+out="$(XDG_CONFIG_HOME="$cfg" run_launcher)"
+check "no Faster video file: DMABUF still disabled" "1" "$(field "$out" DMABUF)"
+: > "$cfg/com.phantomptr.ps5upload/gpu-renderer"
+out="$(XDG_CONFIG_HOME="$cfg" run_launcher)"
+check "Faster video saved on leaves DMABUF to the app" "" "$(field "$out" DMABUF)"
+out="$(XDG_CONFIG_HOME="$cfg" WEBKIT_DISABLE_DMABUF_RENDERER=1 run_launcher)"
+check "an explicit DMABUF=1 still wins over Faster video" "1" "$(field "$out" DMABUF)"
+rm -rf "$cfg"
+
 out="$(LD_PRELOAD=/tmp/mine.so run_launcher)"
 check "an existing LD_PRELOAD is never clobbered" "/tmp/mine.so" \
     "$(field "$out" LD_PRELOAD)"

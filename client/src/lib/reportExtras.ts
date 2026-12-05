@@ -127,7 +127,11 @@ export async function collectSystem(native: () => Promise<NativeInfo> = () => in
 /** What the Linux app decodes video with (#996): this launch's graphics switches and GStreamer's
  *  decoders, the libva the VA plugin loaded, and whether the graphics card's decoder wins. */
 export interface LinuxVideo {
+  /** This launch's switches, with `gpuRenderer` (Faster video used) and `dmabufOff` (whether the
+   *  DMA-BUF renderer really was off). */
   launch: LaunchGraphics | null;
+  /** Faster video is saved on (from the next launch, #996). */
+  gpu_renderer_saved: boolean | null;
   gstreamer: GstProbe | null;
 }
 
@@ -148,11 +152,15 @@ const LINUX_VIDEO_MS = 4_000;
 
 async function collectLinuxVideo(): Promise<LinuxVideo | null> {
   if (!linuxGraphicsPossible()) return null;
-  const [launch, gstreamer] = await Promise.all([
-    linuxGraphicsGet().then((g) => g.launch).catch(() => null),
+  const [status, gstreamer] = await Promise.all([
+    linuxGraphicsGet().catch(() => null),
     linuxVideoProbe(),
   ]);
-  return { launch, gstreamer };
+  return {
+    launch: status?.launch ?? null,
+    gpu_renderer_saved: status ? !!status.gpuRendererSaved : null,
+    gstreamer,
+  };
 }
 
 export function collectRpClientSessions(): RpClientSession[] {

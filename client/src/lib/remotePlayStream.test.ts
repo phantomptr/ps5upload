@@ -1,8 +1,12 @@
 import { NO_PICTURE_TRIES, noPictureStep } from "./rpCodec";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  audioLogText,
   avcCodecString,
   BacklogGate,
+  DrawCost,
+  drawLogText,
+  NewestFrame,
   canDecodeAvc,
   MSE_PROBLEM_LOG_GAP_MS,
   rateLimitedLine,
@@ -106,6 +110,44 @@ describe("page diagnostics (#996)", () => {
     expect(h.check(BacklogGate.HARD_CAP + 1, 2, 0)).toBe(true);
     // The steadier setting has its own limit: 4 waiting is not over 4.
     expect(new BacklogGate().check(4, 4, 0)).toBe(false);
+  });
+  it("NewestFrame: only the newest waits to be drawn, the older ones are closed undrawn (#996)", () => {
+    const closed: number[] = [];
+    const f = (id: number) => ({ id, close: () => closed.push(id) });
+    const n = new NewestFrame<ReturnType<typeof f>>();
+    expect(n.take()).toBeNull();
+    // The first one arranges a draw; a burst after a held-up page only replaces it.
+    expect(n.put(f(1))).toBe(true);
+    expect(n.put(f(2))).toBe(false);
+    expect(n.put(f(3))).toBe(false);
+    expect(closed).toEqual([1, 2]);
+    expect(n.superseded).toBe(2);
+    // The draw takes the newest, which is then the drawer's to close.
+    expect(n.take()?.id).toBe(3);
+    expect(n.take()).toBeNull();
+    expect(closed).toEqual([1, 2]);
+    // The next frame arranges a draw again; a reset closes what waits.
+    expect(n.put(f(4))).toBe(true);
+    n.drop();
+    expect(closed).toEqual([1, 2, 4]);
+    expect(n.take()).toBeNull();
+    expect(n.superseded).toBe(2);
+  });
+  it("DrawCost: median and 95th of the last draws, for the report (#996)", () => {
+    const c = new DrawCost();
+    expect(c.summary()).toBeNull();
+    for (let i = 1; i <= 100; i++) c.add(i);
+    c.add(Number.NaN);
+    expect(c.summary()).toEqual({ p50: 50, p95: 95 });
+    // Only the last KEEP count.
+    for (let i = 0; i < DrawCost.KEEP; i++) c.add(2);
+    expect(c.summary()).toEqual({ p50: 2, p95: 2 });
+    c.clear();
+    expect(c.summary()).toBeNull();
+    expect(drawLogText({ p50: 9.04, p95: 21 }, 12)).toBe(
+      "drawing a frame 9.0/21.0 ms (median/95th), 12 frames replaced by a newer one before drawing",
+    );
+    expect(drawLogText(null, null)).toBe("drawing a frame ?");
   });
   it("names a short copy's rows", () => {
     expect(writtenRowsText({ luma: 1013, chroma: 506, lumaRows: 1080, chromaRows: 540 })).toBe(
@@ -305,5 +347,16 @@ describe("the media player's problem log (#720)", () => {
     expect(line("media player: decode")).toBe("media player: decode (5000 more since the last)");
     t += MSE_PROBLEM_LOG_GAP_MS;
     expect(line("media player: decode")).toBe("media player: decode");
+  });
+});
+
+describe("audioLogText", () => {
+  const h = { path: "worker" as const, avgMs: 120, minMs: 3, corrMs: 0, concealed: 0, trimmedMs: 0 };
+  it("says when the buffer was raised for sound that came in bursts (#1095)", () => {
+    expect(audioLogText({ ...h, targetNowMs: 160 }, 7, 40)).toContain("(target 40, raised to 160 as the sound came in bursts)");
+  });
+  it("says only the target when it stayed at the size set", () => {
+    expect(audioLogText({ ...h, targetNowMs: 40 }, 0, 40)).toContain("(target 40)");
+    expect(audioLogText(h, 0, 60)).toContain("(target 60)");
   });
 });

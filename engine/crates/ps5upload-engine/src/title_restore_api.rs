@@ -815,6 +815,8 @@ async fn run_one(
         package_app_ver: None,
         category: None,
         options: InstallOptions::default(),
+        mode: None,
+        lease_client: None,
     };
     install::run_reserved(state.clone(), job.clone(), req).await;
     let st = state.jobs.get(&job);
@@ -1197,20 +1199,42 @@ mod tests {
         assert_eq!(install_summary(None), "install job unknown");
     }
 
-    /// Two starts or finishes at once on one console: only one gets the console, the other is
-    /// refused without touching the first one's run; a finish that ends without a phase of its
-    /// own gives the console back as it was.
+    /// Sends one console's AVA1 connection to a local port instead (a test seam for
+    /// `route::dial`); every other console is dialled as if no router were installed.
+    struct ToLocal {
+        host: &'static str,
+        to: std::net::SocketAddr,
+    }
+
+    impl ps5upload_core::route::Router for ToLocal {
+        fn dial(&self, host: &str, _port: u16, udp: bool) -> Option<std::net::SocketAddr> {
+            (host == self.host && !udp).then_some(self.to)
+        }
+        fn via(&self, _host: &str) -> ps5upload_core::route::Via {
+            ps5upload_core::route::Via::Lan
+        }
+    }
+
     /// The request goes away while the first title is being checked (the app closed, a
     /// timeout): the restore's start goes on in its own task and ends, and the console is not
     /// left marked busy for good. It used to stay busy until the engine was started again.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_that_goes_away_does_not_leave_the_console_busy() {
         // Something that takes the connection and never answers, so the request is still waiting
-        // on the console when it is dropped. (A port nothing listens on is refused at once on
-        // Linux, and the request then ends by itself before the test can drop it.)
+        // on the console when it is dropped. The check goes over AVA1 to the console's own AVA1
+        // port, whatever port the request names, so the console is routed here and the AVA1
+        // transport installed. Without both it failed at once (no transport in a test process:
+        // helper_not_ava1), and the request ended by itself, on a loaded machine sometimes
+        // before the test saw the console reserved.
         let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
-        let addr = silent.local_addr().expect("its address").to_string();
-        let addr = addr.as_str();
+        let addr = "192.0.2.147";
+        ps5upload_core::route::install(std::sync::Arc::new(ToLocal {
+            host: addr,
+            to: silent.local_addr().expect("its address"),
+        }));
+        tokio::task::spawn_blocking(ps5upload_ava1::mgmt::install)
+            .await
+            .expect("the AVA1 transport");
         let state: PkgInstallStateHandle = Default::default();
         let mut request = Box::pin(start_handler(
             State(state),
@@ -1222,8 +1246,9 @@ mod tests {
         ));
         // Polled until the console is reserved, then dropped as a closed connection drops it.
         let mut reserved = false;
+        let mut answered = false;
         for _ in 0..5000 {
-            let answered = std::future::poll_fn(|cx| {
+            answered = std::future::poll_fn(|cx| {
                 std::task::Poll::Ready(std::future::Future::poll(request.as_mut(), cx).is_ready())
             })
             .await;
@@ -1234,10 +1259,14 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         assert!(
-            reserved,
-            "the request ended before the console was reserved"
+            reserved && !answered,
+            "the request ended before the console was reserved (reserved={reserved}, run={:?})",
+            get_run(addr, "PPSA55560").map(|r| (r.phase, r.error))
         );
         drop(request);
+        // The console stops answering for good: the check that the request was waiting on fails,
+        // and nothing but the restore's own task is left to end the run.
+        drop(silent);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while console_busy(addr) && std::time::Instant::now() < until {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -1248,9 +1277,11 @@ mod tests {
         );
         let run = get_run(addr, "PPSA55560").expect("the run says how it ended");
         assert!(!run.active(), "{}", run.phase);
-        drop(silent);
     }
 
+    /// Two starts or finishes at once on one console: only one gets the console, the other is
+    /// refused without touching the first one's run; a finish that ends without a phase of its
+    /// own gives the console back as it was.
     #[test]
     fn only_one_restore_step_reserves_a_console() {
         let a = "10.9.8.4";

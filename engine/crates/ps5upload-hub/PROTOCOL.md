@@ -55,9 +55,33 @@ A browser page joins (`join`, `signal`, `leave`); only an app hosts.
   does not say its version counts as below) gets `update_app`. The HTTP endpoints answer 403
   `{"why":"unknown_client"}` or `{"why":"update_app"}`. Refusals:
   `hub_clients_refused_total{why}`.
+- **Old apps are told to update** (`HUB_CLIENT_TELL_OLD`, control line `tell_old on|off`; on by
+  default, `enforce` only). A client with no `Origin` and no client header (engines 12.4 to
+  13.0.16, which can't be changed) is still refused, but in words its app shows, with the version
+  `V` = 13.0.17 or `HUB_CLIENT_MIN_ENGINE` when that is higher:
+  - the socket's error is `{"t":"error","why":"This PS5Upload is too old for internet invites and
+    rooms: update to V or newer from github.com/phantomptr/ps5upload/releases/latest"}` (close
+    4000 `unknown_client` as before). Those engines put `why` in the invite panel as it came:
+    "Couldn't reach the PS5Upload invite service, … (This PS5Upload is too old …)".
+  - `GET /rooms` answers 200 with one card that can't be joined (`no-store`, any query):
+    `{"you":{},"proto":{"min":3,"latest":3},"app":{"latest":V},"rooms":[{"room":
+    "PS5Upload-update-needed","name":"Update PS5Upload to use rooms","host":"PS5Upload","tag":"",
+    "game":{"title":"Update to V or newer: github.com/phantomptr/ps5upload/releases/latest",
+    "id":null},"proto":2,"ver":"","caps":[],"slots":[0,1],"pw":false,"age_s":0}],"next":null}`
+    (`tests/fixtures/old_app_update_list.json`). 13.0.0 to 13.0.16 show the card with a greyed
+    "Update to join" button (its protocol, 2, is below the list's minimum, 3; the button's own
+    version is the card protocol's, "13.0.0 or newer", so the card's text names the real one)
+    and "A newer PS5Upload is available (V)" above the list (`app.latest`: `HUB_APP_LATEST` when
+    it is at least V). The id has 23 characters, so it is never a hub room.
+  - `GET /rooms/status` answers `{"every_s":3600,"rooms":{}}`, `GET /rooms/art` `{"art":{}}`, and
+    `GET /rooms/<any id>/preview` a preview with the card's name and line and no players.
+  - Counted as `hub_clients_refused_total{why="update_shown"}` (not `unknown_client`), and the
+    rooms endpoints' `result="update"`. A client header that names nothing of ours keeps
+    `unknown_client`; an app below the minimum keeps `update_app` (13.0.17 and later show it).
 
 The gate and the minimum versions can change at run time with the control lines `client_gate
-off|report|enforce`, `min_engine 13.0.17|off`, `min_play 1.2.0|off` (below, "Running it").
+off|report|enforce`, `min_engine 13.0.17|off`, `min_play 1.2.0|off`, `tell_old on|off` (below,
+"Running it").
 
 What this does not do: the apps are open source, so a program can send the same header, and a
 program outside a browser can claim our site's `Origin`. The gate keeps other websites off the
@@ -191,7 +215,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | `too_many_rooms` | `host` from a client that already has 8 rooms |
 | `no_peer` | signal to a guest that has gone (not fatal) |
 | `timeout` | a guest still in its room 3 minutes after it joined |
-| `unknown_client` | the client gate refused the socket (`enforce`: not one of our apps or pages), or a browser page sent `host` |
+| `unknown_client` | the client gate refused the socket (`enforce`: not one of our apps or pages), or a browser page sent `host`; an engine from before 13.0.17 gets the update text in `why` instead ("Clients") |
 | `update_app` | the client gate refused an app below the hub's minimum version (`enforce`) |
 
 ## Limits (defaults)
@@ -253,6 +277,17 @@ is not run on Fly (no UDP there).
 - `GET /rooms`, `/rooms/status`, `/rooms/art`, `/rooms/<id>/preview`: Play Rooms, below.
 - `/ws/` is `/ws`. A request to `/ws` that is not a WebSocket upgrade gets 400, 405 or 426.
 - `GET /robots.txt`: `User-agent: *` / `Disallow: /`.
+- `POST /v`: a website page view (`src/site.rs`). Only from the site's origin
+  (`https://ps5upload.phantomptr.com`; any other origin, or none, gets 403). The body is at most
+  512 bytes of JSON, `{"p": page path, "r": referring site's host}`; the hub adds 1 to the counter
+  of (page, source), where the page is one of `/`, `/faq/`, `/rooms/` or `other`, and the source is
+  the referrer sorted into a fixed list of names (`direct`, `site`, `google`, `reddit`, `github`
+  and so on, else `other`). Nothing else is kept: no address, browser, cookie or id. A request
+  with `DNT: 1` or `Sec-GPC: 1` is not counted (the page does not send one), and one client counts
+  at most 30 views a minute. Always 204 (with the site's CORS header) unless the origin is wrong.
+- `GET /site-stats`: those counters as JSON, `{"started": unix seconds, "total": n, "views":
+  {page: {source: n}}}`, totals since the hub started (they are in memory: a restart or a
+  scale-to-zero stop starts them from 0 again, with a new `started`).
 - Anything else: 404. The hub's name is public, so scanners and crawlers ask for `/`, `/.env`
   and the like all day; these are counted by a fixed class of the path (`root`, `favicon`,
   `robots`, `well_known`, `ws_not_websocket`, `other`) and never logged.
@@ -263,7 +298,8 @@ is not run on Fly (no UDP there).
   joins through), guest sockets closed with their open time in all
   (`hub_guests_left_total`, `hub_guest_connected_ms_total`: the load per join), and the client
   gate's counts (`hub_client_gate`, `hub_clients_total`, `hub_browser_hosts_total`,
-  `hub_clients_refused_total`; "Clients")).
+  `hub_clients_refused_total`; "Clients"), and the website's page views
+  (`hub_site_views_total{page,source}`, `hub_site_beacons_refused_total{why}`).
   Kept private: localhost only behind Caddy, or a separate private port (`HUB_METRICS_LISTEN`)
   on Fly.
 
@@ -282,7 +318,10 @@ In plain words, for the people who use it:
   to stop floods), and what a host puts on a listed room's card: the room's name, the host's
   name and 4-character tag, the game, the player count, whether there is a password (never the
   password), the language and, if the host shows them, a coarse region and a few bytes that
-  describe a blurred version of the game's cover (never the picture). Signalling messages pass
+  describe a blurred version of the game's cover (never the picture). For a Private room (13.0.19,
+  while internet invites are on) it sees only the game, the player count and how long the room
+  has been open, and shows them in the list as a locked card with no name and no way in; a Friends
+  room shows the same locked card to everyone who is not a friend. Signalling messages pass
   through unread; they carry the network addresses the two devices use to connect, and in a
   lobby room they only start after the host lets the guest in.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
@@ -334,7 +373,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 
 ```
 → {"v":1,"t":"host","room":"<bound room>","secret":"<secret>","lobby":true}
-← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status"],
+← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status","sum"],
    "ad_pow":{"n":"<nonce>","bits":18}}
 ```
 
@@ -402,6 +441,31 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `pk` | the room key (P-256 public key, base64url, 40–100 characters), for sealing knock secrets |
 | `art` | optional (13.0.8): the game's cover as a blur code, 1–48 base64url characters. Not one of those, or no `game`: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 | `net` | optional (13.0.8): how reachable the host's network is, one letter: `o` open (a port is open to the internet), `m` moderate (hole punching works with most guests), `s` strict (only a guest with an open side gets in). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
+| `sum` | optional (13.0.19): `true` on a Friends card (`listed: false`): the room also shows in the list as a locked summary (below). `"only"`: a Private room's summary, the whole card (below). Absent or `false`: no summary. Anything else: `ad_refused` `bad`. Ignored on a Public card (it shows in full) |
+| `up_s` | optional (13.0.19): how long the room has been open, in seconds, 0 to 604800 (a week). Sent with a create; an update without it keeps the start the hub worked out. Anything else: `ad_refused` `bad` |
+
+Locked summaries (`sum`, 13.0.19): a Private or Friends room may show in the list as a **locked
+card**: a lock, its game, its player count and how long it has been open, never anything that
+finds or opens the room. A Private room's card is the summary alone:
+
+```json
+{"sum": "only", "game": {"title": "Astro Bot", "id": "PPSA05678"}, "slots": [2, 4],
+ "proto": 2, "ver": "13.0.19", "up_s": 3700}
+```
+
+Of it the hub keeps only `game`, `slots`, `proto`, `ver`, `up_s` (and `locked`, which hides it);
+any other field is dropped unread. A Friends card keeps every field as before (friends look it up
+by id) and adds `"sum": true`. For either, the hub makes a **listing id** of its own: 16 base64url
+characters (12 random bytes), unrelated to the room id, the secret or the host, kept while the
+card shows a summary and made new whenever it starts to again (a room that turns Public and back
+gets a new one). A listing id is not a room id (those are 22 characters): a `join` with it is
+`bad_room`, and `/rooms/status` and `/rooms/<id>/preview` know nothing of it. A Private room's
+summary is not answered by `/rooms/status` or `/rooms/<id>/preview` either (its lobby id is for
+Play again only), and carries no cover. Summaries are cards: the same proof of work, renewals,
+12-hour life, 2 per client, 10 creates an hour and `HUB_MAX_ADS`; a Private room's summary is
+also refused `busy` once four fifths of `HUB_MAX_ADS` are in use, so rooms people can join always
+have room. A hub before 13.0.19 does not list `sum` in its `caps`: engines send it no Private
+summary, and it ignores `sum` and `up_s` on a Friends card.
 
 Region shown: the hub looks up the host connection's country once at create (when it has a
 country table), keeps only the coarse region, and drops the address at once; the card's own
@@ -475,7 +539,8 @@ CORS: a browser may call these from an allowed origin (`https://ps5upload.phanto
 app's own pages, and a built-in hub's own origin); the answer then carries
 `access-control-allow-origin` for that origin and `vary: origin`. Any other `Origin`: 403. No
 `Origin` (an app's own client): answered, no CORS headers, and under the client gate's
-`enforce` only with the client header ("Clients"; else 403 `unknown_client` or `update_app`).
+`enforce` only with the client header ("Clients"; else 403 `unknown_client` or `update_app`, or
+for an app with no header at all the update card).
 No cookies.
 
 - `GET /rooms?sort=&game=&free=1&nopw=1&proto=&lang=&region=&near=1&me=&page=`
@@ -509,11 +574,28 @@ No cookies.
     when the card said one.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
+  - `locked=1` (13.0.19): the list also carries the locked summaries of Private and Friends rooms
+    (`sum`, under "Cards"), after the rooms people can join in the `best` sort, each only
+    `{"lid":"<16 base64url>","locked":true,"game":{"title":…,"id":…},"slots":[2,4],"age_s":3660}`
+    (`game` only when the host said one; `age_s` is the time open, to the minute). Never a room
+    id, name, host, tag, key, password flag, language, region, estimate, cover, network word or
+    viewers. Filters on what a summary shows apply to it (`game`, `free`, `proto`); `nopw` lets it
+    through unread, and `lang`, `region`, `near` and `net` leave every summary out, so no pair of
+    queries tells what a summary keeps to itself. Without `locked=1` (every app before 13.0.19)
+    there are none: an older app never meets a row it can't read.
+  - `only=locked` (13.0.20, the apps' Private tab): only the locked summaries (as with
+    `locked=1`, no public rows), and after `next` the count of every summary the query keeps and
+    their players, `"private":{"rooms":12,"players":31}` (not just the page's). Counts only:
+    nothing of any one room, and the same filters apply as to the rows. Without `only=locked`
+    there is no `private` key.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
 - `GET /rooms/status?r=<id>,<id>…` (at most 16 ids; more are ignored): only the ids with a card
   (listed or not), never addresses:
   `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`
-  (`viewers` only for a room that takes any, as in the list).
+  (`viewers` only for a room that takes any, as in the list). A Friends room that shows a locked
+  summary also carries its `"lid"` (13.0.19), so a friend's app shows the room in full and leaves
+  its summary out of the list. A Private room's summary is never answered here, and a listing id
+  is not a room id (nothing for it).
   `every_s` is how often to ask again (300 in cut-back mode). The room id is the capability: the
   host hands its lobby id to the people it let in (and a Public card shows it); ids are
   unguessable. Knowing an id only shows that the room is open and lets a device knock: who is a
@@ -531,7 +613,8 @@ No cookies.
   read from the cards (at most `HUB_MAX_ADS`), so memory is bounded by the rooms that are open.
   A hub before 13.0.8 answers 404 (and, to a browser on another origin, without CORS headers:
   either way the apps and the website show a card's letter and do not ask again for 10 minutes).
-- `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card);
+- `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card, a
+  Private room's summary, or a listing id);
   503 `{"why":"off"}` (previews off or cut-back mode: "Details need a direct connection");
   504 `{"why":"no_answer"}` (the host did not answer in 3 s; shared for 10 s); 502 (the answer was
   refused). At most one request a room every 10 s reaches its host.
@@ -560,7 +643,8 @@ hour; a blocked client gets an empty 429 and the connection closed.
 
 - Kill switches (env at start, and at run time): `HUB_ROOMS` (cards, list, status),
   `HUB_PREVIEW`, `HUB_KNOCKS`, `HUB_MIN_PROTO`, `HUB_LATEST_PROTO`, `HUB_APP_LATEST`, the client
-  gate `HUB_CLIENT_GATE`, `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY` ("Clients"); blocklist
+  gate `HUB_CLIENT_GATE`, `HUB_CLIENT_MIN_ENGINE`, `HUB_CLIENT_MIN_PLAY`, `HUB_CLIENT_TELL_OLD`
+  ("Clients"); blocklist
   `HUB_BLOCKLIST` (`tag 4F2A; ip 203.0.113.0/24; word …`). At run time, without a restart: the
   same lines in `HUB_CONTROL_FILE` (re-read when it changes) or `POST /admin/control` on the
   private metrics listener with `authorization: Bearer <HUB_ADMIN_TOKEN>` (deploy/FLY.md).
@@ -572,7 +656,7 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `HUB_AD_POW_BITS` 18, `HUB_AD_MAX_SECS` 43200, `HUB_AD_RENEW_SECS` 150, `HUB_LOBBY_GUESTS` 16,
   `HUB_LIST_CACHE_SECS` 5, `HUB_LIST_PAGE_ITEMS` 12, `HUB_LIST_PAGE_BYTES` 2048,
   `HUB_MEM_CUTBACK_MIB` 200, `HUB_MEM_REFUSE_MIB` 220, `HUB_OUT_BUDGET_GB` 100, `HUB_GEO_FILE`.
-- Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`,
+- Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`, `hub_ads_locked`,
   `hub_ads_total{kind}`, `hub_ads_removed_total{why}`, `hub_ads_refused_total{why}`,
   `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_rooms_art_total{result}`,
   `hub_previews_total{result}`,

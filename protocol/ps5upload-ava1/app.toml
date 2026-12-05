@@ -628,6 +628,26 @@ value = 207
 name = "METHOD_REG_READ"
 ty = "u16"
 value = 208
+# Cross-surface sync: the console's lease table (payload/src/leases.c; payload/include/leases.h)
+[[const]]
+name = "METHOD_LEASE"
+ty = "u16"
+value = 209
+# Cross-surface sync: the console journal, "since N" with a resync signal (payload/src/console_events.c)
+[[const]]
+name = "METHOD_EVENTS"
+ty = "u16"
+value = 210
+# Cross-surface sync: the shared library cache (payload/src/library_manifest.c)
+[[const]]
+name = "METHOD_LIBRARY"
+ty = "u16"
+value = 211
+# Cross-surface sync: the helper owns the installer daemon on :9115 (payload/src/webui_pkg.c)
+[[const]]
+name = "METHOD_INSTALLER_ENSURE"
+ty = "u16"
+value = 212
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"
@@ -757,6 +777,7 @@ fields = [
 ext = [
   { tag = 1, name = "prior_instance", ty = "str" },   # "clean" | "killed_externally" | "wedged" | "stale" | "replaced"
   { tag = 2, name = "usbnet", ty = "str" },           # the USB adapter while it serves: {"ip","port","mbps","chip"} as JSON text (usbnet.h)
+  { tag = 3, name = "caps", ty = "str" },             # cross-surface sync: {"leases":1,"events":1,"library":1,"installer":1} as JSON text (leases.h)
 ]
 
 [[struct]]

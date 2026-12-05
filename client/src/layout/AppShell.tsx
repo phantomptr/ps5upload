@@ -83,6 +83,7 @@ import { ensureOsNotificationPermission } from "../lib/osNotify";
 import { powerTick } from "../api/ps5";
 import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
+import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
 import { bytesMoved } from "../lib/bytesMoved";
@@ -605,7 +606,11 @@ function useStatusPolling() {
           outcome = "up";
           // What the console's own page has running, for Activity (#658): one small read with
           // this tick, and only when the helper can answer it.
-          if (s.reachable && !sessionNeedsAttention(s.session)) void readConsoleTasks(probedHost);
+          if (s.reachable && !sessionNeedsAttention(s.session)) {
+            void readConsoleTasks(probedHost);
+            // Who uses what on it (leases), from the engine's cached picture of that console.
+            void readConsoleSync(probedHost);
+          }
           // A helper answering well after the user stopped it was started another way: the
           // console is not "stopped by you" any more (state/helperStopped).
           if (noteHelperAnswering(probedHost))

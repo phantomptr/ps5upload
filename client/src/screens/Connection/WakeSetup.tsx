@@ -95,7 +95,7 @@ interface WakeSetupProps {
  *
  *  This panel used to lead with a field for pasting the wake code by hand and
  *  demote pairing to a link captioned "may not work on all consoles" — which
- *  pointed people at Chiaki to fetch secrets this tool can mint. Pairing is
+ *  sent people elsewhere to fetch secrets this tool can mint. Pairing is
  *  the path; typing keys is the fallback for when a console refuses.
  */
 export default function WakeSetup({

@@ -65,6 +65,12 @@ struct Card
     char pk[100] = {}; // the room's key (sealed knocks)
     int est_ms = -1;   // the hub's estimate
     int age_s = 0;
+    // How reachable the host's network is, as its own engine's check found it (the list's `net`,
+    // 13.0.8): 'o' open, 'm' moderate, 's' strict; 0 not said.
+    char net = 0;
+    // A friend's room that also shows in the list as a locked card (GET /rooms/status `lid`): that
+    // locked card is hidden here, where the friend's room is shown in full.
+    char lid[20] = {};
     // filled in on this PS5
     int measured_ms = -1; // a real round trip from Details (a direct way)
     int history_ms = -1;  // the last games with this host (by tag)
@@ -73,18 +79,43 @@ struct Card
     char from[40] = {};   // Shared with you: who sent it
 };
 
+// A private or Friends room as the list shows it to everyone (`"locked": true`, asked for with
+// `locked=1`): a lock, the game when the hub knows it, the players and how long it has been open.
+// Nothing in it names the host or lets anyone in: it has no room id, so it can never be joined or
+// knocked on from any screen. `lid` is the hub's listing id, which only says "this card".
+struct Locked
+{
+    char lid[20] = {};
+    char game_title[72] = {};
+    char game_id[12] = {};
+    int in = 0, max = 0;
+    int age_s = 0;
+};
+
+// How often the Join list asks the hub again by itself while it is on screen (the hub's own cache
+// is 5 s: sooner would only repeat it).
+constexpr int kRefreshS = 30;
+
 // The list the hub answers for GET /rooms, one page at a time.
 struct List
 {
     static constexpr int kMax = 48;
+    static constexpr int kMaxLocked = 24;
     Card cards[kMax];
     int n = 0;
+    Locked locked[kMaxLocked]; // never joinable: apart from `cards`
+    int n_locked = 0;
     int next = -1; // the next page, -1: none
     int proto_min = 0, proto_latest = 0;
     char app_latest[16] = {};
     char country[4] = {};
     char region[16] = {}; // the viewer's, as the hub sees it
     bool off = false;     // the hub has rooms switched off
+    // Private tab (`only=locked`): the hub's totals over every locked summary it lists, not just
+    // this page (`"private": {"rooms", "players"}`); -1: not said (a hub from before the tabs).
+    int priv_rooms = -1, priv_players = -1;
+    // The tab this list was asked for (rooms_net sets it): a list of the other tab is not shown.
+    bool priv = false;
 };
 // Appends the page's rooms to `list` (keeps what is there); false on an unreadable answer.
 bool parse_list(const char *text, std::size_t len, List &list) noexcept;
@@ -107,27 +138,84 @@ enum class Sort : std::uint8_t
 const char *sort_param(Sort s) noexcept; // the hub's ?sort= word
 Sort sort_from(const char *s) noexcept;
 
+// The Join list's two tabs (L2/R2): Public (the rooms people can ask to join, with filters and
+// sorts) and Private (the locked cards of private and Friends rooms, a count and nothing to press).
+enum class Tab : std::uint8_t
+{
+    pub,
+    priv,
+};
+
+// "Close to you": a round trip of about this or less (the hub's same-or-neighbouring region
+// estimate is 30 or 70 ms; a real measurement on this PS5 counts first).
+constexpr int kCloseMs = 70;
+
 struct Filter
 {
     bool space = false;  // Has space
     bool nopw = false;   // No password
     bool myver = true;   // Works with my version (and takes PS5 app guests)
-    bool near = false;   // Near me (expected round trip within Playable)
+    bool near = false;   // Close to you (about 70 ms or less; `near=1` to the hub)
     bool watch = false;  // Can watch: a free viewer's place (applied here; the hub has no such filter)
+    bool open = false;   // Works with my connection: only hosts with an open port (`net=o`)
     char lang[8] = {};   // "" = any
     char game[72] = {};  // a title (or part of it) or a title id; "" = any
+    // How many filters are on (differ from a fresh Filter): "Filters on (N)".
+    int count() const noexcept
+    {
+        return space + nopw + !myver + near + watch + open + (lang[0] != 0) + (game[0] != 0);
+    }
     bool any() const noexcept
     {
-        return space || nopw || !myver || near || watch || lang[0] || game[0];
+        return count() > 0;
     }
 };
 // Can this app join it at all (protocol window, PS5 app guests welcome)?
 bool compatible(const Card &c) noexcept;
 bool passes(const Card &c, const Filter &f) noexcept;
+// The Private tab's line: how many private games are running and how many play in them. The
+// hub's totals when it said them, else counted from the locked cards this list has.
+void private_counts(const List &l, int *rooms, int *players) noexcept;
+// The Private tab's line, "<games> · <players>": each count in its one form (no %d) when it is 1,
+// else its many form (one %d). Returns the length written (0: did not fit).
+std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
+                               const char *games, const char *players_one, const char *players_many) noexcept;
+// Home's "N public rooms open now" under "Join a friend's game": the rooms of the Join list's first
+// page (its default query: list_query(best, Filter{}, 0)) that this app can join. 0 for a list the
+// hub has switched off.
+int open_count(const List &l) noexcept;
+// That line: nothing (0, out "") when no room is open, the one form (no %d) at 1, else the many
+// form (one %d). Returns the length written.
+std::size_t open_line(char *out, std::size_t cap, int n, const char *one, const char *many) noexcept;
+// The rooms server (the hub) as the Join screen's status line says it, from the answers to the
+// GETs the list already makes (no asks of its own): checking (no answer yet), online (it answered
+// and serves this app; a 429 or a 404 is still an answer), unreachable (no answer, a timeout, a
+// 5xx, or a refusal that is not about the app), update (403 {"why":"update_app"} or
+// {"why":"unknown_client"}: the hub's client gate turns this release away).
+enum class Server : std::uint8_t
+{
+    checking,
+    online,
+    unreachable,
+    update,
+};
+// One GET's answer: `status` its HTTP status (< 0: no answer), `body` its body (may be null).
+Server server_status(int status, const char *body, std::size_t len) noexcept;
+// The status line: "Rooms server: checking…", "Rooms server: online · 42 ms" (`ms` < 0: no
+// latency, the online word alone), or the unreachable / update line. Returns the length written.
+std::size_t server_line(char *out, std::size_t cap, Server s, int ms, const char *checking, const char *online,
+                        const char *online_ms, const char *unreachable, const char *update) noexcept;
+// How often home asks the hub for that count again, at most (it asks when home is shown and it is
+// due, and while home stays up).
+constexpr int kOpenCountS = 60;
+// This locked card is the room of a friend already shown in full (its `lid`).
+bool friend_has(const Locked &l, const Card *friends, int n) noexcept;
 // Public cards only are sorted; the other groups keep their order (friends first, never paged away).
 void sort(Card *cards, int n, Sort s) noexcept;
-// The hub's query for a sort, a filter and a page.
+// The hub's query for the Public tab: a sort, a filter and a page (no locked cards).
 std::size_t list_query(char *out, std::size_t cap, Sort s, const Filter &f, int page) noexcept;
+// The hub's query for the Private tab: only the locked cards (`locked=1&only=locked`), a page.
+std::size_t private_query(char *out, std::size_t cap, int page) noexcept;
 
 // The round trip a card shows: measured, else the last games with that host, else the hub's
 // estimate; -1 unknown. `measured` says which.

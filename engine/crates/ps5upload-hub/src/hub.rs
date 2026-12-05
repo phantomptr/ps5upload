@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{ConnectInfo, State as AxState};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::Router;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
@@ -227,7 +228,13 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         .route("/rooms", get(rooms::list_handler))
         .route("/rooms/status", get(rooms::status_handler))
         .route("/rooms/art", get(rooms::art_handler))
-        .route("/rooms/{id}/preview", get(rooms::preview_handler));
+        .route("/rooms/{id}/preview", get(rooms::preview_handler))
+        // Website visit counts (site.rs): one beacon per page view, and the totals.
+        .route(
+            "/v",
+            post(crate::site::beacon_handler).layer(DefaultBodyLimit::max(crate::site::MAX_BODY)),
+        )
+        .route("/site-stats", get(crate::site::stats_handler));
     let r = if with_metrics {
         r.route("/metrics", get(metrics_handler))
     } else {
@@ -328,6 +335,7 @@ async fn ws_handler(
         app,
         browser_may_host: policy.browser_may_host(),
         refuse: policy.refusal(kind),
+        tell: policy.tells_update(kind).then(|| policy.update_text()),
     };
     let client = client_ip(&shared.config, peer.ip(), &headers);
     let slot = match ConnSlot::take(&shared, IpKey::of(client), v6_site(client)) {
@@ -359,6 +367,9 @@ struct Who {
     browser_may_host: bool,
     /// Refused by the client gate: told why, then closed.
     refuse: Option<ErrorKind>,
+    /// With `refuse`: the error's `why` is this text instead of the kind's code, for an engine
+    /// from before 13.0.17 that shows it (`client::Policy::tells_update`).
+    tell: Option<String>,
 }
 
 /// One open connection, counted against the hub's and its client's limits until dropped.
@@ -496,8 +507,20 @@ async fn connection(socket: WebSocket, slot: ConnSlot, who: Who) {
         // The same answer as any protocol error (error, then close 4000 with the kind), so an
         // app shows the reason; nothing it sent is read.
         shared.metrics.error(kind);
-        shared.clients.refused(kind);
-        let _ = send_frame(&mut sink, Message::Text(error_text(kind).into())).await;
+        // An engine from before 13.0.17 puts `why` in its invite panel as it came (12.4 to
+        // 13.0.16 alike): the words that say to update, where an app of ours would get the code.
+        // The close reason keeps the code.
+        let text = match who.tell {
+            Some(t) => {
+                shared.clients.update_shown();
+                json!({"t": "error", "why": t}).to_string()
+            }
+            None => {
+                shared.clients.refused(kind);
+                error_text(kind)
+            }
+        };
+        let _ = send_frame(&mut sink, Message::Text(text.into())).await;
         let _ = send_frame(&mut sink, close_msg(CLOSE_PROTOCOL, kind.as_str())).await;
         let _ = tokio::time::timeout(SEND_TIMEOUT, sink.close()).await;
         drop(stream);
@@ -1300,6 +1323,7 @@ mod tests {
             metrics: Metrics::default(),
             rooms: rooms::RoomMetrics::default(),
             clients: crate::client::ClientMetrics::default(),
+            site: crate::site::SiteStats::default(),
             shutdown,
             next_conn: AtomicU64::new(1),
             connections: AtomicUsize::new(0),

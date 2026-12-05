@@ -132,7 +132,7 @@ struct Stored {
 }
 
 fn settings_path() -> Option<PathBuf> {
-    ps5upload_ava1::pool::data_dir().map(|d| d.join(FILE))
+    ps5upload_core::state_dir::state_dir().map(|d| d.join(FILE))
 }
 
 fn read_from(path: &std::path::Path) -> Stored {

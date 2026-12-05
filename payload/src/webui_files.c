@@ -469,7 +469,7 @@ static int ustar_name(uint8_t *h, const char *name) {
     /* split at a '/' so the tail is <= 100 and the head <= 155 */
     for (i = n > 101 ? n - 101 : 0; i < n; i++) {
         if (name[i] != '/') continue;
-        if (i <= 155 && n - i - 1 <= 100 && n - i - 1 > 0) {
+        if (i <= 155 && n - i - 1 <= 100 && i + 1 < n) {
             memcpy(h + 345, name, i);
             memcpy(h, name + i + 1, n - i - 1);
             return 1;

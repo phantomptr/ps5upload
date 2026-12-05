@@ -336,6 +336,7 @@ export const CollectionCard = memo(function CollectionCard({
   onlyOnDrives,
   drivePath,
   running,
+  installingOn,
   play,
   onPlay,
   onStop,
@@ -357,6 +358,8 @@ export const CollectionCard = memo(function CollectionCard({
   drivePath?: string;
   /** Running on the selected console now. */
   running?: boolean;
+  /** Another device (or the console itself) is installing or changing this game there now: its name. */
+  installingOn?: string;
   /** Play / Close game, when it is installed on the selected console and can start there. */
   play?: PlayState;
   onPlay?: (gameId: string) => void;
@@ -435,7 +438,11 @@ export const CollectionCard = memo(function CollectionCard({
                     showPlay ? "pe-11 sm:pe-[6.75rem]" : ""
                   }`}
                 >
-                  {running ? (
+                  {installingOn ? (
+                    <CoverTag tone="accent" icon={<Download size={11} aria-hidden />}>
+                      {tr("cw_lease_installing_on", { device: installingOn }, "{device} is installing")}
+                    </CoverTag>
+                  ) : running ? (
                     <CoverTag
                       tone="good"
                       icon={

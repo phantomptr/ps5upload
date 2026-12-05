@@ -34,6 +34,9 @@ import {
   Toggle,
 } from "../../components";
 import { queueItemViewPath } from "../../lib/queueView";
+import { installSlotHolder, leaseDeviceName, leasesTouching } from "../../lib/consoleLeases";
+import { useConsoleLeases, useLeaseSelf } from "../../state/consoleSync";
+import { InstallLocationNote } from "./InstallLocationNote";
 import {
   installSpaceLine,
   queueInstallNeeds,
@@ -1213,6 +1216,7 @@ export function QueueRow({
                 {tr("queue_paused", undefined, "Paused")}
               </span>
             )}
+            {isPending && <LeaseNote item={item} />}
           </div>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-[var(--color-muted)]">
             {isInstall ? (
@@ -1784,11 +1788,17 @@ export function QueueRow({
           className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]"
           data-testid="stream-fail-hint"
         >
-          {tr(
-            "queue_stream_fail_hint",
-            undefined,
-            "Stream & install has the PS5 fetch the package from this computer. If it keeps failing, allow ps5upload through this computer's firewall on the local network so the PS5 can reach it, or use Retry via upload, which copies the package to the PS5 first and then installs it.",
-          )}
+          {streamHelp.firewall
+            ? tr(
+                "queue_stream_fail_hint",
+                undefined,
+                "Stream & install has the PS5 fetch the package from this computer. If it keeps failing, allow ps5upload through this computer's firewall on the local network so the PS5 can reach it, or use Retry via upload, which copies the package to the PS5 first and then installs it.",
+              )
+            : tr(
+                "queue_stream_fail_hint_other",
+                undefined,
+                "If it keeps failing, use Retry via upload: it copies the package to the PS5 first and then installs it.",
+              )}
         </p>
       )}
       {item.status === "failed" && isInstall && (
@@ -1818,6 +1828,40 @@ export function QueueRow({
 }
 
 /** "Convert first" on a queue row: opens the Workshop with this game, folder or image. */
+/** A waiting item whose console destination another device holds right now (the helper's lease
+ *  table): who, so the wait has a reason. Nothing from a helper without leases. */
+function LeaseNote({ item }: { item: QueueItem }) {
+  const tr = useTr();
+  const host = hostOf(item.addr);
+  const leases = useConsoleLeases(host);
+  const self = useLeaseSelf(host);
+  if (!leases.length) return null;
+  const words = (k: string, v: Record<string, string | number>) => tr(k, v);
+  let text: string | null = null;
+  if (item.sourceKind === "install") {
+    const holder = installSlotHolder(leases, self);
+    if (holder) {
+      text = tr(
+        "queue_waiting_for_device",
+        { who: leaseDeviceName(holder, words) },
+        "Waiting for {who} to finish installing on this console",
+      );
+    }
+  } else if (item.resolvedDest) {
+    const holder = leasesTouching(leases, item.resolvedDest, self)[0];
+    if (holder) text = tr("cw_lease_in_use_by", { device: leaseDeviceName(holder, words) }, "In use by {device}");
+  }
+  if (!text) return null;
+  return (
+    <span
+      data-testid="queue-lease-note"
+      className="min-w-0 rounded bg-[var(--color-warn)]/15 px-1.5 py-px text-[10px] font-medium text-[var(--color-warn)] [overflow-wrap:anywhere]"
+    >
+      {text}
+    </span>
+  );
+}
+
 function ConvertFirstButton({ state }: { state: WorkshopHandOver }) {
   const tr = useTr();
   const navigate = useNavigate();
@@ -2062,7 +2106,8 @@ export function queueRowIcon(
 /** "X to install · Internal storage (Y free), M.2 drive (Z free)" for one console's installs: the
  *  free space of every drive a game can install to, by name, because the PS5 installs to the one
  *  set in its own Settings › Storage › Installation location and the helper can't read that
- *  (#1042). An amber note names the drives the sized installs don't fit on. Informational only:
+ *  (#1042). An amber note names the drives the sized installs don't fit on, and a note says the
+ *  drive is the PS5's own setting, with how to change it (#1065). Informational only:
  *  each install still checks for itself, and nothing here blocks or adds a guessed reserve. */
 function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
   const tr = useTr();
@@ -2101,7 +2146,6 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
       ),
     );
   }
-  if (parts.length === 0) return null;
   const shortNames = line.short.map((d) => installDriveName(d.kind)).join(", ");
   return (
     <span
@@ -2112,10 +2156,12 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
         "Free space on each drive your PS5 can install games to. The PS5 uses the one set in Settings › Storage › Installation location. An estimate to help you plan: each install still checks the space on the PS5 itself.",
       )}
     >
-      <span className="flex items-center gap-1 rounded-full bg-[var(--color-surface-3)] px-2 py-0.5">
-        <HardDrive size={11} className="shrink-0" aria-hidden />
-        {parts.join(" · ")}
-      </span>
+      {parts.length > 0 && (
+        <span className="flex items-center gap-1 rounded-full bg-[var(--color-surface-3)] px-2 py-0.5">
+          <HardDrive size={11} className="shrink-0" aria-hidden />
+          {parts.join(" · ")}
+        </span>
+      )}
       {line.shortBy != null ? (
         <span className="rounded-full bg-[var(--color-warn)]/15 px-2 py-0.5 text-[var(--color-warn)]">
           {tr(
@@ -2133,6 +2179,8 @@ function InstallSpace({ host, items }: { host: string; items: QueueItem[] }) {
           )}
         </span>
       ) : null}
+      {/* Which drive: the PS5's own setting, with how to change it (#1065). */}
+      <InstallLocationNote />
     </span>
   );
 }

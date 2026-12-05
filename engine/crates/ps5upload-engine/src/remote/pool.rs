@@ -31,7 +31,7 @@ pub fn global() -> Result<Arc<Remote>, RemoteError> {
     if let Some(r) = GLOBAL.get() {
         return Ok(Arc::clone(r));
     }
-    let dir = super::store::data_dir().ok_or_else(|| {
+    let dir = ps5upload_core::state_dir::state_dir().ok_or_else(|| {
         RemoteError::Io(
             "no home folder to keep saved connections in; set PS5UPLOAD_DATA_DIR".to_string(),
         )

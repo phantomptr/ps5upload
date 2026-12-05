@@ -10,9 +10,17 @@ import { t } from "../strings";
 import type { Conflict, Decision } from "./paste";
 import { ReplaceError } from "./replace";
 import {
+  hostKeyAsk,
+  isClearText,
   isSmbPath,
+  jobEndError,
   jobOfError,
+  listSharesInfo,
+  parseServer,
+  protoOf,
+  saveShare,
   shareAddress,
+  withScheme,
   smbClean,
   smbErrorText,
   smbParts,
@@ -465,5 +473,107 @@ describe("splitShare", () => {
     expect(splitShare("/Media/", "")).toEqual({ share: "Media", start_path: "" });
     expect(splitShare("smb://nas/Media/Games", "x")).toEqual({ share: "Media", start_path: "Games/x" });
     expect(splitShare("CIFS://nas/Media", "")).toEqual({ share: "Media", start_path: "" });
+  });
+});
+
+describe("FTP and WebDAV servers", () => {
+  it("reads a pasted address like the engine does: scheme, host, port, path", () => {
+    expect(parseServer("https://nas:5006/remote.php/dav/files/me/")).toEqual({ proto: "webdavs", host: "nas", port: 5006, path: "/remote.php/dav/files/me" });
+    expect(parseServer("DAVS://nas")).toEqual({ proto: "webdavs", host: "nas", port: null, path: "" });
+    expect(parseServer("http://192.168.1.10/dav")).toEqual({ proto: "webdav", host: "192.168.1.10", port: null, path: "/dav" });
+    expect(parseServer("dav://nas:8080")).toMatchObject({ proto: "webdav", port: 8080 });
+    expect(parseServer("ftp://amy:secret@nas:2121/games")).toEqual({ proto: "ftp", host: "nas", port: 2121, path: "/games" });
+    expect(parseServer(" ftps://nas ")).toMatchObject({ proto: "ftps", host: "nas" });
+    expect(parseServer("smb://nas/Media")).toMatchObject({ proto: "smb", host: "nas", path: "/Media" });
+    expect(parseServer("nas:2121")).toEqual({ proto: null, host: "nas", port: 2121, path: "" });
+    expect(parseServer("[fe80::1]:21")).toEqual({ proto: null, host: "fe80::1", port: 21, path: "" });
+    // a bare IPv6 address has no port; a port that is not a number stays in the host
+    expect(parseServer("fe80::1")).toMatchObject({ host: "fe80::1", port: null });
+    expect(parseServer("nas:http")).toMatchObject({ host: "nas:http", port: null });
+    expect(parseServer(`http://${CJK}/dav`)).toMatchObject({ proto: "webdav", host: CJK });
+  });
+
+  it("changes a typed scheme to follow the picker, and leaves an address without one", () => {
+    expect(withScheme("ftp://nas/games", "ftps")).toBe("ftps://nas/games");
+    expect(withScheme("https://nas/dav", "webdav")).toBe("http://nas/dav");
+    expect(withScheme("nas", "webdavs")).toBe("nas");
+    expect(withScheme("ftps://nas", "ftps")).toBe("ftps://nas");
+  });
+
+  it("shows the kind in a server's address line", () => {
+    expect(shareAddress(share({ proto: "ftps", share: "", port: 21, start_path: "games" }))).toBe("ftps://192.168.1.10/games");
+    expect(shareAddress(share({ proto: "ftp", share: "", port: 2121, start_path: "" }))).toBe("ftp://192.168.1.10:2121/");
+    expect(shareAddress(share({ proto: "webdavs", share: "", port: 5006, base: "/remote.php/dav", start_path: "PS5" }))).toBe(
+      "https://192.168.1.10:5006/remote.php/dav/PS5",
+    );
+    expect(shareAddress(share({ proto: "webdav", share: "", port: 80, host: "fe80::1", base: "" }))).toBe("http://[fe80::1]/");
+    // a share from an older helper has no kind: SMB
+    expect(shareAddress(share({ proto: undefined }))).toBe("192.168.1.10/Media");
+    expect(protoOf({})).toBe("smb");
+    expect(protoOf({ proto: "sftp" })).toBe("sftp");
+    expect(protoOf({ proto: "nfs" })).toBe("smb");
+    expect(shareAddress(share({ proto: "sftp", share: "", port: 2222, start_path: "games" }))).toBe("sftp://192.168.1.10:2222/games");
+  });
+
+  it("knows which kinds the helper can save; an older helper lists none (SMB only)", async () => {
+    mockCall.mockResolvedValueOnce({ shares: [share()], protocols: ["smb", "ftp", "webdavs", "sftp", "nfs"] });
+    expect((await listSharesInfo()).protocols).toEqual(["smb", "ftp", "webdavs", "sftp"]);
+    mockCall.mockResolvedValueOnce({ shares: [share()] });
+    const old = await listSharesInfo();
+    expect(old.protocols).toBeNull();
+    expect(old.shares).toHaveLength(1);
+  });
+
+  it("does not split an FTP or WebDAV folder like an SMB share", async () => {
+    mockCall.mockResolvedValueOnce({ share: share(), dialect: "" });
+    await saveShare({ name: "", proto: "ftp", server: "nas", share: "", user: "", domain: "", start_path: "a/b" });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/smb/save", expect.objectContaining({ proto: "ftp", share: "", start_path: "a/b" }));
+    mockCall.mockResolvedValueOnce({ share: share(), dialect: "" });
+    await saveShare({ name: "", server: "nas", share: "Media/Games", user: "", domain: "", start_path: "" });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/smb/save", expect.objectContaining({ share: "Media", start_path: "Games" }));
+  });
+
+  it("reads the certificate question out of a 409", () => {
+    const body = { error: "host_key_unknown", fingerprint: "SHA256:q1w2", subject: "nas.local", issuer: "Home CA", not_after: 1798000000 };
+    expect(hostKeyAsk(new ApiError(409, "host_key_unknown", body))).toEqual({
+      kind: "unknown",
+      fingerprint: "SHA256:q1w2",
+      subject: "nas.local",
+      issuer: "Home CA",
+      notAfter: 1798000000,
+    });
+    expect(hostKeyAsk(new ApiError(409, "host_key_changed", { ...body, error: "host_key_changed" }))?.kind).toBe("changed");
+    // without a fingerprint there is nothing to trust; other failures are not a question
+    expect(hostKeyAsk(new ApiError(409, "host_key_unknown", {}))).toBeNull();
+    expect(hostKeyAsk(new ApiError(403, "smb_auth"))).toBeNull();
+  });
+
+  it("names the certificate and TLS failures", () => {
+    expect(smbErrorText(new ApiError(409, "host_key_changed"))).toBe(t("cw_files_net_err_key_changed"));
+    expect(smbErrorText(new ApiError(409, "host_key_unknown"))).toBe(t("cw_files_net_err_key_unknown"));
+    expect(smbErrorText(new ApiError(409, "host_key_changed", { error: "host_key_changed", proto: "ftps" }))).toBe(
+      t("cw_files_net_err_key_changed"),
+    );
+    // an SFTP server has a host key, not a certificate: the reply (or a job's status) says which
+    expect(smbErrorText(new ApiError(409, "host_key_changed", { error: "host_key_changed", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_changed"),
+    );
+    expect(smbErrorText(new ApiError(409, "host_key_unknown", { error: "host_key_unknown", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_unknown"),
+    );
+    expect(smbErrorText(new SmbJobError("host_key_changed", "a.bin", { state: "failed", proto: "sftp" }))).toBe(
+      t("cw_files_net_err_hostkey_changed"),
+    );
+    expect(t("cw_files_net_err_hostkey_changed")).not.toMatch(/certificate/i);
+    // a watched job that failed (Library's scan, its share delete): its status names the server
+    const failed = (proto: string) =>
+      jobEndError({ end: "failed", status: job({ state: "failed", error: "host_key_changed", proto }) });
+    expect(smbErrorText(failed("sftp"))).toBe(t("cw_files_net_err_hostkey_changed"));
+    expect(smbErrorText(failed("ftps"))).toBe(t("cw_files_net_err_key_changed"));
+    expect(jobEndError({ end: "gone" }).code).toBe("smb_job_lost");
+    expect(smbErrorText(new ApiError(502, "tls_failed"))).toBe(t("cw_files_net_err_tls"));
+    expect(smbErrorText(new ApiError(400, "bad_proto"))).toBe(t("cw_files_net_err_bad_proto"));
+    expect(isClearText("ftp") && isClearText("webdav")).toBe(true);
+    expect(isClearText("ftps") || isClearText("webdavs") || isClearText("smb")).toBe(false);
   });
 });

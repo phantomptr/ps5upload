@@ -1,5 +1,6 @@
 /* The console file manager's shared preferences: see include/files_prefs.h. */
 #include "files_prefs.h"
+#include "atomic_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -226,7 +227,7 @@ int files_prefs_to_json(const files_prefs_t *p, char *out, size_t cap) {
 
 static int write_all(const char *tmp, const char *text, size_t len) {
     size_t done = 0;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int fd = state_file_open_fd(tmp, O_WRONLY | O_TRUNC, STATE_FILE_MODE);
     if (fd < 0) return -1;
     while (done < len) {
         ssize_t w = write(fd, text + done, len - done);

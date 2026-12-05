@@ -63,6 +63,40 @@ export interface TailnetStatus {
   /** Devices the list turned away lately, newest first (empty while every device is let in).
    *  Absent from an older helper. */
   blocked_recent?: TailnetBlocked[];
+  /** "Also reach these ports on the PS5 over Tailscale". Absent from an older helper. */
+  extra_ports?: TailnetExtraPorts;
+  /** "Extra public address". Absent from an older helper. */
+  extra_endpoints?: TailnetExtraEndpoints;
+}
+
+/** Addresses on a server the user controls whose UDP port they forward to this PS5's Tailscale
+ *  port (`udp_port`), announced as more ways to reach it directly (#1055). None by default. */
+export interface TailnetExtraEndpoints {
+  /** "203.0.113.5:40000,…" ("" none). */
+  list: string;
+  /** How many the PS5 takes. */
+  max: number;
+  /** Times a device first reached the PS5 from an address it never announced while one was set
+   *  (what a forwarder looks like), since the PS5's Tailscale started. */
+  hits: number;
+}
+
+/** More TCP ports reachable over Tailscale (off by default), and how they have been used since
+ *  the PS5's Tailscale started. */
+export interface TailnetExtraPorts {
+  on: boolean;
+  /** Every TCP port. */
+  all: boolean;
+  /** Ports and ranges, "2121,8084,2122-2130" ("" none). */
+  list: string;
+  /** The FTP passive helper for port 2121 (which also turns that port on). */
+  ftp: boolean;
+  /** Connections open now. */
+  active: number;
+  /** Connections accepted. */
+  total: number;
+  /** New connections answered with a reset: port not on, nothing listening there, too many. */
+  refused: number;
 }
 
 /** A device that tried to reach the PS5 over Tailscale and was not on its list. */
@@ -109,9 +143,25 @@ export interface TailnetEnable {
   allow?: string;
   /** op "allow_add": one device's Tailscale address. */
   ip?: string;
+  /** op "ports": any of the three; an absent one keeps what the PS5 has saved. */
+  extra_ports?: string;
+  all_ports?: boolean;
+  ftp_pasv?: boolean;
+  /** op "endpoints": the whole list ("" none). */
+  extra_endpoints?: string;
 }
 
-export type TailnetConsoleOp = "enable" | "disable" | "logout" | "rename" | "renew" | "allow" | "allow_add" | "blocked_ignore";
+export type TailnetConsoleOp =
+  | "enable"
+  | "disable"
+  | "logout"
+  | "rename"
+  | "renew"
+  | "allow"
+  | "allow_add"
+  | "blocked_ignore"
+  | "ports"
+  | "endpoints";
 
 export function tailnetOp(host: string, op: TailnetConsoleOp, opts: TailnetEnable = {}): Promise<TailnetStatus> {
   return call("/api/ps5/tailnet", {
@@ -282,6 +332,81 @@ export function allowList(st: Pick<TailnetStatus, "allow"> | null | undefined): 
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** PS5Upload's own ports on the console that are never shared over Tailscale (the helper refuses
+ *  them too). */
+export const EXTRA_PORTS_RESERVED = [9181, 9182, 9183, 9184, 9185, 9186, 9187];
+const EXTRA_ENTRIES_MAX = 32;
+const EXTRA_PORTS_MAX = 1024;
+
+export type ParsedPorts =
+  | { ok: true; list: string }
+  | { ok: false; err: "bad" | "reserved" | "too_many"; port?: number };
+
+/** "2121, 8084 744,2122-2130" as the helper saves it ("2121,8084,744,2122-2130"), or why it is
+ *  refused: not a port or a range, one of PS5Upload's own ports alone, or too many (more than 32
+ *  entries or 1024 ports: "All TCP ports" is for that). */
+export function parseExtraPorts(text: string): ParsedPorts {
+  const out: [number, number][] = [];
+  let total = 0;
+  const num = (s: string) => (/^\d{1,5}$/.test(s) ? Number(s) : NaN);
+  for (const item of text.split(/[\s,]+/).filter(Boolean)) {
+    const parts = item.split("-");
+    if (parts.length > 2) return { ok: false, err: "bad" };
+    const lo = num(parts[0]);
+    const hi = parts.length === 2 ? num(parts[1]) : lo;
+    if (!(lo >= 1 && hi <= 65535 && hi >= lo)) return { ok: false, err: "bad" };
+    if (lo === hi && EXTRA_PORTS_RESERVED.includes(lo)) return { ok: false, err: "reserved", port: lo };
+    if (out.some(([a, b]) => a === lo && b === hi)) continue;
+    total += hi - lo + 1;
+    if (out.length >= EXTRA_ENTRIES_MAX || total > EXTRA_PORTS_MAX) return { ok: false, err: "too_many" };
+    out.push([lo, hi]);
+  }
+  return { ok: true, list: out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(",") };
+}
+
+export const EXTRA_ENDPOINTS_MAX = 4;
+
+export type ParsedEndpoints =
+  | { ok: true; list: string }
+  | { ok: false; err: "bad" | "ipv6" | "not_public" | "too_many"; item?: string };
+
+/** An IPv4 no device on the internet can reach (private, Tailscale/CGNAT, loopback, link-local,
+ *  multicast and up). */
+function notPublic(o: number[]): boolean {
+  const [a, b] = o;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && (b & 0xc0) === 64) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && (b & 0xf0) === 16) ||
+    (a === 192 && b === 168)
+  );
+}
+
+/** "203.0.113.5:40000, 198.51.100.7:1" as the PS5 saves it ("203.0.113.5:40000,198.51.100.7:1"),
+ *  or why it is refused: not an IPv4 address with a port (names are not looked up: the PS5 has no
+ *  DNS), IPv6, not a public address, or more than 4. The helper checks the same. */
+export function parseExtraEndpoints(text: string): ParsedEndpoints {
+  const out: string[] = [];
+  for (const item of text.split(/[\s,]+/).filter(Boolean)) {
+    if (item.startsWith("[") || (item.split(":").length > 2 && /^[0-9a-fA-F:.]+$/.test(item))) return { ok: false, err: "ipv6", item };
+    const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2}):([1-9]\d{0,4})$/.exec(item);
+    if (!m) return { ok: false, err: "bad", item };
+    const o = m.slice(1, 5).map(Number);
+    const port = Number(m[5]);
+    if (o.some((x) => x > 255) || port < 1 || port > 65535) return { ok: false, err: "bad", item };
+    if (notPublic(o)) return { ok: false, err: "not_public", item };
+    const norm = `${o.join(".")}:${port}`;
+    if (out.includes(norm)) continue;
+    if (out.length >= EXTRA_ENDPOINTS_MAX) return { ok: false, err: "too_many" };
+    out.push(norm);
+  }
+  return { ok: true, list: out.join(",") };
 }
 
 /** The list with `ip` ticked on or off. */

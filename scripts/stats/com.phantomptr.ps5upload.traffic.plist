@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Daily repository traffic to the stats branch (scripts/stats/traffic-local.sh says how to
+     install it). __REPO__ is replaced with the checkout's path when it is installed. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.phantomptr.ps5upload.traffic</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO__/scripts/stats/traffic-local.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- launchd starts with a bare PATH; gh and node are usually from Homebrew. -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>9</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/ps5upload-traffic.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/ps5upload-traffic.log</string>
+</dict>
+</plist>

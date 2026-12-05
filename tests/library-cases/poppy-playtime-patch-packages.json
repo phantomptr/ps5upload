@@ -1,0 +1,27 @@
+{
+  "about": "#1096: a PS5 game package with its updates kept as patch packages, one beside it and one in each \"backport (...)\" folder. One game: the base and three updates.",
+  "files": [
+    { "path": "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE.pkg", "size": 8000000,
+      "pkg": { "platform": "ps5", "type": "game", "title": "Poppy Playtime", "title_id": "PPSA36543", "content_id": "UP8103-PPSA36543_00-POPPYCHAPTERFIVE", "version": "01.000.000" } },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", "size": 2000000,
+      "pkg": { "platform": "ps5", "type": "update", "title": "Poppy Playtime", "title_id": "PPSA36543", "content_id": "UP8103-PPSA36543_00-POPPYCHAPTERFIVE", "version": "01.003.000" } },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg", "size": 2000000,
+      "pkg": { "platform": "ps5", "type": "update", "title": "Poppy Playtime", "title_id": "PPSA36543", "content_id": "UP8103-PPSA36543_00-POPPYCHAPTERFIVE", "version": "01.003.000" } },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", "size": 2000000,
+      "pkg": { "platform": "ps5", "type": "update", "title": "Poppy Playtime", "title_id": "PPSA36543", "content_id": "UP8103-PPSA36543_00-POPPYCHAPTERFIVE", "version": "01.003.000" } }
+  ],
+  "items": [
+    { "path": "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE.pkg", "kind": "pkg", "type": "game", "title_id": "PPSA36543", "version": "01.000.000" },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", "kind": "pkg", "type": "update", "title_id": "PPSA36543", "version": "01.003.000" },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg", "kind": "pkg", "type": "update", "title_id": "PPSA36543", "version": "01.003.000" },
+    { "path": "PKGs/Poppy Playtime - Chapter 5/backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg", "kind": "pkg", "type": "update", "title_id": "PPSA36543", "version": "01.003.000" }
+  ],
+  "games": [
+    { "id": "PPSA36543", "copies": 1, "duplicate": false, "parts": [
+      "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE.pkg",
+      "PKGs/Poppy Playtime - Chapter 5/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg",
+      "PKGs/Poppy Playtime - Chapter 5/backport (4.xx Only)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-4xx.pkg",
+      "PKGs/Poppy Playtime - Chapter 5/backport (5.xx to 10.xx)/UP8103-PPSA36543_00-POPPYCHAPTERFIVE-5xx.pkg"
+    ] }
+  ]
+}

@@ -58,7 +58,9 @@
 # 9) Controllers to the page: MainActivity forwards gamepad keys and sticks
 #    (Backbone, Razer Kishi, GameSir, any Bluetooth or USB pad) to the page in
 #    the standard Gamepad layout, for when the WebView's own Gamepad API does
-#    not deliver them. See step (9) below.
+#    not deliver them. A PlayStation controller's touchpad (its own pointing device on
+#    Android) goes to the page as the controller's touchpad, fingers and press (#1095).
+#    See step (9) below.
 # 10) The microphone for Remote Play voice chat (experimental). See step (10) below.
 # 11) In-app updates: AppUpdater.kt hands a downloaded APK to Android's installer
 #     (PackageInstaller), plus REQUEST_INSTALL_PACKAGES. See step (11) below.
@@ -223,7 +225,7 @@ else
   # the template and is patched again.
   python3 - "$mainactivity" <<'PY'
 import sys
-REV = "// ps5upload-patch-rev: 4\n"
+REV = "// ps5upload-patch-rev: 5\n"
 TEMPLATE = """package com.phantomptr.ps5upload
 
 import android.os.Bundle
@@ -1101,6 +1103,10 @@ src = src.replace(anchor, anchor + '''    padWebView = webView
       @android.webkit.JavascriptInterface
       fun setActive(active: Boolean) { runOnUiThread { setPadsActive(active) } }
     }, "PS5UploadPad")
+    // The controller's touchpad while the app holds the pointer (padCaptureUpdate).
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+      webView.setOnCapturedPointerListener { _, event -> padTouchEvent(event) }
+    }
 ''', 1)
 members = '''
   // Controllers forwarded to the page (step 9 of android-postinit-patch.sh). UI thread only.
@@ -1127,9 +1133,12 @@ members = '''
   }
 
   private val padListener = object : android.hardware.input.InputManager.InputDeviceListener {
-    override fun onInputDeviceAdded(deviceId: Int) {}
-    override fun onInputDeviceChanged(deviceId: Int) {}
-    override fun onInputDeviceRemoved(deviceId: Int) { padGone(deviceId) }
+    override fun onInputDeviceAdded(deviceId: Int) { padCaptureUpdate() }
+    override fun onInputDeviceChanged(deviceId: Int) { padCaptureUpdate() }
+    override fun onInputDeviceRemoved(deviceId: Int) {
+      padGone(deviceId)
+      padCaptureUpdate()
+    }
   }
 
   private fun padsWatch() {
@@ -1157,10 +1166,8 @@ members = '''
   private fun setPadsActive(active: Boolean) {
     if (active == padsActive) return
     padsActive = active
-    if (!active && padTouchDown) {
-      padTouchDown = false
-      padWebView?.evaluateJavascript("window.__ps5uPadTouch&&window.__ps5uPadTouch({click:false})", null)
-    }
+    if (!active) padTouchReset()
+    padCaptureUpdate()
     // Nothing is tracked while inactive, so what the page holds would go stale.
     if (!active) pads.keys.toList().forEach { padGone(it) }
   }
@@ -1258,33 +1265,136 @@ members = '''
       }
       sendPad(pad)
     }
-    if (padTouchClick(event)) return true
+    if (padTouchEvent(event)) return true
     return super.dispatchGenericMotionEvent(event)
   }
 
   // A PlayStation controller's touchpad (DualShock 4, DualSense) is a device of its own on
-  // Android, a touchpad or mouse rather than part of the pad, so its click never comes as a pad
-  // key. While pads are forwarded, its press goes to the page as the touchpad click
-  // (window.__ps5uPadTouch, lib/padTouchpad.ts) and is not also a click or a cursor move on it.
+  // Android, a touchpad or mouse rather than part of the pad, so it never comes as pad input.
+  // While pads are forwarded, everything it sends goes to the page as the controller's touchpad
+  // (window.__ps5uPadTouch, lib/padTouchpad.ts) and is never also a click, a cursor move or a
+  // mouse capture on the page (#1095): its press as {click}, and the fingers on it as
+  // {fingers:[{id,x,y}]} (x and y 0-1 across and down the pad, at most two) where Android says
+  // where they are. Android says that only while the app holds the pointer (View
+  // requestPointerCapture, Android 8+): otherwise the pad drives a cursor and gives no fingers.
+  // So the app holds it while pads are forwarded and the controller's touchpad is the only
+  // mouse or touchpad connected (a real mouse stays a mouse). Where none of this arrives, the
+  // touchpad does what it did before.
   private var padTouchDown = false
+  private var padFingers = "[]"
+  private var padCaptured = false
 
-  private fun padTouchClick(event: android.view.MotionEvent): Boolean {
+  private fun padTouchJs(body: String) {
+    padWebView?.evaluateJavascript("window.__ps5uPadTouch&&window.__ps5uPadTouch($body)", null)
+  }
+
+  private fun padTouchReset() {
+    if (padTouchDown) {
+      padTouchDown = false
+      padTouchJs("{click:false}")
+    }
+    if (padFingers != "[]") {
+      padFingers = "[]"
+      padTouchJs("{fingers:[]}")
+    }
+  }
+
+  private fun hasSource(sources: Int, source: Int) = (sources and source) == source
+
+  private fun padPointerSource(sources: Int): Boolean =
+    hasSource(sources, android.view.InputDevice.SOURCE_TOUCHPAD) ||
+      hasSource(sources, android.view.InputDevice.SOURCE_MOUSE) ||
+      hasSource(sources, android.view.InputDevice.SOURCE_MOUSE_RELATIVE) ||
+      hasSource(sources, android.view.InputDevice.SOURCE_TOUCH_NAVIGATION)
+
+  private val sonyVendor = 0x054c
+
+  // The app holds the pointer only when the controller's touchpad is the only pointing device.
+  private fun padCaptureWanted(): Boolean {
+    if (!padsActive || !hasWindowFocus() || padWebView == null) return false
+    var sony = false
+    for (id in android.view.InputDevice.getDeviceIds()) {
+      val d = android.view.InputDevice.getDevice(id) ?: continue
+      if (d.isVirtual) continue
+      val s = d.sources
+      val pointer = hasSource(s, android.view.InputDevice.SOURCE_MOUSE) ||
+        hasSource(s, android.view.InputDevice.SOURCE_TOUCHPAD) ||
+        hasSource(s, android.view.InputDevice.SOURCE_MOUSE_RELATIVE)
+      if (!pointer) continue
+      if (d.vendorId == sonyVendor) sony = true else return false
+    }
+    return sony
+  }
+
+  private fun padCaptureUpdate() {
+    if (android.os.Build.VERSION.SDK_INT < 26) return
+    val w = padWebView ?: return
+    if (padCaptureWanted()) {
+      if (!w.hasPointerCapture()) {
+        // Captured events go to the focused view.
+        w.requestFocus()
+        w.requestPointerCapture()
+      }
+      padCaptured = true
+    } else if (padCaptured) {
+      padCaptured = false
+      if (w.hasPointerCapture()) w.releasePointerCapture()
+    }
+  }
+
+  // Android lets the pointer go when the window loses focus: take it again on the way back.
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) padTouchReset()
+    padCaptureUpdate()
+  }
+
+  private fun padTouchEvent(event: android.view.MotionEvent): Boolean {
     if (!padsActive) return false
     val device = event.device ?: return false
-    if (device.vendorId != 0x054c || isPad(event.source)) return false
-    val pointer = (event.source and android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE ||
-      (event.source and android.view.InputDevice.SOURCE_TOUCHPAD) == android.view.InputDevice.SOURCE_TOUCHPAD
-    if (!pointer) return false
+    if (device.vendorId != sonyVendor || isPad(event.source) || !padPointerSource(event.source)) return false
     val down = (event.buttonState and android.view.MotionEvent.BUTTON_PRIMARY) != 0
     if (down != padTouchDown) {
       padTouchDown = down
-      padWebView?.evaluateJavascript("window.__ps5uPadTouch&&window.__ps5uPadTouch({click:$down})", null)
+      padTouchJs("{click:$down}")
+    }
+    if (hasSource(event.source, android.view.InputDevice.SOURCE_TOUCHPAD) ||
+      hasSource(event.source, android.view.InputDevice.SOURCE_TOUCH_NAVIGATION)) {
+      padTouchFingers(event, device)
     }
     return true
   }
 
+  private fun padTouchFingers(event: android.view.MotionEvent, device: android.view.InputDevice) {
+    val action = event.actionMasked
+    val gone = action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL
+    if (!gone && action != android.view.MotionEvent.ACTION_DOWN && action != android.view.MotionEvent.ACTION_MOVE &&
+      action != android.view.MotionEvent.ACTION_POINTER_DOWN && action != android.view.MotionEvent.ACTION_POINTER_UP) return
+    val rx = device.getMotionRange(android.view.MotionEvent.AXIS_X, event.source)
+    val ry = device.getMotionRange(android.view.MotionEvent.AXIS_Y, event.source)
+    if (rx == null || ry == null || rx.range <= 0f || ry.range <= 0f) return
+    val out = StringBuilder("[")
+    var n = 0
+    if (!gone) {
+      for (i in 0 until event.pointerCount) {
+        if (action == android.view.MotionEvent.ACTION_POINTER_UP && i == event.actionIndex) continue
+        if (n == 2) break
+        val x = ((event.getX(i) - rx.min) / rx.range).coerceIn(0f, 1f)
+        val y = ((event.getY(i) - ry.min) / ry.range).coerceIn(0f, 1f)
+        if (n > 0) out.append(',')
+        out.append("{id:").append(event.getPointerId(i)).append(",x:").append(x).append(",y:").append(y).append('}')
+        n += 1
+      }
+    }
+    out.append(']')
+    val fingers = out.toString()
+    if (fingers == padFingers) return
+    padFingers = fingers
+    padTouchJs("{fingers:$fingers}")
+  }
+
   override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-    if (padTouchClick(event)) return true
+    if (padTouchEvent(event)) return true
     return super.dispatchTouchEvent(event)
   }
 '''

@@ -1,11 +1,13 @@
-import { Lock, LockOpen, MicOff, Timer, X } from "lucide-react";
+import { Check, Copy, Lock, LockOpen, MicOff, Timer, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Button } from "../../../components";
 import { PingBars } from "../../../components/PingBars";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { minutesSince, peopleIn, type RoomInfo } from "../../../lib/room/room";
 import { useTr } from "../../../state/lang";
-import { friendsIn, type JoinHostState } from "../playTogetherState";
+import { writeClipboard } from "../../../lib/clipboard";
+import { DEFAULT_PAGE_BASE, friendsIn, type JoinHostState } from "../playTogetherState";
 import { Chip, notListedText, visibilityText } from "./roomControls";
 import { RulesLink } from "./RoomNotice";
 import type { RoomActions } from "./useRoomActions";
@@ -46,6 +48,51 @@ export function listedText(tr: Tr, room: RoomInfo): string | null {
   }
 }
 
+/** The website's Rooms page, where a Public room is listed for everyone (it has no link to one
+ *  room: a friend finds it there by its name). */
+export const ROOMS_PAGE_URL = new URL("rooms/", DEFAULT_PAGE_BASE).href;
+
+/** A Public room the hub lists now, open to new players: worth telling people where to find it. */
+export function listedPublic(room: Pick<JoinHostState["room"], "visibility" | "locked" | "listed">): boolean {
+  return room.visibility === "public" && !room.locked && room.listed.state === "listed";
+}
+
+/** Copy link: the website's Rooms page on the clipboard, and whether that worked. */
+export async function copyRoomsLink(write: (text: string) => Promise<boolean> = writeClipboard): Promise<"copied" | "failed"> {
+  return (await write(ROOMS_PAGE_URL)) ? "copied" : "failed";
+}
+
+/** "Your room is listed in Rooms" and Copy link (the website's Rooms page). */
+function ListedShare() {
+  const tr = useTr();
+  const [said, setSaid] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (!said) return;
+    const t = window.setTimeout(() => setSaid(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [said]);
+  const copy = async () => setSaid(await copyRoomsLink());
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="room-listed-share">
+      <span className="basis-[12rem] text-[var(--color-muted)]">{tr("room_listed_share", undefined, "Your room is listed in Rooms")}</span>
+      <Button
+        size="sm"
+        variant="ghost"
+        leftIcon={said === "copied" ? <Check size={14} /> : <Copy size={14} />}
+        onClick={() => void copy()}
+        aria-label={tr("room_copy_rooms_link_label", undefined, "Copy the link to the Rooms page")}
+        title={ROOMS_PAGE_URL}
+        data-testid="room-listed-copy"
+      >
+        {tr("room_copy_rooms_link", undefined, "Copy link")}
+      </Button>
+      <span role="status" aria-live="polite" className="text-[var(--color-muted)]" data-testid="room-listed-copy-status">
+        {said === "copied" ? tr("copied", undefined, "Copied") : said === "failed" ? tr("copy_failed", undefined, "Copy failed") : ""}
+      </span>
+    </p>
+  );
+}
+
 /**
  * "Your room · <name>" with its chips (visibility, password, locked), the facts line (game,
  * players, listed, chat), the host's own PS5 link, and Lock / Close room (design 7.1).
@@ -73,6 +120,8 @@ export function RoomHeader({
   const inRoom = peopleIn(state.guests);
   const full = inRoom >= room.size;
   const listed = listedText(tr, room);
+  // A listed Public room says so on a line of its own, with the link to pass on.
+  const share = listedPublic(room);
   const mins = minutesSince(room.openedAt, now);
   const name = room.name || tr("room_your_room", undefined, "Your room");
   const close = async () => {
@@ -112,12 +161,13 @@ export function RoomHeader({
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)]" data-testid="room-facts">
         {room.game && <span data-testid="room-game">{room.game.title}</span>}
         <span data-testid="room-players-count">{tr("room_players_of", { n: inRoom, max: room.size }, `${inRoom} of ${room.size} players`)}</span>
-        {listed && <span data-testid="room-listed" data-state={room.listed.state}>{listed}</span>}
+        {listed && !share && <span data-testid="room-listed" data-state={room.listed.state}>{listed}</span>}
         {mins != null && <span>{tr("room_playing_for", { n: mins }, `Playing for ${mins} min`)}</span>}
         {room.known && room.chat !== "on" && (
           <span>{room.chat === "off" ? tr("room_chat_is_off", undefined, "Chat is off") : tr("room_chat_quick_only", undefined, "Chat: quick only")}</span>
         )}
       </p>
+      {share && <ListedShare />}
       {room.hostLink && (
         <p className="flex items-center gap-2 text-xs" data-testid="room-host-link">
           <span className="text-[var(--color-muted)]">{tr("room_your_ps5_link", undefined, "Your PS5 link")}</span>

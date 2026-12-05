@@ -138,6 +138,7 @@ test("a console without the devices: native modes are off, controller emulation 
   await expect(kbm.getByTestId("rp-kbm-mode-native")).toBeDisabled();
   await expect(kbm.getByTestId("rp-kbm-mode-mixed")).toBeDisabled();
   await expect(kbm.getByTestId("rp-kbm-status")).toHaveText("PS5 sees: mouse – keyboard –");
+  await expect(kbm.getByTestId("rp-kbm-menus")).toHaveCount(0);
   await closeSettings(page);
 
   const stage = page.getByTestId("rp-stage").filter({ visible: true });
@@ -162,6 +163,8 @@ test("Keyboard & mouse sends raw keys, Mixed sends the pad, the hotkey cycles an
   await expect(kbm.getByTestId("rp-kbm-mode-native")).toHaveAttribute("aria-checked", "true");
   await expect.poll(() => engine.kbm[engine.kbm.length - 1]).toEqual({ on: true, mouse: true, keyboard: true });
   await expect(kbm.getByTestId("rp-kbm-status")).toHaveText("PS5 sees: mouse ✓ keyboard ✓");
+  // "mouse ✓" is not the menus taking the mouse: the PS5's menus have no pointer, and it says so.
+  await expect(kbm.getByTestId("rp-kbm-menus")).toContainText("The PS5's menus don't use a mouse");
   // The first pick says how to play, how to get the keyboard and mouse back, and what to do if
   // the game ignores the mouse.
   await expect(kbm.getByTestId("rp-kbm-hint")).toHaveText(

@@ -1,6 +1,6 @@
 // What the Play setup checklist can't read from the console (screens/Play/setup): the user's
-// tick for the rest-mode settings, and whether a picture ever came through, per console; and
-// whether Home shows its Play card. Kept on this device.
+// tick for the rest-mode settings, whether a picture ever came through, and a pairing the PS5 no
+// longer recognised, per console; and whether Home shows its Play card. Kept on this device.
 
 import { create } from "zustand";
 
@@ -12,6 +12,9 @@ const KEY = "ps5upload.play_setup.v1";
 interface Marks {
   rest: Record<string, true>;
   played: Record<string, true>;
+  /** A pairing the PS5 said it no longer recognises (#1009), per console: a fingerprint of that
+   *  pairing's regist key (never the key). A new pairing has another key, so it is not stale. */
+  stale: Record<string, string>;
   /** Home's Play card is hidden (Play › Set up shows it again). */
   homeHidden: boolean;
 }
@@ -23,21 +26,51 @@ function load(): Marks {
       Object.fromEntries(
         Object.entries(o && typeof o === "object" ? o : {}).filter(([k, x]) => k && x === true),
       ) as Record<string, true>;
-    return { rest: ticks(v.rest), played: ticks(v.played), homeHidden: v.homeHidden === true };
+    const stale = Object.fromEntries(
+      Object.entries(v.stale && typeof v.stale === "object" ? v.stale : {}).filter(
+        ([k, x]) => k && typeof x === "string" && x,
+      ),
+    ) as Record<string, string>;
+    return { rest: ticks(v.rest), played: ticks(v.played), stale, homeHidden: v.homeHidden === true };
   } catch {
-    return { rest: {}, played: {}, homeHidden: false };
+    return { rest: {}, played: {}, stale: {}, homeHidden: false };
   }
+}
+
+/** A short, one-way fingerprint of a regist key (FNV-1a), so the mark never stores the key. */
+export function pairingFingerprint(registKey: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < registKey.length; i++) {
+    h ^= registKey.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** The console's saved pairing (its regist key) is the one the PS5 said it no longer knows. */
+export function pairingStale(
+  stale: Record<string, string>,
+  host: string,
+  registKey: string | null | undefined,
+): boolean {
+  const h = host.trim();
+  return !!h && !!registKey && stale[h] === pairingFingerprint(registKey);
 }
 
 interface State extends Marks {
   setRest: (host: string, on: boolean) => void;
   setPlayed: (host: string) => void;
+  /** The PS5 no longer recognises this pairing: Set up asks to pair again. Keys are kept. */
+  markPairingStale: (host: string, registKey: string) => void;
   setHomeHidden: (hidden: boolean) => void;
 }
 
 export const usePlaySetupMarks = create<State>((set, get) => {
   const save = (m: Marks) =>
-    safeSetItem(KEY, JSON.stringify({ rest: m.rest, played: m.played, homeHidden: m.homeHidden }));
+    safeSetItem(
+      KEY,
+      JSON.stringify({ rest: m.rest, played: m.played, stale: m.stale, homeHidden: m.homeHidden }),
+    );
   return {
     ...load(),
     setRest(host, on) {
@@ -55,6 +88,13 @@ export const usePlaySetupMarks = create<State>((set, get) => {
       const played = { ...get().played, [h]: true as const };
       set({ played });
       save({ ...get(), played });
+    },
+    markPairingStale(host, registKey) {
+      const h = host.trim();
+      if (!h || !registKey) return;
+      const stale = { ...get().stale, [h]: pairingFingerprint(registKey) };
+      set({ stale });
+      save({ ...get(), stale });
     },
     setHomeHidden(homeHidden) {
       set({ homeHidden });

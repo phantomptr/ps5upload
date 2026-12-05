@@ -144,6 +144,62 @@ int tn_parse_ep4(const char *s, size_t n, tn_ep4 *ep)
 	return 0;
 }
 
+/* Not reachable from the internet: what an extra public address can never be. */
+static int ep_not_public(uint32_t ip)
+{
+	uint32_t a = ip >> 24, b = (ip >> 16) & 0xff;
+	return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && (b & 0xc0) == 64) ||
+	       (a == 169 && b == 254) || (a == 172 && (b & 0xf0) == 16) || (a == 192 && b == 168);
+}
+
+int tn_parse_extra_endpoints(const char *list, tn_ep4 *out, int max, const char **err)
+{
+	const char *e = NULL;
+	int n = 0;
+	const char *p = list ? list : "";
+	while (*p && !e) {
+		while (*p == ' ' || *p == ',')
+			p++;
+		if (!*p)
+			break;
+		const char *start = p;
+		while (*p && *p != ' ' && *p != ',')
+			p++;
+		size_t len = (size_t)(p - start);
+		tn_ep4 ep;
+		int colons = 0, v6chars = 1; /* an IPv6 address without brackets: hex digits, ':' and '.' */
+		for (size_t i = 0; i < len; i++) {
+			char ch = start[i];
+			colons += ch == ':';
+			v6chars &= (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') ||
+				   ch == ':' || ch == '.';
+		}
+		if (start[0] == '[' || (colons > 1 && v6chars))
+			e = "ipv6_unsupported";
+		else if (len > 21 || tn_parse_ep4(start, len, &ep) < 0)
+			e = "bad_endpoint";
+		else if (ep_not_public(ep.ip))
+			e = "not_public";
+		else {
+			int dup = 0;
+			for (int i = 0; i < n; i++)
+				dup |= out[i].ip == ep.ip && out[i].port == ep.port;
+			if (dup)
+				continue;
+			if (n >= max)
+				e = "too_many_endpoints";
+			else
+				out[n++] = ep;
+		}
+	}
+	if (e) {
+		if (err)
+			*err = e;
+		return -1;
+	}
+	return n;
+}
+
 /* days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm) */
 static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
 {

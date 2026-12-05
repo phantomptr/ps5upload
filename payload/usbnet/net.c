@@ -30,21 +30,123 @@ static struct link_ops g_link;
 static uint8_t g_mac[6];
 static int g_up, g_static;
 static struct net_counts g_counts; /* rx under the core lock; tx under it too (lwIP outputs there) */
-/* Large packets: set before net_start, read-only after. */
+/* Large packets: set before net_start, read-only after. g_frame_max is the largest frame taken in,
+ * g_tx_frame_max the largest that may go out. */
 static int g_large;
 static u16_t g_mtu = 1500;
-static size_t g_frame_max = MAX_FRAME;
+static size_t g_frame_max = MAX_FRAME, g_tx_frame_max = MAX_FRAME;
+/* 16K packets' safety net (huge_watch.h): fed under the core lock. */
+static struct huge_watch g_huge;
+
+/* The large-frame pool (net.h): buffers one frame long, each a custom pbuf that goes back to the
+ * free list when lwIP frees it, from whichever thread (lwIP's own lock guards the list). */
+struct big_buf {
+    struct pbuf_custom pc; /* first: lwIP hands this back as the pbuf */
+    struct big_buf *next;
+    u8_t data[];
+};
+static int g_big_wanted;
+static unsigned char *g_big_mem;
+static struct big_buf *g_big_free;
+static size_t g_big_stride;
+static u16_t g_big_cap;
+static int g_big_count;
+
+void net_set_mtu(unsigned mtu, size_t tx_frame_max)
+{
+    g_large = mtu > 1500;
+    g_mtu = (u16_t)(g_large ? mtu : 1500);
+    g_frame_max = g_large ? (size_t)g_mtu + 14 : MAX_FRAME;
+    g_tx_frame_max = tx_frame_max && tx_frame_max < g_frame_max ? tx_frame_max : g_frame_max;
+    huge_watch_arm(&g_huge, g_mtu > LARGE_MTU);
+}
+
+enum huge_verdict net_huge_verdict(void)
+{
+    enum huge_verdict v;
+
+    LOCK_TCPIP_CORE();
+    v = huge_watch_verdict(&g_huge);
+    UNLOCK_TCPIP_CORE();
+    return v;
+}
+
+void net_huge_fall_back(void)
+{
+    LOCK_TCPIP_CORE();
+    huge_watch_arm(&g_huge, 0);
+    /* New connections offer and accept 9000's segment size from now on; the receive side still
+     * takes a larger frame should one come, and connections already open keep what they agreed. */
+    g_mtu = LARGE_MTU;
+    if (g_tx_frame_max > LARGE_FRAME) g_tx_frame_max = LARGE_FRAME;
+    g_netif.mtu = LARGE_MTU;
+    UNLOCK_TCPIP_CORE();
+}
 
 void net_set_large(int on)
 {
-    g_large = on != 0;
-    g_mtu = on ? LARGE_MTU : 1500;
-    g_frame_max = on ? LARGE_FRAME : MAX_FRAME;
+    net_set_mtu(on ? LARGE_MTU : 1500, on ? LARGE_FRAME : MAX_FRAME);
 }
 
 int net_mtu(void)
 {
     return g_mtu;
+}
+
+void net_set_big_pool(int on)
+{
+    g_big_wanted = on != 0;
+}
+
+int net_big_buffers(void)
+{
+    return g_big_count;
+}
+
+static void big_free(struct pbuf *p)
+{
+    struct big_buf *b = (struct big_buf *)p;
+    SYS_ARCH_DECL_PROTECT(old);
+
+    SYS_ARCH_PROTECT(old);
+    b->next = g_big_free;
+    g_big_free = b;
+    SYS_ARCH_UNPROTECT(old);
+}
+
+static struct pbuf *big_alloc(u16_t len)
+{
+    struct big_buf *b;
+    SYS_ARCH_DECL_PROTECT(old);
+
+    if (len > g_big_cap) return NULL;
+    SYS_ARCH_PROTECT(old);
+    b = g_big_free;
+    if (b) g_big_free = b->next;
+    SYS_ARCH_UNPROTECT(old);
+    if (!b) return NULL;
+    b->pc.custom_free_function = big_free;
+    return pbuf_alloced_custom(PBUF_RAW, len, PBUF_POOL, &b->pc, b->data, g_big_cap);
+}
+
+/* Once, at net_start: a frame of the MTU with a VLAN tag's four bytes fits each buffer. A refusal
+ * leaves the pool empty and every frame chained as before. */
+static void big_pool_make(void)
+{
+    size_t i;
+
+    if (!g_big_wanted || !g_large || g_big_mem) return;
+    g_big_cap = (u16_t)((g_frame_max + 4 + 63) & ~(size_t)63);
+    g_big_stride = (sizeof(struct big_buf) + g_big_cap + 63) & ~(size_t)63;
+    g_big_mem = malloc(NET_BIG_POOL + 64);
+    if (!g_big_mem) return;
+    for (i = 0; (i + 1) * g_big_stride <= NET_BIG_POOL; i++) {
+        struct big_buf *b = (struct big_buf *)(void *)(((uintptr_t)g_big_mem + 63) / 64 * 64 + i * g_big_stride);
+
+        b->next = g_big_free;
+        g_big_free = b;
+        g_big_count++;
+    }
 }
 
 /* Whether the chip's word can stand in for lwIP's TCP/UDP checksum of this frame: the chip says it
@@ -71,11 +173,12 @@ static int chip_vouches(const struct frame *f)
  * arriving TCP segment to what the MTU carries, in place, before lwIP reads it. The options are
  * walked as tcp_parseopt walks them (they may continue in a second buffer, `opt2`), and nothing
  * else in them is touched. Always lets the segment through. Called under the core lock. */
-int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2)
+int usbn_tcp_inpacket(int ahead, unsigned char *options, unsigned optlen, unsigned opt1len, unsigned char *opt2)
 {
 #define OPT(i) (*((!opt2 || (i) < opt1len) ? &options[(i)] : &opt2[(i) - opt1len]))
-    unsigned limit = (unsigned)g_mtu - 40, i = 0;
+    unsigned limit = (unsigned)g_tx_frame_max - 14 - 40, i = 0;
 
+    if (ahead) huge_watch_gap(&g_huge);
     while (i < optlen) {
         unsigned kind = OPT(i), length;
 
@@ -90,6 +193,7 @@ int usbn_tcp_inpacket(unsigned char *options, unsigned optlen, unsigned opt1len,
 
             if (length != 4 || i + 2 > optlen) break;
             mss = (unsigned)OPT(i) << 8 | OPT(i + 1);
+            huge_watch_mss(&g_huge, mss);
             if (mss == 0 || mss > limit) {
                 OPT(i) = (unsigned char)(limit >> 8);
                 OPT(i + 1) = (unsigned char)limit;
@@ -109,7 +213,7 @@ static err_t link_output(struct netif *netif, struct pbuf *packet)
     uint8_t *slot;
 
     (void)netif;
-    if (packet->tot_len > g_frame_max) return ERR_IF;
+    if (packet->tot_len > g_tx_frame_max) return ERR_IF;
     slot = g_link.reserve();
     if (!slot) {
         g_counts.tx_drops++;
@@ -149,6 +253,7 @@ int net_start(const uint8_t mac[6], const struct link_ops *link)
     g_link = *link;
     if (!usbn_net_heap) usbn_net_heap = malloc(MEM_SIZE + 4096);
     if (!usbn_net_heap || sys_sem_new(&ready, 0) != ERR_OK) return -1;
+    big_pool_make();
     tcpip_init(core_ready, &ready);
     sys_sem_wait(&ready);
     sys_sem_free(&ready);
@@ -178,13 +283,21 @@ void net_frames(const struct frame *frames, int count)
             g_counts.rx_oversize++;
             continue;
         }
-        packet = pbuf_alloc(PBUF_RAW, (u16_t)frames[i].len, PBUF_POOL);
-        if (!packet) {
-            g_counts.rx_drops++;
-            continue;
+        /* A large frame in one buffer of its own when the pool has one; else lwIP's buffers. */
+        packet = g_big_count && frames[i].len > PBUF_POOL_BUFSIZE ? big_alloc((u16_t)frames[i].len) : NULL;
+        if (packet) {
+            g_counts.rx_whole++;
+        } else {
+            packet = pbuf_alloc(PBUF_RAW, (u16_t)frames[i].len, PBUF_POOL);
+            if (!packet) {
+                g_counts.rx_drops++;
+                continue;
+            }
+            if (packet->next) g_counts.rx_chained++;
         }
         g_counts.rx_frames++;
         g_counts.rx_bytes += frames[i].len;
+        huge_watch_frame(&g_huge, frames[i].len);
         /* The frame is taken in right here, under the core lock, so the switch covers this frame
          * and no other. Checksums lwIP makes for what it sends are not touched. */
         vouched = g_large && chip_vouches(&frames[i]);

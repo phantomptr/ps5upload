@@ -4,16 +4,21 @@
  * engine/crates/ps5upload-engine/src/collection): the same game on two shares, as a folder and
  * as a package, or with its update and DLC next to it is ONE card, and its detail lists the parts.
  *
- * No I/O here (tested directly). The key is the platform and the base title id ("PPSA01234");
- * an item without one (a disk image named without its id) groups by its name instead.
+ * No I/O here (tested directly). The key is the platform and the base title id ("PPSA01234"): the
+ * item's own, else one in its name, else one in the folders it is in; an item with none anywhere
+ * groups by its name instead. The rules are written down in docs/library-rules.md and checked
+ * against the shared cases in tests/library-cases (cases.test.ts), which the PC app's reader and
+ * the console's scan run too.
  */
+import type { CollectionLocation } from "../../api/collection";
+import { copySets } from "../../lib/extraCopies";
 import { CONSOLE_SOURCE, displayName, type Entry } from "./model";
 
 /** What a part is to its game. */
 export type Role = "base" | "update" | "dlc" | "backport" | "app" | "other";
 
 /** How a part is kept. */
-export type Format = "folder" | "pkg" | "fpkg" | "exfat" | "ffpkg" | "ffpfs" | "image";
+export type Format = "folder" | "pkg" | "fpkg" | "exfat" | "ffpkg" | "ffpfs" | "image" | "archive";
 
 export interface Part {
   entry: Entry;
@@ -62,6 +67,7 @@ const BACKPORT = /back[\s._-]?port/i;
 export function formatOf(e: Pick<Entry, "kind" | "name" | "fake">): Format {
   if (e.kind === "folder") return "folder";
   if (e.kind === "pkg") return e.fake ? "fpkg" : "pkg";
+  if (e.kind === "archive") return "archive";
   const ext = /\.([a-z]+)$/i.exec(e.name)?.[1]?.toLowerCase() ?? "";
   if (ext === "exfat") return "exfat";
   if (ext === "ffpkg") return "ffpkg";
@@ -79,7 +85,9 @@ export function isBackport(e: Pick<Entry, "name" | "path" | "backport">): boolea
  * "backport" folder was called a backported copy of the game, so it counted as the game itself
  * (its size, "has the game") and never said it was an update. Only a whole game is a backport.
  */
-export function roleOf(e: Pick<Entry, "type" | "name" | "path" | "backport">): Role {
+export function roleOf(e: Pick<Entry, "type" | "name" | "path" | "backport"> & { kind?: Entry["kind"] }): Role {
+  // an archive is not the game until it is unpacked: it never counts as the game itself (R4)
+  if (e.kind === "archive") return "other";
   if (e.backport) return "backport";
   if (e.type === "patch") return "update";
   if (e.type === "dlc") return "dlc";
@@ -106,8 +114,27 @@ export function nameKey(name: string): string {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+/**
+ * The first title id in `s`: four letters (any case) and five digits with no letter or digit right
+ * before or after ("_" and "-" part words, so the one in a content id is found), upper-cased; "" for
+ * none. The PC app's collection::game_id_in. No lookbehind: the console's browser is old WebKit.
+ */
+export function titleIdIn(s: string): string {
+  const m = /(?:^|[^A-Za-z0-9])([A-Za-z]{4}\d{5})(?![A-Za-z0-9])/.exec(s);
+  return m ? m[1].toUpperCase() : "";
+}
+
+/**
+ * The game an item belongs to: its own title id, else one in its file name, else the first one in
+ * the folders it is kept in (an archive says nothing about itself: "Astro Bot [PPSA01234]/astro.7z"
+ * joins its game, as in the PC app). "" when there is none anywhere.
+ */
+export function gameIdOf(e: Pick<Entry, "title_id" | "content_id" | "name" | "path">): string {
+  return baseTitleId(e) || titleIdIn(e.name) || titleIdIn(e.path);
+}
+
 export function groupKey(e: Entry): string {
-  const id = baseTitleId(e);
+  const id = gameIdOf(e);
   const plat = e.platform || (id.startsWith("CUSA") ? "ps4" : id.startsWith("PPSA") ? "ps5" : "");
   return id ? `${plat}:${id}` : `name:${nameKey(displayName(e)) || e.key}`;
 }
@@ -208,7 +235,7 @@ export function groupEntries(entries: Entry[]): GameGroup[] {
     out.push({
       key,
       title: bestTitle(parts),
-      titleId: baseTitleId(first) || parts.map((p) => baseTitleId(p.entry)).find(Boolean) || "",
+      titleId: baseTitleId(first) || parts.map((p) => gameIdOf(p.entry)).find(Boolean) || "",
       platform: parts.map((p) => p.entry.platform).find(Boolean) ?? "",
       cover: withIcon ? withIcon.entry : null,
       parts,
@@ -260,6 +287,41 @@ export function gameSize(parts: Part[], counted: ReadonlyMap<string, { bytes: nu
     if (!s.known) partial = true;
   }
   return { bytes, partial };
+}
+
+/**
+ * A part as the PC app's Collection sees it (an `api/collection` location), for the app's own copy
+ * rule: an archive is never read; anything else is a base, an update or an add-on by its type, with
+ * its content id and version.
+ */
+export function asLocation(e: Entry, size = e.size): CollectionLocation {
+  const ext = /\.(zip|7z|rar)(\.\d{3})?$/i.exec(e.name)?.[1]?.toLowerCase() ?? "zip";
+  return {
+    root: "",
+    container: "",
+    name: e.name,
+    type: e.kind === "archive" ? ext : e.kind,
+    path: e.path,
+    absolute_path: e.at,
+    size_bytes: size,
+    added_ts: 0,
+    pkg:
+      e.kind === "archive"
+        ? undefined
+        : { kind: e.type === "patch" ? "patch" : e.type === "dlc" ? "dlc" : "base", content_id: e.content_id, version: e.version },
+  };
+}
+
+/**
+ * How many copies of the game the card says it has (its "N copies" tag; more than one is a
+ * duplicate): the PC app's rule (lib/extraCopies copySets, the engine's collection::group,
+ * docs/library-rules.md). An update or DLC is never a copy, wherever it is kept; an archive under a
+ * quarter of the game's largest other copy is an add-on pack or an unlock, not a copy (#1093); and
+ * copies are one release: a whole package of the game at another version (a backport's 1.0.301
+ * beside 1.0.300) is no spare copy.
+ */
+export function copiesOf(parts: Part[]): number {
+  return copySets({ locations: parts.map((p) => asLocation(p.entry)) }).reduce((m, s) => Math.max(m, s.length), 0);
 }
 
 export function filterGroups(list: GameGroup[], query: string): GameGroup[] {
@@ -362,3 +424,20 @@ export function platformOf(g: Pick<GameGroup, "platform" | "titleId">): "ps4" | 
 export function filterPlatform(list: GameGroup[], platform: PlatformFilter): GameGroup[] {
   return platform === "all" ? list : list.filter((g) => platformOf(g) === platform);
 }
+
+/** The game's DLC packages for "Install all DLC" (#1096): every .pkg add-on, one copy per add-on
+ *  (by content id; the highest version when there are several), leaving out the ones `skip` says
+ *  are queued or installing already. In the order the parts list shows them. */
+export function dlcToInstall(parts: readonly Part[], skip: (e: Entry) => boolean): Entry[] {
+  const best = new Map<string, Entry>();
+  for (const part of parts) {
+    const e = part.entry;
+    if (part.role !== "dlc" || e.kind !== "pkg" || skip(e)) continue;
+    const id = e.content_id || e.key;
+    const had = best.get(id);
+    if (!had || compareVersions(e.version, had.version) > 0) best.set(id, e);
+  }
+  const keep = new Set(best.values());
+  return parts.map((p) => p.entry).filter((e) => keep.has(e));
+}
+

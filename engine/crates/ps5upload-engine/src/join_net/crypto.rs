@@ -2,7 +2,7 @@
 //! certificate fingerprints' SHA-1 and SHA-256 by RustCrypto, the certificate itself by rcgen on
 //! ring.
 //!
-//! Adapted from `str0m-rust-crypto` 0.7.0 (the one for str0m 0.25 and dimpl 0.9; MIT OR Apache-2.0, Copyright (c) the str0m authors),
+//! Adapted from `str0m-rust-crypto` 0.7.0 (the one for str0m 0.25 and 0.26 and dimpl 0.9; MIT OR Apache-2.0, Copyright (c) the str0m authors),
 //! which cannot be used as it is: it turns on dimpl's `rcgen` feature, and with it aws-lc (a C
 //! library) on every target, the phones included. The engine already has ring (through rustls).
 //!

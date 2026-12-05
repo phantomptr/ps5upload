@@ -2,7 +2,7 @@
 
 PS5Upload Play joins a Play Room over the internet **by itself**, as a WebRTC data-channel peer,
 with no PS5Upload engine at the guest's home (docs/ROUTES.md, "Internet, from this PS5"). This
-folder is that peer: str0m 0.25 (the engine's WebRTC library, sans-IO), with the engine's
+folder is that peer: str0m 0.26 (the engine's WebRTC library, sans-IO), with the engine's
 pure-Rust crypto, built for the console's CPU and ABI as a static library with a small C ABI
 (`include/ps5rtc.h`). The app's side of it (sockets, clock, thread, STUN, the guest socket's
 interface) is `src/net/rtc.cpp`; the hub signalling is `src/app/guest_rtc.cpp`.

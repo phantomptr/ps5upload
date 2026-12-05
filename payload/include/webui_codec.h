@@ -62,6 +62,10 @@ int webui_list_to_json(const uint8_t *res, size_t n, char *out, size_t cap);
  * then (#981). Returns the number of jobs written or -1 (does not decode, or does not fit). */
 int webui_jobs_to_json(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
                        int64_t (*elapsed)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap);
+/* The same, with "device":"<name>" on a job `device` names (a paired PC's, #1073; NULL or "" = none). */
+int webui_jobs_to_json_dev(const uint8_t *res, size_t n, int (*mine)(const uint8_t id[16], void *ctx),
+                           int64_t (*elapsed)(const uint8_t id[16], void *ctx),
+                           const char *(*device)(const uint8_t id[16], void *ctx), void *ctx, char *out, size_t cap);
 
 /* The longest operation result /api/jobs/status carries (a HASH result is ~2.2 KiB with a long
  * path; CRC32 and FFPFSC_UNPACK far less). A longer one is answered as "result":null. */
@@ -209,6 +213,14 @@ const char *webui_cheats_toggle_error(const char *cause, size_t n);
  * a game runs (`game_running` != 0 also when that could not be read). The helper's FS_UNMOUNT forces a busy
  * unmount, so a running game is never asked about: it would lose its image (ruling R20). */
 const char *webui_unmount_refusal(const char *p, int game_running);
+
+/* Library care's unmount of a disk image (Minion's Mount puts one at <drive>/<folder>/<name>, as the app's
+ * Mount does, so webui_unmount_refusal's "a drive's path" rule would refuse it): why `p` is refused, or
+ * NULL. `volumes` is FS_VOLUMES' JSON. "system_volume" for "/" and the drives themselves (/data, /user,
+ * /mnt/usbN, /mnt/extN) and anything under /system*, /preinst*, /dev*; "not_image_mount" unless the
+ * volumes list `p` exactly with a non-empty "source_image" (a drive never has one); then "game_running"
+ * as webui_unmount_refusal. The helper's FS_UNMOUNT still refuses a mount it did not make. */
+const char *webui_image_unmount_refusal(const char *p, const char *volumes, size_t n, int game_running);
 
 /* ---- games and processes (APP_LAUNCH / APP_UNREGISTER / APP_ICON_SET / PROCESS_LIST / PROCESS_KILL) ---- */
 

@@ -61,6 +61,10 @@ pub struct ConsoleTasks {
     /// False for a helper older than this feature.
     pub supported: bool,
     pub tasks: Vec<ConsoleTask>,
+    /// Moves when the console page installs, uninstalls or registers a title (#1073): the app
+    /// reads its installed list again. `None` from a helper too old to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub titles_rev: Option<u64>,
 }
 
 fn last_name(path: &str) -> String {
@@ -225,6 +229,7 @@ pub fn list(addr: &str) -> Result<ConsoleTasks> {
             return Ok(ConsoleTasks {
                 supported: false,
                 tasks: Vec::new(),
+                titles_rev: None,
             })
         }
         Err(e) => return Err(e),
@@ -233,7 +238,13 @@ pub fn list(addr: &str) -> Result<ConsoleTasks> {
     Ok(ConsoleTasks {
         supported: true,
         tasks: parse_reply(&reply),
+        titles_rev: titles_rev_of(&reply),
     })
+}
+
+/// The helper's `titles_rev` (#1073), when it sends one.
+pub fn titles_rev_of(reply: &Value) -> Option<u64> {
+    reply.get("titles_rev").and_then(Value::as_u64)
 }
 
 /// Stops one task of the list. A refusal is an error with the helper's token (`bad_job`,
@@ -392,8 +403,25 @@ mod tests {
         let s = serde_json::to_value(ConsoleTasks {
             supported: false,
             tasks: vec![],
+            titles_rev: None,
         })
         .unwrap();
         assert_eq!(s, json!({"supported":false,"tasks":[]}));
+    }
+
+    #[test]
+    fn titles_rev_is_carried_when_the_helper_sends_it() {
+        assert_eq!(
+            titles_rev_of(&json!({"titles_rev":1733200000001u64,"tasks":[]})),
+            Some(1733200000001)
+        );
+        assert_eq!(titles_rev_of(&json!({"tasks":[]})), None);
+        let s = serde_json::to_value(ConsoleTasks {
+            supported: true,
+            tasks: vec![],
+            titles_rev: Some(7),
+        })
+        .unwrap();
+        assert_eq!(s, json!({"supported":true,"tasks":[],"titles_rev":7}));
     }
 }

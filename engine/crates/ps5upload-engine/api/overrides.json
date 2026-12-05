@@ -58,6 +58,9 @@
   "/api/ps5/connect-timings": "consoles",
   "/api/ps5/console-shares": "console-files",
   "/api/ps5/console-tasks": "jobs",
+  "/api/ps5/console-sync": "jobs",
+  "/api/ps5/leases": "jobs",
+  "/api/ps5/console-library": "games",
   "/api/ps5/disk-usage": "console-files",
   "/api/ps5/dump": "games",
   "/api/ps5/elfldr": "consoles",
@@ -329,10 +332,22 @@
    "summary": "How each console's last status check went"
   },
   "GET /api/ps5/console-shares": {
-   "summary": "The network shares saved on the console"
+   "summary": "The network servers saved on the console (SMB, FTP, FTPS, WebDAV)"
   },
   "GET /api/ps5/console-tasks": {
    "summary": "Tasks started on the console page, with their progress"
+  },
+  "GET /api/ps5/console-sync": {
+   "summary": "Who uses what on the console, as this engine follows it (leases, the journal's position, titles_rev)"
+  },
+  "GET /api/ps5/leases": {
+   "summary": "The console's lease table: installs, uploads, copies, deletes in progress and who runs them"
+  },
+  "POST /api/ps5/leases/check": {
+   "summary": "Whether a delete, move or install on the console may start now, and who is in the way"
+  },
+  "GET /api/ps5/console-library": {
+   "summary": "The console's shared library cache: each scanned source with its revision"
   },
   "GET /api/ps5/disk-usage/{id}": {
    "summary": "How a disk usage measurement stands",
@@ -814,10 +829,10 @@
    "summary": "Delete chosen items of a clean-up scan"
   },
   "POST /api/ps5/console-shares/remove": {
-   "summary": "Remove a share saved on the console"
+   "summary": "Remove a network server saved on the console"
   },
   "POST /api/ps5/console-shares/save": {
-   "summary": "Add or edit a share saved on the console (the console signs in first)"
+   "summary": "Add or edit a network server saved on the console (the console signs in first; 409 asks to trust a TLS certificate)"
   },
   "POST /api/ps5/console-tasks/cancel": {
    "summary": "Stop a task started on the console page"

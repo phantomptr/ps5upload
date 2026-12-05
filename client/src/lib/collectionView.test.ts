@@ -5,13 +5,13 @@ import {
   addOnCount,
   consoleCounts,
   consoleFilterOf,
-  extraCopies,
   filterCounts,
   formatCollectionBytes,
   locationKind,
   viewGames,
   type CollectionQuery,
 } from "./collectionView";
+import { extraCopies } from "./extraCopies";
 
 function loc(type: string, kind?: string, path = "x"): CollectionLocation {
   return {
@@ -259,5 +259,41 @@ describe("freeing a duplicate's space", () => {
       locations: [gameA, odd, dlc, again, rar],
     });
     expect(extraCopies(g2).map((l) => l.path)).toEqual(["again.pkg", "g.rar"]);
+  });
+
+  it("never offers an update built as a whole package, nor a package not read (#1093)", () => {
+    const cid = "UP8103-PPSA25063_00-0363341581108235";
+    const at = (path: string, size: number, version: string, kind = "base") => ({
+      ...loc("pkg", kind, path),
+      size_bytes: size,
+      pkg: { kind, content_id: cid, version },
+    });
+    const base = at("game.pkg", 4890, "01.000.300");
+    const backport = at("backport/game-4xx.pkg", 238, "01.000.301");
+    const unread = { ...loc("pkg", undefined, "dropped.pkg"), size_bytes: 9, pkg: { error: "could not be read" } };
+    const g = game("PPSA25063", "Game", { locations: [base, backport, unread] });
+    expect(extraCopies(g)).toEqual([]);
+    // The same version again is extra ("1.0.300" is "01.000.300"); one that names no version
+    // joins the version stored most.
+    const again = at("again.pkg", 4000, "1.0.300");
+    const noVer = at("nover.pkg", 10, "");
+    const g2 = game("PPSA25063", "Game", { locations: [base, backport, unread, again, noVer] });
+    expect(extraCopies(g2).map((l) => l.path)).toEqual(["again.pkg", "nover.pkg"]);
+  });
+
+  it("never offers a small archive kept beside the game (#1093)", () => {
+    // "Game [PPSA38500]_ALL DLC_(v.01.002).zip" (5 MB) beside the game's 205 GB package
+    const base = {
+      ...loc("pkg", "base", "GTA/GTA [PPSA38500].pkg"),
+      size_bytes: 205_000,
+      pkg: { kind: "base", content_id: "EP1004-PPSA38500_00-GRANDTHEFTAUTO00", version: "01.002" },
+    };
+    const dlcZip = { ...loc("zip", undefined, "GTA/GTA[PPSA38500]_ALL DLC.zip"), size_bytes: 5 };
+    expect(extraCopies(game("PPSA38500", "GTA", { locations: [base, dlcZip] }))).toEqual([]);
+    // a packed copy of the game is one, and the smaller copy is the extra one
+    const packed = { ...loc("7z", undefined, "GTA/GTA [PPSA38500].7z"), size_bytes: 180_000 };
+    expect(
+      extraCopies(game("PPSA38500", "GTA", { locations: [base, dlcZip, packed] })).map((l) => l.path),
+    ).toEqual(["GTA/GTA [PPSA38500].7z"]);
   });
 });

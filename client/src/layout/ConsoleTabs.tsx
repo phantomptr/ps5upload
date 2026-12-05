@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { ArrowLeft, ArrowRight, ChevronDown, Plus, Trash2, X, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, Pencil, Plus, Trash2, X, Check } from "lucide-react";
 
 import { useRosterStore, profileAccentForHost } from "../state/roster";
 import { useHostRuntime } from "../state/connection";
@@ -9,11 +9,12 @@ import { useUploadQueueStore } from "../state/uploadQueue";
 import { pkgLibraryStore } from "../state/pkgLibrary";
 import { hostOf } from "../lib/addr";
 import { useEdgeFade } from "../lib/edgeFade";
-import { RTL_LANGS, useLangStore, useTr } from "../state/lang";
+import { RTL_LANGS, useLangStore, useTr, type Translator } from "../state/lang";
 import { consoleLight, consoleLightColor } from "../lib/consolePower";
 import { consoleLightLabel } from "../lib/consoleLightLabel";
 import { useRemoveConsole } from "../lib/useRemoveConsole";
 import { MenuList, type MenuItem } from "../components/Menu";
+import { ConsoleNameEditor } from "../components/ConsoleNameEditor";
 import { dropTarget, isDrag, moveTarget } from "./consoleTabOrder";
 
 /**
@@ -27,7 +28,7 @@ import { dropTarget, isDrag, moveTarget } from "./consoleTabOrder";
  * installing — so you can run up to ~12 consoles at once and see them all.
  *
  * The tabs are put in order here (#1011): dragged with a mouse or pen, or moved from a tab's
- * menu (Move left / Move right), which is also where a console is removed. The menu opens from
+ * menu (Move left / Move right), which is also where a console is renamed (#1061) or removed. The menu opens from
  * the small arrow on the tab of the console on show, and from a right-click (or a long press
  * where the system makes that a context menu) on any tab. The order is the roster's own, so the
  * sidebar picker follows it and it is kept across launches.
@@ -241,6 +242,63 @@ function TabMenu({
   );
 }
 
+/** A tab's menu: Rename (#1061), Move left / Move right when there is more than one console (an
+ *  item at the edge is disabled), and Remove. Pure, so the menu is tested without a browser. */
+export function consoleTabMenuItems({
+  tr,
+  index,
+  count,
+  rtl,
+  onRename,
+  onMove,
+  onRemove,
+}: {
+  tr: Translator;
+  /** The tab's place in the roster, and how many consoles there are. */
+  index: number;
+  count: number;
+  rtl: boolean;
+  onRename: () => void;
+  /** Move the tab to this place. */
+  onMove: (to: number) => void;
+  onRemove: () => void;
+}): MenuItem[] {
+  return [
+    {
+      label: tr("cs_card_rename", undefined, "Rename"),
+      icon: <Pencil size={12} />,
+      onSelect: onRename,
+      testId: "console-tab-rename",
+    },
+    ...(count > 1
+      ? (["left", "right"] as const).map((side): MenuItem => {
+          const to = moveTarget(index, count, side, rtl);
+          return {
+            label:
+              side === "left"
+                ? tr("console_tab_move_left", undefined, "Move left")
+                : tr("console_tab_move_right", undefined, "Move right"),
+            icon: side === "left" ? <ArrowLeft size={12} /> : <ArrowRight size={12} />,
+            disabled: to === null,
+            onSelect: () => {
+              if (to !== null) onMove(to);
+            },
+            testId: `console-tab-move-${side}`,
+          };
+        })
+      : []),
+    {
+      label: tr("remove", undefined, "Remove"),
+      icon: <Trash2 size={12} />,
+      destructive: true,
+      separator: true,
+      // Asked first, always (the same question as on the console's card).
+      onSelect: onRemove,
+      testId: "console-tab-remove",
+    },
+  ];
+}
+
 export default function ConsoleTabs() {
   const tr = useTr();
   const profiles = useRosterStore((s) => s.profiles);
@@ -248,6 +306,7 @@ export default function ConsoleTabs() {
   const setActive = useRosterStore((s) => s.setActive);
   const add = useRosterStore((s) => s.add);
   const reorder = useRosterStore((s) => s.reorder);
+  const rename = useRosterStore((s) => s.rename);
   const rtl = RTL_LANGS.has(useLangStore((s) => s.lang));
   const { askRemove, dialog: removeDialog } = useRemoveConsole();
 
@@ -263,6 +322,22 @@ export default function ConsoleTabs() {
       if (m?.returnTo.isConnected) m.returnTo.focus();
       return null;
     });
+  };
+
+  // The console whose name is being edited in place of its tab (#1061).
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Focus goes back to the renamed tab once it is drawn again.
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (renaming || !refocus.current) return;
+    const id = refocus.current;
+    refocus.current = null;
+    stripRef.current?.querySelector<HTMLElement>(`[data-console-id="${CSS.escape(id)}"]`)?.focus();
+  }, [renaming]);
+  const endRename = (id: string, name?: string) => {
+    if (name !== undefined) rename(id, name);
+    refocus.current = id;
+    setRenaming(null);
   };
 
   // A tab being dragged with a mouse or pen, and the place it would be dropped at. A finger
@@ -361,34 +436,15 @@ export default function ConsoleTabs() {
   const menuProfile = menu ? profiles.find((p) => p.id === menu.id) : undefined;
   const menuIndex = menuProfile ? profiles.indexOf(menuProfile) : -1;
   const menuItems: MenuItem[] = menuProfile
-    ? [
-        ...(profiles.length > 1
-          ? (["left", "right"] as const).map((side): MenuItem => {
-              const to = moveTarget(menuIndex, profiles.length, side, rtl);
-              return {
-                label:
-                  side === "left"
-                    ? tr("console_tab_move_left", undefined, "Move left")
-                    : tr("console_tab_move_right", undefined, "Move right"),
-                icon: side === "left" ? <ArrowLeft size={12} /> : <ArrowRight size={12} />,
-                disabled: to === null,
-                onSelect: () => {
-                  if (to !== null) reorder(menuIndex, to);
-                },
-                testId: `console-tab-move-${side}`,
-              };
-            })
-          : []),
-        {
-          label: tr("remove", undefined, "Remove"),
-          icon: <Trash2 size={12} />,
-          destructive: true,
-          separator: true,
-          // Asked first, always (the same question as on the console's card).
-          onSelect: () => void askRemove(menuProfile),
-          testId: "console-tab-remove",
-        },
-      ]
+    ? consoleTabMenuItems({
+        tr,
+        index: menuIndex,
+        count: profiles.length,
+        rtl,
+        onRename: () => setRenaming(menuProfile.id),
+        onMove: (to) => reorder(menuIndex, to),
+        onRemove: () => void askRemove(menuProfile),
+      })
     : [];
 
   return (
@@ -411,7 +467,17 @@ export default function ConsoleTabs() {
         e.stopPropagation();
       }}
     >
-      {profiles.map((p, index) => (
+      {profiles.map((p, index) =>
+        renaming === p.id ? (
+          <ConsoleNameEditor
+            key={p.id}
+            name={p.name}
+            host={p.host}
+            onSave={(name) => endRename(p.id, name)}
+            onCancel={() => endRename(p.id)}
+            testId="console-tab-rename-editor"
+          />
+        ) : (
         <ConsoleTab
           key={p.id}
           id={p.id}
@@ -430,7 +496,8 @@ export default function ConsoleTabs() {
             setMenu((m) => (m?.id === p.id ? null : { id: p.id, anchor, returnTo }))
           }
         />
-      ))}
+        ),
+      )}
 
       {adding ? (
         <div className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-1.5 py-1">

@@ -20,7 +20,9 @@ import { useLangStore } from "../state/lang";
 import { isNpxsContentId } from "./npxs";
 import { partlyFreed } from "./archiveName";
 import { trStatic } from "./trStatic";
+import { leaseRefusalText } from "./consoleLeases";
 import { installRefusal, registerRefusedText, unregisterRefusedText } from "./consoleInstall";
+import { apiCodeOf, knownApiCode, type ApiErrorCode, type ApiErrorLike } from "./apiError";
 
 /** Localised lookup for the humanised error copy below. This module is a
  *  plain function (not a React component), so it reads the active language
@@ -49,9 +51,42 @@ export function caughtText(e: unknown): string {
   return String(e);
 }
 
-/** What a console-facing screen shows for a caught error: the sentence when we know the code. */
+/** What a console-facing screen shows for a caught error: the sentence when we know the code.
+ *  An error that carries the engine's code (`apiCode`, lib/apiError.ts) is worded by it first. */
 export function humanizeCaught(e: unknown): string {
+  const code = apiCodeOf(e);
+  if (code) return humanizeApiError({ error: caughtText(e), code });
   return humanizePs5Error(caughtText(e));
+}
+
+/** The words for an engine error by its `code` (api_types.rs `ApiErrorCode`), or null to leave
+ *  them to the text rules of {@link humanizePs5Error}. Every code is listed (tsc checks it), so a
+ *  new one is a decision here. A code reads the engine's text from its token on, never the call's
+ *  label: that holds a path, and a path is not a reason (`FS_MKDIR(/data/EACCES)`). */
+const WORDS_BY_CODE: Record<ApiErrorCode, ((error: string, code: ApiErrorCode) => string) | null> = {
+  // The helper refused: which refusal is in its reason token, and the text rules know the tokens.
+  payload_rejected: null,
+  // The console cannot be used: the engine's own sentence after the token, as the text rules
+  // have always shown it.
+  helper_not_ava1: refusedFor,
+  not_paired: refusedFor,
+  console_rest_mode: refusedFor,
+  ava1_unreachable: refusedFor,
+};
+
+/** "PS5 rejected the request: <token>: <the engine's sentence>". */
+function refusedFor(error: string, code: ApiErrorCode): string {
+  const at = error.indexOf(`${code}: `);
+  return te("err_payload_rejected", { reason: at >= 0 ? error.slice(at).trim() : code });
+}
+
+/** An engine error body (`{ error, code? }`) in the user's words: by its code when the code
+ *  decides them, else by the text, as {@link humanizePs5Error} always has. An unknown or missing
+ *  code is the text alone. */
+export function humanizeApiError(body: ApiErrorLike): string {
+  const code = knownApiCode(body.code);
+  const words = code ? WORDS_BY_CODE[code] : null;
+  return code && words ? words(body.error, code) : humanizePs5Error(body.error);
 }
 
 /** An Uninstall's error, in uninstall words. The PS5's uninstall call
@@ -111,6 +146,11 @@ export function humanizePs5Error(
       : "";
   raw = (raw ?? "") + codeForms;
   if (!raw) return "";
+
+  // The helper refused because another device (or the PS5 itself) is using it: who, in the
+  // user's language ("path_writing: X is still being copied ...", leases.h).
+  const inUse = leaseRefusalText(raw, te);
+  if (inUse) return inUse;
 
   // ─── The app's own display, not the transfer ───────────────────────
   // React stopped a re-render loop (error #185) while the queue updated a row. The engine's job

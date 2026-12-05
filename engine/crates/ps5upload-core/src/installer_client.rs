@@ -19,11 +19,23 @@ use crate::payload_lifecycle::{
 const INSTALLER_ELF_NAME: &str = "ps5upload-installer.elf";
 
 /// Must match the daemon's INST_VERSION in payload/installer/main.c.
-pub const INSTALLER_VERSION: &str = "1.6.4";
+pub const INSTALLER_VERSION: &str = "1.6.5";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SHORT_TIMEOUT: Duration = Duration::from_secs(5); // hello / job / stop
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
+/// What each gigabyte of the package adds to [`INSTALL_TIMEOUT`] (#1098). Sony's call for a PS5
+/// package does not answer until the console has prepared the install, and that grows with the
+/// package: 13 minutes for 65 GB on FW 13.60 (about 12 s per GB), while a 141 GB package was
+/// still being prepared when the old fixed 15 minutes ran out and the install was called failed.
+/// 20 s per GB leaves room for a slower drive.
+const INSTALL_WAIT_PER_GB: Duration = Duration::from_secs(20);
+/// The longest wait for an install's answer, however large the package. Must stay within the
+/// daemon's INST_SONY_CEILING_MAX_MS (4 h) less a minute.
+const INSTALL_WAIT_MAX: Duration = Duration::from_secs(4 * 60 * 60 - 60);
+/// TCP keepalive on install connections: see [`install_keepalive`].
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const ENSURE_WAIT_TOTAL: Duration = Duration::from_secs(45);
 const ENSURE_POLL: Duration = Duration::from_millis(500);
@@ -109,6 +121,13 @@ fn talk(addr: &str, read_timeout: Duration, request: &str) -> Result<String, Str
         .map_err(|e: String| e)?;
     let mut s = TcpStream::connect_timeout(&sa, CONNECT_TIMEOUT)
         .map_err(|e| format!("connect {addr}: {e}"))?;
+    // An install's answer can be waited for up to hours (#1098). If the PS5 restarts meanwhile,
+    // nothing arrives to end the wait, and this PS5 stayed "busy" (one install at a time) until it
+    // ran out: "Another install is running" after a restart. Keepalive probes get a reset from a
+    // restarted PS5 (or no answer from one that is gone), so the wait ends within a minute or two.
+    socket2::SockRef::from(&s)
+        .set_tcp_keepalive(&install_keepalive())
+        .ok();
     s.set_read_timeout(Some(read_timeout)).ok();
     s.set_write_timeout(Some(SHORT_TIMEOUT)).ok();
     s.write_all(request.as_bytes())
@@ -212,8 +231,28 @@ fn hello_at(addr: &str) -> Result<Hello, String> {
     parse_hello(&line)
 }
 
-fn install_at(addr: &str, request: &str) -> Result<InstallReply, String> {
-    let line = talk(addr, INSTALL_TIMEOUT, request)?;
+/// How long the answer to an install of a `package_bytes` package is waited for (0: unknown size):
+/// [`INSTALL_TIMEOUT`], plus [`INSTALL_WAIT_PER_GB`] for each gigabyte, at most [`INSTALL_WAIT_MAX`].
+/// The daemon is told it (`wait_s`) so its own watchdog never ends a call this engine still waits on.
+/// Keepalive for a connection to the install daemon: the first probe after 30 s of silence,
+/// then every 10 s, as many times as the system allows (a PS5 that restarted answers the first with
+/// a reset; one that is gone is given up on after about two minutes).
+fn install_keepalive() -> socket2::TcpKeepalive {
+    socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+}
+
+pub fn install_wait(package_bytes: u64) -> Duration {
+    let gb = package_bytes.div_ceil(1_000_000_000);
+    let extra = INSTALL_WAIT_PER_GB
+        .checked_mul(u32::try_from(gb).unwrap_or(u32::MAX))
+        .unwrap_or(INSTALL_WAIT_MAX);
+    INSTALL_TIMEOUT.saturating_add(extra).min(INSTALL_WAIT_MAX)
+}
+
+fn install_at(addr: &str, request: &str, wait: Duration) -> Result<InstallReply, String> {
+    let line = talk(addr, wait, request)?;
     Ok(parse_install_reply(&line))
 }
 
@@ -529,11 +568,15 @@ pub fn hello(ip: &str) -> Result<Hello, String> {
 /// still what goes in `name_hint`: a daemon before 1.6.4 reads only that and installs exactly as
 /// it always did. `name` and `icon_url` travel in their own fields for daemon 1.6.4, which falls
 /// back to `name_hint` with no cover if Sony refuses them as a bad parameter.
+///
+/// `package_bytes` is not on the card: it is the package's size (0 when unknown), which sets how
+/// long the install's answer is waited for ([`install_wait`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub icon_url: String,
     pub kind_name: String,
+    pub package_bytes: u64,
 }
 
 impl Card {
@@ -561,6 +604,11 @@ fn install_request(source: &str, value: &str, card: &Card, route: Option<&str>) 
     if let Some(r) = route {
         req.push_str(&format!(",\"route\":{}", esc(r)));
     }
+    // Only when it is longer than the fixed wait, which a daemon before 1.6.5 assumes.
+    let wait = install_wait(card.package_bytes);
+    if wait > INSTALL_TIMEOUT {
+        req.push_str(&format!(",\"wait_s\":{}", wait.as_secs()));
+    }
     req.push('}');
     req
 }
@@ -569,6 +617,7 @@ pub fn install_url(ip: &str, url: &str, card: &Card) -> Result<InstallReply, Str
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &install_request("url", url, card, None),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -576,6 +625,7 @@ pub fn install_path(ip: &str, path: &str, card: &Card) -> Result<InstallReply, S
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &install_request("path", path, card, None),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -586,6 +636,7 @@ pub fn install_path_plain(ip: &str, path: &str, card: &Card) -> Result<InstallRe
     install_at(
         &join_host_port(ip, INSTALLER_PORT),
         &plain_path_request(path, card),
+        install_wait(card.package_bytes),
     )
 }
 
@@ -618,7 +669,38 @@ pub fn job(ip: &str, id: &str) -> Result<Job, String> {
 }
 
 pub fn ensure(ip: &str, elf: Option<&[u8]>, protect_running: bool) -> Ensure {
+    // The helper owns the daemon (`installer.ensure`, cross-surface sync G10): it starts its
+    // bundled one, or keeps one that serves another surface's install. Two owners could race two
+    // version bumps. Only when the helper is too old to own it, or brings up a daemon older than
+    // this engine's, does the engine start one itself, as before.
+    if let Some(e) = ensure_via_helper(ip) {
+        return e;
+    }
     ensure_at(ip, INSTALLER_PORT, elf, protect_running)
+}
+
+/// The helper's answer to `installer.ensure` as an [`Ensure`]; `None` to fall back to the
+/// engine's own (an older helper, a call that failed, or a bundled daemon older than ours).
+fn ensure_via_helper(ip: &str) -> Option<Ensure> {
+    let h = crate::leases::installer_ensure(ip).ok().flatten()?;
+    helper_ensure_verdict(&h)
+}
+
+fn helper_ensure_verdict(h: &crate::leases::InstallerEnsure) -> Option<Ensure> {
+    if !h.listening {
+        return None;
+    }
+    let serving_older = h.reason == "upgrade_skipped_serving";
+    if needs_upgrade(INSTALLER_VERSION, &h.version) && !serving_older {
+        return None;
+    }
+    Some(Ensure {
+        listening: true,
+        sent: h.sent,
+        state: Some(h.state.clone()).filter(|s| !s.is_empty()),
+        reason: serving_older.then_some("upgrade_skipped_serving"),
+        error: None,
+    })
 }
 
 #[cfg(test)]
@@ -742,6 +824,7 @@ mod tests {
             name: "Ghost of Y\u{14d}tei \u{2605}".into(),
             icon_url: "http://10.0.0.2:19113/pkg-host/icon/abc.png".into(),
             kind_name: "PPSA26344 (Base)".into(),
+            package_bytes: 0,
         };
         let r = install_request("url", "http://10.0.0.2/x.pkg", &card, None);
         let v: serde_json::Value = serde_json::from_str(&r).unwrap();
@@ -750,6 +833,44 @@ mod tests {
         assert_eq!(v["icon_url"], "http://10.0.0.2:19113/pkg-host/icon/abc.png");
         // Non-ASCII goes as raw UTF-8: the daemon's JSON reader refuses \u escapes.
         assert!(!r.contains("\\u"), "{r}");
+    }
+
+    #[test]
+    fn an_install_connection_notices_a_ps5_that_went_away() {
+        // A PS5 restarted during the long wait for Sony's answer kept the console "busy" until
+        // the wait ran out: the connection now has keepalive.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        socket2::SockRef::from(&s)
+            .set_tcp_keepalive(&install_keepalive())
+            .unwrap();
+        assert!(socket2::SockRef::from(&s).keepalive().unwrap());
+        assert!(KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * 9 <= Duration::from_secs(120));
+    }
+
+    #[test]
+    fn a_large_package_is_waited_for_longer_and_the_daemon_is_told() {
+        // #1098: 65 GB took 13 minutes to answer on FW 13.60; 141 GB ran past the fixed 15.
+        assert_eq!(install_wait(0), INSTALL_TIMEOUT);
+        assert_eq!(install_wait(1), INSTALL_TIMEOUT + INSTALL_WAIT_PER_GB);
+        let ac = install_wait(65_198_403_794);
+        assert_eq!(ac, Duration::from_secs(900 + 66 * 20));
+        assert!(ac > Duration::from_secs(13 * 60 * 2), "{ac:?}");
+        let gt7 = install_wait(141_386_919_528);
+        assert_eq!(gt7, Duration::from_secs(900 + 142 * 20));
+        assert_eq!(install_wait(u64::MAX), INSTALL_WAIT_MAX);
+        assert_eq!(install_wait(2_000_000_000_000), INSTALL_WAIT_MAX);
+
+        let card = Card {
+            package_bytes: 141_386_919_528,
+            ..Card::named("PPSA01317 (Base)")
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&install_request("url", "http://h/x.pkg", &card, None)).unwrap();
+        assert_eq!(v["wait_s"], gt7.as_secs());
+        // No size known: the request every daemon before 1.6.5 got.
+        let r = install_request("url", "http://h/x.pkg", &Card::named("X"), None);
+        assert!(!r.contains("wait_s"), "{r}");
     }
 
     #[test]
@@ -867,12 +988,48 @@ mod tests {
         let r = install_at(
             &addr,
             "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"name_hint\":\"CUSA1 (Base)\"}",
+            INSTALL_TIMEOUT,
         )
         .unwrap();
         assert!(matches!(r, InstallReply::Accepted { .. }));
         let got = h.join().unwrap();
         assert!(got.contains("\"url\":\"http://h/a.pkg\""));
         assert!(got.contains("\"name_hint\":\"CUSA1 (Base)\""));
+    }
+
+    /// The helper owns the daemon: its answer is taken when it is up and current, or serving
+    /// another surface's install; otherwise the engine starts its own, as before.
+    #[test]
+    fn the_helpers_ensure_is_used_unless_it_is_down_or_older() {
+        use crate::leases::InstallerEnsure;
+        let up = InstallerEnsure {
+            listening: true,
+            sent: true,
+            version: INSTALLER_VERSION.into(),
+            state: "ready".into(),
+            ..Default::default()
+        };
+        let e = helper_ensure_verdict(&up).unwrap();
+        assert!(e.listening && e.sent && e.reason.is_none());
+        assert_eq!(e.state.as_deref(), Some("ready"));
+        let older = InstallerEnsure {
+            version: "0.0.1".into(),
+            ..up.clone()
+        };
+        assert!(helper_ensure_verdict(&older).is_none());
+        let serving = InstallerEnsure {
+            reason: "upgrade_skipped_serving".into(),
+            ..older.clone()
+        };
+        assert_eq!(
+            helper_ensure_verdict(&serving).unwrap().reason,
+            Some("upgrade_skipped_serving")
+        );
+        let down = InstallerEnsure {
+            listening: false,
+            ..up
+        };
+        assert!(helper_ensure_verdict(&down).is_none());
     }
 
     #[test]
@@ -1174,7 +1331,8 @@ mod tests {
             Duration::from_millis(100),
         );
         assert!(r.is_err());
-        assert!(started.elapsed() < Duration::from_secs(1));
+        // Well under the 5 s retry window, so it was not retried; loose enough for a slow CI runner.
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
 

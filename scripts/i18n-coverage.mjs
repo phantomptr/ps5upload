@@ -138,7 +138,7 @@ function readEntry(entry) {
  * The heuristic: two or more ASCII words of 3+ letters means prose.
  * That exempts the large tail of values it is correct to leave alone —
  * units ("MB/s", "GHz"), acronyms ("CPU", "SoC", "M.2 SSD"), bare
- * interpolations ("{n}"), and protocol literals ("pxplay:"). Anything
+ * interpolations ("{n}"), and format labels ("Base64:"). Anything
  * the heuristic gets wrong (proper nouns like "PlayStation Store")
  * goes in the `untranslated` allowlist bucket, same as every other
  * exception this gate tracks.

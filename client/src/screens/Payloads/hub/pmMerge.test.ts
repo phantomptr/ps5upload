@@ -33,7 +33,8 @@ const info = (id: string, display: string, hint: string | null, marker: string |
 
 const CATALOG: PayloadInfo[] = [
   info("kstuff-echostretch", "kstuff-lite (EchoStretch)", null, "/data/kstuff.elf"),
-  info("kstuff-lite-drakmor", "kstuff-lite (drakmor — fpkg-optimized)", null, "/data/kstuff.elf"),
+  info("kstuff-lite-drakmor", "kstuff-lite (drakmor)", null, "/data/kstuff.elf"),
+  info("kstuff-ng", "kstuff-ng (EchoStretch)", null, "/data/kstuff.elf"),
   info("shadowmountplus", "ShadowMount+", "shadowmountplus", "/data/shadowmount/debug.log"),
   info("payload-manager", "Payload Manager", null, "/data/pldmgr/pldmgr_config.txt"),
 ];

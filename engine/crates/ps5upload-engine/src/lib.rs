@@ -7,7 +7,8 @@
 //! the server runs inside the app process). The `windows_subsystem`
 //! console suppression lives on the binary (`main.rs`), not here.
 //!
-//! Listens on 0.0.0.0:19113 by default (set PS5UPLOAD_ENGINE_PORT env var to override). Peers
+//! Listens on 0.0.0.0:19113 by default (set PS5UPLOAD_ENGINE_PORT env var to override, and
+//! PS5UPLOAD_BIND_LOOPBACK=1 for 127.0.0.1 only, as tests that start the binary do). Peers
 //! are gated by the `loopback_guard` middleware: loopback and the IPs in PS5UPLOAD_ALLOW_IP
 //! (comma-separated, for remote clients) reach everything; any other peer only the few routes
 //! `loopback_allows` names. PS5 address defaults to 192.168.137.2 (set PS5_ADDR to override).
@@ -20,6 +21,7 @@ mod ampr_emu_api;
 mod ampr_index_api;
 mod ampr_trace;
 mod api_errors;
+mod api_types;
 mod app_dump_api;
 mod app_icon;
 #[cfg(test)]
@@ -47,6 +49,7 @@ mod console_payload;
 mod console_read;
 mod console_shares_api;
 mod console_snapshot;
+mod console_sync_api;
 mod console_tasks_api;
 mod console_tools_api;
 mod consoles_api;
@@ -83,6 +86,7 @@ mod helper_stop;
 mod home_restart_api;
 mod host_guard;
 mod https_serve;
+mod hub_status;
 mod icon_cache;
 mod image_browse;
 mod image_build;
@@ -163,6 +167,7 @@ mod self_host;
 mod server_out;
 mod settings_api;
 mod settings_backup;
+mod settings_store;
 mod share;
 mod shared_state;
 mod source_removal;
@@ -2823,10 +2828,7 @@ async fn ps5_list_dir(
             .and_then(|inner| inner);
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-        Err(e) => {
-            let msg = format!("{e:#}");
-            json_err(list_dir_error_status(&msg), msg).into_response()
-        }
+        Err(e) => api_types::payload_error(list_dir_error_status(&format!("{e:#}")), &e),
     }
 }
 
@@ -3056,7 +3058,7 @@ async fn ps5_fs_delete(
                 "fs_delete failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4033,7 +4035,7 @@ async fn ps5_fs_chmod(
                 "fs_chmod failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4174,7 +4176,7 @@ async fn ps5_fs_mkdir(Json(req): Json<FsPathReq>) -> impl IntoResponse {
                 "fs_mkdir failed: {path_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
             );
-            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            api_types::payload_error(StatusCode::BAD_GATEWAY, &e)
         }
     }
 }
@@ -4633,7 +4635,7 @@ async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
 /// best-effort: it never delays or fails the status answer.
 fn spawn_console_upgrade_cleanup(console: String) {
     static RUNNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let Some(dir) = crate::remote::store::data_dir() else {
+    let Some(dir) = ps5upload_core::state_dir::state_dir() else {
         return;
     };
     let host = console_addr(&console);
@@ -4708,7 +4710,7 @@ async fn cache_artwork_stats() -> impl IntoResponse {
         .unwrap_or((0, 0));
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "files": files, "bytes": bytes })),
+        Json(api_types::ArtworkCacheStats { bytes, files }),
     )
 }
 
@@ -4722,7 +4724,10 @@ async fn cache_artwork_clear() -> impl IntoResponse {
         .unwrap_or(0);
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "ok": true, "freed_bytes": freed })),
+        Json(api_types::ArtworkCacheCleared {
+            freed_bytes: freed,
+            ok: true,
+        }),
     )
 }
 
@@ -6738,6 +6743,11 @@ struct InstalledApp {
     /// True for NPXS-prefixed system apps — the UI greys these and
     /// requires a stronger confirm before uninstalling.
     system: bool,
+    /// The title ID the game keeps its saves under when it is not its own (param.json
+    /// `savedata.titleIdForSharing`, #1119): editions of one game share one save folder, so the
+    /// Saves screen names that folder after this game. Only when the listing read param.json.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_title_id: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -6822,6 +6832,30 @@ pub(crate) fn title_name(addr: &str, title_id: &str) -> Option<String> {
 /// any failure (no metadata file — common for system apps — bad JSON,
 /// bad SFO, path denied); the caller falls back to the bare title_id.
 fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> Option<String> {
+    appmeta_title_meta(addr, title_id, appdb).0
+}
+
+/// A save folder another title ID names (param.json `savedata.titleIdForSharing`, #1119): Some
+/// only when it is a title ID and not the game's own.
+fn shared_save_title_id(param_json: &[u8], title_id: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(param_json).ok()?;
+    let id = v
+        .get("savedata")?
+        .get("titleIdForSharing")?
+        .as_str()?
+        .trim()
+        .to_ascii_uppercase();
+    (looks_like_title_id(&id) && !id.eq_ignore_ascii_case(title_id)).then_some(id)
+}
+
+/// `appmeta_title_name`, plus the title ID the game shares its saves under, read from the same
+/// param.json (#1119).
+fn appmeta_title_meta(
+    addr: &str,
+    title_id: &str,
+    appdb: &mut AppDbOnce<'_>,
+) -> (Option<String>, Option<String>) {
+    let mut shared = None;
     // /user/appmeta/<id> first; then the app's own sce_sys, which is all a
     // title installed by a homebrew installer has on FW 13.60.
     for dir in [
@@ -6830,9 +6864,12 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
     ] {
         // PS5 param.json.
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.json"), 0, 256 * 1024) {
+            if shared.is_none() {
+                shared = shared_save_title_id(&bytes, title_id);
+            }
             if let Ok(meta) = parse_param_json_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return Some(t);
+                    return (Some(t), shared);
                 }
             }
         }
@@ -6840,7 +6877,7 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.sfo"), 0, 256 * 1024) {
             if let Ok(meta) = parse_param_sfo_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return Some(t);
+                    return (Some(t), shared);
                 }
             }
         }
@@ -6852,7 +6889,7 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
     // This is the only way to resolve PS4 BC titles (CUSA IDs) whose
     // metadata lives solely in app.db — their appmeta dirs have no
     // param.sfo or param.json.
-    appdb.name_of(title_id)
+    (appdb.name_of(title_id), shared)
 }
 
 /// Titles app.db knows are installed that the /user/appmeta scan missed,
@@ -6970,12 +7007,15 @@ async fn ps5_apps_installed(
                     // Prefer the registered title_name; if it's empty or just
                     // the id (older registrations stored id-as-name), try
                     // param.json for a friendlier label.
-                    let name = if reg.title_name.trim().is_empty() || reg.title_name == tid {
-                        appmeta_title_name(&addr, &tid, &mut appdb).unwrap_or_else(|| tid.clone())
-                    } else {
-                        reg.title_name.clone()
-                    };
+                    let (name, save_title_id) =
+                        if reg.title_name.trim().is_empty() || reg.title_name == tid {
+                            let (n, shared) = appmeta_title_meta(&addr, &tid, &mut appdb);
+                            (n.unwrap_or_else(|| tid.clone()), shared)
+                        } else {
+                            (reg.title_name.clone(), None)
+                        };
                     titles.push(InstalledApp {
+                        save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
                         origin: "registered".to_string(),
@@ -6984,9 +7024,10 @@ async fn ps5_apps_installed(
                         system,
                     });
                 } else {
-                    let name =
-                        appmeta_title_name(&addr, &tid, &mut appdb).unwrap_or_else(|| tid.clone());
+                    let (name, save_title_id) = appmeta_title_meta(&addr, &tid, &mut appdb);
+                    let name = name.unwrap_or_else(|| tid.clone());
                     titles.push(InstalledApp {
+                        save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
                         // Always "pkg" for non-registered titles — including
@@ -7077,6 +7118,7 @@ async fn ps5_apps_installed(
                             None => ("pkg", false, String::new()),
                         };
                         titles.push(InstalledApp {
+                            save_title_id: None,
                             title_id: tid,
                             title_name: name,
                             origin: origin.to_string(),
@@ -7109,6 +7151,7 @@ async fn ps5_apps_installed(
                         reg.title_name.clone()
                     };
                     titles.push(InstalledApp {
+                        save_title_id: None,
                         system: false,
                         title_id: tid,
                         title_name: name,
@@ -7517,7 +7560,7 @@ async fn ps5_volumes(
             }
             (StatusCode::OK, Json(v)).into_response()
         }
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        Err(e) => api_types::payload_error(StatusCode::BAD_GATEWAY, &e),
     }
 }
 
@@ -7718,6 +7761,31 @@ fn status_failure_body(
         body["helper_alive"] = true.into();
     }
     body
+}
+
+#[cfg(test)]
+mod shared_save_id_tests {
+    use super::shared_save_title_id;
+
+    /// #1119: an Asian edition (PPSA27500) keeps its saves under PPSA27499.
+    #[test]
+    fn a_game_names_the_save_folder_it_shares() {
+        let p = br#"{"titleId":"PPSA27500","savedata":{"titleIdForSharing":"ppsa27499","titleIdForTransferringPs4":["CUSA16648"]}}"#;
+        assert_eq!(
+            shared_save_title_id(p, "PPSA27500").as_deref(),
+            Some("PPSA27499")
+        );
+        // its own ID, none, junk or bad JSON: nothing
+        for p in [
+            &br#"{"savedata":{"titleIdForSharing":"PPSA27500"}}"#[..],
+            br#"{"savedata":{}}"#,
+            br#"{"savedata":{"titleIdForSharing":"../x"}}"#,
+            br#"{"titleId":"PPSA27500"}"#,
+            b"not json",
+        ] {
+            assert_eq!(shared_save_title_id(p, "PPSA27500"), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -8062,7 +8130,7 @@ async fn net_doctor_reply_handler(
 /// Where the speed test's file is written on this computer: the data folder, or the system
 /// temp folder when there is none.
 fn speed_test_dir() -> std::path::PathBuf {
-    remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("speedtest")
 }
@@ -12525,7 +12593,7 @@ fn start_ava1_download(
                     *remove_source,
                     &counters,
                     cancel,
-                    &crate::remote::store::data_dir()
+                    &ps5upload_core::state_dir::state_dir()
                         .unwrap_or_else(std::env::temp_dir)
                         .join("relay"),
                 ),
@@ -13239,31 +13307,9 @@ async fn ps5_toast(Json(b): Json<ToastBody>) -> axum::response::Response {
     }
 }
 
+/// GET /api/version: the engine's version and capability flags ([`api_types::EngineVersion`]).
 async fn engine_version() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            // Capability flags the UI feature-detects. `rar` is desktop-only
-            // (UnRAR is a helper program, which neither phone app has), so the
-            // client hides the .rar option when this is false.
-            // `payload_console_path`: POST /api/payload/send takes `console_path`, a payload
-            // stored on the PS5 (#900); the playlists offer "Add from the PS5…" only then.
-            "caps": {
-                "rar": cfg!(not(any(target_os = "android", target_os = "ios"))),
-                "payload_console_path": true,
-            },
-            // `PS5_ADDR`, when the operator set one: the web UI lists it for a first browser, so
-            // the console the setup named is not typed in again.
-            "default_console": std::env::var("PS5_ADDR")
-                .ok()
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty()),
-            // The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for
-            // the "Open the secure version" link and Settings. `null` when it is off.
-            "https": https_serve::info(),
-        })),
-    )
+    (StatusCode::OK, Json(api_types::EngineVersion::current()))
 }
 
 /// GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's
@@ -13841,7 +13887,14 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     usbnet_engine::boot();
     // Every new session says who this engine is, whatever opened it (Devices showed a phone
     // that had only checked the console's status as an app from before 8.0.0).
-    ps5upload_ava1::pool::on_new_session(mesh_api::greet);
+    // At home, also put this device on the PS5's Tailscale list (tailnet_api::list_me_at_home).
+    ps5upload_ava1::pool::on_new_session(|console| {
+        mesh_api::greet(console);
+        tailnet_api::list_me_at_home(console);
+    });
+    // A console the router starts sending another way (home to Tailscale or back): the AVA1
+    // pool lets go of what it learnt the old way (#1055).
+    ps5upload_core::route::on_change(|host| ps5upload_ava1::pool::pool().route_changed(host));
     // Renamed variables: the old name is read once with a deprecation line. Archives stream
     // (nothing is staged or held back to inflate), so both settings are accepted and reported
     // but change nothing.
@@ -13851,7 +13904,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         }
     }
     // One-time 6.0 upgrade clean-up of files no 6.x code reads (moved aside, never deleted).
-    if let Some(dir) = crate::remote::store::data_dir() {
+    if let Some(dir) = ps5upload_core::state_dir::state_dir() {
         let moved = migrate_6::run_host(&dir);
         if !moved.is_empty() {
             crate::log_info!(
@@ -14225,6 +14278,10 @@ fn build_app_and_mcp(
         )
         .route("/api/ps5/cleanup/cancel", post(console_cleanup_api::cancel))
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
+        .route("/api/ps5/console-sync", get(console_sync_api::snapshot))
+        .route("/api/ps5/leases", get(console_sync_api::list))
+        .route("/api/ps5/leases/check", post(console_sync_api::check))
+        .route("/api/ps5/console-library", get(console_sync_api::library))
         .route(
             "/api/ps5/console-tasks/cancel",
             post(console_tasks_api::cancel),
@@ -14892,6 +14949,8 @@ fn build_app_and_mcp(
         .route("/api/join/history/forget", post(join_history::forget_route))
         .route("/api/join/preview", get(join::preview))
         .route("/api/join/rooms", get(join::rooms_proxy))
+        // Is the rooms server working (hub_status.rs): the Rooms list and the invite show it.
+        .route("/api/join/hub-status", get(hub_status::route))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         .route(
@@ -15519,6 +15578,21 @@ pub use mcp::stdio::run_cli as run_mcp_bridge;
 pub use convert_cli::run_cli as run_convert_cli;
 pub const CLI_USAGE: &str = convert_cli::USAGE;
 
+/// Set to `1` and the engine listens on this computer only (127.0.0.1), with play discovery
+/// off as it follows that address. For tests and dev runs that start the engine binary: a
+/// listener on every interface makes the macOS firewall ask about each new test build.
+const BIND_LOOPBACK_ENV: &str = "PS5UPLOAD_BIND_LOOPBACK";
+
+/// The address the engine binary listens on: every interface (the PS5, phones and other
+/// computers reach it there), or loopback only when [`BIND_LOOPBACK_ENV`] is `1`.
+fn cli_bind(port: u16, loopback_only: Option<&std::ffi::OsStr>) -> String {
+    let host = match loopback_only.and_then(|v| v.to_str()).map(str::trim) {
+        Some("1") => "127.0.0.1",
+        _ => "0.0.0.0",
+    };
+    format!("{host}:{port}")
+}
+
 pub async fn run_cli() {
     install_panic_logger();
     // `PS5UPLOAD_ENGINE_PORT` matches the name the desktop client sets
@@ -15583,7 +15657,7 @@ pub async fn run_cli() {
     // (exit_on_error = true), so the returned Result is only `Ok(())`
     // on normal graceful shutdown.
     let _ = run(EngineConfig {
-        bind: format!("0.0.0.0:{port}"),
+        bind: cli_bind(port, std::env::var_os(BIND_LOOPBACK_ENV).as_deref()),
         ps5_addr,
         parent_watch: true,
         exit_on_error: true,
@@ -15863,6 +15937,7 @@ mod loopback_guard_tests {
             "/api/join/kick",
             "/api/join/room",
             "/api/join/rooms",
+            "/api/join/hub-status",
             "/api/join/seat",
             "/api/join/viewer",
             "/api/join/unblock",
@@ -15939,6 +16014,26 @@ mod loopback_guard_tests {
             ip("127.0.0.1"),
             "/api/play/app/pair_confirm"
         ));
+    }
+
+    #[test]
+    fn the_engine_binary_listens_on_every_interface_unless_told_loopback() {
+        use std::ffi::OsStr;
+        // The product default: unset (or anything but 1) keeps every interface.
+        assert_eq!(super::cli_bind(19113, None), "0.0.0.0:19113");
+        assert_eq!(
+            super::cli_bind(19113, Some(OsStr::new(""))),
+            "0.0.0.0:19113"
+        );
+        assert_eq!(
+            super::cli_bind(19113, Some(OsStr::new("0"))),
+            "0.0.0.0:19113"
+        );
+        assert_eq!(
+            super::cli_bind(8080, Some(OsStr::new("1"))),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(super::BIND_LOOPBACK_ENV, "PS5UPLOAD_BIND_LOOPBACK");
     }
 
     #[test]

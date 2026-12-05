@@ -13,6 +13,10 @@ pub mod reach;
 
 pub mod space;
 
+pub mod relay;
+
+pub mod serve_log;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -529,15 +533,32 @@ pub fn staged_retry_through_engine(reply: &Result<ic::InstallReply, String>) -> 
     }
 }
 
-/// The form a package's type takes for the artifact check: its platform (a PS5 title id is PPSA)
-/// and its kind, from a category that may be `gp` or `PS4DP`.
-pub fn package_type_for_verify(category: &str, title_id: &str) -> String {
+/// PS5 or PS4 as a package's header says: the container's content type, else its magic (a
+/// `\x7FFIH` image is PS5). `None` when the header names neither.
+pub fn header_platform(h: &ps5upload_pkg::ReaderMetadata) -> Option<&'static str> {
+    match ps5upload_pkg::kind::content_type_platform(h.content_type) {
+        Some("PS5") => Some("ps5"),
+        Some("PS4") => Some("ps4"),
+        _ => match h.platform.as_str() {
+            "ps5" => Some("ps5"),
+            "ps4" => Some("ps4"),
+            _ => None,
+        },
+    }
+}
+
+/// The form a package's type takes for the artifact check: its platform and its kind, from a
+/// category that may be `gp` or `PS4DP`. The platform is the package header's (see
+/// [`header_platform`]) when it was read; only without it does the title id (PPSA) or a `PS5`
+/// category decide.
+pub fn package_type_for_verify(category: &str, title_id: &str, platform: Option<&str>) -> String {
     let c = category.to_ascii_lowercase();
-    let platform = if title_id.starts_with("PPSA") || c.starts_with("ps5") {
-        "PS5"
-    } else {
-        "PS4"
+    let ps5 = match platform {
+        Some(p) if p.eq_ignore_ascii_case("ps5") => true,
+        Some(p) if p.eq_ignore_ascii_case("ps4") => false,
+        _ => title_id.starts_with("PPSA") || c.starts_with("ps5"),
     };
+    let platform = if ps5 { "PS5" } else { "PS4" };
     let kind = if c.ends_with("gp") || c.ends_with("dp") {
         "DP"
     } else if c.ends_with("ac") {
@@ -550,8 +571,12 @@ pub fn package_type_for_verify(category: &str, title_id: &str) -> String {
 
 /// The package needs a base game and its absence is a known silent no-op: PS4 only. A PS5 update
 /// can carry the whole app and installs on its own (measured), so there the PS5 decides.
-pub fn base_check_applies(category: &str, title_id: &str) -> Option<&'static str> {
-    if package_type_for_verify(category, title_id).starts_with("PS5") {
+pub fn base_check_applies(
+    category: &str,
+    title_id: &str,
+    platform: Option<&str>,
+) -> Option<&'static str> {
+    if package_type_for_verify(category, title_id, platform).starts_with("PS5") {
         return None;
     }
     // Only an update needs its game: Sony accepts one without it and applies nothing. An add-on
@@ -934,6 +959,58 @@ fn note_header_quiet(
     });
 }
 
+/// Says that the PS5 stopped asking for the package in the middle of it, or asks again
+/// (`serve_log::DeliveryQuiet`'s change, #1060). Going quiet writes what the stream server
+/// answered last (`serve_log::ServeLogs::summary`) and, read from the helper afterwards, every
+/// install drive's free space: whether the console ran out of room, stopped by itself, or never
+/// got a range's last bytes. Never stops the install.
+fn note_delivery_quiet(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    sid: &str,
+    mgmt: &str,
+    change: serve_log::QuietChange,
+    (served, covered, total): (u64, u64, u64),
+) {
+    let tag = correlation_tag(job);
+    match change {
+        serve_log::QuietChange::Moving { idle_ms } => {
+            crate::log_at!(
+                Info,
+                "install",
+                "{tag}: the PS5 asks for the package again after {} s ({covered} of {total} bytes)",
+                idle_ms / 1000
+            );
+        }
+        serve_log::QuietChange::Quiet { idle_ms } => {
+            let summary = state.serve_log.summary(sid, std::time::Instant::now());
+            crate::log_at!(
+                Warn,
+                "install",
+                "{tag}: the PS5 has asked for nothing for {} s at {covered} of {total} bytes ({served} sent in all); stream server: {summary}",
+                idle_ms / 1000
+            );
+            let m = mgmt.to_string();
+            tokio::spawn(async move {
+                let drives = tokio::task::spawn_blocking(move || {
+                    ps5upload_core::volumes::list_volumes(&m)
+                        .ok()
+                        .map(|l| space::install_drives(&l))
+                })
+                .await
+                .ok()
+                .flatten();
+                crate::log_at!(
+                    Info,
+                    "install",
+                    "{tag}: while the PS5 is quiet: {}",
+                    space::space_line(Some(total), None, None, drives.as_deref())
+                );
+            });
+        }
+    }
+}
+
 /// What a link handed to the console's installer came to.
 enum HandedOver {
     /// The daemon's answer (or why none came).
@@ -1210,6 +1287,64 @@ pub fn patch_check_version(category: &str, package_app_ver: Option<&str>) -> Opt
 /// must never be written off for a pause.
 pub const DELIVERY_STALL_MS: u64 = 5 * 60 * 1000;
 
+/// How long a stream install may go on with the console asking only again for parts of the
+/// package it already has, never for a new one, before it is judged stalled (#1060). A re-read
+/// is movement for [`DELIVERY_STALL_MS`], so a console stuck in a retry loop (measured: a PS5 Pro
+/// on 13.60 stopped taking new data at 94% and asked for the same 900 KiB again every 120 s)
+/// kept the install "running" for ever and held up everything queued after it. Three stall
+/// windows: a console that pauses and re-reads is given far longer than a silent one.
+pub const DELIVERY_NO_NEW_DATA_MS: u64 = 3 * DELIVERY_STALL_MS;
+
+/// Whether a console that keeps asking, but only for bytes it already has, is stuck: no new
+/// byte of the package for [`DELIVERY_NO_NEW_DATA_MS`] (`no_growth_ms` since the distinct-byte
+/// count last grew), and the package not complete.
+pub fn rereads_only_stall(covered: u64, total: u64, no_growth_ms: u64) -> bool {
+    total > 0 && covered < total && no_growth_ms >= DELIVERY_NO_NEW_DATA_MS
+}
+
+/// How close two stops of the same package must be to count as the same place: a range or two
+/// of the 18 MiB the PS5 asks for at a time.
+const SAME_STOP_SLACK: u64 = 64 << 20;
+
+/// Whether an earlier failed try in `history` (this console's, newest first) of the package
+/// `content_id` of `total` bytes stopped where this one did (`covered` distinct bytes). Only a
+/// stop past the header counts: every refused install stops there.
+pub fn stopped_there_before(
+    history: &[HistoryEntry],
+    content_id: &str,
+    total: u64,
+    covered: u64,
+) -> bool {
+    if content_id.is_empty() || covered <= space::HEADER_READ_MAX || covered >= total {
+        return false;
+    }
+    history.iter().any(|e| {
+        e.content_id == content_id
+            && e.metrics.total_bytes == total
+            && e.verdict == Some(status::Verdict::Failed)
+            && e.metrics.served_bytes.abs_diff(covered) <= SAME_STOP_SLACK
+    })
+}
+
+/// The engine's English account of a stream that stopped part way (#1060), for the log and an
+/// older app; the app words `status::Stopped` itself.
+pub fn stopped_hint(at: &status::Stopped) -> String {
+    let pct = at.covered.saturating_mul(100) / at.total.max(1);
+    let how = if at.rereading {
+        format!("the console stopped taking new data at {pct}% and only asked again for parts it already had")
+    } else {
+        format!(
+            "the console stopped asking for the package at {pct}% and has not asked for 5 minutes"
+        )
+    };
+    let why = if at.same_as_before {
+        "; an earlier try of this package stopped at the same place, which points at the package file rather than the connection: check it with Check the copy in Collection, or copy it again"
+    } else {
+        "; if it stops at the same place again, the package file is the likely cause"
+    };
+    format!("{how}{why}. This engine goes on serving it and the package was kept")
+}
+
 /// Where the console is in pulling the package after Sony accepted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryProgress {
@@ -1293,6 +1428,11 @@ pub struct InstallOptions {
     /// console's own fetch.
     #[serde(default)]
     pub insecure_tls: bool,
+    /// Stream & Install through the console's USB adapter (`relay`): None goes by the setting
+    /// "Use the USB adapter for Stream & Install"; false never, true whenever the adapter carries
+    /// this console's transfers. `PS5UPLOAD_USB_STREAM_INSTALL=0` turns it off whatever this says.
+    #[serde(default)]
+    pub usb_relay: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1310,6 +1450,64 @@ pub struct InstallRequest {
     pub category: Option<String>,
     #[serde(default)]
     pub options: InstallOptions,
+    /// For a link, the app's link mode: `stream` is `options.proxy_link` (this engine fetches the
+    /// link and serves it to the console); `direct` or none, the console is given the link first.
+    /// It used to be dropped unread, so a request that asked to stream gave the console the link.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// The asking window's own lease client (the app's mesh client id, which owns its "install"
+    /// turn lock on the console). The install's lease is taken as that client, so the helper sees
+    /// the window's turn and this install as one holder instead of refusing the install as busy
+    /// (#1080). None (MCP, the API, the engine queue): the install is its own client.
+    #[serde(default)]
+    pub lease_client: Option<String>,
+}
+
+/// The lease client an install holds the console's install slot as: the asking window's own
+/// (its "install" turn lock on the console is then this same install's), or the job itself.
+/// Only a short plain id is taken (the helper keeps 47 bytes of it).
+pub fn install_lease_client(asked: Option<&str>, job: &str) -> String {
+    match asked.map(str::trim) {
+        Some(c)
+            if !c.is_empty()
+                && c.len() <= 47
+                && c.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')
+                }) =>
+        {
+            c.to_string()
+        }
+        _ => format!("install:{job}"),
+    }
+}
+
+/// A link asked for in `stream` mode goes through this engine, whatever `options` says.
+fn apply_link_mode(req: &mut InstallRequest) {
+    if matches!(req.source, Source::Url(_))
+        && req
+            .mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("stream"))
+    {
+        req.options.proxy_link = true;
+    }
+}
+
+/// Whether a refusal of a link the console was given to fetch itself is retried through this
+/// engine's proxy: the staged-route refusals, and a network error (it could not reach or speak to
+/// the link's server: an https release download answered 0x80431073 on FW 13.60).
+fn link_refusal_proxied(code: u32) -> bool {
+    STAGED_ROUTE_REFUSALS.contains(&code) || is_network_class(code)
+}
+
+/// What the user is told when this engine could not set up the stream of a link: when it could not
+/// read the package there, it says so, rather than the console being handed a link to nothing.
+fn link_serve_failure_message(e: &ServeFailure) -> String {
+    if e.reason == Some(FailReason::SourceGone) {
+        format!("Couldn't read the package from the link: {}", e.message)
+    } else {
+        e.message.clone()
+    }
 }
 
 /// Where the install history log lives: `<data>/install-history/`
@@ -1321,7 +1519,7 @@ fn history_dir() -> std::path::PathBuf {
             std::env::temp_dir().join(format!("ps5u-install-history-{}", std::process::id())),
         );
     }
-    crate::remote::store::data_dir()
+    ps5upload_core::state_dir::state_dir()
         .unwrap_or_else(|| std::path::PathBuf::from(".ps5upload"))
         .join("install-history")
 }
@@ -1555,6 +1753,7 @@ async fn ended_by_stop(
 /// is: every wait goes through `unless_stopped` or checks the flag, and `ended_by_stop` follows.
 async fn run_install(state: PkgInstallStateHandle, job: String, mut req: InstallRequest) {
     let started = std::time::Instant::now();
+    apply_link_mode(&mut req);
     let tag = correlation_tag(&job);
     let ip = console_id(&req.ps5_addr);
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&req.ps5_addr);
@@ -1652,7 +1851,14 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         req.category.as_deref().unwrap_or("?"),
         req.package_app_ver.as_deref().unwrap_or("?")
     );
-    log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
+    // The package's size also sets how long Sony's answer is waited for (#1098).
+    let package_bytes =
+        log_install_space(&state, &job, &req, &mgmt, &mut known_header, &remote_opened).await;
+    // PS5 or PS4 from the package's own header where it was read: a PS5 package's title id need
+    // not be PPSA (a fake package can be FAKE99261), and typed PS4 its install was held to an
+    // exact size the PS5 never keeps (it rewrites a package on install), so a finished install
+    // ended unverified.
+    let mut platform = known_header.as_ref().and_then(header_platform);
     // A category that says full game, for a package whose header says add-on: go on the header
     // for every check below (#724, #776). Read only when the category says game. A bare link is
     // left alone: the console fetches it itself and nothing is verified against it.
@@ -1671,6 +1877,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             .await
             .flatten(),
         };
+        platform = platform.or_else(|| header.as_ref().and_then(header_platform));
         if let Some(fixed) = category_from_header(&sent, header.as_ref()) {
             crate::log_at!(
                 Info,
@@ -1710,7 +1917,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         s.package_type = title_id
             .as_deref()
             .filter(|_| !category.trim().is_empty())
-            .map(|t| package_type_for_verify(&category, t));
+            .map(|t| package_type_for_verify(&category, t, platform));
     });
 
     // resolve: what the console has. Could-not-read stays apart from not-installed: it never
@@ -1736,7 +1943,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         return;
     }
     if let Some(t) = &title_id {
-        if let Some((reason, hint)) = refusal_before_delivery(&req, &category, t, &mgmt).await {
+        if let Some((reason, hint)) =
+            refusal_before_delivery(&req, &category, t, platform, &mgmt).await
+        {
             state.jobs.update(&job, |s| {
                 s.phase = Phase::Failed;
                 s.verdict = Some(Verdict::Failed);
@@ -1776,6 +1985,60 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         finalize(&state, &job, &req, started).await;
         return;
     }
+
+    // Cross-surface sync (payload/include/leases.h): this install holds the console's install
+    // slot, its title and the package it reads for as long as it runs, whoever started it (the
+    // app's queue, the engine queue, the API, MCP, a stream install). Minion, the other engines
+    // and every app see it ("Installing X · Desktop") and wait their turn; one holding it here
+    // is a Busy refusal naming who. An older helper keeps no leases: nothing changes there.
+    let _install_lease = {
+        let (m, keys) = (
+            mgmt.clone(),
+            ps5upload_core::leases::install_keys(
+                title_id.as_deref(),
+                match &req.source {
+                    Source::ConsolePath(p) => Some(p.as_str()),
+                    _ => None,
+                },
+            ),
+        );
+        let label = format!(
+            "Installing {}",
+            title_id
+                .clone()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| req.content_id.clone())
+        );
+        let owner = ps5upload_core::leases::Owner {
+            surface: "engine".into(),
+            client: install_lease_client(req.lease_client.as_deref(), &job),
+            job: job.clone(),
+        };
+        match tokio::task::spawn_blocking(move || {
+            ps5upload_core::leases::HeldLease::take(&m, keys, owner, &label)
+        })
+        .await
+        {
+            Ok(Ok(Ok(held))) => Some(held),
+            Ok(Ok(Err(hit))) => {
+                state.jobs.update(&job, |s| {
+                    s.phase = Phase::Failed;
+                    s.verdict = Some(Verdict::Failed);
+                    s.reason = Some(FailReason::Busy);
+                    s.hint = Some(if hit.message.is_empty() {
+                        format!("{} is installing on this PS5", hit.device_name)
+                    } else {
+                        hit.message.clone()
+                    });
+                    s.held_by = Some(hit);
+                });
+                finalize(&state, &job, &req, started).await;
+                return;
+            }
+            // the table could not be asked: the installer daemon still serializes installs
+            _ => None,
+        }
+    };
 
     // deliver: for a stream source, create a serve-only pkg-host session and
     // get its URL by reusing the existing start handler internally.
@@ -1894,16 +2157,21 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         }
         _ => card::card_without_cover(&card_facts),
     };
+    let hint_name = ic::Card {
+        package_bytes,
+        ..hint_name
+    };
     crate::log_at!(
         Info,
         "install",
-        "{tag}: card name {:?}, cover {}",
+        "{tag}: card name {:?}, cover {}; the PS5's answer is waited for up to {} s",
         hint_name.name,
         if hint_name.icon_url.is_empty() {
             "none"
         } else {
             hint_name.icon_url.as_str()
-        }
+        },
+        ic::install_wait(hint_name.package_bytes).as_secs()
     );
     state.jobs.update(&job, |s| s.phase = Phase::Install);
     let mut served_from: Option<String> = None;
@@ -2037,9 +2305,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 // refusal was the daemon's own call, fixed in 1.3.9). This
                 // engine's link proxy is the second try either way.
                 match &r {
-                    Ok(ic::InstallReply::Sony { code, .. })
-                        if STAGED_ROUTE_REFUSALS.contains(code) =>
-                    {
+                    Ok(ic::InstallReply::Sony { code, .. }) if link_refusal_proxied(*code) => {
                         if proxied {
                             crate::log_at!(
                                 Info,
@@ -2050,6 +2316,18 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                             crate::log_at!(Info, "install", 
                                 "{tag}: the console refused the link (0x{code:08X}); proxying it through this engine instead"
                             );
+                            // A network refusal stays with Sony's library for the life of the
+                            // daemon: the proxy's link would fail the same way (see recycle_daemon).
+                            if is_network_class(*code) {
+                                recycle_daemon(&ip).await;
+                                let (i, e) = (ip.clone(), elf.clone());
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let lock = crate::elfldr_guard::loader_lock(&i);
+                                    let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                    ic::ensure(&i, e.as_deref(), false)
+                                })
+                                .await;
+                            }
                         }
                         // As for the console's own copy above: this engine's proxy is no use to a
                         // console that cannot reach it.
@@ -2089,7 +2367,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                                 // failure is the answer, not a made-up refusal code.
                                 if proxied {
                                     serve_failure = e.reason;
-                                    (Err(e.message), None, was_short)
+                                    (Err(link_serve_failure_message(&e)), None, was_short)
                                 } else {
                                     (r, None, was_short)
                                 }
@@ -2105,8 +2383,52 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 match create_serve_session(&state, &job, &req, remote_opened.take()).await {
                     Ok((sid, url)) => {
                         served_from = origin_of(&url);
-                        let h = hint_name.clone();
-                        match hand_over_url(&state, &job, &ip, url, h, &sid).await {
+                        // Through the console's USB adapter when it carries this console's
+                        // transfers (#986): the installer gets the helper's loopback link, and the
+                        // helper fetches from this same session over the adapter (relay.rs).
+                        let usb = relay::begin(
+                            &state,
+                            &tag,
+                            &req.ps5_addr,
+                            req.options.usb_relay,
+                            &sid,
+                            &url,
+                        )
+                        .await;
+                        let first = usb
+                            .as_ref()
+                            .map_or_else(|| url.clone(), |r| r.url().to_string());
+                        let mut out =
+                            hand_over_url(&state, &job, &ip, first, hint_name.clone(), &sid).await;
+                        // The PS5 refused the relay's link: the same install goes the usual way.
+                        let refused = match (&usb, &out) {
+                            (Some(_), HandedOver::Reply(r)) => relay::retry_direct(r),
+                            _ => None,
+                        };
+                        if let (Some(run), Some(code)) = (&usb, refused) {
+                            crate::log_at!(
+                                Warn,
+                                "install",
+                                "{tag}: the PS5 refused the USB relay's link (0x{code:08X}); handing it this engine's own link instead"
+                            );
+                            run.stop("the PS5 refused its link").await;
+                            crate::pkg_install::reset_delivery_counters(&state, &sid);
+                            // A network refusal stays with Sony's library for the life of the
+                            // daemon: the next link would fail the same way (see recycle_daemon).
+                            if is_network_class(code) {
+                                recycle_daemon(&ip).await;
+                                let (i, e) = (ip.clone(), elf.clone());
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let lock = crate::elfldr_guard::loader_lock(&i);
+                                    let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                    ic::ensure(&i, e.as_deref(), false)
+                                })
+                                .await;
+                            }
+                            out = hand_over_url(&state, &job, &ip, url, hint_name.clone(), &sid)
+                                .await;
+                        }
+                        match out {
                             HandedOver::Reply(r) => (r, Some(sid), false),
                             HandedOver::NeverAsked(waited_s) => {
                                 never_asked = Some(waited_s);
@@ -2342,9 +2664,16 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut last_served: u64 = 0;
     let mut last_covered: u64 = 0;
     let mut last_move = std::time::Instant::now();
+    // When a new byte of the package last went out (`covered` grew): re-reads move `last_move`
+    // but not this, so a console asking only again for what it has is seen (#1060).
+    let mut last_grow = std::time::Instant::now();
+    let mut stalled_rereading = false;
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
+    // The PS5 stopped asking in the middle of the package (#1060): said once, with what it asked
+    // for last and the drives' space, while it lasts. Never ends the install by itself.
+    let mut delivery_quiet = serve_log::DeliveryQuiet::new(std::time::Instant::now());
     // The file behind the link changed: reading on would only hand the console errors until it gave
     // up, and the job would read as a stall.
     let origin_changed = || {
@@ -2353,6 +2682,14 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             s.get(sid)
                 .and_then(|x| x.remote.as_ref())
                 .is_some_and(|r| r.origin_changed())
+        })
+    };
+    let link_trouble = || {
+        session_id.as_ref().and_then(|sid| {
+            let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            s.get(sid)
+                .and_then(|x| x.remote.as_ref())
+                .and_then(|r| r.link_trouble())
         })
     };
     let delivery = if !observable {
@@ -2386,11 +2723,16 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             // timed out put the progress bar back at the start.
             let (served, covered, total, dphase) =
                 unreadable_observation(obs, last_served, last_covered);
-            last_covered = covered;
-            if served > last_served {
-                last_served = served;
+            // Coverage growing is movement too: through the USB relay the installer reads what
+            // the relay fetched ahead, so its reads grow `covered` while `served` stands still.
+            if served > last_served || covered > last_covered {
+                last_served = last_served.max(served);
                 last_move = std::time::Instant::now();
             }
+            if covered > last_covered {
+                last_grow = std::time::Instant::now();
+            }
+            last_covered = covered;
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
                 if total > 0 {
@@ -2401,6 +2743,12 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 let now = std::time::Instant::now();
                 if let Some(change) = header_quiet.observe(served, covered, total, now) {
                     note_header_quiet(&state, &job, change, covered, total);
+                }
+                if let (Some(sid), Some(change)) = (
+                    &session_id,
+                    delivery_quiet.observe(served, covered, total, now),
+                ) {
+                    note_delivery_quiet(&state, &job, sid, &mgmt, change, (served, covered, total));
                 }
             }
             let p = if let Some(p) = dphase.as_deref().and_then(daemon_phase_progress) {
@@ -2413,6 +2761,19 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     DELIVERY_STALL_MS,
                 )
             };
+            if p == DeliveryProgress::Pending
+                && session_id.is_some()
+                && rereads_only_stall(covered, total, last_grow.elapsed().as_millis() as u64)
+            {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the PS5 has taken no new part of the package for {} s ({covered} of {total} bytes) and only asks again for parts it already has",
+                    last_grow.elapsed().as_secs()
+                );
+                stalled_rereading = true;
+                break DeliveryProgress::Stalled;
+            }
             if p != DeliveryProgress::Pending {
                 break p;
             }
@@ -2550,10 +2911,54 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 (true, Some(o)) => net_diag_for(&ip, o).await,
                 _ => None,
             };
+            // Where a stream stopped past the header (#1060), and whether it stopped there before.
+            let stopped = if plain_path_refusal.is_some() || never_reached || session_id.is_none() {
+                None
+            } else {
+                let (cid, total) = state
+                    .jobs
+                    .get(&job)
+                    .map(|s| (s.content_id.clone(), s.metrics.total_bytes))
+                    .unwrap_or_default();
+                if last_covered > space::HEADER_READ_MAX && last_covered < total {
+                    let addr = req.ps5_addr.clone();
+                    let before = tokio::task::spawn_blocking(move || {
+                        history::read_recent(&history_dir(), &addr, 50)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    Some(status::Stopped {
+                        covered: last_covered,
+                        total,
+                        rereading: stalled_rereading,
+                        same_as_before: stopped_there_before(&before, &cid, total, last_covered),
+                    })
+                } else {
+                    None
+                }
+            };
+            // The link stopped giving the file (expired, a page in its place, no more ranges):
+            // said as that, not as a console that stopped asking.
+            let trouble = if plain_path_refusal.is_some() || never_reached {
+                None
+            } else {
+                link_trouble()
+            };
+            if let Some(t) = trouble {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the link stopped giving the file: {t}"
+                );
+            }
             let stall_hint = if let Some(code) = plain_path_refusal {
                 path_fallback_refused_hint(code)
             } else if never_reached {
                 stream_unreachable_hint(served_from.as_deref(), 0, stall_diag.as_ref())
+            } else if let Some(t) = trouble {
+                t.to_string()
+            } else if let Some(at) = &stopped {
+                stopped_hint(at)
             } else {
                 "the console has not asked for the package for 5 minutes; this engine goes on serving it, so a paused download can still resume, and the package was kept"
                 .into()
@@ -2561,13 +2966,15 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             state.jobs.update(&job, |s| {
                 s.phase = Phase::Failed;
                 s.verdict = Some(Verdict::Failed);
-                s.reason = Some(if never_reached {
-                    FailReason::StreamUnreachable
-                } else {
-                    FailReason::Stalled
+                s.reason = Some(match trouble {
+                    _ if never_reached => FailReason::StreamUnreachable,
+                    Some(t) if t.expired() => FailReason::LinkExpired,
+                    Some(_) => FailReason::LinkNoRanges,
+                    None => FailReason::Stalled,
                 });
                 s.hint = Some(stall_hint.clone());
                 s.net_diag = stall_diag.clone();
+                s.stopped = stopped;
                 s.shortened = shortened;
                 s.metrics.phase_ms.insert("deliver".into(), deliver_ms);
             });
@@ -2617,7 +3024,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         (Some(t), None) if observable && !req.content_id.trim().is_empty() => {
             let (m, st, jb) = (mgmt.clone(), state.clone(), job.clone());
             let cid = req.content_id.clone();
-            let ptype = package_type_for_verify(&category, t);
+            let ptype = package_type_for_verify(&category, t, platform);
             let total = state.jobs.get(&job).map_or(0, |s| s.metrics.total_bytes);
             let budget = crate::pkg_install::patch_verify_budget(total);
             let console_copy = match &req.source {
@@ -3061,7 +3468,7 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
 }
 
 #[cfg(test)]
-mod certainly_a_game_tests {
+pub(crate) mod certainly_a_game_tests {
     #[test]
     fn only_a_known_game_category_is_a_game() {
         assert!(super::certainly_a_game("gd"));
@@ -3083,6 +3490,18 @@ mod certainly_a_game_tests {
 
     /// A PS5 package as a FIH envelope around a CNT with no param category, as Sony's are.
     fn ps5_pkg(content_type: u32, content_flags: u32) -> Vec<u8> {
+        ps5_pkg_with_id(
+            content_type,
+            content_flags,
+            "UP0000-PPSA01234_00-DELUXEUPGRADE000",
+        )
+    }
+
+    pub(crate) fn ps5_pkg_with_id(
+        content_type: u32,
+        content_flags: u32,
+        content_id: &str,
+    ) -> Vec<u8> {
         let base = 0x1000usize;
         let mut pkg = vec![0u8; base + 0x100];
         pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
@@ -3090,11 +3509,57 @@ mod certainly_a_game_tests {
         pkg[0x58..0x60].copy_from_slice(&(base as u64).to_le_bytes());
         let cnt = &mut pkg[base..];
         cnt[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC.to_be_bytes());
-        let cid = b"UP0000-PPSA01234_00-DELUXEUPGRADE000";
+        let cid = content_id.as_bytes();
         cnt[0x40..0x40 + cid.len()].copy_from_slice(cid);
         cnt[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
         cnt[0x78..0x7C].copy_from_slice(&content_flags.to_be_bytes());
         pkg
+    }
+
+    /// A bare PS4 container (`\x7FCNT` at 0).
+    fn ps4_pkg_with_id(content_type: u32, content_id: &str) -> Vec<u8> {
+        let mut pkg = vec![0u8; 0x1000];
+        pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC.to_be_bytes());
+        let cid = content_id.as_bytes();
+        pkg[0x40..0x40 + cid.len()].copy_from_slice(cid);
+        pkg[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
+        pkg
+    }
+
+    /// A PS5 package whose title id is not PPSA (PS5Upload Play is FAKE99261, category gd) was
+    /// typed PS4GD, held to an exact size the PS5 never keeps, and its finished install ended
+    /// unverified. The header decides; the title id only when no header was read.
+    #[test]
+    fn the_package_header_decides_ps5_or_ps4() {
+        use super::{base_check_applies, header_platform, package_type_for_verify as ptype};
+        for content_type in [0x26, 0x20, 0] {
+            let fake = header_of(ps5_pkg_with_id(
+                content_type,
+                0,
+                "UP9000-FAKE99261_00-PS5UPLOADPLAY000",
+            ));
+            let p = header_platform(&fake);
+            assert_eq!(p, Some("ps5"), "content type {content_type:#x}");
+            assert_eq!(ptype("gd", "FAKE99261", p), "PS5GD");
+            assert_eq!(ptype("PS4GD", "FAKE99261", p), "PS5GD");
+        }
+        // A CUSA-looking id in a PS5 package is still PS5; its update decides on the PS5.
+        let cusa5 = header_of(ps5_pkg_with_id(0x20, 0, "UP0000-CUSA00001_00-X"));
+        let p = header_platform(&cusa5);
+        assert_eq!(ptype("gp", "CUSA00001", p), "PS5DP");
+        assert_eq!(base_check_applies("gp", "CUSA00001", p), None);
+        // A real PS4 package stays PS4, whatever its id.
+        for cid in ["UP0000-CUSA00001_00-X", "UP0000-FAKE00001_00-X"] {
+            let ps4 = header_of(ps4_pkg_with_id(0x1A, cid));
+            let p = header_platform(&ps4);
+            assert_eq!(p, Some("ps4"), "{cid}");
+            assert_eq!(ptype("gd", "CUSA00001", p), "PS4GD");
+            assert_eq!(ptype("gp", "PPSA00001", p), "PS4DP");
+            assert_eq!(base_check_applies("gp", "CUSA00001", p), Some("gp"));
+        }
+        // No header read: the title id and category decide, as before.
+        assert_eq!(ptype("gd", "FAKE99261", None), "PS4GD");
+        assert_eq!(ptype("gd", "PPSA00001", None), "PS5GD");
     }
 
     fn header_of(bytes: Vec<u8>) -> ps5upload_pkg::ReaderMetadata {
@@ -3160,13 +3625,17 @@ mod certainly_a_game_tests {
         assert_eq!(fix("ps4gd", Some(&add_on)).as_deref(), Some("PS4AC"));
         assert_eq!(fix("gd", Some(&add_on)).as_deref(), Some("ac"));
         // What it fixes is what the verify step goes on.
-        let ptype =
-            super::package_type_for_verify(&fix("PS5GD", Some(&add_on)).unwrap(), "PPSA11386");
+        let ptype = super::package_type_for_verify(
+            &fix("PS5GD", Some(&add_on)).unwrap(),
+            "PPSA11386",
+            None,
+        );
         assert_eq!(ptype, "PS5AC");
         assert!(super::is_addon_type(&ptype));
         assert!(!super::is_addon_type(&super::package_type_for_verify(
             "PS5GD",
-            "PPSA11386"
+            "PPSA11386",
+            None
         )));
         // A game stays a game; an unread header or a category that is not a game changes nothing.
         assert_eq!(fix("PS5GD", Some(&game)), None);
@@ -3296,7 +3765,8 @@ async fn read_source_header(
 /// estimate, the `appSizeInGib`/`acSizeInGib` its `param.json` declares, and every install drive's
 /// free and usable bytes. Reads the header of a file here or on the console when nothing has yet
 /// (kept in `known_header` for the checks after this); a link and a server package are not read
-/// again for it. Says only: nothing here stands in the way of the install.
+/// again for it. Says only: nothing here stands in the way of the install. Returns the package's
+/// size when it was read (0 otherwise).
 async fn log_install_space(
     state: &PkgInstallStateHandle,
     job: &str,
@@ -3304,7 +3774,7 @@ async fn log_install_space(
     mgmt: &str,
     known_header: &mut Option<ps5upload_pkg::ReaderMetadata>,
     remote_opened: &Option<(String, crate::pkg_install::OpenedRemote)>,
-) {
+) -> u64 {
     let tag = correlation_tag(job);
     if known_header.is_none() && matches!(req.source, Source::HostFile(_) | Source::ConsolePath(_))
     {
@@ -3339,7 +3809,7 @@ async fn log_install_space(
     .await
     .and_then(Result::ok);
     let Some((size, drives)) = read else {
-        return;
+        return 0;
     };
     let h = known_header.as_ref();
     crate::log_at!(
@@ -3353,6 +3823,7 @@ async fn log_install_space(
             drives.as_deref(),
         )
     );
+    size.unwrap_or(0)
 }
 
 /// What refuses an install before anything reaches the console, when it is certain. Reads that
@@ -3361,6 +3832,7 @@ async fn refusal_before_delivery(
     req: &InstallRequest,
     category: &str,
     title_id: &str,
+    platform: Option<&str>,
     mgmt: &str,
 ) -> Option<(FailReason, String)> {
     if certainly_a_game(category) {
@@ -3391,7 +3863,7 @@ async fn refusal_before_delivery(
             );
         }
     }
-    if let Some(kind) = base_check_applies(category, title_id) {
+    if let Some(kind) = base_check_applies(category, title_id, platform) {
         if !req.content_id.trim().is_empty() {
             let (m, cid) = (mgmt.to_string(), req.content_id.clone());
             let refusal = tokio::task::spawn_blocking(move || {
@@ -3490,6 +3962,53 @@ mod tests {
         );
     }
 
+    // ── #1080: the asking window's install turn is this install's own ──
+
+    /// The app takes its "install" turn lock on the console as its window (its mesh client id)
+    /// before it asks for the install; the install's lease taken as another client of the same
+    /// device was refused as "another install is running". The window's id is now the lease's
+    /// client, and anything else asking stays its own job.
+    #[test]
+    fn the_install_lease_is_held_as_the_asking_window() {
+        assert_eq!(
+            install_lease_client(Some("k3x9q2l0m1lz8w"), "7-1"),
+            "k3x9q2l0m1lz8w"
+        );
+        assert_eq!(
+            install_lease_client(Some("  w-1.a_b:c "), "7-1"),
+            "w-1.a_b:c"
+        );
+        assert_eq!(install_lease_client(None, "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some(""), "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some("a b"), "7-1"), "install:7-1");
+        assert_eq!(install_lease_client(Some("x\"y"), "7-1"), "install:7-1");
+        assert_eq!(
+            install_lease_client(Some(&"w".repeat(48)), "7-1"),
+            "install:7-1"
+        );
+        assert_eq!(
+            install_lease_client(Some(&"w".repeat(47)), "7-1"),
+            "w".repeat(47)
+        );
+    }
+
+    #[test]
+    fn an_install_request_carries_the_window_as_its_lease_client() {
+        let req: InstallRequest = serde_json::from_value(serde_json::json!({
+            "ps5_addr": "192.0.2.1",
+            "source": {"host_file": "/tmp/x.pkg"},
+            "lease_client": "k3x9q2l0m1lz8w",
+        }))
+        .unwrap();
+        assert_eq!(req.lease_client.as_deref(), Some("k3x9q2l0m1lz8w"));
+        let old: InstallRequest = serde_json::from_value(serde_json::json!({
+            "ps5_addr": "192.0.2.1",
+            "source": {"host_file": "/tmp/x.pkg"},
+        }))
+        .unwrap();
+        assert_eq!(old.lease_client, None);
+    }
+
     // ── console-path installs learn their identity from the package header ──
 
     fn bare_req(source: Source) -> InstallRequest {
@@ -3501,7 +4020,86 @@ mod tests {
             package_app_ver: None,
             category: None,
             options: InstallOptions::default(),
+            mode: None,
+            lease_client: None,
         }
+    }
+
+    /// The request from the PS5Upload Play update report: a release link in `stream` mode. The
+    /// mode was dropped unread, so the console was handed the https link to fetch itself and
+    /// refused it (0x80431073) without this engine ever serving a byte.
+    #[test]
+    fn a_link_in_stream_mode_goes_through_this_engine() {
+        let mut req: InstallRequest = serde_json::from_str(
+            r#"{"addr":"192.168.86.99","source":{"url":"https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg"},"mode":"stream","display_name":"PS5Upload Play 13.0.21"}"#,
+        )
+        .expect("parse");
+        assert!(!req.options.proxy_link);
+        apply_link_mode(&mut req);
+        assert!(req.options.proxy_link, "stream mode proxies the link");
+
+        let mut direct = bare_req(Source::Url("https://h/x.pkg".into()));
+        direct.mode = Some("direct".into());
+        apply_link_mode(&mut direct);
+        assert!(
+            !direct.options.proxy_link,
+            "direct mode gives the console the link"
+        );
+
+        // A mode means nothing for a file that already streams.
+        let mut file = bare_req(Source::HostFile("/tmp/x.pkg".into()));
+        file.mode = Some("stream".into());
+        apply_link_mode(&mut file);
+        assert!(!file.options.proxy_link);
+    }
+
+    /// A link the console could not fetch itself (a network error before it read a byte) is
+    /// retried through this engine, as the staged-route refusals already were.
+    #[test]
+    fn a_network_refusal_of_a_link_falls_back_to_this_engines_proxy() {
+        assert!(
+            link_refusal_proxied(0x8043_1073),
+            "the Play update's refusal"
+        );
+        assert!(link_refusal_proxied(0x8043_1084));
+        for code in STAGED_ROUTE_REFUSALS {
+            assert!(link_refusal_proxied(*code));
+        }
+        // A verdict on the package itself is not a reason to fetch it again.
+        assert!(!link_refusal_proxied(0x80A3_0010));
+        assert!(!link_refusal_proxied(0));
+    }
+
+    /// When this engine cannot read the package behind a link, the install ends saying so, and
+    /// the console is never handed a link: the session fails before any URL exists.
+    #[tokio::test]
+    async fn a_link_whose_package_cannot_be_read_fails_with_a_clear_message() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let url = format!("http://127.0.0.1:{port}/PS5Upload-Play.pkg");
+        let state = std::sync::Arc::new(crate::pkg_install::PkgInstallState::default());
+        let job = state.jobs.begin("10.0.0.9").unwrap();
+        let mut req = bare_req(Source::Url(url.clone()));
+        req.ps5_addr = "10.0.0.9".into();
+        req.options.proxy_link = true;
+        let failure = match serve_session_unless_stopped(&state, &job, &req, &url, None).await {
+            Ok((sid, purl)) => panic!("no session may be made: {sid} {purl}"),
+            Err(e) => e,
+        };
+        assert_eq!(failure.reason, Some(FailReason::SourceGone));
+        let message = link_serve_failure_message(&failure);
+        assert!(
+            message.starts_with("Couldn't read the package from the link: "),
+            "{message}"
+        );
+        assert!(state.sessions.lock().unwrap().is_empty(), "no session left");
+
+        let busy = ServeFailure {
+            reason: Some(FailReason::Busy),
+            message: "already running".into(),
+        };
+        assert_eq!(link_serve_failure_message(&busy), "already running");
     }
 
     #[test]
@@ -4244,6 +4842,123 @@ mod tests {
         assert_eq!(delivery_progress(1, 10, t, t), DeliveryProgress::Stalled);
     }
 
+    // #1060, from the reporter's log: 38,825,982,793 of 41,295,379,273 bytes, then only the same
+    // 896 KiB at 18.36 GB asked for again every 120 s. Each re-read reset the idle clock, so the
+    // install never ended and held up the queue.
+    const STUCK_COVERED: u64 = 38_825_982_793;
+    const STUCK_TOTAL: u64 = 41_295_379_273;
+
+    #[test]
+    fn a_console_asking_only_for_what_it_has_is_stalled_after_the_no_new_data_window() {
+        // Re-reads every 120 s: never idle for the plain window.
+        assert_eq!(
+            delivery_progress(STUCK_COVERED, STUCK_TOTAL, 120_000, DELIVERY_STALL_MS),
+            DeliveryProgress::Pending
+        );
+        const { assert!(DELIVERY_NO_NEW_DATA_MS > DELIVERY_STALL_MS) };
+        assert!(!rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS - 1
+        ));
+        assert!(rereads_only_stall(
+            STUCK_COVERED,
+            STUCK_TOTAL,
+            DELIVERY_NO_NEW_DATA_MS
+        ));
+        // A complete package, or one with no total yet, is never stalled this way.
+        assert!(!rereads_only_stall(STUCK_TOTAL, STUCK_TOTAL, u64::MAX));
+        assert!(!rereads_only_stall(0, 0, u64::MAX));
+    }
+
+    fn tried(content_id: &str, total: u64, served: u64, verdict: Verdict) -> HistoryEntry {
+        HistoryEntry {
+            job: "1796185933-1".into(),
+            at: 1_796_185_933,
+            source_kind: "host_file".into(),
+            content_id: content_id.into(),
+            title_id: None,
+            route: Some(Route::Stream),
+            verdict: Some(verdict),
+            code: 0,
+            metrics: status::Metrics {
+                total_bytes: total,
+                served_bytes: served,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_stop_where_an_earlier_try_of_the_same_package_stopped_is_recognised() {
+        let cid = "UP0102-PPSA27836_00-0000000000000001";
+        let earlier = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Failed)];
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // A range or so apart is the same place (PPSA22999 in the same report: 851,968 bytes).
+        assert!(stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED + 851_968
+        ));
+        // Elsewhere in the package, another package, another file of it, or a try that worked.
+        assert!(!stopped_there_before(&earlier, cid, STUCK_TOTAL, 20 << 30));
+        assert!(!stopped_there_before(
+            &earlier,
+            "EP7579-PPSA17599_00-EXP33000000PS5EU",
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        assert!(!stopped_there_before(
+            &earlier,
+            cid,
+            STUCK_TOTAL + 1,
+            STUCK_COVERED
+        ));
+        let worked = [tried(cid, STUCK_TOTAL, STUCK_COVERED, Verdict::Installed)];
+        assert!(!stopped_there_before(
+            &worked,
+            cid,
+            STUCK_TOTAL,
+            STUCK_COVERED
+        ));
+        // Every refused install stops after the header: that is no sign of the file.
+        let header = [tried(cid, STUCK_TOTAL, 300 << 20, Verdict::Failed)];
+        assert!(!stopped_there_before(&header, cid, STUCK_TOTAL, 300 << 20));
+        assert!(!stopped_there_before(&[], cid, STUCK_TOTAL, STUCK_COVERED));
+    }
+
+    #[test]
+    fn a_stop_part_way_is_worded_with_where_and_why() {
+        let at = status::Stopped {
+            covered: STUCK_COVERED,
+            total: STUCK_TOTAL,
+            rereading: true,
+            same_as_before: true,
+        };
+        let h = stopped_hint(&at);
+        assert!(h.contains("94%"), "{h}");
+        assert!(h.contains("only asked again"), "{h}");
+        assert!(h.contains("same place"), "{h}");
+        assert!(h.contains("Collection"), "{h}");
+        let first = stopped_hint(&status::Stopped {
+            rereading: false,
+            same_as_before: false,
+            ..at
+        });
+        assert!(first.contains("has not asked for 5 minutes"), "{first}");
+        assert!(
+            first.contains("if it stops at the same place again"),
+            "{first}"
+        );
+        assert!(!first.contains("Collection"), "{first}");
+    }
+
     #[test]
     fn unknown_total_cannot_complete_by_bytes() {
         // Without a total there is nothing to compare against; only the stall
@@ -4466,16 +5181,16 @@ mod tests {
 
     #[test]
     fn package_type_and_base_check_follow_the_title() {
-        assert_eq!(package_type_for_verify("gd", "CUSA00001"), "PS4GD");
-        assert_eq!(package_type_for_verify("gp", "PPSA00001"), "PS5DP");
-        assert_eq!(package_type_for_verify("PS5AC", "XXXX00001"), "PS5AC");
-        assert_eq!(base_check_applies("gp", "CUSA00001"), Some("gp"));
+        assert_eq!(package_type_for_verify("gd", "CUSA00001", None), "PS4GD");
+        assert_eq!(package_type_for_verify("gp", "PPSA00001", None), "PS5DP");
+        assert_eq!(package_type_for_verify("PS5AC", "XXXX00001", None), "PS5AC");
+        assert_eq!(base_check_applies("gp", "CUSA00001", None), Some("gp"));
         // An add-on's title id need not be its game's (#924), so the PS5 decides.
-        assert_eq!(base_check_applies("PS4AC", "CUSA00001"), None);
-        assert_eq!(base_check_applies("ac", "CUSA01601"), None);
-        assert_eq!(base_check_applies("gd", "CUSA00001"), None);
+        assert_eq!(base_check_applies("PS4AC", "CUSA00001", None), None);
+        assert_eq!(base_check_applies("ac", "CUSA01601", None), None);
+        assert_eq!(base_check_applies("gd", "CUSA00001", None), None);
         // A PS5 update can carry the whole app (measured), so the PS5 decides.
-        assert_eq!(base_check_applies("gp", "PPSA00001"), None);
+        assert_eq!(base_check_applies("gp", "PPSA00001", None), None);
     }
 
     #[test]

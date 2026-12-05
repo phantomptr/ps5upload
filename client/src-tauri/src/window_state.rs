@@ -1,6 +1,7 @@
 //! The main window opens where it was left: size, position and maximized, kept in
 //! `~/.ps5upload/window-state.json` (its own file: the renderer rewrites settings.json whole).
-//! Desktop only, and only the main window (picture in picture keeps its own size).
+//! Desktop only. Picture in picture keeps its own place the same way (pip_place.rs), with the
+//! helpers here.
 //!
 //! Units. The size is kept in logical pixels, so a window looks the same size after a change of
 //! display scaling. The position is kept in the desktop's own coordinates, the ones the monitors
@@ -33,7 +34,7 @@ const MAIN: &str = "main";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Logical pixels the frame adds above the content (title bar, borders), allowed for when the
 /// window has to fit a monitor.
-const FRAME_HEIGHT: f64 = 40.0;
+pub(crate) const FRAME_HEIGHT: f64 = 40.0;
 /// Logical pixels the frame may sit past a monitor's edge: Windows counts its invisible resize
 /// borders (about 7 px) in the window's outer position.
 const EDGE_SLACK: f64 = 8.0;
@@ -78,6 +79,11 @@ pub struct Placement {
 /// that are not positive, numbers that are not finite or absurdly far off).
 pub fn parse(bytes: &[u8]) -> Option<Saved> {
     let s: Saved = serde_json::from_slice(bytes).ok()?;
+    usable(&s).then_some(s)
+}
+
+/// Whether a saved place has finite, positive, not absurdly large numbers.
+pub(crate) fn usable(s: &Saved) -> bool {
     let finite = [s.x, s.y, s.width, s.height].iter().all(|v| v.is_finite());
     let sane = s.x.abs() < MAX_COORD
         && s.y.abs() < MAX_COORD
@@ -85,7 +91,7 @@ pub fn parse(bytes: &[u8]) -> Option<Saved> {
         && s.height >= 1.0
         && s.width < MAX_COORD
         && s.height < MAX_COORD;
-    (finite && sane).then_some(s)
+    finite && sane
 }
 
 /// Where a saved window opens, given the connected monitors (`primary` indexes into them) and
@@ -143,11 +149,11 @@ pub fn place(
     })
 }
 
-fn outer_size(width: f64, height: f64, scale: f64) -> (f64, f64) {
+pub(crate) fn outer_size(width: f64, height: f64, scale: f64) -> (f64, f64) {
     (width * scale, (height + FRAME_HEIGHT) * scale)
 }
 
-fn overlap(a: f64, a_len: f64, b: f64, b_len: f64) -> f64 {
+pub(crate) fn overlap(a: f64, a_len: f64, b: f64, b_len: f64) -> f64 {
     ((a + a_len).min(b + b_len) - a.max(b)).max(0.0)
 }
 
@@ -187,7 +193,7 @@ static WRITE: Mutex<()> = Mutex::new(());
 static SAVER: Mutex<Option<Sender<()>>> = Mutex::new(None);
 
 /// macOS: the desktop is in points; elsewhere in physical pixels (see the module doc).
-const IN_POINTS: bool = cfg!(target_os = "macos");
+pub(crate) const IN_POINTS: bool = cfg!(target_os = "macos");
 
 /// Places the main window (the saved place, or centred when there is none) and shows it.
 /// `center` is the app's default placement.
@@ -196,7 +202,7 @@ pub fn place_main<R: Runtime>(app: &AppHandle<R>, center: impl FnOnce(&AppHandle
         return;
     };
     if let Ok(home) = app.path().home_dir() {
-        let _ = PATH.set(home.join(".ps5upload").join(FILE_NAME));
+        let _ = PATH.set(ps5upload_core::state_dir::in_home(&home).join(FILE_NAME));
     }
     let restored = crate::crash_hook::optional("restoring the window's place", || restore(app));
     if restored != Some(true) {
@@ -230,15 +236,42 @@ fn restore<R: Runtime>(app: &AppHandle<R>) -> bool {
         return false;
     };
     let primary = win.primary_monitor().ok().flatten();
+    let (monitors, primary_index) = monitors_of(&list, primary.as_ref());
+    let min = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN)
+        .map(|w| (w.min_width.unwrap_or(0.0), w.min_height.unwrap_or(0.0)))
+        .unwrap_or((0.0, 0.0));
+    let Some(p) = place(&saved, &monitors, primary_index, min) else {
+        return false;
+    };
+    apply(&win, &p);
+    if let Ok(mut l) = LATEST.lock() {
+        *l = Some(Saved {
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+            maximized: p.maximized,
+        });
+    }
+    true
+}
+
+/// The connected monitors' work areas in the desktop's own units, and which one is the primary.
+pub(crate) fn monitors_of(
+    list: &[tauri::Monitor],
+    primary: Option<&tauri::Monitor>,
+) -> (Vec<Monitor>, Option<usize>) {
     let mut primary_index = None;
-    let monitors: Vec<Monitor> = list
+    let monitors = list
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            if primary
-                .as_ref()
-                .is_some_and(|p| p.position() == m.position() && p.size() == m.size())
-            {
+            if primary.is_some_and(|p| p.position() == m.position() && p.size() == m.size()) {
                 primary_index = Some(i);
             }
             let area = m.work_area();
@@ -253,17 +286,11 @@ fn restore<R: Runtime>(app: &AppHandle<R>) -> bool {
             }
         })
         .collect();
-    let min = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == MAIN)
-        .map(|w| (w.min_width.unwrap_or(0.0), w.min_height.unwrap_or(0.0)))
-        .unwrap_or((0.0, 0.0));
-    let Some(p) = place(&saved, &monitors, primary_index, min) else {
-        return false;
-    };
+    (monitors, primary_index)
+}
+
+/// Moves and sizes a window to a placement (not the maximized flag).
+pub(crate) fn apply<R: Runtime>(win: &tauri::WebviewWindow<R>, p: &Placement) {
     // The position first: moving onto a monitor with another scale resizes the window there,
     // and the logical size below is then measured on the right monitor.
     if IN_POINTS {
@@ -275,16 +302,6 @@ fn restore<R: Runtime>(app: &AppHandle<R>) -> bool {
         ));
     }
     let _ = win.set_size(tauri::LogicalSize::new(p.width, p.height));
-    if let Ok(mut l) = LATEST.lock() {
-        *l = Some(Saved {
-            x: p.x,
-            y: p.y,
-            width: p.width,
-            height: p.height,
-            maximized: p.maximized,
-        });
-    }
-    true
 }
 
 /// From the app's window events: the main window moved or resized.
@@ -328,6 +345,12 @@ fn current<R: Runtime>(window: &Window<R>) -> Option<Saved> {
             ..p
         });
     }
+    normal_geometry(window)
+}
+
+/// A window's place and size as they are now, or None when it cannot be read or is parked
+/// off screen (minimized). The caller rules out maximized / full screen.
+pub(crate) fn normal_geometry<R: Runtime>(window: &Window<R>) -> Option<Saved> {
     let scale = window.scale_factor().ok()?;
     let pos = window.outer_position().ok()?;
     let size = window.inner_size().ok()?.to_logical::<f64>(scale);
@@ -391,7 +414,12 @@ pub fn flush() {
 }
 
 fn write(path: &Path, state: &Saved) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(state).map_err(std::io::Error::other)?;
+    write_json(path, state)
+}
+
+/// Writes `value` as JSON to `path`, whole or not at all.
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

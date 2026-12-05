@@ -93,3 +93,27 @@ test("a zip with the wrong version, no eboot, or another top folder fails", () =
   assert.match(zipProblems(twoTops, "13.000.000", "z").join("\n"), /top folder/);
   assert.match(zipProblems(Buffer.from("not a zip at all, nothing here"), "13.000.000", "z")[0], /not a zip/);
 });
+
+test("a built package: FIH header, container content id and versioned name", async () => {
+  const { pkgProblems } = await import("./check-play-version.mjs");
+  const cid = "UP9000-FAKE99261_00-PS5UPLOADPLAY000";
+  const make = (id, fihMagic = 0x7f464948) => {
+    const b = Buffer.alloc(0x3000);
+    b.writeUInt32BE(fihMagic, 0);
+    b.writeBigUInt64LE(0x2000n, 0x58);
+    b.writeUInt32BE(0x7f434e54, 0x2000);
+    b.write(id, 0x2040, "latin1");
+    return b;
+  };
+  const reader = (b) => (offset, len) => b.subarray(offset, offset + len);
+  const name = "PS5Upload-Play-FAKE99261-13.0.17.pkg";
+  const good = make(cid);
+  assert.deepEqual(pkgProblems(reader(good), good.length, cid, "13.0.17", name), []);
+  assert.match(pkgProblems(reader(good), 0, cid, "13.0.17", name)[0], /empty/);
+  const noFih = make(cid, 0);
+  assert.match(pkgProblems(reader(noFih), noFih.length, cid, "13.0.17", name)[0], /no FIH/);
+  assert.match(pkgProblems(reader(good), 0x1000, cid, "13.0.17", name)[0], /no CNT/);
+  const other = make("UP9000-FAKE99260_00-PS5UPLOADPLAY000");
+  assert.match(pkgProblems(reader(other), other.length, cid, "13.0.17", name)[0], /content id/);
+  assert.match(pkgProblems(reader(good), good.length, cid, "13.0.18", name)[0], /-13\.0\.18\.pkg/);
+});

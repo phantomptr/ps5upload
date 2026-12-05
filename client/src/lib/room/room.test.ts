@@ -11,7 +11,7 @@ import {
   cardAction,
   DEFAULT_QUERY,
   expectedFor,
-  filtered,
+  filterCount,
   hiddenBy,
   matchesFilters,
   olderVersion,
@@ -367,8 +367,8 @@ describe("rooms list", () => {
     expect(queryString({ ...DEFAULT_QUERY, sort: "game", game: " astro ", free: false, compatible: false, lang: "de", near: true, me: "eu-west", page: 2 })).toBe(
       "sort=game&game=astro&lang=de&near=1&me=eu-west&page=2",
     );
-    expect(filtered(DEFAULT_QUERY)).toBe(false);
-    expect(filtered({ ...DEFAULT_QUERY, nopw: true })).toBe(true);
+    expect(0 < filterCount(DEFAULT_QUERY)).toBe(false);
+    expect(0 < filterCount({ ...DEFAULT_QUERY, nopw: true })).toBe(true);
   });
   it("expected latency: measured > last time > hub > region > unknown", () => {
     const c = card({ room: "A".repeat(22), estMs: 70, region: "eu-east" });
@@ -431,7 +431,7 @@ describe("rooms list", () => {
     expect(matchesFilters({ ...c, viewersMax: 0, inRoom: 1 }, q, null)).toBe(false);
     expect(matchesFilters({ ...c, pw: true }, { ...q, nopw: true }, null)).toBe(false);
     expect(queryString(q)).toBe("proto=2");
-    expect(filtered(q)).toBe(true);
+    expect(0 < filterCount(q)).toBe(true);
   });
   it("versions", () => {
     expect(versionForProto(2)).toBe("13.0.0");

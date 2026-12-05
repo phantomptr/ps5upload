@@ -20,6 +20,9 @@ export interface RoomStatus {
   /** Viewers in, and how many the room takes (the hub has it only from a host that takes any). */
   viewersIn: number;
   viewersMax: number;
+  /** The listing id of this room's locked card (a Friends room that shows one): a friend sees
+   *  the room in full here, so the list leaves that locked card out. */
+  lid: string | null;
 }
 
 export interface StatusAnswer {
@@ -54,10 +57,17 @@ export function readStatus(v: unknown): StatusAnswer {
         pk: str(s.pk),
         viewersIn,
         viewersMax,
+        lid: typeof s.lid === "string" && /^[A-Za-z0-9_-]{16}$/.test(s.lid) ? s.lid : null,
       };
     }
   }
   return { everyS: Math.max(30, Math.min(3600, num(o.every_s) ?? 60)), rooms };
+}
+
+/** The listing ids of the locked cards a friends lookup answered for: this device sees those
+ *  rooms in full, so their locked cards are left out of the list. */
+export function friendLids(st: StatusAnswer | null): Set<string> {
+  return new Set(Object.values(st?.rooms ?? {}).flatMap((r) => (r.lid ? [r.lid] : [])));
 }
 
 /** Why a call gave nothing: the hub has no rooms (an old self-hosted one), it's off, previews
@@ -238,8 +248,9 @@ export interface RoomsResult {
 }
 
 /** The public list with the reason for a miss (the Rooms list shows it; `fetchRooms` drops it). */
-export async function fetchRoomsWhy(src: RoomsSource, q: RoomQuery, o: HubOptions = {}): Promise<RoomsResult> {
-  const qs = queryString(q);
+export async function fetchRoomsWhy(src: RoomsSource, q: RoomQuery | string, o: HubOptions = {}): Promise<RoomsResult> {
+  // A query, or the query string itself (the Private tab's: rooms.ts privateQueryString).
+  const qs = typeof q === "string" ? q : queryString(q);
   const r = await hubAsk(`${path(src, "")}${qs ? `?${qs}` : ""}`, once(src, o));
   if (src.fallback && unreached(r)) return fetchRoomsWhy(src.fallback, q, o);
   if (r.fail) return { list: "unreachable", fail: r.fail };

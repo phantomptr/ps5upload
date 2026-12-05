@@ -60,7 +60,7 @@ export const SECTIONS: Section[] = [
     labelKey: "cw_games_title",
     // Installed and the Library (games on shares and drives, #498) under one entry. Home's "USB
     // drive connected" opens the Library scanning (params.scan); params.view picks a view.
-    render: (ctx) => <GamesSection key={`${ctx.params?.view ?? ""}${ctx.params?.scan ?? ""}`} ctx={ctx} />,
+    render: (ctx) => <GamesSection key={`${ctx.params?.view ?? ""}${ctx.params?.scan ?? ""}${ctx.params?.open ?? ""}`} ctx={ctx} />,
     acceptsParams: true,
   },
   {

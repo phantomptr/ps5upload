@@ -278,7 +278,7 @@ fn http_get_remembered(url: &str) -> Result<Vec<u8>, String> {
 
 /// The emulator for a packed game, from the network and the data dir's cache.
 pub(crate) fn pack_runtime(choice: RuntimeChoice) -> Result<PackRuntime, String> {
-    let cache = ps5upload_ava1::pool::data_dir()
+    let cache = ps5upload_core::state_dir::state_dir()
         .ok_or_else(|| "no data directory (no HOME)".to_string())?
         .join("cache");
     resolve(choice, &http_get_remembered, &cache, PINNED)

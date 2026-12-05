@@ -68,7 +68,7 @@ management methods) on the host and tests it against the Rust side, so no PS5 is
 to the protocol itself goes to [github.com/phantomptr/ava1](https://github.com/phantomptr/ava1)
 first and is released there; then the submodule is moved to the new tag here and the exact `ava1`
 version in `engine/Cargo.toml` and `client/src-tauri/Cargo.toml` with it (`make ava1-version-check`
-fails until both match). `check-no-ftx2` fails if the old protocol name or ports 9113/9114 reappear
+fails until both match and the submodule is exactly at that release's tag, `v<version>`). `check-no-ftx2` fails if the old protocol name or ports 9113/9114 reappear
 outside the changelog and a short list of exceptions in the Makefile.
 
 Other useful targets:
@@ -87,6 +87,8 @@ locale needs an allowlist entry.
 
 - Match the surrounding code's style, naming, and comment density.
 - Keep PRs small and reviewable; unrelated cleanups belong in their own PR.
+- Tests bind to loopback so the macOS firewall doesn't prompt; if you see a prompt from a
+  test binary, that test needs fixing (see [TESTING.md](TESTING.md)).
 - Hardware-specific behavior (anything that talks to a real PS5) can't be
   verified in CI — call out in your PR how you tested it on hardware.
 - A new or changed engine route or request struct changes the API's description: run

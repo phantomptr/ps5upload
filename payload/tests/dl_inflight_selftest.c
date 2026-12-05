@@ -39,6 +39,14 @@ static void touch(const char *p, time_t mtime) {
     (void)utimes(p, tv);
 }
 
+static int g_keep_calls;
+static char g_keep_path[512];
+/* Keeps exactly one path: a download can continue it. */
+static int keep_one(const char *part) {
+    g_keep_calls++;
+    return strcmp(part, g_keep_path) == 0;
+}
+
 static int exists(const char *p) {
     struct stat st;
     return lstat(p, &st) == 0;
@@ -187,6 +195,43 @@ int main(void) {
         dl_inflight_open(state, NULL, now);
         CHECK(exists(p));
         unlink(p);
+    }
+    /* Kept leftovers: a download stopped with its pieces kept (release) is not removed while
+     * keep() says a download can continue it, and is removed once it no longer says so. */
+    {
+        char a[512], b[512];
+        path(a, "dl/.ps5upload-dl-00000000000000e1.part");
+        path(b, "dl/.ps5upload-dl-00000000000000e2.part");
+        unlink(state);
+        dl_inflight_set_keep(keep_one);
+        dl_inflight_open(state, may_write, now);
+        CHECK(dl_inflight_add(a) == 0 && dl_inflight_add(b) == 0);
+        touch(a, old);
+        touch(b, old);
+        dl_inflight_release(a); /* kept to continue */
+        dl_inflight_release(b);
+        snprintf(g_keep_path, sizeof g_keep_path, "%s", a);
+        g_keep_calls = 0;
+        CHECK(dl_inflight_sweep(now) == 1);
+        CHECK(exists(a) && !exists(b) && g_keep_calls >= 1);
+        CHECK(record_has(state, a) && !record_has(state, b));
+        /* A new helper run: still kept, from the record. */
+        dl_inflight_open(state, may_write, now);
+        CHECK(exists(a) && record_has(state, a));
+        /* Continued: the download owns it again, and the sweep leaves it alone whatever keep says. */
+        CHECK(dl_inflight_add(a) == 0);
+        g_keep_path[0] = '\0';
+        CHECK(dl_inflight_sweep(now) == 0 && exists(a));
+        /* Stopped again, and now too old to continue (keep says no): removed. */
+        dl_inflight_release(a);
+        CHECK(dl_inflight_sweep(now) == 1 && !exists(a) && !record_has(state, a));
+        /* A released path that is still being written (recent) is not removed either way. */
+        touch(b, now);
+        CHECK(dl_inflight_add(b) == 0);
+        dl_inflight_release(b);
+        CHECK(dl_inflight_sweep(now) == 0 && exists(b));
+        unlink(b);
+        dl_inflight_set_keep(NULL);
     }
     dl_inflight_open(NULL, NULL, now);
 

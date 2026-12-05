@@ -286,6 +286,39 @@ int main(void) {
         }
     }
 
+    {
+        /* `cd` through a link that resolves to a path longer than 1024 bytes: realpath writes the
+         * whole resolved path (up to PATH_MAX), so its buffer must hold PATH_MAX. Either it resolves
+         * (a host with a 4096 PATH_MAX) or it is refused; it never writes past the buffer. */
+        char seg[201], here[1024] = "", out[PATH_MAX], err[160], target[700];
+        int ok = 1;
+        memset(seg, 'd', 200);
+        seg[200] = '\0';
+        if (!getcwd(here, sizeof here) || chdir(g_root) != 0 || mkdir("deep", 0755) != 0 ||
+            chdir("deep") != 0)
+            ok = 0;
+        for (int i = 0; ok && i < 7; i++)
+            if (mkdir(seg, 0755) != 0 || chdir(seg) != 0) ok = 0;
+        if (ok && chdir(g_root) != 0) ok = 0;
+        /* g_root/s -> deep/d../d../d.. ; that folder/t -> d../d../d../d.. (the deepest folder). */
+        snprintf(target, sizeof target, "deep/%s/%s/%s", seg, seg, seg);
+        if (ok && symlink(target, "s") != 0) ok = 0;
+        snprintf(target, sizeof target, "%s/%s/%s/%s", seg, seg, seg, seg);
+        snprintf(f, sizeof f, "deep/%s/%s/%s/t", seg, seg, seg);
+        if (ok && symlink(target, f) != 0) ok = 0;
+        if (!ok) {
+            fprintf(stderr, "FAIL: could not build the deep tree\n");
+            fails++;
+        } else {
+            int rc = shell_resolve_dir(g_root, "s/t", out, sizeof out, err, sizeof err);
+            if (rc == 0 && (strlen(out) < 1400 || strncmp(out, g_root, strlen(g_root)) != 0)) {
+                fprintf(stderr, "FAIL cd through a long link: %.80s\n", out);
+                fails++;
+            }
+        }
+        if (here[0] && chdir(here) != 0) fails++;
+    }
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", g_root);
     if (system(cmd) != 0) fprintf(stderr, "warn: could not remove %s\n", g_root);
     if (fails) {

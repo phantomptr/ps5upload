@@ -13,6 +13,7 @@
  *     by deleting files, and the removal is watched for minutes (installs are asynchronous);
  *   - deletes are unlink/rmdir in place: nothing is moved, nothing is renamed across mounts. */
 #include "storage_cleanup.h"
+#include "leases.h"
 #include "plog.h"
 
 #include <dirent.h>
@@ -1134,7 +1135,7 @@ static void apply_one(sc_item_t *it, int idx) {
         return;
     }
     if (!unchanged(it)) why = "changed";
-    else if (upload_touches(it->path)) why = "in_use";
+    else if (upload_touches(it->path) || lease_path_in_use(it->path, NULL)) why = "in_use"; /* leases.h: in use */
     else if ((it->cat == 'A' || it->cat == 'B' || it->cat == 'F' || it->cat == 'E') && it->title_id[0] &&
              proc_find_pid_by_title_id(it->title_id) > 0)
         why = "game_running";
@@ -1344,4 +1345,12 @@ int sc_cancel(const char *body, size_t n, char *out, size_t cap) {
     if (!hit) return reply_err(out, cap, "unknown_scan");
     int k = snprintf(out, cap, "{\"ok\":true}");
     return k < 0 ? 0 : k;
+}
+
+int sc_apply_running(void) {
+    int r;
+    pthread_mutex_lock(&g_mu);
+    r = G.apply_state == 1;
+    pthread_mutex_unlock(&g_mu);
+    return r;
 }
