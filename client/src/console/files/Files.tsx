@@ -43,6 +43,8 @@ import { DirList, ROW_WINDOW, viewKind } from "./DirList";
 import { canEject, DriveList, isImage, isSystemVolume, placeLabel } from "./DriveList";
 import { InfoDialog } from "./InfoDialog";
 import { BulkRenameDialog } from "./BulkRenameDialog";
+import { BulkInstallDialog } from "./BulkInstallDialog";
+import { addAllInOrder, hasInstallable, planBulkInstall, type BulkPkg } from "../../lib/bulkPkgInstall";
 import { runRenames, type RenameItem, type RenameResult, type RenameRow } from "./bulkRename";
 import { isFfpfsc, opCause, opResult, skipTop, startOp, watchOp, type OpEnd } from "./opJob";
 import { UnpackDialog, unpackCauseText, unpackErrorText } from "./UnpackDialog";
@@ -138,6 +140,8 @@ export type FilesAsk =
   | { kind: "unpack"; name: string }
   /** A .pkg's preview and Install. */
   | { kind: "pkg"; name: string }
+  /** Install selected (#1121): the packages among `names`, in an order the user can change. */
+  | { kind: "installsel"; names: string[] }
   /** Install over a game that is installed already (Sony removes it first): asked once more. */
   | { kind: "reinstall"; name: string; title: string }
   /** Load a .elf/.bin into the console's payload loader. */
@@ -395,6 +399,8 @@ export interface FilesViewProps {
   onPicked: (op: "copy" | "move" | "queue", names: string[], destDir: string) => void;
   /** Add the package at `path` to the console's queue (#982). */
   onQueueInstall?: (path: string, name: string) => void;
+  /** Install selected (#1121): add the packages (in `dir`) to the console's queue in this order. */
+  onInstallSelected?: (dir: string, ordered: BulkPkg[]) => void;
   /** Open `dir` in Files with `name` focused (a search result); null name: the folder itself. */
   onReveal?: (dir: string, name: string | null) => void;
   /** Create an empty file named so in the folder shown (then it opens in the editor). */
@@ -459,7 +465,10 @@ export function busyText(b: Busy | null): string | null {
  * folder can be pinned; a file can be verified; a .ffpfsc can be decompressed.
  */
 export function sheetActions(names: string[], entries: Entry[], pinned: boolean | null, remote = false): SheetAction[] {
-  if (names.length !== 1) return ["clipcopy", "cut", "copy", "move", "bulkrename", "fixperm", "delete"];
+  if (names.length !== 1) {
+    const several: SheetAction[] = ["clipcopy", "cut", "copy", "move", "bulkrename", "fixperm", "delete"];
+    return hasInstallable(names, entries, isPkg) ? ["installsel", ...several] : several;
+  }
   const e = entries.find((x) => x.name === names[0]);
   const out: SheetAction[] = [];
   if (e && e.kind === "file" && isPkg(e.name)) out.push("install", "queue");
@@ -487,6 +496,7 @@ export function smbSheetActions(names: string[] = [], entries: Entry[] = []): Sh
   const e = names.length === 1 ? entries.find((x) => x.name === names[0]) : undefined;
   const out: SheetAction[] = ["clipcopy", "copy", "queue"];
   if (e && e.kind === "file" && isPkg(e.name)) out.unshift("install");
+  if (names.length > 1 && hasInstallable(names, entries, isPkg)) out.unshift("installsel");
   return out;
 }
 
@@ -812,6 +822,8 @@ function askView(p: FilesViewProps) {
                 // On a share the package is not read here (no preview): it goes to the queue, which copies and installs it.
                 if (isSmbPath(path)) return p.onQueueInstall?.(joinPath(path, name), name);
                 return p.onAsk({ kind: "pkg", name });
+              case "installsel":
+                return p.onAsk({ kind: "installsel", names: a.names });
               case "queue":
                 // From a share: a copy into a console folder, picked first. A package here: its install.
                 if (isSmbPath(path)) return p.onAsk({ kind: "pick", op: "queue", names: a.names });
@@ -939,6 +951,16 @@ function askView(p: FilesViewProps) {
             replace ? p.onAsk({ kind: "reinstall", name: a.name, title: info.title || a.name }) : p.onInstallPkg?.(a.name, false, info.title || a.name)
           }
           onClose={p.onDismiss}
+        />
+      );
+    case "installsel":
+      return (
+        <BulkInstallDialog
+          dir={path}
+          plan={planBulkInstall(a.names, p.dir.entries, isPkg)}
+          readInfo={!isSmbPath(path)}
+          onInstall={(ordered) => p.onInstallSelected?.(path, ordered)}
+          onCancel={p.onDismiss}
         />
       );
     case "reinstall":
@@ -2539,6 +2561,25 @@ export function Files({ ctx }: { ctx: SectionContext }) {
             () => setMessage({ tone: "info", text: t("cw_queue_added", { name }) }),
             (e: unknown) => setMessage({ tone: "error", text: queueErrorText(e) }),
           );
+        }}
+        onInstallSelected={(from, ordered) => {
+          setAsk(null);
+          setSelecting(false);
+          setSelected([]);
+          void addAllInOrder(ordered, (pk) =>
+            addToQueue({ kind: "install", src: joinPath(from, pk.name), name: pk.name, key: shareQueueKey(joinPath(from, pk.name)) }).catch(
+              (e: unknown) => {
+                throw new Error(queueErrorText(e));
+              },
+            ),
+          ).then(({ added, failed }) => {
+            if (failed.length === 0) {
+              setMessage({ tone: "info", text: t("cw_queue_added_n", { n: added.length }) });
+              return;
+            }
+            const why = failed.map((f) => `${f.name}: ${f.message}`).join("; ");
+            setMessage({ tone: "error", text: `${t("cw_files_install_sel_failed", { n: failed.length, total: ordered.length })} ${why}` });
+          });
         }}
         onReveal={onReveal}
         shares={shares}
