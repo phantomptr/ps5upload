@@ -55,16 +55,17 @@ describe("ConsoleDownload", () => {
     const html = render("http://files.test/a/game.pkg");
     expect(html).toContain('value="game.pkg"');
     expect(html).toContain("It is saved in /data/dl.");
-    expect(html).not.toContain('data-testid="condl-not-verified"');
+    expect(html).not.toContain('data-testid="condl-https"');
+    expect(html).toContain('data-testid="condl-resume-note"');
     expect(startDisabled(html)).toBe(false);
   });
 
-  it("an https link is marked Not verified and waits for the user's agreement", () => {
+  it("an https link is checked on the PS5 and can start at once; the check can be turned off", () => {
     const html = render("https://files.test/a.bin");
-    expect(html).toContain('data-testid="condl-not-verified"');
-    expect(html).toContain("Not verified");
-    expect(html).toContain("cannot check HTTPS certificates");
-    expect(startDisabled(html)).toBe(true);
+    expect(html).toContain('data-testid="condl-https"');
+    expect(html).toContain("checks the server");
+    expect(html).toContain("only for a server you trust");
+    expect(startDisabled(html)).toBe(false);
   });
 
   it("a link the console cannot use says so and cannot start", () => {

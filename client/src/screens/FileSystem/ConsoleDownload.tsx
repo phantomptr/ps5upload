@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 
 import { consoleLinkScheme, nameFromLink, startConsoleDownload } from "../../api/consoleDownload";
 import { jobCancel, jobStatus } from "../../api/ps5";
@@ -25,9 +25,10 @@ const watchDeps: WatchedJobDeps = {
 };
 
 /** Files › Download from a link › "The PS5 downloads it": the console's helper downloads the
- *  link itself into the open folder, so this computer need not stay on. An https:// link is
- *  encrypted but NOT verified there (the PS5 checks no certificate): the user is told and must
- *  agree before it starts. */
+ *  link itself into the open folder, so this computer need not stay on. HTTPS certificates are
+ *  checked on the PS5; the user can turn the check off for a server they trust. The helper tries
+ *  again when the connection drops, and a download that stopped continues when it is started
+ *  again with the same link and name. */
 export function ConsoleDownload({
   host,
   dir,
@@ -49,7 +50,7 @@ export function ConsoleDownload({
   const [name, setName] = useState(() => nameFromLink(initialUrl));
   const [nameEdited, setNameEdited] = useState(false);
   const [overwrite, setOverwrite] = useState(false);
-  const [acceptUnverified, setAcceptUnverified] = useState(false);
+  const [skipCheck, setSkipCheck] = useState(false);
 
   const scheme = consoleLinkScheme(url);
   const jobKey = `condl:${hostOf(host)}:${dir}:${url.trim()}`;
@@ -74,8 +75,7 @@ export function ConsoleDownload({
   const canStart =
     !running &&
     scheme !== null &&
-    name.trim() !== "" &&
-    (scheme === "http" || acceptUnverified);
+    name.trim() !== "";
 
   function start() {
     if (!canStart) return;
@@ -97,7 +97,7 @@ export function ConsoleDownload({
           destDir: dir,
           fileName,
           overwrite,
-          insecureTls: scheme === "https" && acceptUnverified,
+          insecureTls: scheme === "https" && skipCheck,
         }),
       watchDeps,
     );
@@ -172,31 +172,31 @@ export function ConsoleDownload({
         label={tr("condl.overwrite", undefined, "Replace a file with the same name")}
       />
       {scheme === "https" && (
-        <div
-          role="note"
-          className="mt-2 rounded-[var(--radius-card)] border border-[var(--color-warn)] p-2"
-          data-testid="condl-not-verified"
-        >
-          <div className="flex items-center gap-1 text-xs font-semibold text-[var(--color-warn)]">
-            <ShieldAlert size={14} className="shrink-0" />
-            {tr("condl.not_verified", undefined, "Not verified")}
-          </div>
-          <p className="mt-1 text-xs text-[var(--color-muted)]">
-            {tr(
-              "condl.not_verified_body",
-              undefined,
-              "The PS5 cannot check HTTPS certificates. The download is encrypted, but the PS5 cannot tell whether it reached the real server. For a checked download, let this computer download it instead.",
-            )}
+        <div className="mt-2" data-testid="condl-https">
+          <p className="flex items-center gap-1 text-xs text-[var(--color-muted)]">
+            <ShieldCheck size={14} className="shrink-0" />
+            {tr("condl.https_checked", undefined, "The PS5 checks the server's HTTPS certificate.")}
           </p>
           <Checkbox
             className="mt-1"
-            checked={acceptUnverified}
+            checked={skipCheck}
             disabled={running}
-            onChange={setAcceptUnverified}
-            label={tr("condl.accept", undefined, "Download it without checking the certificate")}
+            onChange={setSkipCheck}
+            label={tr(
+              "condl.skip_check",
+              undefined,
+              "Don't check the certificate (only for a server you trust)",
+            )}
           />
         </div>
       )}
+      <p className="mt-2 text-xs text-[var(--color-muted)]" data-testid="condl-resume-note">
+        {tr(
+          "condl.resume_note",
+          undefined,
+          "If the connection drops, the PS5 tries again by itself. If the download stops, start it again with the same link and name to continue it.",
+        )}
+      </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {!running && phase !== "done" && (
           <Button
