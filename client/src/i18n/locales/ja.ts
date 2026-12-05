@@ -1189,6 +1189,8 @@ payload_role_shadowmountplus: "ゲームバックアップを自動でマウン�
 payload_desc_shadowmountplus: "/mnt/usb*、/mnt/ext*、/data/homebrew、/mnt/shadowmnt、/data/shadowmount/manual.lst を監視し、ゲームフォルダーと .ffpkg、.exfat、.ffpfs、.ffpfsc イメージを探します。マウントし、メタデータとトロフィーデータをコピーして、コマンドなしでホーム画面に追加します。fakelib バックポートも適用します。先に kstuff-lite 1.07 以降の読み込みが必要です。",
 payload_role_etahen: "自作ソフト有効化ツール兼ジェイルブレイク補助",
 payload_desc_etahen: "常駐する自作ソフト有効化ツールで、ツールボックス機能があります。アプリのジェイルブレイクが速く、多くの自作アプリが必要とするコマンドサービスをポート 9028 で提供します。",
+payload_role_onionhen: "設定に Toolbox を追加する自作ソフト有効化ツール",
+payload_desc_onionhen: "PS5 の設定に Toolbox を追加する自作ソフト有効化ツールです。チート、ゲームパッチ、ゲーム内オーバーレイ、ペイロード管理、PS4 パッケージのインストーラーを備えています。先に kstuff を読み込み、再起動のたびに一度送信してください。有効化ツールは一度に 1 つだけ使ってください。etaHEN の実行中は起動しません。",
 payload_role_ftpsrv: "FTP サーバー",
 payload_desc_ftpsrv: "ポート 2121 の小さな FTP サーバーです。SELF ファイルを読み取り時に復号し、フォルダーを書き込み可能で再マウントできます。任意の FTP クライアントで PS5 のファイルを閲覧できます。",
 payload_role_websrv: "ウェブページの自作ソフトランチャー",

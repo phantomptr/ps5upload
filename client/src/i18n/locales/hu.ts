@@ -1493,6 +1493,8 @@ payload_role_shadowmountplus: "Magától csatolja és regisztrálja a játékmen
 payload_desc_shadowmountplus: "Figyeli a /mnt/usb*, /mnt/ext*, /data/homebrew, /mnt/shadowmnt és /data/shadowmount/manual.lst helyeket játékmappákért és .ffpkg, .exfat, .ffpfs, .ffpfsc képfájlokért. Csatolja őket, átmásolja a metaadatokat és trófeaadatokat, majd parancs nélkül a kezdőképernyőre teszi őket. A fakelib backportokat is alkalmazza. Előtte kstuff-lite 1.07 vagy újabb kell.",
 payload_role_etahen: "Homebrew-engedélyező és jailbreak-segéd",
 payload_desc_etahen: "Folyamatosan futó homebrew-engedélyező eszköztár-funkciókkal. Gyorsabban jailbreakeli az alkalmazásokat, és a 9028-as porton adja azt a parancsszolgáltatást, amelyet sok homebrew alkalmazás vár.",
+payload_role_onionhen: "Homebrew-engedélyező Toolboxszal a Beállításokban",
+payload_desc_onionhen: "Homebrew-engedélyező, amely Toolboxot ad a PS5 Beállításaihoz: csalások, játékjavítások, játék közbeni átfedés, payloadkezelő és PS4-csomagtelepítő. Először töltse be a kstuffot, majd minden újraindítás után küldje el egyszer. Egyszerre csak egy engedélyezőt használjon: nem indul el, amíg az etaHEN fut.",
 payload_role_ftpsrv: "FTP-szerver",
 payload_desc_ftpsrv: "Kis FTP-szerver a 2121-es porton, amely olvasáskor visszafejti a SELF fájlokat, és írhatóan újra tudja csatolni a mappákat. Böngészd a PS5 fájljait bármilyen FTP-klienssel.",
 payload_role_websrv: "Homebrew-indító weboldalon",

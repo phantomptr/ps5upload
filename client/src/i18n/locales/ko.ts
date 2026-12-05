@@ -1189,6 +1189,8 @@ payload_role_shadowmountplus: "게임 백업을 스스로 마운트하고 등록
 payload_desc_shadowmountplus: "/mnt/usb*, /mnt/ext*, /data/homebrew, /mnt/shadowmnt, /data/shadowmount/manual.lst에서 게임 폴더와 .ffpkg, .exfat, .ffpfs, .ffpfsc 이미지를 찾습니다. 마운트하고 메타데이터와 트로피 데이터를 복사한 뒤 명령 없이 홈 화면에 추가합니다. fakelib 백포트도 적용합니다. 먼저 kstuff-lite 1.07 이상을 로드해야 합니다.",
 payload_role_etahen: "홈브루 활성화 도구 겸 탈옥 도우미",
 payload_desc_etahen: "계속 실행되는 홈브루 활성화 도구로 도구 모음 기능이 있습니다. 앱 탈옥이 더 빠르고, 많은 홈브루 앱이 기대하는 명령 서비스를 포트 9028에서 제공합니다.",
+payload_role_onionhen: "설정에 Toolbox를 추가하는 홈브루 활성화 도구",
+payload_desc_onionhen: "PS5 설정에 Toolbox를 추가하는 홈브루 활성화 도구입니다. 치트, 게임 패치, 게임 내 오버레이, 페이로드 관리자, PS4 패키지 설치 기능이 있습니다. kstuff를 먼저 불러온 뒤, 재시작할 때마다 한 번 보내세요. 활성화 도구는 한 번에 하나만 쓰세요. etaHEN이 실행 중이면 시작되지 않습니다.",
 payload_role_ftpsrv: "FTP 서버",
 payload_desc_ftpsrv: "포트 2121의 작은 FTP 서버로, 읽을 때 SELF 파일을 복호화하고 폴더를 쓰기 가능하게 다시 마운트할 수 있습니다. 어떤 FTP 클라이언트로든 PS5 파일을 탐색하세요.",
 payload_role_websrv: "웹 페이지의 홈브루 실행기",

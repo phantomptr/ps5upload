@@ -1188,6 +1188,8 @@ payload_role_shadowmountplus: "Oyun yedeklerini kendiliğinden bağlar ve kayded
 payload_desc_shadowmountplus: "/mnt/usb*, /mnt/ext*, /data/homebrew, /mnt/shadowmnt ve /data/shadowmount/manual.lst konumlarında oyun klasörleri ile .ffpkg, .exfat, .ffpfs ve .ffpfsc kalıplarını izler. Onları bağlar, üst verileri ve kupa verilerini kopyalar ve komut gerekmeden ana ekrana ekler. fakelib geri taşımalarını da uygular. Önce kstuff-lite 1.07 veya üstü yüklü olmalıdır.",
 payload_role_etahen: "Homebrew etkinleştirici ve jailbreak yardımcısı",
 payload_desc_etahen: "Araç kutusu özellikleri olan, sürekli çalışan bir homebrew etkinleştirici. Uygulamaları daha hızlı jailbreak eder ve birçok homebrew uygulamasının beklediği komut hizmetini 9028 numaralı bağlantı noktasında sunar.",
+payload_role_onionhen: "Ayarlar'a Toolbox ekleyen homebrew etkinleştirici",
+payload_desc_onionhen: "PS5'in Ayarlar'ına Toolbox ekleyen bir homebrew etkinleştirici: hileler, oyun yamaları, oyun içi katman, payload yöneticisi ve PS4 paket yükleyici. Önce kstuff'ı yükleyin, sonra her yeniden başlatmadan sonra bir kez gönderin. Aynı anda tek bir etkinleştirici kullanın: etaHEN çalışırken başlamaz.",
 payload_role_ftpsrv: "FTP sunucusu",
 payload_desc_ftpsrv: "2121 numaralı bağlantı noktasında, SELF dosyalarını okurken şifresini çözen ve klasörleri yazılabilir olarak yeniden bağlayabilen küçük bir FTP sunucusu. PS5 dosyalarına herhangi bir FTP istemcisiyle göz at.",
 payload_role_websrv: "Web sayfasında homebrew başlatıcı",

@@ -1188,6 +1188,8 @@ payload_role_shadowmountplus: "Monte et enregistre seul les sauvegardes de jeux"
 payload_desc_shadowmountplus: "Surveille /mnt/usb*, /mnt/ext*, /data/homebrew, /mnt/shadowmnt et /data/shadowmount/manual.lst pour trouver des dossiers de jeux et des images .ffpkg, .exfat, .ffpfs et .ffpfsc. Il les monte, copie leurs métadonnées et données de trophées et les ajoute à l'écran d'accueil sans commande. Il applique aussi les backports fakelib. kstuff-lite 1.07 ou plus récent doit être chargé avant.",
 payload_role_etahen: "Activateur homebrew et aide au jailbreak",
 payload_desc_etahen: "Un activateur homebrew qui reste actif, avec des fonctions de boîte à outils. Il jailbreake les apps plus vite et fournit sur le port 9028 le service de commandes attendu par de nombreuses apps homebrew.",
+payload_role_onionhen: "Activateur de homebrew avec une Toolbox dans les Paramètres",
+payload_desc_onionhen: "Un activateur de homebrew qui ajoute une Toolbox aux Paramètres de la PS5 : codes de triche, patchs de jeux, une surcouche en jeu, un gestionnaire de payloads et un installateur de paquets PS4. Chargez d'abord kstuff, puis envoyez-le une fois après chaque redémarrage. N'utilisez qu'un activateur à la fois : il ne démarre pas tant qu'etaHEN tourne.",
 payload_role_ftpsrv: "Serveur FTP",
 payload_desc_ftpsrv: "Un petit serveur FTP sur le port 2121 qui déchiffre les fichiers SELF à la lecture et peut remonter des dossiers en écriture. Parcourez les fichiers de la PS5 avec n'importe quel client FTP.",
 payload_role_websrv: "Lanceur homebrew dans une page web",

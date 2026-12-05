@@ -196,6 +196,25 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         homepage: "https://github.com/etaHEN/etaHEN",
     },
     CatalogueEntry {
+        // aydencharles/onionHEN (GPL-3). Since v1.0 it needs a kstuff loaded first and does not
+        // start while another homebrew enabler runs. Own loader :9020, control :9048. Marker and
+        // process name read from its source (config path, daemon name), not checked on a PS5.
+        id: "onionhen",
+        display_name: "OnionHEN",
+        role: "Homebrew enabler with a Toolbox in Settings",
+        description: "A homebrew enabler that adds a Toolbox to the PS5's Settings: cheats, game patches, an in-game overlay, a payload manager and a PS4 package installer. Load kstuff first, then send it once after each restart. Use one homebrew enabler at a time: it does not start while etaHEN is running.",
+        repo_host: "github.com",
+        repo_owner: "aydencharles",
+        repo_name: "onionHEN",
+        asset_name_hint: "OnionHEN",
+        on_console_marker_path: Some("/data/OnionHEN/config.ini"),
+        process_name_hint: Some("onion_daemon"),
+        ports: &[9020, 9048],
+        autoload_priority: 2,
+        autoload_delay_ms: 3000,
+        homepage: "https://github.com/aydencharles/onionHEN",
+    },
+    CatalogueEntry {
         id: "ftpsrv",
         display_name: "ftpsrv",
         role: "FTP server payload",
