@@ -36,17 +36,8 @@ extern "C"
     int sceVideoOutSetFlipRate(std::int32_t handle, std::int32_t rate);
     int sceVideoOutSubmitFlip(std::int32_t handle, std::int32_t index, std::uint32_t mode, std::int64_t arg);
     int sceVideoOutWaitVblank(std::int32_t handle);
-    // pad
-    int scePadInit();
-    int scePadOpen(std::int32_t user, std::int32_t type, std::int32_t index, const void *param);
-    int scePadRead(std::int32_t handle, void *samples, std::int32_t count);
+    // pad: the calls both consoles share are in src/pad/pad_sys.hpp; this one is the PS5's only
     int scePadSetVibrationMode(std::int32_t handle, std::int32_t mode);
-    int scePadSetVibration(std::int32_t handle, const void *vibration);
-    int scePadSetLightBar(std::int32_t handle, const void *color);
-    int scePadResetLightBar(std::int32_t handle);
-    int scePadSetMotionSensorState(std::int32_t handle, bool enable);
-    int scePadGetControllerInformation(std::int32_t handle, void *info);
-    int scePadClose(std::int32_t handle);
     // audio
     int sceAudioOutInit();
     int sceAudioOutOpen(std::int32_t user, std::int32_t type, std::int32_t index, std::uint32_t len,
@@ -91,35 +82,8 @@ extern "C" int sceVideoOutGetFlipStatus(std::int32_t handle, VideoFlipStatus *st
 
 #include "vdec2.hpp" // libSceVideodec2 (shared with the PS4 build)
 
-// ---- pad sample (120 bytes, ScePadData) ---------------------------------------------------
-struct PadTouch
-{
-    std::uint16_t x, y;
-    std::uint8_t id;
-    std::uint8_t reserved[3];
-};
-struct PadSample
-{
-    std::uint32_t buttons;
-    std::uint8_t lx, ly, rx, ry, l2, r2;
-    std::uint8_t pad0[2];
-    float orientation[4];
-    float accel[3];   // g
-    float gyro[3];    // rad/s
-    std::uint8_t touch_count;
-    std::uint8_t pad1[3];
-    std::uint32_t pad2;
-    PadTouch touch[2];
-    std::uint8_t connected; // a byte (reading 4 bytes gave 0xB0000001)
-    std::uint8_t pad3[3];
-    std::uint64_t timestamp;
-    std::uint8_t extension[16];
-    std::uint8_t connected_count;
-    std::uint8_t remaining[15];
-};
-static_assert(sizeof(PadSample) == 120);
-static_assert(offsetof(PadSample, connected) == 0x4c);
-static_assert(offsetof(PadSample, touch_count) == 0x34);
+// ---- pad: the sample (ScePadData, 120 bytes) and the shared calls -------------------------------
+#include "../pad/pad_sys.hpp" // play::PadSample is core/padmap.hpp's
 
 namespace play::ps5
 {

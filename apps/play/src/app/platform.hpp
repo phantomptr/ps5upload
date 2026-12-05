@@ -37,7 +37,7 @@ void pad_to_menu(bool on) noexcept;
 // Create is push-to-talk and never reaches the game (the Play Rooms design's 7A.3).
 void ptt_on_create(bool on) noexcept;
 
-// ---- many controllers on one PS5 (integration design (d); src/ps5/padio.cpp) ----------------
+// ---- many controllers on one console (integration design (d); src/pad/padio.cpp) ------------
 struct LocalPad
 {
     int user = -1; // -1: none in this place

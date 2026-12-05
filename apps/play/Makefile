@@ -22,7 +22,7 @@ T := build/host-tests
 CORE := src/core/json.cpp src/core/ws.cpp src/core/proto.cpp src/core/jitter.cpp src/core/settings.cpp \
         src/core/invite.cpp src/core/friends.cpp src/core/hdr.cpp \
         src/core/rooms.cpp src/core/chat.cpp src/core/voice.cpp src/core/textkb.cpp src/core/resume.cpp \
-        src/core/files.cpp
+        src/core/files.cpp src/core/padmap.cpp
 NET := src/net/net.cpp src/net/hub.cpp src/net/tls.cpp src/net/seal.cpp src/net/route.cpp src/net/route_probe.cpp \
        src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/guest_rtc.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
        src/app/log.cpp src/app/waiting_room.cpp src/app/rooms_net.cpp
@@ -118,10 +118,11 @@ $(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wild
 	@mkdir -p $(T)
 	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
 
-# The PS4 port's picture conversion (docs/PS4_SPIKE.md): plain C++, tested here.
-$(T)/test_ps4: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp
+# The PS4 port (docs/PS4_SPIKE.md): the picture conversion, and the controller's mapping (shared
+# with the PS5) from a DualShock 4 sample to the engine's pad frame. Plain C++, tested here.
+$(T)/test_ps4: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp $(CORE) $(wildcard src/core/*.hpp)
 	@mkdir -p $(T)
-	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp $(CORE)
 
 # The way to the engine (src/net/route.cpp): tiers, meters, switch rules, the backups' budget.
 $(T)/test_route: tests/test_route.cpp src/net/route.cpp src/net/route.hpp

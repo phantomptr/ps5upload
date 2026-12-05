@@ -1,7 +1,11 @@
-// PS5Upload Play - host unit tests for the PS4 port's picture conversion (src/ps4/nv12.cpp):
+// PS5Upload Play - host unit tests for the PS4 port: the picture conversion (src/ps4/nv12.cpp):
 // NV12 to A8R8G8B8 against a floating-point BT.709 reference, the decoder's pitch, scaling 720p to
-// the 1080p screen, rows split between threads, and the overlay. make -C apps/play unit.
+// the 1080p screen, rows split between threads, and the overlay; and the controller
+// (core/padmap.cpp, shared with the PS5): a DualShock 4 sample as scePadRead fills it, to the pad
+// frame the engine reads. make -C apps/play unit.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/core/padmap.hpp"
+#include "../src/core/proto.hpp"
 #include "../src/ps4/nv12.hpp"
 
 #include <cmath>
@@ -233,6 +237,253 @@ void test_ui_row()
     CHECK(out[1] == 0xffff0000u);
     CHECK(out[2] == 0xffffffffu);
 }
+
+// ---- the controller ------------------------------------------------------------------------------
+namespace pb = play::proto::pad;
+using play::PadSample;
+namespace padmap = play::padmap;
+
+void put16(std::uint8_t *p, unsigned v)
+{
+    p[0] = static_cast<std::uint8_t>(v), p[1] = static_cast<std::uint8_t>(v >> 8);
+}
+void put32(std::uint8_t *p, std::uint32_t v)
+{
+    for (int i = 0; i < 4; ++i)
+        p[i] = static_cast<std::uint8_t>(v >> (8 * i));
+}
+void putf(std::uint8_t *p, float f)
+{
+    std::memcpy(p, &f, 4);
+}
+float getf(const std::uint8_t *p)
+{
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+
+// A DualShock 4 sample laid out byte by byte as the PS4 SDK's ScePadData (OpenOrbis's
+// OrbisPadData): buttons, sticks, triggers, orientation, acceleration, angular velocity, touch
+// data, connected, timestamp, extension unit, connected count.
+PadSample ds4_bytes()
+{
+    std::uint8_t raw[120] = {};
+    put32(raw + 0x00, pb::kCross | pb::kR1 | pb::kTouchpad);
+    raw[0x04] = 10, raw[0x05] = 250, raw[0x06] = 128, raw[0x07] = 1; // lx ly rx ry
+    raw[0x08] = 200, raw[0x09] = 7;                                    // l2 r2
+    putf(raw + 0x0c, 1.0f);                                            // orientation w..
+    putf(raw + 0x1c, 0.25f), putf(raw + 0x20, -1.0f), putf(raw + 0x24, 0.5f); // acceleration (g)
+    putf(raw + 0x28, 1.5f), putf(raw + 0x2c, -0.75f), putf(raw + 0x30, 3.0f); // angular velocity (rad/s)
+    raw[0x34] = 2;                                                     // touches
+    put16(raw + 0x3c, 960), put16(raw + 0x3e, 471), raw[0x40] = 7;    // touch 0: x y id
+    put16(raw + 0x44, 1919), put16(raw + 0x46, 942), raw[0x48] = 8;   // touch 1 (the far corner)
+    raw[0x4c] = 1;                                                     // connected
+    put32(raw + 0x50, 0x12345678);                                     // timestamp
+    raw[0x68] = 1;                                                     // connected count
+    PadSample s;
+    std::memcpy(&s, raw, sizeof s);
+    return s;
+}
+
+// scePadGetControllerInformation's bytes: f32 pixel density, then the touchpad's resolution.
+void info_bytes(std::uint8_t *info, unsigned w, unsigned h)
+{
+    std::memset(info, 0, 64);
+    putf(info, 44.86f);
+    put16(info + 4, w), put16(info + 6, h);
+}
+
+void test_pad_layout()
+{
+    CHECK(sizeof(PadSample) == 120);
+    CHECK(offsetof(PadSample, lx) == 4 && offsetof(PadSample, r2) == 9);
+    CHECK(offsetof(PadSample, orientation) == 0x0c);
+    CHECK(offsetof(PadSample, timestamp) == 0x50);
+    CHECK(offsetof(PadSample, extension) == 0x58);
+    CHECK(offsetof(PadSample, connected_count) == 0x68);
+    const PadSample s = ds4_bytes();
+    CHECK(s.connected == 1 && s.connected_count == 1 && s.timestamp == 0x12345678);
+    CHECK(s.touch_count == 2 && s.touch[0].x == 960 && s.touch[0].y == 471 && s.touch[0].id == 7);
+    CHECK(s.accel[1] == -1.0f && s.gyro[2] == 3.0f);
+}
+
+void test_pad_touchpad_info()
+{
+    std::uint8_t info[64];
+    padmap::Touchpad t;
+    CHECK(t.w == 1920 && t.h == 1080);
+    info_bytes(info, 1920, 943); // the DualShock 4's touchpad
+    CHECK(padmap::touchpad_from_info(info, t));
+    CHECK(t.w == 1920 && t.h == 943);
+    // nonsense keeps what was there
+    info_bytes(info, 0, 0);
+    CHECK(!padmap::touchpad_from_info(info, t));
+    info_bytes(info, 5000, 943);
+    CHECK(!padmap::touchpad_from_info(info, t));
+    info_bytes(info, 1920, 99);
+    CHECK(!padmap::touchpad_from_info(info, t));
+    CHECK(t.w == 1920 && t.h == 943);
+}
+
+void test_pad_to_state()
+{
+    std::uint8_t info[64];
+    info_bytes(info, 1920, 943);
+    padmap::Touchpad tp;
+    padmap::touchpad_from_info(info, tp);
+    const PadSample s = ds4_bytes();
+    const auto st = padmap::to_state(s, pb::kCross | pb::kR1, tp);
+    CHECK(st.buttons == (pb::kCross | pb::kR1)); // the chords' result, not the sample's bits
+    CHECK(st.lx == 10 && st.ly == 250 && st.rx == 128 && st.ry == 1 && st.l2 == 200 && st.r2 == 7);
+    CHECK(st.touches == 2);
+    // 1920 x 943 to the engine's 1920 x 1080
+    CHECK(st.touch[0].id == 7 && st.touch[0].x == 960 && st.touch[0].y == 471u * 1080u / 943u);
+    CHECK(st.touch[1].id == 8 && st.touch[1].x == 1919 && st.touch[1].y == 1078);
+    CHECK(st.has_motion);
+    CHECK(st.gyro[0] == 1.5f && st.gyro[1] == -0.75f && st.gyro[2] == 3.0f);
+    CHECK(st.accel[0] == 0.25f && st.accel[1] == -1.0f && st.accel[2] == 0.5f);
+
+    // past the reported size (or a wrong size): clamped to the engine's range
+    PadSample big = s;
+    big.touch[0].x = 4000, big.touch[0].y = 4000;
+    const auto b = padmap::to_state(big, 0, tp);
+    CHECK(b.touch[0].x == 1919 && b.touch[0].y == 1079);
+    // more than two touches reported: two go
+    big.touch_count = 3;
+    CHECK(padmap::to_state(big, 0, tp).touches == 2);
+    big.touch_count = 0;
+    CHECK(padmap::to_state(big, 0, tp).touches == 0);
+    // with the default size (no information) the coordinates pass unscaled
+    const auto d = padmap::to_state(s, 0, padmap::Touchpad{});
+    CHECK(d.touch[0].x == 960 && d.touch[0].y == 471);
+}
+
+void test_pad_menu_bits()
+{
+    PadSample s = padmap::neutral();
+    CHECK(padmap::sticks_as_dpad(s) == 0);
+    s.lx = 63;
+    CHECK(padmap::sticks_as_dpad(s) == pb::kLeft);
+    s.lx = 64;
+    CHECK(padmap::sticks_as_dpad(s) == 0);
+    s.lx = 192;
+    CHECK(padmap::sticks_as_dpad(s) == 0);
+    s.lx = 193, s.ly = 0;
+    CHECK(padmap::sticks_as_dpad(s) == (pb::kRight | pb::kUp));
+    s.lx = 128, s.ly = 255;
+    CHECK(padmap::sticks_as_dpad(s) == pb::kDown);
+    // the right stick is not the d-pad
+    s = padmap::neutral();
+    s.rx = 0, s.ry = 255;
+    CHECK(padmap::sticks_as_dpad(s) == 0);
+
+    s = padmap::neutral();
+    s.buttons = pb::kCircle;
+    s.lx = 0;
+    CHECK(padmap::in_front(s));
+    CHECK(padmap::menu_held(s) == (pb::kCircle | pb::kLeft));
+    // the system has the pad: nothing held
+    s.buttons |= pb::kIntercepted;
+    CHECK(!padmap::in_front(s));
+    CHECK(padmap::menu_held(s) == 0);
+}
+
+void test_pad_fold()
+{
+    PadSample cur = padmap::neutral();
+    PadSample s[4];
+    for (auto &x : s)
+        x = padmap::neutral();
+    // ✕ down and up again between two reads: still one press
+    s[0].buttons = pb::kCross;
+    CHECK(padmap::fold(cur, s, 2) == pb::kCross);
+    CHECK(cur.buttons == 0);
+    // held across reads: reported once
+    s[0].buttons = pb::kSquare;
+    CHECK(padmap::fold(cur, s, 1) == pb::kSquare);
+    CHECK(padmap::fold(cur, s, 1) == 0);
+    // the stick pushed left is a d-pad press
+    s[0] = padmap::neutral();
+    s[0].lx = 0;
+    CHECK(padmap::fold(cur, s, 1) == (pb::kLeft));
+    // while the system has the pad nothing goes down; ○ pressed once back in front counts
+    s[0] = padmap::neutral();
+    s[0].buttons = pb::kIntercepted;
+    s[1] = padmap::neutral();
+    s[1].buttons = pb::kIntercepted;
+    CHECK(padmap::fold(cur, s, 2) == 0);
+    s[0].buttons = pb::kCircle;
+    CHECK(padmap::fold(cur, s, 1) == pb::kCircle);
+    // a failed read (negative) or no samples changes nothing
+    const PadSample before = cur;
+    CHECK(padmap::fold(cur, s, -1) == 0);
+    CHECK(padmap::fold(cur, s, 0) == 0);
+    CHECK(std::memcmp(&before, &cur, sizeof cur) == 0);
+}
+
+void test_pad_timing()
+{
+    // a change goes at once
+    CHECK(padmap::due(true, 1000, 1000, 1000));
+    // motion alone every 8 ms (125 a second)
+    CHECK(!padmap::due(false, 8999, 1000, 1000));
+    CHECK(padmap::due(false, 9000, 1000, 1000));
+    // the heartbeat every 100 ms even when the motion clock was just reset
+    CHECK(padmap::due(false, 101000, 1000, 100000));
+    // another controller's seat: change or heartbeat only
+    CHECK(padmap::due_extra(true, 5, 5));
+    CHECK(!padmap::due_extra(false, 9000, 1000));
+    CHECK(!padmap::due_extra(false, 100999, 1000));
+    CHECK(padmap::due_extra(false, 101000, 1000));
+}
+
+void test_pad_rumble_light()
+{
+    std::uint8_t m[2];
+    padmap::unpack_rumble(padmap::pack_rumble(255, 1), m);
+    CHECK(m[0] == 255 && m[1] == 1); // {large (left), small (right)}
+    padmap::unpack_rumble(padmap::pack_rumble(0, 0), m);
+    CHECK(m[0] == 0 && m[1] == 0);
+    std::uint8_t c[4] = {9, 9, 9, 9};
+    CHECK(padmap::unpack_light(padmap::pack_light(255, 128, 0), c));
+    CHECK(c[0] == 255 && c[1] == 128 && c[2] == 0 && c[3] == 0);
+    // black is a colour, not a reset
+    CHECK(padmap::unpack_light(padmap::pack_light(0, 0, 0), c));
+    CHECK(!padmap::unpack_light(padmap::kLightReset, c));
+}
+
+// The whole way: a DualShock 4 sample to the bytes the engine parses (join.rs parse_pad).
+void test_pad_frame_from_ds4()
+{
+    std::uint8_t info[64];
+    info_bytes(info, 1920, 943);
+    padmap::Touchpad tp;
+    padmap::touchpad_from_info(info, tp);
+    PadSample s = ds4_bytes();
+    const auto st = padmap::to_state(s, s.buttons, tp);
+    std::uint8_t f[play::proto::kPadFrameMax];
+    const std::size_t n = play::proto::pad_frame(f, sizeof f, 42, st, true);
+    CHECK(n == 16 + 2 * 5 + 25);
+    CHECK(f[0] == 0x01);
+    CHECK(f[1] == 42 && f[2] == 0 && f[3] == 0 && f[4] == 0);
+    const std::uint32_t buttons = f[5] | f[6] << 8 | f[7] << 16 | static_cast<std::uint32_t>(f[8]) << 24;
+    CHECK(buttons == (pb::kCross | pb::kR1 | pb::kTouchpad));
+    CHECK(f[9] == 10 && f[10] == 250 && f[11] == 128 && f[12] == 1 && f[13] == 200 && f[14] == 7);
+    CHECK(f[15] == 2);
+    CHECK(f[16] == 7 && (f[17] | f[18] << 8) == 960 && (f[19] | f[20] << 8) == 539);
+    CHECK(f[21] == 8 && (f[22] | f[23] << 8) == 1919 && (f[24] | f[25] << 8) == 1078);
+    CHECK(f[26] == 0x02);
+    CHECK(getf(f + 27) == 1.5f && getf(f + 31) == -0.75f && getf(f + 35) == 3.0f); // gyro
+    CHECK(getf(f + 39) == 0.25f && getf(f + 43) == -1.0f && getf(f + 47) == 0.5f); // accel
+    // the system's bit never goes to the engine
+    PadSample i = s;
+    i.buttons |= pb::kIntercepted;
+    const std::size_t m = play::proto::pad_frame(f, sizeof f, 1, padmap::to_state(i, i.buttons, tp), true);
+    CHECK(m == n && (f[8] & 0x80) == 0);
+    // too small a buffer: nothing written
+    CHECK(play::proto::pad_frame(f, 20, 1, st, true) == 0);
+}
 } // namespace
 
 int main()
@@ -243,6 +494,14 @@ int main()
     test_odd_and_small_sizes();
     test_overlay();
     test_ui_row();
+    test_pad_layout();
+    test_pad_touchpad_info();
+    test_pad_to_state();
+    test_pad_menu_bits();
+    test_pad_fold();
+    test_pad_timing();
+    test_pad_rumble_light();
+    test_pad_frame_from_ds4();
     std::printf("test_ps4: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

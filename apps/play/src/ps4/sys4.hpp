@@ -1,8 +1,10 @@
 // PS5Upload Play - PS4 spike (docs/PS4_SPIKE.md): the PS4 system calls the spike uses. Declared
-// here (as src/ps5/sys.hpp does) rather than through the toolchain's headers; the signatures and
-// the pad sample layout match the OpenOrbis PS4 Toolchain's include/orbis.
+// here (as src/ps5/sys.hpp does) rather than through the toolchain's headers; the signatures match
+// the OpenOrbis PS4 Toolchain's include/orbis. The controller's calls and sample are shared with the
+// PS5 (src/pad/pad_sys.hpp, core/padmap.hpp).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../pad/pad_sys.hpp"  // libScePad: the same calls and sample as the PS5's
 #include "../ps5/vdec2.hpp" // libSceVideodec2: the same structures as the PS5's
 
 #include <cstddef>
@@ -39,10 +41,6 @@ extern "C"
     int sceVideoOutAddFlipEvent(std::uint64_t eq, std::int32_t handle, void *udata);
     int sceVideoOutSubmitFlip(std::int32_t handle, std::int32_t index, std::uint32_t mode, std::int64_t arg);
     int sceVideoOutGetFlipStatus(std::int32_t handle, void *status);
-    // pad
-    int scePadInit();
-    int scePadOpen(std::int32_t user, std::int32_t type, std::int32_t index, const void *param);
-    int scePadRead(std::int32_t handle, void *samples, std::int32_t count);
     // audio out (the same calls as the PS5's)
     int sceAudioOutInit();
     int sceAudioOutOpen(std::int32_t user, std::int32_t type, std::int32_t index, std::uint32_t len,
@@ -69,28 +67,6 @@ inline std::size_t round_up(std::size_t v, std::size_t a) noexcept
 }
 bool mem_direct(Mem &m, std::size_t len, std::size_t align, int type, int prot) noexcept;
 void mem_free(Mem &m) noexcept;
-
-// OrbisPadData (120 bytes, the same layout as the PS5's sample).
-struct PadSample
-{
-    std::uint32_t buttons;
-    std::uint8_t lx, ly, rx, ry, l2, r2;
-    std::uint8_t pad0[2];
-    float orientation[4];
-    float accel[3];
-    float gyro[3];
-    std::uint8_t touch_count;
-    std::uint8_t pad1[3];
-    std::uint32_t pad2;
-    std::uint8_t touch[16];
-    std::uint8_t connected;
-    std::uint8_t pad3[3];
-    std::uint64_t timestamp;
-    std::uint8_t extension[16];
-    std::uint8_t connected_count;
-    std::uint8_t remaining[15];
-};
-static_assert(sizeof(PadSample) == 120);
 
 // OrbisVideoOutFlipStatus
 struct FlipStatus
@@ -161,15 +137,4 @@ struct Stats
 };
 Stats stats() noexcept;
 } // namespace sound
-
-namespace pad
-{
-bool open(int user) noexcept;
-struct State
-{
-    std::uint32_t held = 0, pressed = 0;
-    bool in_front = true;
-};
-State take() noexcept;
-} // namespace pad
 } // namespace play::ps4

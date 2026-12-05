@@ -1,13 +1,20 @@
-// PS5Upload Play - the controller thread.
+// PS5Upload Play - the controller thread, shared by the PS5 and the PS4 builds.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../app/platform.hpp"
 
 #include <cstdint>
 
-namespace play::ps5::padio
+namespace play::padio
 {
-bool open(int user) noexcept;
+// What differs between the consoles.
+struct Options
+{
+    // scePadSetVibrationMode (the PS5's DualSense: mode 2, the two classic motors); null on the
+    // PS4, whose libScePad has no such call (the DualShock 4 has the two motors only).
+    int (*vibration_mode)(std::int32_t handle, std::int32_t mode) = nullptr;
+};
+bool open(int user, const Options &o) noexcept;
 platform::Input input() noexcept;
 void stream_to(Guest *g) noexcept;
 platform::Chords chords() noexcept;
@@ -21,8 +28,9 @@ void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) noexcept;
 void light_reset() noexcept;
 unsigned sent() noexcept;
 
-// Many controllers on one PS5 (integration design (d)): the other signed-in users' controllers.
-// Each is read on the same thread; one with a connection of its own (attach) sends to it.
+// Many controllers on one console (integration design (d)): the other signed-in users'
+// controllers. Each is read on the same thread; one with a connection of its own (attach) sends
+// to it.
 constexpr int kExtra = 3;
 struct Extra
 {
@@ -44,4 +52,4 @@ struct Rumbles
     int last_rc = 0;
 };
 Rumbles rumbles() noexcept;
-} // namespace play::ps5::padio
+} // namespace play::padio

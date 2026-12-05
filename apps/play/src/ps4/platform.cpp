@@ -1,15 +1,17 @@
 // PS5Upload Play - PS4 port (docs/PS4_SPIKE.md): platform.hpp for the PS4. Written (not run on a
 // PS4 yet): the screen (display.cpp, sceVideoOut), the game picture (video.cpp, libSceVideodec2
 // H.264), sound (sound.cpp, sceAudioOut: the game's Opus, menu music, button sounds), the
-// controller for the menus (pad.cpp, scePad), the signed-in user and the system language. Stubbed
-// (each logs once and does nothing): the microphone and room voice, streaming the pad to a host,
-// rumble and light, more controllers.
+// controller (src/pad/padio.cpp, shared with the PS5: the menus, the pad to the host while joined,
+// the host's rumble and light bar, the other signed-in users' controllers on seats of their own),
+// the signed-in user and the system language. Stubbed (each logs once and does nothing): the
+// microphone and room voice.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../app/app.hpp"
 #include "../app/log.hpp"
 #include "../app/platform.hpp"
 #include "../core/files.hpp"
 #include "../net/net.hpp"
+#include "../pad/padio.hpp"
 #include "../ui/canvas.hpp"
 #include "sys4.hpp"
 
@@ -48,6 +50,7 @@ class Sinks final : public GuestSinks
     {
         ps4::video::end();
         ps4::sound::stream_end();
+        padio::rumble(0, 0);
     }
     void video_header(const std::uint8_t *d, std::size_t n) override { ps4::video::header(d, n); }
     void video(const std::uint8_t *d, std::size_t n, std::uint64_t) override { ps4::video::access_unit(d, n); }
@@ -56,8 +59,8 @@ class Sinks final : public GuestSinks
     {
         ps4::sound::stream_packet(index, d, n);
     }
-    void rumble(std::uint8_t, std::uint8_t) override { STUB_ONCE("rumble"); }
-    void light(std::uint8_t, std::uint8_t, std::uint8_t) override { STUB_ONCE("light"); }
+    void rumble(std::uint8_t l, std::uint8_t r) override { padio::rumble(l, r); }
+    void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { padio::light(r, g, b); }
     bool wants_keyframe() override { return ps4::video::wants_keyframe(); }
     void stats(char *out, std::size_t cap) override
     {
@@ -74,22 +77,23 @@ class Sinks final : public GuestSinks
 };
 Sinks sinks_instance;
 
-// Another controller's seat: not on the PS4 yet (local_pads reports none).
-class NullSinks final : public GuestSinks
+// A seat of its own for another controller on this console, as on the PS5: no picture or sound,
+// its rumble and light to that user's controller.
+class SeatSinks final : public GuestSinks
 {
   public:
+    int user = -1;
     void begin(bool) override {}
-    void end() override {}
+    void end() override { padio::extra_rumble(user, 0, 0); }
     void video_header(const std::uint8_t *, std::size_t) override {}
     void video(const std::uint8_t *, std::size_t, std::uint64_t) override {}
     void audio_header(const std::uint8_t *, std::size_t) override {}
     void audio(std::uint16_t, const std::uint8_t *, std::size_t) override {}
-    void rumble(std::uint8_t, std::uint8_t) override {}
-    void light(std::uint8_t, std::uint8_t, std::uint8_t) override {}
+    void rumble(std::uint8_t l, std::uint8_t r) override { padio::extra_rumble(user, l, r); }
+    void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { padio::extra_light(user, r, g, b); }
     bool wants_keyframe() override { return false; }
     void stats(char *out, std::size_t cap) override { std::snprintf(out, cap, "\"frames\":0,\"decoder\":\"none\""); }
 };
-NullSinks null_sinks;
 std::uint8_t *msg_buf[2];
 std::int32_t user_id = -1;
 char user_name_buf[32];
@@ -123,39 +127,52 @@ std::uint8_t *load_asset(const char *path, std::size_t *len) noexcept
 
 namespace play::platform
 {
-Input input() noexcept
-{
-    const ps4::pad::State s = ps4::pad::take();
-    Input in;
-    in.held = s.held;
-    in.pressed = s.pressed;
-    in.in_front = s.in_front;
-    return in;
-}
-void stream_pad(Guest *) noexcept { STUB_ONCE("stream_pad"); }
-Chords chords() noexcept { return {}; }
-Chords chords_peek() noexcept { return {}; }
-void pad_to_menu(bool) noexcept {}
-void ptt_on_create(bool) noexcept {}
-void voice_allow(const voice::Allow &) noexcept {}
+Input input() noexcept { return padio::input(); }
+void stream_pad(Guest *guest) noexcept { padio::stream_to(guest); }
+Chords chords() noexcept { return padio::chords(); }
+Chords chords_peek() noexcept { return padio::chords_peek(); }
+void pad_to_menu(bool on) noexcept { padio::to_menu(on); }
+// The DualShock 4's SHARE button is the system's (assumed never reported to an app, so there is no
+// Create bit to talk with); room voice is not on the PS4 yet either.
+void ptt_on_create(bool on) noexcept { padio::ptt_on_create(on); }
+void voice_allow(const voice::Allow &) noexcept { STUB_ONCE("room voice"); }
 MicState mic_state() noexcept { return {}; }
 void voice_volume(int, int, bool) noexcept {}
 void voice_duck(int) noexcept {}
 std::uint32_t voice_speaking() noexcept { return 0; }
 int local_pads(LocalPad *out) noexcept
 {
-    for (int i = 0; i < kLocalPads; ++i)
+    padio::Extra e[padio::kExtra];
+    const int n = padio::extras(e);
+    for (int i = 0; i < kLocalPads && i < padio::kExtra; ++i)
+    {
         out[i] = LocalPad{};
-    return 0;
+        out[i].user = e[i].user;
+        std::snprintf(out[i].name, sizeof out[i].name, "%s", e[i].name);
+        out[i].connected = e[i].connected;
+        out[i].cross = e[i].cross;
+        out[i].in_front = e[i].in_front;
+    }
+    return n;
 }
-void attach_pad(int, Guest *) noexcept {}
-bool pad_leave(int) noexcept { return false; }
-GuestSinks &seat_sinks(int, int) noexcept { return null_sinks; }
+void attach_pad(int user, Guest *g) noexcept { padio::attach(user, g); }
+bool pad_leave(int user) noexcept { return padio::extra_leave(user); }
+GuestSinks &seat_sinks(int place, int user) noexcept
+{
+    static SeatSinks s[kLocalPads];
+    SeatSinks &x = s[place < 0 ? 0 : place % kLocalPads];
+    x.user = user;
+    return x;
+}
 std::uint8_t *seat_buffer(int place, std::size_t *cap) noexcept
 {
-    static std::uint8_t b[3][64 * 1024];
-    *cap = sizeof b[0];
-    return b[(place < 0 ? 0 : place) % 3];
+    // as the PS5's: 256 KiB each, made when first used
+    static std::uint8_t *b[kLocalPads] = {};
+    const int i = place < 0 ? 0 : place % kLocalPads;
+    if (!b[i])
+        b[i] = static_cast<std::uint8_t *>(std::malloc(256 * 1024));
+    *cap = b[i] ? 256 * 1024 : 0;
+    return b[i];
 }
 bool video_showing() noexcept
 {
@@ -197,6 +214,8 @@ int system_language() noexcept
 void exit_app() noexcept
 {
     log("app: exit");
+    padio::stream_to(nullptr); // the host's rumble off, the light bar back to the system
+    sceKernelUsleep(50000);
     sceSystemServiceLoadExec("exit", nullptr);
     for (;;)
         sceKernelUsleep(1000000);
@@ -255,7 +274,7 @@ int main()
     log("user: %#x", user_id);
     if (!ps4::display::open())
         log("display: did not open; nothing will show");
-    ps4::pad::open(user_id);
+    padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
     std::size_t music_len = 0;
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
     ps4::sound::init(music, music_len);
@@ -275,13 +294,16 @@ int main()
             const auto v = ps4::video::stats();
             const auto s = ps4::sound::stats();
             const auto d = ps4::display::stats();
+            const auto r = padio::rumbles();
             if (v.decoded || s.decoded)
                 log("stats: pictures decoded %u shown %u skipped %u dropped %u errors %u key waits %u, decode %.2f ms, "
                     "convert %.2f ms, flips %u (waits %u), gaps over 25 ms %u, worst %.1f ms; sound decoded %u "
-                    "concealed %u recovered %u underruns %u dropped %u late %u",
+                    "concealed %u recovered %u underruns %u dropped %u late %u; pad frames %u; rumble set %u times "
+                    "(%u on, last %#x)",
                     v.decoded, v.shown, v.skipped, v.dropped, v.errors, v.key_waits, static_cast<double>(v.decode_ms),
                     static_cast<double>(d.convert_ms), d.flips, d.waits, d.slow, static_cast<double>(d.worst_ms),
-                    s.decoded, s.concealed, s.recovered, s.underruns, s.dropped, s.late);
+                    s.decoded, s.concealed, s.recovered, s.underruns, s.dropped, s.late, padio::sent(), r.calls,
+                    r.nonzero, static_cast<unsigned>(r.last_rc));
         }
         sceKernelUsleep(8000);
     }
