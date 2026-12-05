@@ -11,6 +11,7 @@ What's new in ps5upload, written for humans.
 - **Download to PS5 works when the PS5's DNS can't find the server.** If the PS5's own DNS finds no address for the link (or answers with a blocked address), the PS5 asks a public DNS server (1.1.1.1, then 8.8.8.8) for that one name. Not tested on a PS5 yet.
 - **OnionHEN in the payload list.** OnionHEN, a homebrew enabler with a Toolbox in the PS5's Settings, can be sent from **Payloads** like the others. Load kstuff first, and use one homebrew enabler at a time. Not tested on a PS5 yet.
 - **Game patches download from the patch collection's new address.** The collection moved; the app now asks the new address directly instead of relying on a redirect.
+
 ## 13.1.5
 
 - **Installs: "Another install is running on this PS5" no longer sticks after the PS5 restarts.** While the PS5 prepares a big package the app waits for its answer, up to about 30 minutes for a 50 GB game. If the PS5 restarted during that wait, the app kept waiting anyway and refused every other install to that PS5 until the time ran out, even after the restart. The app now notices within a couple of minutes that the PS5 went away. Not tested on a PS5 yet.
