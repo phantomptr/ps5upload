@@ -144,7 +144,9 @@ pub struct Layout {
 
 /// Builds one table covering `data` data blocks at `level` (0 = data records), allocating
 /// block indices from `next`. Children are pushed before their parent, so a table's
-/// children are already hashed when it is built.
+/// children are already hashed when it is built. Blocks are numbered in pre-order,
+/// a parent's before its children's, as Publishing Tools 2.79 lays them out (It Takes Two:
+/// the single-indirect table at 666896, the double root at 666897, its children after).
 fn build_table(
     level: u32,
     first_data: u64,
@@ -164,6 +166,8 @@ fn build_table(
         });
         return block;
     }
+    let block = *next;
+    *next += 1;
     let per_child = PER_INDIRECT.saturating_pow(level) as u64;
     let mut children = Vec::new();
     let mut at = first_data;
@@ -172,8 +176,6 @@ fn build_table(
         children.push(build_table(level - 1, at, take, next, out, naps));
         at += take;
     }
-    let block = *next;
-    *next += 1;
     out.push(IndirectTable {
         block,
         children: Some(children),
@@ -508,6 +510,9 @@ pub fn metadata_blocks(
     push(&mut out, lay.table_block, table);
     push(&mut out, lay.root_block, root_bytes);
     push(&mut out, lay.flt_block, padded(flt_bytes)?);
+    // Built children first (a parent digests them) but numbered parent first, as
+    // Publishing Tools 2.79 lays them out (see `build_table`): written in block order.
+    table_blocks.sort_by_key(|(index, _)| *index);
     for (index, block) in table_blocks {
         push(&mut out, index, block);
     }
@@ -632,7 +637,16 @@ mod tests {
         let large = indirect_layout(single + 1, 100).unwrap();
         assert_eq!(large.slots.len(), 2, "a second slot");
         assert_eq!(large.tables.len(), 3, "one data table, one child, one root");
-        assert_eq!(large.slots, [100, 102]);
+        // In pre-order, as Publishing Tools 2.79 numbers them: the second level's
+        // root right after the first level's table, its child after it.
+        assert_eq!(large.slots, [100, 101]);
+        let child = large.tables.iter().find(|t| t.block == 102).unwrap();
+        assert!(child.children.is_none());
+        let root = large.tables.iter().find(|t| t.block == 101).unwrap();
+        assert_eq!(root.children.as_deref(), Some(&[102u64][..]));
+        // Children still come before their parent in build order, so a parent digests them.
+        let at = |b: u64| large.tables.iter().position(|t| t.block == b).unwrap();
+        assert!(at(102) < at(101));
 
         // Two slots are worth ~200 GB, which is past anything the format itself allows.
         assert!(max_inner_blocks() >= (200u64 << 30) / BLOCK);
@@ -678,6 +692,144 @@ mod tests {
         );
         assert_eq!(lay.naps_indirect.tables[0].first_data, DIRECT_SLOTS as u64);
         assert!(lay.naps_indirect.tables[0].naps);
+    }
+
+    /// At every edge of the dinode's addressing (the twelve direct slots, the first
+    /// indirect level's 1,820 records, the second level's tables filling up) for the inner
+    /// image and the layout descriptor alike, the dinodes and their tables read back as the
+    /// console walks them: each slot names its table with that table's digest, each record
+    /// names its child's or its data block's, and the data blocks come out exactly once, in
+    /// order; the metadata blocks follow one another without a gap.
+    #[test]
+    fn the_indirect_tables_read_back_at_every_edge() {
+        let per = PER_INDIRECT as u64;
+        let edges = [
+            1,
+            11,
+            12,
+            13,
+            12 + per - 1,
+            12 + per,
+            12 + per + 1,
+            12 + 2 * per,
+            12 + per + per - 1,
+            12 + per + 2 * per + 1,
+        ];
+        let naps_lens = [1, 12 * BLOCK - 1, 12 * BLOCK, 12 * BLOCK + 1, 13 * BLOCK];
+        for &inner_blocks in &edges {
+            for &naps_len in &naps_lens {
+                let tag = format!("{inner_blocks} inner blocks, {naps_len:#x} descriptor bytes");
+                let lay = layout(inner_blocks, naps_len).unwrap();
+                let naps: Vec<u8> = (0..naps_len).map(|i| (i % 251) as u8).collect();
+                let digests: Vec<[u8; 32]> = (0..inner_blocks)
+                    .map(|i| {
+                        let mut d = [0u8; 32];
+                        d[..8].copy_from_slice(&i.to_le_bytes());
+                        d
+                    })
+                    .collect();
+                let blocks =
+                    metadata_blocks(&lay, inner_blocks, &naps, &digests, [0; 16], (0, 0), None)
+                        .unwrap();
+                let order: Vec<u64> = blocks.iter().map(|b| b.0).collect();
+                assert_eq!(order.first(), Some(&inner_blocks), "{tag}");
+                assert!(
+                    order.windows(2).all(|w| w[1] == w[0] + 1),
+                    "{tag}: block order"
+                );
+                assert_eq!(order.last(), Some(&(lay.ndblock - 1)), "{tag}");
+                let by: std::collections::HashMap<u64, &(u64, [u8; 32], Vec<u8>)> =
+                    blocks.iter().map(|b| (b.0, b)).collect();
+                let naps_digest = |i: u64| by[&(lay.naps_block + i)].1;
+                let table = &by[&lay.table_block].2;
+                let dinodes = crate::outer::OuterImage::parse_dinodes(table, 5);
+                // A table's records, walked to the data blocks: (block, digest) in order.
+                fn walk(
+                    by: &std::collections::HashMap<u64, &(u64, [u8; 32], Vec<u8>)>,
+                    block: u64,
+                    level: u32,
+                    out: &mut Vec<(u64, [u8; 32])>,
+                ) {
+                    let bytes = &by[&block].2;
+                    for slot in 0..PER_INDIRECT {
+                        let r = &bytes[slot * 36..slot * 36 + 36];
+                        let child = u32::from_le_bytes(r[32..36].try_into().unwrap()) as u64;
+                        if child == 0 {
+                            assert!(r[..32].iter().all(|&x| x == 0), "an unused record");
+                            continue;
+                        }
+                        let digest: [u8; 32] = r[..32].try_into().unwrap();
+                        if level == 0 {
+                            out.push((child, digest));
+                        } else {
+                            assert_eq!(by[&child].1, digest, "table {child}'s digest");
+                            walk(by, child, level - 1, out);
+                        }
+                    }
+                }
+                let inner_want = |i: u64| (i, digests[i as usize]);
+                let naps_want = |i: u64| (lay.naps_block + i, naps_digest(i));
+                // Each dinode, how many blocks it addresses, and the block (and digest) it
+                // should name at each position.
+                type Want<'a> = &'a dyn Fn(u64) -> (u64, [u8; 32]);
+                let cases: [(&crate::outer::Dinode, u64, Want); 2] = [
+                    (&dinodes[3], inner_blocks, &inner_want),
+                    (&dinodes[4], lay.naps_blocks, &naps_want),
+                ];
+                for (node, count, want) in cases {
+                    let mut got: Vec<(u64, [u8; 32])> = node
+                        .direct
+                        .iter()
+                        .take(count.min(12) as usize)
+                        .map(|d| (u64::from(d.block), d.digest))
+                        .collect();
+                    for (level, slot) in node.indirect.iter().enumerate() {
+                        if slot.block == 0 {
+                            continue;
+                        }
+                        let b = u64::from(slot.block);
+                        assert_eq!(by[&b].1, slot.digest, "{tag}: slot {level}'s digest");
+                        walk(&by, b, level as u32, &mut got);
+                    }
+                    let want: Vec<(u64, [u8; 32])> = (0..count).map(want).collect();
+                    assert_eq!(got.len(), want.len(), "{tag}: blocks addressed");
+                    assert!(got == want, "{tag}: blocks addressed out of order or wrong");
+                }
+            }
+        }
+    }
+
+    /// It Takes Two's outer image as Publishing Tools 2.79 lays it out (666,781 inner
+    /// blocks, a 7,250,648-byte layout descriptor): its double-indirect level has 366 tables, so
+    /// the metadata blocks come out in block order only if the parent-first numbering is
+    /// written in that order. Every block number checked against the SDK package.
+    #[test]
+    fn it_takes_twos_outer_metadata_lays_out_as_publishing_tools_does() {
+        let inner_blocks = 666_781u64;
+        let naps = vec![0u8; 7_250_648];
+        let lay = layout(inner_blocks, naps.len() as u64).unwrap();
+        assert_eq!(lay.naps_block, 666_781);
+        assert_eq!(lay.naps_blocks, 111);
+        assert_eq!(lay.superblock_block, 666_892);
+        assert_eq!(lay.table_block, 666_893);
+        assert_eq!(lay.root_block, 666_894);
+        assert_eq!(lay.flt_block, 666_895);
+        assert_eq!(lay.indirect.slots, [666_896, 666_897]);
+        assert_eq!(lay.indirect.tables.len(), 1 + 1 + 366);
+        assert_eq!(lay.naps_indirect.slots, [667_264]);
+        assert_eq!(lay.uroot_block, 667_265);
+        assert_eq!(lay.ndblock, 667_266);
+        let digests = vec![[3u8; 32]; inner_blocks as usize];
+        let blocks =
+            metadata_blocks(&lay, inner_blocks, &naps, &digests, [0; 16], (0, 0), None).unwrap();
+        let order: Vec<u64> = blocks.iter().map(|b| b.0).collect();
+        assert!(order.windows(2).all(|w| w[1] == w[0] + 1), "block order");
+        assert_eq!(order.last(), Some(&667_265));
+        // The double root's records name its 366 children, which follow it in order.
+        let root = &blocks.iter().find(|b| b.0 == 666_897).unwrap().2;
+        let child =
+            |k: usize| u32::from_le_bytes(root[k * 36 + 32..k * 36 + 36].try_into().unwrap());
+        assert_eq!((child(0), child(365), child(366)), (666_898, 667_263, 0));
     }
 
     /// An image past the twelve direct slots exercises the indirect tables.
