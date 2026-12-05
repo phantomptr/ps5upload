@@ -222,17 +222,10 @@ pub fn write_package(
         None => None,
     };
     let (inner_blocks, naps) = match &kraken {
-        Some(image) => {
-            let starts: Vec<u64> = plan
-                .afid_order
-                .iter()
-                .map(|&fi| plan.files[fi].logical_offset)
-                .collect();
-            (
-                image.image_len / BLOCK,
-                crate::kraken_image::layout(image, &starts)?,
-            )
-        }
+        Some(image) => (
+            image.image_len / BLOCK,
+            crate::kraken_image::layout_for(image, plan)?,
+        ),
         None => (
             source.disk_blocks(),
             naps::build_with_meta(
@@ -372,6 +365,7 @@ pub fn write_package(
         content_inodes: plan.content_inodes,
         content_version: request.content_version,
         app_file_count: plan.app_file_count,
+        afids: plan.fih_afids(),
         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
     });
     crcs[0] = crc32c(&fih);
@@ -453,28 +447,37 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
+    // The PlayGo install descriptor, in stored offsets (see `si_write::naps_meta_300`).
+    let pg = match &kraken {
+        Some(image) => si_write::kraken_pg_records(image, plan),
+        None => si_write::plan_pg_records(plan, inner_size),
+    };
+    let modules: Vec<bool> = plan
+        .afid_order
+        .iter()
+        .map(|&fi| plan.files[fi].module)
+        .collect();
+    let metadata = source.metadata_region();
+    let inputs = si_write::Meta18Inputs {
+        digests: &digests_18,
+        meta: &metadata,
+        files: &files,
+        modules: &modules,
+        meta_base: plan.meta_base,
+        pg: &pg,
+        // The table's entries for the inner image's blocks, after the header's.
+        obcc: &crc_table[4..4 + 4 * inner_blocks as usize],
+    };
     let meta_18 = match &kraken {
         Some(image) => si_write::naps_meta_18_blocks(
             image.image_len,
             inner_size,
-            &digests_18,
-            &source.metadata_region(),
-            &files,
             &si_write::kraken_blocks(image),
-            plan.meta_base,
-            &game_digest,
+            &inputs,
         )?,
-        None => si_write::naps_meta_18(
-            inner_size,
-            &digests_18,
-            &source.metadata_region(),
-            &files,
-            plan.data_end,
-            plan.meta_base,
-            &game_digest,
-        )?,
+        None => si_write::naps_meta_18(inner_size, plan.data_end, &inputs)?,
     };
-    let meta_300 = si_write::naps_meta_300(inner_size);
+    let meta_300 = si_write::naps_meta_300(&pg);
     let manifest = pfsimage::build(&pfsimage::ManifestParams {
         facts: &cnt.facts,
         content_id: request.content_id,
@@ -526,15 +529,13 @@ pub fn write_package(
     })
 }
 
-/// The timestamps a build writes into both images. Publishing Tools' plaintext packages (the
-/// sdk-fpkg279 kit's output, Spider-Man 2) leave every one zero — outer and inner superblocks,
-/// dinodes and inodes — while its encrypted ones carry the build time. A plaintext build does
-/// the same.
-pub(crate) fn image_time(mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
-    match mode {
-        crate::ImageMode::PlaintextNoAuth => (0, 0),
-        crate::ImageMode::Native => time,
-    }
+/// The timestamps a build writes into both images. Publishing Tools 2.79's plaintext
+/// packages (It Takes Two, Uncharted, built through a direct-plaintext build profile) carry
+/// the build time, seconds and nanoseconds, in the outer and inner superblocks, dinodes and
+/// inodes, as its encrypted ones do; the older sdk-fpkg279 kit's output (Spider-Man 2) left them
+/// zero. Every mode writes the build time.
+pub(crate) fn image_time(_mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
+    time
 }
 
 #[cfg(test)]
@@ -607,31 +608,30 @@ mod tests {
         }
 
         // The metric blob itself, from both sets of inputs.
-        let game = [7u8; 32];
         let list = plan.inner_files();
-        let from_image = crate::si_write::naps_meta_18(
-            plan.ndblock * BLOCK,
-            &expected,
-            &built.metadata.plain,
-            &list,
-            plan.data_end,
-            plan.meta_base,
-            &game,
-        )
-        .unwrap();
-        let from_stream = crate::si_write::naps_meta_18(
-            plan.ndblock * BLOCK,
-            &crate::si_write::InnerDigests {
-                blocks: blocks_streamed,
-                files: files_streamed,
-            },
-            &source.metadata_region(),
-            &list,
-            plan.data_end,
-            plan.meta_base,
-            &game,
-        )
-        .unwrap();
+        let modules = vec![false; list.len()];
+        let blob = |digests: &crate::si_write::InnerDigests, meta: &[u8]| {
+            crate::si_write::naps_meta_18(
+                plan.ndblock * BLOCK,
+                plan.data_end,
+                &crate::si_write::Meta18Inputs {
+                    digests,
+                    meta,
+                    files: &list,
+                    modules: &modules,
+                    meta_base: plan.meta_base,
+                    pg: &[],
+                    obcc: &[],
+                },
+            )
+            .unwrap()
+        };
+        let from_image = blob(&expected, &built.metadata.plain);
+        let streamed = crate::si_write::InnerDigests {
+            blocks: blocks_streamed,
+            files: files_streamed,
+        };
+        let from_stream = blob(&streamed, &source.metadata_region());
         assert_eq!(from_stream.len(), from_image.len());
         if from_stream != from_image {
             let at = from_stream

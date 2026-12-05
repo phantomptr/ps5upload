@@ -90,6 +90,9 @@ fn request(src: &Path, out: &Path) -> BuildRequest {
     r.metadata_codec = MetaCodec::Stored;
     r.image_mode = ImageMode::PlaintextNoAuth;
     r.firmware = None;
+    // One chunk, the single-chunk shape: these read the folder back file for file, and
+    // the patch test walks every block (the PlayGo placeholders have their own test).
+    r.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     r
 }
 
@@ -108,6 +111,11 @@ fn assert_matches_source(tree: &mut dyn SourceTree, src: &Path) {
         path: plan::KEYSTONE.to_string(),
         size: plan::KEYSTONE_LEN,
     });
+    // And the content version Publishing Tools adds.
+    want.push(source::SourceFile {
+        path: "sce_sys/pfs-version.dat".to_string(),
+        size: 10,
+    });
     want.sort_by(|a, b| a.path.cmp(&b.path));
     let got: Vec<_> = tree.files().to_vec();
     let names = |v: &[source::SourceFile]| v.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
@@ -123,6 +131,8 @@ fn assert_matches_source(tree: &mut dyn SourceTree, src: &Path) {
         }
         let expected = if f.path == plan::KEYSTONE {
             inner::keystone(DEFAULT_PASSCODE).to_vec()
+        } else if f.path == "sce_sys/pfs-version.dat" {
+            b"01.001.000".to_vec()
         } else {
             std::fs::read(src.join(&f.path)).unwrap()
         };
@@ -251,14 +261,18 @@ fn a_damaged_block_is_an_error_not_bad_bytes() {
     req.kraken = false;
     let pkg = build(&req);
     let mut bytes = std::fs::read(&pkg).unwrap();
-    // The first outer block holds the start of the inner image (the keystone, then sce_sys).
-    bytes[0x10000 + 0x10] ^= 0xFF;
+    // The first outer block holds the start of the inner image (`pfs-version.dat`, the
+    // first file Publishing Tools numbers when there is no `about/right.sprx`).
+    bytes[0x10000 + 0x4] ^= 0xFF;
     let bad = out.path().join("bad.pkg");
     std::fs::write(&bad, bytes).unwrap();
     let opened = source::open(&bad);
     let err = match opened {
         Err(e) => e.to_string(),
-        Ok(mut tree) => tree.read(plan::KEYSTONE).unwrap_err().to_string(),
+        Ok(mut tree) => tree
+            .read("sce_sys/pfs-version.dat")
+            .unwrap_err()
+            .to_string(),
     };
     assert!(err.contains("damaged"), "{err}");
 }

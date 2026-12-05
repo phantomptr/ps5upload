@@ -366,11 +366,35 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
 
     // The inner image walks back to the fixture's files, byte for byte, plus the
     // keystone the writer generates — less the icons, which the container carries instead.
+    // Plus the PlayGo chunk placeholders the build adds (`playgo::placeholders`) and
+    // the `pfs-version.dat` Publishing Tools adds.
+    let held: Vec<source::SourceFile> = {
+        use ps5upload_fpkg::source::SourceTree;
+        ps5upload_fpkg::pkg_source::open(&report.path, DEFAULT_PASSCODE)
+            .unwrap()
+            .files()
+            .iter()
+            .filter(|f| {
+                ps5upload_fpkg::playgo::is_placeholder(&f.path)
+                    || f.path == "sce_sys/pfs-version.dat"
+            })
+            .cloned()
+            .collect()
+    };
+    let placeholders = held
+        .iter()
+        .filter(|f| ps5upload_fpkg::playgo::is_placeholder(&f.path))
+        .count();
+    assert_eq!(
+        placeholders,
+        ps5upload_fpkg::playgo::GAME_MIN_CHUNKS as usize - 1
+    );
     let in_image: Vec<source::SourceFile> = tree
         .files()
         .iter()
         .filter(|f| !cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
         .cloned()
+        .chain(held.iter().cloned())
         .collect();
     let built = plan::build(&in_image).unwrap();
     let image = outer_file(&report.path, "pfs_image.dat");
@@ -398,6 +422,7 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
         .cloned()
         .collect();
     wanted.push(("sce_sys/keystone".to_string(), 96));
+    wanted.extend(held.iter().map(|f| (f.path.clone(), f.size)));
     wanted.sort();
     assert_eq!(recovered, wanted);
 
