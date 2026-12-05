@@ -8646,6 +8646,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
 "join_check_unknown": "这个手柄不在我们的列表中，按键可能会错位。设置只需几秒钟。",
 "join_check_unknown_short": "不在我们的列表中：按键可能错位。",
 "join_check_try": "按下按键、推动摇杆：按下的部分会亮起。",
+"join_keys_hint": "保存在此设备上。Esc 和 ` 不能设置：Esc 用于重新显示页面按钮，` 用于按键通话。",
 "join_check_map": "设置按键",
 "join_check_redo": "重新设置",
 "join_check_saved": "已在此设备上为这个手柄保存。可在下方试用。",

@@ -8640,6 +8640,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
 "join_check_unknown": "這個控制器不在我們的清單中，按鍵可能會錯位。設定只需幾秒鐘。",
 "join_check_unknown_short": "不在我們的清單中：按鍵可能錯位。",
 "join_check_try": "按下按鍵、推動搖桿：按下的部分會亮起。",
+"join_keys_hint": "儲存在此裝置上。Esc 和 ` 無法設定：Esc 用於重新顯示頁面按鈕，` 用於按鍵通話。",
 "join_check_map": "設定按鍵",
 "join_check_redo": "重新設定",
 "join_check_saved": "已在此裝置上為這個控制器儲存。可在下方試用。",

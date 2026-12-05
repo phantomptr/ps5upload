@@ -8640,6 +8640,7 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
 "join_check_unknown": "Questo controller non è nel nostro elenco, quindi i tasti potrebbero essere scambiati. Configurarlo richiede pochi secondi.",
 "join_check_unknown_short": "Non è nel nostro elenco: i tasti potrebbero essere scambiati.",
 "join_check_try": "Premi i tasti e muovi le levette: ciò che premi si illumina.",
+"join_keys_hint": "Salvato su questo dispositivo. Esc e ` non si possono assegnare: Esc fa ricomparire i pulsanti della pagina e ` è il push-to-talk.",
 "join_check_map": "Configura i tasti",
 "join_check_redo": "Rifai",
 "join_check_saved": "Salvato per questo controller su questo dispositivo. Provalo qui sotto.",

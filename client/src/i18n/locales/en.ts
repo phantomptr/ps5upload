@@ -9099,6 +9099,7 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
 "join_check_unknown": "This controller isn't on our list, so its buttons may be mixed up. Setting it up takes a few seconds.",
 "join_check_unknown_short": "Not on our list: buttons may be mixed up.",
 "join_check_try": "Press buttons and move the sticks: what you press lights up.",
+"join_keys_hint": "Saved on this device. Esc and ` can't be set: Esc brings back the page's buttons and ` is push-to-talk.",
 "join_check_map": "Set up the buttons",
 "join_check_redo": "Redo",
 "join_check_saved": "Saved for this controller on this device. Try it below.",

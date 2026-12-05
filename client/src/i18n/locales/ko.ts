@@ -8703,6 +8703,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
 "join_check_unknown": "이 컨트롤러는 목록에 없어서 버튼이 뒤바뀌어 있을 수 있습니다. 설정은 몇 초면 됩니다.",
 "join_check_unknown_short": "목록에 없음: 버튼이 뒤바뀌어 있을 수 있습니다.",
 "join_check_try": "버튼을 누르고 스틱을 움직여 보세요. 누른 것이 켜집니다.",
+"join_keys_hint": "이 기기에 저장됩니다. Esc와 ` 는 지정할 수 없습니다: Esc는 페이지 버튼을 다시 보여 주고 ` 는 눌러서 말하기입니다.",
 "join_check_map": "버튼 설정",
 "join_check_redo": "다시 하기",
 "join_check_saved": "이 기기에서 이 컨트롤러용으로 저장했습니다. 아래에서 시험해 보세요.",

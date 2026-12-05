@@ -9,7 +9,7 @@ import { backgroundPadsAvailable } from "../../lib/nativePad";
 import { androidPipAvailable } from "../../lib/androidPip";
 import { appSavesToPhotos } from "../../lib/rpCapture";
 import { gameModeKind } from "../../lib/gameMode";
-import { keysFor, mseAvailable, rebind, PAD_ACTIONS, type KeyAction } from "../../lib/remotePlayStream";
+import { mseAvailable } from "../../lib/remotePlayStream";
 import { AUTO_MAX_KBPS, RP_BITRATES, useRemotePlayStore, type RpPrefs, padsCannotVibrate } from "../../state/remotePlay";
 import { askMotion, motionAvailable } from "../../lib/motion";
 import { dualSenseBlocked, dualSenseCapable } from "../../lib/dualSense";
@@ -18,6 +18,7 @@ import { MicSetting } from "./MicControl";
 import { CaptureSetting } from "./CaptureSetting";
 import { ControllerSetup } from "./ControllerSetup";
 import { ButtonRemap } from "./ButtonRemap";
+import { KeyRemap, type KeyRemapButton } from "./KeyRemap";
 import { RpNetworkSettings } from "./NetworkExtras";
 import { RpBlockerSetting } from "./RpBlockers";
 import { KbmModeSection } from "./KbmModeSection";
@@ -28,61 +29,12 @@ import { shortcutLabel } from "../../lib/kbmShortcuts";
 /** Remote Play's settings, one tab at a time (in the settings drawer, SettingsDrawer.tsx). */
 export type SettingsTab = "picture" | "sound" | "controls" | "session";
 
-/** A key code as people say it: KeyQ → Q, Digit1 → 1, ArrowUp → ↑. */
-export function keyLabel(code: string): string {
-  const arrows: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
-  return arrows[code] ?? code.replace(/^Key/, "").replace(/^Digit/, "").replace("Backquote", "`");
-}
-
-/** Change which key does what, saved on this device. */
-function KeyRemap({
-  keymap,
-  onChange,
-}: {
-  keymap: Record<string, KeyAction>;
-  onChange: (k: Record<string, KeyAction> | null) => void;
-}) {
-  const tr = useTr();
-  const [listening, setListening] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!listening) return;
-    const action = PAD_ACTIONS.find((a) => a.id === listening)?.action;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setListening(null);
-      // Esc only cancels: the browser keeps it for leaving pointer lock and full screen.
-      if (e.code === "Escape" || !action) return;
-      onChange(rebind(keymap, action, e.code));
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [listening, keymap, onChange]);
-
-  return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-1 gap-y-1">
-        {PAD_ACTIONS.map((a) => (
-          <div key={a.id} className="flex items-center justify-between gap-2">
-            <span>{/[a-z]/.test(a.label) ? tr(`rp_action_${a.id}`, undefined, a.label) : a.label}</span>
-            <span className="flex items-center gap-2">
-              <span className="font-mono text-[var(--color-text)]">
-                {keysFor(keymap, a.action).map(keyLabel).join(", ") || "—"}
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => setListening(a.id)}>
-                {listening === a.id ? tr("rp_press_a_key", undefined, "Press a key…") : tr("rp_set_key", undefined, "Set key")}
-              </Button>
-            </span>
-          </div>
-        ))}
-      </div>
-      <Button size="sm" onClick={() => onChange(null)}>
-        {tr("rp_keys_reset", undefined, "Reset to defaults")}
-      </Button>
-    </div>
-  );
-}
+/** The keyboard list's buttons in the app's look. */
+const appButton: KeyRemapButton = ({ label, onClick, primary, testId }) => (
+  <Button size="sm" variant={primary ? "secondary" : "ghost"} onClick={onClick} data-testid={testId}>
+    {label}
+  </Button>
+);
 
 /** Sharpening and upscaling (Settings › Picture, and TV mode's Play settings). */
 export function EnhanceSetting() {
@@ -809,7 +761,7 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
       </Section>
 
       <Section title={tr("rp_keys_title", undefined, "Keyboard controls")}>
-        <KeyRemap keymap={keymap} onChange={setKeymap} />
+        <KeyRemap keymap={keymap} onChange={setKeymap} button={appButton} />
       </Section>
     </div>
   );

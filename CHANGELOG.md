@@ -11,6 +11,7 @@ What's new in ps5upload, written for humans.
 - **Save Data names saves that editions of a game share (#1119).** Some games keep their saves under another edition's title ID (for example an Asian edition saving under the European ID). Those saves showed only the ID; they now show the installed game's name and cover. Backup, restore and copy still use the save's own folder. Not tested on a PS5 yet.
 - Library updates.
 - **The PS5 page scans every drive of the PS5, and big add-on packs no longer take the other games' covers (#1096).** The scan of **This PS5** shared one limit across all drives, so a busy internal drive could use it up before the USB and M.2 drives were looked at, and one folder with thousands of files ended the whole scan. Each drive now has its own limit, and a huge folder is skipped past instead. On a share, a game with hundreds of add-on packs used up the room for covers, so games after it showed none; add-ons now get only part of that room. Needs the updated helper; press **Scan** again. Not tested on a PS5 yet.
+- **Friends who join with a link can change their keyboard keys.** On the invite page, press the controller button on the top bar and open **Keyboard controls**. Not tested on every browser yet.
 
 ## 13.1.6
 

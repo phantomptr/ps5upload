@@ -69,7 +69,7 @@ export function RoomOverlay({
     if (ok && (!snap.comms?.accepted || snap.needNotice)) link.acceptNotice();
     return ok;
   };
-  // Push-to-talk on the backquote key (never a key the game uses: the guest keymap has none).
+  // Push-to-talk on the backquote key (never a key the game uses: a guest can't set it, guestKeymap.ts).
   useEffect(() => {
     if (micState !== "live") return;
     const down = (e: KeyboardEvent) => {

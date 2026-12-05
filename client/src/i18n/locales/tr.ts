@@ -8693,6 +8693,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
 "join_check_unknown": "Bu kumanda listemizde yok, bu yüzden tuşları karışık olabilir. Ayarlamak birkaç saniye sürer.",
 "join_check_unknown_short": "Listemizde yok: tuşlar karışık olabilir.",
 "join_check_try": "Tuşlara bas ve çubukları oynat: bastığın şey yanar.",
+"join_keys_hint": "Bu cihaza kaydedilir. Esc ve ` atanamaz: Esc sayfanın düğmelerini geri getirir, ` ise bas-konuş tuşudur.",
 "join_check_map": "Tuşları ayarla",
 "join_check_redo": "Yeniden yap",
 "join_check_saved": "Bu cihazda bu kumanda için kaydedildi. Aşağıda dene.",

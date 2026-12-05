@@ -8701,6 +8701,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
 "join_check_unknown": "Este controle não está na nossa lista, então os botões podem estar trocados. Configurar leva poucos segundos.",
 "join_check_unknown_short": "Não está na nossa lista: os botões podem estar trocados.",
 "join_check_try": "Aperte botões e mova os analógicos: o que você apertar acende.",
+"join_keys_hint": "Salvo neste dispositivo. Esc e ` não podem ser definidas: Esc traz de volta os botões da página e ` é apertar para falar.",
 "join_check_map": "Configurar os botões",
 "join_check_redo": "Refazer",
 "join_check_saved": "Salvo para este controle neste aparelho. Teste abaixo.",

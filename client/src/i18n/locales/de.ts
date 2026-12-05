@@ -8694,6 +8694,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
 "join_check_unknown": "Dieser Controller ist nicht auf unserer Liste, die Tasten könnten also vertauscht sein. Das Einrichten dauert nur ein paar Sekunden.",
 "join_check_unknown_short": "Nicht auf unserer Liste: Tasten könnten vertauscht sein.",
 "join_check_try": "Drück Tasten und beweg die Sticks: Was du drückst, leuchtet auf.",
+"join_keys_hint": "Auf diesem Gerät gespeichert. Esc und ` lassen sich nicht belegen: Esc holt die Tasten der Seite zurück, ` ist Push-to-Talk.",
 "join_check_map": "Tasten einrichten",
 "join_check_redo": "Neu einrichten",
 "join_check_saved": "Für diesen Controller auf diesem Gerät gespeichert. Probier es unten aus.",

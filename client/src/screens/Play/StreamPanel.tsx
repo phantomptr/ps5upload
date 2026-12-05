@@ -112,7 +112,7 @@ import { shortcutLabel } from "../../lib/kbmShortcuts";
 import { keysFor } from "../../lib/remotePlayStream";
 import { homeMayBeTaken, platformName, PS_GLYPH } from "../../lib/psButton";
 import { gamepadsOf } from "../../lib/nativePad";
-import { keyLabel } from "./Settings";
+import { keyLabel } from "./KeyRemap";
 import { PsButton } from "./PsButton";
 
 /** Set once the "your controller's home button goes to Windows" tip was closed. */

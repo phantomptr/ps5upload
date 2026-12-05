@@ -8695,6 +8695,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
 "join_check_unknown": "Kontroler ini tidak ada di daftar kami, jadi tombolnya bisa tertukar. Mengaturnya hanya butuh beberapa detik.",
 "join_check_unknown_short": "Tidak ada di daftar kami: tombol bisa tertukar.",
 "join_check_try": "Tekan tombol dan gerakkan stik: yang kamu tekan akan menyala.",
+"join_keys_hint": "Disimpan di perangkat ini. Esc dan ` tidak bisa diatur: Esc memunculkan lagi tombol halaman dan ` untuk tekan-untuk-bicara.",
 "join_check_map": "Atur tombol",
 "join_check_redo": "Ulangi",
 "join_check_saved": "Disimpan untuk kontroler ini di perangkat ini. Coba di bawah.",
