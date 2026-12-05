@@ -71,8 +71,14 @@ of a release but the largest is what "Remove extra copies" offers.
 
 ## Limits and what cannot be read
 
-- PS5 page: at most 20000 entries looked at, 5000 in one folder, 5000 items (or a 4 MiB result), 10 minutes. Hitting a
-  limit keeps what was found, marks the result incomplete and says so in the helper's log.
+- PS5 page: at most 20000 entries looked at in each root of a share (100000 in each of the console's
+  own drives), 5000 in one folder, 5000 items (or a 4 MiB result), 10 minutes. Hitting a limit keeps
+  what was found, marks the result incomplete and says so in the helper's log.
+- PS5 page: each folder at the top of a root gets its own share of the root's entries (an even part
+  of what is left; what one does not use goes to the next), so one huge folder (an emulator's or a
+  mod tool's files) never uses the whole root. A folder that uses its share without a game found in
+  it is passed over, said in the log, and does not mark the result incomplete; one that held a game
+  does (#1096).
 - A folder that cannot be listed is passed over (PS5 page: logged; app: what the last scan found
   there is kept). If the share itself goes away (dropped, timed out, signed out), the PS5 page
   abandons the scan and keeps the last result.
@@ -88,6 +94,8 @@ of a release but the largest is what "Remove extra copies" offers.
 - **Split packages** (`game_0.pkg`, `game_1.pkg`, …): the app joins them into one item; the PS5 page
   lists the first part only.
 - **The root itself** as a folder dump: the PS5 page lists it; the app looks only below the root.
+- **Save data.** A folder whose `sce_sys/param.sfo` says `CATEGORY` `sd` (a save tool's export) is
+  no game on the PS5 page: not listed and not walked into (#1096). The app does not check this yet.
 
 ## The shared cases
 

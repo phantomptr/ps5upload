@@ -48,12 +48,19 @@ typedef struct {
     unsigned pkg_bad;  /* .pkg files left out: they did not open, or their header did not read */
     unsigned dir_bad;  /* folders passed over: they could not be listed (no access, gone, a bad name) */
     unsigned odd;      /* entries neither a file nor a folder (a link the server would not resolve) */
+    unsigned saves;    /* folders passed over for holding save data (param.sfo CATEGORY "sd") */
     time_t deadline;
     uint64_t icon_bytes;
     uint64_t addon_icon_bytes; /* the part of icon_bytes add-on packages took (LIB_ICON_ADDON_SHARE) */
     unsigned icon_skipped;     /* covers not kept: over the budget or too big */
     unsigned root_base;        /* `entries` when the current root's walk began */
     int root_full;             /* the current root used its own entries_max; the next root still runs */
+    /* #1096: each folder at the top of a root walks on its own share of the root's entries (walk_top) */
+    int top;                   /* the walk is inside such a folder */
+    unsigned top_base;         /* `entries` when that folder's walk began */
+    unsigned top_share;        /* the entries it may use */
+    int top_full;              /* it used its share with more left to read */
+    int top_cut;               /* a folder inside it was over LIB_DIR_ENTRIES_MAX */
     const char *partial;       /* a root or one folder was not read whole; the walk went on */
     const char *stopped; /* why the walk ended early, or NULL */
     int fail;            /* a negative xerr_t: the walk was abandoned (the source went away), no result */
@@ -195,18 +202,24 @@ static uint64_t archive_size(const lent_t *v, size_t n, size_t at) {
 /* The most one item adds to the result: its path and name, escaped, and its other fields. */
 #define LIB_ITEM_ROOM (16u * 1024u)
 
-static int over(scan_t *s) {
-    if (s->stopped || s->fail || s->root_full) return 1;
+/* 1 when the whole walk ends now: a limit of the scan (time, items, the result's size), a cancel or
+ * a lost source. The entries budgets end only part of it (over). */
+static int stop_now(scan_t *s) {
+    if (s->stopped || s->fail) return 1;
     if (s->pr->cancel) return 1;
     if (time(NULL) > s->deadline) s->stopped = "time";
-    /* #1096: entries are counted per root, so a busy /data never leaves the PS5's other drives
-     * unscanned; a root that runs out is left part read and the next root still runs */
-    else if (s->entries - s->root_base >= s->lim.entries_max) return s->root_full = 1;
     else if (s->nitems >= s->lim.items_max) s->stopped = "items";
     /* #1096: a full result failed the whole scan (nothing written); it ends the walk instead, with
      * room left for one more item of the longest kind */
     else if (s->items.len + LIB_ITEM_ROOM > LIB_RESULT_MAX) s->stopped = "items";
     return s->stopped != NULL;
+}
+
+/* stop_now, or the current root or top folder used its entries with more left to read (read_dir
+ * says so: #1096, entries are counted per root, so a busy /data never leaves the PS5's other drives
+ * unscanned, and per top folder, so one huge folder never leaves the rest of its root unscanned). */
+static int over(scan_t *s) {
+    return stop_now(s) || s->root_full || s->top_full;
 }
 
 /* ---- reading ---- */
@@ -639,7 +652,15 @@ static void add_image(scan_t *s, const char *path, const char *name, uint64_t si
     free(p);
 }
 
-/* `path` is a folder dump when it holds sce_sys/param.json or param.sfo: listed, 1. 0 when not.
+/* 1 when the param file says save data: PARAM.SFO CATEGORY "sd" (a save, and a save tool's export
+ * of one, keeps sce_sys/param.sfo and icon0.png like a PS4 dump). */
+static int is_save_data(const pkg_info_t *p) {
+    return (p->category[0] == 's' || p->category[0] == 'S') && (p->category[1] == 'd' || p->category[1] == 'D') &&
+           !p->category[2];
+}
+
+/* `path` is a folder dump when it holds sce_sys/param.json or param.sfo: listed, 1. 0 when not;
+ * 2 when its param file says save data (#1096: not a game, not listed, not walked into).
  * `backport`: it also holds a fakelib/ folder (a backported copy). */
 static int try_dump(scan_t *s, const char *path, int backport) {
     char *f = malloc(SMBP_PATH_MAX), *meta_path = malloc(SMBP_PATH_MAX);
@@ -661,6 +682,11 @@ static int try_dump(scan_t *s, const char *path, int backport) {
     pkg_info_from_meta(meta, n, is_json, p);
     free(meta);
     meta = NULL;
+    if (is_save_data(p)) {
+        if (s->saves++ < 20) smbd_log("library: %s: save data, not a game; not listed", path);
+        found = 2;
+        goto out;
+    }
     /* #1096: a dump whose param file named no title id (an extractor's "app/CUSA16746") still is
      * that game by its folder's name, as an image is by its file name: without it, it was a card
      * of its own beside the same game's packages instead of one game with them. */
@@ -713,13 +739,24 @@ static int read_dir(scan_t *s, const char *path, lent_t **out, size_t *count) {
         if (rc == XE_BAD_NAME) continue; /* a name too long to hold is no game folder the scan can use */
         if (n >= LIB_DIR_ENTRIES_MAX) {
             /* One folder holds more than a scan reads: the result is partial, and says so. The
-             * walk goes on (#1096: a folder of tens of thousands of files ended the whole scan). */
-            if (!s->partial) s->partial = "entries";
+             * walk goes on (#1096: a folder of tens of thousands of files ended the whole scan).
+             * Inside a top folder, that folder's walk decides (walk_top: no game in it, no gap). */
+            if (s->top) s->top_cut = 1;
+            else if (!s->partial) s->partial = "entries";
             smbd_log("library: %s: over %u entries; the rest of this folder is not looked into", path,
                      (unsigned)LIB_DIR_ENTRIES_MAX);
             break;
         }
-        if (s->entries - s->root_base >= s->lim.entries_max || s->pr->cancel) break;
+        /* an entry past a budget: what is left of this folder is not read, and the walk says so */
+        if (s->top && s->entries - s->top_base >= s->top_share) {
+            s->top_full = 1;
+            break;
+        }
+        if (s->entries - s->root_base >= s->lim.entries_max) {
+            s->root_full = 1;
+            break;
+        }
+        if (s->pr->cancel) break;
         s->entries++;
         s->pr->files_done = s->entries;
         if (n == cap) {
@@ -753,11 +790,55 @@ static int read_dir(scan_t *s, const char *path, lent_t **out, size_t *count) {
     return 0;
 }
 
+/* 1 when the walk goes into folder `e` (its path `full`) of a folder `depth` down. */
+static int walked_into(const scan_t *s, const lent_t *e, const char *full, unsigned depth) {
+    if (e->kind != XK_DIR || e->name[0] == '.' || skip_folder(e->name) || strcmp(e->name, "sce_sys") == 0) return 0;
+    if (s->skip && strcmp(full, s->skip) == 0) return 0;
+    return depth + 1 <= s->lim.depth_max;
+}
+
+static void walk(scan_t *s, const char *path, unsigned depth);
+
+/* #1096: a folder at the top of a root (`left` of them still to walk, this one too) walks on its
+ * own share of what the root has left: an even part, and what an earlier folder did not use goes
+ * to the later ones. A console's /data held emulator and add-on folders of tens of thousands of
+ * files, which used the whole root and left "some games may be missing" on every scan. A folder
+ * that runs out of its share having held no game (no package, dump, image or archive) is passed
+ * over with a line in the log, and the result stays complete; one that held a game is part read,
+ * the result "entries", as before. */
+static void walk_top(scan_t *s, const char *path, unsigned left) {
+    unsigned used = s->entries - s->root_base, items = s->nitems;
+    unsigned room = s->lim.entries_max > used ? s->lim.entries_max - used : 0;
+    unsigned share = room / (left ? left : 1);
+    if (!share) {
+        s->root_full = 1; /* nothing left for it: the root is part read */
+        return;
+    }
+    s->top = 1;
+    s->top_base = s->entries;
+    s->top_share = share;
+    s->top_full = s->top_cut = 0;
+    walk(s, path, 1);
+    s->top = 0;
+    if ((s->top_full || s->top_cut) && !s->fail && !s->pr->cancel) {
+        if (s->nitems > items) {
+            if (!s->partial) s->partial = "entries";
+            smbd_log("library: %s: stopped at its limit (entries): %u entries; the rest of it not looked into", path,
+                     s->entries - s->top_base);
+        } else {
+            smbd_log("library: %s: no games in its first %u entries; the rest of it passed over", path,
+                     s->entries - s->top_base);
+        }
+    }
+    s->top_full = s->top_cut = 0;
+}
+
 static void walk(scan_t *s, const char *path, unsigned depth) {
     lent_t *v = NULL;
     size_t n = 0, i;
     char *full;
-    int rc;
+    unsigned left = 0;
+    int rc, dump = 0;
     if (over(s)) return;
     snprintf(s->pr->current, sizeof s->pr->current, "%s", path);
     rc = read_dir(s, path, &v, &n);
@@ -780,45 +861,53 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         size_t j;
         int fakelib = 0;
         for (j = 0; j < n && !fakelib; j++) fakelib = v[j].kind == XK_DIR && strcmp(v[j].name, "fakelib") == 0;
-        if (!try_dump(s, path, fakelib)) i = n;
+        dump = try_dump(s, path, fakelib);
+    }
+    if (dump == 2) {
+        /* save data (#1096): its folders are the save's too, nothing in it is listed */
+        free_ents(v, n);
+        return;
     }
     full = malloc(SMBP_PATH_MAX);
-    if (i < n) {
-        /* A dump's own folders are its game data and are not walked, but a package or an image
-         * kept beside its sce_sys/ is listed (#1001): a backport folder holds the files laid over
-         * the game (sce_sys/, fakelib/) and, often, the backported update package next to them. */
-        for (i = 0; full && i < n && !over(s); i++) {
-            const lent_t *e = &v[i];
-            if (e->kind != XK_FILE || e->name[0] == '.') continue;
-            if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
+    /* The files first: they are listed already, and a folder before them that used the rest of a
+     * budget would leave them out (#1096). A dump's own folders are its game data and are not
+     * walked, but a package or an image kept beside its sce_sys/ is listed (#1001): a backport
+     * folder holds the files laid over the game (sce_sys/, fakelib/) and, often, the backported
+     * update package next to them. */
+    for (i = 0; full && i < n && !stop_now(s); i++) {
+        const lent_t *e = &v[i];
+        if (e->name[0] == '.' || e->kind == XK_DIR) continue; /* hidden, and macOS "._x" metadata */
+        if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
+        if (e->kind == XK_FILE) {
             if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
             else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
             else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
+        } else if (!dump && s->odd++ < 20) {
+            /* a link the server reports as one instead of resolving it: not followed */
+            smbd_log("library: %s: not looked into (a link or special file)", full);
         }
+    }
+    if (dump) {
         free(full);
         free_ents(v, n);
         return;
     }
+    if (depth == 0)
+        for (i = 0; full && i < n; i++)
+            if (smbp_join(path, v[i].name, full, SMBP_PATH_MAX) == 0 && walked_into(s, &v[i], full, depth)) left++;
     for (i = 0; full && i < n && !over(s); i++) {
         const lent_t *e = &v[i];
-        if (e->name[0] == '.') continue; /* hidden, and macOS "._x" metadata */
+        if (e->kind != XK_DIR || e->name[0] == '.') continue;
         if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
-        if (e->kind == XK_DIR) {
-            if (skip_folder(e->name) || strcmp(e->name, "sce_sys") == 0) continue;
-            if (s->skip && strcmp(full, s->skip) == 0) continue;
-            if (depth + 1 > s->lim.depth_max) {
-                if (!s->deep++) smbd_log("library: %s: too deep, not looked into (and any other this deep)", full);
-                continue;
-            }
-            walk(s, full, depth + 1);
-        } else if (e->kind == XK_FILE) {
-            if (ends_with_ci(e->name, ".pkg")) add_pkg(s, full, e->name, e->size);
-            else if (is_image(e->name)) add_image(s, full, e->name, e->size, e->mtime);
-            else if (smbd_lib_is_archive(e->name)) add_archive(s, full, e->name, archive_size(v, n, i));
-        } else if (s->odd++ < 20) {
-            /* a link the server reports as one instead of resolving it: not followed */
-            smbd_log("library: %s: not looked into (a link or special file)", full);
+        if (!walked_into(s, e, full, depth)) {
+            /* passed over for its depth alone: said once */
+            if (!skip_folder(e->name) && strcmp(e->name, "sce_sys") != 0 && !(s->skip && strcmp(full, s->skip) == 0) &&
+                !s->deep++)
+                smbd_log("library: %s: too deep, not looked into (and any other this deep)", full);
+            continue;
         }
+        if (depth == 0) walk_top(s, full, left--);
+        else walk(s, full, depth + 1);
     }
     free(full);
     free_ents(v, n);
@@ -916,6 +1005,7 @@ int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_
     if (s->deep && !s->stopped) s->stopped = "depth";
     if (s->deep || s->pkg_bad)
         smbd_log("library: %s: %u folders too deep, %u packages not read", source, s->deep, s->pkg_bad);
+    if (s->saves) smbd_log("library: %s: %u save data folders passed over", source, s->saves);
     /* #1096: a walk ended by a limit said nothing, so the games after it were just missing */
     if (s->stopped && strcmp(s->stopped, "depth") != 0)
         smbd_log("library: %s: stopped at its limit (%s): %u items, %u entries; later folders not looked into", source,
