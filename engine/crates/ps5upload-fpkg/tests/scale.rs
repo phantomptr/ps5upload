@@ -674,9 +674,7 @@ fn inspect_reports_the_source_before_a_build() {
 fn in_image(
     mut files: Vec<ps5upload_fpkg::source::SourceFile>,
 ) -> Vec<ps5upload_fpkg::source::SourceFile> {
-    files.retain(|f| {
-        !(f.size > 0 && ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
-    });
+    files.retain(|f| !(f.size > 0 && ps5upload_fpkg::cnt_write::container_only(&f.path)));
     // The build adds the content version as Publishing Tools does.
     files.push(ps5upload_fpkg::source::SourceFile {
         path: "sce_sys/pfs-version.dat".to_string(),

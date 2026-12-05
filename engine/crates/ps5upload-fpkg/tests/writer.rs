@@ -136,7 +136,7 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
 
     // The plan's geometry is what the package carries — less the icons, which the container
     // carries instead of the image.
-    let only_in_container = |path: &str| ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&path);
+    let only_in_container = |path: &str| ps5upload_fpkg::cnt_write::container_only(path);
     let (mut files, empty_dirs) = source::scan_tree(source_dir.path()).unwrap();
     files.retain(|f| !only_in_container(&f.path));
     // Plus the content version the build adds as Publishing Tools does.
@@ -808,7 +808,7 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let meta_base = plan::build_with(
         &files
             .into_iter()
-            .filter(|f| !ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
+            .filter(|f| !ps5upload_fpkg::cnt_write::container_only(&f.path))
             .collect::<Vec<_>>(),
         true,
     )
@@ -817,9 +817,7 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let walked = inner::read(&mount, meta_base).unwrap();
     assert!(walked.flt_ok);
     for (path, data) in &expected {
-        if ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&path.as_str())
-            || path == "sce_sys/param.json"
-        {
+        if ps5upload_fpkg::cnt_write::container_only(path) || path == "sce_sys/param.json" {
             continue;
         }
         let f = walked

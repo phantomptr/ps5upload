@@ -647,10 +647,9 @@ fn build_mode(
         }
     }
     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
-    let mut carried: std::collections::HashSet<&str> = cnt_write::PRESENTATION
-        .iter()
+    let mut carried: std::collections::HashSet<&str> = cnt_write::presentation()
         .filter(|(id, _, _)| extras.iter().any(|e| e.id == *id))
-        .map(|(_, path, _)| *path)
+        .map(|(_, path, _)| path)
         .collect();
     if !icon_png.is_empty() {
         carried.insert("sce_sys/icon0.png");
@@ -658,9 +657,7 @@ fn build_mode(
     if !icon_dds.is_empty() {
         carried.insert("sce_sys/icon0.dds");
     }
-    files.retain(|f| {
-        !(cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()) && carried.contains(f.path.as_str()))
-    });
+    files.retain(|f| !(cnt_write::container_only(&f.path) && carried.contains(f.path.as_str())));
     let time = request.time.unwrap_or_else(now);
     // A libSceAmpr title looks its files up through `ampr_emu.index` at the image root (see
     // `ampr_index`), and `ampr_emu` trusts its sizes. It is always generated from exactly the

@@ -392,7 +392,7 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
     let in_image: Vec<source::SourceFile> = tree
         .files()
         .iter()
-        .filter(|f| !cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
+        .filter(|f| !cnt_write::container_only(&f.path))
         .cloned()
         .chain(held.iter().cloned())
         .collect();
@@ -418,7 +418,7 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
     recovered.sort();
     let mut wanted: Vec<(String, u64)> = expected
         .iter()
-        .filter(|(p, _)| !cnt_write::CONTAINER_ONLY.contains(&p.as_str()))
+        .filter(|(p, _)| !cnt_write::container_only(p))
         .cloned()
         .collect();
     wanted.push(("sce_sys/keystone".to_string(), 96));
