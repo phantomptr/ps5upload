@@ -126,6 +126,10 @@ fn search_opts(local: SocketAddr, ssdp: SocketAddr) -> SearchOptions {
     opts.broadcast_address = ssdp;
     opts.timeout = Some(BUDGET);
     opts.single_search_timeout = Some(BUDGET);
+    // igd-next trusts no router address on loopback; the self-tests' fake router lives there.
+    #[cfg(test)]
+    opts.allowed_gateway_ips
+        .push(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     opts
 }
 
