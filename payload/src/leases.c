@@ -758,6 +758,22 @@ int leases_check_quick(const lease_req_t *keys, int n) {
     return v;
 }
 
+int leases_drop_job(const char *job) {
+    int i, n = 0;
+    if (!job || !job[0]) return 0;
+    pthread_mutex_lock(&g_mu);
+    for (i = 0; i < LEASES_MAX; i++) {
+        entry_t *e = &g_e[i];
+        if (!e->used || !e->implicit || strcmp(e->owner.job, job) != 0) continue;
+        drop(e, "lease.released");
+        n++;
+    }
+    if (n) pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
+    flush_events();
+    return n;
+}
+
 int leases_fence_ok(uint64_t id) {
     gather_t g;
     int i, held = 0;

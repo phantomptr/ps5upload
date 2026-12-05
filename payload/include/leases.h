@@ -263,6 +263,11 @@ int leases_check_quick(const lease_req_t *keys, int n);
  * (synced into the table by the second delete's check) refused the second upload. */
 int leases_note_live(uint64_t age_ms, uint64_t grace_ms, int running, int finished);
 
+/* Drops the implicit leases of job `job` (hex id) at once (#1101): a job that has finished must not
+ * hold its folder until the next refresh, since the quick check an upload makes when it opens reads
+ * the table as it is. Takes only the table's own lock, so any thread may call it. How many went. */
+int leases_drop_job(const char *job);
+
 /* 1 when lease `id` is still held (fencing), else 0. */
 int leases_fence_ok(uint64_t id);
 

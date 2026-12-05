@@ -74,6 +74,11 @@ int fsj_path_is_root(const char *path);
 /* Registers AVA1_JOB_OP_DELETE, _CHMOD_R, _HASH, _CRC32, _FFPFSC_UNPACK and _TREE_SIZE with ava1_op.c. */
 void fsj_register_ops(void);
 
+/* Called when a delete operation ends, with the "path" its request named (as sent): the lease
+ * runtime drops that delete's hold on the folder at once (#1101). NULL: nothing is called. */
+typedef void (*fsj_delete_done_fn)(const char *path);
+void fsj_set_delete_done(fsj_delete_done_fn fn);
+
 /* The request-body helpers the operations use (the legacy JSON bodies, read as C text):
  * the string at top-level key `key`, unescaped (1 found, 0 absent, too long or malformed: `out`
  * is then "", never a part of the value), and the

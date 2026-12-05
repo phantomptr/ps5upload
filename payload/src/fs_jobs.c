@@ -742,7 +742,7 @@ static void fail_message(const fail_t *f, const char *token, const char *unit) {
  * a path on another device than its parent, or a device that cannot be told (fail closed). The
  * tree is counted first so progress has a total, then removed; the walk never enters a nested
  * mount and a partial failure names its first path and how many entries are left. */
-static int op_delete(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
+static int op_delete_run(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
     char path[1024], parent[1024];
     uint64_t bytes = 0, files = 0;
     struct stat st;
@@ -1121,6 +1121,20 @@ static int op_crc32(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) 
     len = snprintf(resp, sizeof resp, "{\"crc32\":%u,\"size\":%llu}", crc ^ 0xffffffffu, (unsigned long long)total);
     (void)ava1_op_set_result(c, resp, (size_t)len);
     return AVA1_STATUS_OK;
+}
+
+static fsj_delete_done_fn g_delete_done;
+void fsj_set_delete_done(fsj_delete_done_fn fn) { __atomic_store_n(&g_delete_done, fn, __ATOMIC_RELEASE); }
+
+/* The delete, then its hold on the folder goes (#1101): a save copy deletes a part and at once
+ * uploads the new one into the same folder, and that upload's check must not meet this delete. */
+static int op_delete(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
+    char path[1024];
+    fsj_delete_done_fn done;
+    int rc = op_delete_run(arg, c, args, n);
+    done = __atomic_load_n(&g_delete_done, __ATOMIC_ACQUIRE);
+    if (done && fsj_json_str((const char *)args, "path", path, sizeof path) && path[0]) done(path);
+    return rc;
 }
 
 void fsj_register_ops(void) {
