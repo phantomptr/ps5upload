@@ -109,17 +109,20 @@ fn pow_mod(base: &Limbs, exp: u64, n: &Limbs) -> Limbs {
 /// The block is `00 02 <nonzero padding> 00 || message` — the *encryption* padding (EME-PKCS1-v1_5),
 /// which is what these fields are: a console decrypts them with the private half. The signature
 /// padding (`00 01 FF..FF 00`) makes a strict decryptor reject the block outright, which is how
-/// the console answered our earlier packages. The padding bytes are fixed rather than random so
-/// that an identically built package is byte-identical.
+/// the console answered our earlier packages. The padding is deterministic, so that an
+/// identically built package is byte-identical: the one Publishing Tools 2.79 and
+/// LibProsperoPkg derive, as the PS4 writer already does (see
+/// [`crate::ps4_pkg_write::mt_padding`]). Both It Takes Two's and Uncharted's container
+/// signatures, as Publishing Tools 2.79 wrote them, decrypt to exactly this padding, and a
+/// verifier that re-derives it (an independent fPKG verifier) accepts the signature.
 pub fn pkcs1_encrypt(modulus_be: &[u8], message: &[u8]) -> Vec<u8> {
     let k = modulus_be.len();
     assert!(k >= 11, "modulus too small");
     assert!(message.len() + 11 <= k, "message too long for the modulus");
     let mut block = vec![0u8; k];
     block[1] = 0x02;
-    for b in block.iter_mut().take(k - message.len() - 1).skip(2) {
-        *b = 0xFF;
-    }
+    let pad = crate::ps4_pkg_write::mt_padding(modulus_be, message, k - message.len() - 3);
+    block[2..2 + pad.len()].copy_from_slice(&pad);
     block[k - message.len()..].copy_from_slice(message);
     let n = from_be(modulus_be);
     let c = pow_mod(&from_be(&block), E, &n);
@@ -135,18 +138,19 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Vectors computed with Python's `pow(m, 65537, n)` over the same modulus, so the
-    /// limb arithmetic is checked against an independent implementation.
+    /// Vectors computed with Python's `pow(m, 65537, n)` over the same modulus, the padding by
+    /// a Python port of the rule checked against Publishing Tools 2.79's two packages, so the
+    /// limb arithmetic and the padding are each checked against an independent implementation.
     #[test]
     fn pkcs1_encrypt_matches_reference_vectors() {
         let digest: Vec<u8> = (0..32).collect();
         assert_eq!(
             hex(&pkcs1_encrypt(&keys::METADATA_MODULUS, &digest)),
-            "43c644ee5d4d2989aa602457e2a368486f1f90c659d7505b8d14dd9a81fdd4c2ff6a84691562e067960a1f00ec05d985b4e786cf6b8045021ce2624daba3cbb51f0d16279a6a7f942c2b4a75cfbf1975c44f1c615b3f32f643f2c38ba96ce5eaeba8aa4bd383bb0f5828e930c96ea0a7117d52df69256157b393f84f48a51c6b4613d603be6faa6da93abb17776d0df8cc845db02bf0c1343c6a29b292ed086b7bc10076c1055b52df14adc52c647184db41e0117a52a330f56db832a7073a0089d64016a0d436bae711b4ef7ded932b1237238ce5fc742bf7cacccdcecc6472b6b2bd005ef20622db9b68ad56676c559afd3975f32272c24684f5b08774dcaef7a371033495f864755af0b6320d23c56fbc239c5198687beee22602b2a68c7e8ad25bced42eeeb486936dc7a8521f9e45284d96db7f04c51c498ba01095900bdbee9bb07bf5b56e7e07cae48feb38cc9c2d5cd9319d5d38e0ce4837bb6ef781857a9e152ef32b4f1cc2e2654bb26ac14731fbbcfc8a1cd2696491e3100179a2"
+            "a5ddfa4760932af906ca4a6a00998c2747c6a1932d5799d7b8783c5aca800fc1fe23ad775796a138b2324a57689f1bd17a00339e641faffa22dce2e922d602caa67e57f23b2fb4c4c2f3ceb005131f3e159da55a20d012d8006bb08c765eeca279ed77dd459291fc271aebb729a1c0cdd73fa30a1ecde3f18d02a992e405bcbcf423ce260651db7a682da79b8338ca3b8ca127f420c5455286a441573cbcce9f9f8369f9d2193609e6149e2e2a000db7acfb086c443ec128a794fb3070ae479a656d52001c98b81bf943ec826d446846a561c90db1c46b91f92b8bc6e2b943c65b27ec7ffa5e9d792371eafb9a0c85627f8709db78193ff23055f7a44c1d1c527a99ec70f07eba9de49c2484f7750c553d6fac99ae3f2ce814ff79fd873d9346148af1f8fa82c17e6f0d93cc39eaf122a5d5fc787ba4c6053184c74b9b68b9540bfe690737d8e63c6a683433c29641ead0206f9d9492a29d979315053478bcb57f44bd4203e1e1f773a649a82927c584b155a992d4516cc54dadc06da45a0cbb"
         );
         assert_eq!(
             hex(&pkcs1_encrypt(&keys::METADATA_MODULUS, b"0123456789abcdef")),
-            "2b32ea134a812ae8c5e0445dff3c594c900b755c73263032df80443aee91dee4178176a69c08eece658a4c2e61bbd4f95ff58268b4b4618cff7cb5c78d2545cdfbddea66687a137e54f5fd466d89fbb91dea1aaa7683540bb7f4e7a55454ea2746dfbbcf055c07897f01838951baa432f36bb2ebb68120e6c93df86090dc74eb0597acfd4c6a45ca71f828ef4b4fd346de0c8c093350f3891cb893938733f083ad6f23e29d5761f02f9afca4d5a59a4bc202b23a64d197ad6397105bd48fb260d34f69e15e5a8c1633dd8198e5571f78d2f57918484f3370e2fd12d0cb0509f9385fe22427e11c87e5333d9c7935445e486a21aa5ce9583aa307dc37c9a34fccaa6dbf9c95da0fe62b268c4e4667c2befb090c18ef205bc4e78a074faa3ad1bce281ffe1ef21b653f73947994a9bc16658a2c12917ec74029c8b58770be29973eaf81e04a936fd7cf7a382e2ff31d28f931dfda6ed45a0cf703e22f10dedd951cbb343eee7bef70492ea5a1439236081ff33a0666fd1f09578417de86b33d9c9"
+            "a5ceef8e327d63fca351dd060ce04c53f059f7a47e38c33ee8aeec49ec2a370e14dbc37cd56abcb8a39827cb9f02d66254bf91f6fb2e68be20a53bcffd19458c32ea7a3af0f376fd5ad8c1abf17815ba1cba631182a2b7eb3c95902a4a32c7dedc6c2638b043161807f28f850bf81874639da622d2042841175e66f9d55a0066b157b665f1faa06c0735046ba9ff979b9064f5f26af23b913091f3c4f5cc589619f8dbccf04f3f5525fe659ce1387a8d63dec2d5006c209c2414810c76d3648f5cbabc371c825c478b1970bdb42b38b889c579ca74557936d24ce2d824b983dab06f93e70982ea75b1c86a10eb185dab671de5eabd9a3919b953ca0ceb15350398ea30f9723b320a81c8686ed8df05e4fbb28bf98fc25f58c8c0dccb86eb5e8f0f3f807991f00ce8813978172f893d1679c88297f918c6712ee27f5035a7f7a4ea64d75017ddb276b9bc08f83966ad8aac24cd9835925c27e6d6830f8643b56be89ae81da0cd5d7b68771a8cdb43d2d5e9c905753714e7d75b21a740aa744373"
         );
     }
 
