@@ -10800,6 +10800,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "profile.np.list_check": "Spielen einrichten prüft dann von selbst, ob die PS5 das Konto als angemeldet zeigt, und sagt, was sonst zu tun ist.",
 "profile.np.getting": "np-fake-signin wird von der Projektseite geholt…",
 "profile.np.fetch_old": "Das neueste np-fake-signin auf der Projektseite ist {version}, die PS5 braucht {min} oder neuer. Nimm „Stattdessen eine Datei nutzen…“ mit einem neueren PS5-Build.",
+"profile.np.fetch_browser_only": "Die Projektseite von np-fake-signin lässt den Download gerade nur in einem Webbrowser zu. Öffne {page} in einem Browser, lade {file} ({min} oder neuer) aus den Releases herunter, tippe dann auf „Stattdessen eine Datei nutzen…“ und wähle diese Datei.",
 "profile.np.fetch_failed": "np-fake-signin konnte nicht von der Projektseite geholt werden ({error}). Prüfe die Internetverbindung dieses Computers und versuche es erneut. Oder lade den PS5-Build selbst von der Projektseite und drücke „Stattdessen eine Datei nutzen…“ (Desktop-App).",
 "profile.np.confirm_build": "Sendet np-fake-signin {version} (PS5-Build, SHA-256 {sha}…) von der Projektseite.",
 "profile.np.stale": "Die Projektseite war gerade nicht erreichbar, daher wird die Kopie gesendet, die schon auf diesem Computer liegt.",

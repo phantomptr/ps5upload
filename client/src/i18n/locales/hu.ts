@@ -11078,6 +11078,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "profile.np.list_check": "A Játék › Beállítás ezután magától ellenőrzi, hogy a PS5 bejelentkezettként mutatja-e a fiókot, és ha nem, megmondja, mit kell javítani.",
 "profile.np.getting": "Az np-fake-signin letöltése a projekt oldaláról…",
 "profile.np.fetch_old": "A projekt oldalán a legújabb np-fake-signin a(z) {version}, a PS5-nek pedig {min} vagy újabb kell. Használd a „Fájl használata helyette…” lehetőséget egy újabb PS5-ös builddel.",
+"profile.np.fetch_browser_only": "Az np-fake-signin projektoldala jelenleg csak webböngészőből engedi a letöltést. Nyissa meg a(z) {page} oldalt böngészőben, töltse le a(z) {file} fájlt ({min} vagy újabb) a kiadások közül, majd nyomja meg a Fájl használata helyette… gombot, és válassza ki azt a fájlt.",
 "profile.np.fetch_failed": "Nem sikerült letölteni az np-fake-signint a projekt oldaláról ({error}). Ellenőrizd a számítógép internetkapcsolatát, és próbáld újra. Vagy töltsd le magad a PS5-ös buildet a projekt oldaláról, és nyomd meg a „Fájl használata helyette…” gombot (asztali alkalmazás).",
 "profile.np.confirm_build": "Az np-fake-signin {version} verzióját küldi (PS5-ös build, SHA-256 {sha}…), a projekt oldaláról.",
 "profile.np.stale": "A projekt oldala most nem volt elérhető, ezért a számítógépen már meglévő másolat megy el.",

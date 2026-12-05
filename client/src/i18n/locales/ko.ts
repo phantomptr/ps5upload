@@ -10803,6 +10803,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "profile.np.list_check": "그러면 플레이 설정이 PS5에 계정이 로그인된 것으로 표시되는지 스스로 확인하고, 아니라면 무엇을 고쳐야 하는지 알려 줍니다.",
 "profile.np.getting": "프로젝트 페이지에서 np-fake-signin을 받는 중…",
 "profile.np.fetch_old": "프로젝트 페이지의 최신 np-fake-signin은 {version}이며, PS5에는 {min} 이상이 필요합니다. 더 새 PS5 빌드로 '대신 파일 사용…'을 쓰세요.",
+"profile.np.fetch_browser_only": "np-fake-signin 프로젝트 페이지는 지금 웹 브라우저에서만 내려받을 수 있습니다. 브라우저에서 {page}를 열어 릴리스에서 {file}({min} 이상)을 내려받은 뒤, '대신 파일 사용…'을 눌러 그 파일을 고르세요.",
 "profile.np.fetch_failed": "프로젝트 페이지에서 np-fake-signin을 받지 못했습니다({error}). 이 컴퓨터의 인터넷 연결을 확인하고 다시 시도하세요. 또는 프로젝트 페이지에서 PS5 빌드를 직접 내려받아 '대신 파일 사용…'을 누르세요(데스크톱 앱).",
 "profile.np.confirm_build": "프로젝트 페이지에서 받은 np-fake-signin {version}(PS5 빌드, SHA-256 {sha}…)을 보냅니다.",
 "profile.np.stale": "지금은 프로젝트 페이지에 연결할 수 없어, 이 컴퓨터에 이미 있는 사본을 보냅니다.",

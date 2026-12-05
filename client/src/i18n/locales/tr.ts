@@ -10793,6 +10793,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "profile.np.list_check": "Ardından Oyna'yı kur sayfası, PS5'in hesabı giriş yapmış gösterip göstermediğini kendisi kontrol eder; göstermiyorsa neyin düzeltileceğini söyler.",
 "profile.np.getting": "np-fake-signin proje sayfasından alınıyor…",
 "profile.np.fetch_old": "Proje sayfasındaki en yeni np-fake-signin {version}, PS5 ise {min} veya daha yenisini istiyor. Daha yeni bir PS5 derlemesiyle “Bunun yerine dosya kullan…” seçeneğini kullan.",
+"profile.np.fetch_browser_only": "np-fake-signin'in proje sayfası şu anda yalnızca bir web tarayıcısından indirmeye izin veriyor. {page} adresini bir tarayıcıda açın, sürümlerden {file} ({min} veya daha yeni) dosyasını indirin, sonra Bunun yerine dosya kullan… düğmesine basıp o dosyayı seçin.",
 "profile.np.fetch_failed": "np-fake-signin proje sayfasından alınamadı ({error}). Bu bilgisayarın internet bağlantısını kontrol edip yeniden dene. Ya da PS5 derlemesini proje sayfasından kendin indir ve “Bunun yerine dosya kullan…” düğmesine bas (masaüstü uygulaması).",
 "profile.np.confirm_build": "Proje sayfasından np-fake-signin {version} gönderir (PS5 derlemesi, SHA-256 {sha}…).",
 "profile.np.stale": "Proje sayfasına şu an ulaşılamadı, bu yüzden bu bilgisayarda zaten olan kopya gönderiliyor.",

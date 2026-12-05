@@ -10740,6 +10740,7 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "profile.np.list_check": "Configurar Jugar comprueba entonces por sí solo que la PS5 muestra la cuenta como conectada y, si no, dice qué corregir.",
 "profile.np.getting": "Obteniendo np-fake-signin de la página del proyecto…",
 "profile.np.fetch_old": "El np-fake-signin más reciente en la página del proyecto es {version}, y la PS5 necesita {min} o posterior. Usa «Usar un archivo en su lugar…» con una versión para PS5 más nueva.",
+"profile.np.fetch_browser_only": "La página del proyecto de np-fake-signin solo permite descargarlo desde un navegador web por ahora. Abre {page} en un navegador, descarga {file} ({min} o posterior) desde sus versiones y luego pulsa Usar un archivo en su lugar… y elige ese archivo.",
 "profile.np.fetch_failed": "No se pudo obtener np-fake-signin de la página del proyecto ({error}). Comprueba la conexión a internet de este ordenador y vuelve a intentarlo. O descarga tú mismo la versión para PS5 de la página del proyecto y pulsa «Usar un archivo en su lugar…» (app de escritorio).",
 "profile.np.confirm_build": "Envía np-fake-signin {version} (versión para PS5, SHA-256 {sha}…), de la página del proyecto.",
 "profile.np.stale": "No se pudo acceder a la página del proyecto ahora mismo, así que se envía la copia que ya hay en este ordenador.",

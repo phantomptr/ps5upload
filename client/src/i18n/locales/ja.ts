@@ -10805,6 +10805,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "profile.np.list_check": "その後「プレイを設定」が、PS5 でアカウントがサインイン済みと表示されているかを自動で確認し、そうでなければ直すべき点を示します。",
 "profile.np.getting": "プロジェクトページから np-fake-signin を取得しています…",
 "profile.np.fetch_old": "プロジェクトページの最新の np-fake-signin は {version} ですが、PS5 には {min} 以降が必要です。より新しい PS5 版で「代わりにファイルを使う…」を使ってください。",
+"profile.np.fetch_browser_only": "np-fake-signin のプロジェクトページは現在、Web ブラウザーからのダウンロードしか受け付けていません。ブラウザーで {page} を開き、リリースから {file}（{min} 以降）をダウンロードしてから、「代わりにファイルを使う…」を押してそのファイルを選んでください。",
 "profile.np.fetch_failed": "プロジェクトページから np-fake-signin を取得できませんでした（{error}）。このコンピューターのインターネット接続を確認して、もう一度お試しください。または、プロジェクトページから PS5 版を自分でダウンロードし、「代わりにファイルを使う…」を押してください（デスクトップアプリ）。",
 "profile.np.confirm_build": "np-fake-signin {version}（PS5 版、SHA-256 {sha}…）をプロジェクトページから送信します。",
 "profile.np.stale": "今はプロジェクトページに接続できなかったため、このコンピューターにあるコピーを送信します。",

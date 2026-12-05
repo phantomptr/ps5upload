@@ -10757,6 +10757,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "profile.np.list_check": "之后“设置畅玩”会自动检查 PS5 是否显示该账户已登录，如果没有，会告诉你该改什么。",
 "profile.np.getting": "正在从项目页面获取 np-fake-signin…",
 "profile.np.fetch_old": "项目页面上最新的 np-fake-signin 是 {version}，而 PS5 需要 {min} 或更高版本。请用更新的 PS5 版本，点“改用文件…”。",
+"profile.np.fetch_browser_only": "np-fake-signin 的项目页面目前只允许用网页浏览器下载。请在浏览器中打开 {page}，从发布页下载 {file}（{min} 或更新版本），然后点“改用文件…”，选择这个文件。",
 "profile.np.fetch_failed": "无法从项目页面获取 np-fake-signin（{error}）。请检查这台电脑的网络连接后重试。或者自己从项目页面下载 PS5 版本，然后点“改用文件…”（桌面应用）。",
 "profile.np.confirm_build": "从项目页面发送 np-fake-signin {version}（PS5 版本，SHA-256 {sha}…）。",
 "profile.np.stale": "刚才无法访问项目页面，因此发送这台电脑上已有的副本。",

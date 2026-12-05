@@ -16,6 +16,7 @@ What's new in ps5upload, written for humans.
 - **A warning before sending two homebrew enablers at once.** Sending OnionHEN while etaHEN runs (or the other way round) now asks first: they should not run together, and the second may not start or the PS5 may stop responding.
 - **Faster installs through a USB network adapter (#986).** The PS5 now keeps 64 MB of the package ready instead of 32 MB while it installs through the relay, which measured faster on a 2.5G adapter.
 - **Minion on a phone: long badges stay inside the game card (#1096).** "Update available (… → …)" ran over the next card on narrow screens; it now wraps. Not checked on a phone yet.
+- **Getting np-fake-signin: a clear way through when its page blocks the app (#1112).** Its project page now lets only a web browser download the file, so the app's download fails. Instead of suggesting an internet problem, the app now says to download np-fake-signin-ps5.elf (1.4) in a browser and use **Use a file instead…**.
 
 ## 13.1.5
 

@@ -10751,6 +10751,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "profile.np.list_check": "之後「設定暢玩」會自動檢查 PS5 是否顯示該帳戶已登入，如果沒有，會告訴你該修正什麼。",
 "profile.np.getting": "正在從專案頁面取得 np-fake-signin…",
 "profile.np.fetch_old": "專案頁面上最新的 np-fake-signin 是 {version}，而 PS5 需要 {min} 或更新版本。請用更新的 PS5 版本，點「改用檔案…」。",
+"profile.np.fetch_browser_only": "np-fake-signin 的專案頁面目前只允許用網頁瀏覽器下載。請在瀏覽器中開啟 {page}，從發行頁下載 {file}（{min} 或更新版本），然後點「改用檔案…」，選擇這個檔案。",
 "profile.np.fetch_failed": "無法從專案頁面取得 np-fake-signin（{error}）。請檢查這台電腦的網路連線後再試一次。或者自行從專案頁面下載 PS5 版本，然後點「改用檔案…」（桌面版應用程式）。",
 "profile.np.confirm_build": "從專案頁面傳送 np-fake-signin {version}（PS5 版本，SHA-256 {sha}…）。",
 "profile.np.stale": "剛才無法連上專案頁面，因此傳送這台電腦上已有的副本。",
