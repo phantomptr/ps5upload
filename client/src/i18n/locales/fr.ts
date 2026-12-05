@@ -8702,6 +8702,7 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
 "join_check_unknown": "Cette manette n'est pas dans notre liste, ses boutons peuvent donc être inversés. La configurer ne prend que quelques secondes.",
 "join_check_unknown_short": "Pas dans notre liste : les boutons peuvent être inversés.",
 "join_check_try": "Appuyez sur des boutons et bougez les sticks : ce que vous pressez s'allume.",
+"join_keys_hint": "Enregistré sur cet appareil. Esc et ` ne peuvent pas être attribuées : Esc réaffiche les boutons de la page et ` sert à appuyer pour parler.",
 "join_check_map": "Configurer les boutons",
 "join_check_redo": "Refaire",
 "join_check_saved": "Enregistré pour cette manette sur cet appareil. Essayez-la ci-dessous.",

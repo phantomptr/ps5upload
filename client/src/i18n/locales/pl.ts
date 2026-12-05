@@ -8923,6 +8923,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
 "join_check_unknown": "Tego kontrolera nie ma na naszej liście, więc przyciski mogą być pomieszane. Konfiguracja zajmuje kilka sekund.",
 "join_check_unknown_short": "Nie ma go na liście: przyciski mogą być pomieszane.",
 "join_check_try": "Naciskaj przyciski i ruszaj gałkami: to, co naciśniesz, się podświetli.",
+"join_keys_hint": "Zapisywane na tym urządzeniu. Esc i ` nie da się przypisać: Esc przywraca przyciski strony, a ` to „Naciśnij i mów”.",
 "join_check_map": "Ustaw przyciski",
 "join_check_redo": "Powtórz",
 "join_check_saved": "Zapisano dla tego kontrolera na tym urządzeniu. Wypróbuj poniżej.",

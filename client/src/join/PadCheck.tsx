@@ -5,7 +5,7 @@
 // page's buttons; one the browser and the known controllers' table do not recognize is offered it.
 
 import { useEffect, useRef, useState } from "react";
-import { Gamepad2, X } from "lucide-react";
+import { ChevronDown, Gamepad2, Keyboard, X } from "lucide-react";
 
 import { gamepadsOf } from "../lib/nativePad";
 import { isWeak8BitDo, padName } from "../lib/padMappings";
@@ -23,8 +23,10 @@ import {
 } from "../lib/padProfiles";
 import { IDLE_PAD, PadButton, padFromGamepads, type PadState } from "../lib/remotePlayStream";
 import { EightBitDoHint } from "../screens/Play/PadHint";
+import { KeyRemap, type KeyRemapButton } from "../screens/Play/KeyRemap";
 import { useTr } from "../state/lang";
 import { setPadChecking } from "./session";
+import { guestKeyAllowed, guestKeymap, setGuestKeymap } from "./guestKeymap";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -219,7 +221,7 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
       data-testid="join-pad-check"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="w-[min(26rem,100%)] space-y-3 rounded-2xl border border-white/10 bg-neutral-900/95 p-4 text-sm text-white shadow-2xl">
+      <div className="max-h-full w-[min(26rem,100%)] space-y-3 overflow-y-auto rounded-2xl border border-white/10 bg-neutral-900/95 p-4 text-sm text-white shadow-2xl">
         <div className="flex items-center gap-2">
           <Gamepad2 size={16} className="text-white/70" />
           <p className="flex-1 font-semibold">{tr("join_check_title", undefined, "Check your controller")}</p>
@@ -358,7 +360,55 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
             )}
           </>
         )}
+        {!learning && <GuestKeys />}
       </div>
+    </div>
+  );
+}
+
+const acceptGuestKey = (e: KeyboardEvent) => guestKeyAllowed(e);
+
+const pageButton: KeyRemapButton = ({ label, onClick, primary, testId }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`rounded-full px-3 py-1 text-xs ${primary ? "bg-white/15 hover:bg-white/25" : "hover:bg-white/10"}`}
+    data-testid={testId}
+  >
+    {label}
+  </button>
+);
+
+/** The keyboard's keys for this guest, folded until asked for (the host's own list, KeyRemap). */
+function GuestKeys() {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  const [keymap, setKeymap] = useState(guestKeymap);
+  return (
+    <div className="border-t border-white/10 pt-3" data-testid="join-keys">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-lg py-1 text-start font-medium hover:bg-white/5"
+        data-testid="join-keys-open"
+      >
+        <Keyboard size={15} className="text-white/70" />
+        <span className="flex-1">{tr("rp_keys_title", undefined, "Keyboard controls")}</span>
+        <ChevronDown size={15} className={`text-white/60 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 text-xs">
+          <p className="text-white/60">
+            {tr(
+              "join_keys_hint",
+              undefined,
+              "Saved on this device. Esc and ` can't be set: Esc brings back the page's buttons and ` is push-to-talk.",
+            )}
+          </p>
+          <KeyRemap dark keymap={keymap} accepts={acceptGuestKey} button={pageButton} onChange={(k) => setKeymap(setGuestKeymap(k))} />
+        </div>
+      )}
     </div>
   );
 }

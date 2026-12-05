@@ -8640,6 +8640,7 @@ helper_copies_failed_body: "Sigue siendo el ayudante antiguo: {list}. La PS5 lo 
 "join_check_unknown": "Este mando no está en nuestra lista, así que sus botones pueden estar cambiados. Configurarlo lleva unos segundos.",
 "join_check_unknown_short": "No está en nuestra lista: los botones pueden estar cambiados.",
 "join_check_try": "Pulsa botones y mueve los sticks: lo que pulses se ilumina.",
+"join_keys_hint": "Se guarda en este dispositivo. Esc y ` no se pueden asignar: Esc vuelve a mostrar los botones de la página y ` es pulsar para hablar.",
 "join_check_map": "Configurar los botones",
 "join_check_redo": "Rehacer",
 "join_check_saved": "Guardado para este mando en este dispositivo. Pruébalo abajo.",

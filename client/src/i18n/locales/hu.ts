@@ -8978,6 +8978,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
 "join_check_unknown": "Ez a kontroller nincs a listánkon, így a gombjai összekeveredhetnek. A beállítás csak pár másodperc.",
 "join_check_unknown_short": "Nincs a listánkon: a gombok összekeveredhetnek.",
 "join_check_try": "Nyomj gombokat és mozgasd a karokat: amit megnyomsz, az felvillan.",
+"join_keys_hint": "Ezen az eszközön mentődik. Az Esc és a ` nem állítható be: az Esc visszahozza az oldal gombjait, a ` pedig a Nyomd és beszélj.",
 "join_check_map": "Gombok beállítása",
 "join_check_redo": "Újra",
 "join_check_saved": "Elmentve ehhez a kontrollerhez ezen az eszközön. Próbáld ki lent.",

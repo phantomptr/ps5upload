@@ -8688,6 +8688,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
 "join_check_unknown": "Tay cầm này không có trong danh sách của chúng tôi nên các nút có thể bị lẫn. Thiết lập chỉ mất vài giây.",
 "join_check_unknown_short": "Không có trong danh sách: các nút có thể bị lẫn.",
 "join_check_try": "Nhấn nút và di chuyển cần: nút bạn nhấn sẽ sáng lên.",
+"join_keys_hint": "Được lưu trên thiết bị này. Không thể đặt Esc và `: Esc hiện lại các nút của trang, còn ` dùng để nhấn để nói.",
 "join_check_map": "Thiết lập nút",
 "join_check_redo": "Làm lại",
 "join_check_saved": "Đã lưu cho tay cầm này trên thiết bị này. Thử ngay bên dưới.",
