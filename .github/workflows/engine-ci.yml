@@ -136,7 +136,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -330,7 +330,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-${{ matrix.part }}-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
 
@@ -564,7 +564,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-libs-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
 
@@ -854,7 +854,7 @@ jobs:
       # like the cargo caches above (a PR's own entries would be visible to that PR alone);
       # a PR reads main's. A cache sccache cannot reach is a miss, never a failed build.
       - name: Install sccache
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: sccache@0.18.0
 
@@ -1086,7 +1086,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1157,7 +1157,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1213,7 +1213,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1281,12 +1281,12 @@ jobs:
           submodules: true
           # gitleaks reads every commit, not only the tip.
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           check-latest: true
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-audit,cargo-deny
       - name: Install gitleaks (checksum-verified release)
@@ -1324,7 +1324,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1374,7 +1374,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1393,7 +1393,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-llvm-cov
 
@@ -1402,7 +1402,7 @@ jobs:
       # ~26 of this job's ~32 min). engine/.config/nextest.toml still serializes the
       # timing-sensitive binaries.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
 
@@ -1449,7 +1449,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1632,7 +1632,7 @@ jobs:
           fetch-depth: 2
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           check-latest: true
@@ -1678,7 +1678,7 @@ jobs:
 
       - name: Install cargo-nextest
         if: steps.plan.outputs.rust == 'true'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
 
@@ -1716,7 +1716,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           # Always the newest 22.x (security releases; the runner image can lag).
@@ -1906,7 +1906,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           check-latest: true
