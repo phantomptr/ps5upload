@@ -39,7 +39,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Already a workspace dependency via ps5upload-core; not a new build cost.
 blake3.workspace = true
 mime_guess = { version = "2", optional = true }
-smb2 = "0.39"
+smb2 = "0.43"
 ps5upload-core = { path = "../ps5upload-core" }
 ps5upload-tailnet = { path = "../ps5upload-tailnet" }
 # Play Together's hub, run in the engine only when PS5UPLOAD_HUB_LISTEN asks (builtin_hub.rs).
@@ -93,7 +93,7 @@ lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "x
 # Mesh Drive passwords (Argon2id).
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
-russh-sftp = "3"
+russh-sftp = "4"
 # Install-from-a-link fetches the package over many HTTP range connections at
 # once (remote_pkg.rs); also link downloads, HTTP remote sources and online
 # metadata. rustls + ring, as suppaftp/russh above, so Android builds it too.
@@ -115,7 +115,7 @@ ctr = "0.10"
 hmac = "0.13"
 sha1 = "0.11"
 # The router's port for those guests (join_net/nat.rs): UPnP-IGD, then NAT-PMP/PCP.
-igd-next = { version = "0.17.1", default-features = false, features = ["aio_tokio"] }
+igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 crab_nat = { version = "0.8.1", default-features = false }
 
 # The Collection's "Move to Trash": the OS trash on macOS, Windows and Linux desktops.
