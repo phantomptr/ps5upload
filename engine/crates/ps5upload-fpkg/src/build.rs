@@ -982,17 +982,27 @@ fn build_mode(
             let crc = si_write::chunk_crc(&mount_image);
             let inner_files = plan.inner_files();
             let pg = si_write::plan_pg_records(&plan, inner_size);
+            let modules: Vec<bool> = plan
+                .afid_order
+                .iter()
+                .map(|&fi| plan.files[fi].module)
+                .collect();
+            let digests_18 = si_write::InnerDigests::of_image(&inner.image, &inner.afid_files);
             let meta_18 = si_write::naps_meta_18(
                 inner_size,
-                &si_write::InnerDigests::of_image(&inner.image, &inner.afid_files),
-                // The metric blob describes the metadata region's logical bytes, not the container
-                // the image stores there.
-                &inner.metadata.plain,
-                &inner_files,
                 plan.data_end,
-                plan.meta_base,
-                &game_digest,
-                &pg,
+                &si_write::Meta18Inputs {
+                    digests: &digests_18,
+                    // The metric blob describes the metadata region's logical bytes, not the
+                    // container the image stores there.
+                    meta: &inner.metadata.plain,
+                    files: &inner_files,
+                    modules: &modules,
+                    meta_base: plan.meta_base,
+                    pg: &pg,
+                    // The CRC table's entries for the inner image's blocks, after the header's.
+                    obcc: &crc[4..(4 + 4 * inner_blocks as usize).min(crc.len())],
+                },
             )?;
             let meta_300 = si_write::naps_meta_300(&pg);
             let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;

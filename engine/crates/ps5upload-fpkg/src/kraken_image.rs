@@ -49,6 +49,9 @@ pub struct StoredBlock {
     /// Per half: literals delta-coded (literal mode 0).
     pub delta: [bool; 2],
     pub owner: Owner,
+    /// What the install metadata (`naps_meta_18`'s `ihsh` and `rhsh`) records of the
+    /// block's logical bytes.
+    pub integrity: crate::si_write::Integrity,
 }
 
 impl StoredBlock {
@@ -345,9 +348,10 @@ pub fn compress(
             if kraken::decode_block(&halves, bytes.len())? != bytes {
                 return format_err(format!("block at {:#x} does not round-trip", t.logical));
             }
-            Ok((t, bytes, halves))
+            let integrity = crate::si_write::Integrity::of(&bytes);
+            Ok((t, bytes, halves, integrity))
         },
-        |(t, bytes, halves)| {
+        |(t, bytes, halves, integrity)| {
             // Everything is stored back to back, so the stored position never jumps and the only
             // anchors the descriptor needs are the ones that open each 16-record window.
             // Except around PlayGo's placeholders: each starts on a 64 KiB unit of its
@@ -405,6 +409,7 @@ pub fn compress(
                 halves: parts,
                 delta,
                 owner: t.owner,
+                integrity,
             });
             done += t.len as u64;
             progress(done, total);
@@ -1314,6 +1319,7 @@ mod tests {
             halves: halves.to_vec(),
             delta: [false; 2],
             owner,
+            integrity: Default::default(),
         }
     }
 
