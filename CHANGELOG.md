@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.7
 
 - **Copying a save to another PS5 works every time (#1101).** The copy could still fail with "writing there is not allowed" after 13.1.5: a part of the save that had just been deleted could still count as busy for a few seconds, depending on timing. A delete now frees its folder the moment it ends. Needs the updated helper on the PS5 you copy to. Tested copying from a PS5 Pro to a PS5, FW 13.60.
 - **Copying a save onto a save that is already there works for games with an empty part (#1101).** Some games, Minecraft among them, keep a part of their save that holds no game files yet. Copying such a save to a PS5 or user that already had one stopped with "the shared save's … has no files". That part now goes across as it is, empty. A save where every part is empty is still refused. Tested copying from a PS5 Pro to a PS5, FW 13.60.
