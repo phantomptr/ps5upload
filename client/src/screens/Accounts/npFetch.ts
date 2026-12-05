@@ -170,6 +170,14 @@ export function npFetchErrorText(tr: Translator, e: unknown): string {
       "The newest np-fake-signin on its project page is {version}, and the PS5 needs {min} or later. Use a file instead… with a newer PS5 build.",
     );
   }
+  // The project's host lets only a web browser download the file (#1112): no point retrying.
+  if (/in a browser|HTTP 403/i.test(detailOf(e))) {
+    return tr(
+      "profile.np.fetch_browser_only",
+      { page: NP_FAKE_SIGNIN_PAGE, file: NP_FAKE_SIGNIN_FILE, min: NP_MIN_VERSION },
+      "np-fake-signin's project page only lets a web browser download it right now. Open {page} in a browser, download {file} ({min} or later) from its releases, then press Use a file instead… and pick that file.",
+    );
+  }
   return tr(
     "profile.np.fetch_failed",
     { error: detailOf(e) },

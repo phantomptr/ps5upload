@@ -2,9 +2,10 @@
 #define PS5UPLOAD_DL_NET_H
 
 /* The network side of "Download to PS5" (http_download.c): one outgoing TCP connection,
- * optionally wrapped in TLS that is encrypted but does NOT check the server's certificate
- * (no trust store; see http_download.h). Used by nothing else: the tailnet client keeps its
- * own verified TLS.
+ * optionally wrapped in TLS. HTTPS is checked against Mozilla's root certificates (dl_roots.h):
+ * the chain, the host name and the dates. Only when the user turned the check off
+ * (DL_NET_NO_VERIFY) is the server's key taken without any check. Used by nothing else: the
+ * tailnet client keeps its own TLS.
  *
  * Every wait is bounded and cancellable: `cancelled(arg)` is polled about four times a second. */
 
@@ -23,6 +24,16 @@ enum {
     DL_NET_IO = -7,        /* the connection broke */
     DL_NET_NOMEM = -8,
     DL_NET_CANCELLED = -9,
+    DL_NET_CERT = -10,       /* the certificate is not from a known authority (or is broken) */
+    DL_NET_CERT_NAME = -11,  /* the certificate is for another name */
+    DL_NET_CERT_DATE = -12,  /* expired or not valid yet: or the PS5's clock is wrong */
+    DL_NET_CERT_ADDR = -13,  /* a checked HTTPS link with an IP address: nothing to match the name to */
+};
+
+enum {
+    DL_NET_TLS_ON = 1,       /* HTTPS */
+    DL_NET_NO_VERIFY = 2,    /* with HTTPS: take the server's key without any check */
+    DL_NET_DNS_FALLBACK = 4, /* the PS5's DNS found nothing usable: ask a public one (dl_dns.h) */
 };
 
 enum {
@@ -30,8 +41,8 @@ enum {
     DL_NET_IDLE_MS = 30000,    /* a read or write that makes no progress */
 };
 
-/* 0 with *out set, or a DL_NET_* error. `tls` = 1 for HTTPS (unverified). */
-int dl_net_open(dl_conn **out, const char *host, int port, int tls, int (*cancelled)(void *),
+/* 0 with *out set, or a DL_NET_* error. `flags`: DL_NET_TLS_ON, DL_NET_NO_VERIFY, DL_NET_DNS_FALLBACK. */
+int dl_net_open(dl_conn **out, const char *host, int port, int flags, int (*cancelled)(void *),
                 void *arg);
 /* 0 when all of `buf` was sent, or a DL_NET_* error. */
 int dl_net_write(dl_conn *c, const void *buf, size_t len);

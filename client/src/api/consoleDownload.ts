@@ -3,9 +3,9 @@
 // the engine's HTTP API directly, like lib/linkDownload.ts, so the desktop app and the browser
 // build both reach it.
 //
-// The helper has no certificate store: HTTPS there is encrypted but NOT verified, so an
-// https:// link needs `insecureTls` (the screen shows "Not verified" and asks first). A verified
-// download goes through this computer instead (api/links.ts startLinkDownload).
+// HTTPS is checked on the PS5 (Mozilla's root certificates); `insecureTls` turns the check off
+// for a server the user trusts. The helper tries again when a connection drops and continues a
+// stopped download when it is started again with the same link and name.
 
 import { getEngineUrl } from "../state/engine";
 import { fetchStart } from "../lib/startRequestTimeout";
@@ -45,7 +45,7 @@ export interface ConsoleDownloadArgs {
   destDir: string;
   fileName?: string | null;
   overwrite?: boolean;
-  /** The user accepted unverified HTTPS. Required for https://. */
+  /** Do not check the HTTPS certificate (a server the user trusts). */
   insecureTls?: boolean;
 }
 

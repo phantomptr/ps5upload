@@ -144,18 +144,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "attohttpc"
-version = "0.30.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
-dependencies = [
- "base64 0.22.1",
- "http",
- "log",
- "url",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,9 +276,9 @@ dependencies = [
 
 [[package]]
 name = "bitflags"
-version = "2.13.1"
+version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
+checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 dependencies = [
  "serde_core",
 ]
@@ -1246,9 +1234,9 @@ dependencies = [
 
 [[package]]
 name = "gloo-timers"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "482ce8a491a501da4cd806bd190275363d674f2845005c6ddbd5d3e1dd54495d"
+checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -1567,11 +1555,10 @@ dependencies = [
 
 [[package]]
 name = "igd-next"
-version = "0.17.1"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de7238d487a9aff61f81b5ab41c0a841532a115a398b5fa92a2fadd0885e2581"
+checksum = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99"
 dependencies = [
- "attohttpc",
  "bytes",
  "futures",
  "http",
@@ -1580,8 +1567,10 @@ dependencies = [
  "hyper-util",
  "log",
  "rand 0.10.3",
+ "thiserror",
  "tokio",
  "url",
+ "xml-rs",
  "xmltree",
 ]
 
@@ -1660,10 +1649,12 @@ checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1700,9 +1691,9 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.106"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
+checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -1817,17 +1808,49 @@ dependencies = [
 
 [[package]]
 name = "log"
-version = "0.4.34"
+version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+
+[[package]]
+name = "lz4rip"
+version = "0.12.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "179484a837679e6f934e2ac52e2d78ae908c511f8e07478504d25fb2dd66ca64"
 dependencies = [
- "twox-hash",
+ "lz4rip-core",
+ "lz4rip-decode",
+ "lz4rip-encode",
+]
+
+[[package]]
+name = "lz4rip-core"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c906b1ea9131b65d6f8140041729fd62cd6603fdac6ee72a3f57ff605afb28fc"
+
+[[package]]
+name = "lz4rip-decode"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0972ce28f78ff39ac9c895d5c291f0a6569bd170cc6c8e464504ecb0401215a0"
+dependencies = [
+ "lz4rip-core",
+]
+
+[[package]]
+name = "lz4rip-encode"
+version = "0.10.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e58c14ae0462c72a4c5cda9f9721873721a967775fe3eac1d84c487c0d3e941"
+dependencies = [
+ "lz4rip-core",
 ]
 
 [[package]]
@@ -1878,9 +1901,9 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 
 [[package]]
 name = "mdns-sd"
-version = "0.21.7"
+version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6743ed743ff2bada2b8651ef298d3f98addb0b74844f19cdd57137d8bd0219e"
+checksum = "ce8fbcff05ecc0559801370d5813fb22a1ea673631c8198b6d9eee45216303d1"
 dependencies = [
  "fastrand",
  "flume",
@@ -2458,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2467,14 +2490,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -2484,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2494,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
@@ -2505,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-apidoc"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2515,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2525,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2548,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "libc",
  "ps5upload-archive",
@@ -2563,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "blake3",
  "flate2",
@@ -2583,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2617,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ctest"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2633,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2706,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "aes",
  "blake3",
@@ -2730,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2745,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-lab"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2763,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "aes",
  "blake3",
@@ -2775,14 +2798,14 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ps5upload-tests"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2800,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-unrar"
-version = "13.1.4"
+version = "13.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3086,15 +3109,15 @@ dependencies = [
 
 [[package]]
 name = "russh-sftp"
-version = "3.0.1"
+version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bb17f72aba4314656b359ffba72c68dcbd70ed9e97497898b75498fe7198042"
+checksum = "5b8067d56cde438de09db20be974be92118b85d671c7f50ea3b37cf9011760f0"
 dependencies = [
  "bitflags",
  "bytes",
- "chrono",
  "dashmap",
  "gloo-timers",
+ "jiff",
  "log",
  "serde",
  "serde_bytes",
@@ -3505,9 +3528,9 @@ checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 
 [[package]]
 name = "smb2"
-version = "0.39.0"
+version = "0.43.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdf2efe6ebfe83abf0813ef2de818ed1095cb36a19e7b2f6d44b3226238b202f"
+checksum = "8698cd17a76a836959b9f64aa3f5ae3b33433416e39c7c806741674644f81bf6"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3520,7 +3543,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "log",
- "lz4_flex",
+ "lz4rip",
  "md-5",
  "md4",
  "num_enum",
@@ -3928,9 +3951,9 @@ dependencies = [
 
 [[package]]
 name = "tokio-util"
-version = "0.7.19"
+version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "494815d09bf52b5548659851081238f0ca39ff638363907596da739561c62c52"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
 dependencies = [
  "bytes",
  "futures-core",
@@ -4147,12 +4170,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "twox-hash"
-version = "2.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8464ec13c3691491391d9fce00f6416c9a48e46972f72d7865688be2080192c9"
-
-[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4343,12 +4360,11 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409"
+checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
- "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -4356,9 +4372,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.79"
+version = "0.4.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3cbab34de2d982e9b48e18d216d04c4a6f641066ff19ffb699980f591ee3610e"
+checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
 dependencies = [
  "js-sys",
  "tokio",
@@ -4367,9 +4383,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535"
+checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -4377,9 +4393,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7"
+checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -4390,9 +4406,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
+checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]

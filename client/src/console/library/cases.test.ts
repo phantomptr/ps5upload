@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { copiesOf, groupEntries, titleIdIn } from "./group";
+import { copiesOf, dlcToInstall, groupEntries, titleIdIn } from "./group";
 import type { Entry, LibItem } from "./model";
 
 const RUNNER = "minion";
@@ -113,5 +113,26 @@ describe("title ids in names", () => {
     expect(titleIdIn("xCUSA00900")).toBe("");
     expect(titleIdIn("CUSA009001")).toBe("");
     expect(titleIdIn("CUSA00900x")).toBe("");
+  });
+});
+
+describe("Install all DLC (#1096)", () => {
+  const dlc = (key: string, content_id: string, version: string) => ({
+    entry: { key, kind: "pkg", content_id, version, path: `/x/${key}.pkg`, name: key } as unknown as Entry,
+    role: "dlc" as const,
+    format: "pkg" as const,
+    backport: false,
+  });
+  it("takes every add-on once, the newest copy, and leaves out queued ones and non-DLC parts", () => {
+    const parts = [
+      { ...dlc("base", "B", "1.0"), role: "base" as const },
+      dlc("a1", "A", "01.000"),
+      dlc("a2", "A", "01.020"),
+      dlc("c", "C", "01.000"),
+      dlc("d", "D", "01.000"),
+      { ...dlc("folder", "E", "1"), entry: { ...dlc("folder", "E", "1").entry, kind: "folder" } as unknown as Entry },
+    ];
+    const got = dlcToInstall(parts, (e) => e.key === "d");
+    expect(got.map((e) => e.key)).toEqual(["a2", "c"]);
   });
 });

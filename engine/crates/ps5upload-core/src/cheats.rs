@@ -390,7 +390,7 @@ pub fn cheat_repos() -> Vec<CheatRepo> {
 pub const PS_GAME_PATCH_REPO: &str = "psgamepatch";
 /// The latest PS-Game-Patch release: every patch, already split into one file per title id.
 const PS_GAME_PATCH_ZIP: &str =
-    "https://github.com/illusion0001/PS4-PS5-Game-Patch/releases/latest/download/patch1.zip";
+    "https://github.com/illusionyy/PS-Game-Patch/releases/latest/download/patch1.zip";
 
 /// One file of the patch archive: `<TITLE_ID>.xml`, the game's title, the file's bytes.
 type PatchFile = (String, String, Vec<u8>);

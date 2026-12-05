@@ -13,6 +13,8 @@ export const CATALOG_KEYS: Record<string, [role: string, description: string]> =
   "kstuff-ng": ["payload_role_kstuff_ng", "payload_desc_kstuff_ng"],
   "shadowmountplus": ["payload_role_shadowmountplus", "payload_desc_shadowmountplus"],
   "etahen": ["payload_role_etahen", "payload_desc_etahen"],
+  "onionhen": ["payload_role_onionhen", "payload_desc_onionhen"],
+  "ps5-mvfg": ["payload_role_ps5_mvfg", "payload_desc_ps5_mvfg"],
   "ftpsrv": ["payload_role_ftpsrv", "payload_desc_ftpsrv"],
   "websrv": ["payload_role_websrv", "payload_desc_websrv"],
   "ps5-app-dumper": ["payload_role_ps5_app_dumper", "payload_desc_ps5_app_dumper"],

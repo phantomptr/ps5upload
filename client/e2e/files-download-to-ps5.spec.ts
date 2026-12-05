@@ -1,8 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 // "Download to PS5": in Files › Download from a link, "The PS5 itself" makes the console's
-// helper download the link into the open folder. An https:// link is marked Not verified and
-// only starts once the user agrees; progress shows and Cancel stops the job. The engine is a fake.
+// helper download the link into the open folder. An https:// link is checked on the PS5 and starts
+// at once; the certificate check can be turned off for a server the user trusts. Progress shows
+// and Cancel stops the job. The engine is a fake.
 
 const HOST = "192.168.0.5";
 const JOB = "11111111-2222-3333-4444-555555555555";
@@ -83,7 +84,7 @@ test("Download to PS5: an http link starts on the console, shows progress, and c
   await openPanel(page);
   await page.getByTestId("condl-url").fill("http://files.example.com/dl/tool.bin");
   await expect(page.getByTestId("condl-name")).toHaveValue("tool.bin");
-  await expect(page.getByTestId("condl-not-verified")).toHaveCount(0);
+  await expect(page.getByTestId("condl-https")).toHaveCount(0);
   await page.getByTestId("condl-start").click();
 
   await expect.poll(() => seen.starts.length).toBe(1);
@@ -102,17 +103,25 @@ test("Download to PS5: an http link starts on the console, shows progress, and c
   await expect(page.getByTestId("condl-start")).toBeVisible();
 });
 
-test("Download to PS5: an https link is Not verified and waits for the user's agreement", async ({ page }) => {
+test("Download to PS5: an https link is checked on the PS5 and starts at once", async ({ page }) => {
   const seen = await fakeEngine(page);
   await openPanel(page);
   await page.getByTestId("condl-url").fill("https://files.example.com/dl/Game.pkg?token=abc");
-  await expect(page.getByTestId("condl-not-verified")).toContainText("Not verified");
-  await expect(page.getByTestId("condl-start")).toBeDisabled();
-  await page.getByText("Download it without checking the certificate").click();
+  await expect(page.getByTestId("condl-https")).toContainText("checks the server");
   await expect(page.getByTestId("condl-start")).toBeEnabled();
   await page.getByTestId("condl-start").click();
   await expect.poll(() => seen.starts.length).toBe(1);
-  expect(seen.starts[0]).toMatchObject({ file_name: "Game.pkg", insecure_tls: true });
+  expect(seen.starts[0]).toMatchObject({ file_name: "Game.pkg", insecure_tls: false });
+});
+
+test("Download to PS5: the certificate check can be turned off for a trusted server", async ({ page }) => {
+  const seen = await fakeEngine(page);
+  await openPanel(page);
+  await page.getByTestId("condl-url").fill("https://nas.local.example/dl/Game.pkg");
+  await page.getByText("Don't check the certificate (only for a server you trust)").click();
+  await page.getByTestId("condl-start").click();
+  await expect.poll(() => seen.starts.length).toBe(1);
+  expect(seen.starts[0]).toMatchObject({ insecure_tls: true });
 });
 
 test("Download to PS5: a link the console cannot use is refused before anything starts", async ({ page }) => {

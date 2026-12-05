@@ -46,6 +46,7 @@
  *                                 earlier helper left open
  *   src/fs_jobs.c         1  dir    chmod/copy tmp inside the destination folder
  *   src/console_download.c 1 dir    Download to PS5: .ps5upload-dl-<hex>.part beside the target -> target
+ *   src/dl_resume.c       1  dir    Download to PS5 resume record: <file>.tmp -> file (dl-resume folder)
  *                                   (same folder; the device is compared again before the rename)
  *   src/icon_keeper.c     1  dir    hidden_icons.txt: tmp -> final
  *   src/smp_meta.c        1  dir    restored tile art / param.json: <file>.tmp-<pid> -> file, same appmeta folder

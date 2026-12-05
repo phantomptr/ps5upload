@@ -148,6 +148,19 @@ describe("Sign in gets np-fake-signin from its project", () => {
     expect(npFetchErrorText(tr, e)).toContain("Use a file instead…");
   });
 
+  it("a host that lets only a browser download it says how to get the file by hand (#1112)", () => {
+    const e = new NpFetchError(
+      "fetch",
+      "git.etawen.dev refused the download of np-fake-signin-ps5.elf (HTTP 403): its page may only let a web browser download it. Download it there in a browser and use that file instead.",
+    );
+    const text = npFetchErrorText(tr, e);
+    expect(text).toContain("only lets a web browser");
+    expect(text).toContain(NP_FAKE_SIGNIN_PAGE);
+    expect(text).toContain("np-fake-signin-ps5.elf");
+    expect(text).toContain("Use a file instead…");
+    expect(text).not.toContain("internet connection");
+  });
+
   it("refuses a release older than 1.4 (older copies crashed on the PS5)", async () => {
     const d = deps({ download: async () => source({ have: have("v1.1"), latest: latest("v1.1") }) });
     const e = await fetchNpFakeSignin(d).catch((x: unknown) => x);

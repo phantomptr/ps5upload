@@ -12,7 +12,7 @@ import { revealAboveKeyboard } from "./phoneFiles";
 /** Files › More › Download from a link (#872): paste a link and its file is saved into the
  *  folder that is open. A package is saved like any other file; nothing is installed.
  *  Two ways: this computer fetches it and streams it over (HTTPS certificates are checked), or
- *  the PS5 downloads it itself (ConsoleDownload: this computer can be off, HTTPS not verified). */
+ *  the PS5 downloads it itself (ConsoleDownload: this computer can be off; HTTPS is checked there too). */
 export function LinkToFolder({
   host,
   dir,

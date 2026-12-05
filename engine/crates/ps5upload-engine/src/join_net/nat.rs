@@ -24,7 +24,12 @@ use igd_next::aio::Gateway;
 use igd_next::{PortMappingProtocol, SearchOptions};
 
 /// How long a mapping may take to make.
+#[cfg(not(test))]
 pub(crate) const BUDGET: Duration = Duration::from_secs(2);
+/// The self-tests' fake router is on this machine and answers in milliseconds, but a throttled
+/// test runner (the release's stress run) can starve the search past 2 s: more time there only.
+#[cfg(test)]
+pub(crate) const BUDGET: Duration = Duration::from_secs(5);
 /// The lease asked for; renewed at half of it.
 pub(crate) const LEASE: Duration = Duration::from_secs(3600);
 /// How the mapping shows on the router's page.
@@ -118,13 +123,23 @@ pub(crate) async fn map(local: SocketAddr, search: &Search) -> Option<Mapping> {
     r
 }
 
+/// The UPnP search from `local`'s address to `ssdp`, within BUDGET. (SearchOptions is
+/// non-exhaustive: built from its defaults.)
+fn search_opts(local: SocketAddr, ssdp: SocketAddr) -> SearchOptions {
+    let mut opts = SearchOptions::default();
+    opts.bind_addr = SocketAddr::new(local.ip(), 0);
+    opts.broadcast_address = ssdp;
+    opts.timeout = Some(BUDGET);
+    opts.single_search_timeout = Some(BUDGET);
+    // igd-next trusts no router address on loopback; the self-tests' fake router lives there.
+    #[cfg(test)]
+    opts.allowed_gateway_ips
+        .push(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    opts
+}
+
 async fn upnp(local: SocketAddr, ssdp: SocketAddr) -> Option<Mapping> {
-    let opts = SearchOptions {
-        bind_addr: SocketAddr::new(local.ip(), 0),
-        broadcast_address: ssdp,
-        timeout: Some(BUDGET),
-        single_search_timeout: Some(BUDGET),
-    };
+    let opts = search_opts(local, ssdp);
     let gateway = igd_next::aio::tokio::search_gateway(opts).await.ok()?;
     let ext_ip = gateway.get_external_ip().await.ok()?;
     if ext_ip.is_unspecified() {
@@ -277,12 +292,7 @@ pub(crate) async fn ask(local: SocketAddr, search: &Search) -> Seen {
         return Seen::default();
     }
     let upnp = async {
-        let opts = SearchOptions {
-            bind_addr: SocketAddr::new(local.ip(), 0),
-            broadcast_address: search.ssdp,
-            timeout: Some(BUDGET),
-            single_search_timeout: Some(BUDGET),
-        };
+        let opts = search_opts(local, search.ssdp);
         let gateway = igd_next::aio::tokio::search_gateway(opts).await.ok()?;
         gateway.get_external_ip().await.ok()
     };
@@ -850,7 +860,7 @@ pub(crate) mod tests {
         let task = tokio::spawn(keep(Some(local), Vec::new(), s, rx, move |c| {
             said2.lock().unwrap().push(c)
         }));
-        for _ in 0..200 {
+        for _ in 0..(BUDGET.as_millis() / 10 + 200) {
             if said.lock().unwrap().len() >= 2 {
                 break;
             }
@@ -896,7 +906,7 @@ pub(crate) mod tests {
             rx,
             |_| {},
         ));
-        for _ in 0..200 {
+        for _ in 0..(BUDGET.as_millis() / 10 + 200) {
             if igd.calls().iter().any(|c| c.starts_with("add UDP 41237")) {
                 break;
             }

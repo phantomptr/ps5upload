@@ -21,6 +21,7 @@ static entry g_e[DL_INFLIGHT_KEEP];
 static size_t g_n;
 static char g_state[256];
 static int (*g_may_write)(const char *);
+static int (*g_keep)(const char *);
 
 int dl_inflight_name_ok(const char *path) {
     const char *name, *p;
@@ -98,6 +99,7 @@ static int settle_locked(const char *path, time_t now) {
     }
     if (!S_ISREG(st.st_mode)) return 1;                 /* a link or a folder now: never deleted */
     if (!g_may_write || !g_may_write(path)) return 1;   /* outside the write rule: never deleted */
+    if (g_keep && g_keep(path)) return 0;               /* a download can continue it */
     if (now - st.st_mtime < DL_INFLIGHT_MIN_AGE) return 0; /* still changing, or too recent to tell */
     if (unlink(path) == 0) {
         fprintf(stderr, "[download] removed a download left unfinished by an earlier run: %s\n", path);
@@ -195,6 +197,24 @@ void dl_inflight_remove(const char *part) {
         drop_locked(i);
         write_locked();
     }
+    pthread_mutex_unlock(&g_mu);
+}
+
+void dl_inflight_release(const char *part) {
+    size_t i;
+    if (!part) return;
+    pthread_mutex_lock(&g_mu);
+    i = find_locked(part);
+    if (i < g_n && g_e[i].live) {
+        g_e[i].live = 0;
+        write_locked();
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+
+void dl_inflight_set_keep(int (*keep)(const char *part)) {
+    pthread_mutex_lock(&g_mu);
+    g_keep = keep;
     pthread_mutex_unlock(&g_mu);
 }
 

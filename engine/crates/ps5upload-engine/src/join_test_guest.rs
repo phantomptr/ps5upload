@@ -16,7 +16,13 @@
 //!   let in the hello resumes the seat the knock got. A room with a password is not supported
 //!   (`why` "password").
 //! * `GET /api/join/test-guest?id=` its report (no `id`: every one kept);
-//!   `POST /api/join/test-guest/act {id, seat_ask?, pad?, leave?}` acts on a running one;
+//!   `POST /api/join/test-guest/act {id, seat_ask?, pad?, leave?, notice?, chat?, mic?,
+//!   voice_frames?}` acts on a running one. Chat and voice (Play Rooms, join_comms.rs):
+//!   `notice: true` accepts the responsibility notice (sends `{"notice": 1}`), `chat` is
+//!   `{"quick": 1-16}` or `{"text": "…"}`, `mic` is "on" / "off" / "ptt_down" / "ptt_up", and
+//!   `voice_frames: n` sends n 20 ms voice frames (a few bytes of silence-coded Opus: the engine
+//!   forwards frames untouched, so this tests the path, not the sound). The report's `comms`
+//!   says what came back: the room's chat and voice state, chat lines, refusals, voice bundles;
 //!   `POST /api/join/test-guest/stop {id}` leaves (`{"leave": 1}`) and closes.
 //!
 //! The report: `stage` (connecting, bridging, asking, joined, refused, ended), `why`, `role`,
@@ -270,6 +276,17 @@ pub(crate) fn is_keyframe(au: &[u8], hevc: bool) -> bool {
 }
 
 /// A pad frame as the guest page writes it, with sticks at rest.
+/// One voice frame up, as a speaker's page sends it (join_voice.rs): `[0x0A][seq u16 BE][level]`
+/// then the Opus bytes. These are an Opus frame of silence (TOC 0xF8, a CELT 20 ms frame) with a
+/// loud level, so the engine counts it as speech and forwards it; nobody plays it.
+pub(crate) fn voice_frame(seq: u16) -> Vec<u8> {
+    let mut f = vec![0x0A];
+    f.extend_from_slice(&seq.to_be_bytes());
+    f.push(200);
+    f.extend_from_slice(&[0xF8, 0xFF, 0xFE]);
+    f
+}
+
 pub(crate) fn pad_frame(seq: u32, buttons: u32) -> Vec<u8> {
     let mut b = vec![KIND_PAD];
     b.extend_from_slice(&seq.to_le_bytes());
@@ -344,6 +361,16 @@ pub(crate) struct Seen {
     status: Option<serde_json::Value>,
     events: VecDeque<serde_json::Value>,
     ended_at: Option<Instant>,
+    /// Play Rooms chat and voice as this guest got them (join_comms.rs).
+    comms: Option<serde_json::Value>,
+    chat_lines: VecDeque<serde_json::Value>,
+    refusals: VecDeque<serde_json::Value>,
+    voice_state: Option<serde_json::Value>,
+    muted: Option<serde_json::Value>,
+    voice_bundles: u64,
+    voice_frames_heard: u64,
+    voice_sent: u64,
+    chat_sent: u64,
 }
 
 impl Seen {
@@ -400,6 +427,45 @@ impl Seen {
             strip_secrets(&mut s);
             self.status = Some(s);
         }
+        // Play Rooms chat and voice.
+        if let Some(c) = v.get("comms").filter(|c| c.is_object()) {
+            self.comms = Some(c.clone());
+            self.event(serde_json::json!({ "comms": c }));
+        }
+        let line = |l: &serde_json::Value, lines: &mut VecDeque<serde_json::Value>| {
+            lines.push_back(serde_json::json!({
+                "from": l["from"], "player": l["player"], "host": l["host"],
+                "quick": l["quick"], "text": l["text"], "x": l["x"],
+            }));
+            while lines.len() > EVENTS_KEPT {
+                lines.pop_front();
+            }
+        };
+        if let Some(l) = v.get("chat").filter(|l| l.is_object()) {
+            line(l, &mut self.chat_lines);
+        }
+        if let Some(h) = v["chat_history"].as_array() {
+            for l in h {
+                line(l, &mut self.chat_lines);
+            }
+        }
+        if let Some(r) = v.get("comms_refused") {
+            self.refusals.push_back(r.clone());
+            while self.refusals.len() > EVENTS_KEPT {
+                self.refusals.pop_front();
+            }
+            self.event(serde_json::json!({ "comms_refused": r }));
+        }
+        if let Some(vs) = v.get("voice").filter(|vs| vs.is_object()) {
+            if vs.get("people").is_some() || self.voice_state.is_none() {
+                self.voice_state = Some(vs.clone());
+            } else if let (Some(cur), Some(sp)) = (self.voice_state.as_mut(), vs.get("speaking")) {
+                cur["speaking"] = sp.clone();
+            }
+        }
+        if let Some(m) = v.get("muted").filter(|m| m.is_object()) {
+            self.muted = Some(m.clone());
+        }
     }
 
     /// One binary message from the host: the picture and sound as the watch party gets them.
@@ -416,6 +482,12 @@ impl Seen {
             7 if rest.len() >= 8 => &rest[8..],
             4 => {
                 self.audio_frames += 1;
+                return;
+            }
+            // A Play Rooms voice bundle: [0x0B][n] then n frames (join_voice.rs).
+            0x0B => {
+                self.voice_bundles += 1;
+                self.voice_frames_heard += u64::from(rest.first().copied().unwrap_or(0));
                 return;
             }
             _ => return,
@@ -475,6 +547,17 @@ impl Seen {
             "bye": self.bye,
             "status": self.status,
             "events": self.events,
+            "comms": {
+                "state": self.comms,
+                "chat_lines": self.chat_lines,
+                "refused": self.refusals,
+                "voice": self.voice_state,
+                "muted": self.muted,
+                "voice_bundles": self.voice_bundles,
+                "voice_frames_heard": self.voice_frames_heard,
+                "voice_sent": self.voice_sent,
+                "chat_sent": self.chat_sent,
+            },
         })
     }
 }
@@ -502,6 +585,10 @@ fn strip_secrets(v: &mut serde_json::Value) {
 enum Cmd {
     SeatAsk,
     Pad(Vec<Press>),
+    /// A chat or voice message as a guest's page sends it (notice, chat, mic).
+    Text(serde_json::Value),
+    /// Voice frames to send, one every 20 ms.
+    Voice(u32),
     Leave,
 }
 
@@ -822,6 +909,12 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut seq: u32 = 0;
     let mut pending_seat_ask = plan.seat_ask;
+    let mut voice_left: u32 = 0;
+    let mut voice_seq: u16 = 0;
+    // Paced from when the voice starts, never a burst of the ticks missed while idle: the
+    // engine refuses a speaker past 25 frames at once (join_voice::FRAMES_BURST).
+    let mut voice_tick = tokio::time::interval(Duration::from_millis(20));
+    voice_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending_pad: VecDeque<Press> = plan.pad.into();
     // A press being held: its buttons and when it lets go.
     let mut held: Option<(u32, tokio::time::Instant)> = None;
@@ -876,6 +969,12 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
                 let p = serde_json::json!({"ping": now_ms()});
                 ws.send(WsMsg::Text(p.to_string().into())).await.map_err(|e| format!("send: {e}"))?;
             }
+            _ = voice_tick.tick(), if voice_left > 0 => {
+                voice_left -= 1;
+                voice_seq = voice_seq.wrapping_add(1);
+                ws.send(WsMsg::Binary(voice_frame(voice_seq).into())).await.map_err(|e| format!("send: {e}"))?;
+                g.set(|s| s.voice_sent += 1);
+            }
             _ = repeat.tick(), if held.is_some() => {
                 let (buttons, until) = held.expect("guarded");
                 seq = seq.wrapping_add(1);
@@ -887,6 +986,19 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
             cmd = cmds.recv() => match cmd {
                 Some(Cmd::SeatAsk) => pending_seat_ask = true,
                 Some(Cmd::Pad(p)) => pending_pad.extend(p),
+                Some(Cmd::Text(v)) => {
+                    let chat = v.get("chat").is_some();
+                    ws.send(WsMsg::Text(v.to_string().into())).await.map_err(|e| format!("send: {e}"))?;
+                    if chat {
+                        g.set(|s| s.chat_sent += 1);
+                    }
+                }
+                Some(Cmd::Voice(n)) => {
+                    if voice_left == 0 {
+                        voice_tick.reset();
+                    }
+                    voice_left = voice_left.saturating_add(n);
+                }
                 Some(Cmd::Leave) | None => {
                     let _ = ws.send(WsMsg::Text(r#"{"leave":1}"#.into())).await;
                     let _ = ws.close(None).await;
@@ -1114,6 +1226,34 @@ pub struct TestGuestAct {
     pad: Option<serde_json::Value>,
     #[serde(default)]
     leave: bool,
+    /// Accept the responsibility notice (chat and voice need it).
+    #[serde(default)]
+    notice: bool,
+    /// `{"quick": 1-16}` or `{"text": "…"}`.
+    #[serde(default)]
+    chat: Option<serde_json::Value>,
+    /// "on" | "off" | "ptt_down" | "ptt_up".
+    #[serde(default)]
+    mic: Option<String>,
+    /// Voice frames to send (20 ms each), at most 500.
+    #[serde(default)]
+    voice_frames: u32,
+}
+
+/// A chat line as a guest page sends it, checked: a quick message 1-16 or text up to 140 chars.
+pub(crate) fn chat_msg(v: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some(q) = v["quick"].as_u64() {
+        if (1..=16).contains(&q) {
+            return Ok(serde_json::json!({"chat": {"quick": q}}));
+        }
+        return Err("chat.quick is 1 to 16".into());
+    }
+    match v["text"].as_str() {
+        Some(t) if !t.trim().is_empty() && t.chars().count() <= 140 => {
+            Ok(serde_json::json!({"chat": {"text": t}}))
+        }
+        _ => Err("chat is {\"quick\": 1-16} or {\"text\": \"…\"} (up to 140 characters)".into()),
+    }
 }
 
 /// `POST /api/join/test-guest/act`.
@@ -1139,8 +1279,38 @@ pub async fn act(
         Ok(p) => p,
         Err(m) => return fail(StatusCode::BAD_REQUEST, "bad_request", &m),
     };
+    let chat = match b.chat.as_ref().map(chat_msg).transpose() {
+        Ok(c) => c,
+        Err(m) => return fail(StatusCode::BAD_REQUEST, "bad_request", &m),
+    };
+    if let Some(m) = b.mic.as_deref() {
+        if !matches!(m, "on" | "off" | "ptt_down" | "ptt_up") {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "mic is on, off, ptt_down or ptt_up",
+            );
+        }
+    }
     if b.seat_ask {
         let _ = g.cmd.send(Cmd::SeatAsk).await;
+    }
+    if b.notice {
+        let _ = g
+            .cmd
+            .send(Cmd::Text(
+                serde_json::json!({ "notice": crate::join_comms::NOTICE_VERSION }),
+            ))
+            .await;
+    }
+    if let Some(m) = b.mic.as_deref() {
+        let _ = g.cmd.send(Cmd::Text(serde_json::json!({ "mic": m }))).await;
+    }
+    if let Some(c) = chat {
+        let _ = g.cmd.send(Cmd::Text(c)).await;
+    }
+    if b.voice_frames > 0 {
+        let _ = g.cmd.send(Cmd::Voice(b.voice_frames.min(500))).await;
     }
     if !pad.is_empty() {
         let _ = g.cmd.send(Cmd::Pad(pad)).await;
@@ -1185,6 +1355,49 @@ pub async fn stop(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_and_voice_messages_are_the_ones_a_page_sends() {
+        assert_eq!(
+            chat_msg(&serde_json::json!({"quick": 3})).unwrap(),
+            serde_json::json!({"chat": {"quick": 3}})
+        );
+        assert_eq!(
+            chat_msg(&serde_json::json!({"text": "hi"})).unwrap(),
+            serde_json::json!({"chat": {"text": "hi"}})
+        );
+        assert!(chat_msg(&serde_json::json!({"quick": 0})).is_err());
+        assert!(chat_msg(&serde_json::json!({"quick": 17})).is_err());
+        assert!(chat_msg(&serde_json::json!({"text": "  "})).is_err());
+        assert!(chat_msg(&serde_json::json!({"text": "x".repeat(141)})).is_err());
+        let f = voice_frame(0x0102);
+        assert_eq!(&f[..4], &[0x0A, 0x01, 0x02, 200]);
+        assert!(f.len() > 4);
+    }
+
+    #[test]
+    fn a_guest_counts_chat_refusals_and_voice_it_gets() {
+        let now = Instant::now();
+        let mut s = Seen::default();
+        s.text(&serde_json::json!({"comms": {"notice": 1, "accepted": false, "chat": "on", "voice": "open"}}), now);
+        s.text(
+            &serde_json::json!({"comms_refused": {"what": "chat", "why": "notice", "notice": 1}}),
+            now,
+        );
+        s.text(&serde_json::json!({"chat": {"id": 1, "sid": 2, "from": "Ann", "host": true, "t": 1, "text": "hi"}}), now);
+        s.binary(
+            &[
+                0x0B, 2, 1, 0, 1, 3, 0xF8, 0xFF, 0xFE, 2, 0, 1, 3, 0xF8, 0xFF, 0xFE,
+            ],
+            now,
+        );
+        let r = s.report(now);
+        assert_eq!(r["comms"]["state"]["chat"], "on");
+        assert_eq!(r["comms"]["refused"][0]["why"], "notice");
+        assert_eq!(r["comms"]["chat_lines"][0]["text"], "hi");
+        assert_eq!(r["comms"]["voice_bundles"], 1);
+        assert_eq!(r["comms"]["voice_frames_heard"], 2);
+    }
+
     use super::*;
 
     #[test]

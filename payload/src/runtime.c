@@ -1401,6 +1401,11 @@ static void reap_prior_instance(runtime_state_t *state) {
             }
             clock_gettime(CLOCK_MONOTONIC, &now);
             elapsed = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+#ifdef PS5UPLOAD_REAP_TRACE
+            /* Investigation build (helper-replace power-off): one synced line per check, so the
+             * moment the console goes is known to within 100 ms. */
+            start_tracef("REAP_TICK pid=%d ms=%lld", prior, elapsed);
+#endif
             if (elapsed >= grace_ms) {
                 /* An exiting prior whose watchdog is waiting out a Sony call says so (runtime_sony_wait_*):
                  * it will exit by itself within its ceiling, and a kill now is what wedges a console. */

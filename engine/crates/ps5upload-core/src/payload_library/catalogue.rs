@@ -196,6 +196,47 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         homepage: "https://github.com/etaHEN/etaHEN",
     },
     CatalogueEntry {
+        // aydencharles/onionHEN (GPL-3). Since v1.0 it needs a kstuff loaded first and does not
+        // start while another homebrew enabler runs. Own loader :9020, control :9048. Marker and
+        // process name read from its source (config path, daemon name), not checked on a PS5.
+        id: "onionhen",
+        display_name: "OnionHEN",
+        role: "Homebrew enabler with a Toolbox in Settings",
+        description: "A homebrew enabler that adds a Toolbox to the PS5's Settings: cheats, game patches, an in-game overlay, a payload manager and a PS4 package installer. Load kstuff first, then send it once after each restart. Use one homebrew enabler at a time: it does not start while etaHEN is running.",
+        repo_host: "github.com",
+        repo_owner: "aydencharles",
+        repo_name: "onionHEN",
+        asset_name_hint: "OnionHEN",
+        on_console_marker_path: Some("/data/OnionHEN/config.ini"),
+        process_name_hint: Some("onion_daemon"),
+        ports: &[9020, 9048],
+        autoload_priority: 2,
+        autoload_delay_ms: 3000,
+        homepage: "https://github.com/aydencharles/onionHEN",
+    },
+    CatalogueEntry {
+        // Swordpdf/ps5-mvfg (GPL-3): frame generation inside PS5 games. The release's
+        // auto-mvfg120.elf is the one to send (an auto-launcher that arms every game launch);
+        // mvfg120.elf is one launch only. It needs the player's own Lossless.dll (Lossless
+        // Scaling, a paid app) at /data/ps5-lsfg/, and it patches the running game, like our
+        // Cheats (the app warns when both are on). Settings file from its README; process name
+        // not known, so not listed.
+        id: "ps5-mvfg",
+        display_name: "ps5-mvfg",
+        role: "Frame generation for PS5 games",
+        description: "Adds frame generation to PS5 games: 30 to 60 fps, or 40 to 120 on a 120 Hz screen, with an in-game menu (L1 + R1 + touchpad). Send it once after each restart; it arms every game launch. It needs your own Lossless.dll from the Lossless Scaling app in /data/ps5-lsfg/. It changes the running game, so turn PS5Upload's Cheats off while you use it.",
+        repo_host: "github.com",
+        repo_owner: "Swordpdf",
+        repo_name: "ps5-mvfg",
+        asset_name_hint: "auto-mvfg120",
+        on_console_marker_path: Some("/data/ps5-fg/settings.txt"),
+        process_name_hint: None,
+        ports: &[],
+        autoload_priority: 3,
+        autoload_delay_ms: 2000,
+        homepage: "https://github.com/Swordpdf/ps5-mvfg",
+    },
+    CatalogueEntry {
         id: "ftpsrv",
         display_name: "ftpsrv",
         role: "FTP server payload",

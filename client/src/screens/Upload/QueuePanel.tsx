@@ -1788,11 +1788,17 @@ export function QueueRow({
           className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]"
           data-testid="stream-fail-hint"
         >
-          {tr(
-            "queue_stream_fail_hint",
-            undefined,
-            "Stream & install has the PS5 fetch the package from this computer. If it keeps failing, allow ps5upload through this computer's firewall on the local network so the PS5 can reach it, or use Retry via upload, which copies the package to the PS5 first and then installs it.",
-          )}
+          {streamHelp.firewall
+            ? tr(
+                "queue_stream_fail_hint",
+                undefined,
+                "Stream & install has the PS5 fetch the package from this computer. If it keeps failing, allow ps5upload through this computer's firewall on the local network so the PS5 can reach it, or use Retry via upload, which copies the package to the PS5 first and then installs it.",
+              )
+            : tr(
+                "queue_stream_fail_hint_other",
+                undefined,
+                "If it keeps failing, use Retry via upload: it copies the package to the PS5 first and then installs it.",
+              )}
         </p>
       )}
       {item.status === "failed" && isInstall && (

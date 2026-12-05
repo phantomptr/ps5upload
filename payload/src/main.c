@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <dlfcn.h>
 #include <ps5/kernel.h>
+#include "console_download.h"
 #include "helper_uninstall.h"
 #include "app_dump.h"
 #include "activity.h"
@@ -987,6 +988,9 @@ int main(void) {
      * node.shutdown or the takeover flag (runtime_request_shutdown), then tears down. */
     runtime_wait_for_shutdown(&state);
     startup_trace("SHUTDOWN_REQUESTED");
+    /* Before the AVA1 server stops (which cancels running operations): a download stopped by
+     * this keeps its pieces to be continued by the next helper. */
+    console_download_stopping();
     /* Say who is leaving before anything else: the record of this instance goes away at the end of
      * the stop, and a helper started meanwhile (the app stops this one first, then sends the new
      * one) must still find this process and wait for it to be gone (runtime_reap_prior_instance). */
@@ -1043,12 +1047,21 @@ int main(void) {
      * note makes the next helper wait instead of killing this one). Then the kernel R/W lock, for a
      * moment at most, so no multi-step kernel write is half done when the process goes. */
     runtime_exit_barrier();
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("EXIT_BARRIER_DONE");
+#endif
 
     (void)runtime_clear_ownership(&state);
     /* Only ours: a newer helper's record stays. */
     serving_record_clear(PS5UPLOAD2_RUNTIME_DIR, (int)getpid());
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("OWNERSHIP_CLEARED");
+#endif
     /* A dump stopped mid-decrypt may have left the kernel's vnode pager swapped: put it back. */
     app_dump_pager_emergency_restore();
+#ifdef PS5UPLOAD_REAP_TRACE
+    startup_trace("PAGER_RESTORE_DONE");
+#endif
     /* The last line: the record of the exit this helper made itself. (After the wipe below nothing
      * may be written: it would make the folders again.) */
     startup_trace(hu_requested() ? "EXIT_UNINSTALL" : "EXIT");

@@ -275,16 +275,21 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
           }}
           onFullscreen={appFullscreen}
           roomExtras={
-            <RoomOverlay
-              link={session.room}
-              ownRttMs={null}
-              ownTier={null}
-              ensureNotice={(what) => notice.ask(what)}
-              onRules={notice.show}
-            />
+            <>
+              <RoomOverlay
+                link={session.room}
+                ownRttMs={null}
+                ownTier={null}
+                ensureNotice={(what) => notice.ask(what)}
+                onRules={notice.show}
+              />
+              {/* Inside the picture's box: full screen, the box covers the app (z-[200]), and a
+                  notice drawn outside it was hidden behind the game, so a quick message or a
+                  typed line waited on an answer nobody could give and never went out. */}
+              {notice.dialog}
+            </>
           }
         />
-        {notice.dialog}
         {dialog}
       </>
     );

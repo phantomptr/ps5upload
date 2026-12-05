@@ -2,10 +2,13 @@
 //! (`JOB_OP_CONSOLE_DOWNLOAD`, payload/src/console_download.c). The engine checks the request,
 //! starts the operation and follows it as an ordinary engine job (progress, cancel).
 //!
-//! The helper speaks plain HTTP, and HTTPS WITHOUT certificate checks (it carries no certificate
-//! store). So an `https://` link is refused here unless the caller set `insecure_tls`: the app
-//! shows "not verified" and asks first. A verified HTTPS download is the other path,
-//! `/api/link/download`, where this computer fetches the link and checks the certificate.
+//! The helper speaks HTTP and HTTPS. HTTPS is checked against Mozilla's root certificates on
+//! the PS5; `insecure_tls` turns that check off for a server the user trusts (and allows a
+//! redirect from HTTPS to plain HTTP). The helper fetches big files in pieces over several
+//! connections when the server allows it, tries again when a connection breaks, and keeps the
+//! pieces of a download that stopped on a network problem: the same download started again
+//! continues it. Helpers before 13.1.6 refuse `https://` without `insecure_tls`; that answer is
+//! turned into "update the helper" here.
 //!
 //! Based on the first version contributed by @toovoo (#1028).
 
@@ -41,10 +44,31 @@ pub(crate) struct ConsoleDownloadReq {
     /// Replace a file of that name. Off: an existing file is refused.
     #[serde(default)]
     overwrite: bool,
-    /// The user accepted that HTTPS on this path is encrypted but not verified. Required for an
-    /// `https://` link, and for a redirect from HTTPS to plain HTTP.
+    /// Do not check the HTTPS certificate (a server the user trusts, e.g. with its own
+    /// certificate). Also allows a redirect from HTTPS to plain HTTP.
     #[serde(default)]
     insecure_tls: bool,
+    /// Connections at once, 1 to 8 (only servers that send byte ranges use more than one).
+    /// Left out: the helper's default, 4.
+    #[serde(default)]
+    connections: Option<u8>,
+    /// Ask a public DNS server (1.1.1.1, then 8.8.8.8) when the PS5's own DNS finds no usable
+    /// address. Default on.
+    #[serde(default = "default_true")]
+    dns_fallback: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// How the console downloads: passed through to the helper as they are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Choices {
+    pub overwrite: bool,
+    pub insecure: bool,
+    pub connections: Option<u8>,
+    pub dns_fallback: bool,
 }
 
 /// A request that passed the checks: what the console is asked to do.
@@ -58,23 +82,10 @@ pub(crate) struct Checked {
 
 /// The checks the engine makes before the console sees the request. The helper checks the
 /// same things again (and the path against its write rules).
-pub(crate) fn check(
-    url: &str,
-    dest_dir: &str,
-    file_name: Option<&str>,
-    insecure_tls: bool,
-) -> Result<Checked, String> {
+pub(crate) fn check(url: &str, dest_dir: &str, file_name: Option<&str>) -> Result<Checked, String> {
     let url = url.trim();
     if !valid_link_url(url) {
         return Err("Use an http:// or https:// link with no #fragment".into());
-    }
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("https://") && !insecure_tls {
-        return Err(
-            "The PS5 cannot verify HTTPS certificates. Allow an unverified download \
-             (insecure_tls), or download it through this computer instead"
-                .into(),
-        );
     }
     let authority = url
         .split_once("://")
@@ -104,14 +115,18 @@ pub(crate) fn check(
 }
 
 /// The JOB_OP_CONSOLE_DOWNLOAD request body.
-pub(crate) fn request_body(c: &Checked, overwrite: bool, insecure: bool) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({
+pub(crate) fn request_body(c: &Checked, ch: Choices) -> Vec<u8> {
+    let mut v = serde_json::json!({
         "url": c.url,
         "path": c.path,
-        "overwrite": overwrite,
-        "insecure": insecure,
-    }))
-    .unwrap_or_default()
+        "overwrite": ch.overwrite,
+        "insecure": ch.insecure,
+        "dns_fallback": ch.dns_fallback,
+    });
+    if let Some(n) = ch.connections {
+        v["connections"] = serde_json::json!(n.clamp(1, 8));
+    }
+    serde_json::to_vec(&v).unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -119,18 +134,43 @@ struct DownloadResult {
     bytes: u64,
 }
 
+/// What a helper before 13.1.6 answers to an `https://` link without `insecure_tls`.
+const OLD_HELPER_HTTPS: &str = "HTTPS downloads on the PS5 are not verified";
+
+/// The message for a failed download, in plain words where the helper's is not: an older
+/// helper's HTTPS refusal becomes "update", and a helper that restarted mid-download (the job is
+/// gone with it; the pieces it had are kept on the PS5) says how to continue.
+pub(crate) fn failure_message(msg: &str) -> Option<String> {
+    if msg.contains(OLD_HELPER_HTTPS) {
+        return Some(
+            "The PS5 helper is too old to check HTTPS certificates. Send the current helper \
+             (or turn off the certificate check for this server)"
+                .to_string(),
+        );
+    }
+    if msg.contains("job_lost") {
+        return Some(
+            "The PS5 helper restarted during the download. Start the same download again to \
+             continue it"
+                .to_string(),
+        );
+    }
+    // The helper's own message is already in plain words: shown without the call's name.
+    msg.split_once(HELPER_PREFIX)
+        .map(|(_, rest)| rest.trim().to_string())
+        .filter(|m| !m.is_empty())
+}
+
+/// What the engine puts before a message the helper sent back for this operation.
+const HELPER_PREFIX: &str = "payload rejected CONSOLE_DOWNLOAD:";
+
 /// POST /api/ps5/fs/download-url — the console downloads a link into a folder. 202 with
 /// `{job_id}`; follow it with `/api/job/{id}`, stop it with the job cancel.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Json(req): Json<ConsoleDownloadReq>,
 ) -> Response {
-    let checked = match check(
-        &req.url,
-        &req.dest_dir,
-        req.file_name.as_deref(),
-        req.insecure_tls,
-    ) {
+    let checked = match check(&req.url, &req.dest_dir, req.file_name.as_deref()) {
         Ok(c) => c,
         Err(e) => return json_err(StatusCode::BAD_REQUEST, e).into_response(),
     };
@@ -141,7 +181,15 @@ pub(crate) async fn handler(
         return helper_stop::stopping_refusal();
     };
     folder_sizes::changed(&addr, &[&checked.dir]);
-    let body = request_body(&checked, req.overwrite, req.insecure_tls);
+    let body = request_body(
+        &checked,
+        Choices {
+            overwrite: req.overwrite,
+            insecure: req.insecure_tls,
+            connections: req.connections,
+            dns_fallback: req.dns_fallback,
+        },
+    );
     let job_id = Uuid::new_v4();
     let op_id = (job_id.as_u128() as u64).max(1);
     let started_at_ms = now_ms();
@@ -270,7 +318,11 @@ fn run_download(
                 mgmt::HELPER_TOO_OLD_MESSAGE,
             ));
         }
-        other => other?,
+        Err(e) => match failure_message(&format!("{e:#}")) {
+            Some(m) => anyhow::bail!(m),
+            None => return Err(e),
+        },
+        Ok(b) => b,
     };
     Ok(serde_json::from_slice(&bytes).unwrap_or(DownloadResult { bytes: 0 }))
 }
@@ -281,24 +333,35 @@ mod tests {
 
     #[test]
     fn plain_http_is_accepted_and_named_from_the_link() {
-        let c = check(
-            "http://files.test/a/My%20Game.pkg?x=1",
-            "/data/dl/",
-            None,
-            false,
-        )
-        .unwrap();
+        let c = check("http://files.test/a/My%20Game.pkg?x=1", "/data/dl/", None).unwrap();
         assert_eq!(c.path, "/data/dl/My Game.pkg");
         assert_eq!(c.name, "My Game.pkg");
         assert_eq!(c.url, "http://files.test/a/My%20Game.pkg?x=1");
     }
 
     #[test]
-    fn https_needs_the_not_verified_choice() {
-        let err = check("https://files.test/a.bin", "/data", None, false).unwrap_err();
-        assert!(err.contains("cannot verify"), "{err}");
-        assert!(check("HTTPS://files.test/a.bin", "/data", None, false).is_err());
-        assert!(check("https://files.test/a.bin", "/data", None, true).is_ok());
+    fn https_is_accepted_and_checked_on_the_ps5() {
+        assert!(check("https://files.test/a.bin", "/data", None).is_ok());
+        assert!(check("HTTPS://files.test/a.bin", "/data", None).is_ok());
+    }
+
+    #[test]
+    fn an_old_helpers_https_refusal_says_update() {
+        let m = failure_message(
+            "console download: HTTPS downloads on the PS5 are not verified; allow that to use an https:// link",
+        )
+        .unwrap();
+        assert!(m.contains("too old"), "{m}");
+        assert!(failure_message("example.test answered HTTP 404 (not found)").is_none());
+        assert_eq!(
+            failure_message(
+                "payload rejected CONSOLE_DOWNLOAD: a.test's HTTPS certificate is for another name"
+            )
+            .as_deref(),
+            Some("a.test's HTTPS certificate is for another name")
+        );
+        let lost = failure_message("payload rejected CONSOLE_DOWNLOAD: job_lost").unwrap();
+        assert!(lost.contains("Start the same download again"), "{lost}");
     }
 
     #[test]
@@ -313,29 +376,35 @@ mod tests {
             "http://files.test/a\u{1}b",
             "",
         ] {
-            assert!(check(url, "/data", Some("x"), true).is_err(), "{url}");
+            assert!(check(url, "/data", Some("x")).is_err(), "{url}");
         }
     }
 
     #[test]
     fn the_destination_is_checked() {
-        assert!(check("http://f.test/a", "relative", None, false).is_err());
-        assert!(check("http://f.test/a", "/data/../etc", None, false).is_err());
-        assert!(check("http://f.test/a", "/", None, false).is_err());
+        assert!(check("http://f.test/a", "relative", None).is_err());
+        assert!(check("http://f.test/a", "/data/../etc", None).is_err());
+        assert!(check("http://f.test/a", "/", None).is_err());
         // A name made only of path parts is refused; a given name is cleaned to one component.
-        assert!(check("http://f.test/", "/data", None, false).is_err());
-        let c = check("http://f.test/a", "/data", Some("../../x/evil.bin"), false).unwrap();
+        assert!(check("http://f.test/", "/data", None).is_err());
+        let c = check("http://f.test/a", "/data", Some("../../x/evil.bin")).unwrap();
         assert_eq!(c.path, "/data/evil.bin");
-        assert!(check("http://f.test/a", "/data", Some(".."), false).is_err());
+        assert!(check("http://f.test/a", "/data", Some("..")).is_err());
         let long = "n".repeat(190);
         let deep = format!("/data/{}", "d/".repeat(450));
-        assert!(check("http://f.test/a", &deep, Some(&long), false).is_err());
+        assert!(check("http://f.test/a", &deep, Some(&long)).is_err());
     }
 
     #[test]
     fn the_request_carries_the_choices() {
-        let c = check("https://f.test/a.bin", "/data", None, true).unwrap();
-        let v: serde_json::Value = serde_json::from_slice(&request_body(&c, true, true)).unwrap();
+        let c = check("https://f.test/a.bin", "/data", None).unwrap();
+        let ch = Choices {
+            overwrite: true,
+            insecure: true,
+            connections: Some(12),
+            dns_fallback: false,
+        };
+        let v: serde_json::Value = serde_json::from_slice(&request_body(&c, ch)).unwrap();
         assert_eq!(
             v,
             serde_json::json!({
@@ -343,7 +412,17 @@ mod tests {
                 "path": "/data/a.bin",
                 "overwrite": true,
                 "insecure": true,
+                "dns_fallback": false,
+                "connections": 8,
             })
         );
+        let plain = Choices {
+            overwrite: false,
+            insecure: false,
+            connections: None,
+            dns_fallback: true,
+        };
+        let v: serde_json::Value = serde_json::from_slice(&request_body(&c, plain)).unwrap();
+        assert!(v.get("connections").is_none());
     }
 }
