@@ -31,6 +31,13 @@ const COMPRESSED_META_GAP: u64 = 0x40_0000;
 /// count as two).
 const PFS_VERSION_DAT: &str = "pfs-version.dat";
 
+/// The system files Publishing Tools 2.79 numbers first, in this order.
+const SYSTEM_HEAD: [&str; 3] = [
+    "sce_sys/about/right.sprx",
+    "sce_sys/pfs-version.dat",
+    KEYSTONE,
+];
+
 /// Inner inode numbers 0..=3 are the super-root and its three tables.
 pub const SUPER_ROOT_INODE: u32 = 0;
 pub const INODE_FLT_INODE: u32 = 1;
@@ -99,7 +106,12 @@ pub struct PlannedFile {
     pub path: String,
     pub size: u64,
     pub inode: u32,
+    /// The file's place in [`Plan::afid_order`].
     pub afid: u32,
+    /// The afid the image records (inode, flat-path tables, afid table). It is
+    /// [`PlannedFile::afid`] unless a compressed image's holes and empty files move it (see
+    /// [`Plan::holes`]).
+    pub disk_afid: u32,
     pub logical_offset: u64,
     /// Where the file sits in the image. Files are packed in the mount but each one starts at
     /// its own 64 KiB boundary on disk, so the two orderings differ once a file is not a whole
@@ -151,6 +163,55 @@ pub fn is_module_header(head: &[u8]) -> bool {
 }
 
 impl Plan {
+    /// The `fidx` entries before the data end: each file with bytes at its logical
+    /// start (type 0) and each hole (type 0x40), in recorded-afid order.
+    pub fn fidx_entries(&self) -> Vec<(u64, u8)> {
+        let mut entries: Vec<(u32, u64, u8)> = self
+            .files
+            .iter()
+            .filter(|f| f.disk_afid < self.data_slots)
+            .map(|f| (f.disk_afid, f.logical_offset, 0u8))
+            .chain(self.holes.iter().map(|&(afid, at)| (afid, at, 0x40u8)))
+            .collect();
+        entries.sort_by_key(|e| e.0);
+        entries
+            .into_iter()
+            .map(|(_, at, kind)| (at, kind))
+            .collect()
+    }
+
+    /// The afid counts the header carries for a compressed image (see
+    /// [`crate::fih_write::FihAfids`]); `None` for the flat layout, which keeps the older counts.
+    pub fn fih_afids(&self) -> Option<crate::fih_write::FihAfids> {
+        self.sdk_afids.then(|| crate::fih_write::FihAfids {
+            listed: self.data_slots + 2,
+            all: self.afid_to_ino.len() as u32 - 1,
+            sparse: self.holes.len() as u32,
+            empty: self
+                .files
+                .iter()
+                .filter(|f| f.disk_afid >= self.data_slots + 2)
+                .count() as u32,
+        })
+    }
+
+    /// Where the blocks of the file at `pos` in afid order stop: the next file's start,
+    /// or a hole's when one comes first, or the file's own end for the last one.
+    pub fn span_end(&self, pos: usize) -> u64 {
+        let f = &self.files[self.afid_order[pos]];
+        let next = match self.afid_order.get(pos + 1) {
+            Some(&n) => self.files[n].logical_offset,
+            None => return f.logical_offset + f.size,
+        };
+        let i = self
+            .holes
+            .partition_point(|&(_, at)| at < f.logical_offset + f.size);
+        match self.holes.get(i) {
+            Some(&(_, at)) if at < next => at,
+            _ => next,
+        }
+    }
+
     /// The inner files in afid order — the order their payloads are laid out in, and the
     /// order the metric blob lists them.
     pub fn inner_files(&self) -> Vec<(String, u64, u64)> {
@@ -235,6 +296,16 @@ pub struct Plan {
     pub flt_inode: Vec<(u64, u64)>,
     pub flt_apr: Vec<(u64, u64)>,
     pub afid_to_ino: Vec<i32>,
+    /// The holes of a compressed image, as `(afid, logical start)`: 256 KiB stretches
+    /// no block covers, each with a `fidx` entry of its own (type `0x40`), which Publishing Tools 2.79
+    /// opens where we used to pad the file before (see [`MAX_STARTS_PER_UBLOCK`]).
+    pub holes: Vec<(u32, u64)>,
+    /// The afids the `fidx` table lists before its data-end / metadata-base / mount
+    /// entries: every file with bytes and every hole. A compressed image's empty files take the
+    /// afids after those two reserved ones, outside the table, as Publishing Tools 2.79 numbers them.
+    pub data_slots: u32,
+    /// A compressed image, whose afids follow Publishing Tools 2.79's numbering.
+    pub sdk_afids: bool,
     pub first_file_inode: u32,
     /// End of the packed data region in the mount.
     pub data_end: u64,
@@ -310,7 +381,11 @@ fn post_order(dirs: &[DirNode], from: usize, out: &mut Vec<usize>) {
 /// measured on Spider-Man 2, an EA title and the Web Browser), but a tree of thousands of tiny
 /// files would pass it (Minecraft: 2043 records in one group). Sixteen starts per ublock keeps
 /// a group at about 130.
-pub const MAX_STARTS_PER_UBLOCK: u32 = 16;
+///
+/// Thirty, as Publishing Tools 2.79's packages have it (It Takes Two: thirty starts in every
+/// ublock a hole follows, 213 records in its densest group), with a hole after them rather
+/// than padding (see [`Plan::holes`]).
+pub const MAX_STARTS_PER_UBLOCK: u32 = 30;
 const UBLOCK: u64 = 0x4_0000;
 
 /// Plan the inner image and everything derived from it.
@@ -336,6 +411,7 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
             size: f.size,
             inode: 0,
             afid: 0,
+            disk_afid: 0,
             logical_offset: 0,
             on_disk_offset: 0,
             parent_inode: 0,
@@ -351,6 +427,7 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
             size: KEYSTONE_LEN,
             inode: 0,
             afid: 0,
+            disk_afid: 0,
             logical_offset: 0,
             on_disk_offset: 0,
             parent_inode: 0,
@@ -452,29 +529,36 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     }
     let first_file_inode = FIRST_DIR_INODE + dirs.len() as u32;
 
-    // afid order: the sce_sys subtree (pre-order) first, then every other directory's
-    // files in pre-order.
-    let sce_sys = dirs_pre
-        .iter()
-        .copied()
-        .find(|&d| dirs[d].path == "sce_sys");
-    let mut afid_order: Vec<usize> = Vec::new();
-    if let Some(sd) = sce_sys {
-        let mut subtree: Vec<usize> = Vec::new();
-        collect_files_pre(&dirs, sd, &mut subtree);
-        afid_order.extend(subtree);
+    // Afid order as Publishing Tools 2.79 numbers its files (It Takes Two, Uncharted):
+    // the system files it adds itself first — `about/right.sprx`, `pfs-version.dat`, the
+    // keystone — then every other file by path, compared folder by folder and ignoring case
+    // (`bin/shaders/a.json` before `bin.psarc`, `libc.prx` before `libSceFace.prx`).
+    let mut afid_order: Vec<usize> = (0..files.len()).collect();
+    let head = |path: &str| SYSTEM_HEAD.iter().position(|h| *h == path);
+    let key = |fi: usize| -> (usize, Vec<String>) {
+        let path = &files[fi].path;
+        (
+            head(path).unwrap_or(SYSTEM_HEAD.len()),
+            path.split('/').map(|c| c.to_ascii_lowercase()).collect(),
+        )
+    };
+    afid_order.sort_by_cached_key(|&fi| key(fi));
+    // PlayGo's chunk placeholders go after the game's own files, in chunk order, so
+    // chunk 0 is one stretch of the image and each other chunk its placeholder alone (see
+    // `playgo::placeholders`), as in Publishing Tools 2.79's packages.
+    {
+        let (game, mut held): (Vec<usize>, Vec<usize>) = afid_order
+            .iter()
+            .partition(|&&fi| !crate::playgo::is_placeholder(&files[fi].path));
+        held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
+        afid_order = game.into_iter().chain(held).collect();
     }
-    for &d in &dirs_pre {
-        if Some(d) == sce_sys || is_under(&dirs, d, sce_sys) {
-            continue;
-        }
-        afid_order.extend(dirs[d].files.iter().copied());
-    }
-    // The keystone opens the layout whatever the tree order says. Sony's own packages carry it
-    // at logical offset 0, and the reference engine's do too.
-    if let Some(pos) = afid_order.iter().position(|&fi| files[fi].path == KEYSTONE) {
-        let keystone = afid_order.remove(pos);
-        afid_order.insert(0, keystone);
+    // A compressed image lists its empty files last, after every file with bytes, as
+    // Publishing Tools 2.79 does: they own no bytes and no `fidx` entry.
+    if spread {
+        let (full, empty): (Vec<usize>, Vec<usize>) =
+            afid_order.iter().partition(|&&fi| files[fi].size > 0);
+        afid_order = full.into_iter().chain(empty).collect();
     }
     for (afid, &fi) in afid_order.iter().enumerate() {
         files[fi].afid = afid as u32;
@@ -486,20 +570,40 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     let mut on_disk = 0u64;
     let mut starts = (0u64, 0u32); // (ublock, non-empty files started in it)
     let mut last_start: Option<u64> = None;
-    for &fi in &afid_order {
+    // (place in afid order, logical start) of each hole.
+    let mut hole_at: Vec<(usize, u64)> = Vec::new();
+    for (pos, &fi) in afid_order.iter().enumerate() {
+        let empty = files[fi].size == 0;
+        // Once a ublock holds its share of starts, Publishing Tools 2.79 leaves a 256 KiB hole
+        // before the next file with bytes (a `fidx` entry of type 0x40 no block covers) and
+        // starts that file one ublock further on. We padded the previous file up to the next
+        // ublock instead, so its `fidx` span ran past its size (365 files in It Takes Two),
+        // and the package only started through the AMPR emulator; Publishing Tools' never does.
+        // Only where the image's own extent has room, as before.
+        if spread
+            && !empty
+            && starts.1 >= MAX_STARTS_PER_UBLOCK
+            && cursor / UBLOCK == starts.0
+            && cursor + UBLOCK <= on_disk
+        {
+            hole_at.push((pos, cursor));
+            cursor += UBLOCK;
+        }
         // A block record carries its start only to 16 bytes, so two files starting in one
         // 16-byte unit read back as one start: the console takes the second for a wrap into the
         // next 256 KiB window. Measured on a FW 5.10 Phat: nine such pairs in Minecraft gave
         // status 0x80010022 on each and an image nine windows too long, and the mount failed.
         // Spider-Man 2 has none. Moving the next file up by at most 15 bytes costs nothing.
-        if spread {
+        if spread && !empty {
             if let Some(prev) = last_start {
                 if cursor / 16 == prev / 16 {
                     cursor = (prev / 16 + 1) * 16;
                 }
             }
         }
-        last_start = Some(cursor);
+        if !(spread && empty) {
+            last_start = Some(cursor);
+        }
         if starts.0 != cursor / UBLOCK {
             starts = (cursor / UBLOCK, 0);
         }
@@ -511,20 +615,35 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         files[fi].parent_inode = dirs[parent_of(&dirs, &files[fi].path)?].inode;
         cursor += files[fi].size;
         on_disk = (on_disk + files[fi].size).next_multiple_of(FILE_ALIGN);
-        if spread
-            && files[fi].size > 0
-            && starts.1 >= MAX_STARTS_PER_UBLOCK
-            && cursor / UBLOCK == starts.0
-        {
-            // The gap follows a file with bytes, so an empty file never owns one, and the
-            // logical space stays inside the image's own extent, which sets the metadata base.
-            let next = cursor.next_multiple_of(UBLOCK);
-            if next <= on_disk {
-                cursor = next;
-            }
-        }
     }
     let data_end = on_disk;
+
+    // The afids the image records. Holes take one each, in place; a compressed
+    // image's empty files come after the two the data end and metadata base reserve.
+    let mut holes: Vec<(u32, u64)> = Vec::with_capacity(hole_at.len());
+    let mut next_hole = hole_at.iter().peekable();
+    let mut slot = 0u32;
+    let mut empties: Vec<usize> = Vec::new();
+    for (pos, &fi) in afid_order.iter().enumerate() {
+        while let Some(&&(at, logical)) = next_hole.peek() {
+            if at != pos {
+                break;
+            }
+            holes.push((slot, logical));
+            slot += 1;
+            next_hole.next();
+        }
+        if spread && files[fi].size == 0 {
+            empties.push(fi);
+        } else {
+            files[fi].disk_afid = slot;
+            slot += 1;
+        }
+    }
+    let data_slots = slot;
+    for (k, &fi) in empties.iter().enumerate() {
+        files[fi].disk_afid = data_slots + 2 + k as u32;
+    }
 
     // Directory entries with their byte offsets.
     let mut planned_dirs = Vec::with_capacity(dirs_pre.len());
@@ -617,24 +736,32 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         let empty = if f.size == 0 { flt::FLAG_EMPTY } else { 0 };
         flt_inode.push((
             flt::hash_path(&f.path),
-            flt::pack_inode_entry(f.inode, false, !apr, f.afid) | empty,
+            flt::pack_inode_entry(f.inode, false, !apr, f.disk_afid) | empty,
         ));
         if apr {
-            flt_apr.push((flt::hash_path(&f.path), flt::pack_apr_entry(f.size, f.afid)));
+            flt_apr.push((
+                flt::hash_path(&f.path),
+                flt::pack_apr_entry(f.size, f.disk_afid),
+            ));
         }
     }
     // The leading word is the number of entries after it. Spider-Man 2's reads 248 over 248
     // entries; it once looked like "the first file inode" because small trees make the two
     // equal, and Minecraft's then claimed 2305 afids of 35k, so the console could not resolve
     // most of the game's files by afid.
-    let mut afid_to_ino: Vec<i32> = Vec::with_capacity(afid_order.len() + 3);
-    afid_to_ino.push(0);
-    for &fi in &afid_order {
-        afid_to_ino.push(files[fi].inode as i32);
+    // Indexed by the recorded afid; a hole, the data end and the metadata base have
+    // no inode (-1), as in Publishing Tools 2.79's table.
+    let slots = files
+        .iter()
+        .map(|f| f.disk_afid + 1)
+        .max()
+        .unwrap_or(0)
+        .max(data_slots + 2) as usize;
+    let mut afid_to_ino: Vec<i32> = vec![-1; slots + 1];
+    afid_to_ino[0] = slots as i32;
+    for f in &files {
+        afid_to_ino[f.disk_afid as usize + 1] = f.inode as i32;
     }
-    afid_to_ino.push(-1);
-    afid_to_ino.push(-1);
-    afid_to_ino[0] = (afid_to_ino.len() - 1) as i32;
 
     // Geometry. Every metadata structure is block-aligned at its start and runs on into as many
     // blocks as its bytes need: a real title's inode table, afid table and large directories all
@@ -707,6 +834,9 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         flt_inode,
         flt_apr,
         afid_to_ino,
+        holes,
+        data_slots,
+        sdk_afids: spread,
         first_file_inode,
         data_end,
         meta_base,
@@ -716,28 +846,6 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         content_inodes,
         app_file_count,
     })
-}
-
-fn is_under(dirs: &[DirNode], mut d: usize, ancestor: Option<usize>) -> bool {
-    let Some(ancestor) = ancestor else {
-        return false;
-    };
-    loop {
-        if d == ancestor {
-            return true;
-        }
-        match dirs[d].parent {
-            Some(p) => d = p,
-            None => return false,
-        }
-    }
-}
-
-fn collect_files_pre(dirs: &[DirNode], from: usize, out: &mut Vec<usize>) {
-    out.extend(dirs[from].files.iter().copied());
-    for &d in &dirs[from].subdirs {
-        collect_files_pre(dirs, d, out);
-    }
 }
 
 fn parent_of(dirs: &[DirNode], path: &str) -> Result<usize> {
@@ -819,13 +927,15 @@ mod tests {
         assert_eq!(plan.metadata_blocks, 10);
         assert_eq!(plan.content_inodes, 7);
         assert_eq!(plan.app_file_count, 3);
-        // afid order: sce_sys subtree first, then the uroot files, name-ordinal.
+        // afid order: as Publishing Tools 2.79 numbers them, `about/right.sprx` and the
+        // keystone first, then the uroot files by name (the sample, built by an older tool,
+        // has the keystone first).
         let offsets: Vec<u64> = plan
             .afid_order
             .iter()
             .map(|&fi| plan.files[fi].logical_offset)
             .collect();
-        assert_eq!(offsets, vec![0, 96, 12848, 12858, 27800]);
+        assert_eq!(offsets, vec![0, 12752, 12848, 12858, 27800]);
         // The same files on disk, each at its own boundary.
         let on_disk: Vec<u64> = plan
             .afid_order
@@ -837,11 +947,12 @@ mod tests {
 
     /// A compressed image spreads a run of tiny files so no ublock opens more than the layout
     /// descriptor's one-byte deltas can index, starts every file in a 16-byte unit of its own,
-    /// never lets an empty file own a ublock gap, and leaves the packed plan untouched.
+    /// and leaves the packed plan untouched. As Publishing Tools 2.79 does, with a 256 KiB hole
+    /// of its own between the runs (so every file's `fidx` span is its size), and the empty
+    /// files after every file with bytes, outside the `fidx` table.
     #[test]
     fn spreading_caps_file_starts_per_ublock() {
         let mut paths: Vec<(String, u64)> = (0..200).map(|i| (format!("d/{i:03}"), 4000)).collect();
-        // An empty file after every 16th, where each gap opens in name order.
         for i in (15..200).step_by(16) {
             paths.push((format!("d/{i:03}e"), 0));
         }
@@ -854,42 +965,97 @@ mod tests {
             .iter()
             .map(|&fi| &spread.files[fi])
             .collect();
-        for (i, f) in order.iter().enumerate() {
+        let full = order.iter().take_while(|f| f.size > 0).count();
+        assert!(
+            order[full..].iter().all(|f| f.size == 0),
+            "empty files come last"
+        );
+        assert_eq!(order.len() - full, 12);
+        for (i, f) in order[..full].iter().enumerate() {
             assert!(f.logical_offset <= f.on_disk_offset);
-            if let Some(next) = order.get(i + 1) {
+            if let Some(next) = order[..full].get(i + 1) {
                 assert!(
                     next.logical_offset >= f.logical_offset + f.size,
                     "{} overlaps",
                     f.path
                 );
-                // Every file starts in a 16-byte unit of its own, so an empty file owns at
-                // most the step to the next unit and never a ublock gap.
-                assert_ne!(
-                    next.logical_offset / 16,
-                    f.logical_offset / 16,
-                    "{} and {} share a 16-byte unit",
-                    f.path,
-                    next.path
-                );
-                if f.size == 0 {
-                    assert!(
-                        next.logical_offset - f.logical_offset <= 16,
-                        "an empty file owns a gap"
-                    );
-                }
+                assert_ne!(next.logical_offset / 16, f.logical_offset / 16);
             }
-            if f.size > 0 {
-                *per_ublock.entry(f.logical_offset / UBLOCK).or_default() += 1;
-            }
+            *per_ublock.entry(f.logical_offset / UBLOCK).or_default() += 1;
         }
         assert!(per_ublock.values().all(|&n| n <= MAX_STARTS_PER_UBLOCK));
         assert!(per_ublock.len() > 1);
+        // The fidx: a file's span is its size (these are not under 16 bytes), a hole's 256 KiB.
+        let fidx = spread.fidx_entries();
+        assert_eq!(fidx.len(), full + spread.holes.len());
+        assert!(!spread.holes.is_empty());
+        for w in fidx.windows(2) {
+            let span = w[1].0 - w[0].0;
+            if w[0].1 == 0x40 {
+                assert_eq!(span, UBLOCK);
+            } else {
+                let f = order[..full]
+                    .iter()
+                    .find(|f| f.logical_offset == w[0].0)
+                    .unwrap();
+                assert_eq!(span, f.size, "{}", f.path);
+            }
+        }
+        for (pos, _) in order[..full].iter().enumerate() {
+            let f = order[pos];
+            assert_eq!(spread.span_end(pos), f.logical_offset + f.size);
+        }
+        // Recorded afids: files and holes in layout order, two reserved, then the empty files.
+        assert_eq!(spread.data_slots as usize, fidx.len());
+        let empties: Vec<u32> = order[full..].iter().map(|f| f.disk_afid).collect();
+        let want: Vec<u32> = (0..12).map(|k| spread.data_slots + 2 + k).collect();
+        assert_eq!(empties, want);
+        assert_eq!(spread.afid_to_ino[0] as usize, spread.afid_to_ino.len() - 1);
+        for &(afid, _) in &spread.holes {
+            assert_eq!(spread.afid_to_ino[afid as usize + 1], -1);
+        }
+        for f in &spread.files {
+            assert_eq!(spread.afid_to_ino[f.disk_afid as usize + 1], f.inode as i32);
+        }
         let packed = build(&input).unwrap();
         let mut at = 0;
         for &fi in &packed.afid_order {
             assert_eq!(packed.files[fi].logical_offset, at);
+            assert_eq!(packed.files[fi].disk_afid, packed.files[fi].afid);
             at += packed.files[fi].size;
         }
+        assert!(packed.holes.is_empty());
+        // The header's counts, as Publishing Tools 2.79 writes them; the flat layout keeps the older ones.
+        let a = spread.fih_afids().unwrap();
+        assert_eq!(a.listed, spread.data_slots + 2);
+        assert_eq!(a.all as i32, spread.afid_to_ino[0]);
+        assert_eq!(a.sparse as usize, spread.holes.len());
+        assert_eq!(a.empty, 12);
+        assert!(packed.fih_afids().is_none());
+    }
+
+    /// PlayGo's placeholders come after the game's files, in chunk order.
+    #[test]
+    fn placeholders_come_last() {
+        let mut names: Vec<String> = crate::playgo::placeholders(40, &["ja-JP", "en-US"]);
+        names.push("a/b.bin".into());
+        names.push("z.bin".into());
+        let owned: Vec<(&str, u64)> = names.iter().map(|p| (p.as_str(), 100)).collect();
+        let plan = build_with(&src(&owned), true).unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .filter(|p| !p.starts_with("sce_sys/"))
+            .collect();
+        let mut game = order[..2].to_vec();
+        game.sort();
+        assert_eq!(game, ["a/b.bin", "z.bin"]);
+        let held: Vec<u16> = order[2..]
+            .iter()
+            .map(|p| crate::playgo::placeholder_index(p).unwrap())
+            .collect();
+        assert_eq!(held, (1..40).collect::<Vec<u16>>());
     }
 
     /// Executables carry the module flag (0x50) and everything else the blob flag (0x30), as on
@@ -987,10 +1153,57 @@ mod tests {
             ]
         );
         assert_eq!(plan.first_file_inode, 8);
-        // afids: the sce_sys subtree pre-order first (its own files, then its sub-directory),
-        // then the other directories in pre-order. The leading value is the entry count, which
-        // this fixture's first file inode happens to equal.
-        assert_eq!(plan.afid_to_ino, vec![8, 11, 12, 10, 13, 8, 9, -1, -1]);
+        // afids: Publishing Tools 2.79's order, `about/right.sprx` and the keystone
+        // first, then every other file by path, folder by folder and ignoring case. The leading
+        // value is the entry count, which this fixture's first file inode happens to equal.
+        assert_eq!(plan.afid_to_ino, vec![8, 10, 11, 8, 9, 13, 12, -1, -1]);
+    }
+
+    /// Publishing Tools 2.79's afid order, read off It Takes Two and Uncharted: its own
+    /// system files first, then by path folder by folder ignoring case; the chunk placeholders
+    /// after the game's files, in chunk order; the empty files last, by path too.
+    #[test]
+    fn afids_follow_publishing_tools_order() {
+        let plan = build_with(
+            &src(&[
+                ("eboot.bin", 100),
+                ("big4r/bin.psarc", 100),
+                ("big4r/bin/shaders/src/files.json", 100),
+                ("sce_module/libc.prx", 100),
+                ("sce_module/libSceFace.prx", 100),
+                ("sce_sys/keystone", 96),
+                ("sce_sys/pfs-version.dat", 10),
+                ("sce_sys/about/right.sprx", 100),
+                ("playgo-chunks/003.bin", 1 << 20),
+                ("playgo-languages/02-en-US.bin", 1 << 20),
+                ("zz/empty", 0),
+                ("Aa/empty", 0),
+            ]),
+            true,
+        )
+        .unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "sce_sys/about/right.sprx",
+                "sce_sys/pfs-version.dat",
+                "sce_sys/keystone",
+                "big4r/bin/shaders/src/files.json",
+                "big4r/bin.psarc",
+                "eboot.bin",
+                "sce_module/libc.prx",
+                "sce_module/libSceFace.prx",
+                "playgo-languages/02-en-US.bin",
+                "playgo-chunks/003.bin",
+                "Aa/empty",
+                "zz/empty",
+            ]
+        );
     }
 
     /// Minecraft's `textures/ui` put an entry across 0x10000 (at 0xfff8, 40 bytes); the

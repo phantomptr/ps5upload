@@ -97,6 +97,9 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
         metadata_codec: MetaCodec::Zlib,
         // The flat layout, which this gate reads back directly.
         kraken: false,
+        // One chunk, the single-chunk shape: this test re-plans the source as it is,
+        // without the PlayGo placeholders a game build adds.
+        playgo_chunks: ps5upload_fpkg::playgo::DEFAULT_CHUNKS,
         ..BuildRequest::new(source_dir.path(), output_dir.path())
     };
     let mut phases = Vec::new();
@@ -133,9 +136,14 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
 
     // The plan's geometry is what the package carries — less the icons, which the container
     // carries instead of the image.
-    let only_in_container = |path: &str| ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&path);
+    let only_in_container = |path: &str| ps5upload_fpkg::cnt_write::container_only(path);
     let (mut files, empty_dirs) = source::scan_tree(source_dir.path()).unwrap();
     files.retain(|f| !only_in_container(&f.path));
+    // Plus the content version the build adds as Publishing Tools does.
+    files.push(source::SourceFile {
+        path: "sce_sys/pfs-version.dat".to_string(),
+        size: 10,
+    });
     let built = plan::build_tree(&files, &empty_dirs, false).unwrap();
     let mut pkg = PkgFile::open(&report.path).unwrap();
     let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
@@ -201,10 +209,16 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
         .iter()
         .filter(|(p, _)| !only_in_container(p))
         .map(|(p, d)| (p.clone(), d.clone()))
-        .chain([(
-            "sce_sys/keystone".to_string(),
-            inner::keystone(DEFAULT_PASSCODE).to_vec(),
-        )])
+        .chain([
+            (
+                "sce_sys/keystone".to_string(),
+                inner::keystone(DEFAULT_PASSCODE).to_vec(),
+            ),
+            (
+                "sce_sys/pfs-version.dat".to_string(),
+                b"01.001.000".to_vec(),
+            ),
+        ])
         .collect();
     wanted.sort();
     assert_eq!(recovered, wanted);
@@ -774,6 +788,8 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let mut request = BuildRequest::new(source_dir.path(), out.path());
     assert!(request.kraken, "the block layout is the default");
     request.time = Some((1_700_000_000, 0));
+    // One chunk (the source is re-planned below as it is).
+    request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     let report = build::build(&request, &mut |_| {}).unwrap();
     assert!(report.verify.ok(), "{}", report.verify);
 
@@ -792,7 +808,7 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let meta_base = plan::build_with(
         &files
             .into_iter()
-            .filter(|f| !ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
+            .filter(|f| !ps5upload_fpkg::cnt_write::container_only(&f.path))
             .collect::<Vec<_>>(),
         true,
     )
@@ -801,9 +817,7 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let walked = inner::read(&mount, meta_base).unwrap();
     assert!(walked.flt_ok);
     for (path, data) in &expected {
-        if ps5upload_fpkg::cnt_write::CONTAINER_ONLY.contains(&path.as_str())
-            || path == "sce_sys/param.json"
-        {
+        if ps5upload_fpkg::cnt_write::container_only(path) || path == "sce_sys/param.json" {
             continue;
         }
         let f = walked
@@ -817,6 +831,80 @@ fn a_kraken_package_decodes_back_to_its_source() {
             "{path}"
         );
     }
+}
+
+/// An SI member's bytes.
+fn si_member(pkg: &Path, name: &str) -> Option<Vec<u8>> {
+    let mut file = PkgFile::open(pkg).unwrap();
+    let si = ps5upload_fpkg::si::read(&mut file).unwrap()?;
+    let m = si.members.iter().find(|m| m.name == name)?;
+    let (at, len) = (m.offset, m.size as usize);
+    Some(file.read_at(at, len).unwrap())
+}
+
+/// As Publishing Tools 2.79 lays a game out (It Takes Two, Uncharted): every PlayGo
+/// chunk past 0 owns its placeholder's 64 KiB unit, the zeros after the data and the metadata
+/// each open a unit of their own, and the install descriptor (`naps_meta_300`) names each
+/// chunk's unit and then the tail to the stored image's end, in stored offsets.
+#[test]
+fn a_kraken_package_names_its_chunks_stored_ranges() {
+    use ps5upload_fpkg::kraken_image;
+    let source_dir = TempDir::new("pg-src");
+    let out = TempDir::new("pg-out");
+    write_tree(source_dir.path());
+    let mut request = BuildRequest::new(source_dir.path(), out.path());
+    request.time = Some((1_700_000_000, 0));
+    request.playgo_chunks = 8;
+    let report = build::build(&request, &mut |_| {}).unwrap();
+    assert!(report.verify.ok(), "{}", report.verify);
+
+    let naps = outer_file(&report.path, "naps_pkg_layout.dat");
+    let image = outer_file(&report.path, "pfs_image.dat");
+    let blocks = kraken_image::describe(&naps).unwrap();
+    let meta = report_meta_300(&report.path);
+    let q = |i: usize| u64::from_le_bytes(meta[i * 8..i * 8 + 8].try_into().unwrap());
+    assert_eq!(
+        meta.len(),
+        24 + 8 * 24,
+        "seven chunks past 0, then the tail"
+    );
+    assert_eq!((q(0), q(1), q(2)), (0, 0, q(4)));
+    for k in 0..7usize {
+        let (id, at, len) = (q(3 + 3 * k), q(4 + 3 * k), q(5 + 3 * k));
+        assert_eq!(id, k as u64 + 1);
+        assert_eq!(at % 0x1_0000, 0);
+        assert_eq!(len, 0x1_0000, "a 1 MiB placeholder of zeros fits one unit");
+    }
+    let (id, at, len) = (q(24), q(25), q(26));
+    assert_eq!(id, 0x3E9);
+    assert_eq!(
+        at + len,
+        image.len() as u64,
+        "the tail ends where the stored image does"
+    );
+    // The zeros after the data open the tail's unit, and the metadata (where the stored bytes
+    // next jump) a unit of its own.
+    let gap = blocks
+        .iter()
+        .position(|b| b.stored_at == at)
+        .expect("a block opens the tail");
+    let meta_at = blocks[gap + 1..]
+        .iter()
+        .zip(&blocks[gap..])
+        .find(|(b, prev)| b.stored_at != prev.stored_at + prev.stored_len)
+        .map(|(b, _)| b.stored_at)
+        .expect("the metadata opens a unit after the zeros'");
+    assert_eq!(meta_at % 0x1_0000, 0);
+    for k in ["301", "302", "308"] {
+        assert_eq!(
+            si_member(&report.path, &format!("common/etc/naps_meta_{k}.dat")).unwrap(),
+            meta
+        );
+    }
+}
+
+fn report_meta_300(pkg: &Path) -> Vec<u8> {
+    si_member(pkg, "common/etc/naps_meta_300.dat").unwrap()
 }
 
 /// The in-memory writer only has the flat layout. Asked for the block layout (the default),
@@ -1253,6 +1341,9 @@ fn a_build_reports_its_layout_index() {
     }
     let mut request = BuildRequest::new(source_dir.path(), out.path());
     request.time = Some((1_700_000_000, 0));
+    // One chunk: the PlayGo placeholders' 64 KiB-aligned blocks add anchors the
+    // prediction below does not count.
+    request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     let report = build::build(&request, &mut |_| {}).unwrap();
     let naps = outer_file(&report.path, "naps_pkg_layout.dat");
     assert_eq!(report.layout_index, naps.len() as u64);
@@ -1262,13 +1353,17 @@ fn a_build_reports_its_layout_index() {
     let blocks = ps5upload_fpkg::kraken_image::describe(&naps).unwrap();
     let files = u64::from_le_bytes(naps[0..8].try_into().unwrap()) & 0xFF_FFFF;
     let mount = blocks.last().map(|b| b.logical + b.len).unwrap();
-    assert_eq!(
-        ps5upload_fpkg::kraken_image::layout_len(
-            files + 1 - 3,
-            mount,
-            image.len() as u64,
-            blocks.len() as u64
-        ),
+    // Plus at most the two anchors of the stored jumps that open the tail's unit and
+    // the metadata's (see `kraken_image::compress`).
+    let back_to_back = ps5upload_fpkg::kraken_image::layout_len(
+        files + 1 - 3,
+        mount,
+        image.len() as u64,
+        blocks.len() as u64,
+    );
+    assert!(
+        (back_to_back..=back_to_back + 24).contains(&report.layout_index),
+        "{back_to_back} {}",
         report.layout_index
     );
 }
