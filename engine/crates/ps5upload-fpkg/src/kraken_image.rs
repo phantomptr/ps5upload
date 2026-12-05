@@ -165,7 +165,15 @@ pub fn block_count(plan: &Plan) -> u64 {
 /// `mount_size` bytes holding `files` files. Its records: one per block, one anchor opening each
 /// window of 16, the terminator and the sentinel.
 pub fn layout_len(files: u64, mount_size: u64, image_len: u64, blocks: u64) -> u64 {
-    let records = blocks + blocks.div_ceil(15).max(1) + 2;
+    let mut records = blocks + blocks.div_ceil(15).max(1);
+    // A terminator that would end a window (16k+15) or open one (16k) takes the last
+    // block into the next window instead: two redundant anchors or one, and that window's own.
+    records += match records % 16 {
+        15 => 3,
+        0 => 2,
+        _ => 0,
+    };
+    records += 2;
     let groups = mount_size.div_ceil(UBLOCK) / 8 + 1;
     let head = (16 + 8 * image_len.div_ceil(crate::BLOCK) + 6 * (files + 3) + 10 * groups)
         .next_multiple_of(8);
@@ -476,33 +484,133 @@ fn layout_entries(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>>
                                        // record before the terminator, which carries none. We wrote zeros here, so the console read
                                        // most blocks as starting up to 15 bytes early and decoded the wrong bytes.
     let mut keys: Vec<Option<u64>> = vec![Some(0)];
+    // Which records are anchors, for the window rule below.
+    let mut anchor: Vec<bool> = vec![true];
     let mut block_index: Vec<(u64, usize)> = Vec::with_capacity(image.blocks.len());
     let mut cursor = 0u64;
     let mut last_block: Option<usize> = None;
-    let push_anchor =
-        |recs: &mut Vec<u128>, keys: &mut Vec<Option<u64>>, last: Option<usize>, at: u64| {
-            if let Some(i) = last {
-                recs[i] |= RUN_END;
-            }
-            recs.push(anchor_record(at));
-            keys.push(Some(at >> 16));
+    let push_anchor = |recs: &mut Vec<u128>,
+                       keys: &mut Vec<Option<u64>>,
+                       anchor: &mut Vec<bool>,
+                       last: Option<usize>,
+                       at: u64| {
+        if let Some(i) = last {
+            recs[i] |= RUN_END;
+        }
+        recs.push(anchor_record(at));
+        keys.push(Some(at >> 16));
+        anchor.push(true);
+    };
+    // A redundant anchor (the stored position of the block it precedes) before the
+    // latest block of the current window that follows another block, moving the rest of the
+    // window one record on. Within a window, two records in a row that are both blocks always
+    // exist when this is called (the window's anchor, then at most fourteen records with no two
+    // anchors adjacent, at most three of them added here).
+    fn pad_window(
+        image: &KrakenImage,
+        recs: &mut Vec<u128>,
+        keys: &mut Vec<Option<u64>>,
+        anchor: &mut Vec<bool>,
+        block_index: &mut [(u64, usize)],
+        last_block: &mut Option<usize>,
+    ) -> Result<()> {
+        let window = recs.len() / 16 * 16;
+        let q = (window + 2..recs.len())
+            .rev()
+            .find(|&q| !anchor[q] && !anchor[q - 1])
+            .ok_or_else(|| {
+                crate::Error::Format("a layout window has no room for a redundant anchor".into())
+            })?;
+        let ordinal = block_index.partition_point(|e| e.1 < q);
+        let at = image.blocks[ordinal].stored_at;
+        recs[q - 1] |= RUN_END;
+        recs.insert(q, anchor_record(at));
+        keys.insert(q, Some(at >> 16));
+        anchor.insert(q, true);
+        for e in &mut block_index[ordinal..] {
+            e.1 += 1;
+        }
+        *last_block = last_block.map(|i| i + 1);
+        Ok(())
+    }
+    // Where the terminator lands if the last block is laid out from record `r`, its
+    // stored position jumping or not (the loop below, with its jump rule).
+    let terminator_at = |r: usize, jump: bool| -> usize {
+        let block = match (jump, r % 16) {
+            (true, 15) => r + 2,
+            (true, _) | (false, 0) => r + 1,
+            (false, _) => r,
         };
-    for b in &image.blocks {
+        block + 1
+    };
+    // The start anchor takes the first block's stored position, so a first block that
+    // does not start the image is no jump: its anchor would follow the start anchor, and two
+    // anchors never follow each other. Ours always starts at 0; this keeps any other layout
+    // inside the window rule too.
+    if let Some(first) = image.blocks.first() {
+        recs[0] = anchor_record(first.stored_at);
+        keys[0] = Some(first.stored_at >> 16);
+        cursor = first.stored_at;
+    }
+    let count = image.blocks.len();
+    for (n, b) in image.blocks.iter().enumerate() {
         // An anchor where the stored position jumps (Sony's layouts do, at file boundaries; ours
         // are contiguous), and one opening every 16-record window. A block always separates two
         // anchors, which is what lets bit 66 announce them.
+        let jump = b.stored_at != cursor;
+        // The terminator is an anchor too, so it can't be a window's last record either:
+        // the sentinel after it would open the next window without being an anchor. Nor does it
+        // open a window itself (its tweak index is zero, which no window anchor's is): every
+        // descriptor of Sony's ends with a window anchor, at least one block and the terminator.
+        // Measured on a console: Uncharted's terminator fell on record 0x9ebbf, and the APR
+        // metadata build refused the package (`validate_bind`, statuses 0x8001001c, 0x8001002d,
+        // 0x80010032 at the sentinel 0x9ebc0, the ublock past the end that maps to it and the
+        // mount's end in `fidx`). Redundant anchors earlier in the window carry the last block
+        // into the next one.
+        if n + 1 == count {
+            while matches!(terminator_at(recs.len(), jump) % 16, 0 | 15) {
+                pad_window(
+                    image,
+                    &mut recs,
+                    &mut keys,
+                    &mut anchor,
+                    &mut block_index,
+                    &mut last_block,
+                )?;
+            }
+        }
         let mut anchored = false;
-        if b.stored_at != cursor {
-            push_anchor(&mut recs, &mut keys, last_block, b.stored_at);
+        if jump {
+            // A jump's anchor can't be a window's last record: the block after it would
+            // open the next window, which only an anchor may (index 16k), and two anchors never
+            // follow each other. Sony's layouts never have one there. Measured on a console:
+            // a build whose PlayGo placeholders each start a 64 KiB unit put a jump at record
+            // 0x2d13f of It Takes Two, and the APR metadata build refused the package
+            // (`validate_bind`, statuses 0x8001001c, 0x8001002d, 0x80010032 at the record, its
+            // ublock and the placeholder's fidx).
+            // A redundant anchor before an earlier block of this window moves the jump onto the
+            // window's anchor.
+            if recs.len() % 16 == 15 {
+                pad_window(
+                    image,
+                    &mut recs,
+                    &mut keys,
+                    &mut anchor,
+                    &mut block_index,
+                    &mut last_block,
+                )?;
+            }
+            push_anchor(&mut recs, &mut keys, &mut anchor, last_block, b.stored_at);
             anchored = true;
         }
         if recs.len().is_multiple_of(16) && !anchored {
-            push_anchor(&mut recs, &mut keys, last_block, b.stored_at);
+            push_anchor(&mut recs, &mut keys, &mut anchor, last_block, b.stored_at);
         }
         block_index.push((b.logical, recs.len()));
         last_block = Some(recs.len());
         recs.push(block_record(b));
         keys.push(Some(b.logical));
+        anchor.push(false);
         cursor = b.stored_at + b.stored_len();
     }
     if let Some(i) = last_block {
@@ -584,6 +692,10 @@ fn layout_entries(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>>
 
     // Read it back the way the console will, and require exactly the blocks we stored.
     let walked = describe(&blob)?;
+    // And everything else the console's APR metadata build checks (see
+    // `check_descriptor`): every window opened by an anchor, the descriptor's end included, the
+    // ublock index, the boundary table and the terminator and sentinel.
+    check_descriptor(&blob)?;
     if walked.len() != image.blocks.len() {
         return format_err("the descriptor does not walk back to its blocks");
     }
@@ -899,6 +1011,194 @@ pub fn describe(blob: &[u8]) -> Result<Vec<DescribedBlock>> {
     Ok(out)
 }
 
+/// Check a descriptor's records against the console's window rule, which [`describe`]
+/// does not need to walk them but the console's APR metadata build (`validate_bind`) enforces:
+/// every 16th record (index 16k) is an anchor, the terminator and the sentinel after it
+/// included. Two anchors never follow each other, so no anchor may sit at 16k+15. The
+/// terminator is an anchor, so it may open a window: Publishing Tools 2.79 put it on record
+/// 0x340 of a small build (a synthetic game, 834 records); [`layout`] still keeps it off a
+/// window's first record, which no console test has covered yet.
+///
+/// A record is an anchor when the record before it, itself no anchor, sets bit 66 (index 0 is
+/// the start anchor); the terminator is the second-last record, the sentinel the last. Sony's
+/// packages and ours that play pass; the two the console refused fail: It Takes Two with a
+/// placeholder's jump at record 0x2d13f, and Uncharted with its terminator at 0x9ebbf, which put
+/// the sentinel on 0x9ebc0.
+pub fn check_windows(blob: &[u8]) -> Result<()> {
+    if blob.len() < 16 {
+        return format_err("descriptor too short");
+    }
+    let word = |at: usize| u64::from_le_bytes(blob[at..at + 8].try_into().unwrap());
+    let (w0, w1) = (word(0), word(8));
+    let files = (w0 & 0xFF_FFFF) as usize + 1;
+    let ublocks = ((w0 >> 32) & 0xFF_FFFF) as usize;
+    let tables = (w1 & 0xFF_FFFF) as usize + ((w0 >> 28) & 0xF) as usize;
+    let records = ((w1 >> 24) & 0xFF_FFFF) as usize + 2;
+    let rec_at = (16 + tables * 8 + files * 6 + (ublocks / 8 + 1) * 10).next_multiple_of(8) + 3;
+    if blob.len() < rec_at + records * 9 {
+        return format_err("descriptor shorter than its records");
+    }
+    let run_end = |i: usize| blob[rec_at + i * 9 + 8] >> 2 & 1 == 1; // bit 66
+    let (terminator, sentinel) = (records - 2, records - 1);
+    let mut is_anchor = true; // record 0
+    for i in 0..records {
+        if i > 0 {
+            is_anchor = run_end(i - 1) && !is_anchor;
+        }
+        let what = if i == terminator {
+            "the terminator"
+        } else if i == sentinel {
+            "the sentinel"
+        } else {
+            "a block"
+        };
+        if i % 16 == 0 && !is_anchor {
+            return format_err(format!(
+                "layout record {i:#x} opens a window but is {what}, not an anchor (the console \
+                 refuses the package: validate_bind)"
+            ));
+        }
+        if i == terminator && !is_anchor {
+            return format_err(format!(
+                "layout record {i:#x}, the terminator, is not an anchor"
+            ));
+        }
+        if i == sentinel && is_anchor {
+            return format_err(format!("layout record {i:#x}, the sentinel, is an anchor"));
+        }
+    }
+    Ok(())
+}
+
+/// Check everything the console's APR metadata build reads of a descriptor against
+/// the rules Publishing Tools 2.79's packages keep (It Takes Two, Uncharted and 47 synthetic
+/// builds of edge geometries, all passing), beyond what [`describe`] needs to walk it. The
+/// console refused ours twice with `validate_bind` errors in the records (section 0x9), the
+/// ublock index (0xa) and the boundary table (0xb); this is the read-back that fails a build
+/// instead:
+///
+/// - the window rule ([`check_windows`]);
+/// - the terminator: an anchor with no tweak index, bits 66–67 = 2; the sentinel: the mount's
+///   end within its window (bits 0–13) and nothing else;
+/// - every other anchor's position in 1 MiB units (bits 0–25) agrees with its exact position;
+/// - the boundary table (`fidx`): offsets never go back, entry types 0 or 0x40, the mount's end
+///   last with type 0x40, the data end no later than the metadata base and that no later than
+///   the mount, and one ublock per 256 KiB of the mount;
+/// - the ublock index (`u2c`): each ublock's entry, the ones past the mount's end included (as
+///   many as the last group of eight holds), names the first block record starting at or after
+///   the ublock, or the sentinel when none does;
+/// - the blob ends on an 8-byte boundary after its records.
+pub fn check_descriptor(blob: &[u8]) -> Result<()> {
+    check_windows(blob)?;
+    let blocks = describe(blob)?;
+    let word = |at: usize| u64::from_le_bytes(blob[at..at + 8].try_into().unwrap());
+    let (w0, w1) = (word(0), word(8));
+    let files = (w0 & 0xFF_FFFF) as usize + 1;
+    let ublocks = (w0 >> 32) & 0xFF_FFFF;
+    let tables = (w1 & 0xFF_FFFF) as usize + ((w0 >> 28) & 0xF) as usize;
+    let records = ((w1 >> 24) & 0xFF_FFFF) as usize + 2;
+    let fidx_at = 16 + tables * 8;
+    let u2c_at = fidx_at + files * 6;
+    let groups = (ublocks / 8 + 1) as usize;
+    let rec_at = (u2c_at + groups * 10).next_multiple_of(8) + 3;
+    if !blob.len().is_multiple_of(8) || blob.len() < rec_at + records * 9 {
+        return format_err(format!(
+            "the descriptor is {:#x} bytes, not its records' end rounded to 8",
+            blob.len()
+        ));
+    }
+    let rec = |i: usize| {
+        let mut x = [0u8; 16];
+        x[..9].copy_from_slice(&blob[rec_at + i * 9..rec_at + i * 9 + 9]);
+        u128::from_le_bytes(x)
+    };
+    let f = |v: u128, lo: u32, w: u32| ((v >> lo) & ((1u128 << w) - 1)) as u64;
+    let entries: Vec<(u64, u8)> = (0..files)
+        .map(|i| {
+            let r = &blob[fidx_at + i * 6..fidx_at + i * 6 + 6];
+            (
+                u64::from_le_bytes([r[0], r[1], r[2], r[3], r[4], 0, 0, 0]),
+                r[5],
+            )
+        })
+        .collect();
+    let mount = entries[files - 1].0;
+    if files < 3 || entries[files - 1].1 != GAP_TYPE {
+        return format_err("the boundary table does not end with the mount's end (type 0x40)");
+    }
+    if let Some(w) = entries.windows(2).find(|w| w[1].0 < w[0].0) {
+        return format_err(format!(
+            "the boundary table goes back from {:#x} to {:#x}",
+            w[0].0, w[1].0
+        ));
+    }
+    if let Some(e) = entries.iter().find(|e| e.1 != 0 && e.1 != GAP_TYPE) {
+        return format_err(format!("boundary {:#x} has type {:#x}", e.0, e.1));
+    }
+    if ublocks != mount.div_ceil(UBLOCK) {
+        return format_err(format!("{ublocks} ublocks for a mount of {mount:#x} bytes"));
+    }
+    let (terminator, sentinel) = (records - 2, records - 1);
+    let t = rec(terminator);
+    if f(t, 0, 26) != 0 || f(t, 66, 2) != 2 {
+        return format_err(format!("layout record {terminator:#x} is no terminator"));
+    }
+    let s = rec(sentinel);
+    if s != u128::from((mount % WINDOW) >> 4) {
+        return format_err(format!(
+            "the sentinel {s:#x} does not end the mount at {mount:#x}"
+        ));
+    }
+    // Which records are blocks, in order: the anchors are the window rule's.
+    let mut block_records = Vec::with_capacity(blocks.len());
+    let mut is_anchor = true;
+    for i in 0..sentinel {
+        if i > 0 {
+            is_anchor = f(rec(i - 1), 66, 1) == 1 && !is_anchor;
+        }
+        let v = rec(i);
+        if is_anchor {
+            let at = (f(v, 26, 22) << 18) | f(v, 48, 18);
+            if i != terminator && f(v, 0, 26) != (at >> 20) & ((1 << 26) - 1) {
+                return format_err(format!(
+                    "layout record {i:#x}: the anchor's 1 MiB position disagrees with {at:#x}"
+                ));
+            }
+        } else {
+            block_records.push(i);
+        }
+    }
+    if block_records.len() != blocks.len() {
+        return format_err("the descriptor's block records and its walk disagree");
+    }
+    for g in 0..groups {
+        let at = u2c_at + g * 10;
+        let base = u32::from_le_bytes([blob[at], blob[at + 1], blob[at + 2], 0]) as usize;
+        for j in 0..8 {
+            let got = if j == 0 {
+                base
+            } else {
+                base + blob[at + 2 + j] as usize
+            };
+            let u = (g * 8 + j) as u64;
+            let p = blocks.partition_point(|b| b.logical < u * UBLOCK);
+            let want = block_records.get(p).copied().unwrap_or(sentinel);
+            if got != want {
+                return format_err(format!(
+                    "ublock {u:#x}'s index entry names record {got:#x}, not {want:#x}"
+                ));
+            }
+        }
+    }
+    let (data_end, meta_base) = (entries[files - 3].0, entries[files - 2].0);
+    if data_end > meta_base || meta_base > mount {
+        return format_err(format!(
+            "data end {data_end:#x}, metadata base {meta_base:#x}, mount {mount:#x} out of order"
+        ));
+    }
+    Ok(())
+}
+
 /// Decode block `b` of a stored image. `b` comes from [`describe`]; one built by hand is
 /// checked the same way: a block longer than 256 KiB, or one running past the image, is an
 /// error rather than an allocation or a panic.
@@ -1189,6 +1489,328 @@ mod tests {
         let img = image_of(blocks.clone(), 40 * 0x40000, 40 * 0x40000, 40 * 0x40000);
         let blob = layout(&img, &[0]).unwrap();
         assert_eq!(describe(&blob).unwrap().len(), 40);
+    }
+
+    /// A stored jump that would put its anchor last in a window (record 16k+15) gets a
+    /// redundant anchor earlier in the window, so the jump lands on the window's own anchor:
+    /// every 16th record stays an anchor, and none sits at 16k+15 (It Takes Two's placeholders,
+    /// refused by the console's `validate_bind` before this).
+    #[test]
+    fn a_jump_never_takes_a_windows_last_record() {
+        for before in 1..40u64 {
+            let mut blocks = Vec::new();
+            let mut at = 0u64;
+            for i in 0..before + 20 {
+                if i == before || i == before + 5 {
+                    at = at.next_multiple_of(0x10000) + 0x10000;
+                }
+                blocks.push(b(
+                    i * 0x40000,
+                    0x40000,
+                    at,
+                    &[(0x100, true), (0x100, true)],
+                    Owner::File(0),
+                ));
+                at += 0x200;
+            }
+            let n = blocks.len() as u64;
+            let img = image_of(blocks.clone(), n * 0x40000, n * 0x40000, n * 0x40000);
+            let blob = layout(&img, &[0]).unwrap();
+            let walked = describe(&blob).unwrap();
+            assert_eq!(walked.len(), blocks.len());
+            for (w, want) in walked.iter().zip(&blocks) {
+                assert_eq!((w.logical, w.stored_at), (want.logical, want.stored_at));
+            }
+            let rec_at = field_at(&blob) + 3;
+            let records = ((u64::from_le_bytes(blob[8..16].try_into().unwrap()) >> 24) & 0xFF_FFFF)
+                as usize
+                + 2;
+            let rec = |i: usize| {
+                let mut r = [0u8; 16];
+                r[..9].copy_from_slice(&blob[rec_at + i * 9..rec_at + i * 9 + 9]);
+                u128::from_le_bytes(r)
+            };
+            let mut is_anchor = vec![true];
+            for i in 1..records {
+                is_anchor.push(rec(i - 1) >> 66 & 1 == 1 && !is_anchor[i - 1]);
+            }
+            for (i, &a) in is_anchor.iter().enumerate().take(records - 2) {
+                if i % 16 == 0 {
+                    assert!(a, "before {before}: record {i} opens a window");
+                }
+                if i % 16 == 15 {
+                    assert!(!a, "before {before}: record {i} is an anchor");
+                }
+            }
+            check_windows(&blob).unwrap();
+        }
+    }
+
+    /// Uncharted's geometry: whatever the block count, and with the stored position
+    /// jumping (PlayGo's placeholders) at or just before the last blocks or not at all, the
+    /// terminator lands neither last in a window (its sentinel would open the next one: the
+    /// console refused Uncharted's at record 0x9ebc0) nor first. Every block still walks back,
+    /// and a back-to-back layout is as long as `layout_len` says.
+    #[test]
+    fn the_terminator_never_ends_or_opens_a_window() {
+        for count in 1..80u64 {
+            for jumps in [&[][..], &[1], &[2], &[3], &[1, 3], &[2, 4], &[1, 2, 5]] {
+                let jump_at: Vec<u64> = jumps
+                    .iter()
+                    .filter(|&&j| j < count)
+                    .map(|&j| count - j)
+                    .collect();
+                if jump_at.len() != jumps.len() {
+                    continue;
+                }
+                let mut blocks = Vec::new();
+                let mut at = 0u64;
+                for i in 0..count {
+                    if jump_at.contains(&i) {
+                        at = at.next_multiple_of(0x10000) + 0x10000;
+                    }
+                    blocks.push(b(
+                        i * 0x40000,
+                        0x40000,
+                        at,
+                        &[(0x100, true), (0x100, true)],
+                        Owner::File(0),
+                    ));
+                    at += 0x200;
+                }
+                let img = image_of(
+                    blocks.clone(),
+                    count * 0x40000,
+                    count * 0x40000,
+                    count * 0x40000,
+                );
+                let blob = layout(&img, &[0]).unwrap_or_else(|e| panic!("{count} {jumps:?}: {e}"));
+                check_windows(&blob).unwrap_or_else(|e| panic!("{count} {jumps:?}: {e}"));
+                let walked = describe(&blob).unwrap();
+                assert_eq!(walked.len(), blocks.len());
+                for (w, want) in walked.iter().zip(&blocks) {
+                    assert_eq!((w.logical, w.stored_at), (want.logical, want.stored_at));
+                }
+                let records = ((u64::from_le_bytes(blob[8..16].try_into().unwrap()) >> 24)
+                    & 0xFF_FFFF) as usize
+                    + 2;
+                let terminator = records - 2;
+                assert!(
+                    (2..=14).contains(&(terminator % 16)),
+                    "{count} {jumps:?}: terminator at {terminator}"
+                );
+                if jumps.is_empty() {
+                    assert_eq!(
+                        blob.len() as u64,
+                        layout_len(1, count * 0x40000, img.image_len, count),
+                        "{count} blocks"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A descriptor with no tables and these records, anchors where `anchor` says (bit 66 set on
+    /// the record before each), the last two the terminator and the sentinel.
+    fn records_only(anchor: &[bool]) -> Vec<u8> {
+        let records = anchor.len() as u64;
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&(2u64 << 24).to_le_bytes());
+        blob.extend_from_slice(&((records - 2) << 24).to_le_bytes());
+        blob.resize(16 + 6 + 10, 0);
+        blob.resize(blob.len().next_multiple_of(8), 0);
+        blob.extend_from_slice(&[0x00, 0x00, 0x04]);
+        for i in 0..anchor.len() {
+            let mut r = [0u8; 9];
+            if anchor.get(i + 1) == Some(&true) {
+                r[8] |= 1 << 2;
+            }
+            blob.extend_from_slice(&r);
+        }
+        blob
+    }
+
+    /// The checker: Uncharted's descriptor ended with the terminator at 16k+15, It Takes Two's
+    /// had a jump's anchor there; both put a block or the sentinel on a window's first record.
+    #[test]
+    fn the_window_check_refuses_what_the_console_refused() {
+        // anchor, `blocks` blocks, terminator, sentinel.
+        let ending = |blocks: usize| {
+            let mut a = vec![true];
+            a.extend(std::iter::repeat_n(false, blocks));
+            a.extend([true, false]);
+            a
+        };
+        check_windows(&records_only(&ending(13))).unwrap();
+        check_windows(&records_only(&ending(1))).unwrap();
+        // Uncharted: the terminator at 15, the sentinel at 16.
+        let e = check_windows(&records_only(&ending(14))).unwrap_err();
+        assert!(e.to_string().contains("the sentinel"), "{e}");
+        // The terminator opening a window, as Publishing Tools 2.79 leaves it in some builds.
+        check_windows(&records_only(&ending(15))).unwrap();
+        // It Takes Two: a jump's anchor at 15, a block at 16.
+        let mut itt = ending(20);
+        itt[15] = true;
+        let e = check_windows(&records_only(&itt)).unwrap_err();
+        assert!(e.to_string().contains("a block"), "{e}");
+        // The same jump moved onto the window's anchor passes.
+        let mut fixed = ending(20);
+        fixed[16] = true;
+        check_windows(&records_only(&fixed)).unwrap();
+    }
+
+    /// A small deterministic generator for the property tests (xorshift64*).
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1)
+        }
+
+        /// How a block of `len` bytes is stored: both halves raw, or LZ halves of random sizes.
+        fn halves(&mut self, len: u32) -> Vec<(u32, bool)> {
+            let half = kraken::HALF as u32;
+            let raw = self.below(3) == 0;
+            let mut out = Vec::new();
+            for part in [len.min(half), len.saturating_sub(half)] {
+                if part == 0 {
+                    break;
+                }
+                out.push(if raw {
+                    (part, false)
+                } else {
+                    (1 + self.below(u64::from(part)) as u32, true)
+                });
+            }
+            out
+        }
+    }
+
+    /// Stored jumps anywhere (two or more blocks apart, as PlayGo's placeholders and the
+    /// regions put them), holes, blocks of every length and storage: every descriptor passes
+    /// [`check_descriptor`] and walks back, whatever record the jumps and the end fall on.
+    #[test]
+    fn random_jumps_and_holes_pass_every_check() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        for case in 0..4000 {
+            let mut blocks = Vec::new();
+            let mut entries = Vec::new();
+            let (mut logical, mut at) = (0u64, 0u64);
+            let mut since_jump = 2;
+            let files = 1 + rng.below(30);
+            for fi in 0..files {
+                if fi > 0 && rng.below(6) == 0 {
+                    entries.push((logical, GAP_TYPE));
+                    logical += UBLOCK;
+                }
+                entries.push((logical, 0));
+                let size = match rng.below(4) {
+                    0 => 16,
+                    1 => UBLOCK * (1 + rng.below(3)),
+                    _ => 16 + rng.below(3 * UBLOCK) / 16 * 16,
+                };
+                let mut off = 0;
+                while off < size {
+                    let len = (size - off).min(UBLOCK);
+                    if since_jump >= 2 && rng.below(4) == 0 {
+                        at = at.next_multiple_of(0x1_0000) + 0x1_0000 * rng.below(2);
+                        since_jump = 0;
+                    }
+                    let halves = rng.halves(len as u32);
+                    let block = b(
+                        logical + off,
+                        len as u32,
+                        at,
+                        &halves,
+                        Owner::File(fi as usize),
+                    );
+                    at += block.stored_len();
+                    blocks.push(block);
+                    since_jump += 1;
+                    off += len;
+                }
+                logical += size;
+            }
+            let data_end = logical;
+            let mount = data_end + 0x1_0000 * (1 + rng.below(8));
+            let mut off = data_end;
+            at = at.next_multiple_of(0x1_0000);
+            while off < mount {
+                let len = (mount - off).min(UBLOCK);
+                let halves = rng.halves(len as u32);
+                let block = b(off, len as u32, at, &halves, Owner::Meta);
+                at += block.stored_len();
+                blocks.push(block);
+                off += len;
+            }
+            let img = image_of(blocks.clone(), mount, data_end, data_end);
+            let blob = layout_entries(&img, &entries).unwrap_or_else(|e| {
+                panic!(
+                    "case {case}: {e}; first {:?}",
+                    blocks[..blocks.len().min(3)]
+                        .iter()
+                        .map(|b| (b.logical, b.len, b.stored_at))
+                        .collect::<Vec<_>>()
+                )
+            });
+            check_descriptor(&blob).unwrap_or_else(|e| panic!("case {case}: {e}"));
+            let walked = describe(&blob).unwrap();
+            assert_eq!(walked.len(), blocks.len(), "case {case}");
+            for (w, want) in walked.iter().zip(&blocks) {
+                assert_eq!(
+                    (w.logical, w.len, w.stored_at, w.stored_len),
+                    (
+                        want.logical,
+                        u64::from(want.len),
+                        want.stored_at,
+                        want.stored_len()
+                    ),
+                    "case {case}"
+                );
+            }
+        }
+    }
+
+    /// [`check_descriptor`] refuses each section the console checks, broken one at a
+    /// time: the ublock index, the boundary table, the terminator, the sentinel, an anchor's
+    /// redundant position.
+    #[test]
+    fn the_descriptor_check_refuses_each_broken_section() {
+        let good = sample_descriptor();
+        check_descriptor(&good).unwrap();
+        let w0 = u64::from_le_bytes(good[0..8].try_into().unwrap());
+        let w1 = u64::from_le_bytes(good[8..16].try_into().unwrap());
+        let files = (w0 & 0xFF_FFFF) as usize + 1;
+        let fidx_at = 16 + (w1 & 0xFF_FFFF) as usize * 8;
+        let u2c_at = fidx_at + files * 6;
+        let rec_at = field_at(&good) + 3;
+        let records = ((w1 >> 24) & 0xFF_FFFF) as usize + 2;
+        let broken = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut blob = good.clone();
+            edit(&mut blob);
+            check_descriptor(&blob).unwrap_err().to_string()
+        };
+        // A ublock's index entry one record off.
+        let e = broken(&|b| b[u2c_at + 3] = b[u2c_at + 3].wrapping_add(1));
+        assert!(e.contains("index entry"), "{e}");
+        // The mount's end without its type.
+        let e = broken(&|b| b[fidx_at + (files - 1) * 6 + 5] = 0);
+        assert!(e.contains("0x40"), "{e}");
+        // The terminator carrying a tweak index.
+        let e = broken(&|b| b[rec_at + (records - 2) * 9] |= 1);
+        assert!(e.contains("terminator"), "{e}");
+        // The sentinel past the mount's end.
+        let e = broken(&|b| b[rec_at + (records - 1) * 9 + 1] ^= 0x10);
+        assert!(e.contains("sentinel") || e.contains("tile"), "{e}");
+        // The metadata base before the data end.
+        let e = broken(&|b| {
+            let at = fidx_at + (files - 2) * 6;
+            b[at..at + 5].copy_from_slice(&[0; 5]);
+        });
+        assert!(e.contains("out of order") || e.contains("goes back"), "{e}");
     }
 
     /// A descriptor to corrupt: two files and a metadata region.
