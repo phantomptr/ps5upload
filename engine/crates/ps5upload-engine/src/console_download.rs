@@ -137,11 +137,20 @@ struct DownloadResult {
 /// What a helper before 13.1.6 answers to an `https://` link without `insecure_tls`.
 const OLD_HELPER_HTTPS: &str = "HTTPS downloads on the PS5 are not verified";
 
-/// The message for a failed download: an older helper's HTTPS refusal becomes "update".
+/// The message for a failed download, in plain words where the helper's is not: an older
+/// helper's HTTPS refusal becomes "update", and a helper that restarted mid-download (the job is
+/// gone with it; the pieces it had are kept on the PS5) says how to continue.
 pub(crate) fn failure_message(msg: &str) -> Option<String> {
-    msg.contains(OLD_HELPER_HTTPS).then(|| {
-        "The PS5 helper is too old to check HTTPS certificates. Send the current helper \
-         (or turn off the certificate check for this server)"
+    if msg.contains(OLD_HELPER_HTTPS) {
+        return Some(
+            "The PS5 helper is too old to check HTTPS certificates. Send the current helper \
+             (or turn off the certificate check for this server)"
+                .to_string(),
+        );
+    }
+    msg.contains("job_lost").then(|| {
+        "The PS5 helper restarted during the download. Start the same download again to \
+         continue it"
             .to_string()
     })
 }
@@ -335,6 +344,8 @@ mod tests {
         .unwrap();
         assert!(m.contains("too old"), "{m}");
         assert!(failure_message("example.test answered HTTP 404 (not found)").is_none());
+        let lost = failure_message("payload rejected CONSOLE_DOWNLOAD: job_lost").unwrap();
+        assert!(lost.contains("Start the same download again"), "{lost}");
     }
 
     #[test]

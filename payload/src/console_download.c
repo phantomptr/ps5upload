@@ -111,6 +111,9 @@ static int state_file_for(char *out, size_t cap, uint64_t key) {
 
 static int stopped(void *arg) { return ava1_op_cancelled(((download *)arg)->op); }
 
+static int g_helper_stopping;
+void console_download_stopping(void) { __atomic_store_n(&g_helper_stopping, 1, __ATOMIC_RELEASE); }
+
 /* Caller holds d->mu. */
 static const char *check_space(download *d, uint64_t need) {
     struct statvfs vfs;
@@ -410,7 +413,17 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
     if (err) {
         int cancelled = err == HTTP_DL_CANCELLED || stopped(&d);
         int saved = 0;
-        if (!cancelled && resume && !d.began) {
+        if (cancelled && __atomic_load_n(&g_helper_stopping, __ATOMIC_ACQUIRE)) {
+            /* Not the user's cancel: the helper is stopping. Keep what is there to continue. */
+            if (!d.began && resume) {
+                saved = 1;
+            } else {
+                pthread_mutex_lock(&d.mu);
+                saved = save_locked(&d) == 0;
+                pthread_mutex_unlock(&d.mu);
+            }
+            if (saved) err = "The PS5 helper restarted during the download";
+        } else if (!cancelled && resume && !d.began) {
             /* The server never answered this time (offline, busy, a wrong link): the kept pieces
              * and their record were not touched, and stay for the next try. */
             saved = 1;

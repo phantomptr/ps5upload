@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <dlfcn.h>
 #include <ps5/kernel.h>
+#include "console_download.h"
 #include "helper_uninstall.h"
 #include "app_dump.h"
 #include "activity.h"
@@ -987,6 +988,9 @@ int main(void) {
      * node.shutdown or the takeover flag (runtime_request_shutdown), then tears down. */
     runtime_wait_for_shutdown(&state);
     startup_trace("SHUTDOWN_REQUESTED");
+    /* Before the AVA1 server stops (which cancels running operations): a download stopped by
+     * this keeps its pieces to be continued by the next helper. */
+    console_download_stopping();
     /* Say who is leaving before anything else: the record of this instance goes away at the end of
      * the stop, and a helper started meanwhile (the app stops this one first, then sends the new
      * one) must still find this process and wait for it to be gone (runtime_reap_prior_instance). */
