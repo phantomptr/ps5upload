@@ -91,10 +91,8 @@ fn plan_blocks(plan: &Plan) -> (Vec<Todo>, u64) {
         let f = &plan.files[fi];
         // Blocks tile a file up to the next file's start: the descriptor gives no other length.
         // That is the file itself, plus the zeros of a gap the planner spread it by.
-        let span = match plan.afid_order.get(afid + 1) {
-            Some(&next) => plan.files[next].logical_offset - f.logical_offset,
-            None => f.size,
-        };
+        // Up to a hole when one comes first (see `Plan::span_end`).
+        let span = plan.span_end(afid) - f.logical_offset;
         let mut off = 0u64;
         while off < span {
             let len = (span - off).min(UBLOCK);
@@ -146,10 +144,8 @@ pub fn block_count(plan: &Plan) -> u64 {
     let mut end = 0u64;
     for (afid, &fi) in plan.afid_order.iter().enumerate() {
         let f = &plan.files[fi];
-        let span = match plan.afid_order.get(afid + 1) {
-            Some(&next) => plan.files[next].logical_offset - f.logical_offset,
-            None => f.size,
-        };
+        // Up to a hole when one comes first (see `Plan::span_end`).
+        let span = plan.span_end(afid) - f.logical_offset;
         blocks += span.div_ceil(UBLOCK);
         end = end.max(f.logical_offset + f.size);
     }
@@ -474,6 +470,11 @@ fn anchor_record(position: u64) -> u128 {
     u128::from(position >> 20) & ((1 << 26) - 1)
         | (u128::from(position / WINDOW) << 26)
         | (u128::from((position % WINDOW) as u32) << 48)
+}
+
+/// The descriptor for `image` with `plan`'s own `fidx` entries, holes included.
+pub fn layout_for(image: &KrakenImage, plan: &Plan) -> Result<Vec<u8>> {
+    layout_entries(image, &plan.fidx_entries())
 }
 
 /// The descriptor for `image`, with `fidx` its boundary table: each file's logical start in

@@ -942,6 +942,7 @@ fn build_mode(
                 content_inodes: plan.content_inodes,
                 content_version,
                 app_file_count: plan.app_file_count,
+                afids: plan.fih_afids(),
                 flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
             });
 

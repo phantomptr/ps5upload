@@ -301,7 +301,7 @@ pub struct SizeTarget {
 /// block (Kraken) build once its image length is known, and an estimate before.
 pub fn layout_index_bytes(plan: &Plan, image_len: u64) -> u64 {
     kraken_image::layout_len(
-        plan.afid_order.len() as u64,
+        plan.fidx_entries().len() as u64,
         plan.ndblock * crate::BLOCK,
         image_len,
         kraken_image::block_count(plan),
