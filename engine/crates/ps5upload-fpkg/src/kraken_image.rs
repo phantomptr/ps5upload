@@ -292,6 +292,8 @@ pub fn compress(
     let mut file_stored_at = vec![0u64; files];
     let mut open: Option<(usize, Hasher)> = None;
     let mut done = 0u64;
+    // Whether the last block stored was a PlayGo placeholder's.
+    let mut in_placeholder = false;
     pipeline_local(
         threads.max(1),
         || {
@@ -352,6 +354,19 @@ pub fn compress(
         |(t, bytes, halves)| {
             // Everything is stored back to back, so the stored position never jumps and the only
             // anchors the descriptor needs are the ones that open each 16-record window.
+            // Except around PlayGo's placeholders: each starts on a 64 KiB unit of its
+            // own, and what follows the last one on the next, so every chunk past 0 owns whole
+            // units no other chunk shares (see `playgo::sdk_shape`). The stored position jumps
+            // there, which the descriptor marks with an anchor, as Sony's do.
+            let placeholder =
+                matches!(&t.source, Some((path, _)) if crate::playgo::is_placeholder(path));
+            let opens = matches!(&t.source, Some((_, 0)));
+            if (placeholder && opens) || (in_placeholder && !placeholder) {
+                let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
+                out.write_all(&vec![0u8; pad as usize])?;
+                cursor += pad;
+            }
+            in_placeholder = placeholder;
             if let Owner::File(afid) = t.owner {
                 if open.as_ref().is_none_or(|(a, _)| *a != afid) {
                     if let Some((a, h)) = open.take() {
