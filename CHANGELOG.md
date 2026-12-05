@@ -11,6 +11,9 @@ What's new in ps5upload, written for humans.
 - **Download to PS5 works when the PS5's DNS can't find the server.** If the PS5's own DNS finds no address for the link (or answers with a blocked address), the PS5 asks a public DNS server (1.1.1.1, then 8.8.8.8) for that one name. Not tested on a PS5 yet.
 - **OnionHEN in the payload list.** OnionHEN, a homebrew enabler with a Toolbox in the PS5's Settings, can be sent from **Payloads** like the others. Load kstuff first, and use one homebrew enabler at a time. Not tested on a PS5 yet.
 - **Game patches download from the patch collection's new address.** The collection moved; the app now asks the new address directly instead of relying on a redirect.
+- **Stream & Install blames the firewall only when it could be the firewall.** A failed Stream & Install used to suggest allowing PS5Upload through this computer's firewall whatever went wrong. Now that hint shows only when the PS5 lost or could not make its connection; other failures (another install running, a package the PS5 refused) just offer **Retry via upload**.
+- **Six more PS5 install errors in plain words.** For example "the PS5 is not connected to a network", "the game must finish installing first" and "the PS5's installer took too long; try again", instead of only a code.
+- **A warning before sending two homebrew enablers at once.** Sending OnionHEN while etaHEN runs (or the other way round) now asks first: they should not run together, and the second may not start or the PS5 may stop responding.
 
 ## 13.1.5
 

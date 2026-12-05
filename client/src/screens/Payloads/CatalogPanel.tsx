@@ -22,6 +22,7 @@ import {
   payloadsLocalInventory,
   payloadsSources,
   payloadsRemoveSource,
+  processList,
   sendPayloadChecked,
   type PayloadSourceInfo,
   type PayloadInfo,
@@ -30,9 +31,10 @@ import {
 import { payloadSendRefusalText } from "../../lib/payloadSendRefusal";
 import { Button, ErrorCard, Badge, Input } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { CLASHES, runningClashes } from "./hub/clash";
 import { pmOverview, pmStore } from "../../api/payloadManager";
 import { recordPmStore } from "../../lib/pmUpdates";
-import { hostOf } from "../../lib/addr";
+import { consoleAddr, hostOf } from "../../lib/addr";
 import { payloadErrorText } from "../../lib/payloadErrors";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
@@ -267,6 +269,30 @@ export default function CatalogPanel() {
         ),
       }));
       return;
+    }
+    // A payload that clashes with one already running (two homebrew enablers): ask first.
+    if (CLASHES[id] && catalog) {
+      const running = await processList(consoleAddr(host.trim()))
+        .then((r) => r.processes)
+        .catch(() => null); // no list: send as before
+      const clash = running ? runningClashes(id, catalog, running) : [];
+      if (clash.length > 0) {
+        const name = catalog.find((p) => p.id === id)?.display_name ?? id;
+        const ok = await confirmStore({
+          title: tr(
+            "payloads_clash_title",
+            { other: clash.join(", ") },
+            `${clash.join(", ")} is running on this PS5`,
+          ),
+          message: tr(
+            "payloads_clash_body",
+            { name, other: clash.join(", ") },
+            `${name} and ${clash.join(", ")} should not run at the same time: ${name} may not start, or the PS5 may stop responding. Restart the PS5 and send only one of them. Send it anyway?`,
+          ),
+          confirmLabel: tr("payloads_clash_send", undefined, "Send anyway"),
+        });
+        if (!ok) return;
+      }
     }
     setBusy(id, true);
     try {
