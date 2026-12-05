@@ -80,6 +80,45 @@ pub const CONTAINER_ONLY: [&str; 8] = [
     "sce_sys/save_data.png",
 ];
 
+/// The rest of the artwork Publishing Tools 2.79 carries in the container alone (It
+/// Takes Two, Uncharted): `pic1.png` and `pic2.png`, the per-language `icon0_NN` and `pic2_NN`
+/// in PNG and DDS, and the PlayGo scenario's own pictures. `(entry id, source path, entry
+/// name)`, ids as its packages number them (`icon0_10.png` 0x120b, `pic2_11.dds` 0x206c,
+/// `playgo-scenario01.dds` 0x3051).
+pub static ART: std::sync::LazyLock<Vec<(u32, &'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        let mut out: Vec<(u32, String)> =
+            vec![(0x1006, "pic1.png".into()), (0x2040, "pic2.png".into())];
+        for nn in 0..=30u32 {
+            out.push((0x1201 + nn, format!("icon0_{nn:02}.png")));
+            out.push((0x1281 + nn, format!("icon0_{nn:02}.dds")));
+            out.push((0x2041 + nn, format!("pic2_{nn:02}.png")));
+            out.push((0x2061 + nn, format!("pic2_{nn:02}.dds")));
+        }
+        for nn in 0..64u32 {
+            out.push((0x3010 + nn, format!("playgo-scenario{nn:02}.png")));
+            out.push((0x3050 + nn, format!("playgo-scenario{nn:02}.dds")));
+        }
+        out.into_iter()
+            .map(|(id, name)| {
+                let path: &'static str = Box::leak(format!("sce_sys/{name}").into_boxed_str());
+                (id, path, &path["sce_sys/".len()..])
+            })
+            .collect()
+    });
+
+/// Whether `path` is artwork the image need not carry once the container does
+/// ([`CONTAINER_ONLY`] and [`ART`]).
+pub fn container_only(path: &str) -> bool {
+    CONTAINER_ONLY.contains(&path) || ART.iter().any(|(_, p, _)| *p == path)
+}
+
+/// Every presentation entry the container may carry beside the icons: [`PRESENTATION`] and
+/// [`ART`].
+pub fn presentation() -> impl Iterator<Item = (u32, &'static str, &'static str)> {
+    PRESENTATION.iter().copied().chain(ART.iter().copied())
+}
+
 /// A container entry beyond the fixed set: stored in the clear, digested like the rest.
 #[derive(Debug, Clone)]
 pub struct ExtraEntry {
@@ -340,14 +379,13 @@ pub fn protected_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<Ex
         .collect()
 }
 
-/// The [`PRESENTATION`] entries `read` finds (a missing or empty file is skipped).
+/// The [`presentation`] entries `read` finds (a missing or empty file is skipped).
 pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<ExtraEntry> {
-    PRESENTATION
-        .iter()
+    presentation()
         .filter_map(|(id, path, name)| {
             let data = read(path).filter(|d| !d.is_empty())?;
             Some(ExtraEntry {
-                id: *id,
+                id,
                 name,
                 data,
                 key_index: None,
@@ -356,10 +394,10 @@ pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec
         .collect()
 }
 
-/// Where an entry's payload sits: every body starts with the key and table entries, then
-/// `param.json`, then the entries in the `0x2000` range ahead of the image digests; the
-/// PlayGo chunk table and the `0x1000`-range presentation entries follow them, and the two
-/// PlayGo tables close it. Measured on a Publishing Tools package with 26 entries.
+/// Where an entry's payload sits, as Publishing Tools 2.79 orders its body (It Takes
+/// Two, Uncharted): the key and table entries, `param.json`, the encrypted entries by id, the
+/// image digests, then every other entry by id (the PlayGo chunk table, the `0x1000`-range
+/// art, the PlayGo hash tables, the `0x2040` art, the PlayGo scenario and its pictures).
 fn body_rank(id: u32) -> (u8, u32) {
     match id {
         ids::ENTRY_KEYS => (0, 0),
@@ -369,13 +407,14 @@ fn body_rank(id: u32) -> (u8, u32) {
         ids::DIGESTS => (4, 0),
         ids::ENTRY_NAMES => (5, 0),
         ids::PARAM_JSON => (6, 0),
+        0x0400..=0x0402 | 0x2020 | 0x2021 => (7, id),
         ids::IMAGE_DIGESTS => (8, 0),
-        ids::PLAYGO_CHUNK => (9, 0),
-        ids::PLAYGO_HASH_TABLE | ids::PLAYGO_FICM => (11, id),
-        0x1000..=0x1FFF => (10, id),
-        _ => (7, id),
+        _ => (9, id),
     }
 }
+
+/// A game's `content_flags`, as Publishing Tools 2.79 writes them (see [`content_class`]).
+pub const GAME_CONTENT_FLAGS: u32 = 0x0a02_0000;
 
 /// Every payload starts on this boundary, as in every sample.
 const ENTRY_ALIGN: usize = 16;
@@ -427,6 +466,10 @@ pub fn drm_type_override() -> Option<u32> {
 /// and a DLC carries no `eboot.bin`; both together tell one apart. A homebrew's minimal
 /// param.json names neither key either, but it has an `eboot.bin`: still a game. A param.json
 /// with a category but no DRM type, or a DRM type but no category, is still a game.
+///
+/// A game is `0x0a02_0000` as Publishing Tools 2.79 writes its fake packages (It Takes
+/// Two and Uncharted, both `standard` DRM): the upgradable-application bit (`0x0800_0000`) on
+/// top of the retail packages' `0x0202_0000`, with `ekc_version` (`0x9C`) 1 beside it.
 pub fn content_class(param_json: &[u8], has_eboot: bool) -> (u32, u32) {
     let json = crate::source::parse_param_json(param_json);
     let has = |key: &str| json.as_ref().is_some_and(|j| j.get(key).is_some());
@@ -439,7 +482,7 @@ pub fn content_class(param_json: &[u8], has_eboot: bool) -> (u32, u32) {
         .and_then(|j| j.get("applicationCategoryType").and_then(|v| v.as_u64()))
         .unwrap_or(0);
     if category == 0 {
-        (0x20, 0x0202_0000)
+        (0x20, GAME_CONTENT_FLAGS)
     } else {
         (0x26, 0x0602_0000)
     }
@@ -621,7 +664,13 @@ fn entry_list(extras: &[ExtraEntry]) -> Result<Vec<(u32, u32, &'static str)>> {
         } else {
             0x0800_0000
         };
-        entries.push((extra.id, flags1, extra.name));
+        // Publishing Tools 2.79 leaves the license and title entries unnamed.
+        let name = if (0x0400..=0x0402).contains(&extra.id) {
+            ""
+        } else {
+            extra.name
+        };
+        entries.push((extra.id, flags1, name));
     }
     entries.sort_by_key(|(id, _, _)| *id);
     Ok(entries)
@@ -867,6 +916,11 @@ pub fn write(p: &CntParams) -> Result<Container> {
     be32_into(&mut cnt, 0x7C, padded_end as u32);
     be32_into(&mut cnt, 0x80, 0x2024_0508);
     be32_into(&mut cnt, 0x84, 0x090F_BFC1);
+    // `ekc_version`, 1 where the upgradable-application bit is set, as Publishing Tools
+    // 2.79 and LibProsperoPkg write it.
+    if p.content_flags & 0x0800_0000 != 0 && p.content_type == 0x20 {
+        be32_into(&mut cnt, 0x9C, 1);
+    }
     cnt[0x200..0x224].copy_from_slice(&head[0x40..0x64]);
     cnt[0x4A0..0x4B0].copy_from_slice(&p.seed);
     // The container's own absolute offset and its region size. Every sample fills both;
@@ -932,11 +986,11 @@ mod tests {
             "01.000.000", "masterVersion": "01.00", "titleId": "PPSA17599",
             "requiredSystemSoftwareVersion": "0x0000000000000000", "localizedParameters":
             {"defaultLanguage": "en-US", "en-US": {"titleName": "Deluxe Edition Upgrade"}}}"#;
-        assert_eq!(content_class(game, true), (0x20, 0x0202_0000));
+        assert_eq!(content_class(game, true), (0x20, GAME_CONTENT_FLAGS));
         assert_eq!(content_class(app, true), (0x26, 0x0602_0000));
         assert_eq!(content_class(dlc, false), (0x21, 0x0a02_0000));
         // The same minimal param.json with an eboot.bin is a homebrew game, not DLC.
-        assert_eq!(content_class(dlc, true), (0x20, 0x0202_0000));
+        assert_eq!(content_class(dlc, true), (0x20, GAME_CONTENT_FLAGS));
         // Either key alone keeps it an application; an unreadable file stays a game.
         assert_eq!(
             content_class(br#"{"applicationDrmType": "standard"}"#, false).0,
@@ -1231,6 +1285,81 @@ mod tests {
         );
     }
 
+    /// Publishing Tools 2.79's body order and names with the encrypted entries and the
+    /// art it keeps in the container alone: the encrypted entries after `param.json`, the
+    /// license and title entries unnamed, the art by id; a game's `ekc_version` 1.
+    #[test]
+    fn the_body_is_ordered_as_publishing_tools_2_79_orders_it() {
+        let id = "UP0000-PPSA01234_00-TESTGAME00000000";
+        let pg =
+            crate::playgo::build(id, &[("eboot.bin".into(), crate::BLOCK, 5)], 0xB0000, 1).unwrap();
+        let (chunk, ficm, hash) = (pg.chunk_dat, pg.ficm, pg.hash_table);
+        let digests = vec![[9u8; 32]; 3];
+        let fih = vec![1u8; crate::BLOCK as usize];
+        let mut art = |path: &str| -> Option<Vec<u8>> {
+            [
+                "sce_sys/pic1.png",
+                "sce_sys/icon0_10.png",
+                "sce_sys/pic2_11.dds",
+            ]
+            .contains(&path)
+            .then(|| vec![5u8; 100])
+        };
+        let mut extras = presentation_extras(&mut art);
+        assert_eq!(
+            extras.iter().map(|e| (e.id, e.name)).collect::<Vec<_>>(),
+            [
+                (0x1006, "pic1.png"),
+                (0x120B, "icon0_10.png"),
+                (0x206C, "pic2_11.dds")
+            ]
+        );
+        extras.extend(license_extras(id));
+        extras.push(ExtraEntry {
+            id: 0x2020,
+            name: "uds/npbind.dat",
+            data: vec![1; 64],
+            key_index: Some(3),
+        });
+        let mut p = params(
+            id,
+            b"{\"a\":1}",
+            &[7; 333],
+            &[8; 555],
+            &chunk,
+            &hash,
+            &ficm,
+            &digests,
+            &fih,
+        );
+        p.extras = &extras;
+        p.content_type = 0x20;
+        p.content_flags = GAME_CONTENT_FLAGS;
+        let bytes = write(&p).unwrap().bytes;
+        assert_eq!(&bytes[0x78..0x7C], &[0x0a, 0x02, 0, 0]);
+        assert_eq!(&bytes[0x9C..0xA0], &[0, 0, 0, 1]);
+        let parsed = crate::cnt::Cnt::from_bytes(bytes).unwrap();
+        let mut by_offset = parsed.entries.clone();
+        by_offset.sort_by_key(|e| e.offset);
+        let body: Vec<u32> = by_offset.iter().map(|e| e.id).collect();
+        assert_eq!(
+            body,
+            [
+                0x0010, 0x0020, 0x0080, 0x0100, 0x0001, 0x0200, 0x2000, 0x0400, 0x0401, 0x2020,
+                0x040A, 0x1001, 0x1006, 0x1200, 0x120B, 0x1280, 0x2010, 0x2011, 0x206C,
+            ]
+        );
+        let table = parsed
+            .payload(parsed.entry(ids::ENTRY_NAMES).unwrap())
+            .to_vec();
+        let named = |needle: &[u8]| table.windows(needle.len()).any(|w| w == needle);
+        assert!(!named(b"license.dat") && !named(b"license.info"));
+        assert!(named(b"uds/npbind.dat\0") && named(b"pic2_11.dds\0"));
+        assert!(parsed.body_digest_ok() && parsed.package_digest_ok());
+        assert!(container_only("sce_sys/pic2_11.dds") && container_only("sce_sys/icon0.png"));
+        assert!(!container_only("sce_sys/param.json"));
+    }
+
     #[test]
     fn extras_take_the_publishing_tools_layout() {
         let id = "UP0000-PPSA01234_00-TESTGAME00000000";
@@ -1273,9 +1402,9 @@ mod tests {
         assert_eq!(
             body,
             [
-                0x0010, 0x0020, 0x0080, 0x0100, 0x0001, 0x0200, 0x2000, 0x2060, 0x040A, 0x1001,
-                0x100D, 0x1200, 0x1220, 0x1240, 0x1280, 0x12A0, 0x12C0, 0x1480, 0x14A0, 0x2010,
-                0x2011,
+                0x0010, 0x0020, 0x0080, 0x0100, 0x0001, 0x0200, 0x2000, 0x040A, 0x1001, 0x100D,
+                0x1200, 0x1220, 0x1240, 0x1280, 0x12A0, 0x12C0, 0x1480, 0x14A0, 0x2010, 0x2011,
+                0x2060,
             ]
         );
         assert!(parsed.entries.iter().all(|e| e.offset % 16 == 0));

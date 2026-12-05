@@ -313,6 +313,16 @@ fn metadata_region(plan: &Plan, build_time: (i64, u32)) -> Result<Vec<u8>> {
     // Browser 0x41, Spider-Man 2 0x3f6911); the constant 0x89 that stood here was one
     // package's value and pointed every other package's mount at the wrong block.
     sb[0xD8..0xE0].copy_from_slice(&((plan.metadata.inode_table.0 / BLOCK) as i64).to_le_bytes());
+    // The embedded inode's direct slots are 0x28 apart (a block number and its digest);
+    // the first holds the table's block, and a table of more than one block (contiguous from
+    // there) has the other eleven set to -1, as Publishing Tools 2.79 writes it (It Takes Two's
+    // 18-block table; Uncharted's single block leaves them zero).
+    if table_blocks > 1 {
+        for slot in 1..12 {
+            let at = 0xD8 + slot * 0x28;
+            sb[at..at + 8].copy_from_slice(&(-1i64).to_le_bytes());
+        }
+    }
     // The inner image has no seed, and that decides which of the superblock's two tail fields
     // is live: a seeded superblock (the outer image's) carries a 32-bit index at 0x36C and 16
     // seed bytes at 0x370, while an unseeded one carries a single 1 at 0x368 and leaves the
@@ -418,7 +428,7 @@ fn metadata_region(plan: &Plan, build_time: (i64, u32)) -> Result<Vec<u8>> {
                 flags: f.inode_flags(),
                 size: f.size,
                 logical_offset: f.logical_offset,
-                db1: f.afid as i32,
+                db1: f.disk_afid as i32,
                 db2: f.parent_inode as i32,
                 db3: f.dirent_offset,
             },
@@ -970,6 +980,27 @@ mod tests {
             })
             .collect();
         plan::build(&files).unwrap()
+    }
+
+    /// The superblock's embedded inode-table inode, as Publishing Tools 2.79 writes it:
+    /// slot 0 the table's block and, for a table of several blocks, slots 1 to 11 at -1.
+    #[test]
+    fn a_multi_block_inode_table_leaves_its_other_slots_unset() {
+        let slot = |sb: &[u8], k: usize| {
+            i64::from_le_bytes(sb[0xD8 + k * 0x28..0xE0 + k * 0x28].try_into().unwrap())
+        };
+        let small = plan_for(&[("eboot.bin", 10)]);
+        let sb = metadata_region(&small, (0, 0)).unwrap();
+        assert!((1..12).all(|k| slot(&sb, k) == 0));
+        let names: Vec<String> = (0..800).map(|i| format!("data/f{i}.bin")).collect();
+        let mut paths: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 10)).collect();
+        paths.push(("eboot.bin", 10));
+        let big = plan_for(&paths);
+        let sb = metadata_region(&big, (0, 0)).unwrap();
+        assert_eq!(i64::from_le_bytes(sb[0x40..0x48].try_into().unwrap()), 3);
+        assert_eq!(slot(&sb, 0), (big.metadata.inode_table.0 / BLOCK) as i64);
+        assert!((1..12).all(|k| slot(&sb, k) == -1));
+        assert_eq!(slot(&sb, 12), 0);
     }
 
     /// The block source is the streaming replacement for `write`: for the same plan it

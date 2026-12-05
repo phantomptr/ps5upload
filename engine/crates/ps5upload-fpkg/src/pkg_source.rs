@@ -429,7 +429,7 @@ fn restorable_container_entries() -> Vec<(u32, &'static str)> {
         (cnt::ids::ICON0_DDS, "sce_sys/icon0.dds"),
         (cnt::ids::PARAM_JSON, "sce_sys/param.json"),
     ];
-    for (id, path, _) in crate::cnt_write::PRESENTATION {
+    for (id, path, _) in crate::cnt_write::presentation() {
         wanted.push((id, path));
     }
     wanted
