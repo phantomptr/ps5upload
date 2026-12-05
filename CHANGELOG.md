@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Security housekeeping.** Build workflows get write access only in the job that needs it, the PS5Upload Play build image is pinned to an exact version, and the transfer library's own lockfiles are clear of known advisories (the apps already used fixed versions).
 - **Bug report: a refused write on the PS5 says why (#1101).** When the PS5 refused a copy with "writing there is not allowed" (for example copying a save to another PS5), its log had no trace of it. The helper's log now names the folder, the rule that refused it, and the folder's real location, so a bug report shows the cause. Needs the updated helper.
 - **PS5 page: big shares with many add-ons are scanned whole (#1096).** The scan of a share stopped after 500 packages, so on a share with large add-on packs (one game alone can have 246), games in later folders were missing. It now lists up to 5000, and when a scan still stops at its limit, the helper's log says so. A package too short to read is logged with its size. Needs the updated helper; press **Scan** again. Not tested on a real network share yet.
 

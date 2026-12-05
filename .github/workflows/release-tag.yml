@@ -51,8 +51,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
   group: release-tag
@@ -60,6 +59,9 @@ concurrency:
 
 jobs:
   tag:
+    permissions:
+      contents: write
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

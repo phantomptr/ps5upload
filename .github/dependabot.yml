@@ -69,8 +69,9 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: "docker"
-    # One group for both, so the engine and hub images move to a new Rust together.
-    directories: ["/engine", "/engine/crates/ps5upload-hub"]
+    # One group, so the engine and hub images move to a new Rust together; the Play build image
+    # (pinned by digest) gets its digest kept current the same way.
+    directories: ["/engine", "/engine/crates/ps5upload-hub", "/apps/play/docker"]
     schedule:
       interval: "weekly"
     # A new release waits a few days before it is proposed: most hijacked packages are
