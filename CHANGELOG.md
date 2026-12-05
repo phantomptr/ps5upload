@@ -7,7 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Saves: copying a save to another PS5 works again (#1101).** The copy failed with "writing there is not allowed", and putting the old save back failed too. Right after the copy deleted one part of the old save, the PS5 still counted that finished delete as running, so it refused the next part. A finished delete no longer blocks anything. Needs the updated helper on the PS5 you copy to. Tested on a PS5 on firmware 13.60 with the same steps the copy takes.
-- **Security housekeeping.** Build workflows get write access only in the job that needs it, the PS5Upload Play build image is pinned to an exact version, and the transfer library's own lockfiles are clear of known advisories (the apps already used fixed versions).
+- **Security housekeeping.** Build workflows get write access only in the job that needs it, and the PS5Upload Play build image is pinned to an exact version.
 
 ## 13.1.4
 
