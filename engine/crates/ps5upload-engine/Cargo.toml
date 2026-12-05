@@ -93,7 +93,7 @@ lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "x
 # Mesh Drive passwords (Argon2id).
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
-russh-sftp = "3"
+russh-sftp = "4"
 # Install-from-a-link fetches the package over many HTTP range connections at
 # once (remote_pkg.rs); also link downloads, HTTP remote sources and online
 # metadata. rustls + ring, as suppaftp/russh above, so Android builds it too.
