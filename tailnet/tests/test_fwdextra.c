@@ -3,6 +3,8 @@
  * (the tailnet filter AND the peer list); the cap on connections at once; the idle timeout; the
  * FTP helper's passive reply rewrite. Single-threaded like test_fwdserve: the node is created,
  * never started; the test drives the forwarder by hand and plays the peer. */
+#include <signal.h>
+
 #include "tn.h"
 #include "tt.h"
 
@@ -804,6 +806,9 @@ static void test_client_node_refuses_setting(void)
 
 int main(void)
 {
+	/* as the helper does (payload/src/main.c): a write to a socket the peer already closed is an
+	 * error to handle, not a signal that ends the run (CI died once on SIGPIPE, exit 141) */
+	signal(SIGPIPE, SIG_IGN);
 	test_pasv_line();
 	test_listed_port_forwarded_others_refused();
 	test_all_ports_and_reserved();
