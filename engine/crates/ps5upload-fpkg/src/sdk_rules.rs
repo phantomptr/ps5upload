@@ -14,6 +14,10 @@
 //!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
 //!   strips: in a backported game they are APR Emu's file index and emulation library, and
 //!   the title needs them to run on older firmware.
+//! - **What a run left behind.** An Unreal Engine game run from a writable folder writes a
+//!   `Saved` tree next to its content (`Engine/Saved/`, `<Project>/Saved/`: config, logs,
+//!   crash reports), and a dump carries it. The kit leaves those trees out, files and empty
+//!   folders alike; packaged, the game would read that stale state from a read-only mount.
 //! - **Size class.** `attributePub` declares which large-package level a title needs, and
 //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
 //!   unpacked size with a safety allowance, exactly as the kit chooses it.
@@ -87,7 +91,35 @@ pub fn excluded(path: &str) -> Option<&'static str> {
     if parts[0] == "sce_sys" && lower.ends_with(".auth_info") {
         return Some("decryption sidecar from an extraction");
     }
+    // An Unreal `Saved` folder (`Engine/Saved/`, `<Project>/Saved/`) is what a run left
+    // behind. The sdk-fpkg279 kit leaves the whole tree out ("hard splash lock" in Stellar
+    // Blade); It Takes Two hung at its title with only these empty folders in the package and
+    // started once a Publishing Tools build left them out.
+    if unreal_saved(path) {
+        return Some("Unreal Saved folder left by a run");
+    }
+    // Unreal Engine writes `<dir>/Saved/Config/<platform>/*.ini` while the game runs
+    // from a writable folder; a dump carries them. sdk-fpkg279 leaves `*/saved/config/*/*.ini`
+    // out ("runtime artifacts"): packaged, the game reads that stale state from a read-only
+    // mount.
+    if lower.ends_with(".ini") {
+        if let Some(at) = parts.iter().position(|p| *p == "saved") {
+            if at >= 1 && parts.get(at + 1) == Some(&"config") && parts.len() >= at + 4 {
+                return Some("Unreal runtime config written by a run");
+            }
+        }
+    }
     None
+}
+
+/// Whether `path` (source-relative, `/`-separated, a file or a directory) is inside an
+/// Unreal `Saved` folder one level below the root: `Engine/Saved/...`, `<Project>/Saved/...`.
+pub fn unreal_saved(path: &str) -> bool {
+    let mut parts = path.trim_matches('/').split('/');
+    let (Some(top), Some(second)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    !top.is_empty() && !top.eq_ignore_ascii_case("sce_sys") && second.eq_ignore_ascii_case("saved")
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -223,6 +255,45 @@ pub fn size_class_rewrite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreal_saved_folders_are_excluded() {
+        for p in [
+            "engine/saved/config/ps5",
+            "Nuts/Saved/Logs/x.log",
+            "game/saved",
+            "nuts/saved/",
+        ] {
+            assert!(unreal_saved(p), "{p}");
+        }
+        for p in [
+            "saved/x.bin",
+            "nuts/content/saved/x.uasset",
+            "sce_sys/saved/x",
+            "nuts/savedgames/x",
+        ] {
+            assert!(!unreal_saved(p), "{p}");
+        }
+        assert!(excluded("nuts/saved/config/crashreportclient/a/b.ini").is_some());
+    }
+
+    #[test]
+    fn unreal_runtime_config_is_excluded() {
+        for p in [
+            "engine/saved/config/ps5/manifest.ini",
+            "Engine/Saved/Config/PS5/Engine.ini",
+            "nuts/saved/config/crashreportclient/ue4cc-ps5-0004/crashreportclient.ini",
+        ] {
+            assert!(excluded(p).is_some(), "{p}");
+        }
+        for p in [
+            "engine/config/basegame.ini",
+            "game/content/config/readme.txt",
+            "saved/config/ps5/x.ini",
+        ] {
+            assert!(excluded(p).is_none(), "{p}");
+        }
+    }
 
     #[test]
     fn leftovers_are_excluded_and_game_files_are_kept() {
