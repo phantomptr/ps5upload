@@ -24,7 +24,12 @@ use igd_next::aio::Gateway;
 use igd_next::{PortMappingProtocol, SearchOptions};
 
 /// How long a mapping may take to make.
+#[cfg(not(test))]
 pub(crate) const BUDGET: Duration = Duration::from_secs(2);
+/// The self-tests' fake router is on this machine and answers in milliseconds, but a throttled
+/// test runner (the release's stress run) can starve the search past 2 s: more time there only.
+#[cfg(test)]
+pub(crate) const BUDGET: Duration = Duration::from_secs(5);
 /// The lease asked for; renewed at half of it.
 pub(crate) const LEASE: Duration = Duration::from_secs(3600);
 /// How the mapping shows on the router's page.
@@ -855,7 +860,7 @@ pub(crate) mod tests {
         let task = tokio::spawn(keep(Some(local), Vec::new(), s, rx, move |c| {
             said2.lock().unwrap().push(c)
         }));
-        for _ in 0..200 {
+        for _ in 0..(BUDGET.as_millis() / 10 + 200) {
             if said.lock().unwrap().len() >= 2 {
                 break;
             }
@@ -901,7 +906,7 @@ pub(crate) mod tests {
             rx,
             |_| {},
         ));
-        for _ in 0..200 {
+        for _ in 0..(BUDGET.as_millis() / 10 + 200) {
             if igd.calls().iter().any(|c| c.starts_with("add UDP 41237")) {
                 break;
             }
