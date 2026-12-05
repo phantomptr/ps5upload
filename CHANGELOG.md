@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.6
 
 - **Download to PS5 keeps going when the connection drops, and can continue later.** The PS5 now downloads a link in pieces, over up to 4 connections at once when the server allows it, which is faster on servers that limit each connection. When a connection breaks, the PS5 tries again by itself and carries on from where it stopped. If the download still stops (the network is gone for a while, the PS5 restarted), start it again with the same link and file name to continue it: pieces already on the PS5 are kept for 7 days. The PS5 checks the server still has the same file before using them. A server that can't send pieces works as before, starting again from the beginning if the connection breaks. Tested with self-tests (dropped connections, a file changed on the server, busy servers). Not tested on a PS5 yet.
 - **Download to PS5 checks HTTPS certificates.** An https:// link no longer needs "download without checking": the PS5 checks the server's certificate against the same list of trusted authorities browsers use. For a server you trust that has its own certificate, tick **Don't check the certificate**. Needs the updated helper on the PS5. Not tested on a PS5 yet.
