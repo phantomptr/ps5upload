@@ -18,6 +18,7 @@ What's new in ps5upload, written for humans.
 - **Minion on a phone: long badges stay inside the game card (#1096).** "Update available (… → …)" ran over the next card on narrow screens; it now wraps. Not checked on a phone yet.
 - **Getting np-fake-signin: a clear way through when its page blocks the app (#1112).** Its project page now lets only a web browser download the file, so the app's download fails. Instead of suggesting an internet problem, the app now says to download np-fake-signin-ps5.elf (1.4) in a browser and use **Use a file instead…**.
 - **Minion: Install all DLC (#1096).** A game with two add-ons or more gets an **Install all DLC** button in its page, which queues every add-on package at once (one copy of each, the newest when there are several). Not tested on a PS5 yet.
+- **Minion: backports no longer show as updates (#1096).** An update package kept as a backport (named or filed as one) no longer makes an installed game say "Update available". Turn on **Backports count as updates** in the Library to get the old behaviour; a backport's own row still installs it either way.
 
 ## 13.1.5
 

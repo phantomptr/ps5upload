@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name}은(는) 아직 도착하는 중입니다. 복사본이 불완전할 수 있습니다.",
   "cw_lease_this_ps5": "이 PS5",
   "cw_lease_title_busy": "이 게임은 이미 설치 또는 변경 중입니다({device}).",
+  "cw_lib_backport_updates": "백포트를 업데이트로 취급",
   "cw_lib_badge_copies": "사본 {n}개",
   "cw_lib_badge_dlc": "DLC {n}개",
   "cw_lib_badge_installing": "설치 중…",

@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name} 仍在传入。副本可能不完整。",
   "cw_lease_this_ps5": "这台 PS5",
   "cw_lease_title_busy": "这个游戏已在安装或更改中（由 {device}）。",
+  "cw_lib_backport_updates": "将降级移植版视为更新",
   "cw_lib_badge_copies": "{n} 份副本",
   "cw_lib_badge_dlc": "{n} 个 DLC",
   "cw_lib_badge_installing": "正在安装…",

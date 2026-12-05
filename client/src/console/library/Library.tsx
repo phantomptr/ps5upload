@@ -59,6 +59,7 @@ import {
   mergeStore,
   partOffer,
   searchStore,
+  setBackportUpdates,
   upgradeOf,
   type Badge,
   type InstalledTitle,
@@ -199,6 +200,9 @@ export interface LibraryViewProps {
   /** Installed, Not installed, Updates or all (#1073). */
   show?: ShowFilter;
   onShow?: (show: ShowFilter) => void;
+  /** #1096: backported copies count as updates (off by default) and its toggle. */
+  backportUpdates?: boolean;
+  onBackportUpdates?: (on: boolean) => void;
   /** Open the installed game's own page (start, close, hide, uninstall); null without it. */
   onOpenInstalled?: ((titleId: string) => void) | null;
   /** What another device is installing on this console now (its install lock's label), or null. */
@@ -922,6 +926,17 @@ export function LibraryView(p: LibraryViewProps) {
               <span>{t(SHOW_KEYS[f])}</span>
             </button>
           ))}
+          {p.onBackportUpdates ? (
+            <button
+              type="button"
+              className="cw-focusable cw-button"
+              data-action="lib-backport-updates"
+              aria-pressed={!!p.backportUpdates}
+              onClick={() => p.onBackportUpdates?.(!p.backportUpdates)}
+            >
+              <span>{t("cw_lib_backport_updates")}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
       <p className="cw-dim">{p.sources.length > 1 ? t("cw_lib_sources", { n: p.sources.length - 1 }) : t("cw_lib_no_shares")}</p>
@@ -1243,6 +1258,8 @@ export function Library({
   const root = useRef<HTMLDivElement>(null);
   const stopCount = useRef<(() => void) | null>(null);
   const viewNow = useRef<LibView>(view);
+  // Read by the update badges (store.ts upgradeOf) while this render draws them.
+  setBackportUpdates(view.backportUpdates);
   // Opened to scan (Home's USB card): that scan is this opening's, no automatic one on top.
   const openedToScan = useRef(scan);
 
@@ -1347,6 +1364,8 @@ export function Library({
         onInstall={(e, replace) => void install(e, replace)}
         show={view.show}
         onShow={(show) => changeView({ show })}
+        backportUpdates={view.backportUpdates}
+        onBackportUpdates={(on) => changeView({ backportUpdates: on })}
         onOpenInstalled={onOpenInstalled ?? null}
         installLock={installLock}
         onCopy={(e, d) => void copy(e, d)}

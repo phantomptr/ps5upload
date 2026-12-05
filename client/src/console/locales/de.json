@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name} kommt noch an. Die Kopie ist möglicherweise unvollständig.",
   "cw_lease_this_ps5": "Diese PS5",
   "cw_lease_title_busy": "Dieses Spiel wird bereits installiert oder geändert (von {device}).",
+  "cw_lib_backport_updates": "Backports als Updates zählen",
   "cw_lib_badge_copies": "{n} Kopien",
   "cw_lib_badge_dlc": "{n} DLC",
   "cw_lib_badge_installing": "Wird installiert…",

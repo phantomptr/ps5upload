@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name} এখনও আসছে। কপিটি অসম্পূর্ণ হতে পারে।",
   "cw_lease_this_ps5": "এই PS5",
   "cw_lease_title_busy": "এই গেমটি ইতিমধ্যে ইনস্টল বা পরিবর্তন করা হচ্ছে ({device} দ্বারা)।",
+  "cw_lib_backport_updates": "ব্যাকপোর্টকে আপডেট হিসেবে ধরুন",
   "cw_lib_badge_copies": "{n}টি কপি",
   "cw_lib_badge_dlc": "{n}টি DLC",
   "cw_lib_badge_installing": "ইনস্টল হচ্ছে…",

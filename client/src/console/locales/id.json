@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name} masih dalam proses masuk. Salinannya mungkin belum lengkap.",
   "cw_lease_this_ps5": "PS5 ini",
   "cw_lease_title_busy": "Game ini sedang dipasang atau diubah (oleh {device}).",
+  "cw_lib_backport_updates": "Hitung backport sebagai pembaruan",
   "cw_lib_badge_copies": "{n} salinan",
   "cw_lib_badge_dlc": "{n} DLC",
   "cw_lib_badge_installing": "Memasang…",

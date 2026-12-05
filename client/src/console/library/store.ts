@@ -62,11 +62,12 @@ export function mergeStore(groups: readonly GameGroup[], installed: ReadonlyMap<
 }
 
 /** The newest update package of the game in the library (its part), or null. */
-export function newestUpdatePart(g: GameGroup | null): Part | null {
+export function newestUpdatePart(g: GameGroup | null, withBackports = true): Part | null {
   if (!g) return null;
   let best: Part | null = null;
   for (const p of g.parts) {
     if (p.role !== "update" || p.entry.kind !== "pkg" || !p.entry.version) continue;
+    if (!withBackports && p.backport) continue;
     if (!best || compareVersions(p.entry.version, best.entry.version) > 0) best = p;
   }
   return best;
@@ -119,11 +120,20 @@ export interface Upgrade {
   to: string;
 }
 
+/** Whether an update kept as a backport (named or filed as one) counts as an update of the
+ *  installed game (#1096). Off by default: a backport is for older firmware, so it is not suggested
+ *  unless the Library's "Backports count as updates" is on (Library sets this from its saved
+ *  view). Its own row still installs it. */
+let backportUpdates = false;
+export function setBackportUpdates(on: boolean): void {
+  backportUpdates = on;
+}
+
 export function upgradeOf(s: Pick<StoreGame, "group" | "installed">): Upgrade | null {
   const have = s.installed?.version;
   if (!have) return null;
-  const up = newestUpdatePart(s.group);
-  const base = basePackage(s.group);
+  const up = newestUpdatePart(s.group, backportUpdates);
+  const base = basePackage(s.group); // a whole-game backport is never the base (roleOf)
   const upNewer = up && compareVersions(up.entry.version, have) > 0 ? up : null;
   const baseNewer = base && base.entry.version && compareVersions(base.entry.version, have) > 0 ? base : null;
   if (upNewer && (!baseNewer || compareVersions(upNewer.entry.version, baseNewer.entry.version) >= 0)) {

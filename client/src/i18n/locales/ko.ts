@@ -6021,6 +6021,7 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_lib_info_fw": "필요한 시스템 소프트웨어",
 "cw_lib_info_source": "찾은 곳",
 "cw_lib_install_all_dlc": "DLC 모두 설치 ({n})",
+"cw_lib_backport_updates": "백포트를 업데이트로 취급",
 "cw_lib_install": "설치",
 "cw_lib_install_game_update": "게임 + 업데이트 설치",
 "cw_lib_install_update": "업데이트 설치",

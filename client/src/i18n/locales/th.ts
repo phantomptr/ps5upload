@@ -6011,6 +6011,7 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_lib_info_fw": "ต้องใช้ซอฟต์แวร์ระบบ",
 "cw_lib_info_source": "พบที่",
 "cw_lib_install_all_dlc": "ติดตั้ง DLC ทั้งหมด ({n})",
+"cw_lib_backport_updates": "นับแบ็กพอร์ตเป็นการอัปเดต",
 "cw_lib_install": "ติดตั้ง",
 "cw_lib_install_game_update": "ติดตั้งเกม + อัปเดต",
 "cw_lib_install_update": "ติดตั้งอัปเดต",

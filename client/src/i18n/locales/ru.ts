@@ -5958,6 +5958,7 @@ c2c_test_deep_bad: "Тестовая отправка 4 КиБ не дошла: 
 "cw_lib_info_fw": "Нужна версия ПО",
 "cw_lib_info_source": "Где найдено",
 "cw_lib_install_all_dlc": "Установить все DLC ({n})",
+"cw_lib_backport_updates": "Считать бэкпорты обновлениями",
 "cw_lib_install": "Установить",
 "cw_lib_install_game_update": "Установить игру + обновление",
 "cw_lib_install_update": "Установить обновление",

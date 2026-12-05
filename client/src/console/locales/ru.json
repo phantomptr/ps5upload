@@ -1058,6 +1058,7 @@
   "cw_lease_still_arriving": "{name} ещё не до конца получено. Копия может быть неполной.",
   "cw_lease_this_ps5": "Эта PS5",
   "cw_lease_title_busy": "Эта игра уже устанавливается или изменяется ({device}).",
+  "cw_lib_backport_updates": "Считать бэкпорты обновлениями",
   "cw_lib_badge_copies": "Копий: {n}",
   "cw_lib_badge_dlc": "DLC: {n}",
   "cw_lib_badge_installing": "Установка…",
