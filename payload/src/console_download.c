@@ -233,13 +233,18 @@ static int keep_part(const char *part) {
     memcpy(hex, name + strlen("/.ps5upload-dl-"), 16);
     hex[16] = '\0';
     if (snprintf(file, sizeof file, "%s/%s.state", DL_RESUME_DIR, hex) >= (int)sizeof file) return 0;
-    if (lstat(file, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    /* One open of the record, its age and its text read through it (nothing checked by name and
+     * then used by name). */
+    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
     dl_resume_rec *r = malloc(sizeof *r);
-    if (r && time(NULL) - st.st_mtime < DL_RESUME_KEEP_DAYS * 24 * 3600 && dl_resume_load(file, r) == 0) {
+    if (r && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && time(NULL) - st.st_mtime < DL_RESUME_KEEP_DAYS * 24 * 3600 &&
+        dl_resume_read_fd(fd, r) == 0) {
         const char *slash = strrchr(r->path, '/');
         int n = slash ? snprintf(want, sizeof want, "%.*s/.ps5upload-dl-%s.part", (int)(slash - r->path), r->path, hex) : -1;
         keep = n > 0 && (size_t)n < sizeof want && strcmp(want, part) == 0;
     }
+    close(fd);
     free(r);
     if (!keep) (void)unlink(file);
     return keep;
@@ -370,15 +375,20 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         }
         resume = 1;
     } else {
-        /* Another download's leftover for this name (or none): it goes. */
-        if (lstat(tmp, &st) == 0 && S_ISREG(st.st_mode)) (void)unlink(tmp);
+        /* Another download's leftover for this name (or none): it goes. unlink never follows a
+         * link and refuses a folder, so no check is needed first (one would only race). */
+        (void)unlink(tmp);
         (void)unlink(state_file);
     }
     /* An earlier run's leftovers first, then this .part, recorded before it exists. */
     (void)dl_inflight_sweep(time(NULL));
     (void)dl_inflight_add(tmp);
+    struct stat seen = st; /* what the resume check looked at (resume only) */
     d.fd = resume ? open(tmp, O_RDWR | O_NOFOLLOW | O_CLOEXEC) : open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+    /* The file opened is a plain file and, when continuing, the very one checked above: a
+     * .part swapped in between is not continued. */
+    if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+                      (resume && (st.st_dev != seen.st_dev || st.st_ino != seen.st_ino)))) {
         close(d.fd);
         d.fd = -1;
         errno = EINVAL;

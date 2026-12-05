@@ -18186,6 +18186,9 @@
       },
       "TestGuestAct": {
         "properties": {
+          "chat": {
+            "description": "`{\"quick\": 1-16}` or `{\"text\": \"…\"}`."
+          },
           "id": {
             "minimum": 0,
             "type": "integer"
@@ -18193,9 +18196,25 @@
           "leave": {
             "type": "boolean"
           },
+          "mic": {
+            "description": "\"on\" | \"off\" | \"ptt_down\" | \"ptt_up\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notice": {
+            "description": "Accept the responsibility notice (chat and voice need it).",
+            "type": "boolean"
+          },
           "pad": {},
           "seat_ask": {
             "type": "boolean"
+          },
+          "voice_frames": {
+            "description": "Voice frames to send (20 ms each), at most 500.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [

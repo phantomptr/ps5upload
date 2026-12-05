@@ -38,6 +38,8 @@ int dl_resume_parse(const char *text, size_t len, dl_resume_rec *r);
 /* 0 ok, -1 failed. save() writes a temporary file, syncs it and renames it over `file`. */
 int dl_resume_save(const char *file, const dl_resume_rec *r);
 int dl_resume_load(const char *file, dl_resume_rec *r);
+/* The same from an open file (read from its current position). */
+int dl_resume_read_fd(int fd, dl_resume_rec *r);
 
 /* Bytes the record's pieces hold. */
 uint64_t dl_resume_done_bytes(const dl_resume_rec *r);

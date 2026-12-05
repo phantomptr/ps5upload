@@ -145,19 +145,23 @@ int dl_resume_save(const char *file, const dl_resume_rec *r) {
     return rc;
 }
 
-int dl_resume_load(const char *file, dl_resume_rec *r) {
+int dl_resume_read_fd(int fd, dl_resume_rec *r) {
     char *buf = malloc(TEXT_CAP);
     int rc = -1;
     if (!buf) return -1;
-    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd >= 0) {
-        ssize_t got = read(fd, buf, TEXT_CAP - 1);
-        close(fd);
-        if (got > 0 && got < TEXT_CAP - 1) {
-            buf[got] = '\0';
-            rc = dl_resume_parse(buf, (size_t)got, r);
-        }
+    ssize_t got = read(fd, buf, TEXT_CAP - 1);
+    if (got > 0 && got < TEXT_CAP - 1) {
+        buf[got] = '\0';
+        rc = dl_resume_parse(buf, (size_t)got, r);
     }
     free(buf);
+    return rc;
+}
+
+int dl_resume_load(const char *file, dl_resume_rec *r) {
+    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    int rc = dl_resume_read_fd(fd, r);
+    close(fd);
     return rc;
 }
