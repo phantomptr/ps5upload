@@ -228,6 +228,56 @@ void test_overlay()
     CHECK(row[0] == 0xffff0000u && row[1] == 0xff102030u);
 }
 
+// convert_row (SSE4.1 in a btver2 build) against the scalar path, bit for bit: every Y with every
+// U,V pair, then random rows of every width up to 70 at odd offsets (the 8-pixel steps, the
+// scalar tail, an odd last pixel).
+void test_row_paths_equal()
+{
+    std::printf("rows: convert_row takes the %s path\n", nv12::row_path());
+    std::vector<std::uint8_t> y(256 + 1), uv(256 + 2);
+    std::vector<std::uint32_t> a(256 + 1), b(256 + 1);
+    for (int i = 0; i < 256; ++i)
+        y[i] = static_cast<std::uint8_t>(i);
+    unsigned bad = 0;
+    for (int u = 0; u < 256; ++u)
+        for (int v = 0; v < 256; ++v)
+        {
+            for (int i = 0; i < 256; i += 2)
+                uv[i] = static_cast<std::uint8_t>(u), uv[i + 1] = static_cast<std::uint8_t>(v);
+            nv12::convert_row(y.data(), uv.data(), 256, a.data());
+            nv12::convert_row_scalar(y.data(), uv.data(), 256, b.data());
+            if (std::memcmp(a.data(), b.data(), 256 * 4) != 0)
+                ++bad;
+        }
+    CHECK(bad == 0);
+    // the scalar path is the per-pixel formula
+    nv12::convert_row_scalar(y.data(), uv.data(), 256, b.data());
+    CHECK(b[0] == nv12::pixel(0, uv[0], uv[1]) && b[255] == nv12::pixel(255, uv[0], uv[1]));
+
+    unsigned s = 77;
+    auto next = [&s] {
+        s = s * 1103515245u + 12345u;
+        return static_cast<std::uint8_t>(s >> 16);
+    };
+    bad = 0;
+    for (unsigned w = 1; w <= 70; ++w)
+        for (unsigned off = 0; off < 3; ++off)
+        {
+            // exactly sized (the sanitizer sees a read past the row); chroma rounded up to pairs
+            std::vector<std::uint8_t> yy(off + w), cc(off + ((w + 1) & ~1u));
+            for (auto &x : yy)
+                x = next();
+            for (auto &x : cc)
+                x = next();
+            std::vector<std::uint32_t> o1(w + 1, 0x5a5a5a5au), o2(w + 1, 0x5a5a5a5au);
+            nv12::convert_row(yy.data() + off, cc.data() + off, w, o1.data());
+            nv12::convert_row_scalar(yy.data() + off, cc.data() + off, w, o2.data());
+            if (o1 != o2 || o1[w] != 0x5a5a5a5au)
+                ++bad;
+        }
+    CHECK(bad == 0);
+}
+
 void test_ui_row()
 {
     const std::uint32_t in[3] = {0x00332211u, 0xff0000ffu, 0x80ffffffu}; // R,G,B,A bytes
@@ -494,6 +544,7 @@ int main()
     test_odd_and_small_sizes();
     test_overlay();
     test_ui_row();
+    test_row_paths_equal();
     test_pad_layout();
     test_pad_touchpad_info();
     test_pad_to_state();

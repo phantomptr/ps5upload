@@ -44,6 +44,15 @@ else
 RTC_SYS := -ldl -lm
 endif
 HOST_LIBS := $(BR_LIB) $(RTC_LIB) $(RTC_SYS)
+# test_ps4 once more for the PS4's CPU (-march=btver2: the SSE4.1 picture rows); on an Apple
+# Silicon Mac as x86_64 under Rosetta. Hosts that can run neither skip it.
+HOST_M := $(shell uname -m)
+ifeq ($(HOST_M),x86_64)
+PS4_CPU := -march=btver2
+else ifeq ($(shell uname -s)-$(HOST_M),Darwin-arm64)
+PS4_CPU := -arch x86_64 -march=btver2
+endif
+PS4_CPU_TEST := $(if $(PS4_CPU),$(T)/test_ps4_btver2)
 
 .PHONY: all app release pkg test unit e2e e2e-engine shots ps4-spike clean
 
@@ -68,9 +77,10 @@ pkg:
 
 test: unit e2e
 
-unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc $(T)/test_ps4
+unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc $(T)/test_ps4 $(PS4_CPU_TEST)
 	$(T)/test_core
 	$(T)/test_ps4
+	$(if $(PS4_CPU_TEST),$(PS4_CPU_TEST),@echo "test_ps4_btver2: skipped on this host")
 	$(T)/test_route
 	$(T)/test_rooms
 	$(T)/rtc-loop && $(T)/rtc-loop 2
@@ -123,6 +133,10 @@ $(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wild
 $(T)/test_ps4: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp $(CORE) $(wildcard src/core/*.hpp)
 	@mkdir -p $(T)
 	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp $(CORE)
+
+$(T)/test_ps4_btver2: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp $(CORE) $(wildcard src/core/*.hpp)
+	@mkdir -p $(T)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(PS4_CPU) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp $(CORE)
 
 # The way to the engine (src/net/route.cpp): tiers, meters, switch rules, the backups' budget.
 $(T)/test_route: tests/test_route.cpp src/net/route.cpp src/net/route.hpp

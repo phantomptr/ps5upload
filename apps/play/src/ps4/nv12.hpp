@@ -1,8 +1,9 @@
 // PS5Upload Play - PS4 port (docs/PS4_SPIKE.md): decoded NV12 pictures to the PS4 screen's
 // A8R8G8B8 words (0xAARRGGBB; bytes B,G,R,A in memory). BT.709 limited range, the same integer
 // formula as the PS5's display.cpp. Pictures smaller than the screen (720p, the likely PS4 stream)
-// are scaled to fill it by nearest sample, as on the PS5. Plain C++ with no console calls, so the
-// host tests check it (tests/test_ps4.cpp).
+// are scaled to fill it by nearest sample, as on the PS5. No console calls, so the host tests check
+// it (tests/test_ps4.cpp). Built with SSE4.1 (the PS4's -march=btver2: Jaguar has SSE4.1 and AVX,
+// no AVX2 or FMA), the rows are converted 8 pixels at a time, with exactly the scalar results.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <cstddef>
@@ -32,8 +33,13 @@ struct Scale
 // False for a size it cannot show (zero, odd sizes are fine; larger than the limits is not).
 bool make_scale(Scale &s, unsigned src_w, unsigned src_h, unsigned out_w, unsigned out_h) noexcept;
 
-// One source row to A8R8G8B8 (`w` words).
+// One source row to A8R8G8B8 (`w` words): the SSE4.1 path when built with it, else the scalar one.
 void convert_row(const std::uint8_t *y_row, const std::uint8_t *uv_row, unsigned w, std::uint32_t *out) noexcept;
+// The plain C++ path (what the SSE4.1 one must equal, bit for bit).
+void convert_row_scalar(const std::uint8_t *y_row, const std::uint8_t *uv_row, unsigned w,
+                        std::uint32_t *out) noexcept;
+// "sse4.1" or "scalar": the path convert_row takes in this build.
+const char *row_path() noexcept;
 // One A8R8G8B8 pixel (the reference the rows use).
 std::uint32_t pixel(int y, int u, int v) noexcept;
 // The app's overlay (R,G,B,A bytes, as its canvas) over an A8R8G8B8 row, `n` pixels.
