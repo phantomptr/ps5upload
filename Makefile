@@ -1046,10 +1046,16 @@ test-payload: payload
 	@echo "✓ Main payload and PS5Upload installer are PS5 ELFs with gzip resources"
 	@mkdir -p $(SELFTEST_DIR)
 	@echo "Running the Download to PS5 HTTP client self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
 		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c $(PAYLOAD_DIR)/src/http1.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
+	@echo "✓ pieces over several connections, retries, a file that changes on the server, continuing kept pieces"
+	@echo "Running Download to PS5 DNS fallback and resume record self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-dl-dns-resume-selftest \
+		$(PAYLOAD_DIR)/tests/dl_dns_resume_selftest.c $(PAYLOAD_DIR)/src/dl_dns.c $(PAYLOAD_DIR)/src/dl_resume.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dl-dns-resume-selftest
 	@echo "Running Stream & Install's USB relay self-test (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-stream-relay-selftest \

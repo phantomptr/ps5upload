@@ -235,7 +235,10 @@ static int stop_now(void *arg) {
 /* Ends the job with `err` (the first error wins). */
 static void fail_job(job *j, const char *err, int gave_up) {
     pthread_mutex_lock(&j->mu);
-    if (!j->err) {
+    /* A connection stopped because another one stopped the job (a changed file, an error) is
+     * not a cancel of its own: only the user's cancel or a real error is recorded. */
+    int internal_stop = err == HTTP_DL_CANCELLED && !j->sink->cancelled(j->sink->arg);
+    if (!j->err && !j->restart && !internal_stop) {
         if (err == HTTP_DL_CANCELLED || j->sink->cancelled(j->sink->arg)) {
             j->err = HTTP_DL_CANCELLED;
         } else {
@@ -317,9 +320,8 @@ int http_dl_content_range(const char *v, uint64_t *a, uint64_t *b, uint64_t *t) 
     dash = strchr(v, '-');
     slash = dash ? strchr(dash, '/') : NULL;
     if (!dash || !slash) return 0;
-    if (http1_number(v, (size_t)(dash - v), 10, a) != 0 ||
-        http1_number(dash + 1, (size_t)(slash - dash - 1), 10, b) != 0 ||
-        http1_number(slash + 1, strlen(slash + 1), 10, t) != 0)
+    if (!http1_number(v, (size_t)(dash - v), 10, a) || !http1_number(dash + 1, (size_t)(slash - dash - 1), 10, b) ||
+        !http1_number(slash + 1, strlen(slash + 1), 10, t))
         return 0;
     return *a <= *b && *b < *t;
 }
@@ -355,6 +357,8 @@ static int on_header(void *arg, const char *name, char *value, size_t value_len)
         memcpy(cs->location, value, value_len + 1);
         cs->has_location = 1;
     } else if (strcasecmp(name, "Content-Range") == 0) {
+        /* "bytes *\/N" comes with a 416 (no such range): it names no part. */
+        if (strncasecmp(value, "bytes */", 8) == 0) return 0;
         if (cs->has_range || !http_dl_content_range(value, &cs->r_a, &cs->r_b, &cs->r_t)) {
             cs->header_err = E_BAD_RANGE;
             return -1;
@@ -649,8 +653,10 @@ static void run_piece(conn_state *cs, uint32_t idx, uint64_t got) {
             }
             /* fall through */
         case K_RETRY:
-            fails = got > before ? 1 : fails + 1;
-            if (fails > HTTP_DL_TRIES) {
+            /* Progress resets the count only when it is real: 1 MiB, or the rest of the piece.
+             * A server that sends a few bytes per connection is not kept going forever. */
+            fails = got - before >= (len - before < (1u << 20) ? len - before : (1u << 20)) ? 1 : fails + 1;
+            if (fails > (j->opts->tries > 0 ? j->opts->tries : HTTP_DL_TRIES)) {
                 fail_job(j, err, 1);
                 return;
             }
@@ -733,12 +739,12 @@ static const char *run(job *j, conn_state **cs, const http_dl_resume **resume, i
     /* The first request: the first piece needed. */
     for (;;) {
         const char *err = request(c0, j->url, ranged, a, b, r ? (r->etag[0] ? r->etag : r->last_modified) : NULL, &h, &kind);
-        if (!err && h.code != 206 && h.code != 200 && h.code != 416) {
+        if (!err && h.code != 206 && h.code != 200 && !(h.code == 416 && ranged)) {
             http_dl_url u;
             err = status_message(c0, h.code, http_dl_parse_url(c0->final, &u) ? u.host : "The server", &kind);
             close_conn(c0);
         }
-        if (!err && h.code == 416) {
+        if (!err && h.code == 416 && ranged) {
             close_conn(c0);
             if (r) { /* the kept pieces belong to a file that is not there any more */
                 r = NULL;
@@ -753,7 +759,7 @@ static const char *run(job *j, conn_state **cs, const http_dl_resume **resume, i
         if (!err) break;
         if (stop_now(c0) || err == HTTP_DL_CANCELLED) return HTTP_DL_CANCELLED;
         if (kind != K_RETRY && kind != K_LIMIT) return err;
-        if (++fails > HTTP_DL_TRIES) {
+        if (++fails > (o->tries > 0 ? o->tries : HTTP_DL_TRIES)) {
             j->gave_up = 1;
             return err;
         }
@@ -766,6 +772,14 @@ static const char *run(job *j, conn_state **cs, const http_dl_resume **resume, i
     }
     snprintf(j->eff, sizeof j->eff, "%s", c0->final);
 
+    if (h.code == 200 && r) {
+        /* The kept pieces were offered (If-Range) and the server sent the whole file: it is
+         * another version. Start afresh, in pieces if the server has them. */
+        close_conn(c0);
+        *resume = NULL;
+        *again = 1;
+        return "The file on the server changed";
+    }
     if (h.code == 200 || !ranged) {
         const char *err = h.code == 200 ? whole(c0, &h, &kind) : E_BAD_HTTP;
         close_conn(c0);

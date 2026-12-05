@@ -8,10 +8,12 @@
 #include "dl_net.h"
 #include "http_download.h"
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int failures;
 #define CHECK(cond)                                                                    \
@@ -34,21 +36,44 @@ typedef struct {
     const char *want_request_prefix; /* NULL = not checked */
 } step;
 
+/* A simulated file server (sim_*): the answer is made from the request. */
+typedef struct {
+    uint64_t size;
+    int ranges;           /* answers Range with 206 */
+    int version;          /* the bytes and the ETag change with it */
+    int no_etag;
+    int change_after;     /* requests after which the file changes (0 never) */
+    int cut_first;        /* the first N answers stop after cut_at body bytes */
+    uint64_t cut_at;
+    int always_cut;
+    int max_conc;         /* more connections at once than this get 429 (0 no limit) */
+    int conc, peak, requests, limited;
+    uint64_t served;      /* body bytes sent */
+} sim_cfg;
+
 struct dl_conn {
     const step *s;
     size_t off;
     char request[8192];
     size_t request_len;
+    /* sim */
+    char head[512];
+    size_t head_len;
+    uint64_t body_a, body_len, cut, sent;
+    int version, counted;
 };
 
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static const step *g_steps;
 static size_t g_n_steps, g_opened;
 static int g_open_now; /* connections open at the moment: must be 0 when a download ends */
 static size_t g_piece = 7; /* bytes per read: splits lines, CRLFs and chunk sizes */
 static uint32_t g_rng = 1;
 static int g_random_pieces;
-static int g_loose; /* fuzzing: any host, port and scheme */
-static struct dl_conn g_conn;
+static int g_loose;       /* fuzzing: any host, port and scheme */
+static int g_repeat_last; /* opens past the script reuse its last step */
+static int g_last_flags;
+static sim_cfg *g_sim;
 
 static uint32_t rnd(void) {
     g_rng ^= g_rng << 13;
@@ -57,23 +82,111 @@ static uint32_t rnd(void) {
     return g_rng;
 }
 
-int dl_net_open(dl_conn **out, const char *host, int port, int tls, int (*cancelled)(void *), void *arg) {
+static unsigned char sim_byte(int version, uint64_t off) {
+    return (unsigned char)((off * 131u) ^ (off >> 11) ^ (uint64_t)(version * 7));
+}
+
+int dl_net_open(dl_conn **out, const char *host, int port, int flags, int (*cancelled)(void *), void *arg) {
     (void)cancelled;
     (void)arg;
-    CHECK(g_opened < g_n_steps);
-    if (g_opened >= g_n_steps) return DL_NET_UNREACH;
-    const step *s = &g_steps[g_opened++];
+    pthread_mutex_lock(&g_mu);
+    g_last_flags = flags;
+    g_opened++;
+    if (g_sim) {
+        pthread_mutex_unlock(&g_mu);
+        dl_conn *c = calloc(1, sizeof *c);
+        if (!c) return DL_NET_NOMEM;
+        pthread_mutex_lock(&g_mu);
+        g_open_now++;
+        pthread_mutex_unlock(&g_mu);
+        *out = c;
+        return 0;
+    }
+    size_t i = g_opened - 1;
+    if (i >= g_n_steps && g_repeat_last && g_n_steps) i = g_n_steps - 1;
+    CHECK(i < g_n_steps);
+    if (i >= g_n_steps) {
+        pthread_mutex_unlock(&g_mu);
+        return DL_NET_UNREACH;
+    }
+    const step *s = &g_steps[i];
     if (!g_loose) {
         if (s->host) CHECK(strcmp(host, s->host) == 0);
         if (s->port) CHECK(port == s->port);
-        CHECK(tls == s->tls);
+        CHECK(((flags & DL_NET_TLS_ON) != 0) == s->tls);
     }
-    if (s->open_rc) return s->open_rc;
-    memset(&g_conn, 0, sizeof g_conn);
-    g_conn.s = s;
+    if (s->open_rc) {
+        pthread_mutex_unlock(&g_mu);
+        return s->open_rc;
+    }
+    dl_conn *c = calloc(1, sizeof *c);
+    if (!c) {
+        pthread_mutex_unlock(&g_mu);
+        return DL_NET_NOMEM;
+    }
+    c->s = s;
     g_open_now++;
-    *out = &g_conn;
+    pthread_mutex_unlock(&g_mu);
+    *out = c;
     return 0;
+}
+
+static const char *hdr(const char *req, const char *name) {
+    const char *p = strstr(req, name);
+    return p ? p + strlen(name) : NULL;
+}
+
+/* The simulated server reads the request and makes its answer. */
+static void sim_answer(dl_conn *c) {
+    sim_cfg *g = g_sim;
+    pthread_mutex_lock(&g_mu);
+    g->requests++;
+    if (g->change_after && g->requests == g->change_after + 1) g->version++;
+    int version = g->version;
+    g->conc++;
+    c->counted = 1;
+    if (g->conc > g->peak) g->peak = g->conc;
+    int limited = g->max_conc && g->conc > g->max_conc;
+    if (limited) g->limited++;
+    int cut = g->always_cut || g->cut_first > 0;
+    if (g->cut_first > 0) g->cut_first--;
+    pthread_mutex_unlock(&g_mu);
+    char etag[32] = "";
+    if (!g->no_etag) snprintf(etag, sizeof etag, "ETag: \"v%d\"\r\n", version);
+    if (limited) {
+        c->head_len = (size_t)snprintf(c->head, sizeof c->head, "HTTP/1.1 429 Too Many\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
+    const char *range = hdr(c->request, "Range: bytes=");
+    const char *ifr = hdr(c->request, "If-Range: ");
+    char want_tag[16];
+    snprintf(want_tag, sizeof want_tag, "\"v%d\"", version);
+    int if_ok = !ifr || g->no_etag || strncmp(ifr, want_tag, strlen(want_tag)) == 0;
+    c->version = version;
+    if (range && g->ranges && if_ok) {
+        unsigned long long a = 0, b = 0;
+        int n = sscanf(range, "%llu-%llu", &a, &b);
+        if (n < 2 || b >= g->size) b = g->size - 1;
+        if (g->size == 0 || a >= g->size) {
+            c->head_len = (size_t)snprintf(c->head, sizeof c->head,
+                                           "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%llu\r\nContent-Length: 0\r\n\r\n",
+                                           (unsigned long long)g->size);
+            return;
+        }
+        c->body_a = a;
+        c->body_len = b - a + 1;
+        c->head_len = (size_t)snprintf(c->head, sizeof c->head,
+                                       "HTTP/1.1 206 Partial Content\r\n%sLast-Modified: Mon, 1 Jan 2024 00:00:0%d GMT\r\n"
+                                       "Content-Range: bytes %llu-%llu/%llu\r\nContent-Length: %llu\r\n\r\n",
+                                       etag, version % 10, a, b, (unsigned long long)g->size,
+                                       (unsigned long long)c->body_len);
+    } else {
+        c->body_a = 0;
+        c->body_len = g->size;
+        c->head_len = (size_t)snprintf(c->head, sizeof c->head, "HTTP/1.1 200 OK\r\n%sContent-Length: %llu\r\n\r\n",
+                                       etag, (unsigned long long)g->size);
+    }
+    c->cut = cut ? (g->cut_at < c->body_len ? g->cut_at : c->body_len / 2) : c->body_len;
 }
 
 int dl_net_write(dl_conn *c, const void *buf, size_t len) {
@@ -82,12 +195,32 @@ int dl_net_write(dl_conn *c, const void *buf, size_t len) {
     memcpy(c->request, buf, len);
     c->request[len] = '\0';
     c->request_len = len;
+    if (g_sim) {
+        sim_answer(c);
+        return 0;
+    }
     if (c->s->want_request_prefix)
         CHECK(strncmp(c->request, c->s->want_request_prefix, strlen(c->s->want_request_prefix)) == 0);
     return 0;
 }
 
 int dl_net_read(dl_conn *c, void *buf, size_t len) {
+    if (g_sim) {
+        unsigned char *out = buf;
+        size_t n = 0;
+        while (n < len && c->off < c->head_len) out[n++] = (unsigned char)c->head[c->off++];
+        if (n) return (int)n;
+        if (c->sent >= c->cut) return c->sent < c->body_len ? DL_NET_IO : DL_NET_CLOSED;
+        size_t take = len;
+        if (take > 4096) take = 4096;
+        if (take > c->cut - c->sent) take = (size_t)(c->cut - c->sent);
+        for (size_t i = 0; i < take; i++) out[i] = sim_byte(c->version, c->body_a + c->sent + i);
+        c->sent += take;
+        pthread_mutex_lock(&g_mu);
+        g_sim->served += take;
+        pthread_mutex_unlock(&g_mu);
+        return (int)take;
+    }
     size_t total = c->s->reply_len ? c->s->reply_len : strlen(c->s->reply);
     if (c->off >= total) return c->s->end_rc ? c->s->end_rc : DL_NET_CLOSED;
     size_t piece = g_random_pieces ? 1 + rnd() % 64 : g_piece;
@@ -100,54 +233,114 @@ int dl_net_read(dl_conn *c, void *buf, size_t len) {
 }
 
 void dl_net_close(dl_conn *c) {
-    CHECK(c == &g_conn);
+    pthread_mutex_lock(&g_mu);
     g_open_now--;
+    if (g_sim && c->counted) g_sim->conc--;
+    pthread_mutex_unlock(&g_mu);
+    free(c);
 }
 
 /* ---- sink ---- */
 
 typedef struct {
-    int starts;
+    int starts, ranged, resumed;
     uint64_t total;
-    char data[1 << 16];
-    size_t len;
+    unsigned char *data; /* the file, `cap` bytes */
+    size_t cap;
+    size_t len;          /* the highest offset written */
     size_t cancel_after; /* cancel once this many bytes arrived; 0 = never */
-    int cancelled_now;
+    uint64_t written;
+    int pieces_done;
+    unsigned char done_seen[HTTP_DL_CHUNKS_MAX / 8];
+    pthread_mutex_t mu;
 } sink_out;
+
+static unsigned char g_small[1 << 16];
 
 static int s_cancelled(void *arg) {
     sink_out *o = arg;
-    return o->cancel_after && o->len >= o->cancel_after;
+    pthread_mutex_lock(&o->mu);
+    int c = o->cancel_after && o->written >= o->cancel_after;
+    pthread_mutex_unlock(&o->mu);
+    return c;
 }
 
-static const char *s_start(void *arg, uint64_t total) {
+static const char *s_start(void *arg, const http_dl_info *info) {
     sink_out *o = arg;
+    pthread_mutex_lock(&o->mu);
     o->starts++;
-    o->total = total;
+    o->total = info->total;
+    o->ranged = info->ranged;
+    o->resumed = info->resumed;
+    if (!info->resumed) {
+        o->len = 0;
+        o->pieces_done = 0;
+        memset(o->done_seen, 0, sizeof o->done_seen);
+    }
+    CHECK(info->etag && info->last_modified);
+    if (info->ranged) CHECK(info->chunk && info->n_chunks && info->done);
+    pthread_mutex_unlock(&o->mu);
     return NULL;
 }
 
-static const char *s_write(void *arg, const void *b, size_t n) {
+static const char *s_write(void *arg, uint64_t off, const void *b, size_t n) {
     sink_out *o = arg;
-    CHECK(o->starts == 1);
-    if (o->len + n > sizeof o->data) return "sink full";
-    memcpy(o->data + o->len, b, n);
-    o->len += n;
+    pthread_mutex_lock(&o->mu);
+    CHECK(o->starts >= 1);
+    if (!o->ranged) CHECK(off == o->len); /* in order without ranges */
+    if (off + n > o->cap) {
+        pthread_mutex_unlock(&o->mu);
+        return "sink full";
+    }
+    pthread_mutex_unlock(&o->mu);
+    memcpy(o->data + off, b, n);
+    pthread_mutex_lock(&o->mu);
+    if (off + n > o->len) o->len = (size_t)(off + n);
+    o->written += n;
+    pthread_mutex_unlock(&o->mu);
     return NULL;
+}
+
+static void s_piece(void *arg, uint32_t idx) {
+    sink_out *o = arg;
+    pthread_mutex_lock(&o->mu);
+    CHECK(!(o->done_seen[idx / 8] & (1u << (idx % 8)))); /* each piece once */
+    o->done_seen[idx / 8] |= (unsigned char)(1u << (idx % 8));
+    o->pieces_done++;
+    pthread_mutex_unlock(&o->mu);
 }
 
 static char g_msg[HTTP_DL_MSG_CAP];
+static http_dl_opts g_opts;
 
-static const char *run(const char *url, int unverified, const step *steps, size_t n, sink_out *o) {
+static void sink_init(sink_out *o, unsigned char *data, size_t cap) {
+    memset(o, 0, sizeof *o);
+    pthread_mutex_init(&o->mu, NULL);
+    o->data = data;
+    o->cap = cap;
+}
+
+static const char *run_opts(const char *url, http_dl_opts *opts, const step *steps, size_t n, sink_out *o) {
     g_steps = steps;
     g_n_steps = n;
     g_opened = 0;
     g_open_now = 0;
-    memset(o, 0, sizeof *o);
-    http_dl_sink sink = {.arg = o, .cancelled = s_cancelled, .start = s_start, .write = s_write};
-    const char *err = http_download(url, unverified, &sink, g_msg);
+    size_t cancel_after = o->cancel_after;
+    sink_init(o, g_small, sizeof g_small);
+    o->cancel_after = cancel_after;
+    if (!opts->backoff_ms) opts->backoff_ms = 1;
+    http_dl_sink sink = {.arg = o, .cancelled = s_cancelled, .start = s_start, .write_at = s_write, .piece_done = s_piece};
+    const char *err = http_download(url, opts, &sink, g_msg);
     CHECK(g_open_now == 0); /* every connection was closed */
     return err;
+}
+
+static const char *run(const char *url, int unverified, const step *steps, size_t n, sink_out *o) {
+    memset(&g_opts, 0, sizeof g_opts);
+    g_opts.allow_unverified = unverified;
+    g_opts.tries = 2; /* the pauses add up otherwise */
+    o->cancel_after = 0;
+    return run_opts(url, &g_opts, steps, n, o);
 }
 
 static int is(const char *err, const char *want) { return err && strstr(err, want) != NULL; }
@@ -307,9 +500,12 @@ static void test_redirects(void) {
     err = run("http://a.test/x", 0, down2, 2, &o);
     CHECK(is(err, "HTTPS to plain HTTP") && o.starts == 0);
 
-    /* HTTPS at the start needs the flag, and nothing is opened without it. */
-    err = run("https://s.test/x", 0, down, 0, &o);
-    CHECK(is(err, "not verified") && g_opened == 0);
+    /* HTTPS at the start is checked (no "not verified" flag needed); the flag turns the check off. */
+    step tls[] = {{"s.test", 443, 1, 0, ok, 0, 0, NULL}};
+    err = run("https://s.test/x", 0, tls, 1, &o);
+    CHECK(err == NULL && o.len == 1 && !(g_last_flags & DL_NET_NO_VERIFY));
+    err = run("https://s.test/x", 1, tls, 1, &o);
+    CHECK(err == NULL && (g_last_flags & DL_NET_NO_VERIFY));
 
     /* Five redirects are followed; a sixth is refused. */
     step five[6], six[6];
@@ -348,11 +544,14 @@ static void test_errors(void) {
         {DL_NET_DNS, "could not look up dl.test"}, {DL_NET_REFUSED, "dl.test refused the connection"},
         {DL_NET_TIMEOUT, "did not answer in time"}, {DL_NET_BLOCKED, "does not download from"},
         {DL_NET_TLS, "HTTPS connection"},          {DL_NET_UNREACH, "could not connect to dl.test"},
-        {DL_NET_CANCELLED, "cancelled"},
+        {DL_NET_CANCELLED, "cancelled"},     {DL_NET_CERT, "not from a known authority"},
+        {DL_NET_CERT_NAME, "for another name"}, {DL_NET_CERT_DATE, "PS5's clock"},
     };
+    g_repeat_last = 1; /* a timeout is tried again */
     for (size_t i = 0; i < sizeof opens / sizeof opens[0]; i++) {
         step s[] = {{"dl.test", 443, 1, opens[i].rc, "", 0, 0, NULL}};
         err = run("https://dl.test/f", 1, s, 1, &o);
+        CHECK(g_opened == (opens[i].rc == DL_NET_TIMEOUT ? 3u : 1u));
         if (!is(err, opens[i].want)) fprintf(stderr, "open %d: %s\n", opens[i].rc, err ? err : "(null)");
         CHECK(is(err, opens[i].want));
         CHECK(strlen(err) < HTTP_DL_MSG_CAP);
@@ -365,7 +564,11 @@ static void test_errors(void) {
         {"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", "answered HTTP 404 (not found)"},
         {"HTTP/1.1 403 Forbidden\r\n\r\n", "HTTP 403 (access denied)"},
         {"HTTP/1.1 503 Busy\r\n\r\n", "HTTP 503 (server error)"},
-        {"HTTP/1.1 206 Partial\r\nContent-Length: 1\r\n\r\nx", "HTTP 206"},
+        {"HTTP/1.1 416 Range Not Satisfiable\r\n\r\n", "HTTP 416"},
+        {"HTTP/1.1 206 Partial\r\nContent-Length: 1\r\n\r\nx", "not asked for"},
+        {"HTTP/1.1 206 Partial\r\nContent-Range: bytes 5-5/9\r\nContent-Length: 1\r\n\r\nx", "not asked for"},
+        {"HTTP/1.1 206 Partial\r\nContent-Range: bytes 0-0/*\r\n\r\nx", "not asked for"},
+        {"HTTP/1.1 206 Partial\r\nContent-Range: bytes 0-3/9\r\nContent-Length: 1\r\n\r\nx", "not asked for"},
         {"HTTP/1.1 101 Switching\r\n\r\n", "HTTP 101"},
         {"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 1\r\n\r\nx", "web page"},
         {"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Encoding: gzip\r\n\r\nx", "compressed"},
@@ -398,12 +601,23 @@ static void test_errors(void) {
         {"HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n", "invalid HTTP"},
         {"HTTP/1.1 200 OK\r\nX: a\x01\r\n\r\n", "invalid HTTP"},
     };
+    g_repeat_last = 1; /* busy answers and broken bodies are tried again */
     for (size_t i = 0; i < sizeof answers / sizeof answers[0]; i++) {
         step s[] = {{"dl.test", 80, 0, 0, answers[i].reply, 0, 0, NULL}};
         err = run("http://dl.test/f", 0, s, 1, &o);
         if (!is(err, answers[i].want)) fprintf(stderr, "answer %zu: got '%s', want '%s'\n", i, err ? err : "(null)", answers[i].want);
         CHECK(is(err, answers[i].want));
     }
+    g_repeat_last = 0;
+    /* A busy server is asked again (with a pause) before giving up. */
+    step busy[] = {{NULL, 0, 0, 0, "HTTP/1.1 503 Busy\r\n\r\n", 0, 0, NULL},
+                   {NULL, 0, 0, 0, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 0, 0, NULL}};
+    CHECK(run("http://dl.test/f", 0, busy, 2, &o) == NULL && o.len == 2 && g_opened == 2);
+    /* A server without ranges that drops: started again from the beginning. */
+    step drop[] = {{NULL, 0, 0, 0, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab", 0, DL_NET_IO, NULL},
+                   {NULL, 0, 0, 0, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd", 0, 0, NULL}};
+    CHECK(run("http://dl.test/f", 0, drop, 2, &o) == NULL && o.starts == 2 && o.len == 4 && memcmp(o.data, "abcd", 4) == 0);
+    g_repeat_last = 1;
     /* A NUL inside a header line. */
     static const char nul[] = "HTTP/1.1 200 OK\r\nX: a\0b\r\n\r\n";
     step sn[] = {{NULL, 0, 0, 0, nul, sizeof nul - 1, 0, NULL}};
@@ -414,6 +628,7 @@ static void test_errors(void) {
     CHECK(is(run("http://dl.test/f", 0, st, 1, &o), "stopped responding") && o.len == 3);
     step sb[] = {{NULL, 0, 1, 0, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc", 0, DL_NET_TLS, NULL}};
     CHECK(is(run("https://dl.test/f", 1, sb, 1, &o), "HTTPS connection"));
+    g_repeat_last = 0;
 }
 
 static void test_limits(void) {
@@ -462,14 +677,9 @@ static void test_cancel(void) {
     memset(reply + n, 'z', 3000);
     reply[n + 3000] = '\0';
     step s[] = {{NULL, 0, 0, 0, reply, 0, 0, NULL}};
-    g_steps = s;
-    g_n_steps = 1;
-    g_opened = 0;
-    g_open_now = 0;
-    memset(&o, 0, sizeof o);
+    memset(&g_opts, 0, sizeof g_opts);
     o.cancel_after = 100;
-    http_dl_sink sink = {.arg = &o, .cancelled = s_cancelled, .start = s_start, .write = s_write};
-    const char *err = http_download("http://dl.test/f", 0, &sink, g_msg);
+    const char *err = run_opts("http://dl.test/f", &g_opts, s, 1, &o);
     CHECK(err == HTTP_DL_CANCELLED && o.len >= 100 && o.len < 3000 && g_open_now == 0);
 }
 
@@ -490,6 +700,7 @@ static void fuzz(unsigned iterations) {
     sink_out o;
     g_random_pieces = 1;
     g_loose = 1;
+    g_repeat_last = 1; /* every connection answers with the same bytes */
     for (unsigned it = 0; it < iterations; it++) {
         const char *seed = seeds[rnd() % (sizeof seeds / sizeof seeds[0])];
         size_t len = strlen(seed);
@@ -512,35 +723,224 @@ static void fuzz(unsigned iterations) {
             }
         }
         /* Every hop answers with the same bytes, so a redirect loop ends at the limit. */
-        step s[HTTP_DL_REDIRECTS + 1];
-        for (int i = 0; i <= HTTP_DL_REDIRECTS; i++) s[i] = (step){NULL, 0, 0, 0, buf, len ? len : 1, 0, NULL};
+        step s[1];
+        s[0] = (step){NULL, 0, 0, 0, buf, len ? len : 1, 0, NULL};
         if (!len) buf[0] = '\0';
-        g_steps = s;
-        g_n_steps = HTTP_DL_REDIRECTS + 1;
-        g_opened = 0;
-        g_open_now = 0;
-        memset(&o, 0, sizeof o);
-        http_dl_sink sink = {.arg = &o, .cancelled = s_cancelled, .start = s_start, .write = s_write};
-        const char *err = http_download("http://fuzz.test/a/b", 0, &sink, g_msg);
-        CHECK(g_open_now == 0);
-        CHECK(o.starts <= 1);
-        if (o.starts && o.total) CHECK(o.len <= o.total);
+        memset(&g_opts, 0, sizeof g_opts);
+        g_opts.tries = 1;
+        g_opts.chunk_min = 4;
+        g_opts.connections = 1 + rnd() % 3;
+        o.cancel_after = 0;
+        const char *err = run_opts("http://fuzz.test/a/b", &g_opts, s, 1, &o);
+        CHECK(o.starts <= 1 + HTTP_DL_RESTARTS);
+        if (o.starts && o.total && !o.ranged) CHECK(o.len <= o.total);
         if (err) CHECK(strlen(err) < HTTP_DL_MSG_CAP);
     }
     g_random_pieces = 0;
     g_loose = 0;
+    g_repeat_last = 0;
 }
+
+/* ---- the simulated server: pieces, retries, parallel, resume ---- */
+
+enum { SIM_SIZE = 1000003, SIM_CHUNK = 65536 }; /* 16 pieces, the last one short */
+
+static unsigned char g_file[SIM_SIZE + 64];
+
+static int file_is(int version, size_t size) {
+    for (size_t i = 0; i < size; i++)
+        if (g_file[i] != sim_byte(version, i)) {
+            fprintf(stderr, "byte %zu differs\n", i);
+            return 0;
+        }
+    return 1;
+}
+
+static const char *sim_run(sim_cfg *cfg, http_dl_opts *opts, sink_out *o) {
+    g_sim = cfg;
+    g_opened = 0;
+    g_open_now = 0;
+    sink_init(o, g_file, sizeof g_file);
+    opts->chunk_min = SIM_CHUNK;
+    if (!opts->backoff_ms) opts->backoff_ms = 1;
+    http_dl_sink sink = {.arg = o, .cancelled = s_cancelled, .start = s_start, .write_at = s_write, .piece_done = s_piece};
+    const char *err = http_download("http://sim.test/big.bin", opts, &sink, g_msg);
+    CHECK(g_open_now == 0);
+    CHECK(cfg->conc == 0);
+    g_sim = NULL;
+    return err;
+}
+
+static void test_sim(void) {
+    sink_out o;
+    const char *err;
+    http_dl_opts opts;
+
+    /* Pieces over four connections. */
+    sim_cfg c1 = {.size = SIM_SIZE, .ranges = 1, .version = 1};
+    memset(&opts, 0, sizeof opts);
+    memset(g_file, 0, sizeof g_file);
+    err = sim_run(&c1, &opts, &o);
+    CHECK(err == NULL && o.ranged && o.starts == 1 && o.total == SIM_SIZE && o.pieces_done == 16);
+    CHECK(file_is(1, SIM_SIZE) && c1.peak > 1 && c1.peak <= HTTP_DL_DEFAULT_CONNS);
+    CHECK(c1.served == SIM_SIZE); /* nothing fetched twice */
+
+    /* One connection. */
+    sim_cfg c2 = {.size = SIM_SIZE, .ranges = 1, .version = 2};
+    memset(&opts, 0, sizeof opts);
+    opts.connections = 1;
+    err = sim_run(&c2, &opts, &o);
+    CHECK(err == NULL && file_is(2, SIM_SIZE) && c2.peak == 1);
+
+    /* Connections break part way: each piece goes on from where it stopped. */
+    sim_cfg c3 = {.size = SIM_SIZE, .ranges = 1, .version = 3, .cut_first = 10, .cut_at = 5000};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c3, &opts, &o);
+    CHECK(err == NULL && file_is(3, SIM_SIZE) && c3.served == SIM_SIZE && o.pieces_done == 16);
+
+    /* A server without ranges: one answer, read in order. */
+    sim_cfg c4 = {.size = SIM_SIZE, .ranges = 0, .version = 4};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c4, &opts, &o);
+    CHECK(err == NULL && !o.ranged && o.starts == 1 && file_is(4, SIM_SIZE) && c4.peak == 1);
+
+    /* ...that drops twice: started again from the beginning each time. */
+    sim_cfg c5 = {.size = SIM_SIZE, .ranges = 0, .version = 5, .cut_first = 2, .cut_at = 300000};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c5, &opts, &o);
+    CHECK(err == NULL && o.starts == 3 && file_is(5, SIM_SIZE));
+
+    /* The file changes on the server part way: never stitched, started again on the new one. */
+    sim_cfg c6 = {.size = SIM_SIZE, .ranges = 1, .version = 6, .change_after = 5};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c6, &opts, &o);
+    CHECK(err == NULL && o.starts == 2 && file_is(7, SIM_SIZE));
+    /* Without an ETag, Last-Modified tells the versions apart. */
+    sim_cfg c6b = {.size = SIM_SIZE, .ranges = 1, .version = 1, .no_etag = 1, .change_after = 4};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c6b, &opts, &o);
+    CHECK(err == NULL && o.starts == 2 && file_is(2, SIM_SIZE));
+
+    /* A server that allows two connections: the others step back, nothing fails. */
+    sim_cfg c7 = {.size = SIM_SIZE, .ranges = 1, .version = 8, .max_conc = 2};
+    memset(&opts, 0, sizeof opts);
+    opts.connections = 6;
+    err = sim_run(&c7, &opts, &o);
+    CHECK(err == NULL && file_is(8, SIM_SIZE) && o.pieces_done == 16);
+
+    /* Always broken: given up after the tries, with the pieces that came kept (gave_up). */
+    sim_cfg c8 = {.size = SIM_SIZE, .ranges = 1, .version = 9, .always_cut = 1, .cut_at = 0};
+    memset(&opts, 0, sizeof opts);
+    opts.tries = 2;
+    err = sim_run(&c8, &opts, &o);
+    CHECK(err != NULL && opts.gave_up == 1);
+    /* A cut at 0 bytes gives half the body each time, so pieces do finish slowly: a server that
+     * sends nothing at all never finishes one. */
+    sim_cfg c8b = {.size = SIM_SIZE, .ranges = 1, .version = 9, .always_cut = 1, .cut_at = 1};
+    memset(&opts, 0, sizeof opts);
+    opts.tries = 1;
+    err = sim_run(&c8b, &opts, &o);
+    CHECK(err != NULL && opts.gave_up == 1);
+
+    /* Resume: half the pieces kept, the same ETag: only the rest is fetched. */
+    static unsigned char done[HTTP_DL_CHUNKS_MAX / 8];
+    memset(done, 0, sizeof done);
+    done[0] = 0x55; /* pieces 0, 2, 4, 6 */
+    done[1] = 0xff; /* 8..15 */
+    http_dl_resume r = {.total = SIM_SIZE, .chunk = SIM_CHUNK, .n_chunks = 16, .done = done};
+    snprintf(r.etag, sizeof r.etag, "\"v10\"");
+    sim_cfg c9 = {.size = SIM_SIZE, .ranges = 1, .version = 10};
+    memset(&opts, 0, sizeof opts);
+    opts.resume = &r;
+    memset(g_file, 0, sizeof g_file);
+    for (size_t i = 0; i < SIM_SIZE; i++) /* the kept pieces are already in the file */
+        if ((done[(i / SIM_CHUNK) / 8] >> ((i / SIM_CHUNK) % 8)) & 1) g_file[i] = sim_byte(10, i);
+    g_sim = &c9;
+    g_opened = 0;
+    g_open_now = 0;
+    sink_init(&o, g_file, sizeof g_file);
+    opts.chunk_min = SIM_CHUNK;
+    opts.backoff_ms = 1;
+    http_dl_sink sink = {.arg = &o, .cancelled = s_cancelled, .start = s_start, .write_at = s_write, .piece_done = s_piece};
+    err = http_download("http://sim.test/big.bin", &opts, &sink, g_msg);
+    g_sim = NULL;
+    /* Pieces 1, 3, 5, 7 were missing; the first request re-fetches the first missing one only. */
+    CHECK(err == NULL && o.resumed == 1 && o.starts == 1 && o.pieces_done == 4);
+    CHECK(c9.served == 4 * SIM_CHUNK && file_is(10, SIM_SIZE));
+
+    /* Resume with another ETag: the kept pieces are dropped and everything is fetched. */
+    snprintf(r.etag, sizeof r.etag, "\"v99\"");
+    sim_cfg c10 = {.size = SIM_SIZE, .ranges = 1, .version = 11};
+    memset(&opts, 0, sizeof opts);
+    opts.resume = &r;
+    err = sim_run(&c10, &opts, &o);
+    CHECK(err == NULL && o.resumed == 0 && o.starts == 1 && file_is(11, SIM_SIZE) && o.pieces_done == 16);
+
+    /* An empty file: 416 to the range, then the whole (empty) answer. */
+    sim_cfg c11 = {.size = 0, .ranges = 1, .version = 12};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c11, &opts, &o);
+    if (err) fprintf(stderr, "empty: %s\n", err);
+    CHECK(err == NULL && o.starts == 1 && o.total == 0 && o.len == 0);
+
+    /* A file smaller than one piece. */
+    sim_cfg c12 = {.size = 777, .ranges = 1, .version = 13};
+    memset(&opts, 0, sizeof opts);
+    err = sim_run(&c12, &opts, &o);
+    CHECK(err == NULL && o.ranged && o.pieces_done == 1 && file_is(13, 777) && c12.requests == 1);
+
+    /* Cancel during a parallel download ends every connection. */
+    sim_cfg c13 = {.size = SIM_SIZE, .ranges = 1, .version = 14};
+    memset(&opts, 0, sizeof opts);
+    g_sim = &c13;
+    g_opened = 0;
+    g_open_now = 0;
+    sink_init(&o, g_file, sizeof g_file);
+    o.cancel_after = 300000;
+    opts.chunk_min = SIM_CHUNK;
+    opts.backoff_ms = 1;
+    err = http_download("http://sim.test/big.bin", &opts, &sink, g_msg);
+    g_sim = NULL;
+    CHECK(err == HTTP_DL_CANCELLED && g_open_now == 0 && c13.conc == 0);
+}
+
+static void test_helpers(void) {
+    uint64_t a, b, t;
+    CHECK(http_dl_content_range("bytes 0-9/10", &a, &b, &t) && a == 0 && b == 9 && t == 10);
+    CHECK(http_dl_content_range("BYTES 5-5/6", &a, &b, &t));
+    const char *bad[] = {"bytes 9-0/10", "bytes 0-10/10", "bytes */10", "bytes 0-1/*", "items 0-1/2", "bytes -1/2",
+                         "bytes 0-/2", "bytes 0-1/", "bytes 0-1/99999999999999999999999", "bytes 0x1-2/3"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(!http_dl_content_range(bad[i], &a, &b, &t));
+    CHECK(http_dl_chunk_size(1000, 0) == HTTP_DL_CHUNK_MIN);
+    uint64_t big = 4ull << 40; /* 4 TiB */
+    uint64_t c = http_dl_chunk_size(big, 0);
+    CHECK((big + c - 1) / c <= HTTP_DL_CHUNKS_MAX && c >= HTTP_DL_CHUNK_MIN);
+}
+
+static double now_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+#define TIMED(call)                                                                    \
+    do {                                                                               \
+        double t0_ = now_s();                                                          \
+        call;                                                                          \
+        if (getenv("DLT_TIMES")) fprintf(stderr, "%-16s %.2fs\n", #call, now_s() - t0_); \
+    } while (0)
 
 int main(int argc, char **argv) {
     unsigned iterations = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 20000;
-    test_parse_url();
-    test_resolve();
-    test_bodies();
-    test_redirects();
-    test_errors();
-    test_limits();
-    test_cancel();
-    fuzz(iterations);
+    TIMED(test_parse_url());
+    TIMED(test_resolve());
+    TIMED(test_bodies());
+    TIMED(test_redirects());
+    TIMED(test_errors());
+    TIMED(test_limits());
+    TIMED(test_cancel());
+    TIMED(test_helpers());
+    TIMED(test_sim());
+    TIMED(fuzz(iterations));
     if (failures) {
         fprintf(stderr, "http_download self-test: %d failure(s)\n", failures);
         return 1;

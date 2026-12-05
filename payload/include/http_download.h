@@ -83,6 +83,7 @@ typedef struct {
     int dns_fallback;               /* ask a public DNS when the PS5's finds nothing (dl_dns.h) */
     uint64_t chunk_min;             /* 0 = HTTP_DL_CHUNK_MIN (the self-test uses small pieces) */
     unsigned backoff_ms;            /* first pause between tries; 0 = 1000 (doubles, up to 30 s) */
+    int tries;                      /* tries of one piece in a row with no new byte; 0 = HTTP_DL_TRIES */
     const http_dl_resume *resume;   /* NULL: none */
     /* Out: 1 when the download stopped on a network problem after its tries, with the pieces
      * that arrived still good: starting it again with them as `resume` continues it. */
