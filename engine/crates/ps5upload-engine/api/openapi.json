@@ -3050,9 +3050,21 @@
               "host"
             ]
           },
+          "connections": {
+            "description": "Connections at once, 1 to 8 (only servers that send byte ranges use more than one).\nLeft out: the helper's default, 4.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "dest_dir": {
             "description": "The console folder the file is saved in (absolute).",
             "type": "string"
+          },
+          "dns_fallback": {
+            "description": "Ask a public DNS server (1.1.1.1, then 8.8.8.8) when the PS5's own DNS finds no usable\naddress. Default on.",
+            "type": "boolean"
           },
           "file_name": {
             "description": "The file's name there. Left out: the last part of the link.",
@@ -3062,7 +3074,7 @@
             ]
           },
           "insecure_tls": {
-            "description": "The user accepted that HTTPS on this path is encrypted but not verified. Required for an\n`https://` link, and for a redirect from HTTPS to plain HTTP.",
+            "description": "Do not check the HTTPS certificate (a server the user trusts, e.g. with its own\ncertificate). Also allows a redirect from HTTPS to plain HTTP.",
             "type": "boolean"
           },
           "overwrite": {
