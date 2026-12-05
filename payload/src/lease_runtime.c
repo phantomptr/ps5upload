@@ -4,6 +4,7 @@
  * the reads that touch another process are cached for a moment, because each lease check gathers
  * them. */
 #include "lease_runtime.h"
+#include "fs_jobs.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -107,6 +108,7 @@ typedef struct {
     char src[AVA1_MAX_PATH + 1], dest[AVA1_MAX_PATH + 1];
     char device[65];
     uint64_t at;
+    int done; /* the operation said it ended (#1101): holds nothing from then on */
 } noted_t;
 
 typedef struct {
@@ -144,6 +146,26 @@ static void on_job_note(const uint8_t id[16], lease_op_t op, const char *src, co
     snprintf(g_noted[pick].device, sizeof g_noted[pick].device, "%s", dev ? dev : "");
     g_noted[pick].at = mono_ms();
     pthread_mutex_unlock(&g_note_mu);
+}
+
+/* A delete ended (fs_jobs.c): its note holds nothing from now on, and its lease leaves the table at
+ * once, not at the next refresh (#1101). The oldest delete still held for that path: two deletes of
+ * one path end in the order they started. */
+static void on_delete_done(const char *path) {
+    int i, pick = -1;
+    char job[33];
+    pthread_mutex_lock(&g_note_mu);
+    for (i = 0; i < NOTED_MAX; i++) {
+        noted_t *t = &g_noted[i];
+        if (!t->used || t->done || t->op != LEASE_OP_DELETE || strcmp(t->src, path) != 0) continue;
+        if (pick < 0 || t->at < g_noted[pick].at) pick = i;
+    }
+    if (pick >= 0) {
+        g_noted[pick].done = 1;
+        to_hex(g_noted[pick].id, 16, job);
+    }
+    pthread_mutex_unlock(&g_note_mu);
+    if (pick >= 0) (void)leases_drop_job(job);
 }
 
 void lease_runtime_smb_note(const char *job_id, const char *read_key, const char *write_key, const char *change_key,
@@ -388,7 +410,7 @@ static int hook_implicit(lease_implicit_t *out, int max) {
         if (!t->used) continue;
         for (j = 0; j < nrun && !running; j++) running = !memcmp(run[j], t->id, 16);
         for (j = 0; j < ndone && !finished; j++) finished = !memcmp(done[j], t->id, 16);
-        live = leases_note_live(mono_ms() - t->at, NOTE_GRACE_MS, running, finished);
+        live = !t->done && leases_note_live(mono_ms() - t->at, NOTE_GRACE_MS, running, finished);
         if (!live) {
             t->used = 0;
             continue;
@@ -809,6 +831,7 @@ void lease_runtime_start(void) {
     cev_set_tick(lease_runtime_tick);
     cev_set_titles_hook(ctasks_titles_changed); /* Minion's titles_rev moves with titles.changed */
     lease_guard_set_job_note(on_job_note);
+    fsj_set_delete_done(on_delete_done);
     mesh_set_lock_hooks(lease_runtime_mesh_before, lease_runtime_mesh_after);
     libman_set_rescan(webui_library_rescan);
 }

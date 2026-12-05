@@ -8513,6 +8513,13 @@
             "description": "\"registered\" | \"pkg\" | \"system\" — see module comment above.",
             "type": "string"
           },
+          "save_title_id": {
+            "description": "The title ID the game keeps its saves under when it is not its own (param.json\n`savedata.titleIdForSharing`, #1119): editions of one game share one save folder, so the\nSaves screen names that folder after this game. Only when the listing read param.json.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "description": "Only meaningful for origin==\"registered\": the source path we\nregistered the title from (empty otherwise).",
             "type": "string"

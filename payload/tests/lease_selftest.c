@@ -757,8 +757,32 @@ static void test_note_live(void) {
     CHECK(leases_note_live(5000, 3000, 0, 0) == 0); /* past the grace, not running: not held */
 }
 
+/* #1101 on 13.1.6: a delete's implicit lease, synced into the table while the delete ran, refused
+ * the upload into its folder that came right after it (the upload's quick check reads the table as
+ * it is). leases_drop_job, called when the delete ends, frees the folder at once. */
+static void test_drop_job(void) {
+    lease_req_t w = req("path:/data/ps5upload/save_mount", LEASE_WRITE);
+    setup();
+    memset(g_impl, 0, sizeof g_impl);
+    g_impl[0].req = req("path:/data/ps5upload/save_mount/memory.dat", LEASE_CHANGE);
+    snprintf(g_impl[0].owner.device, sizeof g_impl[0].owner.device, "%s", DEV_B);
+    snprintf(g_impl[0].owner.job, sizeof g_impl[0].owner.job, "00aa");
+    g_impl[1].req = req("path:/data/other", LEASE_CHANGE);
+    snprintf(g_impl[1].owner.device, sizeof g_impl[1].owner.device, "%s", DEV_B);
+    snprintf(g_impl[1].owner.job, sizeof g_impl[1].owner.job, "00bb");
+    g_nimpl = 2;
+    leases_refresh();
+    g_nimpl = 0; /* the hook would no longer report it, but nothing has synced since */
+    CHECK(leases_check_quick(&w, 1) == LEASE_CONFLICT); /* the bug: the stale lease refuses */
+    CHECK(leases_drop_job("00aa") == 1);
+    CHECK(leases_check_quick(&w, 1) != LEASE_CONFLICT);
+    CHECK(leases_count() == 1); /* another job's lease stays */
+    CHECK(leases_drop_job("00aa") == 0 && leases_drop_job("") == 0 && leases_drop_job(NULL) == 0);
+}
+
 int main(void) {
     test_note_live();
+    test_drop_job();
     test_canon();
     test_overlap();
     test_modes();

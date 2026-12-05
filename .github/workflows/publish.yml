@@ -989,11 +989,12 @@ jobs:
       - name: Patch manifest (loopback cleartext + backup rules)
         run: bash scripts/release/android-postinit-patch.sh
 
-      # ~11 min on v7.1.19; a hang fails the step (and only the step, see the
-      # job's continue-on-error note) well inside the job's 40.
+      # ~19 min warm on v13.1.5; v13.1.6 ran past 25 after library updates
+      # emptied the build cache. A hang fails the step (and only the step, see
+      # the job's continue-on-error note) well inside the job's 90.
       - name: Build release APKs (arm64, armv7)
         working-directory: client
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           CARGO_PROFILE_RELEASE_STRIP: symbols
         shell: bash

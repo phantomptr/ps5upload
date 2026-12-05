@@ -27,6 +27,9 @@ updates:
     ignore:
       - dependency-name: "tauri*"
         versions: [">=2.13.0"]
+      # Plugin releases that need Tauri 2.13 (their own numbers run lower).
+      - dependency-name: "tauri-plugin-dialog"
+        versions: [">=2.9.0"]
     groups:
       tauri-shell:
         patterns: ["*"]
@@ -61,6 +64,9 @@ updates:
     ignore:
       - dependency-name: "@tauri-apps/*"
         versions: [">=2.13.0"]
+      # Plugin releases that need Tauri 2.13 (their own numbers run lower).
+      - dependency-name: "@tauri-apps/plugin-dialog"
+        versions: [">=2.9.0"]
     groups:
       frontend:
         patterns: ["*"]

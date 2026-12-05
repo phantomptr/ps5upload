@@ -4341,6 +4341,9 @@ export interface InstalledTitle {
   source: string;
   /** NPXS-prefixed system title — UI greys it and double-confirms uninstall. */
   system: boolean;
+  /** The title ID the game keeps its saves under when another edition's (param.json
+   *  `savedata.titleIdForSharing`, #1119); absent when it is the game's own. */
+  saveTitleId?: string;
 }
 
 export interface InstalledAppsResult {
@@ -4368,6 +4371,7 @@ export async function appsInstalled(
       image_backed?: boolean;
       source?: string;
       system?: boolean;
+      save_title_id?: string;
     }>;
     registered_unavailable?: boolean;
     incomplete?: boolean;
@@ -4382,6 +4386,7 @@ export async function appsInstalled(
       imageBacked: !!t.image_backed,
       source: t.source ?? "",
       system: !!t.system,
+      ...(t.save_title_id ? { saveTitleId: t.save_title_id.toUpperCase() } : {}),
     }));
   return {
     titles,

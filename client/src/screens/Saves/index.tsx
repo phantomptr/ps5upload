@@ -100,7 +100,14 @@ import { startTransferDownload } from "../../api/ps5";
 import { formatBytes } from "../../lib/format";
 import { iconTitleId } from "../../lib/titleId";
 import { useInstalledTitles } from "../../state/installedTitles";
-import { ConsoleNamesContext, consoleNames, saveGameName, useSaveGameName } from "./gameNames";
+import {
+  ConsoleNamesContext,
+  SaveGamesContext,
+  consoleNames,
+  saveGameName,
+  saveGames,
+  useSaveGameName,
+} from "./gameNames";
 import { fetchTitleInfo } from "../../lib/titleDetails";
 import { mgmtAddr } from "../../lib/addr";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
@@ -147,6 +154,7 @@ export default function SavesScreen() {
   // The names the console gives its games (app.db, as Games shows them), ahead of the online ones.
   const installedTitles = useInstalledTitles(payloadStatus === "up" && host?.trim() ? host : undefined);
   const names = useMemo(() => consoleNames(installedTitles), [installedTitles]);
+  const games = useMemo(() => saveGames(installedTitles), [installedTitles]);
   // A save opened decrypted on the console (one at a time), and the picker for a folder
   // holding more than one save image (Open save only: Share, Load and Copy take every image).
   const [openSave, setOpenSave] = useState<OpenSave | null>(null);
@@ -1197,6 +1205,7 @@ export default function SavesScreen() {
 
   return (
     <ConsoleNamesContext.Provider value={names}>
+    <SaveGamesContext.Provider value={games}>
     <div className="app-page">
       {confirmDialogNode}
       <PageHeader
@@ -1760,6 +1769,7 @@ export default function SavesScreen() {
         )}
       </ConnectionGate>
     </div>
+    </SaveGamesContext.Provider>
     </ConsoleNamesContext.Provider>
   );
 }
@@ -1790,9 +1800,9 @@ function SaveGroupHeader({
   const navigate = useNavigate();
   // A backup folder (`PPSA17221.bak`) is named after its game: show that game's name, the
   // console's own first (as Games shows it), then the online one.
-  const { name, coverUrl } = useSaveGameName(titleId);
-  // The game's page, when the folder names a game (a backup's `.bak` names one too).
-  const gameId = (iconTitleId(titleId) ?? titleId).toUpperCase();
+  // The game's page and cover, when the folder names a game (a backup's `.bak` names one too; a
+  // folder another edition shares names that installed edition, #1119).
+  const { name, coverUrl, gameId } = useSaveGameName(titleId);
   return (
     // Wraps on a phone: the game's name keeps the line, the folder count and Open folder go under.
     <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1803,7 +1813,7 @@ function SaveGroupHeader({
           games, then a glyph. */}
       <GameIcon
         host={host}
-        titleId={titleId}
+        titleId={gameId === (iconTitleId(titleId) ?? titleId).toUpperCase() ? titleId : gameId}
         fallbackSrc={coverUrl}
         label={name}
         size={32}

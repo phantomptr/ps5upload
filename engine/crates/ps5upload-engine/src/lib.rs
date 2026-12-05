@@ -6743,6 +6743,11 @@ struct InstalledApp {
     /// True for NPXS-prefixed system apps — the UI greys these and
     /// requires a stronger confirm before uninstalling.
     system: bool,
+    /// The title ID the game keeps its saves under when it is not its own (param.json
+    /// `savedata.titleIdForSharing`, #1119): editions of one game share one save folder, so the
+    /// Saves screen names that folder after this game. Only when the listing read param.json.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_title_id: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -6827,6 +6832,30 @@ pub(crate) fn title_name(addr: &str, title_id: &str) -> Option<String> {
 /// any failure (no metadata file — common for system apps — bad JSON,
 /// bad SFO, path denied); the caller falls back to the bare title_id.
 fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> Option<String> {
+    appmeta_title_meta(addr, title_id, appdb).0
+}
+
+/// A save folder another title ID names (param.json `savedata.titleIdForSharing`, #1119): Some
+/// only when it is a title ID and not the game's own.
+fn shared_save_title_id(param_json: &[u8], title_id: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(param_json).ok()?;
+    let id = v
+        .get("savedata")?
+        .get("titleIdForSharing")?
+        .as_str()?
+        .trim()
+        .to_ascii_uppercase();
+    (looks_like_title_id(&id) && !id.eq_ignore_ascii_case(title_id)).then_some(id)
+}
+
+/// `appmeta_title_name`, plus the title ID the game shares its saves under, read from the same
+/// param.json (#1119).
+fn appmeta_title_meta(
+    addr: &str,
+    title_id: &str,
+    appdb: &mut AppDbOnce<'_>,
+) -> (Option<String>, Option<String>) {
+    let mut shared = None;
     // /user/appmeta/<id> first; then the app's own sce_sys, which is all a
     // title installed by a homebrew installer has on FW 13.60.
     for dir in [
@@ -6835,9 +6864,12 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
     ] {
         // PS5 param.json.
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.json"), 0, 256 * 1024) {
+            if shared.is_none() {
+                shared = shared_save_title_id(&bytes, title_id);
+            }
             if let Ok(meta) = parse_param_json_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return Some(t);
+                    return (Some(t), shared);
                 }
             }
         }
@@ -6845,7 +6877,7 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.sfo"), 0, 256 * 1024) {
             if let Ok(meta) = parse_param_sfo_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return Some(t);
+                    return (Some(t), shared);
                 }
             }
         }
@@ -6857,7 +6889,7 @@ fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> 
     // This is the only way to resolve PS4 BC titles (CUSA IDs) whose
     // metadata lives solely in app.db — their appmeta dirs have no
     // param.sfo or param.json.
-    appdb.name_of(title_id)
+    (appdb.name_of(title_id), shared)
 }
 
 /// Titles app.db knows are installed that the /user/appmeta scan missed,
@@ -6975,12 +7007,15 @@ async fn ps5_apps_installed(
                     // Prefer the registered title_name; if it's empty or just
                     // the id (older registrations stored id-as-name), try
                     // param.json for a friendlier label.
-                    let name = if reg.title_name.trim().is_empty() || reg.title_name == tid {
-                        appmeta_title_name(&addr, &tid, &mut appdb).unwrap_or_else(|| tid.clone())
-                    } else {
-                        reg.title_name.clone()
-                    };
+                    let (name, save_title_id) =
+                        if reg.title_name.trim().is_empty() || reg.title_name == tid {
+                            let (n, shared) = appmeta_title_meta(&addr, &tid, &mut appdb);
+                            (n.unwrap_or_else(|| tid.clone()), shared)
+                        } else {
+                            (reg.title_name.clone(), None)
+                        };
                     titles.push(InstalledApp {
+                        save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
                         origin: "registered".to_string(),
@@ -6989,9 +7024,10 @@ async fn ps5_apps_installed(
                         system,
                     });
                 } else {
-                    let name =
-                        appmeta_title_name(&addr, &tid, &mut appdb).unwrap_or_else(|| tid.clone());
+                    let (name, save_title_id) = appmeta_title_meta(&addr, &tid, &mut appdb);
+                    let name = name.unwrap_or_else(|| tid.clone());
                     titles.push(InstalledApp {
+                        save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
                         // Always "pkg" for non-registered titles — including
@@ -7082,6 +7118,7 @@ async fn ps5_apps_installed(
                             None => ("pkg", false, String::new()),
                         };
                         titles.push(InstalledApp {
+                            save_title_id: None,
                             title_id: tid,
                             title_name: name,
                             origin: origin.to_string(),
@@ -7114,6 +7151,7 @@ async fn ps5_apps_installed(
                         reg.title_name.clone()
                     };
                     titles.push(InstalledApp {
+                        save_title_id: None,
                         system: false,
                         title_id: tid,
                         title_name: name,
@@ -7723,6 +7761,31 @@ fn status_failure_body(
         body["helper_alive"] = true.into();
     }
     body
+}
+
+#[cfg(test)]
+mod shared_save_id_tests {
+    use super::shared_save_title_id;
+
+    /// #1119: an Asian edition (PPSA27500) keeps its saves under PPSA27499.
+    #[test]
+    fn a_game_names_the_save_folder_it_shares() {
+        let p = br#"{"titleId":"PPSA27500","savedata":{"titleIdForSharing":"ppsa27499","titleIdForTransferringPs4":["CUSA16648"]}}"#;
+        assert_eq!(
+            shared_save_title_id(p, "PPSA27500").as_deref(),
+            Some("PPSA27499")
+        );
+        // its own ID, none, junk or bad JSON: nothing
+        for p in [
+            &br#"{"savedata":{"titleIdForSharing":"PPSA27500"}}"#[..],
+            br#"{"savedata":{}}"#,
+            br#"{"savedata":{"titleIdForSharing":"../x"}}"#,
+            br#"{"titleId":"PPSA27500"}"#,
+            b"not json",
+        ] {
+            assert_eq!(shared_save_title_id(p, "PPSA27500"), None);
+        }
+    }
 }
 
 #[cfg(test)]
