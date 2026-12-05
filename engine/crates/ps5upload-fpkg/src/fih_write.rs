@@ -41,6 +41,25 @@ pub struct FihParams<'a> {
     pub app_file_count: u32,
     /// Non-empty flat-path-table count (`0xF8`).
     pub flt_count: u32,
+    /// A compressed image's afid counts, which Publishing Tools 2.79's headers carry (see
+    /// [`FihAfids`]). `None` keeps the directory-and-file counts.
+    pub afids: Option<FihAfids>,
+}
+
+/// The afid counts in a Publishing Tools 2.79 header (It Takes Two: `0x94` 5929,
+/// `0x98` 5942, `0xF4` 144, `0xFC` 13, against 5927 files and holes, 13 empty files and 144
+/// holes in its layout). The writer used to write directories plus files at `0x94`/`0x98` and nothing at
+/// `0xF4`/`0xFC`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FihAfids {
+    /// `0x94`: the `fidx` table's afids (files with bytes and holes) plus the two reserved.
+    pub listed: u32,
+    /// `0x98`: every afid, the empty files' included (the afid table's count).
+    pub all: u32,
+    /// `0xF4`: the holes ("sparse AFIDs").
+    pub sparse: u32,
+    /// `0xFC`: the empty files.
+    pub empty: u32,
 }
 
 pub fn write(p: &FihParams) -> Vec<u8> {
@@ -74,6 +93,12 @@ pub fn write(p: &FihParams) -> Vec<u8> {
     h[0xB0..0xD0].copy_from_slice(&sha3(p.naps));
     h[0xF0..0xF4].copy_from_slice(&p.app_file_count.to_le_bytes());
     h[0xF8..0xFC].copy_from_slice(&p.flt_count.to_le_bytes());
+    if let Some(a) = p.afids {
+        h[0x94..0x98].copy_from_slice(&a.listed.to_le_bytes());
+        h[0x98..0x9C].copy_from_slice(&a.all.to_le_bytes());
+        h[0xF4..0xF8].copy_from_slice(&a.sparse.to_le_bytes());
+        h[0xFC..0x100].copy_from_slice(&a.empty.to_le_bytes());
+    }
     h
 }
 
@@ -97,6 +122,7 @@ mod tests {
             content_version: 0x0100_1000,
             app_file_count: 1,
             flt_count: 1,
+            afids: None,
         });
         assert_eq!(fih.len(), BLOCK as usize);
         assert_eq!(&fih[0..5], &[0x7F, b'F', b'I', b'H', 0x01]);
@@ -110,5 +136,34 @@ mod tests {
         assert_eq!(&fih[0x30..0x50], &[1u8; 32]);
         assert_eq!(&fih[0xB0..0xD0], &sha3(&naps));
         assert_eq!(&fih[0x20..0x28], &(3 * BLOCK).to_le_bytes());
+    }
+
+    /// A compressed image's header carries its afid counts as Publishing Tools 2.79's does.
+    #[test]
+    fn afid_counts_take_the_sdk_fields() {
+        let naps = vec![7u8; 104];
+        let fih = write(&FihParams {
+            outer_size: 7 * BLOCK,
+            superblock_block: 2,
+            game_digest: [1u8; 32],
+            cnt_offset: 7 * BLOCK,
+            naps: &naps,
+            inner_size: 4 * BLOCK,
+            meta_base: 0x30000,
+            inner_blocks: 4,
+            content_inodes: 3,
+            content_version: 0x0100_1000,
+            app_file_count: 1,
+            flt_count: 2,
+            afids: Some(FihAfids {
+                listed: 5929,
+                all: 5942,
+                sparse: 144,
+                empty: 13,
+            }),
+        });
+        let at = |o: usize| u32::from_le_bytes(fih[o..o + 4].try_into().unwrap());
+        assert_eq!((at(0x94), at(0x98)), (5929, 5942));
+        assert_eq!((at(0xF0), at(0xF4), at(0xF8), at(0xFC)), (1, 144, 2, 13));
     }
 }
