@@ -49,13 +49,13 @@ binary run under Rosetta; other non-x86 hosts skip it).
      `ps4-app-pkg check <pkg> --content-id ...` repeats the check and lists the files.
 - No nptitle.dat, npbind.dat or trophies: the app uses no PSN services. The writer makes the
   licence (license.dat/info), keystone and PlayGo files itself, as `pkg_build` does.
-- Output: `$PS4_OUT/IV0000-FAKE99261_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music).
-  Title id `FAKE99261`, name "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`.
+- Output: `$PS4_OUT/IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music).
+  Title id `FAKE99262`, name "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`.
   The in-app version string is `ps4-test-0.1`.
 - Checked on 2026-12-05 without a console: `make ps4-spike` built the package (33,161,216
   bytes); `ps4-app-pkg check` and a separate extraction with our reader gave all 39 files, every
-  file of the folder with the same bytes, content id `IV0000-FAKE99261_00-PS5UPLOADPLAYPS4`,
-  TITLE_ID `FAKE99261`, CATEGORY `gd`. Against the earlier package (Docker, `create-gp4` +
+  file of the folder with the same bytes, content id `IV0000-FAKE99262_00-PS5UPLOADPLAYPS4`,
+  TITLE_ID `FAKE99262`, CATEGORY `gd`. Against the earlier package (Docker, `create-gp4` +
   `PkgTool.Core pkg_build`): `play.elf` is the same; `eboot.bin` differs only in the input path
   `create-fself` writes into it (`play.elf`, was `/out/play.elf`); `param.sfo` and
   `playgo-chunk.dat` only in the build date (and `playgo-chunk.sha`, their hashes); the old one
