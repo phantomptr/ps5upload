@@ -273,7 +273,7 @@ export type SetupNote =
   | { kind: "front"; name: string };
 
 /** Companion states in which the helper can't seat a player in a user. */
-export const CANT_SEAT = new Set(["no_bind", "unavailable", "off", "old_helper"]);
+const CANT_SEAT = new Set(["no_bind", "unavailable", "off", "old_helper"]);
 
 export function setupNotes(s: {
   /** The users could not be read. */

@@ -421,7 +421,7 @@ static const char *path_str(int32_t path, char buf[24])
 	return buf;
 }
 
-/* "<proto> from 100.64.0.2 to port 9113" (served/extra), "tcp to 100.64.0.2 port 9113" (map). */
+/* "<proto> from 100.64.0.2 to port 9120" (served/extra), "tcp to 100.64.0.2 port 9120" (map). */
 static const char *conn_who(char buf[64], const char *proto, int map, uint32_t rip, uint16_t port)
 {
 	char ip[16];
