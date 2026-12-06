@@ -1427,6 +1427,79 @@ pub fn upload_dir_skip_existing_in(
     upload_with_in(pool, &cfg.addr, job_id, manifest, source, opts, cfg)
 }
 
+/// Takes up an unfinished upload on the console (#1120, [`crate::unfinished`]) from `src_dir`,
+/// which may be another folder than the one it started from. Its files must have the same paths
+/// and sizes (`UploadFailure` `unfinished_mismatch` otherwise, before anything is read or sent).
+/// Every file is hashed here first, and the job opens again under its own id with the verify
+/// policy and `JF_REVERIFY` (AVA1 SPEC.md §11.5): the console keeps a finished file only when its
+/// hash matches, keeps part-written files and checks them by hash when they finish (sending one
+/// again whole when it differs), and the rest is sent. Only the user's "Resume from" runs this;
+/// a normal upload or resume never does.
+pub fn upload_dir_recover_in(
+    pool: &Pool,
+    cfg: &TransferConfig,
+    job_id: [u8; 16],
+    src_dir: &Path,
+) -> Result<TransferResult> {
+    let fail = |reason: &str, detail: String| -> anyhow::Error {
+        UploadFailure {
+            reason: reason.into(),
+            detail,
+        }
+        .into()
+    };
+    let job = crate::unfinished::find_in(pool, &cfg.addr, job_id)?.ok_or_else(|| {
+        fail(
+            "unfinished_not_found",
+            "the console no longer has this unfinished upload".into(),
+        )
+    })?;
+    if job.running {
+        return Err(fail(
+            "unfinished_running",
+            "this upload is being sent right now".into(),
+        ));
+    }
+    if job.single_file {
+        return Err(fail(
+            "unfinished_single_file",
+            "a single file is resumed from its upload, not from a folder".into(),
+        ));
+    }
+    let source = dir_source_for(cfg, src_dir);
+    let excludes = cfg.excludes.clone();
+    let mut manifest = manifest::walk(source.as_ref(), &|p: &str| {
+        ps5upload_core::excludes::is_excluded_strings(Path::new(p), &excludes)
+    })?;
+    if let Some(why) = crate::unfinished::mismatch(&job, &manifest) {
+        return Err(fail("unfinished_mismatch", why));
+    }
+    let mut opts = SendOptions::upload(&job.dest);
+    let hashing = Hashing {
+        cancel: cfg.cancel.clone(),
+        done: cfg.progress_verify.clone(),
+    };
+    match apply_verify_policy(source.as_ref(), &mut manifest, &mut opts, &hashing) {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+            return Err(anyhow!("transfer_cancelled"))
+        }
+        other => other?,
+    }
+    opts.flags = job.flags | gen::JF_REVERIFY;
+    // The hashes this computer kept for the job describe the folder it started from: read the
+    // new one instead.
+    let _ = std::fs::remove_dir_all(pool.ava_dir().join("send").join(hex(&job_id)));
+    upload_with_in(pool, &cfg.addr, job_id, manifest, source, opts, cfg)
+}
+
+pub fn upload_dir_recover(
+    cfg: &TransferConfig,
+    job_id: [u8; 16],
+    src_dir: &Path,
+) -> Result<TransferResult> {
+    upload_dir_recover_in(pool(), cfg, job_id, src_dir)
+}
+
 pub fn upload_dir_skip_existing(
     cfg: &TransferConfig,
     job_id: [u8; 16],

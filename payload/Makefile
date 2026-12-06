@@ -62,7 +62,7 @@ AVA1_LIB := ava1_wire.c ava1_frame.c ava1_keys.c ava1_noise.c ava1_conn.c \
             ava1_aead.c ava1_chacha_avx2.c ava1_b3.c ava1_ranges.c \
             ava1_journal.c ava1_tune.c ava1_thread.c ava1_manifest.c \
             ava1_job.c ava1_data.c ava1_apply.c ava1_recv.c ava1_send.c \
-            ava1_copy.c ava1_calibrate.c ava1_op.c ava1_events.c gen/ava1_gen.c
+            ava1_copy.c ava1_calibrate.c ava1_op.c ava1_parked.c ava1_events.c gen/ava1_gen.c
 # ps5upload's own side of AVA1: the glue, and the codecs of its application schema
 # (protocol/ps5upload-ava1/app.toml, `make ava1-app-gen`).
 # AVA1 is built as objects at -O2: it seals every byte of a transfer, and the rest of the

@@ -102,6 +102,7 @@ async fn transfer_dir_with_no_ava1_listener_is_helper_not_ava1() {
         bandwidth_cap_mbps: None,
         skip_existing: None,
         unescape_names: false,
+        recover: false,
     };
     let resp = transfer_dir_handler(State(state_for(&jobs)), Json(req))
         .await
