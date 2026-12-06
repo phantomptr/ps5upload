@@ -155,12 +155,12 @@ export function PlayTogetherStartView({
           {tr(
             "room_intro",
             undefined,
-            "Play your PS5 games with friends. They join from a phone, a computer or their own PS5, with their own controller.",
+            "Play your PS5 games with friends. They join from a phone, a computer, or their own PS5 or PS4, with their own controller.",
           )}
         </p>
       </div>
 
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {consoleName && (
           <p className="min-w-0 text-sm" data-testid="pt-start-console">
             <span className="text-[var(--color-muted)]">{tr("pt_tab_console", undefined, "Your PS5")}: </span>

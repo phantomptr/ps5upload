@@ -135,9 +135,9 @@ for (const { locale, width, words } of [
       await expect(locked.first()).toContainText("Astro Bot");
       await expect(locked.locator("button, a")).toHaveCount(0);
       await expect(page.getByTestId("room-card")).toHaveCount(0);
-      // The note is there; the website has no code entry of its own (an invite is a link).
+      // The note is there, and the room code box (a code finds the room from anywhere, ROOM_CODES.md).
       await expect(page.getByTestId("rooms-private-note")).toBeVisible();
-      await expect(page.getByTestId("rooms-private-code")).toHaveCount(0);
+      await expect(page.getByTestId("rooms-private-code")).toBeVisible();
       // No filters and no sort here.
       await expect(page.getByTestId("rooms-filters")).toHaveCount(0);
       await expect(page.getByTestId("rooms-sort")).toHaveCount(0);

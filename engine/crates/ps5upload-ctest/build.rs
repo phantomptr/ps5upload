@@ -119,6 +119,7 @@ fn main() {
             ava1.join("ava1_copy.c"),
             ava1.join("ava1_calibrate.c"),
             ava1.join("ava1_op.c"),
+            ava1.join("ava1_parked.c"),
             ava1.join("ava1_events.c"),
             ava1.join("ava1_b3.c"),
             ava1.join("platform_posix.c"),

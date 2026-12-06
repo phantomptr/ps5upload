@@ -90,7 +90,7 @@ import { SoftwareDecodeNote } from "./SoftwareDecodeNote";
 import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/videoDecoderGuard";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
-import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
+import { JoinAsks, PlayTogetherPanel, RoomClosedCard } from "./PlayTogether";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
 import { clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
 import { okToStartPlay } from "./JoinAFriend";
@@ -528,6 +528,8 @@ export function StreamPanel({
   const [phonesOpen, setPhonesOpen] = useState(false);
   /** Play Together (#641): friends as Player 2–4. */
   const [togetherOpenHere, setTogetherOpenHere] = useState(false);
+  /** The host closed the room: the panel shows that instead of opening a new room by itself. */
+  const [roomClosed, setRoomClosed] = useState(false);
   const togetherOpen = onTogether ? together : togetherOpenHere;
   const setTogetherOpen = useCallback(
     (open: boolean) => (onTogether ? onTogether(open) : setTogetherOpenHere(open)),
@@ -603,6 +605,10 @@ export function StreamPanel({
   useEffect(() => {
     if (!running && !startHeld && !togetherOpen) clearPendingRoom();
   }, [running, startHeld, togetherOpen]);
+  // A new stream starts with the room as the host sets it up, not as the last one was left.
+  useEffect(() => {
+    if (!running) setRoomClosed(false);
+  }, [running]);
   // The last stream's error belongs to the console it streamed (`target` stays after it ends):
   // another console's page showed it too, with no name, beside that page's own blocker list.
   const errorHere = streamErrorFor(error, target?.host ?? null, profile?.host ?? null);
@@ -2214,13 +2220,17 @@ export function StreamPanel({
           couch: togetherOpen || (goLiveOpen && goLive),
         }) && <SameUserHeadsUp name={target?.userName ?? null} />}
 
-      {togetherOpen && running && target && (
+      {togetherOpen && running && target && roomClosed && (
+        <RoomClosedCard onOpen={() => setRoomClosed(false)} onHide={() => setTogetherOpen(false)} />
+      )}
+      {togetherOpen && running && target && !roomClosed && (
         <PlayTogetherPanel
           addr={target.host}
           state={joinHost}
           onState={setJoinHost}
           focusOnOpen={inviteFocus}
           onClose={() => setTogetherOpen(false)}
+          onRoomClosed={() => setRoomClosed(true)}
           onPhones={() => {
             setTogetherOpen(false);
             setPhonesOpen(true);

@@ -1202,6 +1202,12 @@
   "POST /api/transfer/tar": {
    "summary": "Upload a tar or .zst archive to the console, unpacked"
   },
+  "GET /api/transfer/unfinished": {
+   "summary": "Uploads this computer started on a console that stopped and left its queue"
+  },
+  "POST /api/transfer/unfinished/discard": {
+   "summary": "Delete an unfinished upload on the console, with the part already written"
+  },
   "POST /api/zip/inspect": {
    "summary": "Read a ZIP archive on this computer"
   },

@@ -165,6 +165,7 @@ export function JoinFlow({
               pk,
               dropPass,
               ...role,
+              code: room.code ?? null,
             }),
           },
         )
@@ -280,7 +281,7 @@ export function JoinFlow({
           </div>
         </div>
         <label className="block space-y-1.5">
-          <span className="text-sm font-medium">{tr("join_name_label", undefined, "Your name")}</span>
+          <span className="block text-sm font-medium">{tr("join_name_label", undefined, "Your name")}</span>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -293,7 +294,7 @@ export function JoinFlow({
         </label>
         {room?.pw && (
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">{tr("room_password", undefined, "Password")}</span>
+            <span className="block text-sm font-medium">{tr("room_password", undefined, "Password")}</span>
             <input
               type="password"
               value={password}

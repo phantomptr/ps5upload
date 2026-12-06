@@ -166,6 +166,10 @@ struct Candidate
     // room): the app (Way::rtc) or this home's PS5Upload (Way::bridge) knocks there and joins
     // once the host lets us in; the certificate comes with the host's answer to the knock.
     bool lobby = false;
+    // A lobby knocked on with no peer to peer channel of this app's own (a build without WebRTC:
+    // the PS4's): the knock goes through the hub as on Way::rtc, and the host's "ok" must name a
+    // way this console reaches directly (its home network's `lan`, or `ts`) (docs/ROOM_CODES.md).
+    bool knock_only = false;
 };
 
 // Which way is used and when to change it. Holds a meter per way; the caller feeds the meters

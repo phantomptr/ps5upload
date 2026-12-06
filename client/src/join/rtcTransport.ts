@@ -475,7 +475,15 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
           }
           // Back from a restart before the host is: its room opens again in a moment.
           if (m.why === "no_room" && this.hubBackUntil && this.hubRestarting()) return;
-          this.fail(m.why === "no_room" ? "no_room" : m.why === "room_full" ? "net_full" : "no_hub");
+          this.fail(
+            m.why === "no_room"
+              ? "no_room"
+              : m.why === "room_full"
+                ? "net_full"
+                : m.why === "too_many_seats"
+                  ? "too_many_seats"
+                  : "no_hub",
+          );
           return;
       }
     }
@@ -508,22 +516,25 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
         case "ok":
           this.knocking = false;
           this.knockToken = r.token;
-          log("knock: let in");
+          // The host's own ways (lan, ts) are not used yet: the join stays on WebRTC (ICE keeps it
+          // on a shared network all the same).
+          log(`knock: let in${r.lan || r.ts ? ` (host ways:${r.lan ? " lan" : ""}${r.ts ? " ts" : ""})` : ""}`);
           void this.sendOffer();
           return;
         case "no":
           this.knocking = false;
-          this.refused(r.why, r.triesLeft, r.suggest);
+          this.refused(r.why, r.triesLeft, r.suggest, r.allowed ?? null);
           return;
       }
     }
 
     /** A refusal as the session hears one from the engine, then closed. */
-    private refused(why: string, triesLeft: number | null = null, suggest: string | null = null): void {
+    private refused(why: string, triesLeft: number | null = null, suggest: string | null = null, allowed: number | null = null): void {
       this.emitText({
         stage: "refused",
         why: why === "no" ? "denied" : why,
         ...(triesLeft != null ? { tries_left: triesLeft } : {}),
+        ...(allowed != null ? { allowed } : {}),
         ...(suggest ? { suggest } : {}),
       });
       this.teardown();

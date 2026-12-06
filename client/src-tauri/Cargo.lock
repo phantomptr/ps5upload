@@ -331,9 +331,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "ava1"
-version = "1.0.14"
+version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b3efe7fee6a0523145a2f896518aa894c3df8a8107a4bafa4e77f011853a1d9"
+checksum = "c469345a97da27b1fcc6a79fc13d5d38ba59184e50f4e949b18287c39f42caba"
 dependencies = [
  "blake2",
  "blake3",
@@ -1250,7 +1250,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.3",
 ]
 
 [[package]]
@@ -1548,7 +1548,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1840,7 +1840,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4661,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4670,14 +4670,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -4686,7 +4686,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4695,7 +4695,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4716,7 +4716,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4735,7 +4735,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "blake3",
  "libc",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-desktop"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4829,7 +4829,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4897,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "aes",
  "crc32fast",
@@ -4920,7 +4920,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4934,7 +4934,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "aes",
  "blake3",
@@ -4946,7 +4946,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "13.1.8"
+version = "13.1.9"
 dependencies = [
  "cc",
 ]
@@ -5025,7 +5025,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5541,7 +5541,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6920,10 +6920,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7850,7 +7850,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

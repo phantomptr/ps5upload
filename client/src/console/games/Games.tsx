@@ -23,6 +23,8 @@ import { formatDate } from "../time";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Modal } from "../ui/Modal";
 import { pollWhileVisible } from "../ui/visiblePoll";
+import { useQueue } from "../queue/queue";
+import { useTitlesReload } from "../sync/titles";
 import { useLazyCover } from "./covers";
 import {
   codeOf,
@@ -558,6 +560,9 @@ export function Games({ ctx, switcher, initialOpen = null }: { ctx: SectionConte
   useEffect(() => {
     void load();
   }, [load]);
+  // An install or registration that ends while the list is open shows in it (#1017).
+  const { queue, loaded: queueLoaded } = useQueue();
+  useTitlesReload(() => void load(), queue, queueLoaded);
   useEffect(() => pollWhileVisible(pollRunning, GAMES_POLL_MS), [pollRunning]);
 
   // Create (refresh): read the list again; App's fallback re-reads the status.

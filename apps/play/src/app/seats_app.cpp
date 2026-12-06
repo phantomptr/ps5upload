@@ -133,7 +133,7 @@ void App::seats_frame(std::uint64_t now) noexcept
                 platform::attach_pad(user, nullptr);
                 if (!std::strcmp(sv.why, "full"))
                 {
-                    std::snprintf(seat_toast_, sizeof seat_toast_, "%s", tr(S::seat_full));
+                    seat_full_text(seat_toast_, sizeof seat_toast_);
                     seat_toast_until_ = now + 5000000;
                 }
                 seats_.left(user);
@@ -161,6 +161,16 @@ void App::seats_frame(std::uint64_t now) noexcept
     }
 }
 
+void App::seat_full_text(char *out, std::size_t cap) noexcept
+{
+    // the room's own size, as its host set it (the room push); plain words when not known
+    const int n = guest_view().room.size;
+    if (n > 0)
+        std::snprintf(out, cap, tr(S::seat_full_n), n);
+    else
+        std::snprintf(out, cap, "%s", tr(S::seat_full));
+}
+
 int App::draw_seats_strip(Canvas &c, int y) noexcept
 {
     if (!seats_.count())
@@ -183,7 +193,10 @@ int App::draw_seats_strip(Canvas &c, int y) noexcept
         switch (p.state)
         {
         case seats::State::idle:
-            std::snprintf(sub, sizeof sub, "%s", tr(seats_.full() ? S::seat_full : S::seat_hold));
+            if (seats_.full())
+                seat_full_text(sub, sizeof sub);
+            else
+                std::snprintf(sub, sizeof sub, "%s", tr(S::seat_hold));
             break;
         case seats::State::asking: std::snprintf(sub, sizeof sub, "%s", tr(S::seat_asking)); break;
         case seats::State::playing: std::snprintf(sub, sizeof sub, tr(S::seat_playing), p.player); break;

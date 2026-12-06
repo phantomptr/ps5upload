@@ -35,6 +35,8 @@ fn cfg(gate: Gate) -> Config {
         stun_listen: Vec::new(),
         summary_interval: Duration::from_millis(100),
         sweep_interval: Duration::from_millis(50),
+        // Every app joins one room from this one address here: not the seat cap's test.
+        max_guests_per_client: 16,
         ..Config::default()
     };
     c.rooms.client_gate = gate;

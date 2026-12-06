@@ -8,7 +8,7 @@ vi.mock("../api", async (importOriginal) => {
 
 import { call } from "../api";
 import { t } from "../strings";
-import { addToQueue, cancelQueued, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
+import { addToQueue, cancelQueued, installTaken, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
 import { itemLine, queueActionError, QueueView } from "./QueueList";
 import { ApiError } from "../api";
 import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
@@ -178,6 +178,29 @@ describe("the console's queue (#982)", () => {
       stop();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("an install the PS5 has taken (#1017)", () => {
+  it("offers no Stop once the console installs it, and says so in one line", () => {
+    const stream = item({ id: 3, kind: "install", state: "running", step: 2, via: "stream", src: "smb://nas/A.pkg", job: "a".repeat(32) });
+    const staged = item({ id: 4, kind: "install", state: "running", step: 1, via: "copy", src: "smb://nas/B.pkg", job: "b".repeat(32) });
+    const copyingIn = item({ id: 5, kind: "install", state: "running", step: 0, via: "copy", src: "smb://nas/C.pkg", job: "smb:9" });
+    const between = item({ id: 6, kind: "install", state: "running", step: 1, src: "/data/pkg/D.pkg", job: "" });
+    expect([stream, staged, copyingIn, between].map(installTaken)).toEqual([true, true, false, false]);
+    expect(installTaken(item({ state: "running", step: 1, job: "smb:1" }))).toBe(false); // a copy
+    for (const i of [stream, staged]) {
+      const h = renderToStaticMarkup(<QueueView q={queue([i])} onError={vi.fn()} />);
+      expect(h).not.toContain('data-action="queue-cancel"');
+      expect(h).toContain(t("cw_queue_install_unstoppable").replace(/'/g, "&#x27;"));
+    }
+    const h = renderToStaticMarkup(<QueueView q={queue([copyingIn])} onError={vi.fn()} />);
+    expect(h).toContain('data-action="queue-cancel"');
+    expect(h).not.toContain("data-queue-unstoppable");
+  });
+
+  it("a Stop that meets the helper's refusal says the same line, not an error code", () => {
+    expect(queueActionError(new ApiError(409, "install_unstoppable"))).toBe(t("cw_queue_install_unstoppable"));
   });
 });
 

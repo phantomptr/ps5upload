@@ -5,7 +5,8 @@ import { RoomsBrowserCore, Sheet } from "../components/RoomsBrowserCore";
 import { usePageNotice } from "../join/PageNotice";
 import { roomFragment } from "../join/roomFragment";
 import { DEFAULT_HUB, SITE } from "../join/ps5Handoff";
-import { joinAppLink } from "../lib/joinProtocol";
+import { formatCode, joinAppLink } from "../lib/joinProtocol";
+import { CodeBox } from "../join/CodeBox";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
 import type { RoomCard } from "../lib/room/rooms";
@@ -18,9 +19,12 @@ export function onPs5Browser(ua: string): boolean {
   return /PlayStation 5/i.test(ua);
 }
 
+/** A room to open: a card from the list, or the room the hub found by its code (no card). */
+type PickedRoom = Pick<RoomCard, "name" | "room" | "host" | "tag" | "pw"> & Partial<Pick<RoomCard, "viewersMax">> & { code?: string };
+
 /** Where a card's room goes: this site's join page with the room in the fragment. */
 export function joinUrl(
-  card: Pick<RoomCard, "room" | "host" | "tag" | "pw"> & Partial<Pick<RoomCard, "viewersMax">>,
+  card: Pick<RoomCard, "room" | "host" | "tag" | "pw"> & Partial<Pick<RoomCard, "viewersMax">> & { code?: string },
   hub: string,
   base: string = SITE,
   watch = false,
@@ -28,7 +32,23 @@ export function joinUrl(
   // A room that takes viewers says so to the join page ("Ask to watch" is offered there too);
   // `watch`: that is what was picked here.
   const w = (card.viewersMax ?? 0) > 0 ? { watch: watch ? ("go" as const) : ("ask" as const) } : {};
-  return `${base}/join/${roomFragment({ lobby: card.room, hub, host: card.host, tag: card.tag, pw: card.pw, via: "rooms", ...w })}`;
+  const code = card.code ? { code: card.code } : {};
+  return `${base}/join/${roomFragment({ lobby: card.room, hub, host: card.host, tag: card.tag, pw: card.pw, via: "rooms", ...w, ...code })}`;
+}
+
+/** "Join with a code/link" on the website: the join page's own box (join/CodeBox); a room it
+ *  finds gets the same three ways in as a card. */
+function CodeSheet({ source, onRoom, onClose }: { source: { base: string; viaEngine: boolean }; onRoom: (r: PickedRoom) => void; onClose: () => void }) {
+  const tr = useTr();
+  return (
+    <Sheet dark onClose={onClose}>
+      <CodeBox
+        source={source}
+        title={tr("rooms_code_link", undefined, "Join with a code/link")}
+        onRoom={(r, code) => onRoom({ name: formatCode(code), room: r.lobby, host: "", tag: "", pw: r.pw, viewersMax: r.viewersMax, code })}
+      />
+    </Sheet>
+  );
 }
 
 /**
@@ -39,7 +59,8 @@ export function joinUrl(
 export function RoomsPage() {
   const tr = useTr();
   const notice = usePageNotice();
-  const [pick, setPick] = useState<{ card: RoomCard; watch: boolean } | null>(null);
+  const [pick, setPick] = useState<{ card: PickedRoom; watch: boolean } | null>(null);
+  const [codeOpen, setCodeOpen] = useState(false);
   const me = useMemo(() => ownRegion(), []);
   const hub = DEFAULT_HUB;
   // One object for the page's life: a new one each draw read the list again on every draw of
@@ -127,6 +148,7 @@ export function RoomsPage() {
             knockForm={false}
             ensureNotice={notice.ask}
             onJoin={(card, k) => setPick({ card, watch: k.watch })}
+            onCode={() => setCodeOpen(true)}
             emptyExtra={
               <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
                 {tr("rooms_host_own", undefined, "Want to host? Get PS5Upload")}
@@ -176,6 +198,17 @@ export function RoomsPage() {
             </a>
           </div>
         </Sheet>
+      )}
+      {codeOpen && (
+        <CodeSheet
+          source={source}
+          onClose={() => setCodeOpen(false)}
+          onRoom={(r) => {
+            setCodeOpen(false);
+            // The responsibility notice first, as for a card (design 7B).
+            void notice.ask().then((ok) => ok && setPick({ card: r, watch: false }));
+          }}
+        />
       )}
       {notice.sheet}
     </div>

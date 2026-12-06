@@ -117,6 +117,48 @@ static void test_waits_for_the_console(void) {
     }
 }
 
+/* #1017: an install the console's installer has taken cannot be stopped: Stop is refused (the page
+ * hides it), never "Stopping..." that ends "Done". Copying its package in, or between steps, it can. */
+static void test_install_unstoppable(void) {
+    long a, b, c;
+    char job[CQ_JOB_MAX];
+    cq_item_t it;
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "smb://s/A.pkg", NULL, "A", "", 0, 1);
+    b = cq_add(CQ_INSTALL, "smb://s/B.pkg", NULL, "B", "", 0, 2);
+    c = cq_add(CQ_INSTALL, "/data/pkg/C.pkg", NULL, "C", "", 0, 3);
+    /* streaming from the share: Sony has it */
+    CHECK((long)next_id() == a);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && !cq_unstoppable(&it)); /* no job yet: between steps */
+    cq_set_job((uint32_t)a, "0123456789abcdef0123456789abcdef", CQ_STEP_STREAM);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && cq_unstoppable(&it));
+    CHECK(cq_cancel((uint32_t)a, job) == -2);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && it.state == CQ_RUNNING && !it.cancel);
+    cq_finish((uint32_t)a, CQ_DONE, NULL, 5);
+    /* copied in first (step 0): that copy stops */
+    CHECK((long)next_id() == b);
+    cq_set_job((uint32_t)b, "smb:7", 0);
+    CHECK(cq_get((uint32_t)b, &it) == 1 && !cq_unstoppable(&it));
+    /* ...then the console installs the copy (step 1): Sony's */
+    cq_set_job((uint32_t)b, "fedcba9876543210fedcba9876543210", 1);
+    CHECK(cq_cancel((uint32_t)b, job) == -2);
+    cq_finish((uint32_t)b, CQ_DONE, NULL, 6);
+    /* a package on the console: its install is Sony's from its job on */
+    CHECK((long)next_id() == c);
+    cq_set_job((uint32_t)c, "00000000000000000000000000000001", 1);
+    CHECK(cq_cancel((uint32_t)c, job) == -2);
+    /* a copy is never refused */
+    {
+        long d;
+        cq_finish((uint32_t)c, CQ_DONE, NULL, 7);
+        d = cq_add(CQ_COPY, "smb://s/d", "/data/d", "d", "", 0, 8);
+        CHECK((long)next_id() == d);
+        cq_set_job((uint32_t)d, "smb:9", 1);
+        CHECK(cq_get((uint32_t)d, &it) == 1 && !cq_unstoppable(&it));
+        CHECK(cq_cancel((uint32_t)d, job) == 2);
+    }
+}
+
 static void test_pause(void) {
     cq_reset();
     (void)cq_add(CQ_COPY, "smb://s/a", "/data/a", "a", "", 0, 1);
@@ -337,6 +379,7 @@ int main(void) {
     test_order_and_failures_go_on();
     test_cancel_and_top();
     test_waits_for_the_console();
+    test_install_unstoppable();
     test_pause();
     test_restart();
     test_full();

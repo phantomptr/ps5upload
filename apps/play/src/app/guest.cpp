@@ -16,9 +16,9 @@ namespace play
 namespace
 {
 constexpr std::uint64_t kResumeWindowUs = 58ull * 1000000; // the engine keeps a seat 60 s
-// The host's PS5 restarting its stream (the engine said "waiting"): the engine keeps everyone's
-// place through its restart window, so keep coming back for longer (scenario audit).
-constexpr std::uint64_t kRestartWindowUs = 5ull * 60 * 1000000;
+// The host's PS5 restarting its stream (the engine said "waiting"): the engine keeps a seat its
+// same 60 s then too (audit D9: coming back for 5 minutes outlived the seat it came back for).
+constexpr std::uint64_t kRestartWindowUs = kResumeWindowUs;
 constexpr std::uint64_t kPingEveryUs = 2000000;
 
 void copy(char *dst, std::size_t cap, const char *src) noexcept
@@ -38,6 +38,13 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
                   const char *version) noexcept
 {
     if (running_.load())
+        return false;
+    // Nowhere to go: no address and no ways (a room with no way from this console). Refused
+    // before anything starts, so nothing ever says "PS5Upload at :0".
+    pthread_mutex_lock(&route_lock_);
+    const int n_ways = n_routes_;
+    pthread_mutex_unlock(&route_lock_);
+    if ((!addr || !*addr || !port) && n_ways == 0)
         return false;
     join();
     copy(addr_, sizeof addr_, addr);
@@ -65,7 +72,9 @@ bool Guest::start(const char *addr, std::uint16_t port, const char *code, const 
     rtc_why_[0] = 0;
     pthread_mutex_lock(&lock_);
     view_ = GuestView{};
-    std::snprintf(view_.engine, sizeof view_.engine, "%s:%u", addr, static_cast<unsigned>(port));
+    // (no address of its own, only ways across the internet: nothing to name)
+    if (addr && *addr && port)
+        std::snprintf(view_.engine, sizeof view_.engine, "%s:%u", addr, static_cast<unsigned>(port));
     view_.asked_watch = extras_.viewer && !extras_.no_media && !extras_.group[0] && !extras_.resume[0];
     pthread_mutex_unlock(&lock_);
     running_ = true;
@@ -199,8 +208,13 @@ bool Guest::connect_and_hello(bool resume) noexcept
 // The hello for a join or a resume, on any way (a change of way sends the same one, with the token).
 std::size_t Guest::make_hello(char *out, std::size_t cap, bool resume, int way) noexcept
 {
+#ifdef PLAY_PS4
+    // The PS4 build decodes H.264 only (src/ps4/video.cpp): no HEVC, no HDR.
+    const proto::ClientCaps caps{version_, false, false, true, true};
+#else
     // main10: HDR pictures are shown, tone-mapped to SDR (display.cpp, core/hdr.cpp).
     const proto::ClientCaps caps{version_, true, true, true, true};
+#endif
     // Coming back: the token, and the code too in case the seat is gone but the invite still works.
     proto::HelloExtras x;
     x.invite = extras_.invite;
@@ -255,6 +269,11 @@ void Guest::run() noexcept
                         log("route: the internet from this PS5 failed (%s); trying this home's PS5Upload", failed_why);
                         continue;
                     }
+                    if (!std::strcmp(failed_why, "knock_name_taken"))
+                    {
+                        set_phase(GuestView::name_taken, ""); // view_.suggest is the engine's
+                        break;
+                    }
                     if (!std::strncmp(failed_why, "knock_", 6))
                     {
                         set_phase(GuestView::refused, failed_why + 6);
@@ -274,6 +293,11 @@ void Guest::run() noexcept
                 {
                     // A knock from Rooms that the host answered no (or a wrong password): the
                     // same words as any refusal.
+                    if (!std::strcmp(bridge_why_, "knock_name_taken"))
+                    {
+                        set_phase(GuestView::name_taken, "");
+                        break;
+                    }
                     if (!std::strncmp(bridge_why_, "knock_", 6))
                     {
                         set_phase(GuestView::refused, bridge_why_ + 6);
@@ -524,7 +548,7 @@ bool Guest::seal_and_send(const char *pw) noexcept
         return false;
     char blob[1024];
     // The gid is the hub's on a lobby knock; on the guest socket there is none.
-    if (!seal::seal(room_pk_, challenge_, "", pw, blob, sizeof blob))
+    if (!seal::seal(room_pk_, challenge_, "", pw, blob, sizeof blob, extras_.room_code))
     {
         log("guest: the knock's secret could not be sealed");
         return false;
@@ -757,6 +781,7 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         view_.stream_seat = e.stream_seat;
         view_.move_first = e.move_first;
         view_.took_host = e.took_host;
+        view_.wait_profile = e.wait_profile;
         pthread_mutex_unlock(&lock_);
         break;
     case proto::GuestEvent::rumble_light:

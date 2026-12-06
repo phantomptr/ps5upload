@@ -10,7 +10,7 @@
   "conceptId": "99261",
   "contentBadgeType": 1,
   "contentId": "UP9000-FAKE99261_00-PS5UPLOADPLAY000",
-  "contentVersion": "13.001.008",
+  "contentVersion": "13.001.009",
   "downloadDataSize": 256,
   "gameIntent": {
     "permittedIntents": [
@@ -22,7 +22,7 @@
   "localizedParameters": {
     "defaultLanguage": "en-US",
     "en-US": {
-      "titleName": "PS5Upload Play"
+      "titleName": "PS5Upload Play PS5"
     }
   },
   "masterVersion": "01.00",

@@ -3754,6 +3754,27 @@
         ],
         "type": "object"
       },
+      "DiscardReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "tx_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tx_id"
+        ],
+        "type": "object"
+      },
       "DiscoverResult": {
         "description": "The result, shaped the way the Connection screen has always read it.",
         "properties": {
@@ -18637,6 +18658,10 @@
             },
             "type": "array"
           },
+          "recover": {
+            "description": "Takes up the console's unfinished upload `tx_id` from `src_dir`, which may be another\nfolder than the one it started from (#1120, `GET /api/transfer/unfinished`): the files\nmust have the same paths and sizes, each is hashed here, and the console keeps only what\nmatches. `dest_root` is ignored: the upload goes where it was going.",
+            "type": "boolean"
+          },
           "skip_existing": {
             "description": "\"fast\" | \"safe\": skip files the console already has (the Resume strategy).\nHonoured on AVA1 consoles, where the receiver decides; `/api/transfer/dir-reconcile`\nsets it when it hands a job to this handler.",
             "type": [
@@ -19166,6 +19191,65 @@
         ],
         "type": "object"
       },
+      "Unfinished": {
+        "description": "One unfinished upload as the console's helper keeps it.",
+        "properties": {
+          "bytes_done": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dest": {
+            "description": "Where it was going on the console (the job root).",
+            "type": "string"
+          },
+          "files_done": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_write_ms": {
+            "description": "When the console last wrote any of it, ms since the Unix epoch.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "description": "A transfer is sending it right now.",
+            "type": "boolean"
+          },
+          "single_file": {
+            "description": "A single file rather than a folder.",
+            "type": "boolean"
+          },
+          "staged": {
+            "description": "Written under `<dest>.ava-part` until it finishes (a new folder).",
+            "type": "boolean"
+          },
+          "tx_id": {
+            "description": "The job id, 32 hex digits: the `tx_id` a resume sends again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tx_id",
+          "dest",
+          "single_file",
+          "staged",
+          "running",
+          "files_done",
+          "files_total",
+          "bytes_done",
+          "bytes_total",
+          "last_write_ms"
+        ],
+        "type": "object"
+      },
       "UninstallPlan": {
         "allOf": [
           {
@@ -19494,7 +19578,6 @@
         "description": "Who can see the room (asking paths are separate and never widened silently).",
         "enum": [
           "private",
-          "friends",
           "public"
         ],
         "type": "string"
@@ -30222,6 +30305,84 @@
           }
         },
         "summary": "The hub's `/rooms/art` (the blur codes of the covers on the list's cards, by the ids the list gave)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/join/rooms/find": {
+      "get": {
+        "description": "`GET /api/join/rooms/find?k=<ck>` (13.1.10): the hub's `/rooms/find` (the room whose card\ncarries this code fingerprint), its answers passed on as they are: 200, 404 `no_room`, 429\n`rate_limited` (with `Retry-After`; a hub before 13.1.10: its own 404). 400 `bad` for\nanything that is not a fingerprint. Never cached, and a 429 here holds up only lookups by\ncode, not the list.",
+        "parameters": [
+          {
+            "description": "A room code's fingerprint (`ck`, 22 base64url characters).",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "retry_s": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
         "tags": [
           "play-together"
         ],
@@ -63058,6 +63219,169 @@
             "status": "/api/jobs/{id}"
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/transfer/unfinished": {
+      "get": {
+        "description": "GET /api/transfer/unfinished — this computer's unfinished uploads on a console, newest first.\n`supported` is false when the console's helper is too old to list them (then `jobs` is empty).",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "jobs": {
+                      "items": {
+                        "$ref": "#/components/schemas/Unfinished"
+                      },
+                      "type": "array"
+                    },
+                    "supported": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Uploads this computer started on a console that stopped and left its queue",
+        "tags": [
+          "transfer"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/transfer/unfinished/discard": {
+      "post": {
+        "description": "POST /api/transfer/unfinished/discard — deletes one unfinished upload on the console, with the\npart of it already written there. `reason` on a refusal: `not_found` (the console no longer has\nit for this computer), `running` (it is being sent), `unsupported` (an older helper).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscardReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not implemented"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Delete an unfinished upload on the console, with the part already written",
+        "tags": [
+          "transfer"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
         }
       }
     },

@@ -401,6 +401,47 @@ impl Sfo {
     }
 }
 
+/// One value of a new `param.sfo` ([`param_sfo`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SfoField<'a> {
+    /// Text, NUL-terminated, in a slot of this many bytes.
+    Text(&'a str, u32),
+    Number(u32),
+}
+
+/// A new `param.sfo` holding `fields`, sorted by key, each value in a slot of its own size: the
+/// bytes LibOrbisPkg's `PkgTool sfo_new` and then `sfo_setentry` for each field write (`--type
+/// Utf8` / `Integer`, `--maxsize`). A text longer than its slot is refused.
+pub fn param_sfo(fields: &[(&str, SfoField)]) -> Result<Vec<u8>> {
+    let mut sfo = Sfo(Vec::new());
+    for (key, value) in fields {
+        sfo.set(match *value {
+            SfoField::Text(text, slot) => {
+                if text.len() >= slot as usize {
+                    return format_err(format!(
+                        "param.sfo {key}: {text:?} does not fit its {slot} bytes"
+                    ));
+                }
+                SfoEntry {
+                    key: (*key).to_string(),
+                    format: SFO_UTF8,
+                    text: text.as_bytes().to_vec(),
+                    number: 0,
+                    max_length: slot,
+                }
+            }
+            SfoField::Number(number) => SfoEntry {
+                key: (*key).to_string(),
+                format: SFO_INTEGER,
+                text: Vec::new(),
+                number,
+                max_length: 4,
+            },
+        });
+    }
+    Ok(sfo.write())
+}
+
 // ── container entry names (PKG/Enums.cs EntryNames) ─────────────────────────────────────────
 
 /// The entry ID of a file directly in `sce_sys`.

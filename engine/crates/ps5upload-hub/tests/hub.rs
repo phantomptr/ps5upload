@@ -473,6 +473,55 @@ async fn limit_guests_per_room() {
     join(&t, &mut h, &r).await;
 }
 
+/// One person can't take all of a room's places (13.1.10): a fourth guest socket from one client
+/// is refused `too_many_seats` while another client still gets in; an IPv6 /48 has six.
+#[tokio::test]
+async fn limit_guests_per_client_and_v6_site_in_a_room() {
+    let t = start(Config {
+        trusted_proxies: vec!["127.0.0.1".parse::<Cidr>().unwrap()],
+        ..cfg()
+    })
+    .await;
+    let r = room(12);
+    let mut h = host(&t, &r, &secret(12)).await;
+    let one = "203.0.113.9";
+    let mut seats = Vec::new();
+    for _ in 0..3 {
+        seats.push(join_from(&t, &mut h, &r, Some(one)).await);
+    }
+    let mut fourth = connect_with(&t, None, Some(one)).await;
+    send(&mut fourth, json!({"v":1,"t":"join","room":r})).await;
+    expect_fatal(&mut fourth, "too_many_seats").await;
+    // Someone else is not held up.
+    let (_other, _) = join_from(&t, &mut h, &r, Some("198.51.100.4")).await;
+    // One of the three leaves: that client may take its place again.
+    let (g, gid) = seats.pop().unwrap();
+    drop(g);
+    assert_eq!(recv(&mut h).await, json!({"t":"left","gid":gid}));
+    seats.push(join_from(&t, &mut h, &r, Some(one)).await);
+    // Six /64s of one /48 (two each: under the client cap), then the seventh is refused.
+    let r2 = room(13);
+    let mut h2 = host(&t, &r2, &secret(13)).await;
+    let mut v6 = Vec::new();
+    for i in 0..6 {
+        let ip = format!("2001:db8:9:{:x}::1", i / 2);
+        v6.push(join_from(&t, &mut h2, &r2, Some(&ip)).await);
+    }
+    let mut seventh = connect_with(&t, None, Some("2001:db8:9:ff::1")).await;
+    send(&mut seventh, json!({"v":1,"t":"join","room":r2})).await;
+    expect_fatal(&mut seventh, "too_many_seats").await;
+    let (_v6_other, _) = join_from(&t, &mut h2, &r2, Some("2001:db8:a::1")).await;
+    let m = t.hub.shared.metrics_text();
+    assert_eq!(
+        metric(&m, "hub_limited_total{limit=\"seats_per_client\"}"),
+        1
+    );
+    assert_eq!(
+        metric(&m, "hub_limited_total{limit=\"seats_per_v6_site\"}"),
+        1
+    );
+}
+
 #[tokio::test]
 async fn limit_signals() {
     let t = start(Config {
@@ -1095,17 +1144,27 @@ async fn an_idle_hub_logs_no_summary() {
         ..cfg()
     })
     .await;
+    let count = |t: &TestHub| {
+        t.logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with("hub: summary"))
+            .count()
+    };
     tokio::time::sleep(Duration::from_millis(100)).await;
+    // Idle: nothing.
+    assert_eq!(count(&t), 0, "{:?}", t.logs.lock().unwrap());
     let r = room(81);
     let _h = host(&t, &r, &secret(81)).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let logs = t.logs.lock().unwrap().clone();
-    let summaries = logs
-        .iter()
-        .filter(|l| l.starts_with("hub: summary"))
-        .count();
-    // One for the room that opened; none for the idle time before or after it.
-    assert_eq!(summaries, 1, "{logs:?}");
+    // The room opening: at least one (its connection and its hosting may fall in two 1 ms
+    // windows on a loaded machine, so two is fine).
+    let after = count(&t);
+    assert!(after >= 1, "{:?}", t.logs.lock().unwrap());
+    // Idle again: no more.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(count(&t), after, "{:?}", t.logs.lock().unwrap());
 }
 
 /// One plain HTTP request; the whole answer (status line, headers, body).

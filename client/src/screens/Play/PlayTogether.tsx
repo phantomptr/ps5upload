@@ -53,6 +53,7 @@ import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
+import { PlayTogetherGuestProfiles } from "../Settings/PlayTogetherGuestProfiles";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -108,6 +109,8 @@ export function guestStatusText(tr: Tr, g: JoinGuest): string {
     case "asking":
       return tr("pt_status_asking", undefined, "Asking");
     case "picking_user":
+      // A guest from Rooms or a code with no controller yet: they wait for the host's choice.
+      if (g.waitProfile) return tr("pt_status_waiting", undefined, "Waiting");
       return tr("pt_status_picking", undefined, "Picking a user on the TV");
     case "reconnecting": {
       const time = clock(g.reconnectingLeftS ?? 0);
@@ -237,12 +240,35 @@ function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBa
   );
 }
 
+/** A guest from Rooms or a code waits, with no controller, for the host to choose who they play
+ *  as (13.1.10): said next to them, with Guests play as (Settings › This PS5) right here. */
+function WaitProfileNote({ addr }: { addr: string }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-1.5" data-testid="pt-player-wait-profile">
+      <p className="text-xs text-[var(--color-warn)]" role="status">
+        {tr("pt_wait_profile", undefined, "Waiting for you to choose who they play as")}
+      </p>
+      {open ? (
+        <PlayTogetherGuestProfiles host={addr} />
+      ) : (
+        <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
+          {tr("pt_set_guests_as", undefined, "Guests play as")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function PlayerCard({
+  addr,
   player,
   guest,
   actions,
   menu,
 }: {
+  addr: string;
   player: number;
   guest: JoinGuest | null;
   actions: RoomActions;
@@ -321,6 +347,7 @@ function PlayerCard({
               {tr("pt_plays_as", { profile: guest.playsAs }, `Plays as ${guest.playsAs}`)}
             </p>
           )}
+          {guest.waitProfile && guest.status !== "left" && <WaitProfileNote addr={addr} />}
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
@@ -444,6 +471,7 @@ export function PlayTogetherPanel({
   state,
   onState,
   onClose,
+  onRoomClosed,
   onPhones,
   focusOnOpen,
 }: {
@@ -454,6 +482,9 @@ export function PlayTogetherPanel({
   state: JoinHostState;
   onState: (s: JoinHostState) => void;
   onClose: () => void;
+  /** The host closed the room (Close room, confirmed): showing the panel again must not open a
+   *  new one by itself. */
+  onRoomClosed?: () => void;
   /** Open the phones panel (a phone as your controller, or to watch). */
   onPhones: () => void;
 }) {
@@ -471,6 +502,7 @@ export function PlayTogetherPanel({
   // Why opening failed (`old_helper` shows the update callout; others are named in the text).
   const [why, setWhy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   // A new link the engine would not make (shown, never swallowed: #657).
   const [linkFailed, setLinkFailed] = useState(false);
@@ -604,6 +636,13 @@ export function PlayTogetherPanel({
       // Closed without sharing.
     }
   };
+  const copyCode = async () => {
+    const code = invite?.code;
+    if (code && (await writeClipboard(formatCode(code)))) {
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1500);
+    }
+  };
   const copy = async () => {
     if (!link) return;
     // writeClipboard also works on plain http, where the browser has no navigator.clipboard.
@@ -633,6 +672,7 @@ export function PlayTogetherPanel({
             onRules={notice.show}
             onClose={() => {
               void joinApi.close(addr).then((r) => r.state && onState(r.state));
+              onRoomClosed?.();
               onClose();
             }}
           />
@@ -654,7 +694,7 @@ export function PlayTogetherPanel({
           {tr(
             "room_empty",
             undefined,
-            "Share your invite, or make the room Friends or Public so people can find it.",
+            "Share your room link or room code, or make the room Public so people can find it.",
           )}
         </p>
       )}
@@ -742,15 +782,38 @@ export function PlayTogetherPanel({
                 )}
                 {invite?.code && (
                   <div className="space-y-0.5">
-                    <p className="flex items-baseline gap-2 text-xs text-[var(--color-muted)]">
-                      {tr("pt_code_label", undefined, "Short code")}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
+                      {tr("pt_code_label", undefined, "Room code")}
                       <span className="font-mono text-lg font-semibold tracking-wider text-[var(--color-text)]" data-testid="pt-code">
                         {formatCode(invite.code)}
                       </span>
-                    </p>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leftIcon={codeCopied ? <Check size={14} /> : <Copy size={14} />}
+                        onClick={() => void copyCode()}
+                        data-testid="pt-copy-code"
+                      >
+                        {codeCopied ? tr("pt_copied", undefined, "Copied") : tr("pt_copy_code", undefined, "Copy room code")}
+                      </Button>
+                    </div>
                     <p className="text-xs text-[var(--color-muted)]">
-                      {tr("pt_code_hint", undefined, "A friend on the same network can type it in Play › Join a friend.")}
+                      {tr("pt_code_hint_any", undefined, "A friend can type it in Play › Play Room › Join with a code/link, from any network.")}
                     </p>
+                  </div>
+                )}
+                {/* Someone keeps guessing: a new code stops it (the engine clears the warning). */}
+                {state.room.manyWrongCodes && (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-xs text-[var(--color-warn)]"
+                    data-testid="pt-many-wrong-codes"
+                  >
+                    <span className="min-w-0 flex-1 basis-[12rem]">
+                      {tr("room_many_wrong_codes", undefined, "Many wrong room codes were tried. Make a new code?")}
+                    </span>
+                    <Button size="sm" variant="secondary" leftIcon={<RefreshCw size={14} />} onClick={() => void askInvite(true)} data-testid="pt-many-wrong-codes-new">
+                      {tr("room_new_code", undefined, "New code")}
+                    </Button>
                   </div>
                 )}
               </div>
@@ -923,6 +986,7 @@ export function PlayTogetherPanel({
           {playerSlots(state).map(({ player, guest }) => (
             <PlayerCard
               key={player}
+              addr={addr}
               player={player}
               guest={guest}
               actions={actions}
@@ -955,7 +1019,26 @@ export function PlayTogetherPanel({
         />
       )}
 
-      {helperOk && !failed && <RoomSettings state={state} actions={actions} askNotice={() => notice.ask("public")} />}
+      {helperOk && !failed && (
+        <RoomSettings
+          state={state}
+          actions={actions}
+          askNotice={() => notice.ask("public")}
+          advanced={
+            <div data-testid="pt-stream-seat">
+              <Toggle
+                checked={state.settings.streamSeat}
+                onChange={(on) => {
+                  onState({ ...state, settings: { ...state.settings, streamSeat: on } });
+                  void joinApi.settings(addr, { stream_seat: on }).then((s) => s && onState(s));
+                }}
+                label={tr("room_friends_may_p1", undefined, "Friends may get Player 1 (when this device shows no picture)")}
+                hint={tr("pt_stream_seat_hint", undefined, "Off: friends always get their own controller and pick a user on the TV.")}
+              />
+            </div>
+          }
+        />
+      )}
 
       {/* Friends who joined from PS5Upload Play before: an invite to their TV in one click. */}
       {helperOk && !failed && <FriendsPs5s addr={addr} open={state.open} />}
@@ -1071,20 +1154,6 @@ export function PlayTogetherPanel({
               undefined,
               "Friends get one press of PS to pick a user when they join; after that PS and Create are off.",
             )}
-          />
-        </div>
-      )}
-
-      {helperOk && !failed && (
-        <div data-testid="pt-stream-seat">
-          <Toggle
-            checked={state.settings.streamSeat}
-            onChange={(on) => {
-              onState({ ...state, settings: { ...state.settings, streamSeat: on } });
-              void joinApi.settings(addr, { stream_seat: on }).then((s) => s && onState(s));
-            }}
-            label={tr("room_friends_may_p1", undefined, "Friends may get Player 1 (when this device shows no picture)")}
-            hint={tr("pt_stream_seat_hint", undefined, "Off: friends always get their own controller and pick a user on the TV.")}
           />
         </div>
       )}
@@ -1370,6 +1439,36 @@ export function JoinAsks({
         data-testid="pt-deny"
       >
         {tr("room_say_no", undefined, "Say no")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Where the room panel shows after the host closed the room: it stays closed (the panel opens a
+ * room whenever it shows, so Your room used to start a new one at once and Close room seemed to do
+ * nothing) until the host opens a new one here.
+ */
+export function RoomClosedCard({ onOpen, onHide }: { onOpen: () => void; onHide: () => void }) {
+  const tr = useTr();
+  return (
+    <div
+      role="region"
+      className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4"
+      data-testid="pt-room-closed"
+    >
+      <Users size={16} className="shrink-0" />
+      <span className="min-w-0 flex-1 text-sm">{tr("room_no_closed", undefined, "This room is closed.")}</span>
+      <Button size="sm" variant="secondary" onClick={onOpen} data-testid="pt-room-reopen">
+        {tr("room_reopen", undefined, "Open a new room")}
+      </Button>
+      <button
+        type="button"
+        onClick={onHide}
+        aria-label={tr("rp_phone_close", undefined, "Close")}
+        className="rounded p-1 hover:bg-[var(--color-surface-3)]"
+      >
+        <X size={16} />
       </button>
     </div>
   );

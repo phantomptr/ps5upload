@@ -12,7 +12,7 @@ import { installCauseText } from "../files/pkg";
 import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { cancelQueued, clearFinished, linePosition, moveToTop, setPaused, unfinished, useQueue, type Queue, type QueueItem } from "./queue";
+import { cancelQueued, clearFinished, installTaken, linePosition, moveToTop, setPaused, unfinished, useQueue, type Queue, type QueueItem } from "./queue";
 
 /** Why it waits, in words. The same game twice (title_busy) is refused, never waited on: failText says it. */
 export function waitText(wait: string): string {
@@ -92,6 +92,11 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
               <RateLine id={i.job ? `q:${i.job}` : `q:${i.id}`} done={i.bytes_done} total={i.bytes_total} elapsedS={i.elapsed_s} />
             </div>
           ) : null}
+          {installTaken(i) && !i.cancel ? (
+            <div className="cw-task-sub cw-dim" data-queue-unstoppable="">
+              {t("cw_queue_install_unstoppable")}
+            </div>
+          ) : null}
         </div>
       </div>
       {pos > 1 ? (
@@ -100,7 +105,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
           <span>{t("cw_queue_top")}</span>
         </button>
       ) : null}
-      {unfinished(i) && !i.cancel ? (
+      {unfinished(i) && !i.cancel && !installTaken(i) ? (
         <button type="button" className="cw-focusable cw-button" data-action="queue-cancel" onClick={act(() => cancelQueued(i.id))}>
           {running ? <CircleX aria-hidden /> : <Trash2 aria-hidden />}
           <span>{t(running ? "cw_home_cancel_task" : "cw_queue_remove")}</span>
@@ -167,6 +172,8 @@ const acting = (onError: (e: unknown) => void) => (fn: () => Promise<void>) => (
 export function queueActionError(e: unknown): string | null {
   if (e == null) return null;
   if (e instanceof ApiError && (e.code === "ended" || e.code === "not_pending" || e.code === "unknown_item")) return null;
+  // Stop pressed just as the console's installer took the install (#1017): it goes on.
+  if (e instanceof ApiError && e.code === "install_unstoppable") return t("cw_queue_install_unstoppable");
   return filesErrorText(e);
 }
 

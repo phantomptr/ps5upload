@@ -190,9 +190,16 @@ describe("Play Room screens", () => {
     expect(out).toMatch(/value="Couch chaos"/);
     expect(out).toContain("Your room still has the password from last time.");
     expect(out).toContain('data-testid="room-password-remove"');
-    // Friends is the one picked, with how friends work under it.
-    expect(out).toMatch(/data-testid="room-vis-friends"><input[^>]*checked=""/);
-    expect(out).toContain('data-testid="room-friends-how"');
+    // A saved Friends room reads as Private (Friends is merged into it): two choices, Private picked.
+    expect(out).not.toContain('data-testid="room-vis-friends"');
+    expect(out).toMatch(/data-testid="room-vis-private"><input[^>]*checked=""/);
+    expect(out).toContain('data-testid="room-locked-how"');
+    // Visible without opening Advanced: size and the played-with switch (off as saved); chat,
+    // voice and the rest are folded. (Viewers too, with an engine that has them: viewers.test.)
+    expect(out).toContain('data-testid="room-size"');
+    expect(out).toMatch(/data-testid="room-approval-friends"><div[^>]*><button[^>]*aria-checked="false"/);
+    expect(out).toContain('data-testid="room-advanced-toggle"');
+    expect(out).not.toContain('data-testid="room-chat-mode"');
     // Nothing changed: nothing sent, the engine opens the same room.
     expect(createBody({}, saved)).toEqual({});
     expect(createBody({ name: "Couch chaos", player: " Alex " }, saved)).toEqual({});
@@ -221,10 +228,15 @@ describe("Play Room screens", () => {
     expect(draftProblem({})).toBe(false);
   });
 
-  it("how friends work is said where Friends or Public is picked", () => {
-    const friends = html(<VisibilityPicker value="friends" onPick={() => {}} publicWhy={null} />);
-    expect(friends).toContain("How friends work:");
-    expect(html(<VisibilityPicker value="private" onPick={() => {}} publicWhy={null} />)).not.toContain("How friends work:");
+  it("Public and Private only; how friends work is said where Public is picked", () => {
+    const pub = html(<VisibilityPicker value="public" onPick={() => {}} publicWhy={null} />);
+    expect(pub).toContain("How friends work:");
+    expect(pub).not.toContain('data-testid="room-vis-friends"');
+    for (const v of ["private", "friends"] as const) {
+      const out = html(<VisibilityPicker value={v} onPick={() => {}} publicWhy={null} />);
+      expect(out).not.toContain("How friends work:");
+      expect(out).toMatch(/data-testid="room-vis-private"><input[^>]*checked=""/);
+    }
   });
 
   it("an ask says who it is only as far as it was checked", () => {

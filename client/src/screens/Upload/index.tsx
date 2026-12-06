@@ -138,6 +138,7 @@ import { STICKY_ACTIONS } from "./stickyActions";
 import { streamPackages } from "./streamPackages";
 import { resolveUploadDest } from "../../lib/uploadDest";
 import { QueuePanel } from "./QueuePanel";
+import { UnfinishedUploads } from "./UnfinishedUploads";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
 import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
@@ -1185,6 +1186,7 @@ export default function UploadScreen({
 
       <RunningEngineJobs />
       {!embedded && <QueuePanel host={host?.trim() ? host : undefined} />}
+      {!embedded && <UnfinishedUploads host={host?.trim() ? host : undefined} />}
     </div>
   );
 }

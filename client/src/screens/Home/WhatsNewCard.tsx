@@ -88,7 +88,7 @@ export function WhatsNewCard() {
             {tr(
               "whats_new_13_body",
               undefined,
-              "Create a room for your PS5 games, make it private, for friends or public, and find rooms to join. Chat and talk while you play. A friend with a PS5 can join on their TV with PS5Upload Play.",
+              "Create a room for your PS5 games, make it private or public, and find rooms to join. Chat and talk while you play. A friend with a PS5 or a PS4 can join on their TV with PS5Upload Play.",
             )}
           </p>
           <div className="flex flex-wrap gap-2">

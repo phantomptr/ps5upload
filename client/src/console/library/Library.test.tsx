@@ -456,6 +456,36 @@ describe("Library section", () => {
     expect(done).toContain(t("cw_lib_register"));
   });
 
+  it("#1017: an install the PS5 has taken offers no Stop and says why; copying its package in, it does", () => {
+    const pkg = entriesOf(base().sources, new Map([["3fa2c1d0", parseScan(SCAN_JSON)]])).find((e) => e.kind === "pkg")!;
+    const item = {
+      id: 8,
+      kind: "install" as const,
+      state: "running" as const,
+      step: 2,
+      via: "stream" as const,
+      replace: false,
+      src: pkg.at,
+      dest: "",
+      name: "Astro Bot",
+      key: pkg.key,
+      job: "0123456789abcdef0123456789abcdef",
+      error: "",
+      wait: "",
+      elapsed_s: 30,
+      bytes_done: 50,
+      bytes_total: 100,
+      cancel: false,
+    };
+    const streaming = html({ open: "ps5:PPSA01650", queue: { paused: false, reason: "", items: [item] } });
+    expect(streaming).not.toContain('data-action="queue-cancel"');
+    expect(streaming).toContain("data-queue-unstoppable");
+    expect(streaming).toContain(t("cw_queue_install_unstoppable").replace(/'/g, "&#x27;"));
+    const copying = html({ open: "ps5:PPSA01650", queue: { paused: false, reason: "", items: [{ ...item, step: 0, via: "copy" as const, job: "smb:1" }] } });
+    expect(copying).toContain('data-action="queue-cancel"');
+    expect(copying).not.toContain("data-queue-unstoppable");
+  });
+
   it("says when the drives for a copy could not be read, instead of reading them forever", () => {
     const e = entriesOf(base().sources, new Map([["3fa2c1d0", parseScan(SCAN_JSON)]])).find((x) => x.kind === "folder")!;
     const picker = (drives: LibraryViewProps["drives"]) => renderToStaticMarkup(<DrivePicker e={e} p={base({ drives })} onClose={vi.fn()} />);

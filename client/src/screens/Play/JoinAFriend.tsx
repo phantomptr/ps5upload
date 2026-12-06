@@ -4,7 +4,7 @@ import { Link2, Radar, ScanLine, Users } from "lucide-react";
 
 import { Button, Input } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { linkFromSocket, normalizeCode, parseJoinLink, type JoinLink } from "../../lib/joinProtocol";
+import { formatCode, linkFromSocket, normalizeCode, parseJoinLink, type JoinLink } from "../../lib/joinProtocol";
 import { JoinView } from "../../join/JoinView";
 import { lastName, rememberName } from "../../join/guestName";
 import { useTr } from "../../state/lang";
@@ -19,8 +19,38 @@ import { deviceName, meshFor, nearbyJoins, useMeshStore } from "../../state/mesh
 import { ownJoinWs } from "./playTogetherState";
 import { RoomOverlay } from "../../join/RoomOverlay";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
+import { useRoomsSource } from "./PlayRoom/RoomsTab";
+import { KnockForm } from "../../components/RoomsBrowserCore";
+import { findRoom, roomCodeOf, type FindAnswer } from "../../lib/room/roomCode";
+import type { RoomsSource } from "../../lib/room/hubRooms";
 
 type Tr = ReturnType<typeof useTr>;
+
+/** What a typed code leads to: a host playing nearby (today's way, no hub needed), else the room
+ *  the hub finds by it (ROOM_CODES.md), else why not. `null` source: the hub isn't known yet. */
+export async function resolveCode(
+  code: string,
+  nearby: ReturnType<typeof nearbyJoins>,
+  source: RoomsSource | null,
+  hub: string,
+  find: typeof findRoom = findRoom,
+): Promise<{ link: JoinLink; pw: boolean } | { miss: "code" | "none" | "busy" }> {
+  const c = normalizeCode(code);
+  const hit = c ? nearby.find((n) => normalizeCode(n.join.code) === c) : undefined;
+  const near = hit && c ? linkFromSocket(hit.join.ws, hit.join.host_name, c) : null;
+  if (near) return { link: near, pw: false };
+  const rc = roomCodeOf(code);
+  const a: FindAnswer = rc && source ? await find(source, rc) : { kind: "old_hub" };
+  if (a.kind === "found" && rc) {
+    const r = a.room;
+    return {
+      link: { origin: "", invite: null, name: null, room: { lobby: r.lobby, hub, via: "rooms", pk: r.pk, password: null, code: rc } },
+      pw: r.pw,
+    };
+  }
+  // A hub that has no room for it says so; an older hub, or none, leaves today's words.
+  return { miss: a.kind === "none" ? "none" : a.kind === "busy" ? "busy" : "code" };
+}
 
 /** What a link looks like (an address, not words: the same in every language). */
 const EXAMPLE_LINK = "http://192.168.1.20:19113/join#i=…";
@@ -124,7 +154,13 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
   // An invite opened in the app (a tapped link): just the name and Join, not the whole form.
   const [invite, setInvite] = useState<JoinLink | null>(() => (pending ? parseJoinLink(pending) : null));
   const inviteForm = useRef<HTMLFormElement>(null);
-  const [bad, setBad] = useState<"link" | "code" | null>(null);
+  const [bad, setBad] = useState<"link" | "code" | "none" | "busy" | null>(null);
+  // A room the hub found by its code that asks a password: the knock form for it.
+  const [codeRoom, setCodeRoom] = useState<{ link: JoinLink; code: string } | null>(null);
+  const [looking, setLooking] = useState(false);
+  // The code was typed in the link's box: its miss shows there.
+  const [codeInLink, setCodeInLink] = useState(false);
+  const { source, hub } = useRoomsSource();
   const [scanning, setScanning] = useState(false);
   const busy = useRef(false);
   // Friends hosting Play Together on this network (mesh presence of the connected console).
@@ -150,21 +186,27 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
     [tr, confirm],
   );
 
-  /** The link if one is pasted, else the short code (matched to a host playing nearby). */
+  /** The link if one is pasted (a code typed in its box counts as the code), else the short
+   *  code: a host playing nearby, else the room the hub finds by it. */
   const join = useCallback(
     async (raw: string, code: string, who: string) => {
       if (raw.trim()) {
         const link = parseJoinLink(raw);
-        if (!link) return setBad("link");
-        return go(link, who);
+        if (link) return go(link, who);
+        if (!roomCodeOf(raw)) return setBad("link");
+        code = raw;
       }
-      const c = normalizeCode(code);
-      const hit = c ? nearby.find((n) => normalizeCode(n.join.code) === c) : undefined;
-      const link = hit ? linkFromSocket(hit.join.ws, hit.join.host_name, c) : null;
-      if (!link) return setBad("code");
-      return go(link, who);
+      setCodeInLink(!!raw.trim());
+      if (busy.current || !rememberName(who)) return;
+      setLooking(true);
+      const r = await resolveCode(code, nearby, source, hub).finally(() => setLooking(false));
+      if ("miss" in r) return setBad(r.miss);
+      // A room from the hub: the responsibility notice first, as for one from Rooms (design 7B).
+      if (r.link.room && !(await notice.ask("rooms"))) return;
+      if (r.pw) return setCodeRoom({ link: r.link, code: roomCodeOf(code) ?? code });
+      return go(r.link, who);
     },
-    [go, nearby],
+    [go, nearby, source, hub, notice],
   );
 
   // A link opened in the app: the invite step (the name, filled in when one was used before,
@@ -253,6 +295,27 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
     );
   }
 
+  if (codeRoom && !session) {
+    const { link, code } = codeRoom;
+    return (
+      <div className="space-y-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4" data-testid="join-code-room">
+        <KnockForm
+          card={{ name: formatCode(code), pw: true }}
+          dark={false}
+          defaultName={name}
+          onGo={(k) => {
+            setCodeRoom(null);
+            if (link.room) void go({ ...link, room: { ...link.room, password: k.password } }, k.name);
+          }}
+        />
+        <Button type="button" variant="secondary" onClick={() => setCodeRoom(null)} data-testid="join-code-room-cancel">
+          {tr("join_cancel", undefined, "Cancel")}
+        </Button>
+        {dialog}
+      </div>
+    );
+  }
+
   if (session) {
     return (
       <>
@@ -296,6 +359,14 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
   }
 
   const canScan = scanAvailable();
+  const codeMiss =
+    bad === "code"
+      ? tr("join_code_unknown", undefined, "No one nearby is hosting with that room code. Check it, or paste the link.")
+      : bad === "none"
+        ? tr("join_code_no_room", undefined, "No open room has that room code. Check it with your friend.")
+        : bad === "busy"
+          ? tr("join_refused_slow_down", undefined, "Too many wrong room codes. Wait a minute, then try again.")
+          : undefined;
   return (
     <div className="space-y-4" data-testid="join-a-friend" ref={formBox}>
       <form
@@ -336,7 +407,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
               }}
               placeholder={EXAMPLE_LINK}
               leftIcon={<Link2 size={14} />}
-              error={bad === "link" ? tr("join_bad_link_v2", undefined, "That isn't a Play Room invite link.") : undefined}
+              error={bad === "link" ? tr("join_bad_link_v2", undefined, "That isn't a Play Room invite link.") : codeInLink ? codeMiss : undefined}
               data-testid="join-link"
             />
           </div>
@@ -353,7 +424,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
           )}
         </div>
         <Input
-          label={tr("join_code_label", undefined, "Or the short code")}
+          label={tr("join_code_label", undefined, "Or the room code")}
           value={codeText}
           onChange={(e) => {
             setCodeText(e.target.value);
@@ -364,17 +435,13 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
           autoCapitalize="characters"
           autoComplete="off"
           className="font-mono"
-          error={
-            bad === "code"
-              ? tr("join_code_unknown", undefined, "No one nearby is hosting with that code. Check it, or paste the link.")
-              : undefined
-          }
+          error={codeInLink ? undefined : codeMiss}
           data-testid="join-code"
         />
         <Button
           type="submit"
           variant="primary"
-          disabled={(!text.trim() && !codeText.trim()) || !name.trim()}
+          disabled={(!text.trim() && !codeText.trim()) || !name.trim() || looking}
           data-testid="join-app-go"
         >
           {tr("join_button", undefined, "Join")}
@@ -444,6 +511,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
           }}
         />
       )}
+      {notice.dialog}
       {dialog}
     </div>
   );

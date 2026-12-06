@@ -45,6 +45,7 @@ pub mod space;
 pub mod tar_source;
 pub mod telemetry;
 pub mod timings;
+pub mod unfinished;
 pub mod upload;
 pub mod zip_source;
 mod zip_stored;

@@ -186,7 +186,16 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
     if (!last_extras_.device[0])
         std::snprintf(last_extras_.device, sizeof last_extras_.device, "%s", device_);
     guest_->set_extras(last_extras_);
-    guest_->start(addr_, port_, code_, join_name_[0] ? join_name_ : platform::user_name(), version_);
+    if (!guest_->start(addr_, port_, code_, join_name_[0] ? join_name_ : platform::user_name(), version_) &&
+        !n_ways && (!addr_[0] || !port_))
+    {
+        // Nowhere to go from this console (Guest::start refuses it): said plainly, no join screen.
+        std::snprintf(note_, sizeof note_, "%s", tr(S::fail_no_way));
+        note_until_ = net::now_us() + 6000000;
+        platform::blip(platform::Blip::bad);
+        log("app: no way to this game from this console");
+        return;
+    }
     last_phase_ = -1;
     if (screen_ != Screen::joining)
         go(Screen::joining);

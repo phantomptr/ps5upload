@@ -6,7 +6,7 @@ import { knockNoText } from "./knockText";
 import { cleanName, looksLikeCode, looksLikeLink, nameKey, playerNameProblem, roomNameProblem } from "./names";
 import { carriesStream, readPreview, streamParts } from "./preview";
 import { nearRegion, readRegion, regionEstMs, regionFromTimeZone } from "./regions";
-import { approvalFor, askTrust, DEFAULT_ROOM, peopleIn, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, refusalOf, savedIsOwn, sizeChoices, visibilityDefaults } from "./room";
+import { approvalFor, askTrust, DEFAULT_ROOM, peopleIn, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, refusalOf, savedIsOwn, shownVisibility, sizeChoices, visibilityDefaults } from "./room";
 import {
   cardAction,
   DEFAULT_QUERY,
@@ -558,8 +558,8 @@ describe("voice", () => {
 describe("knocks", () => {
   it("reads the host's answers", () => {
     expect(readKnockReply({ knock: "wait" })).toEqual({ kind: "wait" });
-    expect(readKnockReply({ knock: "ok" })).toEqual({ kind: "ok", token: null, lobby: null });
-    expect(readKnockReply({ knock: "ok", token: "T1", lobby: "L" })).toEqual({ kind: "ok", token: "T1", lobby: "L" });
+    expect(readKnockReply({ knock: "ok" })).toEqual({ kind: "ok", token: null, lobby: null, lan: null, ts: null });
+    expect(readKnockReply({ knock: "ok", token: "T1", lobby: "L" })).toEqual({ kind: "ok", token: "T1", lobby: "L", lan: null, ts: null });
     expect(readKnockReply({ knock: "no", why: "password", tries_left: 4 })).toEqual({ kind: "no", why: "password", triesLeft: 4, suggest: null });
     expect(readKnockReply({ knock: "no", why: "name_taken", name_taken: { suggest: "Sam (2)" } })).toMatchObject({ why: "name_taken", suggest: "Sam (2)" });
     expect(readKnockReply({ knock: "no", why: "weird" })).toMatchObject({ why: "no" });
@@ -611,5 +611,20 @@ describe("knocks", () => {
     bad[bad.length - 1] ^= 1;
     await expect(subtle.decrypt({ name: "AES-GCM", iv: raw.slice(66, 78) }, key, bad)).rejects.toBeTruthy();
     expect(await seal("short", "g1", challenge, { pw: "x" })).toBeNull();
+  });
+});
+
+describe("room codes and the two kinds of room", () => {
+  it("many wrong room codes is read leniently: only true says so", () => {
+    expect(readRoom({ name: "x", many_wrong_codes: true }).manyWrongCodes).toBe(true);
+    expect(readRoom({ name: "x" }).manyWrongCodes).toBe(false);
+    expect(readRoom({ name: "x", many_wrong_codes: "yes" }).manyWrongCodes).toBe(false);
+    expect(DEFAULT_ROOM.manyWrongCodes).toBe(false);
+  });
+
+  it("a saved or older engine's Friends shows as Private", () => {
+    expect(shownVisibility("friends")).toBe("private");
+    expect(shownVisibility("private")).toBe("private");
+    expect(shownVisibility("public")).toBe("public");
   });
 });

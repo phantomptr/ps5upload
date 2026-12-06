@@ -14,7 +14,7 @@ the same port. That last step still needs a check with someone holding the contr
 
 The test was a build of the app under a test title (`FAKE99268`) with `tests/mic_spike.cpp`
 switched in. It logged to its own log file, and the install was removed afterwards. The capture
-code the app can use is `src/ps5/mic.cpp` and `src/ps5/mic.hpp`.
+code the app can use is `src/voice/mic.cpp` and `src/voice/mic.hpp`.
 
 ## Calls
 

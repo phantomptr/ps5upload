@@ -8,6 +8,10 @@
 #   make -C apps/play shots     every screen as a picture in build/host-tests/shots (after a build)
 #   make -C apps/play e2e-engine  the app's network code against the REAL engine (Play Rooms:
 #                               knocks, chat, voice, many controllers, the companion); needs cargo
+#   make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/PS4Toolchain [PS4_OUT=build/ps4]
+#                               the PS4 feasibility spike (docs/PS4_SPIKE.md): an ELF and an fPKG
+#   make -C apps/play ps4-pkg OO_PS4_TOOLCHAIN=... [PS4_OUT=...]
+#                               only the PS4 package from an already compiled play.elf (no Docker)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 HOST_CXX ?= clang++
@@ -20,7 +24,7 @@ T := build/host-tests
 CORE := src/core/json.cpp src/core/ws.cpp src/core/proto.cpp src/core/jitter.cpp src/core/settings.cpp \
         src/core/invite.cpp src/core/friends.cpp src/core/hdr.cpp \
         src/core/rooms.cpp src/core/chat.cpp src/core/voice.cpp src/core/textkb.cpp src/core/resume.cpp \
-        src/core/files.cpp
+        src/core/files.cpp src/core/padmap.cpp
 NET := src/net/net.cpp src/net/hub.cpp src/net/tls.cpp src/net/seal.cpp src/net/route.cpp src/net/route_probe.cpp \
        src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/guest_rtc.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
        src/app/log.cpp src/app/waiting_room.cpp src/app/rooms_net.cpp
@@ -42,8 +46,17 @@ else
 RTC_SYS := -ldl -lm
 endif
 HOST_LIBS := $(BR_LIB) $(RTC_LIB) $(RTC_SYS)
+# test_ps4 once more for the PS4's CPU (-march=btver2: the SSE4.1 picture rows); on an Apple
+# Silicon Mac as x86_64 under Rosetta. Hosts that can run neither skip it.
+HOST_M := $(shell uname -m)
+ifeq ($(HOST_M),x86_64)
+PS4_CPU := -march=btver2
+else ifeq ($(shell uname -s)-$(HOST_M),Darwin-arm64)
+PS4_CPU := -arch x86_64 -march=btver2
+endif
+PS4_CPU_TEST := $(if $(PS4_CPU),$(T)/test_ps4_btver2)
 
-.PHONY: all app release pkg test unit e2e e2e-engine shots clean
+.PHONY: all app release pkg test unit e2e e2e-engine shots ps4-spike ps4-pkg clean
 
 all: app
 
@@ -66,8 +79,10 @@ pkg:
 
 test: unit e2e
 
-unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc
+unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc $(T)/test_ps4 $(PS4_CPU_TEST)
 	$(T)/test_core
+	$(T)/test_ps4
+	$(if $(PS4_CPU_TEST),$(PS4_CPU_TEST),@echo "test_ps4_btver2: skipped on this host")
 	$(T)/test_route
 	$(T)/test_rooms
 	$(T)/rtc-loop && $(T)/rtc-loop 2
@@ -115,6 +130,16 @@ $(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wild
 	@mkdir -p $(T)
 	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
 
+# The PS4 port (docs/PS4_SPIKE.md): the picture conversion, and the controller's mapping (shared
+# with the PS5) from a DualShock 4 sample to the engine's pad frame. Plain C++, tested here.
+$(T)/test_ps4: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp $(CORE) $(wildcard src/core/*.hpp)
+	@mkdir -p $(T)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp $(CORE)
+
+$(T)/test_ps4_btver2: tests/test_ps4.cpp src/ps4/nv12.cpp src/ps4/nv12.hpp $(CORE) $(wildcard src/core/*.hpp)
+	@mkdir -p $(T)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(PS4_CPU) -o $@ tests/test_ps4.cpp src/ps4/nv12.cpp $(CORE)
+
 # The way to the engine (src/net/route.cpp): tiers, meters, switch rules, the backups' budget.
 $(T)/test_route: tests/test_route.cpp src/net/route.cpp src/net/route.hpp
 	@mkdir -p $(T)
@@ -135,6 +160,24 @@ $(T)/ui-shot: tests/ui_shot.cpp $(CORE) $(NET) $(UI) $(T)/qrcodegen.o $(BR_LIB) 
 shots: $(T)/ui-shot
 	@mkdir -p $(T)/shots
 	$(T)/ui-shot build/assets $(T)/shots $(LANG_CODE)
+
+# PS4 spike (docs/PS4_SPIKE.md): compile and link in the play build image (clang-18/lld-18), then
+# ps4-pkg on the host: the toolchain's create-fself for eboot.bin, our param.sfo and our PS4 package
+# writer (engine/crates/ps5upload-fpkg, bin ps4-app-pkg), read back before it is kept. No container
+# for the package. Never launch this package on a PS5 (docs/PS4_SPIKE.md: FW 13.60 powers off).
+PS4_OUT ?= build/ps4
+PS4_MOUNTS = -v "$(abspath ../..):/repo:ro" -v "$(abspath $(OO_PS4_TOOLCHAIN)):/oo:ro" -v "$(abspath $(PS4_OUT)):/out"
+ps4-spike:
+	@test -n "$(OO_PS4_TOOLCHAIN)" || { echo "set OO_PS4_TOOLCHAIN to the unpacked OpenOrbis release"; exit 2; }
+	@mkdir -p $(PS4_OUT)
+	docker image inspect ps5upload-play-build:3 >/dev/null 2>&1 || docker build -t ps5upload-play-build:3 docker
+	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e OO_PS4_TOOLCHAIN=/oo -e PS4_OUT=/out $(PS4_MOUNTS) \
+	    -w /repo/apps/play ps5upload-play-build:3 bash tools/ps4-spike.sh compile
+	$(MAKE) ps4-pkg
+
+ps4-pkg:
+	@test -n "$(OO_PS4_TOOLCHAIN)" || { echo "set OO_PS4_TOOLCHAIN to the unpacked OpenOrbis release"; exit 2; }
+	OO_PS4_TOOLCHAIN="$(abspath $(OO_PS4_TOOLCHAIN))" PS4_OUT="$(abspath $(PS4_OUT))" bash tools/ps4-spike.sh pkg
 
 clean:
 	rm -rf build dist

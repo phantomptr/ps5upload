@@ -75,6 +75,8 @@ struct GuestView
     bool stream_seat = false;
     bool move_first = false;
     bool took_host = false;
+    // no controller yet: the host has to choose the profile they play as (13.1.10)
+    bool wait_profile = false;
     char plays_as[48] = {};
     char host_user[48] = {};
     char codec_warning[12] = {};
@@ -147,7 +149,34 @@ struct JoinExtras
     // The hub this app's own way across the internet signals through (Way::rtc, docs/ROUTES.md):
     // the waiting room's hub, ws:// or wss://. "" = none.
     char hub[128] = {};
+    // A room found on the hub by its code (docs/ROOM_CODES.md): the code, upper case, in the knock
+    // (`"code"`, next to the password when one is asked) for the host's engine to check. "" none.
+    char room_code[8] = {};
 };
+
+// A hub error while joining a room on the hub (PROTOCOL.md Rooms › Knocks): retry the knock after
+// the hub's wait (rate_limited while knocking), ignore (knock_pending, not_approved: the socket
+// stays), not_listed (knocks_off, no_lobby: the room takes no knocks), or the end of this way.
+enum class HubError : std::uint8_t
+{
+    retry,
+    ignore,
+    not_listed,
+    fatal,
+};
+HubError hub_error(const char *why, bool knocking) noexcept;
+// A hub error that ends this way, as the guest's failure word (app.cpp says it): `no_room`,
+// `room_full`, `too_many_seats` (13.1.10: too many guests from this network), else `hub`.
+const char *hub_fail_why(const char *why) noexcept;
+// A knock's "no" (data.knock == "no"): its why, the password tries left (`tries_left`, else the
+// older `left`; -1 none) and, for name_taken, the name the engine offers (`suggest`).
+void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, int *tries_left, char *suggest,
+                   std::size_t suggest_cap) noexcept;
+
+// The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"): its JSON object into w. A
+// room found by its code (x.room_code) knocks as `"via":"code"` with `"code":true`: the code itself
+// goes only inside the sealed answer to the engine's challenge (docs/ROOM_CODES.md).
+void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept;
 
 class Guest
 {
@@ -239,6 +268,10 @@ class Guest
     // A failed join on the app's own internet way: the bridge to try next, -1 none (or the
     // failure was one the bridge would meet too).
     int route_rtc_fallback() noexcept;
+    // Let in by a knock whose "ok" named the host's home network (`lan`) or Tailscale (`ts`)
+    // address (docs/ROOM_CODES.md): the guest socket opened there instead (lan first), that way
+    // then the one in use. False: neither answered (or none was named).
+    bool knock_direct(net::WsClient &ws, const char *lan, const char *ts) noexcept;
     // The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"), for the rtc way and the
     // bridge's v2 ask: its JSON object into w.
     void knock_json(json::Writer &w) noexcept;
@@ -324,7 +357,7 @@ class Guest
     char bridge_why_[16] = {};
     char bridge_at_[64] = {};
     // why the last try over this app's own internet way failed ("" none): rtc's own reason
-    // (`hub`, `no_room`, `room_full`, `mismatch`, `offer`, `no_direct`, `udp`, `knock_<why>`,
+    // (`hub`, `no_room`, `room_full`, `too_many_seats`, `mismatch`, `offer`, `no_direct`, `udp`, `knock_<why>`,
     // `password`)
     char rtc_why_[24] = {};
     std::size_t msg_cap_ = 0;

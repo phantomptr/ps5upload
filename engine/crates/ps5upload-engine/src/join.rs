@@ -1380,6 +1380,13 @@ pub(crate) struct Guest {
     ip: Option<IpAddr>,
     /// Since when the guest's socket is gone (Reconnecting).
     away_since: Option<Instant>,
+    /// A socket of theirs has been attached at least once (a knock's guest that never connected
+    /// has not: [`release_unconnected`]).
+    ever_attached: bool,
+    /// A stranger with no pad yet (13.1.10, M2): they play only in a profile the host chose
+    /// ("Guests play as"), so with none chosen for their player no pad is made and they wait
+    /// (`wait_profile`); the pad is made, seated, once the host chooses one ([`seat_waiting`]).
+    awaits_seat: bool,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -1495,6 +1502,9 @@ pub(crate) struct Meta {
     /// They asked to watch (`"role": "viewer"`), not to play: the same door, a viewer's place.
     /// What they are once in is the room's to say ([`Guest::viewer`]), never this.
     pub viewer: bool,
+    /// They knocked with the room's current code (13.1.10, checked: [`lobby_code`]): the way in
+    /// is open whatever the room's visibility (`join_room::Asker::code`).
+    pub code: bool,
 }
 
 impl Meta {
@@ -1848,6 +1858,11 @@ pub(crate) struct Party {
     host_gone: Option<Instant>,
     host_name: String,
     invite: Option<Invite>,
+    /// The room's code (13.1.10): one for as long as the room is open, whatever the invite's
+    /// 30 minutes ([`INVITE_TTL`]) do. A lapsed invite made again keeps it; only New link
+    /// (`renew`) or closing the room changes it. Its fingerprint is on the room's card (`ck`),
+    /// and a knock on a room found by it is checked against it ([`lobby_code`]).
+    room_code: Option<String>,
     pending: Vec<Ask>,
     guests: Vec<Guest>,
     settings: Settings,
@@ -1902,6 +1917,7 @@ impl Party {
             host_gone: None,
             host_name,
             invite: None,
+            room_code: None,
             pending: Vec::new(),
             guests: Vec::new(),
             settings,
@@ -1925,11 +1941,18 @@ impl Party {
             if let Some(old) = &self.invite {
                 self.room.remember_invite(&old.key, &old.code, now);
             }
+            // The room's code stays while the room is open: a link that lapsed gets a new key
+            // (and its 30 minutes), the code people already shared still works.
+            let code = match (&self.room_code, renew) {
+                (Some(c), false) => c.clone(),
+                _ => new_code()?,
+            };
             self.invite = Some(Invite {
                 key: random_key()?,
-                code: new_code()?,
+                code: code.clone(),
                 until: now + INVITE_TTL,
             });
+            self.room_code = Some(code);
         }
         self.current_invite(now)
     }
@@ -1966,6 +1989,13 @@ impl Party {
         self.invite
             .as_ref()
             .is_some_and(|i| i.until > now && same_key(&i.key, key))
+    }
+
+    /// The room's code (the invite's short code; kept while the room is open, see
+    /// [`Party::room_code`]): what its card's `ck` is made from and a knock by code is checked
+    /// against. None before the room's first invite.
+    pub(crate) fn invite_code(&self) -> Option<String> {
+        self.room_code.clone()
     }
 
     /// `code` (already normalized) is the invite's short code.
@@ -2283,6 +2313,8 @@ impl Party {
             conn: None,
             ip: None,
             away_since: Some(now),
+            ever_attached: false,
+            awaits_seat: false,
             left: None,
             playing: false,
             ps_pressed: false,
@@ -2329,6 +2361,7 @@ impl Party {
                 fx.push(Effect::Say(old.tx, Out::Bye("replaced")));
             }
             g.away_since = None;
+            g.ever_attached = true;
         }
         fx
     }
@@ -2566,6 +2599,9 @@ impl Party {
         }
         if g.seat_move != SeatMove::No {
             return None; // between the stream's controller and their pad: nowhere to go yet
+        }
+        if g.awaits_seat {
+            return None; // no pad until the host chooses a profile for them
         }
         // While picking a user, PS answers "Who's using this controller?"; Create never helps.
         // People from the public Rooms list always have PS & Create blocked once playing.
@@ -3028,6 +3064,8 @@ impl Party {
             v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
             // The PS5 keeps refusing their controller: nothing they press reaches the TV.
             v["pad_refused"] = g.trace.input_refused().into();
+            // A stranger with no pad waits for the host to choose "Guests play as" (13.1.10).
+            v["wait_profile"] = g.awaits_seat.into();
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
@@ -3141,6 +3179,9 @@ impl Party {
             "plays_as": g.plays_as.as_ref().map(|(_, name)| name),
             // The host chose a profile for them that could not be used: the TV asks who they are.
             "seat_note": g.seat_note,
+            // A stranger waits for the host to choose a profile for them (13.1.10): no pad yet,
+            // nothing to pick on the TV.
+            "wait_profile": g.awaits_seat,
             // While they pick a user on the TV, ✕ waits for a move first (`move_first`), and the
             // name of the host's own user there (picking it ends the host's stream), or null.
             "move_first": g.cross_guard,
@@ -3391,6 +3432,62 @@ fn with_party<R>(key: &str, f: impl FnOnce(&mut Party) -> R) -> Option<R> {
 /// A Play Together is open on some console here (the checks socket answers only then).
 pub(crate) fn together_open() -> bool {
     with_parties(|m| !m.is_empty())
+}
+
+/// The seat `token` holds in a room of this engine, while it is still held (the guest in, or
+/// within its resume window): whether it is a viewer's. None: no such seat. A knock that comes
+/// back with it over the hub (13.1.10: the direct way failed, the app tries the bridge) is let
+/// in again without asking the host twice, as a resume on the home network's socket is.
+pub(crate) fn held_seat(token: &str) -> Option<bool> {
+    with_parties(|m| {
+        m.values().find_map(|p| {
+            let id = p.by_token(token)?;
+            p.guests.iter().find(|g| g.id == id).map(|g| g.viewer())
+        })
+    })
+}
+
+/// A party with one guest in (never connected), for other modules' tests: its token.
+#[cfg(test)]
+pub(crate) fn test_party_guest_token(console: &str) -> String {
+    let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+    let player = p.free_player(&[]).unwrap();
+    let token = p.admit("Jo", player, Instant::now()).unwrap().token.clone();
+    with_parties(|m| m.insert(host_key(console), p));
+    token
+}
+
+/// A guest let in by a knock over the hub who left the hub before ever connecting (13.1.10): its
+/// seat is given back now instead of after the resume window, so it holds no place (a retry is
+/// not told the room is full) and the host sees no one who never came. A guest who connected
+/// once keeps the window to come back. Returns whether one was let go.
+pub(crate) fn release_unconnected(token: &str) -> bool {
+    let now = Instant::now();
+    let done = with_parties(|m| {
+        for p in m.values_mut() {
+            let Some(id) = p.by_token(token) else {
+                continue;
+            };
+            let never = p
+                .guests
+                .iter()
+                .any(|g| g.id == id && g.conn.is_none() && !g.ever_attached);
+            if !never {
+                return None;
+            }
+            let fx = p.leave(id, "left", now);
+            return Some((p.console.clone(), fx));
+        }
+        None
+    });
+    match done {
+        Some((console, fx)) => {
+            apply(&console, fx);
+            crate::join_net::lobby::changed();
+            true
+        }
+        None => false,
+    }
 }
 
 fn apply(console: &str, fx: Vec<Effect>) {
@@ -4502,6 +4599,49 @@ fn lobby_knock<S: GuestSocket>(socket: &S, hello: &Hello) -> bool {
         )
 }
 
+/// A knock's room code (13.1.10: the room was found on the hub by it) against the code of
+/// `console`'s room (kept while it is open, [`Party::invite_code`]). A wrong or old one (or none, from a knock that said it had one) is
+/// refused `code` with the tries left; too many wrong ones (with wrong passwords) `locked_out`.
+fn lobby_code(
+    console: &str,
+    given: &str,
+    who: &crate::join_room::Who,
+    now: Instant,
+) -> Result<(), Admit> {
+    use crate::join_room::PwCheck;
+    let current = with_party(&host_key(console), |p| p.invite_code()).flatten();
+    match crate::join_room::check_code(given, current.as_deref(), who, now) {
+        PwCheck::Ok | PwCheck::NotNeeded => Ok(()),
+        PwCheck::LockedOut(s) => Err(Admit::RefusedWith(
+            crate::join_room::Refusal::LockedOut(s).json(),
+        )),
+        PwCheck::Wrong(left) => Err(Admit::RefusedWith(
+            serde_json::json!({"stage": "refused", "why": "code", "tries_left": left}),
+        )),
+        PwCheck::Missing => Err(Admit::Refused("code")),
+    }
+}
+
+/// The ways a guest let in through the lobby can reach this engine directly (13.1.10), best
+/// first, as the invite links name them: `lan`, its address on the home network toward
+/// `console` (`ip:port`, the address the room's LAN socket and links use), and `ts`, its
+/// Tailscale address when it has one. Empty when the port guests use is not known yet.
+pub(crate) fn lobby_ways(console: &str) -> serde_json::Value {
+    let port = with_party(&host_key(console), |p| p.reach.port).unwrap_or(0);
+    let mut v = serde_json::json!({});
+    if port == 0 {
+        return v;
+    }
+    let (ips, ts) = crate::pad_link::reach_ips(Some(console));
+    if let Some(ip) = ips.iter().find(|ip| Some(**ip) != ts) {
+        v["lan"] = std::net::SocketAddr::new(*ip, port).to_string().into();
+    }
+    if let Some(ip) = ts.filter(|t| ips.contains(t)) {
+        v["ts"] = std::net::SocketAddr::new(ip, port).to_string().into();
+    }
+    v
+}
+
 static WRONG_CODES: Mutex<Option<HashMap<IpAddr, VecDeque<Instant>>>> = Mutex::new(None);
 
 fn recent(q: &mut VecDeque<Instant>, now: Instant) {
@@ -4603,6 +4743,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         // (Another controller of a PS5 already in is a player: `group` is about controllers.)
         viewer: hello.role.as_deref() == Some("viewer")
             && hello.group.as_deref().is_none_or(str::is_empty),
+        code: false,
     };
     // Many controllers: this socket carries no picture or sound (the first player's does).
     let media = hello.media != Some(false);
@@ -4818,19 +4959,38 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                 if over_hub && meta.via == Some(crate::join_room::Via::Friends) {
                     meta.group_stranger = true;
                 }
-                match ask(
-                    &mut socket,
-                    e,
-                    &name,
-                    &client,
-                    ip,
-                    meta.clone(),
-                    knock_password.clone(),
-                )
-                .await
-                {
+                // A knock on a room found by its code (13.1.10): the code first, then everything
+                // else as for any knock. Without one, as before.
+                let code = match (&e, hello.knock_field("code")) {
+                    (Entry::Lobby(console), Some(c)) => {
+                        Some(lobby_code(console, &c, &meta.who, Instant::now()))
+                    }
+                    _ => None,
+                };
+                let refused = match code {
+                    Some(Err(a)) => Some(a),
+                    Some(Ok(())) => {
+                        meta.code = true;
+                        None
+                    }
+                    None => None,
+                };
+                match refused {
                     Some(a) => a,
-                    None => return,
+                    None => match ask(
+                        &mut socket,
+                        e,
+                        &name,
+                        &client,
+                        ip,
+                        meta.clone(),
+                        knock_password.clone(),
+                    )
+                    .await
+                    {
+                        Some(a) => a,
+                        None => return,
+                    },
                 }
             }
             None => Admit::Refused(again_refused.unwrap_or("key")),
@@ -5069,7 +5229,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    let Some((player, token, open, kept, had)) = with_party(&key, |p| {
+    let Some((player, token, open, kept, had, stranger)) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id && g.active())
@@ -5082,6 +5242,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
                     g.slot_open || g.seat_move != SeatMove::No || g.viewer(),
                     g.slot_open && g.seat_move == SeatMove::No,
                     g.seat.clone(),
+                    g.meta.stranger(),
                 )
             })
     })
@@ -5090,7 +5251,31 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
     };
     // The host may have chosen another profile for their player while they were away: their pad
     // is seated in the choice now (the link makes it again in that profile), not the old one.
-    let want = seat_profile(&console, player);
+    // A stranger only in a profile the host chose, never the host's own (13.1.10, M2).
+    let want = if stranger {
+        stranger_seat(&console, player)
+    } else {
+        seat_profile(&console, player)
+    };
+    if stranger && want.is_none() && player != STREAM_SEAT && (!open || kept) {
+        // Nothing they may be seated in: no pad (one they had goes), and they wait for the host.
+        if kept {
+            link::send(
+                &console,
+                link::Cmd::Close {
+                    slot: player,
+                    token: token.clone(),
+                },
+            );
+        }
+        with_party(&key, |p| {
+            if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
+                g.slot_open = false;
+                g.awaits_seat = true;
+            }
+        });
+        return Some(Admit::Resume(console, id));
+    }
     let rebind = kept && player != STREAM_SEAT && seat_changed(had.as_ref(), want.as_ref());
     if kept && !rebind {
         // The same profile: only its name may be new (it is the one shown).
@@ -5114,12 +5299,29 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             }
         );
         match open_slot(&console, player, &token, want.as_ref()).await {
+            r if r.is_ok() && stranger && !matches!(r, link::OpenResult::Seated(_)) => {
+                // Not seated (the console would ask them): the pad goes, and they wait.
+                link::send(
+                    &console,
+                    link::Cmd::Close {
+                        slot: player,
+                        token: token.clone(),
+                    },
+                );
+                with_party(&key, |p| {
+                    if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
+                        g.slot_open = false;
+                        g.awaits_seat = true;
+                    }
+                });
+            }
             r if r.is_ok() => {
                 // Still in? A kick or a loss while the pad was made means nobody will close
                 // it later, so it goes now.
                 let ok = with_party(&key, |p| {
                     p.guest_mut(id).filter(|g| g.active()).map(|g| {
                         g.slot_open = true;
+                        g.awaits_seat = false;
                         g.pad_made(&r, Some(want.clone()));
                     })
                 })
@@ -5145,6 +5347,69 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
         }
     }
     Some(Admit::Resume(console, id))
+}
+
+/// The profile a stranger may be seated in for `player` (13.1.10, M2): only one the host chose,
+/// never the host's own. A stranger never picks on the TV ("Who's using this controller?" offers
+/// the host's own user, and picking it ends the host's stream).
+fn stranger_seat(console: &str, player: u8) -> Option<SeatProfile> {
+    seat_profile(console, player).filter(|s| !s.owner)
+}
+
+/// Strangers waiting for a profile on `console` get their pads now that the host chose some
+/// (13.1.10, M2): each seated in the choice for their player, or still waiting.
+pub(crate) async fn seat_waiting(console: &str) {
+    let key = host_key(console);
+    let waiting: Vec<(u64, u8, String)> = with_party(&key, |p| {
+        p.guests
+            .iter()
+            .filter(|g| g.active() && g.awaits_seat)
+            .map(|g| (g.id, g.player, g.pad_token.clone()))
+            .collect()
+    })
+    .unwrap_or_default();
+    for (id, player, token) in waiting {
+        let Some(seat) = stranger_seat(console, player) else {
+            continue;
+        };
+        let r = open_slot(console, player, &token, Some(&seat)).await;
+        if !matches!(r, link::OpenResult::Seated(_)) {
+            if r.is_ok() {
+                link::send(
+                    console,
+                    link::Cmd::Close {
+                        slot: player,
+                        token,
+                    },
+                );
+            }
+            continue;
+        }
+        let ok = with_party(&key, |p| {
+            p.guest_mut(id).filter(|g| g.active()).map(|g| {
+                g.slot_open = true;
+                g.awaits_seat = false;
+                g.pad_made(&r, Some(Some(seat.clone())));
+            })
+        })
+        .flatten()
+        .is_some();
+        if !ok {
+            link::send(
+                console,
+                link::Cmd::Close {
+                    slot: player,
+                    token,
+                },
+            );
+            continue;
+        }
+        crate::log_at!(
+            Info,
+            "together",
+            "join: Player {player} on {console} plays as the profile the host chose"
+        );
+    }
 }
 
 /// Makes Player `slot`'s pad for `token`, seated in the profile the host chose for that player
@@ -5663,10 +5928,14 @@ async fn ask<S: GuestSocket>(
             via,
             blocked: p.room.blocked(&meta.who),
             password: pw,
-            friend,
+            // Play again's pass, or one shown beside a link or a code (`meta.proof`, already
+            // only for this console's room): a friend on every way in. Never for a room opened
+            // for this very ask (the host answers that).
+            friend: friend || (meta.proof.is_some() && !meta.opened_for_ask),
             household,
             proto: meta.proto,
             viewer: meta.viewer,
+            code: meta.code,
         };
         let r = match crate::join_room::gate(&now_room, &asker) {
             // The host let every player from that PS5 in: nobody has to answer, so neither the
@@ -5981,9 +6250,61 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             );
             return Admit::New(console, gid);
         }
-        // A stranger never sits in the host's own profile: the TV asks them instead.
-        let seat = seat_profile(&console, player).filter(|s| !(stranger && s.owner));
-        let r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
+        // A stranger plays only in a profile the host chose, never the host's own, and never
+        // picks on the TV (13.1.10, M2): with none chosen, no pad yet (they wait); one the helper
+        // could not seat them in goes again.
+        let seat = if stranger {
+            stranger_seat(&console, player)
+        } else {
+            seat_profile(&console, player)
+        };
+        if stranger && seat.is_none() {
+            let ok = with_party(key, |p| {
+                p.guest_mut(gid).filter(|g| g.active()).map(|g| {
+                    g.awaits_seat = true;
+                    g.joined_at = now;
+                })
+            })
+            .flatten()
+            .is_some();
+            if !ok {
+                return Admit::Refused("closed");
+            }
+            crate::log_at!(
+                Info,
+                "together",
+                "join: guest {gid} is Player {player} on {console}, waiting for the host to choose a profile for them"
+            );
+            return Admit::New(console, gid);
+        }
+        let mut r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
+        if stranger && r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
+            // Not seated (the console would ask them): the pad goes, and they wait.
+            link::send(
+                &console,
+                link::Cmd::Close {
+                    slot: player,
+                    token: pad_token.clone(),
+                },
+            );
+            r = link::OpenResult::Failed("unseated".into());
+            let ok = with_party(key, |p| {
+                p.guest_mut(gid).filter(|g| g.active()).map(|g| {
+                    g.awaits_seat = true;
+                    g.joined_at = Instant::now();
+                })
+            })
+            .flatten()
+            .is_some();
+            if ok {
+                crate::log_at!(
+                    Info,
+                    "together",
+                    "join: guest {gid} on {console} could not be seated in the profile the host chose: waiting"
+                );
+                return Admit::New(console, gid);
+            }
+        }
         let now = Instant::now();
         if r.is_ok() {
             let ok = with_party(key, |p| {
@@ -6654,8 +6975,8 @@ async fn play<S: GuestSocket>(
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
-    close, kick, preview, ready, room, rooms_art_proxy, rooms_preview_proxy, rooms_proxy,
-    rooms_status_proxy, seat, unblock, viewer_set,
+    close, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy, rooms_preview_proxy,
+    rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
 };
 #[cfg(test)]
 use room_api::{CloseBody, KickBody};
@@ -7384,7 +7705,7 @@ pub(crate) fn make_invite(addr: &str, new: bool, internet: bool, share: bool) ->
     }
     let now = Instant::now();
     let key = host_key(&b.addr);
-    match with_party(&key, |p| {
+    let made = with_party(&key, |p| {
         let inv = p.invite(b.new, now);
         // A room that closed by itself (the invite before this one lapsed with no internet guest
         // in) is gone for good: this invite gets a new one. Kept, it left every later invite on
@@ -7404,7 +7725,15 @@ pub(crate) fn make_invite(addr: &str, new: bool, internet: bool, share: bool) ->
         }
         let net = p.internet_json(inv.as_ref());
         (inv, net, p.console.clone(), p.reach.clone())
-    }) {
+    });
+    // New link: a new code. The room's card carries its fingerprint (`ck`), so the hub finds the
+    // room by the new code at once and by the old one no more; and the warning about many wrong
+    // codes is over.
+    if b.new {
+        crate::join_room::clear_code_warning();
+    }
+    crate::join_net::lobby::changed();
+    match made {
         None => bad(StatusCode::CONFLICT, "closed"),
         Some((None, ..)) => bad(StatusCode::INTERNAL_SERVER_ERROR, "no_random"),
         Some((inv, net, c, reach)) => Json(invite_json(&c, &reach, inv, net, now)).into_response(),
@@ -7831,6 +8160,9 @@ async fn apply_settings(mut b: SettingsBody) -> Response {
     // Everything checked: the profiles take effect with the rest (each pad made from now on).
     if let Some((addr, v)) = &seats {
         set_seat_profiles(addr, v.clone());
+        // Strangers waiting for a profile get their pads, seated in the new choices.
+        let a = addr.clone();
+        tokio::spawn(async move { seat_waiting(&a).await });
         crate::log_at!(
             Info,
             "together",
@@ -7918,6 +8250,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/hub-status", get(crate::hub_status::route))
         .route("/api/join/rooms/status", get(rooms_status_proxy))
         .route("/api/join/rooms/art", get(rooms_art_proxy))
+        .route("/api/join/rooms/find", get(rooms_find_proxy))
         .route("/api/join/rooms/{id}/preview", get(rooms_preview_proxy))
         .route("/api/join/playing", post(playing))
         .route("/api/join/settings", post(set_settings))
@@ -9676,6 +10009,69 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// D8: a guest a knock let in who left the hub without ever connecting gives its seat
+    /// back at once; one who connected once keeps the resume window.
+    #[test]
+    fn a_knocked_guest_that_never_came_gives_its_seat_back_at_once() {
+        let console = "10.77.0.248";
+        let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+        let t = Instant::now();
+        let never = admit(&mut p, "Never", t);
+        let came = admit(&mut p, "Came", t);
+        let (tx, _rx) = conn();
+        p.attach(came, 1, tx);
+        p.detach(came, 1, t);
+        let tok = |p: &Party, id| p.guests.iter().find(|g| g.id == id).unwrap().token.clone();
+        let (t_never, t_came) = (tok(&p, never), tok(&p, came));
+        with_parties(|m| m.insert(host_key(console), p));
+        assert!(
+            !release_unconnected(&t_came),
+            "it came once: the window stays"
+        );
+        assert!(release_unconnected(&t_never));
+        assert!(!release_unconnected(&t_never), "once");
+        assert!(!release_unconnected("no-such-token"));
+        let left = with_party(&host_key(console), |p| {
+            p.guests
+                .iter()
+                .filter(|g| g.active())
+                .map(|g| g.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        assert_eq!(left, ["Came"]);
+        with_parties(|m| m.remove(&host_key(console)));
+    }
+
+    /// A room keeps one code while it is open (13.1.10): an invite that lapsed past its 30
+    /// minutes is made again with a new key and the same code (the card's `ck` stays); only New
+    /// link changes it.
+    #[test]
+    fn a_rooms_code_outlives_its_invites_and_changes_on_new_link() {
+        let mut p = party();
+        let t = Instant::now();
+        assert_eq!(p.invite_code(), None);
+        let first = p.invite(false, t).unwrap();
+        assert_eq!(p.invite_code().as_deref(), Some(first.code.as_str()));
+        let ck = ps5upload_hub::rooms::code_key(&first.code);
+        // Past the invite's life: the link has lapsed, the room's code has not.
+        let later = t + INVITE_TTL + Duration::from_secs(1);
+        assert!(p.current_invite(later).is_none());
+        assert_eq!(p.invite_code().as_deref(), Some(first.code.as_str()));
+        let again = p.invite(false, later).unwrap();
+        assert_ne!(again.key, first.key, "a new link");
+        assert_eq!(again.code, first.code, "the same code");
+        assert_eq!(
+            ps5upload_hub::rooms::code_key(&p.invite_code().unwrap()),
+            ck
+        );
+        // New link: a new code, and so a new fingerprint.
+        let renewed = p.invite(true, later).unwrap();
+        assert_ne!(renewed.code, first.code);
+        assert_eq!(p.invite_code().as_deref(), Some(renewed.code.as_str()));
+        assert_ne!(ps5upload_hub::rooms::code_key(&renewed.code), ck);
     }
 
     /// A bug report gets counts, stages and health, never the invite key or code, a guest's
@@ -12875,11 +13271,15 @@ mod tests {
         allow_next(console, false).await;
         assert_eq!(next(&mut ann).await["why"], "denied");
 
-        // A "Playing nearby" join carries no credential: it asks too.
+        // A "Playing nearby" join carries no credential: a Private room takes none (13.1.10),
+        // whatever "Show on this network" says, and the host is not asked.
         let mut bo = guest(&url, serde_json::json!({"hello": {"name": "Bo"}})).await;
-        assert_eq!(next(&mut bo).await["stage"], "asking");
-        allow_next(console, false).await;
-        assert_eq!(next(&mut bo).await["why"], "denied");
+        let v = next(&mut bo).await;
+        assert_eq!(
+            (&v["stage"], &v["why"]),
+            (&"refused".into(), &"not_listed".into()),
+            "{v}"
+        );
 
         // Sam's Wi-Fi drops: the pad lets go, the player waits for them.
         drop(sam);
@@ -13831,18 +14231,14 @@ mod tests {
         kim.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(kim);
 
-        // Sam comes back with a new invite and shows the pass with it: the invite asks the host
-        // as always, the ask says Sam played here before, and no second pass is made.
+        // Sam comes back with a new invite and shows the pass with it: a pass works on every way
+        // in (13.1.10), so Sam is in without asking ("People you've played with get in without
+        // asking" is on), and no second pass is made.
         let mut sam = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Sam", "remember": true, "again": pass}}),
         )
         .await;
-        assert_eq!(next(&mut sam).await["stage"], "asking");
-        let a = first_ask().await;
-        assert_eq!(a["came"], "invite", "{a}");
-        assert!(a["friend"]["since_unix"].as_u64().is_some(), "{a}");
-        allow_next(console, true).await;
         let j = next(&mut sam).await;
         assert_eq!(j["stage"], "joined", "{j}");
         assert!(j.get("friend").is_none(), "a pass is not given again: {j}");

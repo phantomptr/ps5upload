@@ -183,6 +183,7 @@ mod telemetry;
 mod title_restore_api;
 mod together_guard;
 mod trophy_fix_routes;
+mod unfinished_api;
 mod uninstall_source;
 mod unpack_packs;
 mod usbnet_api;
@@ -2239,6 +2240,12 @@ struct TransferDirReq {
     /// exact name its kept name stands for (`ps5upload_core::host_names`, #729).
     #[serde(default)]
     unescape_names: bool,
+    /// Takes up the console's unfinished upload `tx_id` from `src_dir`, which may be another
+    /// folder than the one it started from (#1120, `GET /api/transfer/unfinished`): the files
+    /// must have the same paths and sizes, each is hashed here, and the console keeps only what
+    /// matches. `dest_root` is ignored: the upload goes where it was going.
+    #[serde(default)]
+    recover: bool,
 }
 
 /// Upload a `.zip`'s contents, decompressing on the host so files land
@@ -8976,7 +8983,7 @@ async fn transfer_dir_handler(
         attach_live_notes(&mut cfg, job_id);
         apply_per_request_bandwidth(&mut cfg, req.bandwidth_cap_mbps);
         crate::log_info!("transfer_dir: job={job_id} protocol=ava1");
-        if skip_existing.is_some() {
+        if skip_existing.is_some() || req.recover {
             let hashed = Arc::new(AtomicU64::new(0));
             cfg.progress_verify = Some(Arc::clone(&hashed));
             spawn_verify_stage(
@@ -8990,16 +8997,21 @@ async fn transfer_dir_handler(
         }
         // Resume is by job_id (the sender reopens with JobOpen); retries live in the
         // adapter's loop.
-        let result = match skip_existing {
-            // The user's "skip existing" choice: the receiver compares (SPEC §11.4).
-            Some(mode) => ps5upload_ava1::upload::upload_dir_skip_existing(
-                &cfg,
-                tx_id,
-                &req.dest_root,
-                &src_path,
-                mode,
-            ),
-            None => ps5upload_ava1::upload::upload_dir(&cfg, tx_id, &req.dest_root, &src_path),
+        let result = if req.recover {
+            // #1120: only the user's "Resume from" sets this.
+            ps5upload_ava1::upload::upload_dir_recover(&cfg, tx_id, &src_path)
+        } else {
+            match skip_existing {
+                // The user's "skip existing" choice: the receiver compares (SPEC §11.4).
+                Some(mode) => ps5upload_ava1::upload::upload_dir_skip_existing(
+                    &cfg,
+                    tx_id,
+                    &req.dest_root,
+                    &src_path,
+                    mode,
+                ),
+                None => ps5upload_ava1::upload::upload_dir(&cfg, tx_id, &req.dest_root, &src_path),
+            }
         };
         publish_transfer_end(
             &jobs,
@@ -13049,6 +13061,7 @@ async fn transfer_dir_reconcile_handler(
         bandwidth_cap_mbps: req.bandwidth_cap_mbps,
         skip_existing: Some(skip.to_string()),
         unescape_names: false,
+        recover: false,
     };
     transfer_dir_handler(State(state), Json(dir_req))
         .await
@@ -14953,6 +14966,8 @@ fn build_app_and_mcp(
         .route("/api/join/hub-status", get(hub_status::route))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
+        // A room by its code's fingerprint (13.1.10), through to the hub's /rooms/find.
+        .route("/api/join/rooms/find", get(join::rooms_find_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),
@@ -15157,6 +15172,14 @@ fn build_app_and_mcp(
         .route("/api/ps5/app-icon", get(ps5_app_icon))
         .route("/api/transfer/file", post(transfer_file_handler))
         .route("/api/transfer/dir", post(transfer_dir_handler))
+        .route(
+            "/api/transfer/unfinished",
+            get(unfinished_api::list_handler),
+        )
+        .route(
+            "/api/transfer/unfinished/discard",
+            post(unfinished_api::discard_handler),
+        )
         .route("/api/transfer/zip", post(transfer_zip_handler))
         .route("/api/transfer/ps5-to-ps5", post(ps5_to_ps5_handler))
         .route(
@@ -16495,6 +16518,7 @@ mod helpers_tests {
             bandwidth_cap_mbps: None,
             skip_existing: None,
             unescape_names: false,
+            recover: false,
         };
 
         let resp = transfer_dir_handler(State(state), Json(req))
@@ -16562,6 +16586,7 @@ mod helpers_tests {
             bandwidth_cap_mbps: None,
             skip_existing: None,
             unescape_names: false,
+            recover: false,
         };
         let _ = transfer_dir_handler(State(state), Json(req))
             .await
@@ -16606,6 +16631,7 @@ mod helpers_tests {
             bandwidth_cap_mbps: None,
             skip_existing: Some("sometimes".to_string()),
             unescape_names: false,
+            recover: false,
         };
         let resp = transfer_dir_handler(State(state), Json(req))
             .await

@@ -556,6 +556,7 @@ void webui_queue_cancel(const char *b, size_t n, uint8_t *out, int fd) {
     if (rc == 1 && staged) drop_stage(was);
     free(was);
     if (rc == 0) send_err(fd, 404, "unknown_item");
+    else if (rc == -2) send_err(fd, 409, "install_unstoppable");
     else if (rc < 0) send_err(fd, 409, "ended");
     else {
         webui_send_json(fd, 200, "{}");

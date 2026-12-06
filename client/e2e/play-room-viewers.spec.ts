@@ -22,6 +22,9 @@ function fakeRoom() {
     viewers: [] as Row[],
     pending: [] as Row[],
     trouble: false,
+    wrongCodes: false,
+    /** Invites work: Anywhere (Public can be picked). */
+    anywhere: false,
     posts: [] as Array<{ path: string; body: Record<string, unknown> }>,
   };
   const viewerRow = (id: number, name: string): Row => ({
@@ -31,7 +34,11 @@ function fakeRoom() {
   const answer = (path: string, method: string, body: Record<string, unknown>): unknown => {
     if (method === "POST") room.posts.push({ path, body });
     const invite = { key: INVITE, code: "K7M2QX", code_display: "K7M-2QX", url: LINK, urls: [LINK], expires_in_s: 1800 };
-    if (path === "/api/join/invite") return invite;
+    if (path === "/api/join/invite") {
+      // A new code clears the engine's "many wrong room codes".
+      if (body.new === true) room.wrongCodes = false;
+      return invite;
+    }
     if (path === "/api/join/open") {
       room.open = true;
       const r = (body.room ?? {}) as Record<string, unknown>;
@@ -90,6 +97,7 @@ function fakeRoom() {
     const roomJson = {
       name: "Ann's room", visibility: room.visibility, size: 4, password: false, chat: "on", voice: "open",
       viewers_max: room.viewersMax, viewers_in: room.viewers.length, watchers: room.viewersMax,
+      many_wrong_codes: room.wrongCodes,
     };
     return {
       open: room.open,
@@ -103,7 +111,7 @@ function fakeRoom() {
       viewers_max: room.viewersMax,
       players_trouble: room.trouble,
       pending: room.pending,
-      settings: { block_system_buttons: true, max_players: 3 },
+      settings: { block_system_buttons: true, max_players: 3, ...(room.anywhere ? { internet_invites: true, invites: "anywhere" } : {}) },
       max_guests: 3,
       room: roomJson,
       room_saved: { visibility: room.visibility, size: 4, viewers_max: room.viewersMax, name_default: "Ann's room", player_default: "Ann" },
@@ -133,10 +141,11 @@ const last = (posts: Array<{ path: string; body: Record<string, unknown> }>, pat
 
 test("the Viewers setting: Off to 4 when creating a room and live, with the one-time note", async ({ page }) => {
   const { room } = await setUp(page);
+  room.anywhere = true;
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
   const create = page.getByTestId("room-create");
-  await create.getByTestId("room-more").click();
+  // Viewers is one of the few settings shown without opening Advanced.
   // What the engine keeps (2), with what a viewer is and costs.
   const choice = create.getByTestId("room-viewers");
   await expect(choice.getByRole("radio")).toHaveText(["Off", "1", "2", "3", "4"]);
@@ -144,8 +153,10 @@ test("the Viewers setting: Off to 4 when creating a room and live, with the one-
   await expect(create.getByTestId("room-viewers-hint")).toContainText("Viewers watch without a controller");
   // A Private room: only people the host invited ask, so no note yet.
   await expect(create.getByTestId("room-viewers-trust")).toHaveCount(0);
-  // Friends can find it and may ask to watch: the note, once.
-  await create.getByTestId("room-vis-friends").click();
+  // Public: anyone can find it and may ask to watch: the note, once.
+  await create.getByTestId("room-vis-public").click();
+  await page.getByTestId("room-notice-accept").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
   await expect(create.getByTestId("room-viewers-trust")).toContainText("A viewer sees everything on your PS5's screen");
   expect(await page.evaluate(() => window.localStorage.getItem("ps5upload.rooms.viewersNote"))).toBe("1");
   await choice.getByTestId("room-viewers-3").click();
@@ -154,7 +165,7 @@ test("the Viewers setting: Off to 4 when creating a room and live, with the one-
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
-  expect((last(room.posts, "/api/join/open")?.room ?? {}) as Record<string, unknown>).toMatchObject({ viewers: 3, visibility: "friends" });
+  expect((last(room.posts, "/api/join/open")?.room ?? {}) as Record<string, unknown>).toMatchObject({ viewers: 3, visibility: "public" });
   await expect(panel.getByTestId("pt-viewers-title")).toHaveText("Viewers (0 of 3)");
   await expect(panel.getByTestId("pt-viewers-none")).toBeVisible();
 
@@ -361,4 +372,20 @@ test("a viewer asks for a seat: on their row, over the picture, away from Play; 
   await expect(away.getByTestId("pt-seat-ask")).toHaveCount(0, { timeout: 10_000 });
   await go(page, "/play");
   await expect(panel.getByTestId("pt-player-4").getByTestId("pt-player-name")).toHaveText("Vic", { timeout: 10_000 });
+});
+
+test("many wrong room codes: the host is told and makes a new code in one press", async ({ page }) => {
+  const { room } = await setUp(page);
+  await page.goto("/play", { waitUntil: "domcontentloaded" });
+  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByTestId("pt-start-invite").click();
+  const panel = page.getByTestId("pt-panel");
+  await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
+  await expect(panel.getByTestId("pt-many-wrong-codes")).toHaveCount(0);
+  room.wrongCodes = true;
+  const warn = panel.getByTestId("pt-many-wrong-codes");
+  await expect(warn).toContainText("Many wrong room codes were tried. Make a new code?", { timeout: 10_000 });
+  await warn.getByTestId("pt-many-wrong-codes-new").click();
+  await expect.poll(() => room.posts.some((p) => p.path === "/api/join/invite" && p.body.new === true)).toBe(true);
+  await expect(warn).toHaveCount(0, { timeout: 10_000 });
 });

@@ -14,10 +14,12 @@ import { lanPage, lanTarget } from "./lanHint";
 import { hostPath } from "./netPath";
 import { joinTries, raceTransport } from "./pathRace";
 import { fpOf, parsePs5Fragment } from "../lib/joinProtocol";
-import { freshTarget, saveInvite, saveTarget } from "./ps5Handoff";
+import { DEFAULT_HUB, SITE, freshTarget, saveInvite, saveTarget } from "./ps5Handoff";
+import { CodeBox } from "./CodeBox";
+import type { FoundRoom } from "../lib/room/roomCode";
 import { Ps5Page } from "./Ps5Page";
 import { installArrowNav } from "../lib/tvNav";
-import { parseRoomFragment } from "./roomFragment";
+import { parseRoomFragment, roomFragment, type RoomFragment } from "./roomFragment";
 import { friendKeys } from "../lib/room/played";
 import { langReady } from "./joinLang";
 
@@ -66,6 +68,21 @@ if (handoff) {
       lanUrl={lan ? lanTarget(lan, { key: net.key }) : null}
       hostKeys={friendKeys({ fp: net.fp })}
     />,
+  );
+} else if (location.origin === SITE && !hash.get("i")) {
+  // The website's join page opened bare: "Have a room code?" (ROOM_CODES.md). A room it finds is
+  // joined here as one from the Rooms page, with the code in the knock (the password asked first).
+  const join = (r: FoundRoom, code: string) => {
+    const room: RoomFragment = { lobby: r.lobby, hub: DEFAULT_HUB, host: null, tag: "", pw: r.pw, via: "rooms", code, ...(r.viewersMax > 0 ? { watch: "ask" as const } : {}) };
+    history.replaceState(null, "", roomFragment(room));
+    show(<JoinFlow url={hubSocketUrl(DEFAULT_HUB)} invite={null} host={null} room={room} />);
+  };
+  show(
+    <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-join-ui="">
+      <div className="w-full max-w-sm">
+        <CodeBox source={{ base: `https://${DEFAULT_HUB}`, viaEngine: false }} onRoom={join} />
+      </div>
+    </div>,
   );
 } else {
   const invite = hash.get("i") || null;

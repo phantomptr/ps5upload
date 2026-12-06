@@ -22,6 +22,8 @@
  * - The cache holds SERVE_BLOCK-sized blocks, at most cache_bytes in all (about 64 MiB). The block
  *   at the start and the last blocks are never dropped: Sony reads the end of a package first and
  *   comes back to its first 64 KiB again and again.
+ * - When a session ends the daemon logs one line: bytes, seconds, MiB/s, requests, reconnects, the
+ *   average read of a block from the share and how long Sony waited on the share in all.
  * - A session ends by itself: SERVE_DONE_IDLE_S after Sony read every byte and asked for nothing
  *   more, or SERVE_STALL_S with no request at all; serve_stop ends it at once. While one lives the
  *   daemon does not exit for idleness (serve_active).
@@ -41,7 +43,9 @@
 #define SERVE_BLOCK (1024u * 1024u)
 #define SERVE_CACHE_BYTES (64u * 1024u * 1024u)
 #define SERVE_TAIL_BLOCKS 2u     /* the last blocks, kept with the first */
-#define SERVE_READAHEAD 8u       /* blocks fetched past the furthest one asked for */
+#define SERVE_READAHEAD 32u      /* blocks fetched past the furthest one asked for (at most half the cache) */
+#define SERVE_WINDOW 8u          /* reads in flight at once on a side that can (read_window, #1017) */
+#define SERVE_WINDOW_MAX 16u
 #define SERVE_CONNS_MAX 16
 #define SERVE_DONE_IDLE_S 300
 #define SERVE_STALL_S 900
@@ -57,6 +61,13 @@ typedef struct {
     int retry_s;         /* 0 = SERVE_RETRY_S */
     /* Waits between tries to read again (tests pass a short one). NULL = 1, 2, 4, 8 s. */
     unsigned (*backoff_ms)(unsigned attempt);
+    unsigned readahead;  /* 0 = SERVE_READAHEAD; never more than half the cache's blocks */
+    /* Reads of the share in flight at once (#1017: Settings' "Faster copy from network shares"),
+     * when the side can (read_window: SMB with multi-credit reads, WebDAV); at most
+     * SERVE_WINDOW_MAX and half the cache. 0 = one read at a time, as before. A window read that
+     * fails is handled as one read failing: the reads still out come in first, then the same
+     * wait, reconnect and retry (or the same failure) as one at a time. */
+    unsigned window;
 } serve_opts_t;
 
 typedef struct {

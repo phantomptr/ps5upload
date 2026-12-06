@@ -657,6 +657,14 @@ pub(crate) enum Cmd {
         room: String,
         gid: String,
     },
+    /// After [`Cmd::Left`] of a guest a knock let in (13.1.10): unless its peer is connected,
+    /// the seat its `token` holds is given back now (`join::release_unconnected`) instead of
+    /// waiting out the resume window.
+    ReleaseUnconnected {
+        room: String,
+        gid: String,
+        token: String,
+    },
     /// What the guest's offer said about its own network (netcheck's letter: `o`, `m` or `s`).
     PeerNet {
         room: String,
@@ -1663,6 +1671,15 @@ impl Driver {
                     // Both families: a guest's public IPv6 address is how two homes behind
                     // their providers' shared IPv4 (CGNAT) still meet directly.
                     p.rtc.add_remote_candidate(cand);
+                }
+            }
+            Cmd::ReleaseUnconnected { room, gid, token } => {
+                let connected = self
+                    .peers
+                    .iter()
+                    .any(|p| p.info.room == room && p.info.gid == gid && p.rtc.is_connected());
+                if !connected {
+                    crate::join::release_unconnected(&token);
                 }
             }
             Cmd::Left { room, gid } => {

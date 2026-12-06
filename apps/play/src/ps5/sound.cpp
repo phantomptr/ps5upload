@@ -9,7 +9,7 @@
 #include "../app/log.hpp"
 #include "../core/jitter.hpp"
 #include "sys.hpp"
-#include "voice.hpp"
+#include "../voice/voice_io.hpp"
 
 #include <opus.h>
 

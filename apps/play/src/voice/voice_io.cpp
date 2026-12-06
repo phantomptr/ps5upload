@@ -1,12 +1,11 @@
-// PS5Upload Play - room voice on the console (voice.hpp).
+// PS5Upload Play - room voice on the console (voice_io.hpp), the same code on the PS5 and the PS4.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "voice.hpp"
+#include "voice_io.hpp"
 
 #include "../app/log.hpp"
 #include "../core/jitter.hpp"
 #include "../net/net.hpp"
 #include "mic.hpp"
-#include "sys.hpp"
 
 #include <opus.h>
 
@@ -15,7 +14,9 @@
 #include <cstring>
 #include <pthread.h>
 
-namespace play::ps5::voice_io
+extern "C" int sceKernelUsleep(std::uint32_t us); // libkernel, on both consoles
+
+namespace play::voice_io
 {
 namespace
 {
@@ -384,4 +385,4 @@ std::uint32_t speaking() noexcept
     pthread_mutex_unlock(&lock);
     return bits;
 }
-} // namespace play::ps5::voice_io
+} // namespace play::voice_io

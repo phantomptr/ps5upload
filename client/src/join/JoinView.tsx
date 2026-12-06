@@ -45,6 +45,17 @@ export function showsGuide(o: { player: number; guided: boolean; movedOff: boole
   return o.player !== STREAM_SEAT && (!o.guided || o.movedOff) && !o.reconnecting;
 }
 
+/** A guest from the Rooms list or a room code, let in with no controller until the host chooses
+ *  the profile they play as (13.1.10): a calm wait, not an error; null otherwise. */
+export function waitProfileText(tr: Tr, s: Pick<JoinStatus, "waitProfile"> | null, viewer = false): string | null {
+  if (viewer || !s?.waitProfile) return null;
+  return tr(
+    "join_wait_profile",
+    undefined,
+    "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.",
+  );
+}
+
 /** 42 → "0:42". */
 export { clock };
 
@@ -53,10 +64,10 @@ export { clock };
  *  instead, said more firmly once it happened; null when nothing is being picked. */
 export function pickWarning(
   tr: Tr,
-  s: Pick<JoinStatus, "state" | "moveFirst" | "hostUser" | "tookHost"> | null,
+  s: (Pick<JoinStatus, "state" | "moveFirst" | "hostUser" | "tookHost"> & { waitProfile?: boolean }) | null,
   host: string,
 ): string | null {
-  if (!s || !(s.state === "picking_user" || s.moveFirst)) return null;
+  if (!s || s.waitProfile || !(s.state === "picking_user" || s.moveFirst)) return null;
   if (s.tookHost)
     return tr(
       "join_took_host",
@@ -99,7 +110,7 @@ function seatTakenText(tr: Tr, host: string): string {
 
 /** The message for a guest who is not (or no longer) in the game. `internet`: an internet invite
  *  (WebRTC), where "the same network" is not the advice. */
-export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false): string {
+export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false): string {
   if (stage.kind === "refused") {
     // Asked to watch: "full" is about the viewers' places.
     if (watch && stage.why === "full") return tr("join_watch_full", undefined, "No more viewers fit in this room right now.");
@@ -111,7 +122,10 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
       case "expired":
         return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
       case "full":
-        return tr("join_refused_full", undefined, "The game is full: four players already.");
+        // The room's own size, when the engine says it (a room can take 2 to 4).
+        return stage.allowed && stage.allowed > 1
+          ? tr("join_refused_full_n", { n: stage.allowed }, `The game is full: ${stage.allowed} players already.`)
+          : tr("join_refused_full_now", undefined, "The game is full.");
       case "denied":
         return tr("join_refused_denied", { host }, `${host} didn't let you in this time.`);
       case "no_answer":
@@ -125,7 +139,13 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
       case "unreachable":
         return tr("join_refused_unreachable", { host }, `${host}'s computer couldn't reach their PS5. Try again in a moment.`);
       case "slow_down":
-        return tr("join_refused_slow_down", undefined, "Too many wrong codes. Wait a minute, then try again.");
+        return tr("join_refused_slow_down", undefined, "Too many wrong room codes. Wait a minute, then try again.");
+      case "busy":
+        return tr("join_refused_busy", undefined, "Too many people are asking to join this room right now. Try again in a moment.");
+      case "already_asking":
+        return tr("join_refused_already_asking", { host }, `You're already asking ${host} from this device. Wait for their answer.`);
+      case "code":
+        return tr("room_no_code", undefined, "That room code didn't work.");
       case "address":
         return tr(
           "join_refused_address",
@@ -234,9 +254,17 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
           `Your router is strict, so you can only join a host with an open port. Ask ${host} to turn on UPnP on their router or forward their port, or try another network. Tailscale on both sides works too.`,
         );
       case "no_room":
+        // A room knocked on (no invite): there is no link to ask for; the room closed.
+        if (room) return tr("room_no_closed", undefined, "This room is closed.");
         return tr("join_net_no_room", { host }, `This invite isn't open any more. Ask ${host} for a new link.`);
       case "net_full":
         return tr("join_net_full", { host }, `${host}'s game has no room for another friend right now. Try again in a moment.`);
+      case "too_many_seats":
+        return tr(
+          "join_too_many_seats",
+          undefined,
+          "Too many people from your network are already in this room. Ask one of them to leave, or join from another network.",
+        );
       case "no_hub":
         return tr("join_net_no_hub", undefined, "Couldn't reach the PS5Upload invite service. Check your internet connection, then try again.");
       case "offer":
@@ -539,7 +567,8 @@ export function JoinView({
   const reconnecting = stage.kind === "reconnecting";
   const now = useNow(reconnecting);
   const live = stage.kind === "joined" || reconnecting;
-  const picking = status?.state === "picking_user";
+  // Waiting for the host to choose their profile: no controller yet, nothing to pick on the TV.
+  const picking = status?.state === "picking_user" && !status.waitProfile;
   // Player 1 is the host's stream's own controller (#687): signed in as the host's PS5 user, so
   // there is no user to pick. Moved off it (the host needed it back, #720), the guide comes back.
   const livePlayer = stage.kind === "joined" || stage.kind === "reconnecting" ? stage.player : 0;
@@ -902,7 +931,7 @@ export function JoinView({
       >
         <Users size={28} className="text-white/60" />
         <p className="max-w-sm text-base" data-testid="join-ended-text">
-          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role)}
+          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role, !session.opts.invite && !!session.opts.internet)}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
@@ -950,6 +979,7 @@ export function JoinView({
   // Picking a user on the TV: never the host's own (it ends their game).
   // The PS5 keeps refusing their controller (#1079): never "ready", and nothing to pick.
   const padRefused = !viewer && !!status?.padRefused;
+  const waiting = waitProfileText(tr, status, !!viewer);
   const warn = !viewer && !onSeat && !playsAs && !padRefused ? pickWarning(tr, status, host) : null;
   // The page's own PS button: players only (a viewer sends nothing), and not once the host took PS
   // from them (they keep it while they pick a user on the TV, which needs it).
@@ -1013,6 +1043,11 @@ export function JoinView({
       {playsAs && !onSeat && (
         <span className="rounded-full bg-black/60 px-2.5 py-1 text-white/85" data-testid="join-plays-as">
           {tr("join_plays_as", { profile: playsAs }, `You're playing as ${playsAs}. No need to pick one.`)}
+        </span>
+      )}
+      {waiting && (
+        <span className="rounded-2xl bg-black/60 px-2.5 py-1 text-white/85" role="status" data-testid="join-wait-profile">
+          {waiting}
         </span>
       )}
       {picking && !viewer && !onSeat && status?.seatNote && (
@@ -1391,7 +1426,7 @@ export function JoinView({
           </p>
         )}
 
-        {showGuide && !playsAs && (
+        {showGuide && !playsAs && !waiting && (
           <div
             className={`absolute left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-white/10 bg-neutral-900/90 shadow-2xl backdrop-blur-md ${
               showTouch

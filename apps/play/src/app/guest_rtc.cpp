@@ -63,16 +63,68 @@ bool signal_candidate(HubSend &h, const char *line, const char *mid) noexcept
 }
 } // namespace
 
-void Guest::knock_json(json::Writer &w) noexcept
+HubError hub_error(const char *why, bool knocking) noexcept
 {
-    w.raw("{\"via\":").str(extras_.via[0] ? extras_.via : "rooms");
-    w.raw(",\"name\":").str(name_).raw(",\"device\":").str(extras_.device);
+    if (!why)
+        return HubError::fatal;
+    if (!std::strcmp(why, "rate_limited"))
+        return knocking ? HubError::retry : HubError::fatal;
+    if (!std::strcmp(why, "knock_pending") || !std::strcmp(why, "not_approved"))
+        return HubError::ignore;
+    if (!std::strcmp(why, "knocks_off") || !std::strcmp(why, "no_lobby"))
+        return HubError::not_listed;
+    return HubError::fatal;
+}
+
+const char *hub_fail_why(const char *why) noexcept
+{
+    if (why && !std::strcmp(why, "no_room"))
+        return "no_room";
+    if (why && !std::strcmp(why, "room_full"))
+        return "room_full";
+    // 13.1.10: this network already holds its share of the room's places
+    if (why && !std::strcmp(why, "too_many_seats"))
+        return "too_many_seats";
+    return "hub";
+}
+
+void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, int *tries_left, char *suggest,
+                   std::size_t suggest_cap) noexcept
+{
+    why[0] = 0;
+    d.str(d.get(obj, "why"), why, why_cap);
+    // the engine's `tries_left` (a wrong password); `left` from older answers
+    int left = d.get(obj, "tries_left");
+    if (left < 0 || d.is_null(left))
+        left = d.get(obj, "left");
+    *tries_left = left >= 0 && !d.is_null(left) ? static_cast<int>(d.integer(left)) : -1;
+    // the name is taken: the name the engine offers instead, for the name-taken screen
+    if (!std::strcmp(why, "name_taken"))
+        d.str(d.get(obj, "suggest"), suggest, suggest_cap);
+}
+
+void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept
+{
+    // A room found by its code knocks as its own kind of entry, `code` (the engine checks the
+    // code, then the password and the host's say as for any knock; docs/ROOM_CODES.md).
+    const bool by_code = x.room_code[0] != 0;
+    w.raw("{\"via\":").str(by_code ? "code" : x.via[0] ? x.via : "rooms");
+    w.raw(",\"name\":").str(name).raw(",\"device\":").str(x.device);
     // what this app can do (the host may move someone between a seat and watching only when
     // their app lists "viewers"), and the ask to watch
     w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
-    if (extras_.viewer)
+    if (x.viewer)
         w.raw(",\"role\":\"viewer\"");
-    w.raw(",\"client\":\"ps5\",\"ver\":").str(version_).raw("}");
+    // Said, never the code itself: the hub forwards this part as it is. The host's engine then
+    // always challenges, and the code goes only sealed, with the password (knock_answer).
+    if (by_code)
+        w.raw(",\"code\":true");
+    w.raw(",\"client\":\"ps5\",\"ver\":").str(version).raw("}");
+}
+
+void Guest::knock_json(json::Writer &w) noexcept
+{
+    knock_object(w, extras_, name_, version_);
 }
 
 int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend send, void *arg, char *why,
@@ -88,10 +140,14 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
         char pk[100] = {};
         if (d.str(d.get(obj, "pk"), pk, sizeof pk) && pk[0])
             std::snprintf(room_pk_, sizeof room_pk_, "%s", pk);
+        // A room found by its code: the code sealed too, with the password when there is one
+        // ("" when the room has none: the engine asks for the code alone).
         char blob[1024];
-        if (!extras_.password[0] || !seal::seal(room_pk_, challenge_, gid, extras_.password, blob, sizeof blob))
+        const bool code = extras_.room_code[0] != 0;
+        if ((!extras_.password[0] && !code) ||
+            !seal::seal(room_pk_, challenge_, gid, extras_.password, blob, sizeof blob, extras_.room_code))
         {
-            std::snprintf(why, why_cap, "%s", extras_.password[0] ? "seal" : "password");
+            std::snprintf(why, why_cap, "%s", extras_.password[0] || code ? "seal" : "password");
             return -1;
         }
         char sm[1100];
@@ -119,10 +175,8 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
     if (d.str_is(k, "no"))
     {
         char w[24] = {};
-        d.str(d.get(obj, "why"), w, sizeof w);
-        const int left = d.get(obj, "left");
         pthread_mutex_lock(&lock_);
-        view_.tries_left = left >= 0 && !d.is_null(left) ? static_cast<int>(d.integer(left)) : -1;
+        read_knock_no(d, obj, w, sizeof w, &view_.tries_left, view_.suggest, sizeof view_.suggest);
         pthread_mutex_unlock(&lock_);
         std::snprintf(why, why_cap, "knock_%s", w[0] ? w : "no");
         return -1;
@@ -144,7 +198,10 @@ int Guest::route_rtc_fallback() noexcept
     // The bridge meets the same room, host and password: only a way that failed on this
     // network's side (strict NAT, UDP blocked, the hub out of reach from here, an error of ours)
     // is worth the bridge.
-    static const char *const kNetwork[] = {"no_direct", "hub", "udp", "offer", "peer", "lost", "ended", "closed"};
+    // (`internet_only`: a knock-only way was let in but reaches no named way: this home's
+    // PS5Upload can still carry it across the internet)
+    static const char *const kNetwork[] = {"no_direct", "hub",   "udp",    "offer",
+                                           "peer",      "lost",  "ended",  "closed", "internet_only"};
     bool network = false;
     for (const char *w : kNetwork)
         network = network || !std::strcmp(rtc_why_, w);
@@ -178,7 +235,10 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     char stun_names[3][80];
     const int n_stun = net::stun_servers(extras_.hub, stun_names, 3);
     const char *stun[3] = {stun_names[0], stun_names[1], stun_names[2]};
-    auto *ch = new (std::nothrow) net::RtcChannel(msg_cap_);
+    // A knock only (Candidate::knock_only): no channel of its own; the host's "ok" must name a way
+    // this console reaches directly.
+    const bool peer = !c.knock_only;
+    auto *ch = peer ? new (std::nothrow) net::RtcChannel(msg_cap_) : nullptr;
     auto *hub = new (std::nothrow) net::HubLink();
     constexpr std::size_t kSdp = 8192;
     char *offer = static_cast<char *>(std::malloc(kSdp));
@@ -187,6 +247,8 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     const std::uint64_t t0 = net::now_us();
     bool ok = false;
     bool answered = false, offer_sent = false, knocking = c.lobby;
+    bool direct = false; // let in, and the guest socket opened on a way the "ok" named
+    std::uint64_t knock_again = 0; // the hub's knock limit: the knock goes again at this time
     int trickled = 0, n_early = 0;
     char early[kEarlyMax][160];
     char own_early[kTrickleMax][160];
@@ -195,29 +257,39 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     char gid[40] = {};
     HubSend hs{hub};
     std::uint64_t deadline = t0 + kTryUs;
-    if (!ch || !hub || !offer || !answer || !dbuf)
+    if ((peer && !ch) || !hub || !offer || !answer || !dbuf)
     {
         fail("memory");
         goto done;
     }
-    // Each step said as it ends: when the app stops in one, the log shows which.
-    log("route: the internet from this PS5: making the peer (its key and certificate)");
-    if (!ch->start(stun, n_stun))
+    if (!peer && !knocking)
     {
-        log("route: the internet from this PS5: no UDP socket (%s)", ch->error());
-        fail("udp");
+        fail("internet_only"); // nothing to knock on, and no channel to offer
         goto done;
     }
-    log("route: the internet from this PS5: peer ready in %llu ms",
-        static_cast<unsigned long long>((net::now_us() - t0) / 1000));
-    if (!ch->offer(offer, kSdp))
+    if (peer)
     {
-        fail("offer");
-        goto done;
+        // Each step said as it ends: when the app stops in one, the log shows which.
+        log("route: the internet from this PS5: making the peer (its key and certificate)");
+        if (!ch->start(stun, n_stun))
+        {
+            log("route: the internet from this PS5: no UDP socket (%s)", ch->error());
+            fail("udp");
+            goto done;
+        }
+        log("route: the internet from this PS5: peer ready in %llu ms",
+            static_cast<unsigned long long>((net::now_us() - t0) / 1000));
+        if (!ch->offer(offer, kSdp))
+        {
+            fail("offer");
+            goto done;
+        }
+        net::sdp::first_mid(offer, mid, sizeof mid);
+        log("route: the internet from this PS5: offer made (%zu bytes); to the hub",
+            std::strlen(offer));
     }
-    net::sdp::first_mid(offer, mid, sizeof mid);
-    log("route: the internet from this PS5: offer made (%zu bytes); to the hub",
-        std::strlen(offer));
+    if (!peer)
+        log("route: a knock through the hub (no peer to peer way on this console)");
     if (!hub->open(extras_.hub, kHubOpenMs))
     {
         log("route: the internet from this PS5: the hub: %s", hub->error());
@@ -239,7 +311,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             fail("stopped");
             break;
         }
-        const auto st = ch->state();
+        const auto st = peer ? ch->state() : net::RtcChannel::State::connecting;
         if (st == net::RtcChannel::State::open)
         {
             ok = true;
@@ -256,9 +328,20 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             fail(answered ? "no_direct" : "hub");
             break;
         }
+        if (knock_again && now >= knock_again && knocking && hub->is_open())
+        {
+            knock_again = 0;
+            char k[600];
+            json::Writer w(k, sizeof k);
+            w.raw("{\"knock\":");
+            knock_json(w);
+            w.raw("}");
+            if (w.ok())
+                hub_signal(&hs, k);
+        }
         // what STUN found: trickled (held until the offer went)
         char line[160];
-        while (ch->next_local(line, sizeof line))
+        while (peer && ch->next_local(line, sizeof line))
         {
             if (trickled + n_own_early >= kTrickleMax)
                 continue;
@@ -296,32 +379,61 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
                 trickled += signal_candidate(hs, own_early[i], mid);
             n_own_early = 0;
         };
+        const auto send_knock = [&]() {
+            char k[600];
+            json::Writer w(k, sizeof k);
+            w.raw("{\"knock\":");
+            knock_json(w);
+            w.raw("}");
+            if (w.ok())
+                hub_signal(&hs, k);
+        };
         if (d.str_is(t, "joined") && !offer_sent)
         {
             d.str(d.get(0, "gid"), gid, sizeof gid);
             if (knocking)
-            {
-                char k[600];
-                json::Writer w(k, sizeof k);
-                w.raw("{\"knock\":");
-                knock_json(w);
-                w.raw("}");
-                if (w.ok())
-                    hub_signal(&hs, k);
-            }
+                send_knock();
             else
                 send_offer();
             continue;
         }
         if (d.str_is(t, "closed"))
         {
-            fail("no_room");
+            // a room from Rooms (or found by its code) that closed while knocking: the room isn't
+            // open now, not an invite to ask again for
+            fail(c.lobby ? "knock_closed" : "no_room");
             break;
         }
         if (d.str_is(t, "error"))
         {
+            // Hub errors that leave the socket open are not the end (PROTOCOL.md Rooms › Knocks;
+            // the join page's rtcTransport does the same).
             const int why = d.get(0, "why");
-            fail(d.str_is(why, "no_room") ? "no_room" : d.str_is(why, "room_full") ? "room_full" : "hub");
+            const auto e = hub_error(d.str_is(why, "rate_limited") ? "rate_limited"
+                                     : d.str_is(why, "knock_pending") ? "knock_pending"
+                                     : d.str_is(why, "not_approved")  ? "not_approved"
+                                     : d.str_is(why, "knocks_off")    ? "knocks_off"
+                                     : d.str_is(why, "no_lobby")      ? "no_lobby"
+                                     : d.str_is(why, "no_room")       ? "no_room"
+                                     : d.str_is(why, "room_full")     ? "room_full"
+                                                                      : "",
+                                     knocking);
+            if (e == HubError::retry)
+            {
+                // past the hub's knock limit: wait what it says, quietly, then knock again
+                const int r = d.get(0, "retry_s");
+                long s = r >= 0 && !d.is_null(r) ? static_cast<long>(d.integer(r)) : 5;
+                s = s < 1 ? 1 : s > 300 ? 300 : s;
+                knock_again = net::now_us() + static_cast<std::uint64_t>(s) * 1000000;
+                deadline = knock_again + kKnockUs;
+                log("route: the hub asks to wait %ld s before knocking again", s);
+                continue;
+            }
+            if (e == HubError::ignore)
+                continue;
+            char hw[24] = {};
+            d.str(why, hw, sizeof hw);
+            fail(e == HubError::not_listed ? "knock_not_listed" : hub_fail_why(hw));
             break;
         }
         if (!d.str_is(t, "signal") || !d.str_is(d.get(0, "from"), "host"))
@@ -341,6 +453,23 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             }
             if (r > 0)
             {
+                // Let in. The ways the host's "ok" names, best first (docs/ROOM_CODES.md): its
+                // home network's address, then Tailscale; the guest socket opens there with the
+                // token, and the hub is left.
+                char lan[64] = {}, ts[96] = {};
+                d.str(d.get(data, "lan"), lan, sizeof lan);
+                d.str(d.get(data, "ts"), ts, sizeof ts);
+                if ((lan[0] || ts[0]) && knock_direct(ws, lan, ts))
+                {
+                    direct = ok = true;
+                    break;
+                }
+                if (!peer)
+                {
+                    // nothing this console reaches directly, and no way across the internet here
+                    fail("internet_only");
+                    break;
+                }
                 // let in: the certificate the host's engine names (the link has none for a lobby)
                 char named[100] = {};
                 if (!fp[0] && d.str(d.get(data, "fp"), named, sizeof named))
@@ -408,6 +537,14 @@ done:
     std::free(offer);
     std::free(answer);
     std::free(dbuf);
+    if (direct)
+    {
+        // the guest socket is the direct one (knock_direct): no channel here
+        if (ch)
+            ch->close();
+        delete ch;
+        return true;
+    }
     if (!ok)
     {
         log("route: the internet from this PS5: failed (%s) after %llu ms", rtc_why_,

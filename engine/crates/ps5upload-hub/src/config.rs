@@ -102,6 +102,11 @@ pub struct Config {
     pub client_ip_header: String,
 
     pub max_guests_per_room: usize,
+    /// Guest sockets one client (an IPv4 address or an IPv6 /64) may have in one room at once,
+    /// and one IPv6 /48 (13.1.10): one person can't take all of a room's places. Past it the
+    /// join is refused `too_many_seats`.
+    pub max_guests_per_client: usize,
+    pub max_guests_per_v6_site: usize,
     pub max_signals_per_guest: u32,
     /// Signals one guest client (an address, see `limits.rs`) may send in one room per window,
     /// all its guests there together, those that left included: joining again does not refill
@@ -225,6 +230,14 @@ pub struct RoomsConfig {
     pub knock_max_bytes: usize,
     /// Knocks per client per room ("5 a 10 minutes": a password retried a few times is fine).
     pub knock_client: Rule,
+    /// Misses on `/rooms/find` per client (13.1.10): 10, then one a minute (10 per 10 minutes).
+    /// A code typed wrong a few times is fine; a guesser gets nowhere (31^6 codes).
+    pub find_misses: Rule,
+    /// ... and per IPv6 /48 (all its /64s together): 30, then three a minute.
+    pub find_misses_v6_site: Rule,
+    /// ... and on the whole hub: 120, then one a second. A person types a code wrong now and
+    /// then; past this the hub is being guessed at, and everyone waits a little (429).
+    pub find_misses_all: Rule,
     /// Per-client buckets by class and when refusals escalate (`throttle.rs`).
     pub throttle: Rules,
     pub escalation: Escalation,
@@ -283,6 +296,9 @@ impl Default for RoomsConfig {
             status_max_ids: 16,
             knock_max_bytes: 2048,
             knock_client: Rule::per_min(5.0, 0.5),
+            find_misses: Rule::per_min(10.0, 1.0),
+            find_misses_v6_site: Rule::per_min(30.0, 3.0),
+            find_misses_all: Rule::per_min(120.0, 60.0),
             throttle: Rules::default(),
             escalation: Escalation::default(),
             conn_messages: Rule::new(100.0, 30.0),
@@ -307,6 +323,9 @@ impl Default for Config {
             trusted_proxies: Vec::new(),
             client_ip_header: "x-forwarded-for".to_string(),
             max_guests_per_room: 8,
+            // A household with a couple of devices each; a /48 is often one home or office.
+            max_guests_per_client: 3,
+            max_guests_per_v6_site: 6,
             // One try of a guest: its offer, then every ICE candidate its browser finds, one
             // signal each. Firefox on one network found 20 for the Play Together page as it was
             // (a data channel, a video and an audio track: a set of candidates for each), so with
@@ -414,6 +433,16 @@ impl Config {
             c.client_ip_header = v.trim().to_ascii_lowercase();
         }
         num(get, "HUB_MAX_GUESTS_PER_ROOM", &mut c.max_guests_per_room)?;
+        num(
+            get,
+            "HUB_MAX_GUESTS_PER_CLIENT",
+            &mut c.max_guests_per_client,
+        )?;
+        num(
+            get,
+            "HUB_MAX_GUESTS_PER_V6_SITE",
+            &mut c.max_guests_per_v6_site,
+        )?;
         num(
             get,
             "HUB_MAX_SIGNALS_PER_GUEST",

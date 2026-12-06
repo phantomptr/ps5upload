@@ -337,8 +337,9 @@ int ava1_payload_start(void) {
             else {
                 cfg.data = ava1_data_hooks();
                 /* the data layer's own rules (SPEC.md §18.5), and the read-back of large files on request
-                 * (JF_READBACK, SPEC.md §13.5; #783) */
-                cfg.caps = AVA1_CAP_DATA_PLANE | AVA1_CAP_SHARED_JOBS | AVA1_CAP_READBACK;
+                 * (JF_READBACK, SPEC.md §13.5; #783), and the caller's unfinished uploads on request (job.parked,
+                 * job.discard and JF_REVERIFY, SPEC.md §7.1.2; #1120) */
+                cfg.caps = AVA1_CAP_DATA_PLANE | AVA1_CAP_SHARED_JOBS | AVA1_CAP_READBACK | AVA1_CAP_JOB_RECOVERY;
                 g_data_on = 1;
                 __atomic_store_n(&fsj_size_may_read, may_size, __ATOMIC_RELEASE);
                 fsj_register_ops(); /* job.run: delete, chmod -R, hash, crc32 (the table adds the rest) */

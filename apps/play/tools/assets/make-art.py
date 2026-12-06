@@ -112,6 +112,12 @@ def main():
     tile = tile.convert("RGB")
     if tile.size != (512, 512):
         tile = tile.resize((512, 512), Image.LANCZOS)
+    # The console tag in the free top-right corner (tag-icon.py; the PS4 app uses the same with "PS4")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tag_icon", Path(__file__).with_name("tag-icon.py"))
+    tag_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tag_mod)
+    tile = tag_mod.tag_icon(tile, "PS5")
     tile.save(out / "icon0.png", optimize=True)
 
     # pic0 (selection) and pic1 (launch): same scene, pic1 a little brighter

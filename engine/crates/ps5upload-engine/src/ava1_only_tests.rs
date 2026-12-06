@@ -102,6 +102,7 @@ async fn transfer_dir_with_no_ava1_listener_is_helper_not_ava1() {
         bandwidth_cap_mbps: None,
         skip_existing: None,
         unescape_names: false,
+        recover: false,
     };
     let resp = transfer_dir_handler(State(state_for(&jobs)), Json(req))
         .await
@@ -214,6 +215,12 @@ async fn transfer_tar_with_no_ava1_listener_is_helper_not_ava1() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn transfer_rar_with_no_ava1_listener_is_helper_not_ava1() {
+    // Needs the ps5upload-unrar helper beside the test binary; a build without it (the stress
+    // job builds the engine alone) can't list a .rar at all, so there is nothing to check here.
+    if !ps5upload_core::rar_helper::helper_path().is_file() {
+        eprintln!("skipped: no ps5upload-unrar helper in this build");
+        return;
+    }
     let rar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../ps5upload-core/testdata/rar/crypted.rar");
     let jobs: Arc<Mutex<HashMap<Uuid, JobState>>> = Arc::new(Mutex::new(HashMap::new()));

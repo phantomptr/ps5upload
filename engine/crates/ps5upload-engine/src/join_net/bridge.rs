@@ -13,6 +13,7 @@
 //! `{"bridge":"failed","why":…}` and closes: `bad` (the first message is not one of these),
 //! `hub` (another hub, the hub unreachable or another hub error, or the host did not answer
 //! within [`TRY_FOR`]), `no_room`, `room_full` (the room, or the host's engine, is full),
+//! `too_many_seats` (the hub takes no more guests from this network, 13.1.10),
 //! `no_direct` (answered, but ICE did not connect within [`TRY_FOR`]), `mismatch` (the answer's
 //! certificate is not `fp`'s), `offer` (the host's engine refused the offer, or its answer could not
 //! be taken), `busy` (this engine's bridge limits). Before "open" nothing else from the app is read
@@ -1069,6 +1070,7 @@ impl Bridge {
                                 return Err(Fail::Why(match why {
                                     "no_room" => "no_room",
                                     "room_full" => "room_full",
+                                    "too_many_seats" => "too_many_seats",
                                     _ => "hub",
                                 }));
                             }
